@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .db import default_db_path, sync_db
+from .skills_sync import sync_skills
 from .storage import CanonicalStore, write_json_atomic
 
 URL_POLICIES: Dict[str, Dict[str, str]] = {
@@ -211,6 +212,8 @@ def init_workspace(
             encoding="utf-8",
         )
 
+    skills_res = sync_skills(str(root), adapters=project_cfg["adapters"], claude_pointers=True)
+
     sync_res = None
     if build_db:
         sync_res = sync_db(str(root), default_db_path(str(root)), force=True)
@@ -221,5 +224,6 @@ def init_workspace(
         "locale": loc,
         "root_person_id": root_id,
         "adapters": project_cfg["adapters"],
+        "skills": skills_res["selected"],
         "sync": sync_res,
     }

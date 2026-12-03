@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "skills": [
+    {
+      "name": "genealogy-core",
+      "group": "common",
+      "description": "Core genealogy-engine workflow. Use for syncing SQLite, searching data, applying transcribed archival record bundles, logging attempts, running ontological checks/audits, coverage worklists, and GEDCOM export."
+    },
+    {
+      "name": "genealogy-places",
+      "group": "common",
+      "description": "Houses, addresses, and historical maps. Use when geolocating a house or street address, linking census/vital records to canonical place_id and address_id, or tracking renumbering."
+    },
+    {
+      "name": "genealogy-requests",
+      "group": "common",
+      "description": "Outbound genealogy inquiries. Use before drafting an archive/registry request, forum post, or email, and when recording sent requests, replies, and 30-day follow-ups."
+    },
+    {
+      "name": "genealogy-web",
+      "group": "common",
+      "description": "Family website management (engine/web). Use when writing family news/stories, refreshing SSR preview, building static SSG bundles, or running live web-check link audits."
+    },
+    {
+      "name": "genealogy-fs",
+      "group": "global",
+      "description": "FamilySearch synchronization. Use when linking FamilySearch IDs, checking duplicate FS IDs, or preparing source uploads (never uploads living persons)."
+    },
+    {
+      "name": "archives-cz",
+      "group": "cz",
+      "description": "Czech and Austrian archive research. Use when locating parishes, downloading scans from SOA Trebon, ARON, AHMP, Porta Fontium, eBadatelna, Matricula, or handling archive rate limits and CAPTCHAs."
+    },
+    {
+      "name": "archives-fr",
+      "group": "fr",
+      "description": "French archive research. Use when working with Archives departementales (IIIF), tables decennales, 5-year censuses, FranceArchives/Memoire des hommes, mairie civil registry requests, Republican calendar dates, or offline Geneanet GEDCOM diffs."
+    }
+  ]
+}

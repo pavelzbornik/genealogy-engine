@@ -1,0 +1,81 @@
+"""Tests for portable genealogy-engine skills library and workspace skill sync."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.core.scaffold import init_workspace
+from engine.core.skills_sync import list_available_skills, sync_skills
+
+
+def test_list_available_skills_filters_by_adapters():
+    fr_names = {s["name"] for s in list_available_skills(["fr", "be", "global"])}
+    assert "genealogy-core" in fr_names
+    assert "genealogy-fs" in fr_names
+    assert "archives-fr" in fr_names
+    assert "archives-cz" not in fr_names
+
+    cz_names = {s["name"] for s in list_available_skills(["cz", "at", "global"])}
+    assert "genealogy-core" in cz_names
+    assert "archives-cz" in cz_names
+    assert "archives-fr" not in cz_names
+
+
+def test_init_workspace_installs_matching_skills_and_claude_pointers(tmp_path: Path):
+    ws = tmp_path / "famille-martin"
+    res = init_workspace(
+        str(ws),
+        project_id="famille-martin",
+        name="Famille Martin",
+        locale="fr",
+        root_name="Jean Martin",
+        root_sex="M",
+        root_birth_year=1880,
+        build_db=False,
+    )
+    assert "archives-fr" in res["skills"]
+    assert "archives-cz" not in res["skills"]
+
+    for name in res["skills"]:
+        agent_md = ws / ".agents" / "skills" / name / "SKILL.md"
+        claude_md = ws / ".claude" / "skills" / name / "SKILL.md"
+        assert agent_md.is_file(), f"Missing {agent_md}"
+        assert claude_md.is_file(), f"Missing {claude_md}"
+        assert f"name: {name}" in claude_md.read_text(encoding="utf-8")
+        assert f".agents/skills/{name}/SKILL.md" in claude_md.read_text(encoding="utf-8")
+
+
+def test_skills_sync_is_idempotent_preserves_custom_and_prunes_managed(tmp_path: Path):
+    ws = tmp_path / "custom_ws"
+    init_workspace(
+        str(ws),
+        project_id="custom",
+        name="Custom Tree",
+        locale="fr",
+        root_name="Marie Dupont",
+        build_db=False,
+    )
+    # Create a custom family-only skill that must never be modified or pruned
+    custom_dir = ws / ".agents" / "skills" / "family-local-rules"
+    custom_dir.mkdir(parents=True, exist_ok=True)
+    custom_md = custom_dir / "SKILL.md"
+    custom_md.write_text("---\nname: family-local-rules\ndescription: Local\n---\nKeep me.\n", encoding="utf-8")
+
+    # Second sync with same adapters -> 0 updates
+    r2 = sync_skills(str(ws))
+    assert r2["updated"] == []
+    assert "archives-fr" in r2["unchanged"]
+    assert custom_md.read_text(encoding="utf-8").endswith("Keep me.\n")
+
+    # Switch adapters from fr -> cz with prune=True -> removes archives-fr, installs archives-cz, keeps custom
+    r3 = sync_skills(str(ws), adapters=["cz", "global"], prune=True)
+    assert "archives-fr" in r3["pruned"]
+    assert "archives-cz" in r3["updated"]
+    assert not (ws / ".agents" / "skills" / "archives-fr").exists()
+    assert not (ws / ".claude" / "skills" / "archives-fr").exists()
+    assert (ws / ".agents" / "skills" / "archives-cz" / "SKILL.md").is_file()
+    assert custom_md.is_file()

@@ -31,6 +31,7 @@ STANDALONE_TEST_FILES = [
     "tests/test_engine_core.py",
     "tests/test_engine_backfill.py",
     "tests/test_fr_adapters.py",
+    "tests/test_skills_sync.py",
 ]
 
 PYPROJECT_TOML = """[build-system]
@@ -93,8 +94,11 @@ Canonical Git-friendly genealogy data engine with:
 ## Quick start
 
 ```bash
-# Scaffold a new family content repository (fr / cs / en)
+# Scaffold a new family content repository (fr / cs / en) — automatically installs matching agent skills
 python -I -X utf8 -m engine init ./my-family-tree --id famille-dupont --name "Famille Dupont" --locale fr --root-name "Jean Dupont" --root-sex M --root-birth-year 1890
+
+# Sync or refresh portable agent skills (.agents/skills/ + .claude/skills/) according to project.json -> adapters
+python -I -X utf8 -m engine --root ./my-family-tree skills sync
 
 # Sync canonical files to local SQLite
 python -I -X utf8 -m engine --root ./my-family-tree sync

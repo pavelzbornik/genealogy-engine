@@ -233,6 +233,17 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_bf.add_argument("--kind", action="append", default=None, help="Filter by record kind (baptism, marriage, death, census, other)")
     p_bf.add_argument("--no-reasoner", action="store_true", help="Skip post-apply reasoner rollback check")
 
+    # skills (list / sync portable engine skills into workspace)
+    p_sk = sub.add_parser("skills", help="List or sync portable genealogy-engine skills into a workspace")
+    sk_sub = p_sk.add_subparsers(dest="sk_cmd", required=True)
+    p_sk_list = sk_sub.add_parser("list", help="List available portable engine skills")
+    p_sk_list.add_argument("--adapters", nargs="*", default=None, help="Filter by adapters (e.g. cz fr global)")
+    p_sk_sync = sk_sub.add_parser("sync", help="Sync matching engine skills into .agents/skills/ and .claude/skills/")
+    p_sk_sync.add_argument("--adapters", nargs="*", default=None, help="Override adapters from project.json")
+    p_sk_sync.add_argument("--dry-run", action="store_true", help="Report changes without writing files")
+    p_sk_sync.add_argument("--prune", action="store_true", help="Remove previously managed skills no longer in adapters")
+    p_sk_sync.add_argument("--no-claude-pointers", action="store_true", help="Do not write .claude/skills/ pointer stubs")
+
     p_report = sub.add_parser('report', help='Read-only reports')
     report_sub = p_report.add_subparsers(dest='report_cmd', required=True)
     for name in ('person', 'record', 'volume', 'log', 'place', 'line', 'missing', 'status', 'conflicts', 'missing-parents'):
@@ -632,6 +643,22 @@ def _main(argv: Optional[List[str]] = None) -> int:
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
+
+    if args.cmd == "skills":
+        from .core.skills_sync import list_available_skills, sync_skills
+        if args.sk_cmd == "list":
+            print(json.dumps(list_available_skills(args.adapters), ensure_ascii=False, indent=2))
+            return 0
+        if args.sk_cmd == "sync":
+            res = sync_skills(
+                root,
+                adapters=args.adapters,
+                claude_pointers=not args.no_claude_pointers,
+                dry_run=args.dry_run,
+                prune=args.prune,
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
 
     return 0
 

@@ -1,0 +1,49 @@
+---
+name: archives-fr
+description: "French archive research. Use when working with Archives departementales (IIIF), tables decennales, 5-year censuses, FranceArchives/Memoire des hommes, mairie civil registry requests, Republican calendar dates, or offline Geneanet GEDCOM diffs."
+---
+
+# French Archival Research (`adapters/fr`)
+
+## 1. Civil Registry & Historical Rules (`engine/adapters/fr/ontology.json`)
+- **Civil registry (*état civil*)** begins **20 September 1792** (*actes de naissance, mariage, décès* kept by *commune*, deposited at *Archives départementales* after 100 years / *mairies* for recent decades). Before Sept 1792, use parish registers (*registres paroissiaux BMS*).
+- **French Republican Calendar (22 Sept 1792 – 31 Dec 1805 / An I–XIV):**
+  Convert and verify dates via:
+  ```bash
+  python -I -X utf8 -m engine date "14 Nivose An VII"
+  ```
+- **Communicability (*Code du patrimoine*, art. L213-2):**
+  - *Actes de décès*: **0-year delay** (immediately public).
+  - *Actes de naissance & mariage*: **75-year delay** (or 25 years after death); younger acts require direct filiation proof.
+
+## 2. Finding Indexes & Censuses (*Tables décennales* & *Recensements*)
+Compute the exact *tables décennales* 10-year index volumes and 5-year nominative census years (automatically accounting for 1871→1872 and skipped 1916/1941):
+```bash
+python -I -X utf8 -m engine fr td 1830 1925
+```
+
+## 3. Downloading Scans from *Archives départementales* (IIIF)
+Inspect an IIIF Presentation 2.0/3.0 manifest, generate a `data/volumes.json` entry, or politely download canvases (respecting delay between requests, max 1 worker per archive):
+```bash
+python -I -X utf8 -m engine fr iiif "<manifest_url>" --volume-id ad69_lyon_n_1850
+python -I -X utf8 -m engine fr iiif "<manifest_url>" --out pracovni/scans/ad69_lyon_n_1850 --start 1 --end 5 --delay 3.0
+```
+Never bypass CAPTCHAs or archive anti-bot gates; ask the user if one appears.
+
+## 4. Military Records (*Registres matricules* & *Mémoire des hommes*)
+Calculate the conscription class (*classe de recrutement* = `birth_year + 20`, with WWI early-mobilization notes) and get direct *Mémoire des hommes* + *FranceArchives* links:
+```bash
+python -I -X utf8 -m engine fr military Dupont 1896 --given Jean --dept 69
+```
+
+## 5. Drafting *Mairie* Civil Registry Requests
+Generate a polite French request letter/email with automatic legal basis and Republican date conversion (always confirm with the user before sending!):
+```bash
+python -I -X utf8 -m engine fr mairie --commune "Lyon" --departement "Rhone (69)" --kind birth --name "Jean Dupont" --date "14 Nivose An VII"
+```
+
+## 6. Safe Offline Geneanet Comparison (Zero Scraping)
+Never scrape Geneanet web pages. Instead, ask the user to export a `.ged` file and run the safe read-only diff (protects `doc`-verified local facts):
+```bash
+python -I -X utf8 -m engine fr geneanet-diff pracovni/geneanet_export.ged --surname Dupont
+```
