@@ -25,6 +25,11 @@ _HOUSE_RE = re.compile(
     re.I,
 )
 _GODPARENT_CTX_RE = re.compile(r"(?:kmotr|pathe|patin|levans|testis|witness|svědek|zeuge)", re.I)
+_INFANT_DEATH_RE = re.compile(r"(?:mrtv[eě]\s+narozen|dvoj[cč]at|nemluvn|\bd[ií]t[eě](?:te)?\b)", re.I)
+
+
+def _fold_umlaut(text: str) -> str:
+    return text.replace("ue", "u").replace("oe", "o").replace("ae", "a")
 
 
 def _norm_tokens(text: str) -> Set[str]:
@@ -97,15 +102,16 @@ def _match_place_and_address(
     if isinstance(rec.get("transcription"), dict):
         trans = str(rec["transcription"].get("translation") or "")
 
-    # 1. Check record ID prefix first (supports single-word and multi-word prefixes like panenske_brezany_...)
+    # 1. Check record ID prefix first (supports multi-word prefixes and German ue/oe/ae umlaut spellings)
     rid_folded = fold_ascii(rid)
+    rid_umlaut = _fold_umlaut(rid_folded)
     matched_place: Optional[str] = None
     for pid, norm_nm, _ in place_matchers:
         pref = norm_nm.replace(" ", "_")
-        if len(pref) >= 4 and (rid_folded.startswith(pref + "_") or pid.lower() == f"pl_{pref.replace('_', '-')}"):
-            if rid_folded.startswith(pref + "_"):
-                matched_place = pid
-                break
+        pref_u = _fold_umlaut(pref)
+        if len(pref) >= 4 and (rid_folded.startswith(pref + "_") or rid_umlaut.startswith(pref_u + "_")):
+            matched_place = pid
+            break
 
     # 2. Match against folded title, then summary, then translation
     for blob in (fold_ascii(title), fold_ascii(summary), fold_ascii(trans)):
@@ -145,13 +151,24 @@ def _name_match_score(person: Dict[str, Any], text_tokens: Set[str]) -> int:
     sur = _norm_tokens(person.get("surname") or "")
     score = 0
     for t in giv:
-        if t in text_tokens or any(tok.startswith(t[:3]) for tok in text_tokens if len(t) >= 3):
+        # Handle Czech fleeting-e stems (Hynek->hynk, Pavel->pavl, Karel->karl)
+        fleeting = (t[:-2] + t[-1]) if len(t) >= 5 and t[-2] == "e" else t
+        if (
+            t in text_tokens
+            or any(tok.startswith(t[:3]) for tok in text_tokens if len(t) >= 3)
+            or any(tok.startswith(fleeting) for tok in text_tokens if len(fleeting) >= 4)
+        ):
             score += 3
             break
     for t in sur:
         # Strip Czech feminine -ova for stem match
         stem = t[:-3] if len(t) > 5 and t.endswith("ova") else t
-        if stem in text_tokens or any(tok.startswith(stem[:4]) for tok in text_tokens if len(stem) >= 4):
+        fleeting_s = (stem[:-2] + stem[-1]) if len(stem) >= 5 and stem[-2] == "e" else stem
+        if (
+            stem in text_tokens
+            or any(tok.startswith(stem[:4]) for tok in text_tokens if len(stem) >= 4)
+            or any(tok.startswith(fleeting_s) for tok in text_tokens if len(fleeting_s) >= 4)
+        ):
             score += 2
             break
     return score
@@ -207,12 +224,13 @@ def _extract_event_for_record(
     if kind in ("baptism", "marriage", "burial", "census") and not place_id:
         return None, "missing_place"
 
-    title_tokens = _norm_tokens(str(rec.get("title") or ""))
+    title_text = str(rec.get("title") or "")
+    title_tokens = _norm_tokens(title_text) | _norm_tokens(rid)
     participants: List[Dict[str, Any]] = []
     used: Set[str] = set()
 
     if kind in ("baptism", "birth"):
-        # Identify principal (child): prefer birth_year match ±1 + title name match
+        # Identify principal (child): prefer birth_year match ±1 + title/id name match
         scored: List[Tuple[int, str]] = []
         for pid in valid_pids:
             p = persons[pid]
@@ -232,38 +250,43 @@ def _extract_event_for_record(
                     sc -= 25
             scored.append((sc, pid))
         scored.sort(key=lambda x: (-x[0], x[1]))
-        if not scored or scored[0][0] < 3:
+        if scored and scored[0][0] >= 3 and len(scored) > 1 and scored[0][0] == scored[1][0]:
             return None, "ambiguous_principal"
-        principal_id = scored[0][1]
-        if not _person_alive_in_year(persons[principal_id], year, is_birth_event=True):
-            return None, "principal_birth_year_conflict"
-        participants.append({"person_id": principal_id, "role": "principal"})
-        used.add(principal_id)
-
-        p_rels = parents_of.get(principal_id, {})
-        for role_key, exp_sex in (("father", "M"), ("mother", "F")):
-            par_id = p_rels.get(role_key)
-            if par_id and par_id in valid_pids and par_id not in used:
-                par = persons[par_id]
-                if par.get("sex") in (exp_sex, "U"):
-                    # Basic biological sanity: parent born <= year - 13 and not dead long before
-                    p_by = par.get("birth_year")
-                    p_dy = par.get("death_year")
-                    if (p_by is None or year is None or year - p_by >= 13) and (
-                        p_dy is None or year is None or (year <= p_dy + (1 if role_key == "father" else 0))
-                    ):
-                        participants.append({"person_id": par_id, "role": role_key})
-                        used.add(par_id)
-
-        for pid in valid_pids:
-            if pid not in used:
+        if not scored or scored[0][0] < 3 or not _person_alive_in_year(persons[scored[0][1]], year, is_birth_event=True):
+            # Linked person(s) are only parents/godparents/relatives (child not yet a person node) -> safe mention event
+            kind = "other"
+            for pid in valid_pids:
                 participants.append({"person_id": pid, "role": "mentioned"})
-                used.add(pid)
+        else:
+            principal_id = scored[0][1]
+            participants.append({"person_id": principal_id, "role": "principal"})
+            used.add(principal_id)
+
+            p_rels = parents_of.get(principal_id, {})
+            for role_key, exp_sex in (("father", "M"), ("mother", "F")):
+                par_id = p_rels.get(role_key)
+                if par_id and par_id in valid_pids and par_id not in used:
+                    par = persons[par_id]
+                    if par.get("sex") in (exp_sex, "U"):
+                        # Basic biological sanity: parent born <= year - 13 and not dead long before
+                        p_by = par.get("birth_year")
+                        p_dy = par.get("death_year")
+                        if (p_by is None or year is None or year - p_by >= 13) and (
+                            p_dy is None or year is None or (year <= p_dy + (1 if role_key == "father" else 0))
+                        ):
+                            participants.append({"person_id": par_id, "role": role_key})
+                            used.add(par_id)
+
+            for pid in valid_pids:
+                if pid not in used:
+                    participants.append({"person_id": pid, "role": "mentioned"})
+                    used.add(pid)
 
     elif kind == "marriage":
         # Find couple pair (M + F) among linked persons
         pair: Optional[Tuple[str, str]] = None
         best_pair_score = -1
+        tied_pair = False
         for a in valid_pids:
             for b in valid_pids:
                 if a == b:
@@ -283,21 +306,38 @@ def _extract_event_for_record(
                 sc = _name_match_score(pa, title_tokens) + _name_match_score(pb, title_tokens)
                 if (a, b) in couples or (b, a) in couples:
                     sc += 25
+                # Never pair parents of another linked child who is named in the wedding title/id
+                for other in valid_pids:
+                    if other in (a, b):
+                        continue
+                    op = parents_of.get(other, {})
+                    if a in op.values() and b in op.values() and _name_match_score(persons[other], title_tokens) >= 3:
+                        sc -= 60
                 if sc > best_pair_score:
                     best_pair_score = sc
                     pair = (a, b)
-        if not pair or best_pair_score < 10:
+                    tied_pair = False
+                elif sc == best_pair_score:
+                    tied_pair = True
+        if tied_pair and best_pair_score >= 10:
             return None, "ambiguous_couple"
-        groom_id, bride_id = pair
-        participants.append({"person_id": groom_id, "role": "groom"})
-        participants.append({"person_id": bride_id, "role": "bride"})
-        used.update((groom_id, bride_id))
-        for pid in valid_pids:
-            if pid not in used:
+        if not pair or best_pair_score < 10:
+            # Only one spouse, parent, or witness is in persons -> safe source-mention event
+            kind = "other"
+            for pid in valid_pids:
                 participants.append({"person_id": pid, "role": "mentioned"})
-                used.add(pid)
+        else:
+            groom_id, bride_id = pair
+            participants.append({"person_id": groom_id, "role": "groom"})
+            participants.append({"person_id": bride_id, "role": "bride"})
+            used.update((groom_id, bride_id))
+            for pid in valid_pids:
+                if pid not in used:
+                    participants.append({"person_id": pid, "role": "mentioned"})
+                    used.add(pid)
 
     elif kind in ("death", "burial"):
+        is_infant_death = bool(_INFANT_DEATH_RE.search(title_text))
         scored = []
         for pid in valid_pids:
             p = persons[pid]
@@ -311,22 +351,29 @@ def _extract_event_for_record(
                     sc += 12
                 else:
                     sc -= 15
-            if p.get("birth_year") is not None and year is not None and year < p["birth_year"]:
-                sc -= 30
+            if p.get("birth_year") is not None and year is not None:
+                if year < p["birth_year"]:
+                    sc -= 30
+                if is_infant_death and (year - p["birth_year"]) > 4:
+                    sc -= 60
             scored.append((sc, pid))
         scored.sort(key=lambda x: (-x[0], x[1]))
-        if not scored or scored[0][0] < 3:
+        if scored and scored[0][0] >= 3 and len(scored) > 1 and scored[0][0] == scored[1][0]:
             return None, "ambiguous_deceased"
-        principal_id = scored[0][1]
-        if not _person_alive_in_year(persons[principal_id], year, is_death_event=True):
-            return None, "principal_death_year_conflict"
-        participants.append({"person_id": principal_id, "role": "principal"})
-        used.add(principal_id)
-        for pid in valid_pids:
-            if pid not in used:
-                role = "spouse" if ((principal_id, pid) in couples or (pid, principal_id) in couples) else "mentioned"
-                participants.append({"person_id": pid, "role": role})
-                used.add(pid)
+        if not scored or scored[0][0] < 3 or not _person_alive_in_year(persons[scored[0][1]], year, is_death_event=True):
+            # Linked person(s) are parents/relatives of an unnamed/uncreated deceased child -> safe mention event
+            kind = "other"
+            for pid in valid_pids:
+                participants.append({"person_id": pid, "role": "mentioned"})
+        else:
+            principal_id = scored[0][1]
+            participants.append({"person_id": principal_id, "role": "principal"})
+            used.add(principal_id)
+            for pid in valid_pids:
+                if pid not in used:
+                    role = "spouse" if ((principal_id, pid) in couples or (pid, principal_id) in couples) else "mentioned"
+                    participants.append({"person_id": pid, "role": role})
+                    used.add(pid)
 
     elif kind == "census":
         alive_residents = [
@@ -576,34 +623,49 @@ def backfill_records(
 
         rolled_back = 0
         if verify_reasoner:
-            con2 = connect_db(db_p, read_only=True)
-            try:
-                rep2 = run_reasoner(con2, write_results=False, only_main_component=True)
-            finally:
-                con2.close()
+            already_dropped: Set[str] = set()
+            for _ in range(3):
+                con2 = connect_db(db_p, read_only=True)
+                try:
+                    rep2 = run_reasoner(con2, write_results=False, only_main_component=True)
+                finally:
+                    con2.close()
 
-            bad_entities: Set[str] = set()
-            for f in rep2.get("hard", []):
-                sig = (str(f.get("rule_id")), ",".join(sorted(str(x) for x in f.get("entity_ids") or [])))
-                if sig not in baseline_hard:
+                direct_ev_ids: Set[str] = set()
+                bad_person_ids: Set[str] = set()
+                for f in rep2.get("hard", []):
+                    sig = (str(f.get("rule_id")), ",".join(sorted(str(x) for x in f.get("entity_ids") or [])))
+                    if sig in baseline_hard:
+                        continue
                     for eid in f.get("entity_ids") or []:
-                        bad_entities.add(str(eid))
+                        es = str(eid)
+                        if es.startswith("ev_bf_"):
+                            direct_ev_ids.add(es)
+                        else:
+                            bad_person_ids.add(es)
                     for line in f.get("explanation_chain") or []:
                         for m_ev in re.findall(r"\bev_bf_[A-Za-z0-9_.-]+\b", str(line)):
-                            bad_entities.add(m_ev)
+                            direct_ev_ids.add(m_ev)
 
-            if bad_entities:
-                # Roll back every newly added backfilled event involving any entity from a new hard finding
-                ev_ids_to_drop: Set[str] = set()
-                for ev_path, ev_map in applied_events_by_shard.items():
-                    for ev_id, ev in ev_map.items():
-                        pids = {str(p.get("person_id")) for p in ev.get("participants") or []}
-                        if ev_id in bad_entities or (pids & bad_entities):
-                            ev_ids_to_drop.add(ev_id)
+                # Prefer surgical rollback of directly cited ev_bf_* events; only fall back to person-level
+                # rollback of vital events if no ev_bf_* was explicitly cited in the hard finding.
+                ev_ids_to_drop: Set[str] = {e for e in direct_ev_ids if e in ev_to_rec and e not in already_dropped}
+                if not ev_ids_to_drop and bad_person_ids:
+                    for ev_map in applied_events_by_shard.values():
+                        for ev_id, ev in ev_map.items():
+                            if ev_id in already_dropped or ev.get("kind") == "other":
+                                continue
+                            pids = {str(p.get("person_id")) for p in ev.get("participants") or []}
+                            if pids & bad_person_ids:
+                                ev_ids_to_drop.add(ev_id)
+
+                if not ev_ids_to_drop:
+                    break
 
                 drop_by_ev_path: Dict[str, List[str]] = {}
                 revert_by_rec_path: Dict[str, List[str]] = {}
-                for ev_id in ev_ids_to_drop:
+                for ev_id in sorted(ev_ids_to_drop):
+                    already_dropped.add(ev_id)
                     rec_path, rid, ev_path = ev_to_rec[ev_id]
                     drop_by_ev_path.setdefault(ev_path, []).append(ev_id)
                     revert_by_rec_path.setdefault(rec_path, []).append(rid)

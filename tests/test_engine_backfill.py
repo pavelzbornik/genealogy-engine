@@ -9,10 +9,47 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from engine.core.backfill import backfill_records
+from engine.core.backfill import backfill_records, _extract_event_for_record
 from engine.core.db import connect_db, default_db_path, sync_db
 from engine.core.scaffold import init_workspace
 from engine.core.storage import CanonicalStore, write_json_atomic
+
+
+def test_backfill_rejects_equally_plausible_namesakes():
+    persons = {
+        pid: {"id": pid, "given_name": "Jan", "surname": "Novák", "sex": "M", "birth_year": 1834}
+        for pid in ("I1", "I2")
+    }
+    record = {"id": "lhota_krest_jan_novak_1834", "kind": "baptism",
+              "title": "Křest Jana Nováka", "date": {"year": 1834}}
+    event, reason = _extract_event_for_record(record, ["I1", "I2"], persons, {}, set(), [], {}, {"": "pl_lhota"})
+    assert event is None
+    assert reason == "ambiguous_principal"
+
+
+def test_backfill_rejects_equally_plausible_deceased_namesakes():
+    persons = {
+        pid: {"id": pid, "given_name": "Jan", "surname": "Novák", "sex": "M", "death_year": 1834}
+        for pid in ("I1", "I2")
+    }
+    record = {"id": "lhota_umrti_jan_novak_1834", "kind": "death",
+              "title": "Úmrtí Jana Nováka", "date": {"year": 1834}}
+    event, reason = _extract_event_for_record(record, ["I1", "I2"], persons, {}, set(), [], {}, {})
+    assert event is None
+    assert reason == "ambiguous_deceased"
+
+
+def test_backfill_rejects_equally_plausible_married_couples():
+    persons = {
+        "I1": {"given_name": "Jan", "surname": "Novák", "sex": "M"},
+        "I2": {"given_name": "Marie", "surname": "Nováková", "sex": "F"},
+        "I3": {"given_name": "Jan", "surname": "Novák", "sex": "M"},
+        "I4": {"given_name": "Marie", "surname": "Nováková", "sex": "F"},
+    }
+    record = {"id": "lhota_snatek", "kind": "marriage", "title": "Sňatek Jana Nováka a Marie Novákové", "date": {"year": 1834}}
+    event, reason = _extract_event_for_record(record, list(persons), persons, {}, {("I1", "I2"), ("I3", "I4")}, [], {}, {"": "pl_lhota"})
+    assert event is None
+    assert reason == "ambiguous_couple"
 
 
 def test_backfill_extracts_baptism_with_parents_and_address(tmp_path: Path):
@@ -150,3 +187,49 @@ def test_backfill_rolls_back_event_causing_hard_reasoner_error(tmp_path: Path):
         assert ev is None
     finally:
         con.close()
+
+
+def test_backfill_stillborn_and_missing_bride_emit_safe_mention_events():
+    persons = {
+        "P_F": {"id": "P_F", "given_name": "Ignaz", "surname": "Novák", "sex": "M", "birth_year": 1863, "death_year": None},
+        "P_M": {"id": "P_M", "given_name": "Marie", "surname": "Černá", "sex": "F", "birth_year": 1880, "death_year": None},
+        "P_SON": {"id": "P_SON", "given_name": "Karel", "surname": "Novák", "sex": "M", "birth_year": 1900, "death_year": None},
+    }
+    parents_of = {"P_SON": {"father": "P_F", "mother": "P_M"}}
+    couples = {("P_F", "P_M"), ("P_M", "P_F")}
+
+    # Stillborn twins death linked only to parents -> must NOT make father deceased
+    rec_twins = {
+        "id": "lhota_umrti_dvojcata_novak_1906",
+        "kind": "death",
+        "title": "Mrtvě narozená dvojčata Ignaze Nováka",
+        "date": {"year": 1906, "iso": "1906-07-15"},
+    }
+    ev1, r1 = _extract_event_for_record(rec_twins, ["P_F", "P_M"], persons, parents_of, couples, [], {}, {"": "pl_lhota"})
+    assert r1 is None and ev1 is not None
+    assert ev1["kind"] == "other"
+    assert all(p["role"] == "mentioned" for p in ev1["participants"])
+
+    # Son's marriage where bride is not a person node -> must NOT pair parents as groom & bride
+    rec_wed = {
+        "id": "lhota_snatek_karel_novak_anna_1924",
+        "kind": "marriage",
+        "title": "Sňatek Karla Nováka, syna Ignaze, a Anny",
+        "date": {"year": 1924, "iso": "1924-05-10"},
+    }
+    ev2, r2 = _extract_event_for_record(rec_wed, ["P_F", "P_M", "P_SON"], persons, parents_of, couples, [], {}, {"": "pl_lhota"})
+    assert r2 is None and ev2 is not None
+    assert ev2["kind"] == "other"
+    assert all(p["role"] == "mentioned" for p in ev2["participants"])
+
+    # Generic title with name in record_id -> resolves principal cleanly
+    rec_gen = {
+        "id": "lhota_umrti_ignaz_novak_1930",
+        "kind": "death",
+        "title": "Pohřeb 12. 3. 1930",
+        "date": {"year": 1930, "iso": "1930-03-12"},
+    }
+    ev3, r3 = _extract_event_for_record(rec_gen, ["P_F"], persons, parents_of, couples, [], {}, {"": "pl_lhota"})
+    assert r3 is None and ev3 is not None
+    assert ev3["kind"] == "death"
+    assert ev3["participants"] == [{"person_id": "P_F", "role": "principal"}]
