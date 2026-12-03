@@ -1,0 +1,122 @@
+---
+// Horizontal lifespan axis + numbered Leaflet place map (ported from legacy web/src/components/LifeLine.astro)
+import 'leaflet/dist/leaflet.css';
+import '../styles/map.css';
+
+interface LifeEvent {
+  sym: string;
+  label: string;
+  place?: string;
+  spouse?: string;
+  detail?: string;
+}
+interface LifePlace {
+  lat: number;
+  lon: number;
+  n: number;
+  name: string;
+  what: string;
+  years?: [number, number] | null;
+}
+
+const { life = [], places = [] } = Astro.props as { life: LifeEvent[]; places: LifePlace[] };
+const tail = life[life.length - 1]?.sym === '?';
+const known = tail ? life.slice(0, -1) : life;
+const X0 = 40;
+const X1 = tail ? 740 : 820;
+const END = 830;
+const step = known.length > 1 ? (X1 - X0) / (known.length - 1) : 200;
+const xs = known.map((_, i) => X0 + i * (known.length > 1 ? step : 0));
+const last = xs[xs.length - 1] ?? X0;
+const max = Math.max(8, Math.floor(step / 7));
+const fit = (s: string) => (s.length > max ? s.slice(0, max - 1) + '…' : s);
+const anchor = (i: number) =>
+  i === 0 && known.length > 1 ? 'start' : i === known.length - 1 && !tail && known.length > 1 ? 'end' : 'middle';
+const tx = (i: number) => xs[i] + (anchor(i) === 'start' ? -10 : anchor(i) === 'end' ? 10 : 0);
+const aria =
+  'Časová osa života: ' + life.map((e) => [e.label, e.place, e.spouse].filter(Boolean).join(' ')).join(', ');
+const payload = JSON.stringify(
+  places.map((p) => [
+    p.lat,
+    p.lon,
+    p.n,
+    p.years ? `${p.name} · ${p.years[0]}${p.years[1] !== p.years[0] ? `–${p.years[1]}` : ''}` : `${p.name} · ${p.what}`,
+  ])
+);
+---
+{(life.length > 0 || places.length > 0) && (
+  <section class="lifeline">
+    <h2>{life.length > 0 ? 'Život na jedné čáře' : 'Místa na mapě'}</h2>
+    {life.length > 0 && (
+      <div class="ll-axis">
+        <svg viewBox="0 0 860 120" width="100%" role="img" aria-label={aria}>
+          <line class="ll-line" x1="30" y1="60" x2={tail ? last : END} y2="60" />
+          {tail && <line class="ll-line" x1={last} y1="60" x2={END} y2="60" stroke-dasharray="4 6" />}
+          {known.map((e, i) => (
+            <g class={e.sym === '×' ? 'll-ev ll-wed' : 'll-ev'}>
+              <title>{e.detail ?? [e.label, e.place, e.spouse].filter(Boolean).join(' – ')}</title>
+              <circle cx={xs[i]} cy="60" r={e.sym === '*' || e.sym === '×' ? 8 : 6} />
+              <text x={tx(i)} y={e.sym === '×' ? 22 : 38} text-anchor={anchor(i)} class={e.sym === '*' || e.sym === '×' ? 'll-b' : undefined}>{e.label}</text>
+              {e.place && <text x={tx(i)} y="88" text-anchor={anchor(i)}>{fit(e.place)}</text>}
+              {e.spouse && <text x={tx(i)} y="106" text-anchor={anchor(i)}>{fit(e.spouse)}</text>}
+            </g>
+          ))}
+          {tail && <text class="ll-unk" x="822" y="38" text-anchor="middle">† ?</text>}
+        </svg>
+      </div>
+    )}
+    {places.length > 0 && (
+      <div class="ll-grid">
+        <div class="ll-map" data-pins={payload}></div>
+        <ol class="small">
+          {places.map((p) => (
+            <li><b>{p.name}</b> – {p.what}</li>
+          ))}
+        </ol>
+      </div>
+    )}
+  </section>
+)}
+
+<script>
+  import L from 'leaflet';
+  import { gestureMap } from '../lib/mapGestures.ts';
+  const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+  for (const el of document.querySelectorAll<HTMLElement>('.ll-map')) {
+    const pins: [number, number, number, string][] = JSON.parse(el.dataset.pins!);
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#8a5a2b';
+    const map = gestureMap(el, { zoomControl: false });
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    }).addTo(map);
+    const pts = pins.map(([la, lo]) => [la, lo] as [number, number]);
+    if (pts.length > 1) L.polyline(pts, { color: accent, weight: 3, dashArray: '6 6' }).addTo(map);
+    for (const [la, lo, n, label] of pins) {
+      L.marker([la, lo], {
+        icon: L.divIcon({ className: '', html: `<div class="ll-pin">${esc(n)}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }),
+      })
+        .bindTooltip(esc(label))
+        .addTo(map);
+    }
+    map.fitBounds(L.latLngBounds(pts), { padding: [30, 30], maxZoom: 11 });
+  }
+</script>
+
+<style is:global>
+  .lifeline .ll-axis { overflow-x: auto; }
+  .lifeline .ll-axis svg { min-width: 640px; display: block; }
+  .lifeline .ll-line { stroke: var(--line); stroke-width: 3; }
+  .lifeline .ll-ev circle { fill: var(--ink); }
+  .lifeline svg text { font-family: var(--sans); font-size: 13px; fill: var(--ink); }
+  .lifeline svg .ll-b { font-weight: 700; }
+  .lifeline .ll-wed circle, .lifeline .ll-wed text { fill: var(--accent); }
+  .lifeline svg .ll-unk { fill: var(--muted); }
+  .lifeline .ll-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; margin-top: 0.8rem; }
+  .lifeline .ll-map { height: 260px; border: 1px solid var(--line); border-radius: var(--radius); z-index: 0; }
+  .lifeline ol { margin: 0; padding-left: 1.3rem; line-height: 1.9; }
+  .ll-pin { width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: var(--bg); font: 700 13px var(--sans);
+    display: grid; place-items: center; border: 2px solid var(--paper); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
+  @media (max-width: 760px) { .lifeline .ll-grid { grid-template-columns: 1fr; } }
+</style>

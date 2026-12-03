@@ -1,0 +1,112 @@
+---
+import Base from '../../../layouts/Base.astro';
+import BranchGraph from '../../../components/BranchGraph.astro';
+import LineMap from '../../../components/LineMap.astro';
+import { getProjectConfig } from '../../../lib/db.ts';
+import { getBranchPageData } from '../../../lib/lineages.ts';
+import { listStaticBranchPaths } from '../../../lib/views.ts';
+
+export function getStaticPaths() {
+  return listStaticBranchPaths().branches.map(({ slug, vetev }) => ({ params: { slug, vetev } }));
+}
+
+const cfg = getProjectConfig();
+const lineSlug = Astro.params.slug ?? '';
+const branchSlug = Astro.params.vetev ?? '';
+const key = `${lineSlug}/${branchSlug}`;
+const retiredTarget = cfg.branch_redirects?.branches?.[key];
+if (retiredTarget) {
+  const dest = retiredTarget.startsWith('/')
+    ? retiredTarget
+    : `/rod/${retiredTarget.replace(/^\/+|\/+$/g, '')}/`;
+  return Astro.redirect(dest, 301);
+}
+
+const b = getBranchPageData(lineSlug, branchSlug);
+if (!b) {
+  return new Response('Not found', { status: 404 });
+}
+
+const word = (n: number, one: string, few: string, many: string) => (n === 1 ? one : n < 5 ? few : many);
+---
+<Base title={`${b.lineName} – ${b.name}`} description={b.desc}>
+  <p class="crumbs">
+    <a href="/rody/">Rody</a>
+    <span>→</span>
+    <a href={b.lineHref}>{b.lineName}</a>
+  </p>
+  <h1>{b.lineName} – {b.name}</h1>
+  <p><span class={`rel rel-${b.rel}`}>{b.relText}</span></p>
+  {b.desc && <p class="lead">{b.desc}</p>}
+  <p class="stats">
+    {b.people > 0 && <span><strong>{b.people}</strong> {word(b.people, 'osoba', 'osoby', 'osob')}</span>}
+    {b.gens > 0 && <span><strong>{b.gens}</strong> {word(b.gens, 'generace', 'generace', 'generací')}</span>}
+    {b.from && <span><strong>{b.from === b.to ? b.from : `${b.from} – ${b.to ?? 'dnes'}`}</strong></span>}
+    {b.recordsCount > 0 && <span><strong>{b.recordsCount}</strong> {word(b.recordsCount, 'zápis', 'zápisy', 'zápisů')} v matrikách</span>}
+  </p>
+  {b.souvislost && <div class="link-box"><strong>Jak souvisí s tvou linií:</strong> {b.souvislost}</div>}
+  {b.stories.length === 1 && <p><a class="btn" href={b.stories[0]}>Přečíst příběh větve →</a></p>}
+  {b.stories.length > 1 && (
+    <p class="stories">
+      Příběhy větve:
+      {b.stories.map((s: string) => <a class="btn btn-ghost" href={s}>{s.replace(/\/$/, '').split('/').pop()} →</a>)}
+    </p>
+  )}
+
+  {b.roots.length > 0 && (
+    <>
+      <h2>Strom větve</h2>
+      <p class="small muted tree-note">Potomci zakladatele se jménem rodu; dcery jsou ve stromu s manželem. Jméno vede na stránku osoby (je-li), „zápis“ na snímek z matriky.</p>
+      <BranchGraph roots={b.roots} color={b.color} />
+    </>
+  )}
+
+  {b.sub.length > 0 && (
+    <>
+      <h2>Rodiny, které do větve přiženily</h2>
+      <ul class="sub-list">
+        {b.sub.map((s: any) => (
+          <li>
+            <a href={s.href}>{s.name}</a>{' '}
+            <span class="small muted">{s.people} {word(s.people, 'osoba', 'osoby', 'osob')}</span>
+            {s.desc && <div class="small">{s.desc}</div>}
+          </li>
+        ))}
+      </ul>
+    </>
+  )}
+
+  {b.map && b.map.points.length > 0 && (
+    <>
+      <h2>Kde větev žila</h2>
+      <LineMap map={b.map} color={b.color} />
+    </>
+  )}
+
+  {b.recList.length > 0 && (
+    <>
+      <h2>Zápisy z matrik</h2>
+      <ul class="rec-list">
+        {b.recList.map((r: any) => (
+          <li>
+            <a href={r.href}>{r.title}</a> <span class="small muted">{r.date_text}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  )}
+
+  <p><a class="btn btn-ghost" href={b.lineHref}>← Rod {b.lineName} a další větve</a></p>
+</Base>
+
+<style>
+  .stats { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; font-size: 0.9rem; color: var(--muted); margin: 0.4rem 0 1rem; }
+  .stats strong { color: var(--ink); font-weight: 600; }
+  .link-box { background: var(--cream); border: 1px solid var(--cream-line); border-radius: var(--radius); padding: 0.7rem 1rem; margin: 1rem 0; font-size: 0.95rem; max-width: 46rem; }
+  .tree-note { margin-top: -0.4rem; }
+  .stories { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+  .sub-list { padding-left: 1.2rem; }
+  .sub-list li { margin: 0.4rem 0; }
+  .rec-list { padding-left: 1.2rem; }
+  .rec-list li { margin: 0.2rem 0; }
+</style>

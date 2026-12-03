@@ -1,0 +1,198 @@
+{
+  "version": "1.0.0",
+  "confidence_order": ["doc", "prob", "fam", "mh", "unk"],
+  "event_statuses": ["accepted", "disputed", "superseded"],
+  "relationship_kinds": {
+    "parent_child": {
+      "roles": {
+        "father": {"biological": true, "expected_sex": "M", "max_per_child": 1},
+        "mother": {"biological": true, "expected_sex": "F", "max_per_child": 1},
+        "adoptive_father": {"biological": false, "expected_sex": "M", "max_per_child": 2},
+        "adoptive_mother": {"biological": false, "expected_sex": "F", "max_per_child": 2}
+      }
+    },
+    "couple": {
+      "roles": {
+        "marriage": {"symmetric": true},
+        "unmarried": {"symmetric": true}
+      }
+    }
+  },
+  "participant_roles": {
+    "principal": {"must_be_alive": true, "min_age": 0},
+    "groom": {"must_be_alive": true, "expected_sex": "M", "min_age_hard": 12, "min_age_soft": 16},
+    "bride": {"must_be_alive": true, "expected_sex": "F", "min_age_hard": 12, "min_age_soft": 15},
+    "father": {"expected_sex": "M", "posthumous_days_max": 294},
+    "mother": {"expected_sex": "F", "must_be_alive_on_birth": true},
+    "spouse": {"must_be_alive": false},
+    "child": {"must_be_alive": false},
+    "godparent": {"must_be_alive": true, "min_age_hard": 7, "min_age_soft": 12},
+    "witness": {"must_be_alive": true, "min_age_hard": 12, "min_age_soft": 16},
+    "midwife": {"must_be_alive": true, "expected_sex": "F", "min_age_hard": 16, "min_age_soft": 20},
+    "officiant": {"must_be_alive": true, "min_age_hard": 20, "min_age_soft": 24},
+    "household_head": {"must_be_alive": true, "min_age_hard": 14, "min_age_soft": 18},
+    "resident": {"must_be_alive": true, "min_age_hard": 0},
+    "mentioned": {"must_be_alive": false}
+  },
+  "event_kinds": {
+    "birth": {
+      "category": "vital",
+      "required_roles": ["principal"],
+      "allowed_roles": ["principal", "father", "mother", "midwife", "witness", "mentioned"],
+      "role_cardinality": {"principal": [1, 1], "father": [0, 1], "mother": [0, 1]},
+      "requires_place": false,
+      "sets_life_bound": "birth"
+    },
+    "baptism": {
+      "category": "vital",
+      "required_roles": ["principal"],
+      "allowed_roles": ["principal", "father", "mother", "godparent", "midwife", "officiant", "witness", "mentioned"],
+      "role_cardinality": {"principal": [1, 1], "father": [0, 1], "mother": [0, 1]},
+      "requires_place": true,
+      "after_event": "birth",
+      "sets_life_bound": "alive_or_birth"
+    },
+    "marriage": {
+      "category": "vital",
+      "required_roles": ["groom", "bride"],
+      "allowed_roles": ["groom", "bride", "father", "mother", "witness", "officiant", "mentioned"],
+      "role_cardinality": {"groom": [1, 1], "bride": [1, 1]},
+      "requires_place": true,
+      "sets_life_bound": "alive"
+    },
+    "banns": {
+      "category": "vital",
+      "required_roles": ["groom", "bride"],
+      "allowed_roles": ["groom", "bride", "father", "mother", "officiant", "mentioned"],
+      "role_cardinality": {"groom": [1, 1], "bride": [1, 1]},
+      "requires_place": true,
+      "sets_life_bound": "alive"
+    },
+    "divorce": {
+      "category": "vital",
+      "required_roles": ["spouse"],
+      "allowed_roles": ["spouse", "groom", "bride", "witness", "mentioned"],
+      "requires_place": false,
+      "sets_life_bound": "alive"
+    },
+    "death": {
+      "category": "vital",
+      "required_roles": ["principal"],
+      "allowed_roles": ["principal", "spouse", "father", "mother", "witness", "officiant", "mentioned"],
+      "role_cardinality": {"principal": [1, 1]},
+      "requires_place": false,
+      "sets_life_bound": "death"
+    },
+    "burial": {
+      "category": "vital",
+      "required_roles": ["principal"],
+      "allowed_roles": ["principal", "spouse", "father", "mother", "officiant", "witness", "mentioned"],
+      "role_cardinality": {"principal": [1, 1]},
+      "requires_place": true,
+      "after_event": "death",
+      "sets_life_bound": "post_death"
+    },
+    "residence": {
+      "category": "life",
+      "required_roles": ["principal"],
+      "allowed_roles": ["principal", "household_head", "resident", "spouse", "child", "father", "mother", "mentioned"],
+      "requires_place": true,
+      "sets_life_bound": "alive"
+    },
+    "census": {
+      "category": "life",
+      "required_roles": ["resident"],
+      "allowed_roles": ["household_head", "resident", "principal", "spouse", "child", "mentioned"],
+      "requires_place": true,
+      "sets_life_bound": "alive"
+    },
+    "occupation": {
+      "category": "life",
+      "required_roles": ["principal"],
+      "allowed_roles": ["principal", "mentioned"],
+      "requires_place": false,
+      "sets_life_bound": "alive"
+    },
+    "military": {
+      "category": "life",
+      "required_roles": ["principal"],
+      "allowed_roles": ["principal", "mentioned"],
+      "requires_place": false,
+      "sets_life_bound": "alive"
+    },
+    "migration": {
+      "category": "life",
+      "required_roles": ["principal"],
+      "allowed_roles": ["principal", "spouse", "child", "mentioned"],
+      "requires_place": false,
+      "sets_life_bound": "alive"
+    },
+    "legitimation": {
+      "category": "vital",
+      "required_roles": ["principal"],
+      "allowed_roles": ["principal", "father", "mother", "witness", "officiant", "mentioned"],
+      "requires_place": false,
+      "sets_life_bound": "alive"
+    },
+    "property": {
+      "category": "life",
+      "required_roles": ["principal"],
+      "allowed_roles": ["principal", "spouse", "child", "father", "mother", "witness", "mentioned"],
+      "requires_place": true,
+      "sets_life_bound": "alive"
+    },
+    "other": {
+      "category": "other",
+      "required_roles": [],
+      "allowed_roles": ["principal", "groom", "bride", "father", "mother", "spouse", "child", "godparent", "witness", "midwife", "officiant", "household_head", "resident", "mentioned"],
+      "requires_place": false,
+      "sets_life_bound": "none"
+    }
+  },
+  "constraints": {
+    "lifespan": {
+      "max_age_hard": 115,
+      "max_age_soft": 100,
+      "mother_age_min_hard": 12,
+      "mother_age_min_soft": 14,
+      "mother_age_max_hard": 55,
+      "mother_age_max_soft": 50,
+      "father_age_min_hard": 13,
+      "father_age_min_soft": 15,
+      "father_age_max_hard": 85,
+      "father_age_max_soft": 75,
+      "father_posthumous_max_years": 1,
+      "father_posthumous_max_days": 294,
+      "baptism_after_birth_max_days_soft": 60,
+      "burial_after_death_max_days_soft": 30,
+      "record_date_tolerance_days": 31
+    },
+    "geography": {
+      "max_same_month_jump_km_soft": 80,
+      "max_same_year_jump_km_soft": 250
+    }
+  },
+  "rules": {
+    "cycle_ancestor": {"severity": "hard", "description": "Person cannot be their own ancestor"},
+    "too_many_biological_parents": {"severity": "hard", "description": "Person cannot have more than one biological father or mother"},
+    "role_sex_mismatch": {"severity": "hard", "description": "Participant sex conflicts with biological/gendered role"},
+    "death_before_birth": {"severity": "hard", "description": "Death date precedes birth date"},
+    "child_after_mother_death": {"severity": "hard", "description": "Child born after biological mother's death"},
+    "child_after_father_death": {"severity": "hard", "description": "Child born more than 294 days after biological father's death"},
+    "lifespan_interval_unsat": {"severity": "hard", "description": "Propagated temporal bounds produce an empty birth/death interval (min > max)"},
+    "parent_age_hard": {"severity": "hard", "description": "Parent age at child's birth outside biological limits"},
+    "max_age_hard": {"severity": "hard", "description": "Age exceeds biological maximum (115 years)"},
+    "participant_not_alive": {"severity": "hard", "description": "Living-required participant (e.g. groom, bride, godparent, witness) was unborn or already deceased"},
+    "baptism_before_birth": {"severity": "soft", "description": "Baptism date precedes birth date (possible scribe error)"},
+    "burial_before_death": {"severity": "soft", "description": "Burial date precedes death date (possible scribe error)"},
+    "parent_age_soft": {"severity": "soft", "description": "Parent age at child's birth unusual (outside soft bounds)"},
+    "marriage_age_soft": {"severity": "soft", "description": "Spouse age at marriage unusually young"},
+    "participant_min_age_soft": {"severity": "soft", "description": "Witness/godparent unusually young for role"},
+    "max_age_soft": {"severity": "soft", "description": "Lifespan exceeds 100 years"},
+    "jurisdiction_mismatch": {"severity": "soft", "description": "Record parish/civil registry does not match place jurisdiction for the event year"},
+    "geographic_jump": {"severity": "soft", "description": "Consecutive dated events for the same person jump an unusual distance in a short time"},
+    "historical_regime_mismatch": {"severity": "soft", "description": "Event kind or calendar conflicts with regional historical registry dates"},
+    "search_window_inferred": {"severity": "info", "description": "Inferred birth/death search window from temporal graph propagation"},
+    "missing_jurisdiction_data": {"severity": "info", "description": "Place has no jurisdiction record covering the event year"}
+  }
+}

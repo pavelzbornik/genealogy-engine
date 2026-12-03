@@ -1,0 +1,631 @@
+"""Declarative ontology & temporal constraint reasoner for genealogy-engine.
+
+Implements three deterministic reasoning layers over SQLite:
+  1. Temporal interval propagation (CSP fixpoint over birth/death bounds with explanation chains).
+  2. Role, sex, causality, and graph structure semantics (cycles, >2 bio parents, alive-at-event).
+  3. Jurisdictional and geographic plausibility (parish/commune bounds, haversine jumps, CZ/FR historical regimes).
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import math
+import sqlite3
+from collections import defaultdict
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from .calendars import fold_ascii
+from .ontology import Ontology, load_ontology
+
+INF = 100000
+
+
+@dataclass
+class Finding:
+    severity: str   # "hard" | "soft" | "info"
+    rule_id: str
+    entity_ids: List[str]
+    message: str
+    explanation_chain: List[str] = field(default_factory=list)
+    exception_id: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "severity": self.severity,
+            "rule_id": self.rule_id,
+            "entity_ids": sorted(self.entity_ids),
+            "message": self.message,
+            "explanation_chain": self.explanation_chain,
+            "exception_id": self.exception_id,
+        }
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    return 2.0 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
+def _iso_date(iso: Optional[str]) -> Optional[datetime.date]:
+    if not iso or len(iso) != 10:
+        return None
+    try:
+        return datetime.date.fromisoformat(iso)
+    except ValueError:
+        return None
+
+
+def _load_exceptions(con: sqlite3.Connection) -> Dict[Tuple[str, Tuple[str, ...]], str]:
+    exc: Dict[Tuple[str, Tuple[str, ...]], str] = {}
+    for row in con.execute("SELECT id, rule_id, entity_ids_json FROM exceptions"):
+        eids = tuple(sorted(json.loads(row["entity_ids_json"] or "[]")))
+        exc[(row["rule_id"], eids)] = row["id"]
+    return exc
+
+
+def run_reasoner(
+    con: sqlite3.Connection,
+    ont: Optional[Ontology] = None,
+    write_results: bool = True,
+    only_main_component: bool = False,
+) -> Dict[str, Any]:
+    """Run all three reasoning layers against `con`.
+
+    When `write_results` is True, persists inferred search windows into `person_computed`
+    and findings into `reasoner_findings`.
+    """
+    proj_row = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
+    proj = json.loads(proj_row[0]) if proj_row else {}
+    if ont is None:
+        ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
+
+    lc = ont.constraints.get("lifespan", {})
+    gc = ont.constraints.get("geography", {})
+    max_age_hard = int(lc.get("max_age_hard", 115))
+    max_age_soft = int(lc.get("max_age_soft", 100))
+    m_min_h, m_min_s = int(lc.get("mother_age_min_hard", 12)), int(lc.get("mother_age_min_soft", 14))
+    m_max_h, m_max_s = int(lc.get("mother_age_max_hard", 55)), int(lc.get("mother_age_max_soft", 50))
+    f_min_h, f_min_s = int(lc.get("father_age_min_hard", 13)), int(lc.get("father_age_min_soft", 15))
+    f_max_h, f_max_s = int(lc.get("father_age_max_hard", 85)), int(lc.get("father_age_max_soft", 75))
+    f_post_yr = int(lc.get("father_posthumous_max_years", 1))
+    f_post_days = int(lc.get("father_posthumous_max_days", 294))
+    jump_mo_km = float(gc.get("max_same_month_jump_km_soft", 80))
+    jump_yr_km = float(gc.get("max_same_year_jump_km_soft", 250))
+
+    exceptions = _load_exceptions(con)
+    findings: List[Finding] = []
+
+    def add_finding(rule_id: str, entity_ids: List[str], message: str, chain: Optional[List[str]] = None) -> None:
+        sev = ont.rule_severity(rule_id)
+        key = (rule_id, tuple(sorted(set(entity_ids))))
+        exc_id = exceptions.get(key) if sev == "soft" else None
+        findings.append(Finding(sev, rule_id, sorted(set(entity_ids)), message, chain or [], exc_id))
+
+    # Load persons & scope
+    persons: Dict[str, Dict[str, Any]] = {}
+    scope_ids: Set[str] = set()
+    for row in con.execute("""
+        SELECT p.id, p.full_name, p.sex,
+               COALESCE(pc.in_main_component, 0) AS in_main,
+               pc.birth_year, pc.birth_date, pc.death_year, pc.death_date
+        FROM persons p
+        LEFT JOIN person_computed pc ON pc.person_id = p.id
+    """):
+        d = dict(row)
+        persons[d["id"]] = d
+        if not only_main_component or d["in_main"]:
+            scope_ids.add(d["id"])
+
+    # Load accepted relationships
+    bio_fathers: Dict[str, List[str]] = defaultdict(list)
+    bio_mothers: Dict[str, List[str]] = defaultdict(list)
+    all_parents: Dict[str, List[str]] = defaultdict(list)
+
+    for row in con.execute(
+        "SELECT id, kind, from_person_id, to_person_id, role FROM relationships WHERE status='accepted'"
+    ):
+        a, b, kind, role = row["from_person_id"], row["to_person_id"], row["kind"], row["role"]
+        if a not in persons or b not in persons:
+            continue
+        if kind == "parent_child":
+            all_parents[b].append(a)
+            if role == "father":
+                bio_fathers[b].append(a)
+                if persons[a]["sex"] == "F":
+                    add_finding("role_sex_mismatch", [a, b],
+                                f"{persons[a]['full_name']} ({a}) has sex=F but role=father of {persons[b]['full_name']} ({b})")
+            elif role == "mother":
+                bio_mothers[b].append(a)
+                if persons[a]["sex"] == "M":
+                    add_finding("role_sex_mismatch", [a, b],
+                                f"{persons[a]['full_name']} ({a}) has sex=M but role=mother of {persons[b]['full_name']} ({b})")
+
+    # ---- Layer 2A: Graph cycles & biological parent cardinality ----
+    color: Dict[str, int] = {}
+    for start in sorted(all_parents.keys()):
+        if start in color:
+            continue
+        stack = [(start, iter(all_parents.get(start, [])))]
+        path: List[str] = [start]
+        color[start] = 1
+        while stack:
+            node, it = stack[-1]
+            nxt = next(it, None)
+            if nxt is None:
+                color[node] = 2
+                stack.pop()
+                path.pop()
+            elif color.get(nxt) == 1:
+                cyc = path[path.index(nxt):] + [nxt]
+                add_finding("cycle_ancestor", cyc, f"Ancestor cycle detected: {' -> '.join(cyc)}", cyc)
+            elif nxt not in color:
+                color[nxt] = 1
+                path.append(nxt)
+                stack.append((nxt, iter(all_parents.get(nxt, []))))
+
+    for child_id in sorted(scope_ids):
+        if len(bio_fathers.get(child_id, [])) > 1:
+            add_finding(
+                "too_many_biological_parents",
+                [child_id] + bio_fathers[child_id],
+                f"{persons[child_id]['full_name']} ({child_id}) has {len(bio_fathers[child_id])} biological fathers",
+            )
+        if len(bio_mothers.get(child_id, [])) > 1:
+            add_finding(
+                "too_many_biological_parents",
+                [child_id] + bio_mothers[child_id],
+                f"{persons[child_id]['full_name']} ({child_id}) has {len(bio_mothers[child_id])} biological mothers",
+            )
+
+    # Load accepted events & participants
+    events_by_id: Dict[str, Dict[str, Any]] = {}
+    for row in con.execute("""
+        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision,
+               e.orig_calendar, e.orig_date, e.place_id, e.address_id, e.detail
+        FROM events e
+        WHERE e.status = 'accepted'
+    """):
+        events_by_id[row["id"]] = dict(row)
+
+    ev_parts: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    parts_by_person: Dict[str, List[Tuple[Dict[str, Any], str]]] = defaultdict(list)
+    for row in con.execute("SELECT event_id, person_id, role FROM event_participants"):
+        eid, pid, role = row["event_id"], row["person_id"], row["role"]
+        if eid in events_by_id and pid in persons:
+            ev_parts[eid].append({"person_id": pid, "role": role})
+            parts_by_person[pid].append((events_by_id[eid], role))
+
+    # The exact checks below compare plain years, so a year that only comes from a vague date
+    # ("asi 1694", "před 1740") would raise false hard findings. Vague dates still bound Layer 1.
+    firm = ("exact", "month", "year")
+    for pid, p in persons.items():
+        for side, kinds in (("birth", ("birth", "baptism")), ("death", ("death", "burial"))):
+            if p[side + "_year"] is None:
+                continue
+            if not any(
+                r == "principal" and e["kind"] in kinds and e["precision"] in firm and e["year"] == p[side + "_year"]
+                for e, r in parts_by_person.get(pid, [])
+            ):
+                p[side + "_year"] = None
+                p[side + "_date"] = None
+
+    # ---- Layer 2B: Role sex consistency, event ordering, participant age/alive ----
+    for eid, ev in events_by_id.items():
+        for part in ev_parts.get(eid, []):
+            pid, role = part["person_id"], part["role"]
+            if pid not in scope_ids:
+                continue
+            r_spec = ont.participant_roles.get(role, {})
+            exp_sex = r_spec.get("expected_sex")
+            if exp_sex and persons[pid]["sex"] in ("M", "F") and persons[pid]["sex"] != exp_sex:
+                add_finding(
+                    "role_sex_mismatch",
+                    [pid, eid],
+                    f"{persons[pid]['full_name']} ({pid}) has sex={persons[pid]['sex']} in event {eid} ({ev['kind']}) as {role}",
+                )
+
+    # Exact vital checks per person
+    for pid in sorted(scope_ids):
+        p = persons[pid]
+        ev_list = parts_by_person.get(pid, [])
+        births = [e for e, r in ev_list if r == "principal" and e["kind"] == "birth"]
+        baptisms = [e for e, r in ev_list if r == "principal" and e["kind"] == "baptism"]
+        deaths = [e for e, r in ev_list if r == "principal" and e["kind"] == "death"]
+        burials = [e for e, r in ev_list if r == "principal" and e["kind"] == "burial"]
+
+        b_yr, d_yr = p["birth_year"], p["death_year"]
+        b_dt, d_dt = _iso_date(p["birth_date"]), _iso_date(p["death_date"])
+
+        if b_dt and d_dt and d_dt < b_dt:
+            add_finding("death_before_birth", [pid],
+                        f"{p['full_name']} ({pid}): death {d_dt} precedes birth {b_dt}")
+        elif b_yr is not None and d_yr is not None and d_yr < b_yr:
+            add_finding("death_before_birth", [pid],
+                        f"{p['full_name']} ({pid}): death year {d_yr} precedes birth year {b_yr}")
+
+        if b_yr is not None and d_yr is not None:
+            age = d_yr - b_yr
+            if age > max_age_hard:
+                add_finding("max_age_hard", [pid], f"{p['full_name']} ({pid}): age {age} exceeds {max_age_hard}")
+            elif age > max_age_soft:
+                add_finding("max_age_soft", [pid], f"{p['full_name']} ({pid}): age {age} exceeds {max_age_soft}")
+
+        for b in births:
+            bd = _iso_date(b["date_iso"])
+            for bp in baptisms:
+                bpd = _iso_date(bp["date_iso"])
+                if bd and bpd and bpd < bd:
+                    add_finding("baptism_before_birth", [pid, b["id"], bp["id"]],
+                                f"{p['full_name']} ({pid}): baptism {bpd} precedes birth {bd}")
+        for d in deaths:
+            dd = _iso_date(d["date_iso"])
+            for bu in burials:
+                bud = _iso_date(bu["date_iso"])
+                if dd and bud and bud < dd:
+                    add_finding("burial_before_death", [pid, d["id"], bu["id"]],
+                                f"{p['full_name']} ({pid}): burial {bud} precedes death {dd}")
+
+        # Participant alive & age at non-vital/marriage events
+        for ev, role in ev_list:
+            if ev["kind"] in ("birth", "baptism", "death", "burial") and role == "principal":
+                continue
+            ey = ev["year"]
+            if ey is None or ev["precision"] not in ("exact", "month", "year"):
+                continue
+            r_spec = ont.participant_roles.get(role, {})
+            if r_spec.get("must_be_alive"):
+                if b_yr is not None and ey < b_yr:
+                    add_finding("participant_not_alive", [pid, ev["id"]],
+                                f"{p['full_name']} ({pid}) as {role} in {ev['kind']} ({ey}) before birth ({b_yr})")
+                if d_yr is not None and ey > d_yr:
+                    add_finding("participant_not_alive", [pid, ev["id"]],
+                                f"{p['full_name']} ({pid}) as {role} in {ev['kind']} ({ey}) after death ({d_yr})")
+                if b_yr is not None and ey >= b_yr:
+                    age_at = ey - b_yr
+                    min_h = r_spec.get("min_age_hard")
+                    min_s = r_spec.get("min_age_soft")
+                    if min_h is not None and age_at < min_h:
+                        add_finding("participant_not_alive", [pid, ev["id"]],
+                                    f"{p['full_name']} ({pid}) age {age_at} as {role} in {ev['kind']} ({ey}) < {min_h}")
+                    elif min_s is not None and age_at < min_s:
+                        rule = "marriage_age_soft" if role in ("groom", "bride") else "participant_min_age_soft"
+                        add_finding(rule, [pid, ev["id"]],
+                                    f"{p['full_name']} ({pid}) age {age_at} as {role} in {ev['kind']} ({ey}) < {min_s}")
+
+    # Direct parent-child chronological checks
+    for child_id in sorted(scope_ids):
+        ch = persons[child_id]
+        cy, cdt = ch["birth_year"], _iso_date(ch["birth_date"])
+        if cy is None:
+            continue
+        for mom_id in bio_mothers.get(child_id, []):
+            m = persons[mom_id]
+            my, mdy, mddt = m["birth_year"], m["death_year"], _iso_date(m["death_date"])
+            if my is not None:
+                age = cy - my
+                if age < m_min_h or age > m_max_h:
+                    add_finding("parent_age_hard", [mom_id, child_id],
+                                f"Mother {m['full_name']} ({mom_id}) age {age} at birth of {ch['full_name']} ({child_id})")
+                elif age < m_min_s or age > m_max_s:
+                    add_finding("parent_age_soft", [mom_id, child_id],
+                                f"Mother {m['full_name']} ({mom_id}) age {age} at birth of {ch['full_name']} ({child_id})")
+            if cdt and mddt and cdt > mddt:
+                add_finding("child_after_mother_death", [mom_id, child_id],
+                            f"{ch['full_name']} ({child_id}) born {cdt} after mother's death {mddt}")
+            elif mdy is not None and cy > mdy:
+                add_finding("child_after_mother_death", [mom_id, child_id],
+                            f"{ch['full_name']} ({child_id}) born {cy} after mother's death {mdy}")
+
+        for dad_id in bio_fathers.get(child_id, []):
+            f = persons[dad_id]
+            fy, fdy, fddt = f["birth_year"], f["death_year"], _iso_date(f["death_date"])
+            if fy is not None:
+                age = cy - fy
+                if age < f_min_h or age > f_max_h:
+                    add_finding("parent_age_hard", [dad_id, child_id],
+                                f"Father {f['full_name']} ({dad_id}) age {age} at birth of {ch['full_name']} ({child_id})")
+                elif age < f_min_s or age > f_max_s:
+                    add_finding("parent_age_soft", [dad_id, child_id],
+                                f"Father {f['full_name']} ({dad_id}) age {age} at birth of {ch['full_name']} ({child_id})")
+            if cdt and fddt and (cdt - fddt).days > f_post_days:
+                add_finding("child_after_father_death", [dad_id, child_id],
+                            f"{ch['full_name']} ({child_id}) born {cdt} > {f_post_days}d after father's death {fddt}")
+            elif fdy is not None and cy > fdy + f_post_yr:
+                add_finding("child_after_father_death", [dad_id, child_id],
+                            f"{ch['full_name']} ({child_id}) born {cy} > {f_post_yr}y after father's death {fdy}")
+
+    # ---- Layer 1: Temporal Interval Propagation (CSP fixpoint) ----
+    b_min: Dict[str, int] = {pid: -INF for pid in persons}
+    b_max: Dict[str, int] = {pid: INF for pid in persons}
+    d_min: Dict[str, int] = {pid: -INF for pid in persons}
+    d_max: Dict[str, int] = {pid: INF for pid in persons}
+    b_min_why: Dict[str, str] = {}
+    b_max_why: Dict[str, str] = {}
+    d_min_why: Dict[str, str] = {}
+    d_max_why: Dict[str, str] = {}
+
+    def tighten_min(arr: Dict[str, int], why_map: Dict[str, str], pid: str, val: int, why: str) -> bool:
+        if val > arr[pid]:
+            arr[pid] = val
+            why_map[pid] = why
+            return True
+        return False
+
+    def tighten_max(arr: Dict[str, int], why_map: Dict[str, str], pid: str, val: int, why: str) -> bool:
+        if val < arr[pid]:
+            arr[pid] = val
+            why_map[pid] = why
+            return True
+        return False
+
+    # Seed from accepted events
+    for pid, ev_list in parts_by_person.items():
+        for ev, role in ev_list:
+            y = ev["year"]
+            if y is None:
+                continue
+            prec = ev["precision"]
+            k = ev["kind"]
+            if role == "principal" and k == "birth":
+                if prec in ("exact", "month", "year"):
+                    tighten_min(b_min, b_min_why, pid, y, f"birth={y} ({ev['id']})")
+                    tighten_max(b_max, b_max_why, pid, y, f"birth={y} ({ev['id']})")
+                elif prec == "before":
+                    tighten_max(b_max, b_max_why, pid, y, f"birth before {y} ({ev['id']})")
+                elif prec == "after":
+                    tighten_min(b_min, b_min_why, pid, y, f"birth after {y} ({ev['id']})")
+                elif prec == "range" and ev.get("year_end"):
+                    tighten_min(b_min, b_min_why, pid, y, f"birth>={y} ({ev['id']})")
+                    tighten_max(b_max, b_max_why, pid, int(ev["year_end"]), f"birth<={ev['year_end']} ({ev['id']})")
+                elif prec == "approx":
+                    tighten_min(b_min, b_min_why, pid, y - 10, f"birth~{y} ({ev['id']})")
+                    tighten_max(b_max, b_max_why, pid, y + 10, f"birth~{y} ({ev['id']})")
+            elif role == "principal" and k == "baptism" and prec in ("exact", "month", "year"):
+                tighten_max(b_max, b_max_why, pid, y, f"baptism={y} ({ev['id']})")
+                tighten_min(d_min, d_min_why, pid, y, f"alive at baptism={y} ({ev['id']})")
+            elif role == "principal" and k == "baptism" and prec in ("before", "range"):
+                y_hi = int(ev["year_end"]) if prec == "range" and ev.get("year_end") else y
+                tighten_max(b_max, b_max_why, pid, y_hi, f"baptism<={y_hi} ({ev['id']})")
+            elif role == "principal" and k == "death":
+                if prec in ("exact", "month", "year"):
+                    tighten_min(d_min, d_min_why, pid, y, f"death={y} ({ev['id']})")
+                    tighten_max(d_max, d_max_why, pid, y, f"death={y} ({ev['id']})")
+                elif prec == "before":
+                    tighten_max(d_max, d_max_why, pid, y, f"death before {y} ({ev['id']})")
+                elif prec == "after":
+                    tighten_min(d_min, d_min_why, pid, y, f"death after {y} ({ev['id']})")
+                elif prec == "range" and ev.get("year_end"):
+                    tighten_min(d_min, d_min_why, pid, y, f"death>={y} ({ev['id']})")
+                    tighten_max(d_max, d_max_why, pid, int(ev["year_end"]), f"death<={ev['year_end']} ({ev['id']})")
+                elif prec == "approx":
+                    tighten_min(d_min, d_min_why, pid, y - 10, f"death~{y} ({ev['id']})")
+                    tighten_max(d_max, d_max_why, pid, y + 10, f"death~{y} ({ev['id']})")
+            elif role == "principal" and k == "burial" and prec in ("exact", "month", "year"):
+                tighten_max(d_max, d_max_why, pid, y, f"burial={y} ({ev['id']})")
+            elif role == "principal" and k == "burial" and prec in ("before", "range", "approx"):
+                y_hi = (int(ev["year_end"]) if prec == "range" and ev.get("year_end")
+                        else y + 10 if prec == "approx" else y)
+                tighten_max(d_max, d_max_why, pid, y_hi, f"burial<={y_hi} ({ev['id']})")
+            elif prec in ("exact", "month", "year"):
+                r_spec = ont.participant_roles.get(role, {})
+                if r_spec.get("must_be_alive"):
+                    min_h = int(r_spec.get("min_age_hard", 0))
+                    tighten_max(b_max, b_max_why, pid, y - min_h, f"{role} in {k} ({y})")
+                    tighten_min(d_min, d_min_why, pid, y, f"alive as {role} in {k} ({y})")
+
+    # Propagate inequalities to fixpoint (bounded iterations so cycles can't loop forever)
+    for _ in range(20):
+        changed = False
+        for pid in persons:
+            if b_min[pid] > -INF:
+                changed |= tighten_min(d_min, d_min_why, pid, b_min[pid], f"death >= {b_min_why.get(pid, 'birth')}")
+            if d_max[pid] < INF:
+                changed |= tighten_max(b_max, b_max_why, pid, d_max[pid], f"birth <= {d_max_why.get(pid, 'death')}")
+            if b_max[pid] < INF:
+                changed |= tighten_max(d_max, d_max_why, pid, b_max[pid] + max_age_hard,
+                                       f"max_age({max_age_hard}) + {b_max_why.get(pid, 'birth')}")
+            if d_min[pid] > -INF:
+                changed |= tighten_min(b_min, b_min_why, pid, d_min[pid] - max_age_hard,
+                                       f"{d_min_why.get(pid, 'death')} - max_age({max_age_hard})")
+
+        for child_id, moms in bio_mothers.items():
+            for m in moms:
+                if b_min[m] > -INF:
+                    changed |= tighten_min(b_min, b_min_why, child_id, b_min[m] + m_min_h,
+                                           f"mother {m} birth>={b_min[m]} + {m_min_h}")
+                if b_max[m] < INF:
+                    changed |= tighten_max(b_max, b_max_why, child_id, b_max[m] + m_max_h,
+                                           f"mother {m} birth<={b_max[m]} + {m_max_h}")
+                if d_max[m] < INF:
+                    changed |= tighten_max(b_max, b_max_why, child_id, d_max[m],
+                                           f"mother {m} death<={d_max[m]}")
+                if b_max[child_id] < INF:
+                    changed |= tighten_max(b_max, b_max_why, m, b_max[child_id] - m_min_h,
+                                           f"child {child_id} birth<={b_max[child_id]} - {m_min_h}")
+                if b_min[child_id] > -INF:
+                    changed |= tighten_min(b_min, b_min_why, m, b_min[child_id] - m_max_h,
+                                           f"child {child_id} birth>={b_min[child_id]} - {m_max_h}")
+                    changed |= tighten_min(d_min, d_min_why, m, b_min[child_id],
+                                           f"alive at child {child_id} birth>={b_min[child_id]}")
+
+        for child_id, dads in bio_fathers.items():
+            for f in dads:
+                if b_min[f] > -INF:
+                    changed |= tighten_min(b_min, b_min_why, child_id, b_min[f] + f_min_h,
+                                           f"father {f} birth>={b_min[f]} + {f_min_h}")
+                if b_max[f] < INF:
+                    changed |= tighten_max(b_max, b_max_why, child_id, b_max[f] + f_max_h,
+                                           f"father {f} birth<={b_max[f]} + {f_max_h}")
+                if d_max[f] < INF:
+                    changed |= tighten_max(b_max, b_max_why, child_id, d_max[f] + f_post_yr,
+                                           f"father {f} death<={d_max[f]} + {f_post_yr}")
+                if b_max[child_id] < INF:
+                    changed |= tighten_max(b_max, b_max_why, f, b_max[child_id] - f_min_h,
+                                           f"child {child_id} birth<={b_max[child_id]} - {f_min_h}")
+                if b_min[child_id] > -INF:
+                    changed |= tighten_min(b_min, b_min_why, f, b_min[child_id] - f_max_h,
+                                           f"child {child_id} birth>={b_min[child_id]} - {f_max_h}")
+                    changed |= tighten_min(d_min, d_min_why, f, b_min[child_id] - f_post_yr,
+                                           f"father alive by child {child_id} birth>={b_min[child_id]} - {f_post_yr}")
+        if not changed:
+            break
+
+    inferred_windows: Dict[str, Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = {}
+    for pid in sorted(scope_ids):
+        p = persons[pid]
+        if b_min[pid] > b_max[pid]:
+            add_finding(
+                "lifespan_interval_unsat",
+                [pid],
+                f"{p['full_name']} ({pid}): impossible birth interval [{b_min[pid]}..{b_max[pid]}]",
+                [f"min={b_min[pid]}: {b_min_why.get(pid, '')}", f"max={b_max[pid]}: {b_max_why.get(pid, '')}"],
+            )
+        elif d_min[pid] > d_max[pid]:
+            add_finding(
+                "lifespan_interval_unsat",
+                [pid],
+                f"{p['full_name']} ({pid}): impossible death interval [{d_min[pid]}..{d_max[pid]}]",
+                [f"min={d_min[pid]}: {d_min_why.get(pid, '')}", f"max={d_max[pid]}: {d_max_why.get(pid, '')}"],
+            )
+        eb_min = b_min[pid] if (b_min[pid] > -INF and b_min[pid] <= b_max[pid]) else None
+        eb_max = b_max[pid] if (b_max[pid] < INF and b_min[pid] <= b_max[pid]) else None
+        ed_min = d_min[pid] if (d_min[pid] > -INF and d_min[pid] <= d_max[pid]) else None
+        ed_max = d_max[pid] if (d_max[pid] < INF and d_min[pid] <= d_max[pid]) else None
+        inferred_windows[pid] = (eb_min, eb_max, ed_min, ed_max)
+
+    # ---- Layer 3: Jurisdictional, Geographic & Historical Regime Plausibility ----
+    places: Dict[str, Dict[str, Any]] = {}
+    for row in con.execute("SELECT id, name, country, lat, lon FROM places"):
+        places[row["id"]] = dict(row)
+
+    jurisdictions: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for row in con.execute("SELECT place_id, kind, name, from_year, to_year, volume_ids_json FROM place_jurisdictions"):
+        d = dict(row)
+        d["volume_ids"] = set(json.loads(d["volume_ids_json"] or "[]"))
+        jurisdictions[d["place_id"]].append(d)
+
+    rec_volume: Dict[str, Tuple[str, str]] = {}
+    for row in con.execute("""
+        SELECT r.id, r.volume_id, COALESCE(v.title, '') AS vol_title
+        FROM records r LEFT JOIN volumes v ON v.id = r.volume_id
+    """):
+        rec_volume[row["id"]] = (row["volume_id"], row["vol_title"])
+
+    ev_recs: Dict[str, List[str]] = defaultdict(list)
+    for row in con.execute("SELECT event_id, record_id FROM event_evidence WHERE record_id IS NOT NULL"):
+        ev_recs[row["event_id"]].append(row["record_id"])
+
+    # 3A: Jurisdiction + Historical regime checks on events
+    cz_hist = ont.adapters.get("cz", {}).get("historical_rules", {})
+    fr_hist = ont.adapters.get("fr", {}).get("historical_rules", {})
+    for eid, ev in events_by_id.items():
+        pl_id, yr = ev.get("place_id"), ev.get("year")
+        if pl_id and yr and pl_id in jurisdictions and ev["kind"] in ("birth", "baptism", "marriage", "banns", "death", "burial"):
+            matching_jurs = [
+                j for j in jurisdictions[pl_id]
+                if j["kind"] in ("parish", "civil_registry", "commune")
+                and (j["from_year"] is None or yr >= j["from_year"])
+                and (j["to_year"] is None or yr <= j["to_year"])
+            ]
+            if matching_jurs:
+                all_vids = set().union(*(j["volume_ids"] for j in matching_jurs))
+                all_names = [fold_ascii(j["name"]) for j in matching_jurs if j["name"]]
+                for rid in ev_recs.get(eid, []):
+                    vid, vtitle = rec_volume.get(rid, ("", ""))
+                    if vid and all_vids and vid not in all_vids:
+                        ftitle = fold_ascii(vtitle)
+                        if not any(nm and nm in ftitle for nm in all_names):
+                            add_finding(
+                                "jurisdiction_mismatch",
+                                [eid, pl_id, rid],
+                                f"Event {eid} ({yr}) in {places.get(pl_id, {}).get('name', pl_id)} cites volume {vid} ({vtitle}) not matching jurisdictions",
+                            )
+        # Historical calendar/regime checks
+        if ev.get("orig_calendar") == "republican":
+            dt = _iso_date(ev.get("date_iso"))
+            if dt and (dt < datetime.date(1792, 9, 22) or dt > datetime.date(1805, 12, 31)):
+                add_finding("historical_regime_mismatch", [eid],
+                            f"Event {eid} uses French Republican calendar outside 1792-09-22..1805-12-31 ({dt})")
+        if pl_id and pl_id in places and yr:
+            ctry = places[pl_id].get("country", "")
+            detail_f = fold_ascii(ev.get("detail") or "")
+            if ctry == "CZ" and ev["kind"] == "marriage" and "civil" in detail_f:
+                earliest = int(cz_hist.get("civil_marriage_earliest_year", 1870))
+                if yr < earliest:
+                    add_finding("historical_regime_mismatch", [eid, pl_id],
+                                f"Civil marriage in CZ before {earliest}: event {eid} ({yr})")
+            if ctry == "FR" and "etat civil" in detail_f and yr < 1792:
+                add_finding("historical_regime_mismatch", [eid, pl_id],
+                            f"French état civil cited before 1792: event {eid} ({yr})")
+
+    # 3B: Geographic jump plausibility per person
+    for pid in sorted(scope_ids):
+        ev_list = parts_by_person.get(pid, [])
+        has_migration = any(e["kind"] == "migration" for e, _ in ev_list)
+        dated_pts: List[Tuple[datetime.date, float, float, str, str]] = []
+        for ev, role in ev_list:
+            if role not in ("principal", "groom", "bride", "resident", "household_head"):
+                continue
+            dt = _iso_date(ev.get("date_iso"))
+            pl_id = ev.get("place_id")
+            if dt and pl_id and pl_id in places:
+                pl = places[pl_id]
+                if pl.get("lat") is not None and pl.get("lon") is not None:
+                    dated_pts.append((dt, float(pl["lat"]), float(pl["lon"]), pl["name"], ev["id"]))
+        dated_pts.sort(key=lambda x: x[0])
+        for a, b in zip(dated_pts, dated_pts[1:]):
+            days = (b[0] - a[0]).days
+            if days <= 0:
+                continue
+            km = _haversine_km(a[1], a[2], b[1], b[2])
+            if days <= 31 and km > jump_mo_km and not has_migration:
+                add_finding(
+                    "geographic_jump",
+                    [pid, a[4], b[4]],
+                    f"{persons[pid]['full_name']} ({pid}): {km:.0f} km jump in {days}d ({a[3]} {a[0]} -> {b[3]} {b[0]})",
+                )
+            elif days <= 365 and km > jump_yr_km and not has_migration:
+                add_finding(
+                    "geographic_jump",
+                    [pid, a[4], b[4]],
+                    f"{persons[pid]['full_name']} ({pid}): {km:.0f} km jump in {days}d ({a[3]} {a[0]} -> {b[3]} {b[0]})",
+                )
+
+    if write_results:
+        with con:
+            con.executemany(
+                """UPDATE person_computed
+                   SET est_birth_min=?, est_birth_max=?, est_death_min=?, est_death_max=?
+                   WHERE person_id=?""",
+                [(w[0], w[1], w[2], w[3], pid) for pid, w in inferred_windows.items()],
+            )
+            con.execute("DELETE FROM reasoner_findings")
+            con.executemany(
+                """INSERT INTO reasoner_findings(
+                    severity, rule_id, entity_ids_json, message, explanation_chain_json, exception_id
+                ) VALUES (?,?,?,?,?,?)""",
+                [
+                    (f.severity, f.rule_id, json.dumps(f.entity_ids, ensure_ascii=False),
+                     f.message, json.dumps(f.explanation_chain, ensure_ascii=False), f.exception_id)
+                    for f in findings
+                ],
+            )
+
+    active_hard = [f for f in findings if f.severity == "hard"]
+    active_soft = [f for f in findings if f.severity == "soft" and not f.exception_id]
+    suppressed_soft = [f for f in findings if f.severity == "soft" and f.exception_id]
+    info_list = [f for f in findings if f.severity == "info"]
+    return {
+        "hard_count": len(active_hard),
+        "soft_count": len(active_soft),
+        "suppressed_soft_count": len(suppressed_soft),
+        "info_count": len(info_list),
+        "hard": [f.to_dict() for f in active_hard],
+        "soft": [f.to_dict() for f in active_soft],
+        "suppressed_soft": [f.to_dict() for f in suppressed_soft],
+        "info": [f.to_dict() for f in info_list],
+    }

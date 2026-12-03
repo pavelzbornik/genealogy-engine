@@ -1,0 +1,211 @@
+"""Tests for French genealogy adapters (engine/adapters/fr/) and workspace scaffolding (engine init)."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.adapters.fr import (
+    build_image_url,
+    census_years,
+    diff_geneanet_gedcom,
+    format_diff_markdown,
+    francearchives_search_url,
+    generate_mairie_letter,
+    legal_access_status,
+    manifest_to_volume_entry,
+    match_td_entries,
+    memoire_des_hommes_url,
+    military_class_year,
+    normalize_fr_surname,
+    parse_francearchives_results,
+    parse_gedcom_file,
+    parse_manifest,
+    tables_decennales_windows,
+)
+from engine.core.audit import run_audit
+from engine.core.db import connect_db, default_db_path, sync_db
+from engine.core.scaffold import init_workspace
+from engine.core.writer import apply_record_bundle
+
+
+def test_iiif_v2_and_v3_manifest_parsing():
+    v2 = {
+        "@id": "https://archives.example.fr/iiif/reg42/manifest.json",
+        "label": "Lyon - Naissances 1850",
+        "attribution": "Archives du Rhone",
+        "sequences": [{
+            "canvases": [{
+                "label": "Vue 1",
+                "width": 2000,
+                "height": 3000,
+                "images": [{
+                    "resource": {
+                        "@id": "https://archives.example.fr/img/1/full/full/0/default.jpg",
+                        "service": {"@id": "https://archives.example.fr/img/1"},
+                    }
+                }],
+            }]
+        }],
+    }
+    m2 = parse_manifest(v2)
+    assert m2.api_version == 2
+    assert len(m2.canvases) == 1
+    assert build_image_url(m2.canvases[0].image_service_url, api_version=2) == (
+        "https://archives.example.fr/img/1/full/full/0/default.jpg"
+    )
+    vol = manifest_to_volume_entry(m2, "ad69_lyon_n_1850", archive="AD Rhone")
+    assert vol["scan_count"] == 1
+    assert vol["iiif_manifest_url"] == "https://archives.example.fr/iiif/reg42/manifest.json"
+
+    v3 = {
+        "id": "https://archives.example.fr/iiif3/reg99/manifest",
+        "label": {"fr": ["Bordeaux - Mariages An VII"]},
+        "items": [{
+            "label": {"fr": ["Page 1"]},
+            "items": [{
+                "items": [{
+                    "body": {
+                        "id": "https://archives.example.fr/iiif3/p1/full/max/0/default.jpg",
+                        "service": [{"id": "https://archives.example.fr/iiif3/p1", "type": "ImageService3"}],
+                    }
+                }]
+            }],
+        }],
+    }
+    m3 = parse_manifest(v3)
+    assert m3.api_version == 3
+    assert m3.title == "Bordeaux - Mariages An VII"
+    assert build_image_url(m3.canvases[0].image_service_url, size="full", api_version=3).endswith("/full/max/0/default.jpg")
+
+
+def test_tables_decennales_and_census_windows():
+    wins = tables_decennales_windows(1798, 1815)
+    labels = [w["label"] for w in wins]
+    assert "1792-1802 (An I-X)" in labels
+    assert "1802-1812" in labels
+    assert "1813-1822" in labels
+
+    # 1871 shifted to 1872, 1916 skipped
+    cy = census_years(1866, 1922)
+    assert 1871 not in cy and 1872 in cy
+    assert 1916 not in cy and 1921 in cy
+
+    assert normalize_fr_surname("de la Fontaine") == "fontaine"
+    assert normalize_fr_surname("D'Artagnan") == "artagnan"
+
+    rows = [
+        {"surname": "de la Fontaine", "given_name": "Jean Baptiste", "date": "14 Nivose An VII", "kind": "birth"},
+        {"surname": "Dupont", "given_name": "Marie", "date": "12 mai 1852", "kind": "marriage"},
+    ]
+    hits = match_td_entries(rows, surname="Fontaine", given_name="Jean", year_min=1798, year_max=1800)
+    assert len(hits) == 1
+    assert hits[0]["parsed_date"]["iso"] == "1799-01-03"
+    assert hits[0]["parsed_date"]["orig_calendar"] == "republican"
+
+
+def test_francearchives_and_military_class():
+    url = francearchives_search_url("Jean Dupont", departement="AD69", date_from=1880, date_to=1920)
+    assert "francearchives.gouv.fr" in url and "AD69" in url
+    mdh = memoire_des_hommes_url("Dupont", given_name="Jean", birth_year=1895, birth_dept="69")
+    assert "memoiredeshommes" in mdh and "1895" in mdh
+
+    mil = military_class_year(1896)
+    assert mil["classe"] == 1916
+    assert mil["ww1_eligible"] is True
+
+    parsed = parse_francearchives_results({
+        "results": [{"title": "Registre matricule 1916", "publisher": "AD Rhone", "url": "/fr/findingaid/123"}]
+    })
+    assert parsed[0]["url"] == "https://francearchives.gouv.fr/fr/findingaid/123"
+
+
+def test_mairie_access_rules_and_letter():
+    assert legal_access_status("death", 2020, reference_year=2026)["public_access"] is True
+    assert legal_access_status("birth", 1960, reference_year=2026)["public_access"] is False
+    assert legal_access_status("birth", 1940, reference_year=2026)["public_access"] is True
+
+    letter = generate_mairie_letter(
+        commune="Lyon",
+        departement="Rhone (69)",
+        kind="birth",
+        full_name="Jean Dupont",
+        date_text="14 Nivose An VII",
+        parents="Pierre Dupont et Marie Martin",
+        requester_name="Claire Martin",
+        reference_year=2026,
+    )
+    assert "1799-01-03" in letter["body"]
+    assert "Code du patrimoine" in letter["body"]
+    assert letter["access"]["public_access"] is True
+
+
+def test_scaffold_fr_workspace_and_geneanet_diff(tmp_path: Path):
+    ws = tmp_path / "famille-dupont"
+    res = init_workspace(
+        str(ws),
+        project_id="famille-dupont",
+        name="Famille Dupont",
+        locale="fr",
+        root_name="Jean Dupont",
+        root_sex="M",
+        root_birth_year=1890,
+    )
+    assert res["locale"] == "fr"
+    assert (ws / "project.json").is_file()
+    cfg = json.loads((ws / "project.json").read_text(encoding="utf-8"))
+    assert cfg["url_policy"]["ancestor_prefix"] == "/personne/"
+
+    # Verify audit passes cleanly on freshly scaffolded workspace
+    db_path = default_db_path(str(ws))
+    con = connect_db(db_path, read_only=True)
+    try:
+        rep = run_audit(con, root=str(ws), sections=["links", "graph"])
+        assert rep["summary"]["error"] == 0
+    finally:
+        con.close()
+
+    # Create a local Geneanet GEDCOM export with 1 matched person + 1 discrepancy + 1 new father candidate
+    ged = tmp_path / "geneanet_export.ged"
+    ged.write_text(
+        "\n".join([
+            "0 HEAD",
+            "1 CHAR UTF-8",
+            "0 @I10@ INDI",
+            "1 NAME Jean /Dupont/",
+            "1 SEX M",
+            "1 BIRT",
+            "2 DATE 14 MAY 1891",
+            "2 PLAC Lyon, Rhone, France",
+            "1 DEAT",
+            "2 DATE 1962",
+            "1 FAMC @F1@",
+            "0 @I11@ INDI",
+            "1 NAME Pierre /Dupont/",
+            "1 SEX M",
+            "1 BIRT",
+            "2 DATE @#DFRENCH R@ 14 NIVO 7",
+            "1 FAMS @F1@",
+            "0 @F1@ FAM",
+            "1 HUSB @I11@",
+            "1 CHIL @I10@",
+            "0 TRLR",
+        ]),
+        encoding="utf-8",
+    )
+    parsed = parse_gedcom_file(str(ged))
+    assert parsed["individuals"]["I11"]["birth"]["date"]["iso"] == "1799-01-03"
+
+    diff = diff_geneanet_gedcom(str(ged), db_path)
+    assert diff["matched_count"] == 1
+    assert len(diff["matched_discrepancies"]) == 1
+    assert diff["matched_discrepancies"][0]["discrepancies"][0]["geneanet"] == 1891
+    assert len(diff["matched_enrichments"]) == 1
+    assert len(diff["new_candidates"]) == 1
+    assert diff["new_candidates"][0]["name"] == "Pierre Dupont"
+    md = format_diff_markdown(diff)
+    assert "Pierre Dupont" in md

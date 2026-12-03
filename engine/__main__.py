@@ -1,0 +1,651 @@
+"""CLI entrypoint for genealogy-engine: `python -I -X utf8 -m engine <command> ...`."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sqlite3
+import sys
+from typing import List, Optional
+
+from .core.calendars import parse_date
+from .core.coverage import build_coverage, diff_coverage
+from .core.db import connect_db, default_db_path, fts_search, sync_db
+from .core.edits import correct_person_event, link_person_record, set_boxes, set_fs_id, upsert_registry
+from .core.merge import merge_person
+from .core.research import add_item, write_event, status as research_status
+from .core.export_gedcom import export_gedcom
+from .core.fs_bridge import export_fs_local_view, fs_id_duplicates
+from .core.ontology import load_ontology
+from .core.reasoner import run_reasoner
+from .core.storage import CanonicalStore, read_json
+from .core.writer import ValidationError, append_search_log, apply_record_bundle
+from .core.history import OUTCOMES
+from .core import audit as audit_mod
+from .core import reports
+from .core import web_check as web_check_mod
+from .upstream import check_upstream, read_baseline_tag
+
+
+def _configure_stdio() -> None:
+    for s in (sys.stdout, sys.stderr):
+        if hasattr(s, "reconfigure"):
+            s.reconfigure(encoding="utf-8", errors="replace")
+
+
+def _main(argv: Optional[List[str]] = None) -> int:
+    _configure_stdio()
+    parser = argparse.ArgumentParser(prog="python -m engine", description="genealogy-engine CLI")
+    parser.add_argument("--root", default=".", help="Workspace root directory containing project.json and data/")
+    parser.add_argument("--db", default=None, help="Override SQLite database path")
+
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    # sync
+    p_sync = sub.add_parser("sync", help="Incrementally sync canonical data files into SQLite")
+    p_sync.add_argument("--force", action="store_true", help="Force full rebuild of SQLite")
+
+    # check
+    p_check = sub.add_parser("check", help="Run ontology & graph reasoner checks")
+    p_check.add_argument("--main-only", action="store_true", help="Check only main family component")
+    p_check.add_argument("--json", dest="as_json", action="store_true", help="Emit full JSON report")
+    p_check.add_argument("--audit", action="store_true", help="Also run full quality audit checks")
+
+    # audit
+    p_audit = sub.add_parser("audit", help="Run read-only quality audit checks")
+    p_audit.add_argument(
+        "--section",
+        action="append",
+        choices=("all",) + audit_mod.AUDIT_SECTIONS,
+        help="Limit audit to one or more sections (default: all)",
+    )
+    p_audit.add_argument("--main-only", action="store_true", help="Scope person checks to main family component")
+    p_audit.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON report")
+    p_audit.add_argument("--strict", action="store_true", help="Return exit code 1 if any error-severity finding exists")
+    p_audit.add_argument("--no-sync", action="store_true", help="Inspect existing SQLite database without syncing")
+
+    # web-check
+    p_wchk = sub.add_parser("web-check", help="Crawl a live web server to detect broken internal URLs (and optionally compare against legacy)")
+    p_wchk.add_argument("base_url", help="Target base URL (e.g. http://127.0.0.1:4321/)")
+    p_wchk.add_argument("--compare", dest="legacy_url", default=None, help="Optional legacy base URL to compare 200 URLs against")
+    p_wchk.add_argument("--seed", action="append", default=None, help="Extra seed path(s) to crawl")
+    p_wchk.add_argument("--max-pages", type=int, default=2000, help="Maximum URLs to check (default 2000)")
+    p_wchk.add_argument("--concurrency", type=int, default=8, help="Parallel HTTP workers (default 8)")
+    p_wchk.add_argument("--insecure", action="store_true", help="Skip TLS certificate verification")
+    p_wchk.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON report")
+
+    # search
+    p_search = sub.add_parser("search", help="Diacritic-insensitive FTS5 search")
+    p_search.add_argument("query")
+    p_search.add_argument("--type", dest="entity_type", choices=["person", "record", "log", "story", "research"])
+    p_search.add_argument("-n", "--limit", type=int, default=20)
+
+    # record apply
+    p_rec = sub.add_parser("record", help="Record operations")
+    rec_sub = p_rec.add_subparsers(dest="rec_cmd", required=True)
+    p_apply = rec_sub.add_parser("apply", help="Validate and atomically apply a record bundle JSON")
+    p_apply.add_argument("bundle", help="Path to JSON bundle file")
+    p_apply.add_argument("--allow-homonym", action="store_true", help="Allow new person with same name/year as existing")
+
+    # log add
+    p_log = sub.add_parser("log", help="Research log operations")
+    log_sub = p_log.add_subparsers(dest="log_cmd", required=True)
+    p_log_add = log_sub.add_parser("add", help="Append a log entry from JSON file")
+    p_log_add.add_argument("entry", help="Path to JSON log entry file")
+    p_log_add.add_argument("--person", action="append", default=[], help="Person ID with optional :searched or :mentioned")
+    p_log_add.add_argument("--outcome", choices=sorted(OUTCOMES))
+    p_log_add.add_argument("--same-attempt")
+
+    p_research = sub.add_parser("research", help="Research evidence")
+    research_sub = p_research.add_subparsers(dest="research_cmd", required=True)
+    for name in ("add", "event"):
+        research_sub.add_parser(name).add_argument("entry", help="Path to JSON object")
+    p_fix = research_sub.add_parser("fix")
+    p_fix.add_argument("event_id")
+    p_fix.add_argument("entry", help="Path to JSON changes")
+    research_sub.add_parser("status").add_argument("--today", help="Reference date YYYY-MM-DD")
+
+    p_registry = sub.add_parser("registry", help="Edit volumes, places and documents")
+    registry_sub = p_registry.add_subparsers(dest="registry_cmd", required=True)
+    p_upsert = registry_sub.add_parser("upsert")
+    p_upsert.add_argument("kind", choices=("volumes", "places", "documents"))
+    p_upsert.add_argument("id")
+    p_upsert.add_argument("entry", help="JSON object with fields to add or change")
+
+    p_boxes = rec_sub.add_parser("boxes", help="Set record highlight boxes")
+    p_boxes.add_argument("id")
+    p_boxes.add_argument("entry", help="JSON object with boxes and optional note")
+
+    p_person = sub.add_parser("person", help="Edit an existing person")
+    person_sub = p_person.add_subparsers(dest="person_cmd", required=True)
+    p_person_fs = person_sub.add_parser("fs-id")
+    p_person_fs.add_argument("id")
+    p_person_fs.add_argument("fs_id", nargs="?", help="Omit to clear")
+    p_person_link = person_sub.add_parser("link-record")
+    p_person_link.add_argument("id")
+    p_person_link.add_argument("record_id")
+    p_person_event = person_sub.add_parser("correct-event")
+    p_person_event.add_argument("id")
+    p_person_event.add_argument("event_id")
+    p_person_event.add_argument("entry", help="JSON object with date and/or place_id")
+    p_person_merge = person_sub.add_parser("merge")
+    p_person_merge.add_argument("keep_id")
+    p_person_merge.add_argument("drop_id")
+    p_person_merge.add_argument("--reason", default="")
+    p_person_merge.add_argument("--dry-run", action="store_true")
+
+    # ontology describe
+    p_ont = sub.add_parser("ontology", help="Inspect declarative domain ontology")
+    ont_sub = p_ont.add_subparsers(dest="ont_cmd", required=True)
+    p_desc = ont_sub.add_parser("describe", help="Describe required roles and constraints for an event kind")
+    p_desc.add_argument("event_kind")
+
+    # date parse
+    p_date = sub.add_parser("date", help="Parse historical date (including French Republican calendar)")
+    p_date.add_argument("text")
+
+    # upstream check
+    p_up = sub.add_parser("upstream", help="Check upstream sarsonj/rodokmen-skill archive changes")
+    up_sub = p_up.add_subparsers(dest="up_cmd", required=True)
+    p_up_chk = up_sub.add_parser("check", help="Check for new watched reference/archive tool changes")
+    p_up_chk.add_argument("--since", default=None, help="Baseline tag (default from .upstream_archive_ref)")
+
+    # export gedcom
+    p_exp = sub.add_parser("export", help="Export tree to standard formats")
+    exp_sub = p_exp.add_subparsers(dest="exp_cmd", required=True)
+    p_ged = exp_sub.add_parser("gedcom", help="Export GEDCOM 5.5.1 with QUAY, PAGE, ASSO, and living redaction")
+    p_ged.add_argument("-o", "--out", default=None, help="Output .ged file path (default stdout)")
+    p_ged.add_argument("--all", dest="all_persons", action="store_true", help="Include persons outside main component")
+    p_ged.add_argument("--no-redact", action="store_true", help="Do not redact living persons")
+    p_ged.add_argument("--profile", choices=("web", "private", "full"))
+    p_ged.add_argument("--root", dest="ged_root", help="Export this person and their ancestors")
+    p_ged.add_argument("--house-in-place", action="store_true")
+    p_ged.add_argument("--bundle", choices=("zip", "dir"))
+    p_ged.add_argument("--full-res", action="store_true")
+    p_ged.add_argument("--overwrite", action="store_true")
+    p_pkg = exp_sub.add_parser("engine-package", help="Extract privacy-verified standalone genealogy-engine repository")
+    p_pkg.add_argument("target_dir", help="Destination directory for standalone repository")
+    p_pkg.add_argument("--overwrite", action="store_true")
+
+    # coverage (pokryti)
+    p_cov = sub.add_parser("coverage", help="Prioritized research worklist over connected family")
+    p_cov.add_argument("-n", "--limit", type=int, default=30, help="Max queue rows to return")
+    p_cov.add_argument("--out", default=None, help="Write full JSON snapshot to file")
+    p_cov.add_argument("--json", action="store_true", help="Print the complete JSON snapshot")
+    p_cov.add_argument("--snapshots", default=None, help="Glob for FamilySearch snapshots (relative to workspace root)")
+    p_cov.add_argument("operation", nargs="?", choices=["rozdil"], help="Compare against a previous snapshot")
+    p_cov.add_argument("snapshot", nargs="?", help="Previous JSON snapshot for rozdil")
+
+    # fs-local bridge
+    p_fs = sub.add_parser("fs-local", help="FamilySearch canonical local view and duplicate FS ID check")
+    p_fs.add_argument("--duplicates-only", action="store_true", help="Print only duplicate FS IDs")
+
+    # init (scaffold new canonical workspace)
+    p_init = sub.add_parser("init", help="Scaffold a new canonical family repository")
+    p_init.add_argument("target_dir", help="Target directory for the new workspace")
+    p_init.add_argument("--id", dest="project_id", required=True, help="Short project slug (e.g. famille-dupont)")
+    p_init.add_argument("--name", required=True, help="Display title of the family tree")
+    p_init.add_argument("--locale", choices=("cs", "fr", "en"), default="fr")
+    p_init.add_argument("--root-name", default="Probant", help="Root person full name")
+    p_init.add_argument("--root-sex", choices=("M", "F", "U"), default="U")
+    p_init.add_argument("--root-birth-year", type=int, default=None)
+    p_init.add_argument("--overwrite", action="store_true")
+
+    # fr (French genealogy adapters)
+    p_fr = sub.add_parser("fr", help="French archive adapters (IIIF, tables decennales, mairies, Geneanet GEDCOM diff)")
+    fr_sub = p_fr.add_subparsers(dest="fr_cmd", required=True)
+    p_fr_td = fr_sub.add_parser("td", help="List Tables decennales & 5-year census windows for a year range")
+    p_fr_td.add_argument("year_min", type=int)
+    p_fr_td.add_argument("year_max", type=int, nargs="?", default=None)
+    p_fr_mil = fr_sub.add_parser("military", help="Compute French military class and Memoire des hommes search URL")
+    p_fr_mil.add_argument("surname")
+    p_fr_mil.add_argument("birth_year", type=int)
+    p_fr_mil.add_argument("--given", default="")
+    p_fr_mil.add_argument("--dept", default=None)
+    p_fr_mairie = fr_sub.add_parser("mairie", help="Generate French mairie civil registry request letter")
+    p_fr_mairie.add_argument("--commune", required=True)
+    p_fr_mairie.add_argument("--departement", default="")
+    p_fr_mairie.add_argument("--kind", choices=("birth", "marriage", "death"), default="birth")
+    p_fr_mairie.add_argument("--name", dest="full_name", required=True)
+    p_fr_mairie.add_argument("--date", dest="date_text", required=True)
+    p_fr_mairie.add_argument("--parents", default="")
+    p_fr_mairie.add_argument("--spouse", default="")
+    p_fr_mairie.add_argument("--requester", default="")
+    p_fr_mairie.add_argument("--email", default="")
+    p_fr_mairie.add_argument("--json", dest="as_json", action="store_true")
+    p_fr_iiif = fr_sub.add_parser("iiif", help="Inspect or politely download canvases from an IIIF manifest")
+    p_fr_iiif.add_argument("manifest_url")
+    p_fr_iiif.add_argument("--volume-id", default=None, help="Emit canonical volumes.json entry for this volume ID")
+    p_fr_iiif.add_argument("--out", default=None, help="Download canvases into this directory")
+    p_fr_iiif.add_argument("--start", type=int, default=1)
+    p_fr_iiif.add_argument("--end", type=int, default=None)
+    p_fr_iiif.add_argument("--delay", type=float, default=3.0)
+    p_fr_ged = fr_sub.add_parser("geneanet-diff", help="Safely diff a local Geneanet GEDCOM export against engine.sqlite")
+    p_fr_ged.add_argument("gedcom_path")
+    p_fr_ged.add_argument("--surname", default=None)
+    p_fr_ged.add_argument("--tolerance", type=int, default=2)
+    p_fr_ged.add_argument("--json", dest="as_json", action="store_true")
+
+    # backfill (legacy_backfill -> complete)
+    p_bf = sub.add_parser("backfill", help="Inspect or apply deterministic text backfill for legacy_backfill records")
+    p_bf.add_argument("--apply", action="store_true", help="Write backfilled events & mark complete (default: dry-run)")
+    p_bf.add_argument("--limit", type=int, default=None, help="Limit number of records processed")
+    p_bf.add_argument("--kind", action="append", default=None, help="Filter by record kind (baptism, marriage, death, census, other)")
+    p_bf.add_argument("--no-reasoner", action="store_true", help="Skip post-apply reasoner rollback check")
+
+    p_report = sub.add_parser('report', help='Read-only reports')
+    report_sub = p_report.add_subparsers(dest='report_cmd', required=True)
+    for name in ('person', 'record', 'volume', 'log', 'place', 'line', 'missing', 'status', 'conflicts', 'missing-parents'):
+        p = report_sub.add_parser(name)
+        p.add_argument('--json', action='store_true')
+        p.add_argument('--no-sync', action='store_true')
+        if name == 'log':
+            p.add_argument('refs', nargs='*')
+            p.add_argument('--last', type=int)
+            p.add_argument('--full', action='store_true')
+        elif name in ('person', 'record', 'volume', 'place', 'line'):
+            p.add_argument('query')
+    p_sql = sub.add_parser('sql', help='Run a read-only SQL query')
+    p_sql.add_argument('query')
+    p_sql.add_argument('--json', action='store_true')
+    p_sql.add_argument('--no-sync', action='store_true')
+
+    args = parser.parse_args(argv)
+    root = os.path.abspath(args.root)
+    db_path = args.db or default_db_path(root)
+
+    if args.cmd in ('report', 'sql'):
+        try:
+            if not args.no_sync:
+                sync_db(root, db_path=db_path)
+            if args.cmd == 'sql':
+                result = reports.run_readonly_sql(db_path, args.query)
+            else:
+                con = connect_db(db_path, read_only=True)
+                try:
+                    functions = {'person': reports.person_report, 'record': reports.record_report,
+                                 'volume': reports.volume_report, 'place': reports.place_report,
+                                 'line': reports.line_report, 'missing': reports.missing_report,
+                                 'status': reports.status_report, 'conflicts': reports.date_conflicts_report,
+                                 'missing-parents': reports.missing_parents_report}
+                    if args.report_cmd == 'log':
+                        result = reports.log_report(con, args.refs, args.last, args.full)
+                    elif args.report_cmd in ('person', 'record', 'volume', 'place', 'line'):
+                        result = functions[args.report_cmd](con, args.query)
+                    else:
+                        result = functions[args.report_cmd](con)
+                finally:
+                    con.close()
+            print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else reports.format_report(result))
+            return 0
+        except (sqlite3.Error, ValueError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
+    if args.cmd == "sync":
+        res = sync_db(root, db_path=db_path, force=args.force)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "check":
+        sync_db(root, db_path=db_path)
+        con = connect_db(db_path, read_only=False)
+        try:
+            res = run_reasoner(con, write_results=True, only_main_component=args.main_only)
+            audit_res = audit_mod.run_audit(con, root, main_only=args.main_only) if args.audit else None
+        finally:
+            con.close()
+        if audit_res is not None:
+            res["audit"] = audit_res
+        if args.as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(
+                f"Reasoner: hard={res['hard_count']}, soft={res['soft_count']} "
+                f"(suppressed={res['suppressed_soft_count']}), info={res['info_count']}"
+            )
+            for f in res["hard"][:20]:
+                print(f"  [HARD:{f['rule_id']}] {f['message']}")
+                for step in f.get("explanation_chain") or []:
+                    print(f"      -> {step}")
+            for f in res["soft"][:20]:
+                print(f"  [SOFT:{f['rule_id']}] {f['message']}")
+            if audit_res is not None:
+                print(audit_mod.format_audit(audit_res))
+        has_audit_err = bool(audit_res and audit_res["summary"]["error"] > 0)
+        return 1 if (res["hard_count"] > 0 or has_audit_err) else 0
+
+    if args.cmd == "audit":
+        try:
+            if not args.no_sync:
+                sync_db(root, db_path=db_path)
+            con = connect_db(db_path, read_only=True)
+            try:
+                res = audit_mod.run_audit(con, root, sections=args.section, main_only=args.main_only)
+            finally:
+                con.close()
+        except (sqlite3.Error, ValueError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if args.as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(audit_mod.format_audit(res))
+        if args.strict:
+            return 1 if (res["summary"]["error"] > 0 or res["summary"]["warning"] > 0) else 0
+        return 1 if res["summary"]["error"] > 0 else 0
+
+    if args.cmd == "web-check":
+        if args.legacy_url:
+            res = web_check_mod.compare_sites(
+                args.base_url,
+                args.legacy_url,
+                seeds=args.seed,
+                max_pages=args.max_pages,
+                concurrency=args.concurrency,
+                insecure=args.insecure,
+            )
+            has_broken = (res["missing_on_new_count"] + res["new_broken_count"]) > 0
+        else:
+            res = web_check_mod.crawl_site(
+                args.base_url,
+                seeds=args.seed,
+                max_pages=args.max_pages,
+                concurrency=args.concurrency,
+                insecure=args.insecure,
+            )
+            has_broken = res["broken_count"] > 0
+        if args.as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(web_check_mod.format_web_check(res))
+        return 1 if has_broken else 0
+
+    if args.cmd == "search":
+        sync_db(root, db_path=db_path)
+        con = connect_db(db_path, read_only=True)
+        try:
+            hits = fts_search(con, args.query, entity_type=args.entity_type, limit=args.limit)
+        finally:
+            con.close()
+        print(json.dumps(hits, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "record" and args.rec_cmd == "apply":
+        bundle = read_json(args.bundle)
+        try:
+            res = apply_record_bundle(root, bundle, db_path=db_path, allow_homonym=args.allow_homonym)
+        except ValidationError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "log" and args.log_cmd == "add":
+        entry = read_json(args.entry)
+        persons = entry.get("persons") or []
+        if not isinstance(persons, list):
+            persons = [persons]
+        for value in args.person:
+            parts = value.rsplit(':', 1)
+            pid, role = (parts[0], parts[1]) if len(parts) == 2 and parts[1] in ('searched', 'mentioned') else (value, 'searched')
+            persons.append({'id': pid, 'role': role, 'how': 'id'})
+        entry['persons'] = persons
+        if args.outcome is not None:
+            entry['outcome'] = args.outcome
+        if args.same_attempt is not None:
+            entry['same_attempt'] = args.same_attempt
+        try:
+            res = append_search_log(root, entry, db_path=db_path)
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "research":
+        try:
+            if args.research_cmd == "status":
+                res = research_status(root, args.today)
+            elif args.research_cmd == "add":
+                res = add_item(root, read_json(args.entry), db_path=db_path)
+            else:
+                res = write_event(root, read_json(args.entry),
+                                  target=args.event_id if args.research_cmd == "fix" else None, db_path=db_path)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "registry" or (args.cmd == "record" and args.rec_cmd == "boxes"):
+        try:
+            data = read_json(args.entry)
+            if args.cmd == "registry":
+                res = upsert_registry(root, args.kind, args.id, data, db_path=db_path)
+            else:
+                if not isinstance(data, dict):
+                    raise ValueError("Expected an object with boxes")
+                res = set_boxes(root, args.id, data.get("boxes"), data.get("note", ""), db_path=db_path)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "person":
+        try:
+            if args.person_cmd == "fs-id":
+                res = set_fs_id(root, args.id, args.fs_id, db_path=db_path)
+            elif args.person_cmd == "link-record":
+                res = link_person_record(root, args.id, args.record_id, db_path=db_path)
+            elif args.person_cmd == "merge":
+                res = merge_person(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path)
+            else:
+                res = correct_person_event(root, args.id, args.event_id, read_json(args.entry), db_path=db_path)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "ontology" and args.ont_cmd == "describe":
+        store = CanonicalStore(root)
+        proj = store.load_project()
+        ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
+        print(json.dumps(ont.describe_event(args.event_kind), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "date":
+        print(json.dumps(parse_date(args.text), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "upstream" and args.up_cmd == "check":
+        since = args.since or read_baseline_tag(root)
+        res = check_upstream(since_tag=since)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "export" and args.exp_cmd == "engine-package":
+        from .extract import extract_engine_repo
+        res = extract_engine_repo(root, args.target_dir, overwrite=args.overwrite)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "export" and args.exp_cmd == "gedcom":
+        from .core.export_gedcom import export_gedcom_bundle
+        if args.no_redact and args.profile and args.profile != 'full':
+            parser.error('--no-redact conflicts with the selected profile')
+        if args.bundle and not args.out:
+            parser.error('--bundle requires --out')
+        sync_db(root, db_path=db_path)
+        con = connect_db(db_path, read_only=True)
+        try:
+            options = dict(only_main_component=not args.all_persons,
+                           privacy='full' if args.no_redact else args.profile,
+                           root_person_id=args.ged_root, house_in_place=args.house_in_place)
+            if args.bundle:
+                export_gedcom_bundle(con, args.out, root, bundle_mode=args.bundle,
+                                     full_res=args.full_res, overwrite=args.overwrite, **options)
+                print(f"Wrote GEDCOM bundle to {args.out}")
+                return 0
+            ged_text = export_gedcom(con, **options)
+        finally:
+            con.close()
+        if args.out:
+            os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+            with open(args.out, "w", encoding="utf-8", newline="\n") as f:
+                f.write(ged_text)
+            print(f"Wrote GEDCOM to {args.out} ({len(ged_text)} bytes)")
+        else:
+            print(ged_text, end="")
+        return 0
+
+    if args.cmd == "coverage":
+        if bool(args.operation) != bool(args.snapshot):
+            parser.error("coverage rozdil requires a snapshot path")
+        base_cov = None
+        if args.snapshot:
+            with open(args.snapshot, encoding="utf-8") as f:
+                base_cov = json.load(f)
+        if args.out and isinstance(base_cov, list):
+            parser.error("--out cannot be combined with a legacy list baseline")
+        sync_db(root, db_path=db_path)
+        con = connect_db(db_path, read_only=False)
+        try:
+            run_reasoner(con, write_results=True, only_main_component=True)
+            full_cov = build_coverage(con, limit=None, root=root, snapshots=args.snapshots,
+                                      legacy_before=base_cov if isinstance(base_cov, list) else None)
+        finally:
+            con.close()
+        if args.out:
+            os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+            with open(args.out, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(full_cov, f, ensure_ascii=False, indent=2)
+        if args.snapshot:
+            print(json.dumps(diff_coverage(base_cov, full_cov), ensure_ascii=False, indent=2))
+        else:
+            shown = dict(full_cov)
+            if not args.json:
+                shown["queue"] = full_cov["queue"][:args.limit]
+            print(json.dumps(shown, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "fs-local":
+        sync_db(root, db_path=db_path)
+        con = connect_db(db_path, read_only=True)
+        try:
+            if args.duplicates_only:
+                print(json.dumps(fs_id_duplicates(con), ensure_ascii=False, indent=2))
+            else:
+                view = export_fs_local_view(con)
+                print(json.dumps({"count": len(view), "duplicates": fs_id_duplicates(con)}, ensure_ascii=False, indent=2))
+        finally:
+            con.close()
+        return 0
+
+    if args.cmd == "init":
+        from .core.scaffold import init_workspace
+        res = init_workspace(
+            args.target_dir,
+            project_id=args.project_id,
+            name=args.name,
+            locale=args.locale,
+            root_name=args.root_name,
+            root_sex=args.root_sex,
+            root_birth_year=args.root_birth_year,
+            overwrite=args.overwrite,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "fr":
+        from .adapters import fr as fr_mod
+        if args.fr_cmd == "td":
+            hi = args.year_max if args.year_max is not None else args.year_min
+            print(json.dumps({
+                "tables_decennales": fr_mod.tables_decennales_windows(args.year_min, hi),
+                "census_years": fr_mod.census_years(args.year_min, hi),
+            }, ensure_ascii=False, indent=2))
+            return 0
+        if args.fr_cmd == "military":
+            info = fr_mod.military_class_year(args.birth_year)
+            info["memoire_des_hommes_url"] = fr_mod.memoire_des_hommes_url(
+                args.surname, given_name=args.given, birth_year=args.birth_year, birth_dept=args.dept
+            )
+            info["francearchives_url"] = fr_mod.francearchives_search_url(
+                f"{args.given} {args.surname}".strip(), departement=args.dept
+            )
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+            return 0
+        if args.fr_cmd == "mairie":
+            res = fr_mod.generate_mairie_letter(
+                commune=args.commune,
+                departement=args.departement,
+                kind=args.kind,
+                full_name=args.full_name,
+                date_text=args.date_text,
+                parents=args.parents,
+                spouse=args.spouse,
+                requester_name=args.requester,
+                requester_email=args.email,
+            )
+            if args.as_json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+            else:
+                print(res["body"], end="")
+            return 0
+        if args.fr_cmd == "iiif":
+            manifest = fr_mod.fetch_manifest(args.manifest_url)
+            out_obj = {
+                "title": manifest.title,
+                "api_version": manifest.api_version,
+                "canvas_count": len(manifest.canvases),
+            }
+            if args.volume_id:
+                out_obj["volume_entry"] = fr_mod.manifest_to_volume_entry(manifest, args.volume_id)
+            if args.out:
+                out_obj["downloaded"] = fr_mod.download_canvases(
+                    manifest, args.out, start=args.start, end=args.end, delay_sec=args.delay
+                )
+            print(json.dumps(out_obj, ensure_ascii=False, indent=2))
+            return 0
+        if args.fr_cmd == "geneanet-diff":
+            sync_db(root, db_path=db_path)
+            diff = fr_mod.diff_geneanet_gedcom(
+                args.gedcom_path, db_path, surname_filter=args.surname, year_tolerance=args.tolerance
+            )
+            if args.as_json:
+                print(json.dumps(diff, ensure_ascii=False, indent=2))
+            else:
+                print(fr_mod.format_diff_markdown(diff), end="")
+            return 0
+
+    if args.cmd == "backfill":
+        from .core.backfill import backfill_records
+        res = backfill_records(
+            root,
+            db_path=db_path,
+            dry_run=not args.apply,
+            limit=args.limit,
+            kinds=args.kind,
+            verify_reasoner=not args.no_reasoner,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    try:
+        return _main(argv)
+    except TimeoutError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    except KeyError as exc:
+        print('KeyError: ' + str(exc), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

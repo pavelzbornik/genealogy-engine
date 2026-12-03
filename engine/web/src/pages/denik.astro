@@ -1,0 +1,195 @@
+---
+import Base from '../layouts/Base.astro';
+import { withDb } from '../lib/db.ts';
+
+const totalCount = withDb((db) => {
+  const row = db.prepare('SELECT COUNT(*) AS c FROM search_log').get() as { c: number };
+  return Number(row?.c ?? 0);
+});
+---
+<Base title="Výzkumný deník" wide>
+  <h1>Výzkumný deník</h1>
+  <p class="lead">Kde jsme hledali, co jsme našli a které knihy už jsme prošli ({totalCount.toLocaleString('cs-CZ')} záznamů).</p>
+
+  <div id="denik-filtry">
+    <form>
+      <label>Osoba<input name="osoba" type="search" placeholder="Jméno osoby nebo klíčové slovo" /></label>
+      <label>Rod<select name="rod"><option value="">Všechny rody</option></select></label>
+      <label>Kniha<input name="kniha" type="search" placeholder="Název nebo ID knihy" /></label>
+      <fieldset>
+        <legend>Datum hledání</legend>
+        <div class="period">
+          <label>Od <input name="od" type="date" /></label>
+          <label>Do <input name="do" type="date" /></label>
+        </div>
+      </fieldset>
+      <label>Výsledek<select name="vysledek"><option value="">Všechny výsledky</option></select></label>
+      <div class="actions">
+        <button type="submit" class="apply">Zobrazit výsledky</button>
+        <button type="reset">Vymazat filtry</button>
+      </div>
+    </form>
+    <div class="status">
+      <span id="denik-pocet" role="status">Načítám deník…</span>
+    </div>
+    <section id="denik-vysledky" aria-label="Výsledky hledání"></section>
+    <p id="denik-prazdny" hidden>Žádná položka neodpovídá filtrům. <button type="button">Vymazat filtry</button></p>
+    <button id="denik-dalsi" type="button" hidden>Zobrazit další</button>
+    <template id="denik-polozka">
+      <article tabindex="-1">
+        <div class="meta"><time></time><span class="undated">Datum neuvedeno</span><span class="chip"></span><span class="groups"></span></div>
+        <h2></h2>
+        <p class="book"></p>
+        <p class="range"></p>
+        <details><summary>Celý záznam</summary><div class="note-body"></div></details>
+      </article>
+    </template>
+  </div>
+  <p id="denik-chyba" role="status" hidden>Filtry se nepodařilo načíst.</p>
+</Base>
+
+<script>
+  import { filterEntries, prepareEntries } from '../lib/denik-filters.js';
+
+  const filters = document.querySelector<HTMLElement>('#denik-filtry')!;
+  const form = filters.querySelector('form')!;
+  const familyField = form.querySelector<HTMLSelectElement>('[name="rod"]')!;
+  const outcomeField = form.querySelector<HTMLSelectElement>('[name="vysledek"]')!;
+  const results = document.querySelector<HTMLElement>('#denik-vysledky')!;
+  const count = document.querySelector<HTMLElement>('#denik-pocet')!;
+  const empty = document.querySelector<HTMLElement>('#denik-prazdny')!;
+  const more = document.querySelector<HTMLButtonElement>('#denik-dalsi')!;
+  const template = document.querySelector<HTMLTemplateElement>('#denik-polozka')!;
+  const dateFormat = new Intl.DateTimeFormat('cs', { dateStyle: 'medium', timeZone: 'UTC' });
+  const numberFormat = new Intl.NumberFormat('cs');
+  const pageSize = 30;
+
+  async function init() {
+    const response = await fetch('/denik-index.json');
+    if (!response.ok) throw new Error('Index deníku je nedostupný.');
+    const { entries, families, outcomes } = await response.json();
+    const prepared = prepareEntries(entries);
+    const familiesById = new Map<string, string>(families.map(({ id, name }: { id: string; name: string }) => [id, name]));
+    let matches = prepared;
+    let shown = 0;
+
+    for (const [id, name] of familiesById) familyField.add(new Option(name, id));
+    for (const [id, label] of Object.entries<string>(outcomes)) {
+      outcomeField.add(new Option(label[0].toLocaleUpperCase('cs') + label.slice(1), id));
+    }
+
+    function showMore(focus = false) {
+      const batch = document.createDocumentFragment();
+      for (const entry of matches.slice(shown, shown + pageSize)) {
+        const card = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+        card.id = entry.id;
+        const time = card.querySelector('time')!;
+        time.hidden = !entry.date;
+        if (entry.date) {
+          time.dateTime = entry.date;
+          try {
+            time.textContent = dateFormat.format(new Date(entry.date));
+          } catch {
+            time.textContent = entry.date;
+          }
+        }
+        card.querySelector<HTMLElement>('.undated')!.hidden = Boolean(entry.date);
+        const chip = card.querySelector<HTMLElement>('.chip')!;
+        chip.textContent = outcomes[entry.outcome] || entry.outcome;
+        chip.className = 'chip ' + (entry.outcome === 'found' ? 'st-doc' : entry.outcome === 'not_found' ? 'st-unk' : '');
+        card.querySelector('.groups')!.textContent = (entry.families || [])
+          .map((id: string) => familiesById.get(id))
+          .filter(Boolean)
+          .join(' · ');
+        card.querySelector('h2')!.textContent = entry.title;
+        const book = card.querySelector<HTMLElement>('.book')!;
+        book.textContent = entry.source;
+        book.hidden = !entry.source;
+        const range = card.querySelector<HTMLElement>('.range')!;
+        range.textContent = entry.range ? `Snímky: ${entry.range}` : '';
+        range.hidden = !entry.range;
+        card.querySelector('.note-body')!.textContent = entry.note;
+        batch.append(card);
+      }
+      const first = batch.firstElementChild as HTMLElement | null;
+      results.append(batch);
+      shown = results.childElementCount;
+      more.hidden = shown >= matches.length;
+      if (focus) first?.focus();
+    }
+
+    function apply() {
+      matches = filterEntries(prepared, Object.fromEntries(new FormData(form)) as any);
+      shown = 0;
+      results.replaceChildren();
+      const total = matches.length;
+      const noun = total === 1 ? 'výsledek' : total >= 2 && total <= 4 ? 'výsledky' : 'výsledků';
+      count.textContent = `${numberFormat.format(total)} ${noun}` + (total > 1 ? ' · nejnovější první' : '');
+      empty.hidden = total !== 0;
+      showMore();
+    }
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      apply();
+    });
+    form.addEventListener('reset', () => queueMicrotask(() => apply()));
+    empty.querySelector('button')!.addEventListener('click', () => {
+      form.reset();
+      form.querySelector('input')!.focus();
+    });
+    more.addEventListener('click', () => showMore(true));
+    apply();
+  }
+
+  init().catch(() => {
+    document.querySelector<HTMLElement>('#denik-chyba')!.hidden = false;
+  });
+</script>
+
+<style>
+  form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 1fr) minmax(0, 1fr);
+    gap: 12px 16px;
+    padding: 16px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+  label { display: grid; align-content: start; gap: 4px; }
+  label, legend { font-size: .9rem; font-weight: 600; }
+  fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
+  legend { padding: 0; }
+  input, select, button {
+    min-height: 42px;
+    min-width: 0;
+    padding: 7px 9px;
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid #b8aa98;
+    border-radius: 7px;
+    font: inherit;
+  }
+  input, select { width: 100%; font-weight: 400; }
+  button, summary { cursor: pointer; }
+  summary { color: var(--accent); font-size: .9rem; }
+  .apply { color: white; background: #805122; border-color: #805122; font-weight: 600; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; grid-column: 1 / -1; }
+  .period { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 4px; }
+  .period label { display: flex; align-items: center; }
+  .period input { font-size: .86rem; padding-inline: 4px; }
+  .status { display: flex; justify-content: space-between; gap: 12px; margin: 21px 0 8px; color: var(--muted); }
+  article { border-top: 1px solid var(--line); padding: 13px 0 14px; overflow-wrap: anywhere; }
+  article:last-child { border-bottom: 1px solid var(--line); }
+  article h2 { margin: 0; padding: 0; border: 0; font-size: 1.15rem; }
+  article p { margin: .35rem 0 0; }
+  article details { margin-top: 7px; }
+  .note-body { white-space: pre-wrap; font-size: .9rem; line-height: 1.5; margin-top: 6px; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; max-width: 82ch; }
+  .meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; color: var(--muted); font-size: .88rem; margin-bottom: 5px; }
+  .range { color: var(--muted); font-size: .9rem; }
+  #denik-dalsi { margin-top: 12px; }
+  #denik-prazdny { padding: 15px 0; border-block: 1px solid var(--line); }
+  @media (max-width: 830px) { form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 560px) { form { grid-template-columns: minmax(0, 1fr); padding: 12px; } }
+</style>

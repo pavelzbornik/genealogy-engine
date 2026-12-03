@@ -1,0 +1,168 @@
+---
+import Base from '../layouts/Base.astro';
+import FamilyMap from '../components/FamilyMap.astro';
+import { getProjectConfig, getStats } from '../lib/db.ts';
+import { getGenerationCoverage, getLineagesAndBranches, getMapData, listStories } from '../lib/views.ts';
+import { renderFanChartSvg } from '../lib/fanChart.ts';
+import { getDictionary } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const stats = getStats();
+const lineages = getLineagesAndBranches();
+const storiesAll = listStories();
+const storyBySlug = new Map(storiesAll.map((s) => [s.slug, s]));
+const coverage = getGenerationCoverage().filter((r) => r.gen >= 2 && r.gen <= 7);
+const mapData = getMapData();
+const { svg: fan } = renderFanChartSvg('web');
+
+const intro = cfg.site?.intro ?? {};
+const introParagraphs: string[] = intro.odstavce ?? [];
+const cards = cfg.site?.curiosities_cards ?? [];
+
+const lineageStories = lineages
+  .filter((l) => l.story)
+  .map((l) => {
+    const slug = l.story === '/pribehy/' ? 'pribeh' : l.slug;
+    const st = storyBySlug.get(slug);
+    return {
+      line: l,
+      href: l.story!,
+      title: st?.title || `Příběh rodu ${l.name}`,
+      lead: st?.lead || l.desc || '',
+    };
+  });
+
+const pluralOpen = (n: number) => (n === 1 ? 'otevřená položka' : n >= 2 && n <= 4 ? 'otevřené položky' : 'otevřených položek');
+const explore = [
+  { href: '/velka-rodina/', title: 'Velká rodina', text: `${stats.mainFamily} příbuzných včetně sourozenců, tet, strýců a bratranců. Průvodce po rodině nebo rodinný strom až na 10 generací se zoomem.` },
+  { href: '/vejir/', title: 'Vějíř předků', text: `Všech ${stats.directAncestors} přímých předků v jednom kruhovém grafu, barevně podle rodů.` },
+  { href: '/predci/', title: 'Seznam předků', text: 'Předci po generacích, s daty, místy a tím, jak jistě je víme.' },
+  { href: '/mapa/', title: 'Mapa', text: `${mapData.places.length} míst a ${mapData.houses.length} zaměřených domů předků i širší rodiny, s filtrem rodů a časovou osou.` },
+  { href: '/zapisy/', title: 'Zápisy z matrik', text: `${stats.records} přepsaných zápisů, ze kterých rodokmen vychází.` },
+  stats.openResearch > 0 ? { href: '/hledame/', title: 'Co hledáme', text: `${stats.openResearch} ${pluralOpen(stats.openResearch)}. Víte něco? Ozvěte se.` } : null,
+  { href: '/kniha/', title: 'Kniha k tisku', text: 'Celý rodokmen i příběhy rodů na jedné stránce, připravené k tisku.' },
+].filter(Boolean) as Array<{ href: string; title: string; text: string }>;
+
+const genLabel = (g: number) => {
+  const names: Record<number, string> = {
+    2: '2. gen. (prarodiče)',
+    3: '3. gen. (praprarodiče)',
+    4: '4. generace',
+    5: '5. generace',
+    6: '6. generace',
+    7: '7. generace',
+  };
+  return names[g] || `${g}. generace`;
+};
+---
+<Base title="" wide>
+  <h1>{cfg.name}</h1>
+  {introParagraphs.length > 0 && (
+    <div class="home-intro">
+      {introParagraphs.map((p) => <p class="lead">{p}</p>)}
+    </div>
+  )}
+
+  <section class="news-box">
+    <h2>Co je nového</h2>
+    <p>Chcete vědět, co jsme v rodokmenu nově našli nebo opravili? <a href="/novinky/">Podívejte se do novinek →</a></p>
+  </section>
+
+  {lineageStories.length > 0 && (
+    <section>
+      <h2>Příběhy rodů</h2>
+      <div class="grid2">
+        {lineageStories.map((s) => (
+          <a class="card line-card card-link" style={`--c:${s.line.color}`} href={s.href}>
+            <h3>{s.title}</h3>
+            {s.lead && <p class="small muted" style="margin:0">{s.lead}</p>}
+          </a>
+        ))}
+      </div>
+    </section>
+  )}
+
+  <section>
+    <h2>Prozkoumat rodokmen</h2>
+    <div class="grid2">
+      {explore.map((c) => (
+        <a class="card card-link" href={c.href}>
+          <h3>{c.title}</h3>
+          <p class="small muted" style="margin:0">{c.text}</p>
+        </a>
+      ))}
+    </div>
+  </section>
+
+  {coverage.length > 0 && (
+    <section>
+      <h2>Jak daleko sahá rodokmen</h2>
+      <div class="cov-list">
+        {coverage.map((r) => (
+          <div class="cov-row">
+            <span>{genLabel(r.gen)}</span>
+            <div class="cov-bar" title={`${r.known} z ${r.possible} (${r.doc} matrikou, ${r.fam} od rodiny, ${r.prob} pravděpodobně, ${r.mh} ze stromu)`}>
+              <div class="cov-seg-doc" style={`width:${(r.doc / r.possible) * 100}%`}></div>
+              <div class="cov-seg-fam" style={`width:${(r.fam / r.possible) * 100}%`}></div>
+              <div class="cov-seg-prob" style={`width:${(r.prob / r.possible) * 100}%`}></div>
+              <div class="cov-seg-mh" style={`width:${(r.mh / r.possible) * 100}%`}></div>
+              <div class="cov-seg-unk" style={`width:${(r.unk / r.possible) * 100}%`}></div>
+            </div>
+            <span class="small muted" style="text-align:right">{r.known} z {r.possible} ({Math.round((r.known / r.possible) * 100)} %)</span>
+          </div>
+        ))}
+      </div>
+      <p><a href="/prehled/">Celý přehled →</a></p>
+    </section>
+  )}
+
+  {cards.length > 0 && (
+    <section>
+      <h2>Zajímavosti</h2>
+      <div class="grid2">
+        {cards.map((c) => (
+          <a class="card card-link" href="/zajimavosti/">
+            <h3>{c.nadpis}</h3>
+            <p class="small muted" style="margin:0">{c.text}</p>
+          </a>
+        ))}
+      </div>
+      <p><a href="/zajimavosti/">Všechny zajímavosti →</a></p>
+    </section>
+  )}
+
+  {mapData.places.length > 0 && (
+    <section>
+      <h2>Putování rodu</h2>
+      <FamilyMap height="420px" compact slider />
+      <p style="margin-top:0.6rem"><a href="/mapa/">Celá mapa se jmény, filtrem rodů a širší rodinou →</a></p>
+    </section>
+  )}
+
+  {lineages.length > 0 && (
+    <section>
+      <h2>{lineages.length === 8 ? 'Osm rodů' : t.home.linesHeading}</h2>
+      <div class="grid2">
+        {lineages.map((l) => (
+          <a class="card line-card card-link" style={`--c:${l.color}`} href={l.url}>
+            <h3>{l.name}</h3>
+            {l.desc && <p class="small muted" style="margin:0">{l.desc}</p>}
+          </a>
+        ))}
+      </div>
+    </section>
+  )}
+
+  <section>
+    <h2>Rodokmen</h2>
+    <div class="fan-preview">
+      <a class="cover" href="/vejir/" aria-label="Otevřít vějíř předků přes celou obrazovku"></a>
+      <Fragment set:html={fan} />
+    </div>
+    <p>
+      <a class="btn" href="/vejir/">Otevřít vějíř předků přes celou obrazovku →</a>
+      <a href="/predci/" style="margin-left:1rem">nebo seznam všech předků</a>
+    </p>
+  </section>
+</Base>

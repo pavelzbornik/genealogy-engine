@@ -1,0 +1,93 @@
+---
+import 'leaflet/dist/leaflet.css';
+import '../styles/map.css';
+
+const { map, color = '#efb45f' } = Astro.props;
+const points = map?.points ?? [];
+const from = points[0]?.year;
+const to = points[points.length - 1]?.year;
+const payload = JSON.stringify(points.map((p: any) => [p.year, p.name, p.lat, p.lon, p.label]));
+---
+{points.length > 0 && (
+  <div class="lmap" data-points={payload} data-summary={map.summary ?? ''} data-color={color}>
+    <div class="lmap-map"></div>
+    {from != null && to != null && from !== to && (
+      <div class="year-slider">
+        <button type="button" class="lmap-play">▶ Přehrát</button>
+        <span>{from}</span>
+        <input type="range" min={from} max={to} value={to} step="1" aria-label="Rok" />
+        <b class="lmap-year">{to}</b>
+      </div>
+    )}
+    {map.summary && <p class="small muted lmap-cap" aria-live="polite">{map.summary}</p>}
+  </div>
+)}
+
+<script>
+  import L from 'leaflet';
+  import { gestureMap } from '../lib/mapGestures.ts';
+  import { syncLabels } from '../lib/yearLabels.ts';
+  const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+  for (const box of document.querySelectorAll<HTMLElement>('.lmap')) {
+    type Pt = [number, string, number, number, string];
+    const pts: Pt[] = JSON.parse(box.dataset.points!);
+    const summary = box.dataset.summary ?? '';
+    const fill = box.dataset.color!;
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#8a5a2b';
+    const map = gestureMap(box.querySelector<HTMLElement>('.lmap-map')!);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    }).addTo(map);
+    map.fitBounds(L.latLngBounds(pts.map((p) => [p[2], p[3]] as [number, number])), { padding: [30, 30], maxZoom: 11 });
+    const layer = L.layerGroup().addTo(map);
+    const labels = L.layerGroup().addTo(map);
+    const shownLabels = new Map<string, L.Tooltip>();
+    const range = box.querySelector<HTMLInputElement>('input[type=range]');
+    const yearEl = box.querySelector<HTMLElement>('.lmap-year');
+    const cap = box.querySelector<HTMLElement>('.lmap-cap');
+    const last = pts[pts.length - 1][0];
+
+    const draw = (y: number) => {
+      layer.clearLayers();
+      const shown = pts.filter((p) => p[0] <= y);
+      if (shown.length > 1) {
+        L.polyline(shown.map((p) => [p[2], p[3]] as [number, number]), { color: accent, weight: 3, dashArray: '6 6' }).addTo(layer);
+      }
+      shown.forEach((p, i) => {
+        L.circleMarker([p[2], p[3]], { radius: i === shown.length - 1 ? 10 : 7, color: '#3b2e22', weight: 1, fillColor: fill, fillOpacity: 0.95 })
+          .bindTooltip(esc(`${p[0]} ${p[1]} – ${p[4]}`))
+          .addTo(layer);
+      });
+      const fresh = new Map<string, Pt>();
+      if (y < last) for (const p of shown) if (p[0] > y - 20) fresh.set(p[1], p);
+      syncLabels(labels, shownLabels, new Map([...fresh].map(([name, p]) => [name, [[p[2], p[3]], esc(`${p[0]} ${name}`)]])));
+      if (yearEl) yearEl.textContent = String(y);
+      const p = shown[shown.length - 1];
+      if (cap) cap.textContent = y >= last ? summary : p ? `${p[0]} · ${p[1]}: ${p[4]}` : '';
+    };
+    draw(last);
+    if (!range) continue;
+    let timer = 0;
+    const stop = () => { clearInterval(timer); timer = 0; };
+    range.addEventListener('input', () => { stop(); draw(+range.value); });
+    box.querySelector('.lmap-play')!.addEventListener('click', () => {
+      stop();
+      range.value = range.min;
+      draw(+range.value);
+      timer = window.setInterval(() => {
+        const y = Math.min(+range.value + 3, last);
+        range.value = String(y);
+        draw(y);
+        if (y >= last) stop();
+      }, 60);
+    });
+  }
+</script>
+
+<style is:global>
+  .lmap { margin: 0.4rem 0 1rem; }
+  .lmap-map { height: 340px; border: 1px solid var(--line); border-radius: var(--radius); z-index: 0; }
+  .lmap-cap { margin: 0.3rem 0 0; }
+</style>

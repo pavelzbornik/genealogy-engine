@@ -1,0 +1,44 @@
+---
+// Recurring godparents diagram (who stood as godparent at >=2 baptisms of the person's children)
+const { godparents = [] } = Astro.props;
+const male = (name: string) => !/a$/i.test((name.replace(/\(\?\)/g, '').trim().split(/\s+/)[0] || ''));
+const blocks: Array<any> = godparents.map((g: any) => {
+  const pills = (g.records ?? []).map((r: any) => ({ ...r, label: [r.child, r.year].filter(Boolean).join(' ') }));
+  const ws = pills.map((r: any) => Math.max(64, r.label.length * 7 + 24));
+  const gap = 10;
+  const total = ws.reduce((a: number, b: number) => a + b, 0) + gap * Math.max(0, ws.length - 1);
+  const W = Math.max(400, total + 20);
+  let x = (W - total) / 2;
+  const xs = ws.map((w: number) => {
+    const x0 = x;
+    x += w + gap;
+    return x0;
+  });
+  const mids = xs.map((x0: number, i: number) => x0 + ws[i] / 2);
+  const linkPath =
+    `M${W / 2} 52 V72 M${mids[0]} 72 H${mids[mids.length - 1]} ` +
+    mids.map((mx: number) => `M${mx} 72 V90`).join(' ');
+  const aria = `${g.name} ${male(g.name) ? 'kmotrem' : 'kmotrou'} u ${g.count} křtů: ${pills.map((r: any) => r.label).join(', ')}`;
+  return { g, m: male(g.name), pills, ws, xs, mids, W, linkPath, aria };
+});
+---
+{blocks.map(({ g, m, pills, ws, xs, mids, W, linkPath, aria }) => (
+  <section class="godparents">
+    <h3>{m ? 'Kmotr, který se vrací' : 'Kmotra, která se vrací'}</h3>
+    <div class="gp-diagram">
+      <svg viewBox={`0 0 ${W} 130`} width="100%" role="img" aria-label={aria}>
+        <rect class="gp-box" x={W / 2 - 80} y="8" width="160" height="44" rx="8" />
+        <text class="gp-name" x={W / 2} y="27" text-anchor="middle">{g.name}</text>
+        <text class="gp-sub" x={W / 2} y="43" text-anchor="middle">{m ? 'kmotr' : 'kmotra'} {g.count}×</text>
+        <path class="gp-link" d={linkPath} />
+        {pills.map((r: any, i: number) => (
+          <a href={r.href}>
+            <rect class="gp-pill" x={xs[i]} y="90" width={ws[i]} height="30" rx="15" />
+            <text class="gp-pilltext" x={mids[i]} y="110" text-anchor="middle">{r.label}</text>
+          </a>
+        ))}
+      </svg>
+    </div>
+    <p class="small muted">{g.name} {m ? 'stál' : 'stála'} za kmotra u {g.count} křtů v rodině.</p>
+  </section>
+))}

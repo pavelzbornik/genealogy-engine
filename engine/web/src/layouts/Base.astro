@@ -1,0 +1,76 @@
+---
+import '../styles/global.css';
+import { getProjectConfig } from '../lib/db.ts';
+import { getDictionary } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const siteName = cfg.name || 'Genealogy';
+const { title, description = siteName, wide = false, wider = false, full = false } = Astro.props;
+const path = Astro.url.pathname;
+
+const navPrimary = [
+  ['/', t.nav.home],
+  ['/novinky/', 'Novinky'],
+  ['/pribehy/', cfg.site?.story?.menu || 'Příběhy rodů'],
+  ['/zajimavosti/', 'Zajímavosti'],
+  ['/prehled/', 'Přehled'],
+];
+const navSecondary = [
+  ['/rody/', t.nav.lines],
+  ['/mapa/', 'Mapa'],
+  ['/domy/', t.nav.houses],
+  ['/vejir/', 'Vějíř'],
+  ['/predci/', 'Předci'],
+  ['/velka-rodina/', t.home.statsMainFamily],
+  ['/zapisy/', t.nav.records],
+  ['/hledame/', t.nav.research],
+];
+const current = (url: string) => ((url === '/' ? path === '/' : path.startsWith(url)) ? 'page' : undefined);
+const footerNote = cfg.site?.footer_note || siteName;
+const mainClass = full ? 'full' : wider ? 'wider' : wide ? 'wide' : undefined;
+---
+<!doctype html>
+<html lang={t.locale}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="description" content={description} />
+    <title>{title ? `${title} · ${siteName}` : siteName}</title>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/">{siteName}</a>
+      <button class="menu-btn" type="button" aria-label="Menu" aria-expanded="false">Menu</button>
+      <nav>
+        <div class="nav-group">
+          {navPrimary.map(([url, label]) => (
+            <a href={url} aria-current={current(url)}>{label}</a>
+          ))}
+        </div>
+        <div class="nav-group nav-group-2">
+          {navSecondary.map(([url, label]) => (
+            <a href={url} aria-current={current(url)}>{label}</a>
+          ))}
+        </div>
+        <div class="nav-group nav-group-3">
+          <a href="/hledat/" aria-current={current('/hledat/')}>{t.nav.search}</a>
+        </div>
+      </nav>
+    </header>
+    <main class={mainClass}>
+      <slot />
+    </main>
+    <footer class="site-footer">
+      {footerNote} · {t.footer.privateNote} · <a href="/rodokmen.ged">Stáhnout rodokmen (GEDCOM)</a>
+    </footer>
+    <script>
+      const btn = document.querySelector<HTMLButtonElement>('.menu-btn');
+      btn?.addEventListener('click', () => {
+        const open = document.body.classList.toggle('nav-open');
+        btn.setAttribute('aria-expanded', String(open));
+      });
+    </script>
+  </body>
+</html>

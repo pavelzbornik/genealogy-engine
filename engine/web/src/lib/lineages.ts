@@ -1,0 +1,538 @@
+/**
+ * Rich lineage & branch view builders over engine.sqlite
+ * powering BranchSection, BranchGraph, LineTimeline, and LineMap.
+ */
+import { withDb, getProjectConfig } from './db.ts';
+import { getRecordsByIds } from './views.ts';
+
+function parseJson<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string' || !raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function fmtYears(extra: Record<string, any>, by: number | null, dy: number | null, living: boolean): string {
+  if (living) return by ? `* ${by}` : '';
+  if (extra.years_text) return String(extra.years_text);
+  if (by && dy) return `${by}–${dy}`;
+  if (by) return `* ${by}`;
+  if (dy) return `† ${dy}`;
+  return '';
+}
+
+function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+function relLabelFor(k: number, sex: string): string {
+  const g = Math.floor(Math.log2(k));
+  const male = sex ? sex !== 'F' : k % 2 === 0;
+  if (g === 0) return 'výchozí osoba';
+  if (g === 1) return male ? 'otec' : 'matka';
+  if (g <= 5) return 'pra'.repeat(Math.max(0, g - 2)) + (male ? 'dědeček' : 'babička');
+  return `${male ? 'předek' : 'předkyně'} v ${g}. generaci`;
+}
+
+export function genNameCs(g: number): string {
+  const names: Record<number, string> = {
+    0: 'Výchozí osoba',
+    1: 'Rodiče',
+    2: 'Prarodiče',
+    3: 'Praprarodiče – výchozí osoba rodu',
+    4: 'Praprarodiče',
+    5: 'Prapraprarodiče',
+  };
+  if (g === 3) return 'Výchozí osoba rodu (3. generace)';
+  return names[g] ? `${names[g]} (${g}. generace)` : `${g}. generace`;
+}
+
+export function getLineagePageData(lineSlug: string, dbPath?: string) {
+  const cfg = getProjectConfig(dbPath);
+  const lineCfg = (cfg.lineages ?? []).find((l) => l.slug === lineSlug);
+  if (!lineCfg) return null;
+
+  const lk = lineCfg.legacy_k ? Number(lineCfg.legacy_k) : null;
+  const ancPrefix = cfg.url_policy.ancestor_prefix || '/osoba/';
+  const linePrefix = cfg.url_policy.line_prefix || '/rod/';
+  const nowYear = new Date().getFullYear();
+
+  return withDb((db) => {
+    const placeRows = db.prepare('SELECT id, name, lat, lon FROM places').all() as Array<Record<string, any>>;
+    const placesById = new Map<string, { name: string; lat: number | null; lon: number | null }>();
+    for (const pl of placeRows) {
+      placesById.set(String(pl.id), {
+        name: String(pl.name),
+        lat: pl.lat != null ? Number(pl.lat) : null,
+        lon: pl.lon != null ? Number(pl.lon) : null,
+      });
+    }
+
+    const ancRows = db.prepare(`
+      SELECT p.id, p.slug, p.full_name, p.sex, p.extra_json,
+             pc.primary_kekule, pc.all_kekules_json, pc.derived_status,
+             pc.birth_year, pc.death_year, pc.birth_place_id, pc.is_living
+      FROM persons p
+      JOIN person_computed pc ON pc.person_id = p.id
+      WHERE pc.is_direct_ancestor = 1
+      ORDER BY pc.primary_kekule
+    `).all() as Array<Record<string, any>>;
+
+    const byK = new Map<number, Record<string, any>>();
+    const bySlug = new Map<string, Record<string, any>>();
+    const byId = new Map<string, Record<string, any>>();
+    for (const r of ancRows) {
+      const ks = parseJson<number[]>(r.all_kekules_json, r.primary_kekule ? [Number(r.primary_kekule)] : []);
+      for (const k of ks) byK.set(k, r);
+      const slug = r.slug ? String(r.slug) : String(r.id);
+      bySlug.set(slug, r);
+      byId.set(String(r.id), r);
+    }
+
+    // Collect concise facts (first 2 non-vital/vital facts) for direct ancestors in this lineage
+    const lineAncRows = lk
+      ? ancRows.filter((r) => {
+          const ks = parseJson<number[]>(r.all_kekules_json, r.primary_kekule ? [Number(r.primary_kekule)] : []);
+          return ks.some((k) => {
+            let x = k;
+            while (x >= 16) x >>= 1;
+            return x === lk;
+          });
+        })
+      : [];
+
+    const linePids = lineAncRows.map((r) => String(r.id));
+    const factsByPid = new Map<string, string[]>();
+    const eventsByPid = new Map<string, Array<{ kind: string; year: number | null; place_id: string | null; detail: string }>>();
+    if (linePids.length > 0) {
+      const ph = linePids.map(() => '?').join(',');
+      const evRows = db.prepare(`
+        SELECT ep.person_id, e.kind, e.year, e.place_id, e.detail
+        FROM event_participants ep
+        JOIN events e ON e.id = ep.event_id
+        WHERE ep.person_id IN (${ph}) AND e.status <> 'superseded'
+        ORDER BY COALESCE(e.year, 9999), e.id
+      `).all(...linePids) as Array<Record<string, any>>;
+      for (const ev of evRows) {
+        const pid = String(ev.person_id);
+        const list = eventsByPid.get(pid) ?? [];
+        list.push({
+          kind: String(ev.kind || ''),
+          year: ev.year != null ? Number(ev.year) : null,
+          place_id: ev.place_id ? String(ev.place_id) : null,
+          detail: String(ev.detail || ''),
+        });
+        eventsByPid.set(pid, list);
+        if (ev.detail && !String(ev.detail).startsWith('legacy_link:')) {
+          const fl = factsByPid.get(pid) ?? [];
+          if (fl.length < 3 && !fl.includes(String(ev.detail))) fl.push(String(ev.detail));
+          factsByPid.set(pid, fl);
+        }
+      }
+    }
+
+    // Determine surnameLine (oldest first, down to root)
+    let surnameLine: string[] = Array.isArray(lineCfg.surname_line) ? [...lineCfg.surname_line] : [];
+    if (surnameLine.length === 0 && lk) {
+      // Walk patrilineal chain upward (2k, 4k, ...) and downward (k/2, ..., 1)
+      const up: string[] = [];
+      let cur = lk;
+      while (byK.has(cur)) {
+        const r = byK.get(cur)!;
+        up.unshift(r.slug ? String(r.slug) : String(r.id));
+        cur *= 2;
+      }
+      let down = Math.floor(lk / 2);
+      while (down >= 1 && byK.has(down)) {
+        const r = byK.get(down)!;
+        up.push(r.slug ? String(r.slug) : String(r.id));
+        down = Math.floor(down / 2);
+      }
+      surnameLine = up;
+    }
+
+    // Build peopleMap for BranchSection & intro
+    const peopleMap: Record<string, { name: string; years: string; birthPlace: string; href: string; rel: string; sex: string }> = {};
+    for (const r of ancRows) {
+      const slug = r.slug ? String(r.slug) : String(r.id);
+      const extra = parseJson<Record<string, any>>(r.extra_json, {});
+      const k = Number(r.primary_kekule || 0);
+      const sex = String(r.sex || (k > 1 && k % 2 === 1 ? 'F' : 'M'));
+      peopleMap[slug] = {
+        name: String(r.full_name || r.id),
+        years: fmtYears(extra, r.birth_year != null ? Number(r.birth_year) : null, r.death_year != null ? Number(r.death_year) : null, Boolean(r.is_living)),
+        birthPlace: r.birth_place_id ? placesById.get(String(r.birth_place_id))?.name || '' : '',
+        href: `${ancPrefix}${slug}/`,
+        rel: relLabelFor(k, sex),
+        sex,
+      };
+    }
+
+    const rootRow = lk ? byK.get(lk) : undefined;
+    const rootSlug = rootRow ? (rootRow.slug ? String(rootRow.slug) : String(rootRow.id)) : null;
+    const spouseRow = lk ? byK.get(lk ^ 1) : undefined;
+    const spouseSlug = spouseRow ? (spouseRow.slug ? String(spouseRow.slug) : String(spouseRow.id)) : null;
+    const childRow = lk ? byK.get(Math.floor(lk / 2)) : undefined;
+    const childSlug = childRow ? (childRow.slug ? String(childRow.slug) : String(childRow.id)) : null;
+    const partnerLineCfg = lk ? (cfg.lineages ?? []).find((l) => Number(l.legacy_k) === (lk ^ 1)) : null;
+
+    // Branches for BranchSection
+    const dbBranches = db.prepare('SELECT * FROM branches WHERE line_slug = ? ORDER BY slug').all(lineSlug) as Array<Record<string, any>>;
+    const spineYears = surnameLine
+      .map((s) => bySlug.get(s)?.birth_year)
+      .filter((y): y is number => y != null)
+      .map(Number);
+    const earliestSpine = spineYears.length ? Math.min(...spineYears) : null;
+
+    const branchesForSection: Array<Record<string, any>> = [
+      {
+        slug: null,
+        name: 'Tvoje linie',
+        rel: 'linie',
+        relText: 'tvoje linie',
+        desc: lineCfg.desc || '',
+        href: `${linePrefix}${lineSlug}/#linie`,
+        people: surnameLine.length,
+        gens: surnameLine.length,
+        from: earliestSpine,
+        to: null,
+      },
+    ];
+    for (const b of dbBranches) {
+      const ex = parseJson<Record<string, any>>(b.extra_json, {});
+      const rel = String(ex.rel || b.relation_type || 'none');
+      const relText =
+        String(ex.rel_text || '') ||
+        (rel === 'bocni' ? 'doložená boční větev' : rel === 'prob' ? 'pravděpodobná vazba' : 'vazba zatím nedoložena');
+      branchesForSection.push({
+        slug: String(b.slug),
+        name: String(b.name || b.slug),
+        rel,
+        relText,
+        desc: String(b.description || ''),
+        href: `${linePrefix}${lineSlug}/${b.slug}/`,
+        attach: ex.attach || null,
+        kraj: ex.kraj || null,
+        misto: ex.misto || null,
+        from: ex.from_year != null ? Number(ex.from_year) : null,
+        to: ex.to_year != null ? Number(ex.to_year) : null,
+        people: Number(ex.people_count || (Array.isArray(ex.member_slugs) ? ex.member_slugs.length : 1) || 1),
+      });
+    }
+
+    // Coverage per generation for this lineage
+    const covByGen = new Map<number, { gen: number; possible: number; known: number; doc: number; fam: number; prob: number; mh: number; unk: number }>();
+    if (lk) {
+      for (const r of lineAncRows) {
+        const ks = parseJson<number[]>(r.all_kekules_json, r.primary_kekule ? [Number(r.primary_kekule)] : []);
+        const st = String(r.derived_status || 'unk');
+        for (const k of ks) {
+          let x = k;
+          while (x >= 16) x >>= 1;
+          if (x !== lk) continue;
+          const gen = Math.floor(Math.log2(k));
+          let g = covByGen.get(gen);
+          if (!g) {
+            g = { gen, possible: Math.pow(2, gen - 3), known: 0, doc: 0, fam: 0, prob: 0, mh: 0, unk: 0 };
+            covByGen.set(gen, g);
+          }
+          g.known += 1;
+          if (st === 'doc') g.doc += 1;
+          else if (st === 'fam') g.fam += 1;
+          else if (st === 'prob') g.prob += 1;
+          else if (st === 'mh') g.mh += 1;
+          else g.unk += 1;
+        }
+      }
+    }
+    const coverage = Array.from(covByGen.values()).sort((a, b) => a.gen - b.gen);
+
+    // LineTimeline ("Životy v dějinách") over surnameLine
+    const histEvents = (cfg.historical_events ?? []).filter(
+      (e) => !Array.isArray(e.rody) || e.rody.length === 0 || e.rody.includes(lineSlug)
+    );
+    const tlRows: Array<Record<string, any>> = [];
+    for (const s of surnameLine) {
+      const r = bySlug.get(s);
+      if (!r) continue;
+      const by = r.birth_year != null ? Number(r.birth_year) : null;
+      if (by == null) continue;
+      const living = Boolean(r.is_living);
+      const dyRaw = r.death_year != null ? Number(r.death_year) : null;
+      const dyKnown = living || dyRaw != null;
+      const dy = living ? nowYear : dyRaw != null ? dyRaw : Math.min(nowYear, by + 62);
+      const extra = parseJson<Record<string, any>>(r.extra_json, {});
+      const yTxt = String(extra.years_text || '');
+      const byEst = /^(asi|≈)/.test(yTxt);
+      const st = String(r.derived_status || 'mh');
+      const src = st === 'doc' ? 'doc' : st === 'fam' ? 'fam' : 'mh';
+      const bp = r.birth_place_id ? placesById.get(String(r.birth_place_id))?.name || '' : '';
+      const occ = (eventsByPid.get(String(r.id)) ?? []).find((e) => e.kind === 'occupation')?.detail || '';
+      const what = [bp, occ ? occ.split(',')[0] : ''].filter(Boolean).join(' · ');
+      const hover: string[] = [];
+      for (const he of histEvents) {
+        if (he.od <= dy && he.do >= by + 6) {
+          const age = Math.max(0, he.od - by);
+          if (he.veta) hover.push(`${age} let ${he.veta}`);
+          else hover.push(`${he.nazev} (${he.od === he.do ? he.od : `${he.od}–${he.do}`})`);
+        }
+      }
+      tlRows.push({
+        name: String(r.full_name),
+        what,
+        by,
+        dy,
+        dyKnown,
+        byEst,
+        living,
+        src,
+        hover: hover.slice(0, 6),
+      });
+    }
+    const tlFrom = tlRows.length ? Math.min(...tlRows.map((r) => r.by)) : 0;
+    const tlTo = tlRows.length ? Math.max(...tlRows.map((r) => (r.dyKnown ? r.dy : Math.min(nowYear, r.dy + 15)))) : 0;
+    const timeline = { rows: tlRows, events: histEvents, from: tlFrom, to: tlTo };
+
+    // LineMap ("Kde rod žil") over surnameLine events with coordinates
+    const mapPoints: Array<{ year: number; name: string; lat: number; lon: number; label: string }> = [];
+    const seenPt = new Set<string>();
+    for (const s of surnameLine) {
+      const r = bySlug.get(s);
+      if (!r) continue;
+      const evs = eventsByPid.get(String(r.id)) ?? [];
+      for (const ev of evs) {
+        if (!ev.year || !ev.place_id) continue;
+        const pl = placesById.get(ev.place_id);
+        if (!pl || pl.lat == null || pl.lon == null) continue;
+        const key = `${ev.year}|${pl.name}`;
+        if (seenPt.has(key)) continue;
+        seenPt.add(key);
+        mapPoints.push({
+          year: ev.year,
+          name: pl.name,
+          lat: pl.lat,
+          lon: pl.lon,
+          label: `${r.full_name} (${ev.kind === 'birth' || ev.kind === 'baptism' ? 'narození' : ev.kind === 'death' ? 'úmrtí' : ev.kind === 'marriage' ? 'sňatek' : 'pobyt'})`,
+        });
+      }
+    }
+    mapPoints.sort((a, b) => a.year - b.year);
+    let maxKm = 0;
+    for (let i = 0; i < mapPoints.length; i++) {
+      for (let j = i + 1; j < mapPoints.length; j++) {
+        const d = haversineKm(mapPoints[i].lat, mapPoints[i].lon, mapPoints[j].lat, mapPoints[j].lon);
+        if (d > maxKm) maxKm = d;
+      }
+    }
+    const uniquePlaces = [...new Set(mapPoints.map((p) => p.name))];
+    const mapSummary =
+      uniquePlaces.length > 1
+        ? `Rod žil v ${uniquePlaces.length} místech (${uniquePlaces.slice(0, 5).join(', ')}${uniquePlaces.length > 5 ? '…' : ''}), největší vzdálenost asi ${Math.round(maxKm)} km.`
+        : uniquePlaces.length === 1
+        ? `Všechny známé záznamy linie pocházejí z obce ${uniquePlaces[0]}.`
+        : '';
+
+    // Ancestors grouped by generation
+    const byGen = new Map<number, Array<Record<string, any>>>();
+    for (const r of lineAncRows) {
+      const k = Number(r.primary_kekule);
+      const g = Math.floor(Math.log2(k));
+      const slug = r.slug ? String(r.slug) : String(r.id);
+      const extra = parseJson<Record<string, any>>(r.extra_json, {});
+      const list = byGen.get(g) ?? [];
+      list.push({
+        id: String(r.id),
+        slug,
+        k,
+        name: String(r.full_name),
+        years: fmtYears(extra, r.birth_year != null ? Number(r.birth_year) : null, r.death_year != null ? Number(r.death_year) : null, Boolean(r.is_living)),
+        facts: factsByPid.get(String(r.id)) ?? [],
+        st: String(r.derived_status || 'unk'),
+        href: `${ancPrefix}${slug}/`,
+      });
+      byGen.set(g, list);
+    }
+    const gens = Array.from(byGen.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([gen, members]) => ({ gen, members }));
+
+    // Hypotheses & records
+    const hypotheses = (cfg.hypotheses ?? []).filter((h) => lk && Number(h.line_k) === lk);
+    const hypRecIds = hypotheses.flatMap((h) => h.records ?? []);
+    const hypRecords = getRecordsByIds(hypRecIds, dbPath);
+
+    return {
+      slug: lineCfg.slug,
+      name: lineCfg.name,
+      desc: lineCfg.desc || '',
+      color: lineCfg.color || '#EFB45F',
+      story: lineCfg.story || null,
+      legacy_k: lk,
+      rootSlug,
+      spouseSlug,
+      childSlug,
+      partnerLine: partnerLineCfg
+        ? { slug: partnerLineCfg.slug, name: partnerLineCfg.name, href: `${linePrefix}${partnerLineCfg.slug}/` }
+        : null,
+      surnameLine,
+      branches: branchesForSection,
+      forms: lineCfg.forms ?? [],
+      coverage,
+      timeline,
+      map: { points: mapPoints, km: Math.round(maxKm), summary: mapSummary },
+      gens,
+      hypotheses,
+      hypRecords,
+      peopleMap,
+    };
+  }, dbPath);
+}
+
+export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?: string) {
+  const cfg = getProjectConfig(dbPath);
+  const lineCfg = (cfg.lineages ?? []).find((l) => l.slug === lineSlug);
+  const linePrefix = cfg.url_policy.line_prefix || '/rod/';
+  const ancPrefix = cfg.url_policy.ancestor_prefix || '/osoba/';
+  const relPrefix = cfg.url_policy.relative_prefix || '/pribuzny/';
+
+  return withDb((db) => {
+    const bRow = db
+      .prepare('SELECT * FROM branches WHERE line_slug = ? AND slug = ?')
+      .get(lineSlug, branchSlug) as Record<string, any> | undefined;
+    if (!bRow) return null;
+
+    const ex = parseJson<Record<string, any>>(bRow.extra_json, {});
+    const founderIds = parseJson<string[]>(bRow.founder_ids_json, []);
+    const rel = String(ex.rel || bRow.relation_type || 'none');
+    const relText =
+      String(ex.rel_text || '') ||
+      (rel === 'bocni' ? 'doložená boční větev' : rel === 'prob' ? 'pravděpodobná vazba' : 'vazba zatím nedoložena');
+
+    // Use migrated tree if present; otherwise build dynamically from founder_ids + relationships!
+    let roots: any[] = [];
+    const recIdSet = new Set<string>(Array.isArray(ex.record_ids) ? ex.record_ids : []);
+    if (ex.tree && typeof ex.tree === 'object') {
+      roots = ex.tree.virtual ? ex.tree.children ?? [] : [ex.tree];
+      const collectRecs = (n: any) => {
+        for (const rk of n.records ?? []) recIdSet.add(String(rk));
+        for (const ch of n.children ?? []) collectRecs(ch);
+      };
+      for (const rt of roots) collectRecs(rt);
+    } else if (founderIds.length > 0) {
+      // Dynamic tree builder for new branches (works for both CZ and FR repos)
+      const childrenByParent = new Map<string, string[]>();
+      const spousesByPerson = new Map<string, string[]>();
+      for (const r of db
+        .prepare("SELECT kind, from_person_id, to_person_id FROM relationships WHERE status='accepted' AND kind IN ('parent_child','couple')")
+        .all() as Array<Record<string, any>>) {
+        const a = String(r.from_person_id);
+        const b = String(r.to_person_id);
+        if (r.kind === 'parent_child') {
+          const l = childrenByParent.get(a) ?? [];
+          if (!l.includes(b)) l.push(b);
+          childrenByParent.set(a, l);
+        } else {
+          const la = spousesByPerson.get(a) ?? [];
+          if (!la.includes(b)) la.push(b);
+          spousesByPerson.set(a, la);
+          const lb = spousesByPerson.get(b) ?? [];
+          if (!lb.includes(a)) lb.push(a);
+          spousesByPerson.set(b, lb);
+        }
+      }
+      const pRows = db
+        .prepare(
+          'SELECT p.id, p.slug, p.full_name, p.extra_json, pc.is_direct_ancestor, pc.birth_year, pc.death_year, pc.is_living FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id'
+        )
+        .all() as Array<Record<string, any>>;
+      const pMap = new Map<string, Record<string, any>>();
+      for (const r of pRows) pMap.set(String(r.id), r);
+      const recsByP = new Map<string, string[]>();
+      for (const rr of db.prepare('SELECT person_id, record_id FROM person_records').all() as Array<{ person_id: string; record_id: string }>) {
+        const l = recsByP.get(String(rr.person_id)) ?? [];
+        if (!l.includes(String(rr.record_id))) l.push(String(rr.record_id));
+        recsByP.set(String(rr.person_id), l);
+      }
+      const buildNode = (pid: string, depth: number, seen: Set<string>): any => {
+        const r = pMap.get(pid);
+        if (!r) return null;
+        seen.add(pid);
+        const pex = parseJson<Record<string, any>>(r.extra_json, {});
+        const href = r.is_direct_ancestor
+          ? `${ancPrefix}${r.slug || pid}/`
+          : r.slug
+          ? `${relPrefix}${r.slug}/`
+          : null;
+        const recs = recsByP.get(pid) ?? [];
+        for (const rk of recs) recIdSet.add(rk);
+        const spouses = (spousesByPerson.get(pid) ?? [])
+          .map((sid) => pMap.get(sid))
+          .filter(Boolean)
+          .map((sr: any) => ({
+            name: String(sr.full_name),
+            href: sr.is_direct_ancestor ? `${ancPrefix}${sr.slug || sr.id}/` : sr.slug ? `${relPrefix}${sr.slug}/` : null,
+          }));
+        const children =
+          depth < 8
+            ? (childrenByParent.get(pid) ?? [])
+                .filter((cid) => !seen.has(cid))
+                .sort((a, b) => (Number(pMap.get(a)?.birth_year) || 9999) - (Number(pMap.get(b)?.birth_year) || 9999))
+                .map((cid) => buildNode(cid, depth + 1, seen))
+                .filter(Boolean)
+            : [];
+        return {
+          name: String(r.full_name),
+          years: fmtYears(pex, r.birth_year != null ? Number(r.birth_year) : null, r.death_year != null ? Number(r.death_year) : null, Boolean(r.is_living)),
+          href,
+          records: recs,
+          spouses,
+          children,
+        };
+      };
+      const seen = new Set<string>();
+      roots = founderIds.map((fid) => buildNode(fid, 0, seen)).filter(Boolean);
+    }
+
+    const recMap = getRecordsByIds(Array.from(recIdSet), dbPath);
+    const recList = Object.values(recMap).sort((a: any, b: any) => {
+      const ya = (a.date_text.match(/\d{4}/) ?? ['9999'])[0];
+      const yb = (b.date_text.match(/\d{4}/) ?? ['9999'])[0];
+      return ya.localeCompare(yb);
+    });
+
+    const stories: string[] = Array.isArray(ex.stories) ? ex.stories : [];
+    const sub: Array<{ name: string; href: string; people: number; desc?: string }> = Array.isArray(ex.sub) ? ex.sub : [];
+
+    return {
+      line: lineSlug,
+      lineName: lineCfg?.name || lineSlug,
+      lineHref: `${linePrefix}${lineSlug}/`,
+      color: lineCfg?.color || '#EFB45F',
+      slug: branchSlug,
+      name: String(bRow.name || branchSlug),
+      rel,
+      relText,
+      desc: String(bRow.description || ''),
+      souvislost: String(ex.souvislost || ''),
+      people: Number(ex.people_count || 0),
+      gens: Number(ex.gens_count || 0),
+      from: ex.from_year != null ? Number(ex.from_year) : null,
+      to: ex.to_year != null ? Number(ex.to_year) : null,
+      recordsCount: Number(ex.records_count || recList.length),
+      stories,
+      sub,
+      roots,
+      map: ex.map && Array.isArray(ex.map.points) ? ex.map : null,
+      recList,
+      person_map: (ex.person_map ?? {}) as Record<string, string>,
+    };
+  }, dbPath);
+}

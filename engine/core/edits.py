@@ -1,0 +1,131 @@
+"""Locked edits to canonical registries and existing records."""
+import glob
+import os
+import re
+
+from .db import sync_db
+from .writer import _normalize_date_field
+from .write_checks import check_changes, refresh_reasoner
+from .storage import CanonicalStore, read_json, workspace_lock, write_json_atomic
+
+
+def _sync_result(root, db_path, reasoner=False):
+    try:
+        return {'sync': (refresh_reasoner if reasoner else sync_db)(root, db_path=db_path)}
+    except Exception as exc:
+        return {'sync_error': str(exc)}
+
+
+def upsert_registry(root, kind, entity_id, fields, db_path=None):
+    if kind not in ("volumes", "places", "documents"):
+        raise ValueError("Unknown registry")
+    if not isinstance(entity_id, str) or not entity_id.strip() or not isinstance(fields, dict):
+        raise ValueError("Expected an ID and an object")
+    if kind == "documents" and fields.get("id", entity_id) != entity_id:
+        raise ValueError("Document ID does not match key")
+    store = CanonicalStore(root)
+    path = getattr(store, kind + "_path")()
+    with workspace_lock(root):
+        data = read_json(path, {})
+        was_list = isinstance(data, list) and kind == "documents"
+        if isinstance(data, list) and kind == "documents":
+            data = {item["id"]: item for item in data}
+        data[entity_id] = dict(data.get(entity_id, {}), **fields)
+        if kind == "documents":
+            data[entity_id]["id"] = entity_id
+        if was_list:
+            data = list(data.values())
+        write_json_atomic(path, data)
+        result = _sync_result(root, db_path)
+    return dict({"id": entity_id}, **result)
+
+
+def set_boxes(root, record_id, boxes, note="", db_path=None):
+    if not isinstance(boxes, list) or not boxes:
+        raise ValueError("At least one box is required")
+    for box in boxes:
+        if (not isinstance(box, list) or len(box) != 4
+                or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in box)):
+            raise ValueError("Invalid box: expected x0,y0,x1,y1 in 0..1")
+        rounded = [round(v, 3) for v in box]
+        if not (0 <= rounded[0] < rounded[2] <= 1 and 0 <= rounded[1] < rounded[3] <= 1):
+            raise ValueError("Invalid box after rounding")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        for path in glob.glob(os.path.join(store.data_dir, "records", "*.json")):
+            records = read_json(path, {})
+            if record_id in records:
+                records[record_id].update(boxes=[[round(v, 3) for v in b] for b in boxes],
+                                          crop_status="ok", crop_note=note)
+                write_json_atomic(path, records)
+                result = _sync_result(root, db_path)
+                return dict({"id": record_id}, **result)
+        raise ValueError("Unknown record: " + record_id)
+
+
+def set_fs_id(root, person_id, fs_id, db_path=None):
+    if fs_id is not None and (not isinstance(fs_id, str) or not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{3}", fs_id)):
+        raise ValueError("Invalid FamilySearch ID")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path = store.person_shard_path(person_id)
+        persons = read_json(path, {})
+        if person_id not in persons:
+            raise ValueError("Unknown person: " + person_id)
+        if fs_id is not None:
+            for other_path in glob.glob(os.path.join(store.data_dir, "persons", "*.json")):
+                for other_id, other in read_json(other_path, {}).items():
+                    if other_id != person_id and (other.get("external_ids") or {}).get("familysearch") == fs_id:
+                        raise ValueError("FamilySearch ID already used by " + other_id)
+        external = persons[person_id]["external_ids"] = persons[person_id].get("external_ids") or {}
+        if fs_id is None:
+            external.pop("familysearch", None)
+        else:
+            external["familysearch"] = fs_id
+        write_json_atomic(path, persons)
+        result = _sync_result(root, db_path)
+    return dict({"id": person_id}, **result)
+
+
+def link_person_record(root, person_id, record_id, db_path=None):
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        if person_id not in read_json(store.person_shard_path(person_id), {}):
+            raise ValueError("Unknown person: " + person_id)
+        if not any(record_id in read_json(path, {}) for path in
+                   glob.glob(os.path.join(store.data_dir, "records", "*.json"))):
+            raise ValueError("Unknown record: " + record_id)
+        path = store.legacy_record_links_path()
+        links = read_json(path, [])
+        if not any(x["person_id"] == person_id and x["record_id"] == record_id for x in links):
+            links.append({"person_id": person_id, "record_id": record_id, "origin": "engine"})
+            write_json_atomic(path, links)
+        result = _sync_result(root, db_path)
+    return dict({"id": person_id, "record_id": record_id}, **result)
+
+
+def correct_person_event(root, person_id, event_id, changes, db_path=None):
+    if not isinstance(changes, dict) or not changes or set(changes) - {"date", "place_id"}:
+        raise ValueError("Expected date and/or place_id")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        if person_id not in read_json(store.person_shard_path(person_id), {}):
+            raise ValueError("Unknown person: " + person_id)
+        place = changes.get("place_id")
+        if place is not None and place not in read_json(store.places_path(), {}):
+            raise ValueError("Unknown place: " + str(place))
+        for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
+            events = read_json(path, {})
+            ev = events.get(event_id)
+            if ev and any(p.get("person_id") == person_id for p in ev.get("participants", [])):
+                if "date" in changes:
+                    date = _normalize_date_field(changes["date"])
+                    if date.get("precision") == "unknown":
+                        raise ValueError("Unrecognized date")
+                    ev["date"] = date
+                if "place_id" in changes:
+                    ev["place_id"] = place
+                check_changes(root, {path: events})
+                write_json_atomic(path, events)
+                return dict({"id": event_id}, **_sync_result(root, db_path, reasoner=True))
+        raise ValueError("Unknown event for person: " + event_id)

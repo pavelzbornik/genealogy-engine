@@ -1,0 +1,29 @@
+---
+// Mobile-friendly stacked 2-column pedigree (parents, grandparents, great-grandparents)
+const { pedigree = {} } = Astro.props;
+const levels: Array<[string, number[]]> = [
+  ['Rodiče', [2, 3]],
+  ['Prarodiče', [4, 5, 6, 7]],
+  ['Praprarodiče', [8, 9, 10, 11, 12, 13, 14, 15]],
+];
+---
+<div class="mtree">
+  {levels.map(([label, slots]) => (
+    <section>
+      <h3>{label}</h3>
+      <div class="mtree-grid">
+        {slots.map((slot) => {
+          const nd = pedigree[slot];
+          return nd ? (
+            <a class={`mbox st-${nd.status}`} href={nd.url}>
+              <strong>{nd.full_name}</strong>
+              {nd.years && <span>{nd.years}</span>}
+            </a>
+          ) : (
+            <span class="mbox empty">?</span>
+          );
+        })}
+      </div>
+    </section>
+  ))}
+</div>

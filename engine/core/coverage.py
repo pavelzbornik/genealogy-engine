@@ -1,0 +1,473 @@
+"""Unified research coverage and prioritized worklist over engine.sqlite (replaces legacy pokryti.py).
+
+Leverages CSP-inferred birth/death search windows (`est_birth_min..est_birth_max`) and
+time-bounded place jurisdictions so agents immediately know WHICH years and WHICH parish book to search.
+"""
+from __future__ import annotations
+
+import json
+import glob
+import os
+import sys
+import sqlite3
+from collections import defaultdict
+from typing import Any, Dict, List, Optional, Set
+from .side_records import record_of
+import re
+import unicodedata
+from collections import deque
+
+SCITANI = (1869, 1880, 1890, 1900, 1910, 1921)
+KLIC_SCITANI = re.compile(r"_scitani_(\d{4})(?:_|$)")
+
+
+def _fold(t):
+    return "".join(c for c in unicodedata.normalize("NFD", (t or "").lower()) if unicodedata.category(c) != "Mn")
+
+
+def _rok(d):
+    m = re.search(r"\d{4}", d or "")
+    return int(m.group(0)) if m else None
+
+
+def _obec(misto):
+    """„Lhota 48“, „Nová Ves 46, Okres“ → „Lhota“, „Nová Ves“."""
+    m = re.match(r"^\s*([^\d,(]+)", misto or "")
+    return re.sub(r"\s+(?:čp|č|No)\.?$", "", m.group(1).strip()) if m else ""
+
+
+def _arch(klic, nazvy):
+    """Popis archu sčítání z názvu zápisu („Sčítání 1900: Křepice čp. 13“ → „Křepice čp. 13“)."""
+    return (nazvy.get(klic, "").split(":", 1)[-1].strip()) or klic
+
+
+def _vzdalenost(people):
+    root = next((i for i, p in people.items() if p.get("k") == 1), None)
+    dist, q = {}, deque([(root, 0)] if root else [])
+    while q:
+        i, d = q.popleft()
+        if i in dist or i not in people:
+            continue
+        dist[i] = d
+        p = people[i]
+        for j in p.get("parents", []) + p.get("children", []) + [s["id"] for s in p.get("spouses", [])]:
+            q.append((j, d + 1))
+    return dist
+
+
+def stav(people, zaznamy, snapshot, fary):
+    """Řádek na zemřelou osobu Velké rodiny se stavem a kroky, seřazeno: předci, pokrevní, přiženění (podle vzdálenosti)."""
+    nazvy = {z["klic"]: z.get("nazev", "") for z in zaznamy}
+    scitani = {z["klic"]: int(KLIC_SCITANI.search(z["klic"]).group(1)) for z in zaznamy
+               if z.get("druh") == "S" and KLIC_SCITANI.search(z["klic"])}
+    ctene = {i: {scitani[r]: r for r in p.get("records", []) if r in scitani} for i, p in people.items()}
+    dist = _vzdalenost(people)
+    rows = []
+    for i, p in people.items():
+        if p.get("living"):
+            continue
+        by, dy = p.get("by"), _rok((p.get("death") or ["", ""])[0])
+        kroky = []
+        if not p.get("fs"):
+            rodice = [people[x] for x in p.get("parents", []) + [s["id"] for s in p.get("spouses", [])] if people.get(x, {}).get("fs")]
+            vodítko = ", ".join(f"{r['name']} má FS ID {r['fs']}" for r in rodice[:2])
+            kroky.append((1, "dohledat na FamilySearch" + (f" ({vodítko})" if vodítko else "")))
+        elif snapshot is None:
+            kroky.append((2, "přečíst připojené zdroje a shody (snapshot nečten)"))
+        else:
+            # kanál se počítá, jen když ho aspoň jeden běh četl (jinak byl vypnutý); 0 shod = přečteno
+            necteno = [nazev for nazev, klic, zapnuto in (
+                ("zdroje", "sources", True),
+                ("shody záznamů", "record_matches_read", bool(snapshot.get("record_matches_read"))),
+                ("shody MyHeritage", "myheritage", bool(snapshot.get("myheritage"))))
+                if zapnuto and p["fs"] not in snapshot.get(klic, {})]
+            if necteno:
+                kroky.append((2, "přečíst na FS: " + ", ".join(necteno) + " (sloučené snapshoty je nemají)"))
+        chybi = []
+        for y in SCITANI if by else ():
+            if not (by <= y and (dy or by + 90) >= y) or y in ctene.get(i, {}):
+                continue
+            kde = ""
+            # manžel jen po sňatku (bez data sňatku od 25 let), rodiče jen do sňatku
+            manzele = [s["id"] for s in p.get("spouses", [])
+                       if (_rok(s.get("marr")) or 0) and _rok(s["marr"]) <= y or not _rok(s.get("marr")) and y - by >= 25]
+            vdana = any((_rok(s.get("marr")) or 9999) < y for s in p.get("spouses", []))
+            domacnost = manzele + ([] if vdana else p.get("parents", []))
+            for j in domacnost:
+                if y in ctene.get(j, {}):
+                    kde = f"{_arch(ctene[j][y], nazvy)} (domácnost {people[j]['name']})"
+                    break
+            if not kde:                                  # dítě narozené kolem roku sčítání ukazuje, kde rodina žila
+                for c in sorted(p.get("children", []), key=lambda c: abs((people.get(c, {}).get("by") or 0) - y)):
+                    d = people.get(c, {})
+                    if d.get("by") and y - 3 <= d["by"] <= y + 1 and _obec((d.get("birth") or ["", ""])[1]):
+                        kde = f"{_obec(d['birth'][1])} (rodiště dítěte {d['name']})"
+                        break
+            if not kde and _obec(p.get("resi", ["", ""])[1]) and abs((_rok(p["resi"][0]) or -99) - y) <= 10:
+                kde = f"{_obec(p['resi'][1])} (bydliště)"
+            if not kde and _obec(p.get("birth", ["", ""])[1]) and y - by <= 10:
+                kde = f"{_obec(p['birth'][1])} (rodiště)"
+            if not kde and dy and _obec(p.get("death", ["", ""])[1]) and dy - y <= 10:
+                kde = f"{_obec(p['death'][1])} (místo úmrtí)"
+            chybi.append((y, kde or "obec neznámá"))
+        znama = [(y, kde) for y, kde in chybi if kde != "obec neznámá"]
+        if znama:
+            kroky.append((3, "; ".join(f"sčítání {y}, {kde}" for y, kde in znama)))
+        rodiste = _obec((p.get("birth") or ["", ""])[1])
+        if not p.get("records") and by and rodiste in fary:
+            kroky.append((4, f"křest {by}: fara {fary[rodiste].get('fara', rodiste)} (obec {rodiste})"))
+        if not kroky:
+            kroky.append((5, "zatím bez stopy"))
+        kroky.sort()
+        skupina = 0 if p.get("k") else 1 if p.get("blood") else 2
+        rows.append(dict(id=i, gid=p.get("gid") or i, name=p["name"], by=by, k=p.get("k"), blood=bool(p.get("blood")),
+                         fs=p.get("fs"), zaznamy=len(p.get("records", [])), zapisy=list(p.get("records", [])),
+                         scitani_ctena=sorted(ctene.get(i, {})), scitani_chybi=chybi,
+                         kroky=kroky, krok=kroky[0][0], popis=kroky[0][1],
+                         _poradi=(skupina, p.get("k") or 0, dist.get(i, 99), by or 9999, p["name"])))
+        if p.get("historie_badani"):
+            rows[-1]["historie_badani"] = p["historie_badani"]
+    rows.sort(key=lambda r: r["_poradi"])
+    for r in rows:
+        del r["_poradi"]
+    return rows
+
+
+
+
+def build_coverage(con: sqlite3.Connection, limit: Optional[int] = None, root: Optional[str] = None,
+                   snapshots: Optional[str] = None, legacy_before=None) -> Dict[str, Any]:
+    """Compute prioritized research worklist across the connected family (`in_main_component=1`)."""
+    persons = [
+        dict(r)
+        for r in con.execute("""
+            SELECT p.id, p.full_name, p.familysearch_id,
+                   pc.is_direct_ancestor, pc.primary_kekule, pc.is_blood, pc.is_living,
+                   pc.derived_status, pc.birth_year, pc.birth_place_id, pc.death_year,
+                   pc.est_birth_min, pc.est_birth_max, pc.has_conflict, pc.profile_url
+            FROM persons p
+            JOIN person_computed pc ON pc.person_id = p.id
+            WHERE pc.in_main_component = 1
+            ORDER BY CASE WHEN pc.is_direct_ancestor=1 THEN 0 WHEN pc.is_blood=1 THEN 1 ELSE 2 END,
+                     COALESCE(pc.primary_kekule, 999999), COALESCE(pc.birth_year, 9999), p.id
+        """)
+    ]
+
+    # Track documented event kinds per person
+    doc_kinds: Dict[str, Set[str]] = defaultdict(set)
+    for r in con.execute("""
+        SELECT ep.person_id, e.kind
+        FROM event_participants ep
+        JOIN events e ON e.id = ep.event_id
+        JOIN event_evidence ee ON ee.event_id = e.id
+        WHERE e.status = 'accepted' AND ee.confidence = 'doc' AND ep.role IN ('principal', 'groom', 'bride')
+    """):
+        doc_kinds[r["person_id"]].add(r["kind"])
+
+    # Places & jurisdictions for actionable parish hints
+    places = {r["id"]: r["name"] for r in con.execute("SELECT id, name FROM places")}
+    jurs: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for r in con.execute("SELECT place_id, kind, name, from_year, to_year FROM place_jurisdictions"):
+        jurs[r["place_id"]].append(dict(r))
+
+    # Active hard/soft reasoner findings per person
+    hard_persons: Set[str] = set()
+    for r in con.execute("SELECT entity_ids_json FROM reasoner_findings WHERE severity='hard'"):
+        for eid in json.loads(r["entity_ids_json"] or "[]"):
+            hard_persons.add(eid)
+
+    backfill_records = con.execute(
+        "SELECT COUNT(*) FROM records WHERE extraction_state='legacy_backfill'"
+    ).fetchone()[0]
+
+    items: List[Dict[str, Any]] = []
+    summary = {
+        "total_main_family": len(persons),
+        "documented": 0,
+        "missing_birth_doc": 0,
+        "missing_fs_id": 0,
+        "with_inferred_window": 0,
+        "with_hard_conflict": 0,
+        "legacy_backfill_records": backfill_records,
+    }
+
+    for p in persons:
+        pid = p["id"]
+        dk = doc_kinds.get(pid, set())
+        has_birth_doc = bool(dk & {"birth", "baptism"})
+        if p["derived_status"] == "doc":
+            summary["documented"] += 1
+        if not has_birth_doc and not p["is_living"]:
+            summary["missing_birth_doc"] += 1
+        if not p["familysearch_id"] and not p["is_living"]:
+            summary["missing_fs_id"] += 1
+        if p["birth_year"] is None and p["est_birth_min"] and p["est_birth_max"]:
+            summary["with_inferred_window"] += 1
+        if pid in hard_persons or p["has_conflict"]:
+            summary["with_hard_conflict"] += 1
+
+        next_step = None
+        priority = 100
+        if pid in hard_persons or p["has_conflict"]:
+            next_step = "Resolve hard ontology/date conflict"
+            priority = 1
+        elif not has_birth_doc and not p["is_living"]:
+            yr_hint = (
+                str(p["birth_year"])
+                if p["birth_year"]
+                else (f"{p['est_birth_min']}..{p['est_birth_max']} (inferred)" if p["est_birth_min"] and p["est_birth_max"] else "year unknown")
+            )
+            pl_id = p.get("birth_place_id")
+            pl_hint = places.get(pl_id, "") if pl_id else ""
+            parish_hint = ""
+            if pl_id and pl_id in jurs and (p["birth_year"] or p["est_birth_min"]):
+                ref_y = p["birth_year"] or p["est_birth_min"]
+                matched = [j["name"] for j in jurs[pl_id] if (not j["from_year"] or ref_y >= j["from_year"]) and (not j["to_year"] or ref_y <= j["to_year"])]
+                if matched:
+                    parish_hint = f" [parish: {', '.join(sorted(set(matched))[:2])}]"
+            next_step = f"Find birth/baptism record ({yr_hint}{' in ' + pl_hint if pl_hint else ''}{parish_hint})"
+            priority = 10 if p["is_direct_ancestor"] else (20 if p["is_blood"] else 40)
+        elif not p["familysearch_id"] and not p["is_living"]:
+            next_step = "Match or create FamilySearch ID"
+            priority = 30 if p["is_direct_ancestor"] else 50
+
+        if next_step:
+            items.append({
+                "priority": priority,
+                "person_id": pid,
+                "full_name": p["full_name"],
+                "kekule": p["primary_kekule"],
+                "status": p["derived_status"],
+                "birth_year": p["birth_year"],
+                "est_birth_window": [p["est_birth_min"], p["est_birth_max"]] if p["est_birth_min"] and p["est_birth_max"] else None,
+                "next_step": next_step,
+                "profile_url": p["profile_url"],
+            })
+
+    items.sort(key=lambda x: (x["priority"], x["kekule"] or 999999, x["birth_year"] or 9999, x["person_id"]))
+    prior = {item["person_id"]: item for item in items}
+    rows = coverage_rows(con, root, snapshots, legacy_before)
+    items = [dict(prior.get(row["id"], {}), **row, person_id=row["id"],
+                  full_name=row["name"], next_step=row["popis"]) for row in rows]
+    status_by_id = {p["id"]: p["derived_status"] for p in persons}
+    for item in items:
+        item.setdefault("status", status_by_id[item["person_id"]])
+    return {
+        "summary": summary,
+        "queue_total": len(items),
+        "queue": items[:limit] if limit else items,
+    }
+
+
+def coverage_rows(con, root=None, snapshots=None, legacy_before=None):
+    """Build the legacy worklist from canonical persons, relationships and records."""
+    root = root or "."
+    dates_path = os.path.join(root, "data", "research", "coverage-marriages.json")
+    legacy_dates = {}
+    if os.path.isfile(dates_path):
+        with open(dates_path, encoding="utf-8") as f:
+            legacy_dates = json.load(f)
+    places = {r["id"]: r["name"] for r in con.execute("SELECT id, name FROM places")}
+    legacy = {}
+    for r in con.execute("SELECT person_id, legacy_id FROM person_legacy_ids ORDER BY person_id, legacy_id"):
+        if r["legacy_id"].startswith("@"):
+            if r["legacy_id"] == "@" + r["person_id"] + "@" or r["person_id"] not in legacy:
+                legacy[r["person_id"]] = r["legacy_id"]
+    people = {}
+    for r in con.execute("""SELECT p.id, p.full_name, p.familysearch_id, p.extra_json, pc.*
+                            FROM persons p JOIN person_computed pc ON pc.person_id=p.id
+                            WHERE pc.in_main_component=1"""):
+        pid = r["id"]
+        if legacy_before is not None and json.loads(r["extra_json"] or "{}").get("legacy_synthetic"):
+            continue
+        k = r["primary_kekule"]
+        people[pid] = dict(gid=legacy.get(pid, pid), name=r["full_name"], k=k,
+                           blood=bool(r["is_blood"]), living=bool(r["is_living"]), fs=r["familysearch_id"],
+                           by=r["birth_year"], birth=[r["birth_date"] or "", places.get(r["birth_place_id"], "")],
+                           death=["", ""],
+                           resi=["", ""], parents=[], children=[], spouses=[], records=[])
+    marriages = {}
+    for r in con.execute("""SELECT a.person_id AS a, b.person_id AS b, e.date_iso, e.year
+                            FROM events e JOIN event_participants a ON a.event_id=e.id
+                            JOIN event_participants b ON b.event_id=e.id AND a.person_id < b.person_id
+                            WHERE e.kind='marriage' AND e.status='accepted'
+                            AND a.role IN ('principal','groom','bride') AND b.role IN ('principal','groom','bride')
+                            ORDER BY (e.date_iso IS NULL AND e.year IS NULL), e.date_iso, e.year, e.id"""):
+        marriages.setdefault((r['a'], r['b']), r['date_iso'] or str(r['year'] or ''))
+    for r in con.execute("""SELECT kind, from_person_id, to_person_id FROM relationships WHERE status='accepted'
+                            ORDER BY CASE role WHEN 'father' THEN 0 WHEN 'mother' THEN 1 ELSE 2 END, id"""):
+        a, b = r["from_person_id"], r["to_person_id"]
+        if a not in people or b not in people:
+            continue
+        if r["kind"] == "parent_child":
+            people[a]["children"].append(b)
+            people[b]["parents"].append(a)
+        elif r["kind"] == "couple":
+            date = marriages.get(tuple(sorted((a, b)))) or legacy_dates.get(a, {}).get(b)
+            people[a]["spouses"].append({"id": b, "marr": date})
+            people[b]["spouses"].append({"id": a, "marr": date})
+    for r in con.execute("SELECT DISTINCT person_id, record_id FROM person_records WHERE via <> 'relationship' ORDER BY person_id, record_id"):
+        if r["person_id"] in people:
+            people[r["person_id"]]["records"].append(r["record_id"])
+    death_candidates = defaultdict(list)
+    # Legacy osoby.py facts override GEDCOM, even when the stronger death has no date.
+    for r in con.execute("""SELECT ep.person_id, e.id, e.date_iso, e.year, e.precision, e.place_id, e.detail,
+                                   ee.confidence, ee.note FROM events e
+                            JOIN event_participants ep ON ep.event_id=e.id
+                            LEFT JOIN event_evidence ee ON ee.event_id=e.id
+                            WHERE e.kind='death' AND e.status='accepted' AND ep.role='principal'
+                            ORDER BY e.id"""):
+        rank = {"doc": 0, "prob": 1, "fam": 2, "mh": 3, "unk": 4}.get(r["confidence"] or "unk", 99)
+        death_candidates[r["person_id"]].append((rank, r["precision"] not in ("exact", "month", "year"),
+                                                  not bool(r["date_iso"]), r["id"], dict(r)))
+    for pid, candidates in death_candidates.items():
+        if pid in people:
+            r = min(candidates, key=lambda x: x[:4])[4]
+            place = places.get(r["place_id"], "")
+            if not place and r["note"] == "migrated:gedcom":
+                place = r["detail"] or ""
+            people[pid]["death"] = [r["date_iso"] or str(r["year"] or ""), place]
+    for r in con.execute("""SELECT ep.person_id, e.kind, e.detail FROM events e
+                            JOIN event_participants ep ON ep.event_id=e.id
+                            JOIN event_evidence ee ON ee.event_id=e.id AND ee.note='migrated:gedcom'
+                            WHERE e.kind='birth' AND e.status='accepted'
+                            AND ep.role='principal' ORDER BY e.rowid"""):
+        p = people.get(r["person_id"])
+        if p and not p[r["kind"]][1] and r["detail"]:
+            p[r["kind"]][1] = r["detail"]
+    vitals_path = os.path.join(root, "data", "research", "coverage-legacy-vitals.json")
+    if os.path.isfile(vitals_path):
+        with open(vitals_path, encoding="utf-8") as f:
+            vitals = json.load(f)
+        for pid, facts in vitals.items():
+            p = people.get(pid)
+            if not p:
+                continue
+            for kind in ("birth", "death"):
+                old = facts.get(kind) or []
+                year = p["by"] if kind == "birth" else _rok(p["death"][0])
+                if len(old) > 1 and not p[kind][1] and year and _rok(old[0]) == year:
+                    p[kind][1] = old[1]
+    for r in con.execute("""SELECT ep.person_id, e.date_iso, e.year, e.place_id, e.detail,
+                                   EXISTS(SELECT 1 FROM event_evidence ee WHERE ee.event_id=e.id
+                                          AND ee.note='migrated:gedcom') AS is_gedcom FROM events e
+                            JOIN event_participants ep ON ep.event_id=e.id
+                            WHERE e.kind='residence' AND e.status='accepted' AND ep.role='principal'
+                            ORDER BY is_gedcom DESC, e.rowid"""):
+        if r["person_id"] in people and not people[r["person_id"]]["resi"][1]:
+            place = places.get(r["place_id"], "") or (r["detail"] if r["is_gedcom"] else "")
+            people[r["person_id"]]["resi"] = [r["date_iso"] or str(r["year"] or ""), place or ""]
+    records = [dict(klic=r["id"], nazev=r["title"], druh="S" if r["kind"] == "census" else "")
+               for r in con.execute("SELECT id, title, kind FROM records")]
+    valid_records = {r["klic"] for r in records}
+    for r in con.execute("SELECT extra_json FROM persons"):
+        extra = json.loads(r["extra_json"] or "{}")
+        for card in extra.get("side_notes", []):
+            for pid, how in (card.get("matches") or {}).items():
+                p = people.get(pid)
+                if p and not p.get("k") and how in ("vlastni", "skupina"):
+                    p["records"] = list(dict.fromkeys(p["records"] +
+                                        [rec for rec in card.get("records", []) if rec in valid_records
+                                         and (how == "vlastni" or record_of(rec, p))]))
+    root = root or "."
+    links_path = os.path.join(root, "data", "research", "coverage-legacy-links.json")
+    if legacy_before is not None and os.path.isfile(links_path):
+        with open(links_path, encoding="utf-8") as f:
+            links = json.load(f)
+        for pid, p in people.items():
+            p["records"] = list(dict.fromkeys(p["records"] + [r for r in links.get(pid, []) if r in valid_records]))
+    baseline_path = os.path.join(root, "data", "research", "coverage-legacy-extra.json")
+    if legacy_before is not None and os.path.isfile(baseline_path):
+        with open(baseline_path, encoding="utf-8") as f:
+            extras = json.load(f)
+        previous = {r.get("gid") or r.get("id"): set(r.get("zapisy", [])) for r in legacy_before}
+        for pid, p in people.items():
+            excluded = set(extras.get(pid, [])) - previous.get(p["gid"], set())
+            p["records"] = [rec for rec in p["records"] if rec not in excluded]
+    for pid, history in coverage_history(con).items():
+        if pid in people:
+            people[pid]["historie_badani"] = history
+    fary_path = os.path.join(root, "data", "fary.json")
+    fary = {}
+    if os.path.isfile(fary_path):
+        with open(fary_path, encoding="utf-8") as f:
+            fary = json.load(f)
+    pattern = snapshots or os.path.join("pracovni", "fs_sync", "snapshot-*.json")
+    if not os.path.isabs(pattern):
+        pattern = os.path.join(root, pattern)
+    paths = glob.glob(pattern)
+    if not paths:
+        print(f"Upozornění: žádný FS snapshot neodpovídá {pattern}", file=sys.stderr)
+    snapshot = vyber_snapshot(paths)
+    return stav(people, records, snapshot, fary)
+
+
+def coverage_history(con):
+    return {pid: dict(pokusy=attempts, bez_nalezu=negative, mozne_zminky=mentions)
+            for pid, attempts, negative, mentions in con.execute("""
+        SELECT p.person_id,
+          COUNT(DISTINCT CASE WHEN p.role='searched' THEN COALESCE(NULLIF(l.same_attempt,''), l.id) END),
+          COUNT(DISTINCT CASE WHEN p.role='searched' AND l.outcome IN ('not_found','found_elsewhere')
+                              THEN COALESCE(NULLIF(l.same_attempt,''), l.id) END),
+          COUNT(DISTINCT CASE WHEN p.how='name' THEN l.id END)
+        FROM search_log_persons p JOIN search_log l ON l.id=p.log_id GROUP BY p.person_id
+    """)}
+
+
+def vyber_snapshot(paths):
+    if not paths:
+        return None
+    result = dict(sources={}, record_matches={}, record_matches_read={}, myheritage={})
+    for path in sorted(paths, key=os.path.getmtime):
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        for key in result:
+            result[key].update(data.get(key) or {})
+    return result
+
+
+def diff_coverage(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
+    """Compare two coverage JSON snapshots (for end-of-round research log summary)."""
+    if isinstance(before, dict):
+        before = before.get("queue")
+    if isinstance(after, dict):
+        after = after.get("queue")
+    if isinstance(before, list) and isinstance(after, list):
+        def summary(rows):
+            result = {}
+            for name, predicate in (
+                ("predci", lambda r: r.get("k")),
+                ("pokrevni", lambda r: not r.get("k") and r.get("blood")),
+                ("prizeneni", lambda r: not r.get("k") and not r.get("blood")),
+            ):
+                group = [r for r in rows if predicate(r)]
+                result[name] = {"celkem": len(group),
+                                "zapis": sum(bool(r.get("zaznamy")) for r in group),
+                                "fs": sum(bool(r.get("fs")) for r in group)}
+            return result
+
+        old = {r.get("gid") or r.get("id"): r for r in before}
+        records, fs_ids, completed = [], [], []
+        for row in after:
+            previous = old.get(row.get("gid") or row.get("id"), {})
+            current_records = set(row.get("zapisy", []))
+            current_count = len(current_records) if "zapisy" in row else row["zaznamy"]
+            added = (len(current_records - set(previous["zapisy"]))
+                     if "zapisy" in previous else current_count - previous.get("zaznamy", 0))
+            if current_count and not previous.get("zaznamy"):
+                records.append(row["name"])
+            elif added > 0:
+                records.append(f"{row['name']} (+{added})")
+            if row.get("fs") and not previous.get("fs"):
+                fs_ids.append(row["name"])
+            steps = {k for k, _ in row["kroky"]}
+            completed.extend(f"{row['name']}: krok {k} ({text})"
+                             for k, text in previous.get("kroky", []) if k not in steps and k != 5)
+            if 3 in steps:
+                years = {y for y, _ in row.get("scitani_chybi", [])}
+                completed.extend(f"{row['name']}: sčítání {y}"
+                                 for y, place in previous.get("scitani_chybi", [])
+                                 if place != "obec neznámá" and y not in years)
+        return {"nove_zapisy": records, "nove_fs": fs_ids, "splnene_kroky": completed,
+                "souhrn_pred": summary(before), "souhrn_po": summary(after)}
+    raise ValueError("Coverage snapshots must be lists or objects containing a queue")

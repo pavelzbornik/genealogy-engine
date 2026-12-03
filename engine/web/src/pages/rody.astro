@@ -1,0 +1,50 @@
+---
+import Base from '../layouts/Base.astro';
+import { getLineagesAndBranches } from '../lib/views.ts';
+
+const lineages = getLineagesAndBranches();
+const paternal = lineages.filter((l) => l.side === 'paternal');
+const maternal = lineages.filter((l) => l.side === 'maternal');
+---
+<Base title="Osm rodů">
+  <h1>{lineages.length === 8 ? 'Osm rodů' : `Rody (${lineages.length})`}</h1>
+  <p class="lead">Osm hlavních větví podle pradědečků a prababiček. U každého rodu najdete jeho přímou linii, vedlejší větve i hypotézy.</p>
+
+  {paternal.length > 0 && (
+    <section>
+      <h2>Po otci</h2>
+      <div class="grid2">
+        {paternal.map((l) => (
+          <a class="card line-card card-link" style={`--c:${l.color}`} href={l.url}>
+            <h3>{l.name}</h3>
+            {l.desc && <p class="small muted" style="margin:0 0 0.6rem">{l.desc}</p>}
+            <div class="chips" style="margin:0">
+              <span class="chip">{l.ancestor_count} předků</span>
+              <span class="chip st-doc">{l.documented_count} doloženo</span>
+              {l.branches.length > 0 && <span class="chip">{l.branches.length} větví</span>}
+            </div>
+          </a>
+        ))}
+      </div>
+    </section>
+  )}
+
+  {maternal.length > 0 && (
+    <section>
+      <h2>Po matce</h2>
+      <div class="grid2">
+        {maternal.map((l) => (
+          <a class="card line-card card-link" style={`--c:${l.color}`} href={l.url}>
+            <h3>{l.name}</h3>
+            {l.desc && <p class="small muted" style="margin:0 0 0.6rem">{l.desc}</p>}
+            <div class="chips" style="margin:0">
+              <span class="chip">{l.ancestor_count} předků</span>
+              <span class="chip st-doc">{l.documented_count} doloženo</span>
+              {l.branches.length > 0 && <span class="chip">{l.branches.length} větví</span>}
+            </div>
+          </a>
+        ))}
+      </div>
+    </section>
+  )}
+</Base>

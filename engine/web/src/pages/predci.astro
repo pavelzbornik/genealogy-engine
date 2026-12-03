@@ -1,0 +1,66 @@
+---
+import Base from '../layouts/Base.astro';
+import { getProjectConfig } from '../lib/db.ts';
+import { listAncestorsByGeneration } from '../lib/views.ts';
+import { getDictionary, kekuleRelation } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const groups = listAncestorsByGeneration();
+
+const genTitle = (g: number) => {
+  if (g === 0) return 'Výchozí osoba';
+  if (g === 1) return '1. generace (rodiče)';
+  if (g === 2) return '2. generace (prarodiče)';
+  if (g === 3) return '3. generace (praprarodiče)';
+  return `${g}. generace (${'pra'.repeat(g - 1)}rodiče)`;
+};
+
+const fmtYrs = (p: any) => {
+  if (p.birth_year && p.death_year) return `${p.birth_year}–${p.death_year}`;
+  if (p.birth_year) return `* ${p.birth_year}`;
+  if (p.death_year) return `† ${p.death_year}`;
+  return '';
+};
+---
+<Base title="Předci">
+  <h1>Všichni předci</h1>
+  <p class="lead">
+    Po generacích, v pořadí podle Kekulého čísla (otec má číslo 2n, matka 2n + 1). U každé generace vidíte, kolik předků
+    z možného počtu už známe – ty ostatní teprve hledáme. Podívejte se, <a href="/hledame/">co ještě hledáme</a>.
+  </p>
+
+  {groups.map((grp) => (
+    <section>
+      <h2>{genTitle(grp.gen)} <span class="muted small">({grp.people.length} z {grp.possible})</span></h2>
+      <div class="table-box">
+        <table>
+          <thead>
+            <tr><th style="width:4.5rem">#</th><th>Jméno</th><th>Vztah</th><th>Rod</th><th>Stav</th></tr>
+          </thead>
+          <tbody>
+            {grp.people.map((p: any) => (
+              <tr>
+                <td class="small muted">{p.k}</td>
+                <td>
+                  <a href={p.profile_url}>{p.full_name}</a>
+                  {fmtYrs(p) && <span class="small muted"> {fmtYrs(p)}</span>}
+                </td>
+                <td class="small">{kekuleRelation(p.k, t.locale)}</td>
+                <td class="small">
+                  {p.line && (
+                    <a href={p.line.url}>
+                      <span class="dot" style={`display:inline-block;width:.6rem;height:.6rem;border-radius:50%;background:${p.line.color};margin-right:.3rem`}></span>
+                      {p.line.name}
+                    </a>
+                  )}
+                </td>
+                <td><span class={`chip st-${p.status}`}>{t.status[p.status] ?? p.status}</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  ))}
+</Base>

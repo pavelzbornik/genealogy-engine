@@ -1,0 +1,13 @@
+{
+  "adapter": "fr",
+  "countries": ["FR", "BE"],
+  "historical_rules": {
+    "civil_registry_start": "1792-09-20",
+    "republican_calendar_start": "1792-09-22",
+    "republican_calendar_end": "1805-12-31",
+    "tables_decennales_start": 1793,
+    "five_year_census_start": 1836
+  },
+  "address_patterns": ["n°\\s*\\d", "rue\\s+", "hameau\\s+", "lieu-dit\\s+"],
+  "jurisdiction_kinds": ["commune", "parish", "departement", "canton"]
+}

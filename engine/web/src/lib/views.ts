@@ -1,0 +1,1074 @@
+/**
+ * Extended parity query helpers over engine.sqlite:
+ * map points, fan chart, lineages & branches, full family graph, stories/news, and research tracker.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { withDb, getProjectConfig, foldAscii, resolveMediaRoot } from './db.ts';
+import type { ProjectConfig } from './db.ts';
+import { parseStoryMarkdown } from './markdown.ts';
+
+function parseJson<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string' || !raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function personUrl(p: { id: string; slug: string | null; is_direct_ancestor?: number | boolean }, cfg: ProjectConfig): string {
+  const anc = cfg.url_policy?.ancestor_prefix || '/osoba/';
+  const rel = cfg.url_policy?.relative_prefix || '/pribuzny/';
+  const token = p.slug || p.id;
+  return p.is_direct_ancestor ? `${anc}${token}/` : `${rel}${token}/`;
+}
+
+function placeSlug(id: string, extra?: Record<string, any> | null): string {
+  if (extra?.slug) return String(extra.slug);
+  return id.replace(/^pl_/, '');
+}
+
+function addressSlug(id: string, extra?: Record<string, any> | null): string {
+  if (extra?.slug) return String(extra.slug);
+  const tail = id.replace(/^addr_/, '');
+  const idx = tail.lastIndexOf('_');
+  return idx > 0 ? `${tail.slice(0, idx)}-${tail.slice(idx + 1)}` : tail;
+}
+
+export function getMapData(dbPath?: string) {
+  const cfg = getProjectConfig(dbPath);
+  return withDb((db) => {
+    const placeRows = db.prepare(`
+      SELECT pl.id, pl.name, pl.country, pl.lat, pl.lon, pl.extra_json,
+             COUNT(DISTINCT e.id) AS ev_count,
+             MIN(e.year) AS min_year,
+             MAX(e.year) AS max_year,
+             (SELECT COUNT(*) FROM addresses a WHERE a.place_id = pl.id) AS house_count
+      FROM places pl
+      LEFT JOIN events e ON e.place_id = pl.id AND e.status <> 'superseded'
+      WHERE pl.lat IS NOT NULL AND pl.lon IS NOT NULL
+      GROUP BY pl.id
+      ORDER BY ev_count DESC, pl.name
+    `).all() as Array<Record<string, any>>;
+
+    const houseRows = db.prepare(`
+      SELECT a.id, a.label, a.lat, a.lon, a.precision, a.extra_json, pl.name AS place_name,
+             COUNT(ae.event_id) AS ev_count
+      FROM addresses a
+      LEFT JOIN places pl ON pl.id = a.place_id
+      LEFT JOIN address_events ae ON ae.address_id = a.id
+      WHERE a.lat IS NOT NULL AND a.lon IS NOT NULL
+      GROUP BY a.id
+      ORDER BY ev_count DESC
+    `).all() as Array<Record<string, any>>;
+
+    return {
+      places: placeRows.map((r) => {
+        const pe = parseJson<Record<string, any>>(r.extra_json, {});
+        return {
+          id: String(r.id),
+          name: String(r.name),
+          country: String(r.country || ''),
+          lat: Number(r.lat),
+          lon: Number(r.lon),
+          ev_count: Number(r.ev_count),
+          house_count: Number(r.house_count),
+          min_year: r.min_year != null ? Number(r.min_year) : null,
+          max_year: r.max_year != null ? Number(r.max_year) : null,
+          url: `${cfg.url_policy.place_prefix}${placeSlug(String(r.id), pe)}/`,
+        };
+      }),
+      houses: houseRows.map((r) => {
+        const ae = parseJson<Record<string, any>>(r.extra_json, {});
+        return {
+          id: String(r.id),
+          label: [r.place_name, r.label].filter(Boolean).join(' '),
+          lat: Number(r.lat),
+          lon: Number(r.lon),
+          precision: String(r.precision || ''),
+          ev_count: Number(r.ev_count),
+          url: `${cfg.url_policy.house_prefix}${addressSlug(String(r.id), ae)}/`,
+        };
+      }),
+    };
+  }, dbPath);
+}
+
+export function getFanChartNodes(maxGen = 6, dbPath?: string) {
+  const cfg = getProjectConfig(dbPath);
+  const maxK = (1 << (maxGen + 1)) - 1;
+  return withDb((db) => {
+    const rows = db.prepare(`
+      SELECT p.id, p.slug, p.full_name, p.sex,
+             pc.primary_kekule, pc.all_kekules_json, pc.derived_status,
+             pc.birth_year, pc.death_year
+      FROM persons p
+      JOIN person_computed pc ON pc.person_id = p.id
+      WHERE pc.is_direct_ancestor = 1
+    `).all() as Array<Record<string, any>>;
+
+    const lineColors = new Map<number, string>();
+    for (const l of cfg.lineages ?? []) {
+      if (l.legacy_k) lineColors.set(Number(l.legacy_k), l.color || '#8a5a2b');
+    }
+
+    const byK: Record<number, {
+      k: number; id: string; name: string; years: string; status: string;
+      url: string; color: string; is_implex: boolean;
+    }> = {};
+
+    for (const r of rows) {
+      const ks = parseJson<number[]>(r.all_kekules_json, r.primary_kekule ? [Number(r.primary_kekule)] : []);
+      const years = r.birth_year || r.death_year ? `${r.birth_year ?? '?'}–${r.death_year ?? '?'}` : '';
+      const url = personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: 1 }, cfg);
+      for (const k of ks) {
+        if (k < 1 || k > maxK) continue;
+        // Find ancestor color at gen 3 (k in 8..15)
+        let ancestorK = k;
+        while (ancestorK >= 16) ancestorK >>= 1;
+        const color = lineColors.get(ancestorK) || '#d6c7b2';
+        byK[k] = {
+          k,
+          id: String(r.id),
+          name: String(r.full_name || r.id),
+          years,
+          status: String(r.derived_status || 'unk'),
+          url,
+          color,
+          is_implex: ks.length > 1,
+        };
+      }
+    }
+    return { maxGen, nodes: byK };
+  }, dbPath);
+}
+
+export function getLineagesAndBranches(dbPath?: string) {
+  const cfg = getProjectConfig(dbPath);
+  return withDb((db) => {
+    const branchRows = db.prepare('SELECT * FROM branches ORDER BY line_slug, slug').all() as Array<Record<string, any>>;
+    const byLine = new Map<string, Array<any>>();
+    for (const b of branchRows) {
+      const ls = String(b.line_slug);
+      const list = byLine.get(ls) ?? [];
+      list.push({
+        id: String(b.id),
+        line_slug: ls,
+        slug: String(b.slug),
+        name: String(b.name),
+        founder_ids: parseJson<string[]>(b.founder_ids_json, []),
+        relation_type: String(b.relation_type || ''),
+        description: String(b.description || ''),
+        url: `${cfg.url_policy.line_prefix}${ls}/${b.slug}/`,
+      });
+      byLine.set(ls, list);
+    }
+
+    const ancRows = db.prepare(`
+      SELECT p.id, p.slug, p.full_name, pc.primary_kekule, pc.all_kekules_json,
+             pc.derived_status, pc.birth_year, pc.death_year
+      FROM persons p
+      JOIN person_computed pc ON pc.person_id = p.id
+      WHERE pc.is_direct_ancestor = 1
+      ORDER BY pc.primary_kekule
+    `).all() as Array<Record<string, any>>;
+
+    const lineages = (cfg.lineages ?? []).map((l) => {
+      const lk = l.legacy_k ? Number(l.legacy_k) : null;
+      const lineAncestors = lk
+        ? ancRows.filter((r) => {
+            const ks = parseJson<number[]>(r.all_kekules_json, r.primary_kekule ? [Number(r.primary_kekule)] : []);
+            return ks.some((k) => {
+              let x = k;
+              while (x >= 16) x >>= 1;
+              return x === lk;
+            });
+          })
+        : [];
+
+      const docCount = lineAncestors.filter((r) => r.derived_status === 'doc').length;
+      const lineHyps = (cfg.hypotheses ?? []).filter((h) => lk && Number(h.line_k) === lk);
+      return {
+        slug: l.slug,
+        name: l.name,
+        desc: l.desc || '',
+        story: l.story || null,
+        side: l.side || (lk && lk < 12 ? 'paternal' : 'maternal'),
+        color: l.color || '#8a5a2b',
+        legacy_k: lk,
+        url: `${cfg.url_policy.line_prefix}${l.slug}/`,
+        ancestor_count: lineAncestors.length,
+        documented_count: docCount,
+        branches: byLine.get(l.slug) ?? [],
+        hypotheses: lineHyps,
+        ancestors: lineAncestors.map((r) => ({
+          id: String(r.id),
+          full_name: String(r.full_name),
+          k: Number(r.primary_kekule),
+          status: String(r.derived_status || 'unk'),
+          birth_year: r.birth_year != null ? Number(r.birth_year) : null,
+          death_year: r.death_year != null ? Number(r.death_year) : null,
+          profile_url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: 1 }, cfg),
+        })),
+      };
+    });
+
+    return lineages;
+  }, dbPath);
+}
+
+export function getBranchDetail(lineSlug: string, branchSlug: string, dbPath?: string) {
+  const cfg = getProjectConfig(dbPath);
+  return withDb((db) => {
+    const bRow = db.prepare('SELECT * FROM branches WHERE line_slug = ? AND slug = ?').get(lineSlug, branchSlug) as Record<string, any> | undefined;
+    if (!bRow) return null;
+
+    const extra = parseJson<Record<string, any>>(bRow.extra_json, {});
+    const founderIds = parseJson<string[]>(bRow.founder_ids_json, []);
+    const visited = new Set<string>(founderIds);
+    const queue: Array<{ id: string; depth: number }> = founderIds.map((id) => ({ id, depth: 0 }));
+    const depthMap = new Map<string, number>();
+    for (const f of founderIds) depthMap.set(f, 0);
+
+    if (founderIds.length > 0) {
+      const childrenByParent = new Map<string, string[]>();
+      for (const r of db.prepare("SELECT from_person_id, to_person_id FROM relationships WHERE kind='parent_child' AND status='accepted'").all() as Array<Record<string, any>>) {
+        const a = String(r.from_person_id);
+        const b = String(r.to_person_id);
+        const list = childrenByParent.get(a) ?? [];
+        list.push(b);
+        childrenByParent.set(a, list);
+      }
+
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        if (cur.depth >= 8) continue;
+        for (const ch of childrenByParent.get(cur.id) ?? []) {
+          if (!visited.has(ch)) {
+            visited.add(ch);
+            depthMap.set(ch, cur.depth + 1);
+            queue.push({ id: ch, depth: cur.depth + 1 });
+          }
+        }
+      }
+    }
+
+    const memberSlugs: string[] = Array.isArray(extra.member_slugs) ? extra.member_slugs : [];
+    if (visited.size === 0 && memberSlugs.length > 0) {
+      const phS = memberSlugs.map(() => '?').join(',');
+      for (const r of db.prepare(`SELECT id FROM persons WHERE slug IN (${phS})`).all(...memberSlugs) as Array<{ id: string }>) {
+        visited.add(String(r.id));
+        depthMap.set(String(r.id), 0);
+      }
+    }
+
+    const ids = Array.from(visited);
+    let members: Array<any> = [];
+    if (ids.length > 0) {
+      const ph = ids.map(() => '?').join(',');
+      const rows = db.prepare(`
+        SELECT p.id, p.slug, p.full_name, pc.is_direct_ancestor, pc.derived_status,
+               pc.birth_year, pc.death_year, pc.is_living
+        FROM persons p
+        LEFT JOIN person_computed pc ON pc.person_id = p.id
+        WHERE p.id IN (${ph})
+        ORDER BY COALESCE(pc.birth_year, 9999), p.full_name
+      `).all(...ids) as Array<Record<string, any>>;
+      members = rows.map((r) => ({
+        id: String(r.id),
+        full_name: String(r.full_name),
+        depth: depthMap.get(String(r.id)) ?? 0,
+        status: String(r.derived_status || 'unk'),
+        birth_year: r.birth_year != null ? Number(r.birth_year) : null,
+        death_year: r.death_year != null ? Number(r.death_year) : null,
+        is_living: Boolean(r.is_living),
+        profile_url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg),
+      }));
+      members.sort((a, b) => a.depth - b.depth || (a.birth_year ?? 9999) - (b.birth_year ?? 9999));
+    }
+
+    // Collect records associated with this branch (explicit extra.record_ids OR linked to branch members)
+    const recIdSet = new Set<string>(Array.isArray(extra.record_ids) ? extra.record_ids : []);
+    if (recIdSet.size === 0 && ids.length > 0) {
+      const ph = ids.map(() => '?').join(',');
+      for (const rr of db.prepare(`SELECT DISTINCT record_id FROM person_records WHERE person_id IN (${ph}) LIMIT 100`).all(...ids) as Array<{ record_id: string }>) {
+        recIdSet.add(String(rr.record_id));
+      }
+    }
+    const mediaRoot = resolveMediaRoot();
+    let records: Array<any> = [];
+    if (recIdSet.size > 0) {
+      const rids = Array.from(recIdSet);
+      const phR = rids.map(() => '?').join(',');
+      const rRows = db.prepare(`
+        SELECT r.id, r.title, r.kind, r.date_text, r.summary, r.scan, r.url, r.boxes_json, r.orig_text, r.translation_text,
+               v.title AS volume_title
+        FROM records r LEFT JOIN volumes v ON v.id = r.volume_id
+        WHERE r.id IN (${phR})
+        ORDER BY COALESCE(r.year, 9999), r.id
+      `).all(...rids) as Array<Record<string, any>>;
+      records = rRows.map((r) => ({
+        id: String(r.id),
+        title: String(r.title || r.id),
+        kind: String(r.kind || 'other'),
+        date_text: String(r.date_text || ''),
+        summary: String(r.summary || ''),
+        volume_title: String(r.volume_title || ''),
+        scan: String(r.scan || ''),
+        url: String(r.url || ''),
+        boxes: parseJson<number[][]>(r.boxes_json, []),
+        orig_text: String(r.orig_text || ''),
+        translation_text: String(r.translation_text || ''),
+        has_img: fs.existsSync(path.join(mediaRoot, 'vyrezy', `${r.id}.jpg`)),
+        has_full: fs.existsSync(path.join(mediaRoot, 'zdroje', `${r.id}.jpg`)),
+        href: `${cfg.url_policy.record_prefix}${r.id}/`,
+      }));
+    }
+
+    return {
+      branch: {
+        id: String(bRow.id),
+        line_slug: lineSlug,
+        slug: branchSlug,
+        name: String(bRow.name),
+        relation_type: String(extra.rel_text || bRow.relation_type || ''),
+        description: String(bRow.description || ''),
+        souvislost: String(extra.souvislost || ''),
+        person_map: (extra.person_map ?? {}) as Record<string, string>,
+      },
+      members,
+      records,
+    };
+  }, dbPath);
+}
+
+export function getFullFamilyList(q = '', statusFilter = '', limit = 200, dbPath?: string) {
+  const cfg = getProjectConfig(dbPath);
+  return withDb((db) => {
+    const rows = db.prepare(`
+      SELECT p.id, p.slug, p.full_name, p.surname, p.sex,
+             pc.is_direct_ancestor, pc.primary_kekule, pc.is_blood, pc.is_living,
+             pc.derived_status, pc.birth_year, pc.death_year, pc.est_birth_min, pc.est_birth_max
+      FROM persons p
+      JOIN person_computed pc ON pc.person_id = p.id
+      WHERE pc.in_main_component = 1
+      ORDER BY CASE WHEN pc.primary_kekule IS NOT NULL THEN 0 ELSE 1 END,
+               COALESCE(pc.primary_kekule, 999999),
+               COALESCE(pc.birth_year, 9999), p.full_name
+    `).all() as Array<Record<string, any>>;
+
+    const qFold = foldAscii(q.trim());
+    const filtered = rows.filter((r) => {
+      if (statusFilter && String(r.derived_status) !== statusFilter) return false;
+      if (qFold && !foldAscii(String(r.full_name || '')).includes(qFold)) return false;
+      return true;
+    });
+
+    const statusCounts: Record<string, number> = {};
+    for (const r of rows) {
+      const st = String(r.derived_status || 'unk');
+      statusCounts[st] = (statusCounts[st] || 0) + 1;
+    }
+
+    return {
+      total: rows.length,
+      matched: filtered.length,
+      statusCounts,
+      people: filtered.slice(0, limit).map((r) => ({
+        id: String(r.id),
+        full_name: String(r.full_name),
+        is_direct_ancestor: Boolean(r.is_direct_ancestor),
+        primary_kekule: r.primary_kekule != null ? Number(r.primary_kekule) : null,
+        is_blood: Boolean(r.is_blood),
+        is_living: Boolean(r.is_living),
+        status: String(r.derived_status || 'unk'),
+        birth_year: r.birth_year != null ? Number(r.birth_year) : null,
+        death_year: r.death_year != null ? Number(r.death_year) : null,
+        est_birth_min: r.est_birth_min != null ? Number(r.est_birth_min) : null,
+        est_birth_max: r.est_birth_max != null ? Number(r.est_birth_max) : null,
+        profile_url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg),
+      })),
+    };
+  }, dbPath);
+}
+
+export function listStories(dbPath?: string) {
+  return withDb((db) => {
+    const rows = db.prepare("SELECT path, title, body FROM stories WHERE path NOT LIKE '%novinky.md' AND path NOT LIKE '%news.md' AND path NOT LIKE '%zajimavosti.md' AND path NOT LIKE '%curiosities.md' ORDER BY path").all() as Array<Record<string, any>>;
+    return rows.map((r) => {
+      const p = String(r.path);
+      const parsed = parseStoryMarkdown(String(r.body), String(r.title));
+      const slug = p
+        .replace(/^data\/(?:pribehy|stories)\//, '')
+        .replace(/^data\//, '')
+        .replace(/\.md$/, '');
+      return {
+        path: p,
+        slug,
+        title: parsed.title || slug,
+        lead: parsed.lead,
+        url: `/pribehy/${slug}/`,
+      };
+    });
+  }, dbPath);
+}
+
+export function getStoryBySlug(slug: string, dbPath?: string) {
+  const clean = slug.replace(/^\/+|\/+$/g, '');
+  return withDb((db) => {
+    const candidates = [
+      `data/pribehy/${clean}.md`,
+      `data/stories/${clean}.md`,
+      `data/${clean}.md`,
+    ];
+    for (const c of candidates) {
+      const row = db.prepare('SELECT path, title, body FROM stories WHERE path = ?').get(c) as Record<string, any> | undefined;
+      if (row) {
+        const parsed = parseStoryMarkdown(String(row.body), String(row.title));
+        return { path: String(row.path), slug: clean, ...parsed };
+      }
+    }
+    return null;
+  }, dbPath);
+}
+
+export function getNews(dbPath?: string) {
+  return withDb((db) => {
+    const row = db.prepare("SELECT path, title, body FROM stories WHERE path IN ('data/novinky.md', 'data/news.md') LIMIT 1").get() as Record<string, any> | undefined;
+    if (!row) return null;
+    return parseStoryMarkdown(String(row.body), String(row.title));
+  }, dbPath);
+}
+
+export function getResearchBadaniData(dbPath?: string) {
+  const cfg = getProjectConfig(dbPath);
+  return withDb((db) => {
+    const items = db.prepare('SELECT * FROM research_items WHERE public_flag = 1 ORDER BY id').all() as Array<Record<string, any>>;
+    const allSources = new Map<string, { nazev: string; druh: string }>();
+    for (const s of db.prepare('SELECT id, name, kind FROM research_sources').all() as Array<Record<string, any>>) {
+      allSources.set(String(s.id), { nazev: String(s.name || s.id), druh: String(s.kind || 'ostatni') });
+    }
+
+    const itemPersons = new Map<string, Array<{ name: string; href: string }>>();
+    for (const r of db.prepare(`
+      SELECT rip.item_id, p.id, p.slug, p.full_name, pc.is_direct_ancestor
+      FROM research_item_persons rip
+      JOIN persons p ON p.id = rip.person_id
+      LEFT JOIN person_computed pc ON pc.person_id = p.id
+    `).all() as Array<Record<string, any>>) {
+      const list = itemPersons.get(String(r.item_id)) ?? [];
+      list.push({
+        name: String(r.full_name),
+        href: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg),
+      });
+      itemPersons.set(String(r.item_id), list);
+    }
+
+    // Fallback events map if public_steps wasn't precomputed in extra_json
+    const itemEvents = new Map<string, Array<{ datum: string; druh: string; text: string; source_id: string | null }>>();
+    for (const ev of db.prepare("SELECT * FROM research_events ORDER BY COALESCE(event_date, ''), id").all() as Array<Record<string, any>>) {
+      const iids = parseJson<string[]>(ev.item_ids_json, []);
+      for (const iid of iids) {
+        const list = itemEvents.get(iid) ?? [];
+        list.push({
+          datum: ev.event_date ? String(ev.event_date) : '',
+          druh: String(ev.kind || ''),
+          text: String(ev.public_text || ev.kind || ''),
+          source_id: ev.source_id ? String(ev.source_id) : null,
+        });
+        itemEvents.set(iid, list);
+      }
+    }
+
+    const zdroje: Record<string, { nazev: string; druh: string }> = {};
+    const polozky = items.map((it) => {
+      const extra = parseJson<Record<string, any>>(it.extra_json, {});
+      const id = String(it.id);
+      const rawSources: Array<{ id: string; status?: string; stav?: string }> = Array.isArray(extra.sources)
+        ? extra.sources
+        : [];
+      const itemSrcs = rawSources
+        .filter((z) => z?.id && allSources.has(String(z.id)))
+        .map((z) => {
+          const zid = String(z.id);
+          zdroje[zid] = allSources.get(zid)!;
+          return { id: zid, stav: String(z.status || z.stav || 'k_provereni') };
+        });
+
+      const steps: Array<{ datum: string; druh: string; text: string }> = Array.isArray(extra.public_steps)
+        ? extra.public_steps
+        : (itemEvents.get(id) ?? []).map((e) => ({ datum: e.datum, druh: e.druh, text: e.text }));
+
+      return {
+        id,
+        nazev: String(it.public_title || it.title),
+        zbyva: extra.public_remaining ? String(extra.public_remaining) : null,
+        stav: String(it.status || 'k_provereni'),
+        duvod: it.reason ? String(it.reason) : null,
+        osoby: itemPersons.get(id) ?? [],
+        zdroje: itemSrcs,
+        kroky: steps,
+      };
+    });
+
+    return {
+      zdroje,
+      polozky,
+      otevrenych: polozky.filter((p) => p.stav !== 'uzavreno').length,
+    };
+  }, dbPath);
+}
+
+export function getResearchTracker(statusFilter = 'open', q = '', dbPath?: string) {
+  const cfg = getProjectConfig(dbPath);
+  return withDb((db) => {
+    const items = db.prepare('SELECT * FROM research_items ORDER BY id').all() as Array<Record<string, any>>;
+    const sources = new Map<string, Record<string, any>>();
+    for (const s of db.prepare('SELECT * FROM research_sources').all() as Array<Record<string, any>>) {
+      sources.set(String(s.id), s);
+    }
+
+    const itemPersons = new Map<string, Array<{ id: string; full_name: string; url: string }>>();
+    for (const r of db.prepare(`
+      SELECT rip.item_id, p.id, p.slug, p.full_name, pc.is_direct_ancestor
+      FROM research_item_persons rip
+      JOIN persons p ON p.id = rip.person_id
+      LEFT JOIN person_computed pc ON pc.person_id = p.id
+    `).all() as Array<Record<string, any>>) {
+      const list = itemPersons.get(String(r.item_id)) ?? [];
+      list.push({
+        id: String(r.id),
+        full_name: String(r.full_name),
+        url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg),
+      });
+      itemPersons.set(String(r.item_id), list);
+    }
+
+    const itemEvents = new Map<string, Array<Record<string, any>>>();
+    for (const ev of db.prepare('SELECT * FROM research_events ORDER BY COALESCE(event_date, \'\') DESC, id DESC').all() as Array<Record<string, any>>) {
+      const iids = parseJson<string[]>(ev.item_ids_json, []);
+      for (const iid of iids) {
+        const list = itemEvents.get(iid) ?? [];
+        list.push({
+          id: String(ev.id),
+          date: ev.event_date ? String(ev.event_date) : '',
+          kind: String(ev.kind || ''),
+          source_name: ev.source_id ? String(sources.get(String(ev.source_id))?.name || ev.source_id) : '',
+          source_kind: ev.source_id ? String(sources.get(String(ev.source_id))?.kind || '') : '',
+          text: String(ev.public_text || ev.text || ''),
+        });
+        itemEvents.set(iid, list);
+      }
+    }
+
+    const qFold = foldAscii(q.trim());
+    const statusCounts: Record<string, number> = { open: 0, all: items.length };
+    const enriched = items.map((it) => {
+      const st = String(it.status || 'k_provereni');
+      statusCounts[st] = (statusCounts[st] || 0) + 1;
+      if (st !== 'uzavreno') statusCounts.open += 1;
+      const people = itemPersons.get(String(it.id)) ?? [];
+      const events = itemEvents.get(String(it.id)) ?? [];
+      const primarySourceKind = events.find((e) => e.source_kind)?.source_kind || 'neurceno';
+      return {
+        id: String(it.id),
+        title: String(it.public_title || it.title),
+        status: st,
+        reason: it.reason ? String(it.reason) : null,
+        next_step: it.next_step ? String(it.next_step) : null,
+        source_kind: primarySourceKind,
+        people,
+        events,
+      };
+    });
+
+    const filtered = enriched.filter((it) => {
+      if (statusFilter === 'open' && it.status === 'uzavreno') return false;
+      if (statusFilter && statusFilter !== 'open' && statusFilter !== 'all' && it.status !== statusFilter) return false;
+      if (qFold) {
+        const hay = foldAscii(`${it.title} ${it.next_step || ''} ${it.people.map((p) => p.full_name).join(' ')}`);
+        if (!hay.includes(qFold)) return false;
+      }
+      return true;
+    });
+
+    return { statusCounts, items: filtered };
+  }, dbPath);
+}
+
+export function getCuriosities(dbPath?: string) {
+  return withDb((db) => {
+    const row = db.prepare("SELECT path, title, body FROM stories WHERE path IN ('data/zajimavosti.md', 'data/curiosities.md') LIMIT 1").get() as Record<string, any> | undefined;
+    if (!row) return null;
+    return parseStoryMarkdown(String(row.body), String(row.title));
+  }, dbPath);
+}
+
+export function getGenerationCoverage(dbPath?: string) {
+  return withDb((db) => {
+    const rows = db.prepare(`
+      SELECT pc.primary_kekule, pc.all_kekules_json, pc.derived_status
+      FROM person_computed pc
+      WHERE pc.is_direct_ancestor = 1
+    `).all() as Array<Record<string, any>>;
+
+    const byGen = new Map<number, { gen: number; possible: number; known: number; doc: number; prob: number; fam: number; mh: number; unk: number }>();
+    for (const r of rows) {
+      const ks = parseJson<number[]>(r.all_kekules_json, r.primary_kekule ? [Number(r.primary_kekule)] : []);
+      const st = String(r.derived_status || 'unk');
+      for (const k of ks) {
+        if (k < 2) continue;
+        const gen = Math.floor(Math.log2(k));
+        let g = byGen.get(gen);
+        if (!g) {
+          g = { gen, possible: Math.pow(2, gen), known: 0, doc: 0, prob: 0, fam: 0, mh: 0, unk: 0 };
+          byGen.set(gen, g);
+        }
+        g.known += 1;
+        if (st === 'doc') g.doc += 1;
+        else if (st === 'prob') g.prob += 1;
+        else if (st === 'fam') g.fam += 1;
+        else if (st === 'mh') g.mh += 1;
+        else g.unk += 1;
+      }
+    }
+    return Array.from(byGen.values()).sort((a, b) => a.gen - b.gen);
+  }, dbPath);
+}
+
+export function listAncestorsByGeneration(dbPath?: string) {
+  const cfg = getProjectConfig(dbPath);
+  return withDb((db) => {
+    const rows = db.prepare(`
+      SELECT p.id, p.slug, p.full_name, p.sex,
+             pc.primary_kekule, pc.derived_status, pc.birth_year, pc.death_year, pc.is_living
+      FROM persons p
+      JOIN person_computed pc ON pc.person_id = p.id
+      WHERE pc.is_direct_ancestor = 1
+      ORDER BY pc.primary_kekule
+    `).all() as Array<Record<string, any>>;
+
+    const lineByK = new Map<number, { slug: string; name: string; color: string; url: string }>();
+    for (const l of cfg.lineages ?? []) {
+      if (l.legacy_k) {
+        lineByK.set(Number(l.legacy_k), {
+          slug: l.slug,
+          name: l.name,
+          color: l.color || '#8a5a2b',
+          url: `${cfg.url_policy.line_prefix}${l.slug}/`,
+        });
+      }
+    }
+
+    const byGen = new Map<number, Array<any>>();
+    for (const r of rows) {
+      const k = Number(r.primary_kekule);
+      const gen = k >= 1 ? Math.floor(Math.log2(k)) : 0;
+      let lk = k;
+      while (lk >= 16) lk = Math.floor(lk / 2);
+      const line = lineByK.get(lk) ?? null;
+      const list = byGen.get(gen) ?? [];
+      list.push({
+        id: String(r.id),
+        k,
+        gen,
+        full_name: String(r.full_name),
+        sex: String(r.sex || 'U'),
+        status: String(r.derived_status || 'unk'),
+        birth_year: r.birth_year != null ? Number(r.birth_year) : null,
+        death_year: r.death_year != null ? Number(r.death_year) : null,
+        is_living: Boolean(r.is_living),
+        line,
+        profile_url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: 1 }, cfg),
+      });
+      byGen.set(gen, list);
+    }
+
+    return Array.from(byGen.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([gen, people]) => ({ gen, possible: Math.pow(2, gen), people }));
+  }, dbPath);
+}
+
+export function getRecordsByIds(ids: string[], dbPath?: string) {
+  const clean = Array.from(new Set(ids.filter(Boolean)));
+  if (clean.length === 0) return {};
+  const cfg = getProjectConfig(dbPath);
+  const mediaRoot = resolveMediaRoot();
+  return withDb((db) => {
+    const ph = clean.map(() => '?').join(',');
+    const rows = db.prepare(`
+      SELECT r.id, r.title, r.kind, r.date_text, r.summary, r.scan, r.url, r.boxes_json, r.orig_text, r.translation_text,
+             v.title AS volume_title
+      FROM records r LEFT JOIN volumes v ON v.id = r.volume_id
+      WHERE r.id IN (${ph})
+    `).all(...clean) as Array<Record<string, any>>;
+    const out: Record<string, any> = {};
+    for (const r of rows) {
+      const rid = String(r.id);
+      out[rid] = {
+        id: rid,
+        title: String(r.title || rid),
+        kind: String(r.kind || 'other'),
+        date_text: String(r.date_text || ''),
+        summary: String(r.summary || ''),
+        volume_title: String(r.volume_title || ''),
+        scan: String(r.scan || ''),
+        url: String(r.url || ''),
+        boxes: parseJson<number[][]>(r.boxes_json, []),
+        orig_text: String(r.orig_text || ''),
+        translation_text: String(r.translation_text || ''),
+        has_img: fs.existsSync(path.join(mediaRoot, 'vyrezy', `${rid}.jpg`)),
+        has_full: fs.existsSync(path.join(mediaRoot, 'zdroje', `${rid}.jpg`)),
+        href: `${cfg.url_policy.record_prefix}${rid}/`,
+      };
+    }
+    return out;
+  }, dbPath);
+}
+
+export function getFamilyPage(familyId: string, dbPath?: string) {
+  const cfg = getProjectConfig(dbPath);
+  return withDb((db) => {
+    const fetchPerson = (slugOrId: string) =>
+      db.prepare(`
+        SELECT p.id, p.slug, p.full_name, p.sex, pc.is_direct_ancestor, pc.primary_kekule,
+               pc.derived_status, pc.birth_year, pc.death_year, pc.is_living
+        FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id
+        WHERE p.slug = ? OR p.id = ?
+        LIMIT 1
+      `).get(slugOrId, slugOrId) as Record<string, any> | undefined;
+
+    let father: Record<string, any> | undefined;
+    let mother: Record<string, any> | undefined;
+
+    if (familyId.endsWith('-rodina')) {
+      const single = fetchPerson(familyId.slice(0, -7));
+      if (!single) return null;
+      if (single.sex === 'F') mother = single;
+      else father = single;
+    } else if (familyId.includes('-a-')) {
+      // Try every '-a-' split point in case a slug itself contains '-a-'
+      let idx = familyId.indexOf('-a-');
+      while (idx !== -1) {
+        const left = familyId.slice(0, idx);
+        const right = familyId.slice(idx + 3);
+        const f = fetchPerson(left);
+        const m = fetchPerson(right);
+        if (f && m) {
+          father = f;
+          mother = m;
+          break;
+        }
+        idx = familyId.indexOf('-a-', idx + 1);
+      }
+      if (!father && !mother) return null;
+    } else {
+      return null;
+    }
+
+    const parentIds = [father?.id, mother?.id].filter(Boolean).map(String);
+    let children: Array<any> = [];
+    if (parentIds.length === 2) {
+      const rows = db.prepare(`
+        SELECT DISTINCT p.id, p.slug, p.full_name, p.sex, pc.is_direct_ancestor, pc.primary_kekule,
+               pc.derived_status, pc.birth_year, pc.death_year, pc.is_living
+        FROM relationships r1
+        JOIN relationships r2 ON r2.to_person_id = r1.to_person_id AND r2.kind = 'parent_child' AND r2.status = 'accepted'
+        JOIN persons p ON p.id = r1.to_person_id
+        LEFT JOIN person_computed pc ON pc.person_id = p.id
+        WHERE r1.from_person_id = ? AND r2.from_person_id = ? AND r1.kind = 'parent_child' AND r1.status = 'accepted'
+        ORDER BY COALESCE(pc.birth_year, 9999), p.full_name
+      `).all(parentIds[0], parentIds[1]) as Array<Record<string, any>>;
+      children = rows;
+    } else if (parentIds.length === 1) {
+      const rows = db.prepare(`
+        SELECT DISTINCT p.id, p.slug, p.full_name, p.sex, pc.is_direct_ancestor, pc.primary_kekule,
+               pc.derived_status, pc.birth_year, pc.death_year, pc.is_living
+        FROM relationships r
+        JOIN persons p ON p.id = r.to_person_id
+        LEFT JOIN person_computed pc ON pc.person_id = p.id
+        WHERE r.from_person_id = ? AND r.kind = 'parent_child' AND r.status = 'accepted'
+        ORDER BY COALESCE(pc.birth_year, 9999), p.full_name
+      `).all(parentIds[0]) as Array<Record<string, any>>;
+      children = rows;
+    }
+
+    // Marriage events for these parents
+    const phP = parentIds.map(() => '?').join(',');
+    const marriages = db.prepare(`
+      SELECT DISTINCT e.id, e.date_iso, e.year, e.orig_date, e.detail, pl.name AS place_name
+      FROM event_participants ep
+      JOIN events e ON e.id = ep.event_id
+      LEFT JOIN places pl ON pl.id = e.place_id
+      WHERE ep.person_id IN (${phP}) AND e.kind = 'marriage' AND e.status <> 'superseded'
+      ORDER BY COALESCE(e.year, 9999)
+    `).all(...parentIds) as Array<Record<string, any>>;
+
+    const fmtP = (r?: Record<string, any>) =>
+      r
+        ? {
+            id: String(r.id),
+            full_name: String(r.full_name),
+            sex: String(r.sex || 'U'),
+            status: String(r.derived_status || 'unk'),
+            birth_year: r.birth_year != null ? Number(r.birth_year) : null,
+            death_year: r.death_year != null ? Number(r.death_year) : null,
+            is_living: Boolean(r.is_living),
+            is_direct_ancestor: Boolean(r.is_direct_ancestor),
+            profile_url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg),
+          }
+        : null;
+
+    return {
+      id: familyId,
+      father: fmtP(father),
+      mother: fmtP(mother),
+      children: children.map((c) => fmtP(c)!),
+      marriages: marriages.map((m) => ({
+        date_iso: m.date_iso ? String(m.date_iso) : null,
+        orig_date: String(m.orig_date || ''),
+        place_name: m.place_name ? String(m.place_name) : null,
+        detail: String(m.detail || ''),
+      })),
+    };
+  }, dbPath);
+}
+
+export function listResearchLog(limit = 300, dbPath?: string) {
+  return withDb((db) => {
+    const rows = db.prepare(`
+      SELECT id, log_date, volume_id, scans, result, text
+      FROM search_log
+      ORDER BY COALESCE(log_date, '') DESC, id DESC
+      LIMIT ?
+    `).all(limit) as Array<Record<string, any>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      date: String(r.log_date || ''),
+      volume_id: r.volume_id ? String(r.volume_id) : null,
+      scans: String(r.scans || ''),
+      result: String(r.result || ''),
+      text: String(r.text || ''),
+    }));
+  }, dbPath);
+}
+
+export function listAllDocuments(dbPath?: string) {
+  const mediaRoot = resolveMediaRoot();
+  return withDb((db) => {
+    const rows = db.prepare('SELECT id, caption FROM documents ORDER BY id').all() as Array<Record<string, any>>;
+    return rows.map((d) => ({
+      id: String(d.id),
+      caption: String(d.caption || ''),
+      img: `/img/${d.id}.jpg`,
+      full: fs.existsSync(path.join(mediaRoot, 'zdroje', `${d.id}.jpg`)) ? `/zdroje/${d.id}.jpg` : `/img/${d.id}.jpg`,
+    }));
+  }, dbPath);
+}
+
+export function exportGedcom551(dbPath?: string): string {
+  return withDb((db) => {
+    const cfg = getProjectConfig(dbPath);
+    const lines: string[] = [
+      '0 HEAD',
+      '1 SOUR genealogy-engine',
+      `2 NAME ${cfg.name || 'Rodokmen'}`,
+      '1 GEDC',
+      '2 VERS 5.5.1',
+      '2 FORM LINEAGE-LINKED',
+      '1 CHAR UTF-8',
+    ];
+
+    const persons = db.prepare(`
+      SELECT p.id, p.given_name, p.surname, p.full_name, p.sex, p.familysearch_id,
+             pc.is_living, pc.birth_date, pc.birth_year, pc.death_date, pc.death_year
+      FROM persons p
+      JOIN person_computed pc ON pc.person_id = p.id
+      WHERE pc.in_main_component = 1
+      ORDER BY p.id
+    `).all() as Array<Record<string, any>>;
+
+    const validIds = new Set(persons.map((p) => String(p.id)));
+    const famMap = new Map<string, { husb?: string; wife?: string; children: string[] }>();
+
+    for (const r of db.prepare("SELECT from_person_id, to_person_id, role FROM relationships WHERE kind='parent_child' AND status='accepted'").all() as Array<Record<string, any>>) {
+      const parent = String(r.from_person_id);
+      const child = String(r.to_person_id);
+      if (!validIds.has(parent) || !validIds.has(child)) continue;
+      // Group children by parents
+      const key = `C_${child}`;
+      let entry = famMap.get(key);
+      if (!entry) {
+        entry = { children: [child] };
+        famMap.set(key, entry);
+      }
+      if (r.role === 'mother') entry.wife = parent;
+      else entry.husb = parent;
+    }
+
+    // Deduplicate families by (husb, wife)
+    const families = new Map<string, { id: string; husb?: string; wife?: string; children: Set<string> }>();
+    let famSeq = 0;
+    const childToFam = new Map<string, string>();
+    const spouseToFams = new Map<string, Set<string>>();
+    for (const e of famMap.values()) {
+      const pk = `${e.husb || ''}|${e.wife || ''}`;
+      let fam = families.get(pk);
+      if (!fam) {
+        famSeq += 1;
+        fam = { id: `F${famSeq}`, husb: e.husb, wife: e.wife, children: new Set() };
+        families.set(pk, fam);
+        if (e.husb) {
+          const s = spouseToFams.get(e.husb) ?? new Set();
+          s.add(fam.id);
+          spouseToFams.set(e.husb, s);
+        }
+        if (e.wife) {
+          const s = spouseToFams.get(e.wife) ?? new Set();
+          s.add(fam.id);
+          spouseToFams.set(e.wife, s);
+        }
+      }
+      for (const ch of e.children) {
+        fam.children.add(ch);
+        childToFam.set(ch, fam.id);
+      }
+    }
+
+    for (const p of persons) {
+      const pid = String(p.id);
+      const living = Boolean(p.is_living);
+      lines.push(`0 @${pid}@ INDI`);
+      lines.push(`1 NAME ${p.given_name || ''} /${p.surname || ''}/`);
+      if (p.sex === 'M' || p.sex === 'F') lines.push(`1 SEX ${p.sex}`);
+      if (p.birth_year) {
+        lines.push('1 BIRT');
+        lines.push(`2 DATE ${living ? p.birth_year : (p.birth_date || p.birth_year)}`);
+      }
+      if (!living && p.death_year) {
+        lines.push('1 DEAT');
+        lines.push(`2 DATE ${p.death_date || p.death_year}`);
+      }
+      if (!living && p.familysearch_id) {
+        lines.push(`1 _FSFTID ${p.familysearch_id}`);
+      }
+      const famc = childToFam.get(pid);
+      if (famc) lines.push(`1 FAMC @${famc}@`);
+      for (const fams of spouseToFams.get(pid) ?? []) {
+        lines.push(`1 FAMS @${fams}@`);
+      }
+    }
+
+    for (const fam of families.values()) {
+      lines.push(`0 @${fam.id}@ FAM`);
+      if (fam.husb) lines.push(`1 HUSB @${fam.husb}@`);
+      if (fam.wife) lines.push(`1 WIFE @${fam.wife}@`);
+      for (const ch of fam.children) lines.push(`1 CHIL @${ch}@`);
+    }
+
+    lines.push('0 TRLR');
+    return lines.join('\n') + '\n';
+  }, dbPath);
+}
+
+export function listStaticFamilyIds(dbPath?: string): string[] {
+  return withDb((db) => {
+    const slugById = new Map<string, { slug: string; sex: string }>();
+    const pRows = db.prepare(`
+      SELECT p.id, COALESCE(p.slug, p.id) AS slug, p.sex
+      FROM persons p
+      JOIN person_computed pc ON pc.person_id = p.id
+      WHERE pc.in_main_component = 1
+    `).all() as Array<{ id: string; slug: string; sex: string }>;
+    for (const p of pRows) slugById.set(String(p.id), { slug: String(p.slug), sex: String(p.sex || 'U') });
+
+    const seen = new Set<string>();
+    const couples = db.prepare(`
+      SELECT from_person_id AS a, to_person_id AS b
+      FROM relationships
+      WHERE kind = 'couple' AND status = 'accepted'
+    `).all() as Array<{ a: string; b: string }>;
+    for (const c of couples) {
+      const pa = slugById.get(String(c.a));
+      const pb = slugById.get(String(c.b));
+      if (!pa || !pb) continue;
+      if (pa.sex === 'F' && pb.sex !== 'F') seen.add(`${pb.slug}-a-${pa.slug}`);
+      else seen.add(`${pa.slug}-a-${pb.slug}`);
+    }
+
+    const parentGroups = new Map<string, { f?: string; m?: string }>();
+    const pcRows = db.prepare(`
+      SELECT from_person_id AS parent_id, to_person_id AS child_id, role
+      FROM relationships
+      WHERE kind = 'parent_child' AND status = 'accepted'
+    `).all() as Array<{ parent_id: string; child_id: string; role: string }>;
+    for (const r of pcRows) {
+      if (!slugById.has(String(r.parent_id)) || !slugById.has(String(r.child_id))) continue;
+      const g = parentGroups.get(String(r.child_id)) ?? {};
+      if (r.role === 'mother' || r.role === 'adoptive_mother') g.m = String(r.parent_id);
+      else g.f = String(r.parent_id);
+      parentGroups.set(String(r.child_id), g);
+    }
+    for (const g of parentGroups.values()) {
+      if (g.f && g.m) {
+        const pf = slugById.get(g.f);
+        const pm = slugById.get(g.m);
+        if (pf && pm) seen.add(`${pf.slug}-a-${pm.slug}`);
+      } else {
+        const one = slugById.get(g.f || g.m || '');
+        if (one) seen.add(`${one.slug}-rodina`);
+      }
+    }
+    return Array.from(seen).sort();
+  }, dbPath);
+}
+
+export function listStaticBranchPaths(dbPath?: string): {
+  lineages: string[];
+  branches: Array<{ slug: string; vetev: string }>;
+  branchPersons: Array<{ slug: string; vetev: string; osoba: string }>;
+} {
+  const cfg = getProjectConfig(dbPath);
+  const lineages = (cfg.lineages ?? []).map((l) => String(l.slug)).filter(Boolean);
+  const branchSet = new Map<string, { slug: string; vetev: string }>();
+  const personSet = new Map<string, { slug: string; vetev: string; osoba: string }>();
+
+  const rows = withDb(
+    (db) => db.prepare('SELECT id, slug, line_slug, extra_json FROM branches').all() as Array<Record<string, any>>,
+    dbPath,
+  );
+  for (const r of rows) {
+    const lineSlug = String(r.line_slug || '');
+    const vetev = String(r.slug || '');
+    if (!lineSlug || !vetev) continue;
+    branchSet.set(`${lineSlug}/${vetev}`, { slug: lineSlug, vetev });
+    const extra = parseJson<Record<string, any>>(r.extra_json, {});
+    const pmap = (extra.person_map ?? {}) as Record<string, string>;
+    for (const osoba of Object.keys(pmap)) {
+      if (!osoba) continue;
+      personSet.set(`${lineSlug}/${vetev}/${osoba}`, { slug: lineSlug, vetev, osoba });
+    }
+  }
+  for (const key of Object.keys(cfg.branch_redirects?.branches ?? {})) {
+    const parts = key.split('/').filter(Boolean);
+    if (parts.length === 2 && !branchSet.has(key)) {
+      branchSet.set(key, { slug: parts[0], vetev: parts[1] });
+    }
+  }
+  for (const fullPath of Object.keys(cfg.branch_redirects?.persons ?? {})) {
+    const parts = fullPath.replace(/^\/+|\/+$/g, '').split('/');
+    if (parts.length === 4 && parts[0] === 'rod') {
+      const k = `${parts[1]}/${parts[2]}/${parts[3]}`;
+      if (!personSet.has(k)) {
+        personSet.set(k, { slug: parts[1], vetev: parts[2], osoba: parts[3] });
+      }
+    }
+  }
+  return {
+    lineages,
+    branches: Array.from(branchSet.values()),
+    branchPersons: Array.from(personSet.values()),
+  };
+}

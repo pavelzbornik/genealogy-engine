@@ -1,0 +1,494 @@
+"""Strict atomic record-bundle writer and entity mutation commands for agents.
+
+Enforces schema, reference integrity, completeness (no prose-only records without structured events/addresses),
+and 3-tier ontology validation (hard blocks accepted, soft requires exception, info passes) BEFORE touching files.
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import re
+import shutil
+import sqlite3
+import tempfile
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from .calendars import fold_ascii, parse_date, to_ordinal_date
+from .db import connect_db, default_db_path, sync_db
+from .ontology import Ontology, load_ontology
+from .reasoner import run_reasoner
+from .history import OUTCOMES
+from .storage import (
+    CanonicalStore,
+    append_jsonl,
+    read_json,
+    workspace_lock,
+    write_json_atomic,
+)
+
+
+class ValidationError(Exception):
+    """Raised when a write bundle violates schema, completeness, or hard/soft ontology rules."""
+
+    def __init__(self, errors: List[Dict[str, Any]]) -> None:
+        self.errors = errors
+        lines = [f"[{e.get('severity', 'hard')}:{e.get('code')}] {e.get('message')}" for e in errors]
+        super().__init__("Write rejected:\n" + "\n".join(lines))
+
+
+def _normalize_date_field(raw: Any) -> Dict[str, Any]:
+    if isinstance(raw, dict):
+        if raw.get("orig_calendar") == "republican" and raw.get("orig_text") and not raw.get("iso"):
+            parsed = parse_date(raw["orig_text"])
+            merged = dict(parsed)
+            merged.update({k: v for k, v in raw.items() if v is not None})
+            return merged
+        return raw
+    if isinstance(raw, str):
+        return parse_date(raw)
+    return parse_date("")
+
+
+def _detect_unresolved_address(bundle: Dict[str, Any], ont: Ontology, places: Dict[str, Any]) -> List[str]:
+    """Check if summary/translation mentions a house number/address in a known place without address_id."""
+    rec = bundle.get("record") or {}
+    text = f"{rec.get('summary') or ''} {(rec.get('transcription') or {}).get('translation') or ''}"
+    if not text.strip():
+        return []
+    addr_re = re.compile("|".join(ont.address_patterns()), re.I)
+    if not addr_re.search(text):
+        return []
+    events = bundle.get("events") or []
+    if any(e.get("address_id") or e.get("address_unresolved") for e in events):
+        return []
+    return [
+        "Record text mentions a house/street number (e.g. čp./Nr./n°), "
+        "but no event specifies `address_id` (or explicit `address_unresolved` reason)."
+    ]
+
+
+def validate_record_bundle(
+    store: CanonicalStore,
+    bundle: Dict[str, Any],
+    db_path: Optional[str] = None,
+    allow_homonym: bool = False,
+) -> Dict[str, Any]:
+    """Validate an atomic record bundle against schema, references, completeness, and ontology."""
+    proj = store.load_project()
+    ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
+    errors: List[Dict[str, Any]] = []
+
+    rec = bundle.get("record")
+    if not isinstance(rec, dict) or not rec.get("id"):
+        errors.append({"severity": "hard", "code": "missing_record", "message": "Bundle must include record.id"})
+        raise ValidationError(errors)
+
+    rec_id = rec["id"]
+    vol_id = rec.get("volume_id")
+    volumes = read_json(store.volumes_path(), {})
+    places = read_json(store.places_path(), {})
+    addresses = read_json(store.addresses_path(), {})
+    exceptions_list = read_json(store.exceptions_path(), [])
+    if isinstance(exceptions_list, dict):
+        exceptions_list = list(exceptions_list.values())
+    exc_index = {
+        (ex["rule_id"], tuple(sorted(ex.get("entity_ids") or []))): ex["id"]
+        for ex in exceptions_list
+    }
+    for ex in bundle.get("exceptions") or []:
+        exc_index[(ex["rule_id"], tuple(sorted(ex.get("entity_ids") or [])))] = ex.get("id", "bundle_exc")
+
+    if not vol_id or vol_id not in volumes:
+        errors.append({"severity": "hard", "code": "unknown_volume",
+                       "message": f"Unknown volume_id '{vol_id}' (add to data/volumes.json first)"})
+
+    rec_date = _normalize_date_field(rec.get("date"))
+    rec_ord = to_ordinal_date(rec_date)
+    rec_kind = rec.get("kind", "other")
+
+    # Sync DB to know existing persons & validate graph in an isolated temp DB copy
+    target_db = db_path or default_db_path(store.root)
+    sync_db(store.root, db_path=target_db)
+    con = connect_db(target_db, read_only=True)
+    try:
+        existing_persons: Dict[str, Dict[str, Any]] = {
+            row["id"]: dict(row) for row in con.execute("SELECT id, full_name, sex FROM persons")
+        }
+        existing_births: Dict[str, Optional[int]] = {
+            row["person_id"]: row["birth_year"] for row in con.execute("SELECT person_id, birth_year FROM person_computed")
+        }
+    finally:
+        con.close()
+
+    new_persons: Dict[str, Dict[str, Any]] = {}
+    for np in bundle.get("new_persons") or []:
+        pid = np.get("id")
+        if not pid:
+            errors.append({"severity": "hard", "code": "missing_person_id", "message": "Every new_persons item needs `id`"})
+            continue
+        if pid in existing_persons:
+            errors.append({"severity": "hard", "code": "duplicate_person_id", "message": f"Person {pid} already exists"})
+            continue
+        new_persons[pid] = np
+
+    known_persons = set(existing_persons.keys()) | set(new_persons.keys())
+
+    # Completeness: non-index records MUST have >= 1 structured event with >= 1 participant
+    events = bundle.get("events") or []
+    if rec_kind != "index" and not events:
+        errors.append({
+            "severity": "hard",
+            "code": "missing_events",
+            "message": f"Record '{rec_id}' (kind={rec_kind}) must declare at least one structured event in `events[]`.",
+        })
+
+    for msg in _detect_unresolved_address(bundle, ont, places):
+        errors.append({"severity": "hard", "code": "missing_address_id", "message": msg})
+
+    tol_days = int(ont.constraints.get("lifespan", {}).get("record_date_tolerance_days", 31))
+
+    for ev in events:
+        eid = ev.get("id")
+        ekind = ev.get("kind")
+        if not eid:
+            errors.append({"severity": "hard", "code": "missing_event_id", "message": "Event missing `id`"})
+            continue
+        if ekind not in ont.event_kinds:
+            errors.append({"severity": "hard", "code": "unknown_event_kind", "message": f"Unknown event kind '{ekind}'"})
+            continue
+
+        ev_spec = ont.event_kinds[ekind]
+        parts = ev.get("participants") or []
+        if not parts:
+            errors.append({"severity": "hard", "code": "missing_participants",
+                           "message": f"Event '{eid}' must have at least one participant"})
+
+        roles_present: Dict[str, int] = {}
+        for part in parts:
+            pid = part.get("person_id")
+            role = part.get("role")
+            if pid not in known_persons:
+                errors.append({"severity": "hard", "code": "unknown_person",
+                               "message": f"Event '{eid}' references unknown person_id '{pid}'"})
+            if role not in ev_spec.get("allowed_roles", []):
+                errors.append({"severity": "hard", "code": "invalid_role",
+                               "message": f"Role '{role}' is not allowed on event kind '{ekind}'"})
+            roles_present[role] = roles_present.get(role, 0) + 1
+
+        for req_role in ev_spec.get("required_roles", []):
+            if roles_present.get(req_role, 0) < 1:
+                errors.append({"severity": "hard", "code": "missing_required_role",
+                               "message": f"Event '{eid}' ({ekind}) requires participant role '{req_role}'"})
+        for role, bounds in (ev_spec.get("role_cardinality") or {}).items():
+            cnt = roles_present.get(role, 0)
+            if cnt > bounds[1]:
+                errors.append({"severity": "hard", "code": "role_cardinality",
+                               "message": f"Event '{eid}' ({ekind}) has {cnt} '{role}' participants (max {bounds[1]})"})
+
+        pl_id = ev.get("place_id")
+        addr_id = ev.get("address_id")
+        if ev_spec.get("requires_place") and not pl_id:
+            errors.append({"severity": "hard", "code": "missing_place_id",
+                           "message": f"Event '{eid}' ({ekind}) requires `place_id`"})
+        if pl_id and pl_id not in places:
+            errors.append({"severity": "hard", "code": "unknown_place",
+                           "message": f"Event '{eid}' references unknown place_id '{pl_id}'"})
+        if addr_id:
+            if addr_id not in addresses:
+                errors.append({"severity": "hard", "code": "unknown_address",
+                               "message": f"Event '{eid}' references unknown address_id '{addr_id}'"})
+            elif pl_id and addresses[addr_id].get("place_id") != pl_id:
+                errors.append({"severity": "hard", "code": "address_place_mismatch",
+                               "message": f"Address '{addr_id}' belongs to '{addresses[addr_id].get('place_id')}', not '{pl_id}'"})
+
+        # Check event date vs record date on primary vital event
+        ev_date = _normalize_date_field(ev.get("date"))
+        ev_ord = to_ordinal_date(ev_date)
+        if rec_ord and ev_ord and ekind in ("birth", "baptism", "marriage", "death", "burial"):
+            if abs((ev_ord - rec_ord).days) > tol_days and ev.get("status", "accepted") == "accepted":
+                if not ev.get("date_mismatch_note"):
+                    errors.append({
+                        "severity": "hard",
+                        "code": "record_date_mismatch",
+                        "message": f"Event '{eid}' date {ev_ord} differs from record '{rec_id}' date {rec_ord} by >{tol_days}d",
+                    })
+
+    # Validate relationships
+    for rel in bundle.get("relationships") or []:
+        if not rel.get("id"):
+            errors.append({"severity": "hard", "code": "missing_rel_id", "message": "Relationship missing `id`"})
+        if rel.get("from_person_id") not in known_persons or rel.get("to_person_id") not in known_persons:
+            errors.append({"severity": "hard", "code": "unknown_rel_person",
+                           "message": f"Relationship '{rel.get('id')}' references unknown person"})
+
+    # Duplicate/homonym pre-check for new_persons
+    if not allow_homonym and new_persons:
+        existing_by_name: Dict[str, List[Tuple[str, Optional[int]]]] = {}
+        for pid, pdata in existing_persons.items():
+            key = fold_ascii(pdata["full_name"])
+            if key:
+                existing_by_name.setdefault(key, []).append((pid, existing_births.get(pid)))
+        new_birth_year: Dict[str, Optional[int]] = {}
+        for ev in events:
+            if ev.get("kind") in ("birth", "baptism"):
+                ed = _normalize_date_field(ev.get("date"))
+                for part in ev.get("participants") or []:
+                    if part.get("role") == "principal" and part.get("person_id") in new_persons:
+                        new_birth_year[part["person_id"]] = ed.get("year")
+        for npid, npdata in new_persons.items():
+            fn = npdata.get("full_name") or f"{npdata.get('given_name', '')} {npdata.get('surname', '')}".strip()
+            ny = new_birth_year.get(npid)
+            for ep_id, ey in existing_by_name.get(fold_ascii(fn), []):
+                if ny is not None and ey is not None and abs(ny - ey) <= 2:
+                    errors.append({
+                        "severity": "soft",
+                        "code": "possible_duplicate_person",
+                        "message": f"New person '{fn}' ({npid}, *{ny}) matches existing {ep_id} (*{ey}); merge or pass allow_homonym=True",
+                    })
+
+    if errors:
+        raise ValidationError(errors)
+
+    # Dry-run ontology reasoner on a temporary copy of engine.sqlite with bundle applied!
+    tmp_dir = tempfile.mkdtemp(prefix="engine_val_")
+    try:
+        tmp_db = os.path.join(tmp_dir, "val.sqlite")
+        shutil.copy2(target_db, tmp_db)
+        con = connect_db(tmp_db, read_only=False)
+        try:
+            baseline = run_reasoner(con, ont=ont, write_results=False)
+            base_keys = {(f["rule_id"], tuple(f["entity_ids"])) for f in baseline["hard"] + baseline["soft"]}
+
+            with con:
+                for pid, np in new_persons.items():
+                    fn = np.get("full_name") or f"{np.get('given_name', '')} {np.get('surname', '')}".strip()
+                    con.execute(
+                        """INSERT INTO persons(id, slug, given_name, surname, full_name, sex, source_file)
+                           VALUES (?,?,?,?,?,?,?)""",
+                        (pid, np.get("slug"), np.get("given_name", ""), np.get("surname", ""), fn,
+                         np.get("sex", "U"), "__bundle__"),
+                    )
+                for ex in bundle.get("exceptions") or []:
+                    con.execute(
+                        """INSERT OR REPLACE INTO exceptions(id, rule_id, entity_ids_json, record_id, reason, approved_at, source_file)
+                           VALUES (?,?,?,?,?,?,?)""",
+                        (ex["id"], ex["rule_id"], json.dumps(sorted(ex.get("entity_ids") or [])),
+                         ex.get("record_id") or rec_id, ex.get("reason", ""), ex.get("approved_at", ""), "__bundle__"),
+                    )
+                con.execute(
+                    "INSERT OR REPLACE INTO records(id, volume_id, kind, title, source_file) VALUES (?,?,?,?,?)",
+                    (rec_id, vol_id, rec_kind, rec.get("title", rec_id), "__bundle__"),
+                )
+                for ev in events:
+                    ed = _normalize_date_field(ev.get("date"))
+                    con.execute(
+                        """INSERT OR REPLACE INTO events(
+                            id, kind, status, date_iso, year, year_end, month, day, precision,
+                            orig_calendar, orig_date, place_id, address_id, detail, source_file
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (ev["id"], ev["kind"], ev.get("status", "accepted"), ed.get("iso"), ed.get("year"),
+                         ed.get("year_end"), ed.get("month"), ed.get("day"), ed.get("precision", "unknown"),
+                         ed.get("orig_calendar", "gregorian"), ed.get("orig_text", ""),
+                         ev.get("place_id"), ev.get("address_id"), ev.get("detail", ""), "__bundle__"),
+                    )
+                    for part in ev.get("participants") or []:
+                        con.execute(
+                            "INSERT INTO event_participants(event_id, person_id, role, source_file) VALUES (?,?,?,?)",
+                            (ev["id"], part["person_id"], part["role"], "__bundle__"),
+                        )
+                    ev_srcs = ev.get("evidence") or [{"record_id": rec_id, "confidence": "doc"}]
+                    for src in ev_srcs:
+                        con.execute(
+                            "INSERT INTO event_evidence(event_id, record_id, confidence, source_file) VALUES (?,?,?,?)",
+                            (ev["id"], src.get("record_id") or rec_id, src.get("confidence", "doc"), "__bundle__"),
+                        )
+                for rel in bundle.get("relationships") or []:
+                    con.execute(
+                        """INSERT OR REPLACE INTO relationships(
+                            id, kind, from_person_id, to_person_id, role, status, source_file
+                        ) VALUES (?,?,?,?,?,?,?)""",
+                        (rel["id"], rel["kind"], rel["from_person_id"], rel["to_person_id"],
+                         rel["role"], rel.get("status", "accepted"), "__bundle__"),
+                    )
+                    for src in (rel.get("evidence") or [{"record_id": rec_id, "confidence": "doc"}]):
+                        con.execute(
+                            "INSERT INTO relationship_evidence(relationship_id, record_id, confidence, source_file) VALUES (?,?,?,?)",
+                            (rel["id"], src.get("record_id") or rec_id, src.get("confidence", "doc"), "__bundle__"),
+                        )
+                from .db import _recompute_derived
+                _recompute_derived(con, ont)
+
+            after = run_reasoner(con, ont=ont, write_results=False)
+            new_violations = []
+            for f in after["hard"]:
+                k = (f["rule_id"], tuple(f["entity_ids"]))
+                if k not in base_keys:
+                    new_violations.append({"severity": "hard", "code": f["rule_id"], "message": f["message"],
+                                           "explanation_chain": f["explanation_chain"]})
+            for f in after["soft"]:
+                k = (f["rule_id"], tuple(f["entity_ids"]))
+                if k not in base_keys:
+                    new_violations.append({"severity": "soft", "code": f["rule_id"],
+                                           "message": f["message"] + " (add confirmed exception in `exceptions[]` if genuine)"})
+            if new_violations:
+                raise ValidationError(new_violations)
+            return {"valid": True, "new_persons": len(new_persons), "events": len(events),
+                    "relationships": len(bundle.get("relationships") or [])}
+        finally:
+            con.close()
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def apply_record_bundle(
+    root: str,
+    bundle: Dict[str, Any],
+    db_path: Optional[str] = None,
+    allow_homonym: bool = False,
+) -> Dict[str, Any]:
+    """Validate and atomically write a record bundle into sharded files + incrementally update SQLite."""
+    store = CanonicalStore(root)
+    target_db = db_path or default_db_path(root)
+
+    with workspace_lock(root):
+        validate_record_bundle(store, bundle, db_path=target_db, allow_homonym=allow_homonym)
+
+        rec = dict(bundle["record"])
+        rec["date"] = _normalize_date_field(rec.get("date"))
+        rec.setdefault("extraction_state", "complete")
+        vol_id = rec["volume_id"]
+        rec_id = rec["id"]
+
+        written_files: Set[str] = set()
+
+        # 1. Write new persons by bucket
+        by_p_shard: Dict[str, Dict[str, Any]] = {}
+        for np in bundle.get("new_persons") or []:
+            sp = store.person_shard_path(np["id"])
+            by_p_shard.setdefault(sp, {})[np["id"]] = np
+        for sp, items in by_p_shard.items():
+            store.upsert_sharded_dict(sp, items)
+            written_files.add(os.path.relpath(sp, store.root).replace("\\", "/"))
+
+        # 2. Write record into its volume shard
+        rec_path = store.record_shard_path(vol_id)
+        store.upsert_sharded_dict(rec_path, {rec_id: rec})
+        written_files.add(os.path.relpath(rec_path, store.root).replace("\\", "/"))
+
+        # 3. Write events into volume shard
+        ev_by_shard: Dict[str, Dict[str, Any]] = {}
+        for raw_ev in bundle.get("events") or []:
+            ev = dict(raw_ev)
+            ev["date"] = _normalize_date_field(ev.get("date"))
+            if not ev.get("evidence"):
+                ev["evidence"] = [{"record_id": rec_id, "confidence": "doc", "note": ""}]
+            ev.setdefault("status", "accepted")
+            ep = store.event_shard_path(ev, {rec_id: vol_id})
+            ev_by_shard.setdefault(ep, {})[ev["id"]] = ev
+        for ep, items in ev_by_shard.items():
+            store.upsert_sharded_dict(ep, items)
+            written_files.add(os.path.relpath(ep, store.root).replace("\\", "/"))
+
+        # 4. Write relationships by bucket
+        rel_by_shard: Dict[str, Dict[str, Any]] = {}
+        for raw_rel in bundle.get("relationships") or []:
+            rel = dict(raw_rel)
+            if not rel.get("evidence"):
+                rel["evidence"] = [{"record_id": rec_id, "confidence": "doc", "note": ""}]
+            rel.setdefault("status", "accepted")
+            rp = store.relationship_shard_path(rel["id"])
+            rel_by_shard.setdefault(rp, {})[rel["id"]] = rel
+        for rp, items in rel_by_shard.items():
+            store.upsert_sharded_dict(rp, items)
+            written_files.add(os.path.relpath(rp, store.root).replace("\\", "/"))
+
+        # 5. Append any confirmed exceptions
+        if bundle.get("exceptions"):
+            ex_path = store.exceptions_path()
+            existing_ex = read_json(ex_path, [])
+            if isinstance(existing_ex, dict):
+                existing_ex = list(existing_ex.values())
+            by_ex_id = {x["id"]: x for x in existing_ex}
+            for ex in bundle["exceptions"]:
+                ex_copy = dict(ex)
+                ex_copy.setdefault("record_id", rec_id)
+                ex_copy.setdefault("approved_at", datetime.date.today().isoformat())
+                by_ex_id[ex_copy["id"]] = ex_copy
+            write_json_atomic(ex_path, [by_ex_id[k] for k in sorted(by_ex_id)])
+            written_files.add(os.path.relpath(ex_path, store.root).replace("\\", "/"))
+
+        # 6. Incrementally sync SQLite & refresh reasoner
+        sync_res = sync_db(root, db_path=target_db)
+        con = connect_db(target_db, read_only=False)
+        try:
+            proj = store.load_project()
+            ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
+            run_reasoner(con, ont=ont, write_results=True)
+            # Collect affected URLs
+            touched_pids: Set[str] = {np["id"] for np in (bundle.get("new_persons") or [])}
+            for ev in bundle.get("events") or []:
+                for part in ev.get("participants") or []:
+                    touched_pids.add(part["person_id"])
+            urls: List[str] = []
+            url_pol = proj.get("url_policy") or {}
+            urls.append(f"{url_pol.get('record_prefix', '/zapis/')}{rec_id}/")
+            for pid in sorted(touched_pids):
+                row = con.execute("SELECT profile_url FROM person_computed WHERE person_id=?", (pid,)).fetchone()
+                if row and row["profile_url"]:
+                    urls.append(row["profile_url"])
+        finally:
+            con.close()
+
+        return {
+            "record_id": rec_id,
+            "written_files": sorted(written_files),
+            "sync": sync_res,
+            "affected_urls": urls,
+        }
+
+
+def append_search_log(root: str, entry: Dict[str, Any], db_path: Optional[str] = None) -> Dict[str, Any]:
+    """Append a structured research log entry into data/log/YYYY-MM.jsonl and sync SQLite."""
+    store = CanonicalStore(root)
+    log_date = entry.get("date") or datetime.date.today().isoformat()
+    ym = log_date[:7] if len(log_date) >= 7 and log_date[4] == "-" else datetime.date.today().strftime("%Y-%m")
+    row = dict(entry)
+    row["date"] = log_date
+    row.setdefault("persons", [])
+    row.setdefault("outcome", "unspecified")
+    if not row.get("id"):
+        row["id"] = f"log_{datetime.datetime.utcnow().strftime('%Y%m%dT%H%M%S%f')}"
+    with workspace_lock(root):
+        sync_db(root, db_path=db_path)
+        con = connect_db(db_path or default_db_path(root), read_only=True)
+        try:
+            persons = row['persons']
+            if not isinstance(persons, list) or any(not isinstance(p, dict) for p in persons):
+                raise ValueError('persons must be a list of objects')
+            outcome = entry.get('outcome')
+            if outcome and outcome not in OUTCOMES:
+                raise ValueError('unknown research outcome')
+            searched = any(p.get('role') == 'searched' for p in persons)
+            if (outcome or searched or entry.get('kind') == 'search') and (not outcome or not searched):
+                raise ValueError('search requires an outcome and a searched person')
+            for person in persons:
+                if person.get('role') not in ('searched', 'mentioned') or person.get('how') not in ('id', 'name'):
+                    raise ValueError('invalid person role or match type')
+                if not con.execute('SELECT 1 FROM persons WHERE id=?', (person.get('id'),)).fetchone():
+                    raise ValueError('unknown person ID: ' + str(person.get('id')))
+            if con.execute('SELECT 1 FROM search_log WHERE id=?', (row['id'],)).fetchone():
+                raise ValueError('log ID already exists: ' + str(row['id']))
+            if row.get('same_attempt'):
+                target = con.execute('SELECT id, same_attempt FROM search_log WHERE id=?',
+                                     (row['same_attempt'],)).fetchone()
+                if not target:
+                    raise ValueError('unknown same_attempt: ' + str(row['same_attempt']))
+                # Point at the chain's root so COALESCE(same_attempt, id) counts one attempt.
+                row['same_attempt'] = target[1] or target[0]
+        finally:
+            con.close()
+        path = store.log_month_path(ym)
+        append_jsonl(path, row)
+        sync_res = sync_db(root, db_path=db_path)
+    return {"id": row["id"], "file": os.path.relpath(path, store.root).replace("\\", "/"), "sync": sync_res}

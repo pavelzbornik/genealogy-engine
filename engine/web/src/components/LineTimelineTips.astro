@@ -1,0 +1,32 @@
+---
+---
+<script>
+  for (const box of document.querySelectorAll<HTMLElement>('.lt[data-lt]')) {
+    const tipEl = document.createElement('div');
+    tipEl.className = 'lt-bubble';
+    tipEl.setAttribute('aria-hidden', 'true');
+    box.append(tipEl);
+    const show = (bar: Element) => {
+      tipEl.textContent = (bar as HTMLElement).dataset.tip ?? '';
+      const b = bar.getBoundingClientRect();
+      const o = box.getBoundingClientRect();
+      tipEl.style.left = `${Math.max(0, Math.min(b.left - o.left, o.width - 280))}px`;
+      tipEl.style.top = `${b.bottom - o.top + 6}px`;
+      tipEl.classList.add('on');
+    };
+    const hide = () => tipEl.classList.remove('on');
+    for (const bar of box.querySelectorAll('.lt-tip')) {
+      bar.addEventListener('mouseenter', () => show(bar));
+      bar.addEventListener('focus', () => show(bar));
+      bar.addEventListener('click', () => show(bar));
+      bar.addEventListener('mouseleave', hide);
+      bar.addEventListener('blur', hide);
+    }
+  }
+</script>
+
+<style is:global>
+  .lt-bubble { position: absolute; z-index: 5; max-width: 280px; padding: 0.4rem 0.65rem; border-radius: 6px; background: #3b2e22;
+    color: #fbf3e6; font-size: 0.82rem; line-height: 1.4; white-space: pre-line; pointer-events: none; opacity: 0; transition: opacity 0.12s; }
+  .lt-bubble.on { opacity: 1; }
+</style>

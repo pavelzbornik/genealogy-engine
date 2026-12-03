@@ -1,0 +1,999 @@
+"""Read-only quality checks for the canonical genealogy projection."""
+from __future__ import annotations
+
+import datetime
+import json
+import re
+from collections import defaultdict
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+from .calendars import fold_ascii
+
+
+AUDIT_SECTIONS = ("graph", "duplicates", "godparents", "references", "media", "research", "content", "links")
+
+_STATIC_WEB_ROUTES = {
+    "/",
+    "/predci/",
+    "/prehled/",
+    "/rody/",
+    "/velka-rodina/",
+    "/vejir/",
+    "/mapa/",
+    "/domy/",
+    "/obce/",
+    "/hledame/",
+    "/hledat/",
+    "/denik/",
+    "/novinky/",
+    "/pribehy/",
+    "/zajimavosti/",
+    "/zapisy/",
+    "/kniha/",
+    "/rodokmen.ged",
+    "/plakat-vejir.svg",
+    "/plakat-vejir.png",
+    "/velka-rodina.json",
+    "/denik-index.json",
+}
+_MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\((/[^)\s]+)\)")
+_HTML_ATTR_RE = re.compile(r"""(?:href|src)=["'](/[^"']+)["']""", re.I)
+
+EVENT_KINDS = ("valka", "mor", "hlad", "pravo", "puda", "skola", "doprava", "stat", "prumysl", "kriz", "obecne")
+
+VALID_RESEARCH_STATUSES = {
+    "otevreno",
+    "otevrene",
+    "k_provereni",
+    "probiha",
+    "cekame",
+    "uzavreno",
+}
+
+_GODPARENT_LINE_RE = re.compile(
+    r"^(?:\[?(?:Kmot(?:r|ra|ři)|Svěd(?:ek|ci|kyně)|Bába|Porodní bába|Pathen?|Taufpaten?|Zeugen?)\]?\s*:?)\s*(.+)$",
+    re.M | re.I,
+)
+
+_SENSITIVE_RE = re.compile(
+    r"sebevra|vzal[a]? si život|oběsil|zastřelil[a]? se|utopil[a]? se|alkohol|vězen|kriminál|"
+    r"rozvod|rozvedl|psychiatr|léčebn|duševn|rakovin|nemanželsk|cizoložst|dluh|exekuc|interrupc|potrat",
+    re.I,
+)
+_NEGATION_RE = re.compile(
+    r"(?:^|\s)(?:bez|žádn\w*|nejsou|nebyl\w*|neměl\w*|nemá\w*|není)\s+(?:\w+\s+)?$",
+    re.I,
+)
+_DATE_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|\d{4}-\d{2}|\d{4}|\d{1,2}\.\s*\d{1,2}\.\s*\d{4})$")
+
+
+@dataclass
+class AuditFinding:
+    category: str
+    severity: str
+    code: str
+    message: str
+    entity_ids: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+def _main_person_set(con) -> Set[str]:
+    return {
+        str(r[0])
+        for r in con.execute("SELECT person_id FROM person_computed WHERE in_main_component=1")
+    }
+
+
+def _project_json(con) -> Dict[str, Any]:
+    try:
+        row = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
+        if row and row[0]:
+            return json.loads(row[0])
+    except Exception:
+        pass
+    return {}
+
+
+def _table_exists(con, table: str) -> bool:
+    row = con.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    return row is not None
+
+
+def check_cardinality_and_conflicts(con, main_only: bool = False) -> List[AuditFinding]:
+    """Report parent conflicts and ancestors reached at multiple positions."""
+    findings: List[AuditFinding] = []
+    allowed = _main_person_set(con) if main_only else None
+    parents: Dict[str, Set[str]] = defaultdict(set)
+    links: Dict[Tuple[str, str], List[str]] = defaultdict(list)
+    for ident, parent, child, status in con.execute(
+        "SELECT id, from_person_id, to_person_id, status FROM relationships "
+        "WHERE kind='parent_child' ORDER BY id"
+    ):
+        if allowed is not None and child not in allowed and parent not in allowed:
+            continue
+        if status == "accepted":
+            parents[child].add(parent)
+            links[(parent, child)].append(ident)
+        else:
+            findings.append(
+                AuditFinding(
+                    "graph",
+                    "warning",
+                    "conflicting_parent",
+                    "Parent relationship is not accepted: " + ident,
+                    [parent, child, ident],
+                )
+            )
+    for child, values in sorted(parents.items()):
+        if len(values) > 2:
+            findings.append(
+                AuditFinding(
+                    "graph",
+                    "error",
+                    "too_many_parents",
+                    "More than two accepted parents for " + child,
+                    [child] + sorted(values),
+                )
+            )
+    for (parent, child), ids in sorted(links.items()):
+        if len(ids) > 1:
+            findings.append(
+                AuditFinding(
+                    "graph",
+                    "warning",
+                    "duplicate_relationship",
+                    "Multiple parent links between " + parent + " and " + child,
+                    [parent, child] + ids,
+                )
+            )
+    for person, positions in con.execute(
+        "SELECT person_id, all_kekules_json FROM person_computed ORDER BY person_id"
+    ):
+        if allowed is not None and person not in allowed:
+            continue
+        if len(json.loads(positions or "[]")) > 1:
+            findings.append(
+                AuditFinding(
+                    "graph",
+                    "info",
+                    "implex",
+                    "Ancestor appears at multiple positions: " + person,
+                    [person],
+                )
+            )
+    return findings
+
+
+def check_duplicates(con, main_only: bool = False) -> List[AuditFinding]:
+    """Find possible duplicate people, repeated identifiers, and double links (`dvoji`)."""
+    findings: List[AuditFinding] = []
+    allowed = _main_person_set(con) if main_only else None
+    groups: Dict[str, List[Any]] = defaultdict(list)
+    for row in con.execute(
+        "SELECT p.id, p.given_name, p.surname, c.birth_year, c.death_year, "
+        "c.birth_date, c.death_date FROM persons p LEFT JOIN person_computed c ON c.person_id=p.id ORDER BY p.id"
+    ):
+        if allowed is not None and row[0] not in allowed:
+            continue
+        surname = fold_ascii(row[2] or "").strip().lower()
+        if surname:
+            groups[surname].append(row)
+
+    linked = {
+        frozenset((a, b))
+        for a, b in con.execute("SELECT from_person_id, to_person_id FROM relationships WHERE status='accepted'")
+    }
+    for group in groups.values():
+        for i, a in enumerate(group):
+            for b in group[i + 1 :]:
+                if frozenset((a[0], b[0])) in linked:
+                    continue
+                if not a[1] or fold_ascii(a[1]).lower() != fold_ascii(b[1] or "").lower():
+                    continue
+                close = any(
+                    x is not None and y is not None and abs(x - y) <= 3
+                    for x, y in ((a[3], b[3]), (a[4], b[4]))
+                )
+                exact = any(
+                    x and y and len(x) == 10 and x == y
+                    for x, y in ((a[5], b[5]), (a[6], b[6]))
+                )
+                if close or exact:
+                    findings.append(
+                        AuditFinding(
+                            "duplicates",
+                            "warning",
+                            "candidate_duplicate",
+                            f"Possible duplicate persons: {a[0]} / {b[0]}",
+                            [a[0], b[0]],
+                        )
+                    )
+
+    for fs_id, ids in con.execute(
+        "SELECT familysearch_id, group_concat(id, char(31)) FROM persons "
+        "WHERE familysearch_id IS NOT NULL AND familysearch_id <> '' "
+        "GROUP BY familysearch_id HAVING count(*) > 1"
+    ):
+        id_list = sorted(x for x in ids.split("\x1f") if allowed is None or x in allowed)
+        if len(id_list) > 1:
+            findings.append(
+                AuditFinding(
+                    "duplicates",
+                    "error",
+                    "duplicate_familysearch_id",
+                    "Repeated FamilySearch ID: " + fs_id,
+                    id_list,
+                )
+            )
+
+    if _table_exists(con, "person_legacy_ids"):
+        for leg_id, ids in con.execute(
+            "SELECT legacy_id, group_concat(DISTINCT person_id) FROM person_legacy_ids "
+            "GROUP BY legacy_id HAVING count(DISTINCT person_id) > 1"
+        ):
+            id_list = sorted(x for x in str(ids).split(",") if allowed is None or x in allowed)
+            if len(id_list) > 1:
+                findings.append(
+                    AuditFinding(
+                        "duplicates",
+                        "error",
+                        "duplicate_legacy_id",
+                        "Repeated legacy ID mapping: " + leg_id,
+                        id_list,
+                    )
+                )
+
+    # `dvoji`: pairs of persons connected by more than one distinct accepted relationship kind
+    pair_kinds: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
+    for a, b, kind in con.execute(
+        "SELECT from_person_id, to_person_id, kind FROM relationships WHERE status='accepted'"
+    ):
+        if allowed is not None and a not in allowed and b not in allowed:
+            continue
+        pair = (a, b) if a <= b else (b, a)
+        pair_kinds[pair].add(kind)
+    for (a, b), kinds in sorted(pair_kinds.items()):
+        if len(kinds) > 1:
+            findings.append(
+                AuditFinding(
+                    "duplicates",
+                    "info",
+                    "dvoji_relationship",
+                    f"Persons share multiple relationship kinds ({', '.join(sorted(kinds))}): {a}, {b}",
+                    [a, b],
+                )
+            )
+    return findings
+
+
+def check_recurring_godparents(con) -> List[AuditFinding]:
+    """Port `graf_kontrola.py kmotri`: recurring godparents/witnesses/midwives across >=2 records."""
+    findings: List[AuditFinding] = []
+    by_norm: Dict[str, Dict[str, Any]] = {}
+
+    def _add(name: str, rec_id: str) -> None:
+        clean = " ".join(name.strip().split())
+        if len(clean) < 3:
+            return
+        key = fold_ascii(clean).lower()
+        if not key:
+            return
+        entry = by_norm.setdefault(key, {"name": clean, "records": set()})
+        entry["records"].add(rec_id)
+
+    for rec_id, orig_text in con.execute(
+        "SELECT id, orig_text FROM records WHERE orig_text IS NOT NULL AND orig_text <> '' ORDER BY id"
+    ):
+        for match in _GODPARENT_LINE_RE.finditer(orig_text):
+            head = match.group(1).split(",")[0]
+            for part in re.split(r"\s+(?:a|und|et|&)\s+|;", head):
+                part = re.sub(r"\([^)]*\)", "", part).strip(" .:-")
+                if len(part.split()) >= 2:
+                    _add(part, rec_id)
+
+    for person_name, rec_id in con.execute(
+        "SELECT DISTINCT p.full_name, ee.record_id "
+        "FROM event_participants ep "
+        "JOIN persons p ON p.id = ep.person_id "
+        "JOIN event_evidence ee ON ee.event_id = ep.event_id "
+        "WHERE ep.role IN ('godparent', 'witness') AND ee.record_id IS NOT NULL "
+        "ORDER BY p.full_name, ee.record_id"
+    ):
+        if person_name and rec_id:
+            _add(str(person_name), str(rec_id))
+
+    for entry in sorted(by_norm.values(), key=lambda x: (-len(x["records"]), fold_ascii(x["name"]).lower())):
+        recs = sorted(entry["records"])
+        if len(recs) >= 2:
+            findings.append(
+                AuditFinding(
+                    "godparents",
+                    "info",
+                    "recurring_godparent",
+                    f"{entry['name']} appears in {len(recs)} records",
+                    recs,
+                )
+            )
+    return findings
+
+
+def check_references_and_media(
+    con, root: Any, *, include_references: bool = True, include_media: bool = True
+) -> List[AuditFinding]:
+    """Check referential integrity, media completeness, coordinates, and address evidence."""
+    findings: List[AuditFinding] = []
+    root_path = Path(root)
+
+    if include_references:
+        references = [
+            ("records", "id", "volume_id", "volumes", "missing_volume"),
+            ("person_records", "record_id", "person_id", "persons", "missing_person"),
+            ("person_records", "person_id", "record_id", "records", "missing_record"),
+            ("document_persons", "document_id", "person_id", "persons", "missing_person"),
+            ("document_persons", "person_id", "document_id", "documents", "missing_document"),
+            ("research_item_persons", "item_id", "person_id", "persons", "missing_person"),
+            ("research_item_persons", "person_id", "item_id", "research_items", "missing_research_item"),
+            ("events", "id", "place_id", "places", "missing_place"),
+            ("events", "id", "address_id", "addresses", "missing_address"),
+        ]
+        for table, owner, ref, target, code in references:
+            if not (_table_exists(con, table) and _table_exists(con, target)):
+                continue
+            query = (
+                "SELECT a.{0}, a.{1} FROM {2} a LEFT JOIN {3} b ON b.id=a.{1} "
+                "WHERE a.{1} IS NOT NULL AND a.{1} <> '' AND b.id IS NULL"
+            ).format(owner, ref, table, target)
+            for ident, missing in con.execute(query):
+                findings.append(
+                    AuditFinding(
+                        "references",
+                        "error",
+                        code,
+                        table + " references missing " + target,
+                        [str(ident), str(missing)],
+                    )
+                )
+
+        for (ident,) in con.execute(
+            "SELECT person_id FROM person_computed c WHERE is_direct_ancestor=1 "
+            "AND derived_status='doc' AND NOT EXISTS "
+            "(SELECT 1 FROM person_records p WHERE p.person_id=c.person_id)"
+        ):
+            findings.append(
+                AuditFinding(
+                    "references",
+                    "warning",
+                    "ancestor_without_record",
+                    "Documented ancestor without record: " + ident,
+                    [ident],
+                )
+            )
+        for event, place in con.execute(
+            "SELECT DISTINCT e.id, e.place_id FROM events e "
+            "JOIN places p ON p.id=e.place_id JOIN event_participants ep ON ep.event_id=e.id "
+            "JOIN person_computed c ON c.person_id=ep.person_id WHERE e.status='accepted' "
+            "AND c.is_direct_ancestor=1 AND (p.lat IS NULL OR p.lon IS NULL)"
+        ):
+            findings.append(
+                AuditFinding(
+                    "references",
+                    "warning",
+                    "missing_coordinates",
+                    "Place has no coordinates: " + place,
+                    [event, place],
+                )
+            )
+        for event, address in con.execute(
+            "SELECT e.id, e.address_id FROM events e WHERE e.address_id IS NOT NULL "
+            "AND e.address_id <> '' AND NOT EXISTS (SELECT 1 FROM event_evidence v "
+            "JOIN records r ON r.id=v.record_id WHERE v.event_id=e.id)"
+        ):
+            findings.append(
+                AuditFinding(
+                    "references",
+                    "warning",
+                    "address_without_evidence",
+                    "Address has no record evidence: " + address,
+                    [event, address],
+                )
+            )
+
+    if include_media:
+        for ident, url, orig, translation, boxes in con.execute(
+            "SELECT id, url, orig_text, translation_text, boxes_json FROM records ORDER BY id"
+        ):
+            crop = root_path / "vyrezy" / (ident + ".jpg")
+            scan = root_path / "zdroje" / (ident + ".jpg")
+            checks = [
+                ("missing_url", not url),
+                ("missing_crop", not crop.is_file()),
+                ("missing_scan", not scan.is_file()),
+                ("missing_boxes", crop.is_file() and not json.loads(boxes or "[]")),
+                ("missing_transcription", not orig),
+                ("missing_translation", not translation),
+            ]
+            for code, missing in checks:
+                if missing:
+                    findings.append(
+                        AuditFinding(
+                            "media",
+                            "warning",
+                            code,
+                            code.replace("_", " ") + ": " + ident,
+                            [ident],
+                        )
+                    )
+
+        if _table_exists(con, "documents"):
+            for doc_id, caption in con.execute("SELECT id, caption FROM documents ORDER BY id"):
+                if not (caption or "").strip():
+                    findings.append(
+                        AuditFinding(
+                            "media",
+                            "warning",
+                            "document_missing_caption",
+                            "Document missing caption: " + doc_id,
+                            [doc_id],
+                        )
+                    )
+                has_img = (root_path / "vyrezy" / (doc_id + ".jpg")).is_file() or (
+                    root_path / "zdroje" / (doc_id + ".jpg")
+                ).is_file()
+                if not has_img:
+                    findings.append(
+                        AuditFinding(
+                            "media",
+                            "warning",
+                            "document_missing_image",
+                            "Document missing image file: " + doc_id,
+                            [doc_id],
+                        )
+                    )
+    return findings
+
+
+def _is_approved(text: str, match: re.Match, approved: Sequence[str]) -> bool:
+    for snippet in approved:
+        pos = text.find(snippet)
+        while pos >= 0:
+            if pos <= match.start() and match.end() <= pos + len(snippet):
+                return True
+            pos = text.find(snippet, pos + 1)
+    return False
+
+
+def _is_negated(text: str, match: re.Match) -> bool:
+    prefix = text[max(0, match.start() - 30) : match.start()]
+    return bool(_NEGATION_RE.search(prefix))
+
+
+def check_research_and_content(
+    con, root: Any, *, include_research: bool = True, include_content: bool = True
+) -> List[AuditFinding]:
+    """Validate research items/events, lineages/stories, historical events, and sensitive text."""
+    findings: List[AuditFinding] = []
+    root_path = Path(root)
+    proj = _project_json(con)
+
+    if include_research and _table_exists(con, "research_items"):
+        for item_id, title, status in con.execute(
+            "SELECT id, title, status FROM research_items ORDER BY id"
+        ):
+            if not (title or "").strip():
+                findings.append(
+                    AuditFinding("research", "error", "research_missing_title", f"Research item missing title: {item_id}", [item_id])
+                )
+            if status and str(status) not in VALID_RESEARCH_STATUSES:
+                findings.append(
+                    AuditFinding(
+                        "research",
+                        "error",
+                        "research_invalid_status",
+                        f"Research item {item_id} has unknown status: {status}",
+                        [item_id],
+                    )
+                )
+        if _table_exists(con, "research_events"):
+            for ev_id, item_ids_json, ev_date in con.execute(
+                "SELECT id, item_ids_json, event_date FROM research_events ORDER BY id"
+            ):
+                if ev_date and not _DATE_RE.match(str(ev_date).strip()):
+                    ents = [str(ev_id)]
+                    try:
+                        ents = [str(x) for x in json.loads(item_ids_json or "[]")] + ents
+                    except ValueError:
+                        pass
+                    findings.append(
+                        AuditFinding(
+                            "research",
+                            "warning",
+                            "research_invalid_date",
+                            f"Research event {ev_id} has invalid date: {ev_date}",
+                            ents,
+                        )
+                    )
+
+    if include_content:
+        lineages = proj.get("lineages") or []
+        seen_slugs: Set[str] = set()
+        seen_names: Set[str] = set()
+        lineage_slugs: Set[str] = set()
+        lineage_k_by_slug: Dict[str, int] = {}
+        for lin in lineages:
+            slug = str(lin.get("slug") or "").strip()
+            name = str(lin.get("name") or "").strip()
+            if slug:
+                lineage_slugs.add(slug)
+                if slug in seen_slugs:
+                    findings.append(
+                        AuditFinding("content", "error", "duplicate_lineage_slug", f"Duplicate lineage slug: {slug}", [slug])
+                    )
+                seen_slugs.add(slug)
+                if lin.get("legacy_k"):
+                    lineage_k_by_slug[slug] = int(lin["legacy_k"])
+            if name:
+                nf = fold_ascii(name).lower()
+                if nf in seen_names:
+                    findings.append(
+                        AuditFinding("content", "error", "duplicate_lineage_name", f"Duplicate lineage name: {name}", [slug or name])
+                    )
+                seen_names.add(nf)
+
+        branch_slugs: Set[str] = set()
+        if _table_exists(con, "branches"):
+            for (bslug,) in con.execute("SELECT slug FROM branches"):
+                branch_slugs.add(str(bslug))
+
+        story_slugs: Set[str] = set()
+        if _table_exists(con, "stories"):
+            for spath, title, body in con.execute("SELECT path, title, body FROM stories ORDER BY path"):
+                sid_s = str(spath)
+                rel = sid_s.replace("\\", "/")
+                if rel.startswith("pribehy/"):
+                    rel = rel[len("pribehy/") :]
+                stem = rel[:-3] if rel.endswith(".md") else rel
+                story_slugs.add(stem)
+                if not (title or "").strip() or not (body or "").strip():
+                    findings.append(
+                        AuditFinding("content", "warning", "story_empty", f"Story missing title or body: {sid_s}", [sid_s])
+                    )
+                if "/" in stem and lineage_slugs:
+                    rod_slug, b_slug = stem.split("/", 1)
+                    if rod_slug in lineage_slugs and branch_slugs and b_slug not in branch_slugs and stem not in branch_slugs:
+                        findings.append(
+                            AuditFinding(
+                                "content",
+                                "warning",
+                                "story_unknown_branch",
+                                f"Branch story references unknown branch: {sid_s}",
+                                [sid_s],
+                            )
+                        )
+                elif stem and stem not in ("pribeh", "novinky", "zajimavosti") and lineage_slugs and stem not in lineage_slugs:
+                    findings.append(
+                        AuditFinding(
+                            "content",
+                            "warning",
+                            "story_unknown_lineage",
+                            f"Lineage story references unknown lineage: {sid_s}",
+                            [sid_s],
+                        )
+                    )
+
+        # Deep lineages (>=6 documented ancestor generations) without a lineage story
+        if lineage_k_by_slug:
+            max_gen_by_k: Dict[int, int] = defaultdict(int)
+            for (k_val,) in con.execute(
+                "SELECT primary_kekule FROM person_computed "
+                "WHERE is_direct_ancestor=1 AND derived_status='doc' AND primary_kekule IS NOT NULL"
+            ):
+                k = int(k_val)
+                if k >= 8:
+                    root_k = k
+                    while root_k >= 16:
+                        root_k >>= 1
+                    gen = k.bit_length() - 1
+                    if gen > max_gen_by_k[root_k]:
+                        max_gen_by_k[root_k] = gen
+            for slug, lk in sorted(lineage_k_by_slug.items()):
+                if max_gen_by_k.get(lk, 0) >= 6 and slug not in story_slugs:
+                    findings.append(
+                        AuditFinding(
+                            "content",
+                            "info",
+                            "deep_lineage_without_story",
+                            f"Lineage {slug} reaches generation {max_gen_by_k[lk]} without a story",
+                            [slug],
+                        )
+                    )
+
+        # Historical events (data/udalosti.json if present)
+        udalosti_path = root_path / "data" / "udalosti.json"
+        if udalosti_path.is_file():
+            try:
+                events_data = json.loads(udalosti_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                events_data = []
+                findings.append(
+                    AuditFinding("content", "error", "udalosti_invalid_json", "Invalid JSON in data/udalosti.json", [])
+                )
+            if isinstance(events_data, list):
+                for idx, ev in enumerate(events_data):
+                    label = str(ev.get("nazev") or f"#{idx}")
+                    if not ev.get("nazev"):
+                        findings.append(
+                            AuditFinding("content", "error", "udalost_missing_name", f"Historical event missing nazev ({label})", [label])
+                        )
+                    od, do = ev.get("od"), ev.get("do")
+                    if not (isinstance(od, int) and isinstance(do, int) and od <= do):
+                        findings.append(
+                            AuditFinding("content", "error", "udalost_invalid_range", f"Historical event needs od <= do ({label})", [label])
+                        )
+                    if ev.get("druh") not in EVENT_KINDS:
+                        findings.append(
+                            AuditFinding("content", "error", "udalost_invalid_kind", f"Unknown historical event kind: {ev.get('druh')} ({label})", [label])
+                        )
+                    if "veta" in ev and not (isinstance(ev["veta"], str) and ev["veta"].strip()):
+                        findings.append(
+                            AuditFinding("content", "error", "udalost_empty_veta", f"Historical event has empty veta ({label})", [label])
+                        )
+                    if "rody" in ev and lineage_slugs:
+                        if not (isinstance(ev["rody"], list) and ev["rody"] and all(isinstance(s, str) for s in ev["rody"])):
+                            findings.append(
+                                AuditFinding("content", "error", "udalost_invalid_rody", f"Historical event has invalid rody ({label})", [label])
+                            )
+                        else:
+                            for rslug in ev["rody"]:
+                                if rslug not in lineage_slugs:
+                                    findings.append(
+                                        AuditFinding("content", "error", "udalost_unknown_rod", f"Historical event references unknown lineage '{rslug}' ({label})", [label, rslug])
+                                    )
+
+        # Sensitive text scan on recent persons' notes & public stories
+        approved: List[str] = []
+        raw_appr = proj.get("citlive_schvaleno")
+        if isinstance(raw_appr, list):
+            approved.extend(s for s in raw_appr if isinstance(s, str) and len(s.strip()) >= 3)
+        for cfg_name in ("data/web.json", "data/citlive_vyjimky.json"):
+            p_cfg = root_path / cfg_name
+            if p_cfg.is_file():
+                try:
+                    loaded = json.loads(p_cfg.read_text(encoding="utf-8"))
+                    items = loaded.get("citlive_schvaleno", []) if isinstance(loaded, dict) else loaded
+                    if isinstance(items, list):
+                        approved.extend(s for s in items if isinstance(s, str) and len(s.strip()) >= 3)
+                except (OSError, ValueError):
+                    pass
+
+        cutoff_year = datetime.date.today().year - 100
+        for pid, full_name, notes, byear, dyear, is_living in con.execute(
+            "SELECT p.id, p.full_name, p.notes, c.birth_year, c.death_year, c.is_living "
+            "FROM persons p LEFT JOIN person_computed c ON c.person_id=p.id "
+            "WHERE p.notes IS NOT NULL AND p.notes <> '' ORDER BY p.id"
+        ):
+            recent = bool(is_living) or (byear is not None and int(byear) >= cutoff_year - 30) or (dyear is not None and int(dyear) >= cutoff_year)
+            if not recent:
+                continue
+            text = str(notes)
+            match = next(
+                (m for m in _SENSITIVE_RE.finditer(text) if not _is_approved(text, m, approved) and not _is_negated(text, m)),
+                None,
+            )
+            if match:
+                findings.append(
+                    AuditFinding(
+                        "content",
+                        "warning",
+                        "sensitive_text",
+                        f"Sensitive term '{match.group(0)}' in notes of {full_name or pid}",
+                        [str(pid)],
+                    )
+                )
+
+        if _table_exists(con, "stories"):
+            for spath, title, body in con.execute("SELECT path, title, body FROM stories ORDER BY path"):
+                text = f"{title or ''}\n{body or ''}"
+                match = next(
+                    (m for m in _SENSITIVE_RE.finditer(text) if not _is_approved(text, m, approved) and not _is_negated(text, m)),
+                    None,
+                )
+                if match:
+                    findings.append(
+                        AuditFinding(
+                            "content",
+                            "warning",
+                            "sensitive_text",
+                            f"Sensitive term '{match.group(0)}' in story {spath}",
+                            [str(spath)],
+                        )
+                    )
+
+    return findings
+
+
+def _normalize_internal_path(raw: str) -> str:
+    path = raw.split("#", 1)[0].split("?", 1)[0].strip()
+    if not path.startswith("/"):
+        return ""
+    if path != "/" and not re.search(r"\.[a-z0-9]{2,5}$", path, re.I) and not path.endswith("/"):
+        path += "/"
+    return path
+
+
+def _extract_internal_links(text: str) -> List[str]:
+    if not text or "/" not in text:
+        return []
+    text = re.sub(r"<!--.*?-->", " ", text, flags=re.S)
+    found: List[str] = []
+    for rx in (_MD_LINK_RE, _HTML_ATTR_RE):
+        for m in rx.finditer(text):
+            raw = m.group(1)
+            if raw.startswith("//"):
+                continue
+            norm = _normalize_internal_path(raw)
+            if norm:
+                found.append(norm)
+    return found
+
+
+def check_links(con, root: Any) -> List[AuditFinding]:
+    """Validate every internal URL in stories (including novinky), notes, and research items against canonical routes."""
+    findings: List[AuditFinding] = []
+    root_path = Path(root)
+    proj = _project_json(con)
+
+    valid_person_tokens: Set[str] = set()
+    slug_by_pid: Dict[str, str] = {}
+    person_slug_base: Dict[str, List[str]] = defaultdict(list)
+
+    for pid, slug in con.execute("SELECT id, slug FROM persons"):
+        pid_s = str(pid)
+        valid_person_tokens.add(pid_s)
+        if slug:
+            sl = str(slug)
+            valid_person_tokens.add(sl)
+            slug_by_pid[pid_s] = sl
+            base = re.sub(r"-\d{4}(?:-\d+)?$", "", sl)
+            person_slug_base[base].append(sl)
+
+    if _table_exists(con, "person_legacy_ids"):
+        for (leg,) in con.execute("SELECT legacy_id FROM person_legacy_ids"):
+            if leg:
+                valid_person_tokens.add(str(leg))
+
+    valid_family_tokens: Set[str] = set()
+    for rel_id, p1, p2 in con.execute(
+        "SELECT id, from_person_id, to_person_id FROM relationships WHERE kind='couple' AND status='accepted'"
+    ):
+        valid_family_tokens.add(str(rel_id))
+        s1, s2 = slug_by_pid.get(str(p1)), slug_by_pid.get(str(p2))
+        if s1 and s2:
+            valid_family_tokens.add(f"{s1}-a-{s2}")
+            valid_family_tokens.add(f"{s2}-a-{s1}")
+
+    valid_lineages: Set[str] = {str(l.get("slug")) for l in (proj.get("lineages") or []) if l.get("slug")}
+    branch_redirects = proj.get("branch_redirects") or {}
+    redirected_branches: Set[str] = set((branch_redirects.get("branches") or {}).keys())
+    redirected_branch_persons: Set[str] = set((branch_redirects.get("persons") or {}).keys())
+    valid_branches: Set[Tuple[str, str]] = set()
+    valid_branch_persons: Set[Tuple[str, str, str]] = set()
+    if _table_exists(con, "branches"):
+        for line_slug, bslug, extra_json in con.execute("SELECT line_slug, slug, extra_json FROM branches"):
+            ls, bs = str(line_slug), str(bslug)
+            valid_branches.add((ls, bs))
+            try:
+                ex = json.loads(extra_json or "{}")
+            except ValueError:
+                ex = {}
+            for ms in ex.get("member_slugs") or []:
+                valid_branch_persons.add((ls, bs, str(ms)))
+            for ps in (ex.get("persons") or {}).keys():
+                valid_branch_persons.add((ls, bs, str(ps)))
+
+    valid_places: Set[str] = set()
+    for pl_id, ex_json in con.execute("SELECT id, extra_json FROM places"):
+        pid_s = str(pl_id)
+        valid_places.add(pid_s)
+        if pid_s.startswith("pl_"):
+            valid_places.add(pid_s[3:])
+        try:
+            ex = json.loads(ex_json or "{}")
+            if ex.get("slug"):
+                valid_places.add(str(ex["slug"]))
+        except ValueError:
+            pass
+
+    valid_addresses: Set[str] = set()
+    if _table_exists(con, "addresses"):
+        addr_cols = {r[1] for r in con.execute("PRAGMA table_info(addresses)")}
+        if "slug" in addr_cols:
+            for aid, aslug in con.execute("SELECT id, slug FROM addresses"):
+                aid_s = str(aid)
+                valid_addresses.add(aid_s)
+                if aid_s.startswith("addr_"):
+                    valid_addresses.add(aid_s[5:].replace("_", "-"))
+                if aslug:
+                    valid_addresses.add(str(aslug))
+        else:
+            for (aid,) in con.execute("SELECT id FROM addresses"):
+                aid_s = str(aid)
+                valid_addresses.add(aid_s)
+                if aid_s.startswith("addr_"):
+                    valid_addresses.add(aid_s[5:].replace("_", "-"))
+
+    valid_records: Set[str] = {str(r[0]) for r in con.execute("SELECT id FROM records")}
+    valid_stories: Set[str] = set()
+    if _table_exists(con, "stories"):
+        for (spath,) in con.execute("SELECT path FROM stories"):
+            rel = str(spath).replace("\\", "/")
+            for pref in ("data/pribehy/", "pribehy/", "data/"):
+                if rel.startswith(pref):
+                    rel = rel[len(pref) :]
+                    break
+            if rel.endswith(".md"):
+                rel = rel[:-3]
+            if rel:
+                valid_stories.add(rel)
+
+    def _suggest_person(token: str, prefix: str) -> str:
+        base = re.sub(r"-\d{4}(?:-\d+)?$", "", token)
+        cands = sorted(set(person_slug_base.get(base, [])))
+        if cands:
+            return f" (closest: {', '.join(prefix + c + '/' for c in cands[:3])})"
+        return ""
+
+    def _check_path(path: str) -> Optional[str]:
+        if path in _STATIC_WEB_ROUTES:
+            return None
+        parts = [p for p in path.strip("/").split("/") if p]
+        if not parts:
+            return None
+        head = parts[0]
+        if head in ("osoba", "pribuzny") and len(parts) == 2:
+            if parts[1] in valid_person_tokens:
+                return None
+            return f"unknown person slug '{parts[1]}'" + _suggest_person(parts[1], f"/{head}/")
+        if head == "rodina" and len(parts) == 2:
+            return None if parts[1] in valid_family_tokens else f"unknown couple/family '{parts[1]}'"
+        if head == "rod":
+            if len(parts) == 2:
+                return None if parts[1] in valid_lineages else f"unknown lineage '{parts[1]}'"
+            if len(parts) == 3:
+                bkey = f"{parts[1]}/{parts[2]}"
+                return None if ((parts[1], parts[2]) in valid_branches or bkey in redirected_branches) else f"unknown branch '{bkey}'"
+            if len(parts) == 4:
+                if (
+                    (parts[1], parts[2], parts[3]) in valid_branch_persons
+                    or parts[3] in valid_person_tokens
+                    or path in redirected_branch_persons
+                ):
+                    return None
+                return f"unknown branch person '{parts[1]}/{parts[2]}/{parts[3]}'"
+        if head == "dum" and len(parts) == 2:
+            return None if parts[1] in valid_addresses else f"unknown house '{parts[1]}'"
+        if head == "obec" and len(parts) == 2:
+            return None if parts[1] in valid_places else f"unknown place '{parts[1]}'"
+        if head == "zdroj" and len(parts) == 2:
+            return None if parts[1] in valid_records else f"unknown record '{parts[1]}'"
+        if head == "pribehy" and len(parts) >= 2:
+            stem = "/".join(parts[1:])
+            return None if stem in valid_stories else f"unknown story '{stem}'"
+        if head == "img" and len(parts) >= 2:
+            rel = "/".join(parts[1:])
+            if (root_path / "vyrezy" / rel).is_file() or (root_path / "zdroje" / rel).is_file():
+                return None
+            return f"missing image file '{rel}'"
+        if head == "zdroje" and len(parts) >= 2:
+            rel = "/".join(parts[1:])
+            return None if (root_path / "zdroje" / rel).is_file() else f"missing full scan '{rel}'"
+        return f"unknown route '{path}'"
+
+    sources_to_scan: List[Tuple[str, str]] = []
+    if _table_exists(con, "stories"):
+        for spath, body in con.execute("SELECT path, body FROM stories ORDER BY path"):
+            sources_to_scan.append((f"story:{spath}", str(body or "")))
+    for pid, notes in con.execute("SELECT id, notes FROM persons WHERE notes LIKE '%/%' ORDER BY id"):
+        sources_to_scan.append((f"person:{pid}", str(notes or "")))
+    if _table_exists(con, "research_items"):
+        for rid, title, reason, nxt in con.execute("SELECT id, title, reason, next_step FROM research_items ORDER BY id"):
+            blob = "\n".join(str(x or "") for x in (title, reason, nxt))
+            if "/" in blob:
+                sources_to_scan.append((f"research:{rid}", blob))
+
+    seen_broken: Set[Tuple[str, str]] = set()
+    for src_id, text in sources_to_scan:
+        for path in _extract_internal_links(text):
+            err = _check_path(path)
+            if err and (src_id, path) not in seen_broken:
+                seen_broken.add((src_id, path))
+                findings.append(
+                    AuditFinding(
+                        "links",
+                        "error",
+                        "broken_internal_link",
+                        f"{src_id} links to broken URL {path}: {err}",
+                        [src_id, path],
+                    )
+                )
+    return findings
+
+
+def run_audit(
+    con,
+    root: Any,
+    sections: Optional[Iterable[str]] = None,
+    main_only: bool = False,
+) -> Dict[str, Any]:
+    """Run selected audit sections (default: all) and return structured summary + findings."""
+    selected = set(sections or AUDIT_SECTIONS)
+    if "all" in selected:
+        selected = set(AUDIT_SECTIONS)
+    unknown = selected - set(AUDIT_SECTIONS)
+    if unknown:
+        raise ValueError("Unknown audit section(s): " + ", ".join(sorted(unknown)))
+
+    findings: List[AuditFinding] = []
+    if "graph" in selected:
+        findings.extend(check_cardinality_and_conflicts(con, main_only=main_only))
+    if "duplicates" in selected:
+        findings.extend(check_duplicates(con, main_only=main_only))
+    if "godparents" in selected:
+        findings.extend(check_recurring_godparents(con))
+    if "references" in selected or "media" in selected:
+        findings.extend(
+            check_references_and_media(
+                con,
+                root,
+                include_references="references" in selected,
+                include_media="media" in selected,
+            )
+        )
+    if "research" in selected or "content" in selected:
+        findings.extend(
+            check_research_and_content(
+                con,
+                root,
+                include_research="research" in selected,
+                include_content="content" in selected,
+            )
+        )
+    if "links" in selected:
+        findings.extend(check_links(con, root))
+
+    by_severity = {"error": 0, "warning": 0, "info": 0}
+    by_category: Dict[str, int] = defaultdict(int)
+    for f in findings:
+        if f.severity in by_severity:
+            by_severity[f.severity] += 1
+        by_category[f.category] += 1
+
+    return {
+        "summary": {
+            "total": len(findings),
+            "error": by_severity["error"],
+            "warning": by_severity["warning"],
+            "info": by_severity["info"],
+            "by_category": dict(sorted(by_category.items())),
+        },
+        "findings": [f.to_dict() for f in findings],
+    }
+
+
+def format_audit(result: Dict[str, Any]) -> str:
+    s = result["summary"]
+    lines = [
+        f"Audit: {s['total']} findings ({s['error']} errors, {s['warning']} warnings, {s['info']} info)",
+    ]
+    if s["by_category"]:
+        cats = ", ".join(f"{k}={v}" for k, v in s["by_category"].items())
+        lines.append(f"By category: {cats}")
+    for f in result["findings"]:
+        ents = f" [{', '.join(f['entity_ids'])}]" if f.get("entity_ids") else ""
+        lines.append(f"  [{f['severity'].upper()}] {f['category']}/{f['code']}: {f['message']}{ents}")
+    return "\n".join(lines)

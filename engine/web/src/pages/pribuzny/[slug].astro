@@ -1,0 +1,14 @@
+---
+import PersonProfile from '../../components/PersonProfile.astro';
+import { getPersonProfile, listStaticSlugs } from '../../lib/db.ts';
+
+export function getStaticPaths() {
+  return listStaticSlugs().relatives.map((slug) => ({ params: { slug } }));
+}
+
+const data = getPersonProfile(String(Astro.params.slug || ''));
+if (!data) {
+  return new Response('Person not found', { status: 404 });
+}
+---
+<PersonProfile data={data} />

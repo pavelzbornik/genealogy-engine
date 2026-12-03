@@ -1,0 +1,486 @@
+---
+/**
+ * Unified person profile component used for BOTH direct ancestors (/osoba/[slug]/)
+ * and collateral relatives (/pribuzny/[slug]/), reading exclusively from engine.sqlite.
+ */
+import Base from '../layouts/Base.astro';
+import SideNote from './SideNote.astro';
+import LifeLine from './LifeLine.astro';
+import ParentProof from './ParentProof.astro';
+import MobileTree from './MobileTree.astro';
+import Godparents from './Godparents.astro';
+import { getProjectConfig } from '../lib/db.ts';
+import { formatIsoDate, getDictionary } from '../i18n/index.ts';
+
+const { data } = Astro.props;
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const p = data.person;
+
+const yearsStr = p.years_text || (
+  p.birth_year && p.death_year
+    ? `${p.birth_year}–${p.death_year}`
+    : p.birth_year
+      ? `* ${p.birth_year}`
+      : p.death_year
+        ? `† ${p.death_year}`
+        : ''
+);
+const statusCls = ({ doc: 'st-doc', prob: 'st-prob', fam: 'st-fam', mh: 'st-mh' } as Record<string, string>)[p.derived_status] ?? 'st-unk';
+
+function cleanPlaceUrl(placeId: string | null): string | null {
+  if (!placeId) return null;
+  return `${cfg.url_policy.place_prefix}${placeId.replace(/^pl_/, '')}/`;
+}
+function cleanAddrUrl(addrId: string | null): string | null {
+  if (!addrId) return null;
+  const tail = addrId.replace(/^addr_/, '');
+  const idx = tail.lastIndexOf('_');
+  const slug = idx > 0 ? `${tail.slice(0, idx)}-${tail.slice(idx + 1)}` : tail;
+  return `${cfg.url_policy.house_prefix}${slug}/`;
+}
+
+function relationLabel(k: number | null, sex: string, locale: string): string {
+  if (!k) return t.person.relative;
+  const g = Math.floor(Math.log2(k));
+  const male = k === 1 ? sex === 'M' : k % 2 === 0;
+  if (locale === 'cs') {
+    if (g === 0) return 'výchozí osoba rodokmenu';
+    if (g === 1) return male ? 'otec' : 'matka';
+    const base = male ? 'dědeček' : 'babička';
+    if (g <= 5) return 'pra'.repeat(g - 2) + base;
+    return `${male ? 'předek' : 'předkyně'} v ${g}. generaci`;
+  }
+  return `${t.person.directAncestor} #${k}`;
+}
+
+const fmtPersonYrs = (x: any) => {
+  if (x.birth_year && x.death_year) return `${x.birth_year}–${x.death_year}`;
+  if (x.birth_year) return `* ${x.birth_year}`;
+  if (x.death_year) return `† ${x.death_year}`;
+  return '';
+};
+
+const relLabel = relationLabel(p.primary_kekule, p.sex, t.locale);
+const activeEvents = data.events.filter((e: any) => e.status !== 'superseded');
+const supersededEvents = data.events.filter((e: any) => e.status === 'superseded');
+
+// 4-generation pedigree grid placement: [slot, col (1..4), rowStart, rowSpan]
+const pedSlots: Array<[number, number, number, number]> = [
+  [1, 1, 1, 8],
+  [2, 2, 1, 4], [3, 2, 5, 4],
+  [4, 3, 1, 2], [5, 3, 3, 2], [6, 3, 5, 2], [7, 3, 7, 2],
+  [8, 4, 1, 1], [9, 4, 2, 1], [10, 4, 3, 1], [11, 4, 4, 1],
+  [12, 4, 5, 1], [13, 4, 6, 1], [14, 4, 7, 1], [15, 4, 8, 1],
+];
+const hasPedigree = Object.keys(data.pedigree ?? {}).length > 1;
+const sideNotes: Array<any> = data.sideNotes ?? [];
+const openQuestions: Array<any> = data.openQuestions ?? [];
+const sideText: Array<any> = data.sideText ?? [];
+const groupNotes = { siblings: data.groupNotes?.siblings ?? [], children: data.groupNotes?.children ?? [] };
+
+// Build horizontal LifeLine events + numbered place pins from accepted events & mapPoints
+const lifeSym: Record<string, string> = { birth: '*', baptism: '*', marriage: '×', death: '†', burial: '†' };
+const lifeEvents: Array<{ sym: string; label: string; place?: string; detail?: string }> = [];
+const seenLife = new Set<string>();
+for (const ev of activeEvents) {
+  const y = ev.year ?? (ev.date_iso ? Number(String(ev.date_iso).slice(0, 4)) || null : null);
+  if (!y) continue;
+  const sym = lifeSym[ev.kind] ?? '·';
+  const kindLbl = (t.eventKinds as Record<string, string>)[ev.kind] ?? ev.kind;
+  const key = `${sym}|${y}|${ev.place_name || ''}`;
+  if (seenLife.has(key)) continue;
+  seenLife.add(key);
+  lifeEvents.push({
+    sym,
+    label: sym === '·' ? `${y} ${kindLbl}` : `${sym} ${y}`,
+    place: ev.place_name || undefined,
+    detail: [formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar), kindLbl, ev.place_name, ev.detail].filter(Boolean).join(' – '),
+  });
+}
+if (!p.is_living && lifeEvents.length > 0 && !lifeEvents.some((e) => e.sym === '†')) {
+  lifeEvents.push({ sym: '?', label: '† ?' });
+}
+const lifePlaces = (data.mapPoints ?? []).map((pt: any, idx: number) => ({
+  lat: pt.lat,
+  lon: pt.lon,
+  n: idx + 1,
+  name: pt.name,
+  what: pt.years?.length ? pt.years.join(', ') : 'pobyt',
+  years: pt.years?.length ? [Math.min(...pt.years), Math.max(...pt.years)] as [number, number] : null,
+}));
+const godparents: Array<any> = data.godparents ?? [];
+---
+<Base title={p.full_name} description={`${p.full_name} ${yearsStr} – ${relLabel}`}>
+  <div class="crumbs">
+    {data.ancestryPath?.length > 0 ? (
+      data.ancestryPath.map((step: any, i: number) => (
+        <>
+          {i > 0 && <span>→</span>}
+          {step.current
+            ? <span>{step.full_name}</span>
+            : <a href={step.url}>{step.full_name.split(' ')[0]} {step.years}</a>}
+        </>
+      ))
+    ) : (
+      <>
+        <a href="/velka-rodina/">{t.home.statsMainFamily}</a>
+        <span>→</span>
+        <span>{p.full_name}</span>
+      </>
+    )}
+  </div>
+
+  <h1>{p.full_name}</h1>
+
+  <div class="chips">
+    {yearsStr && <span class="chip">{yearsStr}</span>}
+    <span class="chip">{relLabel}</span>
+    {data.lineage && (
+      <a class="chip" href={data.lineage.url}>
+        <span class="dot" style={`background:${data.lineage.color}`}></span>
+        rod {data.lineage.name}
+      </a>
+    )}
+    <span class={`chip ${statusCls}`}>{t.status[p.derived_status] ?? p.derived_status}</span>
+    {p.is_living && <span class="chip st-fam">{t.person.living}</span>}
+    {p.has_conflict && <span class="chip st-hard">{t.person.disputedBadge}</span>}
+    {p.familysearch_id && (
+      <a class="chip" href={`https://www.familysearch.org/tree/person/details/${p.familysearch_id}`} target="_blank" rel="noopener">
+        {t.person.familySearchLink} {p.familysearch_id} ↗
+      </a>
+    )}
+  </div>
+
+  {p.all_kekules.length > 1 && (
+    <p class="note">{t.person.pedigreeCollapse}: <b>{p.all_kekules.join(', ')}</b></p>
+  )}
+
+  {p.derived_status === 'mh' && (
+    <p class="note">{t.person.unverifiedBanner}</p>
+  )}
+
+  {!p.birth_year && p.est_birth_min && p.est_birth_max && (
+    <p class="note">{t.person.inferredWindow}: <b>{p.est_birth_min}–{p.est_birth_max}</b></p>
+  )}
+
+  {data.findings.length > 0 && (
+    <section>
+      <h2>{t.person.conflictsHeading}</h2>
+      {data.findings.map((f: any) => (
+        <div class={f.severity === 'hard' ? 'alert-hard' : 'note'}>
+          <span class={`chip ${f.severity === 'hard' ? 'st-hard' : 'st-soft'}`}>{f.severity} · {f.rule_id}</span>
+          <p style="margin:0.35rem 0 0">{f.message}</p>
+          {f.explanation_chain?.length > 0 && (
+            <ul class="small muted" style="margin:0.3rem 0 0">
+              {f.explanation_chain.map((step: string) => <li>{step}</li>)}
+            </ul>
+          )}
+        </div>
+      ))}
+    </section>
+  )}
+
+  <h2>{t.person.factsHeading}</h2>
+  {activeEvents.length === 0 ? (
+    <p class="muted">{t.person.noEvents}</p>
+  ) : (
+    <ol class="timeline">
+      {activeEvents.map((ev: any) => (
+        <li>
+          <div class="ev-head">
+            <span class="ev-date">{formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar) || '—'}</span>
+            <b>{t.eventKinds[ev.kind] ?? ev.kind}</b>
+            {ev.role !== 'principal' && <span class="chip">{t.roles[ev.role] ?? ev.role}</span>}
+            {ev.status === 'disputed' && <span class="chip st-hard">{t.person.disputedBadge}</span>}
+            {ev.place_name && (
+              <span>
+                {ev.place_id ? <a href={cleanPlaceUrl(ev.place_id)!}>{ev.place_name}</a> : ev.place_name}
+                {ev.address_id && ev.address_label && (
+                  <> (<a href={cleanAddrUrl(ev.address_id)!}>{ev.address_label}</a>)</>
+                )}
+              </span>
+            )}
+          </div>
+          {(ev.occupation || ev.detail) && (
+            <div class="small muted">{[ev.occupation, ev.detail].filter(Boolean).join(' · ')}</div>
+          )}
+          {ev.evidence.some((s: any) => s.record_id) && (
+            <div class="small" style="margin-top:0.2rem">
+              {ev.evidence.filter((s: any) => s.record_id).map((s: any, i: number) => (
+                <>
+                  {i > 0 && ' · '}
+                  <span class={`chip ${s.confidence === 'doc' ? 'st-doc' : s.confidence === 'fam' ? 'st-fam' : 'st-mh'}`}>{s.confidence}</span>
+                  <a href={`${cfg.url_policy.record_prefix}${s.record_id}/`}>{s.title || s.record_id}</a>
+                </>
+              ))}
+            </div>
+          )}
+        </li>
+      ))}
+    </ol>
+  )}
+
+  {supersededEvents.length > 0 && (
+    <details class="small muted" style="margin-top:0.5rem">
+      <summary>{t.person.supersededNote} ({supersededEvents.length})</summary>
+      <ol class="timeline">
+        {supersededEvents.map((ev: any) => (
+          <li class="superseded">
+            <span>{formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar) || '—'} · {t.eventKinds[ev.kind] ?? ev.kind} · {ev.detail}</span>
+          </li>
+        ))}
+      </ol>
+    </details>
+  )}
+
+  {p.notes && <p class="note">{p.notes}</p>}
+
+  <LifeLine life={lifeEvents} places={lifePlaces} />
+
+  {data.addresses.length > 0 && (
+    <section>
+      <h2>{t.person.housesHeading}</h2>
+      <div class="chips">
+        {data.addresses.map((a: any) => (
+          <a class="chip" href={a.url}>{a.label}</a>
+        ))}
+      </div>
+    </section>
+  )}
+
+  <h2>{t.person.familyHeading}</h2>
+  <div class="grid2">
+    <div class="card">
+      <h3>{t.person.parentsHeading}</h3>
+      {data.parents.length === 0 ? (
+        <p class="muted">{t.person.unknown}</p>
+      ) : (
+        <ul style="padding-left:1.1rem;margin:0">
+          {data.parents.map((par: any) => (
+            <li>
+              <b>{t.roles[par.role] ?? par.role}:</b>{' '}
+              <a href={par.person.profile_url}>{par.person.full_name}</a>
+              {fmtPersonYrs(par.person) && (
+                <span class="muted small"> ({fmtPersonYrs(par.person)})</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <ParentProof person={p} parents={data.parents} proof={data.parentProof} />
+    </div>
+
+    <div class="card">
+      <h3>{t.person.partnersHeading} &amp; {t.person.childrenHeading}</h3>
+      {data.partners.length > 0 && (
+        <p class="small">
+          <b>{t.person.partnersHeading}:</b>{' '}
+          {data.partners.map((pt: any, i: number) => (
+            <>{i > 0 && ', '}<a href={pt.profile_url}>{pt.full_name}</a></>
+          ))}
+        </p>
+      )}
+      {data.children.length > 0 ? (
+        <ul class="small" style="padding-left:1.1rem;margin:0.3rem 0 0">
+          {data.children.map((ch: any) => (
+            <li>
+              <a href={ch.profile_url}>{ch.full_name}</a>
+              {fmtPersonYrs(ch) && (
+                <span class="muted"> ({fmtPersonYrs(ch)})</span>
+              )}
+              {(ch.side ?? []).map((n: any) => <SideNote note={n} />)}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p class="muted small">—</p>
+      )}
+      {groupNotes.children.map((n: any) => <SideNote note={n} />)}
+    </div>
+  </div>
+
+  {data.siblings.length > 0 && (
+    <div class="card" style="margin-top:1rem">
+      <h3>{t.person.siblingsHeading} ({data.siblings.length})</h3>
+      {data.siblings.some((sb: any) => sb.side?.length > 0) ? (
+        <ul class="small" style="padding-left:1.1rem;margin:0">
+          {data.siblings.map((sb: any) => (
+            <li>
+              <a href={sb.profile_url}>{sb.full_name}</a>
+              {sb.birth_year && <span class="muted"> (* {sb.birth_year})</span>}
+              {(sb.side ?? []).map((n: any) => <SideNote note={n} />)}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p class="small" style="margin:0">
+          {data.siblings.map((sb: any, i: number) => (
+            <>
+              {i > 0 && ' · '}
+              <a href={sb.profile_url}>{sb.full_name}</a>
+              {sb.birth_year && <span class="muted"> (* {sb.birth_year})</span>}
+            </>
+          ))}
+        </p>
+      )}
+      {groupNotes.siblings.map((n: any) => <SideNote note={n} />)}
+    </div>
+  )}
+
+  {p.in_main_component && (
+    <p class="small" style="margin-top:0.8rem">
+      <a href={`/velka-rodina/#${p.id}`}>Ukázat v průvodci Velké rodiny →</a>
+      {' · '}
+      <a href={`/velka-rodina/#${p.id}:strom:rodina`}>Otevřít ve stromu →</a>
+    </p>
+  )}
+
+  {sideNotes.length > 0 && (
+    <section>
+      <h2>Příbuzní mimo přímou linii</h2>
+      <div class="grid2">
+        {sideNotes.map((s: any) => (
+          <div class="card">
+            <h3>{s.linked ? <a href={s.linked.profile_url}>{s.name}</a> : s.name}</h3>
+            <SideNote note={s} />
+          </div>
+        ))}
+      </div>
+    </section>
+  )}
+
+  {sideText.length > 0 && (
+    <section>
+      <h2>Z bádání u příbuzných</h2>
+      {sideText.map((s: any) => (
+        <div class="card" style="margin-top:0.6rem">
+          <p class="small muted" style="margin:0">
+            Poznámka u <a href={s.anchor.profile_url}>{s.anchor.full_name}</a>: {s.name}
+          </p>
+          <SideNote note={s} />
+        </div>
+      ))}
+    </section>
+  )}
+
+  <Godparents godparents={godparents} />
+
+  {hasPedigree && (
+    <section>
+      <h2>Předci</h2>
+      <div class="only-desktop">
+        <p class="small muted">Linka pod jménem: zelená = doloženo matrikou, modrá = od rodiny, okrová = pravděpodobné / cizí strom, šedá = neznámo.</p>
+        <div class="pedigree">
+          {pedSlots.map(([slot, col, rowStart, rowSpan]) => {
+            const nd = data.pedigree[slot];
+            const style = `grid-column:${col};grid-row:${rowStart} / span ${rowSpan}`;
+            if (!nd) {
+              return <div class="box st-unk" style={style}><span class="muted">?</span></div>;
+            }
+            const cls = `box st-${nd.status}`;
+            return slot === 1 ? (
+              <div class={cls} style={style}><b>{nd.full_name}</b><span class="yrs">{nd.years}</span></div>
+            ) : (
+              <a class={cls} style={style} href={nd.url}><b>{nd.full_name}</b><span class="yrs">{nd.years}</span></a>
+            );
+          })}
+        </div>
+      </div>
+      <div class="only-mobile">
+        <MobileTree pedigree={data.pedigree} />
+      </div>
+    </section>
+  )}
+
+  {data.documents?.length > 0 && (
+    <section>
+      <h2>Rodinné dokumenty</h2>
+      <div class="docs">
+        {data.documents.map((d: any) => (
+          <figure>
+            <a href={d.full} target="_blank" rel="noopener">
+              <img src={d.img} alt={d.caption} loading="lazy" />
+            </a>
+            <figcaption>{d.caption}</figcaption>
+          </figure>
+        ))}
+      </div>
+    </section>
+  )}
+
+  <section>
+    <h2>Zápisy z matrik</h2>
+    {data.records.length === 0 ? (
+      <p class="muted">K této osobě zatím nemáme vlastní matriční zápis.</p>
+    ) : (
+      <div class="recs">
+        {data.records.map((r: any) => (
+          <article class="rec" id={`zapis-${r.id}`}>
+            <div class="meta">
+              <span class="chip st-doc">{t.eventKinds[r.kind] ?? r.kind}</span>{' '}
+              {r.date_text && <span>{r.date_text}</span>}
+              {r.volume_title && <span> · {r.volume_title}</span>}
+              {r.scan && <span> · {t.record.scan} {r.scan}</span>}
+              {r.url && <> · <a href={r.url} target="_blank" rel="noopener">archiv ↗</a></>}
+            </div>
+            <div><a href={r.href}><b>{r.title}</b></a></div>
+            {r.summary && <p class="small" style="margin:0.3rem 0">{r.summary}</p>}
+            {r.has_img && (
+              <div style="margin:0.5rem 0">
+                <a href={r.has_full ? `/zdroje/${r.id}.jpg` : `/img/${r.id}.jpg`} target="_blank" rel="noopener">
+                  <span class="hl-wrap" style="border:1px solid var(--line);border-radius:6px">
+                    <img src={`/img/${r.id}.jpg`} alt={r.title} loading="lazy" />
+                    {(r.boxes ?? []).map((b: number[]) => (
+                      <span
+                        class="hl"
+                        style={`left:${b[0] * 100}%;top:${b[1] * 100}%;width:${(b[2] - b[0]) * 100}%;height:${(b[3] - b[1]) * 100}%`}
+                      ></span>
+                    ))}
+                  </span>
+                </a>
+              </div>
+            )}
+            {(r.orig_text || r.translation_text) && (
+              <details class="small" style="margin-top:0.4rem">
+                <summary style="cursor:pointer;color:var(--accent)">Přepis a překlad</summary>
+                <div class="tr-grid" style="margin-top:0.5rem">
+                  {r.orig_text && <div><div class="muted small">Přepis originálu</div><pre>{r.orig_text}</pre></div>}
+                  {r.translation_text && <div><div class="muted small">Překlad</div><pre>{r.translation_text}</pre></div>}
+                </div>
+              </details>
+            )}
+          </article>
+        ))}
+      </div>
+    )}
+  </section>
+
+  {(data.researchItems.length > 0 || openQuestions.length > 0) && (
+    <section>
+      <h2>{t.person.researchHeading}</h2>
+      <div class="recs">
+        {data.researchItems.map((it: any) => (
+          <div class="rec">
+            <div class="meta"><span class="chip">{it.status}</span> · {it.id}</div>
+            <div><b>{it.title}</b></div>
+            {it.next_step && <div class="small muted">{it.next_step}</div>}
+            {(it.side ?? []).map((n: any) => (
+              <details class="small" style="margin-top:0.3rem">
+                <summary style="cursor:pointer;color:var(--accent)">Co zatím víme: {n.name}</summary>
+                <SideNote note={n} />
+              </details>
+            ))}
+          </div>
+        ))}
+        {openQuestions.map((n: any) => (
+          <div class="rec">
+            <div class="meta"><span class="chip">nedoloženo</span></div>
+            <div><b>{n.name}</b></div>
+            <SideNote note={n} />
+          </div>
+        ))}
+      </div>
+    </section>
+  )}
+</Base>

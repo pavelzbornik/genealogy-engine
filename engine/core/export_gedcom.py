@@ -1,0 +1,408 @@
+"""GEDCOM 5.5.1 exporter reading directly from unified genealogy-engine SQLite.
+
+Implements:
+- Living person privacy redaction (name + birth year only when living_policy.gedcom_redact_living is True).
+- Source citations with PAGE (volume + scan) and QUAY (3=doc, 2=prob, 1=fam, 0=mh).
+- _FSFTID tag for FamilySearch IDs.
+- ASSO tags with RELA Godparent / RELA Witness for event participants.
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import re
+import os
+import shutil
+import sqlite3
+import zipfile
+from pathlib import Path
+from collections import defaultdict
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+MONTH_ABBR = ["", "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+QUAY_MAP = {"doc": "3", "prob": "2", "fam": "1", "mh": "0", "unk": "0"}
+
+
+def _ged_date(iso: Optional[str], precision: str = "exact", orig_text: str = "") -> str:
+    if not iso:
+        return ""
+    parts = iso.split("-")
+    try:
+        y = int(parts[0])
+        m = int(parts[1]) if len(parts) >= 2 else None
+        d = int(parts[2]) if len(parts) >= 3 else None
+    except ValueError:
+        return orig_text
+    if m and d and 1 <= m <= 12:
+        core = f"{d} {MONTH_ABBR[m]} {y}"
+    elif m and 1 <= m <= 12:
+        core = f"{MONTH_ABBR[m]} {y}"
+    else:
+        core = str(y)
+    if precision == "approx":
+        return f"ABT {core}"
+    if precision == "before":
+        return f"BEF {core}"
+    if precision == "after":
+        return f"AFT {core}"
+    return core
+
+
+def _ged_lines(level: int, tag: str, value: str) -> List[str]:
+    text = (value or "").replace("\r\n", "\n").replace("\r", "\n")
+    parts = text.split("\n")
+    out = []
+    for index, part in enumerate(parts):
+        head = f"{level} {tag}" if index == 0 else f"{level + 1} CONT"
+        while len(part) > 240:
+            cut = 240
+            while cut > 120 and (part[cut - 1].isspace() or part[cut].isspace()):
+                cut -= 1
+            out.append(f"{head} {part[:cut]}")
+            part = part[cut:]
+            head = f"{level + 1} CONC"
+        out.append(f"{head} {part}" if part else head)
+    return out
+
+
+def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, redact_living: Optional[bool] = None,
+                  privacy: Optional[str] = None, root_person_id: Optional[str] = None,
+                  house_in_place: bool = False, today_year: Optional[int] = None,
+                  _media_root: Optional[str] = None, _media: Optional[Dict[str, str]] = None,
+                  _full_res: bool = False) -> str:
+    """Export canonical SQLite tree to UTF-8 GEDCOM 5.5.1 text."""
+    proj_row = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
+    proj = json.loads(proj_row[0]) if proj_row else {}
+    if redact_living is None:
+        redact_living = bool((proj.get("living_policy") or {}).get("gedcom_redact_living", True))
+    privacy = privacy or ("web" if redact_living else "full")
+    if privacy not in ("web", "private", "full"):
+        raise ValueError("Unknown privacy profile: " + privacy)
+    today_year = today_year or datetime.date.today().year
+
+    where_scope = "WHERE pc.in_main_component = 1" if only_main_component and root_person_id is None else ""
+    persons = [
+        dict(r)
+        for r in con.execute(f"""
+            SELECT p.*, pc.in_main_component, pc.is_living, pc.birth_year, pc.birth_date, pc.death_year, pc.death_date
+            FROM persons p
+            LEFT JOIN person_computed pc ON pc.person_id = p.id
+            {where_scope}
+            ORDER BY p.id
+        """)
+    ]
+    if root_person_id is not None:
+        root = str(root_person_id)
+        ids = {p["id"] for p in persons}
+        if root not in ids:
+            key = root[2:] if root.startswith("k:") else root
+            row = con.execute("SELECT person_id FROM person_computed WHERE primary_kekule = ?", (key,)).fetchone() if key.isdigit() else None
+            if not row:
+                row = con.execute("SELECT person_id FROM person_legacy_ids WHERE legacy_id = ?", (root,)).fetchone()
+            if not row:
+                raise ValueError("Unknown root person: " + root)
+            root = row[0]
+        selected = {root}
+        parents = defaultdict(list)
+        for r in con.execute("SELECT from_person_id, to_person_id FROM relationships WHERE kind='parent_child' AND status='accepted'"):
+            parents[r[1]].append(r[0])
+        todo = [root]
+        while todo:
+            for parent in parents[todo.pop()]:
+                if parent not in selected:
+                    selected.add(parent)
+                    todo.append(parent)
+        persons = [p for p in persons if p['id'] in selected]
+    pid_set: Set[str] = {p["id"] for p in persons}
+
+    # Map persons -> safe GEDCOM @I...@ xref
+    xref_p: Dict[str, str] = {}
+    used_xrefs = set()
+    for p in persons:
+        clean = re.sub(r'[^A-Za-z0-9_]', '_', p['id'].strip('@'))[:100]
+        clean = clean if clean.startswith('I') else 'I' + clean
+        candidate = clean
+        suffix = 2
+        while candidate in used_xrefs:
+            candidate = clean + '_' + str(suffix)
+            suffix += 1
+        used_xrefs.add(candidate)
+        xref_p[p['id']] = '@' + candidate + '@'
+
+    # Reconstruct families (HUSB, WIFE, CHIL) from relationships
+    parents_by_child: Dict[str, Dict[str, str]] = defaultdict(dict)
+    couple_pairs: Set[Tuple[str, str]] = set()
+    for r in con.execute(
+        "SELECT kind, from_person_id, to_person_id, role FROM relationships WHERE status='accepted'"
+    ):
+        a, b = r["from_person_id"], r["to_person_id"]
+        if a not in pid_set or b not in pid_set:
+            continue
+        if r["kind"] == "parent_child" and r["role"] in ("father", "mother"):
+            parents_by_child[b][r["role"]] = a
+        elif r["kind"] == "couple":
+            couple_pairs.add((min(a, b), max(a, b)))
+
+    sex_map = {p["id"]: p["sex"] for p in persons}
+    fam_map: Dict[Tuple[Optional[str], Optional[str]], List[str]] = defaultdict(list)
+    for child_id, pr in parents_by_child.items():
+        key = (pr.get("father"), pr.get("mother"))
+        fam_map[key].append(child_id)
+    for a, b in sorted(couple_pairs):
+        if sex_map.get(a) == "F" and sex_map.get(b) != "F":
+            key = (b, a)
+        else:
+            key = (a, b)
+        fam_map.setdefault(key, [])
+
+    fam_list: List[Tuple[str, Optional[str], Optional[str], List[str]]] = []
+    famc_by_person: Dict[str, List[str]] = defaultdict(list)
+    fams_by_person: Dict[str, List[str]] = defaultdict(list)
+    for idx, ((husb, wife), children) in enumerate(sorted(fam_map.items(), key=lambda kv: (kv[0][0] or "", kv[0][1] or "")), 1):
+        fid = f"@F{idx}@"
+        fam_list.append((fid, husb, wife, sorted(set(children))))
+        if husb:
+            fams_by_person[husb].append(fid)
+        if wife:
+            fams_by_person[wife].append(fid)
+        for ch in sorted(set(children)):
+            famc_by_person[ch].append(fid)
+
+    # Load places, addresses, events, evidence, and records
+    places = {r["id"]: r["name"] for r in con.execute("SELECT id, name FROM places")}
+    addresses = {r["id"]: r["label"] for r in con.execute("SELECT id, label FROM addresses")}
+    records = {
+        r["id"]: dict(r)
+        for r in con.execute("""
+            SELECT r.*, v.title AS vol_title, v.archive
+            FROM records r LEFT JOIN volumes v ON v.id = r.volume_id
+        """)
+    }
+    xref_s = {}
+    used_xrefs = set()
+    for rid in sorted(records):
+        base = 'S_' + re.sub(r'[^A-Za-z0-9_]', '_', rid)[:100]
+        candidate, suffix = base, 2
+        while candidate in used_xrefs:
+            candidate, suffix = base + '_' + str(suffix), suffix + 1
+        used_xrefs.add(candidate)
+        xref_s[rid] = '@' + candidate + '@'
+
+    ev_evidence: Dict[str, List[Tuple[Optional[str], str]]] = defaultdict(list)
+    for r in con.execute("SELECT event_id, record_id, confidence FROM event_evidence"):
+        ev_evidence[r["event_id"]].append((r["record_id"], r["confidence"]))
+
+    ev_by_person: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    asso_by_person: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
+    ev_parts_all: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
+
+    for r in con.execute("""
+        SELECT e.id, e.kind, e.date_iso, e.precision, e.orig_date, e.place_id, e.address_id, e.detail,
+               ep.person_id, ep.role
+        FROM events e
+        JOIN event_participants ep ON ep.event_id = e.id
+        WHERE e.status = 'accepted'
+    """):
+        eid, pid, role = r["id"], r["person_id"], r["role"]
+        if pid not in pid_set:
+            continue
+        ev_parts_all[eid].append((pid, role))
+        if role in ("principal", "groom", "bride"):
+            ev_by_person[pid].append(dict(r))
+
+    for eid, parts in ev_parts_all.items():
+        principals = [pid for pid, role in parts if role in ("principal", "groom", "bride")]
+        for pid, role in parts:
+            if role in ("godparent", "witness"):
+                rela = "Godparent" if role == "godparent" else "Witness"
+                for pr_id in principals:
+                    if pr_id != pid:
+                        asso_by_person[pr_id].append((pid, rela))
+
+    used_records: Set[str] = set()
+    protected = {p['id']: ('living' if p.get('is_living') else 'recent' if
+                 p.get('death_year') and today_year - p['death_year'] < 30 else '') for p in persons}
+    def hidden(pid):
+        return privacy == 'private' and bool(protected[pid]) or privacy == 'web' and protected[pid] == 'living'
+
+    def media_lines(key):
+        if _media_root is None or _media is None or not key or Path(key).name != key:
+            return []
+        for folder in (('zdroje', 'vyrezy') if _full_res else ('vyrezy',)):
+            path = Path(_media_root) / folder / (key + '.jpg')
+            if path.is_file():
+                dest = 'media/' + key + '.jpg'
+                _media[dest] = str(path)
+                return ['1 OBJE'] + _ged_lines(2, 'FILE', dest) + ['3 FORM jpeg']
+        return []
+
+    def citation(level, rec_id, conf):
+        if rec_id not in records:
+            return []
+        used_records.add(rec_id)
+        rec = records[rec_id]
+        result = [f'{level} SOUR {xref_s[rec_id]}']
+        page = ' '.join(x for x in [rec.get('vol_title'), f"sn. {rec['scan']}" if rec.get('scan') else ''] if x)
+        if page:
+            result.extend(_ged_lines(level + 1, 'PAGE', page))
+        result.append(f"{level + 1} QUAY {QUAY_MAP.get(conf, '0')}")
+        return result
+
+    def event_lines(level, ev):
+        result = []
+        date = _ged_date(ev.get('date_iso'), ev.get('precision', 'exact'), ev.get('orig_date', ''))
+        if date:
+            result.extend(_ged_lines(level, 'DATE', date))
+        place = places.get(ev.get('place_id') or '', '')
+        address = addresses.get(ev.get('address_id') or '', '')
+        if house_in_place and address:
+            place = ', '.join(x for x in (place, address) if x)
+        if place:
+            result.extend(_ged_lines(level, 'PLAC', place))
+        if address:
+            result.extend(_ged_lines(level, 'ADDR', address))
+        for rec_id, conf in ev_evidence.get(ev['id'], []):
+            result.extend(citation(level, rec_id, conf))
+        return result
+    lines: List[str] = [
+        "0 HEAD",
+        "1 SOUR genealogy-engine",
+        "2 NAME genealogy-engine",
+        f"1 DATE {datetime.date.today().strftime('%d %b %Y').upper()}",
+        "1 GEDC",
+        "2 VERS 5.5.1",
+        "2 FORM LINEAGE-LINKED",
+        "1 CHAR UTF-8",
+    ]
+
+    tag_map = {"birth": "BIRT", "baptism": "CHR", "death": "DEAT", "burial": "BURI", "residence": "RESI", "occupation": "OCCU"}
+
+    for p in persons:
+        pid = p["id"]
+        is_living = bool(p.get("is_living"))
+        lines.append(f"0 {xref_p[pid]} INDI")
+        given = (p.get("given_name") or "").strip()
+        surname = (p.get("surname") or "").strip()
+        original_name = ' '.join(x for x in (given, surname) if x)
+        given = re.sub(r'\s*\([^)]*\)', '', given).strip()
+        surname = re.sub(r'\s*\([^)]*\)', '', surname).strip()
+        name = f"{given} /{surname}/".replace("  ", " ")
+        if privacy == 'private' and hidden(pid):
+            name = 'Žijící osoba' if protected[pid] == 'living' else 'Chráněná osoba'
+        lines.extend(_ged_lines(1, 'NAME', name))
+        if not hidden(pid) and p.get("sex") in ("M", "F"):
+            lines.append(f"1 SEX {p['sex']}")
+        if p.get("familysearch_id") and not hidden(pid):
+            lines.extend(_ged_lines(1, '_FSFTID', p['familysearch_id']))
+
+        if hidden(pid):
+            if privacy == 'web' and p.get("birth_year"):
+                lines.append("1 BIRT")
+                lines.append(f"2 DATE {p['birth_year']}")
+        else:
+            for ev in ev_by_person.get(pid, []):
+                gtag = tag_map.get(ev["kind"])
+                if not gtag:
+                    continue
+                lines.append(f"1 {gtag}")
+                lines.extend(event_lines(2, ev))
+
+            for note in (p.get('notes'), original_name if '(' in original_name else ''):
+                if note:
+                    lines.extend(_ged_lines(1, 'NOTE', note))
+            cited = {rid for ev in ev_by_person.get(pid, []) if ev['kind'] in tag_map
+                     for rid, _ in ev_evidence.get(ev['id'], []) if rid}
+            for rec in con.execute('SELECT DISTINCT record_id, confidence FROM person_records WHERE person_id=?', (pid,)):
+                if rec['record_id'] and rec['record_id'] not in cited:
+                    lines.extend(citation(1, rec['record_id'], rec['confidence']))
+                    cited.add(rec['record_id'])
+            for rid in sorted(cited):
+                lines.extend(media_lines(rid))
+            for doc in con.execute('SELECT document_id FROM document_persons WHERE person_id=?', (pid,)):
+                people = con.execute('SELECT person_id FROM document_persons WHERE document_id=?', (doc[0],)).fetchall()
+                if all(row[0] in protected and not hidden(row[0]) for row in people):
+                    lines.extend(media_lines(doc[0]))
+
+            for other_pid, rela in sorted(set(asso_by_person.get(pid, []))):
+                if other_pid in xref_p and not hidden(other_pid):
+                    lines.append(f"1 ASSO {xref_p[other_pid]}")
+                    lines.append(f"2 RELA {rela}")
+
+        for fid in famc_by_person.get(pid, []):
+            lines.append(f"1 FAMC {fid}")
+        for fid in fams_by_person.get(pid, []):
+            lines.append(f"1 FAMS {fid}")
+
+    for fid, husb, wife, children in fam_list:
+        lines.append(f"0 {fid} FAM")
+        if husb:
+            lines.append(f"1 HUSB {xref_p[husb]}")
+        if wife:
+            lines.append(f"1 WIFE {xref_p[wife]}")
+        if husb and wife and not hidden(husb) and not hidden(wife):
+            seen = set()
+            husband_events = [e for e in ev_by_person.get(husb, []) if e['kind'] == 'marriage']
+            wife_events = [e for e in ev_by_person.get(wife, []) if e['kind'] == 'marriage']
+            matched = {(e['date_iso'], e['place_id']) for e in husband_events if e.get('date_iso')}
+            matched &= {(e['date_iso'], e['place_id']) for e in wife_events if e.get('date_iso')}
+            emitted_matches = set()
+            for ev in ev_by_person.get(husb, []) + ev_by_person.get(wife, []):
+                participants = {pid for pid, role in ev_parts_all[ev['id']] if role in ('principal', 'groom', 'bride')}
+                match = (ev.get('date_iso'), ev.get('place_id'))
+                shared = {husb, wife} <= participants
+                if ev['kind'] == 'marriage' and ev['id'] not in seen and (shared or match in matched and match not in emitted_matches):
+                    lines.append('1 MARR')
+                    lines.extend(event_lines(2, ev))
+                    seen.add(ev['id'])
+                    emitted_matches.add(match)
+        for ch in children:
+            lines.append(f"1 CHIL {xref_p[ch]}")
+
+    for rec_id in sorted(used_records):
+        rec = records[rec_id]
+        lines.append(f"0 {xref_s[rec_id]} SOUR")
+        title = rec.get('title') or rec_id
+        if rec.get('date_iso') or rec.get('date_text'):
+            title += ' ' + (rec.get('date_text') or rec['date_iso'])
+        lines.extend(_ged_lines(1, "TITL", title))
+        publ = ', '.join(x for x in (rec.get('archive'), rec.get('vol_title'), rec.get('scan')) if x)
+        if publ:
+            lines.extend(_ged_lines(1, 'PUBL', publ))
+        if rec.get('translation_text') or rec.get('summary'):
+            lines.extend(_ged_lines(1, 'TEXT', rec.get('translation_text') or rec['summary']))
+        if rec.get("url"):
+            lines.extend(_ged_lines(1, "NOTE", rec["url"]))
+
+    lines.append("0 TRLR")
+    return "\n".join(lines) + "\n"
+
+
+def export_gedcom_bundle(con: sqlite3.Connection, output, root, bundle_mode: str = 'zip',
+                         full_res: bool = False, overwrite: bool = False, **kwargs) -> None:
+    """Write a GEDCOM and its referenced media to a directory or ZIP archive."""
+    if bundle_mode not in ('zip', 'dir'):
+        raise ValueError('Unknown bundle mode: ' + bundle_mode)
+    output = Path(output)
+    if output.exists() and not overwrite:
+        raise FileExistsError(str(output))
+    if output.exists() and bundle_mode == 'dir':
+        if not output.is_dir() or any(p.name not in ('rodokmen.ged', 'media') for p in output.iterdir()):
+            raise FileExistsError('Directory contains unrelated files: ' + str(output))
+    media: Dict[str, str] = {}
+    ged = export_gedcom(con, _media_root=str(root), _media=media, _full_res=full_res, **kwargs)
+    if bundle_mode == 'zip':
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(str(output), 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr('rodokmen.ged', ged.encode('utf-8'))
+            for name, source in sorted(media.items()):
+                archive.write(source, name)
+    else:
+        output.mkdir(parents=True, exist_ok=True)
+        target_media = output / 'media'
+        if target_media.exists():
+            shutil.rmtree(str(target_media))
+        target_media.mkdir()
+        with (output / 'rodokmen.ged').open('w', encoding='utf-8', newline='\n') as stream:
+            stream.write(ged)
+        for name, source in sorted(media.items()):
+            shutil.copyfile(source, str(output / name))

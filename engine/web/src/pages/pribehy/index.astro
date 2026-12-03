@@ -1,0 +1,63 @@
+---
+import Base from '../../layouts/Base.astro';
+import { getLineagesAndBranches, getStoryBySlug, listAllDocuments, listStories } from '../../lib/views.ts';
+
+const mainStory = getStoryBySlug('pribeh');
+const stories = listStories();
+const lineages = getLineagesAndBranches();
+const docs = listAllDocuments();
+const otherStories = stories.filter((s) => s.slug !== 'pribeh');
+const lineBySlug = new Map(lineages.map((l) => [l.slug, l]));
+---
+<Base title={mainStory?.title || 'Příběhy rodů'}>
+  {mainStory ? (
+    <>
+      <h1>{mainStory.title}</h1>
+      {mainStory.lead && <p class="lead">{mainStory.lead}</p>}
+      <div class="chips" style="margin-bottom:1.2rem">
+        {lineages.filter((l) => l.story).map((l) => (
+          <a class="chip" href={l.story!}>
+            <span class="dot" style={`background:${l.color}`}></span>
+            {l.name}
+          </a>
+        ))}
+      </div>
+      <article class="prose" set:html={mainStory.bodyHtml} />
+    </>
+  ) : (
+    <h1>Příběhy rodů</h1>
+  )}
+
+  {docs.length > 0 && (
+    <section>
+      <h2>Rodinné dokumenty a fotografie</h2>
+      <div class="docs">
+        {docs.map((d) => (
+          <figure>
+            <a href={d.full} target="_blank" rel="noopener">
+              <img src={d.img} alt={d.caption} loading="lazy" />
+            </a>
+            <figcaption>{d.caption}</figcaption>
+          </figure>
+        ))}
+      </div>
+    </section>
+  )}
+
+  {otherStories.length > 0 && (
+    <section style="margin-top:2.5rem">
+      <h2>Další příběhy rodů a větví ({otherStories.length})</h2>
+      <div class="grid2">
+        {otherStories.map((s) => {
+          const line = lineBySlug.get(s.slug.split('/')[0]);
+          return (
+            <a class={`card card-link${line ? ' line-card' : ''}`} style={line ? `--c:${line.color}` : undefined} href={s.url}>
+              <h3>{s.title}</h3>
+              {s.lead && <p class="small muted" style="margin:0">{s.lead}</p>}
+            </a>
+          );
+        })}
+      </div>
+    </section>
+  )}
+</Base>

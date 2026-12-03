@@ -1,0 +1,115 @@
+---
+import Base from '../layouts/Base.astro';
+import { getProjectConfig } from '../lib/db.ts';
+import { getResearchBadaniData } from '../lib/views.ts';
+import { POHLEDY, vykresli } from '../lib/badani.js';
+
+const cfg = getProjectConfig();
+const badani = getResearchBadaniData();
+const uvodni = vykresli(badani, { q: '', stav: 'otevrene', pohled: 'zdroj' }, { omezit: true });
+const json = JSON.stringify(badani).replace(/</g, '\\u003c');
+const email = cfg.site?.contact?.email;
+---
+<Base title="Co hledáme">
+  <h1>Co hledáme</h1>
+  <p class="lead">Co jsme už zkusili, co nám archivy odpověděly a co ještě zbývá zjistit. Pokud o něčem z toho víte z rodinné paměti nebo dokumentů, ozvěte se{email ? <> na <a href={`mailto:${email}`}>{email}</a></> : ' autorovi rodokmenu'}.</p>
+  {badani.polozky.length === 0 ? (
+    <p>Zatím tu nic není.</p>
+  ) : (
+    <section class="bd" id="badani" aria-label="Položky bádání">
+      <div class="bd-bar">
+        <input id="bd-q" type="search" placeholder="Hledat podle názvu, osoby, místa nebo archivu" aria-label="Hledat" />
+        <div class="bd-stavy" id="bd-stavy" role="group" aria-label="Stav" set:html={uvodni.tlacitka} />
+        <div class="bd-pohledy">
+          <span class="muted small" id="bd-pocet" aria-live="polite">{uvodni.pocet}</span>
+          <span class="bd-seg" role="group" aria-label="Zobrazení">
+            {POHLEDY.map(([k, nazev]) => <button type="button" data-pohled={k} aria-pressed={String(k === 'zdroj')}>{nazev}</button>)}
+          </span>
+        </div>
+      </div>
+      <div id="bd-vysledky" set:html={uvodni.html} />
+      <p class="bd-prazdne" id="bd-prazdne" hidden>Tomuto výběru neodpovídá žádná položka. <button type="button" id="bd-zrusit">Zrušit filtry</button></p>
+      <script type="application/json" id="bd-data" set:html={json} />
+    </section>
+  )}
+  <p><a href="/denik/">Výzkumný deník – všechna hledání včetně neúspěšných →</a></p>
+</Base>
+
+<script>
+  import { adresaStranky, ctiAdresu, kotvaZAdresy, poZmeneKotvy, vykresli, zmenit } from '../lib/badani.js';
+
+  const koren = document.querySelector<HTMLElement>('#badani');
+  if (koren) {
+    const data = JSON.parse(document.querySelector('#bd-data')!.textContent!);
+    const pole = document.querySelector<HTMLInputElement>('#bd-q')!;
+    const vysledky = document.querySelector<HTMLElement>('#bd-vysledky')!;
+    const stavy = document.querySelector<HTMLElement>('#bd-stavy')!;
+    const pocet = document.querySelector<HTMLElement>('#bd-pocet')!;
+    const prazdne = document.querySelector<HTMLElement>('#bd-prazdne')!;
+    let st = {
+      ...ctiAdresu(location.search),
+      davka: 20,
+      vice: new Set<string>(),
+      otevrene: new Set<string>(),
+      kotva: kotvaZAdresy(location.hash),
+    };
+    pole.value = st.q;
+    const zmena = (z: Record<string, string>) => {
+      st = zmenit(st, z);
+    };
+
+    function vykreslit() {
+      const v = vykresli(data, st, st);
+      vysledky.innerHTML = v.html;
+      stavy.innerHTML = v.tlacitka;
+      pocet.textContent = v.pocet;
+      prazdne.hidden = !v.prazdne;
+      for (const b of koren!.querySelectorAll<HTMLElement>('[data-pohled]')) {
+        b.setAttribute('aria-pressed', String(b.dataset.pohled === st.pohled));
+      }
+      history.replaceState(null, '', adresaStranky(location.pathname, st));
+    }
+
+    function ukazat() {
+      const id = kotvaZAdresy(location.hash);
+      st = poZmeneKotvy(st, data, id);
+      if (!st.kotva) return;
+      pole.value = st.q;
+      vykreslit();
+      const el = vysledky.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
+      if (!el) return;
+      el.querySelector('details')!.open = true;
+      el.scrollIntoView({ block: 'start' });
+    }
+
+    koren.addEventListener('click', (e) => {
+      const souhrn = (e.target as HTMLElement).closest('summary');
+      const zdroj = souhrn?.parentElement as HTMLDetailsElement | undefined;
+      if (zdroj?.classList.contains('bd-zdroj') && !(e.target as HTMLElement).closest('a')) {
+        if (zdroj.open) st.otevrene.delete(zdroj.dataset.zdroj!);
+        else st.otevrene.add(zdroj.dataset.zdroj!);
+        return;
+      }
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+      if (!b) return;
+      if (b.dataset.stav) zmena({ stav: b.dataset.stav });
+      else if (b.dataset.pohled) zmena({ pohled: b.dataset.pohled });
+      else if (b.dataset.vice === 'seznam') st.davka += 20;
+      else if (b.dataset.vice) {
+        st.vice.add(b.dataset.vice);
+        st.otevrene.add(b.dataset.vice);
+      } else if (b.id === 'bd-zrusit') {
+        pole.value = '';
+        zmena({ q: '', stav: 'otevrene' });
+      } else return;
+      vykreslit();
+    });
+    pole.addEventListener('input', () => {
+      zmena({ q: pole.value.trim() });
+      vykreslit();
+    });
+    addEventListener('hashchange', ukazat);
+    vykreslit();
+    ukazat();
+  }
+</script>

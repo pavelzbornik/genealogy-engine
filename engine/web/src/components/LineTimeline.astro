@@ -1,0 +1,132 @@
+---
+import LineTimelineTips from './LineTimelineTips.astro';
+
+const { timeline, color = '#efb45f', static: isStatic = false, id = 'lt' } = Astro.props;
+const rows = timeline?.rows ?? [];
+const dead = rows.filter((r: any) => r.by != null);
+const from = timeline?.from ?? 0;
+const to = timeline?.to ?? 0;
+const X0 = 190;
+const X1 = 980;
+const ROW = 50;
+const BAR = 16;
+const FADE = 15;
+const x = (y: number) => X0 + ((y - from) / Math.max(1, to - from)) * (X1 - X0);
+const events = (timeline?.events ?? []).filter((e: any) => e.do >= from && e.od <= to);
+const isStat = (e: any) => e.druh === 'stat';
+
+const place = (list: any[], ends: number[]) =>
+  list.map((e) => {
+    const text = e.od === e.do ? `${e.nazev} ${e.od}` : e.nazev;
+    const cx = isStat(e) ? x(e.od + 0.5) : (x(e.od) + x(e.do + 1)) / 2;
+    const w = text.length * 6;
+    const tx = Math.min(1000 - w / 2, Math.max(w / 2, cx));
+    let lane = ends.findIndex((end) => end < tx - w / 2 - 6);
+    if (lane < 0) lane = ends.push(-Infinity) - 1;
+    ends[lane] = tx + w / 2;
+    return { text, cx, tx, lane, stat: isStat(e) };
+  });
+
+const topEnds: number[] = [];
+const botEnds: number[] = [];
+const topLabels = place(events.filter(isStat), topEnds);
+const botLabels = place(events.filter((e: any) => !isStat(e)), botEnds);
+const top = 24 + Math.max(1, topEnds.length) * 16;
+const nRows = dead.length;
+const bottom = top + nRows * ROW;
+const H = bottom + 22 + Math.max(2, botEnds.length) * 16;
+const labels = [
+  ...topLabels.map((l) => ({ ...l, y: 12 + l.lane * 16 })),
+  ...botLabels.map((l) => ({ ...l, y: bottom + 12 + l.lane * 16 })),
+];
+const fill = (r: any) => (r.src === 'doc' ? color : r.src === 'fam' ? '#9bb6cf' : '#e8d3b0');
+const ticks = [
+  from,
+  ...Array.from({ length: 4 }, (_, i) => Math.ceil(from / 100) * 100 + i * 100).filter(
+    (t) => t - from > 25 && to - t > 25
+  ),
+  to,
+];
+const tip = (r: any) => (r.hover ?? []).join('\n');
+const lifeText = (r: any) =>
+  r.living ? `${r.name}: * ${r.by} (žijící)` : `${r.name}: ${r.byEst ? 'asi ' : ''}${r.by}–${r.dyKnown ? r.dy : '?'}`;
+const aria = `Časová osa ${from}–${to}: ` + dead.map(lifeText).join(', ');
+---
+{dead.length > 0 && (
+  <div class="lt" data-lt={isStatic ? undefined : ''}>
+    <div class="lt-scroll">
+      <svg viewBox={`0 0 1000 ${H}`} width="100%" role={isStatic ? 'img' : 'group'} aria-label={aria}>
+        <defs>
+          {['doc', 'fam', 'mh'].map((s) => (
+            <linearGradient id={`${id}-fade-${s}`}>
+              <stop offset="0" stop-color={fill({ src: s })} />
+              <stop offset="1" stop-color={fill({ src: s })} stop-opacity="0" />
+            </linearGradient>
+          ))}
+        </defs>
+        <g class="lt-ev">
+          {events.filter((e: any) => !isStat(e)).map((e: any) => (
+            <rect x={x(e.od)} y={top - 20} width={Math.max(3, x(e.do + 1) - x(e.od))} height={bottom - top + 30} />
+          ))}
+        </g>
+        <g class="lt-stat">
+          {topLabels.map((l) => <line x1={l.cx} x2={l.cx} y1={16 + l.lane * 16} y2={bottom + 6} />)}
+        </g>
+        <g class="lt-evl">
+          {labels.map((l) => <text class={l.stat ? 'lt-statl' : undefined} x={l.tx} y={l.y} text-anchor="middle">{l.text}</text>)}
+        </g>
+        <g class="lt-tick">
+          {ticks.map((t, i) => <text x={x(t)} y={H - 4} text-anchor={i === 0 ? 'start' : i === ticks.length - 1 ? 'end' : 'middle'}>{t}</text>)}
+        </g>
+        {dead.map((r: any, i: number) => {
+          const y = top + i * ROW;
+          const x0 = x(r.by);
+          const x1 = x(r.dyKnown ? r.dy + 1 : r.dy);
+          return (
+            <g>
+              <text class="lt-name" x="0" y={y + 10}>{r.name}</text>
+              {r.what && <text class="lt-what" x="0" y={y + 24}>{r.what.length > 32 ? r.what.slice(0, 31) + '…' : r.what}</text>}
+              <g class={r.hover?.length && !isStatic ? 'lt-bar lt-tip' : 'lt-bar'} tabindex={r.hover?.length && !isStatic ? 0 : undefined} role={r.hover?.length && !isStatic ? 'img' : undefined}
+                 data-tip={isStatic ? undefined : tip(r) || undefined} aria-label={isStatic || !r.hover?.length ? undefined : `${lifeText(r)}. ${r.hover.join(' ')}`}>
+                <rect x={x0} y={y} width={Math.max(4, x1 - x0)} height={BAR} rx="8" fill={fill(r)}
+                      stroke={r.byEst || r.src === 'mh' ? '#c9a77a' : 'none'} stroke-dasharray={r.byEst ? '4 3' : undefined} />
+                {!r.dyKnown && <rect x={x1 - 1} y={y} width={Math.max(0, x(Math.min(to, r.dy + FADE)) - x1 + 1)} height={BAR} fill={`url(#${id}-fade-${r.src})`} />}
+              </g>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+    <p class="small muted lt-legend">
+      <span><i style={`background:${color}`}></i>z matriky</span>
+      <span><i style="background:#9bb6cf"></i>od rodiny</span>
+      <span><i style="background:#e8d3b0;border:1px solid #c9a77a"></i>ze stromu</span>
+      <span><i class="lt-dash"></i>rok narození odhadnutý</span>
+      <span><i style={`background:linear-gradient(90deg, ${color}, transparent)`}></i>úmrtí neznámé</span>
+      <span><i style="background:#ece5d8"></i>dějinné události</span>
+      {events.some(isStat) && <span><i class="lt-statk"></i>svislá hnědá čára = státní milník</span>}
+    </p>
+    {!isStatic && <LineTimelineTips />}
+  </div>
+)}
+
+<style is:global>
+  .lt { position: relative; margin: 0.4rem 0 1rem; }
+  .lt-scroll { overflow-x: auto; }
+  .lt svg { min-width: 680px; display: block; }
+  .lt svg text { font-family: var(--sans); }
+  .lt .lt-ev rect { fill: #ece5d8; }
+  .lt .lt-evl text { font-size: 11px; fill: var(--muted); }
+  .lt .lt-stat line { stroke: var(--accent); stroke-width: 2; opacity: 0.75; }
+  .lt .lt-evl .lt-statl { fill: var(--accent); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+  .lt-legend .lt-statk { width: 2px; height: 0.9rem; background: var(--accent); vertical-align: -0.15rem; border-radius: 0; }
+  .lt .lt-tick text { font-size: 12px; fill: var(--muted); }
+  .lt .lt-name { font-size: 13px; font-weight: 600; fill: var(--ink); }
+  .lt .lt-what { font-size: 11px; fill: var(--muted); }
+  .lt .lt-tip { cursor: help; outline: none; }
+  .lt .lt-tip:hover rect, .lt .lt-tip:focus rect { stroke: #3b2e22; stroke-width: 2; }
+  .lt-legend { display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; margin: 0.3rem 0 0; }
+  .lt-legend i { display: inline-block; width: 1.4rem; height: 0.6rem; border-radius: 4px; margin-right: 0.35rem; vertical-align: 0.05rem; }
+  .lt-legend .lt-dash { border: 1.5px dashed #c9a77a; background: #e8d3b0; }
+  @media print { .lt svg { min-width: 0; } }
+</style>

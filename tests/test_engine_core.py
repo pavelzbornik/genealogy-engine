@@ -1,0 +1,389 @@
+"""Unit and integration tests for genealogy-engine (Phase 0 + Phase 1)."""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from engine.core.calendars import (
+    gregorian_to_republican,
+    parse_date,
+    republican_to_gregorian,
+)
+from engine.core.db import connect_db, fts_search, sync_db
+from engine.core.ontology import load_ontology
+from engine.core.reasoner import run_reasoner
+from engine.core.storage import CanonicalStore, write_json_atomic
+from engine.core.writer import ValidationError, append_search_log, apply_record_bundle
+from engine.upstream import filter_watched_files, is_watched_path
+
+
+# ---- 1. Calendars (Gregorian, CZ/FR/DE/GEDCOM, French Republican) ----
+
+@pytest.mark.parametrize("an,mo,day,expected", [
+    (1, 1, 1, datetime.date(1792, 9, 22)),     # Epoch: 1 Vendemiaire An I
+    (2, 11, 9, datetime.date(1794, 7, 27)),    # 9 Thermidor An II
+    (3, 13, 6, datetime.date(1795, 9, 22)),    # Leap day An III
+    (7, 4, 14, datetime.date(1799, 1, 3)),     # 14 Nivose An VII
+    (8, 2, 18, datetime.date(1799, 11, 9)),    # 18 Brumaire An VIII
+    (14, 4, 10, datetime.date(1805, 12, 31)),  # Last day: 10 Nivose An XIV
+])
+def test_french_republican_calendar(an, mo, day, expected):
+    g = republican_to_gregorian(an, mo, day)
+    assert g == expected
+    assert gregorian_to_republican(g) == (an, mo, day)
+
+
+def test_parse_date_multilocale():
+    rep = parse_date("14 Nivôse An VII")
+    assert rep["iso"] == "1799-01-03"
+    assert rep["orig_calendar"] == "republican"
+    assert rep["precision"] == "exact"
+
+    cz = parse_date("24. dubna 1861")
+    assert cz["iso"] == "1861-04-24"
+    assert cz["precision"] == "exact"
+
+    fr = parse_date("14 avril 1789")
+    assert fr["iso"] == "1789-04-14"
+
+    ged = parse_date("BEF 6 DEC 1785")
+    assert ged["iso"] == "1785-12-06"
+    assert ged["precision"] == "before"
+
+    rng = parse_date("BET 1620 AND 1630")
+    assert rng["year"] == 1620 and rng["year_end"] == 1630 and rng["precision"] == "range"
+
+
+# ---- 2. Declarative ontology & introspection ----
+
+def test_ontology_load_and_describe():
+    ont = load_ontology(["cz", "fr"])
+    assert ont.confidence_better("doc", "prob")
+    assert ont.confidence_better("prob", "mh")
+    assert ont.rule_severity("cycle_ancestor") == "hard"
+    assert ont.rule_severity("baptism_before_birth") == "soft"
+    assert ont.rule_severity("search_window_inferred") == "info"
+
+    desc = ont.describe_event("baptism")
+    assert "principal" in desc["required_roles"]
+    assert desc["roles"]["mother"]["expected_sex"] == "F"
+    assert "cz" in desc["enabled_adapters"] and "fr" in desc["enabled_adapters"]
+
+
+# ---- 3. Helper to create a minimal workspace ----
+
+def _make_workspace(tmp_path, locale="cs", adapters=("cz", "fr")):
+    root = str(tmp_path)
+    store = CanonicalStore(root)
+    store.save_project({
+        "schema_version": 1,
+        "id": "test",
+        "locale": locale,
+        "name": "Test Family",
+        "root_person_id": "P1",
+        "adapters": list(adapters),
+        "url_policy": {"ancestor_prefix": "/osoba/", "relative_prefix": "/pribuzny/", "record_prefix": "/zapis/"},
+        "living_policy": {"show_on_web": True, "presumed_dead_after_years": 100},
+    })
+    write_json_atomic(store.volumes_path(), {
+        "vol_lhota_1": {"archive": "SOA Třeboň", "portal": "digi", "title": "Lhota N 1800-1850", "url": ""},
+        "vol_other_9": {"archive": "SOA Třeboň", "portal": "digi", "title": "Písek N 1800-1850", "url": ""},
+        "vol_fr_nord": {"archive": "AD Nord", "portal": "iiif", "title": "Lille N An VII", "url": ""},
+    })
+    write_json_atomic(store.places_path(), {
+        "pl_lhota": {
+            "name": "Lhota", "country": "CZ", "lat": 49.264, "lon": 14.122,
+            "jurisdictions": [{"kind": "parish", "name": "Lhota", "from_year": 1700, "to_year": 1900, "volume_ids": ["vol_lhota_1"]}],
+        },
+        "pl_brno": {"name": "Brno", "country": "CZ", "lat": 49.195, "lon": 16.608, "jurisdictions": []},
+        "pl_lille": {"name": "Lille", "country": "FR", "lat": 50.629, "lon": 3.057, "jurisdictions": []},
+    })
+    write_json_atomic(store.addresses_path(), {
+        "addr_lhota_81": {"place_id": "pl_lhota", "kind": "house_number", "label": "čp. 81", "house_number": "81"},
+        "addr_lille_12": {"place_id": "pl_lille", "kind": "street", "label": "12 rue Royale"},
+    })
+    write_json_atomic(store.exceptions_path(), [])
+    return store
+
+
+# ---- 4. Incremental SQLite + FTS5 + Atomic Writer ----
+
+def test_incremental_sync_and_atomic_writer(tmp_path):
+    store = _make_workspace(tmp_path)
+    root = store.root
+    db_path = os.path.join(root, "pracovni", "engine.sqlite")
+
+    # Seed root person + father + mother
+    for p in (
+        {"id": "P1", "slug": "jan-novak", "given_name": "Jan", "surname": "Novák", "full_name": "Jan Novák", "sex": "M"},
+        {"id": "P2", "slug": "josef-novak", "given_name": "Josef", "surname": "Novák", "full_name": "Josef Novák", "sex": "M"},
+        {"id": "P3", "slug": "anna-nova", "given_name": "Anna", "surname": "Nová", "full_name": "Anna Nová", "sex": "F"},
+    ):
+        store.upsert_sharded_dict(store.person_shard_path(p["id"]), {p["id"]: p})
+
+    s1 = sync_db(root, db_path=db_path)
+    assert s1["changed_files"] > 0
+    s2 = sync_db(root, db_path=db_path)
+    assert s2["changed_files"] == 0 and s2["deleted_files"] == 0
+
+    # Reject prose-only bundle (no events)
+    with pytest.raises(ValidationError) as ei:
+        apply_record_bundle(root, {
+            "record": {"id": "rec_empty", "volume_id": "vol_lhota_1", "kind": "baptism", "date": "1830-05-01", "summary": "Křest"},
+            "events": [],
+        }, db_path=db_path)
+    assert any(e["code"] == "missing_events" for e in ei.value.errors)
+
+    # Reject bundle mentioning čp. 81 without address_id
+    with pytest.raises(ValidationError) as ei2:
+        apply_record_bundle(root, {
+            "record": {"id": "rec_no_addr", "volume_id": "vol_lhota_1", "kind": "baptism", "date": "1830-05-01",
+                       "summary": "Jan ve Lhotě čp. 81"},
+            "events": [{
+                "id": "ev_no_addr", "kind": "baptism", "date": "1830-05-01", "place_id": "pl_lhota",
+                "participants": [{"person_id": "P1", "role": "principal"}],
+            }],
+        }, db_path=db_path)
+    assert any(e["code"] == "missing_address_id" for e in ei2.value.errors)
+
+    # Accept complete valid bundle with French Republican calendar date!
+    res = apply_record_bundle(root, {
+        "record": {
+            "id": "lille_naiss_jean_an7", "volume_id": "vol_fr_nord", "scan": "14", "kind": "birth",
+            "date": "14 Nivôse An VII", "title": "Naissance de Jean",
+            "summary": "Né le 14 Nivôse An VII à Lille, 12 rue Royale.",
+            "transcription": {"orig_lang": "fr", "orig": "14 Nivôse An VII", "translation": "3. 1. 1799 Lille"},
+        },
+        "events": [{
+            "id": "ev_lille_1799", "kind": "birth", "date": "14 Nivôse An VII",
+            "place_id": "pl_lille", "address_id": "addr_lille_12",
+            "participants": [
+                {"person_id": "P1", "role": "principal"},
+                {"person_id": "P2", "role": "father"},
+                {"person_id": "P3", "role": "mother"},
+            ],
+        }],
+        "relationships": [
+            {"id": "rel_p2_p1", "kind": "parent_child", "from_person_id": "P2", "to_person_id": "P1", "role": "father"},
+            {"id": "rel_p3_p1", "kind": "parent_child", "from_person_id": "P3", "to_person_id": "P1", "role": "mother"},
+        ],
+    }, db_path=db_path)
+    assert res["record_id"] == "lille_naiss_jean_an7"
+    assert "/osoba/jan-novak/" in res["affected_urls"]
+
+    # Append search log & test FTS5 search without diacritics
+    append_search_log(root, {"date": "2026-12-02", "volume_id": "vol_fr_nord", "text": "Nalezen Jean v Lille 1799"}, db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        pc1 = dict(con.execute("SELECT * FROM person_computed WHERE person_id='P1'").fetchone())
+        assert pc1["birth_year"] == 1799 and pc1["birth_date"] == "1799-01-03"
+        assert pc1["derived_status"] == "doc" and pc1["primary_kekule"] == 1
+        # Mother P3 has NO explicit birth year, but CSP reasoner MUST infer search window [1744..1787]!
+        pc3 = dict(con.execute("SELECT * FROM person_computed WHERE person_id='P3'").fetchone())
+        assert pc3["birth_year"] is None
+        assert pc3["est_birth_min"] == 1744 and pc3["est_birth_max"] == 1787
+        assert pc3["primary_kekule"] == 3
+
+        hits = fts_search(con, "Nivose")
+        assert any(h["entity_id"] == "lille_naiss_jean_an7" for h in hits)
+        hits_log = fts_search(con, "Lille", entity_type="log")
+        assert len(hits_log) == 1
+    finally:
+        con.close()
+
+
+# ---- 5. Ontology Reasoner: all 3 layers + hard/soft/confirmed exceptions ----
+
+def test_reasoner_csp_missing_date_impossibility_eva_case(tmp_path):
+    """Eva-3091 case: mother has NO birth date, child born 1678, mother dies 1790 -> impossible (age >= 124)."""
+    store = _make_workspace(tmp_path)
+    root = store.root
+    db_path = os.path.join(root, "pracovni", "engine.sqlite")
+
+    for p in (
+        {"id": "EVA", "full_name": "Eva", "sex": "F"},
+        {"id": "JUL", "full_name": "Juliana", "sex": "F"},
+    ):
+        store.upsert_sharded_dict(store.person_shard_path(p["id"]), {p["id"]: p})
+
+    store.upsert_sharded_dict(store.relationship_shard_path("r1"), {
+        "r1": {"id": "r1", "kind": "parent_child", "from_person_id": "EVA", "to_person_id": "JUL", "role": "mother",
+               "status": "accepted", "evidence": [{"confidence": "doc"}]}
+    })
+    store.upsert_sharded_dict(os.path.join(store.data_dir, "events", "unlinked", "0.json"), {
+        "e_jul_b": {"id": "e_jul_b", "kind": "birth", "status": "accepted", "date": parse_date("1678"),
+                    "participants": [{"person_id": "JUL", "role": "principal"}], "evidence": [{"confidence": "doc"}]},
+        "e_eva_d": {"id": "e_eva_d", "kind": "death", "status": "accepted", "date": parse_date("1790"),
+                    "participants": [{"person_id": "EVA", "role": "principal"}], "evidence": [{"confidence": "doc"}]},
+    })
+    sync_db(root, db_path=db_path)
+    con = connect_db(db_path, read_only=False)
+    try:
+        res = run_reasoner(con, write_results=True)
+        # Child born 1678 -> Eva born <= 1666; Eva died 1790 -> Eva born >= 1790 - 115 = 1675 -> UNSAT [1675..1666]!
+        unsat = [f for f in res["hard"] if f["rule_id"] == "lifespan_interval_unsat" and "EVA" in f["entity_ids"]]
+        assert len(unsat) == 1
+        assert len(unsat[0]["explanation_chain"]) == 2
+    finally:
+        con.close()
+
+
+def test_reasoner_soft_exception_and_layers_2_3(tmp_path):
+    """Test role/sex mismatch, geographic jump, jurisdiction mismatch, and confirmed exception suppression."""
+    store = _make_workspace(tmp_path)
+    root = store.root
+    db_path = os.path.join(root, "pracovni", "engine.sqlite")
+
+    store.upsert_sharded_dict(store.person_shard_path("P1"), {
+        "P1": {"id": "P1", "full_name": "Jan", "sex": "M"}
+    })
+    store.upsert_sharded_dict(store.record_shard_path("vol_other_9"), {
+        "r_wrong_parish": {"id": "r_wrong_parish", "volume_id": "vol_other_9", "kind": "baptism", "title": "Písek"}
+    })
+    store.upsert_sharded_dict(os.path.join(store.data_dir, "events", "unlinked", "0.json"), {
+        "e_b": {"id": "e_b", "kind": "birth", "status": "accepted", "date": parse_date("1830-05-10"),
+                "place_id": "pl_lhota", "participants": [{"person_id": "P1", "role": "principal"}],
+                "evidence": [{"record_id": "r_wrong_parish", "confidence": "doc"}]},
+        "e_bp": {"id": "e_bp", "kind": "baptism", "status": "accepted", "date": parse_date("1830-05-09"),
+                 "place_id": "pl_lhota", "participants": [{"person_id": "P1", "role": "principal"}],
+                 "evidence": [{"record_id": "r_wrong_parish", "confidence": "doc"}]},
+        "e_jump": {"id": "e_jump", "kind": "residence", "status": "accepted", "date": parse_date("1830-05-15"),
+                   "place_id": "pl_brno", "participants": [{"person_id": "P1", "role": "principal"}],
+                   "evidence": [{"confidence": "doc"}]},
+    })
+    sync_db(root, db_path=db_path)
+    con = connect_db(db_path, read_only=False)
+    try:
+        r1 = run_reasoner(con, write_results=False)
+        soft_rules = {f["rule_id"] for f in r1["soft"]}
+        assert "baptism_before_birth" in soft_rules
+        assert "geographic_jump" in soft_rules
+        assert "jurisdiction_mismatch" in soft_rules
+    finally:
+        con.close()
+
+    # Add confirmed exception for baptism_before_birth -> should move to suppressed_soft!
+    write_json_atomic(store.exceptions_path(), [{
+        "id": "exc_1",
+        "rule_id": "baptism_before_birth",
+        "entity_ids": ["P1", "e_b", "e_bp"],
+        "record_id": "r_wrong_parish",
+        "reason": "Scribe reversed day digits on scan",
+    }])
+    sync_db(root, db_path=db_path)
+    con = connect_db(db_path, read_only=False)
+    try:
+        r2 = run_reasoner(con, write_results=False)
+        assert not any(f["rule_id"] == "baptism_before_birth" for f in r2["soft"])
+        assert any(f["rule_id"] == "baptism_before_birth" and f["exception_id"] == "exc_1" for f in r2["suppressed_soft"])
+    finally:
+        con.close()
+
+
+def test_parse_date_gedcom_to_from_are_bounds():
+    """GEDCOM "TO 1720" is an upper bound and "FROM 1720" a lower bound, not an exact year."""
+    to = parse_date("TO 1720")
+    assert to["year"] == 1720 and to["precision"] == "before"
+    fr = parse_date("FROM 1720")
+    assert fr["year"] == 1720 and fr["precision"] == "after"
+
+
+def _seed_events(store, events):
+    store.upsert_sharded_dict(os.path.join(store.data_dir, "events", "unlinked", "0.json"), {
+        eid: {"id": eid, "kind": kind, "status": "accepted", "date": parse_date(date),
+              "participants": [{"person_id": pid, "role": role}], "evidence": [{"confidence": "doc"}]}
+        for eid, (kind, date, pid, role) in events.items()
+    })
+
+
+def test_reasoner_prefers_exact_birth_over_bound_and_ignores_approx(tmp_path):
+    """Jiří Řezníček case: "před 1740" next to an exact 1721 birth must not make him a 5-year-old father;
+    Anton Junge case: "asi 1773" must not make a 1772 fact happen before birth."""
+    store = _make_workspace(tmp_path)
+    root = store.root
+    db_path = os.path.join(root, "pracovni", "engine.sqlite")
+    for p in (
+        {"id": "JIRI", "full_name": "Jiří", "sex": "M"},
+        {"id": "MATEJ", "full_name": "Matěj", "sex": "M"},
+        {"id": "ANTON", "full_name": "Anton", "sex": "M"},
+    ):
+        store.upsert_sharded_dict(store.person_shard_path(p["id"]), {p["id"]: p})
+    store.upsert_sharded_dict(store.relationship_shard_path("r1"), {
+        "r1": {"id": "r1", "kind": "parent_child", "from_person_id": "JIRI", "to_person_id": "MATEJ",
+               "role": "father", "status": "accepted", "evidence": [{"confidence": "doc"}]}
+    })
+    _seed_events(store, {
+        "e_j_bound": ("birth", "před 1740", "JIRI", "principal"),
+        "e_j_exact": ("birth", "16. 4. 1721", "JIRI", "principal"),
+        "e_m_bapt": ("baptism", "10. 1. 1745", "MATEJ", "principal"),
+        "e_a_birth": ("birth", "asi 1773", "ANTON", "principal"),
+        "e_a_res": ("residence", "16. 4. 1772", "ANTON", "principal"),
+    })
+    sync_db(root, db_path=db_path)
+    con = connect_db(db_path, read_only=False)
+    try:
+        pc = con.execute("SELECT birth_year FROM person_computed WHERE person_id='JIRI'").fetchone()
+        assert pc["birth_year"] == 1721
+        res = run_reasoner(con, write_results=False)
+        assert [f for f in res["hard"] if "JIRI" in f["entity_ids"]] == []
+        assert [f for f in res["hard"] if "ANTON" in f["entity_ids"]] == []
+    finally:
+        con.close()
+
+
+def test_reasoner_vague_burial_still_bounds_later_activity(tmp_path):
+    """Ignoring vague dates in the exact checks must not hide a real contradiction: buried before 1700,
+    yet living in 1750."""
+    store = _make_workspace(tmp_path)
+    root = store.root
+    db_path = os.path.join(root, "pracovni", "engine.sqlite")
+    store.upsert_sharded_dict(store.person_shard_path("P"), {"P": {"id": "P", "full_name": "P", "sex": "M"}})
+    _seed_events(store, {
+        "e_bur": ("burial", "před 1700", "P", "principal"),
+        "e_res": ("residence", "16. 4. 1750", "P", "principal"),
+    })
+    sync_db(root, db_path=db_path)
+    con = connect_db(db_path, read_only=False)
+    try:
+        res = run_reasoner(con, write_results=False)
+        assert [f for f in res["hard"] if "P" in f["entity_ids"]]
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("text,role", [
+    ("v úmrtním zápisu manželky 1945 „Wegeinräumer“ (cestář) ve Lhotě", "mentioned"),
+    ("mistr zednický, Krásná Hora čp. 12 podle křtu vnučky 1866", "mentioned"),
+    ("chalupník „z Tišic“ podle křtu vnuka 1834", "mentioned"),
+    ("1850 bydlel ve Lhotě čp. 44", "principal"),
+    ("30 let při sňatku 1860", "principal"),
+    ("svědek při sňatku 1850", "principal"),
+])
+def test_migrated_bio_fact_from_another_record_is_a_mention(text, role):
+    """A fact read from a relative's later record (wife's burial, grandchild's baptism) does not prove the
+    person was alive then; the record often names the dead with their former trade."""
+    from engine.migrate_v1 import _bio_fact_role
+    assert _bio_fact_role(text) == role
+
+
+# ---- 6. Upstream watcher & Phase 0 archive tools ----
+
+def test_upstream_watcher_filtering():
+    assert is_watched_path("skills/rodokmen/reference/portaly.md")
+    assert is_watched_path("skills/rodokmen/tools/folio.py")
+    assert not is_watched_path("skills/rodokmen/template/web/src/pages/index.astro")
+    assert not is_watched_path("skills/rodokmen/tools/export_web.py")
+
+    filtered = filter_watched_files([
+        {"filename": "skills/rodokmen/reference/portaly.md", "status": "modified", "additions": 10, "deletions": 2},
+        {"filename": "skills/rodokmen/template/web/package.json", "status": "modified", "additions": 1, "deletions": 1},
+    ])
+    assert len(filtered) == 1 and filtered[0]["filename"].endswith("portaly.md")

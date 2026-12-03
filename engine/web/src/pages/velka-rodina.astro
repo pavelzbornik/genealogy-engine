@@ -1,0 +1,443 @@
+---
+import Base from '../layouts/Base.astro';
+import { getStats, getProjectConfig } from '../lib/db.ts';
+
+const stats = getStats();
+const cfg = getProjectConfig();
+const count = stats.mainFamily.toLocaleString(cfg.locale === 'fr' ? 'fr-FR' : 'cs-CZ');
+const rootDative = cfg.site?.contact?.dative || 'Pavla';
+const rootInstr = 'Pavlem';
+---
+<Base title="Velká rodina" wide>
+  <p class="lead" style="margin-top:0.4rem">Celý strom, {count} lidí. Klikněte na kohokoli a přesunete se k němu. U každého je vidět, jak je s {rootInstr} příbuzný.</p>
+  <div class="vr-bar">
+    <input class="vr-search" type="search" placeholder="Najít osobu podle jména…" aria-label="Najít osobu" autocomplete="off" />
+    <button class="vr-home" type="button">Zpět na {rootDative}</button>
+    <ul class="vr-results" hidden></ul>
+    <div class="seg vr-view" role="group" aria-label="Zobrazení">
+      <button type="button" data-view="pruvodce" aria-pressed="true">Průvodce</button>
+      <button type="button" data-view="strom" aria-pressed="false">Strom</button>
+    </div>
+  </div>
+  <div class="vt" hidden>
+    <div class="vt-bar">
+      <div class="seg vt-mode" role="group" aria-label="Co ukázat">
+        <button type="button" data-mode="rodina" aria-pressed="true">Rodina</button>
+        <button type="button" data-mode="predci" aria-pressed="false">Předci</button>
+        <button type="button" data-mode="potomci" aria-pressed="false">Potomci</button>
+      </div>
+      <label>Generací <select class="vt-gens">{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option value={n} selected={n === 2}>{n}</option>)}</select></label>
+      <label><input type="checkbox" class="vt-colors" checked /> barvy větví</label>
+      <div class="vt-zoom" role="group" aria-label="Přiblížení">
+        <button type="button" data-zoom="-1" aria-label="Oddálit">−</button><span class="vt-zv">100 %</span><button type="button" data-zoom="1" aria-label="Přiblížit">+</button>
+      </div>
+    </div>
+    <p class="vt-sel" aria-live="polite"></p>
+    <div class="vt-stage" tabindex="-1"><svg class="vt-svg" role="img" aria-label="Rodokmen kolem vybrané osoby"><g class="vt-root"></g></svg></div>
+    <div class="vt-leg">
+      <span><i style="background:#eef3fa"></i>otcova strana</span>
+      <span><i style="background:#fbeff3"></i>matčina strana</span>
+      <span><i style="background:#eef6ee"></i>potomci</span>
+      <span><i style="border:2px solid var(--doc)"></i>přímý předek {rootDative}</span>
+      <span><i style="border:2.5px solid #3b2e22"></i>vybraná osoba</span>
+      <span><i class="dot" style="background:var(--doc)"></i>matrika</span>
+      <span><i class="dot" style="background:#3e6488"></i>od rodiny</span>
+      <span><i class="dot" style="background:#7a5410"></i>ze stromu</span>
+    </div>
+    <p class="small muted vt-hint">Kliknutím na kartu se na osobu přesunete, dvojklikem otevřete její stránku (má-li ji). Strom posunete tažením, přiblížíte kolečkem myši.</p>
+  </div>
+  <div class="vr-guide">
+    <nav class="vr-trail" aria-label="Kudy jste prošli"></nav>
+    <div class="vr" aria-live="polite">
+      <section class="vr-group vr-par"><h2>Rodiče</h2><div class="list"></div></section>
+      <section class="vr-group vr-sib"><h2>Sourozenci</h2><div class="list"></div></section>
+      <section class="vr-me"></section>
+      <section class="vr-group vr-sp"><h2>Manžel, manželka</h2><div class="list"></div></section>
+      <section class="vr-group vr-kid"><h2>Děti</h2><div class="list"></div></section>
+    </div>
+  </div>
+</Base>
+
+<style is:global>
+  .vr-bar { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: 0.8rem 0 0.4rem; position: relative; }
+  .vr-search { flex: 1 1 18rem; max-width: 28rem; font: inherit; padding: 0.55rem 0.8rem; border: 1px solid #cdbfa9; border-radius: 8px; background: var(--paper); color: var(--ink); }
+  .vr-search:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+  .vr-home { font: inherit; font-size: 0.92rem; padding: 0.5rem 0.9rem; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--accent); cursor: pointer; }
+  .vr-home:hover { border-color: var(--accent); }
+  .vr-results { position: absolute; top: calc(100% + 4px); left: 0; z-index: 5; width: min(28rem, 100%); max-height: 22rem; overflow-y: auto; margin: 0; padding: 0.3rem; list-style: none; background: var(--paper); border: 1px solid #cdbfa9; border-radius: 8px; box-shadow: 0 8px 24px rgba(59, 46, 34, 0.14); }
+  .vr-results button { display: flex; justify-content: space-between; gap: 0.8rem; width: 100%; text-align: left; font: inherit; padding: 0.45rem 0.6rem; border: 0; border-radius: 6px; background: none; color: var(--ink); cursor: pointer; }
+  .vr-results button:hover, .vr-results button:focus-visible { background: var(--accent-soft); outline: none; }
+  .vr-results .r { color: var(--muted); font-size: 0.85rem; text-align: right; }
+  .vr-results .none { padding: 0.5rem 0.6rem; color: var(--muted); }
+  .vr-trail { font-size: 0.85rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0.2rem 0.4rem; min-height: 1.3rem; margin: 0.2rem 0 0; }
+  .vr-trail button { font: inherit; border: 0; background: none; padding: 0; color: var(--muted); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .vr-trail button:hover { color: var(--accent); }
+
+  .vr { display: grid; gap: 0.9rem 1.2rem; margin-top: 1.4rem; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr); grid-template-areas: "par par par" "sib me sp" "kid kid kid"; }
+  .vr-group h2 { font-size: 0.82rem; font-family: var(--sans); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); border: 0; margin: 0 0 0.45rem; padding: 0; }
+  .vr-par { grid-area: par; }
+  .vr-sib { grid-area: sib; }
+  .vr-me { grid-area: me; }
+  .vr-sp { grid-area: sp; }
+  .vr-kid { grid-area: kid; }
+  .vr-par .list, .vr-kid .list { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; }
+  .vr-par h2, .vr-kid h2 { text-align: center; }
+  .vr-sib .list, .vr-sp .list { display: grid; gap: 0.45rem; }
+
+  .pbox { display: grid; gap: 0.05rem; text-align: left; font: inherit; width: 100%; max-width: 17rem; padding: 0.45rem 0.7rem; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); cursor: pointer; transition: border-color 0.15s, transform 0.15s cubic-bezier(0.16, 1, 0.3, 1); }
+  .vr-par .pbox, .vr-kid .pbox { width: 15rem; }
+  .pbox:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .pbox:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .pbox .nm { font-weight: 600; line-height: 1.25; }
+  .pbox .yrs { color: var(--muted); font-size: 0.85rem; }
+  .pbox .rl { color: #6b4a22; font-size: 0.8rem; line-height: 1.3; }
+  .pbox.anc { background: #fffaf1; border-color: #d9b98f; }
+  .vr-empty { color: var(--muted); font-size: 0.9rem; padding: 0.4rem 0; }
+  .vr-kid .fam { display: grid; gap: 0.4rem; justify-items: center; }
+  .vr-kid .fam + .fam { margin-top: 0.8rem; }
+  .vr-kid .with { font-size: 0.85rem; color: var(--muted); }
+
+  .me-card { background: var(--paper); border: 1px solid #d9b98f; border-radius: 12px; padding: 1rem 1.2rem 1.1rem; box-shadow: 0 6px 20px rgba(59, 46, 34, 0.08); }
+  .me-card h1 { font-size: clamp(1.6rem, 3.4vw, 2.1rem); margin: 0 0 0.15rem; }
+  .me-card .rel { font-size: 1.02rem; color: #5f3b17; margin: 0 0 0.6rem; }
+  .me-card .via { font-size: 0.9rem; color: var(--muted); margin: -0.35rem 0 0.6rem; }
+  .me-card .via button { font: inherit; border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .me-card dl { display: grid; grid-template-columns: auto 1fr; gap: 0.2rem 0.8rem; margin: 0 0 0.7rem; font-size: 0.95rem; }
+  .me-card dt { color: var(--muted); }
+  .me-card dd { margin: 0; }
+  .me-card .foot { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; font-size: 0.9rem; }
+  .living-note { font-size: 0.88rem; color: var(--muted); }
+
+  @media (max-width: 760px) {
+    .vr { grid-template-columns: minmax(0, 1fr); grid-template-areas: "par" "me" "sp" "kid" "sib"; }
+    .vr-par .list, .vr-kid .list { justify-content: stretch; }
+    .vr-par h2, .vr-kid h2 { text-align: left; }
+    .vr-par .pbox, .vr-kid .pbox, .pbox { width: 100%; max-width: none; }
+    .vr-par .list { display: grid; grid-template-columns: 1fr 1fr; }
+    .vr-kid .fam { justify-items: stretch; }
+  }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: var(--paper); }
+  .seg button { font: inherit; font-size: 0.9rem; padding: 0.35rem 0.85rem; border: 0; background: none; color: var(--ink); cursor: pointer; }
+  .seg button[aria-pressed='true'] { background: #3b2e22; color: #fbf3e6; }
+  .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .vr-view { margin-left: auto; }
+  .vt { margin-top: 1rem; }
+  .vt-bar { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; font-size: 0.9rem; margin-bottom: 0.5rem; }
+  .vt-sel { margin: 0 0 0.5rem; font-size: 0.9rem; }
+  .vt-sel a { margin-left: 0.6rem; }
+  .vt-bar select { font: inherit; padding: 0.15rem 0.3rem; border: 1px solid #cdbfa9; border-radius: 6px; background: var(--paper); }
+  .vt-zoom { margin-left: auto; display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+  .vt-zoom button { font: inherit; border: 0; background: none; padding: 0.2rem 0.6rem; cursor: pointer; color: var(--accent); }
+  .vt-zv { min-width: 3.4rem; text-align: center; font-variant-numeric: tabular-nums; }
+  .vt-stage { height: min(72vh, 640px); background: var(--paper); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+  .vt-stage.drag { cursor: grabbing; }
+  .vt-svg { width: 100%; height: 100%; display: block; }
+  .vt-links path { fill: none; stroke: #b9a68a; stroke-width: 1.3; }
+  .vt-card { cursor: pointer; }
+  .vt-card text { font-family: var(--sans); }
+  .vt-card .vt-nm { font-size: 12.5px; font-weight: 600; fill: var(--ink); }
+  .vt-card .vt-yr { font-size: 11px; fill: var(--muted); }
+  .vt-card .vt-rl, .vt-card .vt-sp { font-size: 10.5px; fill: #6b4a22; }
+  .vt-card:hover rect { stroke: var(--accent); }
+  .vt-card:focus { outline: none; }
+  .vt-card:focus-visible rect { stroke: var(--accent); stroke-width: 3; }
+  .vt-leg { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-size: 0.8rem; color: var(--muted); margin-top: 0.5rem; }
+  .vt-leg i { display: inline-block; width: 14px; height: 10px; border-radius: 3px; margin-right: 0.3rem; vertical-align: -1px; border: 1px solid #d8cfc2; box-sizing: border-box; }
+  .vt-leg i.dot { width: 8px; height: 8px; border-radius: 50%; border: 0; }
+  .vt-hint { margin: 0.3rem 0 0; }
+</style>
+
+<script>
+  import { layout, personStatus, svg, type Mode, type Person } from '../lib/vrTree.ts';
+
+  const ST: Record<string, string> = {
+    doc: 'doloženo matrikou',
+    prob: 'pravděpodobné',
+    fam: 'údaj od rodiny',
+    mh: 'jen z cizího stromu',
+    unk: 'neznámé',
+    strom: 'ze stromu MyHeritage',
+  };
+  const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s)!;
+  const esc = (s: unknown) =>
+    String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+
+  let D: { root: string; people: Record<string, Person> };
+  let P: Record<string, Person> = {};
+  let trail: string[] = [];
+  let view = 'pruvodce';
+  let mode: Mode = 'rodina';
+  let gens = 2;
+  let colors = true;
+  let zoom = 1;
+  let cur = '';
+  let tx = 0;
+  let ty = 0;
+  let userZoom = false;
+
+  const ZOOMS = [0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.75, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2];
+  const MODES: Mode[] = ['rodina', 'predci', 'potomci'];
+
+  const parseHash = () => {
+    const [id, v, m] = decodeURIComponent(location.hash.slice(1)).split(':');
+    if (v === 'strom') {
+      view = 'strom';
+      if (MODES.includes(m as Mode)) mode = m as Mode;
+    } else {
+      view = 'pruvodce';
+    }
+    return id;
+  };
+  const hashFor = (id: string) => '#' + id + (view === 'strom' ? `:strom:${mode}` : '');
+
+  const box = (id: string, extra = '') => {
+    const p = P[id];
+    return (
+      `<button class="pbox${p.k ? ' anc' : ''}" type="button" data-id="${id}"><span class="nm">${esc(p.name)}</span>` +
+      `${p.years ? `<span class="yrs">${esc(p.years)}</span>` : ''}<span class="rl">${esc(extra || p.rel)}</span></button>`
+    );
+  };
+  const siblings = (id: string) => {
+    const s = new Set<string>();
+    for (const par of P[id].parents) {
+      for (const c of P[par]?.children ?? []) if (c !== id) s.add(c);
+    }
+    return [...s].sort((a, b) => (P[a].by || 9999) - (P[b].by || 9999));
+  };
+  const fmt = (ev: [string, string]) => [ev[0], ev[1]].filter(Boolean).join(', ');
+  const pageOf = (id: string) => (P[id].slug ? `/osoba/${P[id].slug}/` : P[id].page ? `/pribuzny/${P[id].page}/` : null);
+
+  function show(id: string, push = true) {
+    if (!P[id]) id = D.root;
+    const p = P[id];
+    if (push && trail[trail.length - 1] !== id) trail = [...trail.filter((x) => x !== id), id].slice(-6);
+    if (location.hash !== hashFor(id)) history.replaceState(null, '', hashFor(id));
+    cur = id;
+    syncView();
+
+    $('.vr-par .list').innerHTML = p.parents.length
+      ? p.parents.map((x) => box(x)).join('')
+      : '<p class="vr-empty">Rodiče neznáme.</p>';
+
+    const sib = siblings(id);
+    $('.vr-sib .list').innerHTML = sib.length
+      ? sib.map((x) => box(x)).join('')
+      : '<p class="vr-empty">Žádní známí sourozenci.</p>';
+
+    $('.vr-sp .list').innerHTML = p.spouses.length
+      ? p.spouses.map((s) => box(s.id, s.marr ? `sňatek ${s.marr}${s.place ? ', ' + s.place : ''}` : '')).join('')
+      : '<p class="vr-empty">Manžel ani manželka nejsou známí.</p>';
+
+    const fams = p.spouses.map((s) => ({
+      with: s.id as string | null,
+      kids: p.children.filter((c) => P[c]?.parents.includes(s.id)),
+    }));
+    const rest = p.children.filter((c) => !fams.some((f) => f.kids.includes(c)));
+    if (rest.length) fams.push({ with: null, kids: rest });
+    const used = fams.filter((f) => f.kids.length);
+    $('.vr-kid .list').innerHTML = used.length
+      ? used
+          .map(
+            (f) =>
+              `<div class="fam">${used.length > 1 ? `<span class="with">${f.with ? 's ' + esc(P[f.with].name) : 'druhý rodič neznámý'}</span>` : ''}<div class="list">${f.kids
+                .sort((a, b) => (P[a].by || 9999) - (P[b].by || 9999))
+                .map((x) => box(x))
+                .join('')}</div></div>`
+          )
+          .join('')
+      : '<p class="vr-empty">Žádné známé děti.</p>';
+
+    const rows: Array<[string, string]> = [];
+    if (fmt(p.birth)) rows.push(['Narození', esc(fmt(p.birth))]);
+    if (fmt(p.death)) rows.push(['Úmrtí', esc(fmt(p.death))]);
+    if (p.living) rows.push(['', '<span class="living-note">Žijící osoba</span>']);
+    $('.vr-me').innerHTML = `<article class="me-card">
+        <h1>${esc(p.name)}</h1>
+        <p class="rel">${id === D.root ? 'Pro něj tento rodokmen vznikl' : esc(p.rel)}${p.years ? ` · <span class="muted">${esc(p.years)}</span>` : ''}</p>
+        ${p.via && id !== D.root && P[p.via] ? `<p class="via">Společný předek s Pavlem: <button type="button" data-id="${p.via}">${esc(P[p.via].name)}</button> ${P[p.via].years ? '(' + esc(P[p.via].years) + ')' : ''}</p>` : ''}
+        ${rows.length ? `<dl>${rows.map(([a, b]) => (a ? `<dt>${a}</dt><dd>${b}</dd>` : `<dd style="grid-column:1/-1">${b}</dd>`)).join('')}</dl>` : ''}
+        <div class="foot"><span class="chip st-${esc(personStatus(p))}">${esc(ST[personStatus(p)] || p.st)}</span>
+        ${p.slug ? `<a href="/osoba/${esc(p.slug)}/">Celá stránka s doklady →</a>` : p.page ? `<a href="/pribuzny/${esc(p.page)}/">Stránka příbuzného →</a>` : ''}</div>
+      </article>`;
+
+    $('.vt-sel').innerHTML =
+      `Vybraná osoba: <b>${esc(p.name)}</b>${p.years ? ` <span class="muted">${esc(p.years)}</span>` : ''}` +
+      (pageOf(id)
+        ? `<a href="${pageOf(id)}">${p.slug ? 'Celá stránka s doklady' : 'Stránka příbuzného'} →</a>`
+        : ' <span class="muted small">· vlastní stránku zatím nemá</span>');
+    $('.vr-trail').innerHTML =
+      trail.length > 1
+        ? 'Prošli jste: ' + trail.slice(0, -1).map((x) => `<button type="button" data-id="${x}">${esc(P[x].name)}</button>`).join(' › ')
+        : '';
+    document.title = `${p.name} – Velká rodina`;
+    if (view === 'strom') drawTree(true);
+  }
+
+  const stage = $<HTMLElement>('.vt-stage');
+  const rootG = $<SVGGElement>('.vt-root');
+  const applyT = () => {
+    rootG.setAttribute('transform', `translate(${tx},${ty}) scale(${zoom})`);
+    $('.vt-zv').textContent = Math.round(zoom * 100) + ' %';
+  };
+  function drawTree(recenter: boolean) {
+    const L = layout(P, cur, mode, gens);
+    rootG.innerHTML = svg(P, L, colors);
+    if (recenter) {
+      const W = stage.clientWidth;
+      const H = stage.clientHeight;
+      const [bx, by, bw, bh] = L.box;
+      if (!userZoom) zoom = Math.max(0.25, Math.min(1, (W - 40) / bw, (H - 40) / bh));
+      tx = bw * zoom <= W ? W / 2 - (bx + bw / 2) * zoom : W / 2 - L.center[0] * zoom;
+      ty = bh * zoom <= H - 24 ? H / 2 - (by + bh / 2) * zoom : H / 2 - L.center[1] * zoom;
+    }
+    applyT();
+  }
+  function syncView() {
+    $<HTMLElement>('.vt').hidden = view !== 'strom';
+    $<HTMLElement>('.vr-guide').hidden = view === 'strom';
+    for (const b of document.querySelectorAll<HTMLElement>('[data-view]')) {
+      b.setAttribute('aria-pressed', String(b.dataset.view === view));
+    }
+    for (const b of document.querySelectorAll<HTMLElement>('[data-mode]')) {
+      b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+    }
+  }
+  const setZoom = (z: number, cx = stage.clientWidth / 2, cy = stage.clientHeight / 2) => {
+    z = Math.min(2, Math.max(0.1, z));
+    tx = cx - (cx - tx) * (z / zoom);
+    ty = cy - (cy - ty) * (z / zoom);
+    zoom = z;
+    applyT();
+  };
+
+  document.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement;
+    const v = target.closest<HTMLElement>('[data-view]');
+    if (v) {
+      view = v.dataset.view!;
+      show(cur, false);
+      return;
+    }
+    const m = target.closest<HTMLElement>('[data-mode]');
+    if (m) {
+      mode = m.dataset.mode as Mode;
+      show(cur, false);
+      return;
+    }
+    const z = target.closest<HTMLElement>('[data-zoom]');
+    if (z) {
+      userZoom = true;
+      const i = ZOOMS.findIndex((x) => x >= zoom - 1e-6);
+      setZoom(ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, (i < 0 ? ZOOMS.length - 1 : i) + Number(z.dataset.zoom)))]);
+    }
+  });
+  $<HTMLSelectElement>('.vt-gens').addEventListener('change', (e) => {
+    gens = Number((e.target as HTMLSelectElement).value);
+    drawTree(true);
+  });
+  $<HTMLInputElement>('.vt-colors').addEventListener('change', (e) => {
+    colors = (e.target as HTMLInputElement).checked;
+    drawTree(false);
+  });
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    userZoom = true;
+    const r = stage.getBoundingClientRect();
+    setZoom(zoom * Math.exp(-Math.max(-100, Math.min(100, e.deltaY)) * 0.0015), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+
+  let drag: [number, number, number, number] | null = null;
+  let moved = false;
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    drag = [e.clientX, e.clientY, tx, ty];
+    moved = false;
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag[0];
+    const dy = e.clientY - drag[1];
+    if (!moved && Math.hypot(dx, dy) < 4) return;
+    if (!moved) {
+      moved = true;
+      stage.classList.add('drag');
+      stage.setPointerCapture?.(e.pointerId);
+    }
+    tx = drag[2] + dx;
+    ty = drag[3] + dy;
+    applyT();
+  });
+  window.addEventListener('pointerup', () => {
+    drag = null;
+    stage.classList.remove('drag');
+  });
+  stage.addEventListener('click', (e) => {
+    if (moved) {
+      e.stopPropagation();
+      moved = false;
+    }
+  }, true);
+  stage.addEventListener('dblclick', (e) => {
+    const c = (e.target as HTMLElement).closest<HTMLElement>('.vt-card');
+    const url = c?.dataset.id ? pageOf(c.dataset.id) : null;
+    if (url) location.href = url;
+  });
+  stage.addEventListener('keydown', (e) => {
+    const c = (e.target as HTMLElement).closest<HTMLElement>('.vt-card');
+    if (c?.dataset.id && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      show(c.dataset.id);
+      requestAnimationFrame(() => stage.querySelector<HTMLElement>(`.vt-card[data-id="${c.dataset.id}"]`)?.focus());
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-id]');
+    if (b?.dataset.id) {
+      show(b.dataset.id);
+      hideResults();
+      if (view === 'pruvodce') $('.vr-me').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  });
+  $('.vr-home').addEventListener('click', () => show(D.root));
+  const results = $<HTMLElement>('.vr-results');
+  const hideResults = () => {
+    results.hidden = true;
+  };
+  const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  $<HTMLInputElement>('.vr-search').addEventListener('input', (e) => {
+    const q = fold((e.target as HTMLInputElement).value.trim());
+    if (q.length < 2) return hideResults();
+    const words = q.split(/\s+/);
+    const hits = Object.entries(P)
+      .filter(([, p]) => words.every((w) => fold(p.name).includes(w)))
+      .slice(0, 30);
+    results.innerHTML = hits.length
+      ? hits
+          .map(
+            ([id, p]) =>
+              `<li><button type="button" data-id="${id}"><span>${esc(p.name)} <span class="muted small">${esc(p.years)}</span></span><span class="r">${esc(p.rel)}</span></button></li>`
+          )
+          .join('')
+      : '<li class="none">Nikoho takového ve stromu nemáme.</li>';
+    results.hidden = false;
+  });
+  $<HTMLInputElement>('.vr-search').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      hideResults();
+      (e.target as HTMLInputElement).blur();
+    }
+  });
+  window.addEventListener('hashchange', () => show(parseHash()));
+
+  fetch('/velka-rodina.json')
+    .then((r) => r.json())
+    .then((d) => {
+      D = d;
+      P = d.people;
+      show(parseHash() || d.root);
+    })
+    .catch(() => {
+      $('.vr-me').innerHTML = '<p class="vr-empty">Velká rodina se nenačetla. Data ze stromu na webu zatím nejsou.</p>';
+    });
+</script>

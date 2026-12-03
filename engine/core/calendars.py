@@ -1,0 +1,281 @@
+"""Calendar conversion and multi-locale historical date parsing.
+
+Supports:
+- Gregorian ISO, Czech ("12. 3. 1873", "24. dubna 1861"), German, French, and GEDCOM ("12 MAR 1873", "ABT 1830", "BEF 1785") dates.
+- French Republican Calendar (1 Vendemiaire An I = 1792-09-22 through 10 Nivose An XIV = 1805-12-31, plus Romme rule for An XV+).
+"""
+from __future__ import annotations
+
+import datetime
+import re
+import unicodedata
+from typing import Any, Dict, Optional, Tuple
+
+# Exact historical start dates (1 Vendemiaire) for Republican Years I..XIV
+REPUBLICAN_YEAR_START: Dict[int, datetime.date] = {
+    1: datetime.date(1792, 9, 22),
+    2: datetime.date(1793, 9, 22),
+    3: datetime.date(1794, 9, 22),   # leap (366 days)
+    4: datetime.date(1795, 9, 23),
+    5: datetime.date(1796, 9, 22),
+    6: datetime.date(1797, 9, 22),
+    7: datetime.date(1798, 9, 22),   # leap (366 days)
+    8: datetime.date(1799, 9, 23),
+    9: datetime.date(1800, 9, 23),
+    10: datetime.date(1801, 9, 23),
+    11: datetime.date(1802, 9, 23),  # leap (366 days)
+    12: datetime.date(1803, 9, 24),
+    13: datetime.date(1804, 9, 23),
+    14: datetime.date(1805, 9, 23),
+}
+
+REPUBLICAN_MONTHS: Dict[str, int] = {
+    "vendemiaire": 1, "brumaire": 2, "frimaire": 3,
+    "nivose": 4, "pluviose": 5, "ventose": 6,
+    "germinal": 7, "floreal": 8, "prairial": 9,
+    "messidor": 10, "thermidor": 11, "fructidor": 12,
+    "sansculottide": 13, "sansculottides": 13, "complementaire": 13, "complementaires": 13,
+}
+
+ROMAN_MAP: Dict[str, int] = {
+    "I": 1, "II": 2, "III": 3, "IV": 4, "V": 5, "VI": 6, "VII": 7,
+    "VIII": 8, "IX": 9, "X": 10, "XI": 11, "XII": 12, "XIII": 13, "XIV": 14,
+    "XV": 15, "XVI": 16, "XVII": 17, "XVIII": 18, "XIX": 19, "XX": 20,
+}
+
+MONTH_NAMES: Dict[str, int] = {
+    # GEDCOM / English
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+    "january": 1, "february": 2, "march": 3, "april": 4, "june": 6,
+    "july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
+    # Czech (folded ASCII)
+    "leden": 1, "ledna": 1, "unor": 2, "unora": 2, "brezen": 3, "brezna": 3,
+    "duben": 4, "dubna": 4, "kveten": 5, "kvetna": 5, "cerven": 6, "cervna": 6,
+    "cervenec": 7, "cervence": 7, "srpen": 8, "srpna": 8, "zari": 9,
+    "rijen": 10, "rijna": 10, "listopad": 11, "listopadu": 11, "prosinec": 12, "prosince": 12,
+    # French (folded ASCII)
+    "janvier": 1, "fevrier": 2, "mars": 3, "avril": 4, "mai": 5, "juin": 6,
+    "juillet": 7, "aout": 8, "septembre": 9, "octobre": 10, "novembre": 11, "decembre": 12,
+    # German (folded ASCII)
+    "januar": 1, "janner": 1, "februar": 2, "marz": 3, "juni": 6,
+    "juli": 7, "oktober": 10, "dezember": 12,
+}
+
+
+def fold_ascii(text: str) -> str:
+    return unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode("ascii").lower()
+
+
+def _is_republican_leap(year: int) -> bool:
+    if year in (3, 7, 11):
+        return True
+    if year <= 14:
+        return False
+    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+
+
+def republican_to_gregorian(year: int, month: int, day: int) -> datetime.date:
+    """Convert French Republican (year, month 1..13, day) to Gregorian datetime.date."""
+    if year < 1:
+        raise ValueError(f"Invalid Republican year: {year}")
+    if month < 1 or month > 13:
+        raise ValueError(f"Invalid Republican month: {month}")
+    max_day = (6 if _is_republican_leap(year) else 5) if month == 13 else 30
+    if day < 1 or day > max_day:
+        raise ValueError(f"Invalid Republican day {day} for month {month}, year {year}")
+
+    if year in REPUBLICAN_YEAR_START:
+        start = REPUBLICAN_YEAR_START[year]
+    else:
+        # Extrapolate from An XIV using Romme leap rule
+        start = REPUBLICAN_YEAR_START[14]
+        for y in range(14, year):
+            start += datetime.timedelta(days=366 if _is_republican_leap(y) else 365)
+    offset = (month - 1) * 30 + (day - 1)
+    return start + datetime.timedelta(days=offset)
+
+
+def gregorian_to_republican(d: datetime.date) -> Optional[Tuple[int, int, int]]:
+    """Convert a Gregorian date within 1792-09-22 .. 1805-12-31 to (an, month, day)."""
+    if d < datetime.date(1792, 9, 22) or d > datetime.date(1805, 12, 31):
+        return None
+    for y in range(14, 0, -1):
+        start = REPUBLICAN_YEAR_START[y]
+        if d >= start:
+            delta = (d - start).days
+            month = delta // 30 + 1
+            day = delta % 30 + 1
+            return (y, month, day)
+    return None
+
+
+_REP_RE = re.compile(
+    r"^\s*(?:le\s+)?(\d{1,2})(?:er|e)?\s+([a-z]+)(?:\s+(?:de\s+l['’])?|\s+)(?:an\s+)?([ivx]+|\d{1,2})\s*$",
+    re.I,
+)
+_ISO_RE = re.compile(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$")
+_DMY_NUM_RE = re.compile(r"^(\d{1,2})\.\s*(?:\(\?\)\s*)?(\d{1,2})\.\s*(?:\(\?\)\s*)?(\d{4})\b")
+_MY_NUM_RE = re.compile(r"^(\d{1,2})[/.]\s*(\d{4})\b")
+_DMY_WORD_RE = re.compile(r"^(\d{1,2})\.?\s+([a-z]+)\.?\s+(\d{4})\b")
+_MY_WORD_RE = re.compile(r"^([a-z]+)\.?\s+(\d{4})\b")
+_BET_RE = re.compile(r"^(?:bet|mezi|entre|from)\s+.*?(\d{4})\s+(?:and|a|et|to|-|–)\s+.*?(\d{4})\b", re.I)
+_RANGE_RE = re.compile(r"^(\d{4})\s*[–-]\s*(\d{4})\b")
+_YEAR_RE = re.compile(r"\b(1[4-9]\d{2}|20\d{2})\b")
+
+
+def parse_date(text: Optional[str]) -> Dict[str, Any]:
+    """Parse free-form historical date into canonical structured date dict.
+
+    Returns dict with keys:
+      iso, year, month, day, precision, orig_calendar, orig_text, year_end (for ranges)
+    """
+    raw = (text or "").strip()
+    empty: Dict[str, Any] = {
+        "iso": None, "year": None, "month": None, "day": None,
+        "precision": "unknown", "orig_calendar": "gregorian", "orig_text": raw,
+    }
+    if not raw:
+        return empty
+
+    folded = fold_ascii(raw)
+
+    # 1. French Republican calendar (e.g. "14 Nivose An VII", "9 thermidor an II")
+    m = _REP_RE.match(folded)
+    if m:
+        day_n = int(m.group(1))
+        mon_name = m.group(2).lower()
+        yr_tok = m.group(3).upper()
+        mon_n = REPUBLICAN_MONTHS.get(mon_name)
+        yr_n = ROMAN_MAP.get(yr_tok) if yr_tok in ROMAN_MAP else (int(yr_tok) if yr_tok.isdigit() else None)
+        if mon_n and yr_n:
+            g = republican_to_gregorian(yr_n, mon_n, day_n)
+            return {
+                "iso": g.isoformat(),
+                "year": g.year,
+                "month": g.month,
+                "day": g.day,
+                "precision": "exact",
+                "orig_calendar": "republican",
+                "orig_text": raw,
+            }
+
+    # Detect qualifier prefixes
+    qualifier = None
+    body = folded
+    for pref, qual in (
+        ("abt ", "approx"), ("est ", "approx"), ("cal ", "approx"), ("asi ", "approx"),
+        ("kolem ", "approx"), ("okolo ", "approx"), ("cca ", "approx"), ("vers ", "approx"), ("env ", "approx"),
+        ("bef ", "before"), ("pred ", "before"), ("avant ", "before"), ("av ", "before"),
+        ("aft ", "after"), ("po ", "after"), ("apres ", "after"), ("ap ", "after"),
+        # GEDCOM period bounds: a lone "TO y" / "FROM y" only limits the date from one side
+        ("to ", "before"), ("from ", "after"),
+    ):
+        if body.startswith(pref):
+            qualifier = qual
+            body = body[len(pref):].strip()
+            break
+    if body.startswith("≈"):
+        qualifier = "approx"
+        body = body[1:].strip()
+
+    uncertain = "?" in raw
+
+    # Range ("BET 1620 AND 1630", "1620-1630")
+    m = _BET_RE.match(folded) or _RANGE_RE.match(body)
+    if m:
+        y1, y2 = int(m.group(1)), int(m.group(2))
+        return {
+            "iso": f"{y1:04d}",
+            "year": y1,
+            "year_end": y2,
+            "month": None,
+            "day": None,
+            "precision": "range",
+            "orig_calendar": "gregorian",
+            "orig_text": raw,
+        }
+
+    # ISO YYYY-MM-DD / YYYY-MM / YYYY
+    m = _ISO_RE.match(body)
+    if m:
+        y = int(m.group(1))
+        mo = int(m.group(2)) if m.group(2) else None
+        da = int(m.group(3)) if m.group(3) else None
+        prec = qualifier or ("approx" if uncertain else ("exact" if da else ("month" if mo else "year")))
+        iso = f"{y:04d}-{mo:02d}-{da:02d}" if (mo and da) else (f"{y:04d}-{mo:02d}" if mo else f"{y:04d}")
+        return {
+            "iso": iso, "year": y, "month": mo, "day": da,
+            "precision": prec, "orig_calendar": "gregorian", "orig_text": raw,
+        }
+
+    # Numeric D. M. YYYY
+    m = _DMY_NUM_RE.match(body)
+    if m:
+        da, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        try:
+            d = datetime.date(y, mo, da)
+            prec = qualifier or ("approx" if uncertain else "exact")
+            return {
+                "iso": d.isoformat(), "year": y, "month": mo, "day": da,
+                "precision": prec, "orig_calendar": "gregorian", "orig_text": raw,
+            }
+        except ValueError:
+            pass
+
+    # Word month: "12 MAR 1873", "24. dubna 1861", "14 avril 1789"
+    m = _DMY_WORD_RE.match(body)
+    if m and m.group(2) in MONTH_NAMES:
+        da, mo, y = int(m.group(1)), MONTH_NAMES[m.group(2)], int(m.group(3))
+        try:
+            d = datetime.date(y, mo, da)
+            prec = qualifier or ("approx" if uncertain else "exact")
+            return {
+                "iso": d.isoformat(), "year": y, "month": mo, "day": da,
+                "precision": prec, "orig_calendar": "gregorian", "orig_text": raw,
+            }
+        except ValueError:
+            pass
+
+    # Month + Year ("1. 1779", "MAR 1873", "dubna 1861")
+    m = _MY_NUM_RE.match(body)
+    if m and 1 <= int(m.group(1)) <= 12:
+        mo, y = int(m.group(1)), int(m.group(2))
+        prec = qualifier or ("approx" if uncertain else "month")
+        return {
+            "iso": f"{y:04d}-{mo:02d}", "year": y, "month": mo, "day": None,
+            "precision": prec, "orig_calendar": "gregorian", "orig_text": raw,
+        }
+    m = _MY_WORD_RE.match(body)
+    if m and m.group(1) in MONTH_NAMES:
+        mo, y = MONTH_NAMES[m.group(1)], int(m.group(2))
+        prec = qualifier or ("approx" if uncertain else "month")
+        return {
+            "iso": f"{y:04d}-{mo:02d}", "year": y, "month": mo, "day": None,
+            "precision": prec, "orig_calendar": "gregorian", "orig_text": raw,
+        }
+
+    # Year fallback
+    m = _YEAR_RE.search(body)
+    if m:
+        y = int(m.group(1))
+        prec = qualifier or ("approx" if uncertain else "year")
+        return {
+            "iso": f"{y:04d}", "year": y, "month": None, "day": None,
+            "precision": prec, "orig_calendar": "gregorian", "orig_text": raw,
+        }
+
+    return empty
+
+
+def to_ordinal_date(date_obj: Optional[Dict[str, Any]]) -> Optional[datetime.date]:
+    """Return datetime.date if date_obj has exact year/month/day, else None."""
+    if not date_obj:
+        return None
+    y, m, d = date_obj.get("year"), date_obj.get("month"), date_obj.get("day")
+    if y and m and d:
+        try:
+            return datetime.date(int(y), int(m), int(d))
+        except ValueError:
+            return None
+    return None

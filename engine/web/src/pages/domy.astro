@@ -1,0 +1,100 @@
+---
+import Base from '../layouts/Base.astro';
+import HouseMap from '../components/HouseMap.astro';
+import { listAddresses } from '../lib/db.ts';
+
+const addresses = listAddresses(5000);
+const byPlace = new Map<string, { place_name: string; place_url: string; houses: typeof addresses }>();
+for (const a of addresses) {
+  const key = a.place_name || a.place_id || 'Neznámá obec';
+  let g = byPlace.get(key);
+  if (!g) {
+    g = { place_name: key, place_url: a.place_url, houses: [] };
+    byPlace.set(key, g);
+  }
+  g.houses.push(a);
+}
+const groups = Array.from(byPlace.values()).sort(
+  (a, b) => b.houses.length - a.houses.length || a.place_name.localeCompare(b.place_name, 'cs'),
+);
+const located = addresses.filter((h) => h.precision && h.precision !== 'obec').length;
+const PREC: Record<string, string> = {
+  katastr: 'poloha ze stabilního katastru',
+  ruian: 'poloha podle dnešní adresy',
+  priblizne: 'poloha přibližná',
+  adresa: 'poloha podle dnešní adresy, neověřeno',
+  presne: 'poloha domu',
+};
+const plural = (n: number, one: string, few: string, many: string) =>
+  n === 1 ? one : n >= 2 && n <= 4 ? few : many;
+
+const mapHouses = addresses.map((h) => ({
+  lat: h.lat,
+  lon: h.lon,
+  label: h.full_label,
+  url: h.url,
+  precision: h.precision,
+  place_name: h.place_name,
+}));
+---
+<Base title="Domy" wider>
+  <h1>Domy, ve kterých žili</h1>
+  <p class="lead">
+    {addresses.length} domů v {groups.length} obcích. U každého je, kdo v něm žil a které zápisy ho zmiňují.
+    Přesnou polohu zatím známe u {located} {located === 1 ? 'domu' : 'domů'}. Ostatní leží na mapě ve středu obce, dokud je nenajdeme na mapách stabilního katastru.
+  </p>
+
+  <HouseMap houses={mapHouses} height="calc(100vh - 320px)" zoom={13} />
+  <p class="small muted">
+    Zelený bod = dům s ověřenou polohou, hnědý = přibližná poloha nebo dnešní adresa bez ověření přečíslování, světlá kulička s čárkovaným okrajem = domy, které zatím umíme umístit jen do obce.
+    Čísla domů se v 19. století měnila. U domů s ověřenou polohou jsou čísla v čase uvedená na jejich stránce.
+  </p>
+
+  {groups.map((g) => (
+    <section class="obec">
+      <h2>
+        <a href={g.place_url}>{g.place_name}</a>{' '}
+        <span class="muted small">({g.houses.length})</span>
+      </h2>
+      <ul class="houses">
+        {g.houses.map((h) => (
+          <li>
+            <a href={h.url}>{h.label}</a>
+            {h.settlement && <span class="muted"> · {h.settlement}</span>}
+            {h.years && (
+              <span class="muted">
+                {' · '}
+                {h.years[0]}
+                {h.years[1] !== h.years[0] ? `–${h.years[1]}` : ''}
+              </span>
+            )}
+            <span class="small muted">
+              {' · '}
+              {h.people_count > 0
+                ? `${h.people_count} ${plural(h.people_count, 'osoba', 'osoby', 'osob')}`
+                : h.record_count > 0
+                  ? `${h.record_count} ${plural(h.record_count, 'zápis', 'zápisy', 'zápisů')}`
+                  : `${h.event_count} ${plural(h.event_count, 'událost', 'události', 'událostí')}`}
+            </span>
+            {h.precision && h.precision !== 'obec' && (
+              <span
+                class:list={['pin', { approx: h.precision === 'priblizne' || h.precision === 'adresa' }]}
+                title={PREC[h.precision] ?? ''}
+              >●</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  ))}
+</Base>
+
+<style>
+  .obec h2 { margin-bottom: 0.3rem; }
+  .obec h2 a { color: inherit; text-decoration: none; }
+  .obec h2 a:hover { text-decoration: underline; }
+  .houses { columns: 3 220px; margin: 0; padding-left: 1.1rem; }
+  .houses li { break-inside: avoid; line-height: 1.8; }
+  .pin { color: #2f6a3b; margin-left: 0.3rem; font-size: 0.8rem; }
+  .pin.approx { color: #b07a2a; }
+</style>

@@ -1,0 +1,21 @@
+---
+import Base from '../layouts/Base.astro';
+import { getProjectConfig, listPlaces } from '../lib/db.ts';
+import { getDictionary } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const items = listPlaces();
+---
+<Base title={t.place.headingAll}>
+  <h1>{t.place.headingAll} ({items.length})</h1>
+  <div class="grid2">
+    {items.map((pl) => (
+      <div class="card">
+        <a href={pl.url}><b>{pl.name}</b></a>
+        {pl.country && <span class="chip" style="margin-left:0.4rem">{pl.country}</span>}
+        <div class="small muted">{pl.house_count} {t.nav.houses.toLowerCase()} · {pl.event_count} {t.address.recordsCount}</div>
+      </div>
+    ))}
+  </div>
+</Base>

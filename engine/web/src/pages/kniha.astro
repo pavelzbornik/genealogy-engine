@@ -1,0 +1,45 @@
+---
+import Base from '../layouts/Base.astro';
+import { getProjectConfig } from '../lib/db.ts';
+import { getStoryBySlug, listAncestorsByGeneration, listStories } from '../lib/views.ts';
+import { getDictionary, kekuleRelation } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const storiesMeta = listStories();
+const mainStories = storiesMeta
+  .filter((s) => !s.slug.includes('/'))
+  .map((s) => getStoryBySlug(s.slug))
+  .filter(Boolean) as Array<any>;
+const groups = listAncestorsByGeneration();
+---
+<Base title="Kniha k tisku">
+  <h1>{cfg.name} – kniha k tisku</h1>
+  <p class="lead">Příběhy rodů a přehled přímých předků na jedné stránce připravené k tisku (Ctrl+P).</p>
+
+  {mainStories.map((st) => (
+    <article style="margin-bottom:2.5rem;page-break-after:always">
+      <h2>{st.title}</h2>
+      {st.lead && <p class="lead">{st.lead}</p>}
+      <div class="prose" set:html={st.bodyHtml} />
+    </article>
+  ))}
+
+  <section>
+    <h2>Přehled přímých předků</h2>
+    {groups.map((grp) => (
+      <div style="margin-bottom:1.2rem">
+        <h3>{grp.gen === 0 ? 'Výchozí osoba' : `${grp.gen}. generace`} ({grp.people.length} z {grp.possible})</h3>
+        <ul class="small" style="columns:2 260px">
+          {grp.people.map((p: any) => (
+            <li>
+              <b>#{p.k}</b> <a href={p.profile_url}>{p.full_name}</a>
+              {(p.birth_year || p.death_year) && <span class="muted"> ({p.birth_year ?? '?'}–{p.death_year ?? ''})</span>}
+              {' · '}<span class="muted">{kekuleRelation(p.k, t.locale)}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ))}
+  </section>
+</Base>

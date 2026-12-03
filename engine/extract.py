@@ -1,0 +1,246 @@
+"""Standalone package extractor and privacy gate for `genealogy-engine`."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence
+
+SKIP_DIRS = {"node_modules", "dist", "dist-static", ".astro", "__pycache__", ".git", ".pytest_cache"}
+TEXT_EXTS = {".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".astro", ".json", ".md", ".toml", ".css", ".html", ".txt"}
+
+# Patterns that must never leak into the public genealogy-engine repository
+DEFAULT_PRIVATE_PATTERNS = [
+    r"\bzborn[ií]k",
+    r"\bopelk",
+    r"\bputim",
+    r"\brap[sš]ach",
+    r"\bdunovsk",
+    r"\bros[uů]l",
+    r"\btail5d5ae9\b",
+    r"\bser8\b",
+]
+
+# Allowed exceptions (e.g. GitHub owner username in package URLs)
+ALLOWED_LINE_PATTERNS = [
+    r"github\.com/pavelzbornik/genealogy-engine",
+]
+
+STANDALONE_TEST_FILES = [
+    "tests/test_engine_core.py",
+    "tests/test_engine_backfill.py",
+    "tests/test_fr_adapters.py",
+]
+
+PYPROJECT_TOML = """[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "genealogy-engine"
+version = "0.1.0"
+description = "Canonical Git-friendly genealogy data engine, ontological reasoner, international archive adapters, and Astro SSR/SSG family web."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+genealogy-engine = "engine.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["engine*"]
+"""
+
+MIT_LICENSE = """MIT License
+
+Copyright (c) 2026 Pavel Zbornik
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""
+
+ENGINE_README = """# genealogy-engine
+
+Canonical Git-friendly genealogy data engine with:
+- **Sharded JSON/JSONL canonical data model** (`persons`, `relationships`, `events`, `records`, `volumes`, `places`, `addresses`, `research`, `log`) safe for concurrent edits and Git history.
+- **Incremental SQLite + FTS5 projection** (`pracovni/engine.sqlite`) with zero external Python runtime dependencies (Python 3.9–3.14).
+- **Declarative 3-layer ontological reasoner** (`engine/ontology/core.json` + regional adapter rules) with CSP lifespan interval propagation, biological/role validation, and `exceptions.json`.
+- **Dual-mode Astro web (`engine/web/`)** backed by built-in `node:sqlite` (`Node >= 22.12`):
+  - **SSR mode (`npm run build:ssr`)** for instant local preview (< 1 s sync after edits).
+  - **Static SSG mode (`npm run build:static`)** with Pagefind search and Netlify Edge gate support.
+  - Multi-locale i18n (`cs`, `fr`, `en`) + French Republican calendar (1792–1805).
+- **Pluggable regional adapters (`engine/adapters/{cz,fr}/`)**:
+  - Czech archives ontology & tools.
+  - French adapters: IIIF Presentation 2.0/3.0 downloader (*Archives départementales*), *tables décennales* & 5-year census windows, *FranceArchives* / *Mémoire des hommes* + military conscription classes, *mairie* civil registry letter generator (*Code du patrimoine* art. L213-2), and safe offline Geneanet GEDCOM diff (zero scraping).
+
+## Quick start
+
+```bash
+# Scaffold a new family content repository (fr / cs / en)
+python -I -X utf8 -m engine init ./my-family-tree --id famille-dupont --name "Famille Dupont" --locale fr --root-name "Jean Dupont" --root-sex M --root-birth-year 1890
+
+# Sync canonical files to local SQLite
+python -I -X utf8 -m engine --root ./my-family-tree sync
+
+# Run ontological reasoner & link audit
+python -I -X utf8 -m engine --root ./my-family-tree check --main-only
+python -I -X utf8 -m engine --root ./my-family-tree audit --section links
+
+# Export GEDCOM 5.5.1 (with living-person redaction)
+python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
+```
+"""
+
+ENGINE_GITIGNORE = """__pycache__/
+*.pyc
+.pytest_cache/
+pracovni/
+dist/
+build/
+*.egg-info/
+engine/web/node_modules/
+engine/web/dist/
+engine/web/dist-static/
+engine/web/.astro/
+engine/web/netlify/edge-functions/
+.DS_Store
+Thumbs.db
+"""
+
+
+ENGINE_CLI_PY = """#!/usr/bin/env python3
+\"\"\"Standalone CLI wrapper (works with `python -I -X utf8 cli.py ...`).\"\"\"
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from engine.__main__ import main
+
+if __name__ == "__main__":
+    sys.exit(main())
+"""
+
+
+def audit_privacy(
+    target_dir: str,
+    *,
+    patterns: Optional[Sequence[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Scan all source files in target_dir and report any accidental private family leaks."""
+    root = Path(target_dir).resolve()
+    pats = [re.compile(p, re.I) for p in (patterns if patterns is not None else DEFAULT_PRIVATE_PATTERNS)]
+    allow = [re.compile(p, re.I) for p in ALLOWED_LINE_PATTERNS]
+    findings: List[Dict[str, Any]] = []
+
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for fn in sorted(filenames):
+            fp = Path(dirpath) / fn
+            if fp.suffix.lower() not in TEXT_EXTS:
+                continue
+            # Ignore this extractor file itself (contains the default blocklist regexes)
+            if fp.name == "extract.py" and fp.parent.name == "engine":
+                continue
+            try:
+                lines = fp.read_text(encoding="utf-8", errors="ignore").splitlines()
+            except OSError:
+                continue
+            for idx, line in enumerate(lines, start=1):
+                if any(a.search(line) for a in allow):
+                    continue
+                for pat in pats:
+                    if pat.search(line):
+                        findings.append({
+                            "file": str(fp.relative_to(root)).replace("\\", "/"),
+                            "line": idx,
+                            "pattern": pat.pattern,
+                            "snippet": line.strip()[:140],
+                        })
+                        break
+    return findings
+
+
+def _copy_clean_tree(src: Path, dst: Path) -> int:
+    count = 0
+    for dirpath, dirnames, filenames in os.walk(src):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        rel_dir = Path(dirpath).relative_to(src)
+        out_dir = dst / rel_dir
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for fn in filenames:
+            if fn.endswith((".pyc", ".pyo")):
+                continue
+            shutil.copy2(Path(dirpath) / fn, out_dir / fn)
+            count += 1
+    return count
+
+
+def extract_engine_repo(
+    repo_root: str,
+    target_dir: str,
+    *,
+    overwrite: bool = False,
+) -> Dict[str, Any]:
+    """Export a clean, privacy-verified standalone `genealogy-engine` repository."""
+    src_root = Path(repo_root).resolve()
+    src_engine = src_root / "engine"
+    if not src_engine.is_dir():
+        raise FileNotFoundError(f"Engine directory not found: {src_engine}")
+
+    dst = Path(target_dir).resolve()
+    if dst.exists():
+        if not overwrite:
+            raise FileExistsError(f"Target directory already exists: {dst}")
+        shutil.rmtree(dst)
+    dst.mkdir(parents=True, exist_ok=True)
+
+    copied_engine = _copy_clean_tree(src_engine, dst / "engine")
+
+    copied_tests = 0
+    (dst / "tests").mkdir(parents=True, exist_ok=True)
+    for rel_test in STANDALONE_TEST_FILES:
+        tp = src_root / rel_test
+        if tp.is_file():
+            shutil.copy2(tp, dst / rel_test)
+            copied_tests += 1
+
+    for fname, content in (
+        ("pyproject.toml", PYPROJECT_TOML),
+        ("README.md", ENGINE_README),
+        ("LICENSE", MIT_LICENSE),
+        (".gitignore", ENGINE_GITIGNORE),
+        ("cli.py", ENGINE_CLI_PY),
+    ):
+        with open(dst / fname, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content)
+
+    leaks = audit_privacy(str(dst))
+    if leaks:
+        raise ValueError(f"Privacy audit failed with {len(leaks)} leak(s): {leaks[:3]}")
+
+    return {
+        "target_dir": str(dst),
+        "copied_engine_files": copied_engine,
+        "copied_test_files": copied_tests,
+        "privacy_leaks": 0,
+    }

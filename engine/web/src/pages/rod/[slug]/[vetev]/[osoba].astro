@@ -1,0 +1,24 @@
+---
+import PersonProfile from '../../../../components/PersonProfile.astro';
+import { getPersonProfile, getProjectConfig } from '../../../../lib/db.ts';
+import { getBranchDetail, listStaticBranchPaths } from '../../../../lib/views.ts';
+
+export function getStaticPaths() {
+  return listStaticBranchPaths().branchPersons.map(({ slug, vetev, osoba }) => ({ params: { slug, vetev, osoba } }));
+}
+
+const cfg = getProjectConfig();
+const lineSlug = String(Astro.params.slug || '');
+const branchSlug = String(Astro.params.vetev || '');
+const osoba = String(Astro.params.osoba || '');
+
+const fullPath = `/rod/${lineSlug}/${branchSlug}/${osoba}/`;
+const retiredPid = cfg.branch_redirects?.persons?.[fullPath];
+const br = getBranchDetail(lineSlug, branchSlug);
+const mappedId = retiredPid || br?.branch?.person_map?.[osoba];
+const data = (mappedId ? getPersonProfile(mappedId) : null) || getPersonProfile(osoba);
+if (!data) {
+  return new Response('Person not found', { status: 404 });
+}
+---
+<PersonProfile data={data} />

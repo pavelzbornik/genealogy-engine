@@ -1,0 +1,30 @@
+# genealogy-engine
+
+Canonical Git-friendly genealogy data engine with:
+- **Sharded JSON/JSONL canonical data model** (`persons`, `relationships`, `events`, `records`, `volumes`, `places`, `addresses`, `research`, `log`) safe for concurrent edits and Git history.
+- **Incremental SQLite + FTS5 projection** (`pracovni/engine.sqlite`) with zero external Python runtime dependencies (Python 3.9–3.14).
+- **Declarative 3-layer ontological reasoner** (`engine/ontology/core.json` + regional adapter rules) with CSP lifespan interval propagation, biological/role validation, and `exceptions.json`.
+- **Dual-mode Astro web (`engine/web/`)** backed by built-in `node:sqlite` (`Node >= 22.12`):
+  - **SSR mode (`npm run build:ssr`)** for instant local preview (< 1 s sync after edits).
+  - **Static SSG mode (`npm run build:static`)** with Pagefind search and Netlify Edge gate support.
+  - Multi-locale i18n (`cs`, `fr`, `en`) + French Republican calendar (1792–1805).
+- **Pluggable regional adapters (`engine/adapters/{cz,fr}/`)**:
+  - Czech archives ontology & tools.
+  - French adapters: IIIF Presentation 2.0/3.0 downloader (*Archives départementales*), *tables décennales* & 5-year census windows, *FranceArchives* / *Mémoire des hommes* + military conscription classes, *mairie* civil registry letter generator (*Code du patrimoine* art. L213-2), and safe offline Geneanet GEDCOM diff (zero scraping).
+
+## Quick start
+
+```bash
+# Scaffold a new family content repository (fr / cs / en)
+python -I -X utf8 -m engine init ./my-family-tree --id famille-dupont --name "Famille Dupont" --locale fr --root-name "Jean Dupont" --root-sex M --root-birth-year 1890
+
+# Sync canonical files to local SQLite
+python -I -X utf8 -m engine --root ./my-family-tree sync
+
+# Run ontological reasoner & link audit
+python -I -X utf8 -m engine --root ./my-family-tree check --main-only
+python -I -X utf8 -m engine --root ./my-family-tree audit --section links
+
+# Export GEDCOM 5.5.1 (with living-person redaction)
+python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
+```

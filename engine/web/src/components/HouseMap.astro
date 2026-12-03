@@ -1,0 +1,114 @@
+---
+// Interactive house map for /domy/, /obec/<slug>/, and /dum/<id>/.
+// Verified house = green circle, approx/adresa = brown circle, village-only ('obec') = single dashed circle per village.
+import 'leaflet/dist/leaflet.css';
+
+interface MapHouse {
+  lat: number | null;
+  lon: number | null;
+  label: string;
+  url: string;
+  precision: string;
+  place_name: string;
+}
+
+const { houses = [], height = '420px', zoom = 16 } = Astro.props as {
+  houses?: MapHouse[];
+  height?: string;
+  zoom?: number;
+};
+
+const payload = JSON.stringify(
+  houses
+    .filter((h) => h.lat != null && h.lon != null)
+    .map((h) => [
+      h.lat,
+      h.lon,
+      h.label,
+      h.url,
+      h.precision || 'obec',
+      h.place_name || '',
+    ]),
+);
+---
+<div class="hmap" style={`height:${height}`} data-houses={payload} data-zoom={zoom}></div>
+
+<script>
+  import L from 'leaflet';
+
+  const esc = (v: unknown) =>
+    String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+  for (const el of document.querySelectorAll<HTMLElement>('.hmap')) {
+    const rows: [number, number, string, string, string, string][] = JSON.parse(el.dataset.houses || '[]');
+    if (!rows.length) continue;
+    const map = L.map(el, { zoomControl: true, scrollWheelZoom: false });
+    map.on('click', () => map.scrollWheelZoom.enable());
+    map.on('mouseout', () => map.scrollWheelZoom.disable());
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    }).addTo(map);
+
+    const villages = new Map<string, { at: [number, number]; items: string[] }>();
+    for (const [la, lo, label, url, prec, obec] of rows) {
+      const link = `<a href="${esc(url)}">${esc(label)}</a>`;
+      if (!prec || prec === 'obec') {
+        const key = obec || `${la.toFixed(4)},${lo.toFixed(4)}`;
+        const v = villages.get(key) ?? { at: [la, lo], items: [] };
+        v.items.push(link);
+        villages.set(key, v);
+      } else {
+        const isApprox = prec === 'priblizne' || prec === 'adresa';
+        const note =
+          prec === 'priblizne'
+            ? 'poloha přibližná'
+            : prec === 'adresa'
+              ? 'podle dnešní adresy, neověřeno'
+              : 'poloha domu';
+        L.circleMarker([la, lo], {
+          radius: 8,
+          color: '#fff',
+          weight: 2,
+          fillColor: isApprox ? '#b07a2a' : '#2f6a3b',
+          fillOpacity: 1,
+        })
+          .bindPopup(`${link}<br><span class="hm-note">${note}</span>`)
+          .addTo(map);
+      }
+    }
+
+    for (const [obec, v] of villages) {
+      L.circleMarker(v.at, {
+        radius: 9 + Math.min(10, v.items.length),
+        color: '#7a6a55',
+        weight: 2,
+        dashArray: '4 3',
+        fillColor: '#d9cbb3',
+        fillOpacity: 0.55,
+      })
+        .bindPopup(`<b>${esc(obec)}</b> – poloha jen podle obce:<br>${v.items.join(', ')}`)
+        .addTo(map);
+    }
+
+    const pts = rows.map(([la, lo]) => [la, lo] as [number, number]);
+    map.fitBounds(L.latLngBounds(pts), {
+      padding: [30, 30],
+      maxZoom: Number(el.dataset.zoom) || 16,
+    });
+  }
+</script>
+
+<style is:global>
+  .hmap {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    z-index: 0;
+    position: relative;
+    margin: 0.6rem 0;
+  }
+  .hmap .hm-note {
+    color: var(--muted);
+    font-size: 0.8rem;
+  }
+</style>

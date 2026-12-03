@@ -1,0 +1,183 @@
+---
+import 'leaflet/dist/leaflet.css';
+import '../styles/map.css';
+import { getFamilyMapPayload } from '../lib/familyMapData.ts';
+
+const { height = '70vh', compact = false, slider = false } = Astro.props;
+const ROOT_COLOR = '#8a6d52';
+const data = getFamilyMapPayload(compact);
+const payload = JSON.stringify({
+  places: data.places,
+  lines: data.lines,
+  names: data.names,
+  compact,
+  vr: data.vr,
+});
+const hasVr = !compact && data.vr.length > 0;
+---
+{hasVr && (
+  <div class="fmap-layers" role="group" aria-label="Koho ukázat na mapě">
+    <span class="fmap-layers-lbl">Ukázat:</span>
+    <label><input type="checkbox" data-layer="anc" checked /><span class="dot dot-anc"></span>Přímí předci</label>
+    <label><input type="checkbox" data-layer="vr" /><span class="dot dot-vr"></span>Širší rodina</label>
+  </div>
+)}
+<div class="fmap" style={`height:${height}`} data-map={payload}></div>
+{slider && data.from != null && data.to != null && data.from !== data.to && (
+  <div class="year-slider fmap-slider">
+    <button type="button">▶ Přehrát</button>
+    <span>{data.from}</span>
+    <input type="range" min={data.from} max={data.to} value={data.to} step="1" aria-label="Rok" />
+    <b aria-live="polite">{data.to}</b>
+  </div>
+)}
+{!compact && (
+  <div class="fmap-legend">
+    {Object.entries(data.lines).filter(([k]) => k !== '0').map(([k, l]) => (
+      <label><input type="checkbox" data-line={k} checked /><span class="dot" style={`background:${l.color}`}></span>{l.name}</label>
+    ))}
+    <label><input type="checkbox" data-line="0" checked /><span class="dot" style={`background:${ROOT_COLOR}`}></span>rodiče a prarodiče</label>
+  </div>
+)}
+
+<script>
+  import L from 'leaflet';
+  import { gestureMap } from '../lib/mapGestures.ts';
+  import { syncLabels } from '../lib/yearLabels.ts';
+  const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+  for (const el of document.querySelectorAll<HTMLElement>('.fmap')) {
+    const { places, lines, names, compact, vr } = JSON.parse(el.dataset.map!);
+    const map = gestureMap(el);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    }).addTo(map);
+    const groups: Record<string, L.LayerGroup> = {};
+    const bounds: L.LatLngExpression[] = [];
+    const timed: [L.CircleMarker, L.LayerGroup, number | null, string, L.LatLngExpression][] = [];
+
+    for (const pl of places) {
+      const n = pl.lines.length;
+      pl.lines.forEach((ln: { k: number; people: string[]; first: number | null }, i: number) => {
+        const a = (2 * Math.PI * i) / Math.max(n, 1);
+        const d = n > 1 ? 0.006 : 0;
+        const pos: L.LatLngExpression = [
+          pl.lat + d * Math.cos(a),
+          pl.lon + (d * Math.sin(a)) / Math.cos((pl.lat * Math.PI) / 180),
+        ];
+        const line = lines[ln.k] ?? lines[0];
+        const count = ln.people.length;
+        const marker = L.circleMarker(pos, {
+          radius: compact ? 5 + Math.sqrt(count) * 1.6 : 7 + Math.sqrt(count) * 2.2,
+          color: '#3b2e22',
+          weight: 1,
+          fillColor: line.color,
+          fillOpacity: pl.hypothesis ? 0.35 : 0.9,
+          dashArray: pl.hypothesis ? '3 3' : undefined,
+        });
+        const who = ln.people
+          .map((s) => `<a href="${esc(names[s][2])}">${esc(names[s][0])}</a>${names[s][1] ? ` <span class="y">${esc(names[s][1])}</span>` : ''}`)
+          .join('<br>');
+        const head = line.slug ? `<a href="/rod/${esc(line.slug)}/">${esc(line.name)}</a>` : esc(line.name);
+        marker.bindPopup(
+          `<strong>${esc(pl.name)}</strong>${pl.years ? ` <span class="y">${pl.years[0]}–${pl.years[1]}</span>` : ''}<br>` +
+            `<span class="pl" style="--c:${esc(line.color)}">${head}</span><br>` +
+            (pl.hypothesis ? 'hypotéza – vazba zatím neprokázaná' : who),
+          { maxHeight: 260 }
+        );
+        marker.bindTooltip(`${esc(pl.name)} · ${esc(line.name)}${count ? ` (${count})` : ''}`);
+        (groups[ln.k] ??= L.layerGroup().addTo(map)).addLayer(marker);
+        timed.push([marker, groups[ln.k], ln.first, pl.name, [pl.lat, pl.lon]]);
+        bounds.push(pos);
+      });
+    }
+    if (bounds.length) map.fitBounds(L.latLngBounds(bounds), { padding: [20, 20], maxZoom: 11 });
+    else map.setView([49.8, 15.5], 7);
+
+    const vrGroup = L.layerGroup();
+    const maxVr = Math.max(1, ...vr.map((pt: { people: unknown[] }) => pt.people.length));
+    for (const pt of vr as { place: string; lat: number; lon: number; first: number | null; people: { id: string; name: string; years: string; href?: string }[] }[]) {
+      const pos: L.LatLngExpression = [pt.lat, pt.lon];
+      const marker = L.circleMarker(pos, {
+        radius: 4 + 4 * Math.sqrt((pt.people.length - 1) / Math.max(1, maxVr - 1)),
+        color: '#6e6153',
+        weight: 1,
+        fillColor: '#a99f92',
+        fillOpacity: 0.7,
+      });
+      const shown = pt.people
+        .slice(0, 15)
+        .map((q) => `<a href="${esc(q.href ?? `/velka-rodina/#${q.id}`)}">${esc(q.name)}</a>${q.years ? ` <span class="y">${esc(q.years)}</span>` : ''}`)
+        .join('<br>');
+      const more = pt.people.length > 15 ? `<br>… a další ${pt.people.length - 15}` : '';
+      marker.bindPopup(`<strong>${esc(pt.place)}</strong><br><span class="pl" style="--c:#a99f92">širší rodina</span><br>${shown}${more}`, { maxHeight: 260 });
+      marker.bindTooltip(`${esc(pt.place)} · širší rodina (${pt.people.length})`);
+      vrGroup.addLayer(marker);
+      timed.push([marker, vrGroup, pt.first, pt.place, pos]);
+    }
+
+    const layerCb = (name: string) => el.parentElement?.querySelector<HTMLInputElement>(`.fmap-layers input[data-layer="${name}"]`);
+    const lineCb = (k: string) => el.parentElement?.querySelector<HTMLInputElement>(`.fmap-legend input[data-line="${k}"]`);
+    const sync = () => {
+      const anc = layerCb('anc')?.checked ?? true;
+      for (const [k, g] of Object.entries(groups)) anc && (lineCb(k)?.checked ?? true) ? g.addTo(map) : g.remove();
+      layerCb('vr')?.checked ? vrGroup.addTo(map) : vrGroup.remove();
+    };
+    el.parentElement?.querySelectorAll<HTMLInputElement>('.fmap-legend input, .fmap-layers input').forEach((cb) => cb.addEventListener('change', sync));
+
+    const bar = el.nextElementSibling?.classList.contains('fmap-slider') ? el.nextElementSibling : null;
+    const range = bar?.querySelector<HTMLInputElement>('input[type=range]');
+    if (!bar || !range) continue;
+    const yearEl = bar.querySelector('b')!;
+    const labels = L.layerGroup().addTo(map);
+    const shownLabels = new Map<string, L.Tooltip>();
+    const draw = (y: number) => {
+      for (const [m, g, first] of timed) first == null || first <= y ? g.addLayer(m) : g.removeLayer(m);
+      yearEl.textContent = String(y);
+      const fresh = new Map<string, [number, L.LatLngExpression]>();
+      if (y < +range.max) {
+        for (const [, g, first, name, pos] of timed) {
+          if (first != null && first <= y && first > y - 20 && map.hasLayer(g) && first >= (fresh.get(name)?.[0] ?? 0)) {
+            fresh.set(name, [first, pos]);
+          }
+        }
+      }
+      syncLabels(labels, shownLabels, new Map([...fresh].map(([name, [first, pos]]) => [name, [pos, esc(`${first} ${name}`)]])));
+    };
+    el.parentElement?.querySelectorAll<HTMLInputElement>('.fmap-legend input, .fmap-layers input').forEach((cb) => cb.addEventListener('change', () => draw(+range.value)));
+    let timer = 0;
+    const stop = () => { clearInterval(timer); timer = 0; };
+    range.addEventListener('input', () => { stop(); draw(+range.value); });
+    bar.querySelector('button')!.addEventListener('click', () => {
+      stop();
+      range.value = range.min;
+      draw(+range.value);
+      timer = window.setInterval(() => {
+        const y = Math.min(+range.value + 3, +range.max);
+        range.value = String(y);
+        draw(y);
+        if (y >= +range.max) stop();
+      }, 60);
+    });
+  }
+</script>
+
+<style is:global>
+  .fmap { width: 100%; border: 1px solid var(--line); border-radius: 12px; z-index: 0; }
+  .fmap-legend { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin: 0.6rem 0; font-size: 0.9rem; }
+  .fmap-legend label { display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; }
+  .fmap-legend .dot, .fmap-layers .dot { width: 0.8rem; height: 0.8rem; border-radius: 50%; border: 1px solid #3b2e22; }
+  .fmap-layers { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; margin: 0 0 0.6rem; font-size: 0.92rem; }
+  .fmap-layers-lbl { color: var(--muted); margin-right: 0.2rem; }
+  .fmap-layers label { display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; padding: 0.35rem 0.85rem; border: 1px solid #cdbfa9; border-radius: 999px; background: var(--paper); color: var(--ink); font-weight: 600; }
+  .fmap-layers label:hover { border-color: var(--accent); }
+  .fmap-layers label:has(input:checked) { background: #3b2e22; border-color: #3b2e22; color: #fbf3e6; }
+  .fmap-layers input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .fmap-layers label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .fmap-layers .dot-anc { background: #e0b84a; }
+  .fmap-layers .dot-vr { background: #a99f92; border-color: #6e6153; }
+  .leaflet-popup-content { font-size: 0.85rem; line-height: 1.4; }
+  .leaflet-popup-content .y { color: #6e6153; }
+  .leaflet-popup-content .pl { border-left: 4px solid var(--c); padding-left: 0.35rem; }
+</style>

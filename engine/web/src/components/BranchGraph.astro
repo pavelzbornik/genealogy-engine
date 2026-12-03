@@ -1,0 +1,130 @@
+---
+import { treeGrid, treeList } from '../lib/branchLayout.js';
+
+const { roots = [], color = '#efb45f' } = Astro.props;
+const g = treeGrid(roots);
+const list = treeList(roots);
+const range = (x: any) => (!x.from ? '' : x.from === x.to ? `${x.from}` : `${x.from}–${x.to}`);
+const deti = (n: number) => `${n} ${n < 5 ? 'děti' : 'dětí'}`;
+---
+{roots.length > 0 && (
+  <>
+    <p class="more-right small muted" hidden>Strom pokračuje vpravo →</p>
+    <div class="bgraph" style={`--c:${color};--cols:${g.cols}`} role="region" aria-label="Strom větve po generacích" tabindex="0">
+      <div class="grid">
+        {g.gens.map((x: any) => <div class="rowline" style={`grid-row:${2 * x.gen - 1}`}></div>)}
+        {g.gens.map((x: any) => (
+          <div class="gen" style={`grid-row:${2 * x.gen - 1}`}><b>{x.roman}</b>{range(x)}</div>
+        ))}
+        {g.links.map((l: any) => (
+          <div class="link" style={`grid-row:${2 * l.gen - 2};grid-column:${l.col + 1} / span ${l.span}`} aria-hidden="true">
+            <i class="up" style={`left:${l.px}%`}></i>
+            <i class="bar" style={`left:${Math.min(l.px, ...l.xs)}%;right:${100 - Math.max(l.px, ...l.xs)}%`}></i>
+            {l.xs.map((x: number) => <i class="down" style={`left:${x}%`}></i>)}
+          </div>
+        ))}
+        {g.cells.map((c: any) => (
+          <div class="cell" style={`grid-row:${2 * c.gen - 1};grid-column:${c.col + 1} / span ${c.span}`}>
+            {c.more ? (
+              <details class="box more">
+                <summary>+ {deti(c.more.length)}</summary>
+                <ul>{c.more.map((n: any) => <li>{n.href ? <a href={n.href}>{n.name}</a> : n.name} <span>{n.years}</span></li>)}</ul>
+              </details>
+            ) : (
+              <>
+                <div class:list={['box', { leaf: c.leaf }]}>
+                  {c.node.href ? <a class="p" href={c.node.href}>{c.node.name}</a> : <span class="p">{c.node.name}</span>}
+                  <span class="y">{c.node.years}{(c.node.records?.length ?? 0) > 0 && <> <a class="rec" href={`/zdroj/${c.node.records[0]}/`}>zápis</a></>}{(c.node.records?.length ?? 0) > 1 && <> <a class="rec" href={c.node.href ?? `/zdroj/${c.node.records[1]}/`} aria-label={`další zápisy: ${c.node.records.length - 1}`}>+{c.node.records.length - 1}</a></>}</span>
+                  {(c.node.spouses?.length ?? 0) > 0 && (
+                    <span class="sp">{c.node.spouses.map((s: any) => <span>× {s.href ? <a href={s.href}>{s.name}</a> : s.name}</span>)}</span>
+                  )}
+                </div>
+                {!c.leaf && <i class="fill" aria-hidden="true"></i>}
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <ol class="blist" style={`--c:${color}`}>
+      {list.map((r: any) => (
+        <li style={`--g:${Math.min(r.gen - 1, 6)}`}>
+          {r.more ? (
+            <details class="box more">
+              <summary>{r.roman} · + {deti(r.more.length)}</summary>
+              <ul>{r.more.map((n: any) => <li>{n.href ? <a href={n.href}>{n.name}</a> : n.name} <span>{n.years}</span></li>)}</ul>
+            </details>
+          ) : (
+            <div class:list={['box', { leaf: !r.node.children?.length }]}>
+              <span class="p"><span class="g">{r.roman}</span> {r.node.href ? <a href={r.node.href}>{r.node.name}</a> : r.node.name}</span>
+              <span class="y">{r.node.years}{(r.node.records?.length ?? 0) > 0 && <> <a class="rec" href={`/zdroj/${r.node.records[0]}/`}>zápis</a></>}{(r.node.records?.length ?? 0) > 1 && <> <a class="rec" href={r.node.href ?? `/zdroj/${r.node.records[1]}/`} aria-label={`další zápisy: ${r.node.records.length - 1}`}>+{r.node.records.length - 1}</a></>}</span>
+              {(r.node.spouses?.length ?? 0) > 0 && (
+                <span class="sp">{r.node.spouses.map((s: any) => <span>× {s.href ? <a href={s.href}>{s.name}</a> : s.name}</span>)}</span>
+              )}
+            </div>
+          )}
+        </li>
+      ))}
+    </ol>
+  </>
+)}
+
+<script>
+  for (const el of document.querySelectorAll<HTMLElement>('.bgraph')) {
+    const hint = el.previousElementSibling as HTMLElement | null;
+    const update = () => {
+      const more = el.scrollWidth - el.clientWidth - el.scrollLeft > 4;
+      el.classList.toggle('over', more);
+      if (hint) hint.hidden = !more;
+    };
+    el.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    update();
+  }
+</script>
+
+<style>
+  .bgraph { overflow-x: auto; margin: 0.6rem 0 0; padding: 0 0 0.6rem; }
+  .bgraph.over { mask-image: linear-gradient(90deg, #000 calc(100% - 3rem), transparent); }
+  .more-right { margin: 0.4rem 0 0; text-align: right; }
+  .bgraph:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .grid { display: grid; grid-template-columns: 4.5rem repeat(var(--cols), 172px); width: max-content; }
+  .gen { grid-column: 1; position: sticky; left: 0; z-index: 2; background: var(--bg); padding: 0.4rem 0.6rem 0 0;
+    font: 0.75rem var(--sans); color: var(--muted); text-align: right; }
+  .gen b { display: block; font: 400 1.1rem var(--serif); color: #5f5348; }
+  .cell { display: flex; flex-direction: column; align-items: flex-start; padding: 0 6px; padding-top: 0.4rem; position: relative; z-index: 1; }
+  .rowline { grid-column: 1 / -1; border-top: 1px dashed var(--line); }
+  .link { position: relative; height: 22px; }
+  .link i { position: absolute; display: block; }
+  .link .up { top: 0; height: 11px; border-left: 1.5px solid #9c8b72; }
+  .link .bar { top: 11px; border-top: 1.5px solid #9c8b72; }
+  .link .down { top: 11px; bottom: 0; border-left: 1.5px solid #9c8b72; }
+  .fill { flex: 1; margin-left: 79px; border-left: 1.5px solid #9c8b72; min-height: 0.4rem; }
+  .box { display: flex; flex-direction: column; width: 160px; background: var(--paper); border: 1px solid var(--line);
+    border-top: 3px solid var(--c); padding: 0.35rem 0.55rem; font-size: 0.8rem; text-align: left; }
+  .box.leaf { border-top-color: color-mix(in srgb, var(--c) 40%, #fff); }
+  .box .p { font: 400 0.95rem var(--serif); color: var(--ink); }
+  .box a.p, .box .p a { color: var(--accent); }
+  .y { color: var(--muted); font-size: 0.78rem; }
+  .sp { display: flex; flex-direction: column; color: var(--muted); font-size: 0.78rem; border-top: 1px solid var(--line); margin-top: 0.25rem; padding-top: 0.2rem; }
+  .sp a { color: var(--muted); }
+  .rec { display: inline-block; font-size: 0.72rem; background: #e7f0e8; color: #2f6338; border-radius: 4px; padding: 0 0.3rem; text-decoration: none; }
+  .rec:hover { text-decoration: underline; }
+  .box.more { border-style: dashed; border-top: 1px dashed var(--line); background: transparent; color: var(--muted); }
+  .more summary { cursor: pointer; }
+  .more ul { list-style: none; margin: 0.3rem 0 0; padding: 0; }
+  .more li { margin: 0.15rem 0; }
+  .more li span { color: var(--muted); font-size: 0.75rem; }
+
+  .blist { display: none; list-style: none; margin: 0.6rem 0 0; padding: 0; }
+  .blist li { margin: 0.35rem 0 0 calc(var(--g) * 0.8rem); padding-left: 0.5rem; border-left: 1.5px solid #9c8b72; }
+  .blist li[style*='--g:0'] { border-left: 0; padding-left: 0; }
+  .blist .box { width: auto; }
+  .blist .g { font: 600 0.72rem var(--sans); color: #fff; background: color-mix(in srgb, var(--c) 55%, #000); border-radius: 4px; padding: 0.05rem 0.35rem; margin-right: 0.2rem; vertical-align: 0.1em; }
+
+  @media (max-width: 520px) {
+    .bgraph, .more-right { display: none; }
+    .blist { display: block; }
+  }
+</style>

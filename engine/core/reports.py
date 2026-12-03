@@ -1,0 +1,319 @@
+"""Read-only reports over the engine's SQLite projection."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+from collections import defaultdict
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote
+
+from .calendars import fold_ascii
+
+
+def _rows(con: sqlite3.Connection, sql: str, args: tuple = ()) -> List[Dict[str, Any]]:
+    cursor = con.execute(sql, args)
+    names = [col[0] for col in cursor.description]
+    return [dict(zip(names, row)) for row in cursor.fetchall()]
+
+
+def _json(value: str, default: Any) -> Any:
+    try:
+        return json.loads(value or '')
+    except (ValueError, TypeError):
+        return default
+
+
+def _fold(value: Any) -> str:
+    return fold_ascii(str(value or '')).lower()
+
+
+def find_persons(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
+    q = str(query).strip()
+    people = _rows(con, 'SELECT p.*, pc.* FROM persons p LEFT JOIN person_computed pc ON pc.person_id=p.id')
+    aliases = defaultdict(list)
+    for row in _rows(con, 'SELECT legacy_id, person_id FROM person_legacy_ids'):
+        aliases[row['person_id']].append(row['legacy_id'])
+    exact = []
+    for p in people:
+        ids = [p['id'], p['slug'], p['familysearch_id']] + aliases[p['id']]
+        kekules = _json(p['all_kekules_json'], []) if p['all_kekules_json'] else []
+        if p['primary_kekule'] is not None:
+            kekules.append(p['primary_kekule'])
+        if q.isdigit():
+            ids += [str(k) for k in kekules] + [x[2:] for x in aliases[p['id']] if x.startswith('k:')]
+        if any(_fold(q) == _fold(i) for i in ids if i is not None):
+            exact.append(p)
+    if exact:
+        return exact
+    return [p for p in people if _fold(q) in _fold(p['full_name'] + ' ' + p['name_variants_json'])]
+
+
+def person_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
+    people = find_persons(con, query)
+    if len(people) > 12:
+        return [{k: p[k] for k in ('id', 'full_name', 'birth_year', 'death_year', 'primary_kekule')} for p in people]
+    conflicts = date_conflicts_report(con)
+    for p in people:
+        pid = p['id']
+        p['legacy_ids'] = [r['legacy_id'] for r in _rows(con, 'SELECT legacy_id FROM person_legacy_ids WHERE person_id=? ORDER BY legacy_id', (pid,))]
+        p['side_notes'] = _json(p['extra_json'], {}).get('side_notes', [])
+        p['parents'] = _rows(con, "SELECT p.*, r.role FROM relationships r JOIN persons p ON p.id=r.from_person_id WHERE r.kind='parent_child' AND r.status='accepted' AND r.to_person_id=?", (pid,))
+        p['relationships'] = _rows(con, "SELECT * FROM relationships WHERE status='accepted' AND (from_person_id=? OR to_person_id=?)", (pid, pid))
+        p['families'] = []
+        for rel in p['relationships']:
+            if rel['kind'] != 'couple':
+                continue
+            spouse_id = rel['to_person_id'] if rel['from_person_id'] == pid else rel['from_person_id']
+            spouses = _rows(con, 'SELECT id, full_name FROM persons WHERE id=?', (spouse_id,))
+            marriages = _rows(con, "SELECT e.*, pl.name AS place FROM events e JOIN event_participants a ON a.event_id=e.id JOIN event_participants b ON b.event_id=e.id LEFT JOIN places pl ON pl.id=e.place_id WHERE e.kind='marriage' AND e.status='accepted' AND a.person_id=? AND b.person_id=? AND a.role IN ('principal','groom','bride') AND b.role IN ('principal','groom','bride')", (pid, spouse_id))
+            children = _rows(con, "SELECT DISTINCT p.id, p.full_name FROM persons p JOIN relationships a ON a.to_person_id=p.id JOIN relationships b ON b.to_person_id=p.id WHERE a.kind='parent_child' AND b.kind='parent_child' AND a.status='accepted' AND b.status='accepted' AND a.from_person_id=? AND b.from_person_id=?", (pid, spouse_id))
+            p['families'].append({'spouse': spouses[0] if spouses else {'id': spouse_id}, 'marriages': marriages, 'children': children})
+        p['events'] = _rows(con, "SELECT e.*, ep.role FROM events e JOIN event_participants ep ON ep.event_id=e.id WHERE ep.person_id=? AND e.status='accepted' ORDER BY e.year, e.date_iso", (pid,))
+        for event in p['events']:
+            event['evidence'] = _rows(con, 'SELECT * FROM event_evidence WHERE event_id=?', (event['id'],))
+        p['records'] = _rows(con, 'SELECT DISTINCT r.* FROM records r JOIN person_records pr ON pr.record_id=r.id WHERE pr.person_id=?', (pid,))
+        for rec in p['records']:
+            rec['transcription_missing'] = not (rec['orig_text'].strip() or rec['translation_text'].strip())
+        history = _rows(con, 'SELECT l.*, lp.how, lp.role FROM search_log l JOIN search_log_persons lp ON lp.log_id=l.id WHERE lp.person_id=? ORDER BY l.log_date, l.id', (pid,))
+        p['history'] = {'confirmed': [h for h in history if h['how'] == 'id'], 'possible': [h for h in history if h['how'] == 'name']}
+        p['date_conflicts'] = [c for c in conflicts if c['person_id'] == pid]
+    return people
+
+
+def record_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
+    records = _rows(con, 'SELECT r.*, v.title AS volume_title, v.archive AS volume_archive FROM records r LEFT JOIN volumes v ON v.id=r.volume_id WHERE r.id=?', (query,))
+    if not records:
+        records = [r for r in _rows(con, 'SELECT r.*, v.title AS volume_title, v.archive AS volume_archive FROM records r LEFT JOIN volumes v ON v.id=r.volume_id') if _fold(query) in _fold(r['id'])]
+    if len(records) > 5:
+        return [{k: r[k] for k in ('id', 'title', 'date_iso')} for r in records]
+    for r in records:
+        r['transcription_missing'] = not (r['orig_text'].strip() or r['translation_text'].strip())
+        r['persons'] = _rows(con, 'SELECT DISTINCT p.id, p.full_name FROM persons p JOIN person_records pr ON pr.person_id=p.id WHERE pr.record_id=?', (r['id'],))
+        r['history'] = [l for l in _rows(con, 'SELECT * FROM search_log') if r['id'] in l['text'] or r['id'] in _json(l['record_ids_json'], [])]
+    return records
+
+
+def volume_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
+    volumes = _rows(con, 'SELECT * FROM volumes WHERE id=?', (query,))
+    if not volumes:
+        volumes = [v for v in _rows(con, 'SELECT * FROM volumes') if _fold(query) in _fold(v['id'] + ' ' + v['title'])]
+    if len(volumes) > 8:
+        return [{k: v[k] for k in ('id', 'title', 'archive')} for v in volumes]
+    logs = _rows(con, 'SELECT * FROM search_log')
+    for v in volumes:
+        records = _rows(con, 'SELECT * FROM records WHERE volume_id=?', (v['id'],))
+        def scan_key(r: Dict[str, Any]) -> tuple:
+            m = re.search(r'\d+', r['scan'])
+            return (int(m.group()) if m else float('inf'), r['scan'])
+        v['records'] = sorted(records, key=scan_key)
+        suffix = re.search(r'(\d+)$', v['id'])
+        terms = [v['id'], v['title'][:30], v['url']]
+        if suffix:
+            terms.extend(['id ' + suffix.group(1), suffix.group(1) + '/'])
+        v['history'] = []
+        for log in logs:
+            text = log['text'] + ' ' + log['result']
+            if log['volume_id'] == v['id'] or any(t and _fold(t) in _fold(text) for t in terms):
+                entry = dict(log)
+                entry['scan_ranges'] = re.findall(r'(?i)sn\.\s*\d+(?:\s*[-–—]\s*\d+)?', text)
+                entry['verification_note'] = 'Rozsah snímků je nutné ověřit v kontextu.'
+                v['history'].append(entry)
+    return volumes
+
+
+def _log_date_key(value: Any) -> str:
+    raw = str(value or '').strip()
+    m = re.fullmatch(r'(\d{4})-(\d{2})-(\d{2})', raw)
+    if m:
+        return raw
+    m = re.fullmatch(r'(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})', raw)
+    if m:
+        return f'{int(m.group(3)):04d}-{int(m.group(2)):02d}-{int(m.group(1)):02d}'
+    return raw
+
+
+def log_report(con: sqlite3.Connection, refs: Optional[List[str]] = None, last: Optional[int] = None, full: bool = False) -> List[Dict[str, Any]]:
+    logs = _rows(con, 'SELECT * FROM search_log ORDER BY log_date, id')
+    logs.sort(key=lambda log: (_log_date_key(log.get('log_date')), str(log.get('id') or '')))
+    if refs:
+        selected = []
+        sections = sorted((log for log in logs if log['id'].startswith('rlog_') and log['text'].startswith('## ') and any(not line.startswith('|') and line.strip() for line in log['text'].splitlines()[1:])), key=lambda log: log['id'])
+        section_numbers = {log['id']: index for index, log in enumerate(sections, 1)}
+        for log in logs:
+            for ref in refs:
+                match = re.fullmatch(r'§?(\d+)(?:[-–](\d+))?', ref)
+                matched = log['id'] == ref
+                if match:
+                    start, end = int(match.group(1)), int(match.group(2) or match.group(1))
+                    if ref.startswith('§'):
+                        matched = start <= section_numbers.get(log['id'], -1) <= end
+                    else:
+                        matched = any(start <= int(n) <= end for n in re.findall(r'(?m)^\|\s*(\d+)[a-z]?\s*\|', log['text']))
+                if matched:
+                    selected.append(log)
+                    break
+        logs = selected
+    else:
+        non_legacy = [log for log in logs if log.get('source_file') != 'data/log/legacy.jsonl']
+        if non_legacy:
+            logs = non_legacy
+    if last is not None:
+        logs = logs[-last:] if last > 0 else []
+    if not full:
+        for log in logs:
+            if len(log['text']) > 1200:
+                log['text'] = log['text'][:1200] + '…'
+    return logs
+
+
+def place_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
+    places = [p for p in _rows(con, 'SELECT * FROM places') if _fold(query) in _fold(' '.join([p['id'], p['name'], p['aliases_json'], p['historical_names_json']]))]
+    for p in places:
+        pid = p['id']
+        p['jurisdictions'] = _rows(con, 'SELECT * FROM place_jurisdictions WHERE place_id=?', (pid,))
+        p['address_count'] = con.execute('SELECT count(*) FROM addresses WHERE place_id=?', (pid,)).fetchone()[0]
+        p['events'] = _rows(con, 'SELECT e.*, ep.person_id, pe.full_name, pc.primary_kekule FROM events e LEFT JOIN event_participants ep ON ep.event_id=e.id LEFT JOIN persons pe ON pe.id=ep.person_id LEFT JOIN person_computed pc ON pc.person_id=pe.id WHERE e.place_id=?', (pid,))
+        p['records'] = _rows(con, 'SELECT DISTINCT r.* FROM records r JOIN event_evidence ee ON ee.record_id=r.id JOIN events e ON e.id=ee.event_id WHERE e.place_id=?', (pid,))
+    return places
+
+
+def line_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
+    row = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
+    project = _json(row[0], {}) if row else {}
+    result = []
+    for line in project.get('lineages', []):
+        if str(query) not in (str(line.get('legacy_k')), line.get('slug')):
+            continue
+        item = dict(line)
+        k = int(line['legacy_k'])
+        ancestors = []
+        for p in _rows(con, 'SELECT p.id, p.full_name, pc.* FROM persons p JOIN person_computed pc ON pc.person_id=p.id WHERE pc.is_direct_ancestor=1'):
+            ks = _json(p['all_kekules_json'], [])
+            if p['primary_kekule'] is not None:
+                ks.append(p['primary_kekule'])
+            for n in sorted(set(ks)):
+                if n >= k and n >> (n.bit_length() - k.bit_length()) == k:
+                    person = dict(p, kekule=n, generation=n.bit_length() - 1)
+                    person['record_count'] = con.execute('SELECT count(DISTINCT record_id) FROM person_records WHERE person_id=?', (p['id'],)).fetchone()[0]
+                    ancestors.append(person)
+        item['ancestors'] = sorted(ancestors, key=lambda a: a['kekule'])
+        item['branches'] = _rows(con, 'SELECT * FROM branches WHERE line_slug=?', (line['slug'],))
+        item['hypotheses'] = [h for h in project.get('hypotheses', []) if h.get('line_k') == k]
+        result.append(item)
+    return result
+
+
+def missing_report(con: sqlite3.Connection) -> Dict[str, Any]:
+    return {
+        'without_transcription': _rows(con, "SELECT id, title FROM records WHERE trim(orig_text)='' AND trim(translation_text)=''"),
+        'unlinked_records': _rows(con, 'SELECT id, title FROM records WHERE NOT EXISTS (SELECT 1 FROM person_records WHERE record_id=records.id)'),
+        'unlinked_logs': _rows(con, 'SELECT id, text FROM search_log WHERE NOT EXISTS (SELECT 1 FROM search_log_persons WHERE log_id=search_log.id)'),
+        'documented_ancestors_without_records': _rows(con, "SELECT p.id, p.full_name FROM persons p JOIN person_computed pc ON pc.person_id=p.id WHERE pc.is_direct_ancestor=1 AND pc.derived_status='doc' AND NOT EXISTS (SELECT 1 FROM person_records pr WHERE pr.person_id=p.id)"),
+    }
+
+
+def status_report(con: sqlite3.Connection) -> Dict[str, int]:
+    tables = ('persons', 'person_legacy_ids', 'relationships', 'events', 'records', 'volumes', 'places', 'addresses', 'branches', 'research_items', 'search_log', 'reasoner_findings')
+    result = {t: con.execute('SELECT count(*) FROM ' + t).fetchone()[0] for t in tables}
+    for name, condition in [('main_component', 'in_main_component=1'), ('living', 'is_living=1'), ('outside', 'in_main_component=0'), ('direct_ancestors', 'is_direct_ancestor=1')]:
+        result[name] = con.execute('SELECT count(*) FROM person_computed WHERE ' + condition).fetchone()[0]
+    return result
+
+
+def date_conflicts_report(con: sqlite3.Connection) -> List[Dict[str, Any]]:
+    rows = _rows(con, "SELECT ep.person_id, p.full_name, e.kind, e.date_iso, e.id, e.status, e.source_file FROM events e JOIN event_participants ep ON ep.event_id=e.id JOIN persons p ON p.id=ep.person_id WHERE e.kind IN ('birth','baptism','death','burial')")
+    groups = defaultdict(list)
+    for row in rows:
+        if re.fullmatch(r'\d{4}-\d{2}-\d{2}', row['date_iso'] or ''):
+            groups[(row['person_id'], 'birth' if row['kind'] in ('birth', 'baptism') else 'death')].append(row)
+    return [{'person_id': pid, 'kind': kind, 'events': events} for (pid, kind), events in groups.items() if len({e['date_iso'] for e in events}) > 1]
+
+
+_PARENT_CUE = re.compile(r'\b(?:dcera|syn|dite|daughter of|son of|tochter (?:des|der)|sohn (?:des|der)|otcem|matkou|rodici (?:byli|jsou))\b|\b(?:otec|matka|rodice|father|mother|parents?|vater|mutter)\s*:|\[(?:otec|matka|rodice|father|mother|parents|vater|mutter)\]')
+
+
+def missing_parents_report(con: sqlite3.Connection) -> List[Dict[str, Any]]:
+    people = _rows(con, "SELECT p.id, p.full_name, pc.in_main_component, (SELECT count(DISTINCT from_person_id) FROM relationships WHERE kind='parent_child' AND status='accepted' AND to_person_id=p.id) AS parent_count FROM persons p JOIN person_computed pc ON pc.person_id=p.id WHERE pc.is_living=0")
+    result = []
+    for p in people:
+        if p['parent_count'] >= 2:
+            continue
+        sources = []
+        for r in _rows(con, 'SELECT DISTINCT r.* FROM records r JOIN person_records pr ON pr.record_id=r.id WHERE pr.person_id=?', (p['id'],)):
+            best = None
+            for text in (r['orig_text'], r['translation_text'], r['summary']):
+                for part in re.split(r'[\n|]+', text or ''):
+                    excerpt = ' '.join(part.split())
+                    normalized = _fold(excerpt)
+                    for m in _PARENT_CUE.finditer(normalized):
+                        name = _fold(re.sub(r'\s*\([^)]*\)', '', p['full_name'])).strip()
+                        named = len(name.split()) >= 2 and not m.group().endswith((':', ']')) and name in normalized[max(0, m.start()-120):m.start()]
+                        if best is None or (named and not best['named_near_cue']):
+                            best = {'record_id': r['id'], 'title': r['title'], 'url': r['url'], 'excerpt': excerpt[max(0, m.start()-120):m.end()+220], 'named_near_cue': named}
+            if best:
+                sources.append(best)
+        if sources:
+            p['sources'] = sorted(sources, key=lambda s: (not s['named_near_cue'], s['record_id']))
+            p['named_near_cue'] = p['sources'][0]['named_near_cue']
+            result.append(p)
+    return sorted(result, key=lambda p: (not p['named_near_cue'], not p['in_main_component'], p['parent_count'], _fold(p['full_name']), p['id']))
+
+
+def run_readonly_sql(db_path: str, sql: str) -> Dict[str, Any]:
+    uri = 'file:' + quote(os.path.abspath(db_path).replace('\\', '/'), safe='/:') + '?mode=ro'
+    con = sqlite3.connect(uri, uri=True)
+    try:
+        con.execute('PRAGMA query_only = ON')
+        allowed = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
+        def authorize(action: int, arg1: Optional[str], arg2: Optional[str], database: Optional[str], source: Optional[str]) -> int:
+            return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
+        con.set_authorizer(authorize)
+        cursor = con.execute(sql)
+        return {'columns': [c[0] for c in cursor.description] if cursor.description else [], 'rows': cursor.fetchall()}
+    finally:
+        con.close()
+
+
+def format_report(report: Any) -> str:
+    """Format structured results for reading, retaining all evidence and caveats."""
+    labels = {'id': 'ID', 'full_name': 'Jméno', 'primary_kekule': 'Kekulé', 'birth_year': 'Rok narození',
+              'death_year': 'Rok úmrtí', 'derived_status': 'Stav doložení', 'in_main_component': 'Velká rodina',
+              'familysearch_id': 'FamilySearch', 'profile_url': 'Profil', 'legacy_ids': 'Starší identifikátory',
+              'parents': 'Rodiče', 'families': 'Rodiny', 'spouse': 'Partner', 'marriages': 'Sňatky',
+              'children': 'Děti', 'events': 'Události', 'evidence': 'Prameny', 'records': 'Zápisy',
+              'history': 'Historie bádání', 'confirmed': 'Potvrzené zmínky',
+              'possible': 'Možné zmínky (neověřená stopa)', 'side_notes': 'Poznámky SIDE',
+              'date_conflicts': 'Rozpory v datech', 'title': 'Název', 'summary': 'Shrnutí',
+              'orig_text': 'Původní přepis', 'translation_text': 'Překlad', 'volume_id': 'Svazek',
+              'volume_title': 'Název svazku', 'volume_archive': 'Archiv', 'scan': 'Snímek',
+              'text': 'Text', 'date_iso': 'Datum', 'kind': 'Druh', 'url': 'Odkaz',
+              'persons': 'Osoby', 'source_file': 'Zdroj', 'scan_ranges': 'Rozsahy snímků',
+              'verification_note': 'Poznámka k ověření', 'jurisdictions': 'Příslušnost',
+              'address_count': 'Počet adres', 'ancestors': 'Předkové', 'branches': 'Větve',
+              'hypotheses': 'Hypotézy', 'without_transcription': 'Zápisy bez přepisu',
+              'unlinked_records': 'Zápisy bez osob', 'unlinked_logs': 'Deník bez osob',
+              'documented_ancestors_without_records': 'Doložení předkové bez zápisu'}
+    def render(value: Any, indent: int = 0) -> List[str]:
+        lines = []
+        if isinstance(value, dict):
+            for key, item in value.items():
+                label = labels.get(key, key)
+                if key == 'transcription_missing' and item:
+                    lines.append(' ' * indent + '[BEZ PŘEPISU]')
+                elif key == 'transcription_missing':
+                    continue
+                elif isinstance(item, (list, dict)):
+                    lines.append(' ' * indent + label + ':')
+                    lines.extend(render(item, indent + 2))
+                elif item is not None and item != '':
+                    lines.append(' ' * indent + label + ': ' + str(item))
+        elif isinstance(value, list):
+            for item in value:
+                lines.extend(render(item, indent))
+                lines.append('')
+        else:
+            lines.append(' ' * indent + str(value))
+        return lines
+    return '\n'.join(render(report)).strip() or 'Nenalezeno.'

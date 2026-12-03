@@ -1,0 +1,97 @@
+---
+import Base from '../../layouts/Base.astro';
+import { getProjectConfig } from '../../lib/db.ts';
+import { getFamilyPage, listStaticFamilyIds } from '../../lib/views.ts';
+import { formatIsoDate, getDictionary } from '../../i18n/index.ts';
+
+export function getStaticPaths() {
+  return listStaticFamilyIds().map((id) => ({ params: { id } }));
+}
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const data = getFamilyPage(String(Astro.params.id || ''));
+if (!data) {
+  return new Response('Family not found', { status: 404 });
+}
+
+const title = [data.father?.full_name, data.mother?.full_name].filter(Boolean).join(' a ') || 'Rodina';
+const fmtYrs = (p: any) => {
+  if (!p) return '';
+  if (p.birth_year && p.death_year) return `${p.birth_year}–${p.death_year}`;
+  if (p.birth_year) return `* ${p.birth_year}`;
+  if (p.death_year) return `† ${p.death_year}`;
+  return '';
+};
+---
+<Base title={title}>
+  <div class="crumbs">
+    <a href="/velka-rodina/">Velká rodina</a>
+    <span>→</span>
+    <span>{title}</span>
+  </div>
+
+  <h1>{title}</h1>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>Otec</h3>
+      {data.father ? (
+        <p style="margin:0">
+          <a href={data.father.profile_url}><b>{data.father.full_name}</b></a>
+          {fmtYrs(data.father) && <span class="muted small"> ({fmtYrs(data.father)})</span>}
+          <br />
+          <span class={`chip st-${data.father.status}`} style="margin-top:0.35rem">{t.status[data.father.status] ?? data.father.status}</span>
+        </p>
+      ) : (
+        <p class="muted" style="margin:0">neuveden / neznámý</p>
+      )}
+    </div>
+
+    <div class="card">
+      <h3>Matka</h3>
+      {data.mother ? (
+        <p style="margin:0">
+          <a href={data.mother.profile_url}><b>{data.mother.full_name}</b></a>
+          {fmtYrs(data.mother) && <span class="muted small"> ({fmtYrs(data.mother)})</span>}
+          <br />
+          <span class={`chip st-${data.mother.status}`} style="margin-top:0.35rem">{t.status[data.mother.status] ?? data.mother.status}</span>
+        </p>
+      ) : (
+        <p class="muted" style="margin:0">neznámá</p>
+      )}
+    </div>
+  </div>
+
+  {data.marriages.length > 0 && (
+    <section>
+      <h2>Sňatek</h2>
+      <ul style="padding-left:1.2rem">
+        {data.marriages.map((m: any) => (
+          <li>
+            <b>{formatIsoDate(m.date_iso, t.locale, m.orig_date) || '—'}</b>
+            {m.place_name && <> · {m.place_name}</>}
+            {m.detail && <span class="muted small"> – {m.detail}</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )}
+
+  <section>
+    <h2>Děti ({data.children.length})</h2>
+    {data.children.length === 0 ? (
+      <p class="muted">Žádné evidované děti.</p>
+    ) : (
+      <div class="recs">
+        {data.children.map((ch: any) => (
+          <div class="rec">
+            <span class={`chip st-${ch.status}`}>{t.status[ch.status] ?? ch.status}</span>{' '}
+            <a href={ch.profile_url}><b>{ch.full_name}</b></a>
+            {fmtYrs(ch) && <span class="muted small"> ({fmtYrs(ch)})</span>}
+          </div>
+        ))}
+      </div>
+    )}
+  </section>
+</Base>

@@ -1,0 +1,134 @@
+---
+import Base from '../../layouts/Base.astro';
+import { getProjectConfig, getRecordPage, listStaticSlugs } from '../../lib/db.ts';
+import { formatIsoDate, getDictionary } from '../../i18n/index.ts';
+
+export function getStaticPaths() {
+  return listStaticSlugs().records.map((id) => ({ params: { id } }));
+}
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const data = getRecordPage(String(Astro.params.id || ''));
+if (!data) {
+  return new Response('Record not found', { status: 404 });
+}
+const r = data.record;
+const boxes: number[][] = Array.isArray(r.boxes) ? r.boxes : [];
+const fmtYrs = (p: any) => {
+  if (p.birth_year && p.death_year) return `${p.birth_year}–${p.death_year}`;
+  if (p.birth_year) return `* ${p.birth_year}`;
+  if (p.death_year) return `† ${p.death_year}`;
+  return '';
+};
+---
+<Base title={r.title}>
+  <p class="crumbs">
+    <a href="/zapisy/">Zápisy z matrik</a>
+    <span>·</span>
+    <span class="chip" style="text-transform:uppercase;font-size:0.75rem;padding:0.08rem 0.5rem">{t.eventKinds[r.kind] ?? r.kind}</span>
+  </p>
+
+  <h1>{r.title}</h1>
+  {r.summary && <p class="lead">{r.summary}</p>}
+
+  <div class="table-box">
+    <table>
+      <tbody>
+        {r.date_text && <tr><th>Datum</th><td>{r.date_text}</td></tr>}
+        {r.archive && <tr><th>Archiv</th><td>{r.archive}</td></tr>}
+        {r.volume_title && <tr><th>Svazek</th><td>{r.volume_title}</td></tr>}
+        {(r.scan || r.url) && (
+          <tr>
+            <th>Snímek</th>
+            <td>
+              {r.scan}
+              {r.url && (
+                <>
+                  {r.scan && ' – '}
+                  <a href={r.url} target="_blank" rel="noopener">
+                    otevřít na portálu {r.portal || 'archivu'}
+                  </a>
+                </>
+              )}
+            </td>
+          </tr>
+        )}
+        {data.participants.length > 0 && (
+          <tr>
+            <th>Týká se</th>
+            <td>
+              {data.participants.map((p: any, i: number) => (
+                <>
+                  {i > 0 && ', '}
+                  <a href={p.profile_url}>{p.full_name}</a>
+                  {fmtYrs(p) && <span class="muted small"> {fmtYrs(p)}</span>}
+                </>
+              ))}
+            </td>
+          </tr>
+        )}
+      </tbody>
+    </table>
+  </div>
+
+  {r.has_img && (
+    <p style="margin-top:1rem">
+      <a href={r.has_full ? `/zdroje/${r.id}.jpg` : `/img/${r.id}.jpg`} target="_blank" rel="noopener">
+        <span class="hl-wrap" style="border:1px solid var(--line);border-radius:8px">
+          <img src={`/img/${r.id}.jpg`} alt={`Výřez zápisu: ${r.title}`} />
+          {boxes.map((b: number[]) => (
+            <span
+              class="hl"
+              style={`left:${b[0] * 100}%;top:${b[1] * 100}%;width:${(b[2] - b[0]) * 100}%;height:${(b[3] - b[1]) * 100}%`}
+            ></span>
+          ))}
+        </span>
+      </a>
+      <br />
+      <span class="small muted">
+        {boxes.length > 0 ? 'Červeně je označené místo, ze kterého čteme. ' : ''}
+        {r.has_full ? 'Kliknutím otevřete výřez v plném rozlišení.' : ''}
+      </span>
+    </p>
+  )}
+
+  {(r.orig_text || r.translation_text) && (
+    <div class="transcript" style="margin-top:1.2rem">
+      <div class="tr-grid">
+        {r.orig_text && (
+          <div>
+            <h2>Přepis originálu</h2>
+            <p class="tr-orig">{r.orig_text}</p>
+          </div>
+        )}
+        {r.translation_text && (
+          <div>
+            <h2>Překlad</h2>
+            <p class="tr-cs">{r.translation_text}</p>
+          </div>
+        )}
+      </div>
+      <p class="small muted">Nejistá čtení jsou označená (?), nečitelná místa […]. Přepis si můžete ověřit na výřezu výše.</p>
+    </div>
+  )}
+
+  {data.events.length > 0 && (
+    <section>
+      <h2>{t.record.eventsHeading}</h2>
+      <ol class="timeline">
+        {data.events.map((ev: any) => (
+          <li>
+            <div class="ev-head">
+              <span class="ev-date">{formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar) || '—'}</span>
+              <b>{t.eventKinds[ev.kind] ?? ev.kind}</b>
+              {ev.place_name && <span>{ev.place_name}</span>}
+              {ev.address_url && ev.address_label && <a href={ev.address_url}>{ev.address_label}</a>}
+            </div>
+            {ev.detail && <div class="small muted">{ev.detail}</div>}
+          </li>
+        ))}
+      </ol>
+    </section>
+  )}
+</Base>

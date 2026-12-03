@@ -1,0 +1,1211 @@
+"""Unified incremental SQLite + FTS5 projection for genealogy-engine.
+
+Single derived database (pracovni/engine.sqlite) replacing both databaze.sqlite and rejstrik.sqlite.
+Automatically syncs only changed sharded files tracked in _file_manifest.
+"""
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import os
+import sqlite3
+from collections import defaultdict, deque
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+
+from .calendars import fold_ascii
+from .ontology import Ontology, load_ontology
+from .storage import CanonicalStore, read_json, read_jsonl
+from .history import name_index, name_mentions
+
+SCHEMA_VERSION = "1.3.0"
+MAX_KEKULE = 2 ** 18
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS _meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS _file_manifest (
+    path TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    sha1 TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS persons (
+    id TEXT PRIMARY KEY,
+    slug TEXT,
+    given_name TEXT NOT NULL DEFAULT '',
+    surname TEXT NOT NULL DEFAULT '',
+    maiden_surname TEXT,
+    full_name TEXT NOT NULL DEFAULT '',
+    sex TEXT NOT NULL DEFAULT 'U',
+    living_override INTEGER,
+    familysearch_id TEXT,
+    external_ids_json TEXT NOT NULL DEFAULT '{}',
+    name_variants_json TEXT NOT NULL DEFAULT '[]',
+    notes TEXT NOT NULL DEFAULT '',
+    privacy TEXT NOT NULL DEFAULT 'default',
+    extra_json TEXT NOT NULL DEFAULT '{}',
+    source_file TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS person_legacy_ids (
+    legacy_id TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL,
+    source_file TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_legacy_person ON person_legacy_ids(person_id);
+
+CREATE TABLE IF NOT EXISTS relationships (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    from_person_id TEXT NOT NULL,
+    to_person_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'accepted',
+    proof_json TEXT,
+    notes TEXT NOT NULL DEFAULT '',
+    source_file TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rel_from ON relationships(from_person_id);
+CREATE INDEX IF NOT EXISTS idx_rel_to ON relationships(to_person_id);
+CREATE INDEX IF NOT EXISTS idx_rel_kind ON relationships(kind, status);
+
+CREATE TABLE IF NOT EXISTS relationship_evidence (
+    relationship_id TEXT NOT NULL,
+    record_id TEXT,
+    confidence TEXT NOT NULL DEFAULT 'unk',
+    note TEXT NOT NULL DEFAULT '',
+    source_file TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_relev_rel ON relationship_evidence(relationship_id);
+CREATE INDEX IF NOT EXISTS idx_relev_rec ON relationship_evidence(record_id);
+
+CREATE TABLE IF NOT EXISTS events (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'accepted',
+    date_iso TEXT,
+    year INTEGER,
+    year_end INTEGER,
+    month INTEGER,
+    day INTEGER,
+    precision TEXT NOT NULL DEFAULT 'unknown',
+    orig_calendar TEXT NOT NULL DEFAULT 'gregorian',
+    orig_date TEXT NOT NULL DEFAULT '',
+    place_id TEXT,
+    address_id TEXT,
+    occupation TEXT,
+    detail TEXT NOT NULL DEFAULT '',
+    conflict_note TEXT NOT NULL DEFAULT '',
+    source_file TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_kind ON events(kind, status);
+CREATE INDEX IF NOT EXISTS idx_ev_place ON events(place_id);
+CREATE INDEX IF NOT EXISTS idx_ev_addr ON events(address_id);
+CREATE INDEX IF NOT EXISTS idx_ev_year ON events(year);
+
+CREATE TABLE IF NOT EXISTS event_participants (
+    event_id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    occupation TEXT,
+    age_text TEXT,
+    source_file TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_evp_person ON event_participants(person_id);
+CREATE INDEX IF NOT EXISTS idx_evp_event ON event_participants(event_id);
+
+CREATE TABLE IF NOT EXISTS event_evidence (
+    event_id TEXT NOT NULL,
+    record_id TEXT,
+    confidence TEXT NOT NULL DEFAULT 'unk',
+    note TEXT NOT NULL DEFAULT '',
+    source_file TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_evev_event ON event_evidence(event_id);
+CREATE INDEX IF NOT EXISTS idx_evev_rec ON event_evidence(record_id);
+
+CREATE TABLE IF NOT EXISTS records (
+    id TEXT PRIMARY KEY,
+    volume_id TEXT NOT NULL DEFAULT '',
+    scan TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'other',
+    date_iso TEXT,
+    year INTEGER,
+    date_text TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    orig_lang TEXT NOT NULL DEFAULT '',
+    orig_text TEXT NOT NULL DEFAULT '',
+    translation_text TEXT NOT NULL DEFAULT '',
+    boxes_json TEXT NOT NULL DEFAULT '[]',
+    crop_status TEXT NOT NULL DEFAULT '',
+    extraction_state TEXT NOT NULL DEFAULT 'complete',
+    diffs_json TEXT NOT NULL DEFAULT '[]',
+    source_file TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rec_vol ON records(volume_id);
+CREATE INDEX IF NOT EXISTS idx_rec_state ON records(extraction_state);
+
+CREATE TABLE IF NOT EXISTS volumes (
+    id TEXT PRIMARY KEY,
+    archive TEXT NOT NULL DEFAULT '',
+    portal TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    iiif_manifest TEXT,
+    extra_json TEXT NOT NULL DEFAULT '{}',
+    source_file TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS places (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    country TEXT NOT NULL DEFAULT '',
+    admin_code TEXT,
+    parent_place_id TEXT,
+    lat REAL,
+    lon REAL,
+    aliases_json TEXT NOT NULL DEFAULT '[]',
+    historical_names_json TEXT NOT NULL DEFAULT '[]',
+    maps_json TEXT NOT NULL DEFAULT '[]',
+    extra_json TEXT NOT NULL DEFAULT '{}',
+    source_file TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS place_jurisdictions (
+    place_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    from_year INTEGER,
+    to_year INTEGER,
+    volume_ids_json TEXT NOT NULL DEFAULT '[]',
+    source_file TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pj_place ON place_jurisdictions(place_id);
+
+CREATE TABLE IF NOT EXISTS addresses (
+    id TEXT PRIMARY KEY,
+    place_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'house_number',
+    label TEXT NOT NULL DEFAULT '',
+    house_number TEXT,
+    lat REAL,
+    lon REAL,
+    precision TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    history_json TEXT NOT NULL DEFAULT '[]',
+    images_json TEXT NOT NULL DEFAULT '[]',
+    note TEXT NOT NULL DEFAULT '',
+    extra_json TEXT NOT NULL DEFAULT '{}',
+    source_file TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_addr_place ON addresses(place_id);
+
+CREATE TABLE IF NOT EXISTS branches (
+    id TEXT PRIMARY KEY,
+    line_slug TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    name TEXT NOT NULL,
+    founder_ids_json TEXT NOT NULL DEFAULT '[]',
+    relation_type TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    extra_json TEXT NOT NULL DEFAULT '{}',
+    source_file TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS exceptions (
+    id TEXT PRIMARY KEY,
+    rule_id TEXT NOT NULL,
+    entity_ids_json TEXT NOT NULL DEFAULT '[]',
+    record_id TEXT,
+    reason TEXT NOT NULL DEFAULT '',
+    approved_at TEXT NOT NULL DEFAULT '',
+    source_file TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS research_sources (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    internal_json TEXT NOT NULL DEFAULT '{}',
+    source_file TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS research_items (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    public_title TEXT,
+    status TEXT NOT NULL DEFAULT '',
+    reason TEXT,
+    next_step TEXT,
+    public_flag INTEGER NOT NULL DEFAULT 0,
+    extra_json TEXT NOT NULL DEFAULT '{}',
+    source_file TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS research_item_persons (
+    item_id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    source_file TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS research_requests (
+    id TEXT PRIMARY KEY,
+    source_id TEXT,
+    status TEXT NOT NULL DEFAULT '',
+    extra_json TEXT NOT NULL DEFAULT '{}',
+    source_file TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS research_events (
+    id TEXT PRIMARY KEY,
+    event_date TEXT,
+    recorded_at TEXT,
+    kind TEXT NOT NULL DEFAULT '',
+    source_id TEXT,
+    request_id TEXT,
+    text TEXT NOT NULL DEFAULT '',
+    public_text TEXT,
+    item_ids_json TEXT NOT NULL DEFAULT '[]',
+    source_file TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS search_log (
+    id TEXT PRIMARY KEY,
+    log_date TEXT NOT NULL DEFAULT '',
+    volume_id TEXT,
+    scans TEXT NOT NULL DEFAULT '',
+    result TEXT NOT NULL DEFAULT '',
+    person_ids_json TEXT NOT NULL DEFAULT '[]',
+    record_ids_json TEXT NOT NULL DEFAULT '[]',
+    text TEXT NOT NULL DEFAULT '',
+    outcome TEXT NOT NULL DEFAULT '',
+    same_attempt TEXT,
+    persons_json TEXT NOT NULL DEFAULT '[]',
+    matches_complete INTEGER NOT NULL DEFAULT 0,
+    source_file TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_slog_vol ON search_log(volume_id);
+CREATE TABLE IF NOT EXISTS search_log_persons (
+    log_id TEXT NOT NULL, person_id TEXT NOT NULL, role TEXT NOT NULL, how TEXT NOT NULL,
+    source_file TEXT NOT NULL, PRIMARY KEY (log_id, person_id, role, how)
+);
+CREATE INDEX IF NOT EXISTS idx_slog_person ON search_log_persons(person_id, log_id);
+CREATE INDEX IF NOT EXISTS idx_slog_attempt ON search_log(same_attempt);
+
+CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY,
+    caption TEXT NOT NULL DEFAULT '',
+    person_ids_json TEXT NOT NULL DEFAULT '[]',
+    source_file TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS document_persons (
+    document_id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    source_file TEXT NOT NULL,
+    PRIMARY KEY (document_id, person_id)
+);
+CREATE INDEX IF NOT EXISTS idx_docp_person ON document_persons(person_id);
+
+CREATE TABLE IF NOT EXISTS legacy_record_links (
+    person_id TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT '',
+    source_file TEXT NOT NULL,
+    PRIMARY KEY (person_id, record_id, origin)
+);
+CREATE INDEX IF NOT EXISTS idx_lrl_person ON legacy_record_links(person_id);
+CREATE INDEX IF NOT EXISTS idx_lrl_rec ON legacy_record_links(record_id);
+
+CREATE TABLE IF NOT EXISTS stories (
+    path TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '',
+    source_file TEXT NOT NULL
+);
+
+-- Materialized derived tables
+CREATE TABLE IF NOT EXISTS person_computed (
+    person_id TEXT PRIMARY KEY,
+    in_main_component INTEGER NOT NULL DEFAULT 0,
+    is_direct_ancestor INTEGER NOT NULL DEFAULT 0,
+    primary_kekule INTEGER,
+    all_kekules_json TEXT NOT NULL DEFAULT '[]',
+    blood_relation TEXT NOT NULL DEFAULT '',
+    is_blood INTEGER NOT NULL DEFAULT 0,
+    is_living INTEGER NOT NULL DEFAULT 0,
+    derived_status TEXT NOT NULL DEFAULT 'unk',
+    birth_year INTEGER,
+    birth_date TEXT,
+    birth_place_id TEXT,
+    death_year INTEGER,
+    death_date TEXT,
+    death_place_id TEXT,
+    est_birth_min INTEGER,
+    est_birth_max INTEGER,
+    est_death_min INTEGER,
+    est_death_max INTEGER,
+    has_conflict INTEGER NOT NULL DEFAULT 0,
+    profile_url TEXT
+);
+
+CREATE TABLE IF NOT EXISTS person_records (
+    person_id TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    via TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT '',
+    confidence TEXT NOT NULL DEFAULT 'unk',
+    PRIMARY KEY (person_id, record_id, via, role)
+);
+CREATE INDEX IF NOT EXISTS idx_pr_rec ON person_records(record_id);
+
+CREATE TABLE IF NOT EXISTS address_events (
+    address_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    year INTEGER,
+    kind TEXT NOT NULL,
+    PRIMARY KEY (address_id, event_id)
+);
+
+CREATE TABLE IF NOT EXISTS reasoner_findings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    severity TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    entity_ids_json TEXT NOT NULL DEFAULT '[]',
+    message TEXT NOT NULL,
+    explanation_chain_json TEXT NOT NULL DEFAULT '[]',
+    exception_id TEXT
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
+    entity_type UNINDEXED,
+    entity_id UNINDEXED,
+    source_file UNINDEXED,
+    title,
+    body,
+    tokenize='unicode61'
+);
+"""
+
+
+def _sha1_file(path: str) -> str:
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def default_db_path(root: str) -> str:
+    env = os.environ.get("GENEALOGY_ENGINE_DB")
+    if env:
+        return env
+    return os.path.join(os.path.abspath(root), "pracovni", "engine.sqlite")
+
+
+def connect_db(db_path: str, read_only: bool = False) -> sqlite3.Connection:
+    if read_only:
+        uri = "file:" + db_path.replace("\\", "/") + "?mode=ro"
+        con = sqlite3.connect(uri, uri=True, timeout=5.0)
+    else:
+        os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+        con = sqlite3.connect(db_path, timeout=10.0)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("PRAGMA synchronous=NORMAL")
+    con.execute("PRAGMA busy_timeout=5000")
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def _init_schema(con: sqlite3.Connection) -> None:
+    con.executescript(SCHEMA_SQL)
+    con.execute(
+        "INSERT OR REPLACE INTO _meta(key, value) VALUES ('schema_version', ?)",
+        (SCHEMA_VERSION,),
+    )
+
+
+def _needs_full_rebuild(con: sqlite3.Connection) -> bool:
+    try:
+        row = con.execute("SELECT value FROM _meta WHERE key='schema_version'").fetchone()
+        return (row is None) or (row[0] != SCHEMA_VERSION)
+    except sqlite3.OperationalError:
+        return True
+
+
+def _delete_for_file(con: sqlite3.Connection, rel_path: str, kind: str) -> None:
+    tables_by_kind = {
+        "persons": ("persons", "person_legacy_ids"),
+        "relationships": ("relationships", "relationship_evidence"),
+        "events": ("events", "event_participants", "event_evidence"),
+        "records": ("records",),
+        "volumes": ("volumes",),
+        "places": ("places", "place_jurisdictions"),
+        "addresses": ("addresses",),
+        "branches": ("branches",),
+        "exceptions": ("exceptions",),
+        "documents": ("documents", "document_persons"),
+        "record_links": ("legacy_record_links",),
+        "research": ("research_sources", "research_items", "research_item_persons", "research_requests", "research_events"),
+        "log": ("search_log_persons", "search_log"),
+        "story": ("stories",),
+    }
+    for tbl in tables_by_kind.get(kind, ()):
+        con.execute(f"DELETE FROM {tbl} WHERE source_file = ?", (rel_path,))
+    con.execute("DELETE FROM search_fts WHERE source_file = ?", (rel_path,))
+
+
+def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, kind: str) -> None:
+    if kind == "project":
+        cfg = read_json(abs_path, {})
+        con.execute(
+            "INSERT OR REPLACE INTO _meta(key, value) VALUES ('project_json', ?)",
+            (json.dumps(cfg, ensure_ascii=False),),
+        )
+        return
+
+    if kind == "persons":
+        data = read_json(abs_path, {})
+        for pid, p in data.items():
+            given = p.get("given_name", "") or ""
+            surname = p.get("surname", "") or ""
+            full_name = p.get("full_name") or f"{given} {surname}".strip()
+            ext = p.get("external_ids") or {}
+            fs_id = ext.get("familysearch")
+            lov = p.get("living_override")
+            lov_int = None if lov is None else (1 if lov else 0)
+            variants = p.get("name_variants") or []
+            notes = p.get("notes") or ""
+            p_extra = {
+                k: val for k, val in p.items()
+                if k not in (
+                    "id", "legacy_ids", "slug", "given_name", "surname", "maiden_surname",
+                    "full_name", "sex", "living_override", "external_ids", "name_variants",
+                    "notes", "privacy",
+                )
+            }
+            con.execute(
+                """INSERT OR REPLACE INTO persons(
+                    id, slug, given_name, surname, maiden_surname, full_name, sex,
+                    living_override, familysearch_id, external_ids_json, name_variants_json,
+                    notes, privacy, extra_json, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    pid, p.get("slug"), given, surname, p.get("maiden_surname"), full_name,
+                    p.get("sex") or "U", lov_int, fs_id,
+                    json.dumps(ext, ensure_ascii=False),
+                    json.dumps(variants, ensure_ascii=False),
+                    notes, p.get("privacy") or "default",
+                    json.dumps(p_extra, ensure_ascii=False), rel_path,
+                ),
+            )
+            for leg in p.get("legacy_ids") or []:
+                con.execute(
+                    "INSERT OR REPLACE INTO person_legacy_ids(legacy_id, person_id, source_file) VALUES (?,?,?)",
+                    (str(leg), pid, rel_path),
+                )
+            var_text = " ".join(v.get("name", "") if isinstance(v, dict) else str(v) for v in variants)
+            con.execute(
+                "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
+                ("person", pid, rel_path, fold_ascii(full_name), fold_ascii(f"{full_name} {var_text} {notes} {fs_id or ''}")),
+            )
+        return
+
+    if kind == "relationships":
+        data = read_json(abs_path, {})
+        for rid, r in data.items():
+            con.execute(
+                """INSERT OR REPLACE INTO relationships(
+                    id, kind, from_person_id, to_person_id, role, status, proof_json, notes, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?)""",
+                (
+                    rid, r.get("kind", "parent_child"), r["from_person_id"], r["to_person_id"],
+                    r.get("role", ""), r.get("status", "accepted"),
+                    json.dumps(r["proof"], ensure_ascii=False) if r.get("proof") else None,
+                    r.get("notes") or "", rel_path,
+                ),
+            )
+            for ev in r.get("evidence") or []:
+                con.execute(
+                    """INSERT INTO relationship_evidence(
+                        relationship_id, record_id, confidence, note, source_file
+                    ) VALUES (?,?,?,?,?)""",
+                    (rid, ev.get("record_id"), ev.get("confidence", "unk"), ev.get("note") or "", rel_path),
+                )
+        return
+
+    if kind == "events":
+        data = read_json(abs_path, {})
+        for eid, ev in data.items():
+            d = ev.get("date") or {}
+            con.execute(
+                """INSERT OR REPLACE INTO events(
+                    id, kind, status, date_iso, year, year_end, month, day, precision,
+                    orig_calendar, orig_date, place_id, address_id, occupation, detail, conflict_note, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    eid, ev.get("kind", "other"), ev.get("status", "accepted"),
+                    d.get("iso"), d.get("year"), d.get("year_end"), d.get("month"), d.get("day"),
+                    d.get("precision", "unknown"), d.get("orig_calendar", "gregorian"),
+                    d.get("orig_text") or "", ev.get("place_id"), ev.get("address_id"),
+                    ev.get("occupation"), ev.get("detail") or "", ev.get("conflict_note") or "", rel_path,
+                ),
+            )
+            for part in ev.get("participants") or []:
+                con.execute(
+                    """INSERT INTO event_participants(
+                        event_id, person_id, role, occupation, age_text, source_file
+                    ) VALUES (?,?,?,?,?,?)""",
+                    (eid, part["person_id"], part.get("role", "principal"),
+                     part.get("occupation"), part.get("age_text"), rel_path),
+                )
+            for src in ev.get("evidence") or []:
+                con.execute(
+                    """INSERT INTO event_evidence(
+                        event_id, record_id, confidence, note, source_file
+                    ) VALUES (?,?,?,?,?)""",
+                    (eid, src.get("record_id"), src.get("confidence", "unk"), src.get("note") or "", rel_path),
+                )
+        return
+
+    if kind == "records":
+        data = read_json(abs_path, {})
+        for rec_id, rec in data.items():
+            d = rec.get("date") or {}
+            tr = rec.get("transcription") or {}
+            title = rec.get("title") or rec_id
+            summary = rec.get("summary") or ""
+            orig_t = tr.get("orig") or ""
+            trans_t = tr.get("translation") or ""
+            con.execute(
+                """INSERT OR REPLACE INTO records(
+                    id, volume_id, scan, kind, date_iso, year, date_text, title, summary, url,
+                    orig_lang, orig_text, translation_text, boxes_json, crop_status,
+                    extraction_state, diffs_json, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    rec_id, rec.get("volume_id") or "", str(rec.get("scan") or ""),
+                    rec.get("kind") or "other", d.get("iso"), d.get("year"),
+                    d.get("orig_text") or "", title, summary, rec.get("url") or "",
+                    tr.get("orig_lang") or "", orig_t, trans_t,
+                    json.dumps(rec.get("boxes") or [], ensure_ascii=False),
+                    rec.get("crop_status") or "",
+                    rec.get("extraction_state") or "complete",
+                    json.dumps(rec.get("diffs") or [], ensure_ascii=False),
+                    rel_path,
+                ),
+            )
+            con.execute(
+                "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
+                ("record", rec_id, rel_path, fold_ascii(title),
+                 fold_ascii(f"{rec_id} {title} {summary} {trans_t} {orig_t}")),
+            )
+        return
+
+    if kind == "volumes":
+        data = read_json(abs_path, {})
+        for vid, v in data.items():
+            extra = {k: val for k, val in v.items() if k not in ("archive", "portal", "title", "description", "url", "iiif_manifest")}
+            con.execute(
+                """INSERT OR REPLACE INTO volumes(
+                    id, archive, portal, title, description, url, iiif_manifest, extra_json, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?)""",
+                (
+                    vid, v.get("archive") or "", v.get("portal") or "", v.get("title") or vid,
+                    v.get("description") or "", v.get("url") or "", v.get("iiif_manifest"),
+                    json.dumps(extra, ensure_ascii=False), rel_path,
+                ),
+            )
+        return
+
+    if kind == "places":
+        data = read_json(abs_path, {})
+        for pl_id, pl in data.items():
+            extra = {k: val for k, val in pl.items() if k not in (
+                "name", "country", "admin_code", "parent_place_id", "lat", "lon",
+                "aliases", "historical_names", "jurisdictions", "maps"
+            )}
+            con.execute(
+                """INSERT OR REPLACE INTO places(
+                    id, name, country, admin_code, parent_place_id, lat, lon,
+                    aliases_json, historical_names_json, maps_json, extra_json, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    pl_id, pl.get("name") or pl_id, pl.get("country") or "",
+                    pl.get("admin_code"), pl.get("parent_place_id"), pl.get("lat"), pl.get("lon"),
+                    json.dumps(pl.get("aliases") or [], ensure_ascii=False),
+                    json.dumps(pl.get("historical_names") or [], ensure_ascii=False),
+                    json.dumps(pl.get("maps") or [], ensure_ascii=False),
+                    json.dumps(extra, ensure_ascii=False), rel_path,
+                ),
+            )
+            for jur in pl.get("jurisdictions") or []:
+                con.execute(
+                    """INSERT INTO place_jurisdictions(
+                        place_id, kind, name, from_year, to_year, volume_ids_json, source_file
+                    ) VALUES (?,?,?,?,?,?,?)""",
+                    (
+                        pl_id, jur.get("kind") or "parish", jur.get("name") or "",
+                        jur.get("from_year"), jur.get("to_year"),
+                        json.dumps(jur.get("volume_ids") or [], ensure_ascii=False),
+                        rel_path,
+                    ),
+                )
+        return
+
+    if kind == "addresses":
+        data = read_json(abs_path, {})
+        for aid, a in data.items():
+            a_extra = {
+                k: val for k, val in a.items()
+                if k not in (
+                    "place_id", "kind", "label", "house_number", "lat", "lon",
+                    "precision", "source", "history", "images", "note",
+                )
+            }
+            con.execute(
+                """INSERT OR REPLACE INTO addresses(
+                    id, place_id, kind, label, house_number, lat, lon, precision, source,
+                    history_json, images_json, note, extra_json, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    aid, a.get("place_id") or "", a.get("kind") or "house_number",
+                    a.get("label") or "", a.get("house_number"), a.get("lat"), a.get("lon"),
+                    a.get("precision") or "", a.get("source") or "",
+                    json.dumps(a.get("history") or [], ensure_ascii=False),
+                    json.dumps(a.get("images") or [], ensure_ascii=False),
+                    a.get("note") or "", json.dumps(a_extra, ensure_ascii=False), rel_path,
+                ),
+            )
+        return
+
+    if kind == "branches":
+        data = read_json(abs_path, {})
+        for bid, b in data.items():
+            con.execute(
+                """INSERT OR REPLACE INTO branches(
+                    id, line_slug, slug, name, founder_ids_json, relation_type, description, extra_json, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?)""",
+                (
+                    bid, b.get("line_slug") or "", b.get("slug") or bid, b.get("name") or bid,
+                    json.dumps(b.get("founder_ids") or [], ensure_ascii=False),
+                    b.get("relation_type") or "", b.get("description") or "",
+                    json.dumps(b.get("extra") or {}, ensure_ascii=False), rel_path,
+                ),
+            )
+        return
+
+    if kind == "exceptions":
+        data = read_json(abs_path, [])
+        items = data.values() if isinstance(data, dict) else data
+        for ex in items:
+            con.execute(
+                """INSERT OR REPLACE INTO exceptions(
+                    id, rule_id, entity_ids_json, record_id, reason, approved_at, source_file
+                ) VALUES (?,?,?,?,?,?,?)""",
+                (
+                    ex["id"], ex["rule_id"],
+                    json.dumps(sorted(ex.get("entity_ids") or []), ensure_ascii=False),
+                    ex.get("record_id"), ex.get("reason") or "", ex.get("approved_at") or "",
+                    rel_path,
+                ),
+            )
+        return
+
+    if kind == "documents":
+        data = read_json(abs_path, [])
+        items = data.values() if isinstance(data, dict) else data
+        for doc in items:
+            did = doc["id"]
+            pids = doc.get("person_ids") or []
+            con.execute(
+                "INSERT OR REPLACE INTO documents(id, caption, person_ids_json, source_file) VALUES (?,?,?,?)",
+                (did, doc.get("caption") or "", json.dumps(pids, ensure_ascii=False), rel_path),
+            )
+            for pid in pids:
+                con.execute(
+                    "INSERT OR IGNORE INTO document_persons(document_id, person_id, source_file) VALUES (?,?,?)",
+                    (did, pid, rel_path),
+                )
+        return
+
+    if kind == "record_links":
+        data = read_json(abs_path, [])
+        for row in data:
+            con.execute(
+                "INSERT OR IGNORE INTO legacy_record_links(person_id, record_id, origin, source_file) VALUES (?,?,?,?)",
+                (row["person_id"], row["record_id"], row.get("origin") or "", rel_path),
+            )
+        return
+
+    if kind == "log":
+        for row in read_jsonl(abs_path):
+            lid = row["id"]
+            text = row.get("text") or ""
+            con.execute(
+                """INSERT OR REPLACE INTO search_log(
+                    id, log_date, volume_id, scans, result, person_ids_json, record_ids_json, text,
+                    outcome, same_attempt, persons_json, matches_complete, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    lid, row.get("date") or "", row.get("volume_id"),
+                    row.get("scans") or "", row.get("result") or "",
+                    json.dumps(row.get("person_ids") or [], ensure_ascii=False),
+                    json.dumps(row.get("record_ids") or [], ensure_ascii=False),
+                    text, row.get("outcome") or "", row.get("same_attempt"),
+                    json.dumps(row.get("persons") or [], ensure_ascii=False),
+                    int(bool(row.get("matches_complete"))), rel_path,
+                ),
+            )
+            con.execute(
+                "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
+                ("log", lid, rel_path, fold_ascii(f"{row.get('date', '')} {row.get('volume_id') or ''}"),
+                 fold_ascii(text)),
+            )
+        return
+
+    if kind == "research":
+        base = os.path.basename(abs_path)
+        if base == "sources.json":
+            data = read_json(abs_path, {})
+            rows = data.values() if isinstance(data, dict) else data
+            for s in rows:
+                con.execute(
+                    "INSERT OR REPLACE INTO research_sources(id, name, kind, url, internal_json, source_file) VALUES (?,?,?,?,?,?)",
+                    (s["id"], s.get("name") or s["id"], s.get("kind") or "", s.get("url") or "",
+                     json.dumps(s.get("internal") or {}, ensure_ascii=False), rel_path),
+                )
+        elif base == "items.json":
+            data = read_json(abs_path, {})
+            rows = data.values() if isinstance(data, dict) else data
+            for it in rows:
+                con.execute(
+                    """INSERT OR REPLACE INTO research_items(
+                        id, title, public_title, status, reason, next_step, public_flag, extra_json, source_file
+                    ) VALUES (?,?,?,?,?,?,?,?,?)""",
+                    (
+                        it["id"], it.get("title") or it["id"], it.get("public_title"),
+                        it.get("status") or "", it.get("reason"), it.get("next_step"),
+                        1 if it.get("public") else 0,
+                        json.dumps(it.get("extra") or {}, ensure_ascii=False), rel_path,
+                    ),
+                )
+                for pid in it.get("person_ids") or []:
+                    con.execute(
+                        "INSERT INTO research_item_persons(item_id, person_id, source_file) VALUES (?,?,?)",
+                        (it["id"], pid, rel_path),
+                    )
+                con.execute(
+                    "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
+                    ("research", it["id"], rel_path, fold_ascii(it.get("title") or ""),
+                     fold_ascii(f"{it.get('title', '')} {it.get('next_step') or ''}")),
+                )
+        elif base == "requests.json":
+            data = read_json(abs_path, {})
+            rows = data.values() if isinstance(data, dict) else data
+            for rq in rows:
+                con.execute(
+                    "INSERT OR REPLACE INTO research_requests(id, source_id, status, extra_json, source_file) VALUES (?,?,?,?,?)",
+                    (rq["id"], rq.get("source_id"), rq.get("status") or "",
+                     json.dumps(rq, ensure_ascii=False), rel_path),
+                )
+        elif base == "events.jsonl":
+            from .research import latest_events
+            for ev in latest_events(read_jsonl(abs_path)):
+                con.execute(
+                    """INSERT OR REPLACE INTO research_events(
+                        id, event_date, recorded_at, kind, source_id, request_id, text, public_text, item_ids_json, source_file
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        ev["id"], ev.get("date"), ev.get("recorded_at"), ev.get("kind") or "",
+                        ev.get("source_id"), ev.get("request_id"), ev.get("text") or "",
+                        ev.get("public_text"), json.dumps(ev.get("item_ids") or [], ensure_ascii=False),
+                        rel_path,
+                    ),
+                )
+        return
+
+    if kind == "story":
+        with open(abs_path, encoding="utf-8-sig", errors="replace") as f:
+            body = f.read()
+        title = os.path.splitext(os.path.basename(abs_path))[0]
+        for line in body.splitlines()[:20]:
+            if line.startswith("# "):
+                title = line[2:].strip()
+                break
+        con.execute(
+            "INSERT OR REPLACE INTO stories(path, title, body, source_file) VALUES (?,?,?,?)",
+            (rel_path, title, body, rel_path),
+        )
+        con.execute(
+            "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
+            ("story", rel_path, rel_path, fold_ascii(title), fold_ascii(body)),
+        )
+
+
+def _best_confidence(confs: Iterable[str], ont: Ontology) -> str:
+    best = "unk"
+    for c in confs:
+        if ont.confidence_better(c, best):
+            best = c
+    return best
+
+
+def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
+    """Recompute person_computed, person_records, and address_events in one fast pass."""
+    proj_row = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
+    proj = json.loads(proj_row[0]) if proj_row else {}
+    root_id = proj.get("root_person_id")
+    url_pol = proj.get("url_policy") or {}
+    anc_prefix = url_pol.get("ancestor_prefix", "/osoba/")
+    rel_prefix = url_pol.get("relative_prefix", "/pribuzny/")
+    presumed_dead_years = int((proj.get("living_policy") or {}).get("presumed_dead_after_years", 100))
+    today_year = datetime.date.today().year
+
+    # 1. Rebuild person_records & address_events via SQL
+    con.execute("DELETE FROM person_records")
+    con.execute("""
+        INSERT OR IGNORE INTO person_records(person_id, record_id, via, role, confidence)
+        SELECT ep.person_id, ee.record_id, 'event', ep.role, ee.confidence
+        FROM event_participants ep
+        JOIN event_evidence ee ON ee.event_id = ep.event_id
+        WHERE ee.record_id IS NOT NULL AND ee.record_id <> ''
+    """)
+    con.execute("""
+        INSERT OR IGNORE INTO person_records(person_id, record_id, via, role, confidence)
+        SELECT r.to_person_id, re.record_id, 'relationship', r.role, re.confidence
+        FROM relationships r
+        JOIN relationship_evidence re ON re.relationship_id = r.id
+        WHERE re.record_id IS NOT NULL AND re.record_id <> ''
+    """)
+    con.execute("""
+        INSERT OR IGNORE INTO person_records(person_id, record_id, via, role, confidence)
+        SELECT r.from_person_id, re.record_id, 'relationship', r.role, re.confidence
+        FROM relationships r
+        JOIN relationship_evidence re ON re.relationship_id = r.id
+        WHERE re.record_id IS NOT NULL AND re.record_id <> ''
+    """)
+    con.execute("""
+        INSERT OR IGNORE INTO person_records(person_id, record_id, via, role, confidence)
+        SELECT person_id, record_id, 'legacy', 'mentioned', 'doc'
+        FROM legacy_record_links
+        WHERE record_id IS NOT NULL AND record_id <> ''
+    """)
+
+    con.execute("DELETE FROM address_events")
+    con.execute("""
+        INSERT OR IGNORE INTO address_events(address_id, event_id, year, kind)
+        SELECT address_id, id, year, kind
+        FROM events
+        WHERE address_id IS NOT NULL AND address_id <> '' AND status <> 'superseded'
+    """)
+
+    # 2. Load graph for Kekule, connected component, living, and primary vitals
+    persons: Dict[str, Dict[str, Any]] = {}
+    for row in con.execute("SELECT id, slug, sex, living_override FROM persons"):
+        persons[row["id"]] = dict(row)
+
+    parents_by_child: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
+    children_by_parent: Dict[str, List[str]] = defaultdict(list)
+    spouses: Dict[str, Set[str]] = defaultdict(set)
+    rel_confs_by_person: Dict[str, List[str]] = defaultdict(list)
+
+    rel_confs: Dict[str, List[str]] = defaultdict(list)
+    for row in con.execute("SELECT relationship_id, confidence FROM relationship_evidence"):
+        rel_confs[row["relationship_id"]].append(row["confidence"])
+
+    for row in con.execute(
+        "SELECT id, kind, from_person_id, to_person_id, role FROM relationships WHERE status='accepted'"
+    ):
+        rid, kind, a, b, role = row["id"], row["kind"], row["from_person_id"], row["to_person_id"], row["role"]
+        if a not in persons or b not in persons:
+            continue
+        confs = rel_confs.get(rid, ["unk"])
+        rel_confs_by_person[a].extend(confs)
+        rel_confs_by_person[b].extend(confs)
+        if kind == "parent_child":
+            parents_by_child[b].append((a, role))
+            children_by_parent[a].append(b)
+        elif kind == "couple":
+            spouses[a].add(b)
+            spouses[b].add(a)
+
+    # Connected component from root_id (Velka rodina)
+    in_main: Set[str] = set()
+    if root_id and root_id in persons:
+        q = deque([root_id])
+        in_main.add(root_id)
+        while q:
+            cur = q.popleft()
+            nbrs = [p for p, _ in parents_by_child.get(cur, [])] + children_by_parent.get(cur, []) + list(spouses.get(cur, ()))
+            for nb in nbrs:
+                if nb not in in_main:
+                    in_main.add(nb)
+                    q.append(nb)
+
+    # All Kekule numbers (implex aware)
+    kekules: Dict[str, Set[int]] = defaultdict(set)
+    if root_id and root_id in persons:
+        stack = [(root_id, 1)]
+        while stack:
+            cur, k = stack.pop()
+            if k in kekules[cur] or k > MAX_KEKULE:
+                continue
+            kekules[cur].add(k)
+            for p_id, role in parents_by_child.get(cur, []):
+                if role in ("adoptive_father", "adoptive_mother"):
+                    continue
+                is_mom = role == "mother" or (role != "father" and persons[p_id]["sex"] == "F")
+                nk = 2 * k + 1 if is_mom else 2 * k
+                stack.append((p_id, nk))
+
+    # Blood relatives (ancestors of root + all descendants of any ancestor)
+    blood_set: Set[str] = set(kekules.keys())
+    if blood_set:
+        q = deque(blood_set)
+        while q:
+            cur = q.popleft()
+            for ch in children_by_parent.get(cur, []):
+                if ch not in blood_set:
+                    blood_set.add(ch)
+                    q.append(ch)
+
+    # Vital events per person + confidence resolution (doc > prob > fam > mh)
+    ev_confs: Dict[str, str] = {}
+    ev_conf_lists: Dict[str, List[str]] = defaultdict(list)
+    for row in con.execute("SELECT event_id, confidence FROM event_evidence"):
+        ev_conf_lists[row["event_id"]].append(row["confidence"])
+    for eid, clist in ev_conf_lists.items():
+        ev_confs[eid] = _best_confidence(clist, ont)
+
+    vitals: Dict[str, Dict[str, List[Dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+    all_ev_confs_by_person: Dict[str, List[str]] = defaultdict(list)
+    has_death_event: Set[str] = set()
+
+    for row in con.execute("""
+        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.precision, e.place_id, ep.person_id, ep.role
+        FROM events e
+        JOIN event_participants ep ON ep.event_id = e.id
+        WHERE e.status <> 'superseded'
+    """):
+        pid = row["person_id"]
+        conf = ev_confs.get(row["id"], "unk")
+        all_ev_confs_by_person[pid].append(conf)
+        if row["role"] == "principal" and row["kind"] in ("birth", "baptism", "death", "burial"):
+            bucket = "birth" if row["kind"] in ("birth", "baptism") else "death"
+            if bucket == "death":
+                has_death_event.add(pid)
+            vitals[pid][bucket].append({
+                "kind": row["kind"],
+                "status": row["status"],
+                "date_iso": row["date_iso"],
+                "year": row["year"],
+                "place_id": row["place_id"],
+                "conf": conf,
+                "rank": ont.confidence_rank.get(conf, 99),
+                "kind_pref": 0 if row["kind"] in ("birth", "death") else 1,
+                # "před 1740" or "asi 1773" must not win over an exact date of the same confidence
+                "vague": 0 if row["precision"] in ("exact", "month", "year") else 1,
+            })
+
+    def pick_vital(items: List[Dict[str, Any]]) -> Tuple[Optional[int], Optional[str], Optional[str], bool]:
+        if not items:
+            return None, None, None, False
+        accepted = [x for x in items if x["status"] == "accepted"]
+        pool = accepted or items
+        pool.sort(key=lambda x: (x["rank"], x["vague"], x["kind_pref"], 0 if x["date_iso"] else 1))
+        top = pool[0]
+        # Conflict only within the SAME event kind (birth vs birth, death vs death — never birth vs baptism!)
+        top_dates = {
+            x["date_iso"]
+            for x in pool
+            if x["rank"] == top["rank"] and x["kind"] == top["kind"] and x["date_iso"] and len(x["date_iso"]) == 10
+        }
+        conflict = any(x["status"] == "disputed" for x in items) or len(top_dates) > 1
+        return top["year"], top["date_iso"], top["place_id"], conflict
+
+    con.execute("DELETE FROM person_computed")
+    rows_to_insert = []
+    for pid, p in persons.items():
+        b_yr, b_iso, b_pl, b_conf = pick_vital(vitals[pid]["birth"])
+        d_yr, d_iso, d_pl, d_conf = pick_vital(vitals[pid]["death"])
+        ks = sorted(kekules.get(pid, ()))
+        primary_k = ks[0] if ks else None
+        is_anc = 1 if primary_k is not None else 0
+
+        # Unified living rule
+        if p["living_override"] is not None:
+            living = bool(p["living_override"])
+        elif pid in has_death_event or d_yr is not None:
+            living = False
+        elif b_yr is not None:
+            living = b_yr > (today_year - presumed_dead_years)
+        else:
+            living = False
+
+        all_confs = all_ev_confs_by_person.get(pid, []) + rel_confs_by_person.get(pid, [])
+        d_status = _best_confidence(all_confs, ont) if all_confs else "unk"
+
+        slug = p.get("slug")
+        prof_url = None
+        if slug:
+            prof_url = f"{anc_prefix}{slug}/" if is_anc else f"{rel_prefix}{slug}/"
+
+        rows_to_insert.append((
+            pid,
+            1 if pid in in_main else 0,
+            is_anc,
+            primary_k,
+            json.dumps(ks),
+            "",  # blood_relation computed on demand or by relationship helper
+            1 if pid in blood_set else 0,
+            1 if living else 0,
+            d_status,
+            b_yr, b_iso, b_pl,
+            d_yr, d_iso, d_pl,
+            None, None, None, None,
+            1 if (b_conf or d_conf) else 0,
+            prof_url,
+        ))
+
+    con.executemany(
+        """INSERT INTO person_computed(
+            person_id, in_main_component, is_direct_ancestor, primary_kekule, all_kekules_json,
+            blood_relation, is_blood, is_living, derived_status,
+            birth_year, birth_date, birth_place_id, death_year, death_date, death_place_id,
+            est_birth_min, est_birth_max, est_death_min, est_death_max, has_conflict, profile_url
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        rows_to_insert,
+    )
+
+
+def _refresh_log_persons(con: sqlite3.Connection) -> None:
+    """Rebuild explicit and name-only log links after log or person changes."""
+    index = name_index(con.execute("SELECT id, full_name FROM persons"))
+    con.execute("DELETE FROM search_log_persons")
+    rows = con.execute("SELECT id, text, persons_json, matches_complete, source_file FROM search_log").fetchall()
+    for row in rows:
+        persons = json.loads(row['persons_json'] or '[]')
+        links = {(p['id'], p.get('role', 'mentioned'), p.get('how', 'id'))
+                 for p in persons if isinstance(p, dict) and p.get('id')}
+        if not row['matches_complete']:
+            explicit = {pid for pid, _, _ in links}
+            links.update((pid, 'mentioned', 'name') for pid in name_mentions(row['text'], index) - explicit)
+        con.executemany("INSERT OR IGNORE INTO search_log_persons VALUES (?,?,?,?,?)",
+                        ((row['id'], pid, role, how, row['source_file']) for pid, role, how in links))
+
+
+def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
+    """Incrementally sync canonical data files in `root` into SQLite `db_path`.
+
+    Returns summary dict: {db_path, changed_files, deleted_files, total_files, full_rebuild}.
+    """
+    store = CanonicalStore(root)
+    target = db_path or default_db_path(root)
+    proj = store.load_project()
+    ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
+
+    con = connect_db(target, read_only=False)
+    try:
+        full_rebuild = force or _needs_full_rebuild(con)
+        if full_rebuild:
+            con.close()
+            if os.path.exists(target):
+                os.unlink(target)
+            for ext in ("-wal", "-shm"):
+                if os.path.exists(target + ext):
+                    os.unlink(target + ext)
+            con = connect_db(target, read_only=False)
+            _init_schema(con)
+
+        existing: Dict[str, Tuple[str, int, int, str]] = {}
+        for row in con.execute("SELECT path, kind, mtime_ns, size, sha1 FROM _file_manifest"):
+            existing[row["path"]] = (row["kind"], row["mtime_ns"], row["size"], row["sha1"])
+
+        current_files = store.iter_canonical_files()
+        current_set = {rel for rel, _, _ in current_files}
+        deleted = [p for p in existing if p not in current_set]
+        changed: List[Tuple[str, str, str, int, int, str]] = []
+
+        for rel, abs_p, kind in current_files:
+            st = os.stat(abs_p)
+            prev = existing.get(rel)
+            if prev and prev[0] == kind and prev[1] == st.st_mtime_ns and prev[2] == st.st_size:
+                continue
+            sha1 = _sha1_file(abs_p)
+            if prev and prev[0] == kind and prev[3] == sha1:
+                con.execute(
+                    "UPDATE _file_manifest SET mtime_ns=?, size=? WHERE path=?",
+                    (st.st_mtime_ns, st.st_size, rel),
+                )
+                continue
+            changed.append((rel, abs_p, kind, st.st_mtime_ns, st.st_size, sha1))
+
+        if deleted or changed or full_rebuild:
+            graph_kinds = {"project", "persons", "relationships", "events", "records", "places", "addresses", "documents", "record_links"}
+            needs_derived = full_rebuild or any(
+                existing[rel][0] in graph_kinds for rel in deleted
+            ) or any(
+                kind in graph_kinds for _, _, kind, _, _, _ in changed
+            )
+            with con:
+                for rel in deleted:
+                    _delete_for_file(con, rel, existing[rel][0])
+                    con.execute("DELETE FROM _file_manifest WHERE path = ?", (rel,))
+                for rel, abs_p, kind, mtime_ns, size, sha1 in changed:
+                    _delete_for_file(con, rel, kind)
+                    _load_file_into_db(con, rel, abs_p, kind)
+                    con.execute(
+                        "INSERT OR REPLACE INTO _file_manifest(path, kind, mtime_ns, size, sha1) VALUES (?,?,?,?,?)",
+                        (rel, kind, mtime_ns, size, sha1),
+                    )
+                if needs_derived:
+                    _recompute_derived(con, ont)
+                if full_rebuild or any(kind in ('persons', 'log') for _, _, kind, _, _, _ in changed) or any(
+                        existing[rel][0] in ('persons', 'log') for rel in deleted):
+                    _refresh_log_persons(con)
+
+        return {
+            "db_path": target,
+            "changed_files": len(changed),
+            "deleted_files": len(deleted),
+            "total_files": len(current_files),
+            "full_rebuild": full_rebuild,
+        }
+    finally:
+        con.close()
+
+
+def fts_search(con: sqlite3.Connection, query: str, entity_type: Optional[str] = None, limit: int = 20) -> List[Dict[str, Any]]:
+    """Diacritic-insensitive fulltext search across persons, records, log, stories, and research."""
+    folded = fold_ascii(query).strip()
+    if not folded:
+        return []
+    if entity_type:
+        rows = con.execute(
+            """SELECT entity_type, entity_id, title, snippet(search_fts, 4, '[', ']', '…', 20) AS snippet
+               FROM search_fts WHERE search_fts MATCH ? AND entity_type = ?
+               ORDER BY rank LIMIT ?""",
+            (folded, entity_type, limit),
+        ).fetchall()
+    else:
+        rows = con.execute(
+            """SELECT entity_type, entity_id, title, snippet(search_fts, 4, '[', ']', '…', 20) AS snippet
+               FROM search_fts WHERE search_fts MATCH ?
+               ORDER BY rank LIMIT ?""",
+            (folded, limit),
+        ).fetchall()
+    return [dict(r) for r in rows]

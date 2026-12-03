@@ -1,0 +1,16 @@
+---
+// Text of a legacy SIDE card with its records, shown next to the person it describes.
+interface Props {
+  note: { text: string; records?: Array<{ id: string; label: string; href: string }> };
+}
+const { note } = Astro.props;
+---
+<p class="small" style="margin:0.2rem 0 0.4rem">{note.text}</p>
+{note.records && note.records.length > 0 && (
+  <p class="small muted" style="margin:0 0 0.4rem">
+    Zápisy:{' '}
+    {note.records.map((sr, i) => (
+      <>{i > 0 && ' · '}<a href={sr.href}>{sr.label}</a></>
+    ))}
+  </p>
+)}

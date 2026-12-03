@@ -1,0 +1,96 @@
+---
+import Base from '../layouts/Base.astro';
+import { getProjectConfig, withDb, foldAscii } from '../lib/db.ts';
+import { getDictionary } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const isStatic = process.env.GENEALOGY_MODE === 'static';
+const q = isStatic ? '' : (Astro.url.searchParams.get('q') || '');
+const kind = isStatic ? '' : (Astro.url.searchParams.get('druh') || '');
+const page = isStatic ? 1 : Math.max(1, Number(Astro.url.searchParams.get('p') || '1') || 1);
+const perPage = isStatic ? 5000 : 80;
+
+const { total, matched, items, kindCounts } = withDb((db) => {
+  const rows = db.prepare(`
+    SELECT r.id, r.kind, r.date_text, r.year, r.title, r.summary, v.title AS volume_title
+    FROM records r
+    LEFT JOIN volumes v ON v.id = r.volume_id
+    ORDER BY COALESCE(r.year, 9999) DESC, r.id
+  `).all() as Array<Record<string, any>>;
+
+  const counts: Record<string, number> = {};
+  for (const r of rows) {
+    const k = String(r.kind || 'other');
+    counts[k] = (counts[k] || 0) + 1;
+  }
+  const qf = foldAscii(q.trim());
+  const filtered = rows.filter((r) => {
+    if (kind && String(r.kind) !== kind) return false;
+    if (qf) {
+      const hay = foldAscii(`${r.title} ${r.summary || ''} ${r.volume_title || ''} ${r.date_text || ''}`);
+      if (!hay.includes(qf)) return false;
+    }
+    return true;
+  });
+
+  const slice = filtered.slice((page - 1) * perPage, page * perPage).map((r) => ({
+    id: String(r.id),
+    kind: String(r.kind || 'other'),
+    date_text: String(r.date_text || ''),
+    title: String(r.title || r.id),
+    summary: String(r.summary || ''),
+    volume_title: String(r.volume_title || ''),
+    href: `${cfg.url_policy.record_prefix}${r.id}/`,
+  }));
+
+  return { total: rows.length, matched: filtered.length, items: slice, kindCounts: counts };
+});
+
+const totalPages = Math.max(1, Math.ceil(matched / perPage));
+const qs = (p: number, d = kind) => {
+  const sp = new URLSearchParams();
+  if (q) sp.set('q', q);
+  if (d) sp.set('druh', d);
+  if (p > 1) sp.set('p', String(p));
+  const s = sp.toString();
+  return s ? `/zapisy/?${s}` : '/zapisy/';
+};
+---
+<Base title="Zápisy z matrik">
+  <h1>Zápisy z matrik ({total})</h1>
+  <form class="search-form" method="get" action="/zapisy/">
+    <input type="search" name="q" value={q} placeholder="Hledat v názvu, obsahu, knize nebo roku…" aria-label="Hledat zápis" />
+    {kind && <input type="hidden" name="druh" value={kind} />}
+    <button type="submit">Hledat</button>
+  </form>
+  <div class="chips">
+    <a class={`chip ${!kind ? 'st-doc' : ''}`} href={qs(1, '')}>Vše ({total})</a>
+    {Object.entries(kindCounts).sort((a, b) => b[1] - a[1]).map(([k, cnt]) => (
+      <a class={`chip ${kind === k ? 'st-doc' : ''}`} href={qs(1, k)}>
+        {(t.eventKinds as Record<string, string>)[k] ?? k} ({cnt})
+      </a>
+    ))}
+  </div>
+  <p class="small muted">Zobrazeno {items.length} z {matched} odpovídajících zápisů (stránka {page} z {totalPages}).</p>
+  <div class="recs">
+    {items.map((r) => (
+      <div class="rec">
+        <div class="meta">
+          <span class="chip st-doc">{(t.eventKinds as Record<string, string>)[r.kind] ?? r.kind}</span>
+          {r.date_text && <span>{r.date_text}</span>}
+          {r.volume_title && <span> · {r.volume_title}</span>}
+        </div>
+        <div><a href={r.href}><b>{r.title}</b></a></div>
+        {r.summary && <p class="small muted" style="margin:0.2rem 0 0">{r.summary}</p>}
+      </div>
+    ))}
+  </div>
+  {totalPages > 1 && (
+    <p style="display:flex;gap:0.8rem;align-items:center;margin-top:1.4rem">
+      {page > 1 && <a class="btn btn-ghost" href={qs(page - 1)}>← Předchozí</a>}
+      <span class="small muted">Stránka {page} / {totalPages}</span>
+      {page < totalPages && <a class="btn btn-ghost" href={qs(page + 1)}>Další →</a>}
+    </p>
+  )}
+</Base>

@@ -1,0 +1,275 @@
+---
+import { spine, timeline } from '../lib/branchLayout.js';
+
+const { line, people = {} } = Astro.props;
+const branches = line.branches ?? [];
+const s = spine(line, branches, people);
+const t = timeline(branches, new Date().getFullYear());
+const plural = (n: number, one: string, few: string, many: string) =>
+  `${n} ${n === 1 ? one : n > 1 && n < 5 ? few : many}`;
+const osob = (n: number) => plural(n, 'osoba', 'osoby', 'osob');
+const span = (b: any) => (!b.from ? '' : b.from === b.to ? `${b.from}` : `${b.from}–${b.to ?? 'dnes'}`);
+const meta = (b: any) => [span(b), osob(b.people)].filter(Boolean).join(' · ');
+const sideRel = (chips: any[]) => (chips.length && chips.every((b) => b.rel === 'prob') ? 'prob' : 'bocni');
+const extra = (b: any) => (b.misto && !b.name.includes(b.misto.split(' ')[0]) ? b.misto : '');
+const GROUP: Record<string, string> = {
+  linie: 'Tvoje linie a doložené boční větve',
+  prob: 'Pravděpodobně příbuzné',
+  none: `Vazba zatím nedoložená · ${plural(s.shelfCount, 'větev', 'větve', 'větví')}`,
+};
+const H: Record<number, number> = { 1: 6, 2: 9, 3: 13 };
+const period = (100 * 100) / Math.max(1, t.end - t.start);
+const id = `vetve-${line.slug}`;
+---
+{branches.length > 1 && (
+  <section class="vetve" id="vetve" data-vetve style={`--c:${line.color}`}>
+    <h2>Větve rodu</h2>
+    <p class="small muted intro">Rodiny se jménem {line.name}, které jsme našli v matrikách a ve stromu. Boční větve vyrůstají
+      z tvé linie u předka, ze kterého se odpojily. Větve, u kterých vazbu zatím neznáme, jsou dole podle kraje.</p>
+    <div class="tabs" role="tablist" aria-label="Pohled na větve" hidden>
+      <button type="button" role="tab" id={`${id}-t1`} aria-controls={`${id}-kmen`} aria-selected="true" data-pohled="kmen">Rozrod z tvé linie</button>
+      <button type="button" role="tab" id={`${id}-t2`} aria-controls={`${id}-osa`} aria-selected="false" tabindex="-1" data-pohled="osa">Časová osa</button>
+    </div>
+    <ul class="legend">
+      <li><i class="sw l"></i>tvoje linie</li>
+      <li><i class="sw b"></i>doložená boční větev</li>
+      <li><i class="sw p"></i>pravděpodobně příbuzná</li>
+      <li><i class="sw n"></i>vazba nedoložená</li>
+    </ul>
+
+    <div class="panel" id={`${id}-kmen`} role="tabpanel" aria-labelledby={`${id}-t1`} data-panel="kmen">
+      <h3 class="ph">Rozrod z tvé linie</h3>
+      {s.probTop.length > 0 && (
+        <div class="probtop">
+          <p class="small muted">Pravděpodobně příbuzné, předka zatím neznáme:</p>
+          <div class="chips">{s.probTop.map((b: any) => <a class="vchip p" href={b.href}><b>{b.name}</b><span>{meta(b)} · pravděpodobná vazba</span></a>)}</div>
+        </div>
+      )}
+      <ol class="spine">
+        {s.rows.map((r: any) => r.kind === 'anc' ? (
+          <li class="srow">
+            <div class="side l">
+              {r.left.length > 0 && (
+                <div class="twig">
+                  <div class="chips">{r.left.map((b: any) => <a class:list={['vchip', { p: b.rel === 'prob' }]} href={b.href}><b>{b.name}</b><span>{meta(b)}{b.rel === 'prob' && ' · pravděpodobná vazba'}</span></a>)}</div>
+                  <span class:list={['ln', sideRel(r.left)]}></span>
+                </div>
+              )}
+            </div>
+            <div class="trunk"><i class="node"></i></div>
+            <div class="side r">
+              <span class="who"><a class="n" href={r.href}>{r.name}</a> <span class="muted small">{[r.years, r.place].filter(Boolean).join(' · ')}</span></span>
+              {r.right.length > 0 && (
+                <div class="twig">
+                  <span class:list={['ln', sideRel(r.right)]}></span>
+                  <div class="chips">{r.right.map((b: any) => <a class:list={['vchip', { p: b.rel === 'prob' }]} href={b.href}><b>{b.name}</b><span>{meta(b)}{b.rel === 'prob' && ' · pravděpodobná vazba'}</span></a>)}</div>
+                </div>
+              )}
+            </div>
+          </li>
+        ) : (
+          <li class="srow gap">
+            <div class="side l"></div>
+            <div class="trunk"></div>
+            <div class="side r"><span class="muted small">⋯ {plural(r.n, 'generace', 'generace', 'generací')}{r.kind === 'tail' ? ' až k tobě' : ''} ⋯</span></div>
+          </li>
+        ))}
+      </ol>
+      {s.shelfCount > 0 && (
+        <>
+          <h3 class="shelf-h">Zatím bez doložené vazby · {plural(s.shelfCount, 'větev', 'větve', 'větví')}</h3>
+          <div class="shelf">
+            {s.shelf.map((g: any) => (
+              <div>
+                <h4>{g.kraj ?? (s.shelf.length > 1 ? 'Kraj neznámý' : 'Podle roku')}</h4>
+                {g.items.map((b: any) => <a class="vchip n" href={b.href}><b>{b.name}</b><span>{meta(b)}</span></a>)}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+
+    <div class="panel" id={`${id}-osa`} role="tabpanel" aria-labelledby={`${id}-t2`} data-panel="osa">
+      <h3 class="ph">Časová osa</h3>
+      <p class="small muted wnote">Tloušťka pruhu ukazuje počet osob. Klepnutím na pruh se ukáže popis větve, jménem se otevře její stránka.</p>
+      <div class="tl" style={`--per:${period}%`}>
+        <div class="tl-row axis-row" aria-hidden="true">
+          <span></span>
+          <div class="axis">{t.ticks.map((x: any) => <span style={`left:${x.at}%`}>{x.year}</span>)}<span class="end">{t.end}</span></div>
+          <span></span>
+        </div>
+        {t.groups.map((g: any) => (
+          <>
+            <h4 class="grp">{GROUP[g.key]}</h4>
+            {[...g.rows, ...g.more].map((row: any, i: number) => {
+              const b = row.b;
+              const cls = b.rel === 'linie' ? 'l' : b.rel === 'bocni' ? 'b' : b.rel === 'prob' ? 'p' : 'n';
+              const tip = `${id}-tip-${g.key}-${i}`;
+              const small = i >= g.rows.length;
+              return (
+                <div class:list={['tl-row', { more: small }]} data-more={small ? '' : undefined} hidden={small}>
+                  <div class="nm"><a href={b.href} title={b.name}>{b.name}</a>{extra(b) && <small> {extra(b)}</small>}</div>
+                  <div class="track">
+                    {row.hook != null && <i class="hook" style={`left:${row.hook}%`}></i>}
+                    <button type="button" class={`bar ${cls}`} style={`left:${row.left}%;width:${row.width}%;height:${H[row.weight]}px`}
+                      aria-expanded="false" aria-controls={tip} aria-label={`${b.name}: ${span(b)}, ${b.relText}`}></button>
+                  </div>
+                  <div class="cnt">{osob(b.people)}</div>
+                  {b.desc && <p class="tip" id={tip} hidden>{b.desc} <span class="muted">({b.relText}, {span(b)})</span></p>}
+                </div>
+              );
+            })}
+            {g.more.length > 0 && (
+              <p class="more-btn"><button type="button" data-ukaz aria-expanded="false">+ {plural(g.more.length, 'menší větev', 'menší větve', 'menších větví')} (1–7 osob)</button></p>
+            )}
+          </>
+        ))}
+      </div>
+    </div>
+  </section>
+)}
+
+<script>
+  const KEY = 'vetve-pohled';
+  for (const sec of document.querySelectorAll<HTMLElement>('[data-vetve]')) {
+    const tabs = [...sec.querySelectorAll<HTMLButtonElement>('[role=tab]')];
+    const panels = [...sec.querySelectorAll<HTMLElement>('[data-panel]')];
+    const show = (name: string, focus = false) => {
+      for (const t of tabs) {
+        const on = t.dataset.pohled === name;
+        t.setAttribute('aria-selected', String(on));
+        t.tabIndex = on ? 0 : -1;
+        if (on && focus) t.focus();
+      }
+      for (const p of panels) p.hidden = p.dataset.panel !== name;
+    };
+    sec.classList.add('js');
+    sec.querySelector<HTMLElement>('[role=tablist]')!.hidden = false;
+    let saved = 'kmen';
+    try { saved = localStorage.getItem(KEY) === 'osa' ? 'osa' : 'kmen'; } catch {}
+    show(saved);
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => {
+        show(t.dataset.pohled!);
+        try { localStorage.setItem(KEY, t.dataset.pohled!); } catch {}
+      });
+      t.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        const n = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+        show(n.dataset.pohled!, true);
+        try { localStorage.setItem(KEY, n.dataset.pohled!); } catch {}
+      });
+    });
+    for (const bar of sec.querySelectorAll<HTMLButtonElement>('.bar')) {
+      bar.addEventListener('click', () => {
+        const tip = document.getElementById(bar.getAttribute('aria-controls')!);
+        const open = bar.getAttribute('aria-expanded') !== 'true';
+        bar.setAttribute('aria-expanded', String(open));
+        if (tip) tip.hidden = !open;
+      });
+    }
+    for (const btn of sec.querySelectorAll<HTMLButtonElement>('[data-ukaz]')) {
+      btn.addEventListener('click', () => {
+        let el = btn.parentElement!.previousElementSibling as HTMLElement | null;
+        while (el && el.hasAttribute('data-more')) { el.hidden = false; el = el.previousElementSibling as HTMLElement | null; }
+        btn.parentElement!.remove();
+      });
+    }
+  }
+</script>
+
+<style>
+  .vetve { --cd: color-mix(in srgb, var(--c) 72%, #000); margin: 1.6rem 0 0; }
+  .vetve h2 { font-size: 1.15rem; border-bottom: 0; margin: 0 0 0.3rem; padding-bottom: 0; }
+  .intro { margin: 0 0 0.5rem; max-width: 46rem; }
+  .tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); padding: 3px; margin: 0.2rem 0 0.6rem; }
+  .tabs[hidden] { display: none; }
+  .tabs button { font: 500 0.88rem var(--sans); border: 0; background: transparent; color: var(--muted); padding: 0.35rem 0.95rem; border-radius: 999px; cursor: pointer; }
+  .tabs button[aria-selected='true'] { background: color-mix(in srgb, var(--c) 45%, #fff); color: var(--ink); }
+  .tabs button:focus-visible, .bar:focus-visible, .more-btn button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; list-style: none; padding: 0; margin: 0 0 0.8rem; font-size: 0.82rem; color: var(--muted); }
+  .sw { display: inline-block; width: 26px; height: 0; vertical-align: middle; margin-right: 0.35rem; border-top: 5px solid var(--c); }
+  .sw.l { border-top-color: var(--cd); }
+  .sw.p { border-top-style: dashed; }
+  .sw.n { border-top: 5px dotted #a89a85; }
+  .js .ph { display: none; }
+  .ph { font-size: 1.05rem; margin: 1rem 0 0.4rem; }
+  .panel[hidden] { display: none; }
+
+  .probtop { margin: 0 0 0.4rem; text-align: center; }
+  .probtop p { margin: 0 0 0.3rem; }
+  .probtop .chips { justify-content: center; }
+  .spine { list-style: none; margin: 0; padding: 0; }
+  .srow { display: grid; grid-template-columns: 1fr 40px 1fr; }
+  .trunk { position: relative; display: flex; justify-content: center; align-items: center; }
+  .trunk::before { content: ''; position: absolute; top: 0; bottom: 0; left: calc(50% - 2px); border-left: 4px solid var(--cd); }
+  .srow.gap .trunk::before { border-left-style: dotted; }
+  .node { width: 16px; height: 16px; border-radius: 50%; background: var(--cd); border: 3px solid var(--bg); margin: 0.6rem 0; position: relative; }
+  .side { display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0; min-width: 0; }
+  .side.l { justify-content: flex-end; }
+  .side.r { flex-wrap: nowrap; }
+  .who { flex: 0 1 auto; min-width: 7rem; font-size: 0.9rem; }
+  .who .n { font-family: var(--serif); font-size: 1rem; }
+  .twig { display: flex; align-items: center; gap: 0; flex: 1 1 auto; min-width: 0; }
+  .twig .chips { flex: 1 1 auto; min-width: 0; }
+  .side.l .twig { flex: 1; justify-content: flex-end; }
+  .ln { flex: none; width: 32px; border-top: 3px solid var(--c); }
+  .ln.prob { border-top-style: dashed; }
+  .side.l .ln { margin-right: -20px; position: relative; z-index: 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0; }
+  .side.l .chips { justify-content: flex-end; }
+  .vchip { display: block; background: var(--paper); border: 1px solid var(--line); border-top: 3px solid var(--c);
+    padding: 0.25rem 0.55rem; font-size: 0.8rem; text-decoration: none; color: var(--muted); max-width: 17rem; }
+  .vchip b { display: block; font: 400 0.92rem var(--serif); color: var(--accent); }
+  .vchip:hover b { text-decoration: underline; }
+  .vchip.p { border-top-style: dashed; }
+  .vchip.n { border-top: 3px dotted #a89a85; margin: 0 0 0.35rem; max-width: none; }
+  .shelf-h { margin: 1.4rem 0 0.2rem; font-size: 1.05rem; }
+  .shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.9rem; margin-top: 0.5rem; }
+  .shelf h4 { margin: 0 0 0.3rem; font: 600 0.78rem var(--sans); color: var(--muted); }
+
+  .wnote { margin: 0 0 0.4rem; }
+  .tl { --name: minmax(9rem, 15rem); }
+  .tl-row { display: grid; grid-template-columns: var(--name) 1fr 4.2rem; gap: 0 0.8rem; align-items: center; }
+  .tl-row[hidden] { display: none; }
+  .axis { position: relative; height: 22px; border-bottom: 1px solid var(--line); font-size: 0.75rem; color: var(--muted); }
+  .axis span { position: absolute; bottom: 3px; transform: translateX(-50%); }
+  .axis .end { left: 100%; transform: translateX(-100%); }
+  .grp { margin: 0; font: 600 0.78rem var(--sans); color: var(--accent); padding: 0.9rem 0 0.25rem; border-bottom: 1px solid var(--line); }
+  .nm { font-family: var(--serif); font-size: 0.95rem; padding: 0.28rem 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nm small { font-family: var(--sans); color: var(--muted); font-size: 0.75rem; }
+  .track { position: relative; height: 28px;
+    background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px var(--per)); }
+  .bar { position: absolute; top: 50%; transform: translateY(-50%); min-width: 6px; padding: 0; border: 0; border-radius: 4px; cursor: pointer; background: var(--c); }
+  .bar::after { content: ''; position: absolute; inset: -8px 0; }
+  .bar.l { background: var(--cd); }
+  .bar.p { background: repeating-linear-gradient(90deg, var(--c) 0 8px, transparent 8px 11px); }
+  .bar.n { background: repeating-linear-gradient(90deg, #a89a85 0 3px, transparent 3px 6px); }
+  .hook { position: absolute; top: 0; height: 50%; border-left: 2px solid var(--cd); }
+  .cnt { font-size: 0.8rem; color: var(--muted); text-align: right; }
+  .tip { grid-column: 1 / -1; margin: 0 0 0.4rem; padding: 0.4rem 0.7rem; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; font-size: 0.85rem; max-width: 46rem; }
+  .tl-row:has(.bar:hover) .tip, .tl-row:has(.bar:focus-visible) .tip { display: block; }
+  .more-btn { margin: 0.4rem 0 0; }
+  .more-btn button { font: inherit; font-size: 0.85rem; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+
+  @media (max-width: 520px) {
+    .srow { display: flex; flex-direction: column; border-left: 4px solid var(--cd); padding: 0.1rem 0 0.1rem 0.7rem; }
+    .srow.gap { border-left-style: dotted; }
+    .trunk, .ln { display: none; }
+    .side { padding: 0.15rem 0; }
+    .side.l { padding-top: 0; justify-content: flex-start; }
+    .side.r { flex-wrap: wrap; }
+    .side.l .ln { margin-right: 0; }
+    .side.l:empty { display: none; }
+    .srow .side.r { order: -1; }
+    .side.l .chips { justify-content: flex-start; }
+    .twig, .chips { width: 100%; }
+    .vchip { max-width: none; width: 100%; }
+    .tl { --name: 1fr; }
+    .tl-row { grid-template-columns: 1fr 3.4rem; }
+    .tl-row .track { grid-column: 1 / -1; grid-row: 2; }
+    .axis-row .axis { grid-column: 1 / -1; }
+    .axis-row > span { display: none; }
+  }
+</style>

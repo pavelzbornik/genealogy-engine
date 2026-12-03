@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+pracovni/
+dist/
+build/
+*.egg-info/
+engine/web/node_modules/
+engine/web/dist/
+engine/web/dist-static/
+engine/web/.astro/
+engine/web/netlify/edge-functions/
+.DS_Store
+Thumbs.db

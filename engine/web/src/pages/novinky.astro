@@ -1,0 +1,14 @@
+---
+import Base from '../layouts/Base.astro';
+import { getNews } from '../lib/views.ts';
+
+const news = getNews();
+---
+<Base title="Novinky">
+  <h1>Novinky</h1>
+  {news ? (
+    <article class="prose" set:html={news.bodyHtml} />
+  ) : (
+    <p class="muted">Zatím bez novinek.</p>
+  )}
+</Base>

@@ -1,0 +1,62 @@
+---
+import Base from '../layouts/Base.astro';
+import { getProjectConfig, searchFts } from '../lib/db.ts';
+import { getDictionary } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const isStatic = process.env.GENEALOGY_MODE === 'static';
+const q = isStatic ? '' : (Astro.url.searchParams.get('q') || '').trim();
+const kind = isStatic ? '' : (Astro.url.searchParams.get('type') || '').trim();
+const hits = q ? searchFts(q, kind || undefined, 50) : [];
+---
+<Base title="Hledat">
+  <h1>Hledat</h1>
+  {isStatic ? (
+    <>
+      <link rel="stylesheet" href="/pagefind/pagefind-ui.css" />
+      <div id="search"></div>
+      <script is:inline src="/pagefind/pagefind-ui.js"></script>
+      <script is:inline>
+        window.addEventListener('DOMContentLoaded', () => {
+          if (window.PagefindUI) {
+            new window.PagefindUI({ element: '#search', showSubResults: true });
+          }
+        });
+      </script>
+    </>
+  ) : (
+    <>
+      <form class="search-form" method="get" action="/hledat/">
+        <input type="search" name="q" value={q} placeholder={t.search.placeholder} autofocus />
+        <select name="type">
+          <option value="">{t.search.allTypes}</option>
+          {Object.entries(t.search.types).map(([k, label]) => (
+            <option value={k} selected={kind === k}>{label}</option>
+          ))}
+        </select>
+        <button type="submit">{t.search.button}</button>
+      </form>
+
+      {q && (
+        <p class="small muted">{hits.length} {t.search.resultsCount}</p>
+      )}
+
+      {q && hits.length === 0 ? (
+        <p class="muted">{t.search.noResults}</p>
+      ) : (
+        <div class="recs">
+          {hits.map((h) => (
+            <div class="rec">
+              <div class="meta"><span class="chip">{t.search.types[h.entity_type] ?? h.entity_type}</span></div>
+              <div>
+                {h.url ? <a href={h.url}><b>{h.title}</b></a> : <b>{h.title}</b>}
+              </div>
+              {h.snippet && <p class="small muted" style="margin:0.25rem 0 0" set:html={h.snippet} />}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  )}
+</Base>

@@ -1,0 +1,176 @@
+---
+import Base from '../../layouts/Base.astro';
+import BranchSection from '../../components/BranchSection.astro';
+import LineTimeline from '../../components/LineTimeline.astro';
+import LineMap from '../../components/LineMap.astro';
+import { getProjectConfig } from '../../lib/db.ts';
+import { getLineagePageData, genNameCs } from '../../lib/lineages.ts';
+import { listStaticBranchPaths } from '../../lib/views.ts';
+import { getDictionary } from '../../i18n/index.ts';
+
+export function getStaticPaths() {
+  return listStaticBranchPaths().lineages.map((slug) => ({ params: { slug } }));
+}
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const slug = Astro.params.slug ?? '';
+const l = getLineagePageData(slug);
+if (!l) {
+  return new Response('Not found', { status: 404 });
+}
+const rootP = l.rootSlug ? l.peopleMap[l.rootSlug] : null;
+const spouseP = l.spouseSlug ? l.peopleMap[l.spouseSlug] : null;
+const childP = l.childSlug ? l.peopleMap[l.childSlug] : null;
+const statusText = (st: string) => (t.status as Record<string, string>)[st] ?? st;
+---
+<Base title={`Rod ${l.name}`} description={l.desc}>
+  <p class="crumbs"><a href="/rody/">Rody</a></p>
+  <h1>
+    <span style={`display:inline-block;width:.8em;height:.8em;border-radius:50%;background:${l.color};margin-right:.3em`}></span>{l.name}
+  </h1>
+  {l.desc && <p class="lead">{l.desc}</p>}
+  {l.story && <p><a class="btn" href={l.story}>Přečíst příběh rodu {l.name} →</a></p>}
+
+  {rootP && (
+    <p>
+      Rod začíná u <a class="person-link" href={rootP.href}><span class="nm">{rootP.name}</span>{rootP.years && <span class="yrs">{rootP.years}</span>}</a> ({rootP.rel}).
+      {l.partnerLine && spouseP && (
+        <>
+          {rootP.sex === 'M' ? ' Jeho manželka ' : ' Její manžel '}
+          <a class="person-link" href={spouseP.href}><span class="nm">{spouseP.name}</span>{spouseP.years && <span class="yrs">{spouseP.years}</span>}</a> je výchozí osobou sousedního rodu <a href={l.partnerLine.href}>{l.partnerLine.name}</a>
+          {childP && (
+            <>; jejich {childP.sex === 'M' ? 'syn' : 'dcera'} <a class="person-link" href={childP.href}><span class="nm">{childP.name}</span>{childP.years && <span class="yrs">{childP.years}</span>}</a></>
+          )}.
+        </>
+      )}
+    </p>
+  )}
+  <p class="small muted">Rodokmen je rozdělený do osmi rodů podle osmi pradědečků a prababiček – každý manželský pár proto patří do dvou sousedních rodů.</p>
+
+  <BranchSection line={l} people={l.peopleMap} />
+
+  {l.forms.length > 0 && (
+    <section class="line-block">
+      <h2>Jak se jméno psalo</h2>
+      <p class="forms">
+        {l.forms.map((f: string) => <span>{f}</span>)}
+        <span class="small muted forms-note">– tak ho zapsali faráři v matrikách. Hledání najde všechny podoby.</span>
+      </p>
+    </section>
+  )}
+
+  {l.coverage.length > 0 && (
+    <section class="line-block">
+      <h2>Jak daleko rod sahá</h2>
+      <div class="cov-list">
+        {l.coverage.map((r: any) => {
+          const pct = (n: number) => `${(n / Math.max(1, r.possible)) * 100}%`;
+          return (
+            <div class="cov-row">
+              <span>{r.gen}. generace</span>
+              <div class="cov-bar" title={`${r.known} z ${r.possible} (${r.doc} doloženo)`}>
+                {r.doc > 0 && <span class="cov-seg-doc" style={`width:${pct(r.doc)}`}></span>}
+                {r.fam > 0 && <span class="cov-seg-fam" style={`width:${pct(r.fam)}`}></span>}
+                {r.prob > 0 && <span class="cov-seg-prob" style={`width:${pct(r.prob)}`}></span>}
+                {r.mh > 0 && <span class="cov-seg-mh" style={`width:${pct(r.mh)}`}></span>}
+                {r.unk > 0 && <span class="cov-seg-unk" style={`width:${pct(r.unk)}`}></span>}
+              </div>
+              <span class="small muted">{r.known} / {r.possible}</span>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  )}
+
+  {l.timeline.rows.length > 0 && (
+    <section class="line-block">
+      <h2>Životy v dějinách</h2>
+      <p class="small muted">Ti, kdo se s příjmením rodu narodili, od nejstaršího známého nositele. Najetím na pruh se ukáže, co dotyčný zažil.</p>
+      <LineTimeline timeline={l.timeline} color={l.color} id={`lt-${l.slug}`} />
+    </section>
+  )}
+
+  {l.map.points.length > 0 && (
+    <section class="line-block">
+      <h2>Kde rod žil</h2>
+      <LineMap map={l.map} color={l.color} />
+    </section>
+  )}
+
+  <div id="linie"></div>
+  {l.gens.map((g: any) => (
+    <>
+      <h2>{genNameCs(g.gen)}</h2>
+      <div class="table-box">
+        <table>
+          <thead>
+            <tr><th>Jméno</th><th>Život</th><th>Údaje</th><th>Stav</th></tr>
+          </thead>
+          <tbody>
+            {g.members.map((p: any) => (
+              <tr>
+                <td><a class="person-link" href={p.href}><span class="nm">{p.name}</span></a></td>
+                <td class="small">{p.years}</td>
+                <td class="small">{p.facts.slice(0, 2).join(' · ')}</td>
+                <td><span class={`chip st-${p.st}`}>{statusText(p.st)}</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  ))}
+
+  {l.hypotheses.map((h: any) => (
+    <>
+      <h2>{h.title}</h2>
+      {h.text && <p class="prose">{h.text}</p>}
+      {(h.items?.length ?? 0) > 0 && (
+        <ul class="facts">
+          {h.items.map(([nm, txt]: [string, string]) => (
+            <li><strong>{nm}</strong> – {txt}</li>
+          ))}
+        </ul>
+      )}
+      {(h.records?.length ?? 0) > 0 && (
+        <div class="recs">
+          {h.records.map((rk: string) => l.hypRecords[rk]).filter(Boolean).map((rec: any) => (
+            <article class="rec">
+              <div class="meta">
+                {rec.date_text} {rec.volume_title && <>· {rec.volume_title}</>} {rec.scan && <>· sn. {rec.scan}</>}
+              </div>
+              <div class="title"><a href={rec.href}>{rec.title}</a></div>
+              {rec.summary && <p class="small" style="margin:0">{rec.summary}</p>}
+              {rec.has_img && (
+                <a class="scan" href={rec.href}>
+                  <span class="hl-wrap">
+                    <img src={`/img/${rec.id}.jpg`} alt={rec.title} loading="lazy" />
+                    {(rec.boxes ?? []).map((b: number[]) => (
+                      <span class="hl" style={`left:${b[0] * 100}%;top:${b[1] * 100}%;width:${(b[2] - b[0]) * 100}%;height:${(b[3] - b[1]) * 100}%`}></span>
+                    ))}
+                  </span>
+                </a>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+    </>
+  ))}
+
+  <p class="book-link">
+    <a class="btn" href={`/kniha/#${l.slug}`}>Kniha rodu k tisku</a>
+    <span class="small muted">příběh, časová osa a všechny zápisy rodu jako kapitola rodinné knihy (tisk nebo PDF)</span>
+  </p>
+</Base>
+
+<style>
+  .line-block h2 { font-size: 1.15rem; border-bottom: 0; margin: 1.6rem 0 0.5rem; padding-bottom: 0; }
+  .line-block > p { margin: 0 0 0.4rem; }
+  .forms span:not(.forms-note) { display: inline-block; font: italic 0.95rem var(--serif); background: var(--paper); border: 1px solid var(--line);
+    border-radius: 6px; padding: 0.05rem 0.5rem; margin: 0 0.25rem 0.25rem 0; }
+  .book-link { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin-top: 2rem; }
+  .book-link .btn { margin: 0; }
+</style>

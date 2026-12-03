@@ -1,0 +1,12 @@
+{
+  "adapter": "cz",
+  "countries": ["CZ", "AT"],
+  "historical_rules": {
+    "civil_marriage_earliest_year": 1870,
+    "parish_registers_mandatory_from": 1784,
+    "house_numbering_introduced": 1770,
+    "gregorian_adopted_bohemia": "1584-01-17"
+  },
+  "address_patterns": ["čp\\.", "č\\.p\\.", "č\\.", "Nr\\.", "No\\s*\\d"],
+  "jurisdiction_kinds": ["parish", "civil_registry", "cadastre", "estate"]
+}

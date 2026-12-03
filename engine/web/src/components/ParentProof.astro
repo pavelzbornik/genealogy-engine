@@ -1,0 +1,50 @@
+---
+// Visual collapsible parent-connection proof diagram (ported from legacy web/src/components/ParentProof.astro)
+const { person, parents = [], proof } = Astro.props;
+const facts: string[] = proof?.matching_facts ?? [];
+const fit = (s: string, n = 22) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+const fmtYrs = (p: any) => (p?.birth_year || p?.death_year ? `${p.birth_year ?? '?'}–${p.death_year ?? '?'}` : '');
+const dadP = parents.find((x: any) => x.role === 'father')?.person;
+const mumP = parents.find((x: any) => x.role === 'mother')?.person;
+const dad = dadP ? { name: dadP.full_name, years: fmtYrs(dadP) } : { name: 'otec neuveden', years: '' };
+const mum = mumP ? { name: mumP.full_name, years: fmtYrs(mumP) } : { name: 'matka neuvedena', years: '' };
+
+const rows: string[] = [];
+for (const f of facts.map((x) => `✓ ${x}`)) {
+  if (rows.length && (rows[rows.length - 1] + '  ' + f).length <= 46) rows[rows.length - 1] += '  ' + f;
+  else rows.push(f);
+}
+const tagW = Math.min(380, Math.max(...rows.map((r) => r.length), 10) * 6.6 + 24);
+const tagH = Math.max(26, rows.length * 18 + 8);
+const tagY = 92;
+const meY = tagY + tagH + 12;
+const H = meY + 50;
+const recs = proof?.records ?? [];
+---
+{proof && (
+  <div style="margin-top:0.7rem;padding-top:0.6rem;border-top:1px solid var(--line)">
+    {facts.length > 0 && <span class="proof-tag">{'✓ ' + facts.join(' · ✓ ')}</span>}
+    <details class="proof small">
+      <summary>Proč víme, že to jsou {person.sex === 'F' ? 'její' : 'jeho'} rodiče</summary>
+      <svg viewBox={`0 0 400 ${H}`} width="100%" role="img" aria-label={`Napojení na rodiče: ${facts.join(', ')}`}>
+        <rect class="pp-box" x="20" y="10" width="160" height="44" rx="8" />
+        <text class="pp-name" x="100" y="30" text-anchor="middle">{fit(dad.name)}</text>
+        <text class="pp-sub" x="100" y="46" text-anchor="middle">{dad.years}</text>
+        <rect class="pp-box" x="220" y="10" width="160" height="44" rx="8" />
+        <text class="pp-name" x="300" y="30" text-anchor="middle">{fit(mum.name)}</text>
+        <text class="pp-sub" x="300" y="46" text-anchor="middle">{mum.years}</text>
+        <path class="pp-link" d={`M100 54 V80 H300 V54 M200 80 V${meY}`} />
+        <rect class="pp-tag" x={200 - tagW / 2} y={tagY} width={tagW} height={tagH} rx="12" />
+        {rows.map((r, i) => <text class="pp-tagtext" x="200" y={tagY + 17 + i * 18} text-anchor="middle">{r}</text>)}
+        <rect class="pp-box pp-me" x="120" y={meY} width="160" height="44" rx="8" />
+        <text class="pp-me-name" x="200" y={meY + 27} text-anchor="middle">{fit(person.full_name)}</text>
+      </svg>
+      {proof.summary && <p class="muted" style="margin:0.3rem 0">{proof.summary}</p>}
+      {recs.length > 0 && (
+        <p style="margin:0.3rem 0 0">
+          Zápisy: {recs.map((r: any, i: number) => <>{i > 0 && ' · '}<a href={r.href}>{r.title}</a></>)}
+        </p>
+      )}
+    </details>
+  </div>
+)}

@@ -1,0 +1,187 @@
+---
+import Base from '../../layouts/Base.astro';
+import HouseMap from '../../components/HouseMap.astro';
+import { getPlacePage, getProjectConfig, listStaticSlugs } from '../../lib/db.ts';
+import { getDictionary } from '../../i18n/index.ts';
+
+export function getStaticPaths() {
+  return listStaticSlugs().places.map((slug) => ({ params: { slug } }));
+}
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const data = getPlacePage(String(Astro.params.slug || ''));
+if (!data) {
+  return new Response('Place not found', { status: 404 });
+}
+const pl = data.place;
+const hs = data.houses;
+const plural = (n: number, a: string, b: string, c: string) => (n === 1 ? a : n >= 2 && n <= 4 ? b : c);
+
+function renderInlineLinks(text: string): string {
+  const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return esc.replace(/\[([^\]]+)\]\((\/[^)\s]+)\)/g, '<a href="$2">$1</a>');
+}
+
+const mapHouses = hs.map((h: any) => ({
+  lat: h.lat,
+  lon: h.lon,
+  label: h.full_label,
+  url: h.url,
+  precision: h.precision,
+  place_name: pl.name,
+}));
+---
+<Base title={pl.name} description={`${pl.name}${pl.region ? `, ${pl.region}` : ''} – domy a lidé z rodokmenu`}>
+  <div class="crumbs">
+    <a href="/domy/">Domy</a>
+    <span>·</span>
+    <span>{pl.name}</span>
+  </div>
+
+  <h1 class="village-title">{pl.name}</h1>
+  <div class="chips">
+    {pl.region && <span class="chip">{pl.region}</span>}
+    {pl.historical_names.length > 0 && <span class="chip">v matrikách {pl.historical_names.join(', ')}</span>}
+    {pl.years && (
+      <span class="chip">
+        v datech {pl.years[0]}
+        {pl.years[1] !== pl.years[0] ? `–${pl.years[1]}` : ''}
+      </span>
+    )}
+    {hs.length > 0 && (
+      <>
+        <span class="chip">{hs.length} {plural(hs.length, 'dům', 'domy', 'domů')}</span>
+        <span class={`chip ${pl.located === hs.length ? 'st-doc' : pl.located > 0 ? 'st-fam' : 'st-unk'}`}>
+          poloha {pl.located === hs.length ? 'všech domů' : pl.located > 0 ? `${pl.located} z ${hs.length} domů` : 'zatím jen obce'}
+        </span>
+      </>
+    )}
+  </div>
+
+  {mapHouses.some((h: any) => h.lat != null && h.lon != null) && (
+    <HouseMap houses={mapHouses} height="420px" zoom={17} />
+  )}
+
+  {pl.maps.map((m: any) => (
+    <figure class="oldmap">
+      <a href={`/zdroje/${m.img}.jpg`} target="_blank" rel="noopener">
+        <img src={`/img/${m.img}.jpg`} alt={`Stará mapa obce ${pl.name}`} loading="lazy" />
+      </a>
+      <figcaption class="small muted">{m.popis} Kliknutím mapa v plném rozlišení.</figcaption>
+    </figure>
+  ))}
+
+  {pl.history?.rows?.length > 0 && (
+    <>
+      <h2>Z historie obce</h2>
+      <div class="legend small muted">
+        <span><i></i>dějiny obce</span>
+        <span><i class="rod"></i>naše rodina</span>
+      </div>
+      <ol class="hl-axis">
+        {pl.history.rows.map((r: any) => (
+          <li class={r.family ? 'rod' : undefined}>
+            <span class="hl-dot" aria-hidden="true"></span>
+            <b class="hl-year">{r.year}</b>
+            <div class="hl-body">
+              <p>
+                {r.family && <span class="rod-tag">naše rodina</span>}
+                <Fragment set:html={renderInlineLinks(r.text)} />
+              </p>
+            </div>
+          </li>
+        ))}
+      </ol>
+      {pl.history.sources && <p class="small muted">Prameny: {pl.history.sources}</p>}
+    </>
+  )}
+
+  {hs.length > 0 && (
+    <>
+      <h2>Domy</h2>
+      <div class="vh">
+        {hs.map((h: any) => (
+          <a class="vh-card" href={h.url}>
+            <b>{h.label}{h.house_name && <span class="muted"> – {h.house_name}</span>}</b>
+            <span class="small muted">
+              {[
+                h.settlement,
+                h.years && (h.years[0] === h.years[1] ? String(h.years[0]) : `${h.years[0]}–${h.years[1]}`),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+            <span class="small">
+              {h.people.length > 0
+                ? h.people.slice(0, 4).map((p: any) => p.name).join(', ') +
+                  (h.people.length > 4 ? ` a další (${h.people.length - 4})` : '')
+                : h.record_count > 0
+                  ? `${h.record_count} ${plural(h.record_count, 'zápis', 'zápisy', 'zápisů')}`
+                  : `${h.event_count} ${plural(h.event_count, 'událost', 'události', 'událostí')}`}
+            </span>
+          </a>
+        ))}
+      </div>
+    </>
+  )}
+
+  {data.otherPeople?.length > 0 && (
+    <>
+      <h2>Další lidé z obce</h2>
+      <p class="small muted">Narodili se tu, vzali se nebo zemřeli, ale číslo domu u nich zatím neznáme.</p>
+      <ul class="vp">
+        {data.otherPeople.map((p: any) => (
+          <li>
+            <a href={p.profile_url}>{p.full_name}</a>
+            {(p.birth_year || p.death_year) && (
+              <span class="muted"> {p.birth_year ?? '?'}–{p.death_year ?? (p.is_living ? '' : '?')}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
+  )}
+
+  {data.jurisdictions.length > 0 && (
+    <section>
+      <h2>{t.place.jurisdictionsHeading}</h2>
+      <div class="recs">
+        {data.jurisdictions.map((j: any) => (
+          <div class="rec">
+            <b>{j.name}</b> <span class="chip">{j.kind}</span>
+            {(j.from_year || j.to_year) && (
+              <span class="small muted"> ({j.from_year ?? '?'}–{j.to_year ?? '?'})</span>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  )}
+</Base>
+
+<style>
+  .village-title { font-size: clamp(2.2rem, 6vw, 3.6rem); margin-bottom: 0.4rem; }
+  .oldmap { margin: 1rem 0; }
+  .oldmap img { width: 100%; border: 1px solid var(--line); border-radius: var(--radius); }
+  .hl-axis { position: relative; list-style: none; margin: 0.5rem 0 0; padding: 0 0 0 0.6rem; }
+  .hl-axis::before { content: ''; position: absolute; left: 0; top: 0.5rem; bottom: 0; width: 2px; background: var(--line); }
+  .hl-axis li { position: relative; display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 0 1.2rem; padding: 0 0 1.1rem 1.2rem; }
+  .hl-dot { position: absolute; left: -0.65rem; top: 0.25rem; width: 1rem; height: 1rem; border-radius: 50%; background: var(--unk);
+    border: 3px solid var(--bg); box-shadow: 0 0 0 2px var(--unk); }
+  .hl-axis li.rod .hl-dot { background: var(--doc); box-shadow: 0 0 0 2px var(--doc); }
+  .hl-year { font-family: var(--serif); font-size: 1.35rem; line-height: 1.2; color: #3b2e22; }
+  .hl-body p { margin: 0; line-height: 1.6; }
+  .rod-tag { display: inline-block; font-size: 0.75rem; letter-spacing: 0.02em; padding: 0 0.45rem; margin-right: 0.35rem; border-radius: 4px;
+    background: #e7f0e8; color: var(--doc); vertical-align: 0.1em; }
+  .legend { display: flex; flex-wrap: wrap; gap: 1rem; margin: -0.3rem 0 0.8rem; }
+  .legend span { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .legend i { width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--unk); display: inline-block; }
+  .legend i.rod { background: var(--doc); }
+  @media (max-width: 640px) { .hl-axis li { grid-template-columns: 1fr; } }
+  .vh { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.5rem; }
+  .vh-card { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.6rem 0.8rem; background: var(--paper); border: 1px solid var(--line);
+    border-radius: 8px; color: var(--ink); text-decoration: none; }
+  .vh-card:hover { border-color: var(--accent); }
+  .vp { columns: 3 220px; padding-left: 1.1rem; line-height: 1.8; }
+</style>
