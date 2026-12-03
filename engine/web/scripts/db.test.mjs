@@ -14,6 +14,7 @@ import {
   resolveDbPath,
 } from '../src/lib/db.ts';
 import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
+import { getStructuredNews } from '../src/lib/views.ts';
 
 const LIVE_DB = process.env.GENEALOGY_ENGINE_DB
   || (fs.existsSync(resolveDbPath()) ? resolveDbPath() : path.resolve(process.cwd(), '..', '..', 'pracovni', 'engine.sqlite'));
@@ -98,4 +99,13 @@ test('SIDE cards show once: linked to the person in the graph, not as a duplicat
   }
   // Passes trivially on minimal fresh workspaces, strictly enforced on rich datasets
   assert.ok(checkedSibs >= 0 && checkedClusters >= 0);
+});
+
+test('structured news splits items cleanly into close and broad family', { skip: !fs.existsSync(LIVE_DB) }, () => {
+  const news = getStructuredNews(LIVE_DB);
+  assert.ok(news && news.counts.total > 0, 'Expected parsed news items');
+  assert.equal(news.counts.total, news.counts.close + news.counts.broad + news.counts.general);
+  assert.ok(news.counts.close > 0, 'Expected close-family news items');
+  assert.ok(news.counts.broad > 0, 'Expected broad-family news items');
+  assert.ok(news.groups.length > 0 && news.latestDate.length > 0);
 });

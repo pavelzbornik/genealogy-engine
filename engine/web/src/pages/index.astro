@@ -2,7 +2,7 @@
 import Base from '../layouts/Base.astro';
 import FamilyMap from '../components/FamilyMap.astro';
 import { getProjectConfig, getStats } from '../lib/db.ts';
-import { getGenerationCoverage, getLineagesAndBranches, getMapData, listStories } from '../lib/views.ts';
+import { getGenerationCoverage, getLineagesAndBranches, getMapData, getStructuredNews, listStories } from '../lib/views.ts';
 import { renderFanChartSvg } from '../lib/fanChart.ts';
 import { getDictionary } from '../i18n/index.ts';
 
@@ -14,6 +14,7 @@ const storiesAll = listStories();
 const storyBySlug = new Map(storiesAll.map((s) => [s.slug, s]));
 const coverage = getGenerationCoverage().filter((r) => r.gen >= 2 && r.gen <= 7);
 const mapData = getMapData();
+const newsSummary = getStructuredNews();
 const { svg: fan } = renderFanChartSvg('web');
 
 const intro = cfg.site?.intro ?? {};
@@ -66,7 +67,19 @@ const genLabel = (g: number) => {
 
   <section class="news-box">
     <h2>Co je nového</h2>
-    <p>Chcete vědět, co jsme v rodokmenu nově našli nebo opravili? <a href="/novinky/">Podívejte se do novinek →</a></p>
+    {newsSummary && newsSummary.counts.total > 0 ? (
+      <p>
+        Nejnovější zápisy jsou z <strong>{newsSummary.latestDate}</strong>.
+        {' '}
+        <a href="/novinky/?filtr=blizka">Blízká rodina ({newsSummary.counts.close}) →</a>
+        {' · '}
+        <a href="/novinky/?filtr=sirsi">Širší rodina ({newsSummary.counts.broad}) →</a>
+        {' · '}
+        <a href="/novinky/?filtr=vse">Všechny novinky ({newsSummary.counts.total}) →</a>
+      </p>
+    ) : (
+      <p>Chcete vědět, co jsme v rodokmenu nově našli nebo opravili? <a href="/novinky/">Podívejte se do novinek →</a></p>
+    )}
   </section>
 
   {lineageStories.length > 0 && (

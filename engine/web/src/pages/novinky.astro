@@ -1,14 +1,480 @@
 ---
 import Base from '../layouts/Base.astro';
-import { getNews } from '../lib/views.ts';
+import { getProjectConfig } from '../lib/db.ts';
+import { getStructuredNews } from '../lib/views.ts';
+import { getDictionary } from '../i18n/index.ts';
 
-const news = getNews();
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const news = getStructuredNews();
+const defaultScope = news && news.counts.close > 0 ? 'close' : 'all';
+
+const badgeLabel = (scope: string) => {
+  if (scope === 'close') return t.news.badgeClose;
+  if (scope === 'broad') return t.news.badgeBroad;
+  return t.news.badgeGeneral;
+};
 ---
-<Base title="Novinky">
-  <h1>Novinky</h1>
-  {news ? (
-    <article class="prose" set:html={news.bodyHtml} />
+<Base title={t.news.title} description={t.news.lead}>
+  <h1>{t.news.title}</h1>
+  <p class="lead">{t.news.lead}</p>
+
+  {!news || news.counts.total === 0 ? (
+    <p class="muted">{t.news.empty}</p>
   ) : (
-    <p class="muted">Zatím bez novinek.</p>
+    <>
+      <section class="news-controls" aria-label={t.news.title}>
+        <div class="news-tabs" role="tablist" aria-label={t.news.title}>
+          <button
+            type="button"
+            class={`news-tab${defaultScope === 'close' ? ' is-active' : ''}`}
+            data-scope-btn="close"
+            title={t.news.filterCloseHint}
+            aria-pressed={defaultScope === 'close' ? 'true' : 'false'}
+          >
+            {t.news.filterClose}
+            <span class="news-cnt">{news.counts.close}</span>
+          </button>
+          <button
+            type="button"
+            class="news-tab"
+            data-scope-btn="broad"
+            title={t.news.filterBroadHint}
+            aria-pressed="false"
+          >
+            {t.news.filterBroad}
+            <span class="news-cnt">{news.counts.broad}</span>
+          </button>
+          {news.counts.general > 0 && (
+            <button
+              type="button"
+              class="news-tab"
+              data-scope-btn="general"
+              aria-pressed="false"
+            >
+              {t.news.filterGeneral}
+              <span class="news-cnt">{news.counts.general}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            class={`news-tab${defaultScope === 'all' ? ' is-active' : ''}`}
+            data-scope-btn="all"
+            aria-pressed={defaultScope === 'all' ? 'true' : 'false'}
+          >
+            {t.news.filterAll}
+            <span class="news-cnt">{news.counts.total}</span>
+          </button>
+        </div>
+
+        <div class="news-tools">
+          <input
+            type="search"
+            id="news-q"
+            class="news-input"
+            placeholder={t.news.searchPlaceholder}
+            autocomplete="off"
+          />
+          <select id="news-date" class="news-select" aria-label={t.news.allDates}>
+            <option value="">{t.news.allDates}</option>
+            {news.groups.map((g) => (
+              <option value={g.id}>{g.dateLabel}</option>
+            ))}
+          </select>
+        </div>
+
+        <div class="news-meta-row small muted">
+          <span id="news-status">
+            {t.news.showing} <strong>{defaultScope === 'close' ? news.counts.close : news.counts.total}</strong> {t.news.of} {news.counts.total} {t.news.itemsLabel}
+          </span>
+          <button type="button" id="news-reset" class="news-reset" hidden>{t.news.reset}</button>
+        </div>
+      </section>
+
+      <div id="news-empty" class="card muted" hidden>
+        {t.news.noMatches}
+      </div>
+
+      <div id="news-feed" class="news-feed" data-default-scope={defaultScope}>
+        {news.groups.map((g) => (
+          <section class="news-group" data-date-group={g.id}>
+            <h2 class="news-date-heading">
+              <span>{g.dateLabel}</span>
+              <span class="news-date-cnt small muted" data-group-cnt>{g.items.length}</span>
+            </h2>
+            <ul class="news-list">
+              {g.items.map((item) => (
+                <li
+                  class={`news-item scope-${item.scope}`}
+                  data-scope={item.scope}
+                  data-date={item.dateId}
+                  data-search={item.searchText}
+                >
+                  <span class={`news-badge badge-${item.scope}`}>{badgeLabel(item.scope)}</span>
+                  <div class="news-body" set:html={item.html} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+
+      <div id="news-pager" class="news-pager" hidden>
+        <button type="button" id="news-more" class="btn">{t.news.showMore}</button>
+        <button type="button" id="news-all" class="btn btn-ghost">{t.news.showAll}</button>
+      </div>
+
+      <script
+        is:inline
+        define:vars={{
+          DEFAULT_SCOPE: defaultScope,
+          SHOWING_LBL: t.news.showing,
+          OF_LBL: t.news.of,
+          ITEMS_LBL: t.news.itemsLabel,
+          SHOW_MORE_LBL: t.news.showMore,
+        }}
+      >
+        (function () {
+          const PAGE_SIZE = 40;
+          const feed = document.getElementById('news-feed');
+          if (!feed) return;
+          const tabs = Array.from(document.querySelectorAll('[data-scope-btn]'));
+          const groups = Array.from(feed.querySelectorAll('[data-date-group]'));
+          const items = Array.from(feed.querySelectorAll('.news-item'));
+          const qInput = document.getElementById('news-q');
+          const dateSel = document.getElementById('news-date');
+          const statusEl = document.getElementById('news-status');
+          const resetBtn = document.getElementById('news-reset');
+          const emptyEl = document.getElementById('news-empty');
+          const pagerEl = document.getElementById('news-pager');
+          const moreBtn = document.getElementById('news-more');
+          const allBtn = document.getElementById('news-all');
+
+          const SCOPE_ALIASES = {
+            blizka: 'close', close: 'close', proche: 'close',
+            sirsi: 'broad', broad: 'broad', elargie: 'broad',
+            web: 'general', general: 'general', site: 'general',
+            vse: 'all', all: 'all', tout: 'all',
+          };
+          const SCOPE_TO_PARAM = { close: 'blizka', broad: 'sirsi', general: 'web', all: 'vse' };
+
+          function fold(s) {
+            return (s || '')
+              .normalize('NFKD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .toLowerCase()
+              .trim();
+          }
+
+          const params = new URLSearchParams(window.location.search);
+          const rawScope = (params.get('filtr') || params.get('scope') || '').toLowerCase();
+          let currentScope = SCOPE_ALIASES[rawScope] || DEFAULT_SCOPE;
+          if (!tabs.some((b) => b.dataset.scopeBtn === currentScope)) currentScope = 'all';
+
+          let currentQ = params.get('q') || '';
+          let currentDate = params.get('datum') || '';
+          let visibleLimit = PAGE_SIZE;
+
+          if (qInput && currentQ) qInput.value = currentQ;
+          if (dateSel && currentDate) dateSel.value = currentDate;
+
+          function syncUrl() {
+            const sp = new URLSearchParams();
+            if (currentScope !== DEFAULT_SCOPE) sp.set('filtr', SCOPE_TO_PARAM[currentScope] || currentScope);
+            if (currentQ.trim()) sp.set('q', currentQ.trim());
+            if (currentDate) sp.set('datum', currentDate);
+            const qs = sp.toString();
+            const next = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+            window.history.replaceState(null, '', next);
+          }
+
+          function render() {
+            const qTokens = fold(currentQ).split(/\s+/).filter(Boolean);
+
+            for (const b of tabs) {
+              const active = b.dataset.scopeBtn === currentScope;
+              b.classList.toggle('is-active', active);
+              b.setAttribute('aria-pressed', active ? 'true' : 'false');
+            }
+            feed.classList.toggle('show-badges', currentScope === 'all');
+
+            let matchedTotal = 0;
+            let shownCount = 0;
+            const visibleByGroup = new Map();
+
+            for (const el of items) {
+              const sc = el.dataset.scope || 'broad';
+              const dt = el.dataset.date || '';
+              let ok = currentScope === 'all' || sc === currentScope;
+              if (ok && currentDate && dt !== currentDate) ok = false;
+              if (ok && qTokens.length > 0) {
+                const hay = el.dataset.search || '';
+                for (const tok of qTokens) {
+                  if (!hay.includes(tok)) {
+                    ok = false;
+                    break;
+                  }
+                }
+              }
+              if (ok) {
+                matchedTotal += 1;
+                const showNow = matchedTotal <= visibleLimit;
+                el.hidden = !showNow;
+                if (showNow) {
+                  shownCount += 1;
+                  visibleByGroup.set(dt, (visibleByGroup.get(dt) || 0) + 1);
+                }
+              } else {
+                el.hidden = true;
+              }
+            }
+
+            for (const g of groups) {
+              const gid = g.dataset.dateGroup || '';
+              const cnt = visibleByGroup.get(gid) || 0;
+              g.hidden = cnt === 0;
+              const cntEl = g.querySelector('[data-group-cnt]');
+              if (cntEl) cntEl.textContent = String(cnt);
+            }
+
+            if (emptyEl) emptyEl.hidden = matchedTotal > 0;
+
+            if (statusEl) {
+              if (shownCount < matchedTotal) {
+                statusEl.innerHTML = `${SHOWING_LBL} <strong>${shownCount}</strong> ${OF_LBL} <strong>${matchedTotal}</strong> ${ITEMS_LBL}`;
+              } else {
+                statusEl.innerHTML = `${SHOWING_LBL} <strong>${matchedTotal}</strong> ${OF_LBL} ${items.length} ${ITEMS_LBL}`;
+              }
+            }
+
+            const hasFilter = currentScope !== DEFAULT_SCOPE || Boolean(currentQ.trim()) || Boolean(currentDate);
+            if (resetBtn) resetBtn.hidden = !hasFilter;
+
+            const remaining = matchedTotal - shownCount;
+            if (pagerEl) {
+              pagerEl.hidden = remaining <= 0;
+              if (moreBtn && remaining > 0) {
+                const step = Math.min(PAGE_SIZE, remaining);
+                moreBtn.textContent = `${SHOW_MORE_LBL} (+${step} / ${remaining})`;
+              }
+            }
+          }
+
+          for (const b of tabs) {
+            b.addEventListener('click', () => {
+              currentScope = b.dataset.scopeBtn || 'all';
+              visibleLimit = PAGE_SIZE;
+              syncUrl();
+              render();
+            });
+          }
+          if (qInput) {
+            qInput.addEventListener('input', () => {
+              currentQ = qInput.value;
+              visibleLimit = PAGE_SIZE;
+              syncUrl();
+              render();
+            });
+          }
+          if (dateSel) {
+            dateSel.addEventListener('change', () => {
+              currentDate = dateSel.value;
+              visibleLimit = PAGE_SIZE;
+              syncUrl();
+              render();
+            });
+          }
+          if (resetBtn) {
+            resetBtn.addEventListener('click', () => {
+              currentScope = DEFAULT_SCOPE;
+              currentQ = '';
+              currentDate = '';
+              visibleLimit = PAGE_SIZE;
+              if (qInput) qInput.value = '';
+              if (dateSel) dateSel.value = '';
+              syncUrl();
+              render();
+            });
+          }
+          if (moreBtn) {
+            moreBtn.addEventListener('click', () => {
+              visibleLimit += PAGE_SIZE;
+              render();
+            });
+          }
+          if (allBtn) {
+            allBtn.addEventListener('click', () => {
+              visibleLimit = items.length + 1;
+              render();
+            });
+          }
+
+          render();
+        })();
+      </script>
+    </>
   )}
 </Base>
+
+<style>
+  .news-controls {
+    background: var(--card, #fff);
+    border: 1px solid var(--line, #e2d9cb);
+    border-radius: 12px;
+    padding: 0.9rem 1rem;
+    margin: 1rem 0 1.4rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .news-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+  .news-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.42rem 0.85rem;
+    border-radius: 999px;
+    border: 1px solid var(--line, #d9cfc0);
+    background: var(--paper, #faf7f1);
+    color: var(--ink, #1f1c18);
+    font: inherit;
+    font-size: 0.92rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+  .news-tab:hover {
+    border-color: var(--accent, #8b3a2b);
+  }
+  .news-tab.is-active {
+    background: var(--accent, #8b3a2b);
+    border-color: var(--accent, #8b3a2b);
+    color: #fff;
+  }
+  .news-cnt {
+    display: inline-block;
+    padding: 0.05rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    background: rgba(31, 28, 24, 0.08);
+  }
+  .news-tab.is-active .news-cnt {
+    background: rgba(255, 255, 255, 0.22);
+    color: #fff;
+  }
+  .news-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .news-input {
+    flex: 1 1 240px;
+    padding: 0.45rem 0.75rem;
+    border-radius: 8px;
+    border: 1px solid var(--line, #d9cfc0);
+    background: #fff;
+    font: inherit;
+    font-size: 0.93rem;
+  }
+  .news-select {
+    flex: 0 1 210px;
+    padding: 0.45rem 0.65rem;
+    border-radius: 8px;
+    border: 1px solid var(--line, #d9cfc0);
+    background: #fff;
+    font: inherit;
+    font-size: 0.93rem;
+  }
+  .news-meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .news-reset {
+    background: none;
+    border: none;
+    padding: 0;
+    color: var(--accent, #8b3a2b);
+    text-decoration: underline;
+    font: inherit;
+    cursor: pointer;
+  }
+  .news-group {
+    margin-bottom: 1.6rem;
+  }
+  .news-date-heading {
+    display: flex;
+    align-items: baseline;
+    gap: 0.55rem;
+    font-size: 1.2rem;
+    border-bottom: 1px solid var(--line, #e2d9cb);
+    padding-bottom: 0.35rem;
+    margin: 0 0 0.75rem;
+  }
+  .news-date-cnt {
+    font-weight: 400;
+    font-size: 0.85rem;
+  }
+  .news-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+  .news-item {
+    background: var(--card, #fff);
+    border: 1px solid var(--line, #e8dfd1);
+    border-left: 3px solid var(--line, #d9cfc0);
+    border-radius: 8px;
+    padding: 0.7rem 0.9rem;
+    line-height: 1.55;
+  }
+  .news-item.scope-close {
+    border-left-color: var(--accent, #8b3a2b);
+  }
+  .news-item.scope-broad {
+    border-left-color: #8c96a0;
+  }
+  .news-badge {
+    display: none;
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    padding: 0.1rem 0.48rem;
+    border-radius: 999px;
+    margin-bottom: 0.35rem;
+  }
+  .news-feed.show-badges .news-badge {
+    display: inline-block;
+  }
+  .badge-close {
+    background: rgba(139, 58, 43, 0.12);
+    color: var(--accent, #8b3a2b);
+  }
+  .badge-broad {
+    background: rgba(100, 114, 128, 0.13);
+    color: #4a5562;
+  }
+  .badge-general {
+    background: rgba(110, 100, 86, 0.12);
+    color: #5b5145;
+  }
+  .news-pager {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin: 1.5rem 0 0.5rem;
+  }
+  .btn-ghost {
+    background: transparent;
+    color: var(--ink, #1f1c18);
+    border: 1px solid var(--line, #d9cfc0);
+  }
+</style>

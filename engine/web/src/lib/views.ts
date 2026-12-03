@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { withDb, getProjectConfig, foldAscii, resolveMediaRoot } from './db.ts';
 import type { ProjectConfig } from './db.ts';
-import { parseStoryMarkdown } from './markdown.ts';
+import { parseStoryMarkdown, renderInline } from './markdown.ts';
 
 function parseJson<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== 'string' || !raw) return fallback;
@@ -438,6 +438,214 @@ export function getNews(dbPath?: string) {
     const row = db.prepare("SELECT path, title, body FROM stories WHERE path IN ('data/novinky.md', 'data/news.md') LIMIT 1").get() as Record<string, any> | undefined;
     if (!row) return null;
     return parseStoryMarkdown(String(row.body), String(row.title));
+  }, dbPath);
+}
+
+export type NewsScope = 'close' | 'broad' | 'general';
+
+export interface StructuredNewsItem {
+  id: string;
+  dateId: string;
+  dateLabel: string;
+  scope: NewsScope;
+  html: string;
+  searchText: string;
+}
+
+export interface StructuredNewsGroup {
+  id: string;
+  dateLabel: string;
+  items: StructuredNewsItem[];
+}
+
+export interface StructuredNewsResult {
+  groups: StructuredNewsGroup[];
+  counts: { total: number; close: number; broad: number; general: number };
+  latestDate: string;
+}
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function getStructuredNews(dbPath?: string): StructuredNewsResult | null {
+  const cfg = getProjectConfig(dbPath);
+  return withDb((db) => {
+    const row = db.prepare("SELECT path, title, body FROM stories WHERE path IN ('data/novinky.md', 'data/news.md') LIMIT 1").get() as Record<string, any> | undefined;
+    if (!row) return null;
+
+    // Build close-family set: all direct ancestors + immediate kin within BFS distance <= 4 from root_person_id
+    const adj = new Map<string, string[]>();
+    for (const r of db.prepare("SELECT from_person_id, to_person_id FROM relationships WHERE status = 'accepted'").all() as Array<{ from_person_id: string; to_person_id: string }>) {
+      const a = String(r.from_person_id);
+      const b = String(r.to_person_id);
+      if (!adj.has(a)) adj.set(a, []);
+      if (!adj.has(b)) adj.set(b, []);
+      adj.get(a)!.push(b);
+      adj.get(b)!.push(a);
+    }
+
+    const closeIds = new Set<string>();
+    const rootId = String(cfg.root_person_id || 'I1');
+    const dist = new Map<string, number>([[rootId, 0]]);
+    const queue: string[] = [rootId];
+    closeIds.add(rootId);
+    let qHead = 0;
+    while (qHead < queue.length) {
+      const u = queue[qHead++];
+      const d = dist.get(u)!;
+      if (d >= 4) continue;
+      for (const v of adj.get(u) ?? []) {
+        if (!dist.has(v)) {
+          dist.set(v, d + 1);
+          closeIds.add(v);
+          queue.push(v);
+        }
+      }
+    }
+
+    const slugToId = new Map<string, string>();
+    for (const p of db.prepare(`
+      SELECT p.id, p.slug, pc.is_direct_ancestor
+      FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id
+    `).all() as Array<{ id: string; slug: string | null; is_direct_ancestor: number | null }>) {
+      const pid = String(p.id);
+      if (p.is_direct_ancestor) closeIds.add(pid);
+      if (p.slug) slugToId.set(String(p.slug), pid);
+      slugToId.set(pid, pid);
+    }
+
+    const recToClose = new Set<string>();
+    const recKnown = new Set<string>();
+    for (const pr of db.prepare('SELECT record_id, person_id FROM person_records').all() as Array<{ record_id: string; person_id: string }>) {
+      const rid = String(pr.record_id);
+      recKnown.add(rid);
+      if (closeIds.has(String(pr.person_id))) recToClose.add(rid);
+    }
+
+    const ancPref = cfg.url_policy?.ancestor_prefix || '/osoba/';
+    const relPref = cfg.url_policy?.relative_prefix || '/pribuzny/';
+    const recPref = cfg.url_policy?.record_prefix || '/zdroj/';
+    const linePref = cfg.url_policy?.line_prefix || '/rod/';
+    const housePref = cfg.url_policy?.house_prefix || '/dum/';
+    const placePref = cfg.url_policy?.place_prefix || '/obec/';
+
+    const ancRe = new RegExp(`\\(${escapeRe(ancPref)}([^/)]+)/?\\)`, 'g');
+    const relRe = new RegExp(`\\(${escapeRe(relPref)}([^/)]+)/?\\)`, 'g');
+    const recRe = new RegExp(`\\(${escapeRe(recPref)}([^/)]+)/?\\)`, 'g');
+    const broadLinkRe = new RegExp(`\\((?:${escapeRe(linePref)}|${escapeRe(housePref)}|${escapeRe(placePref)}|/pribehy/|/stories/)`, 'i');
+
+    const classify = (rawMd: string): { scope: NewsScope; cleanMd: string } => {
+      // Optional explicit override comment: <!-- scope:close|broad|general -->
+      const override = rawMd.match(/<!--\s*scope:(close|broad|general)\s*-->/i);
+      const cleanMd = rawMd.replace(/<!--[\s\S]*?-->/g, '').trim();
+      if (override) {
+        return { scope: override[1].toLowerCase() as NewsScope, cleanMd };
+      }
+
+      let hasClose = false;
+      let hasAnyEntity = false;
+
+      ancRe.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = ancRe.exec(cleanMd)) !== null) {
+        hasClose = true;
+        hasAnyEntity = true;
+      }
+
+      relRe.lastIndex = 0;
+      while ((m = relRe.exec(cleanMd)) !== null) {
+        hasAnyEntity = true;
+        const pid = slugToId.get(m[1]);
+        if (pid && closeIds.has(pid)) hasClose = true;
+      }
+
+      recRe.lastIndex = 0;
+      while ((m = recRe.exec(cleanMd)) !== null) {
+        hasAnyEntity = true;
+        if (recToClose.has(m[1])) hasClose = true;
+      }
+
+      if (hasClose) return { scope: 'close', cleanMd };
+      if (hasAnyEntity || broadLinkRe.test(cleanMd)) return { scope: 'broad', cleanMd };
+      return { scope: 'general', cleanMd };
+    };
+
+    const rawText = String(row.body || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+    // Preserve optional <!-- scope:... --> markers inside items, strip top-level/other HTML comments
+    const stripped = rawText.replace(/<!--(?!\s*scope:)[\s\S]*?-->/g, '');
+
+    const groups: StructuredNewsGroup[] = [];
+    const counts = { total: 0, close: 0, broad: 0, general: 0 };
+    let curGroup: StructuredNewsGroup | null = null;
+    let curBuf: string[] = [];
+    let itemSeq = 0;
+
+    const flushItem = () => {
+      if (curBuf.length === 0) return;
+      const joined = curBuf.join(' ').trim();
+      curBuf = [];
+      if (!joined) return;
+      if (!curGroup) {
+        curGroup = { id: 'd-0', dateLabel: '', items: [] };
+        groups.push(curGroup);
+      }
+      const { scope, cleanMd } = classify(joined);
+      if (!cleanMd) return;
+      itemSeq += 1;
+      const plain = cleanMd
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/[*_`]/g, '');
+      curGroup.items.push({
+        id: `n-${itemSeq}`,
+        dateId: curGroup.id,
+        dateLabel: curGroup.dateLabel,
+        scope,
+        html: renderInline(cleanMd),
+        searchText: foldAscii(`${curGroup.dateLabel} ${plain}`),
+      });
+      counts.total += 1;
+      counts[scope] += 1;
+    };
+
+    let dateSeq = 0;
+    for (const rawLine of stripped.split('\n')) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        flushItem();
+        continue;
+      }
+      if (trimmed.startsWith('# ')) {
+        flushItem();
+        continue;
+      }
+      if (trimmed.startsWith('## ')) {
+        flushItem();
+        dateSeq += 1;
+        const label = trimmed.slice(3).trim();
+        curGroup = { id: `d-${dateSeq}`, dateLabel: label, items: [] };
+        groups.push(curGroup);
+        continue;
+      }
+      if (/^[-*]\s+/.test(trimmed)) {
+        flushItem();
+        curBuf.push(trimmed.replace(/^[-*]\s+/, ''));
+        continue;
+      }
+      if (curBuf.length > 0) {
+        curBuf.push(trimmed);
+      } else if (curGroup) {
+        curBuf.push(trimmed);
+      }
+    }
+    flushItem();
+
+    const nonEmptyGroups = groups.filter((g) => g.items.length > 0);
+    return {
+      groups: nonEmptyGroups,
+      counts,
+      latestDate: nonEmptyGroups[0]?.dateLabel || '',
+    };
   }, dbPath);
 }
 

@@ -16,7 +16,7 @@ function escapeHtml(s: string): string {
     .replace(/>/g, '&gt;');
 }
 
-function renderInline(line: string): string {
+export function renderInline(line: string): string {
   let out = escapeHtml(line);
   // Images ![alt](url)
   out = out.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_m, alt, url) => {

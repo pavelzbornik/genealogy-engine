@@ -101,4 +101,27 @@ export interface Dictionary {
     reasonerSoft: string;
     recentRecordsHeading: string;
   };
+  news: {
+    title: string;
+    lead: string;
+    filterClose: string;
+    filterCloseHint: string;
+    filterBroad: string;
+    filterBroadHint: string;
+    filterGeneral: string;
+    filterAll: string;
+    searchPlaceholder: string;
+    allDates: string;
+    showing: string;
+    of: string;
+    itemsLabel: string;
+    showMore: string;
+    showAll: string;
+    reset: string;
+    noMatches: string;
+    empty: string;
+    badgeClose: string;
+    badgeBroad: string;
+    badgeGeneral: string;
+  };
 }
