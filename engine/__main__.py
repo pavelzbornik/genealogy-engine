@@ -116,6 +116,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_boxes.add_argument("id")
     p_boxes.add_argument("entry", help="JSON object with boxes and optional note")
 
+    p_media = rec_sub.add_parser("media", help="Save full scan (zdroje/) and web preview (vyrezy/) for a record")
+    p_media.add_argument("src", help="Path to downloaded source scan image")
+    p_media.add_argument("id", help="Canonical record ID (files saved as zdroje/<id>.jpg and vyrezy/<id>.jpg)")
+    p_media.add_argument("crop", nargs="?", default=None, help="Optional normalized crop x0,y0,x1,y1 in 0..1")
+    p_media.add_argument("--contrast", "--kontrast", dest="contrast", action="store_true", help="Enhance contrast on faded scans")
+
     p_person = sub.add_parser("person", help="Edit an existing person")
     person_sub = p_person.add_subparsers(dest="person_cmd", required=True)
     p_person_fs = person_sub.add_parser("fs-id")
@@ -397,6 +403,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
         finally:
             con.close()
         print(json.dumps(hits, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "record" and args.rec_cmd == "media":
+        from .adapters.common.vyrez import save_record_media
+        try:
+            res = save_record_media(root, args.src, args.id, crop=args.crop, contrast=args.contrast)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "record" and args.rec_cmd == "apply":

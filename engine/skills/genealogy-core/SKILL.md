@@ -38,6 +38,11 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   ```
 - Evidence confidence hierarchy: `doc` (read directly on scan) > `prob` (strong inference) > `fam` (family testimony) > `mh` (unverified external tree).
 - Every archival record read on a scan MUST include structured `events`, `participants`, `place_id`, and `address_id` (when a house/street appears in text).
+- **Publish the archival scan for every transcribed record** so the web UI renders the scan thumbnail and full-resolution viewer:
+  ```bash
+  python -I -X utf8 -m engine record media <scan.jpg> <record_id> [x0,y0,x1,y1] [--contrast]
+  ```
+  This saves `zdroje/<record_id>.jpg` (full resolution, Git LFS) and `vyrezy/<record_id>.jpg` (web preview resized to max 1800 px, Git LFS). Always include the archive permalink `url` in the record bundle and highlight coordinates `boxes` (`[[x0, y0, x1, y1]]` in `0..1` fractions) via `python -I -X utf8 -m engine record boxes <record_id> pracovni/boxes.json` when highlighting a specific entry on a multi-entry page.
 - Log every research attempt (including negative results so nobody repeats the work):
   ```bash
   python -I -X utf8 -m engine log add pracovni/attempt.json --person <ID>:searched --outcome <found|not_found|partial|blocked>
@@ -59,7 +64,7 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
    ```
 2. Diff coverage progress:
    ```bash
-   python -I -X utf8 -m engine coverage rozdil pracovni/cov_start.json
+   python -I -X utf8 -m engine coverage --diff pracovni/cov_start.json
    ```
 3. Export GEDCOM 5.5.1 (living persons automatically redacted by default):
    ```bash

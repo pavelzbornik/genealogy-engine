@@ -28,6 +28,10 @@ Inspect an IIIF Presentation 2.0/3.0 manifest, generate a `data/volumes.json` en
 python -I -X utf8 -m engine fr iiif "<manifest_url>" --volume-id ad69_lyon_n_1850
 python -I -X utf8 -m engine fr iiif "<manifest_url>" --out pracovni/scans/ad69_lyon_n_1850 --start 1 --end 5 --delay 3.0
 ```
+Downloaded canvases in `pracovni/scans/` are a local working cache only (not served by the web). Whenever you transcribe an act and save it via `record apply`, publish its scan into `zdroje/<record_id>.jpg` and `vyrezy/<record_id>.jpg` (tracked by Git LFS) so the record page displays the archival image:
+```bash
+python -I -X utf8 -m engine record media pracovni/scans/<dir>/<scan.jpg> <record_id> [x0,y0,x1,y1]
+```
 Never bypass CAPTCHAs or archive anti-bot gates; ask the user if one appears.
 
 ## 4. Military Records (*Registres matricules* & *Mémoire des hommes*)
