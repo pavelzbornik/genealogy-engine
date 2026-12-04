@@ -79,7 +79,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
     }
 
     // Collect concise facts (first 2 non-vital/vital facts) for direct ancestors in this lineage
-    const lineAncRows = lk
+    let lineAncRows = lk
       ? ancRows.filter((r) => {
           const ks = parseJson<number[]>(r.all_kekules_json, r.primary_kekule ? [Number(r.primary_kekule)] : []);
           return ks.some((k) => {
@@ -89,6 +89,10 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
           });
         })
       : [];
+    if (lineAncRows.length === 0 && lineCfg.anchor_person_id) {
+      const anc = byId.get(String(lineCfg.anchor_person_id));
+      if (anc) lineAncRows = [anc];
+    }
 
     const linePids = lineAncRows.map((r) => String(r.id));
     const factsByPid = new Map<string, string[]>();
@@ -163,7 +167,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       };
     }
 
-    const rootRow = lk ? byK.get(lk) : undefined;
+    const rootRow = (lk ? byK.get(lk) : undefined) ?? (lineCfg.anchor_person_id ? byId.get(String(lineCfg.anchor_person_id)) : undefined);
     const rootSlug = rootRow ? (rootRow.slug ? String(rootRow.slug) : String(rootRow.id)) : null;
     const spouseRow = lk ? byK.get(lk ^ 1) : undefined;
     const spouseSlug = spouseRow ? (spouseRow.slug ? String(spouseRow.slug) : String(spouseRow.id)) : null;
