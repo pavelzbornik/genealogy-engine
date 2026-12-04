@@ -53,9 +53,10 @@ const ticks = [
   to,
 ];
 const tip = (r: any) => (r.hover ?? []).join('\n');
+const approxPrefix = dict.locale === 'fr' ? 'vers ' : dict.locale === 'en' ? 'c. ' : 'asi ';
 const lifeText = (r: any) =>
-  r.living ? `${r.name}: * ${r.by} (žijící)` : `${r.name}: ${r.byEst ? 'asi ' : ''}${r.by}–${r.dyKnown ? r.dy : '?'}`;
-const aria = `Časová osa ${from}–${to}: ` + dead.map(lifeText).join(', ');
+  r.living ? `${r.name}: * ${r.by} (${dict.person.living})` : `${r.name}: ${r.byEst ? approxPrefix : ''}${r.by}–${r.dyKnown ? r.dy : '?'}`;
+const aria = `${dict.person.timelineHeading} ${from}–${to}: ` + dead.map(lifeText).join(', ');
 ---
 {dead.length > 0 && (
   <div class="lt" data-lt={isStatic ? undefined : ''}>

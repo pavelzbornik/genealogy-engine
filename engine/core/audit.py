@@ -809,20 +809,28 @@ def check_links(con, root: Any) -> List[AuditFinding]:
     valid_addresses: Set[str] = set()
     if _table_exists(con, "addresses"):
         addr_cols = {r[1] for r in con.execute("PRAGMA table_info(addresses)")}
+        sel_cols = ["id"]
         if "slug" in addr_cols:
-            for aid, aslug in con.execute("SELECT id, slug FROM addresses"):
-                aid_s = str(aid)
-                valid_addresses.add(aid_s)
-                if aid_s.startswith("addr_"):
-                    valid_addresses.add(aid_s[5:].replace("_", "-"))
-                if aslug:
-                    valid_addresses.add(str(aslug))
-        else:
-            for (aid,) in con.execute("SELECT id FROM addresses"):
-                aid_s = str(aid)
-                valid_addresses.add(aid_s)
-                if aid_s.startswith("addr_"):
-                    valid_addresses.add(aid_s[5:].replace("_", "-"))
+            sel_cols.append("slug")
+        if "extra_json" in addr_cols:
+            sel_cols.append("extra_json")
+        for row in con.execute(f"SELECT {', '.join(sel_cols)} FROM addresses"):
+            aid_s = str(row[0])
+            valid_addresses.add(aid_s)
+            if aid_s.startswith("addr_"):
+                valid_addresses.add(aid_s[5:].replace("_", "-"))
+            idx = 1
+            if "slug" in addr_cols:
+                if row[idx]:
+                    valid_addresses.add(str(row[idx]))
+                idx += 1
+            if "extra_json" in addr_cols and row[idx]:
+                try:
+                    ex = json.loads(row[idx] or "{}")
+                    if ex.get("slug"):
+                        valid_addresses.add(str(ex["slug"]))
+                except ValueError:
+                    pass
 
     valid_records: Set[str] = {str(r[0]) for r in con.execute("SELECT id FROM records")}
     valid_stories: Set[str] = set()
@@ -845,6 +853,23 @@ def check_links(con, root: Any) -> List[AuditFinding]:
             return f" (closest: {', '.join(prefix + c + '/' for c in cands[:3])})"
         return ""
 
+    url_pol = proj.get("url_policy") or {}
+    def _pref_token(key: str, defaults: Tuple[str, ...]) -> Set[str]:
+        toks = set(defaults)
+        val = str(url_pol.get(key) or "").strip("/")
+        if val:
+            toks.add(val)
+        return toks
+
+    person_heads = _pref_token("ancestor_prefix", ("osoba", "person", "personne")) | _pref_token("relative_prefix", ("pribuzny", "relative", "parent"))
+    family_heads = {"rodina", "family", "famille"}
+    line_heads = _pref_token("line_prefix", ("rod", "lineage", "lignee"))
+    house_heads = _pref_token("house_prefix", ("dum", "house", "maison"))
+    place_heads = _pref_token("place_prefix", ("obec", "place", "commune"))
+    record_heads = _pref_token("record_prefix", ("zdroj", "zapis", "record", "acte"))
+    story_heads = {"pribehy", "stories", "recits", "histoires"}
+    source_heads = {"zdroje", "sources"}
+
     def _check_path(path: str) -> Optional[str]:
         if path in _STATIC_WEB_ROUTES:
             return None
@@ -852,13 +877,13 @@ def check_links(con, root: Any) -> List[AuditFinding]:
         if not parts:
             return None
         head = parts[0]
-        if head in ("osoba", "pribuzny") and len(parts) == 2:
+        if head in person_heads and len(parts) == 2:
             if parts[1] in valid_person_tokens:
                 return None
             return f"unknown person slug '{parts[1]}'" + _suggest_person(parts[1], f"/{head}/")
-        if head == "rodina" and len(parts) == 2:
+        if head in family_heads and len(parts) == 2:
             return None if parts[1] in valid_family_tokens else f"unknown couple/family '{parts[1]}'"
-        if head == "rod":
+        if head in line_heads:
             if len(parts) == 2:
                 return None if parts[1] in valid_lineages else f"unknown lineage '{parts[1]}'"
             if len(parts) == 3:
@@ -872,13 +897,13 @@ def check_links(con, root: Any) -> List[AuditFinding]:
                 ):
                     return None
                 return f"unknown branch person '{parts[1]}/{parts[2]}/{parts[3]}'"
-        if head == "dum" and len(parts) == 2:
+        if head in house_heads and len(parts) == 2:
             return None if parts[1] in valid_addresses else f"unknown house '{parts[1]}'"
-        if head == "obec" and len(parts) == 2:
+        if head in place_heads and len(parts) == 2:
             return None if parts[1] in valid_places else f"unknown place '{parts[1]}'"
-        if head == "zdroj" and len(parts) == 2:
+        if head in record_heads and len(parts) == 2:
             return None if parts[1] in valid_records else f"unknown record '{parts[1]}'"
-        if head == "pribehy" and len(parts) >= 2:
+        if head in story_heads and len(parts) >= 2:
             stem = "/".join(parts[1:])
             return None if stem in valid_stories else f"unknown story '{stem}'"
         if head == "img" and len(parts) >= 2:
@@ -886,7 +911,7 @@ def check_links(con, root: Any) -> List[AuditFinding]:
             if (root_path / "vyrezy" / rel).is_file() or (root_path / "zdroje" / rel).is_file():
                 return None
             return f"missing image file '{rel}'"
-        if head == "zdroje" and len(parts) >= 2:
+        if head in source_heads and len(parts) >= 2:
             rel = "/".join(parts[1:])
             return None if (root_path / "zdroje" / rel).is_file() else f"missing full scan '{rel}'"
         return f"unknown route '{path}'"
