@@ -8,8 +8,9 @@ description: "Outbound genealogy inquiries. Use before drafting an archive/regis
 All open research questions, archive inquiries, registry office letters, and forum posts are tracked canonically in `data/research/` (`items.json`, `sources.json`, `requests.json`, append-only `events.jsonl`).
 
 ## Rules
-1. **Always ask the user before sending anything external** (emails, postal letters, forum posts, paid archive orders, or account registrations).
-2. **Track every step via CLI** (never hand-edit `data/research/`):
+1. **Register every offline blocker & open question immediately:** Whenever a search hits a missing/post-1902 civil register, a required *mairie*/parish letter, an unresolved GEDCOM/tree conflict, or an unlinked namesake, register it via `research add` (not just in ad-hoc markdown notes) so the web's research page tracks every open lead.
+2. **Always ask the user before sending anything external** (emails, postal letters, forum posts, paid archive orders, or account registrations).
+3. **Track every step via CLI** (never hand-edit `data/research/`):
    - Check status & overdue (>30 days without reply) requests:
      ```bash
      python -I -X utf8 -m engine research status

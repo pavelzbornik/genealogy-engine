@@ -40,9 +40,10 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
 - **Maximum structured extraction on every primary scan** — never leave facts trapped only in prose `transcription`/`summary`:
   - **Every named participant** in `events[].participants[]`: principal, `father`, `mother`, `groom`, `bride`, `spouse`, **`witness`**, **`godparent`**, **`midwife`**, **`officiant`** (priest/mayor), and **`mentioned`** (declarant, named relative). Add unknown witnesses/declarants as standalone `new_persons` (outside the main component unless kinship is stated) so every name, occupation, and witness link is indexed.
   - **Occupations and ages** on EVERY participant where stated: populate `occupation` (exact historical term, e.g. `cultivateur`, `propriétaire`, `ménagère`, `gendarme`, `sedlák`, `domkář`) and `age_text` (e.g. `"35"`). For prominent or dated professions/posts, also add a structured `occupation` event (or keep `occupation` on the vital/census/residence event).
-  - **Residences, houses, and hamlets:** always set `place_id` and `address_id` (or explicit `address_unresolved` if a hamlet/house is not yet registered). Whenever a participant's domicile differs from the event place (or specifies a hamlet/house), record a structured `residence` event with `place_id`/`address_id`/`detail`.
+  - **Residences, houses, and hamlets:** always set `place_id` and `address_id` (registering named rural hamlets/lieux-dits via `registry upsert addresses` instead of leaving them unresolved!). Whenever a participant's domicile differs from the event place (or specifies a hamlet/house), record a structured `residence` event with `place_id`/`address_id`/`detail`.
   - **Marginal notes & secondary facts:** extract every marginal marriage, divorce, legitimation, or death note as its own structured event (`marriage`, `death`, `legitimation`) with `date_mismatch_note`.
-  - **Time of day, literacy/signatures, and spelling variants:** record birth/declaration time and who signed vs could not sign in `events[].detail`, and capture surname/given-name spellings that differ from the tree in `name_variants`.
+  - **Inferred approximate birth years from stated ages:** when a newly discovered parent or relative has no birth event yet and the act gives their exact age (e.g. aged 28 in 1889), add an approximate `birth` event (`precision: "about"`, `year: 1861`, `confidence: "prob"`) citing that record so downstream search windows stay accurate.
+  - **Time of day, literacy/signatures, and spelling variants:** record birth/declaration time and who signed vs could not sign in `events[].detail`, and capture surname/given-name spellings that differ from the tree via `python -I -X utf8 -m engine person name-variant <person_id> "<variant>" --record <record_id>`.
 - **Publish the archival scan for every transcribed record** so the web UI renders the scan thumbnail and full-resolution viewer:
   ```bash
   python -I -X utf8 -m engine record media <scan.jpg> <record_id> [x0,y0,x1,y1] [--contrast]
@@ -52,9 +53,9 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   ```bash
   python -I -X utf8 -m engine log add pracovni/attempt.json --person <ID>:searched --outcome <found|not_found|partial|blocked>
   ```
-- Register new volumes/places/documents:
+- Register new volumes/places/addresses/documents:
   ```bash
-  python -I -X utf8 -m engine registry upsert volumes|places|documents <id> pracovni/entry.json
+  python -I -X utf8 -m engine registry upsert volumes|places|addresses|documents <id> pracovni/entry.json
   ```
 - Merge duplicate persons safely:
   ```bash
@@ -75,4 +76,5 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
    ```bash
    python -I -X utf8 -m engine export gedcom -o pracovni/tree.ged
    ```
-4. Stage only your own changed files explicitly (never `git add .`), commit, and push.
+4. If new primary records were verified, add a short dated discovery entry to `data/news.md` (or `data/novinky.md` for Czech projects) so family readers see what changed.
+5. Stage only your own changed files explicitly (never `git add .`), commit, and push.

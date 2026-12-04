@@ -17,21 +17,25 @@ def _sync_result(root, db_path, reasoner=False):
 
 
 def upsert_registry(root, kind, entity_id, fields, db_path=None):
-    if kind not in ("volumes", "places", "documents"):
+    if kind not in ("volumes", "places", "addresses", "documents"):
         raise ValueError("Unknown registry")
     if not isinstance(entity_id, str) or not entity_id.strip() or not isinstance(fields, dict):
         raise ValueError("Expected an ID and an object")
-    if kind == "documents" and fields.get("id", entity_id) != entity_id:
-        raise ValueError("Document ID does not match key")
+    if kind in ("documents", "addresses") and fields.get("id", entity_id) != entity_id:
+        raise ValueError(f"{kind[:-1].capitalize()} ID does not match key")
     store = CanonicalStore(root)
     path = getattr(store, kind + "_path")()
     with workspace_lock(root):
+        if kind == "addresses":
+            place_id = fields.get("place_id")
+            if place_id and place_id not in read_json(store.places_path(), {}):
+                raise ValueError("Unknown place: " + str(place_id))
         data = read_json(path, {})
         was_list = isinstance(data, list) and kind == "documents"
         if isinstance(data, list) and kind == "documents":
             data = {item["id"]: item for item in data}
         data[entity_id] = dict(data.get(entity_id, {}), **fields)
-        if kind == "documents":
+        if kind in ("documents", "addresses", "places", "volumes"):
             data[entity_id]["id"] = entity_id
         if was_list:
             data = list(data.values())
@@ -102,6 +106,35 @@ def link_person_record(root, person_id, record_id, db_path=None):
             write_json_atomic(path, links)
         result = _sync_result(root, db_path)
     return dict({"id": person_id, "record_id": record_id}, **result)
+
+
+def add_name_variant(root, person_id, name, record_id=None, db_path=None):
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("Non-empty name variant is required")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path = store.person_shard_path(person_id)
+        persons = read_json(path, {})
+        if person_id not in persons:
+            raise ValueError("Unknown person: " + person_id)
+        variants = persons[person_id].get("name_variants")
+        if not isinstance(variants, list):
+            variants = []
+        entry = {"name": name}
+        if record_id:
+            entry["record_id"] = record_id
+        already = any(
+            (v.get("name") == name and (not record_id or v.get("record_id") == record_id))
+            if isinstance(v, dict) else (v == name)
+            for v in variants
+        )
+        if not already:
+            variants.append(entry)
+            persons[person_id]["name_variants"] = variants
+            write_json_atomic(path, persons)
+        result = _sync_result(root, db_path)
+    return dict({"id": person_id, "name": name, "record_id": record_id}, **result)
 
 
 def correct_person_event(root, person_id, event_id, changes, db_path=None):

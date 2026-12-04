@@ -11,7 +11,7 @@ from typing import List, Optional
 from .core.calendars import parse_date
 from .core.coverage import build_coverage, diff_coverage, filter_coverage_queue, format_coverage_markdown
 from .core.db import connect_db, default_db_path, fts_search, sync_db
-from .core.edits import correct_person_event, link_person_record, set_boxes, set_fs_id, upsert_registry
+from .core.edits import add_name_variant, correct_person_event, link_person_record, set_boxes, set_fs_id, upsert_registry
 from .core.merge import merge_person
 from .core.research import add_item, write_event, status as research_status
 from .core.export_gedcom import export_gedcom
@@ -105,10 +105,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fix.add_argument("entry", help="Path to JSON changes")
     research_sub.add_parser("status").add_argument("--today", help="Reference date YYYY-MM-DD")
 
-    p_registry = sub.add_parser("registry", help="Edit volumes, places and documents")
+    p_registry = sub.add_parser("registry", help="Edit volumes, places, addresses and documents")
     registry_sub = p_registry.add_subparsers(dest="registry_cmd", required=True)
     p_upsert = registry_sub.add_parser("upsert")
-    p_upsert.add_argument("kind", choices=("volumes", "places", "documents"))
+    p_upsert.add_argument("kind", choices=("volumes", "places", "addresses", "documents"))
     p_upsert.add_argument("id")
     p_upsert.add_argument("entry", help="JSON object with fields to add or change")
 
@@ -130,6 +130,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_link = person_sub.add_parser("link-record")
     p_person_link.add_argument("id")
     p_person_link.add_argument("record_id")
+    p_person_nv = person_sub.add_parser("name-variant", help="Record an alternate spelling / name variant for a person")
+    p_person_nv.add_argument("id")
+    p_person_nv.add_argument("name")
+    p_person_nv.add_argument("--record", dest="record_id", default=None)
     p_person_event = person_sub.add_parser("correct-event")
     p_person_event.add_argument("id")
     p_person_event.add_argument("event_id")
@@ -482,6 +486,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = set_fs_id(root, args.id, args.fs_id, db_path=db_path)
             elif args.person_cmd == "link-record":
                 res = link_person_record(root, args.id, args.record_id, db_path=db_path)
+            elif args.person_cmd == "name-variant":
+                res = add_name_variant(root, args.id, args.name, record_id=args.record_id, db_path=db_path)
             elif args.person_cmd == "merge":
                 res = merge_person(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path)
             else:

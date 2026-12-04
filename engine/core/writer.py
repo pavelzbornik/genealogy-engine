@@ -292,10 +292,12 @@ def validate_record_bundle(
                          ed.get("orig_calendar", "gregorian"), ed.get("orig_text", ""),
                          ev.get("place_id"), ev.get("address_id"), ev.get("detail", ""), "__bundle__"),
                     )
+                    con.execute("DELETE FROM event_participants WHERE event_id=?", (ev["id"],))
+                    con.execute("DELETE FROM event_evidence WHERE event_id=?", (ev["id"],))
                     for part in ev.get("participants") or []:
                         con.execute(
-                            "INSERT INTO event_participants(event_id, person_id, role, source_file) VALUES (?,?,?,?)",
-                            (ev["id"], part["person_id"], part["role"], "__bundle__"),
+                            "INSERT INTO event_participants(event_id, person_id, role, occupation, age_text, source_file) VALUES (?,?,?,?,?,?)",
+                            (ev["id"], part["person_id"], part["role"], part.get("occupation"), part.get("age_text"), "__bundle__"),
                         )
                     ev_srcs = ev.get("evidence") or [{"record_id": rec_id, "confidence": "doc"}]
                     for src in ev_srcs:

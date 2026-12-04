@@ -32,10 +32,12 @@ Downloaded canvases in `pracovni/scans/` are a local working cache only (not ser
 1. **Extract every structured detail from the French civil act (*acte d'état civil*):**
    - **Professions & ages** (`occupation`, `age_text`) for parents, spouses, declarant, and witnesses (`cultivateur`, `propriétaire`, `ménagère`, `charron`, `maréchal ferrant`, `gendarme`, etc.).
    - **All participants:** `principal`, `father`, `mother`, `witness` (both *témoins*), `officiant` (*maire / adjoint*), and `mentioned` (declarant if not the father, e.g. uncle or midwife), creating standalone `new_persons` when not yet in the tree.
-   - **Domiciles & hamlets (*hameaux / lieux-dits*):** emit `residence` events when domicile differs from the commune or names a hamlet (*hameau de la Combe*, *lieu-dit du Moulin*), and note literacy/signatures (*signe / déclare ne pas savoir signer*) and birth/declaration hours in `detail`.
+   - **Domiciles & hamlets (*hameaux / lieux-dits*):** register named hamlets in `data/addresses.json` (`kind: "hamlet"`, `registry upsert addresses`) with IGN/OSM GPS coordinates instead of leaving them in `address_unresolved`, emit `residence` events when domicile differs from the commune or names a hamlet (*hameau de la Combe*, *lieu-dit du Moulin*), and note literacy/signatures (*signe / déclare ne pas savoir signer*) and birth/declaration hours in `detail`.
    - **Marginal notes (*mentions marginales*):** always extract marginal marriages, divorces, legitimations, and deaths as separate structured events (`date_mismatch_note` citing the marginal note).
-   - **Name variants:** record acts' exact surname spellings (e.g. simple vs compound *dit*-names) in `name_variants`.
-2. **Publish its scan** into `zdroje/<record_id>.jpg` and `vyrezy/<record_id>.jpg` (tracked by Git LFS) so the record page displays the archival image:
+   - **Name variants & inferred ages:** record acts' exact surname spellings (e.g. simple vs compound *dit*-names) via `person name-variant <person_id> "<variant>" --record <record_id>`, and add approximate `prob` birth events from stated ages for newly discovered parents who have no birth date yet.
+   - **Offline blockers & *mairie* leads:** register every post-1902/communicability blocker or *mairie* verification need via `research add`.
+   - **Handwriting escalation:** on difficult pre-1792 parish registers (*registres paroissiaux BMS*) or cramped marginal notes, verify uncertain readings with the strongest vision model before writing `doc` facts.
+2. **Publish its scan and highlight box** into `zdroje/<record_id>.jpg` and `vyrezy/<record_id>.jpg` (tracked by Git LFS) plus `record boxes` so the record page displays the archival image with the exact act highlighted:
 ```bash
 python -I -X utf8 -m engine record media pracovni/scans/<dir>/<scan.jpg> <record_id> [x0,y0,x1,y1]
 ```
