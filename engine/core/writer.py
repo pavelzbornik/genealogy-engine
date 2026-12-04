@@ -343,6 +343,57 @@ def validate_record_bundle(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def _retains_claims(previous, incoming):
+    for item in previous:
+        claim = {key: value for key, value in item.items() if value is not None and value != ""}
+        if not any(claim.items() <= replacement.items() for replacement in incoming):
+            return False
+    return True
+
+
+def _plan_event_relocation(store, record, events_by_shard):
+    """Validate the replacement events before any canonical files are written."""
+    record_id = record["id"]
+    record_path = store.record_shard_path(record["volume_id"])
+    if read_json(record_path, {}).get(record_id) != record:
+        raise ValidationError([{
+            "code": "relocation_record_changed",
+            "message": f"Relocation requires the unchanged stored record '{record_id}'.",
+        }])
+
+    destination = store.event_shard_path({"volume_id": record["volume_id"]})
+    replacements = events_by_shard.get(destination, {})
+    if set(events_by_shard) - {destination} or any(
+        not any(e.get("record_id") == record_id for e in event["evidence"])
+        for event in replacements.values()
+    ):
+        raise ValidationError([{
+            "code": "relocation_wrong_volume",
+            "message": f"Relocation requires every event to cite record '{record_id}'.",
+        }])
+    copies = []
+    for rel_path, path, kind in store.iter_canonical_files():
+        if kind != "events":
+            continue
+        existing = read_json(path, {})
+        ids = sorted(existing.keys() & replacements.keys())
+        for event_id in ids:
+            old, new = existing[event_id], replacements[event_id]
+            # Null notes and other empty values carry no additional information.
+            if (
+                old["kind"] != new["kind"]
+                or not _retains_claims(old.get("evidence") or [], new["evidence"])
+                or not _retains_claims(old.get("participants") or [], new["participants"])
+            ):
+                raise ValidationError([{
+                    "code": "relocation_incomplete_event",
+                    "message": f"Relocation would drop evidence or participants, or change the kind of '{event_id}' in {rel_path}.",
+                }])
+        if ids and path != destination:
+            copies.append((rel_path, path, ids))
+    return copies
+
+
 def apply_record_bundle(
     root: str,
     bundle: Dict[str, Any],
@@ -355,20 +406,36 @@ def apply_record_bundle(
     target_db = db_path or default_db_path(root)
 
     with workspace_lock(root):
-        validate_record_bundle(store, bundle, db_path=target_db, allow_homonym=allow_homonym)
         if relocate_events:
-            event_ids = [event["id"] for event in bundle.get("events") or []]
+            if any(bundle.get(key) for key in ("new_persons", "relationships", "exceptions")):
+                raise ValidationError([{
+                    "code": "relocation_mixed_bundle",
+                    "message": "Relocation only accepts an unchanged record and its replacement events.",
+                }])
+            event_ids = [event.get("id") for event in bundle.get("events") or []]
             if len(event_ids) != len(set(event_ids)):
                 raise ValidationError([{
                     "code": "duplicate_event_id",
                     "message": "Relocation requires one complete bundle entry for each event ID.",
                 }])
+        validate_record_bundle(store, bundle, db_path=target_db, allow_homonym=allow_homonym)
 
         rec = dict(bundle["record"])
         rec["date"] = _normalize_date_field(rec.get("date"))
         rec.setdefault("extraction_state", "complete")
         vol_id = rec["volume_id"]
         rec_id = rec["id"]
+
+        ev_by_shard: Dict[str, Dict[str, Any]] = {}
+        for raw_ev in bundle.get("events") or []:
+            ev = dict(raw_ev)
+            ev["date"] = _normalize_date_field(ev.get("date"))
+            if not ev.get("evidence"):
+                ev["evidence"] = [{"record_id": rec_id, "confidence": "doc", "note": ""}]
+            ev.setdefault("status", "accepted")
+            ep = store.event_shard_path(ev, {rec_id: vol_id})
+            ev_by_shard.setdefault(ep, {})[ev["id"]] = ev
+        copies = _plan_event_relocation(store, rec, ev_by_shard) if relocate_events else []
 
         written_files: Set[str] = set()
 
@@ -387,29 +454,13 @@ def apply_record_bundle(
         written_files.add(os.path.relpath(rec_path, store.root).replace("\\", "/"))
 
         # 3. Write events into volume shard
-        ev_by_shard: Dict[str, Dict[str, Any]] = {}
-        for raw_ev in bundle.get("events") or []:
-            ev = dict(raw_ev)
-            ev["date"] = _normalize_date_field(ev.get("date"))
-            if not ev.get("evidence"):
-                ev["evidence"] = [{"record_id": rec_id, "confidence": "doc", "note": ""}]
-            ev.setdefault("status", "accepted")
-            ep = store.event_shard_path(ev, {rec_id: vol_id})
-            ev_by_shard.setdefault(ep, {})[ev["id"]] = ev
         for ep, items in ev_by_shard.items():
             store.upsert_sharded_dict(ep, items)
             written_files.add(os.path.relpath(ep, store.root).replace("\\", "/"))
 
-        relocated = False
-        if relocate_events and ev_by_shard:
-            destinations = {event_id: path for path, items in ev_by_shard.items() for event_id in items}
-            for rel_path, path, kind in store.iter_canonical_files():
-                if kind != "events":
-                    continue
-                old_ids = [event_id for event_id, destination in destinations.items() if destination != path]
-                if old_ids and store.delete_from_sharded_dict(path, old_ids):
-                    written_files.add(rel_path)
-                    relocated = True
+        for rel_path, path, event_ids in copies:
+            store.delete_from_sharded_dict(path, event_ids)
+            written_files.add(rel_path)
 
         # 4. Write relationships by bucket
         rel_by_shard: Dict[str, Dict[str, Any]] = {}
@@ -440,8 +491,8 @@ def apply_record_bundle(
             written_files.add(os.path.relpath(ex_path, store.root).replace("\\", "/"))
 
         # 6. Incrementally sync SQLite & refresh reasoner
-        # A retained shard can be byte-for-byte unchanged and still need to be reloaded.
-        sync_res = sync_db(root, db_path=target_db, force=relocated)
+        # A retry may find no copies left to remove but still need to reload the retained shard.
+        sync_res = sync_db(root, db_path=target_db, force=relocate_events)
         con = connect_db(target_db, read_only=False)
         try:
             proj = store.load_project()

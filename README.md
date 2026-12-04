@@ -32,7 +32,8 @@ python -I -X utf8 -m engine --root ./my-family-tree audit --section links
 python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 ```
 
-To move an existing event to its primary record's volume, apply a bundle containing
-that record and the complete event, including its participants and evidence.
-`record apply --relocate-events bundle.json` replaces copies of those event IDs in
-other shards. Include each event ID once and retain evidence from all relevant records.
+To move an event to its primary record's volume, run
+`record apply --relocate-events bundle.json`. Submit the stored record unchanged and
+include each replacement event once. Each event must cite that record. Its evidence
+and participants must include the information from all stored copies of that event.
+Submit edits to records, people and relationships in a separate bundle.
