@@ -200,6 +200,41 @@ def test_incremental_sync_and_atomic_writer(tmp_path):
         con.close()
 
 
+def test_record_apply_relocates_existing_event_copies(tmp_path):
+    from engine.__main__ import main
+    from engine.core.storage import read_json
+
+    store = _make_workspace(tmp_path)
+    person = {"id": "P1", "given_name": "Jan", "surname": "Novák", "sex": "M"}
+    store.upsert_sharded_dict(store.person_shard_path("P1"), {"P1": person})
+    record = {"id": "rec_birth", "volume_id": "vol_lhota_1", "kind": "birth",
+              "date": "1830-05-01", "title": "Jan’s birth"}
+    event = {"id": "ev_birth", "kind": "birth", "date": "1830-05-01",
+             "place_id": "pl_lhota", "participants": [{"person_id": "P1", "role": "principal"}]}
+    bundle = {"record": record, "events": [event]}
+    apply_record_bundle(store.root, bundle)
+    destination = store.event_shard_path({"volume_id": "vol_lhota_1"})
+    old_shard = store.event_shard_path({"volume_id": "vol_other_9"})
+    current = read_json(destination)["ev_birth"]
+    store.upsert_sharded_dict(old_shard, {"ev_birth": dict(current, detail="Duplicate copy")})
+    sync_db(store.root)
+
+    bundle_path = tmp_path / "bundle.json"
+    write_json_atomic(bundle_path, bundle)
+    args = ["--root", store.root, "record", "apply", str(bundle_path)]
+    assert main(args) == 0
+    assert "ev_birth" in read_json(old_shard)
+
+    assert main([*args, "--relocate-events"]) == 0
+    assert "ev_birth" not in read_json(old_shard)
+    assert read_json(destination)["ev_birth"] == current
+    with connect_db(os.path.join(store.work_dir, "engine.sqlite"), read_only=True) as con:
+        row = con.execute("SELECT source_file, detail FROM events WHERE id='ev_birth'").fetchone()
+        assert row["source_file"] == "data/events/by-volume/vol_lhota_1.json"
+        assert row["detail"] == ""
+        assert con.execute("SELECT COUNT(*) FROM event_evidence WHERE event_id='ev_birth'").fetchone()[0] == 1
+
+
 # ---- 5. Ontology Reasoner: all 3 layers + hard/soft/confirmed exceptions ----
 
 def test_reasoner_csp_missing_date_impossibility_eva_case(tmp_path):

@@ -348,13 +348,21 @@ def apply_record_bundle(
     bundle: Dict[str, Any],
     db_path: Optional[str] = None,
     allow_homonym: bool = False,
+    relocate_events: bool = False,
 ) -> Dict[str, Any]:
-    """Validate and atomically write a record bundle into sharded files + incrementally update SQLite."""
+    """Validate and apply a bundle, optionally removing older copies of its event IDs."""
     store = CanonicalStore(root)
     target_db = db_path or default_db_path(root)
 
     with workspace_lock(root):
         validate_record_bundle(store, bundle, db_path=target_db, allow_homonym=allow_homonym)
+        if relocate_events:
+            event_ids = [event["id"] for event in bundle.get("events") or []]
+            if len(event_ids) != len(set(event_ids)):
+                raise ValidationError([{
+                    "code": "duplicate_event_id",
+                    "message": "Relocation requires one complete bundle entry for each event ID.",
+                }])
 
         rec = dict(bundle["record"])
         rec["date"] = _normalize_date_field(rec.get("date"))
@@ -392,6 +400,17 @@ def apply_record_bundle(
             store.upsert_sharded_dict(ep, items)
             written_files.add(os.path.relpath(ep, store.root).replace("\\", "/"))
 
+        relocated = False
+        if relocate_events and ev_by_shard:
+            destinations = {event_id: path for path, items in ev_by_shard.items() for event_id in items}
+            for rel_path, path, kind in store.iter_canonical_files():
+                if kind != "events":
+                    continue
+                old_ids = [event_id for event_id, destination in destinations.items() if destination != path]
+                if old_ids and store.delete_from_sharded_dict(path, old_ids):
+                    written_files.add(rel_path)
+                    relocated = True
+
         # 4. Write relationships by bucket
         rel_by_shard: Dict[str, Dict[str, Any]] = {}
         for raw_rel in bundle.get("relationships") or []:
@@ -421,7 +440,8 @@ def apply_record_bundle(
             written_files.add(os.path.relpath(ex_path, store.root).replace("\\", "/"))
 
         # 6. Incrementally sync SQLite & refresh reasoner
-        sync_res = sync_db(root, db_path=target_db)
+        # A retained shard can be byte-for-byte unchanged and still need to be reloaded.
+        sync_res = sync_db(root, db_path=target_db, force=relocated)
         con = connect_db(target_db, read_only=False)
         try:
             proj = store.load_project()
