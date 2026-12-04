@@ -415,7 +415,8 @@ def test_reasoner_vague_burial_still_bounds_later_activity(tmp_path):
         con.close()
 
 
-def test_reasoner_uses_burial_as_upper_bound_for_dated_birth(tmp_path):
+@pytest.mark.parametrize("conflicting_burial", [False, True])
+def test_reasoner_uses_burial_as_upper_bound_for_dated_birth(tmp_path, conflicting_burial):
     store = _make_workspace(tmp_path)
     for pid in ("P1", "MOM", "DAD", "SIB"):
         store.upsert_sharded_dict(store.person_shard_path(pid), {pid: {"id": pid, "full_name": pid}})
@@ -427,16 +428,19 @@ def test_reasoner_uses_burial_as_upper_bound_for_dated_birth(tmp_path):
             })
     _seed_events(store, {
         "p1_birth": ("birth", "1700-12-01", "P1", "principal"),
+        "p1_burial": ("burial", "1700-11-01", "P1", "principal"),
         "sib_baptism": ("baptism", "1700-12-01", "SIB", "principal"),
         "mom_burial": ("burial", "1700-06-01", "MOM", "principal"),
         "dad_burial": ("burial", "1699-01-02", "DAD", "principal"),
     })
+    if conflicting_burial:
+        _seed_events(store, {"p1_other_burial": ("burial", "1700-12-02", "P1", "principal")})
     con = connect_db(sync_db(store.root)["db_path"], read_only=True)
     try:
         findings = run_reasoner(con, write_results=False)["hard"]
-        assert {f["rule_id"] for f in findings if "P1" in f["entity_ids"]} >= {
-            "child_after_mother_death", "child_after_father_death",
-        }
+        rules = {f["rule_id"] for f in findings if "P1" in f["entity_ids"]}
+        assert rules >= {"child_after_mother_death", "child_after_father_death"}
+        assert ("death_before_birth" in rules) == (not conflicting_burial)
         assert not any(f["rule_id"].startswith("child_after_") and "SIB" in f["entity_ids"] for f in findings)
     finally:
         con.close()
