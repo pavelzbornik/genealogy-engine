@@ -202,16 +202,25 @@ def run_reasoner(
     # The exact checks below compare plain years, so a year that only comes from a vague date
     # ("asi 1694", "před 1740") would raise false hard findings. Vague dates still bound Layer 1.
     firm = ("exact", "month", "year")
+    death_limits: Dict[str, Tuple[Optional[datetime.date], str]] = {}
     for pid, p in persons.items():
+        principal_events = [e for e, role in parts_by_person.get(pid, []) if role == "principal"]
         for side, kinds in (("birth", ("birth", "baptism")), ("death", ("death", "burial"))):
             if p[side + "_year"] is None:
                 continue
             if not any(
-                r == "principal" and e["kind"] in kinds and e["precision"] in firm and e["year"] == p[side + "_year"]
-                for e, r in parts_by_person.get(pid, [])
+                e["kind"] in kinds and e["precision"] in firm and e["year"] == p[side + "_year"]
+                for e in principal_events
             ):
                 p[side + "_year"] = None
+            if not any(e["kind"] == side and e["precision"] == "exact" and e["date_iso"] == p[side + "_date"]
+                       for e in principal_events):
                 p[side + "_date"] = None
+        # A burial bounds death from above. Conflicting burial dates leave that bound uncertain.
+        burials = {e["date_iso"] for e in principal_events if e["kind"] == "burial" and e["precision"] == "exact"}
+        death_limits[pid] = (_iso_date(p["death_date"]), "death")
+        if not p["death_date"] and len(burials) == 1:
+            death_limits[pid] = (_iso_date(next(iter(burials))), "burial")
 
     # ---- Layer 2B: Role sex consistency, event ordering, participant age/alive ----
     for eid, ev in events_by_id.items():
@@ -238,11 +247,12 @@ def run_reasoner(
         burials = [e for e, r in ev_list if r == "principal" and e["kind"] == "burial"]
 
         b_yr, d_yr = p["birth_year"], p["death_year"]
-        b_dt, d_dt = _iso_date(p["birth_date"]), _iso_date(p["death_date"])
+        b_dt = _iso_date(p["birth_date"])
+        d_dt, death_event = death_limits[pid]
 
         if b_dt and d_dt and d_dt < b_dt:
             add_finding("death_before_birth", [pid],
-                        f"{p['full_name']} ({pid}): death {d_dt} precedes birth {b_dt}")
+                        f"{p['full_name']} ({pid}): {death_event} {d_dt} precedes birth {b_dt}")
         elif b_yr is not None and d_yr is not None and d_yr < b_yr:
             add_finding("death_before_birth", [pid],
                         f"{p['full_name']} ({pid}): death year {d_yr} precedes birth year {b_yr}")
@@ -304,7 +314,8 @@ def run_reasoner(
             continue
         for mom_id in bio_mothers.get(child_id, []):
             m = persons[mom_id]
-            my, mdy, mddt = m["birth_year"], m["death_year"], _iso_date(m["death_date"])
+            my, mdy = m["birth_year"], m["death_year"]
+            mddt, death_event = death_limits[mom_id]
             if my is not None:
                 age = cy - my
                 if age < m_min_h or age > m_max_h:
@@ -315,14 +326,15 @@ def run_reasoner(
                                 f"Mother {m['full_name']} ({mom_id}) age {age} at birth of {ch['full_name']} ({child_id})")
             if cdt and mddt and cdt > mddt:
                 add_finding("child_after_mother_death", [mom_id, child_id],
-                            f"{ch['full_name']} ({child_id}) born {cdt} after mother's death {mddt}")
+                            f"{ch['full_name']} ({child_id}) born {cdt} after mother's {death_event} {mddt}")
             elif mdy is not None and cy > mdy:
                 add_finding("child_after_mother_death", [mom_id, child_id],
                             f"{ch['full_name']} ({child_id}) born {cy} after mother's death {mdy}")
 
         for dad_id in bio_fathers.get(child_id, []):
             f = persons[dad_id]
-            fy, fdy, fddt = f["birth_year"], f["death_year"], _iso_date(f["death_date"])
+            fy, fdy = f["birth_year"], f["death_year"]
+            fddt, death_event = death_limits[dad_id]
             if fy is not None:
                 age = cy - fy
                 if age < f_min_h or age > f_max_h:
@@ -333,7 +345,7 @@ def run_reasoner(
                                 f"Father {f['full_name']} ({dad_id}) age {age} at birth of {ch['full_name']} ({child_id})")
             if cdt and fddt and (cdt - fddt).days > f_post_days:
                 add_finding("child_after_father_death", [dad_id, child_id],
-                            f"{ch['full_name']} ({child_id}) born {cdt} > {f_post_days}d after father's death {fddt}")
+                            f"{ch['full_name']} ({child_id}) born {cdt} > {f_post_days}d after father's {death_event} {fddt}")
             elif fdy is not None and cy > fdy + f_post_yr:
                 add_finding("child_after_father_death", [dad_id, child_id],
                             f"{ch['full_name']} ({child_id}) born {cy} > {f_post_yr}y after father's death {fdy}")

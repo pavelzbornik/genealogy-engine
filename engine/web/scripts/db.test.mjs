@@ -52,18 +52,20 @@ test('web GEDCOM exports distinct rites even with old computed dates', (t) => {
         ('e4', 'death', 'disputed', '1694-03-19', 1694, NULL, 'exact', NULL),
         ('e5', 'death', 'superseded', '1694-03-18', 1694, NULL, 'exact', NULL),
         ('e6', 'baptism', 'accepted', '2000-02-02', 2000, NULL, 'exact', 'lille'),
-        ('e7', 'birth', 'accepted', '2001-02-03', 2001, NULL, 'exact', 'lille');
+        ('e7', 'birth', 'accepted', '2001-02-03', 2001, NULL, 'exact', 'lille'),
+        ('e8', 'burial', 'accepted', '1693', 1693, 1694, 'range', NULL);
       CREATE TABLE event_participants (event_id, person_id, role);
       INSERT INTO event_participants VALUES
         ('e1', 'I1', 'principal'), ('e2', 'I1', 'principal'), ('e3', 'I2', 'principal'),
         ('e4', 'I2', 'principal'), ('e5', 'I2', 'principal'), ('e6', 'I3', 'principal'),
-        ('e7', 'I4', 'principal'), ('e7', 'I1', 'witness');
+        ('e7', 'I4', 'principal'), ('e7', 'I1', 'witness'), ('e8', 'I2', 'principal');
     `);
   } finally {
     db.close();
   }
   const ged = exportGedcom551(dbPath);
   assert.match(ged, /1 BIRT\n2 DATE 1642\n1 CHR\n2 DATE 1 JAN 1643\n2 PLAC Lille\n/);
+  assert.match(ged, /1 BURI\n2 DATE BET 1693 AND 1694\n/);
   assert.match(ged, /1 BURI\n2 DATE 20 MAR 1694\n2 PLAC Brno\n/);
   assert.doesNotMatch(ged, /1 DEAT|2000|PRIVATE/);
   assert.match(ged, /0 @I4@ INDI\n1 NAME Dan \/Example\/\n1 SEX M\n1 BIRT\n2 DATE 2001\n0 TRLR/);
