@@ -1,11 +1,12 @@
 ---
 import Base from '../layouts/Base.astro';
 import { getStats, getProjectConfig, withDb } from '../lib/db.ts';
-import { getDictionary, localeTag, tpl } from '../i18n/index.ts';
+import { getDictionary, getRoutes, localeTag, tpl } from '../i18n/index.ts';
 
 const stats = getStats();
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const count = stats.mainFamily.toLocaleString(localeTag(t.locale));
 const rootId = cfg.root_person_id || 'I1';
 const rootName = withDb((db) => {
@@ -15,8 +16,9 @@ const rootName = withDb((db) => {
 const rootLabel = cfg.site?.contact?.dative || rootName || t.bigFamily.title;
 const clientI18n = JSON.stringify({
   title: t.bigFamily.title,
-  ancestorPrefix: cfg.url_policy.ancestor_prefix || '/osoba/',
-  relativePrefix: cfg.url_policy.relative_prefix || '/pribuzny/',
+  dataUrl: routes.familyTreeJson,
+  ancestorPrefix: cfg.url_policy.ancestor_prefix || '/person/',
+  relativePrefix: cfg.url_policy.relative_prefix || '/relative/',
   status: {
     ...t.status,
     strom: t.bigFamily.statusTree,
@@ -183,7 +185,7 @@ const clientI18n = JSON.stringify({
 </style>
 
 <script>
-  import { layout, personStatus, svg, type Mode, type Person } from '../lib/vrTree.ts';
+  import { layout, personStatus, svg, type Mode, type Person } from '../lib/familyTreeLayout.ts';
 
   const L = JSON.parse(document.querySelector('#vr-i18n')!.textContent!);
   const ST: Record<string, string> = L.status;
@@ -459,7 +461,7 @@ const clientI18n = JSON.stringify({
   });
   window.addEventListener('hashchange', () => show(parseHash()));
 
-  fetch('/velka-rodina.json')
+  fetch(L.dataUrl)
     .then((r) => r.json())
     .then((d) => {
       D = d;

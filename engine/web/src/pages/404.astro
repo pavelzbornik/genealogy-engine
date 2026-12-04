@@ -1,12 +1,13 @@
 ---
 import Base from '../layouts/Base.astro';
 import { getProjectConfig } from '../lib/db.ts';
-import { getDictionary } from '../i18n/index.ts';
+import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 ---
 <Base title={t.notFound.title}>
   <h1>{t.notFound.heading}</h1>
-  <p><a href="/">{t.common.backHome}</a> {t.notFound.orWord} <a href="/hledat/">{t.notFound.searchLink}</a>.</p>
+  <p><a href={routes.home}>{t.common.backHome}</a> {t.notFound.orWord} <a href={routes.search}>{t.notFound.searchLink}</a>.</p>
 </Base>

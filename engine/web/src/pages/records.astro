@@ -1,10 +1,11 @@
 ---
 import Base from '../layouts/Base.astro';
 import { getProjectConfig, withDb, foldAscii } from '../lib/db.ts';
-import { getDictionary } from '../i18n/index.ts';
+import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const isStatic = process.env.GENEALOGY_MODE === 'static';
 const q = isStatic ? '' : (Astro.url.searchParams.get('q') || '');
 const kind = isStatic ? '' : (Astro.url.searchParams.get('druh') || '');
@@ -54,12 +55,12 @@ const qs = (p: number, d = kind) => {
   if (d) sp.set('druh', d);
   if (p > 1) sp.set('p', String(p));
   const s = sp.toString();
-  return s ? `/zapisy/?${s}` : '/zapisy/';
+  return s ? `${routes.records}?${s}` : routes.records;
 };
 ---
 <Base title={t.recordsPage.title}>
   <h1>{t.recordsPage.title} ({total})</h1>
-  <form class="search-form" method="get" action="/zapisy/">
+  <form class="search-form" method="get" action={routes.records}>
     <input type="search" name="q" value={q} placeholder={t.recordsPage.searchPlaceholder} aria-label={t.recordsPage.searchAria} />
     {kind && <input type="hidden" name="druh" value={kind} />}
     <button type="submit">{t.recordsPage.searchButton}</button>

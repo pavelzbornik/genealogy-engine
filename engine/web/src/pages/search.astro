@@ -1,10 +1,11 @@
 ---
 import Base from '../layouts/Base.astro';
 import { getProjectConfig, searchFts } from '../lib/db.ts';
-import { getDictionary } from '../i18n/index.ts';
+import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const isStatic = process.env.GENEALOGY_MODE === 'static';
 const q = isStatic ? '' : (Astro.url.searchParams.get('q') || '').trim();
 const kind = isStatic ? '' : (Astro.url.searchParams.get('type') || '').trim();
@@ -27,7 +28,7 @@ const hits = q ? searchFts(q, kind || undefined, 50) : [];
     </>
   ) : (
     <>
-      <form class="search-form" method="get" action="/hledat/">
+      <form class="search-form" method="get" action={routes.search}>
         <input type="search" name="q" value={q} placeholder={t.search.placeholder} autofocus />
         <select name="type">
           <option value="">{t.search.allTypes}</option>

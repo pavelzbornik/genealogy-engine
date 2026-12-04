@@ -1,7 +1,7 @@
 ---
 import Base from '../../layouts/Base.astro';
 import { getProjectConfig, getRecordPage, listStaticSlugs } from '../../lib/db.ts';
-import { formatIsoDate, getDictionary } from '../../i18n/index.ts';
+import { formatIsoDate, getDictionary, getRoutes } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
   return listStaticSlugs().records.map((id) => ({ params: { id } }));
@@ -9,6 +9,7 @@ export function getStaticPaths() {
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const data = getRecordPage(String(Astro.params.id || ''));
 if (!data) {
   return new Response('Record not found', { status: 404 });
@@ -24,7 +25,7 @@ const fmtYrs = (p: any) => {
 ---
 <Base title={r.title}>
   <p class="crumbs">
-    <a href="/zapisy/">{t.recordsPage.title}</a>
+    <a href={routes.records}>{t.recordsPage.title}</a>
     <span>·</span>
     <span class="chip" style="text-transform:uppercase;font-size:0.75rem;padding:0.08rem 0.5rem">{t.eventKinds[r.kind] ?? r.kind}</span>
   </p>

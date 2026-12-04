@@ -92,7 +92,7 @@ def crawl_site(
     origin = urllib.parse.urlunsplit((base_parsed.scheme, base_parsed.netloc, "", "", ""))
     ctx = _make_ssl_context(insecure=insecure)
 
-    seed_paths = list(seeds or ["/", "/novinky/", "/denik/", "/rody/", "/domy/", "/obce/", "/pribehy/", "/hledame/", "/zapisy/", "/predci/", "/velka-rodina/"])
+    seed_paths = list(seeds or ["/"])
     queue: deque = deque()
     queued: Set[str] = set()
     sources: Dict[str, Set[str]] = defaultdict(set)

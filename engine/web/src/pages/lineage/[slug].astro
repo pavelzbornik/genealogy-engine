@@ -6,7 +6,7 @@ import LineMap from '../../components/LineMap.astro';
 import { getProjectConfig } from '../../lib/db.ts';
 import { getLineagePageData } from '../../lib/lineages.ts';
 import { listStaticBranchPaths } from '../../lib/views.ts';
-import { generationLabel, getDictionary, kekuleRelation } from '../../i18n/index.ts';
+import { generationLabel, getDictionary, getRoutes, kekuleRelation } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
   return listStaticBranchPaths().lineages.map((slug) => ({ params: { slug } }));
@@ -14,6 +14,7 @@ export function getStaticPaths() {
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const slug = Astro.params.slug ?? '';
 const l = getLineagePageData(slug);
 if (!l) {
@@ -26,7 +27,7 @@ const statusText = (st: string) => (t.status as Record<string, string>)[st] ?? s
 const rootRel = rootP ? (rootP.k ? kekuleRelation(rootP.k, t.locale, rootP.sex) : rootP.rel) : '';
 ---
 <Base title={`${t.lineages.linePrefix} ${l.name}`} description={l.desc}>
-  <p class="crumbs"><a href="/rody/">{t.nav.lines}</a></p>
+  <p class="crumbs"><a href={routes.lineages}>{t.nav.lines}</a></p>
   <h1>
     <span style={`display:inline-block;width:.8em;height:.8em;border-radius:50%;background:${l.color};margin-right:.3em`}></span>{l.name}
   </h1>
@@ -35,13 +36,13 @@ const rootRel = rootP ? (rootP.k ? kekuleRelation(rootP.k, t.locale, rootP.sex) 
 
   {rootP && (
     <p>
-      {t.lineages.startsAt} <a class="person-link" href={rootP.href}><span class="nm">{rootP.name}</span>{rootP.years && <span class="yrs">{rootP.years}</span>}</a> ({rootRel}).
+      {t.lineages.startsAt} <a class="person-link" href={rootP.href}><span class="nm">{rootP.name}</span>{rootP.years && <> <span class="yrs">{rootP.years}</span></>}</a> ({rootRel}).
       {l.partnerLine && spouseP && (
         <>
           {' '}{rootP.sex === 'M' ? t.lineages.hisWife : t.lineages.herHusband}{' '}
-          <a class="person-link" href={spouseP.href}><span class="nm">{spouseP.name}</span>{spouseP.years && <span class="yrs">{spouseP.years}</span>}</a> {t.lineages.neighborLinePrefix} <a href={l.partnerLine.href}>{l.partnerLine.name}</a>
+          <a class="person-link" href={spouseP.href}><span class="nm">{spouseP.name}</span>{spouseP.years && <> <span class="yrs">{spouseP.years}</span></>}</a> {t.lineages.neighborLinePrefix} <a href={l.partnerLine.href}>{l.partnerLine.name}</a>
           {childP && (
-            <>; {childP.sex === 'M' ? t.lineages.theirSon : t.lineages.theirDaughter} <a class="person-link" href={childP.href}><span class="nm">{childP.name}</span>{childP.years && <span class="yrs">{childP.years}</span>}</a></>
+            <>; {childP.sex === 'M' ? t.lineages.theirSon : t.lineages.theirDaughter} <a class="person-link" href={childP.href}><span class="nm">{childP.name}</span>{childP.years && <> <span class="yrs">{childP.years}</span></>}</a></>
           )}.
         </>
       )}
@@ -167,7 +168,7 @@ const rootRel = rootP ? (rootP.k ? kekuleRelation(rootP.k, t.locale, rootP.sex) 
   ))}
 
   <p class="book-link">
-    <a class="btn" href={`/kniha/#${l.slug}`}>{t.lineages.printBookBtn}</a>
+    <a class="btn" href={`${routes.book}#${l.slug}`}>{t.lineages.printBookBtn}</a>
     <span class="small muted">{t.lineages.printBookNote}</span>
   </p>
 </Base>

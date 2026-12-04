@@ -16,27 +16,24 @@ AUDIT_SECTIONS = ("graph", "duplicates", "godparents", "references", "media", "r
 
 _STATIC_WEB_ROUTES = {
     "/",
-    "/predci/",
-    "/prehled/",
-    "/rody/",
-    "/velka-rodina/",
-    "/vejir/",
-    "/mapa/",
-    "/domy/",
-    "/obce/",
-    "/hledame/",
-    "/hledat/",
-    "/denik/",
-    "/novinky/",
-    "/pribehy/",
-    "/zajimavosti/",
-    "/zapisy/",
-    "/kniha/",
-    "/rodokmen.ged",
-    "/plakat-vejir.svg",
-    "/plakat-vejir.png",
-    "/velka-rodina.json",
-    "/denik-index.json",
+    # Czech
+    "/predci/", "/prehled/", "/rody/", "/velka-rodina/", "/vejir/", "/mapa/",
+    "/domy/", "/obce/", "/hledame/", "/hledat/", "/denik/", "/novinky/",
+    "/pribehy/", "/zajimavosti/", "/zapisy/", "/kniha/",
+    "/rodokmen.ged", "/plakat-vejir.svg", "/plakat-vejir.png",
+    "/velka-rodina.json", "/denik-index.json",
+    # English (canonical)
+    "/ancestors/", "/overview/", "/lineages/", "/family-tree/", "/fan/", "/map/",
+    "/houses/", "/places/", "/research/", "/search/", "/log/", "/news/",
+    "/stories/", "/highlights/", "/records/", "/book/",
+    "/tree.ged", "/fan-poster.svg", "/fan-poster.png",
+    "/family-tree.json", "/log-index.json",
+    # French
+    "/ancetres/", "/apercu/", "/lignees/", "/grande-famille/", "/eventail/", "/carte/",
+    "/maisons/", "/communes/", "/recherches/", "/rechercher/", "/journal/", "/actualites/",
+    "/recits/", "/curiosites/", "/actes/", "/livre/",
+    "/arbre.ged", "/poster-eventail.svg", "/poster-eventail.png",
+    "/grande-famille.json", "/journal-index.json",
 }
 _MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\((/[^)\s]+)\)")
 _HTML_ATTR_RE = re.compile(r"""(?:href|src)=["'](/[^"']+)["']""", re.I)

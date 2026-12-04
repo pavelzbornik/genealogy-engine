@@ -1,30 +1,31 @@
 ---
 import '../styles/global.css';
 import { getProjectConfig } from '../lib/db.ts';
-import { getDictionary } from '../i18n/index.ts';
+import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const r = getRoutes(cfg.locale);
 const siteName = cfg.name || 'Genealogy';
 const { title, description = siteName, wide = false, wider = false, full = false } = Astro.props;
 const path = Astro.url.pathname;
 
 const navPrimary = [
-  ['/', t.nav.home],
-  ['/novinky/', t.nav.news],
-  ['/pribehy/', cfg.site?.story?.menu || t.nav.stories],
-  ['/zajimavosti/', t.nav.curiosities],
-  ['/prehled/', t.nav.overview],
+  [r.home, t.nav.home],
+  [r.news, t.nav.news],
+  [r.stories, cfg.site?.story?.menu || t.nav.stories],
+  [r.highlights, t.nav.curiosities],
+  [r.overview, t.nav.overview],
 ];
 const navSecondary = [
-  ['/rody/', t.nav.lines],
-  ['/mapa/', t.nav.map],
-  ['/domy/', t.nav.houses],
-  ['/vejir/', t.nav.fan],
-  ['/predci/', t.nav.ancestors],
-  ['/velka-rodina/', t.nav.mainFamily],
-  ['/zapisy/', t.nav.records],
-  ['/hledame/', t.nav.research],
+  [r.lineages, t.nav.lines],
+  [r.map, t.nav.map],
+  [r.houses, t.nav.houses],
+  [r.fan, t.nav.fan],
+  [r.ancestors, t.nav.ancestors],
+  [r.familyTree, t.nav.mainFamily],
+  [r.records, t.nav.records],
+  [r.research, t.nav.research],
 ];
 const current = (url: string) => ((url === '/' ? path === '/' : path.startsWith(url)) ? 'page' : undefined);
 const footerNote = cfg.site?.footer_note || siteName;
@@ -55,7 +56,7 @@ const mainClass = full ? 'full' : wider ? 'wider' : wide ? 'wide' : undefined;
           ))}
         </div>
         <div class="nav-group nav-group-3">
-          <a href="/hledat/" aria-current={current('/hledat/')}>{t.nav.search}</a>
+          <a href={r.search} aria-current={current(r.search)}>{t.nav.search}</a>
         </div>
       </nav>
     </header>
@@ -63,7 +64,7 @@ const mainClass = full ? 'full' : wider ? 'wider' : wide ? 'wide' : undefined;
       <slot />
     </main>
     <footer class="site-footer">
-      {footerNote} · {t.footer.privateNote} · <a href="/rodokmen.ged">{t.footer.downloadGedcom}</a>
+      {footerNote} · {t.footer.privateNote} · <a href={r.gedcom}>{t.footer.downloadGedcom}</a>
     </footer>
     <script>
       const btn = document.querySelector<HTMLButtonElement>('.menu-btn');

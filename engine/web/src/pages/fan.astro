@@ -2,10 +2,11 @@
 import Base from '../layouts/Base.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { renderFanChartSvg } from '../lib/fanChart.ts';
-import { getDictionary } from '../i18n/index.ts';
+import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const { svg: fan, names } = renderFanChartSvg('web');
 ---
 <Base title={t.fan.title} full>
@@ -21,7 +22,7 @@ const { svg: fan, names } = renderFanChartSvg('web');
       <button type="button" data-z="0.667" aria-label={t.fan.zoomOut}>−</button>
       <button type="button" data-z="0">{t.fan.reset}</button>
     </span>
-    <span class="small fan-poster">{t.fan.posterLabel} <a href="/plakat-vejir.svg" download="plakat-vejir.svg">SVG</a></span>
+    <span class="small fan-poster">{t.fan.posterLabel} <a href={routes.fanPosterSvg} download={routes.fanPosterSvg.slice(1)}>SVG</a></span>
     <span class="small muted fan-hint">{t.fan.hint}</span>
   </div>
   <div class="fan-stage" set:html={fan} />

@@ -1,10 +1,11 @@
 ---
 import Base from '../layouts/Base.astro';
 import { getProjectConfig, withDb } from '../lib/db.ts';
-import { getDictionary, localeTag } from '../i18n/index.ts';
+import { getDictionary, getRoutes, localeTag } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const totalCount = withDb((db) => {
   const row = db.prepare('SELECT COUNT(*) AS c FROM search_log').get() as { c: number };
   return Number(row?.c ?? 0);
@@ -12,6 +13,7 @@ const totalCount = withDb((db) => {
 const logI18n = JSON.stringify({
   locale: t.locale,
   localeTag: localeTag(t.locale),
+  indexUrl: routes.logIndexJson,
   scansPrefix: t.logPage.scansPrefix,
   newestFirst: t.logPage.newestFirst,
   results: t.logPage.results,
@@ -60,7 +62,7 @@ const logI18n = JSON.stringify({
 </Base>
 
 <script>
-  import { filterEntries, prepareEntries } from '../lib/denik-filters.js';
+  import { filterEntries, prepareEntries } from '../lib/logFilters.js';
 
   const L = JSON.parse(document.querySelector('#denik-i18n')!.textContent!);
   const filters = document.querySelector<HTMLElement>('#denik-filtry')!;
@@ -77,7 +79,7 @@ const logI18n = JSON.stringify({
   const pageSize = 30;
 
   async function init() {
-    const response = await fetch('/denik-index.json');
+    const response = await fetch(L.indexUrl);
     if (!response.ok) throw new Error('Index deníku je nedostupný.');
     const { entries, families, outcomes } = await response.json();
     const prepared = prepareEntries(entries);

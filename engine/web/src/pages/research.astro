@@ -2,11 +2,12 @@
 import Base from '../layouts/Base.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { getResearchBadaniData } from '../lib/views.ts';
-import { POHLEDY, vykresli } from '../lib/badani.js';
-import { getDictionary } from '../i18n/index.ts';
+import { POHLEDY, vykresli } from '../lib/researchUi.js';
+import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const badani = getResearchBadaniData();
 const uvodni = vykresli(badani, { q: '', stav: 'otevrene', pohled: 'zdroj' }, { omezit: true });
 const json = JSON.stringify(badani).replace(/</g, '\\u003c');
@@ -34,11 +35,11 @@ const email = cfg.site?.contact?.email;
       <script type="application/json" id="bd-data" set:html={json} />
     </section>
   )}
-  <p><a href="/denik/">{t.researchPage.logLink}</a></p>
+  <p><a href={routes.log}>{t.researchPage.logLink}</a></p>
 </Base>
 
 <script>
-  import { adresaStranky, ctiAdresu, kotvaZAdresy, poZmeneKotvy, vykresli, zmenit } from '../lib/badani.js';
+  import { adresaStranky, ctiAdresu, kotvaZAdresy, poZmeneKotvy, vykresli, zmenit } from '../lib/researchUi.js';
 
   const koren = document.querySelector<HTMLElement>('#badani');
   if (koren) {

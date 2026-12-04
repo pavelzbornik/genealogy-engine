@@ -10,11 +10,12 @@ import ParentProof from './ParentProof.astro';
 import MobileTree from './MobileTree.astro';
 import Godparents from './Godparents.astro';
 import { getProjectConfig } from '../lib/db.ts';
-import { formatIsoDate, getDictionary, kekuleRelation } from '../i18n/index.ts';
+import { formatIsoDate, getDictionary, getRoutes, kekuleRelation } from '../i18n/index.ts';
 
 const { data } = Astro.props;
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const p = data.person;
 
 const yearsStr = p.years_text || (
@@ -109,7 +110,7 @@ const godparents: Array<any> = data.godparents ?? [];
       ))
     ) : (
       <>
-        <a href="/velka-rodina/">{t.home.statsMainFamily}</a>
+        <a href={routes.familyTree}>{t.home.statsMainFamily}</a>
         <span>→</span>
         <span>{p.full_name}</span>
       </>
@@ -315,9 +316,9 @@ const godparents: Array<any> = data.godparents ?? [];
 
   {p.in_main_component && (
     <p class="small" style="margin-top:0.8rem">
-      <a href={`/velka-rodina/#${p.id}`}>{t.person.showInGuide}</a>
+      <a href={`${routes.familyTree}#${p.id}`}>{t.person.showInGuide}</a>
       {' · '}
-      <a href={`/velka-rodina/#${p.id}:strom:rodina`}>{t.person.openInTree}</a>
+      <a href={`${routes.familyTree}#${p.id}:strom:rodina`}>{t.person.openInTree}</a>
     </p>
   )}
 

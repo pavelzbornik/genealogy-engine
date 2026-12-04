@@ -110,3 +110,5 @@ export function kekuleRelation(k: number | null | undefined, locale: Locale, sex
 }
 
 export type { Dictionary, Locale };
+export { getRoutes, EN_ROUTES, CS_ROUTES, FR_ROUTES, EXACT_ROUTE_REWRITES, PREFIX_ROUTE_REWRITES } from './routes.ts';
+export type { SiteRoutes } from './routes.ts';

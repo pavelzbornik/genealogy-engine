@@ -4,19 +4,21 @@ import { getPersonProfile, getProjectConfig } from '../../../../lib/db.ts';
 import { getBranchDetail, listStaticBranchPaths } from '../../../../lib/views.ts';
 
 export function getStaticPaths() {
-  return listStaticBranchPaths().branchPersons.map(({ slug, vetev, osoba }) => ({ params: { slug, vetev, osoba } }));
+  return listStaticBranchPaths().branchPersons.map(({ slug, vetev, osoba }) => ({
+    params: { slug, branch: vetev, person: osoba },
+  }));
 }
 
 const cfg = getProjectConfig();
 const lineSlug = String(Astro.params.slug || '');
-const branchSlug = String(Astro.params.vetev || '');
-const osoba = String(Astro.params.osoba || '');
+const branchSlug = String(Astro.params.branch || '');
+const personSlug = String(Astro.params.person || '');
 
-const fullPath = `/rod/${lineSlug}/${branchSlug}/${osoba}/`;
+const fullPath = `/rod/${lineSlug}/${branchSlug}/${personSlug}/`;
 const retiredPid = cfg.branch_redirects?.persons?.[fullPath];
 const br = getBranchDetail(lineSlug, branchSlug);
-const mappedId = retiredPid || br?.branch?.person_map?.[osoba];
-const data = (mappedId ? getPersonProfile(mappedId) : null) || getPersonProfile(osoba);
+const mappedId = retiredPid || br?.branch?.person_map?.[personSlug];
+const data = (mappedId ? getPersonProfile(mappedId) : null) || getPersonProfile(personSlug);
 if (!data) {
   return new Response('Person not found', { status: 404 });
 }

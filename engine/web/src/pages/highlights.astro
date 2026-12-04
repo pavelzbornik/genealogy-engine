@@ -2,10 +2,11 @@
 import Base from '../layouts/Base.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { getCuriosities, getLineagesAndBranches } from '../lib/views.ts';
-import { getDictionary } from '../i18n/index.ts';
+import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const cur = getCuriosities();
 const lineages = getLineagesAndBranches();
 ---
@@ -21,9 +22,9 @@ const lineages = getLineagesAndBranches();
   <div class="next-step">
     <p><strong>{t.curiosities.diveDeeper}</strong> {t.curiosities.diveDeeperText}</p>
     <p>
-      <a class="btn" href="/rody/">{lineages.length === 8 ? t.lineages.titleEight : t.lineages.titleMany} →</a>
-      <a class="btn" href="/mapa/">{t.nav.map} →</a>
-      <a class="btn" href="/vejir/">{t.fan.title} →</a>
+      <a class="btn" href={routes.lineages}>{lineages.length === 8 ? t.lineages.titleEight : t.lineages.titleMany} →</a>
+      <a class="btn" href={routes.map}>{t.nav.map} →</a>
+      <a class="btn" href={routes.fan}>{t.fan.title} →</a>
     </p>
   </div>
 </Base>

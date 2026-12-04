@@ -2,10 +2,11 @@
 import Base from '../layouts/Base.astro';
 import { getProjectConfig, getStats } from '../lib/db.ts';
 import { getGenerationCoverage } from '../lib/views.ts';
-import { generationLabel, getDictionary, localeTag, tpl } from '../i18n/index.ts';
+import { generationLabel, getDictionary, getRoutes, localeTag, tpl } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const stats = getStats();
 const coverage = getGenerationCoverage();
 const fmtNum = (n: number) => n.toLocaleString(localeTag(t.locale));
@@ -50,7 +51,7 @@ const fmtNum = (n: number) => n.toLocaleString(localeTag(t.locale));
       <span class="chip">{stats.events} {t.overview.eventsTotal}</span>
     </div>
     <p class="small muted" style="margin:0">
-      {t.overview.inWiderTreePrefix}<a href="/velka-rodina/">{t.home.statsMainFamily}</a>{tpl(t.overview.inWiderTreeSuffix, { count: fmtNum(stats.mainFamily) })}
+      {t.overview.inWiderTreePrefix}<a href={routes.familyTree}>{t.home.statsMainFamily}</a>{tpl(t.overview.inWiderTreeSuffix, { count: fmtNum(stats.mainFamily) })}
     </p>
   </div>
 </Base>

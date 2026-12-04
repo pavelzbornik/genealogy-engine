@@ -4,6 +4,7 @@
  */
 import { withDb, getProjectConfig } from './db.ts';
 import { getRecordsByIds } from './views.ts';
+import { getDictionary, kekuleRelation } from '../i18n/index.ts';
 
 function parseJson<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== 'string' || !raw) return fallback;
@@ -33,36 +34,16 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): nu
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
-function relLabelFor(k: number, sex: string): string {
-  const g = Math.floor(Math.log2(k));
-  const male = sex ? sex !== 'F' : k % 2 === 0;
-  if (g === 0) return 'výchozí osoba';
-  if (g === 1) return male ? 'otec' : 'matka';
-  if (g <= 5) return 'pra'.repeat(Math.max(0, g - 2)) + (male ? 'dědeček' : 'babička');
-  return `${male ? 'předek' : 'předkyně'} v ${g}. generaci`;
-}
-
-export function genNameCs(g: number): string {
-  const names: Record<number, string> = {
-    0: 'Výchozí osoba',
-    1: 'Rodiče',
-    2: 'Prarodiče',
-    3: 'Praprarodiče – výchozí osoba rodu',
-    4: 'Praprarodiče',
-    5: 'Prapraprarodiče',
-  };
-  if (g === 3) return 'Výchozí osoba rodu (3. generace)';
-  return names[g] ? `${names[g]} (${g}. generace)` : `${g}. generace`;
-}
-
 export function getLineagePageData(lineSlug: string, dbPath?: string) {
   const cfg = getProjectConfig(dbPath);
+  const t = getDictionary(cfg.locale);
+  const locale = t.locale;
   const lineCfg = (cfg.lineages ?? []).find((l) => l.slug === lineSlug);
   if (!lineCfg) return null;
 
   const lk = lineCfg.legacy_k ? Number(lineCfg.legacy_k) : null;
-  const ancPrefix = cfg.url_policy.ancestor_prefix || '/osoba/';
-  const linePrefix = cfg.url_policy.line_prefix || '/rod/';
+  const ancPrefix = cfg.url_policy.ancestor_prefix || '/person/';
+  const linePrefix = cfg.url_policy.line_prefix || '/lineage/';
   const nowYear = new Date().getFullYear();
 
   return withDb((db) => {
@@ -160,7 +141,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
     }
 
     // Build peopleMap for BranchSection & intro
-    const peopleMap: Record<string, { name: string; years: string; birthPlace: string; href: string; rel: string; sex: string }> = {};
+    const peopleMap: Record<string, { name: string; years: string; birthPlace: string; href: string; rel: string; sex: string; k: number }> = {};
     for (const r of ancRows) {
       const slug = r.slug ? String(r.slug) : String(r.id);
       const extra = parseJson<Record<string, any>>(r.extra_json, {});
@@ -171,8 +152,9 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         years: fmtYears(extra, r.birth_year != null ? Number(r.birth_year) : null, r.death_year != null ? Number(r.death_year) : null, Boolean(r.is_living)),
         birthPlace: r.birth_place_id ? placesById.get(String(r.birth_place_id))?.name || '' : '',
         href: `${ancPrefix}${slug}/`,
-        rel: relLabelFor(k, sex),
+        rel: kekuleRelation(k, locale, sex),
         sex,
+        k,
       };
     }
 
@@ -192,12 +174,22 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       .map(Number);
     const earliestSpine = spineYears.length ? Math.min(...spineYears) : null;
 
+    const relTextOf = (rel: string) => {
+      if (locale === 'fr') {
+        return rel === 'bocni' ? 'branche collatérale prouvée' : rel === 'prob' ? 'lien probable' : 'lien non encore prouvé';
+      }
+      if (locale === 'en') {
+        return rel === 'bocni' ? 'proven side branch' : rel === 'prob' ? 'probable link' : 'link not yet proven';
+      }
+      return rel === 'bocni' ? 'doložená boční větev' : rel === 'prob' ? 'pravděpodobná vazba' : 'vazba zatím nedoložena';
+    };
+    const mainLineName = locale === 'fr' ? 'Lignée directe' : locale === 'en' ? 'Direct line' : 'Tvoje linie';
     const branchesForSection: Array<Record<string, any>> = [
       {
         slug: null,
-        name: 'Tvoje linie',
+        name: mainLineName,
         rel: 'linie',
-        relText: 'tvoje linie',
+        relText: mainLineName.toLowerCase(),
         desc: lineCfg.desc || '',
         href: `${linePrefix}${lineSlug}/#linie`,
         people: surnameLine.length,
@@ -209,9 +201,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
     for (const b of dbBranches) {
       const ex = parseJson<Record<string, any>>(b.extra_json, {});
       const rel = String(ex.rel || b.relation_type || 'none');
-      const relText =
-        String(ex.rel_text || '') ||
-        (rel === 'bocni' ? 'doložená boční větev' : rel === 'prob' ? 'pravděpodobná vazba' : 'vazba zatím nedoložena');
+      const relText = String(ex.rel_text || '') || relTextOf(rel);
       branchesForSection.push({
         slug: String(b.slug),
         name: String(b.name || b.slug),
@@ -315,12 +305,20 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         const key = `${ev.year}|${pl.name}`;
         if (seenPt.has(key)) continue;
         seenPt.add(key);
+        const kindLbl =
+          ev.kind === 'birth' || ev.kind === 'baptism'
+            ? (t.eventKinds.birth || 'birth').toLowerCase()
+            : ev.kind === 'death' || ev.kind === 'burial'
+              ? (t.eventKinds.death || 'death').toLowerCase()
+              : ev.kind === 'marriage'
+                ? (t.eventKinds.marriage || 'marriage').toLowerCase()
+                : t.person.stayLabel;
         mapPoints.push({
           year: ev.year,
           name: pl.name,
           lat: pl.lat,
           lon: pl.lon,
-          label: `${r.full_name} (${ev.kind === 'birth' || ev.kind === 'baptism' ? 'narození' : ev.kind === 'death' ? 'úmrtí' : ev.kind === 'marriage' ? 'sňatek' : 'pobyt'})`,
+          label: `${r.full_name} (${kindLbl})`,
         });
       }
     }
@@ -333,12 +331,21 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       }
     }
     const uniquePlaces = [...new Set(mapPoints.map((p) => p.name))];
+    const placeListStr = `${uniquePlaces.slice(0, 5).join(', ')}${uniquePlaces.length > 5 ? '…' : ''}`;
     const mapSummary =
       uniquePlaces.length > 1
-        ? `Rod žil v ${uniquePlaces.length} místech (${uniquePlaces.slice(0, 5).join(', ')}${uniquePlaces.length > 5 ? '…' : ''}), největší vzdálenost asi ${Math.round(maxKm)} km.`
+        ? locale === 'fr'
+          ? `La lignée a vécu dans ${uniquePlaces.length} communes (${placeListStr}), distance maximale d’environ ${Math.round(maxKm)} km.`
+          : locale === 'en'
+            ? `The lineage lived in ${uniquePlaces.length} places (${placeListStr}), max span about ${Math.round(maxKm)} km.`
+            : `Rod žil v ${uniquePlaces.length} místech (${placeListStr}), největší vzdálenost asi ${Math.round(maxKm)} km.`
         : uniquePlaces.length === 1
-        ? `Všechny známé záznamy linie pocházejí z obce ${uniquePlaces[0]}.`
-        : '';
+          ? locale === 'fr'
+            ? `Toutes les mentions connues de cette lignée proviennent de ${uniquePlaces[0]}.`
+            : locale === 'en'
+              ? `All known records for this lineage are from ${uniquePlaces[0]}.`
+              : `Všechny známé záznamy linie pocházejí z obce ${uniquePlaces[0]}.`
+          : '';
 
     // Ancestors grouped by generation
     const byGen = new Map<number, Array<Record<string, any>>>();
@@ -398,10 +405,11 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
 
 export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?: string) {
   const cfg = getProjectConfig(dbPath);
+  const locale = getDictionary(cfg.locale).locale;
   const lineCfg = (cfg.lineages ?? []).find((l) => l.slug === lineSlug);
-  const linePrefix = cfg.url_policy.line_prefix || '/rod/';
-  const ancPrefix = cfg.url_policy.ancestor_prefix || '/osoba/';
-  const relPrefix = cfg.url_policy.relative_prefix || '/pribuzny/';
+  const linePrefix = cfg.url_policy.line_prefix || '/lineage/';
+  const ancPrefix = cfg.url_policy.ancestor_prefix || '/person/';
+  const relPrefix = cfg.url_policy.relative_prefix || '/relative/';
 
   return withDb((db) => {
     const bRow = db
@@ -414,7 +422,11 @@ export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?:
     const rel = String(ex.rel || bRow.relation_type || 'none');
     const relText =
       String(ex.rel_text || '') ||
-      (rel === 'bocni' ? 'doložená boční větev' : rel === 'prob' ? 'pravděpodobná vazba' : 'vazba zatím nedoložena');
+      (locale === 'fr'
+        ? rel === 'bocni' ? 'branche collatérale prouvée' : rel === 'prob' ? 'lien probable' : 'lien non encore prouvé'
+        : locale === 'en'
+          ? rel === 'bocni' ? 'proven side branch' : rel === 'prob' ? 'probable link' : 'link not yet proven'
+          : rel === 'bocni' ? 'doložená boční větev' : rel === 'prob' ? 'pravděpodobná vazba' : 'vazba zatím nedoložena');
 
     // Use migrated tree if present; otherwise build dynamically from founder_ids + relationships!
     let roots: any[] = [];

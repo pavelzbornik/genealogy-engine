@@ -7,6 +7,7 @@ import path from 'node:path';
 import { withDb, getProjectConfig, foldAscii, resolveMediaRoot } from './db.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
+import { getRoutes } from '../i18n/routes.ts';
 
 function parseJson<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== 'string' || !raw) return fallback;
@@ -394,6 +395,8 @@ export function getFullFamilyList(q = '', statusFilter = '', limit = 200, dbPath
 }
 
 export function listStories(dbPath?: string) {
+  const cfg = getProjectConfig(dbPath);
+  const storiesPrefix = getRoutes(cfg.locale).stories;
   return withDb((db) => {
     const rows = db.prepare("SELECT path, title, body FROM stories WHERE path NOT LIKE '%novinky.md' AND path NOT LIKE '%news.md' AND path NOT LIKE '%zajimavosti.md' AND path NOT LIKE '%curiosities.md' ORDER BY path").all() as Array<Record<string, any>>;
     return rows.map((r) => {
@@ -408,7 +411,7 @@ export function listStories(dbPath?: string) {
         slug,
         title: parsed.title || slug,
         lead: parsed.lead,
-        url: `/pribehy/${slug}/`,
+        url: `${storiesPrefix}${slug}/`,
       };
     });
   }, dbPath);

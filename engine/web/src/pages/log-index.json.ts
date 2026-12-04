@@ -1,17 +1,38 @@
 import type { APIRoute } from 'astro';
 import { withDb, getProjectConfig } from '../lib/db.ts';
+import { getDictionary } from '../i18n/index.ts';
 
-const OUTCOME_LABELS: Record<string, string> = {
-  found: 'nalezeno',
-  not_found: 'bez nálezu',
-  found_elsewhere: 'nalezeno jinde',
-  limited: 'omezené',
-  mixed: 'smíšené',
-  unspecified: 'neuvedeno',
+const OUTCOMES_BY_LOCALE: Record<string, Record<string, string>> = {
+  cs: {
+    found: 'nalezeno',
+    not_found: 'bez nálezu',
+    found_elsewhere: 'nalezeno jinde',
+    limited: 'omezené',
+    mixed: 'smíšené',
+    unspecified: 'neuvedeno',
+  },
+  fr: {
+    found: 'trouvé',
+    not_found: 'non trouvé',
+    found_elsewhere: 'trouvé ailleurs',
+    limited: 'limité',
+    mixed: 'mixte',
+    unspecified: 'non précisé',
+  },
+  en: {
+    found: 'found',
+    not_found: 'not found',
+    found_elsewhere: 'found elsewhere',
+    limited: 'limited',
+    mixed: 'mixed',
+    unspecified: 'unspecified',
+  },
 };
 
 export const GET: APIRoute = () => {
   const cfg = getProjectConfig();
+  const locale = getDictionary(cfg.locale).locale;
+  const OUTCOME_LABELS = OUTCOMES_BY_LOCALE[locale] ?? OUTCOMES_BY_LOCALE.en;
   const payload = withDb((db) => {
     const lineByK = new Map<number, string>();
     const families = (cfg.lineages ?? []).map((l) => {

@@ -2,7 +2,7 @@
 import Base from '../../layouts/Base.astro';
 import HouseMap from '../../components/HouseMap.astro';
 import { getAddressPage, getProjectConfig, listStaticSlugs } from '../../lib/db.ts';
-import { formatIsoDate, getDictionary, tpl } from '../../i18n/index.ts';
+import { formatIsoDate, getDictionary, getRoutes, tpl } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
   return listStaticSlugs().addresses.map((id) => ({ params: { id } }));
@@ -10,6 +10,7 @@ export function getStaticPaths() {
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const data = getAddressPage(String(Astro.params.id || ''));
 if (!data) {
   return new Response('Address not found', { status: 404 });
@@ -69,7 +70,7 @@ const mapHouse = {
 ---
 <Base title={a.full_label} description={a.description || a.full_label}>
   <div class="crumbs">
-    <a href="/domy/">{t.nav.houses}</a>
+    <a href={routes.houses}>{t.nav.houses}</a>
     <span>·</span>
     <a href={a.place_url}>{a.place_name}</a>
   </div>

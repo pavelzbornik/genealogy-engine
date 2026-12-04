@@ -2,8 +2,9 @@ import type { APIRoute } from 'astro';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { resolveMediaRoot } from '../lib/db.ts';
+import { getProjectConfig, resolveMediaRoot } from '../lib/db.ts';
 import { renderFanChartSvg } from '../lib/fanChart.ts';
+import { getRoutes } from '../i18n/routes.ts';
 
 let cachedPng: Buffer | null = null;
 let cachedAt = 0;
@@ -36,6 +37,8 @@ function renderPosterPng(): Buffer | null {
 }
 
 export const GET: APIRoute = () => {
+  const cfg = getProjectConfig();
+  const filename = getRoutes(cfg.locale).fanPosterPng.replace(/^\//, '');
   const png = renderPosterPng();
   if (!png) {
     return new Response('PNG poster renderer unavailable', { status: 503 });
@@ -44,7 +47,7 @@ export const GET: APIRoute = () => {
     status: 200,
     headers: {
       'Content-Type': 'image/png',
-      'Content-Disposition': 'inline; filename="plakat-vejir.png"',
+      'Content-Disposition': `inline; filename="${filename}"`,
       'Cache-Control': 'public, max-age=300',
     },
   });

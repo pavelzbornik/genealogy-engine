@@ -2,7 +2,7 @@
 import Base from '../../layouts/Base.astro';
 import { getProjectConfig } from '../../lib/db.ts';
 import { getFamilyPage, listStaticFamilyIds } from '../../lib/views.ts';
-import { formatIsoDate, getDictionary } from '../../i18n/index.ts';
+import { formatIsoDate, getDictionary, getRoutes } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
   return listStaticFamilyIds().map((id) => ({ params: { id } }));
@@ -10,6 +10,7 @@ export function getStaticPaths() {
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const data = getFamilyPage(String(Astro.params.id || ''));
 if (!data) {
   return new Response('Family not found', { status: 404 });
@@ -26,7 +27,7 @@ const fmtYrs = (p: any) => {
 ---
 <Base title={title}>
   <div class="crumbs">
-    <a href="/velka-rodina/">{t.nav.mainFamily}</a>
+    <a href={routes.familyTree}>{t.nav.mainFamily}</a>
     <span>→</span>
     <span>{title}</span>
   </div>

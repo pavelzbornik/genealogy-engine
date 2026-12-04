@@ -3,10 +3,11 @@ import 'leaflet/dist/leaflet.css';
 import '../styles/map.css';
 import { getProjectConfig } from '../lib/db.ts';
 import { getFamilyMapPayload } from '../lib/familyMapData.ts';
-import { getDictionary } from '../i18n/index.ts';
+import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const { height = '70vh', compact = false, slider = false } = Astro.props;
 const ROOT_COLOR = '#8a6d52';
 const data = getFamilyMapPayload(compact);
@@ -20,7 +21,8 @@ const payload = JSON.stringify({
     hypothesis: t.map.hypothesis,
     widerFamily: t.map.widerFamily.toLowerCase(),
     morePrefix: t.map.morePrefix,
-    linePrefix: cfg.url_policy.line_prefix || '/rod/',
+    linePrefix: cfg.url_policy.line_prefix || '/lineage/',
+    familyTree: routes.familyTree,
   },
 });
 const hasVr = !compact && data.vr.length > 0;
@@ -118,7 +120,7 @@ const hasVr = !compact && data.vr.length > 0;
       });
       const shown = pt.people
         .slice(0, 15)
-        .map((q) => `<a href="${esc(q.href ?? `/velka-rodina/#${q.id}`)}">${esc(q.name)}</a>${q.years ? ` <span class="y">${esc(q.years)}</span>` : ''}`)
+        .map((q) => `<a href="${esc(q.href ?? `${i18n.familyTree}#${q.id}`)}">${esc(q.name)}</a>${q.years ? ` <span class="y">${esc(q.years)}</span>` : ''}`)
         .join('<br>');
       const more = pt.people.length > 15 ? `<br>${esc(i18n.morePrefix)} ${pt.people.length - 15}` : '';
       marker.bindPopup(`<strong>${esc(pt.place)}</strong><br><span class="pl" style="--c:#a99f92">${esc(i18n.widerFamily)}</span><br>${shown}${more}`, { maxHeight: 260 });

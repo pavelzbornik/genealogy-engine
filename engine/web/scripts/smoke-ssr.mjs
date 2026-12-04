@@ -15,6 +15,7 @@ import {
   resolveMediaRoot,
 } from '../src/lib/db.ts';
 import { listStaticBranchPaths, listStaticFamilyIds } from '../src/lib/views.ts';
+import { getRoutes } from '../src/i18n/routes.ts';
 
 const dbPath = process.env.GENEALOGY_ENGINE_DB || resolveDbPath();
 if (!fs.existsSync(dbPath)) {
@@ -58,49 +59,53 @@ try {
   const branchPaths = listStaticBranchPaths(dbPath);
   const familyIds = listStaticFamilyIds(dbPath);
 
+  const r = getRoutes(cfg.locale);
   const checks = [
     ['/', cfg.name || '<html'],
-    ['/mapa/', 'fmap-legend'],
-    ['/vejir/', 'fan-stage'],
-    ['/plakat-vejir.svg', '<svg'],
-    ['/rody/', '<main'],
-    ['/velka-rodina/', 'vt-stage'],
-    ['/velka-rodina.json', '{'],
-    ['/pribehy/', '<main'],
-    ['/zajimavosti/', '<main'],
-    ['/prehled/', '<main'],
-    ['/predci/', '<main'],
-    ['/kniha/', '<main'],
-    ['/denik/', '<main'],
-    ['/denik-index.json', 'entries'],
-    ['/rodokmen.ged', '0 HEAD'],
-    ['/novinky/', '<main'],
-    ['/hledame/', '<main'],
-    ['/domy/', '<main'],
-    ['/obce/', '<main'],
-    ['/zapisy/', '<main'],
+    [r.map, 'fmap-legend'],
+    [r.fan, 'fan-stage'],
+    [r.fanPosterSvg, '<svg'],
+    [r.lineages, '<main'],
+    [r.familyTree, 'vt-stage'],
+    [r.familyTreeJson, '{'],
+    [r.stories, '<main'],
+    [r.highlights, '<main'],
+    [r.overview, '<main'],
+    [r.ancestors, '<main'],
+    [r.book, '<main'],
+    [r.log, '<main'],
+    [r.logIndexJson, 'entries'],
+    [r.gedcom, '0 HEAD'],
+    [r.news, '<main'],
+    [r.research, '<main'],
+    [r.houses, '<main'],
+    [r.places, '<main'],
+    [r.records, '<main'],
+    // Also verify canonical English routes work alongside locale routes
+    ['/family-tree/', 'vt-stage'],
+    ['/ancestors/', '<main'],
   ];
 
-  const ancPref = cfg.url_policy?.ancestor_prefix || '/osoba/';
-  const relPref = cfg.url_policy?.relative_prefix || '/pribuzny/';
-  const linePref = cfg.url_policy?.line_prefix || '/rod/';
-  const recPref = cfg.url_policy?.record_prefix || '/zdroj/';
-  const housePref = cfg.url_policy?.house_prefix || '/dum/';
-  const placePref = cfg.url_policy?.place_prefix || '/obec/';
+  const ancPref = cfg.url_policy?.ancestor_prefix || '/person/';
+  const relPref = cfg.url_policy?.relative_prefix || '/relative/';
+  const linePref = cfg.url_policy?.line_prefix || '/lineage/';
+  const recPref = cfg.url_policy?.record_prefix || '/record/';
+  const housePref = cfg.url_policy?.house_prefix || '/house/';
+  const placePref = cfg.url_policy?.place_prefix || '/place/';
 
   if (slugs.ancestors.length > 0) {
     const aSlug = slugs.ancestors[0];
     const prof = getPersonProfile(aSlug, dbPath);
     checks.push([`${ancPref}${aSlug}/`, prof?.person.full_name || '<h1']);
     if (prof?.person.surname) {
-      checks.push([`/hledat/?q=${encodeURIComponent(prof.person.surname)}`, prof.person.surname]);
+      checks.push([`${r.search}?q=${encodeURIComponent(prof.person.surname)}`, prof.person.surname]);
     }
   }
   if (slugs.relatives.length > 0) {
     checks.push([`${relPref}${slugs.relatives[0]}/`, '<h1']);
   }
   if (familyIds.length > 0) {
-    checks.push([`/rodina/${familyIds[0]}/`, '<h1']);
+    checks.push([`${r.familyPrefix}${familyIds[0]}/`, '<h1']);
   }
   if (branchPaths.lineages.length > 0) {
     checks.push([`${linePref}${branchPaths.lineages[0]}/`, '<h1']);

@@ -5,22 +5,24 @@ import LineMap from '../../../components/LineMap.astro';
 import { getProjectConfig } from '../../../lib/db.ts';
 import { getBranchPageData } from '../../../lib/lineages.ts';
 import { listStaticBranchPaths } from '../../../lib/views.ts';
-import { getDictionary, pluralize } from '../../../i18n/index.ts';
+import { getDictionary, getRoutes, pluralize } from '../../../i18n/index.ts';
 
 export function getStaticPaths() {
-  return listStaticBranchPaths().branches.map(({ slug, vetev }) => ({ params: { slug, vetev } }));
+  return listStaticBranchPaths().branches.map(({ slug, vetev }) => ({ params: { slug, branch: vetev } }));
 }
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
 const lineSlug = Astro.params.slug ?? '';
-const branchSlug = Astro.params.vetev ?? '';
+const branchSlug = Astro.params.branch ?? '';
 const key = `${lineSlug}/${branchSlug}`;
 const retiredTarget = cfg.branch_redirects?.branches?.[key];
 if (retiredTarget) {
+  const linePrefix = cfg.url_policy.line_prefix || '/lineage/';
   const dest = retiredTarget.startsWith('/')
     ? retiredTarget
-    : `/rod/${retiredTarget.replace(/^\/+|\/+$/g, '')}/`;
+    : `${linePrefix}${retiredTarget.replace(/^\/+|\/+$/g, '')}/`;
   return Astro.redirect(dest, 301);
 }
 
@@ -32,7 +34,7 @@ const genForms: [string, string, string] = t.locale === 'fr' ? ['génération', 
 ---
 <Base title={`${b.lineName} – ${b.name}`} description={b.desc}>
   <p class="crumbs">
-    <a href="/rody/">{t.nav.lines}</a>
+    <a href={routes.lineages}>{t.nav.lines}</a>
     <span>→</span>
     <a href={b.lineHref}>{b.lineName}</a>
   </p>

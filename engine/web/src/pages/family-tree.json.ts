@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { buildFullFamilyGraph } from '../lib/vrGraph.ts';
+import { buildFullFamilyGraph } from '../lib/familyTreeGraph.ts';
 
 export const GET: APIRoute = () => {
   const data = buildFullFamilyGraph();
