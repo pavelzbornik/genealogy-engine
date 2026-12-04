@@ -80,7 +80,7 @@ const logI18n = JSON.stringify({
 
   async function init() {
     const response = await fetch(L.indexUrl);
-    if (!response.ok) throw new Error('Index deníku je nedostupný.');
+    if (!response.ok) throw new Error(L.locale === 'fr' ? 'L’index du journal est indisponible.' : L.locale === 'en' ? 'Log index is unavailable.' : 'Index deníku je nedostupný.');
     const { entries, families, outcomes } = await response.json();
     const prepared = prepareEntries(entries);
     const familiesById = new Map<string, string>(families.map(({ id, name }: { id: string; name: string }) => [id, name]));

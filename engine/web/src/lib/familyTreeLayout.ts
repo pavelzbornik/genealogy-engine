@@ -39,6 +39,20 @@ export const SRC: Record<string, [string, string]> = {
   strom: ['#7a5410', 'ze stromu'],
 };
 
+const SRC_LABELS: Record<string, Record<string, string>> = {
+  cs: { doc: 'matrika', prob: 'pravděpodobné', fam: 'od rodiny', mh: 'ze stromu', strom: 'ze stromu', unk: 'neznámý zdroj' },
+  fr: { doc: 'acte d’archive', prob: 'probable', fam: 'source familiale', mh: 'arbre externe', strom: 'arbre externe', unk: 'source inconnue' },
+  en: { doc: 'archive record', prob: 'probable', fam: 'family source', mh: 'external tree', strom: 'external tree', unk: 'unknown source' },
+};
+
+function currentLang(): string {
+  if (typeof document !== 'undefined' && document.documentElement?.lang) {
+    const l = document.documentElement.lang.slice(0, 2);
+    if (l in SRC_LABELS) return l;
+  }
+  return 'cs';
+}
+
 export const personStatus = (p: Pick<Person, 'pageDoc' | 'st'>) => (p.pageDoc ? 'doc' : p.st);
 
 const esc = (s: unknown) =>
@@ -181,7 +195,10 @@ export function svg(P: Record<string, Person>, L: ReturnType<typeof layout>, col
   for (const c of L.cards) {
     const p = P[c.id];
     const n = c.w < CW ? 15 : 20;
-    const [dot, src] = SRC[personStatus(p)] || ['var(--unk)', 'neznámý zdroj'];
+    const st = personStatus(p);
+    const lbls = SRC_LABELS[currentLang()] || SRC_LABELS.en;
+    const dot = (SRC[st] && SRC[st][0]) || 'var(--unk)';
+    const src = lbls[st] || lbls.unk;
     const stroke = c.sel
       ? 'stroke="#3b2e22" stroke-width="2.5"'
       : p.k

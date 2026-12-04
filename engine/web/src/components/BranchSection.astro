@@ -1,21 +1,94 @@
 ---
 import { spine, timeline } from '../lib/branchLayout.js';
+import { getProjectConfig } from '../lib/db.ts';
+import { getDictionary } from '../i18n/index.ts';
 
+const dict = getDictionary(getProjectConfig().locale);
+const loc = dict.locale;
 const { line, people = {} } = Astro.props;
 const branches = line.branches ?? [];
 const s = spine(line, branches, people);
 const t = timeline(branches, new Date().getFullYear());
 const plural = (n: number, one: string, few: string, many: string) =>
   `${n} ${n === 1 ? one : n > 1 && n < 5 ? few : many}`;
-const osob = (n: number) => plural(n, 'osoba', 'osoby', 'osob');
-const span = (b: any) => (!b.from ? '' : b.from === b.to ? `${b.from}` : `${b.from}–${b.to ?? 'dnes'}`);
+const osob = (n: number) =>
+  loc === 'fr' ? `${n} ${n === 1 ? 'personne' : 'personnes'}` : loc === 'en' ? `${n} ${n === 1 ? 'person' : 'people'}` : plural(n, 'osoba', 'osoby', 'osob');
+const vetvi = (n: number) =>
+  loc === 'fr' ? `${n} ${n === 1 ? 'branche' : 'branches'}` : loc === 'en' ? `${n} ${n === 1 ? 'branch' : 'branches'}` : plural(n, 'větev', 'větve', 'větví');
+const generaci = (n: number) =>
+  loc === 'fr' ? `${n} ${n === 1 ? 'génération' : 'générations'}` : loc === 'en' ? `${n} ${n === 1 ? 'generation' : 'generations'}` : plural(n, 'generace', 'generace', 'generací');
+const span = (b: any) => (!b.from ? '' : b.from === b.to ? `${b.from}` : `${b.from}–${b.to ?? dict.common.today}`);
 const meta = (b: any) => [span(b), osob(b.people)].filter(Boolean).join(' · ');
 const sideRel = (chips: any[]) => (chips.length && chips.every((b) => b.rel === 'prob') ? 'prob' : 'bocni');
 const extra = (b: any) => (b.misto && !b.name.includes(b.misto.split(' ')[0]) ? b.misto : '');
+const L = loc === 'fr' ? {
+  heading: 'Branches de la lignée',
+  intro: `Familles portant le nom ${line.name} relevées dans les registres et dans l’arbre. Les branches collatérales se détachent de l’ancêtre commun ; celles dont le lien n’est pas encore prouvé figurent ci-dessous.`,
+  tabsAria: 'Vue des branches',
+  tabSpine: 'Ramification depuis la lignée',
+  tabTimeline: 'Chronologie',
+  legLine: 'lignée directe',
+  legSide: 'branche collatérale prouvée',
+  legProb: 'lien probable',
+  legNone: 'lien non prouvé',
+  probTop: 'Lien probable, ancêtre commun encore inconnu :',
+  probTag: 'lien probable',
+  tail: ' jusqu’à la racine',
+  shelfH: `Lien non encore prouvé · ${vetvi(s.shelfCount)}`,
+  regUnknown: 'Région inconnue',
+  byYear: 'Par année',
+  tlNote: 'L’épaisseur de la barre indique le nombre de personnes. Cliquez sur une barre pour afficher la note, sur le nom pour ouvrir la branche.',
+  moreBtn: (n: number) => `+ ${n} ${n === 1 ? 'petite branche' : 'petites branches'} (1–7 pers.)`,
+  grpLinie: 'Lignée directe et branches collatérales prouvées',
+  grpProb: 'Probablement apparentées',
+  grpNone: `Lien non encore prouvé · ${vetvi(s.shelfCount)}`,
+} : loc === 'en' ? {
+  heading: 'Lineage branches',
+  intro: `Families sharing the surname ${line.name} found in records and the tree. Collateral branches stem from their shared ancestor; branches not yet linked appear below.`,
+  tabsAria: 'Branch view',
+  tabSpine: 'Branches from direct line',
+  tabTimeline: 'Timeline',
+  legLine: 'direct line',
+  legSide: 'verified collateral branch',
+  legProb: 'likely related',
+  legNone: 'unlinked',
+  probTop: 'Likely related, shared ancestor not yet identified:',
+  probTag: 'likely link',
+  tail: ' down to root',
+  shelfH: `Not yet linked · ${vetvi(s.shelfCount)}`,
+  regUnknown: 'Unknown region',
+  byYear: 'By year',
+  tlNote: 'Bar thickness shows number of people. Click a bar for details, or click a name to open the branch.',
+  moreBtn: (n: number) => `+ ${n} smaller ${n === 1 ? 'branch' : 'branches'} (1–7 people)`,
+  grpLinie: 'Direct line and verified collateral branches',
+  grpProb: 'Likely related',
+  grpNone: `Not yet linked · ${vetvi(s.shelfCount)}`,
+} : {
+  heading: 'Větve rodu',
+  intro: `Rodiny se jménem ${line.name}, které jsme našli v matrikách a ve stromu. Boční větve vyrůstají z tvé linie u předka, ze kterého se odpojily. Větve, u kterých vazbu zatím neznáme, jsou dole podle kraje.`,
+  tabsAria: 'Pohled na větve',
+  tabSpine: 'Rozrod z tvé linie',
+  tabTimeline: 'Časová osa',
+  legLine: 'tvoje linie',
+  legSide: 'doložená boční větev',
+  legProb: 'pravděpodobně příbuzná',
+  legNone: 'vazba nedoložená',
+  probTop: 'Pravděpodobně příbuzné, předka zatím neznáme:',
+  probTag: 'pravděpodobná vazba',
+  tail: ' až k tobě',
+  shelfH: `Zatím bez doložené vazby · ${vetvi(s.shelfCount)}`,
+  regUnknown: 'Kraj neznámý',
+  byYear: 'Podle roku',
+  tlNote: 'Tloušťka pruhu ukazuje počet osob. Klepnutím na pruh se ukáže popis větve, jménem se otevře její stránka.',
+  moreBtn: (n: number) => `+ ${plural(n, 'menší větev', 'menší větve', 'menších větví')} (1–7 osob)`,
+  grpLinie: 'Tvoje linie a doložené boční větve',
+  grpProb: 'Pravděpodobně příbuzné',
+  grpNone: `Vazba zatím nedoložená · ${vetvi(s.shelfCount)}`,
+};
 const GROUP: Record<string, string> = {
-  linie: 'Tvoje linie a doložené boční větve',
-  prob: 'Pravděpodobně příbuzné',
-  none: `Vazba zatím nedoložená · ${plural(s.shelfCount, 'větev', 'větve', 'větví')}`,
+  linie: L.grpLinie,
+  prob: L.grpProb,
+  none: L.grpNone,
 };
 const H: Record<number, number> = { 1: 6, 2: 9, 3: 13 };
 const period = (100 * 100) / Math.max(1, t.end - t.start);
@@ -23,26 +96,25 @@ const id = `vetve-${line.slug}`;
 ---
 {branches.length > 1 && (
   <section class="vetve" id="vetve" data-vetve style={`--c:${line.color}`}>
-    <h2>Větve rodu</h2>
-    <p class="small muted intro">Rodiny se jménem {line.name}, které jsme našli v matrikách a ve stromu. Boční větve vyrůstají
-      z tvé linie u předka, ze kterého se odpojily. Větve, u kterých vazbu zatím neznáme, jsou dole podle kraje.</p>
-    <div class="tabs" role="tablist" aria-label="Pohled na větve" hidden>
-      <button type="button" role="tab" id={`${id}-t1`} aria-controls={`${id}-kmen`} aria-selected="true" data-pohled="kmen">Rozrod z tvé linie</button>
-      <button type="button" role="tab" id={`${id}-t2`} aria-controls={`${id}-osa`} aria-selected="false" tabindex="-1" data-pohled="osa">Časová osa</button>
+    <h2>{L.heading}</h2>
+    <p class="small muted intro">{L.intro}</p>
+    <div class="tabs" role="tablist" aria-label={L.tabsAria} hidden>
+      <button type="button" role="tab" id={`${id}-t1`} aria-controls={`${id}-kmen`} aria-selected="true" data-pohled="kmen">{L.tabSpine}</button>
+      <button type="button" role="tab" id={`${id}-t2`} aria-controls={`${id}-osa`} aria-selected="false" tabindex="-1" data-pohled="osa">{L.tabTimeline}</button>
     </div>
     <ul class="legend">
-      <li><i class="sw l"></i>tvoje linie</li>
-      <li><i class="sw b"></i>doložená boční větev</li>
-      <li><i class="sw p"></i>pravděpodobně příbuzná</li>
-      <li><i class="sw n"></i>vazba nedoložená</li>
+      <li><i class="sw l"></i>{L.legLine}</li>
+      <li><i class="sw b"></i>{L.legSide}</li>
+      <li><i class="sw p"></i>{L.legProb}</li>
+      <li><i class="sw n"></i>{L.legNone}</li>
     </ul>
 
     <div class="panel" id={`${id}-kmen`} role="tabpanel" aria-labelledby={`${id}-t1`} data-panel="kmen">
-      <h3 class="ph">Rozrod z tvé linie</h3>
+      <h3 class="ph">{L.tabSpine}</h3>
       {s.probTop.length > 0 && (
         <div class="probtop">
-          <p class="small muted">Pravděpodobně příbuzné, předka zatím neznáme:</p>
-          <div class="chips">{s.probTop.map((b: any) => <a class="vchip p" href={b.href}><b>{b.name}</b><span>{meta(b)} · pravděpodobná vazba</span></a>)}</div>
+          <p class="small muted">{L.probTop}</p>
+          <div class="chips">{s.probTop.map((b: any) => <a class="vchip p" href={b.href}><b>{b.name}</b><span>{meta(b)} · {L.probTag}</span></a>)}</div>
         </div>
       )}
       <ol class="spine">
@@ -51,7 +123,7 @@ const id = `vetve-${line.slug}`;
             <div class="side l">
               {r.left.length > 0 && (
                 <div class="twig">
-                  <div class="chips">{r.left.map((b: any) => <a class:list={['vchip', { p: b.rel === 'prob' }]} href={b.href}><b>{b.name}</b><span>{meta(b)}{b.rel === 'prob' && ' · pravděpodobná vazba'}</span></a>)}</div>
+                  <div class="chips">{r.left.map((b: any) => <a class:list={['vchip', { p: b.rel === 'prob' }]} href={b.href}><b>{b.name}</b><span>{meta(b)}{b.rel === 'prob' && ` · ${L.probTag}`}</span></a>)}</div>
                   <span class:list={['ln', sideRel(r.left)]}></span>
                 </div>
               )}
@@ -62,7 +134,7 @@ const id = `vetve-${line.slug}`;
               {r.right.length > 0 && (
                 <div class="twig">
                   <span class:list={['ln', sideRel(r.right)]}></span>
-                  <div class="chips">{r.right.map((b: any) => <a class:list={['vchip', { p: b.rel === 'prob' }]} href={b.href}><b>{b.name}</b><span>{meta(b)}{b.rel === 'prob' && ' · pravděpodobná vazba'}</span></a>)}</div>
+                  <div class="chips">{r.right.map((b: any) => <a class:list={['vchip', { p: b.rel === 'prob' }]} href={b.href}><b>{b.name}</b><span>{meta(b)}{b.rel === 'prob' && ` · ${L.probTag}`}</span></a>)}</div>
                 </div>
               )}
             </div>
@@ -71,17 +143,17 @@ const id = `vetve-${line.slug}`;
           <li class="srow gap">
             <div class="side l"></div>
             <div class="trunk"></div>
-            <div class="side r"><span class="muted small">⋯ {plural(r.n, 'generace', 'generace', 'generací')}{r.kind === 'tail' ? ' až k tobě' : ''} ⋯</span></div>
+            <div class="side r"><span class="muted small">⋯ {generaci(r.n)}{r.kind === 'tail' ? L.tail : ''} ⋯</span></div>
           </li>
         ))}
       </ol>
       {s.shelfCount > 0 && (
         <>
-          <h3 class="shelf-h">Zatím bez doložené vazby · {plural(s.shelfCount, 'větev', 'větve', 'větví')}</h3>
+          <h3 class="shelf-h">{L.shelfH}</h3>
           <div class="shelf">
             {s.shelf.map((g: any) => (
               <div>
-                <h4>{g.kraj ?? (s.shelf.length > 1 ? 'Kraj neznámý' : 'Podle roku')}</h4>
+                <h4>{g.kraj ?? (s.shelf.length > 1 ? L.regUnknown : L.byYear)}</h4>
                 {g.items.map((b: any) => <a class="vchip n" href={b.href}><b>{b.name}</b><span>{meta(b)}</span></a>)}
               </div>
             ))}
@@ -91,8 +163,8 @@ const id = `vetve-${line.slug}`;
     </div>
 
     <div class="panel" id={`${id}-osa`} role="tabpanel" aria-labelledby={`${id}-t2`} data-panel="osa">
-      <h3 class="ph">Časová osa</h3>
-      <p class="small muted wnote">Tloušťka pruhu ukazuje počet osob. Klepnutím na pruh se ukáže popis větve, jménem se otevře její stránka.</p>
+      <h3 class="ph">{L.tabTimeline}</h3>
+      <p class="small muted wnote">{L.tlNote}</p>
       <div class="tl" style={`--per:${period}%`}>
         <div class="tl-row axis-row" aria-hidden="true">
           <span></span>
@@ -121,7 +193,7 @@ const id = `vetve-${line.slug}`;
               );
             })}
             {g.more.length > 0 && (
-              <p class="more-btn"><button type="button" data-ukaz aria-expanded="false">+ {plural(g.more.length, 'menší větev', 'menší větve', 'menších větví')} (1–7 osob)</button></p>
+              <p class="more-btn"><button type="button" data-ukaz aria-expanded="false">{L.moreBtn(g.more.length)}</button></p>
             )}
           </>
         ))}

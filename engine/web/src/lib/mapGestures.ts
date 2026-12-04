@@ -5,9 +5,15 @@ export function gestureMap(el: HTMLElement, options: Record<string, unknown> = {
   const touch = window.matchMedia('(pointer: coarse)').matches;
   const map = L.map(el, { scrollWheelZoom: false, dragging: !touch, tap: false, ...options });
   const hint = L.DomUtil.create('div', 'fmap-hint', el);
+  const lang = (document.documentElement.lang || 'cs').slice(0, 2);
+  const modKey = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
   hint.textContent = touch
-    ? 'Mapu posunete dvěma prsty'
-    : `Pro přiblížení mapy držte ${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'} a točte kolečkem`;
+    ? (lang === 'fr' ? 'Déplacez la carte avec deux doigts' : lang === 'en' ? 'Use two fingers to move the map' : 'Mapu posunete dvěma prsty')
+    : (lang === 'fr'
+      ? `Maintenez ${modKey} + molette pour zoomer`
+      : lang === 'en'
+      ? `Hold ${modKey} + scroll to zoom the map`
+      : `Pro přiblížení mapy držte ${modKey} a točte kolečkem`);
   let hintTimer = 0;
   const showHint = () => {
     hint.classList.add('on');
