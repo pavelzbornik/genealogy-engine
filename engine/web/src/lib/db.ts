@@ -94,6 +94,7 @@ export function resolveDbPath(): string {
     return path.resolve(process.env.GENEALOGY_ENGINE_DB);
   }
   const candidates = [
+    path.resolve(process.cwd(), '..', '..', '..', '..', 'pracovni', 'engine.sqlite'),
     path.resolve(process.cwd(), '..', '..', 'pracovni', 'engine.sqlite'),
     path.resolve(process.cwd(), '..', '..', 'pracovni', 'migrace_test', 'pracovni', 'engine.sqlite'),
     path.resolve(process.cwd(), '..', 'pracovni', 'engine.sqlite'),
@@ -110,6 +111,7 @@ export function resolveMediaRoot(): string {
     return path.resolve(process.env.GENEALOGY_MEDIA_ROOT);
   }
   const candidates = [
+    path.resolve(process.cwd(), '..', '..', '..', '..'),
     path.resolve(process.cwd(), '..', '..'),
     path.resolve(process.cwd(), '..'),
     process.cwd(),

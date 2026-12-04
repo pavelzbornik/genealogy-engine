@@ -9,7 +9,7 @@ import sys
 from typing import List, Optional
 
 from .core.calendars import parse_date
-from .core.coverage import build_coverage, diff_coverage
+from .core.coverage import build_coverage, diff_coverage, filter_coverage_queue, format_coverage_markdown
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import correct_person_event, link_person_record, set_boxes, set_fs_id, upsert_registry
 from .core.merge import merge_person
@@ -182,6 +182,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_cov.add_argument("-n", "--limit", type=int, default=30, help="Max queue rows to return")
     p_cov.add_argument("--out", default=None, help="Write full JSON snapshot to file")
     p_cov.add_argument("--json", action="store_true", help="Print the complete JSON snapshot")
+    p_cov.add_argument("--markdown", "--md", dest="markdown", action="store_true", help="Render filtered worklist as Markdown")
+    p_cov.add_argument("--surname", "--prijmeni", dest="surname", default=None, help="Filter by surname substring")
+    p_cov.add_argument("--step", "--krok", dest="step", type=int, choices=(1, 2, 3, 4, 5), default=None, help="Filter by step number (1..5)")
+    p_cov.add_argument("--place", "--obec", dest="place", default=None, help="Filter by place substring")
+    p_cov.add_argument("--diff", dest="diff_snapshot", default=None, help="Compare against a previous JSON snapshot (alias for `rozdil <file>`)")
     p_cov.add_argument("--snapshots", default=None, help="Glob for FamilySearch snapshots (relative to workspace root)")
     p_cov.add_argument("operation", nargs="?", choices=["rozdil"], help="Compare against a previous snapshot")
     p_cov.add_argument("snapshot", nargs="?", help="Previous JSON snapshot for rozdil")
@@ -539,9 +544,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "coverage":
         if bool(args.operation) != bool(args.snapshot):
             parser.error("coverage rozdil requires a snapshot path")
+        diff_path = args.diff_snapshot or args.snapshot
         base_cov = None
-        if args.snapshot:
-            with open(args.snapshot, encoding="utf-8") as f:
+        if diff_path:
+            with open(diff_path, encoding="utf-8") as f:
                 base_cov = json.load(f)
         if args.out and isinstance(base_cov, list):
             parser.error("--out cannot be combined with a legacy list baseline")
@@ -557,13 +563,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
             os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
             with open(args.out, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(full_cov, f, ensure_ascii=False, indent=2)
-        if args.snapshot:
+        if diff_path:
             print(json.dumps(diff_coverage(base_cov, full_cov), ensure_ascii=False, indent=2))
         else:
+            filtered = filter_coverage_queue(
+                full_cov["queue"], surname=args.surname, step=args.step, place=args.place
+            )
             shown = dict(full_cov)
-            if not args.json:
-                shown["queue"] = full_cov["queue"][:args.limit]
-            print(json.dumps(shown, ensure_ascii=False, indent=2))
+            shown["queue_total"] = len(filtered)
+            shown["queue"] = filtered if args.json else filtered[:args.limit]
+            if args.markdown:
+                print(format_coverage_markdown({"summary": full_cov["summary"], "queue": filtered}, limit=args.limit), end="")
+            else:
+                print(json.dumps(shown, ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "fs-local":

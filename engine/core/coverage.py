@@ -251,13 +251,76 @@ def build_coverage(con: sqlite3.Connection, limit: Optional[int] = None, root: O
     items = [dict(prior.get(row["id"], {}), **row, person_id=row["id"],
                   full_name=row["name"], next_step=row["popis"]) for row in rows]
     status_by_id = {p["id"]: p["derived_status"] for p in persons}
+    by_step: Dict[str, int] = {str(s): 0 for s in (1, 2, 3, 4, 5)}
     for item in items:
         item.setdefault("status", status_by_id[item["person_id"]])
+        krok = str(item.get("krok", 5))
+        by_step[krok] = by_step.get(krok, 0) + 1
+    summary["by_step"] = by_step
     return {
         "summary": summary,
         "queue_total": len(items),
         "queue": items[:limit] if limit else items,
     }
+
+
+def filter_coverage_queue(
+    items: List[Dict[str, Any]],
+    *,
+    surname: Optional[str] = None,
+    step: Optional[int] = None,
+    place: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Filter coverage queue rows by surname, step number (1..5), and/or place substring."""
+    s_fold = _fold(surname) if surname else ""
+    p_fold = _fold(place) if place else ""
+    out: List[Dict[str, Any]] = []
+    for row in items:
+        if step is not None:
+            steps_here = {k for k, _ in (row.get("kroky") or [])}
+            if int(step) not in steps_here and row.get("krok") != int(step):
+                continue
+        if s_fold and s_fold not in _fold(row.get("name") or row.get("full_name") or ""):
+            continue
+        if p_fold:
+            hay = _fold(
+                " ".join(
+                    [row.get("popis") or ""]
+                    + [txt for _, txt in (row.get("kroky") or [])]
+                    + [pl for _, pl in (row.get("scitani_chybi") or [])]
+                )
+            )
+            if p_fold not in hay:
+                continue
+        out.append(row)
+    return out
+
+
+def format_coverage_markdown(cov: Dict[str, Any], limit: Optional[int] = 30) -> str:
+    """Format a coverage snapshot as a concise Markdown worklist with per-step counts."""
+    s = cov.get("summary") or {}
+    by_step = s.get("by_step") or {}
+    lines = [
+        f"# Pokrytí Velké rodiny ({s.get('total_main_family', 0)} osob, doloženo {s.get('documented', 0)})",
+        "",
+        "Počty podle prvního kroku: "
+        + ", ".join(f"krok {k}: **{by_step.get(str(k), 0)}**" for k in (1, 2, 3, 4, 5)),
+        "",
+        "| # | Osoba | Rok | Krok | Další krok |",
+        "|---:|---|---:|---:|---|",
+    ]
+    rows = cov.get("queue") or []
+    shown = rows[:limit] if limit else rows
+    for idx, r in enumerate(shown, 1):
+        nm = r.get("name") or r.get("full_name") or r.get("person_id")
+        yr = r.get("by") or r.get("birth_year") or ""
+        krok = r.get("krok") or ""
+        desc = (r.get("popis") or r.get("next_step") or "").replace("|", "\\|")
+        lines.append(f"| {idx} | {nm} | {yr} | {krok} | {desc} |")
+    if limit and len(rows) > limit:
+        lines.append("")
+        lines.append(f"*Zobrazeno {limit} z {len(rows)} položek.*")
+    return "\n".join(lines) + "\n"
 
 
 def coverage_rows(con, root=None, snapshots=None, legacy_before=None):

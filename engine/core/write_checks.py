@@ -3,7 +3,15 @@ import os
 import shutil
 import tempfile
 
-from .db import connect_db, sync_db
+from .db import (
+    _delete_for_file,
+    _load_file_into_db,
+    _recompute_derived,
+    connect_db,
+    default_db_path,
+    sync_db,
+)
+from .ontology import load_ontology
 from .reasoner import run_reasoner
 from .storage import CanonicalStore, write_json_atomic
 
@@ -16,31 +24,82 @@ def _findings(db_path, write_results=False):
         con.close()
 
 
-def check_changes(root, changes, write_file=write_json_atomic, person_aliases=None):
+def _kind_for_rel(rel_path: str) -> str:
+    rel = rel_path.replace("\\", "/")
+    if rel == "project.json":
+        return "project"
+    if rel.startswith("data/persons/"):
+        return "persons"
+    if rel.startswith("data/relationships/"):
+        return "relationships"
+    if rel.startswith("data/events/"):
+        return "events"
+    if rel.startswith("data/records/"):
+        return "records"
+    if rel == "data/volumes.json":
+        return "volumes"
+    if rel == "data/places.json":
+        return "places"
+    if rel == "data/addresses.json":
+        return "addresses"
+    if rel == "data/branches.json":
+        return "branches"
+    if rel == "data/exceptions.json":
+        return "exceptions"
+    if rel == "data/documents.json":
+        return "documents"
+    if rel == "data/record_links.json":
+        return "record_links"
+    if rel.startswith("data/research/"):
+        return "research"
+    if rel.startswith("data/log/"):
+        return "log"
+    return "story"
+
+
+def check_changes(root, changes, write_file=write_json_atomic, person_aliases=None, db_path=None):
+    """Fast dry-run ontology check: clones existing engine.sqlite (never mutates root) and applies delta."""
     store = CanonicalStore(root)
-    with tempfile.TemporaryDirectory(prefix='engine_check_') as temp:
-        for relative, source, kind in store.iter_canonical_files():
-            target = os.path.join(temp, *relative.split('/'))
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            shutil.copy2(source, target)
-        db_path = os.path.join(temp, 'db.sqlite')
-        sync_db(temp, db_path=db_path)
-        before = _findings(db_path)
-        for path, data in changes.items():
-            target = os.path.join(temp, os.path.relpath(path, root))
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            write_file(target, data)
-        sync_db(temp, db_path=db_path)
-        after = _findings(db_path)
+    proj = store.load_project()
+    ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
+
+    live_db = db_path or default_db_path(root)
+    with tempfile.TemporaryDirectory(prefix="engine_check_") as temp:
+        tmp_db = os.path.join(temp, "db.sqlite")
+        if os.path.isfile(live_db):
+            shutil.copy2(live_db, tmp_db)
+            for ext in ("-wal", "-shm"):
+                if os.path.isfile(live_db + ext):
+                    shutil.copy2(live_db + ext, tmp_db + ext)
+        sync_db(root, db_path=tmp_db)
+        before = _findings(tmp_db)
+        if changes and os.path.isfile(tmp_db):
+            con = connect_db(tmp_db, read_only=False)
+            try:
+                with con:
+                    for path, data in changes.items():
+                        rel = os.path.relpath(path, root).replace("\\", "/")
+                        target = os.path.join(temp, *rel.split("/"))
+                        os.makedirs(os.path.dirname(target), exist_ok=True)
+                        write_file(target, data)
+                        kind = _kind_for_rel(rel)
+                        _delete_for_file(con, rel, kind)
+                        _load_file_into_db(con, rel, target, kind)
+                    _recompute_derived(con, ont)
+            finally:
+                con.close()
+        after = _findings(tmp_db)
         aliases = person_aliases or {}
-        base = {(f['rule_id'], tuple(sorted({aliases.get(entity, entity) for entity in f['entity_ids']})))
-                for f in before['hard'] + before['soft']}
-        new = [f for f in after['hard'] if (f['rule_id'], tuple(f['entity_ids'])) not in base]
+        base = {
+            (f["rule_id"], tuple(sorted({aliases.get(entity, entity) for entity in f["entity_ids"]})))
+            for f in before["hard"] + before["soft"]
+        }
+        new = [f for f in after["hard"] if (f["rule_id"], tuple(f["entity_ids"])) not in base]
         if new:
-            raise ValueError('New hard violations: ' + '; '.join(f['message'] for f in new))
+            raise ValueError("New hard violations: " + "; ".join(f["message"] for f in new))
 
 
 def refresh_reasoner(root, db_path=None):
     result = sync_db(root, db_path=db_path)
-    _findings(result['db_path'], write_results=True)
+    _findings(result["db_path"], write_results=True)
     return result

@@ -2,14 +2,15 @@
 import Base from '../layouts/Base.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { getResearchBadaniData } from '../lib/views.ts';
-import { POHLEDY, vykresli } from '../lib/researchUi.js';
+import { getResearchViews, vykresli } from '../lib/researchUi.js';
 import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
 const routes = getRoutes(cfg.locale);
+const views = getResearchViews(t.locale);
 const badani = getResearchBadaniData();
-const uvodni = vykresli(badani, { q: '', stav: 'otevrene', pohled: 'zdroj' }, { omezit: true });
+const uvodni = vykresli(badani, { q: '', stav: 'otevrene', pohled: 'zdroj' }, { omezit: true, locale: t.locale });
 const json = JSON.stringify(badani).replace(/</g, '\\u003c');
 const email = cfg.site?.contact?.email;
 ---
@@ -19,14 +20,14 @@ const email = cfg.site?.contact?.email;
   {badani.polozky.length === 0 ? (
     <p>{t.researchPage.empty}</p>
   ) : (
-    <section class="bd" id="badani" aria-label={t.researchPage.heading}>
+    <section class="bd" id="badani" data-locale={t.locale} aria-label={t.researchPage.heading}>
       <div class="bd-bar">
         <input id="bd-q" type="search" placeholder={t.researchPage.searchPlaceholder} aria-label={t.search.title} />
         <div class="bd-stavy" id="bd-stavy" role="group" aria-label={t.ancestors.colStatus} set:html={uvodni.tlacitka} />
         <div class="bd-pohledy">
           <span class="muted small" id="bd-pocet" aria-live="polite">{uvodni.pocet}</span>
           <span class="bd-seg" role="group" aria-label={t.bigFamily.viewAria}>
-            {POHLEDY.map(([k, nazev]) => <button type="button" data-pohled={k} aria-pressed={String(k === 'zdroj')}>{nazev}</button>)}
+            {views.map(([k, nazev]) => <button type="button" data-pohled={k} aria-pressed={String(k === 'zdroj')}>{nazev}</button>)}
           </span>
         </div>
       </div>
@@ -55,6 +56,7 @@ const email = cfg.site?.contact?.email;
       vice: new Set<string>(),
       otevrene: new Set<string>(),
       kotva: kotvaZAdresy(location.hash),
+      locale: koren.dataset.locale || 'cs',
     };
     pole.value = st.q;
     const zmena = (z: Record<string, string>) => {

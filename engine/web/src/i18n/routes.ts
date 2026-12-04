@@ -111,10 +111,6 @@ const ROUTES_BY_LOCALE: Record<Locale, SiteRoutes> = {
 };
 
 export function getRoutes(locale?: string): SiteRoutes {
-  if (process.env.GENEALOGY_MODE === 'static') {
-    // In static builds, Astro writes files at canonical English routes.
-    return EN_ROUTES;
-  }
   const key = (locale || 'cs').toLowerCase().slice(0, 2) as Locale;
   return ROUTES_BY_LOCALE[key] ?? EN_ROUTES;
 }
