@@ -345,6 +345,8 @@ def validate_record_bundle(
 
 def _retains_claims(previous, incoming):
     for item in previous:
+        if not isinstance(item, dict):
+            return False
         claim = {key: value for key, value in item.items() if value is not None and value != ""}
         if not any(claim.items() <= replacement.items() for replacement in incoming):
             return False
@@ -381,7 +383,7 @@ def _plan_event_relocation(store, record, events_by_shard):
             old, new = existing[event_id], replacements[event_id]
             # Null notes and other empty values carry no additional information.
             if (
-                old["kind"] != new["kind"]
+                old.get("kind") != new["kind"]
                 or not _retains_claims(old.get("evidence") or [], new["evidence"])
                 or not _retains_claims(old.get("participants") or [], new["participants"])
             ):

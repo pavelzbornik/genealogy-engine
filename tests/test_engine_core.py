@@ -238,7 +238,7 @@ def test_record_apply_relocates_existing_event_copies(tmp_path, already_removed)
         assert con.execute("SELECT COUNT(*) FROM event_evidence WHERE event_id='ev_birth'").fetchone()[0] == 1
 
 
-@pytest.mark.parametrize("incomplete", ["evidence", "participants", "record"])
+@pytest.mark.parametrize("incomplete", ["evidence", "participants", "record", "mixed", "kind", "citation"])
 def test_record_apply_relocation_refuses_incomplete_bundle(tmp_path, incomplete):
     from engine.core.storage import read_json
 
@@ -259,8 +259,14 @@ def test_record_apply_relocation_refuses_incomplete_bundle(tmp_path, incomplete)
         old_event["evidence"].append({"record_id": "rec_other", "confidence": "doc"})
     elif incomplete == "participants":
         old_event["participants"].append({"person_id": "P2", "role": "father"})
-    else:
+    elif incomplete == "record":
         bundle["record"] = dict(record, title="Incomplete")
+    elif incomplete == "mixed":
+        bundle["relationships"] = [{"id": "rel_1"}]
+    elif incomplete == "kind":
+        old_event["kind"] = "baptism"
+    elif incomplete == "citation":
+        event["evidence"] = [{"record_id": None, "confidence": "mh"}]
     store.upsert_sharded_dict(old_shard, {"ev_birth": old_event})
 
     with pytest.raises(ValidationError, match="Relocation"):
