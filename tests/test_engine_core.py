@@ -304,6 +304,89 @@ def _seed_events(store, events):
     })
 
 
+@pytest.mark.parametrize("kind", ["birth", "baptism", "death", "burial"])
+def test_disputed_vital_event_is_not_projected_into_person_summary(tmp_path, kind):
+    store = _make_workspace(tmp_path)
+    db_path = str(tmp_path / "engine.sqlite")
+    store.upsert_sharded_dict(store.person_shard_path("P1"), {
+        "P1": {"id": "P1", "full_name": "Test Person", "sex": "M"},
+    })
+    bucket = "birth" if kind in ("birth", "baptism") else "death"
+    events_path = os.path.join(store.data_dir, "events", "unlinked", "0.json")
+    event = {
+        "id": "e_vital", "kind": kind, "status": "accepted",
+        "date": parse_date("1753"), "place_id": "pl_lille",
+        "participants": [{"person_id": "P1", "role": "principal"}],
+    }
+    store.upsert_sharded_dict(events_path, {"e_vital": event})
+    sync_db(store.root, db_path=db_path)
+
+    def summary():
+        con = connect_db(db_path)
+        try:
+            return dict(con.execute("SELECT * FROM person_computed WHERE person_id='P1'").fetchone())
+        finally:
+            con.close()
+
+    assert summary()[f"{bucket}_year"] == 1753
+
+    store.upsert_sharded_dict(events_path, {"e_vital": dict(event, status="disputed")})
+    assert not sync_db(store.root, db_path=db_path)["full_rebuild"]
+    disputed = summary()
+    assert disputed["has_conflict"] == 1
+    assert disputed[f"{bucket}_year"] is None
+    assert disputed[f"{bucket}_date"] is None
+    assert disputed[f"{bucket}_place_id"] is None
+    con = connect_db(db_path)
+    try:
+        detail = con.execute("SELECT status, year FROM events WHERE id='e_vital'").fetchone()
+        assert tuple(detail) == ("disputed", 1753)
+    finally:
+        con.close()
+
+
+def test_disputed_death_does_not_override_living_status(tmp_path):
+    store = _make_workspace(tmp_path)
+    db_path = str(tmp_path / "engine.sqlite")
+    store.upsert_sharded_dict(store.person_shard_path("P1"), {
+        "P1": {"id": "P1", "full_name": "Test Person", "sex": "M"},
+    })
+    birth_year = datetime.date.today().year - 20
+    _seed_events(store, {"e_birth": ("birth", str(birth_year), "P1", "principal")})
+    store.upsert_sharded_dict(os.path.join(store.data_dir, "events", "unlinked", "0.json"), {
+        "e_death": {"id": "e_death", "kind": "death", "status": "disputed",
+                    "participants": [{"person_id": "P1", "role": "principal"}]},
+    })
+    sync_db(store.root, db_path=db_path)
+    con = connect_db(db_path)
+    try:
+        row = con.execute("SELECT birth_year, is_living FROM person_computed WHERE person_id='P1'").fetchone()
+        assert tuple(row) == (birth_year, 1)
+    finally:
+        con.close()
+
+
+def test_disputed_recent_birth_keeps_living_privacy(tmp_path):
+    store = _make_workspace(tmp_path)
+    db_path = str(tmp_path / "engine.sqlite")
+    store.upsert_sharded_dict(store.person_shard_path("P1"), {
+        "P1": {"id": "P1", "full_name": "Test Person", "sex": "M"},
+    })
+    birth_year = datetime.date.today().year - 20
+    store.upsert_sharded_dict(os.path.join(store.data_dir, "events", "unlinked", "0.json"), {
+        "e_birth": {"id": "e_birth", "kind": "birth", "status": "disputed",
+                    "date": parse_date(str(birth_year)),
+                    "participants": [{"person_id": "P1", "role": "principal"}]},
+    })
+    sync_db(store.root, db_path=db_path)
+    con = connect_db(db_path)
+    try:
+        row = con.execute("SELECT birth_year, is_living FROM person_computed WHERE person_id='P1'").fetchone()
+        assert tuple(row) == (None, 1)
+    finally:
+        con.close()
+
+
 def test_reasoner_prefers_exact_birth_over_bound_and_ignores_approx(tmp_path):
     """Jiří Řezníček case: "před 1740" next to an exact 1721 birth must not make him a 5-year-old father;
     Anton Junge case: "asi 1773" must not make a 1772 fact happen before birth."""

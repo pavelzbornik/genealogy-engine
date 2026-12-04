@@ -18,7 +18,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.0"
+SCHEMA_VERSION = "1.3.1"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -1006,7 +1006,7 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         all_ev_confs_by_person[pid].append(conf)
         if row["role"] == "principal" and row["kind"] in ("birth", "baptism", "death", "burial"):
             bucket = "birth" if row["kind"] in ("birth", "baptism") else "death"
-            if bucket == "death":
+            if bucket == "death" and row["status"] == "accepted":
                 has_death_event.add(pid)
             vitals[pid][bucket].append({
                 "kind": row["kind"],
@@ -1022,10 +1022,10 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
             })
 
     def pick_vital(items: List[Dict[str, Any]]) -> Tuple[Optional[int], Optional[str], Optional[str], bool]:
-        if not items:
-            return None, None, None, False
-        accepted = [x for x in items if x["status"] == "accepted"]
-        pool = accepted or items
+        conflict = any(x["status"] == "disputed" for x in items)
+        pool = [x for x in items if x["status"] == "accepted"]
+        if not pool:
+            return None, None, None, conflict
         pool.sort(key=lambda x: (x["rank"], x["vague"], x["kind_pref"], 0 if x["date_iso"] else 1))
         top = pool[0]
         # Conflict only within the SAME event kind (birth vs birth, death vs death — never birth vs baptism!)
@@ -1034,8 +1034,7 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
             for x in pool
             if x["rank"] == top["rank"] and x["kind"] == top["kind"] and x["date_iso"] and len(x["date_iso"]) == 10
         }
-        conflict = any(x["status"] == "disputed" for x in items) or len(top_dates) > 1
-        return top["year"], top["date_iso"], top["place_id"], conflict
+        return top["year"], top["date_iso"], top["place_id"], conflict or len(top_dates) > 1
 
     con.execute("DELETE FROM person_computed")
     rows_to_insert = []
@@ -1046,15 +1045,19 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         primary_k = ks[0] if ks else None
         is_anc = 1 if primary_k is not None else 0
 
-        # Unified living rule
+        # A disputed recent birth can still trigger living-person privacy.
+        living_cutoff = today_year - presumed_dead_years
         if p["living_override"] is not None:
             living = bool(p["living_override"])
-        elif pid in has_death_event or d_yr is not None:
+        elif pid in has_death_event:
             living = False
         elif b_yr is not None:
-            living = b_yr > (today_year - presumed_dead_years)
+            living = b_yr > living_cutoff
         else:
-            living = False
+            living = any(
+                x["status"] == "disputed" and x["year"] is not None and x["year"] > living_cutoff
+                for x in vitals[pid]["birth"]
+            )
 
         all_confs = all_ev_confs_by_person.get(pid, []) + rel_confs_by_person.get(pid, [])
         d_status = _best_confidence(all_confs, ont) if all_confs else "unk"

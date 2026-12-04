@@ -70,6 +70,7 @@ const lifeSym: Record<string, string> = { birth: '*', baptism: '*', marriage: 'Ã
 const lifeEvents: Array<{ sym: string; label: string; place?: string; detail?: string }> = [];
 const seenLife = new Set<string>();
 for (const ev of activeEvents) {
+  if (ev.status !== 'accepted') continue;
   const y = ev.year ?? (ev.date_iso ? Number(String(ev.date_iso).slice(0, 4)) || null : null);
   if (!y) continue;
   const sym = lifeSym[ev.kind] ?? 'Â·';

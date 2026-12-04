@@ -160,7 +160,7 @@ export function buildFullFamilyGraph(dbPath?: string) {
       SELECT ep.event_id, ep.person_id, e.date_iso, e.orig_date, e.place_id
       FROM event_participants ep
       JOIN events e ON e.id = ep.event_id
-      WHERE e.kind = 'marriage' AND e.status <> 'superseded'
+      WHERE e.kind = 'marriage' AND e.status = 'accepted'
     `).all() as Array<Record<string, any>>;
     const marrByEv = new Map<string, { pids: string[]; date: string; place: string }>();
     for (const m of marrRows) {
