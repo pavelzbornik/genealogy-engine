@@ -1,18 +1,22 @@
 ---
 import Base from '../../layouts/Base.astro';
+import { getProjectConfig } from '../../lib/db.ts';
 import { getStoryBySlug, listStories } from '../../lib/views.ts';
+import { getDictionary } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
   return listStories().map((s) => ({ params: { slug: s.slug } }));
 }
 
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 const story = getStoryBySlug(String(Astro.params.slug || ''));
 if (!story) {
   return new Response('Story not found', { status: 404 });
 }
 ---
 <Base title={story.title} description={story.lead || story.title}>
-  <div class="crumbs"><a href="/pribehy/">Příběhy rodů</a><span>→</span><span>{story.title}</span></div>
+  <div class="crumbs"><a href="/pribehy/">{t.stories.title}</a><span>→</span><span>{story.title}</span></div>
   <h1>{story.title}</h1>
   {story.lead && <p class="lead">{story.lead}</p>}
   <article class="prose" set:html={story.bodyHtml} />

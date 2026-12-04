@@ -57,22 +57,22 @@ const qs = (p: number, d = kind) => {
   return s ? `/zapisy/?${s}` : '/zapisy/';
 };
 ---
-<Base title="Zápisy z matrik">
-  <h1>Zápisy z matrik ({total})</h1>
+<Base title={t.recordsPage.title}>
+  <h1>{t.recordsPage.title} ({total})</h1>
   <form class="search-form" method="get" action="/zapisy/">
-    <input type="search" name="q" value={q} placeholder="Hledat v názvu, obsahu, knize nebo roku…" aria-label="Hledat zápis" />
+    <input type="search" name="q" value={q} placeholder={t.recordsPage.searchPlaceholder} aria-label={t.recordsPage.searchAria} />
     {kind && <input type="hidden" name="druh" value={kind} />}
-    <button type="submit">Hledat</button>
+    <button type="submit">{t.recordsPage.searchButton}</button>
   </form>
   <div class="chips">
-    <a class={`chip ${!kind ? 'st-doc' : ''}`} href={qs(1, '')}>Vše ({total})</a>
+    <a class={`chip ${!kind ? 'st-doc' : ''}`} href={qs(1, '')}>{t.common.all} ({total})</a>
     {Object.entries(kindCounts).sort((a, b) => b[1] - a[1]).map(([k, cnt]) => (
       <a class={`chip ${kind === k ? 'st-doc' : ''}`} href={qs(1, k)}>
         {(t.eventKinds as Record<string, string>)[k] ?? k} ({cnt})
       </a>
     ))}
   </div>
-  <p class="small muted">Zobrazeno {items.length} z {matched} odpovídajících zápisů (stránka {page} z {totalPages}).</p>
+  <p class="small muted">{t.common.showing} {items.length} {t.common.of} {matched} {t.common.matchingRecords} ({t.common.page.toLowerCase()} {page} {t.common.of} {totalPages}).</p>
   <div class="recs">
     {items.map((r) => (
       <div class="rec">
@@ -88,9 +88,9 @@ const qs = (p: number, d = kind) => {
   </div>
   {totalPages > 1 && (
     <p style="display:flex;gap:0.8rem;align-items:center;margin-top:1.4rem">
-      {page > 1 && <a class="btn btn-ghost" href={qs(page - 1)}>← Předchozí</a>}
-      <span class="small muted">Stránka {page} / {totalPages}</span>
-      {page < totalPages && <a class="btn btn-ghost" href={qs(page + 1)}>Další →</a>}
+      {page > 1 && <a class="btn btn-ghost" href={qs(page - 1)}>{t.common.prev}</a>}
+      <span class="small muted">{t.common.page} {page} / {totalPages}</span>
+      {page < totalPages && <a class="btn btn-ghost" href={qs(page + 1)}>{t.common.next}</a>}
     </p>
   )}
 </Base>

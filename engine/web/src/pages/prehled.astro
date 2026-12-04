@@ -2,63 +2,55 @@
 import Base from '../layouts/Base.astro';
 import { getProjectConfig, getStats } from '../lib/db.ts';
 import { getGenerationCoverage } from '../lib/views.ts';
-import { getDictionary } from '../i18n/index.ts';
+import { generationLabel, getDictionary, localeTag, tpl } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
 const stats = getStats();
 const coverage = getGenerationCoverage();
-
-const genName = (g: number) => {
-  const names: Record<number, string> = {
-    2: '2. generace (prarodiče)',
-    3: '3. generace (praprarodiče)',
-    4: '4. generace (prapraprarodiče)',
-  };
-  return names[g] || `${g}. generace`;
-};
+const fmtNum = (n: number) => n.toLocaleString(localeTag(t.locale));
 ---
-<Base title="Přehled rodokmenu">
-  <h1>Co o rodu víme a jak jistě</h1>
-  <p class="lead">Přehled pokrytí přímých předků po generacích, pramenů a automatické ontologické kontroly.</p>
+<Base title={t.overview.title}>
+  <h1>{t.overview.heading}</h1>
+  <p class="lead">{t.overview.lead}</p>
 
   <section class="stats-grid">
-    <div class="stat"><div class="num">{stats.directAncestors}</div><div class="lbl">{t.home.statsDirectAncestors}</div></div>
+    <div class="stat"><div class="num">{stats.directAncestors}</div><div class="lbl">{t.home.statsAncestors}</div></div>
     <div class="stat"><div class="num">{stats.mainFamily}</div><div class="lbl">{t.home.statsMainFamily}</div></div>
     <div class="stat"><div class="num">{stats.records}</div><div class="lbl">{t.home.statsRecords}</div></div>
     <div class="stat"><div class="num">{stats.addresses}</div><div class="lbl">{t.home.statsAddresses}</div></div>
     <div class="stat"><div class="num">{stats.places}</div><div class="lbl">{t.home.statsPlaces}</div></div>
-    <div class="stat"><div class="num">{stats.inferredWindows}</div><div class="lbl">{t.home.statsWindows}</div></div>
+    <div class="stat"><div class="num">{stats.inferredWindows}</div><div class="lbl">{t.home.statsInferred}</div></div>
   </section>
 
-  <h2>Pokrytí přímých předků po generacích</h2>
-  <p class="small muted">Barvy: zelená = doloženo matrikou, modrá = od rodiny, okrová = pravděpodobné, světle žlutá = z cizího stromu.</p>
+  <h2>{t.overview.coverageHeading}</h2>
+  <p class="small muted">{t.overview.coverageLegend}</p>
   <div class="cov-list">
     {coverage.map((r) => (
       <div class="cov-row">
-        <span>{genName(r.gen)}</span>
-        <div class="cov-bar" title={`${r.known} z ${r.possible} (${r.doc} matrikou, ${r.fam} od rodiny, ${r.prob} pravděpodobně, ${r.mh} ze stromu)`}>
+        <span>{generationLabel(r.gen, t.locale, 'full')}</span>
+        <div class="cov-bar" title={`${r.known} ${t.common.of} ${r.possible} (${r.doc} ${t.home.covDoc}, ${r.fam} ${t.home.covFam}, ${r.prob} ${t.home.covProb}, ${r.mh} ${t.home.covMh})`}>
           <div class="cov-seg-doc" style={`width:${(r.doc / r.possible) * 100}%`}></div>
           <div class="cov-seg-fam" style={`width:${(r.fam / r.possible) * 100}%`}></div>
           <div class="cov-seg-prob" style={`width:${(r.prob / r.possible) * 100}%`}></div>
           <div class="cov-seg-mh" style={`width:${(r.mh / r.possible) * 100}%`}></div>
           <div class="cov-seg-unk" style={`width:${(r.unk / r.possible) * 100}%`}></div>
         </div>
-        <span class="small muted" style="text-align:right">{r.known} z {r.possible} ({Math.round((r.known / r.possible) * 100)} %)</span>
+        <span class="small muted" style="text-align:right">{r.known} {t.common.of} {r.possible} ({Math.round((r.known / r.possible) * 100)} %)</span>
       </div>
     ))}
   </div>
 
-  <h2>{t.home.ontologySummary}</h2>
+  <h2>{t.home.reasonerHeading}</h2>
   <div class="card">
     <div class="chips" style="margin-bottom:0.4rem">
-      <span class={`chip ${stats.reasonerHard > 0 ? 'st-hard' : 'st-doc'}`}>{stats.reasonerHard} {t.home.hardViolations}</span>
-      <span class={`chip ${stats.reasonerSoft > 0 ? 'st-soft' : 'st-doc'}`}>{stats.reasonerSoft} {t.home.softViolations}</span>
-      <span class="chip">{stats.persons} osob celkem v databázi</span>
-      <span class="chip">{stats.events} strukturovaných událostí</span>
+      <span class={`chip ${stats.reasonerHard > 0 ? 'st-hard' : 'st-doc'}`}>{stats.reasonerHard} {t.home.reasonerHard}</span>
+      <span class={`chip ${stats.reasonerSoft > 0 ? 'st-soft' : 'st-doc'}`}>{stats.reasonerSoft} {t.home.reasonerSoft}</span>
+      <span class="chip">{stats.persons} {t.overview.personsTotal}</span>
+      <span class="chip">{stats.events} {t.overview.eventsTotal}</span>
     </div>
     <p class="small muted" style="margin:0">
-      V širším stromu (<a href="/velka-rodina/">Velká rodina</a>) je {stats.mainFamily.toLocaleString('cs-CZ')} příbuzných.
+      {t.overview.inWiderTreePrefix}<a href="/velka-rodina/">{t.home.statsMainFamily}</a>{tpl(t.overview.inWiderTreeSuffix, { count: fmtNum(stats.mainFamily) })}
     </p>
   </div>
 </Base>

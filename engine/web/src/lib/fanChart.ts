@@ -4,6 +4,7 @@
  * Works identically for Czech and French family repositories via ProjectConfig.
  */
 import { withDb, getProjectConfig } from './db.ts';
+import { getDictionary, tpl } from '../i18n/index.ts';
 
 const RINGS: Array<[number, number]> = [
   [0, 240],
@@ -382,10 +383,17 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
   }
 
   // Poster mode (full title, legend, footer)
-  const rootName = (byK.get(1)?.name || 'Kořen').split(' ')[0];
+  const dict = getDictionary(cfg.locale);
+  const rootName = (byK.get(1)?.name || 'Root').split(' ')[0];
+  const subText = tpl(dict.fan.posterSubtitle, {
+    known: knownCount,
+    gens: maxGen + 1,
+    doc: docCount,
+    recs: recCount,
+  });
   const titleSvg =
-    `<text x="${W / 2}" y="250" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="128" fill="#3B2E22">${esc(cfg.name || 'Rodokmen')}</text>` +
-    `<text x="${W / 2}" y="370" text-anchor="middle" font-size="50" fill="#6B5A48">${knownCount} známých předků v ${maxGen + 1} generacích · ${docCount} doloženo matrikou · ${recCount} matričních zápisů</text>`;
+    `<text x="${W / 2}" y="250" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="128" fill="#3B2E22">${esc(cfg.name || 'Genealogy')}</text>` +
+    `<text x="${W / 2}" y="370" text-anchor="middle" font-size="50" fill="#6B5A48">${esc(subText)}</text>`;
 
   const lx = 300;
   const ly = CY + 2240 + 170;
@@ -405,12 +413,12 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
   const sy = ly + 4 * 78 + 50;
   legend.push(
     `<rect x="${lx}" y="${sy - 34}" width="44" height="44" rx="6" fill="${mix(baseColors[8], 0.2)}"/>` +
-    `<text x="${lx + 64}" y="${sy}" font-size="36" fill="#3B2E22">doloženo matrikou</text>` +
+    `<text x="${lx + 64}" y="${sy}" font-size="36" fill="#3B2E22">${esc(dict.fan.posterDoc)}</text>` +
     `<rect x="${lx + 520}" y="${sy - 34}" width="44" height="44" rx="6" fill="${mix(mix(baseColors[8], 0.2), 0.45)}"/>` +
-    `<text x="${lx + 584}" y="${sy}" font-size="36" font-style="italic" fill="#3B2E22">pravděpodobné</text>` +
+    `<text x="${lx + 584}" y="${sy}" font-size="36" font-style="italic" fill="#3B2E22">${esc(dict.fan.posterProb)}</text>` +
     `<rect x="${lx + 1000}" y="${sy - 34}" width="44" height="44" rx="6" fill="${EMPTY}"/>` +
-    `<text x="${lx + 1064}" y="${sy}" font-size="36" fill="#3B2E22">zatím neznámé</text>` +
-    `<text x="${lx + 1500}" y="${sy}" font-size="36" fill="#5E5245">uprostřed ${esc(rootName)}, každý prstenec = o generaci starší; vlevo otcova, vpravo matčina strana</text>`
+    `<text x="${lx + 1064}" y="${sy}" font-size="36" fill="#3B2E22">${esc(dict.fan.posterUnk)}</text>` +
+    `<text x="${lx + 1500}" y="${sy}" font-size="36" fill="#5E5245">${esc(tpl(dict.fan.posterNote, { root: rootName }))}</text>`
   );
   const footer = `<text x="${W / 2}" y="${H - 50}" text-anchor="middle" font-size="36" fill="#7A6B5B">${esc(cfg.site?.footer_note || '')}</text>`;
 

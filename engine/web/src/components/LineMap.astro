@@ -1,6 +1,11 @@
 ---
 import 'leaflet/dist/leaflet.css';
 import '../styles/map.css';
+import { getProjectConfig } from '../lib/db.ts';
+import { getDictionary } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 
 const { map, color = '#efb45f' } = Astro.props;
 const points = map?.points ?? [];
@@ -13,9 +18,9 @@ const payload = JSON.stringify(points.map((p: any) => [p.year, p.name, p.lat, p.
     <div class="lmap-map"></div>
     {from != null && to != null && from !== to && (
       <div class="year-slider">
-        <button type="button" class="lmap-play">▶ Přehrát</button>
+        <button type="button" class="lmap-play">{t.common.play}</button>
         <span>{from}</span>
-        <input type="range" min={from} max={to} value={to} step="1" aria-label="Rok" />
+        <input type="range" min={from} max={to} value={to} step="1" aria-label={t.common.year} />
         <b class="lmap-year">{to}</b>
       </div>
     )}

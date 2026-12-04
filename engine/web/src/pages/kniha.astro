@@ -2,7 +2,7 @@
 import Base from '../layouts/Base.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { getStoryBySlug, listAncestorsByGeneration, listStories } from '../lib/views.ts';
-import { getDictionary, kekuleRelation } from '../i18n/index.ts';
+import { generationLabel, getDictionary, kekuleRelation } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
@@ -13,9 +13,9 @@ const mainStories = storiesMeta
   .filter(Boolean) as Array<any>;
 const groups = listAncestorsByGeneration();
 ---
-<Base title="Kniha k tisku">
-  <h1>{cfg.name} – kniha k tisku</h1>
-  <p class="lead">Příběhy rodů a přehled přímých předků na jedné stránce připravené k tisku (Ctrl+P).</p>
+<Base title={t.book.title}>
+  <h1>{cfg.name} – {t.book.headingSuffix}</h1>
+  <p class="lead">{t.book.lead}</p>
 
   {mainStories.map((st) => (
     <article style="margin-bottom:2.5rem;page-break-after:always">
@@ -26,10 +26,10 @@ const groups = listAncestorsByGeneration();
   ))}
 
   <section>
-    <h2>Přehled přímých předků</h2>
+    <h2>{t.book.ancestorsHeading}</h2>
     {groups.map((grp) => (
       <div style="margin-bottom:1.2rem">
-        <h3>{grp.gen === 0 ? 'Výchozí osoba' : `${grp.gen}. generace`} ({grp.people.length} z {grp.possible})</h3>
+        <h3>{generationLabel(grp.gen, t.locale, 'full')} ({grp.people.length} {t.common.of} {grp.possible})</h3>
         <ul class="small" style="columns:2 260px">
           {grp.people.map((p: any) => (
             <li>

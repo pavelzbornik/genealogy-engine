@@ -10,8 +10,8 @@ const q = isStatic ? '' : (Astro.url.searchParams.get('q') || '').trim();
 const kind = isStatic ? '' : (Astro.url.searchParams.get('type') || '').trim();
 const hits = q ? searchFts(q, kind || undefined, 50) : [];
 ---
-<Base title="Hledat">
-  <h1>Hledat</h1>
+<Base title={t.search.title}>
+  <h1>{t.search.title}</h1>
   {isStatic ? (
     <>
       <link rel="stylesheet" href="/pagefind/pagefind-ui.css" />

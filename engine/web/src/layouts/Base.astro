@@ -11,18 +11,18 @@ const path = Astro.url.pathname;
 
 const navPrimary = [
   ['/', t.nav.home],
-  ['/novinky/', 'Novinky'],
-  ['/pribehy/', cfg.site?.story?.menu || 'Příběhy rodů'],
-  ['/zajimavosti/', 'Zajímavosti'],
-  ['/prehled/', 'Přehled'],
+  ['/novinky/', t.nav.news],
+  ['/pribehy/', cfg.site?.story?.menu || t.nav.stories],
+  ['/zajimavosti/', t.nav.curiosities],
+  ['/prehled/', t.nav.overview],
 ];
 const navSecondary = [
   ['/rody/', t.nav.lines],
-  ['/mapa/', 'Mapa'],
+  ['/mapa/', t.nav.map],
   ['/domy/', t.nav.houses],
-  ['/vejir/', 'Vějíř'],
-  ['/predci/', 'Předci'],
-  ['/velka-rodina/', t.home.statsMainFamily],
+  ['/vejir/', t.nav.fan],
+  ['/predci/', t.nav.ancestors],
+  ['/velka-rodina/', t.nav.mainFamily],
   ['/zapisy/', t.nav.records],
   ['/hledame/', t.nav.research],
 ];
@@ -42,7 +42,7 @@ const mainClass = full ? 'full' : wider ? 'wider' : wide ? 'wide' : undefined;
   <body>
     <header class="site-header">
       <a class="brand" href="/">{siteName}</a>
-      <button class="menu-btn" type="button" aria-label="Menu" aria-expanded="false">Menu</button>
+      <button class="menu-btn" type="button" aria-label={t.nav.menu} aria-expanded="false">{t.nav.menu}</button>
       <nav>
         <div class="nav-group">
           {navPrimary.map(([url, label]) => (
@@ -63,7 +63,7 @@ const mainClass = full ? 'full' : wider ? 'wider' : wide ? 'wide' : undefined;
       <slot />
     </main>
     <footer class="site-footer">
-      {footerNote} · {t.footer.privateNote} · <a href="/rodokmen.ged">Stáhnout rodokmen (GEDCOM)</a>
+      {footerNote} · {t.footer.privateNote} · <a href="/rodokmen.ged">{t.footer.downloadGedcom}</a>
     </footer>
     <script>
       const btn = document.querySelector<HTMLButtonElement>('.menu-btn');

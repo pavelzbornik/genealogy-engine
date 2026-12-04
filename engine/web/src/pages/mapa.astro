@@ -1,15 +1,19 @@
 ---
 import Base from '../layouts/Base.astro';
 import FamilyMap from '../components/FamilyMap.astro';
+import { getProjectConfig } from '../lib/db.ts';
 import { getFamilyMapPayload } from '../lib/familyMapData.ts';
+import { getDictionary, tpl } from '../i18n/index.ts';
 
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 const info = getFamilyMapPayload(false);
 ---
-<Base title="Mapa" wider>
-  <h1>Mapa</h1>
+<Base title={t.map.title} wider>
+  <h1>{t.map.title}</h1>
   <p class="lead">
-    {info.ancPlaceCount} míst přímých předků{info.vrPlaceCount > 0 ? ` a ${info.vrPlaceCount} míst širší rodiny` : ''}.
-    Kliknutím na tečku se ukáže, kdo v místě žil. Jednotlivé rody můžete zapínat a vypínat v legendě pod mapou.
+    {tpl(t.map.leadAncestors, { count: info.ancPlaceCount })}{info.vrPlaceCount > 0 ? tpl(t.map.leadWider, { count: info.vrPlaceCount }) : ''}.
+    {' '}{t.map.leadHint}
   </p>
   <FamilyMap height="74vh" slider />
 </Base>

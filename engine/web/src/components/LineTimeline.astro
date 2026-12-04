@@ -1,5 +1,10 @@
 ---
 import LineTimelineTips from './LineTimelineTips.astro';
+import { getProjectConfig } from '../lib/db.ts';
+import { getDictionary } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const dict = getDictionary(cfg.locale);
 
 const { timeline, color = '#efb45f', static: isStatic = false, id = 'lt' } = Astro.props;
 const rows = timeline?.rows ?? [];
@@ -98,13 +103,13 @@ const aria = `Časová osa ${from}–${to}: ` + dead.map(lifeText).join(', ');
       </svg>
     </div>
     <p class="small muted lt-legend">
-      <span><i style={`background:${color}`}></i>z matriky</span>
-      <span><i style="background:#9bb6cf"></i>od rodiny</span>
-      <span><i style="background:#e8d3b0;border:1px solid #c9a77a"></i>ze stromu</span>
-      <span><i class="lt-dash"></i>rok narození odhadnutý</span>
-      <span><i style={`background:linear-gradient(90deg, ${color}, transparent)`}></i>úmrtí neznámé</span>
-      <span><i style="background:#ece5d8"></i>dějinné události</span>
-      {events.some(isStat) && <span><i class="lt-statk"></i>svislá hnědá čára = státní milník</span>}
+      <span><i style={`background:${color}`}></i>{dict.lineages.timelineFromRecord}</span>
+      <span><i style="background:#9bb6cf"></i>{dict.lineages.timelineFromFamily}</span>
+      <span><i style="background:#e8d3b0;border:1px solid #c9a77a"></i>{dict.lineages.timelineFromTree}</span>
+      <span><i class="lt-dash"></i>{dict.lineages.timelineEstBirth}</span>
+      <span><i style={`background:linear-gradient(90deg, ${color}, transparent)`}></i>{dict.lineages.timelineUnknownDeath}</span>
+      <span><i style="background:#ece5d8"></i>{dict.lineages.timelineHistEvents}</span>
+      {events.some(isStat) && <span><i class="lt-statk"></i>{dict.lineages.timelineStateMilestone}</span>}
     </p>
     {!isStatic && <LineTimelineTips />}
   </div>

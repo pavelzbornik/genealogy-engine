@@ -1,12 +1,15 @@
 ---
 import Base from '../layouts/Base.astro';
 import HouseMap from '../components/HouseMap.astro';
-import { listAddresses } from '../lib/db.ts';
+import { getProjectConfig, listAddresses } from '../lib/db.ts';
+import { getDictionary, localeTag, pluralize, tpl } from '../i18n/index.ts';
 
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 const addresses = listAddresses(5000);
 const byPlace = new Map<string, { place_name: string; place_url: string; houses: typeof addresses }>();
 for (const a of addresses) {
-  const key = a.place_name || a.place_id || 'Neznámá obec';
+  const key = a.place_name || a.place_id || t.houses.unknownPlace;
   let g = byPlace.get(key);
   if (!g) {
     g = { place_name: key, place_url: a.place_url, houses: [] };
@@ -15,18 +18,16 @@ for (const a of addresses) {
   g.houses.push(a);
 }
 const groups = Array.from(byPlace.values()).sort(
-  (a, b) => b.houses.length - a.houses.length || a.place_name.localeCompare(b.place_name, 'cs'),
+  (a, b) => b.houses.length - a.houses.length || a.place_name.localeCompare(b.place_name, localeTag(t.locale)),
 );
 const located = addresses.filter((h) => h.precision && h.precision !== 'obec').length;
 const PREC: Record<string, string> = {
-  katastr: 'poloha ze stabilního katastru',
-  ruian: 'poloha podle dnešní adresy',
-  priblizne: 'poloha přibližná',
-  adresa: 'poloha podle dnešní adresy, neověřeno',
-  presne: 'poloha domu',
+  katastr: t.houses.precKatastr,
+  ruian: t.houses.precRuian,
+  priblizne: t.houses.precPriblizne,
+  adresa: t.houses.precAdresa,
+  presne: t.houses.precPresne,
 };
-const plural = (n: number, one: string, few: string, many: string) =>
-  n === 1 ? one : n >= 2 && n <= 4 ? few : many;
 
 const mapHouses = addresses.map((h) => ({
   lat: h.lat,
@@ -37,18 +38,14 @@ const mapHouses = addresses.map((h) => ({
   place_name: h.place_name,
 }));
 ---
-<Base title="Domy" wider>
-  <h1>Domy, ve kterých žili</h1>
+<Base title={t.houses.title} wider>
+  <h1>{t.houses.heading}</h1>
   <p class="lead">
-    {addresses.length} domů v {groups.length} obcích. U každého je, kdo v něm žil a které zápisy ho zmiňují.
-    Přesnou polohu zatím známe u {located} {located === 1 ? 'domu' : 'domů'}. Ostatní leží na mapě ve středu obce, dokud je nenajdeme na mapách stabilního katastru.
+    {tpl(t.houses.leadTemplate, { houses: addresses.length, places: groups.length, located })}
   </p>
 
   <HouseMap houses={mapHouses} height="calc(100vh - 320px)" zoom={13} />
-  <p class="small muted">
-    Zelený bod = dům s ověřenou polohou, hnědý = přibližná poloha nebo dnešní adresa bez ověření přečíslování, světlá kulička s čárkovaným okrajem = domy, které zatím umíme umístit jen do obce.
-    Čísla domů se v 19. století měnila. U domů s ověřenou polohou jsou čísla v čase uvedená na jejich stránce.
-  </p>
+  <p class="small muted">{t.houses.legend}</p>
 
   {groups.map((g) => (
     <section class="obec">
@@ -71,10 +68,10 @@ const mapHouses = addresses.map((h) => ({
             <span class="small muted">
               {' · '}
               {h.people_count > 0
-                ? `${h.people_count} ${plural(h.people_count, 'osoba', 'osoby', 'osob')}`
+                ? `${h.people_count} ${pluralize(h.people_count, t.houses.words.person, t.locale)}`
                 : h.record_count > 0
-                  ? `${h.record_count} ${plural(h.record_count, 'zápis', 'zápisy', 'zápisů')}`
-                  : `${h.event_count} ${plural(h.event_count, 'událost', 'události', 'událostí')}`}
+                  ? `${h.record_count} ${pluralize(h.record_count, t.houses.words.record, t.locale)}`
+                  : `${h.event_count} ${pluralize(h.event_count, t.houses.words.event, t.locale)}`}
             </span>
             {h.precision && h.precision !== 'obec' && (
               <span

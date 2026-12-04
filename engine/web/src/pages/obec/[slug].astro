@@ -2,7 +2,7 @@
 import Base from '../../layouts/Base.astro';
 import HouseMap from '../../components/HouseMap.astro';
 import { getPlacePage, getProjectConfig, listStaticSlugs } from '../../lib/db.ts';
-import { getDictionary } from '../../i18n/index.ts';
+import { getDictionary, pluralize, tpl } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
   return listStaticSlugs().places.map((slug) => ({ params: { slug } }));
@@ -16,7 +16,6 @@ if (!data) {
 }
 const pl = data.place;
 const hs = data.houses;
-const plural = (n: number, a: string, b: string, c: string) => (n === 1 ? a : n >= 2 && n <= 4 ? b : c);
 
 function renderInlineLinks(text: string): string {
   const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -32,9 +31,9 @@ const mapHouses = hs.map((h: any) => ({
   place_name: pl.name,
 }));
 ---
-<Base title={pl.name} description={`${pl.name}${pl.region ? `, ${pl.region}` : ''} – domy a lidé z rodokmenu`}>
+<Base title={pl.name} description={`${pl.name}${pl.region ? `, ${pl.region}` : ''}`}>
   <div class="crumbs">
-    <a href="/domy/">Domy</a>
+    <a href="/domy/">{t.nav.houses}</a>
     <span>·</span>
     <span>{pl.name}</span>
   </div>
@@ -42,18 +41,22 @@ const mapHouses = hs.map((h: any) => ({
   <h1 class="village-title">{pl.name}</h1>
   <div class="chips">
     {pl.region && <span class="chip">{pl.region}</span>}
-    {pl.historical_names.length > 0 && <span class="chip">v matrikách {pl.historical_names.join(', ')}</span>}
+    {pl.historical_names.length > 0 && <span class="chip">{t.houses.inRecordsPrefix} {pl.historical_names.join(', ')}</span>}
     {pl.years && (
       <span class="chip">
-        v datech {pl.years[0]}
+        {t.houses.inDataPrefix} {pl.years[0]}
         {pl.years[1] !== pl.years[0] ? `–${pl.years[1]}` : ''}
       </span>
     )}
     {hs.length > 0 && (
       <>
-        <span class="chip">{hs.length} {plural(hs.length, 'dům', 'domy', 'domů')}</span>
+        <span class="chip">{hs.length} {pluralize(hs.length, t.houses.words.house, t.locale)}</span>
         <span class={`chip ${pl.located === hs.length ? 'st-doc' : pl.located > 0 ? 'st-fam' : 'st-unk'}`}>
-          poloha {pl.located === hs.length ? 'všech domů' : pl.located > 0 ? `${pl.located} z ${hs.length} domů` : 'zatím jen obce'}
+          {pl.located === hs.length
+            ? t.houses.locAll
+            : pl.located > 0
+              ? tpl(t.houses.locSome, { located: pl.located, total: hs.length })
+              : t.houses.locVillageOnly}
         </span>
       </>
     )}
@@ -66,18 +69,18 @@ const mapHouses = hs.map((h: any) => ({
   {pl.maps.map((m: any) => (
     <figure class="oldmap">
       <a href={`/zdroje/${m.img}.jpg`} target="_blank" rel="noopener">
-        <img src={`/img/${m.img}.jpg`} alt={`Stará mapa obce ${pl.name}`} loading="lazy" />
+        <img src={`/img/${m.img}.jpg`} alt={`${t.houses.oldMapAlt} ${pl.name}`} loading="lazy" />
       </a>
-      <figcaption class="small muted">{m.popis} Kliknutím mapa v plném rozlišení.</figcaption>
+      <figcaption class="small muted">{m.popis} {t.houses.oldMapClick}</figcaption>
     </figure>
   ))}
 
   {pl.history?.rows?.length > 0 && (
     <>
-      <h2>Z historie obce</h2>
+      <h2>{t.houses.fromHistoryHeading}</h2>
       <div class="legend small muted">
-        <span><i></i>dějiny obce</span>
-        <span><i class="rod"></i>naše rodina</span>
+        <span><i></i>{t.houses.legendTown}</span>
+        <span><i class="rod"></i>{t.houses.legendFamily}</span>
       </div>
       <ol class="hl-axis">
         {pl.history.rows.map((r: any) => (
@@ -86,20 +89,20 @@ const mapHouses = hs.map((h: any) => ({
             <b class="hl-year">{r.year}</b>
             <div class="hl-body">
               <p>
-                {r.family && <span class="rod-tag">naše rodina</span>}
+                {r.family && <span class="rod-tag">{t.houses.legendFamily}</span>}
                 <Fragment set:html={renderInlineLinks(r.text)} />
               </p>
             </div>
           </li>
         ))}
       </ol>
-      {pl.history.sources && <p class="small muted">Prameny: {pl.history.sources}</p>}
+      {pl.history.sources && <p class="small muted">{t.houses.sourcesLabel} {pl.history.sources}</p>}
     </>
   )}
 
   {hs.length > 0 && (
     <>
-      <h2>Domy</h2>
+      <h2>{t.place.housesHeading}</h2>
       <div class="vh">
         {hs.map((h: any) => (
           <a class="vh-card" href={h.url}>
@@ -115,10 +118,10 @@ const mapHouses = hs.map((h: any) => ({
             <span class="small">
               {h.people.length > 0
                 ? h.people.slice(0, 4).map((p: any) => p.name).join(', ') +
-                  (h.people.length > 4 ? ` a další (${h.people.length - 4})` : '')
+                  (h.people.length > 4 ? ` ${t.common.moreCount} (${h.people.length - 4})` : '')
                 : h.record_count > 0
-                  ? `${h.record_count} ${plural(h.record_count, 'zápis', 'zápisy', 'zápisů')}`
-                  : `${h.event_count} ${plural(h.event_count, 'událost', 'události', 'událostí')}`}
+                  ? `${h.record_count} ${pluralize(h.record_count, t.houses.words.record, t.locale)}`
+                  : `${h.event_count} ${pluralize(h.event_count, t.houses.words.event, t.locale)}`}
             </span>
           </a>
         ))}
@@ -128,8 +131,8 @@ const mapHouses = hs.map((h: any) => ({
 
   {data.otherPeople?.length > 0 && (
     <>
-      <h2>Další lidé z obce</h2>
-      <p class="small muted">Narodili se tu, vzali se nebo zemřeli, ale číslo domu u nich zatím neznáme.</p>
+      <h2>{t.houses.otherPeopleHeading}</h2>
+      <p class="small muted">{t.houses.otherPeopleNote}</p>
       <ul class="vp">
         {data.otherPeople.map((p: any) => (
           <li>

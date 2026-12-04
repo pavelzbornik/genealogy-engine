@@ -2,19 +2,11 @@
 import Base from '../layouts/Base.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { listAncestorsByGeneration } from '../lib/views.ts';
-import { getDictionary, kekuleRelation } from '../i18n/index.ts';
+import { generationLabel, getDictionary, kekuleRelation } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
 const groups = listAncestorsByGeneration();
-
-const genTitle = (g: number) => {
-  if (g === 0) return 'Výchozí osoba';
-  if (g === 1) return '1. generace (rodiče)';
-  if (g === 2) return '2. generace (prarodiče)';
-  if (g === 3) return '3. generace (praprarodiče)';
-  return `${g}. generace (${'pra'.repeat(g - 1)}rodiče)`;
-};
 
 const fmtYrs = (p: any) => {
   if (p.birth_year && p.death_year) return `${p.birth_year}–${p.death_year}`;
@@ -23,20 +15,25 @@ const fmtYrs = (p: any) => {
   return '';
 };
 ---
-<Base title="Předci">
-  <h1>Všichni předci</h1>
+<Base title={t.ancestors.title}>
+  <h1>{t.ancestors.heading}</h1>
   <p class="lead">
-    Po generacích, v pořadí podle Kekulého čísla (otec má číslo 2n, matka 2n + 1). U každé generace vidíte, kolik předků
-    z možného počtu už známe – ty ostatní teprve hledáme. Podívejte se, <a href="/hledame/">co ještě hledáme</a>.
+    {t.ancestors.leadBefore}<a href="/hledame/">{t.ancestors.leadLink}</a>.
   </p>
 
   {groups.map((grp) => (
     <section>
-      <h2>{genTitle(grp.gen)} <span class="muted small">({grp.people.length} z {grp.possible})</span></h2>
+      <h2>{generationLabel(grp.gen, t.locale, 'full')} <span class="muted small">({grp.people.length} {t.common.of} {grp.possible})</span></h2>
       <div class="table-box">
         <table>
           <thead>
-            <tr><th style="width:4.5rem">#</th><th>Jméno</th><th>Vztah</th><th>Rod</th><th>Stav</th></tr>
+            <tr>
+              <th style="width:4.5rem">#</th>
+              <th>{t.ancestors.colName}</th>
+              <th>{t.ancestors.colRelation}</th>
+              <th>{t.ancestors.colLine}</th>
+              <th>{t.ancestors.colStatus}</th>
+            </tr>
           </thead>
           <tbody>
             {grp.people.map((p: any) => (

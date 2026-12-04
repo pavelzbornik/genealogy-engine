@@ -5,12 +5,14 @@ import LineMap from '../../../components/LineMap.astro';
 import { getProjectConfig } from '../../../lib/db.ts';
 import { getBranchPageData } from '../../../lib/lineages.ts';
 import { listStaticBranchPaths } from '../../../lib/views.ts';
+import { getDictionary, pluralize } from '../../../i18n/index.ts';
 
 export function getStaticPaths() {
   return listStaticBranchPaths().branches.map(({ slug, vetev }) => ({ params: { slug, vetev } }));
 }
 
 const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 const lineSlug = Astro.params.slug ?? '';
 const branchSlug = Astro.params.vetev ?? '';
 const key = `${lineSlug}/${branchSlug}`;
@@ -26,12 +28,11 @@ const b = getBranchPageData(lineSlug, branchSlug);
 if (!b) {
   return new Response('Not found', { status: 404 });
 }
-
-const word = (n: number, one: string, few: string, many: string) => (n === 1 ? one : n < 5 ? few : many);
+const genForms: [string, string, string] = t.locale === 'fr' ? ['génération', 'générations', 'générations'] : t.locale === 'en' ? ['generation', 'generations', 'generations'] : ['generace', 'generace', 'generací'];
 ---
 <Base title={`${b.lineName} – ${b.name}`} description={b.desc}>
   <p class="crumbs">
-    <a href="/rody/">Rody</a>
+    <a href="/rody/">{t.nav.lines}</a>
     <span>→</span>
     <a href={b.lineHref}>{b.lineName}</a>
   </p>
@@ -39,36 +40,36 @@ const word = (n: number, one: string, few: string, many: string) => (n === 1 ? o
   <p><span class={`rel rel-${b.rel}`}>{b.relText}</span></p>
   {b.desc && <p class="lead">{b.desc}</p>}
   <p class="stats">
-    {b.people > 0 && <span><strong>{b.people}</strong> {word(b.people, 'osoba', 'osoby', 'osob')}</span>}
-    {b.gens > 0 && <span><strong>{b.gens}</strong> {word(b.gens, 'generace', 'generace', 'generací')}</span>}
-    {b.from && <span><strong>{b.from === b.to ? b.from : `${b.from} – ${b.to ?? 'dnes'}`}</strong></span>}
-    {b.recordsCount > 0 && <span><strong>{b.recordsCount}</strong> {word(b.recordsCount, 'zápis', 'zápisy', 'zápisů')} v matrikách</span>}
+    {b.people > 0 && <span><strong>{b.people}</strong> {pluralize(b.people, t.houses.words.person, t.locale)}</span>}
+    {b.gens > 0 && <span><strong>{b.gens}</strong> {pluralize(b.gens, genForms, t.locale)}</span>}
+    {b.from && <span><strong>{b.from === b.to ? b.from : `${b.from} – ${b.to ?? t.common.today}`}</strong></span>}
+    {b.recordsCount > 0 && <span><strong>{b.recordsCount}</strong> {pluralize(b.recordsCount, t.houses.words.record, t.locale)} {t.lineages.inRegisters}</span>}
   </p>
-  {b.souvislost && <div class="link-box"><strong>Jak souvisí s tvou linií:</strong> {b.souvislost}</div>}
-  {b.stories.length === 1 && <p><a class="btn" href={b.stories[0]}>Přečíst příběh větve →</a></p>}
+  {b.souvislost && <div class="link-box"><strong>{t.lineages.linkWithLine}</strong> {b.souvislost}</div>}
+  {b.stories.length === 1 && <p><a class="btn" href={b.stories[0]}>{t.lineages.readBranchStory}</a></p>}
   {b.stories.length > 1 && (
     <p class="stories">
-      Příběhy větve:
+      {t.lineages.branchStoriesLabel}
       {b.stories.map((s: string) => <a class="btn btn-ghost" href={s}>{s.replace(/\/$/, '').split('/').pop()} →</a>)}
     </p>
   )}
 
   {b.roots.length > 0 && (
     <>
-      <h2>Strom větve</h2>
-      <p class="small muted tree-note">Potomci zakladatele se jménem rodu; dcery jsou ve stromu s manželem. Jméno vede na stránku osoby (je-li), „zápis“ na snímek z matriky.</p>
+      <h2>{t.lineages.branchTreeHeading}</h2>
+      <p class="small muted tree-note">{t.lineages.branchTreeNote}</p>
       <BranchGraph roots={b.roots} color={b.color} />
     </>
   )}
 
   {b.sub.length > 0 && (
     <>
-      <h2>Rodiny, které do větve přiženily</h2>
+      <h2>{t.lineages.marriedInHeading}</h2>
       <ul class="sub-list">
         {b.sub.map((s: any) => (
           <li>
             <a href={s.href}>{s.name}</a>{' '}
-            <span class="small muted">{s.people} {word(s.people, 'osoba', 'osoby', 'osob')}</span>
+            <span class="small muted">{s.people} {pluralize(s.people, t.houses.words.person, t.locale)}</span>
             {s.desc && <div class="small">{s.desc}</div>}
           </li>
         ))}
@@ -78,14 +79,14 @@ const word = (n: number, one: string, few: string, many: string) => (n === 1 ? o
 
   {b.map && b.map.points.length > 0 && (
     <>
-      <h2>Kde větev žila</h2>
+      <h2>{t.lineages.whereBranchLived}</h2>
       <LineMap map={b.map} color={b.color} />
     </>
   )}
 
   {b.recList.length > 0 && (
     <>
-      <h2>Zápisy z matrik</h2>
+      <h2>{t.record.headingAll}</h2>
       <ul class="rec-list">
         {b.recList.map((r: any) => (
           <li>
@@ -96,7 +97,7 @@ const word = (n: number, one: string, few: string, many: string) => (n === 1 ? o
     </>
   )}
 
-  <p><a class="btn btn-ghost" href={b.lineHref}>← Rod {b.lineName} a další větve</a></p>
+  <p><a class="btn btn-ghost" href={b.lineHref}>{t.lineages.backToLinePrefix} {b.lineName} {t.lineages.backToLineSuffix}</a></p>
 </Base>
 
 <style>

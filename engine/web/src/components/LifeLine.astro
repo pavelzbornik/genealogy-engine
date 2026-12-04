@@ -2,6 +2,11 @@
 // Horizontal lifespan axis + numbered Leaflet place map (ported from legacy web/src/components/LifeLine.astro)
 import 'leaflet/dist/leaflet.css';
 import '../styles/map.css';
+import { getProjectConfig } from '../lib/db.ts';
+import { getDictionary } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 
 interface LifeEvent {
   sym: string;
@@ -34,7 +39,7 @@ const anchor = (i: number) =>
   i === 0 && known.length > 1 ? 'start' : i === known.length - 1 && !tail && known.length > 1 ? 'end' : 'middle';
 const tx = (i: number) => xs[i] + (anchor(i) === 'start' ? -10 : anchor(i) === 'end' ? 10 : 0);
 const aria =
-  'Časová osa života: ' + life.map((e) => [e.label, e.place, e.spouse].filter(Boolean).join(' ')).join(', ');
+  t.person.lifeAxisAria + life.map((e) => [e.label, e.place, e.spouse].filter(Boolean).join(' ')).join(', ');
 const payload = JSON.stringify(
   places.map((p) => [
     p.lat,
@@ -46,7 +51,7 @@ const payload = JSON.stringify(
 ---
 {(life.length > 0 || places.length > 0) && (
   <section class="lifeline">
-    <h2>{life.length > 0 ? 'Život na jedné čáře' : 'Místa na mapě'}</h2>
+    <h2>{life.length > 0 ? t.person.lifeAxisTitle : t.person.placesMapTitle}</h2>
     {life.length > 0 && (
       <div class="ll-axis">
         <svg viewBox="0 0 860 120" width="100%" role="img" aria-label={aria}>

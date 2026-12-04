@@ -1,61 +1,96 @@
 ---
 import Base from '../layouts/Base.astro';
-import { getStats, getProjectConfig } from '../lib/db.ts';
+import { getStats, getProjectConfig, withDb } from '../lib/db.ts';
+import { getDictionary, localeTag, tpl } from '../i18n/index.ts';
 
 const stats = getStats();
 const cfg = getProjectConfig();
-const count = stats.mainFamily.toLocaleString(cfg.locale === 'fr' ? 'fr-FR' : 'cs-CZ');
-const rootDative = cfg.site?.contact?.dative || 'Pavla';
-const rootInstr = 'Pavlem';
+const t = getDictionary(cfg.locale);
+const count = stats.mainFamily.toLocaleString(localeTag(t.locale));
+const rootId = cfg.root_person_id || 'I1';
+const rootName = withDb((db) => {
+  const row = db.prepare('SELECT full_name FROM persons WHERE id = ?').get(rootId) as { full_name?: string } | undefined;
+  return row?.full_name ? String(row.full_name).split(' ')[0] : '';
+});
+const rootLabel = cfg.site?.contact?.dative || rootName || t.bigFamily.title;
+const clientI18n = JSON.stringify({
+  title: t.bigFamily.title,
+  ancestorPrefix: cfg.url_policy.ancestor_prefix || '/osoba/',
+  relativePrefix: cfg.url_policy.relative_prefix || '/pribuzny/',
+  status: {
+    ...t.status,
+    strom: t.bigFamily.statusTree,
+  },
+  noParents: t.bigFamily.noParents,
+  noSiblings: t.bigFamily.noSiblings,
+  noSpouses: t.bigFamily.noSpouses,
+  noChildren: t.bigFamily.noChildren,
+  marriagePrefix: t.bigFamily.marriagePrefix,
+  withPartner: t.bigFamily.withPartner,
+  otherParentUnknown: t.bigFamily.otherParentUnknown,
+  birth: t.bigFamily.birth,
+  death: t.bigFamily.death,
+  livingPerson: t.bigFamily.livingPerson,
+  rootSubtitle: t.bigFamily.rootSubtitle,
+  commonAncestor: t.bigFamily.commonAncestor,
+  fullPageLink: t.bigFamily.fullPageLink,
+  relativePageLink: t.bigFamily.relativePageLink,
+  selectedPerson: t.bigFamily.selectedPerson,
+  noOwnPage: t.bigFamily.noOwnPage,
+  visitedPrefix: t.bigFamily.visitedPrefix,
+  noSearchResults: t.bigFamily.noSearchResults,
+  loadError: t.bigFamily.loadError,
+}).replace(/</g, '\\u003c');
 ---
-<Base title="Velká rodina" wide>
-  <p class="lead" style="margin-top:0.4rem">Celý strom, {count} lidí. Klikněte na kohokoli a přesunete se k němu. U každého je vidět, jak je s {rootInstr} příbuzný.</p>
+<Base title={t.bigFamily.title} wide>
+  <p class="lead" style="margin-top:0.4rem">{tpl(t.bigFamily.lead, { count })}</p>
   <div class="vr-bar">
-    <input class="vr-search" type="search" placeholder="Najít osobu podle jména…" aria-label="Najít osobu" autocomplete="off" />
-    <button class="vr-home" type="button">Zpět na {rootDative}</button>
+    <input class="vr-search" type="search" placeholder={t.bigFamily.searchPlaceholder} aria-label={t.bigFamily.searchAria} autocomplete="off" />
+    <button class="vr-home" type="button">{tpl(t.bigFamily.backToRoot, { root: rootLabel })}</button>
     <ul class="vr-results" hidden></ul>
-    <div class="seg vr-view" role="group" aria-label="Zobrazení">
-      <button type="button" data-view="pruvodce" aria-pressed="true">Průvodce</button>
-      <button type="button" data-view="strom" aria-pressed="false">Strom</button>
+    <div class="seg vr-view" role="group" aria-label={t.bigFamily.viewAria}>
+      <button type="button" data-view="pruvodce" aria-pressed="true">{t.bigFamily.viewGuide}</button>
+      <button type="button" data-view="strom" aria-pressed="false">{t.bigFamily.viewTree}</button>
     </div>
   </div>
   <div class="vt" hidden>
     <div class="vt-bar">
-      <div class="seg vt-mode" role="group" aria-label="Co ukázat">
-        <button type="button" data-mode="rodina" aria-pressed="true">Rodina</button>
-        <button type="button" data-mode="predci" aria-pressed="false">Předci</button>
-        <button type="button" data-mode="potomci" aria-pressed="false">Potomci</button>
+      <div class="seg vt-mode" role="group" aria-label={t.bigFamily.modeAria}>
+        <button type="button" data-mode="rodina" aria-pressed="true">{t.bigFamily.modeFamily}</button>
+        <button type="button" data-mode="predci" aria-pressed="false">{t.bigFamily.modeAncestors}</button>
+        <button type="button" data-mode="potomci" aria-pressed="false">{t.bigFamily.modeDescendants}</button>
       </div>
-      <label>Generací <select class="vt-gens">{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option value={n} selected={n === 2}>{n}</option>)}</select></label>
-      <label><input type="checkbox" class="vt-colors" checked /> barvy větví</label>
-      <div class="vt-zoom" role="group" aria-label="Přiblížení">
-        <button type="button" data-zoom="-1" aria-label="Oddálit">−</button><span class="vt-zv">100 %</span><button type="button" data-zoom="1" aria-label="Přiblížit">+</button>
+      <label>{t.bigFamily.generations} <select class="vt-gens">{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option value={n} selected={n === 2}>{n}</option>)}</select></label>
+      <label><input type="checkbox" class="vt-colors" checked /> {t.bigFamily.branchColors}</label>
+      <div class="vt-zoom" role="group" aria-label={t.bigFamily.zoomAria}>
+        <button type="button" data-zoom="-1" aria-label={t.bigFamily.zoomOut}>−</button><span class="vt-zv">100 %</span><button type="button" data-zoom="1" aria-label={t.bigFamily.zoomIn}>+</button>
       </div>
     </div>
     <p class="vt-sel" aria-live="polite"></p>
-    <div class="vt-stage" tabindex="-1"><svg class="vt-svg" role="img" aria-label="Rodokmen kolem vybrané osoby"><g class="vt-root"></g></svg></div>
+    <div class="vt-stage" tabindex="-1"><svg class="vt-svg" role="img" aria-label={t.bigFamily.svgAria}><g class="vt-root"></g></svg></div>
     <div class="vt-leg">
-      <span><i style="background:#eef3fa"></i>otcova strana</span>
-      <span><i style="background:#fbeff3"></i>matčina strana</span>
-      <span><i style="background:#eef6ee"></i>potomci</span>
-      <span><i style="border:2px solid var(--doc)"></i>přímý předek {rootDative}</span>
-      <span><i style="border:2.5px solid #3b2e22"></i>vybraná osoba</span>
-      <span><i class="dot" style="background:var(--doc)"></i>matrika</span>
-      <span><i class="dot" style="background:#3e6488"></i>od rodiny</span>
-      <span><i class="dot" style="background:#7a5410"></i>ze stromu</span>
+      <span><i style="background:#eef3fa"></i>{t.bigFamily.legPaternal}</span>
+      <span><i style="background:#fbeff3"></i>{t.bigFamily.legMaternal}</span>
+      <span><i style="background:#eef6ee"></i>{t.bigFamily.legDescendants}</span>
+      <span><i style="border:2px solid var(--doc)"></i>{t.bigFamily.legDirectAncestor}</span>
+      <span><i style="border:2.5px solid #3b2e22"></i>{t.bigFamily.legSelected}</span>
+      <span><i class="dot" style="background:var(--doc)"></i>{t.bigFamily.legDoc}</span>
+      <span><i class="dot" style="background:#3e6488"></i>{t.bigFamily.legFam}</span>
+      <span><i class="dot" style="background:#7a5410"></i>{t.bigFamily.legTree}</span>
     </div>
-    <p class="small muted vt-hint">Kliknutím na kartu se na osobu přesunete, dvojklikem otevřete její stránku (má-li ji). Strom posunete tažením, přiblížíte kolečkem myši.</p>
+    <p class="small muted vt-hint">{t.bigFamily.hint}</p>
   </div>
   <div class="vr-guide">
-    <nav class="vr-trail" aria-label="Kudy jste prošli"></nav>
+    <nav class="vr-trail" aria-label={t.bigFamily.trailAria}></nav>
     <div class="vr" aria-live="polite">
-      <section class="vr-group vr-par"><h2>Rodiče</h2><div class="list"></div></section>
-      <section class="vr-group vr-sib"><h2>Sourozenci</h2><div class="list"></div></section>
+      <section class="vr-group vr-par"><h2>{t.bigFamily.parents}</h2><div class="list"></div></section>
+      <section class="vr-group vr-sib"><h2>{t.bigFamily.siblings}</h2><div class="list"></div></section>
       <section class="vr-me"></section>
-      <section class="vr-group vr-sp"><h2>Manžel, manželka</h2><div class="list"></div></section>
-      <section class="vr-group vr-kid"><h2>Děti</h2><div class="list"></div></section>
+      <section class="vr-group vr-sp"><h2>{t.bigFamily.spouses}</h2><div class="list"></div></section>
+      <section class="vr-group vr-kid"><h2>{t.bigFamily.children}</h2><div class="list"></div></section>
     </div>
   </div>
+  <script type="application/json" id="vr-i18n" set:html={clientI18n} />
 </Base>
 
 <style is:global>
@@ -150,14 +185,8 @@ const rootInstr = 'Pavlem';
 <script>
   import { layout, personStatus, svg, type Mode, type Person } from '../lib/vrTree.ts';
 
-  const ST: Record<string, string> = {
-    doc: 'doloženo matrikou',
-    prob: 'pravděpodobné',
-    fam: 'údaj od rodiny',
-    mh: 'jen z cizího stromu',
-    unk: 'neznámé',
-    strom: 'ze stromu MyHeritage',
-  };
+  const L = JSON.parse(document.querySelector('#vr-i18n')!.textContent!);
+  const ST: Record<string, string> = L.status;
   const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s)!;
   const esc = (s: unknown) =>
     String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -205,7 +234,7 @@ const rootInstr = 'Pavlem';
     return [...s].sort((a, b) => (P[a].by || 9999) - (P[b].by || 9999));
   };
   const fmt = (ev: [string, string]) => [ev[0], ev[1]].filter(Boolean).join(', ');
-  const pageOf = (id: string) => (P[id].slug ? `/osoba/${P[id].slug}/` : P[id].page ? `/pribuzny/${P[id].page}/` : null);
+  const pageOf = (id: string) => (P[id].slug ? `${L.ancestorPrefix}${P[id].slug}/` : P[id].page ? `${L.relativePrefix}${P[id].page}/` : null);
 
   function show(id: string, push = true) {
     if (!P[id]) id = D.root;
@@ -217,16 +246,16 @@ const rootInstr = 'Pavlem';
 
     $('.vr-par .list').innerHTML = p.parents.length
       ? p.parents.map((x) => box(x)).join('')
-      : '<p class="vr-empty">Rodiče neznáme.</p>';
+      : `<p class="vr-empty">${esc(L.noParents)}</p>`;
 
     const sib = siblings(id);
     $('.vr-sib .list').innerHTML = sib.length
       ? sib.map((x) => box(x)).join('')
-      : '<p class="vr-empty">Žádní známí sourozenci.</p>';
+      : `<p class="vr-empty">${esc(L.noSiblings)}</p>`;
 
     $('.vr-sp .list').innerHTML = p.spouses.length
-      ? p.spouses.map((s) => box(s.id, s.marr ? `sňatek ${s.marr}${s.place ? ', ' + s.place : ''}` : '')).join('')
-      : '<p class="vr-empty">Manžel ani manželka nejsou známí.</p>';
+      ? p.spouses.map((s) => box(s.id, s.marr ? `${L.marriagePrefix} ${s.marr}${s.place ? ', ' + s.place : ''}` : '')).join('')
+      : `<p class="vr-empty">${esc(L.noSpouses)}</p>`;
 
     const fams = p.spouses.map((s) => ({
       with: s.id as string | null,
@@ -239,37 +268,37 @@ const rootInstr = 'Pavlem';
       ? used
           .map(
             (f) =>
-              `<div class="fam">${used.length > 1 ? `<span class="with">${f.with ? 's ' + esc(P[f.with].name) : 'druhý rodič neznámý'}</span>` : ''}<div class="list">${f.kids
+              `<div class="fam">${used.length > 1 ? `<span class="with">${f.with ? esc(L.withPartner) + esc(P[f.with].name) : esc(L.otherParentUnknown)}</span>` : ''}<div class="list">${f.kids
                 .sort((a, b) => (P[a].by || 9999) - (P[b].by || 9999))
                 .map((x) => box(x))
                 .join('')}</div></div>`
           )
           .join('')
-      : '<p class="vr-empty">Žádné známé děti.</p>';
+      : `<p class="vr-empty">${esc(L.noChildren)}</p>`;
 
     const rows: Array<[string, string]> = [];
-    if (fmt(p.birth)) rows.push(['Narození', esc(fmt(p.birth))]);
-    if (fmt(p.death)) rows.push(['Úmrtí', esc(fmt(p.death))]);
-    if (p.living) rows.push(['', '<span class="living-note">Žijící osoba</span>']);
+    if (fmt(p.birth)) rows.push([L.birth, esc(fmt(p.birth))]);
+    if (fmt(p.death)) rows.push([L.death, esc(fmt(p.death))]);
+    if (p.living) rows.push(['', `<span class="living-note">${esc(L.livingPerson)}</span>`]);
     $('.vr-me').innerHTML = `<article class="me-card">
         <h1>${esc(p.name)}</h1>
-        <p class="rel">${id === D.root ? 'Pro něj tento rodokmen vznikl' : esc(p.rel)}${p.years ? ` · <span class="muted">${esc(p.years)}</span>` : ''}</p>
-        ${p.via && id !== D.root && P[p.via] ? `<p class="via">Společný předek s Pavlem: <button type="button" data-id="${p.via}">${esc(P[p.via].name)}</button> ${P[p.via].years ? '(' + esc(P[p.via].years) + ')' : ''}</p>` : ''}
-        ${rows.length ? `<dl>${rows.map(([a, b]) => (a ? `<dt>${a}</dt><dd>${b}</dd>` : `<dd style="grid-column:1/-1">${b}</dd>`)).join('')}</dl>` : ''}
+        <p class="rel">${id === D.root ? esc(L.rootSubtitle) : esc(p.rel)}${p.years ? ` · <span class="muted">${esc(p.years)}</span>` : ''}</p>
+        ${p.via && id !== D.root && P[p.via] ? `<p class="via">${esc(L.commonAncestor)} <button type="button" data-id="${p.via}">${esc(P[p.via].name)}</button> ${P[p.via].years ? '(' + esc(P[p.via].years) + ')' : ''}</p>` : ''}
+        ${rows.length ? `<dl>${rows.map(([a, b]) => (a ? `<dt>${esc(a)}</dt><dd>${b}</dd>` : `<dd style="grid-column:1/-1">${b}</dd>`)).join('')}</dl>` : ''}
         <div class="foot"><span class="chip st-${esc(personStatus(p))}">${esc(ST[personStatus(p)] || p.st)}</span>
-        ${p.slug ? `<a href="/osoba/${esc(p.slug)}/">Celá stránka s doklady →</a>` : p.page ? `<a href="/pribuzny/${esc(p.page)}/">Stránka příbuzného →</a>` : ''}</div>
+        ${p.slug ? `<a href="${esc(L.ancestorPrefix)}${esc(p.slug)}/">${esc(L.fullPageLink)}</a>` : p.page ? `<a href="${esc(L.relativePrefix)}${esc(p.page)}/">${esc(L.relativePageLink)}</a>` : ''}</div>
       </article>`;
 
     $('.vt-sel').innerHTML =
-      `Vybraná osoba: <b>${esc(p.name)}</b>${p.years ? ` <span class="muted">${esc(p.years)}</span>` : ''}` +
+      `${esc(L.selectedPerson)} <b>${esc(p.name)}</b>${p.years ? ` <span class="muted">${esc(p.years)}</span>` : ''}` +
       (pageOf(id)
-        ? `<a href="${pageOf(id)}">${p.slug ? 'Celá stránka s doklady' : 'Stránka příbuzného'} →</a>`
-        : ' <span class="muted small">· vlastní stránku zatím nemá</span>');
+        ? `<a href="${pageOf(id)}">${esc(p.slug ? L.fullPageLink : L.relativePageLink)}</a>`
+        : ` <span class="muted small">${esc(L.noOwnPage)}</span>`);
     $('.vr-trail').innerHTML =
       trail.length > 1
-        ? 'Prošli jste: ' + trail.slice(0, -1).map((x) => `<button type="button" data-id="${x}">${esc(P[x].name)}</button>`).join(' › ')
+        ? esc(L.visitedPrefix) + trail.slice(0, -1).map((x) => `<button type="button" data-id="${x}">${esc(P[x].name)}</button>`).join(' › ')
         : '';
-    document.title = `${p.name} – Velká rodina`;
+    document.title = `${p.name} – ${L.title}`;
     if (view === 'strom') drawTree(true);
   }
 
@@ -280,15 +309,15 @@ const rootInstr = 'Pavlem';
     $('.vt-zv').textContent = Math.round(zoom * 100) + ' %';
   };
   function drawTree(recenter: boolean) {
-    const L = layout(P, cur, mode, gens);
-    rootG.innerHTML = svg(P, L, colors);
+    const Lout = layout(P, cur, mode, gens);
+    rootG.innerHTML = svg(P, Lout, colors);
     if (recenter) {
       const W = stage.clientWidth;
       const H = stage.clientHeight;
-      const [bx, by, bw, bh] = L.box;
+      const [bx, by, bw, bh] = Lout.box;
       if (!userZoom) zoom = Math.max(0.25, Math.min(1, (W - 40) / bw, (H - 40) / bh));
-      tx = bw * zoom <= W ? W / 2 - (bx + bw / 2) * zoom : W / 2 - L.center[0] * zoom;
-      ty = bh * zoom <= H - 24 ? H / 2 - (by + bh / 2) * zoom : H / 2 - L.center[1] * zoom;
+      tx = bw * zoom <= W ? W / 2 - (bx + bw / 2) * zoom : W / 2 - Lout.center[0] * zoom;
+      ty = bh * zoom <= H - 24 ? H / 2 - (by + bh / 2) * zoom : H / 2 - Lout.center[1] * zoom;
     }
     applyT();
   }
@@ -419,7 +448,7 @@ const rootInstr = 'Pavlem';
               `<li><button type="button" data-id="${id}"><span>${esc(p.name)} <span class="muted small">${esc(p.years)}</span></span><span class="r">${esc(p.rel)}</span></button></li>`
           )
           .join('')
-      : '<li class="none">Nikoho takového ve stromu nemáme.</li>';
+      : `<li class="none">${esc(L.noSearchResults)}</li>`;
     results.hidden = false;
   });
   $<HTMLInputElement>('.vr-search').addEventListener('keydown', (e) => {
@@ -438,6 +467,6 @@ const rootInstr = 'Pavlem';
       show(parseHash() || d.root);
     })
     .catch(() => {
-      $('.vr-me').innerHTML = '<p class="vr-empty">Velká rodina se nenačetla. Data ze stromu na webu zatím nejsou.</p>';
+      $('.vr-me').innerHTML = `<p class="vr-empty">${esc(L.loadError)}</p>`;
     });
 </script>

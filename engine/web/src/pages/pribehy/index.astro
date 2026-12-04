@@ -1,7 +1,11 @@
 ---
 import Base from '../../layouts/Base.astro';
+import { getProjectConfig } from '../../lib/db.ts';
 import { getLineagesAndBranches, getStoryBySlug, listAllDocuments, listStories } from '../../lib/views.ts';
+import { getDictionary } from '../../i18n/index.ts';
 
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 const mainStory = getStoryBySlug('pribeh');
 const stories = listStories();
 const lineages = getLineagesAndBranches();
@@ -9,7 +13,7 @@ const docs = listAllDocuments();
 const otherStories = stories.filter((s) => s.slug !== 'pribeh');
 const lineBySlug = new Map(lineages.map((l) => [l.slug, l]));
 ---
-<Base title={mainStory?.title || 'Příběhy rodů'}>
+<Base title={mainStory?.title || t.stories.title}>
   {mainStory ? (
     <>
       <h1>{mainStory.title}</h1>
@@ -25,12 +29,12 @@ const lineBySlug = new Map(lineages.map((l) => [l.slug, l]));
       <article class="prose" set:html={mainStory.bodyHtml} />
     </>
   ) : (
-    <h1>Příběhy rodů</h1>
+    <h1>{t.stories.title}</h1>
   )}
 
   {docs.length > 0 && (
     <section>
-      <h2>Rodinné dokumenty a fotografie</h2>
+      <h2>{t.stories.documentsHeading}</h2>
       <div class="docs">
         {docs.map((d) => (
           <figure>
@@ -46,7 +50,7 @@ const lineBySlug = new Map(lineages.map((l) => [l.slug, l]));
 
   {otherStories.length > 0 && (
     <section style="margin-top:2.5rem">
-      <h2>Další příběhy rodů a větví ({otherStories.length})</h2>
+      <h2>{t.stories.moreStoriesHeading} ({otherStories.length})</h2>
       <div class="grid2">
         {otherStories.map((s) => {
           const line = lineBySlug.get(s.slug.split('/')[0]);

@@ -1,7 +1,12 @@
 ---
 import Base from '../layouts/Base.astro';
+import { getProjectConfig } from '../lib/db.ts';
+import { getDictionary } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 ---
-<Base title="Nenalezeno">
-  <h1>Tahle stránka v rodokmenu není</h1>
-  <p><a href="/">Zpět na úvod</a> nebo <a href="/hledat/">hledat</a>.</p>
+<Base title={t.notFound.title}>
+  <h1>{t.notFound.heading}</h1>
+  <p><a href="/">{t.common.backHome}</a> {t.notFound.orWord} <a href="/hledat/">{t.notFound.searchLink}</a>.</p>
 </Base>

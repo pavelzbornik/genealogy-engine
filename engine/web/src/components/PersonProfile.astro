@@ -10,7 +10,7 @@ import ParentProof from './ParentProof.astro';
 import MobileTree from './MobileTree.astro';
 import Godparents from './Godparents.astro';
 import { getProjectConfig } from '../lib/db.ts';
-import { formatIsoDate, getDictionary } from '../i18n/index.ts';
+import { formatIsoDate, getDictionary, kekuleRelation } from '../i18n/index.ts';
 
 const { data } = Astro.props;
 const cfg = getProjectConfig();
@@ -40,28 +40,13 @@ function cleanAddrUrl(addrId: string | null): string | null {
   return `${cfg.url_policy.house_prefix}${slug}/`;
 }
 
-function relationLabel(k: number | null, sex: string, locale: string): string {
-  if (!k) return t.person.relative;
-  const g = Math.floor(Math.log2(k));
-  const male = k === 1 ? sex === 'M' : k % 2 === 0;
-  if (locale === 'cs') {
-    if (g === 0) return 'výchozí osoba rodokmenu';
-    if (g === 1) return male ? 'otec' : 'matka';
-    const base = male ? 'dědeček' : 'babička';
-    if (g <= 5) return 'pra'.repeat(g - 2) + base;
-    return `${male ? 'předek' : 'předkyně'} v ${g}. generaci`;
-  }
-  return `${t.person.directAncestor} #${k}`;
-}
-
+const relLabel = p.primary_kekule ? kekuleRelation(p.primary_kekule, t.locale, p.sex) : t.person.relative;
 const fmtPersonYrs = (x: any) => {
   if (x.birth_year && x.death_year) return `${x.birth_year}–${x.death_year}`;
   if (x.birth_year) return `* ${x.birth_year}`;
   if (x.death_year) return `† ${x.death_year}`;
   return '';
 };
-
-const relLabel = relationLabel(p.primary_kekule, p.sex, t.locale);
 const activeEvents = data.events.filter((e: any) => e.status !== 'superseded');
 const supersededEvents = data.events.filter((e: any) => e.status === 'superseded');
 
@@ -106,7 +91,7 @@ const lifePlaces = (data.mapPoints ?? []).map((pt: any, idx: number) => ({
   lon: pt.lon,
   n: idx + 1,
   name: pt.name,
-  what: pt.years?.length ? pt.years.join(', ') : 'pobyt',
+  what: pt.years?.length ? pt.years.join(', ') : t.person.stayLabel,
   years: pt.years?.length ? [Math.min(...pt.years), Math.max(...pt.years)] as [number, number] : null,
 }));
 const godparents: Array<any> = data.godparents ?? [];
@@ -139,7 +124,7 @@ const godparents: Array<any> = data.godparents ?? [];
     {data.lineage && (
       <a class="chip" href={data.lineage.url}>
         <span class="dot" style={`background:${data.lineage.color}`}></span>
-        rod {data.lineage.name}
+        {t.person.lineagePrefix} {data.lineage.name}
       </a>
     )}
     <span class={`chip ${statusCls}`}>{t.status[p.derived_status] ?? p.derived_status}</span>
@@ -330,15 +315,15 @@ const godparents: Array<any> = data.godparents ?? [];
 
   {p.in_main_component && (
     <p class="small" style="margin-top:0.8rem">
-      <a href={`/velka-rodina/#${p.id}`}>Ukázat v průvodci Velké rodiny →</a>
+      <a href={`/velka-rodina/#${p.id}`}>{t.person.showInGuide}</a>
       {' · '}
-      <a href={`/velka-rodina/#${p.id}:strom:rodina`}>Otevřít ve stromu →</a>
+      <a href={`/velka-rodina/#${p.id}:strom:rodina`}>{t.person.openInTree}</a>
     </p>
   )}
 
   {sideNotes.length > 0 && (
     <section>
-      <h2>Příbuzní mimo přímou linii</h2>
+      <h2>{t.person.sideRelativesHeading}</h2>
       <div class="grid2">
         {sideNotes.map((s: any) => (
           <div class="card">
@@ -352,11 +337,11 @@ const godparents: Array<any> = data.godparents ?? [];
 
   {sideText.length > 0 && (
     <section>
-      <h2>Z bádání u příbuzných</h2>
+      <h2>{t.person.fromRelativesResearchHeading}</h2>
       {sideText.map((s: any) => (
         <div class="card" style="margin-top:0.6rem">
           <p class="small muted" style="margin:0">
-            Poznámka u <a href={s.anchor.profile_url}>{s.anchor.full_name}</a>: {s.name}
+            {t.person.noteAtPrefix} <a href={s.anchor.profile_url}>{s.anchor.full_name}</a>: {s.name}
           </p>
           <SideNote note={s} />
         </div>
@@ -368,9 +353,9 @@ const godparents: Array<any> = data.godparents ?? [];
 
   {hasPedigree && (
     <section>
-      <h2>Předci</h2>
+      <h2>{t.person.pedigreeHeading}</h2>
       <div class="only-desktop">
-        <p class="small muted">Linka pod jménem: zelená = doloženo matrikou, modrá = od rodiny, okrová = pravděpodobné / cizí strom, šedá = neznámo.</p>
+        <p class="small muted">{t.person.pedigreeLegend}</p>
         <div class="pedigree">
           {pedSlots.map(([slot, col, rowStart, rowSpan]) => {
             const nd = data.pedigree[slot];
@@ -395,7 +380,7 @@ const godparents: Array<any> = data.godparents ?? [];
 
   {data.documents?.length > 0 && (
     <section>
-      <h2>Rodinné dokumenty</h2>
+      <h2>{t.person.documentsHeading}</h2>
       <div class="docs">
         {data.documents.map((d: any) => (
           <figure>
@@ -410,9 +395,9 @@ const godparents: Array<any> = data.godparents ?? [];
   )}
 
   <section>
-    <h2>Zápisy z matrik</h2>
+    <h2>{t.record.headingAll}</h2>
     {data.records.length === 0 ? (
-      <p class="muted">K této osobě zatím nemáme vlastní matriční zápis.</p>
+      <p class="muted">{t.person.recordsEmpty}</p>
     ) : (
       <div class="recs">
         {data.records.map((r: any) => (
@@ -422,7 +407,7 @@ const godparents: Array<any> = data.godparents ?? [];
               {r.date_text && <span>{r.date_text}</span>}
               {r.volume_title && <span> · {r.volume_title}</span>}
               {r.scan && <span> · {t.record.scan} {r.scan}</span>}
-              {r.url && <> · <a href={r.url} target="_blank" rel="noopener">archiv ↗</a></>}
+              {r.url && <> · <a href={r.url} target="_blank" rel="noopener">{t.common.archiveShort} ↗</a></>}
             </div>
             <div><a href={r.href}><b>{r.title}</b></a></div>
             {r.summary && <p class="small" style="margin:0.3rem 0">{r.summary}</p>}
@@ -443,10 +428,10 @@ const godparents: Array<any> = data.godparents ?? [];
             )}
             {(r.orig_text || r.translation_text) && (
               <details class="small" style="margin-top:0.4rem">
-                <summary style="cursor:pointer;color:var(--accent)">Přepis a překlad</summary>
+                <summary style="cursor:pointer;color:var(--accent)">{t.person.transcriptToggle}</summary>
                 <div class="tr-grid" style="margin-top:0.5rem">
-                  {r.orig_text && <div><div class="muted small">Přepis originálu</div><pre>{r.orig_text}</pre></div>}
-                  {r.translation_text && <div><div class="muted small">Překlad</div><pre>{r.translation_text}</pre></div>}
+                  {r.orig_text && <div><div class="muted small">{t.record.transcriptionOrig}</div><pre>{r.orig_text}</pre></div>}
+                  {r.translation_text && <div><div class="muted small">{t.record.transcriptionTrans}</div><pre>{r.translation_text}</pre></div>}
                 </div>
               </details>
             )}
@@ -467,7 +452,7 @@ const godparents: Array<any> = data.godparents ?? [];
             {it.next_step && <div class="small muted">{it.next_step}</div>}
             {(it.side ?? []).map((n: any) => (
               <details class="small" style="margin-top:0.3rem">
-                <summary style="cursor:pointer;color:var(--accent)">Co zatím víme: {n.name}</summary>
+                <summary style="cursor:pointer;color:var(--accent)">{t.person.whatWeKnowPrefix} {n.name}</summary>
                 <SideNote note={n} />
               </details>
             ))}
@@ -475,7 +460,7 @@ const godparents: Array<any> = data.godparents ?? [];
         ))}
         {openQuestions.map((n: any) => (
           <div class="rec">
-            <div class="meta"><span class="chip">nedoloženo</span></div>
+            <div class="meta"><span class="chip">{t.common.unverified}</span></div>
             <div><b>{n.name}</b></div>
             <SideNote note={n} />
           </div>

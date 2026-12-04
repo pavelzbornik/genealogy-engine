@@ -1,13 +1,18 @@
 ---
 // Visual collapsible parent-connection proof diagram (ported from legacy web/src/components/ParentProof.astro)
+import { getProjectConfig } from '../lib/db.ts';
+import { getDictionary } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 const { person, parents = [], proof } = Astro.props;
 const facts: string[] = proof?.matching_facts ?? [];
 const fit = (s: string, n = 22) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 const fmtYrs = (p: any) => (p?.birth_year || p?.death_year ? `${p.birth_year ?? '?'}–${p.death_year ?? '?'}` : '');
 const dadP = parents.find((x: any) => x.role === 'father')?.person;
 const mumP = parents.find((x: any) => x.role === 'mother')?.person;
-const dad = dadP ? { name: dadP.full_name, years: fmtYrs(dadP) } : { name: 'otec neuveden', years: '' };
-const mum = mumP ? { name: mumP.full_name, years: fmtYrs(mumP) } : { name: 'matka neuvedena', years: '' };
+const dad = dadP ? { name: dadP.full_name, years: fmtYrs(dadP) } : { name: t.person.fatherNotListed, years: '' };
+const mum = mumP ? { name: mumP.full_name, years: fmtYrs(mumP) } : { name: t.person.motherNotListed, years: '' };
 
 const rows: string[] = [];
 for (const f of facts.map((x) => `✓ ${x}`)) {
@@ -25,8 +30,8 @@ const recs = proof?.records ?? [];
   <div style="margin-top:0.7rem;padding-top:0.6rem;border-top:1px solid var(--line)">
     {facts.length > 0 && <span class="proof-tag">{'✓ ' + facts.join(' · ✓ ')}</span>}
     <details class="proof small">
-      <summary>Proč víme, že to jsou {person.sex === 'F' ? 'její' : 'jeho'} rodiče</summary>
-      <svg viewBox={`0 0 400 ${H}`} width="100%" role="img" aria-label={`Napojení na rodiče: ${facts.join(', ')}`}>
+      <summary>{person.sex === 'F' ? t.person.proofSummaryF : t.person.proofSummaryM}</summary>
+      <svg viewBox={`0 0 400 ${H}`} width="100%" role="img" aria-label={`${t.person.proofHeading}: ${facts.join(', ')}`}>
         <rect class="pp-box" x="20" y="10" width="160" height="44" rx="8" />
         <text class="pp-name" x="100" y="30" text-anchor="middle">{fit(dad.name)}</text>
         <text class="pp-sub" x="100" y="46" text-anchor="middle">{dad.years}</text>
@@ -42,7 +47,7 @@ const recs = proof?.records ?? [];
       {proof.summary && <p class="muted" style="margin:0.3rem 0">{proof.summary}</p>}
       {recs.length > 0 && (
         <p style="margin:0.3rem 0 0">
-          Zápisy: {recs.map((r: any, i: number) => <>{i > 0 && ' · '}<a href={r.href}>{r.title}</a></>)}
+          {t.person.proofRecords} {recs.map((r: any, i: number) => <>{i > 0 && ' · '}<a href={r.href}>{r.title}</a></>)}
         </p>
       )}
     </details>

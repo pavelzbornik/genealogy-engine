@@ -1,8 +1,12 @@
 ---
 import 'leaflet/dist/leaflet.css';
 import '../styles/map.css';
+import { getProjectConfig } from '../lib/db.ts';
 import { getFamilyMapPayload } from '../lib/familyMapData.ts';
+import { getDictionary } from '../i18n/index.ts';
 
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 const { height = '70vh', compact = false, slider = false } = Astro.props;
 const ROOT_COLOR = '#8a6d52';
 const data = getFamilyMapPayload(compact);
@@ -12,22 +16,28 @@ const payload = JSON.stringify({
   names: data.names,
   compact,
   vr: data.vr,
+  i18n: {
+    hypothesis: t.map.hypothesis,
+    widerFamily: t.map.widerFamily.toLowerCase(),
+    morePrefix: t.map.morePrefix,
+    linePrefix: cfg.url_policy.line_prefix || '/rod/',
+  },
 });
 const hasVr = !compact && data.vr.length > 0;
 ---
 {hasVr && (
-  <div class="fmap-layers" role="group" aria-label="Koho ukázat na mapě">
-    <span class="fmap-layers-lbl">Ukázat:</span>
-    <label><input type="checkbox" data-layer="anc" checked /><span class="dot dot-anc"></span>Přímí předci</label>
-    <label><input type="checkbox" data-layer="vr" /><span class="dot dot-vr"></span>Širší rodina</label>
+  <div class="fmap-layers" role="group" aria-label={t.map.showLabel}>
+    <span class="fmap-layers-lbl">{t.map.showLabel}</span>
+    <label><input type="checkbox" data-layer="anc" checked /><span class="dot dot-anc"></span>{t.map.directAncestors}</label>
+    <label><input type="checkbox" data-layer="vr" /><span class="dot dot-vr"></span>{t.map.widerFamily}</label>
   </div>
 )}
 <div class="fmap" style={`height:${height}`} data-map={payload}></div>
 {slider && data.from != null && data.to != null && data.from !== data.to && (
   <div class="year-slider fmap-slider">
-    <button type="button">▶ Přehrát</button>
+    <button type="button">{t.common.play}</button>
     <span>{data.from}</span>
-    <input type="range" min={data.from} max={data.to} value={data.to} step="1" aria-label="Rok" />
+    <input type="range" min={data.from} max={data.to} value={data.to} step="1" aria-label={t.common.year} />
     <b aria-live="polite">{data.to}</b>
   </div>
 )}
@@ -36,7 +46,7 @@ const hasVr = !compact && data.vr.length > 0;
     {Object.entries(data.lines).filter(([k]) => k !== '0').map(([k, l]) => (
       <label><input type="checkbox" data-line={k} checked /><span class="dot" style={`background:${l.color}`}></span>{l.name}</label>
     ))}
-    <label><input type="checkbox" data-line="0" checked /><span class="dot" style={`background:${ROOT_COLOR}`}></span>rodiče a prarodiče</label>
+    <label><input type="checkbox" data-line="0" checked /><span class="dot" style={`background:${ROOT_COLOR}`}></span>{t.map.parentsAndGrandparents}</label>
   </div>
 )}
 
@@ -47,7 +57,7 @@ const hasVr = !compact && data.vr.length > 0;
   const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
   for (const el of document.querySelectorAll<HTMLElement>('.fmap')) {
-    const { places, lines, names, compact, vr } = JSON.parse(el.dataset.map!);
+    const { places, lines, names, compact, vr, i18n } = JSON.parse(el.dataset.map!);
     const map = gestureMap(el);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 18,
@@ -79,11 +89,11 @@ const hasVr = !compact && data.vr.length > 0;
         const who = ln.people
           .map((s) => `<a href="${esc(names[s][2])}">${esc(names[s][0])}</a>${names[s][1] ? ` <span class="y">${esc(names[s][1])}</span>` : ''}`)
           .join('<br>');
-        const head = line.slug ? `<a href="/rod/${esc(line.slug)}/">${esc(line.name)}</a>` : esc(line.name);
+        const head = line.slug ? `<a href="${esc(i18n.linePrefix)}${esc(line.slug)}/">${esc(line.name)}</a>` : esc(line.name);
         marker.bindPopup(
           `<strong>${esc(pl.name)}</strong>${pl.years ? ` <span class="y">${pl.years[0]}–${pl.years[1]}</span>` : ''}<br>` +
             `<span class="pl" style="--c:${esc(line.color)}">${head}</span><br>` +
-            (pl.hypothesis ? 'hypotéza – vazba zatím neprokázaná' : who),
+            (pl.hypothesis ? esc(i18n.hypothesis) : who),
           { maxHeight: 260 }
         );
         marker.bindTooltip(`${esc(pl.name)} · ${esc(line.name)}${count ? ` (${count})` : ''}`);
@@ -110,9 +120,9 @@ const hasVr = !compact && data.vr.length > 0;
         .slice(0, 15)
         .map((q) => `<a href="${esc(q.href ?? `/velka-rodina/#${q.id}`)}">${esc(q.name)}</a>${q.years ? ` <span class="y">${esc(q.years)}</span>` : ''}`)
         .join('<br>');
-      const more = pt.people.length > 15 ? `<br>… a další ${pt.people.length - 15}` : '';
-      marker.bindPopup(`<strong>${esc(pt.place)}</strong><br><span class="pl" style="--c:#a99f92">širší rodina</span><br>${shown}${more}`, { maxHeight: 260 });
-      marker.bindTooltip(`${esc(pt.place)} · širší rodina (${pt.people.length})`);
+      const more = pt.people.length > 15 ? `<br>${esc(i18n.morePrefix)} ${pt.people.length - 15}` : '';
+      marker.bindPopup(`<strong>${esc(pt.place)}</strong><br><span class="pl" style="--c:#a99f92">${esc(i18n.widerFamily)}</span><br>${shown}${more}`, { maxHeight: 260 });
+      marker.bindTooltip(`${esc(pt.place)} · ${esc(i18n.widerFamily)} (${pt.people.length})`);
       vrGroup.addLayer(marker);
       timed.push([marker, vrGroup, pt.first, pt.place, pos]);
     }

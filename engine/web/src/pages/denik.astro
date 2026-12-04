@@ -1,56 +1,68 @@
 ---
 import Base from '../layouts/Base.astro';
-import { withDb } from '../lib/db.ts';
+import { getProjectConfig, withDb } from '../lib/db.ts';
+import { getDictionary, localeTag } from '../i18n/index.ts';
 
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 const totalCount = withDb((db) => {
   const row = db.prepare('SELECT COUNT(*) AS c FROM search_log').get() as { c: number };
   return Number(row?.c ?? 0);
 });
+const logI18n = JSON.stringify({
+  locale: t.locale,
+  localeTag: localeTag(t.locale),
+  scansPrefix: t.logPage.scansPrefix,
+  newestFirst: t.logPage.newestFirst,
+  results: t.logPage.results,
+}).replace(/</g, '\\u003c');
 ---
-<Base title="Výzkumný deník" wide>
-  <h1>Výzkumný deník</h1>
-  <p class="lead">Kde jsme hledali, co jsme našli a které knihy už jsme prošli ({totalCount.toLocaleString('cs-CZ')} záznamů).</p>
+<Base title={t.logPage.title} wide>
+  <h1>{t.logPage.heading}</h1>
+  <p class="lead">{t.logPage.leadBefore} ({totalCount.toLocaleString(localeTag(t.locale))} {t.logPage.leadUnit}).</p>
 
   <div id="denik-filtry">
     <form>
-      <label>Osoba<input name="osoba" type="search" placeholder="Jméno osoby nebo klíčové slovo" /></label>
-      <label>Rod<select name="rod"><option value="">Všechny rody</option></select></label>
-      <label>Kniha<input name="kniha" type="search" placeholder="Název nebo ID knihy" /></label>
+      <label>{t.logPage.labelPerson}<input name="osoba" type="search" placeholder={t.logPage.placeholderPerson} /></label>
+      <label>{t.logPage.labelLine}<select name="rod"><option value="">{t.logPage.allLines}</option></select></label>
+      <label>{t.logPage.labelBook}<input name="kniha" type="search" placeholder={t.logPage.placeholderBook} /></label>
       <fieldset>
-        <legend>Datum hledání</legend>
+        <legend>{t.logPage.legendDate}</legend>
         <div class="period">
-          <label>Od <input name="od" type="date" /></label>
-          <label>Do <input name="do" type="date" /></label>
+          <label>{t.logPage.labelFrom} <input name="od" type="date" /></label>
+          <label>{t.logPage.labelTo} <input name="do" type="date" /></label>
         </div>
       </fieldset>
-      <label>Výsledek<select name="vysledek"><option value="">Všechny výsledky</option></select></label>
+      <label>{t.logPage.labelOutcome}<select name="vysledek"><option value="">{t.logPage.allOutcomes}</option></select></label>
       <div class="actions">
-        <button type="submit" class="apply">Zobrazit výsledky</button>
-        <button type="reset">Vymazat filtry</button>
+        <button type="submit" class="apply">{t.logPage.btnApply}</button>
+        <button type="reset">{t.logPage.btnReset}</button>
       </div>
     </form>
     <div class="status">
-      <span id="denik-pocet" role="status">Načítám deník…</span>
+      <span id="denik-pocet" role="status">{t.logPage.loading}</span>
     </div>
-    <section id="denik-vysledky" aria-label="Výsledky hledání"></section>
-    <p id="denik-prazdny" hidden>Žádná položka neodpovídá filtrům. <button type="button">Vymazat filtry</button></p>
-    <button id="denik-dalsi" type="button" hidden>Zobrazit další</button>
+    <section id="denik-vysledky" aria-label={t.logPage.btnApply}></section>
+    <p id="denik-prazdny" hidden>{t.logPage.empty} <button type="button">{t.logPage.btnReset}</button></p>
+    <button id="denik-dalsi" type="button" hidden>{t.logPage.showMore}</button>
     <template id="denik-polozka">
       <article tabindex="-1">
-        <div class="meta"><time></time><span class="undated">Datum neuvedeno</span><span class="chip"></span><span class="groups"></span></div>
+        <div class="meta"><time></time><span class="undated">{t.logPage.undated}</span><span class="chip"></span><span class="groups"></span></div>
         <h2></h2>
         <p class="book"></p>
         <p class="range"></p>
-        <details><summary>Celý záznam</summary><div class="note-body"></div></details>
+        <details><summary>{t.logPage.fullEntry}</summary><div class="note-body"></div></details>
       </article>
     </template>
   </div>
-  <p id="denik-chyba" role="status" hidden>Filtry se nepodařilo načíst.</p>
+  <p id="denik-chyba" role="status" hidden>{t.logPage.loadError}</p>
+  <script type="application/json" id="denik-i18n" set:html={logI18n} />
 </Base>
 
 <script>
   import { filterEntries, prepareEntries } from '../lib/denik-filters.js';
 
+  const L = JSON.parse(document.querySelector('#denik-i18n')!.textContent!);
   const filters = document.querySelector<HTMLElement>('#denik-filtry')!;
   const form = filters.querySelector('form')!;
   const familyField = form.querySelector<HTMLSelectElement>('[name="rod"]')!;
@@ -60,8 +72,8 @@ const totalCount = withDb((db) => {
   const empty = document.querySelector<HTMLElement>('#denik-prazdny')!;
   const more = document.querySelector<HTMLButtonElement>('#denik-dalsi')!;
   const template = document.querySelector<HTMLTemplateElement>('#denik-polozka')!;
-  const dateFormat = new Intl.DateTimeFormat('cs', { dateStyle: 'medium', timeZone: 'UTC' });
-  const numberFormat = new Intl.NumberFormat('cs');
+  const dateFormat = new Intl.DateTimeFormat(L.locale, { dateStyle: 'medium', timeZone: 'UTC' });
+  const numberFormat = new Intl.NumberFormat(L.localeTag);
   const pageSize = 30;
 
   async function init() {
@@ -106,7 +118,7 @@ const totalCount = withDb((db) => {
         book.textContent = entry.source;
         book.hidden = !entry.source;
         const range = card.querySelector<HTMLElement>('.range')!;
-        range.textContent = entry.range ? `Snímky: ${entry.range}` : '';
+        range.textContent = entry.range ? `${L.scansPrefix} ${entry.range}` : '';
         range.hidden = !entry.range;
         card.querySelector('.note-body')!.textContent = entry.note;
         batch.append(card);
@@ -123,8 +135,10 @@ const totalCount = withDb((db) => {
       shown = 0;
       results.replaceChildren();
       const total = matches.length;
-      const noun = total === 1 ? 'výsledek' : total >= 2 && total <= 4 ? 'výsledky' : 'výsledků';
-      count.textContent = `${numberFormat.format(total)} ${noun}` + (total > 1 ? ' · nejnovější první' : '');
+      const noun = L.locale === 'cs'
+        ? (total === 1 ? L.results[0] : total >= 2 && total <= 4 ? L.results[1] : L.results[2])
+        : (total === 1 ? L.results[0] : L.results[2]);
+      count.textContent = `${numberFormat.format(total)} ${noun}` + (total > 1 ? ` · ${L.newestFirst}` : '');
       empty.hidden = total !== 0;
       showMore();
     }

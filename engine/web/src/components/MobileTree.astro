@@ -1,10 +1,15 @@
 ---
 // Mobile-friendly stacked 2-column pedigree (parents, grandparents, great-grandparents)
+import { getProjectConfig } from '../lib/db.ts';
+import { getDictionary } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 const { pedigree = {} } = Astro.props;
 const levels: Array<[string, number[]]> = [
-  ['Rodiče', [2, 3]],
-  ['Prarodiče', [4, 5, 6, 7]],
-  ['Praprarodiče', [8, 9, 10, 11, 12, 13, 14, 15]],
+  [t.person.parentsLevel, [2, 3]],
+  [t.person.grandparentsLevel, [4, 5, 6, 7]],
+  [t.person.greatGrandparentsLevel, [8, 9, 10, 11, 12, 13, 14, 15]],
 ];
 ---
 <div class="mtree">

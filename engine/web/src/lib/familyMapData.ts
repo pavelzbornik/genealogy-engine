@@ -3,6 +3,7 @@
  * straight from engine.sqlite for FamilyMap.astro (ported from legacy export_web.py).
  */
 import { withDb, getProjectConfig } from './db.ts';
+import { getDictionary } from '../i18n/index.ts';
 
 function parseJson<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== 'string' || !raw) return fallback;
@@ -15,12 +16,13 @@ function parseJson<T>(raw: unknown, fallback: T): T {
 
 export function getFamilyMapPayload(compact = false, dbPath?: string) {
   const cfg = getProjectConfig(dbPath);
+  const t = getDictionary(cfg.locale);
   const ancPrefix = cfg.url_policy.ancestor_prefix || '/osoba/';
   const relPrefix = cfg.url_policy.relative_prefix || '/pribuzny/';
   const ROOT_COLOR = '#8a6d52';
 
   const lines: Record<string, { name: string; color: string; slug: string | null }> = {
-    '0': { name: 'rodiče a prarodiče', color: ROOT_COLOR, slug: null },
+    '0': { name: t.map.parentsAndGrandparents, color: ROOT_COLOR, slug: null },
   };
   for (const l of cfg.lineages ?? []) {
     if (l.legacy_k) {

@@ -1,5 +1,10 @@
 ---
 // Recurring godparents diagram (who stood as godparent at >=2 baptisms of the person's children)
+import { getProjectConfig } from '../lib/db.ts';
+import { getDictionary, tpl } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 const { godparents = [] } = Astro.props;
 const male = (name: string) => !/a$/i.test((name.replace(/\(\?\)/g, '').trim().split(/\s+/)[0] || ''));
 const blocks: Array<any> = godparents.map((g: any) => {
@@ -18,18 +23,20 @@ const blocks: Array<any> = godparents.map((g: any) => {
   const linkPath =
     `M${W / 2} 52 V72 M${mids[0]} 72 H${mids[mids.length - 1]} ` +
     mids.map((mx: number) => `M${mx} 72 V90`).join(' ');
-  const aria = `${g.name} ${male(g.name) ? 'kmotrem' : 'kmotrou'} u ${g.count} křtů: ${pills.map((r: any) => r.label).join(', ')}`;
-  return { g, m: male(g.name), pills, ws, xs, mids, W, linkPath, aria };
+  const isMale = male(g.name);
+  const caption = tpl(isMale ? t.person.godparentCaptionM : t.person.godparentCaptionF, { name: g.name, count: g.count });
+  const aria = `${caption} (${pills.map((r: any) => r.label).join(', ')})`;
+  return { g, m: isMale, pills, ws, xs, mids, W, linkPath, aria, caption };
 });
 ---
-{blocks.map(({ g, m, pills, ws, xs, mids, W, linkPath, aria }) => (
+{blocks.map(({ g, m, pills, ws, xs, mids, W, linkPath, aria, caption }) => (
   <section class="godparents">
-    <h3>{m ? 'Kmotr, který se vrací' : 'Kmotra, která se vrací'}</h3>
+    <h3>{m ? t.person.godfatherReturns : t.person.godmotherReturns}</h3>
     <div class="gp-diagram">
       <svg viewBox={`0 0 ${W} 130`} width="100%" role="img" aria-label={aria}>
         <rect class="gp-box" x={W / 2 - 80} y="8" width="160" height="44" rx="8" />
         <text class="gp-name" x={W / 2} y="27" text-anchor="middle">{g.name}</text>
-        <text class="gp-sub" x={W / 2} y="43" text-anchor="middle">{m ? 'kmotr' : 'kmotra'} {g.count}×</text>
+        <text class="gp-sub" x={W / 2} y="43" text-anchor="middle">{m ? t.person.godfather : t.person.godmother} {g.count}×</text>
         <path class="gp-link" d={linkPath} />
         {pills.map((r: any, i: number) => (
           <a href={r.href}>
@@ -39,6 +46,6 @@ const blocks: Array<any> = godparents.map((g: any) => {
         ))}
       </svg>
     </div>
-    <p class="small muted">{g.name} {m ? 'stál' : 'stála'} za kmotra u {g.count} křtů v rodině.</p>
+    <p class="small muted">{caption}</p>
   </section>
 ))}

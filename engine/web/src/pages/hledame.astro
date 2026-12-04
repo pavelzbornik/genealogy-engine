@@ -3,36 +3,38 @@ import Base from '../layouts/Base.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { getResearchBadaniData } from '../lib/views.ts';
 import { POHLEDY, vykresli } from '../lib/badani.js';
+import { getDictionary } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 const badani = getResearchBadaniData();
 const uvodni = vykresli(badani, { q: '', stav: 'otevrene', pohled: 'zdroj' }, { omezit: true });
 const json = JSON.stringify(badani).replace(/</g, '\\u003c');
 const email = cfg.site?.contact?.email;
 ---
-<Base title="Co hledáme">
-  <h1>Co hledáme</h1>
-  <p class="lead">Co jsme už zkusili, co nám archivy odpověděly a co ještě zbývá zjistit. Pokud o něčem z toho víte z rodinné paměti nebo dokumentů, ozvěte se{email ? <> na <a href={`mailto:${email}`}>{email}</a></> : ' autorovi rodokmenu'}.</p>
+<Base title={t.researchPage.title}>
+  <h1>{t.researchPage.heading}</h1>
+  <p class="lead">{t.researchPage.leadBefore}{email ? <>{t.researchPage.leadEmailPrefix}<a href={`mailto:${email}`}>{email}</a></> : t.researchPage.leadFallback}.</p>
   {badani.polozky.length === 0 ? (
-    <p>Zatím tu nic není.</p>
+    <p>{t.researchPage.empty}</p>
   ) : (
-    <section class="bd" id="badani" aria-label="Položky bádání">
+    <section class="bd" id="badani" aria-label={t.researchPage.heading}>
       <div class="bd-bar">
-        <input id="bd-q" type="search" placeholder="Hledat podle názvu, osoby, místa nebo archivu" aria-label="Hledat" />
-        <div class="bd-stavy" id="bd-stavy" role="group" aria-label="Stav" set:html={uvodni.tlacitka} />
+        <input id="bd-q" type="search" placeholder={t.researchPage.searchPlaceholder} aria-label={t.search.title} />
+        <div class="bd-stavy" id="bd-stavy" role="group" aria-label={t.ancestors.colStatus} set:html={uvodni.tlacitka} />
         <div class="bd-pohledy">
           <span class="muted small" id="bd-pocet" aria-live="polite">{uvodni.pocet}</span>
-          <span class="bd-seg" role="group" aria-label="Zobrazení">
+          <span class="bd-seg" role="group" aria-label={t.bigFamily.viewAria}>
             {POHLEDY.map(([k, nazev]) => <button type="button" data-pohled={k} aria-pressed={String(k === 'zdroj')}>{nazev}</button>)}
           </span>
         </div>
       </div>
       <div id="bd-vysledky" set:html={uvodni.html} />
-      <p class="bd-prazdne" id="bd-prazdne" hidden>Tomuto výběru neodpovídá žádná položka. <button type="button" id="bd-zrusit">Zrušit filtry</button></p>
+      <p class="bd-prazdne" id="bd-prazdne" hidden>{t.researchPage.noMatches} <button type="button" id="bd-zrusit">{t.researchPage.resetFilters}</button></p>
       <script type="application/json" id="bd-data" set:html={json} />
     </section>
   )}
-  <p><a href="/denik/">Výzkumný deník – všechna hledání včetně neúspěšných →</a></p>
+  <p><a href="/denik/">{t.researchPage.logLink}</a></p>
 </Base>
 
 <script>

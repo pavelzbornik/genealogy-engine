@@ -2,6 +2,11 @@
 // Interactive house map for /domy/, /obec/<slug>/, and /dum/<id>/.
 // Verified house = green circle, approx/adresa = brown circle, village-only ('obec') = single dashed circle per village.
 import 'leaflet/dist/leaflet.css';
+import { getProjectConfig } from '../lib/db.ts';
+import { getDictionary } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 
 interface MapHouse {
   lat: number | null;
@@ -30,8 +35,14 @@ const payload = JSON.stringify(
       h.place_name || '',
     ]),
 );
+const i18nPayload = JSON.stringify({
+  approx: t.houses.mapPopupApprox,
+  adresa: t.houses.mapPopupAdresa,
+  house: t.houses.mapPopupHouse,
+  villageOnly: t.houses.mapPopupVillageOnly,
+});
 ---
-<div class="hmap" style={`height:${height}`} data-houses={payload} data-zoom={zoom}></div>
+<div class="hmap" style={`height:${height}`} data-houses={payload} data-i18n={i18nPayload} data-zoom={zoom}></div>
 
 <script>
   import L from 'leaflet';
@@ -41,6 +52,7 @@ const payload = JSON.stringify(
 
   for (const el of document.querySelectorAll<HTMLElement>('.hmap')) {
     const rows: [number, number, string, string, string, string][] = JSON.parse(el.dataset.houses || '[]');
+    const Lh = JSON.parse(el.dataset.i18n || '{}');
     if (!rows.length) continue;
     const map = L.map(el, { zoomControl: true, scrollWheelZoom: false });
     map.on('click', () => map.scrollWheelZoom.enable());
@@ -62,10 +74,10 @@ const payload = JSON.stringify(
         const isApprox = prec === 'priblizne' || prec === 'adresa';
         const note =
           prec === 'priblizne'
-            ? 'poloha přibližná'
+            ? Lh.approx
             : prec === 'adresa'
-              ? 'podle dnešní adresy, neověřeno'
-              : 'poloha domu';
+              ? Lh.adresa
+              : Lh.house;
         L.circleMarker([la, lo], {
           radius: 8,
           color: '#fff',
@@ -73,7 +85,7 @@ const payload = JSON.stringify(
           fillColor: isApprox ? '#b07a2a' : '#2f6a3b',
           fillOpacity: 1,
         })
-          .bindPopup(`${link}<br><span class="hm-note">${note}</span>`)
+          .bindPopup(`${link}<br><span class="hm-note">${esc(note)}</span>`)
           .addTo(map);
       }
     }
@@ -87,7 +99,7 @@ const payload = JSON.stringify(
         fillColor: '#d9cbb3',
         fillOpacity: 0.55,
       })
-        .bindPopup(`<b>${esc(obec)}</b> – poloha jen podle obce:<br>${v.items.join(', ')}`)
+        .bindPopup(`<b>${esc(obec)}</b> – ${esc(Lh.villageOnly)}<br>${v.items.join(', ')}`)
         .addTo(map);
     }
 

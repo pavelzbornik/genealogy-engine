@@ -4,9 +4,9 @@ import BranchSection from '../../components/BranchSection.astro';
 import LineTimeline from '../../components/LineTimeline.astro';
 import LineMap from '../../components/LineMap.astro';
 import { getProjectConfig } from '../../lib/db.ts';
-import { getLineagePageData, genNameCs } from '../../lib/lineages.ts';
+import { getLineagePageData } from '../../lib/lineages.ts';
 import { listStaticBranchPaths } from '../../lib/views.ts';
-import { getDictionary } from '../../i18n/index.ts';
+import { generationLabel, getDictionary, kekuleRelation } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
   return listStaticBranchPaths().lineages.map((slug) => ({ params: { slug } }));
@@ -23,53 +23,54 @@ const rootP = l.rootSlug ? l.peopleMap[l.rootSlug] : null;
 const spouseP = l.spouseSlug ? l.peopleMap[l.spouseSlug] : null;
 const childP = l.childSlug ? l.peopleMap[l.childSlug] : null;
 const statusText = (st: string) => (t.status as Record<string, string>)[st] ?? st;
+const rootRel = rootP ? (rootP.k ? kekuleRelation(rootP.k, t.locale, rootP.sex) : rootP.rel) : '';
 ---
-<Base title={`Rod ${l.name}`} description={l.desc}>
-  <p class="crumbs"><a href="/rody/">Rody</a></p>
+<Base title={`${t.lineages.linePrefix} ${l.name}`} description={l.desc}>
+  <p class="crumbs"><a href="/rody/">{t.nav.lines}</a></p>
   <h1>
     <span style={`display:inline-block;width:.8em;height:.8em;border-radius:50%;background:${l.color};margin-right:.3em`}></span>{l.name}
   </h1>
   {l.desc && <p class="lead">{l.desc}</p>}
-  {l.story && <p><a class="btn" href={l.story}>Přečíst příběh rodu {l.name} →</a></p>}
+  {l.story && <p><a class="btn" href={l.story}>{t.lineages.readStoryPrefix} {l.name} →</a></p>}
 
   {rootP && (
     <p>
-      Rod začíná u <a class="person-link" href={rootP.href}><span class="nm">{rootP.name}</span>{rootP.years && <span class="yrs">{rootP.years}</span>}</a> ({rootP.rel}).
+      {t.lineages.startsAt} <a class="person-link" href={rootP.href}><span class="nm">{rootP.name}</span>{rootP.years && <span class="yrs">{rootP.years}</span>}</a> ({rootRel}).
       {l.partnerLine && spouseP && (
         <>
-          {rootP.sex === 'M' ? ' Jeho manželka ' : ' Její manžel '}
-          <a class="person-link" href={spouseP.href}><span class="nm">{spouseP.name}</span>{spouseP.years && <span class="yrs">{spouseP.years}</span>}</a> je výchozí osobou sousedního rodu <a href={l.partnerLine.href}>{l.partnerLine.name}</a>
+          {' '}{rootP.sex === 'M' ? t.lineages.hisWife : t.lineages.herHusband}{' '}
+          <a class="person-link" href={spouseP.href}><span class="nm">{spouseP.name}</span>{spouseP.years && <span class="yrs">{spouseP.years}</span>}</a> {t.lineages.neighborLinePrefix} <a href={l.partnerLine.href}>{l.partnerLine.name}</a>
           {childP && (
-            <>; jejich {childP.sex === 'M' ? 'syn' : 'dcera'} <a class="person-link" href={childP.href}><span class="nm">{childP.name}</span>{childP.years && <span class="yrs">{childP.years}</span>}</a></>
+            <>; {childP.sex === 'M' ? t.lineages.theirSon : t.lineages.theirDaughter} <a class="person-link" href={childP.href}><span class="nm">{childP.name}</span>{childP.years && <span class="yrs">{childP.years}</span>}</a></>
           )}.
         </>
       )}
     </p>
   )}
-  <p class="small muted">Rodokmen je rozdělený do osmi rodů podle osmi pradědečků a prababiček – každý manželský pár proto patří do dvou sousedních rodů.</p>
+  <p class="small muted">{t.lineages.eightLinesNote}</p>
 
   <BranchSection line={l} people={l.peopleMap} />
 
   {l.forms.length > 0 && (
     <section class="line-block">
-      <h2>Jak se jméno psalo</h2>
+      <h2>{t.lineages.nameFormsHeading}</h2>
       <p class="forms">
         {l.forms.map((f: string) => <span>{f}</span>)}
-        <span class="small muted forms-note">– tak ho zapsali faráři v matrikách. Hledání najde všechny podoby.</span>
+        <span class="small muted forms-note">{t.lineages.nameFormsNote}</span>
       </p>
     </section>
   )}
 
   {l.coverage.length > 0 && (
     <section class="line-block">
-      <h2>Jak daleko rod sahá</h2>
+      <h2>{t.lineages.howFarHeading}</h2>
       <div class="cov-list">
         {l.coverage.map((r: any) => {
           const pct = (n: number) => `${(n / Math.max(1, r.possible)) * 100}%`;
           return (
             <div class="cov-row">
-              <span>{r.gen}. generace</span>
-              <div class="cov-bar" title={`${r.known} z ${r.possible} (${r.doc} doloženo)`}>
+              <span>{generationLabel(r.gen, t.locale, 'short')}</span>
+              <div class="cov-bar" title={`${r.known} ${t.common.of} ${r.possible} (${r.doc} ${t.lineages.documentedUnit})`}>
                 {r.doc > 0 && <span class="cov-seg-doc" style={`width:${pct(r.doc)}`}></span>}
                 {r.fam > 0 && <span class="cov-seg-fam" style={`width:${pct(r.fam)}`}></span>}
                 {r.prob > 0 && <span class="cov-seg-prob" style={`width:${pct(r.prob)}`}></span>}
@@ -86,15 +87,15 @@ const statusText = (st: string) => (t.status as Record<string, string>)[st] ?? s
 
   {l.timeline.rows.length > 0 && (
     <section class="line-block">
-      <h2>Životy v dějinách</h2>
-      <p class="small muted">Ti, kdo se s příjmením rodu narodili, od nejstaršího známého nositele. Najetím na pruh se ukáže, co dotyčný zažil.</p>
+      <h2>{t.lineages.livesInHistoryHeading}</h2>
+      <p class="small muted">{t.lineages.livesInHistoryLead}</p>
       <LineTimeline timeline={l.timeline} color={l.color} id={`lt-${l.slug}`} />
     </section>
   )}
 
   {l.map.points.length > 0 && (
     <section class="line-block">
-      <h2>Kde rod žil</h2>
+      <h2>{t.lineages.whereLivedHeading}</h2>
       <LineMap map={l.map} color={l.color} />
     </section>
   )}
@@ -102,11 +103,16 @@ const statusText = (st: string) => (t.status as Record<string, string>)[st] ?? s
   <div id="linie"></div>
   {l.gens.map((g: any) => (
     <>
-      <h2>{genNameCs(g.gen)}</h2>
+      <h2>{generationLabel(g.gen, t.locale, 'line')}</h2>
       <div class="table-box">
         <table>
           <thead>
-            <tr><th>Jméno</th><th>Život</th><th>Údaje</th><th>Stav</th></tr>
+            <tr>
+              <th>{t.lineages.colName}</th>
+              <th>{t.lineages.colLife}</th>
+              <th>{t.lineages.colFacts}</th>
+              <th>{t.lineages.colStatus}</th>
+            </tr>
           </thead>
           <tbody>
             {g.members.map((p: any) => (
@@ -139,7 +145,7 @@ const statusText = (st: string) => (t.status as Record<string, string>)[st] ?? s
           {h.records.map((rk: string) => l.hypRecords[rk]).filter(Boolean).map((rec: any) => (
             <article class="rec">
               <div class="meta">
-                {rec.date_text} {rec.volume_title && <>· {rec.volume_title}</>} {rec.scan && <>· sn. {rec.scan}</>}
+                {rec.date_text} {rec.volume_title && <>· {rec.volume_title}</>} {rec.scan && <>· {t.record.scan} {rec.scan}</>}
               </div>
               <div class="title"><a href={rec.href}>{rec.title}</a></div>
               {rec.summary && <p class="small" style="margin:0">{rec.summary}</p>}
@@ -161,8 +167,8 @@ const statusText = (st: string) => (t.status as Record<string, string>)[st] ?? s
   ))}
 
   <p class="book-link">
-    <a class="btn" href={`/kniha/#${l.slug}`}>Kniha rodu k tisku</a>
-    <span class="small muted">příběh, časová osa a všechny zápisy rodu jako kapitola rodinné knihy (tisk nebo PDF)</span>
+    <a class="btn" href={`/kniha/#${l.slug}`}>{t.lineages.printBookBtn}</a>
+    <span class="small muted">{t.lineages.printBookNote}</span>
   </p>
 </Base>
 

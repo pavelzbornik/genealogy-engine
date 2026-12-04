@@ -24,7 +24,7 @@ const fmtYrs = (p: any) => {
 ---
 <Base title={r.title}>
   <p class="crumbs">
-    <a href="/zapisy/">Zápisy z matrik</a>
+    <a href="/zapisy/">{t.recordsPage.title}</a>
     <span>·</span>
     <span class="chip" style="text-transform:uppercase;font-size:0.75rem;padding:0.08rem 0.5rem">{t.eventKinds[r.kind] ?? r.kind}</span>
   </p>
@@ -35,19 +35,19 @@ const fmtYrs = (p: any) => {
   <div class="table-box">
     <table>
       <tbody>
-        {r.date_text && <tr><th>Datum</th><td>{r.date_text}</td></tr>}
-        {r.archive && <tr><th>Archiv</th><td>{r.archive}</td></tr>}
-        {r.volume_title && <tr><th>Svazek</th><td>{r.volume_title}</td></tr>}
+        {r.date_text && <tr><th>{t.recordsPage.tableDate}</th><td>{r.date_text}</td></tr>}
+        {r.archive && <tr><th>{t.recordsPage.tableArchive}</th><td>{r.archive}</td></tr>}
+        {r.volume_title && <tr><th>{t.recordsPage.tableVolume}</th><td>{r.volume_title}</td></tr>}
         {(r.scan || r.url) && (
           <tr>
-            <th>Snímek</th>
+            <th>{t.recordsPage.tableScan}</th>
             <td>
               {r.scan}
               {r.url && (
                 <>
                   {r.scan && ' – '}
                   <a href={r.url} target="_blank" rel="noopener">
-                    otevřít na portálu {r.portal || 'archivu'}
+                    {t.common.openAtPortal} {r.portal || t.common.portalDefault}
                   </a>
                 </>
               )}
@@ -56,7 +56,7 @@ const fmtYrs = (p: any) => {
         )}
         {data.participants.length > 0 && (
           <tr>
-            <th>Týká se</th>
+            <th>{t.recordsPage.tableConcerns}</th>
             <td>
               {data.participants.map((p: any, i: number) => (
                 <>
@@ -76,7 +76,7 @@ const fmtYrs = (p: any) => {
     <p style="margin-top:1rem">
       <a href={r.has_full ? `/zdroje/${r.id}.jpg` : `/img/${r.id}.jpg`} target="_blank" rel="noopener">
         <span class="hl-wrap" style="border:1px solid var(--line);border-radius:8px">
-          <img src={`/img/${r.id}.jpg`} alt={`Výřez zápisu: ${r.title}`} />
+          <img src={`/img/${r.id}.jpg`} alt={`${t.recordsPage.cropAltPrefix} ${r.title}`} />
           {boxes.map((b: number[]) => (
             <span
               class="hl"
@@ -87,8 +87,8 @@ const fmtYrs = (p: any) => {
       </a>
       <br />
       <span class="small muted">
-        {boxes.length > 0 ? 'Červeně je označené místo, ze kterého čteme. ' : ''}
-        {r.has_full ? 'Kliknutím otevřete výřez v plném rozlišení.' : ''}
+        {boxes.length > 0 ? t.recordsPage.redBoxNote : ''}
+        {r.has_full ? t.recordsPage.fullResNote : ''}
       </span>
     </p>
   )}
@@ -98,18 +98,18 @@ const fmtYrs = (p: any) => {
       <div class="tr-grid">
         {r.orig_text && (
           <div>
-            <h2>Přepis originálu</h2>
+            <h2>{t.record.transcriptionOrig}</h2>
             <p class="tr-orig">{r.orig_text}</p>
           </div>
         )}
         {r.translation_text && (
           <div>
-            <h2>Překlad</h2>
+            <h2>{t.record.transcriptionTrans}</h2>
             <p class="tr-cs">{r.translation_text}</p>
           </div>
         )}
       </div>
-      <p class="small muted">Nejistá čtení jsou označená (?), nečitelná místa […]. Přepis si můžete ověřit na výřezu výše.</p>
+      <p class="small muted">{t.recordsPage.transcriptNote}</p>
     </div>
   )}
 

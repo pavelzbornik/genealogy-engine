@@ -1,24 +1,28 @@
 ---
 import Base from '../layouts/Base.astro';
+import { getProjectConfig } from '../lib/db.ts';
 import { renderFanChartSvg } from '../lib/fanChart.ts';
+import { getDictionary } from '../i18n/index.ts';
 
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
 const { svg: fan, names } = renderFanChartSvg('web');
 ---
-<Base title="Vějíř předků" full>
+<Base title={t.fan.title} full>
   <div class="fan-bar">
-    <strong>Vějíř předků</strong>
+    <strong>{t.fan.title}</strong>
     <form class="fan-search" autocomplete="off">
-      <input list="fan-names" placeholder="Najít předka…" aria-label="Najít předka" />
+      <input list="fan-names" placeholder={t.fan.searchPlaceholder} aria-label={t.fan.searchPlaceholder} />
       <datalist id="fan-names">{names.map((n) => <option value={n} />)}</datalist>
-      <button type="submit">Najít</button>
+      <button type="submit">{t.fan.searchButton}</button>
     </form>
     <span class="fan-btns">
-      <button type="button" data-z="1.5" aria-label="Přiblížit">+</button>
-      <button type="button" data-z="0.667" aria-label="Oddálit">−</button>
-      <button type="button" data-z="0">Celý</button>
+      <button type="button" data-z="1.5" aria-label={t.fan.zoomIn}>+</button>
+      <button type="button" data-z="0.667" aria-label={t.fan.zoomOut}>−</button>
+      <button type="button" data-z="0">{t.fan.reset}</button>
     </span>
-    <span class="small fan-poster">Plakát ke stažení: <a href="/plakat-vejir.svg" download="plakat-vejir.svg">SVG</a></span>
-    <span class="small muted fan-hint">Kolečkem myši přibližujte, tažením posouvejte, klepnutím na jméno otevřete stránku.</span>
+    <span class="small fan-poster">{t.fan.posterLabel} <a href="/plakat-vejir.svg" download="plakat-vejir.svg">SVG</a></span>
+    <span class="small muted fan-hint">{t.fan.hint}</span>
   </div>
   <div class="fan-stage" set:html={fan} />
 

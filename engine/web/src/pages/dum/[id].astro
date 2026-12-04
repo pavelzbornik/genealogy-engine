@@ -2,7 +2,7 @@
 import Base from '../../layouts/Base.astro';
 import HouseMap from '../../components/HouseMap.astro';
 import { getAddressPage, getProjectConfig, listStaticSlugs } from '../../lib/db.ts';
-import { formatIsoDate, getDictionary } from '../../i18n/index.ts';
+import { formatIsoDate, getDictionary, tpl } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
   return listStaticSlugs().addresses.map((id) => ({ params: { id } }));
@@ -16,30 +16,29 @@ if (!data) {
 }
 const a = data.address;
 const PREC: Record<string, string> = {
-  katastr: 'Poloha ověřená na mapě stabilního katastru.',
-  ruian: 'Poloha podle dnešní adresy se stejným číslem, číslování obce ověřené na mapě stabilního katastru.',
-  adresa: 'Poloha podle dnešní adresy se stejným číslem. Jestli se obec mezitím nepřečíslovala, zatím nevíme.',
-  priblizne: 'Poloha je přibližná.',
-  presne: 'Poloha domu.',
-  obec: 'Přesnou polohu domu zatím neznáme, na mapě je střed obce.',
+  katastr: t.houses.precKatastr,
+  ruian: t.houses.precRuian,
+  adresa: t.houses.precAdresa,
+  priblizne: t.houses.precPriblizne,
+  presne: t.houses.precPresne,
+  obec: t.houses.precObec,
 };
 const verified = ['katastr', 'ruian', 'presne'].includes(a.precision);
 const precChip =
   a.precision === 'obec' || !a.precision
-    ? 'poloha jen podle obce'
+    ? t.houses.chipObec
     : a.precision === 'priblizne'
-      ? 'poloha přibližná'
+      ? t.houses.chipApprox
       : a.precision === 'adresa'
-        ? 'poloha podle dnešní adresy'
-        : 'poloha ověřená';
+        ? t.houses.chipAdresa
+        : t.houses.chipVerified;
 const numbers =
   a.history.length > 0
     ? a.history
     : verified && a.house_number
-      ? [{ period: 'na mapě stabilního katastru i dnes', label: `čp. ${a.house_number}` }]
+      ? [{ period: t.houses.chipVerified, label: `#${a.house_number}` }]
       : [];
 
-// Group events by year for legacy-style .hl-axis timeline with clickable source pills
 const yearMap = new Map<string, { year: string; events: any[]; records: Map<string, any> }>();
 for (const ev of data.events) {
   const yk = ev.year != null ? String(ev.year) : '—';
@@ -70,7 +69,7 @@ const mapHouse = {
 ---
 <Base title={a.full_label} description={a.description || a.full_label}>
   <div class="crumbs">
-    <a href="/domy/">Domy</a>
+    <a href="/domy/">{t.nav.houses}</a>
     <span>·</span>
     <a href={a.place_url}>{a.place_name}</a>
   </div>
@@ -82,9 +81,9 @@ const mapHouse = {
 
   <div class="chips">
     {a.kind_label && <span class="chip">{a.kind_label}</span>}
-    {a.settlement && <span class="chip">osada {a.settlement}</span>}
+    {a.settlement && <span class="chip">{t.houses.settlementPrefix} {a.settlement}</span>}
     <span class={`chip ${verified ? 'st-doc' : a.precision === 'obec' || !a.precision ? 'st-unk' : 'st-fam'}`}>{precChip}</span>
-    {data.events.length > 0 && <span class="chip st-doc">doloženo zápisy</span>}
+    {data.events.length > 0 && <span class="chip st-doc">{t.houses.chipDoc}</span>}
   </div>
 
   {a.description && <p class="lead house-lead">{a.description}</p>}
@@ -92,7 +91,7 @@ const mapHouse = {
 
   {numbers.length > 0 && (
     <>
-      <h2>Čísla domu v čase</h2>
+      <h2>{t.address.historyHeading}</h2>
       <ul class="numbers">
         {numbers.map((h: any) => (
           <li><b>{h.label}</b> <span class="muted">({h.period})</span></li>
@@ -103,7 +102,7 @@ const mapHouse = {
 
   {timeline.length > 0 && (
     <>
-      <h2>Časová osa</h2>
+      <h2>{t.address.timelineHeading}</h2>
       <ol class="hl-axis">
         {timeline.map((grp) => (
           <li>
@@ -149,7 +148,7 @@ const mapHouse = {
     </>
   )}
 
-  <h2>Kde dům stojí</h2>
+  <h2>{t.houses.whereStandsHeading}</h2>
   {a.lat != null && a.lon != null && (
     <HouseMap houses={[mapHouse]} height="320px" zoom={!a.precision || a.precision === 'obec' ? 13 : 17} />
   )}
@@ -158,12 +157,12 @@ const mapHouse = {
   {a.village_map && (
     <figure class="oldmap">
       <a href={`/zdroje/${a.village_map.img}.jpg`} target="_blank" rel="noopener">
-        <img src={`/img/${a.village_map.img}.jpg`} alt={`Stará mapa obce ${a.place_name}`} loading="lazy" />
+        <img src={`/img/${a.village_map.img}.jpg`} alt={`${t.houses.oldMapAlt} ${a.place_name}`} loading="lazy" />
       </a>
       <figcaption class="small muted">
         {a.village_map.popis}{' '}
-        {a.village_map.dum ?? (a.house_number ? `Číslo domu ${a.house_number} hledejte červeně.` : '')}{' '}
-        Kliknutím mapa v plném rozlišení.
+        {a.village_map.dum ?? (a.house_number ? tpl(t.houses.oldMapNumberHint, { num: a.house_number }) : '')}{' '}
+        {t.houses.oldMapClick}
       </figcaption>
     </figure>
   )}
@@ -173,13 +172,13 @@ const mapHouse = {
       <a href={`/zdroje/${pic.img}.jpg`} target="_blank" rel="noopener">
         <img src={`/img/${pic.img}.jpg`} alt={pic.alt ?? `${a.full_label}: ${pic.popis ?? ''}`} loading="lazy" />
       </a>
-      <figcaption class="small muted">{pic.popis} Kliknutím obrázek v plném rozlišení.</figcaption>
+      <figcaption class="small muted">{pic.popis} {t.houses.imgClick}</figcaption>
     </figure>
   ))}
 
   {data.residents.length > 0 && (
     <>
-      <h2>Kdo tu žil</h2>
+      <h2>{t.houses.whoLivedHeading}</h2>
       <div class="ppl">
         {data.residents.map((p: any) => (
           <a class="ppl-card" href={p.profile_url}>
@@ -189,13 +188,13 @@ const mapHouse = {
           </a>
         ))}
       </div>
-      <p class="small muted">Podle údajů u osob (narození, sňatek, úmrtí, povolání v domě). Kmotři a porodní báby ze zápisů, kteří tu nebydleli, v seznamu nejsou.</p>
+      <p class="small muted">{t.houses.whoLivedNote}</p>
     </>
   )}
 
   {data.otherAddresses.length > 0 && (
     <p class="small" style="margin-top:1.5rem">
-      Další domy v obci <a href={a.place_url}>{a.place_name}</a>:{' '}
+      {t.houses.otherInPlace} <a href={a.place_url}>{a.place_name}</a>:{' '}
       {data.otherAddresses.map((o: any, i: number) => (
         <>{i > 0 && ', '}<a href={o.url}>{o.label}</a></>
       ))}

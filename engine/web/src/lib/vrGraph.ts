@@ -3,8 +3,59 @@
  * (matching the exact schema consumed by legacy web/src/pages/velka-rodina.astro & vrTree.ts).
  */
 import { withDb, getProjectConfig } from './db.ts';
+import { formatIsoDate, getDictionary, type Locale } from '../i18n/index.ts';
 
-function bloodLabel(a: number, b: number, male: boolean): string {
+function bloodLabel(a: number, b: number, male: boolean, locale: Locale): string {
+  if (locale === 'fr') {
+    if (a === 0 && b === 0) return 'personne racine';
+    if (a === 0) {
+      if (b === 1) return male ? 'fils' : 'fille';
+      if (b === 2) return male ? 'petit-fils' : 'petite-fille';
+      if (b === 3) return male ? 'arrière-petit-fils' : 'arrière-petite-fille';
+      return male ? `descendant (gén. ${b})` : `descendante (gén. ${b})`;
+    }
+    if (b === 0) {
+      if (a === 1) return male ? 'père' : 'mère';
+      if (a === 2) return male ? 'grand-père' : 'grand-mère';
+      if (a === 3) return male ? 'arrière-grand-père' : 'arrière-grand-mère';
+      return `ancêtre (gén. ${a})`;
+    }
+    if (a === 1 && b === 1) return male ? 'frère' : 'sœur';
+    if (a === 1) {
+      if (b === 2) return male ? 'neveu' : 'nièce';
+      if (b === 3) return male ? 'petit-neveu' : 'petite-nièce';
+      return male ? 'descendant de fratrie' : 'descendante de fratrie';
+    }
+    if (b === 1) {
+      if (a === 2) return male ? 'oncle' : 'tante';
+      if (a === 3) return male ? 'grand-oncle' : 'grand-tante';
+      return `${male ? 'frère' : 'sœur'} d’un ancêtre (gén. ${a - 1})`;
+    }
+    const word = male ? 'cousin' : 'cousine';
+    const deg = Math.min(a, b) - 1;
+    if (a === b) return deg === 1 ? `${word} germain${male ? '' : 'e'}` : `${word} au ${deg}e degré`;
+    return `${word} (gén. ${a > b ? '+' : '-'}${Math.abs(a - b)})`;
+  }
+  if (locale === 'en') {
+    if (a === 0 && b === 0) return 'root person';
+    if (a === 0) {
+      if (b === 1) return male ? 'son' : 'daughter';
+      if (b === 2) return male ? 'grandson' : 'granddaughter';
+      return `descendant (gen. ${b})`;
+    }
+    if (b === 0) {
+      if (a === 1) return male ? 'father' : 'mother';
+      if (a === 2) return male ? 'grandfather' : 'grandmother';
+      if (a === 3) return male ? 'great-grandfather' : 'great-grandmother';
+      return `ancestor (gen. ${a})`;
+    }
+    if (a === 1 && b === 1) return male ? 'brother' : 'sister';
+    if (a === 1) return b === 2 ? (male ? 'nephew' : 'niece') : 'sibling descendant';
+    if (b === 1) return a === 2 ? (male ? 'uncle' : 'aunt') : a === 3 ? (male ? 'great-uncle' : 'great-aunt') : 'ancestor sibling';
+    const deg = Math.min(a, b) - 1;
+    const rem = Math.abs(a - b);
+    return rem === 0 ? `${deg === 1 ? '1st' : `${deg}th`} cousin` : `cousin (${rem}× removed)`;
+  }
   const pra = (n: number) => 'pra'.repeat(Math.max(0, n));
   if (a === 0 && b === 0) return 'výchozí osoba rodokmenu';
   if (a === 0) {
@@ -41,22 +92,12 @@ function bloodLabel(a: number, b: number, male: boolean): string {
   return label;
 }
 
-function fmtIsoDate(iso: string | null | undefined, orig: string | null | undefined): string {
-  if (iso && /^\d{4}-\d{2}-\d{2}$/.test(iso)) {
-    const [y, m, d] = iso.split('-').map(Number);
-    return `${d}. ${m}. ${y}`;
-  }
-  if (iso && /^\d{4}-\d{2}$/.test(iso)) {
-    const [y, m] = iso.split('-').map(Number);
-    return `${m}/${y}`;
-  }
-  if (orig && orig.trim()) return orig.trim();
-  if (iso) return iso;
-  return '';
-}
-
 export function buildFullFamilyGraph(dbPath?: string) {
   const cfg = getProjectConfig(dbPath);
+  const t = getDictionary(cfg.locale);
+  const locale = t.locale;
+  const fmtIsoDate = (iso: string | null | undefined, orig: string | null | undefined): string =>
+    formatIsoDate(iso, locale, orig || undefined);
   return withDb((db) => {
     const rootId = cfg.root_person_id || 'I1';
     const personRows = db.prepare(`
@@ -220,17 +261,30 @@ export function buildFullFamilyGraph(dbPath?: string) {
       let via: string | null = null;
       if (binfo) {
         const [a, b, anc] = binfo;
-        rel = bloodLabel(a, b, male);
+        rel = bloodLabel(a, b, male, locale);
         if (a >= 1 && b >= 1) via = anc;
       } else {
         for (const sp of spousesMap.get(id) ?? []) {
           if (blood.has(sp.id)) {
             const spName = String(rowMap.get(sp.id)?.full_name || '');
-            rel = `${male ? 'manžel' : 'manželka'}: ${spName}`;
+            const spLbl =
+              locale === 'fr'
+                ? male ? 'époux' : 'épouse'
+                : locale === 'en'
+                  ? male ? 'husband' : 'wife'
+                  : male ? 'manžel' : 'manželka';
+            rel = `${spLbl}: ${spName}`;
             break;
           }
         }
-        if (!rel) rel = male ? 'příbuzný přes sňatek' : 'příbuzná přes sňatek';
+        if (!rel) {
+          rel =
+            locale === 'fr'
+              ? 'parent par alliance'
+              : locale === 'en'
+                ? 'relative by marriage'
+                : male ? 'příbuzný přes sňatek' : 'příbuzná přes sňatek';
+        }
       }
 
       const rawSt = String(r.derived_status || 'strom');

@@ -15,7 +15,7 @@ if (!data) {
   return new Response('Family not found', { status: 404 });
 }
 
-const title = [data.father?.full_name, data.mother?.full_name].filter(Boolean).join(' a ') || 'Rodina';
+const title = [data.father?.full_name, data.mother?.full_name].filter(Boolean).join(` ${t.common.and} `) || t.family.fallbackTitle;
 const fmtYrs = (p: any) => {
   if (!p) return '';
   if (p.birth_year && p.death_year) return `${p.birth_year}–${p.death_year}`;
@@ -26,7 +26,7 @@ const fmtYrs = (p: any) => {
 ---
 <Base title={title}>
   <div class="crumbs">
-    <a href="/velka-rodina/">Velká rodina</a>
+    <a href="/velka-rodina/">{t.nav.mainFamily}</a>
     <span>→</span>
     <span>{title}</span>
   </div>
@@ -35,7 +35,7 @@ const fmtYrs = (p: any) => {
 
   <div class="grid2">
     <div class="card">
-      <h3>Otec</h3>
+      <h3>{t.person.father}</h3>
       {data.father ? (
         <p style="margin:0">
           <a href={data.father.profile_url}><b>{data.father.full_name}</b></a>
@@ -44,12 +44,12 @@ const fmtYrs = (p: any) => {
           <span class={`chip st-${data.father.status}`} style="margin-top:0.35rem">{t.status[data.father.status] ?? data.father.status}</span>
         </p>
       ) : (
-        <p class="muted" style="margin:0">neuveden / neznámý</p>
+        <p class="muted" style="margin:0">{t.family.fatherUnknown}</p>
       )}
     </div>
 
     <div class="card">
-      <h3>Matka</h3>
+      <h3>{t.person.mother}</h3>
       {data.mother ? (
         <p style="margin:0">
           <a href={data.mother.profile_url}><b>{data.mother.full_name}</b></a>
@@ -58,14 +58,14 @@ const fmtYrs = (p: any) => {
           <span class={`chip st-${data.mother.status}`} style="margin-top:0.35rem">{t.status[data.mother.status] ?? data.mother.status}</span>
         </p>
       ) : (
-        <p class="muted" style="margin:0">neznámá</p>
+        <p class="muted" style="margin:0">{t.family.motherUnknown}</p>
       )}
     </div>
   </div>
 
   {data.marriages.length > 0 && (
     <section>
-      <h2>Sňatek</h2>
+      <h2>{t.family.marriageHeading}</h2>
       <ul style="padding-left:1.2rem">
         {data.marriages.map((m: any) => (
           <li>
@@ -79,9 +79,9 @@ const fmtYrs = (p: any) => {
   )}
 
   <section>
-    <h2>Děti ({data.children.length})</h2>
+    <h2>{t.family.childrenHeading} ({data.children.length})</h2>
     {data.children.length === 0 ? (
-      <p class="muted">Žádné evidované děti.</p>
+      <p class="muted">{t.family.noChildren}</p>
     ) : (
       <div class="recs">
         {data.children.map((ch: any) => (
