@@ -22,6 +22,16 @@ const fmtYrs = (p: any) => {
   if (p.death_year) return `† ${p.death_year}`;
   return '';
 };
+const fmtAge = (ageText: string | null | undefined) => {
+  const s = String(ageText || '').trim();
+  if (!s) return '';
+  if (/^\d+$/.test(s)) {
+    if (t.locale === 'fr') return `${s} ans`;
+    if (t.locale === 'en') return `age ${s}`;
+    return `${s} let`;
+  }
+  return s;
+};
 ---
 <Base title={r.title}>
   <p class="crumbs">
@@ -126,7 +136,22 @@ const fmtYrs = (p: any) => {
               {ev.place_name && <span>{ev.place_name}</span>}
               {ev.address_url && ev.address_label && <a href={ev.address_url}>{ev.address_label}</a>}
             </div>
-            {ev.detail && <div class="small muted">{ev.detail}</div>}
+            {(ev.occupation || ev.detail) && (
+              <div class="small muted">{[ev.occupation, ev.detail].filter(Boolean).join(' · ')}</div>
+            )}
+            {ev.participants?.length > 0 && (
+              <ul class="small" style="margin:0.3rem 0 0;padding-left:1.1rem">
+                {ev.participants.map((pt: any) => (
+                  <li>
+                    <span class="chip" style="font-size:0.75rem;padding:0.04rem 0.4rem">{t.roles[pt.role] ?? pt.role}</span>{' '}
+                    <a href={pt.profile_url}>{pt.full_name}</a>
+                    {(pt.occupation || pt.age_text) && (
+                      <span class="muted"> ({[pt.occupation, fmtAge(pt.age_text)].filter(Boolean).join(', ')})</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
           </li>
         ))}
       </ol>

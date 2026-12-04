@@ -37,7 +37,12 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   python -I -X utf8 -m engine record apply pracovni/bundle.json
   ```
 - Evidence confidence hierarchy: `doc` (read directly on scan) > `prob` (strong inference) > `fam` (family testimony) > `mh` (unverified external tree).
-- Every archival record read on a scan MUST include structured `events`, `participants`, `place_id`, and `address_id` (when a house/street appears in text).
+- **Maximum structured extraction on every primary scan** — never leave facts trapped only in prose `transcription`/`summary`:
+  - **Every named participant** in `events[].participants[]`: principal, `father`, `mother`, `groom`, `bride`, `spouse`, **`witness`**, **`godparent`**, **`midwife`**, **`officiant`** (priest/mayor), and **`mentioned`** (declarant, named relative). Add unknown witnesses/declarants as standalone `new_persons` (outside the main component unless kinship is stated) so every name, occupation, and witness link is indexed.
+  - **Occupations and ages** on EVERY participant where stated: populate `occupation` (exact historical term, e.g. `cultivateur`, `propriétaire`, `ménagère`, `gendarme`, `sedlák`, `domkář`) and `age_text` (e.g. `"35"`). For prominent or dated professions/posts, also add a structured `occupation` event (or keep `occupation` on the vital/census/residence event).
+  - **Residences, houses, and hamlets:** always set `place_id` and `address_id` (or explicit `address_unresolved` if a hamlet/house is not yet registered). Whenever a participant's domicile differs from the event place (or specifies a hamlet/house), record a structured `residence` event with `place_id`/`address_id`/`detail`.
+  - **Marginal notes & secondary facts:** extract every marginal marriage, divorce, legitimation, or death note as its own structured event (`marriage`, `death`, `legitimation`) with `date_mismatch_note`.
+  - **Time of day, literacy/signatures, and spelling variants:** record birth/declaration time and who signed vs could not sign in `events[].detail`, and capture surname/given-name spellings that differ from the tree in `name_variants`.
 - **Publish the archival scan for every transcribed record** so the web UI renders the scan thumbnail and full-resolution viewer:
   ```bash
   python -I -X utf8 -m engine record media <scan.jpg> <record_id> [x0,y0,x1,y1] [--contrast]

@@ -28,7 +28,14 @@ Inspect an IIIF Presentation 2.0/3.0 manifest, generate a `data/volumes.json` en
 python -I -X utf8 -m engine fr iiif "<manifest_url>" --volume-id ad69_lyon_n_1850
 python -I -X utf8 -m engine fr iiif "<manifest_url>" --out pracovni/scans/ad69_lyon_n_1850 --start 1 --end 5 --delay 3.0
 ```
-Downloaded canvases in `pracovni/scans/` are a local working cache only (not served by the web). Whenever you transcribe an act and save it via `record apply`, publish its scan into `zdroje/<record_id>.jpg` and `vyrezy/<record_id>.jpg` (tracked by Git LFS) so the record page displays the archival image:
+Downloaded canvases in `pracovni/scans/` are a local working cache only (not served by the web). Whenever you transcribe an act and save it via `record apply`:
+1. **Extract every structured detail from the French civil act (*acte d'état civil*):**
+   - **Professions & ages** (`occupation`, `age_text`) for parents, spouses, declarant, and witnesses (`cultivateur`, `propriétaire`, `ménagère`, `charron`, `maréchal ferrant`, `gendarme`, etc.).
+   - **All participants:** `principal`, `father`, `mother`, `witness` (both *témoins*), `officiant` (*maire / adjoint*), and `mentioned` (declarant if not the father, e.g. uncle or midwife), creating standalone `new_persons` when not yet in the tree.
+   - **Domiciles & hamlets (*hameaux / lieux-dits*):** emit `residence` events when domicile differs from the commune or names a hamlet (*hameau de la Combe*, *lieu-dit du Moulin*), and note literacy/signatures (*signe / déclare ne pas savoir signer*) and birth/declaration hours in `detail`.
+   - **Marginal notes (*mentions marginales*):** always extract marginal marriages, divorces, legitimations, and deaths as separate structured events (`date_mismatch_note` citing the marginal note).
+   - **Name variants:** record acts' exact surname spellings (e.g. simple vs compound *dit*-names) in `name_variants`.
+2. **Publish its scan** into `zdroje/<record_id>.jpg` and `vyrezy/<record_id>.jpg` (tracked by Git LFS) so the record page displays the archival image:
 ```bash
 python -I -X utf8 -m engine record media pracovni/scans/<dir>/<scan.jpg> <record_id> [x0,y0,x1,y1]
 ```

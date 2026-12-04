@@ -8,6 +8,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { getDictionary } from '../i18n/index.ts';
 
 export interface ProjectConfig {
   schema_version: number;
@@ -271,7 +272,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     const evRows = db.prepare(`
       SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision,
              e.orig_calendar, e.orig_date, e.place_id, e.address_id, e.occupation, e.detail, e.conflict_note,
-             ep.role, ep.occupation AS role_occupation,
+             ep.role, ep.occupation AS role_occupation, ep.age_text AS role_age,
              pl.name AS place_name, pl.lat AS place_lat, pl.lon AS place_lon,
              ad.label AS address_label, ad.house_number AS address_number
       FROM event_participants ep
@@ -316,10 +317,28 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       address_id: e.address_id ? String(e.address_id) : null,
       address_label: e.address_label ? String(e.address_label) : null,
       occupation: e.role_occupation || e.occupation || null,
+      age_text: e.role_age ? String(e.role_age) : null,
       detail: String(e.detail || ''),
       conflict_note: String(e.conflict_note || ''),
       evidence: evEvidenceMap.get(String(e.id)) ?? [],
     }));
+
+    // Deduplicated occupations across both explicit `occupation` events and participant roles
+    const occupations: string[] = [];
+    const seenOcc = new Set<string>();
+    const addOcc = (raw: string | null | undefined) => {
+      const val = String(raw || '').trim();
+      if (!val) return;
+      const key = val.toLowerCase();
+      if (seenOcc.has(key)) return;
+      seenOcc.add(key);
+      occupations.push(val);
+    };
+    for (const ev of events) {
+      if (ev.status === 'superseded') continue;
+      if (ev.kind === 'occupation') addOcc(ev.occupation || ev.detail);
+      else if (ev.occupation) addOcc(ev.occupation);
+    }
 
     // Houses / addresses derived strictly from events (100% consistent with house pages!)
     const addressMap = new Map<string, { id: string; label: string; place_id: string | null; place_name: string | null; url: string }>();
@@ -827,6 +846,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       mapPoints,
       documents,
       events,
+      occupations,
       addresses: Array.from(addressMap.values()),
       parents,
       parentProof,
@@ -908,15 +928,16 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
       }
     }
 
+    const tDict = getDictionary(cfg.locale);
     const kindShort: Record<string, string> = {
       birth: '*',
-      baptism: 'křest',
-      marriage: 'sňatek',
+      baptism: (tDict.eventKinds.baptism || 'baptism').toLowerCase(),
+      marriage: (tDict.eventKinds.marriage || 'marriage').toLowerCase(),
       death: '†',
-      burial: 'pohřeb',
-      census: 'sčítání',
-      residence: 'bydliště',
-      occupation: 'povolání',
+      burial: (tDict.eventKinds.burial || 'burial').toLowerCase(),
+      census: (tDict.eventKinds.census || 'census').toLowerCase(),
+      residence: (tDict.eventKinds.residence || 'residence').toLowerCase(),
+      occupation: (tDict.eventKinds.occupation || 'occupation').toLowerCase(),
     };
 
     const eventsMap = new Map<string, any>();
@@ -1178,7 +1199,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
 
     const evRows = db.prepare(`
       SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date,
-             e.place_id, e.address_id, e.detail, ee.confidence,
+             e.place_id, e.address_id, e.occupation, e.detail, ee.confidence,
              pl.name AS place_name, ad.label AS address_label
       FROM event_evidence ee
       JOIN events e ON e.id = ee.event_id
@@ -1187,6 +1208,53 @@ export function getRecordPage(recordId: string, dbPath?: string) {
       WHERE ee.record_id = ?
       ORDER BY COALESCE(e.year, 9999), e.id
     `).all(recordId) as Array<Record<string, any>>;
+
+    const evIdsRec = evRows.map((e) => String(e.id));
+    const evPartMap = new Map<string, Array<{
+      id: string;
+      full_name: string;
+      role: string;
+      occupation: string | null;
+      age_text: string | null;
+      profile_url: string;
+    }>>();
+    if (evIdsRec.length > 0) {
+      const phEv = evIdsRec.map(() => '?').join(',');
+      const epRows = db.prepare(`
+        SELECT ep.event_id, ep.person_id, ep.role, ep.occupation, ep.age_text,
+               p.full_name, p.slug, pc.is_direct_ancestor
+        FROM event_participants ep
+        JOIN persons p ON p.id = ep.person_id
+        LEFT JOIN person_computed pc ON pc.person_id = p.id
+        WHERE ep.event_id IN (${phEv})
+        ORDER BY CASE ep.role
+          WHEN 'principal' THEN 1
+          WHEN 'groom' THEN 2
+          WHEN 'bride' THEN 3
+          WHEN 'father' THEN 4
+          WHEN 'mother' THEN 5
+          WHEN 'spouse' THEN 6
+          WHEN 'godparent' THEN 7
+          WHEN 'witness' THEN 8
+          WHEN 'midwife' THEN 9
+          WHEN 'officiant' THEN 10
+          ELSE 11
+        END, p.full_name
+      `).all(...evIdsRec) as Array<Record<string, any>>;
+      for (const ep of epRows) {
+        const eid = String(ep.event_id);
+        const list = evPartMap.get(eid) ?? [];
+        list.push({
+          id: String(ep.person_id),
+          full_name: String(ep.full_name || ep.person_id),
+          role: String(ep.role || ''),
+          occupation: ep.occupation ? String(ep.occupation) : null,
+          age_text: ep.age_text ? String(ep.age_text) : null,
+          profile_url: personUrl({ id: String(ep.person_id), slug: ep.slug ? String(ep.slug) : null, is_direct_ancestor: ep.is_direct_ancestor }, cfg),
+        });
+        evPartMap.set(eid, list);
+      }
+    }
 
     const partRows = db.prepare(`
       SELECT DISTINCT pr.person_id, pr.role, pr.confidence,
@@ -1237,8 +1305,10 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         address_id: e.address_id ? String(e.address_id) : null,
         address_label: e.address_label ? String(e.address_label) : null,
         address_url: e.address_id ? `${cfg.url_policy.house_prefix}${addressSlug(String(e.address_id))}/` : null,
+        occupation: e.occupation ? String(e.occupation) : null,
         detail: String(e.detail || ''),
         confidence: String(e.confidence || 'unk'),
+        participants: evPartMap.get(String(e.id)) ?? [],
       })),
       participants: partRows.map((p) => ({
         id: String(p.person_id),

@@ -96,6 +96,17 @@ const lifePlaces = (data.mapPoints ?? []).map((pt: any, idx: number) => ({
   years: pt.years?.length ? [Math.min(...pt.years), Math.max(...pt.years)] as [number, number] : null,
 }));
 const godparents: Array<any> = data.godparents ?? [];
+const occupations: string[] = Array.isArray(data.occupations) ? data.occupations : [];
+function fmtAge(ageText: string | null | undefined): string {
+  const s = String(ageText || '').trim();
+  if (!s) return '';
+  if (/^\d+$/.test(s)) {
+    if (t.locale === 'fr') return `${s} ans`;
+    if (t.locale === 'en') return `age ${s}`;
+    return `${s} let`;
+  }
+  return s;
+}
 ---
 <Base title={p.full_name} description={`${p.full_name} ${yearsStr} – ${relLabel}`}>
   <div class="crumbs">
@@ -129,6 +140,9 @@ const godparents: Array<any> = data.godparents ?? [];
       </a>
     )}
     <span class={`chip ${statusCls}`}>{t.status[p.derived_status] ?? p.derived_status}</span>
+    {occupations.slice(0, 3).map((occ: string) => (
+      <span class="chip">{occ}</span>
+    ))}
     {p.is_living && <span class="chip st-fam">{t.person.living}</span>}
     {p.has_conflict && <span class="chip st-hard">{t.person.disputedBadge}</span>}
     {p.familysearch_id && (
@@ -188,8 +202,8 @@ const godparents: Array<any> = data.godparents ?? [];
               </span>
             )}
           </div>
-          {(ev.occupation || ev.detail) && (
-            <div class="small muted">{[ev.occupation, ev.detail].filter(Boolean).join(' · ')}</div>
+          {(ev.occupation || ev.age_text || ev.detail) && (
+            <div class="small muted">{[ev.occupation, fmtAge(ev.age_text), ev.detail].filter(Boolean).join(' · ')}</div>
           )}
           {ev.evidence.some((s: any) => s.record_id) && (
             <div class="small" style="margin-top:0.2rem">

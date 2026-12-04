@@ -92,11 +92,11 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
 
     const linePids = lineAncRows.map((r) => String(r.id));
     const factsByPid = new Map<string, string[]>();
-    const eventsByPid = new Map<string, Array<{ kind: string; year: number | null; place_id: string | null; detail: string }>>();
+    const eventsByPid = new Map<string, Array<{ kind: string; year: number | null; place_id: string | null; occupation: string; detail: string }>>();
     if (linePids.length > 0) {
       const ph = linePids.map(() => '?').join(',');
       const evRows = db.prepare(`
-        SELECT ep.person_id, e.kind, e.year, e.place_id, e.detail
+        SELECT ep.person_id, e.kind, e.year, e.place_id, e.occupation, ep.occupation AS role_occupation, e.detail
         FROM event_participants ep
         JOIN events e ON e.id = ep.event_id
         WHERE ep.person_id IN (${ph}) AND e.status <> 'superseded'
@@ -104,17 +104,22 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       `).all(...linePids) as Array<Record<string, any>>;
       for (const ev of evRows) {
         const pid = String(ev.person_id);
+        const occStr = String(ev.role_occupation || ev.occupation || '').trim();
         const list = eventsByPid.get(pid) ?? [];
         list.push({
           kind: String(ev.kind || ''),
           year: ev.year != null ? Number(ev.year) : null,
           place_id: ev.place_id ? String(ev.place_id) : null,
+          occupation: occStr,
           detail: String(ev.detail || ''),
         });
         eventsByPid.set(pid, list);
-        if (ev.detail && !String(ev.detail).startsWith('legacy_link:')) {
+        const factVal = ev.kind === 'occupation'
+          ? (occStr || String(ev.detail || ''))
+          : (occStr || (ev.detail && !String(ev.detail).startsWith('legacy_link:') ? String(ev.detail) : ''));
+        if (factVal) {
           const fl = factsByPid.get(pid) ?? [];
-          if (fl.length < 3 && !fl.includes(String(ev.detail))) fl.push(String(ev.detail));
+          if (fl.length < 3 && !fl.includes(factVal)) fl.push(factVal);
           factsByPid.set(pid, fl);
         }
       }
@@ -265,7 +270,12 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       const st = String(r.derived_status || 'mh');
       const src = st === 'doc' ? 'doc' : st === 'fam' ? 'fam' : 'mh';
       const bp = r.birth_place_id ? placesById.get(String(r.birth_place_id))?.name || '' : '';
-      const occ = (eventsByPid.get(String(r.id)) ?? []).find((e) => e.kind === 'occupation')?.detail || '';
+      const pidEvs = eventsByPid.get(String(r.id)) ?? [];
+      const occ =
+        pidEvs.find((e) => e.kind === 'occupation')?.occupation ||
+        pidEvs.find((e) => e.kind === 'occupation')?.detail ||
+        pidEvs.find((e) => e.occupation)?.occupation ||
+        '';
       const what = [bp, occ ? occ.split(',')[0] : ''].filter(Boolean).join(' · ');
       const hover: string[] = [];
       for (const he of histEvents) {

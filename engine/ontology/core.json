@@ -38,7 +38,7 @@
     "birth": {
       "category": "vital",
       "required_roles": ["principal"],
-      "allowed_roles": ["principal", "father", "mother", "midwife", "witness", "mentioned"],
+      "allowed_roles": ["principal", "father", "mother", "midwife", "witness", "officiant", "mentioned"],
       "role_cardinality": {"principal": [1, 1], "father": [0, 1], "mother": [0, 1]},
       "requires_place": false,
       "sets_life_bound": "birth"
