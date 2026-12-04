@@ -235,6 +235,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fr_ged.add_argument("--surname", default=None)
     p_fr_ged.add_argument("--tolerance", type=int, default=2)
     p_fr_ged.add_argument("--json", dest="as_json", action="store_true")
+    p_fr_geo = fr_sub.add_parser("geocode", help="Populate GPS coordinates for French places from INSEE codes (geo.api.gouv.fr)")
+    p_fr_geo.add_argument("--dry-run", action="store_true")
 
     # backfill (legacy_backfill -> complete)
     p_bf = sub.add_parser("backfill", help="Inspect or apply deterministic text backfill for legacy_backfill records")
@@ -652,6 +654,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(json.dumps(diff, ensure_ascii=False, indent=2))
             else:
                 print(fr_mod.format_diff_markdown(diff), end="")
+            return 0
+        if args.fr_cmd == "geocode":
+            res = fr_mod.geocode_french_places(root, dry_run=args.dry_run)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
 
     if args.cmd == "backfill":

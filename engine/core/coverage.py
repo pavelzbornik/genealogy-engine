@@ -55,8 +55,9 @@ def _vzdalenost(people):
     return dist
 
 
-def stav(people, zaznamy, snapshot, fary):
+def stav(people, zaznamy, snapshot, fary, census_years_override=None):
     """Řádek na zemřelou osobu Velké rodiny se stavem a kroky, seřazeno: předci, pokrevní, přiženění (podle vzdálenosti)."""
+    census_list = tuple(census_years_override) if census_years_override is not None else SCITANI
     nazvy = {z["klic"]: z.get("nazev", "") for z in zaznamy}
     scitani = {z["klic"]: int(KLIC_SCITANI.search(z["klic"]).group(1)) for z in zaznamy
                if z.get("druh") == "S" and KLIC_SCITANI.search(z["klic"])}
@@ -84,7 +85,7 @@ def stav(people, zaznamy, snapshot, fary):
             if necteno:
                 kroky.append((2, "přečíst na FS: " + ", ".join(necteno) + " (sloučené snapshoty je nemají)"))
         chybi = []
-        for y in SCITANI if by else ():
+        for y in census_list if by else ():
             if not (by <= y and (dy or by + 90) >= y) or y in ctene.get(i, {}):
                 continue
             kde = ""
@@ -399,7 +400,19 @@ def coverage_rows(con, root=None, snapshots=None, legacy_before=None):
     if not paths:
         print(f"Upozornění: žádný FS snapshot neodpovídá {pattern}", file=sys.stderr)
     snapshot = vyber_snapshot(paths)
-    return stav(people, records, snapshot, fary)
+    # Select regional census years from project.json adapters (FR 5-year vs CZ decennial)
+    census_override = None
+    meta_row = con.execute("SELECT value FROM _meta WHERE key = 'project_json'").fetchone()
+    if meta_row and meta_row["value"]:
+        try:
+            proj_meta = json.loads(meta_row["value"])
+            ad = {str(a).lower() for a in (proj_meta.get("adapters") or [])}
+            if "fr" in ad and "cz" not in ad:
+                from ..adapters.fr.tables_decennales import FR_CENSUS_YEARS
+                census_override = FR_CENSUS_YEARS
+        except Exception:
+            pass
+    return stav(people, records, snapshot, fary, census_years_override=census_override)
 
 
 def coverage_history(con):

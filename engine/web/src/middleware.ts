@@ -19,6 +19,23 @@ function serveMedia(dirName: 'vyrezy' | 'zdroje', relPath: string): Response {
   });
 }
 
+const ROUTE_ALIASES: Array<[string, string]> = [
+  // French url_policy prefixes
+  ['/personne/', '/osoba/'],
+  ['/parent/', '/pribuzny/'],
+  ['/maison/', '/dum/'],
+  ['/commune/', '/obec/'],
+  ['/acte/', '/zdroj/'],
+  ['/lignee/', '/rod/'],
+  // English url_policy prefixes
+  ['/person/', '/osoba/'],
+  ['/relative/', '/pribuzny/'],
+  ['/house/', '/dum/'],
+  ['/place/', '/obec/'],
+  ['/record/', '/zdroj/'],
+  ['/lineage/', '/rod/'],
+];
+
 export const onRequest = defineMiddleware((context, next) => {
   const pathname = context.url.pathname;
   if (pathname.startsWith('/img/')) {
@@ -26,6 +43,12 @@ export const onRequest = defineMiddleware((context, next) => {
   }
   if (pathname.startsWith('/zdroje/')) {
     return serveMedia('zdroje', pathname.slice('/zdroje/'.length));
+  }
+  for (const [alias, canonical] of ROUTE_ALIASES) {
+    if (pathname.startsWith(alias)) {
+      const target = canonical + pathname.slice(alias.length) + context.url.search;
+      return context.rewrite(target);
+    }
   }
   return next();
 });

@@ -42,7 +42,13 @@ Generate a polite French request letter/email with automatic legal basis and Rep
 python -I -X utf8 -m engine fr mairie --commune "Lyon" --departement "Rhone (69)" --kind birth --name "Jean Dupont" --date "14 Nivose An VII"
 ```
 
-## 6. Safe Offline Geneanet Comparison (Zero Scraping)
+## 6. Geocoding French Communes (INSEE → GPS)
+Populate latitude/longitude for French places in `data/places.json` from official 5-digit INSEE codes (`geo.api.gouv.fr`):
+```bash
+python -I -X utf8 -m engine fr geocode
+```
+
+## 7. Safe Offline Geneanet Comparison (Zero Scraping)
 Never scrape Geneanet web pages. Instead, ask the user to export a `.ged` file and run the safe read-only diff (protects `doc`-verified local facts):
 ```bash
 python -I -X utf8 -m engine fr geneanet-diff pracovni/geneanet_export.ged --surname Dupont

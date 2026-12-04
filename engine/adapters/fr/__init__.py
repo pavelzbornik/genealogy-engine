@@ -31,6 +31,10 @@ from .geneanet_diff import (
     format_diff_markdown,
     parse_gedcom_file,
 )
+from .geocoder import (
+    geocode_french_places,
+    lookup_commune_coords,
+)
 
 __all__ = [
     "IiifCanvas",
@@ -53,4 +57,6 @@ __all__ = [
     "diff_geneanet_gedcom",
     "format_diff_markdown",
     "parse_gedcom_file",
+    "geocode_french_places",
+    "lookup_commune_coords",
 ]

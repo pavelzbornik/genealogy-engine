@@ -81,35 +81,42 @@ try {
     ['/zapisy/', '<main'],
   ];
 
+  const ancPref = cfg.url_policy?.ancestor_prefix || '/osoba/';
+  const relPref = cfg.url_policy?.relative_prefix || '/pribuzny/';
+  const linePref = cfg.url_policy?.line_prefix || '/rod/';
+  const recPref = cfg.url_policy?.record_prefix || '/zdroj/';
+  const housePref = cfg.url_policy?.house_prefix || '/dum/';
+  const placePref = cfg.url_policy?.place_prefix || '/obec/';
+
   if (slugs.ancestors.length > 0) {
     const aSlug = slugs.ancestors[0];
     const prof = getPersonProfile(aSlug, dbPath);
-    checks.push([`/osoba/${aSlug}/`, prof?.person.full_name || '<h1']);
+    checks.push([`${ancPref}${aSlug}/`, prof?.person.full_name || '<h1']);
     if (prof?.person.surname) {
       checks.push([`/hledat/?q=${encodeURIComponent(prof.person.surname)}`, prof.person.surname]);
     }
   }
   if (slugs.relatives.length > 0) {
-    checks.push([`/pribuzny/${slugs.relatives[0]}/`, '<h1']);
+    checks.push([`${relPref}${slugs.relatives[0]}/`, '<h1']);
   }
   if (familyIds.length > 0) {
     checks.push([`/rodina/${familyIds[0]}/`, '<h1']);
   }
   if (branchPaths.lineages.length > 0) {
-    checks.push([`/rod/${branchPaths.lineages[0]}/`, '<h1']);
+    checks.push([`${linePref}${branchPaths.lineages[0]}/`, '<h1']);
   }
   if (branchPaths.branches.length > 0) {
     const b = branchPaths.branches[0];
-    checks.push([`/rod/${b.slug}/${b.vetev}/`, '<h1']);
+    checks.push([`${linePref}${b.slug}/${b.vetev}/`, '<h1']);
   }
   if (slugs.records.length > 0) {
-    checks.push([`/zdroj/${slugs.records[0]}/`, '<h1']);
+    checks.push([`${recPref}${slugs.records[0]}/`, '<h1']);
   }
   if (slugs.addresses.length > 0) {
-    checks.push([`/dum/${slugs.addresses[0]}/`, '<h1']);
+    checks.push([`${housePref}${slugs.addresses[0]}/`, '<h1']);
   }
   if (slugs.places.length > 0) {
-    checks.push([`/obec/${slugs.places[0]}/`, '<h1']);
+    checks.push([`${placePref}${slugs.places[0]}/`, '<h1']);
   }
 
   for (const [route, expected] of checks) {

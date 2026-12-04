@@ -209,3 +209,46 @@ def test_scaffold_fr_workspace_and_geneanet_diff(tmp_path: Path):
     assert diff["new_candidates"][0]["name"] == "Pierre Dupont"
     md = format_diff_markdown(diff)
     assert "Pierre Dupont" in md
+
+
+def test_fr_geocoder_and_fr_census_coverage(tmp_path: Path):
+    from engine.adapters.fr import geocode_french_places
+    from engine.core.coverage import build_coverage
+    from engine.core.storage import CanonicalStore, write_json_atomic
+
+    ws = tmp_path / "fr_geo"
+    init_workspace(
+        str(ws),
+        project_id="fr-geo",
+        name="Famille Geo",
+        locale="fr",
+        root_name="Jean Martin",
+        root_sex="M",
+        root_birth_year=1884,
+        build_db=False,
+    )
+    store = CanonicalStore(str(ws))
+    write_json_atomic(store.places_path(), {
+        "pl_goncelin": {"id": "pl_goncelin", "name": "Goncelin", "country": "FR", "admin_code": "38181", "lat": None, "lon": None}
+    })
+    sync_db(str(ws), default_db_path(str(ws)), force=True)
+
+    def fake_fetcher(url: str):
+        assert "38181" in url
+        return {"nom": "Goncelin", "codeDepartement": "38", "centre": {"coordinates": [5.9786, 45.3435]}}
+
+    res = geocode_french_places(str(ws), delay_sec=0, fetcher=fake_fetcher)
+    assert res["updated_count"] == 1
+    places = json.loads((ws / "data" / "places.json").read_text(encoding="utf-8"))
+    assert abs(places["pl_goncelin"]["lat"] - 45.3435) < 1e-4
+    assert abs(places["pl_goncelin"]["lon"] - 5.9786) < 1e-4
+
+    # Coverage on FR workspace must use French 5-year census years (1886, 1891, ...), not Czech 1890
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        cov = build_coverage(con, root=str(ws))
+        missing_yrs = [yr for yr, _ in cov["queue"][0]["scitani_chybi"]]
+        assert 1886 in missing_yrs and 1891 in missing_yrs
+        assert 1890 not in missing_yrs
+    finally:
+        con.close()
