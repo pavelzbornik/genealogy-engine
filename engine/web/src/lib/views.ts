@@ -1083,6 +1083,33 @@ export function listAllDocuments(dbPath?: string) {
   }, dbPath);
 }
 
+const gedcomVitalTags = { birth: 'BIRT', baptism: 'CHR', death: 'DEAT', burial: 'BURI' } as const;
+const gedcomMonths = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+type GedcomVital = {
+  person_id: string;
+  kind: keyof typeof gedcomVitalTags;
+  date_iso: string | null;
+  year: number | null;
+  year_end: number | null;
+  precision: string;
+  place: string | null;
+};
+
+function gedcomVitalDate(event: GedcomVital): string {
+  const iso = event.date_iso || String(event.year ?? '');
+  const parts = /^(\d{1,4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(iso);
+  if (!parts) return '';
+  const [, year, month, day] = parts;
+  const monthName = gedcomMonths[Number(month) - 1];
+  const date = [monthName && day ? String(Number(day)) : '', monthName, String(Number(year))].filter(Boolean).join(' ');
+  if (event.precision === 'approx') return `ABT ${date}`;
+  if (event.precision === 'before') return `BEF ${date}`;
+  if (event.precision === 'after') return `AFT ${date}`;
+  if (event.precision === 'range') return event.year_end == null ? '' : `BET ${date} AND ${event.year_end}`;
+  return date;
+}
+
 export function exportGedcom551(dbPath?: string): string {
   return withDb((db) => {
     const cfg = getProjectConfig(dbPath);
@@ -1097,13 +1124,30 @@ export function exportGedcom551(dbPath?: string): string {
     ];
 
     const persons = db.prepare(`
-      SELECT p.id, p.given_name, p.surname, p.full_name, p.sex, p.familysearch_id,
-             pc.is_living, pc.birth_date, pc.birth_year, pc.death_date, pc.death_year
+      SELECT p.id, p.given_name, p.surname, p.sex, p.familysearch_id, pc.is_living
       FROM persons p
       JOIN person_computed pc ON pc.person_id = p.id
       WHERE pc.in_main_component = 1
       ORDER BY p.id
     `).all() as Array<Record<string, any>>;
+
+    const vitals = new Map<string, GedcomVital[]>();
+    const events = db.prepare(`
+      SELECT ep.person_id, e.kind, e.date_iso, e.year, e.year_end, e.precision, pl.name AS place
+      FROM events e
+      JOIN event_participants ep ON ep.event_id = e.id
+      JOIN person_computed pc ON pc.person_id = ep.person_id
+      LEFT JOIN places pl ON pl.id = e.place_id
+      WHERE ep.role = 'principal' AND pc.in_main_component = 1 AND e.status = 'accepted'
+        AND e.kind IN ('birth', 'baptism', 'death', 'burial')
+      ORDER BY CASE e.kind WHEN 'birth' THEN 0 WHEN 'baptism' THEN 1 WHEN 'death' THEN 2 ELSE 3 END,
+               e.year, e.date_iso, e.id
+    `).all() as GedcomVital[];
+    for (const event of events) {
+      const personEvents = vitals.get(event.person_id) ?? [];
+      personEvents.push(event);
+      vitals.set(event.person_id, personEvents);
+    }
 
     const validIds = new Set(persons.map((p) => String(p.id)));
     const famMap = new Map<string, { husb?: string; wife?: string; children: string[] }>();
@@ -1158,13 +1202,19 @@ export function exportGedcom551(dbPath?: string): string {
       lines.push(`0 @${pid}@ INDI`);
       lines.push(`1 NAME ${p.given_name || ''} /${p.surname || ''}/`);
       if (p.sex === 'M' || p.sex === 'F') lines.push(`1 SEX ${p.sex}`);
-      if (p.birth_year) {
-        lines.push('1 BIRT');
-        lines.push(`2 DATE ${living ? p.birth_year : (p.birth_date || p.birth_year)}`);
-      }
-      if (!living && p.death_year) {
-        lines.push('1 DEAT');
-        lines.push(`2 DATE ${p.death_date || p.death_year}`);
+      const personEvents = vitals.get(pid) ?? [];
+      if (living) {
+        const birthYears = personEvents
+          .filter((e) => e.kind === 'birth' && ['exact', 'month', 'year'].includes(e.precision))
+          .flatMap((e) => e.year == null ? [] : [e.year]);
+        if (birthYears.length) lines.push('1 BIRT', `2 DATE ${Math.max(...birthYears)}`);
+      } else {
+        for (const event of personEvents) {
+          lines.push(`1 ${gedcomVitalTags[event.kind]}`);
+          const date = gedcomVitalDate(event);
+          if (date) lines.push(`2 DATE ${date}`);
+          if (event.place) lines.push(`2 PLAC ${event.place.replace(/[\r\n]+/g, ' ')}`);
+        }
       }
       if (!living && p.familysearch_id) {
         lines.push(`1 _FSFTID ${p.familysearch_id}`);

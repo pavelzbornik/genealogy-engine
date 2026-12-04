@@ -18,8 +18,10 @@ from engine.core.calendars import (
     republican_to_gregorian,
 )
 from engine.core.db import connect_db, fts_search, sync_db
+from engine.core.export_gedcom import export_gedcom
 from engine.core.ontology import load_ontology
 from engine.core.reasoner import run_reasoner
+from engine.core.reports import person_report
 from engine.core.storage import CanonicalStore, write_json_atomic
 from engine.core.writer import ValidationError, append_search_log, apply_record_bundle
 from engine.upstream import filter_watched_files, is_watched_path
@@ -302,6 +304,60 @@ def _seed_events(store, events):
               "participants": [{"person_id": pid, "role": role}], "evidence": [{"confidence": "doc"}]}
         for eid, (kind, date, pid, role) in events.items()
     })
+
+
+def test_vital_projection_keeps_rites_separate_after_sync(tmp_path):
+    store = _make_workspace(tmp_path)
+    for pid in ("P1", "P2", "P3", "P4"):
+        store.upsert_sharded_dict(store.person_shard_path(pid), {pid: {"id": pid, "full_name": pid}})
+    events = {
+        "imported_birth": ("birth", "1642", "P1", None, "accepted", "mh"),
+        "parish_baptism": ("baptism", "1643-01-01", "P1", "pl_lille", "accepted", "doc"),
+        "parish_burial": ("burial", "1694-03-20", "P2", "pl_brno", "accepted", "doc"),
+        "old_death": ("death", "1694-03-18", "P2", "pl_lhota", "superseded", "doc"),
+        "disputed_burial": ("burial", "1695-01-01", "P2", None, "disputed", "doc"),
+        "recent_baptism": ("baptism", "2000-01-01", "P3", "pl_lille", "accepted", "doc"),
+        "imported_death": ("death", "1995", "P4", None, "accepted", "mh"),
+        "recent_burial": ("burial", "2000-01-01", "P4", "pl_brno", "accepted", "doc"),
+    }
+    store.upsert_sharded_dict(os.path.join(store.data_dir, "events", "unlinked", "0.json"), {
+        eid: {"id": eid, "kind": kind, "status": status, "date": parse_date(date), "place_id": place,
+              "participants": [{"person_id": pid, "role": "principal"}], "evidence": [{"confidence": conf}]}
+        for eid, (kind, date, pid, place, status, conf) in events.items()
+    })
+    db_path = sync_db(store.root)["db_path"]
+    with connect_db(db_path) as con:
+        # Simulate an unchanged canonical workspace with yesterday's materialized projection.
+        con.execute("UPDATE _meta SET value='1.3.0' WHERE key='schema_version'")
+        con.execute("UPDATE person_computed SET birth_date='1643-01-01', birth_place_id='pl_lille' WHERE person_id='P1'")
+    con.close()
+    assert sync_db(store.root)["full_rebuild"]
+    assert sync_db(store.root)["changed_files"] == 0
+    con = connect_db(db_path, read_only=True)
+    try:
+        birth, = person_report(con, "P1")
+        assert (birth["birth_year"], birth["birth_date"], birth["birth_place_id"]) == (1642, "1642", None)
+        assert {e["kind"]: (e["date_iso"], e["place_id"]) for e in birth["events"]} == {
+            "birth": ("1642", None), "baptism": ("1643-01-01", "pl_lille"),
+        }
+        death, = person_report(con, "P2")
+        assert (death["death_year"], death["death_date"], death["death_place_id"]) == (1694, None, None)
+        assert death["has_conflict"] and not death["is_living"]
+        assert [(e["kind"], e["date_iso"]) for e in death["events"]] == [("burial", "1694-03-20")]
+        assert person_report(con, "P3")[0]["is_living"]
+
+        ged = export_gedcom(con, only_main_component=False, privacy="web", today_year=2026)
+        assert "1 BIRT\n2 DATE 1642\n" in ged
+        assert "1 CHR\n2 DATE 1 JAN 1643\n2 PLAC Lille\n" in ged
+        assert "1 BURI\n2 DATE 20 MAR 1694\n2 PLAC Brno\n" in ged
+        assert "1 DEAT" not in ged.split("0 @IP2@ INDI\n")[1].split("0 @IP3@ INDI\n")[0]
+        assert "1695" not in ged
+        assert "2000" not in ged.split("0 @IP3@ INDI\n")[1].split("0 @IP4@ INDI\n")[0]
+        assert "1 DEAT\n2 DATE 1995\n" in ged
+        private_ged = export_gedcom(con, only_main_component=False, privacy="private", today_year=2026)
+        assert "0 @IP4@ INDI\n1 NAME Chráněná osoba\n" in private_ged
+    finally:
+        con.close()
 
 
 def test_reasoner_prefers_exact_birth_over_bound_and_ignores_approx(tmp_path):
