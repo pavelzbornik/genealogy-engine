@@ -273,8 +273,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision,
              e.orig_calendar, e.orig_date, e.place_id, e.address_id, e.occupation, e.detail, e.conflict_note,
              ep.role, ep.occupation AS role_occupation, ep.age_text AS role_age,
-             pl.name AS place_name, pl.lat AS place_lat, pl.lon AS place_lon,
-             ad.label AS address_label, ad.house_number AS address_number
+             pl.name AS place_name, pl.lat AS place_lat, pl.lon AS place_lon, pl.extra_json AS place_extra_json,
+             ad.label AS address_label, ad.house_number AS address_number, ad.extra_json AS address_extra_json
       FROM event_participants ep
       JOIN events e ON e.id = ep.event_id
       LEFT JOIN places pl ON pl.id = e.place_id
@@ -312,10 +312,12 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       orig_date: String(e.orig_date || ''),
       place_id: e.place_id ? String(e.place_id) : null,
       place_name: e.place_name ? String(e.place_name) : null,
+      place_url: e.place_id ? `${cfg.url_policy.place_prefix}${placeSlug(String(e.place_id), parseJson(e.place_extra_json, {}))}/` : null,
       place_lat: e.place_lat != null ? Number(e.place_lat) : null,
       place_lon: e.place_lon != null ? Number(e.place_lon) : null,
       address_id: e.address_id ? String(e.address_id) : null,
       address_label: e.address_label ? String(e.address_label) : null,
+      address_url: e.address_id ? `${cfg.url_policy.house_prefix}${addressSlug(String(e.address_id), parseJson(e.address_extra_json, {}))}/` : null,
       occupation: e.role_occupation || e.occupation || null,
       age_text: e.role_age ? String(e.role_age) : null,
       detail: String(e.detail || ''),
@@ -349,7 +351,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
           label: [ev.place_name, ev.address_label].filter(Boolean).join(' '),
           place_id: ev.place_id,
           place_name: ev.place_name,
-          url: `${cfg.url_policy.house_prefix}${addressSlug(ev.address_id)}/`,
+          url: ev.address_url || `${cfg.url_policy.house_prefix}${addressSlug(ev.address_id)}/`,
         });
       }
     }
@@ -1200,7 +1202,8 @@ export function getRecordPage(recordId: string, dbPath?: string) {
     const evRows = db.prepare(`
       SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date,
              e.place_id, e.address_id, e.occupation, e.detail, ee.confidence,
-             pl.name AS place_name, ad.label AS address_label
+             pl.name AS place_name, pl.extra_json AS place_extra_json,
+             ad.label AS address_label, ad.extra_json AS address_extra_json
       FROM event_evidence ee
       JOIN events e ON e.id = ee.event_id
       LEFT JOIN places pl ON pl.id = e.place_id
@@ -1304,7 +1307,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         place_name: e.place_name ? String(e.place_name) : null,
         address_id: e.address_id ? String(e.address_id) : null,
         address_label: e.address_label ? String(e.address_label) : null,
-        address_url: e.address_id ? `${cfg.url_policy.house_prefix}${addressSlug(String(e.address_id))}/` : null,
+        address_url: e.address_id ? `${cfg.url_policy.house_prefix}${addressSlug(String(e.address_id), parseJson(e.address_extra_json, {}))}/` : null,
         occupation: e.occupation ? String(e.occupation) : null,
         detail: String(e.detail || ''),
         confidence: String(e.confidence || 'unk'),

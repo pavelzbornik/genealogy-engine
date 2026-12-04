@@ -195,9 +195,9 @@ function fmtAge(ageText: string | null | undefined): string {
             {ev.status === 'disputed' && <span class="chip st-hard">{t.person.disputedBadge}</span>}
             {ev.place_name && (
               <span>
-                {ev.place_id ? <a href={cleanPlaceUrl(ev.place_id)!}>{ev.place_name}</a> : ev.place_name}
+                {ev.place_id ? <a href={ev.place_url || cleanPlaceUrl(ev.place_id)!}>{ev.place_name}</a> : ev.place_name}
                 {ev.address_id && ev.address_label && (
-                  <> (<a href={cleanAddrUrl(ev.address_id)!}>{ev.address_label}</a>)</>
+                  <> (<a href={ev.address_url || cleanAddrUrl(ev.address_id)!}>{ev.address_label}</a>)</>
                 )}
               </span>
             )}
