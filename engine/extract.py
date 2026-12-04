@@ -31,6 +31,7 @@ STANDALONE_TEST_FILES = [
     "tests/test_engine_core.py",
     "tests/test_engine_backfill.py",
     "tests/test_fr_adapters.py",
+    "tests/test_import_gedcom.py",
     "tests/test_skills_sync.py",
 ]
 

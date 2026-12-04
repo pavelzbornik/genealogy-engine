@@ -167,6 +167,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_pkg.add_argument("target_dir", help="Destination directory for standalone repository")
     p_pkg.add_argument("--overwrite", action="store_true")
 
+    # import gedcom
+    p_imp = sub.add_parser("import", help="Import external tree data into a canonical workspace")
+    imp_sub = p_imp.add_subparsers(dest="imp_cmd", required=True)
+    p_imp_ged = imp_sub.add_parser("gedcom", help="Import a GEDCOM 5.5/5.5.1 file into this workspace")
+    p_imp_ged.add_argument("gedcom_path", help="Path to local .ged file")
+    p_imp_ged.add_argument("--root-person", default=None, help="Root person GEDCOM ID or full name (default: auto)")
+    p_imp_ged.add_argument("--confidence", choices=("mh", "fam", "prob"), default="mh")
+    p_imp_ged.add_argument("--no-auto-lineages", action="store_true")
+    p_imp_ged.add_argument("--merge", action="store_true", help="Do not clear existing persons/relationships first")
+
     # coverage (pokryti)
     p_cov = sub.add_parser("coverage", help="Prioritized research worklist over connected family")
     p_cov.add_argument("-n", "--limit", type=int, default=30, help="Max queue rows to return")
@@ -479,6 +489,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "export" and args.exp_cmd == "engine-package":
         from .extract import extract_engine_repo
         res = extract_engine_repo(root, args.target_dir, overwrite=args.overwrite)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "import" and args.imp_cmd == "gedcom":
+        from .core.import_gedcom import import_gedcom_to_workspace
+        res = import_gedcom_to_workspace(
+            args.gedcom_path,
+            root,
+            root_person=args.root_person,
+            confidence=args.confidence,
+            auto_lineages=not args.no_auto_lineages,
+            replace_existing=not args.merge,
+        )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 

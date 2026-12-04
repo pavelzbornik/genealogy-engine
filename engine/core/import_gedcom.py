@@ -1,0 +1,639 @@
+"""Generic GEDCOM 5.5/5.5.1 importer into a canonical genealogy-engine workspace.
+
+Supports Geneanet/GeneWeb, Gramps, Heredis, and MyHeritage exports:
+- Parses INDI, FAM, BIRT, CHR/BAPM, MARR, DEAT (including `1 DEAT Y`), BURI, RESI, OCCU, NOTE (CONC/CONT).
+- Supports French Republican calendar dates (`@#DFRENCH R@`).
+- Parses Geneanet 5-part French `PLAC` strings (`Commune, INSEE, Departement, Region, France`) into canonical `places.json` with `admin_code`.
+- Auto-selects or resolves `--root-person` and can seed `project.json -> lineages` from grandparents/great-grandparents.
+"""
+from __future__ import annotations
+
+import os
+import re
+import unicodedata
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from .calendars import fold_ascii, parse_date
+from .db import connect_db, default_db_path, sync_db
+from .reasoner import run_reasoner
+from .storage import CanonicalStore, read_json, workspace_lock, write_json_atomic
+
+_GED_LINE_RE = re.compile(r"^(\d+)\s+(?:(@[^@]+@)\s+)?([A-Z0-9_]+)(?:\s+(.*))?$")
+_INSEE_RE = re.compile(r"^\d{5}$")
+
+_COUNTRY_MAP = {
+    "france": "FR",
+    "belgique": "BE",
+    "belgium": "BE",
+    "italie": "IT",
+    "italy": "IT",
+    "suisse": "CH",
+    "switzerland": "CH",
+    "allemagne": "DE",
+    "germany": "DE",
+    "autriche": "AT",
+    "austria": "AT",
+    "czech republic": "CZ",
+    "czechia": "CZ",
+    "cesko": "CZ",
+    "republique tcheque": "CZ",
+    "usa": "US",
+    "united states": "US",
+    "etats-unis": "US",
+    "pologne": "PL",
+    "poland": "PL",
+    "espagne": "ES",
+    "spain": "ES",
+}
+
+_LINEAGE_COLORS = [
+    "#EFB45F", "#C86D51", "#6D9DC5", "#7EA172",
+    "#B57BA6", "#D49A6A", "#5B8E7D", "#9B7EBD",
+]
+
+_GED_REP_MONTHS = {
+    "VEND": "Vendemiaire", "BRUM": "Brumaire", "FRIM": "Frimaire",
+    "NIVO": "Nivose", "PLUV": "Pluviose", "VENT": "Ventose",
+    "GERM": "Germinal", "FLOR": "Floreal", "PRAI": "Prairial",
+    "MESS": "Messidor", "THER": "Thermidor", "FRUC": "Fructidor",
+    "COMP": "Complementaire",
+}
+
+
+def _slugify(text: str) -> str:
+    ascii_s = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode("ascii").lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_s).strip("-")
+    return slug or "item"
+
+
+def _normalize_surname(raw: str) -> str:
+    """Title-case ALL-CAPS GEDCOM surnames while preserving mixed-case names and French particles."""
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if s.isupper() and len(s) > 1:
+        particles = {"de", "du", "des", "la", "le", "les", "d'", "l'"}
+        words = []
+        for idx, tok in enumerate(re.split(r"(\s+|-)", s)):
+            if tok in (" ", "-") or not tok.strip():
+                words.append(tok)
+                continue
+            low = tok.lower()
+            if idx > 0 and low in particles:
+                words.append(low)
+            elif "'" in tok:
+                p1, p2 = tok.split("'", 1)
+                words.append((p1.lower() if p1.lower() in ("d", "l") else p1.capitalize()) + "'" + p2.capitalize())
+            else:
+                words.append(low.capitalize())
+        return "".join(words)
+    return s
+
+
+def _split_ged_name(raw: str) -> Tuple[str, str]:
+    text = (raw or "").strip()
+    m = re.search(r"/([^/]*)/", text)
+    if m:
+        surname = _normalize_surname(m.group(1).strip())
+        given = re.sub(r"\s+", " ", (text[:m.start()] + " " + text[m.end():]).strip())
+        return given, surname
+    parts = text.split()
+    if len(parts) >= 2:
+        return " ".join(parts[:-1]), _normalize_surname(parts[-1])
+    return text, ""
+
+
+def _parse_ged_date(raw: str) -> Dict[str, Any]:
+    val = (raw or "").strip()
+    val = re.sub(r"^@#D[^@]+@\s*", "", val).strip()
+    m = re.match(r"^(\d{1,2})\s+([A-Z]{4})\s+(\d{1,2}|[IVX]+)$", val, re.I)
+    if m and m.group(2).upper() in _GED_REP_MONTHS:
+        val = f"{m.group(1)} {_GED_REP_MONTHS[m.group(2).upper()]} an {m.group(3)}"
+    return parse_date(val)
+
+
+def _parse_place(raw_plac: str, places: Dict[str, Dict[str, Any]], default_country: str = "FR") -> Optional[str]:
+    """Parse a GEDCOM PLAC string (including Geneanet 5-part French format) into places dict."""
+    text = (raw_plac or "").strip()
+    if not text:
+        return None
+    parts = [p.strip() for p in text.split(",") if p.strip()]
+    if not parts:
+        return None
+
+    name = parts[0]
+    admin_code: Optional[str] = None
+    country = default_country
+    dept = ""
+    region = ""
+
+    if len(parts) >= 2 and _INSEE_RE.match(parts[1]):
+        admin_code = parts[1]
+        if len(parts) >= 3:
+            dept = parts[2]
+        if len(parts) >= 4:
+            region = parts[3]
+
+    last_folded = fold_ascii(parts[-1])
+    if last_folded in _COUNTRY_MAP:
+        country = _COUNTRY_MAP[last_folded]
+
+    base_slug = _slugify(name)
+    pid = f"pl_{base_slug}"
+    if pid in places and admin_code and places[pid].get("admin_code") and places[pid]["admin_code"] != admin_code:
+        pid = f"pl_{base_slug}-{admin_code}"
+
+    if pid not in places:
+        entry: Dict[str, Any] = {
+            "id": pid,
+            "name": name,
+            "country": country,
+            "lat": None,
+            "lon": None,
+            "aliases": [text] if text != name else [],
+            "jurisdictions": [],
+        }
+        if admin_code:
+            entry["admin_code"] = admin_code
+        if dept:
+            entry["departement"] = dept
+        if region:
+            entry["region"] = region
+        places[pid] = entry
+    else:
+        aliases = list(places[pid].get("aliases") or [])
+        if text != name and text not in aliases:
+            aliases.append(text)
+            places[pid]["aliases"] = aliases
+        if admin_code and not places[pid].get("admin_code"):
+            places[pid]["admin_code"] = admin_code
+    return pid
+
+
+def parse_gedcom(gedcom_path: str) -> Dict[str, Any]:
+    """Parse a full GEDCOM 5.5/5.5.1 file into structured individuals and families."""
+    raw = open(gedcom_path, "rb").read()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("latin-1")
+
+    individuals: Dict[str, Dict[str, Any]] = {}
+    families: Dict[str, Dict[str, Any]] = {}
+    cur_kind: Optional[str] = None
+    cur_obj: Optional[Dict[str, Any]] = None
+    cur_sub: Optional[Dict[str, Any]] = None
+    in_note = False
+
+    for raw_line in text.splitlines():
+        line = raw_line.rstrip("\r\n")
+        if not line.strip():
+            continue
+        m = _GED_LINE_RE.match(line.strip())
+        if not m:
+            continue
+        level = int(m.group(1))
+        xref = (m.group(2) or "").strip("@")
+        tag = m.group(3)
+        val = (m.group(4) or "").strip()
+
+        if level == 0:
+            cur_sub = None
+            in_note = False
+            if tag == "INDI" and xref:
+                cur_kind = "INDI"
+                cur_obj = {
+                    "id": xref,
+                    "given_name": "",
+                    "surname": "",
+                    "sex": "U",
+                    "dead_flag": False,
+                    "events": [],
+                    "occupations": [],
+                    "notes": [],
+                    "famc": [],
+                    "fams": [],
+                }
+                individuals[xref] = cur_obj
+            elif tag == "FAM" and xref:
+                cur_kind = "FAM"
+                cur_obj = {
+                    "id": xref,
+                    "husb": None,
+                    "wife": None,
+                    "children": [],
+                    "events": [],
+                }
+                families[xref] = cur_obj
+            else:
+                cur_kind = None
+                cur_obj = None
+            continue
+
+        if cur_obj is None:
+            continue
+
+        if cur_kind == "INDI":
+            if level == 1:
+                cur_sub = None
+                in_note = False
+                if tag == "NAME" and not cur_obj["given_name"] and not cur_obj["surname"]:
+                    g, s = _split_ged_name(val)
+                    cur_obj["given_name"] = g
+                    cur_obj["surname"] = s
+                elif tag == "SEX" and val in ("M", "F"):
+                    cur_obj["sex"] = val
+                elif tag in ("BIRT", "CHR", "BAPM", "DEAT", "BURI", "RESI"):
+                    kind_map = {
+                        "BIRT": "birth", "CHR": "baptism", "BAPM": "baptism",
+                        "DEAT": "death", "BURI": "burial", "RESI": "residence",
+                    }
+                    if tag in ("DEAT", "BURI"):
+                        cur_obj["dead_flag"] = True
+                    cur_sub = {"kind": kind_map[tag], "date": None, "place": None, "note": ""}
+                    cur_obj["events"].append(cur_sub)
+                elif tag == "OCCU":
+                    cur_sub = {"kind": "occupation", "date": None, "place": None, "detail": val}
+                    if val:
+                        cur_obj["occupations"].append(val)
+                    cur_obj["events"].append(cur_sub)
+                elif tag == "NOTE":
+                    in_note = True
+                    if val:
+                        cur_obj["notes"].append(val)
+                elif tag == "FAMC" and val:
+                    cur_obj["famc"].append(val.strip("@"))
+                elif tag == "FAMS" and val:
+                    cur_obj["fams"].append(val.strip("@"))
+            elif level == 2:
+                if in_note and cur_obj["notes"]:
+                    if tag == "CONT":
+                        cur_obj["notes"][-1] += "\n" + val
+                    elif tag == "CONC":
+                        cur_obj["notes"][-1] += val
+                elif cur_sub is not None:
+                    if tag == "DATE" and val:
+                        cur_sub["date"] = _parse_ged_date(val)
+                    elif tag == "PLAC" and val:
+                        cur_sub["place"] = val
+                    elif tag == "NOTE" and val:
+                        cur_sub["note"] = val
+        elif cur_kind == "FAM":
+            if level == 1:
+                cur_sub = None
+                if tag == "HUSB" and val:
+                    cur_obj["husb"] = val.strip("@")
+                elif tag == "WIFE" and val:
+                    cur_obj["wife"] = val.strip("@")
+                elif tag == "CHIL" and val:
+                    cur_obj["children"].append(val.strip("@"))
+                elif tag in ("MARR", "DIV"):
+                    cur_sub = {"kind": "marriage" if tag == "MARR" else "divorce", "date": None, "place": None}
+                    cur_obj["events"].append(cur_sub)
+            elif level == 2 and cur_sub is not None:
+                if tag == "DATE" and val:
+                    cur_sub["date"] = _parse_ged_date(val)
+                elif tag == "PLAC" and val:
+                    cur_sub["place"] = val
+
+    return {"individuals": individuals, "families": families}
+
+
+def _resolve_root_person(
+    individuals: Dict[str, Dict[str, Any]],
+    families: Dict[str, Dict[str, Any]],
+    root_spec: Optional[str],
+) -> str:
+    if root_spec:
+        clean = root_spec.strip().strip("@")
+        if clean in individuals:
+            return clean
+        # Match by folded full name
+        target = fold_ascii(clean)
+        matches = [
+            pid for pid, p in individuals.items()
+            if fold_ascii(f"{p['given_name']} {p['surname']}".strip()) == target
+        ]
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            raise ValueError(f"Multiple persons match --root-person '{root_spec}': {matches}")
+        raise ValueError(f"Could not find --root-person '{root_spec}' in GEDCOM")
+
+    # Auto-pick leaf individual with maximum number of ancestors
+    parents_of: Dict[str, List[str]] = {}
+    for fam in families.values():
+        pars = [x for x in (fam.get("husb"), fam.get("wife")) if x and x in individuals]
+        for ch in fam.get("children") or []:
+            if ch in individuals:
+                parents_of.setdefault(ch, []).extend(pars)
+
+    def count_anc(pid: str) -> int:
+        seen: Set[str] = set()
+        stack = list(parents_of.get(pid, []))
+        while stack:
+            u = stack.pop()
+            if u in seen:
+                continue
+            seen.add(u)
+            stack.extend(parents_of.get(u, []))
+        return len(seen)
+
+    best_id = next(iter(individuals))
+    best_cnt = -1
+    for pid in individuals:
+        c = count_anc(pid)
+        if c > best_cnt:
+            best_cnt = c
+            best_id = pid
+    return best_id
+
+
+def _build_auto_lineages(con: Any, root_pid: str) -> List[Dict[str, Any]]:
+    """Create colored lineages from great-grandparents (k=8..15) or grandparents (k=4..7)."""
+    rows = con.execute(
+        """
+        SELECT p.id, p.slug, p.surname, pc.primary_kekule
+        FROM persons p
+        JOIN person_computed pc ON pc.person_id = p.id
+        WHERE pc.is_direct_ancestor = 1 AND pc.primary_kekule BETWEEN 4 AND 15
+        ORDER BY pc.primary_kekule
+        """
+    ).fetchall()
+    by_k = {int(r["primary_kekule"]): dict(r) for r in rows}
+    # Prefer 8 great-grandparents if at least 4 exist, else 4 grandparents
+    k_range = range(8, 16) if sum(1 for k in range(8, 16) if k in by_k) >= 4 else range(4, 8)
+    lineages: List[Dict[str, Any]] = []
+    used_slugs: Set[str] = set()
+    for idx, k in enumerate(k_range):
+        if k not in by_k:
+            continue
+        anc = by_k[k]
+        sur = str(anc.get("surname") or anc["id"]).strip()
+        slug = _slugify(sur)
+        if slug in used_slugs:
+            slug = f"{slug}-{k}"
+        used_slugs.add(slug)
+        # Side: paternal if binary representation of k starts with '10', maternal if '11'
+        side = "paternal" if bin(k).startswith("0b10") else "maternal"
+        lineages.append({
+            "slug": slug,
+            "name": sur,
+            "anchor_person_id": str(anc["id"]),
+            "legacy_k": k,
+            "side": side,
+            "color": _LINEAGE_COLORS[idx % len(_LINEAGE_COLORS)],
+            "desc": "",
+            "forms": [sur],
+        })
+    return lineages
+
+
+def import_gedcom_to_workspace(
+    gedcom_path: str,
+    workspace_root: str,
+    *,
+    root_person: Optional[str] = None,
+    confidence: str = "mh",
+    auto_lineages: bool = True,
+    replace_existing: bool = True,
+) -> Dict[str, Any]:
+    """Import a GEDCOM 5.5/5.5.1 file into an initialized genealogy-engine workspace."""
+    parsed = parse_gedcom(gedcom_path)
+    indis = parsed["individuals"]
+    fams = parsed["families"]
+    if not indis:
+        raise ValueError(f"No individuals found in GEDCOM: {gedcom_path}")
+
+    store = CanonicalStore(workspace_root)
+    proj = store.load_project()
+    if not proj:
+        raise FileNotFoundError(f"Missing project.json in {workspace_root} — run `engine init` first.")
+
+    locale = str(proj.get("locale") or "en")
+    default_country = {"fr": "FR", "cs": "CZ"}.get(locale, "US")
+    chosen_root = _resolve_root_person(indis, fams, root_person)
+
+    places = {} if replace_existing else (read_json(store.places_path(), {}) or {})
+    persons_by_shard: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    rels_by_shard: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    events_by_shard: Dict[str, Dict[str, Dict[str, Any]]] = {}
+
+    used_slugs: Set[str] = set()
+    ev_seq = 0
+    rel_count = 0
+
+    for pid, ind in indis.items():
+        by = None
+        for ev in ind["events"]:
+            if ev["kind"] in ("birth", "baptism") and ev.get("date") and ev["date"].get("year"):
+                by = ev["date"]["year"]
+                break
+        full_name = f"{ind['given_name']} {ind['surname']}".strip() or pid
+        base_slug = _slugify(f"{full_name} {by}" if by else full_name)
+        slug = base_slug
+        n = 2
+        while slug in used_slugs:
+            slug = f"{base_slug}-{n}"
+            n += 1
+        used_slugs.add(slug)
+
+        person_obj: Dict[str, Any] = {
+            "id": pid,
+            "slug": slug,
+            "given_name": ind["given_name"],
+            "surname": ind["surname"],
+            "sex": ind["sex"],
+            "legacy_ids": [],
+            "name_variants": [],
+            "external_ids": {},
+            "notes": "\n\n".join(ind["notes"]).strip(),
+        }
+        if ind["dead_flag"]:
+            person_obj["living_override"] = False
+        persons_by_shard.setdefault(store.person_shard_path(pid), {})[pid] = person_obj
+
+        for ev in ind["events"]:
+            has_date = bool(ev.get("date") and (ev["date"].get("year") or ev["date"].get("orig_text")))
+            has_place = bool(ev.get("place"))
+            has_detail = bool(ev.get("detail"))
+            if not (has_date or has_place or has_detail):
+                continue
+            ev_seq += 1
+            ev_id = f"ev_ged_{ev_seq:06d}"
+            place_id = _parse_place(ev.get("place") or "", places, default_country=default_country) if has_place else None
+            date_obj = ev.get("date") or {
+                "iso": None, "year": None, "month": None, "day": None,
+                "precision": "unknown", "orig_calendar": "gregorian", "orig_text": "",
+            }
+            ev_obj: Dict[str, Any] = {
+                "id": ev_id,
+                "kind": ev["kind"],
+                "date": date_obj,
+                "place_id": place_id,
+                "address_id": None,
+                "detail": str(ev.get("detail") or ev.get("note") or "").strip(),
+                "participants": [{"person_id": pid, "role": "principal"}],
+                "evidence": [{"record_id": None, "confidence": confidence, "note": os.path.basename(gedcom_path)}],
+                "status": "accepted",
+            }
+            events_by_shard.setdefault(store.event_shard_path(ev_obj), {})[ev_id] = ev_obj
+
+    seen_rels: Set[str] = set()
+    for fid, fam in fams.items():
+        husb = fam.get("husb") if fam.get("husb") in indis else None
+        wife = fam.get("wife") if fam.get("wife") in indis else None
+        if husb and wife:
+            rid = f"rel_couple_{husb}_{wife}"
+            if rid not in seen_rels:
+                seen_rels.add(rid)
+                rel_count += 1
+                rels_by_shard.setdefault(store.relationship_shard_path(rid), {})[rid] = {
+                    "id": rid,
+                    "kind": "couple",
+                    "from_person_id": husb,
+                    "to_person_id": wife,
+                    "role": "marriage",
+                    "evidence": [{"record_id": None, "confidence": confidence}],
+                    "status": "accepted",
+                }
+        for ch in fam.get("children") or []:
+            if ch not in indis:
+                continue
+            if husb:
+                rid = f"rel_pc_{husb}_{ch}_father"
+                if rid not in seen_rels:
+                    seen_rels.add(rid)
+                    rel_count += 1
+                    rels_by_shard.setdefault(store.relationship_shard_path(rid), {})[rid] = {
+                        "id": rid,
+                        "kind": "parent_child",
+                        "from_person_id": husb,
+                        "to_person_id": ch,
+                        "role": "father",
+                        "evidence": [{"record_id": None, "confidence": confidence}],
+                        "status": "accepted",
+                    }
+            if wife:
+                rid = f"rel_pc_{wife}_{ch}_mother"
+                if rid not in seen_rels:
+                    seen_rels.add(rid)
+                    rel_count += 1
+                    rels_by_shard.setdefault(store.relationship_shard_path(rid), {})[rid] = {
+                        "id": rid,
+                        "kind": "parent_child",
+                        "from_person_id": wife,
+                        "to_person_id": ch,
+                        "role": "mother",
+                        "evidence": [{"record_id": None, "confidence": confidence}],
+                        "status": "accepted",
+                    }
+
+        for ev in fam.get("events") or []:
+            has_date = bool(ev.get("date") and (ev["date"].get("year") or ev["date"].get("orig_text")))
+            has_place = bool(ev.get("place"))
+            if not (has_date or has_place):
+                continue
+            if not (husb and wife):
+                continue
+            ev_seq += 1
+            ev_id = f"ev_ged_{ev_seq:06d}"
+            place_id = _parse_place(ev.get("place") or "", places, default_country=default_country) if has_place else None
+            date_obj = ev.get("date") or {
+                "iso": None, "year": None, "month": None, "day": None,
+                "precision": "unknown", "orig_calendar": "gregorian", "orig_text": "",
+            }
+            participants = (
+                [{"person_id": husb, "role": "groom"}, {"person_id": wife, "role": "bride"}]
+                if ev["kind"] == "marriage"
+                else [{"person_id": husb, "role": "spouse"}, {"person_id": wife, "role": "spouse"}]
+            )
+            ev_obj = {
+                "id": ev_id,
+                "kind": ev["kind"],
+                "date": date_obj,
+                "place_id": place_id,
+                "address_id": None,
+                "detail": "",
+                "participants": participants,
+                "evidence": [{"record_id": None, "confidence": confidence, "note": os.path.basename(gedcom_path)}],
+                "status": "accepted",
+            }
+            events_by_shard.setdefault(store.event_shard_path(ev_obj), {})[ev_id] = ev_obj
+
+    with workspace_lock(workspace_root):
+        if replace_existing:
+            for rel_dir in ("data/persons", "data/relationships", "data/events/unlinked"):
+                abs_dir = os.path.join(workspace_root, *rel_dir.split("/"))
+                if os.path.isdir(abs_dir):
+                    for fn in os.listdir(abs_dir):
+                        if fn.endswith(".json"):
+                            os.unlink(os.path.join(abs_dir, fn))
+
+        for path, shard in persons_by_shard.items():
+            write_json_atomic(path, shard)
+        for path, shard in rels_by_shard.items():
+            write_json_atomic(path, shard)
+        for path, shard in events_by_shard.items():
+            write_json_atomic(path, shard)
+        write_json_atomic(store.places_path(), places)
+
+        proj["root_person_id"] = chosen_root
+        store.save_project(proj)
+
+        db_path = default_db_path(workspace_root)
+        sync_db(workspace_root, db_path=db_path, force=True)
+
+        con = connect_db(db_path, read_only=False)
+        try:
+            if auto_lineages and not proj.get("lineages"):
+                proj["lineages"] = _build_auto_lineages(con, chosen_root)
+                store.save_project(proj)
+        finally:
+            con.close()
+
+        sync_db(workspace_root, db_path=db_path)
+
+        con2 = connect_db(db_path, read_only=False)
+        try:
+            reasoner = run_reasoner(con2, write_results=True, only_main_component=True)
+            stats = dict(
+                con2.execute(
+                    """
+                    SELECT
+                      COUNT(*) AS persons,
+                      SUM(CASE WHEN in_main_component = 1 THEN 1 ELSE 0 END) AS main_component,
+                      SUM(CASE WHEN is_direct_ancestor = 1 THEN 1 ELSE 0 END) AS direct_ancestors,
+                      SUM(CASE WHEN is_living = 1 THEN 1 ELSE 0 END) AS living,
+                      SUM(CASE WHEN est_birth_min IS NOT NULL OR est_birth_max IS NOT NULL THEN 1 ELSE 0 END) AS inferred_windows
+                    FROM person_computed
+                    """
+                ).fetchone()
+            )
+        finally:
+            con2.close()
+
+    return {
+        "gedcom_path": os.path.abspath(gedcom_path),
+        "workspace": os.path.abspath(workspace_root),
+        "root_person_id": chosen_root,
+        "root_name": f"{indis[chosen_root]['given_name']} {indis[chosen_root]['surname']}".strip(),
+        "counts": {
+            "persons": len(indis),
+            "relationships": rel_count,
+            "events": ev_seq,
+            "places": len(places),
+            "lineages": len(proj.get("lineages") or []),
+            "main_component": int(stats["main_component"] or 0),
+            "direct_ancestors": int(stats["direct_ancestors"] or 0),
+            "living": int(stats["living"] or 0),
+            "inferred_windows": int(stats["inferred_windows"] or 0),
+        },
+        "reasoner": {
+            "hard": reasoner["hard_count"],
+            "soft": reasoner["soft_count"],
+            "info": reasoner["info_count"],
+            "hard_sample": reasoner["hard"][:10],
+            "soft_sample": reasoner["soft"][:10],
+        },
+    }
