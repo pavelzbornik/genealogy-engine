@@ -69,11 +69,12 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   ```
 
 ## 4. Verification & End of Session
-1. Run ontological reasoner and link audit:
+1. Run ontological reasoner, link audit and content audit:
    ```bash
    python -I -X utf8 -m engine check --main-only
-   python -I -X utf8 -m engine audit --no-sync --section links
+   python -I -X utf8 -m engine audit --no-sync --section links --section content
    ```
+   A `deep_lineage_without_story` warning means a lineage has five documented generations and no story: offer to draft it (`genealogy-web` skill, Lineage stories). A `sensitive_text` warning needs the user's consent before it stays on the site.
 2. Diff coverage progress:
    ```bash
    python -I -X utf8 -m engine coverage --diff pracovni/cov_start.json
@@ -83,7 +84,8 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
    python -I -X utf8 -m engine export gedcom -o pracovni/tree.ged
    ```
 4. If new primary records were verified, add a short dated discovery entry to `data/news.md` (or `data/novinky.md` for Czech projects) so family readers see what changed.
-5. Stage only your own changed files explicitly (never `git add .`), commit, and push.
+5. Run `python -I -X utf8 -m engine ideas`, check the new suggestions in their records, and write the confirmed ones into `data/curiosities.md` (`data/zajimavosti.md` in Czech workspaces) as described in the `genealogy-web` skill. Tell the user about the best finds as a story, not as a table.
+6. Stage only your own changed files explicitly (never `git add .`), commit, and push.
 
 ## 5. Improving the Engine During Research
 When you work out something that other sessions will need, build it into the engine before you go back to the research. A note in chat or a script in `pracovni/` is lost to the next session. These are the triggers:

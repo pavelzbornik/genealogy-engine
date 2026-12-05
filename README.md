@@ -28,7 +28,10 @@ python -I -X utf8 -m engine --root ./my-family-tree sync
 
 # Run ontological reasoner & link audit
 python -I -X utf8 -m engine --root ./my-family-tree check --main-only
-python -I -X utf8 -m engine --root ./my-family-tree audit --section links
+python -I -X utf8 -m engine --root ./my-family-tree audit --section links --section content
+
+# Suggest highlights (fun facts) from the direct line, to check in the records and write up for the website
+python -I -X utf8 -m engine --root ./my-family-tree ideas
 
 # Export GEDCOM 5.5.1 (with living-person redaction)
 python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
