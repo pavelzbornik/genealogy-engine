@@ -82,7 +82,7 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   ```bash
   python -I -X utf8 -m engine person correct-event <person_id> <event_id> pracovni/changes.json
   ```
-  `changes.json` takes any of `date`, `place_id`, `status` (`accepted`, `disputed`, `superseded`), `conflict_note` and `detail`. `null` removes a note, for example `{"status": "disputed", "conflict_note": "The 1819 death gives the mother as Marie Fabre."}`.
+  `changes.json` takes any of `date`, `place_id`, `status` (`accepted`, `disputed`, `superseded`), `conflict_note` and `detail`. `null` removes a note, for example `{"status": "disputed", "conflict_note": "The 1819 death gives the mother as Marie Fabre."}`. Setting `"status": "accepted"` keeps an existing `conflict_note`; send `"conflict_note": null` with it to drop the note. To clear a record field such as `url` on purpose, set it to `null` in the bundle; leaving it out is refused.
 - Merge duplicate persons safely:
   ```bash
   python -I -X utf8 -m engine person merge <keep_id> <drop_id> --reason "..."

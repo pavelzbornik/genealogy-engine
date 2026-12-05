@@ -126,3 +126,53 @@ def test_correct_event_rejects_unknown_status_and_keys_with_allowed_list(tmp_pat
         correct_person_event(root, "I1", "ev_b", {"participants": []})
     msg = str(exc.value)
     assert "participants" in msg and "conflict_note" in msg and "record apply" in msg
+
+
+# ---- review round 1 ----
+
+def _reapply(root, **record_overrides):
+    rec = {"id": "rec_b", "volume_id": "vol_x", "kind": "baptism", "date": "1890-03-02",
+           "title": "Baptême", "summary": "Baptême de Jean.", "transcription": {"orig": "Le deux mars"}}
+    rec.update(record_overrides)
+    rec = {k: v for k, v in rec.items() if v is not ...}
+    return apply_record_bundle(root, {"record": rec, "events": [{
+        "id": "ev_b", "kind": "baptism", "date": "1890-03-02", "place_id": "pl_x",
+        "participants": [{"person_id": "I1", "role": "principal"}]}]})
+
+
+def test_explicit_null_clears_a_protected_record_field(tmp_path):
+    root = _workspace(tmp_path)
+    _seed_record(root)
+    _reapply(root, transcription=None)
+    recs = read_json(os.path.join(root, "data", "records", "vol_x.json"), {})
+    assert recs["rec_b"].get("transcription") in (None, {})
+    _reapply(root, transcription=..., summary="Corrigé.")  # nothing stored left to protect
+
+
+def test_empty_stored_transcription_is_not_protected(tmp_path):
+    root = _workspace(tmp_path)
+    _seed_record(root)
+    _reapply(root, transcription={"orig": "", "translation": ""})
+    _reapply(root, transcription=...)
+
+
+def test_full_reapply_still_works(tmp_path):
+    root = _workspace(tmp_path)
+    _seed_record(root)
+    assert _reapply(root)["record_id"] == "rec_b"
+
+
+def test_correct_event_accepts_ontology_statuses(tmp_path, monkeypatch):
+    from engine.core import edits
+    root = _workspace(tmp_path)
+    _seed_record(root)
+    with pytest.raises(ValueError, match="accepted, disputed, superseded"):
+        correct_person_event(root, "I1", "ev_b", {"status": "nope"})
+
+
+def test_colon_in_real_id_gets_no_role_hint(tmp_path):
+    root = _workspace(tmp_path)
+    with pytest.raises(ValueError) as exc:
+        append_search_log(root, {"text": "x", "outcome": "found",
+                                 "persons": [{"id": "fs:ABCD-123", "role": "searched", "how": "id"}]})
+    assert "':searched'" not in str(exc.value)

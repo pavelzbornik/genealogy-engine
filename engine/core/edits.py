@@ -4,11 +4,11 @@ import os
 import re
 
 from .db import sync_db
+from .ontology import load_ontology
 from .writer import _normalize_date_field
 from .write_checks import check_changes, refresh_reasoner
 from .storage import CanonicalStore, read_json, workspace_lock, write_json_atomic
 
-EVENT_STATUSES = ("accepted", "disputed", "superseded")
 
 
 def _sync_result(root, db_path, reasoner=False):
@@ -146,8 +146,9 @@ def correct_person_event(root, person_id, event_id, changes, db_path=None):
         raise ValueError("Expected an object with " + ", ".join(allowed)
                          + (f"; cannot change {', '.join(extra)} here. Use `record apply` with the full record "
                             "bundle for participants, evidence or other fields." if extra else ""))
-    if "status" in changes and changes["status"] not in EVENT_STATUSES:
-        raise ValueError(f"Unknown status {changes['status']!r}; use one of: {', '.join(EVENT_STATUSES)}")
+    statuses = load_ontology().core.get("event_statuses") or ["accepted", "disputed", "superseded"]
+    if "status" in changes and changes["status"] not in statuses:
+        raise ValueError(f"Unknown status {changes['status']!r}; use one of: {', '.join(statuses)}")
     for key in ("conflict_note", "detail"):
         if key in changes and changes[key] is not None and not isinstance(changes[key], str):
             raise ValueError(f"{key} must be text, or null to remove it")

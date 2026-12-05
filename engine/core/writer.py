@@ -6,6 +6,7 @@ and 3-tier ontology validation (hard blocks accepted, soft requires exception, i
 from __future__ import annotations
 
 import datetime
+import difflib
 import glob
 import json
 import os
@@ -31,6 +32,16 @@ from .storage import (
 
 # Record fields a bundle may not silently erase when it re-applies an existing record.
 PROTECTED_RECORD_FIELDS = ("title", "summary", "transcription", "url", "scan")
+
+
+def _has_text(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return any(_has_text(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_text(v) for v in value)
+    return value is not None
 
 
 class ValidationError(Exception):
@@ -107,16 +118,20 @@ def validate_record_bundle(
     for ex in bundle.get("exceptions") or []:
         exc_index[(ex["rule_id"], tuple(sorted(ex.get("entity_ids") or [])))] = ex.get("id", "bundle_exc")
 
-    stored = {}
-    for path in glob.glob(os.path.join(store.data_dir, "records", "*.json")):
+    stored: Dict[str, Any] = {}
+    shards = sorted(glob.glob(os.path.join(store.data_dir, "records", "*.json")))
+    own = store.record_shard_path(vol_id) if vol_id else None
+    for path in ([own] if own in shards else []) + [p for p in shards if p != own]:
         stored = (read_json(path, {}) or {}).get(rec_id) or {}
         if stored:
             break
-    dropped = [k for k in PROTECTED_RECORD_FIELDS if stored.get(k) and not rec.get(k)]
+    # A field left out would be erased silently; an explicit null clears it on purpose.
+    dropped = [k for k in PROTECTED_RECORD_FIELDS if _has_text(stored.get(k)) and k not in rec]
     if dropped:
         errors.append({"severity": "hard", "code": "record_fields_dropped",
                        "message": f"Record {rec_id} already exists and this bundle would erase its {', '.join(dropped)}. "
-                                  "A bundle replaces the whole record: copy those fields from the stored record, or "
+                                  "A bundle replaces the whole record: copy those fields from the stored record, set "
+                                  "them to null to clear them on purpose, or "
                                   "change one event with `person correct-event <person_id> <event_id> changes.json`."})
 
     if not vol_id or vol_id not in volumes:
@@ -510,8 +525,9 @@ def append_search_log(root: str, entry: Dict[str, Any], db_path: Optional[str] =
             for person in persons:
                 if not con.execute('SELECT 1 FROM persons WHERE id=?', (person.get('id'),)).fetchone():
                     pid = str(person.get('id'))
-                    hint = (" The text after ':' must be ':searched' or ':mentioned'."
-                            if ":" in pid else "")
+                    suffix = pid.rsplit(":", 1)[1] if ":" in pid else ""
+                    near = difflib.get_close_matches(suffix.lower(), ("searched", "mentioned"), n=1, cutoff=0.6)
+                    hint = " The text after ':' must be ':searched' or ':mentioned'." if near else ""
                     raise ValueError('unknown person ID: ' + pid + hint)
             if con.execute('SELECT 1 FROM search_log WHERE id=?', (row['id'],)).fetchone():
                 raise ValueError('log ID already exists: ' + str(row['id']))
