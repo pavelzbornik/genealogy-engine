@@ -522,6 +522,7 @@ def check_research_and_content(
         seen_names: Set[str] = set()
         lineage_slugs: Set[str] = set()
         lineage_k_by_slug: Dict[str, int] = {}
+        linked_story_slugs: Set[str] = set()
         for lin in lineages:
             slug = str(lin.get("slug") or "").strip()
             name = str(lin.get("name") or "").strip()
@@ -534,6 +535,8 @@ def check_research_and_content(
                 seen_slugs.add(slug)
                 if lin.get("legacy_k"):
                     lineage_k_by_slug[slug] = int(lin["legacy_k"])
+                if str(lin.get("story") or "").strip():
+                    linked_story_slugs.add(slug)
             if name:
                 nf = fold_ascii(name).lower()
                 if nf in seen_names:
@@ -552,10 +555,13 @@ def check_research_and_content(
             for spath, title, body in con.execute("SELECT path, title, body FROM stories ORDER BY path"):
                 sid_s = str(spath)
                 rel = sid_s.replace("\\", "/")
+                # Lineage stories live in data/stories/<slug>.md or data/pribehy/<slug>.md.
+                for prefix in ("data/stories/", "data/pribehy/"):
+                    if rel.startswith(prefix) and rel.endswith(".md"):
+                        story_slugs.add(rel[len(prefix) : -3])
                 if rel.startswith("pribehy/"):
                     rel = rel[len("pribehy/") :]
                 stem = rel[:-3] if rel.endswith(".md") else rel
-                story_slugs.add(stem)
                 if not (title or "").strip() or not (body or "").strip():
                     findings.append(
                         AuditFinding("content", "warning", "story_empty", f"Story missing title or body: {sid_s}", [sid_s])
@@ -583,7 +589,7 @@ def check_research_and_content(
                         )
                     )
 
-        # Deep lineages (>=6 documented ancestor generations) without a lineage story
+        # A lineage with 5+ documented generations is ready for its story (rodokmen-skill's kontrola.py rule)
         if lineage_k_by_slug:
             max_gen_by_k: Dict[int, int] = defaultdict(int)
             for (k_val,) in con.execute(
@@ -599,13 +605,14 @@ def check_research_and_content(
                     if gen > max_gen_by_k[root_k]:
                         max_gen_by_k[root_k] = gen
             for slug, lk in sorted(lineage_k_by_slug.items()):
-                if max_gen_by_k.get(lk, 0) >= 6 and slug not in story_slugs:
+                if max_gen_by_k.get(lk, 0) >= 5 and slug not in story_slugs and slug not in linked_story_slugs:
                     findings.append(
                         AuditFinding(
                             "content",
-                            "info",
+                            "warning",
                             "deep_lineage_without_story",
-                            f"Lineage {slug} reaches generation {max_gen_by_k[lk]} without a story",
+                            f"Lineage {slug} reaches generation {max_gen_by_k[lk]} without a story: draft it in chat "
+                            "for approval (genealogy-web skill, Lineage stories)",
                             [slug],
                         )
                     )

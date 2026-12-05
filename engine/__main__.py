@@ -16,6 +16,7 @@ from .core.merge import merge_person
 from .core.research import add_item, write_event, status as research_status
 from .core.export_gedcom import export_gedcom
 from .core.fs_bridge import export_fs_local_view, fs_id_duplicates
+from .core.ideas import collect_ideas, format_ideas
 from .core.ontology import load_ontology
 from .core.reasoner import run_reasoner
 from .core.storage import CanonicalStore, read_json
@@ -204,6 +205,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_cov.add_argument("--snapshots", default=None, help="Glob for FamilySearch snapshots (relative to workspace root)")
     p_cov.add_argument("operation", nargs="?", choices=["rozdil"], help="Compare against a previous snapshot")
     p_cov.add_argument("snapshot", nargs="?", help="Previous JSON snapshot for rozdil")
+
+    p_ideas = sub.add_parser("ideas", help="Suggest highlights (fun facts) from the direct line to verify and write up")
+    p_ideas.add_argument("--json", action="store_true", help="Print every suggestion as JSON")
 
     # fs-local bridge
     p_fs = sub.add_parser("fs-local", help="FamilySearch canonical local view and duplicate FS ID check")
@@ -671,6 +675,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(format_coverage_markdown({"summary": full_cov["summary"], "queue": filtered}, limit=args.limit), end="")
             else:
                 print(json.dumps(shown, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "ideas":
+        sync_db(root, db_path=db_path)
+        con = connect_db(db_path, read_only=True)
+        try:
+            found = collect_ideas(con, CanonicalStore(root).load_project())
+        finally:
+            con.close()
+        print(json.dumps(found, ensure_ascii=False, indent=2) if args.json else format_ideas(found), end="" if not args.json else "\n")
         return 0
 
     if args.cmd == "fs-local":
