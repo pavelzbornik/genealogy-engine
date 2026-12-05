@@ -22,7 +22,7 @@ MIN_DELAY_SEC = 3.0
 # The T3 preview browser keeps only its 20 most recent downloads; collect after each batch.
 MAX_BATCH = 20
 # AD38 blocked sessions after about 150 views in 20 minutes. Pace by volume as well as by gap,
-# shared by every process on the machine through the slusne state (one IP address).
+# shared by every process on the machine through the brake state (one IP address).
 MAX_VIEWS_PER_HOUR = 60
 BATCH_PAUSE_SEC = 600
 
@@ -113,42 +113,42 @@ def arko_status_js() -> str:
 
 
 def reserve_batch(host: str, count: int, now: Optional[float] = None) -> None:
-    """Book `count` views for a new batch in the machine-wide slusne state, or raise ValueError.
+    """Book `count` views for a new batch in the machine-wide brake state, or raise ValueError.
 
-    Refuses while slusne has the portal stopped, within BATCH_PAUSE_SEC of the previous
+    Refuses while brake has the portal stopped, within BATCH_PAUSE_SEC of the previous
     batch, and when the batch would pass MAX_VIEWS_PER_HOUR in the last hour.
     """
-    from ..common import slusne
+    from ..common import brake
 
-    group, _ = slusne._site_group(host)
+    group, _ = brake._site_group(host)
     if not group:
         return
-    path = slusne._state_path(group)
+    path = brake._state_path(group)
     t = time.time() if now is None else now
-    with slusne._FileLock(path + ".lock"):
-        st = slusne._load(path)
-        stopped = st if st.get("stop", 0) > t else slusne._stop_elsewhere(group, t)   # either state folder
+    with brake._FileLock(path + ".lock"):
+        st = brake._load(path)
+        stopped = st if st.get("stop", 0) > t else brake._stop_elsewhere(group, t)   # either state folder
         if stopped:
-            raise ValueError(f"{group} is stopped until {slusne._fmt_time(stopped['stop'])} ({stopped.get('duvod', '')}); "
+            raise ValueError(f"{group} is stopped until {brake._fmt_time(stopped['stop'])} ({stopped.get('duvod', '')}); "
                              "do other work and tell the user")
         last = st.get("arko_last_batch", 0)
         if t - last < BATCH_PAUSE_SEC:
-            raise ValueError(f"{group}: pause between batches; next batch from {slusne._fmt_time(last + BATCH_PAUSE_SEC)}")
+            raise ValueError(f"{group}: pause between batches; next batch from {brake._fmt_time(last + BATCH_PAUSE_SEC)}")
         recent = [x for x in st.get("arko_views", []) if x > t - 3600]
         if len(recent) + count > MAX_VIEWS_PER_HOUR:
             free_at = sorted(recent)[len(recent) + count - MAX_VIEWS_PER_HOUR - 1] + 3600
             raise ValueError(f"{group}: at most {MAX_VIEWS_PER_HOUR} views per hour; "
-                             f"{count} more views from {slusne._fmt_time(free_at)}")
+                             f"{count} more views from {brake._fmt_time(free_at)}")
         st["arko_views"] = recent + [t] * count
         st["arko_last_batch"] = t
-        slusne._save(path, st)
+        brake._save(path, st)
 
 
 def stop_portal(host: str, reason: str) -> None:
-    """Record a slusne stop for the portal, so every process on the machine halts (raises SystemExit 3)."""
-    from ..common import slusne
+    """Record a brake stop for the portal, so every process on the machine halts (raises SystemExit 3)."""
+    from ..common import brake
 
-    slusne.stop_site(host, reason)
+    brake.stop_site(host, reason)
 
 
 def parse_status_sizes(status: str) -> Dict[int, int]:

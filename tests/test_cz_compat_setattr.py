@@ -13,7 +13,7 @@ if str(ROOT) not in sys.path:
 
 import engine.adapters.cz  # noqa: E402,F401  (puts cz/ and common/ on sys.path)
 
-MODULES = ["ebadatelna", "portafontium", "aron_img", "kramerius7", "folio", "fary"]
+MODULES = ["ebadatelna", "portafontium", "aron_img", "kramerius7", "folio", "parishes"]
 
 
 def load(mod, monkeypatch):
@@ -37,8 +37,8 @@ def test_monkeypatching_a_czech_name_patches_the_english_one(mod, monkeypatch):
 
 
 def test_patching_fary_by_its_old_name_keeps_writes_in_the_temp_dir(tmp_path, monkeypatch):
-    fary = load("fary", monkeypatch)
+    parishes = load("parishes", monkeypatch)
     with pytest.warns(DeprecationWarning):
-        monkeypatch.setattr(fary, "SOUBOR", str(tmp_path / "fary.json"))
-    fary.save_parishes({"Vinice": {"fara": "Hořice"}})
+        monkeypatch.setattr(parishes, "SOUBOR", str(tmp_path / "fary.json"))
+    parishes.save_parishes({"Vinice": {"fara": "Hořice"}})
     assert (tmp_path / "fary.json").exists()

@@ -144,7 +144,7 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
     if op == "record apply":
         return apply_record_bundle(root, step["bundle"], db_path=db_path, allow_homonym=bool(step.get("allow_homonym")))
     if op == "record media":
-        from ..adapters.common.vyrez import save_record_media
+        from ..adapters.common.crop import save_record_media
         if not _record_exists(root, step["record_id"]):
             raise ValueError("Unknown record: " + step["record_id"] + " (apply its bundle in an earlier step)")
         return save_record_media(root, step["src"], step["record_id"], crop=step.get("crop"),

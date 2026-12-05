@@ -143,7 +143,7 @@ When you work out something that other sessions will need, build it into the eng
 Build it this way:
 1. Look for work in progress first. Find the engine repository with `git -C vendor/engine remote get-url origin`, then list its open pull requests and branches (`gh pr list -R <owner>/<repo>`, `git ls-remote --heads origin`). If someone else is already building the same thing, use their branch or add your findings to their pull request. Don't start a second one.
 2. Create a worktree of the engine repository from `origin/main`. Don't edit `vendor/engine` in place, and don't work in a throwaway clone.
-3. Write a failing test, then the code. Send every network request through `engine/adapters/common/slusne.py` and follow robots.txt. When a site refuses scripts (403, 429, a JavaScript or cookie check), record it as browser-only in the tool and the skill. Never work around the refusal.
+3. Write a failing test, then the code. Send every network request through `engine/adapters/common/brake.py` and follow robots.txt. When a site refuses scripts (403, 429, a JavaScript or cookie check), record it as browser-only in the tool and the skill. Never work around the refusal.
 4. In the same change, update the skill that describes the route: the matching `archives-*` guide, or this file for workflow changes.
 5. Run the full test suite, commit with a Conventional Commits message, push, and open a pull request. Put its link in your reply.
 6. Go back to the research. Use your branch for your own work until the pull request merges, and tell the other threads running on the same workspace that it exists.

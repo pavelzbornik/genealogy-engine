@@ -1,7 +1,7 @@
 """Portale Archivi Nazionali (SIAS/SAN) holdings lookup: which series a comune or parish archive keeps, and for which years.
 
 The portal's robots.txt allows all agents. It serves JSON to the same Liferay endpoints its own pages call. The network
-fetchers import the shared brake (`common/slusne.py`), which holds this host to one request every 3 s for all processes.
+fetchers import the shared brake (`common/brake.py`), which holds this host to one request every 3 s for all processes.
 """
 from __future__ import annotations
 
@@ -92,14 +92,14 @@ def access_kind(detail: Optional[Dict[str, str]], digital: bool = False) -> str:
 
 
 def _fetch_json(url: str) -> Dict[str, Any]:
-    from ..common import slusne  # noqa: F401 – import patches http.client with the shared brake
+    from ..common import brake  # noqa: F401 – import patches http.client with the shared brake
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "X-Requested-With": "XMLHttpRequest"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)
 
 
 def _fetch_text(url: str) -> str:
-    from ..common import slusne  # noqa: F401
+    from ..common import brake  # noqa: F401
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.read().decode("utf-8", errors="replace")

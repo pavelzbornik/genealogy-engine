@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Shared cache of archive images. Each image (scan, tile) is downloaded from the archive only once.
 
-The brake in tools/slusne.py fills it: every image downloaded through the brake (tools, custom scripts, helpers) is
+The brake in tools/brake.py fills it: every image downloaded through the brake (tools, custom scripts, helpers) is
 saved by its address and next time comes from disk without a request to the archive. Before saving, the code strips
 only the parts of the address that do not change the content (;jsessionid=, PHPSESSID, cache busters such as
 _=1793... or &1793..., utm_...). Unknown parameters stay, since downloading again is better than returning the wrong
@@ -16,7 +16,7 @@ GENEALOGY_IMAGE_CACHE variable (or the older RODOKMEN_SNIMKY) sets a different f
 any time, and the tools will download the images again.
 
 Usage (from the project root):
-  cache.py status                     -> how much space it takes and how many archive downloads it saved (details: slusne.py status)
+  cache.py status                     -> how much space it takes and how many archive downloads it saved (details: brake.py status)
   cache.py save <file.json> [output.jpg] [--preview preview.jpg]
                                       -> saves a scan from the eBadatelna, FamilySearch or ZA Opava viewer (the result
                                          of the snippet in reference/portaly.md), then deletes the .json file
@@ -30,7 +30,7 @@ Usage (from the project root):
                                          the Chrome (Edge, Brave) cache and saves it; the archive gets no request.
                                          Without --full at half resolution (enough for reading), with --full at full
   --preview preview.jpg               -> also makes a preview 1600 px wide (for reading the page, without the network)
-The Czech aliases stav, uloz, najdi, z-chromu, --nahled and --plne still work for one release.
+The Czech aliases stav, uloz, najdi, z-chromu, --nahled and --plne still work until every known workspace uses the English names.
 
 Only what would otherwise really go to the archive again is counted: for tools behind the brake, every image
 returned from disk; for eBadatelna, each hit through "find" (not crops and previews from ebadatelna.py, which would
@@ -41,7 +41,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 
 def _old_kwargs(**renamed):
-    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
+    """Accept the Czech keyword names of a renamed function until every known workspace has moved on, with a DeprecationWarning."""
     def wrap(fn):
         @functools.wraps(fn)
         def inner(*a, **k):
@@ -124,7 +124,7 @@ def is_complete_file(path):
         return False
 
 
-# --- images by address (saved by the brake in slusne.py) ---------------------------------------------------------
+# --- images by address (saved by the brake in brake.py) ---------------------------------------------------------
 def url_key(url):
     """Key from the address without the parts that do not change the content. Unknown parameters stay."""
     u = urlsplit(url)
@@ -255,19 +255,19 @@ EBAD_WEB = "ebadatelna.soapraha.cz"
 
 
 def _brake():
-    """The brake tools/slusne.py from the same folder (python -I does not add the script folder to the path)."""
+    """The brake tools/brake.py from the same folder (python -I does not add the script folder to the path)."""
     d = os.path.dirname(os.path.abspath(__file__))
     if d not in sys.path:
         sys.path.insert(0, d)
-    import slusne
-    return slusne
+    import slusne as brake   # the brake, imported by its old file name: in a workspace whose tools/slusne.py forwards to the engine, that forwarder stays the brake child processes run (issue #17)
+    return brake
 
 
 def _count(host, size, from_disk=True):
-    """Statistics for slusne.py status (downloaded from the archive / taken from disk). Without the brake nothing is counted."""
+    """Statistics for brake.py status (downloaded from the archive / taken from disk). Without the brake nothing is counted."""
     try:
-        slusne = _brake()
-        slusne.count_image(host, size, from_disk)
+        brake = _brake()
+        brake.count_image(host, size, from_disk)
     except Exception:   # noqa: BLE001 - statistics must not stop the work
         pass
 
@@ -503,8 +503,8 @@ def main(a):
         print(f"{ROOT_DIR}: {n} files, {s / 1024 ** 2:.0f} MB of {LIMIT / 1024 ** 3:g} GB "
               "(over the limit, the least recently used are deleted automatically)")
         try:
-            slusne = _brake()
-            slusne._cache_status(slusne._state_dir())
+            brake = _brake()
+            brake._cache_status(brake._state_dir())
         except Exception:   # noqa: BLE001
             pass
     elif a[0] == "save" and len(a) > 1:
@@ -594,7 +594,7 @@ def main(a):
         sys.exit(__doc__)
 
 
-# --- Czech names kept for one release ------------------------------------------------------------------------------
+# --- Czech names kept until every known workspace uses the English names (issue #17) --
 _DEPRECATED = {
     "KOREN": "ROOT_DIR", "PRIPONY": "EXTENSIONS", "cesta": "cache_path", "pripona": "extension_of",
     "cely": "is_complete", "cely_soubor": "is_complete_file", "klic_url": "url_key", "najdi_url": "find_url",

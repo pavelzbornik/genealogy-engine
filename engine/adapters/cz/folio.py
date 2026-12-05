@@ -17,7 +17,7 @@ import functools, re, sys
 
 
 def _old_kwargs(**renamed):
-    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
+    """Accept the Czech keyword names of a renamed function until every known workspace has moved on, with a DeprecationWarning."""
     def wrap(fn):
         @functools.wraps(fn)
         def inner(*a, **k):

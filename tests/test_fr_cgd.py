@@ -98,8 +98,8 @@ def test_robots_disallow_refuses():
 
 def test_slusne_holds_the_host_to_robots_crawl_delay():
     sys.path.insert(0, str(ROOT / "engine" / "adapters" / "common"))
-    import slusne
-    assert slusne._site_group("caids.geneabank.org")[1][0] >= 10.0
+    import brake
+    assert brake._site_group("caids.geneabank.org")[1][0] >= 10.0
 
 
 class FakeSite:

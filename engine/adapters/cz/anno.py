@@ -3,14 +3,14 @@
 Optionally ANNO_TITLE=<paper code>[,<another>] limits the search to these papers (code = the letters in docId: ANNO_ptb... = ptb).
 --casualties = only the casualty lists 1914-1919: vll (Verlustliste), vlv (alphabetical index), nvv (Nachrichten über Verwundete).
 Usage: anno.py "TEXT QUERY" [yearFrom] [yearTo] [maxpages] [--snip] [--casualties]
-The Czech alias --ztraty still works for one release.
+The Czech alias --ztraty still works until every known workspace uses the English names.
 API: GET https://anno.onb.ac.at/anno-suche/rest/search/complex?text=..&dateFrom=YYYY&dateTo=YYYY&from=1&facets=true
      GET https://anno.onb.ac.at/anno-suche/rest/search/snippet?documentId=<docId>&query=<textQuery>
 """
 import html, os, re, sys, json, time, urllib.parse, urllib.request
 if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # show help instead of crashing
     sys.exit(__doc__.strip())
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 - brake against archive blocking (shared request limit, tools/slusne.py)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne as brake  # noqa: E402 - the brake, imported by its old file name: in a workspace whose tools/slusne.py forwards to the engine, that forwarder stays the brake child processes run (issue #17)
 for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X utf8 (cp1250 cannot encode "→", for example)
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")

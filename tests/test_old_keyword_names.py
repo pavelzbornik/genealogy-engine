@@ -1,6 +1,6 @@
-"""Renamed public adapter functions still accept their Czech keyword names for one release, with a DeprecationWarning.
+"""Renamed public adapter functions still accept their Czech keyword names, with a DeprecationWarning, until every known workspace has moved on.
 
-slusne, cache, zamek and kramerius7 are covered in test_common_english_names.py and test_cz_english_names_c.py.
+brake, cache, json_lock and kramerius7 are covered in test_common_english_names.py and test_cz_english_names_c.py.
 """
 from __future__ import annotations
 
@@ -20,8 +20,8 @@ import engine.adapters.cz  # noqa: E402,F401  (puts cz/ and common/ on sys.path)
 
 # module -> function -> {old keyword: new keyword}
 OLD_KWARGS = {
-    "hlidac_prikazu": {"reason": {"nastroj": "tool", "prikaz": "command"}},
-    "hlidac_site": {"python_code": {"od": "pos"}},
+    "command_guard": {"reason": {"nastroj": "tool", "prikaz": "command"}},
+    "network_guard": {"python_code": {"od": "pos"}},
     "ebadatelna": {
         "fetch_page": {"co": "what"},
         "find_localities": {"nazev": "title", "tagy": "tags"},
@@ -29,7 +29,7 @@ OLD_KWARGS = {
         "save_scan": {"druh": "kind", "volby": "options"},
         "write_volume": {"klic": "key", "zaznam": "record"},
     },
-    "fary": {
+    "parishes": {
         "parse_portal": {"zjisteno": "found_on"},
         "matching_books": {"zaznam": "record", "rok": "year", "druh": "kind"},
         "missing": {"mista": "places", "fary": "parishes"},
@@ -71,14 +71,14 @@ def test_every_old_keyword_maps_to_its_english_name(mod, func, old, new):
 
 
 def test_hlidac_prikazu_reason_with_old_keywords_matches_new():
-    m = importlib.import_module("hlidac_prikazu")
+    m = importlib.import_module("command_guard")
     expected = m.reason(tool="Bash", command="curl https://example.org")
     with pytest.warns(DeprecationWarning):
         assert m.reason(nastroj="Bash", prikaz="curl https://example.org") == expected
 
 
 def test_hlidac_site_python_code_with_old_keyword_matches_new():
-    m = importlib.import_module("hlidac_site")
+    m = importlib.import_module("network_guard")
     cmd = "python -c 'print(1)'"
     expected = m.python_code(cmd, pos=0)
     with pytest.warns(DeprecationWarning):
@@ -86,8 +86,8 @@ def test_hlidac_site_python_code_with_old_keyword_matches_new():
 
 
 def test_hlidac_site_cist_is_a_deprecated_alias_of_read_file():
-    m = importlib.import_module("hlidac_site")
-    with pytest.warns(DeprecationWarning, match=r"hlidac_site\.cist is deprecated, use hlidac_site\.read_file"):
+    m = importlib.import_module("network_guard")
+    with pytest.warns(DeprecationWarning, match=r"network_guard\.cist is deprecated, use network_guard\.read_file"):
         assert m.cist is m.read_file
 
 
@@ -100,7 +100,7 @@ def test_folio_estimate_with_old_keywords_matches_new():
 
 
 def test_fary_missing_with_old_keywords_matches_new():
-    m = importlib.import_module("fary")
+    m = importlib.import_module("parishes")
     places, parishes = {"Horní Lhota": {}, "Dolní Lhota": {}}, {"Horní Lhota": {"fara": "Lhota"}}
     expected = m.missing(places=places, parishes=parishes)
     with pytest.warns(DeprecationWarning):

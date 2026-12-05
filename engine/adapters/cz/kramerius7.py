@@ -8,13 +8,13 @@
   python -I -X utf8 tools/kramerius7.py ocr uuid:...
 
 Every command accepts --library jvk|cdk and --json (also before the subcommand).
-The Czech aliases hledej, titul, polozka, --knihovna, --od, --do, --radku and --jen-volne still work for one release.
+The Czech aliases hledej, titul, polozka, --knihovna, --od, --do, --radku and --jen-volne still work until every known workspace uses the English names.
 The Czech Digital Library (cdk) searches across all participating libraries.
 Several words are searched as a phrase. Without --model, the search command searches page OCR;
 a model other than page searches the title. The title command searches the titles of all models. Years also
 include documents whose dating overlaps the given period. The snippet marks the match [in brackets].
 OCR is downloaded only for a page with accessibility:public. ČDK also checks access for the page.
-Network traffic goes through the shared brake in tools/slusne.py, and a failed query is not repeated.
+Network traffic goes through the shared brake in tools/brake.py, and a failed query is not repeated.
 The API and fields were checked on JVK and ČDK; the client for NK v5 stays in kramerius.py.
 """
 import argparse
@@ -39,7 +39,7 @@ FIELDS = ("pid,model,title.search,root.title,root.pid,date.str,accessibility,"
 
 
 def _renamed_kwargs(**old_to_new):
-    """The old Czech keyword arguments (od=, knihovna=...) still work for one release, with a DeprecationWarning."""
+    """The old Czech keyword arguments (od=, knihovna=...) still work until every known workspace uses the English names, with a DeprecationWarning."""
     def decorate(fn):
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
@@ -163,8 +163,8 @@ def _api(library):
 
 def _fetch(url):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import slusne  # noqa: F401 - shared brake against archive blocking
-    req = urllib.request.Request(url, headers={"User-Agent": slusne.UA, "Accept-Language": "cs"})
+    import slusne as brake  # noqa: F401 - the brake, imported by its old file name: in a workspace whose tools/slusne.py forwards to the engine, that forwarder stays the brake child processes run (issue #17)
+    req = urllib.request.Request(url, headers={"User-Agent": brake.UA, "Accept-Language": "cs"})
     with urllib.request.urlopen(req, timeout=60) as r:
         return r.read().decode("utf-8", errors="replace")
 
