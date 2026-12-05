@@ -228,3 +228,17 @@ def test_handoff_recent_log_sorts_dates_like_report_log(tmp_path):
     finally:
         con.close()
     assert dates == ["2026-11-02", "2026-11-03", "2026-11-04"]
+
+
+def test_family_text_stays_private_after_volume_loss_and_rebuild(tmp_path):
+    store = _workspace(tmp_path)
+    db_path = _apply_interview(store)
+    write_json_atomic(store.volumes_path(), {})
+    sync_db(store.root, db_path=db_path, force=True)
+    assert _record_row(db_path)["orig_text"] == ""
+    con = connect_db(db_path, read_only=True)
+    try:
+        assert con.execute("SELECT orig_text FROM private_record_texts").fetchone()[0] == INTERVIEW
+        assert [h["entity_type"] for h in fts_search(con, "flood")] == ["private_record"]
+    finally:
+        con.close()

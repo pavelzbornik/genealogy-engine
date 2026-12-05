@@ -478,13 +478,11 @@ def _delete_for_file(con: sqlite3.Connection, rel_path: str, kind: str) -> None:
 
 
 def _split_private_records(con: sqlite3.Connection) -> None:
-    """Move the text of records in private family volumes out of `records`, and back when a volume turns public."""
-    private_volumes, published_volumes = set(), set()
-    for vid, portal, extra_json in con.execute("SELECT id, portal, extra_json FROM volumes"):
-        if portal == "family" and not (json.loads(extra_json or "{}").get("extra") or {}).get("public"):
-            private_volumes.add(vid)
-        else:
-            published_volumes.add(vid)
+    """Move the text of records in private family volumes (or with no volume) out of `records`, and back when published."""
+    published_volumes = {
+        vid for vid, portal, extra_json in con.execute("SELECT id, portal, extra_json FROM volumes")
+        if portal != "family" or (json.loads(extra_json or "{}").get("extra") or {}).get("public")
+    }
     for rec_id, volume_id, summary, orig, trans, src in con.execute(
         "SELECT r.id, r.volume_id, p.summary, p.orig_text, p.translation_text, p.source_file "
         "FROM private_record_texts p JOIN records r ON r.id = p.record_id"
@@ -496,13 +494,14 @@ def _split_private_records(con: sqlite3.Connection) -> None:
             con.execute("DELETE FROM private_record_texts WHERE record_id=?", (rec_id,))
             con.execute("UPDATE search_fts SET entity_type='record' WHERE entity_type='private_record' AND entity_id=?",
                         (rec_id,))
-    if not private_volumes:
-        return
-    marks = ",".join("?" * len(private_volumes))
-    for rec_id, summary, orig, trans, src in con.execute(
-        f"SELECT id, summary, orig_text, translation_text, source_file FROM records WHERE volume_id IN ({marks}) "
-        "AND (summary != '' OR orig_text != '' OR translation_text != '')", sorted(private_volumes)
+    # A record whose volume is missing counts as private too, so a deleted family volume never publishes its text,
+    # even after a full rebuild. `record apply` refuses unknown volumes, so ordinary records always have one.
+    for rec_id, volume_id, summary, orig, trans, src in con.execute(
+        "SELECT id, volume_id, summary, orig_text, translation_text, source_file FROM records "
+        "WHERE summary != '' OR orig_text != '' OR translation_text != ''"
     ).fetchall():
+        if volume_id in published_volumes:
+            continue
         con.execute("INSERT OR REPLACE INTO private_record_texts(record_id, summary, orig_text, translation_text, "
                     "source_file) VALUES (?,?,?,?,?)", (rec_id, summary, orig, trans, src))
         con.execute("UPDATE records SET summary='', orig_text='', translation_text='' WHERE id=?", (rec_id,))
