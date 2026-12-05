@@ -103,9 +103,9 @@ def uloz(fary, puvodni=None):
     """Without `puvodni` it overwrites the whole file; with it, it carries over only its own changes (parallel threads, tools/zamek.py)."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import zamek
-    zamek.uprav_json(SOUBOR, zamek.prenes_zmeny(puvodni, fary) if puvodni is not None else
+    zamek.update_json(SOUBOR, zamek.carry_changes(puvodni, fary) if puvodni is not None else
                      lambda d: (d.clear(), d.update(fary)),
-                     serializuj=lambda d: json.dumps(dict(sorted(d.items())), ensure_ascii=False, indent=1) + "\n")
+                     serialize=lambda d: json.dumps(dict(sorted(d.items())), ensure_ascii=False, indent=1) + "\n")
 
 
 def _radek(k):

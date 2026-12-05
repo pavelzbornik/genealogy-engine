@@ -2,13 +2,13 @@
 """Crop a record from a downloaded page scan (from any portal).
 
 Usage:
-  vyrez.py <scan.jpg> <key> [x0,y0,x1,y1] [--kontrast]
+  vyrez.py <scan.jpg> <key> [x0,y0,x1,y1] [--contrast]
       x0..y1 = the record's area as fractions of the page width and height (0..1); without them the whole page is used.
       Saves zdroje/<key>.jpg (full resolution) and vyrezy/<key>.jpg (scaled down to at most 1800 px for the web).
-      --kontrast = faded record: greyscale, whiten the paper and darken the writing (in both zdroje/ and vyrezy/).
+      --contrast = faded record: greyscale, whiten the paper and darken the writing (in both zdroje/ and vyrezy/).
 
 Crop generously: the whole record including the column headers, margin notes and signatures.
-Needs ImageMagick (the `magick` command).
+Needs ImageMagick (the `magick` command). The Czech alias --kontrast still works for one release.
 """
 import glob, os, shutil, subprocess, sys
 for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows without -X utf8 too (cp1250 cannot encode e.g. "→")
@@ -33,7 +33,7 @@ def find_root(start=None):
 ROOT = find_root()
 # Faded scans: the lightest 35 % of pixels (paper) go to white, the darkest 2 % to black. This follows the brightness
 # distribution, so it also works next to dark preprinted lines (a fixed -level would barely change the writing there).
-KONTRAST = ["-colorspace", "Gray", "-contrast-stretch", "2%x35%"]
+CONTRAST_ARGS = ["-colorspace", "Gray", "-contrast-stretch", "2%x35%"]
 
 
 def magick():
@@ -73,24 +73,73 @@ def save_record_media(root, src, key, crop=None, contrast=False):
         ).stdout.split())
         cmd += ["-crop", f"{round((x1 - x0) * w)}x{round((y1 - y0) * h)}+{round(x0 * w)}+{round(y0 * h)}", "+repage"]
     if contrast:
-        cmd += KONTRAST
+        cmd += CONTRAST_ARGS
     subprocess.run(cmd + ["+profile", "!icc,*", "+set", "comment", "-quality", "90", full], check=True)
     subprocess.run([magick_bin, full, "-resize", "1800x1800>", "-quality", "85", small], check=True)
     return {"record_id": key, "full": full, "preview": small, "contrast": bool(contrast), "crop": crop}
 
 
 def main():
-    kontrast = "--kontrast" in sys.argv or "--contrast" in sys.argv
+    use_contrast = "--kontrast" in sys.argv or "--contrast" in sys.argv
     args = [a for a in sys.argv[1:] if a not in ("--kontrast", "--contrast")]
     if len(args) < 2:
         sys.exit(__doc__)
     src, key = args[0], args[1]
     crop = args[2] if len(args) > 2 else None
     try:
-        res = save_record_media(find_root(), src, key, crop=crop, contrast=kontrast)
+        res = save_record_media(find_root(), src, key, crop=crop, contrast=use_contrast)
     except ValueError as exc:
         sys.exit(str(exc))
-    print("saved:", res["full"], "and", res["preview"], "(contrast raised, note it in the transcription)" if kontrast else "")
+    print("saved:", res["full"], "and", res["preview"], "(contrast raised, note it in the transcription)" if use_contrast else "")
+
+
+# --- Czech names kept for one release ------------------------------------------------------------------------------
+_DEPRECATED = {
+    "KONTRAST": "CONTRAST_ARGS",
+}
+
+
+def __getattr__(name):
+    """Old Czech names still resolve, with a DeprecationWarning, so open PRs and workspace scripts keep working."""
+    new = _DEPRECATED.get(name)
+    if new is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import warnings
+    warnings.warn(f"vyrez.{name} is deprecated, use vyrez.{new}", DeprecationWarning, stacklevel=2)
+    return globals()[new]
+
+
+_module_getattr = __getattr__
+_patched = {}   # English value saved when a test sets the old name, restored when it deletes it
+
+
+class _CompatModule(type(sys.modules[__name__])):
+    """Setting an old Czech name (e.g. monkeypatch.setattr in a test) sets the English one, which the code uses."""
+    def __getattr__(self, name):   # a module subclass no longer falls back to the module-level __getattr__
+        return _module_getattr(name)
+
+    def __setattr__(self, name, value):
+        new = _DEPRECATED.get(name)
+        if new is not None:
+            _warn_renamed(name, new)
+            _patched.setdefault(new, vars(self)[new])
+            name = new
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        new = _DEPRECATED.get(name)
+        if new is not None and new in _patched:
+            _warn_renamed(name, new)
+            return super().__setattr__(new, _patched.pop(new))
+        super().__delattr__(name)
+
+
+def _warn_renamed(old, new):
+    import warnings
+    warnings.warn(f"vyrez.{old} is deprecated, use vyrez.{new}", DeprecationWarning, stacklevel=3)
+
+
+sys.modules[__name__].__class__ = _CompatModule
 
 
 if __name__ == "__main__":

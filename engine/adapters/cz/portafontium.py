@@ -164,8 +164,8 @@ def snimek(kniha, n, out, nahled=False, crop=None):
             sys.exit("crop x0,y0,x1,y1 must be fractions 0-1 with x0 < x1, y0 < y1")
     iiif = f"/fcgi-bin/iipsrv.fcgi?IIIF={urllib.parse.quote(path)}"
     # after the first download the whole scan sits in the shared cache (the brake in slusne.py, tools/cache.py); crop and preview come from it
-    ulozeny = cache.najdi_url(BASE + iiif + "/full/full/0/default.jpg") if (crop or nahled) else None
-    if ulozeny and cache.odvod(ulozeny, out, crop, 4 if nahled else 1):
+    ulozeny = cache.find_url(BASE + iiif + "/full/full/0/default.jpg") if (crop or nahled) else None
+    if ulozeny and cache.derive(ulozeny, out, crop, 4 if nahled else 1):
         print("from the cache, no download:", ulozeny)
     else:
         region = "full" if not crop else "pct:" + ",".join(

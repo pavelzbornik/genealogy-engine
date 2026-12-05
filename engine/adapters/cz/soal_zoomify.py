@@ -46,7 +46,7 @@ def get(url):
         except urllib.error.HTTPError as e:
             if e.code in (403, 429, 503):   # the archive refuses: do not retry, put a stop on the site in the brake (images too)
                 host = urllib.parse.urlsplit(url).hostname
-                slusne.zastav(host, f"HTTP {e.code} on a scan")
+                slusne.stop_site(host, f"HTTP {e.code} on a scan")
                 sys.exit(f"The archive refused the scan (HTTP {e.code}). The brake has stopped the site {host}. Stop using it "
                          "for today and try another day; the user should save the scans you need now in the browser.")
             if e.code == 404:   # do not retry: a wrong path, or the archive refuses the tool (the browser loads the scan)
@@ -68,7 +68,7 @@ def main():
     base = arg if arg.startswith("http") else BASE + arg
     if urllib.parse.urlsplit(base).hostname in ("images.archives.cz", "digi.archives.cz"):
         sys.exit("Since November 2026 ZA Opava blocks tools (robots.txt, images return HTTP 403/404). Save the scan "
-                 "in Claude in Chrome, as a screenshot or with cache.py z-chromu (reference/portaly.md, ZA Opava).")
+                 "in Claude in Chrome, as a screenshot or with cache.py from-chrome (reference/portaly.md, ZA Opava).")
     if urllib.parse.urlsplit(base).scheme != "https" or urllib.parse.urlsplit(base).hostname not in HOSTS:
         sys.exit(f"The address must be https:// on the archive's server ({', '.join(HOSTS)}), not {base[:80]}")
     red, out = int(sys.argv[2]), sys.argv[3]

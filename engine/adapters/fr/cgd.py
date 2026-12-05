@@ -215,7 +215,7 @@ def search(
             exit_code = 1
             skipped = targets[n + 1:] + skipped
             break
-        except SystemExit as exc:   # the shared brake stopped this host (slusne.Zastaveno)
+        except SystemExit as exc:   # the shared brake stopped this host (slusne.Stopped)
             error = f"{commune or 'all communes'}: the shared brake stopped {HOST}; do not retry before it lifts"
             exit_code = exc.code if isinstance(exc.code, int) else 3
             skipped = targets[n:] + skipped

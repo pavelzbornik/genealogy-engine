@@ -15,82 +15,102 @@ The cache is shared by all projects on the computer: ~/.cache/rodokmen_snimky/ (
 any time, and the tools will download the images again.
 
 Usage (from the project root):
-  cache.py stav                       -> how much space it takes and how many archive downloads it saved (details: slusne.py stav)
-  cache.py uloz <file.json> [output.jpg] [--nahled preview.jpg]
+  cache.py status                     -> how much space it takes and how many archive downloads it saved (details: slusne.py status)
+  cache.py save <file.json> [output.jpg] [--preview preview.jpg]
                                       -> saves a scan from the eBadatelna, FamilySearch or ZA Opava viewer (the result
                                          of the snippet in reference/portaly.md), then deletes the .json file
-  cache.py najdi <scan address> [--nahled preview.jpg]
+  cache.py find <scan address> [--preview preview.jpg]
                                       -> path to the saved scan from eBadatelna (/d/... or /a/...), FamilySearch
                                          (a $dist address or /ark:/61903/3:1:...) or ZA Opava (a
                                          showZoomifySeparate...myImageUuid=... address), otherwise exit code 1; also
                                          prints the size (a found scan counts as a saved opening in the viewer)
-  cache.py z-chromu "<showZoomifySeparate... address>" <Z.imagePath> <width>x<height> [output.jpg] [--plne]
+  cache.py from-chrome "<showZoomifySeparate... address>" <Z.imagePath> <width>x<height> [output.jpg] [--full]
                                       -> ZA Opava, AHMP: assembles the scan from tiles that the image viewer loaded into
                                          the Chrome (Edge, Brave) cache and saves it; the archive gets no request.
-                                         Without --plne at half resolution (enough for reading), with --plne at full
-  --nahled preview.jpg                -> also makes a preview 1600 px wide (for reading the page, without the network)
+                                         Without --full at half resolution (enough for reading), with --full at full
+  --preview preview.jpg               -> also makes a preview 1600 px wide (for reading the page, without the network)
+The Czech aliases stav, uloz, najdi, z-chromu, --nahled and --plne still work for one release.
 
 Only what would otherwise really go to the archive again is counted: for tools behind the brake, every image
-returned from disk; for eBadatelna, each hit through "najdi" (not crops and previews from ebadatelna.py, which would
+returned from disk; for eBadatelna, each hit through "find" (not crops and previews from ebadatelna.py, which would
 come from disk even without the cache).
 """
-import base64, glob, hashlib, json, os, re, shutil, subprocess, sys
+import base64, functools, glob, hashlib, json, os, re, shutil, subprocess, sys
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-KOREN = os.environ.get("RODOKMEN_SNIMKY") or os.path.join(
+
+def _old_kwargs(**renamed):
+    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(*a, **k):
+            for old, new in renamed.items():
+                if old in k:
+                    import warnings
+                    warnings.warn(f"cache.{fn.__name__}({old}=) is deprecated, use {new}=", DeprecationWarning, stacklevel=2)
+                    if new in k:
+                        raise TypeError(f"{fn.__name__}() got both {old}= and {new}=")
+                    k[new] = k.pop(old)
+            return fn(*a, **k)
+        return inner
+    return wrap
+
+ROOT_DIR = os.environ.get("RODOKMEN_SNIMKY") or os.path.join(
     os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".cache"), "rodokmen_snimky")
 LIMIT = float(os.environ.get("RODOKMEN_SNIMKY_GB") or 5) * 1024 ** 3
-PRIPONY = ((b"\xff\xd8\xff", ".jpg"), (b"\x89PNG\r\n\x1a\n", ".png"), (b"GIF8", ".gif"), (b"II*\x00", ".tif"),
+EXTENSIONS = ((b"\xff\xd8\xff", ".jpg"), (b"\x89PNG\r\n\x1a\n", ".png"), (b"GIF8", ".gif"), (b"II*\x00", ".tif"),
            (b"MM\x00*", ".tif"), (b"\x00\x00\x00\x0cjP  ", ".jp2"), (b"\xffO\xffQ", ".j2k"))
 
 
-def cesta(klic):
+@_old_kwargs(klic="key")
+def cache_path(key):
     """File in the cache; the key is a relative path with "/"."""
-    return os.path.join(KOREN, *klic.split("/"))
+    return os.path.join(ROOT_DIR, *key.split("/"))
 
 
-def pripona(data):
+def extension_of(data):
     """Extension from the first bytes; None = not an image (an error page, "blocked" ...)."""
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return ".webp"
-    return next((p for z, p in PRIPONY if data.startswith(z)), None)
+    return next((p for z, p in EXTENSIONS if data.startswith(z)), None)
 
 
-def _cely(hlava, konec, velikost):
+def _is_complete(head, tail, size):
     """Does the image have an end? An interrupted download has the header too, it only lacks the bottom of the scan."""
-    p = pripona(hlava)
+    p = extension_of(head)
     if p in (".jpg", ".jp2", ".j2k"):   # end marker FF D9 (padding often follows); it cannot appear inside the data
-        return b"\xff\xd9" in konec
+        return b"\xff\xd9" in tail
     if p == ".png":
-        return b"IEND" in konec[-64:]
+        return b"IEND" in tail[-64:]
     if p == ".gif":
-        return konec.rstrip(b"\x00")[-1:] == b";"
+        return tail.rstrip(b"\x00")[-1:] == b";"
     if p == ".webp":
-        return int.from_bytes(hlava[4:8], "little") + 8 <= velikost
+        return int.from_bytes(head[4:8], "little") + 8 <= size
     return p is not None   # TIFF has no end marker, only the server's length checks it
 
 
-def cely(data, delka=None):
+@_old_kwargs(delka="declared_len")
+def is_complete(data, declared_len=None):
     """A complete image: the length matches the server's (Content-Length), if given, and it has an end marker."""
-    if delka is not None and len(data) != delka:
+    if declared_len is not None and len(data) != declared_len:
         return False
-    return _cely(data[:16], data[-1024:], len(data))
+    return _is_complete(data[:16], data[-1024:], len(data))
 
 
-def cely_soubor(path):
+def is_complete_file(path):
     """The same for a saved file (reads only the start and the end)."""
     try:
         n = os.path.getsize(path)
         with open(path, "rb") as f:
-            hlava = f.read(16)
+            head = f.read(16)
             f.seek(max(0, n - 1024))
-            return _cely(hlava, f.read(), n)
+            return _is_complete(head, f.read(), n)
     except OSError:
         return False
 
 
 # --- images by address (saved by the brake in slusne.py) ---------------------------------------------------------
-def klic_url(url):
+def url_key(url):
     """Key from the address without the parts that do not change the content. Unknown parameters stay."""
     u = urlsplit(url)
     path = re.sub(r";jsessionid=[^/?#;]*", "", u.path, flags=re.I)
@@ -109,67 +129,69 @@ def klic_url(url):
     return f"web/{host}/{h[:2]}/{h}"
 
 
-def najdi_url(url):
+def find_url(url):
     """The saved image for an address, or None."""
-    k = cesta(klic_url(url))
-    for _, p in PRIPONY + ((None, ".webp"),):
+    k = cache_path(url_key(url))
+    for _, p in EXTENSIONS + ((None, ".webp"),):
         if os.path.exists(k + p):
-            if not cely_soubor(k + p):   # truncated (saved by an older version), delete it and download again
+            if not is_complete_file(k + p):   # truncated (saved by an older version), delete it and download again
                 try:
                     os.remove(k + p)
                 except OSError:
                     pass
                 return None
-            _pouzito(k + p)
+            _touch(k + p)
             return k + p
     return None
 
 
-_ulozeno = [0]
+_saved_count = [0]
 
 
-def uloz_url(url, data, delka=None):
+@_old_kwargs(delka="declared_len")
+def save_url(url, data, declared_len=None):
     """Saves an image downloaded from an address (only a real, complete image). Returns the path or None."""
-    p = pripona(data)
-    return uloz(klic_url(url) + p, data) if p and cely(data, delka) else None
+    p = extension_of(data)
+    return save(url_key(url) + p, data) if p and is_complete(data, declared_len) else None
 
 
 # --- shared -----------------------------------------------------------------------------------------------------
-def _pouzito(p):
+def _touch(p):
     try:
         os.utime(p)   # last used; the cleanup deletes the least recently used
     except OSError:
         pass
 
 
-def uklid():
+def cleanup():
     """Over the limit, deletes the least recently used files (down to 90% of the limit)."""
-    soubory = []
-    for d, _, fs in os.walk(KOREN):
+    files = []
+    for d, _, fs in os.walk(ROOT_DIR):
         for f in fs:
             if ".tmp" not in f:
                 p = os.path.join(d, f)
                 try:
                     st = os.stat(p)
-                    soubory.append((st.st_mtime, st.st_size, p))
+                    files.append((st.st_mtime, st.st_size, p))
                 except OSError:
                     pass
-    celkem = sum(s for _, s, _ in soubory)
-    if celkem <= LIMIT:
+    total = sum(s for _, s, _ in files)
+    if total <= LIMIT:
         return
-    for _, s, p in sorted(soubory):
+    for _, s, p in sorted(files):
         try:
             os.remove(p)
-            celkem -= s
+            total -= s
         except OSError:
             continue
-        if celkem <= LIMIT * 0.9:
+        if total <= LIMIT * 0.9:
             break
 
 
-def uloz(klic, data):
+@_old_kwargs(klic="key")
+def save(key, data):
     """Writes bytes to the cache atomically (parallel downloads of the same image do not collide)."""
-    p = cesta(klic)
+    p = cache_path(key)
     try:
         os.makedirs(os.path.dirname(p), exist_ok=True)
         tmp = f"{p}.{os.getpid()}.{id(data)}.tmp"
@@ -178,9 +200,9 @@ def uloz(klic, data):
         os.replace(tmp, p)
     except OSError:   # full disk, read-only sandbox; the cache only saves work, it must not stop it
         return None
-    _ulozeno[0] += 1
-    if _ulozeno[0] % 200 == 1:   # clean up only now and then (it walks the whole folder)
-        uklid()
+    _saved_count[0] += 1
+    if _saved_count[0] % 200 == 1:   # clean up only now and then (it walks the whole folder)
+        cleanup()
     return p
 
 
@@ -189,7 +211,8 @@ def _magick():
             or (os.name != "nt" and shutil.which("convert")))
 
 
-def odvod(src, out, crop=None, zmenseni=1):
+@_old_kwargs(zmenseni="scale_down")
+def derive(src, out, crop=None, scale_down=1):
     """Crop (fractions 0-1) and downscale (1, 2, 4 ...) from a saved scan without the network. True = it worked."""
     M = _magick()
     if not M:
@@ -203,8 +226,8 @@ def odvod(src, out, crop=None, zmenseni=1):
             return False
         x0, y0, x1, y1 = crop
         args += ["-crop", f"{round((x1 - x0) * W)}x{round((y1 - y0) * H)}+{round(x0 * W)}+{round(y0 * H)}", "+repage"]
-    if zmenseni > 1:
-        args += ["-resize", f"{100 / zmenseni:g}%"]
+    if scale_down > 1:
+        args += ["-resize", f"{100 / scale_down:g}%"]
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     return subprocess.run(args + ["-quality", "90", out], capture_output=True).returncode == 0
 
@@ -216,7 +239,7 @@ EBAD = re.compile(r"ebadatelna\.soapraha\.cz/(d|a)/(\d+)/(\d+)")
 EBAD_WEB = "ebadatelna.soapraha.cz"
 
 
-def _slusne():
+def _brake():
     """The brake tools/slusne.py from the same folder (python -I does not add the script folder to the path)."""
     d = os.path.dirname(os.path.abspath(__file__))
     if d not in sys.path:
@@ -225,17 +248,18 @@ def _slusne():
     return slusne
 
 
-def _zapocti(host, velikost, z_disku=True):
-    """Statistics for slusne.py stav (downloaded from the archive / taken from disk). Without the brake nothing is counted."""
+def _count(host, size, from_disk=True):
+    """Statistics for slusne.py status (downloaded from the archive / taken from disk). Without the brake nothing is counted."""
     try:
-        slusne = _slusne()
-        slusne.zapocti(host, velikost, z_disku)
+        slusne = _brake()
+        slusne.count_image(host, size, from_disk)
     except Exception:   # noqa: BLE001 - statistics must not stop the work
         pass
 
 
-def klic_ebadatelna(druh, xid, n):
-    return f"ebadatelna/{druh}/{xid}/sn{int(n):04d}.jpg"
+@_old_kwargs(druh="kind")
+def ebadatelna_key(kind, xid, n):
+    return f"ebadatelna/{kind}/{xid}/sn{int(n):04d}.jpg"
 
 
 # FamilySearch: the ARK "3:1:XXXX-XXXX-XXX" identifies the scan, the same in the $dist address and the permalink /ark:/61903/3:1:...
@@ -250,24 +274,25 @@ AHMP = re.compile(r"digi\.ahmp\.cz/pragapublica/showZoomifySeparate\?.*?\bmyImag
 AHMP_WEB = "digi-images.ahmp.cz"
 
 
-def z_prohlizece(adresa):
+@_old_kwargs(adresa="address")
+def from_viewer(address):
     """(cache key, site) for a scan address from the viewer (eBadatelna, FamilySearch, ZA Opava, AHMP), otherwise None."""
-    m = EBAD.search(adresa or "")
+    m = EBAD.search(address or "")
     if m:
-        return klic_ebadatelna(*m.groups()), EBAD_WEB
-    m = FS.search(adresa or "")
+        return ebadatelna_key(*m.groups()), EBAD_WEB
+    m = FS.search(address or "")
     if m:
         return f"familysearch/3_1_{m.group(1)}.jpg", FS_WEB   # no colons, Windows does not allow them in file names
-    m = ZAO.search(adresa or "")
+    m = ZAO.search(address or "")
     if m:
         return f"zaopava/{m.group(1).replace('-', '').lower()}.jpg", ZAO_WEB
-    m = AHMP.search(adresa or "")
+    m = AHMP.search(address or "")
     if m:
         return f"ahmp/{m.group(1).replace('-', '').lower()}.jpg", AHMP_WEB
     return None
 
 
-def _sirka(p):
+def _dimensions(p):
     """Width and height of a saved scan (ImageMagick), otherwise None."""
     M = _magick()
     r = subprocess.run([M, p + "[0]", "-format", "%w %h", "info:"], capture_output=True, text=True) if M else None
@@ -281,22 +306,22 @@ def _sirka(p):
 TILE = re.compile(r"(/ximage/\S+?\.jpg)/TileGroup\d+/(\d+)-(\d+)-(\d+)\.jpg$", re.I)
 
 
-def _slozky_prohlizece():
+def _browser_cache_dirs():
     """Cache_Data folders of all Chrome, Edge, Brave and Chromium profiles."""
     home = os.path.expanduser("~")
     lad = os.environ.get("LOCALAPPDATA") or ""
-    zaklady = [os.path.join(home, "Library", "Caches", *p) for p in
+    bases = [os.path.join(home, "Library", "Caches", *p) for p in
                (("Google", "Chrome"), ("Microsoft Edge",), ("BraveSoftware", "Brave-Browser"), ("Chromium",))]
-    zaklady += [os.path.join(home, ".cache", p) for p in
+    bases += [os.path.join(home, ".cache", p) for p in
                 ("google-chrome", "microsoft-edge", "BraveSoftware/Brave-Browser", "chromium")]
-    zaklady += [os.path.join(lad, *p, "User Data") for p in
+    bases += [os.path.join(lad, *p, "User Data") for p in
                 (("Google", "Chrome"), ("Microsoft", "Edge"), ("BraveSoftware", "Brave-Browser"), ("Chromium",))] if lad else []
-    return [d for z in zaklady for d in glob.glob(os.path.join(z, "*", "Cache", "Cache_Data"))]
+    return [d for z in bases for d in glob.glob(os.path.join(z, "*", "Cache", "Cache_Data"))]
 
 
-def _simple(slozka, hledej):
+def _simple(folder, needle):
     eof = (0xf4fa6f45970d41d8).to_bytes(8, "little")
-    for f in glob.glob(os.path.join(slozka, "*_0")):
+    for f in glob.glob(os.path.join(folder, "*_0")):
         try:
             b = open(f, "rb").read()
         except OSError:
@@ -304,75 +329,76 @@ def _simple(slozka, hledej):
         if len(b) < 24 or b[:8] != (0xfcfb6d1ba7725c30).to_bytes(8, "little"):
             continue
         n = int.from_bytes(b[12:16], "little")
-        klic = b[24:24 + n].decode("utf-8", "replace")
-        if hledej in klic:
-            konec = b.find(eof, 24 + n)
-            yield klic, b[24 + n:konec if konec > 0 else None]
+        key = b[24:24 + n].decode("utf-8", "replace")
+        if needle in key:
+            end = b.find(eof, 24 + n)
+            yield key, b[24 + n:end if end > 0 else None]
 
 
-def _blockfile(slozka, hledej):
+def _blockfile(folder, needle):
     """The blockfile format (net/disk_cache/blockfile/disk_format.h): 256 B entries in data_1, the key in the entry,
     the response body (stream 1) in data_N or in a separate f_XXXXXX."""
-    soubory = {}
+    files = {}
 
-    def blok(adresa, velikost):
-        if not adresa >> 31:
+    def block(address, size):
+        if not address >> 31:
             return None
-        typ = (adresa >> 28) & 7
-        if typ == 0:   # separate file f_XXXXXX
+        block_type = (address >> 28) & 7
+        if block_type == 0:   # separate file f_XXXXXX
             try:
-                return open(os.path.join(slozka, f"f_{adresa & 0x0FFFFFFF:06x}"), "rb").read(velikost)
+                return open(os.path.join(folder, f"f_{address & 0x0FFFFFFF:06x}"), "rb").read(size)
             except OSError:
                 return None
-        bs = {1: 36, 2: 256, 3: 1024, 4: 4096}.get(typ)
+        bs = {1: 36, 2: 256, 3: 1024, 4: 4096}.get(block_type)
         if not bs:
             return None
-        n = (adresa >> 16) & 0xFF
-        if n not in soubory:
+        n = (address >> 16) & 0xFF
+        if n not in files:
             try:
-                soubory[n] = open(os.path.join(slozka, f"data_{n}"), "rb").read()
+                files[n] = open(os.path.join(folder, f"data_{n}"), "rb").read()
             except OSError:
                 return None
-        start = 8192 + (adresa & 0xFFFF) * bs
-        return soubory[n][start:start + velikost]
+        start = 8192 + (address & 0xFFFF) * bs
+        return files[n][start:start + size]
 
     try:
-        d1 = open(os.path.join(slozka, "data_1"), "rb").read()
+        d1 = open(os.path.join(folder, "data_1"), "rb").read()
     except OSError:
         return
     for o in range(8192, len(d1) - 256, 256):
         n = int.from_bytes(d1[o + 32:o + 36], "little")
         if not 0 < n <= 928:   # key stored in the entry itself (up to 4 blocks)
             continue
-        klic = d1[o + 96:o + 96 + n].decode("utf-8", "replace")
-        if hledej not in klic:
+        key = d1[o + 96:o + 96 + n].decode("utf-8", "replace")
+        if needle not in key:
             continue
-        velikost = int.from_bytes(d1[o + 44:o + 48], "little")
-        adresa = int.from_bytes(d1[o + 60:o + 64], "little")
-        data = blok(adresa, velikost) if 0 < velikost < 2 ** 24 else None
+        size = int.from_bytes(d1[o + 44:o + 48], "little")
+        address = int.from_bytes(d1[o + 60:o + 64], "little")
+        data = block(address, size) if 0 < size < 2 ** 24 else None
         if data:
-            yield klic, data
+            yield key, data
 
 
-def dlazdice_z_prohlizece(cesta_obrazku):
+@_old_kwargs(cesta_obrazku="image_path")
+def viewer_tiles(image_path):
     """{(level, x, y): bytes} for the scan by Z.imagePath from all browser caches; returns (tiles, formats)."""
-    hledej = urlsplit(cesta_obrazku).path if "://" in cesta_obrazku else cesta_obrazku
-    t, formaty = {}, set()
-    for slozka in _slozky_prohlizece():
-        if os.path.exists(os.path.join(slozka, "data_1")):
-            formaty.add("blockfile")
-            zdroj = _blockfile(slozka, hledej)
+    needle = urlsplit(image_path).path if "://" in image_path else image_path
+    t, formats = {}, set()
+    for folder in _browser_cache_dirs():
+        if os.path.exists(os.path.join(folder, "data_1")):
+            formats.add("blockfile")
+            source = _blockfile(folder, needle)
         else:
-            formaty.add("simple")
-            zdroj = _simple(slozka, hledej)
-        for klic, data in zdroj:
-            m = TILE.search(klic)
-            if m and data[:2] == b"\xff\xd8" and cely(data):
+            formats.add("simple")
+            source = _simple(folder, needle)
+        for key, data in source:
+            m = TILE.search(key)
+            if m and data[:2] == b"\xff\xd8" and is_complete(data):
                 t[tuple(map(int, m.group(2, 3, 4)))] = data
-    return t, formaty
+    return t, formats
 
 
-def urovne(W, H, T=256):
+def zoom_levels(W, H, T=256):
     """Sizes of the Zoomify levels from the smallest (0) to full resolution."""
     d = []
     while True:
@@ -382,16 +408,17 @@ def urovne(W, H, T=256):
         W, H = (W + 1) // 2, (H + 1) // 2
 
 
-def sloz_z_prohlizece(cesta_obrazku, W, H, out, plne=False):
+@_old_kwargs(cesta_obrazku="image_path", plne="full_res")
+def assemble_from_viewer(image_path, W, H, out, full_res=False):
     """Assembles the scan from tiles in the browser cache. Returns (w, h, missing [(x, y)], formats)."""
-    t, formaty = dlazdice_z_prohlizece(cesta_obrazku)
-    d = urovne(W, H)
-    L = len(d) - 1 if plne else len(d) - 2
+    t, formats = viewer_tiles(image_path)
+    d = zoom_levels(W, H)
+    L = len(d) - 1 if full_res else len(d) - 2
     w, h = d[L]
     nx, ny = -(-w // 256), -(-h // 256)
-    chybi = [(x, y) for y in range(ny) for x in range(nx) if (L, x, y) not in t]
-    if chybi:
-        return w, h, chybi, formaty
+    missing = [(x, y) for y in range(ny) for x in range(nx) if (L, x, y) not in t]
+    if missing:
+        return w, h, missing, formats
     M = _magick()
     if not M:
         sys.exit("ImageMagick (magick) is missing, and the scan cannot be assembled without it")
@@ -408,28 +435,28 @@ def sloz_z_prohlizece(cesta_obrazku, W, H, out, plne=False):
             sys.exit("ImageMagick failed to assemble the scan")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    return w, h, [], formaty
+    return w, h, [], formats
 
 
-def _ze_souboru(path):
+def _load_json_file(path):
     d = json.loads(open(path, encoding="utf-8").read())
     if isinstance(d, str):   # Playwright saves the result as a JSON string
         d = json.loads(d)
     return d
 
 
-NAHLED_PX = 1600
+PREVIEW_PX = 1600
 
 
-def _nahled(src, out, sirka=None):
-    """A preview NAHLED_PX wide (a smaller scan is just copied)."""
+def _preview(src, out, width=None):
+    """A preview PREVIEW_PX wide (a smaller scan is just copied)."""
     if not out:
         return
-    if not sirka:
+    if not width:
         M = _magick()
         r = subprocess.run([M, src + "[0]", "-format", "%w", "info:"], capture_output=True, text=True) if M else None
-        sirka = int(r.stdout) if r and r.stdout.strip().isdigit() else NAHLED_PX
-    if odvod(src, out, zmenseni=max(1, int(sirka) / NAHLED_PX)):
+        width = int(r.stdout) if r and r.stdout.strip().isdigit() else PREVIEW_PX
+    if derive(src, out, scale_down=max(1, int(width) / PREVIEW_PX)):
         print("preview:", out)
     else:
         print("the preview failed (is ImageMagick missing?). The scan is saved; make the preview with ebadatelna.py snimek ... nahled")
@@ -441,111 +468,171 @@ def main(a):
             s.reconfigure(encoding="utf-8", errors="replace")
     if not a or a[0] in ("-h", "--help"):
         sys.exit(__doc__)
-    nahled = None
-    if "--nahled" in a:
-        i = a.index("--nahled")
-        if i + 1 >= len(a):
-            sys.exit("--nahled needs a file, for example --nahled pracovni/nahled.jpg")
-        nahled = a[i + 1]
-        a = a[:i] + a[i + 2:]
-    if a[0] == "stav":
+    preview = None
+    for flag in ("--preview", "--nahled"):
+        if flag in a:
+            i = a.index(flag)
+            if i + 1 >= len(a):
+                sys.exit(f"{flag} needs a file, for example {flag} pracovni/preview.jpg")
+            preview = a[i + 1]
+            a = a[:i] + a[i + 2:]
+    if not a:
+        sys.exit(__doc__)
+    a = [_CLI_ALIASES.get(a[0], a[0])] + ["--full" if x == "--plne" else x for x in a[1:]]
+    if a[0] == "status":
         n = s = 0
-        for d, _, fs in os.walk(KOREN):
+        for d, _, fs in os.walk(ROOT_DIR):
             for f in fs:
                 n += 1
                 s += os.path.getsize(os.path.join(d, f))
-        print(f"{KOREN}: {n} files, {s / 1024 ** 2:.0f} MB of {LIMIT / 1024 ** 3:g} GB "
+        print(f"{ROOT_DIR}: {n} files, {s / 1024 ** 2:.0f} MB of {LIMIT / 1024 ** 3:g} GB "
               "(over the limit, the least recently used are deleted automatically)")
         try:
-            slusne = _slusne()
-            slusne._stav_mezipameti(slusne._slozka())
+            slusne = _brake()
+            slusne._cache_status(slusne._state_dir())
         except Exception:   # noqa: BLE001
             pass
-    elif a[0] == "uloz" and len(a) > 1:
-        d = _ze_souboru(a[1])
-        zdroj = z_prohlizece(d.get("adresa", ""))
+    elif a[0] == "save" and len(a) > 1:
+        d = _load_json_file(a[1])
+        source = from_viewer(d.get("adresa", ""))
         if d.get("chybi"):
             sys.exit(f"missing tiles: {d['chybi']}. The viewer did not load them; run the tile snippet again "
                      "(it adds only the missing ones) and then the assembly")
-        if not zdroj or not str(d.get("data", "")).startswith("data:image/"):
+        if not source or not str(d.get("data", "")).startswith("data:image/"):
             sys.exit("the file is not a snippet result for eBadatelna, FamilySearch or ZA Opava (the scan address "
                      "or the image is missing)")
-        klic, web = zdroj
-        znovu = os.path.exists(cesta(klic))   # the scan was already saved, so the viewer loaded it from the archive for nothing
+        key, site = source
+        again = os.path.exists(cache_path(key))   # the scan was already saved, so the viewer loaded it from the archive for nothing
         data = base64.b64decode(d["data"].split(",", 1)[1])
-        if not cely(data):
+        if not is_complete(data):
             sys.exit("the scan from the viewer is not complete (the end of the image is missing). Wait for it to load and save it again")
-        stary = _sirka(cesta(klic)) if znovu and web in (ZAO_WEB, AHMP_WEB) else None
-        if stary and d.get("w") and stary[0] > int(d["w"]):   # ZA Opava: a smaller resolution does not overwrite a larger one
-            print(f"the cache already has a larger scan ({stary[0]} × {stary[1]}), keeping it:", cesta(klic))
+        old = _dimensions(cache_path(key)) if again and site in (ZAO_WEB, AHMP_WEB) else None
+        if old and d.get("w") and old[0] > int(d["w"]):   # ZA Opava: a smaller resolution does not overwrite a larger one
+            print(f"the cache already has a larger scan ({old[0]} × {old[1]}), keeping it:", cache_path(key))
             os.remove(a[1])
-            _nahled(cesta(klic), nahled, stary[0])
+            _preview(cache_path(key), preview, old[0])
             return
-        p = uloz(klic, data)
-        _zapocti(web, len(data), z_disku=False)
+        p = save(key, data)
+        _count(site, len(data), from_disk=False)
         if not p:
-            sys.exit(f"cannot write to {KOREN}")
+            sys.exit(f"cannot write to {ROOT_DIR}")
         os.remove(a[1])
         print("saved:", p, f"({d.get('w')} × {d.get('h')})")
-        if znovu:
-            print('note: this scan was already in the cache. Next time ask "cache.py najdi <address>" first')
+        if again:
+            print('note: this scan was already in the cache. Next time ask "cache.py find <address>" first')
         if len(a) > 2:
             os.makedirs(os.path.dirname(os.path.abspath(a[2])), exist_ok=True)
             shutil.copyfile(p, a[2])
             print(a[2])
-        _nahled(p, nahled, d.get("w"))
-    elif a[0] == "z-chromu" and len(a) > 3:
-        plne = "--plne" in a
-        a = [x for x in a if x != "--plne"]
-        zdroj = z_prohlizece(a[1])
-        rozmer = re.fullmatch(r"(\d+)[x×](\d+)", a[3])
-        if not zdroj or zdroj[1] not in (ZAO_WEB, AHMP_WEB) or not rozmer:
-            sys.exit('usage: cache.py z-chromu "<showZoomifySeparate...myImageUuid=... address>" <Z.imagePath> '
-                     "<Z.imageW>x<Z.imageH> [output.jpg] [--plne] [--nahled preview.jpg]")
-        if not _slozky_prohlizece():
+        _preview(p, preview, d.get("w"))
+    elif a[0] == "from-chrome" and len(a) > 3:
+        full_res = "--full" in a
+        a = [x for x in a if x != "--full"]
+        source = from_viewer(a[1])
+        size_m = re.fullmatch(r"(\d+)[x×](\d+)", a[3])
+        if not source or source[1] not in (ZAO_WEB, AHMP_WEB) or not size_m:
+            sys.exit('usage: cache.py from-chrome "<showZoomifySeparate...myImageUuid=... address>" <Z.imagePath> '
+                     "<Z.imageW>x<Z.imageH> [output.jpg] [--full] [--preview preview.jpg]")
+        if not _browser_cache_dirs():
             sys.exit("no Chrome, Edge or Brave cache was found. Read the scan from screenshots (portaly.md)")
-        W, H = map(int, rozmer.groups())
-        klic = zdroj[0]
-        stary = _sirka(cesta(klic)) if os.path.exists(cesta(klic)) else None
-        cil = cesta(klic) + f".{os.getpid()}.tmp.jpg"
-        os.makedirs(os.path.dirname(cil), exist_ok=True)
-        w, h, chybi, formaty = sloz_z_prohlizece(a[2], W, H, cil, plne)
-        if chybi:
-            z = 1 if plne else 0.5
-            radky = sorted({y for _, y in chybi})
-            sys.exit(f"the browser cache is missing {len(chybi)} tiles (rows {radky[0]}-{radky[-1]} of "
-                     f"{-(-h // 256)}; format {', '.join(sorted(formaty))}). The image viewer did not load them: go "
+        W, H = map(int, size_m.groups())
+        key = source[0]
+        old = _dimensions(cache_path(key)) if os.path.exists(cache_path(key)) else None
+        target = cache_path(key) + f".{os.getpid()}.tmp.jpg"
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        w, h, missing, formats = assemble_from_viewer(a[2], W, H, target, full_res)
+        if missing:
+            z = 1 if full_res else 0.5
+            rows = sorted({y for _, y in missing})
+            sys.exit(f"the browser cache is missing {len(missing)} tiles (rows {rows[0]}-{rows[-1]} of "
+                     f"{-(-h // 256)}; format {', '.join(sorted(formats))}). The image viewer did not load them: go "
                      f"through the page view by view (Z.Viewport.zoomAndPanToView(x, y, {z}), pause 2.5 s) and run again. "
                      "If they still do not appear, the browser cache cannot be read. Read from screenshots.")
-        if stary and stary[0] > w:
-            os.remove(cil)
-            print(f"the cache already has a larger scan ({stary[0]} × {stary[1]}), keeping it:", cesta(klic))
-            p = cesta(klic)
+        if old and old[0] > w:
+            os.remove(target)
+            print(f"the cache already has a larger scan ({old[0]} × {old[1]}), keeping it:", cache_path(key))
+            p = cache_path(key)
         else:
-            os.replace(cil, cesta(klic))
-            p = cesta(klic)
+            os.replace(target, cache_path(key))
+            p = cache_path(key)
             print("saved:", p, f"({w} × {h})")
-        _pouzito(p)
+        _touch(p)
         if len(a) > 4:
             os.makedirs(os.path.dirname(os.path.abspath(a[4])), exist_ok=True)
             shutil.copyfile(p, a[4])
             print(a[4])
-        _nahled(p, nahled, w)
-    elif a[0] == "najdi" and len(a) > 1:
-        zdroj = z_prohlizece(a[1])
-        p = cesta(zdroj[0]) if zdroj else None
+        _preview(p, preview, w)
+    elif a[0] == "find" and len(a) > 1:
+        source = from_viewer(a[1])
+        p = cache_path(source[0]) if source else None
         if not p or not os.path.exists(p):
             sys.exit(1)
-        if not cely_soubor(p):   # truncated, delete it; the scan will be saved again from the viewer
+        if not is_complete_file(p):   # truncated, delete it; the scan will be saved again from the viewer
             os.remove(p)
             sys.exit(1)
-        _pouzito(p)
-        _zapocti(zdroj[1], os.path.getsize(p))   # the scan does not need to be opened in the viewer again
-        r = _sirka(p)
+        _touch(p)
+        _count(source[1], os.path.getsize(p))   # the scan does not need to be opened in the viewer again
+        r = _dimensions(p)
         print(p, f"({r[0]} × {r[1]})" if r else "")
-        _nahled(p, nahled)
+        _preview(p, preview)
     else:
         sys.exit(__doc__)
+
+
+# --- Czech names kept for one release ------------------------------------------------------------------------------
+_DEPRECATED = {
+    "KOREN": "ROOT_DIR", "PRIPONY": "EXTENSIONS", "cesta": "cache_path", "pripona": "extension_of",
+    "cely": "is_complete", "cely_soubor": "is_complete_file", "klic_url": "url_key", "najdi_url": "find_url",
+    "uloz_url": "save_url", "uklid": "cleanup", "uloz": "save", "odvod": "derive",
+    "klic_ebadatelna": "ebadatelna_key", "z_prohlizece": "from_viewer", "dlazdice_z_prohlizece": "viewer_tiles",
+    "urovne": "zoom_levels", "sloz_z_prohlizece": "assemble_from_viewer", "NAHLED_PX": "PREVIEW_PX",
+}
+
+
+def __getattr__(name):
+    """Old Czech names still resolve, with a DeprecationWarning, so open PRs and workspace scripts keep working."""
+    new = _DEPRECATED.get(name)
+    if new is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import warnings
+    warnings.warn(f"cache.{name} is deprecated, use cache.{new}", DeprecationWarning, stacklevel=2)
+    return globals()[new]
+
+
+_module_getattr = __getattr__
+_patched = {}   # English value saved when a test sets the old name, restored when it deletes it
+
+
+class _CompatModule(type(sys.modules[__name__])):
+    """Setting an old Czech name (e.g. monkeypatch.setattr in a test) sets the English one, which the code uses."""
+    def __getattr__(self, name):   # a module subclass no longer falls back to the module-level __getattr__
+        return _module_getattr(name)
+
+    def __setattr__(self, name, value):
+        new = _DEPRECATED.get(name)
+        if new is not None:
+            _warn_renamed(name, new)
+            _patched.setdefault(new, vars(self)[new])
+            name = new
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        new = _DEPRECATED.get(name)
+        if new is not None and new in _patched:
+            _warn_renamed(name, new)
+            return super().__setattr__(new, _patched.pop(new))
+        super().__delattr__(name)
+
+
+def _warn_renamed(old, new):
+    import warnings
+    warnings.warn(f"cache.{old} is deprecated, use cache.{new}", DeprecationWarning, stacklevel=3)
+
+
+sys.modules[__name__].__class__ = _CompatModule
+
+
+_CLI_ALIASES = {"stav": "status", "uloz": "save", "najdi": "find", "z-chromu": "from-chrome"}
 
 
 if __name__ == "__main__":

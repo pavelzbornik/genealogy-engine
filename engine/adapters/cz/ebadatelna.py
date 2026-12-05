@@ -308,7 +308,7 @@ def snimek(druh, xid, n, out, volby):
             raise Chyba(f"crop \"{vyrez}\" must be x0,y0,x1,y1 as fractions 0-1 (x0<x1, y0<y1), e.g. 0,0,0.5,0.5.")
     ref = odkaz(druh, xid, n)
     # the archive bans the tool (robots.txt): take the scan only from the cache, where the browser saved it (reference/portaly.md)
-    ulozeny = cache.cesta(cache.klic_ebadatelna(druh, xid, n))
+    ulozeny = cache.cache_path(cache.ebadatelna_key(druh, xid, n))
     if not os.path.exists(ulozeny):
         raise Chyba(f"scan {ref} is not saved yet. Open it in the browser and save it with the snippet from reference/portaly.md "
                     "(SOA Praha), then run this command again. The archive bans downloads by the tool.")
