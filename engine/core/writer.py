@@ -18,7 +18,7 @@ from .calendars import fold_ascii, parse_date, to_ordinal_date
 from .db import connect_db, default_db_path, sync_db
 from .ontology import Ontology, load_ontology
 from .reasoner import run_reasoner
-from .history import OUTCOMES
+from .history import OUTCOMES, validate_coverage
 from .storage import (
     CanonicalStore,
     append_jsonl,
@@ -471,6 +471,7 @@ def append_search_log(root: str, entry: Dict[str, Any], db_path: Optional[str] =
             outcome = entry.get('outcome')
             if outcome and outcome not in OUTCOMES:
                 raise ValueError('unknown research outcome')
+            validate_coverage(row)
             searched = any(p.get('role') == 'searched' for p in persons)
             if (outcome or searched or entry.get('kind') == 'search') and (not outcome or not searched):
                 raise ValueError('search requires an outcome and a searched person')
