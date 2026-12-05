@@ -225,7 +225,7 @@ def test_a_failure_mid_run_says_what_already_ran_and_how_to_undo_it(czech_ws, mo
     with pytest.raises(ValueError) as exc:
         migrate_workspace(str(czech_ws))
     text = str(exc.value)
-    assert "pracovni is in use" in text and "zdroje/ -> sources/" in text and "git reset --hard" in text
+    assert "pracovni is in use" in text and "zdroje/ -> sources/" in text and "git restore" in text
 
 
 def test_the_volumes_file_keeps_the_engines_sorted_keys(czech_ws):
@@ -247,3 +247,88 @@ def test_a_changelog_without_a_title_gets_one(czech_ws):
     migrate_workspace(str(czech_ws))
     text = (czech_ws / "CHANGELOG.md").read_text(encoding="utf-8")
     assert text.startswith("# Changelog\n\n## ") and text.rstrip().endswith("Some note.")
+
+
+# --- review round 2 -------------------------------------------------------------------------------------------------
+def test_migrate_refuses_quickly_while_another_process_holds_the_lock(czech_ws, monkeypatch):
+    import contextlib
+    import engine.core.migrate as m
+    @contextlib.contextmanager
+    def busy(root, timeout_s=30.0):
+        raise TimeoutError("Could not acquire lock")
+        yield
+    monkeypatch.setattr(m, "workspace_lock", busy)
+    before = snapshot(czech_ws)
+    with pytest.raises(ValueError) as exc:
+        migrate_workspace(str(czech_ws))
+    assert "another engine process" in str(exc.value) and "git restore" not in str(exc.value)
+    assert snapshot(czech_ws) == before
+
+
+def test_the_plan_is_made_while_holding_the_lock(czech_ws, monkeypatch):
+    import contextlib
+    import engine.core.migrate as m
+    events = []
+    real_read = m._read_json
+    @contextlib.contextmanager
+    def lock(root, timeout_s=30.0):
+        events.append("lock")
+        yield
+        events.append("unlock")
+    monkeypatch.setattr(m, "workspace_lock", lock)
+    monkeypatch.setattr(m, "_read_json", lambda *a, **k: events.append("read") or real_read(*a, **k))
+    migrate_workspace(str(czech_ws))
+    assert events.index("lock") < events.index("read") < events.index("unlock")
+
+
+def test_a_failure_gives_a_workspace_scoped_undo_that_lets_migrate_run_again(czech_ws, monkeypatch):
+    import engine.core.migrate as m
+    real = os.rename
+    monkeypatch.setattr(m.os, "rename", lambda s, d: (_ for _ in ()).throw(PermissionError("busy"))
+                        if str(s).endswith("pracovni") else real(s, d))
+    with pytest.raises(ValueError) as exc:
+        migrate_workspace(str(czech_ws))
+    text = str(exc.value)
+    assert "git restore --source=HEAD --staged --worktree -- ." in text and "--force" not in text
+    monkeypatch.setattr(m.os, "rename", real)
+    git(czech_ws, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".")
+    git(czech_ws, "clean", "-fdq", "--", "sources", "crops", "documents", "data")
+    assert migrate_workspace(str(czech_ws))["steps"]
+
+
+def test_no_empty_pracovni_is_left_in_a_fresh_clone(czech_ws):
+    import shutil
+    shutil.rmtree(czech_ws / "pracovni")   # git-ignored, so a fresh clone has none
+    migrate_workspace(str(czech_ws))
+    assert not (czech_ws / "pracovni").exists()
+
+
+def test_path_values_in_volumes_json_are_rewritten(czech_ws):
+    write(czech_ws / "data" / "volumes.json", json.dumps({"v1": {"id": "v1", "cover": "zdroje/v1.jpg"}}))
+    git(czech_ws, "commit", "-qam", "volume cover")
+    migrate_workspace(str(czech_ws))
+    assert json.loads((czech_ws / "data" / "volumes.json").read_text())["v1"]["cover"] == "sources/v1.jpg"
+
+
+def test_a_changelog_with_a_bom_keeps_its_title(czech_ws):
+    (czech_ws / "CHANGELOG.md").write_bytes("﻿# History\n".encode("utf-8"))
+    git(czech_ws, "add", "-A")
+    git(czech_ws, "commit", "-q", "-m", "changelog")
+    migrate_workspace(str(czech_ws))
+    text = (czech_ws / "CHANGELOG.md").read_text(encoding="utf-8-sig")
+    assert text.startswith("# History\n\n## ") and text.count("# ") == 2
+
+
+def test_an_untracked_fary_json_is_kept_as_before_migrate(czech_ws):
+    git(czech_ws, "rm", "-q", "--cached", "data/fary.json")
+    git(czech_ws, "commit", "-q", "-m", "untrack fary")
+    res = migrate_workspace(str(czech_ws))
+    assert (czech_ws / "data" / "fary.json.before-migrate").is_file()
+    assert any("before-migrate" in n for n in res["notes"])
+
+
+def test_lfs_lines_starting_with_a_slash_are_rewritten(czech_ws):
+    write(czech_ws / ".gitattributes", "/zdroje/** filter=lfs diff=lfs merge=lfs -text\n")
+    git(czech_ws, "commit", "-qam", "slash lfs")
+    migrate_workspace(str(czech_ws))
+    assert (czech_ws / ".gitattributes").read_text() == "/sources/** filter=lfs diff=lfs merge=lfs -text\n"

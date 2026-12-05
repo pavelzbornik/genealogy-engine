@@ -14,11 +14,11 @@ is staged, ready for `git commit`. Free-text mentions of the old names (notes, t
 listed, not rewritten, and logs stay as written.
 
 It reads and checks everything before it changes anything. If a step still fails (a file held open on Windows, a
-full disk), the error lists the steps that ran; `git reset --hard`, moving work/ back to pracovni/ if it moved, and a
-run with --force undo and redo it.
+full disk), the error lists the steps that ran and how to put the workspace back (see UNDO).
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
 import json
 import os
@@ -40,8 +40,10 @@ MENTION = re.compile(r"(?<![\w/.-])(pracovni|zdroje|vyrezy|dokumenty)/|data/novi
 HISTORY = ("data/log/", "data/merges/")   # what happened then, under the names used then
 NEW_NAME = {old: new for new, old in FOLDERS.values()}
 TEXT_FILES = ("AGENTS.md", "CLAUDE.md", "README.md")
-UNDO = ("To undo: `git reset --hard`, move work/ back to pracovni/ if it was moved, then fix the cause and run "
-        "migrate again with --force.")
+UNDO = ("To put the workspace back, run `git restore --source=HEAD --staged --worktree -- .` in the workspace folder, "
+        "move work/ back to pracovni/ if it was moved, and move back the untracked files that went into sources/, "
+        "crops/ or documents/ (`git status` lists them); then fix the cause and run migrate again.")
+LOCK_WAIT_S = 2.0   # an engine process holding the lock longer than this is busy: refuse rather than wait
 
 
 def _git(root: str, *args: str) -> Optional[subprocess.CompletedProcess]:
@@ -180,6 +182,31 @@ def migrate_workspace(root: str, dry_run: bool = False, force: bool = False) -> 
     if os.path.isfile(news_old) and os.path.isfile(news_new) and not _heading_only(news_new):
         raise ValueError("data/news.md and data/novinky.md both have entries; merge them into data/news.md by hand first")
 
+    pracovni = os.path.join(root, "pracovni")
+    had_pracovni = os.path.isdir(pracovni)   # the lock below creates pracovni/ if it is missing
+    lock = contextlib.ExitStack()
+    if not dry_run:   # plan and the data steps under the lock, so no engine write lands in between
+        try:
+            lock.enter_context(workspace_lock(root, timeout_s=LOCK_WAIT_S))
+        except TimeoutError:
+            _drop_empty(pracovni, had_pracovni)
+            raise ValueError("another engine process is writing (it holds the workspace lock); stop every engine "
+                             "process and the web server, then run migrate again") from None
+    try:
+        return _migrate_locked(root, res, git, dry_run, had_pracovni, lock, news_new, news_old)
+    finally:
+        lock.close()
+        _drop_empty(pracovni, had_pracovni)
+
+
+def _drop_empty(path: str, existed: bool) -> None:
+    """Remove a folder the workspace lock created, if it is empty (a fresh clone has no git-ignored pracovni/)."""
+    if not existed and os.path.isdir(path) and not os.listdir(path):
+        os.rmdir(path)
+
+
+def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, had_pracovni: bool,
+                    lock: contextlib.ExitStack, news_new: str, news_old: str) -> Dict[str, Any]:
     # --- plan: read and check everything first; nothing is written until the whole plan is known -----------------
     locked: List[Tuple[str, Callable[[], None]]] = []   # run while holding the workspace lock (in pracovni/)
     after: List[Tuple[str, Callable[[], None]]] = []    # pracovni/ itself, the layout marker, the changelog
@@ -238,10 +265,11 @@ def migrate_workspace(root: str, dry_run: bool = False, force: bool = False) -> 
         locked.append(("data/fary.json -> data/parishes.json (English keys, B/M/D codes)", convert_parishes))
 
     volumes = _read_json(os.path.join(root, "data", "volumes.json"), {}, "data/volumes.json")
-    if any(isinstance(v, dict) and "snimku" in v for v in volumes.values()):
-        renamed = {k: ({("scans" if f == "snimku" else f): x for f, x in v.items()} if isinstance(v, dict) else v)
-                   for k, v in volumes.items()}
-        locked.append(("data/volumes.json: snimku -> scans", put("data/volumes.json", _json_text(renamed, sort_keys=True))))
+    renamed = _rewrite_paths({k: ({("scans" if f == "snimku" else f): x for f, x in v.items()} if isinstance(v, dict) else v)
+                              for k, v in volumes.items()})
+    if renamed != volumes:
+        locked.append(("data/volumes.json: snimku -> scans, path values -> English folders",
+                       put("data/volumes.json", _json_text(renamed, sort_keys=True))))
 
     # path values in data/ (records citing zdroje/<key>.jpg, documents ...); history files stay as written
     rewritten: Dict[str, str] = {}
@@ -281,12 +309,12 @@ def migrate_workspace(root: str, dry_run: bool = False, force: bool = False) -> 
         sep = "" if not ignore_text or ignore_text.endswith("\n") else "\n"
         locked.append((".gitignore: work/", put(".gitignore", ignore_text + sep + "work/\n")))
 
-    if os.path.isdir(os.path.join(root, "pracovni")):
+    if had_pracovni:
         after.append(("pracovni/ -> work/", move_folder("pracovni", "work")))
     project = _read_json(os.path.join(root, "project.json"), {}, "project.json")
     after.append(('project.json: "layout": "english"', put("project.json", _json_text(dict(project, layout="english")))))
     changelog = os.path.join(root, "CHANGELOG.md")
-    old_log = open(changelog, encoding="utf-8").read() if os.path.isfile(changelog) else None
+    old_log = open(changelog, encoding="utf-8-sig").read() if os.path.isfile(changelog) else None
     summary = "; ".join(text for text, _ in locked + after)
     note = (f"## {datetime.date.today().isoformat()}\n\n- Moved the workspace to the English folder names with "
             f"`engine migrate`: {summary}.\n")
@@ -322,17 +350,18 @@ def migrate_workspace(root: str, dry_run: bool = False, force: bool = False) -> 
     # --- apply ------------------------------------------------------------------------------------------------------
     done: List[str] = []
     try:
-        with workspace_lock(root):   # no engine write can land between reading a data file and rewriting it
-            for text, act in locked:
-                act()
-                done.append(text)
-        for text, act in after:      # pracovni/ holds the lock file, so it moves once the lock is released
+        for text, act in locked:     # still under the lock taken before the plan
+            act()
+            done.append(text)
+        lock.close()                 # pracovni/ holds the lock file, so it moves once the lock is released
+        for text, act in after:
             act()
             done.append(text)
         if git:
             for rel in dict.fromkeys(written):
                 _git_ok(root, "add", "--", rel)
     except (OSError, ValueError, TimeoutError) as exc:
-        ran = "; ".join(done) or "nothing"
-        raise ValueError(f"migrate stopped: {exc}. Steps that ran: {ran}. {UNDO}") from None
+        if not done:
+            raise ValueError(f"migrate stopped before changing anything: {exc}") from None
+        raise ValueError(f"migrate stopped: {exc}. Steps that ran: {'; '.join(done)}. {UNDO}") from None
     return res
