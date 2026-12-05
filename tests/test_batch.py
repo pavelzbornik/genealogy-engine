@@ -222,3 +222,34 @@ def test_unexpected_error_in_real_run_still_reports(tmp_path, monkeypatch):
     assert [s["status"] for s in res["steps"]] == ["applied"] * 4 + ["failed", "not run"]
     assert "database is locked" in res["steps"][4]["error"]
     assert "Steps 1-4 were written" in res["message"]
+
+
+def test_rehearsal_sync_warning_does_not_leak_into_real_report(tmp_path, monkeypatch):
+    from engine.core import batch
+    root = _workspace(tmp_path)
+    _write_bundle(root)
+    real = batch._run_step
+
+    def scratch_sync_fails(where, db_path, step):
+        result = real(where, db_path, step)
+        if where != os.path.abspath(root) and isinstance(result, dict):
+            result = dict(result, sync_error="scratch only")
+        return result
+
+    monkeypatch.setattr(batch, "_run_step", scratch_sync_fails)
+    dry = run_manifest(root, {"steps": _steps()[:2]}, dry_run=True)
+    assert all("scratch only" in s.get("warning", "") for s in dry["steps"])
+    res = run_manifest(root, {"steps": _steps()[:2]})
+    assert res["ok"] and all("warning" not in s for s in res["steps"])
+
+
+def test_bare_system_exit_has_a_readable_error(tmp_path, monkeypatch):
+    from engine.core import batch
+    root = _workspace(tmp_path)
+
+    def exits(where, db_path, step):
+        raise SystemExit()
+
+    monkeypatch.setattr(batch, "_run_step", exits)
+    res = run_manifest(root, {"steps": [{"op": "person name-variant", "person_id": "I1", "name": "X"}]})
+    assert res["steps"][0]["error"] == "SystemExit"

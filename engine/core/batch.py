@@ -170,7 +170,7 @@ def _error_text(exc: BaseException) -> str:
     if errors:
         return "; ".join(f"{e.get('code', '')}: {e.get('message', e)}" if isinstance(e, dict) else str(e) for e in errors)
     if isinstance(exc, SystemExit):
-        return str(exc.code)
+        return type(exc).__name__ if exc.code is None else str(exc.code)
     return str(exc) or type(exc).__name__
 
 
@@ -225,12 +225,15 @@ def run_manifest(root: str, manifest: Any, db_path: Optional[str] = None, dry_ru
     for r in report:
         r.update(status="not run")
         r.pop("result", None)
+        r.pop("warning", None)
     applied = _run_all(root, db_path, steps, "applied", record)
     if not applied:
         failed = next(r for r in report if r["status"] == "failed")
         written = failed["step"] - 1
         return {"ok": False, "dry_run": False, "steps": report,
                 "message": f"Step {failed['step']} ({failed['op']}) failed on the workspace after passing the rehearsal "
-                           f"(the workspace changed in between?). Steps 1-{written} were written; fix and rerun the rest."
+                           f"(the workspace changed in between?). "
+                           + ("Step 1 was" if written == 1 else f"Steps 1-{written} were")
+                           + " written; fix and rerun the rest."
                            if written else f"Step 1 ({failed['op']}) failed on the workspace. Nothing was written."}
     return {"ok": True, "dry_run": False, "steps": report, "message": f"All {len(steps)} steps applied."}
