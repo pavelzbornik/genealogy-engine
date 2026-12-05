@@ -31,3 +31,5 @@ python -I -X utf8 -m engine --root ./my-family-tree audit --section links
 # Export GEDCOM 5.5.1 (with living-person redaction)
 python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 ```
+
+The SQLite `birth_date`, `death_date`, and corresponding place fields come from birth and death events. The `birth_year` and `death_year` fields prefer a year recorded for the vital event and can fall back to a baptism or burial year for chronology. Both GEDCOM exports keep baptisms (`CHR`) and burials (`BURI`) as separate events when privacy settings permit. Run `sync` to refresh an existing SQLite database after upgrading the engine.

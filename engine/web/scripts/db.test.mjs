@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   getProjectConfig,
   getStats,
@@ -14,10 +16,60 @@ import {
   resolveDbPath,
 } from '../src/lib/db.ts';
 import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
-import { getStructuredNews } from '../src/lib/views.ts';
+import { exportGedcom551, getStructuredNews } from '../src/lib/views.ts';
 
 const LIVE_DB = process.env.GENEALOGY_ENGINE_DB
   || (fs.existsSync(resolveDbPath()) ? resolveDbPath() : path.resolve(process.cwd(), '..', '..', 'pracovni', 'engine.sqlite'));
+
+test('web GEDCOM exports distinct rites even with old computed dates', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-gedcom-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE _meta (key, value);
+      CREATE TABLE persons (id, given_name, surname, full_name, sex, familysearch_id);
+      INSERT INTO persons VALUES
+        ('I1', 'Alice', 'Example', 'Alice Example', 'F', NULL),
+        ('I2', 'Bob', 'Example', 'Bob Example', 'M', NULL),
+        ('I3', 'Carol', 'Example', 'Carol Example', 'F', 'PRIVATE'),
+        ('I4', 'Dan', 'Example', 'Dan Example', 'M', 'PRIVATE');
+      CREATE TABLE person_computed (person_id, in_main_component, is_living, birth_date, birth_year, death_date, death_year);
+      INSERT INTO person_computed VALUES
+        ('I1', 1, 0, '1643-01-01', 1643, NULL, NULL),
+        ('I2', 1, 0, NULL, NULL, '1694-03-20', 1694),
+        ('I3', 1, 1, '2000-02-02', 2000, NULL, NULL),
+        ('I4', 1, 1, '2001-02-03', 2001, NULL, NULL);
+      CREATE TABLE relationships (kind, status, from_person_id, to_person_id, role);
+      CREATE TABLE places (id, name);
+      INSERT INTO places VALUES ('lille', 'Lille'), ('brno', 'Brno');
+      CREATE TABLE events (id, kind, status, date_iso, year, year_end, precision, place_id);
+      INSERT INTO events VALUES
+        ('e1', 'birth', 'accepted', '1642', 1642, NULL, 'year', NULL),
+        ('e2', 'baptism', 'accepted', '1643-01-01', 1643, NULL, 'exact', 'lille'),
+        ('e3', 'burial', 'accepted', '1694-03-20', 1694, NULL, 'exact', 'brno'),
+        ('e4', 'death', 'disputed', '1694-03-19', 1694, NULL, 'exact', NULL),
+        ('e5', 'death', 'superseded', '1694-03-18', 1694, NULL, 'exact', NULL),
+        ('e6', 'baptism', 'accepted', '2000-02-02', 2000, NULL, 'exact', 'lille'),
+        ('e7', 'birth', 'accepted', '2001-02-03', 2001, NULL, 'exact', 'lille'),
+        ('e8', 'burial', 'accepted', '1693', 1693, 1694, 'range', NULL);
+      CREATE TABLE event_participants (event_id, person_id, role);
+      INSERT INTO event_participants VALUES
+        ('e1', 'I1', 'principal'), ('e2', 'I1', 'principal'), ('e3', 'I2', 'principal'),
+        ('e4', 'I2', 'principal'), ('e5', 'I2', 'principal'), ('e6', 'I3', 'principal'),
+        ('e7', 'I4', 'principal'), ('e7', 'I1', 'witness'), ('e8', 'I2', 'principal');
+    `);
+  } finally {
+    db.close();
+  }
+  const ged = exportGedcom551(dbPath);
+  assert.match(ged, /1 BIRT\n2 DATE 1642\n1 CHR\n2 DATE 1 JAN 1643\n2 PLAC Lille\n/);
+  assert.match(ged, /1 BURI\n2 DATE BET 1693 AND 1694\n/);
+  assert.match(ged, /1 BURI\n2 DATE 20 MAR 1694\n2 PLAC Brno\n/);
+  assert.doesNotMatch(ged, /1 DEAT|2000|PRIVATE/);
+  assert.match(ged, /0 @I4@ INDI\n1 NAME Dan \/Example\/\n1 SEX M\n1 BIRT\n2 DATE 2001\n0 TRLR/);
+});
 
 test('i18n dictionaries and date formatting (cs/fr/en + Republican calendar)', () => {
   const cs = getDictionary('cs');
