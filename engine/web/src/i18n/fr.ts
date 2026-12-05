@@ -92,6 +92,8 @@ export const fr: Dictionary = {
     living: 'vivant(e)',
     pedigreeCollapse: 'Implexe (plusieurs lignées) : numéros Sosa',
     factsHeading: 'Événements et biographie',
+    linkedEventsHeading: 'Présent dans d’autres actes',
+    linkedEventsOf: 'de',
     timelineHeading: 'Chronologie',
     housesHeading: 'Maisons et adresses',
     familyHeading: 'Famille',

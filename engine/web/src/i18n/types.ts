@@ -55,6 +55,8 @@ export interface Dictionary {
     living: string;
     pedigreeCollapse: string;
     factsHeading: string;
+    linkedEventsHeading: string;
+    linkedEventsOf: string;
     timelineHeading: string;
     housesHeading: string;
     familyHeading: string;

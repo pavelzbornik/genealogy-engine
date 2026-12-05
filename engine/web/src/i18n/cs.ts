@@ -92,6 +92,8 @@ export const cs: Dictionary = {
     living: 'žijící',
     pedigreeCollapse: 'V rodokmenu vícekrát (implex): Kekulého čísla',
     factsHeading: 'Události a životopis',
+    linkedEventsHeading: 'Uveden v dalších záznamech',
+    linkedEventsOf: '–',
     timelineHeading: 'Život na jedné čáře',
     housesHeading: 'Domy',
     familyHeading: 'Rodina',

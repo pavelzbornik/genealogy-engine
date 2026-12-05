@@ -50,6 +50,8 @@ const fmtPersonYrs = (x: any) => {
 };
 const activeEvents = data.events.filter((e: any) => e.status !== 'superseded');
 const supersededEvents = data.events.filter((e: any) => e.status === 'superseded');
+// Other people's events that name this person (father, witness, godparent, spouse…)
+const linkedEvents = (data.linkedEvents ?? []).filter((e: any) => e.status !== 'superseded');
 
 // 4-generation pedigree grid placement: [slot, col (1..4), rowStart, rowSpan]
 const pedSlots: Array<[number, number, number, number]> = [
@@ -65,7 +67,7 @@ const openQuestions: Array<any> = data.openQuestions ?? [];
 const sideText: Array<any> = data.sideText ?? [];
 const groupNotes = { siblings: data.groupNotes?.siblings ?? [], children: data.groupNotes?.children ?? [] };
 
-// Build horizontal LifeLine events + numbered place pins from accepted events & mapPoints
+// Build horizontal LifeLine events from the person's own accepted events, place pins from mapPoints
 const lifeSym: Record<string, string> = { birth: '*', baptism: '*', marriage: '×', death: '†', burial: '†' };
 const lifeEvents: Array<{ sym: string; label: string; place?: string; detail?: string }> = [];
 const seenLife = new Set<string>();
@@ -273,6 +275,49 @@ function fmtAge(ageText: string | null | undefined): string {
         ))}
       </ol>
     </details>
+  )}
+
+  {linkedEvents.length > 0 && (
+    <section>
+      <h2>{t.person.linkedEventsHeading}</h2>
+      <ol class="timeline">
+        {linkedEvents.map((ev: any) => (
+          <li>
+            <div class="ev-head">
+              <span class="ev-date">{formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar) || '—'}</span>
+              <b>{t.eventKinds[ev.kind] ?? ev.kind}</b>
+              {ev.principals.length > 0 && (
+                <span>
+                  {t.person.linkedEventsOf}{' '}
+                  {ev.principals.map((pr: any, i: number) => (
+                    <>{i > 0 && ' & '}<a href={pr.profile_url}>{pr.full_name}</a></>
+                  ))}
+                </span>
+              )}
+              <span class="chip">{t.roles[ev.role] ?? ev.role}</span>
+              {ev.status === 'disputed' && <span class="chip st-hard">{t.person.disputedBadge}</span>}
+              {ev.place_name && (
+                <span>{ev.place_id ? <a href={ev.place_url || cleanPlaceUrl(ev.place_id)!}>{ev.place_name}</a> : ev.place_name}</span>
+              )}
+            </div>
+            {(ev.occupation || ev.age_text) && (
+              <div class="small muted">{[ev.occupation, fmtAge(ev.age_text)].filter(Boolean).join(' · ')}</div>
+            )}
+            {ev.evidence.some((s: any) => s.record_id) && (
+              <div class="small" style="margin-top:0.2rem">
+                {ev.evidence.filter((s: any) => s.record_id).map((s: any, i: number) => (
+                  <>
+                    {i > 0 && ' · '}
+                    <span class={`chip ${s.confidence === 'doc' ? 'st-doc' : s.confidence === 'fam' ? 'st-fam' : 'st-mh'}`}>{s.confidence}</span>
+                    <a href={`${cfg.url_policy.record_prefix}${s.record_id}/`}>{s.title || s.record_id}</a>
+                  </>
+                ))}
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
   )}
 
   {p.notes && <p class="note">{p.notes}</p>}

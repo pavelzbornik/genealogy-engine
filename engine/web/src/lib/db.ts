@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getDictionary } from '../i18n/index.ts';
+import { isOwnRole, placesPerson, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 
 export interface ProjectConfig {
   schema_version: number;
@@ -300,7 +301,33 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       }
     }
 
-    const events = evRows.map((e) => ({
+    // Whose events these are, for the ones the person is only linked to
+    const principalsMap = new Map<string, Array<{ id: string; full_name: string; profile_url: string }>>();
+    const linkedIds = evRows.filter((r) => !isOwnRole(r.role)).map((r) => String(r.id));
+    if (linkedIds.length > 0) {
+      const ph = linkedIds.map(() => '?').join(',');
+      const prRows = db.prepare(`
+        SELECT ep.event_id, p.id, p.slug, p.full_name, pc.is_direct_ancestor
+        FROM event_participants ep
+        JOIN persons p ON p.id = ep.person_id
+        LEFT JOIN person_computed pc ON pc.person_id = p.id
+        WHERE ep.event_id IN (${ph}) AND ep.role IN (${sqlRoleList(OWN_ROLES)}) AND ep.person_id <> ?
+        ORDER BY ep.event_id, CASE ep.role WHEN 'groom' THEN 0 WHEN 'bride' THEN 1 ELSE 2 END, p.full_name
+      `).all(...linkedIds, pid) as Array<Record<string, any>>;
+      for (const r of prRows) {
+        const list = principalsMap.get(String(r.event_id)) ?? [];
+        if (!list.some((x) => x.id === String(r.id))) {
+          list.push({
+            id: String(r.id),
+            full_name: String(r.full_name || r.id),
+            profile_url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg),
+          });
+        }
+        principalsMap.set(String(r.event_id), list);
+      }
+    }
+
+    const allEvents = evRows.map((e) => ({
       id: String(e.id),
       kind: String(e.kind),
       status: String(e.status),
@@ -318,12 +345,17 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       address_id: e.address_id ? String(e.address_id) : null,
       address_label: e.address_label ? String(e.address_label) : null,
       address_url: e.address_id ? `${cfg.url_policy.house_prefix}${addressSlug(String(e.address_id), parseJson(e.address_extra_json, {}))}/` : null,
-      occupation: e.role_occupation || e.occupation || null,
+      // The event's own trade belongs to its principal, not to a linked father or witness
+      occupation: e.role_occupation || (isOwnRole(e.role) ? e.occupation : null) || null,
       age_text: e.role_age ? String(e.role_age) : null,
       detail: String(e.detail || ''),
       conflict_note: String(e.conflict_note || ''),
       evidence: evEvidenceMap.get(String(e.id)) ?? [],
+      principals: principalsMap.get(String(e.id)) ?? [],
     }));
+    // Own events make up the person's life; linked events are other people's records naming them
+    const events = allEvents.filter((e) => isOwnRole(e.role));
+    const linkedEvents = allEvents.filter((e) => !isOwnRole(e.role));
 
     // Deduplicated occupations across both explicit `occupation` events and participant roles
     const occupations: string[] = [];
@@ -336,7 +368,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       seenOcc.add(key);
       occupations.push(val);
     };
-    for (const ev of events) {
+    for (const ev of allEvents) {
       if (ev.status === 'superseded') continue;
       if (ev.kind === 'occupation') addOcc(ev.occupation || ev.detail);
       else if (ev.occupation) addOcc(ev.occupation);
@@ -344,7 +376,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
 
     // Houses / addresses derived strictly from events (100% consistent with house pages!)
     const addressMap = new Map<string, { id: string; label: string; place_id: string | null; place_name: string | null; url: string }>();
-    for (const ev of events) {
+    for (const ev of allEvents) {
+      if (PRESENT_ROLES.has(ev.role)) continue; // house pages leave out godparents, witnesses, officiants
       if (ev.status !== 'superseded' && ev.address_id && !addressMap.has(ev.address_id)) {
         addressMap.set(ev.address_id, {
           id: ev.address_id,
@@ -579,10 +612,10 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       full: fs.existsSync(path.join(mediaRoot, 'zdroje', `${d.id}.jpg`)) ? `/zdroje/${d.id}.jpg` : `/img/${d.id}.jpg`,
     }));
 
-    // Map points derived from the person's accepted geocoded events
+    // Map points derived from accepted geocoded events the person was alive at
     const mapPointMap = new Map<string, { place_id: string; name: string; lat: number; lon: number; years: number[]; url: string }>();
-    for (const ev of events) {
-      if (ev.status === 'accepted' && ev.place_id && ev.place_lat != null && ev.place_lon != null) {
+    for (const ev of allEvents) {
+      if (ev.status === 'accepted' && placesPerson(ev.role) && ev.place_id && ev.place_lat != null && ev.place_lon != null) {
         let pt = mapPointMap.get(ev.place_id);
         if (!pt) {
           pt = {
@@ -848,6 +881,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       mapPoints,
       documents,
       events,
+      linkedEvents,
       occupations,
       addresses: Array.from(addressMap.values()),
       parents,
@@ -973,7 +1007,7 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
           eventsMap.get(eid).participants.push(pObj);
         }
         // Exclude godparents/witnesses/midwives who didn't live in the house
-        if (!['godparent', 'witness', 'midwife', 'officiant'].includes(role)) {
+        if (!PRESENT_ROLES.has(role)) {
           if (!residentsMap.has(pObj.id)) {
             residentsMap.set(pObj.id, { ...pObj, event_years: [] as number[], event_labels: [] as string[] });
           }
@@ -1078,7 +1112,7 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
       JOIN event_participants ep ON ep.event_id = e.id
       JOIN persons p ON p.id = ep.person_id
       LEFT JOIN person_computed pc ON pc.person_id = p.id
-      WHERE a.place_id = ? AND ep.role NOT IN ('godparent', 'witness', 'midwife', 'officiant')
+      WHERE a.place_id = ? AND ep.role NOT IN (${sqlRoleList(PRESENT_ROLES)})
       ORDER BY COALESCE(pc.birth_year, 9999), p.full_name
     `).all(placeId) as Array<Record<string, any>>;
 
@@ -1334,7 +1368,7 @@ export function listAddresses(limit = 2000, dbPath?: string) {
              pl.extra_json AS place_extra_json,
              COUNT(DISTINCT ae.event_id) AS ev_count,
              MIN(e.year) AS min_year, MAX(e.year) AS max_year,
-             COUNT(DISTINCT CASE WHEN ep.role NOT IN ('godparent', 'witness', 'midwife', 'officiant') THEN ep.person_id END) AS people_count,
+             COUNT(DISTINCT CASE WHEN ep.role NOT IN (${sqlRoleList(PRESENT_ROLES)}) THEN ep.person_id END) AS people_count,
              COUNT(DISTINCT ee.record_id) AS record_count
       FROM addresses a
       LEFT JOIN places pl ON pl.id = a.place_id

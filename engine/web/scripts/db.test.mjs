@@ -16,7 +16,11 @@ import {
   resolveDbPath,
 } from '../src/lib/db.ts';
 import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
-import { exportGedcom551, getStructuredNews } from '../src/lib/views.ts';
+import { exportGedcom551, getFamilyPage, getStructuredNews } from '../src/lib/views.ts';
+import { buildFullFamilyGraph } from '../src/lib/familyTreeGraph.ts';
+import { getFamilyMapPayload } from '../src/lib/familyMapData.ts';
+import { getLineagePageData } from '../src/lib/lineages.ts';
+import { spawnSync } from 'node:child_process';
 
 const LIVE_DB = process.env.GENEALOGY_ENGINE_DB
   || (fs.existsSync(resolveDbPath()) ? resolveDbPath() : path.resolve(process.cwd(), '..', '..', 'pracovni', 'engine.sqlite'));
@@ -160,4 +164,81 @@ test('structured news splits items cleanly into close and broad family', { skip:
   assert.ok(news.counts.close > 0, 'Expected close-family news items');
   assert.ok(news.counts.broad > 0, 'Expected broad-family news items');
   assert.ok(news.groups.length > 0 && news.latestDate.length > 0);
+});
+
+// Engine schema from the Python side, so fixtures match what `sync` writes.
+function engineSchemaSql() {
+  const repo = path.resolve(import.meta.dirname, '..', '..', '..');
+  const out = spawnSync('python3', ['-I', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); from engine.core.db import SCHEMA_SQL; print(SCHEMA_SQL)', repo], { encoding: 'utf8' });
+  if (out.status !== 0) throw new Error(out.stderr);
+  return out.stdout;
+}
+
+test('a person profile separates own events from events the person is only linked to', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-roles-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"fr","root_person_id":"D","url_policy":{"ancestor_prefix":"/a/","relative_prefix":"/r/"},"lineages":[{"slug":"bati","name":"Bati","anchor_person_id":"J","surname_line":["jean"]}]}');
+      INSERT INTO persons (id, slug, given_name, surname, full_name, sex, source_file) VALUES
+        ('J', 'jean', 'Jean', 'Bati', 'Jean Bati', 'M', 'x'),
+        ('D', 'denis', 'Denis', 'Bati', 'Denis Bati', 'M', 'x'),
+        ('M', 'marie', 'Marie', 'Guerraz', 'Marie Guerraz', 'F', 'x'),
+        ('G', 'girl', 'Fille', 'Bati', 'Fille Bati', 'F', 'x'),
+        ('W', 'widow', 'Veuve', 'Roux', 'Veuve Roux', 'F', 'x');
+      INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, derived_status, birth_year, death_year) VALUES
+        ('J', 1, 1, 'doc', 1696, 1753), ('D', 1, 1, 'doc', 1720, NULL), ('M', 1, 1, 'doc', NULL, NULL),
+        ('G', 1, 0, 'doc', NULL, 1727), ('W', 0, 0, 'doc', NULL, 1739);
+      INSERT INTO places (id, name, lat, lon, source_file) VALUES
+        ('touvet', 'Le Touvet', 45.35, 5.95, 'x'), ('goncelin', 'Goncelin', 45.34, 5.98, 'x'), ('terrasse', 'La Terrasse', 45.32, 5.93, 'x');
+      INSERT INTO relationships (id, kind, from_person_id, to_person_id, role, source_file) VALUES
+        ('r1', 'parent_child', 'J', 'D', 'father', 'x'), ('r2', 'parent_child', 'J', 'G', 'father', 'x'),
+        ('r3', 'couple', 'D', 'M', 'spouse', 'x');
+      INSERT INTO events (id, kind, status, date_iso, year, precision, place_id, occupation, source_file) VALUES
+        ('b', 'birth', 'accepted', '1696-10-17', 1696, 'exact', 'touvet', NULL, 'x'),
+        ('g', 'burial', 'accepted', '1727-09-18', 1727, 'exact', 'touvet', NULL, 'x'),
+        ('w', 'burial', 'accepted', '1739-05-25', 1739, 'exact', 'terrasse', NULL, 'x'),
+        ('c', 'baptism', 'accepted', '1753-03-30', 1753, 'exact', 'touvet', NULL, 'x'),
+        ('d', 'death', 'accepted', '1753-05-27', 1753, 'exact', 'touvet', NULL, 'x'),
+        ('m', 'marriage', 'accepted', '1754-01-22', 1754, 'exact', 'goncelin', 'peigneur', 'x');
+      INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
+        ('b', 'J', 'principal', 'x'), ('d', 'J', 'principal', 'x'),
+        ('g', 'G', 'principal', 'x'), ('g', 'J', 'father', 'x'),
+        ('w', 'W', 'principal', 'x'), ('w', 'J', 'witness', 'x'),
+        ('c', 'G', 'principal', 'x'), ('c', 'J', 'godparent', 'x'),
+        ('m', 'D', 'groom', 'x'), ('m', 'M', 'bride', 'x'), ('m', 'J', 'father', 'x');
+    `);
+  } finally {
+    db.close();
+  }
+
+  const prof = getPersonProfile('jean', dbPath);
+  assert.deepEqual(prof.events.map((e) => e.kind), ['birth', 'death']);
+  assert.deepEqual(
+    prof.linkedEvents.map((e) => [e.kind, e.role, e.principals.map((p) => p.full_name).join(' & ')]),
+    [['burial', 'father', 'Fille Bati'], ['burial', 'witness', 'Veuve Roux'], ['baptism', 'godparent', 'Fille Bati'], ['marriage', 'father', 'Denis Bati & Marie Guerraz']],
+  );
+  // The groom's trade on his marriage is not the father's trade.
+  assert.deepEqual(prof.occupations, []);
+  // Places the person was alive at (own events, witness) but not a posthumous mention as father.
+  assert.deepEqual(prof.mapPoints.map((p) => [p.name, p.years]), [['Le Touvet', [1696, 1753]], ['La Terrasse', [1739]]]);
+
+  // A marriage with the groom's father linked still dates the couple in the family tree.
+  const graph = buildFullFamilyGraph(dbPath);
+  assert.match(JSON.stringify(graph.people.D.spouses), /"id":"M".*1754.*Goncelin/);
+
+  // Jean's family page lists his own marriages, not the ones he attended as a father.
+  assert.deepEqual(getFamilyPage('jean-rodina', dbPath).marriages, []);
+
+  // The family map does not place Jean at Goncelin, where he is only named as the late father.
+  const goncelin = getFamilyMapPayload(false, dbPath).places.find((pl) => pl.name === 'Goncelin');
+  assert.deepEqual(goncelin.lines.flatMap((l) => l.people), ['denis', 'marie']);
+
+  // On the lineage map, witnessing a burial is a stay, not Jean's own death, and his own death
+  // wins over a baptism he attended in the same year and parish.
+  const lineMap = getLineagePageData('bati', dbPath).map.points.map((pt) => [pt.year, pt.label]);
+  assert.deepEqual(lineMap, [[1696, 'Jean Bati (naissance)'], [1739, `Jean Bati (${getDictionary('fr').person.stayLabel})`], [1753, 'Jean Bati (décès)']]);
 });

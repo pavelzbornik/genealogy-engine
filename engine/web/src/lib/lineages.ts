@@ -5,6 +5,7 @@
 import { withDb, getProjectConfig } from './db.ts';
 import { getRecordsByIds } from './views.ts';
 import { getDictionary, kekuleRelation } from '../i18n/index.ts';
+import { isOwnRole, placesPerson } from './roles.ts';
 
 function parseJson<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== 'string' || !raw) return fallback;
@@ -96,11 +97,11 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
 
     const linePids = lineAncRows.map((r) => String(r.id));
     const factsByPid = new Map<string, string[]>();
-    const eventsByPid = new Map<string, Array<{ kind: string; year: number | null; place_id: string | null; occupation: string; detail: string }>>();
+    const eventsByPid = new Map<string, Array<{ kind: string; year: number | null; place_id: string | null; occupation: string; detail: string; own: boolean; places: boolean }>>();
     if (linePids.length > 0) {
       const ph = linePids.map(() => '?').join(',');
       const evRows = db.prepare(`
-        SELECT ep.person_id, e.kind, e.year, e.place_id, e.occupation, ep.occupation AS role_occupation, e.detail
+        SELECT ep.person_id, ep.role, e.kind, e.year, e.place_id, e.occupation, ep.occupation AS role_occupation, e.detail
         FROM event_participants ep
         JOIN events e ON e.id = ep.event_id
         WHERE ep.person_id IN (${ph}) AND e.status <> 'superseded'
@@ -108,19 +109,25 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       `).all(...linePids) as Array<Record<string, any>>;
       for (const ev of evRows) {
         const pid = String(ev.person_id);
-        const occStr = String(ev.role_occupation || ev.occupation || '').trim();
+        // On someone else's event only the person's own stated trade is theirs; the event's
+        // trade and detail describe its principal.
+        const own = isOwnRole(ev.role);
+        const occStr = String(ev.role_occupation || (own ? ev.occupation : '') || '').trim();
+        const detail = own ? String(ev.detail || '') : '';
         const list = eventsByPid.get(pid) ?? [];
         list.push({
           kind: String(ev.kind || ''),
           year: ev.year != null ? Number(ev.year) : null,
           place_id: ev.place_id ? String(ev.place_id) : null,
           occupation: occStr,
-          detail: String(ev.detail || ''),
+          detail,
+          own,
+          places: placesPerson(ev.role),
         });
         eventsByPid.set(pid, list);
         const factVal = ev.kind === 'occupation'
-          ? (occStr || String(ev.detail || ''))
-          : (occStr || (ev.detail && !String(ev.detail).startsWith('legacy_link:') ? String(ev.detail) : ''));
+          ? (occStr || detail)
+          : (occStr || (detail && !detail.startsWith('legacy_link:') ? detail : ''));
         if (factVal) {
           const fl = factsByPid.get(pid) ?? [];
           if (fl.length < 3 && !fl.includes(factVal)) fl.push(factVal);
@@ -311,16 +318,19 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
     for (const s of surnameLine) {
       const r = bySlug.get(s);
       if (!r) continue;
-      const evs = eventsByPid.get(String(r.id)) ?? [];
+      // Own events first, so a stay never hides an own event in the same year and place
+      const evs = [...(eventsByPid.get(String(r.id)) ?? [])].sort((x, y) => Number(y.own) - Number(x.own));
       for (const ev of evs) {
-        if (!ev.year || !ev.place_id) continue;
+        if (!ev.year || !ev.place_id || !ev.places) continue;
         const pl = placesById.get(ev.place_id);
         if (!pl || pl.lat == null || pl.lon == null) continue;
         const key = `${ev.year}|${pl.name}`;
         if (seenPt.has(key)) continue;
         seenPt.add(key);
-        const kindLbl =
-          ev.kind === 'birth' || ev.kind === 'baptism'
+        // A witness or godparent appearance is a stay, never the person's own birth or death
+        const kindLbl = !ev.own
+          ? t.person.stayLabel
+          : ev.kind === 'birth' || ev.kind === 'baptism'
             ? (t.eventKinds.birth || 'birth').toLowerCase()
             : ev.kind === 'death' || ev.kind === 'burial'
               ? (t.eventKinds.death || 'death').toLowerCase()
