@@ -427,7 +427,7 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
                 res["deleted_media"].append(rel)
             else:
                 # Git cannot bring back a scan that was never committed, so it stays.
-                warnings.append(f"{rel} kept: it is not committed to Git, so deleting it could not be undone. "
+                warnings.append(f"{rel} kept: Git could not confirm it is committed, so deleting it might not be undone. "
                                 "Delete it by hand if it is not needed, before another record reuses the id.")
 
         check_changes(root, changes, db_path=db_path)

@@ -97,7 +97,8 @@ def _cited_workspace(tmp_path):
 
 def _git_commit(root):
     """Commit the workspace so its scans count as recoverable from Git history."""
-    git = ["git", "-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com"]
+    git = ["git", "-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+           "-c", "commit.gpgsign=false"]
     if not os.path.isdir(os.path.join(root, ".git")):
         subprocess.run(git + ["init", "-q"], check=True)
     subprocess.run(git + ["add", "-A"], check=True)
@@ -387,7 +388,7 @@ def test_uncommitted_scans_are_kept(tmp_path):
     assert res["deleted_media"] == ["vyrezy/" + FAM + ".jpg"]
     assert os.path.isfile(os.path.join(store.root, "zdroje", FAM + ".jpg"))
     assert not os.path.exists(os.path.join(store.root, "vyrezy", FAM + ".jpg"))
-    assert any("zdroje/" + FAM + ".jpg" in w and "not committed" in w for w in res["warnings"])
+    assert any("zdroje/" + FAM + ".jpg" in w and "could not confirm it is committed" in w for w in res["warnings"])
 
 
 def test_scans_outside_git_are_kept(tmp_path):
@@ -400,7 +401,7 @@ def test_scans_outside_git_are_kept(tmp_path):
     res = remove_record(store.root, FAM, db_path=_db(store))
     assert res["deleted_media"] == []
     assert os.path.isfile(os.path.join(store.root, "zdroje", FAM + ".jpg"))
-    assert any("not committed" in w for w in res["warnings"])
+    assert any("could not confirm it is committed" in w for w in res["warnings"])
 
 
 def test_cascade_detaches_relationship_with_other_evidence(tmp_path):
