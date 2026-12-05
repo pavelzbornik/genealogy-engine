@@ -318,7 +318,8 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
     for (const s of surnameLine) {
       const r = bySlug.get(s);
       if (!r) continue;
-      const evs = eventsByPid.get(String(r.id)) ?? [];
+      // Own events first, so a stay never hides an own event in the same year and place
+      const evs = [...(eventsByPid.get(String(r.id)) ?? [])].sort((x, y) => Number(y.own) - Number(x.own));
       for (const ev of evs) {
         if (!ev.year || !ev.place_id || !ev.places) continue;
         const pl = placesById.get(ev.place_id);

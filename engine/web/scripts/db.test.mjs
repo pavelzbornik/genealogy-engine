@@ -201,12 +201,14 @@ test('a person profile separates own events from events the person is only linke
         ('b', 'birth', 'accepted', '1696-10-17', 1696, 'exact', 'touvet', NULL, 'x'),
         ('g', 'burial', 'accepted', '1727-09-18', 1727, 'exact', 'touvet', NULL, 'x'),
         ('w', 'burial', 'accepted', '1739-05-25', 1739, 'exact', 'terrasse', NULL, 'x'),
+        ('c', 'baptism', 'accepted', '1753-03-30', 1753, 'exact', 'touvet', NULL, 'x'),
         ('d', 'death', 'accepted', '1753-05-27', 1753, 'exact', 'touvet', NULL, 'x'),
         ('m', 'marriage', 'accepted', '1754-01-22', 1754, 'exact', 'goncelin', 'peigneur', 'x');
       INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
         ('b', 'J', 'principal', 'x'), ('d', 'J', 'principal', 'x'),
         ('g', 'G', 'principal', 'x'), ('g', 'J', 'father', 'x'),
         ('w', 'W', 'principal', 'x'), ('w', 'J', 'witness', 'x'),
+        ('c', 'G', 'principal', 'x'), ('c', 'J', 'godparent', 'x'),
         ('m', 'D', 'groom', 'x'), ('m', 'M', 'bride', 'x'), ('m', 'J', 'father', 'x');
     `);
   } finally {
@@ -217,7 +219,7 @@ test('a person profile separates own events from events the person is only linke
   assert.deepEqual(prof.events.map((e) => e.kind), ['birth', 'death']);
   assert.deepEqual(
     prof.linkedEvents.map((e) => [e.kind, e.role, e.principals.map((p) => p.full_name).join(' & ')]),
-    [['burial', 'father', 'Fille Bati'], ['burial', 'witness', 'Veuve Roux'], ['marriage', 'father', 'Denis Bati & Marie Guerraz']],
+    [['burial', 'father', 'Fille Bati'], ['burial', 'witness', 'Veuve Roux'], ['baptism', 'godparent', 'Fille Bati'], ['marriage', 'father', 'Denis Bati & Marie Guerraz']],
   );
   // The groom's trade on his marriage is not the father's trade.
   assert.deepEqual(prof.occupations, []);
@@ -235,7 +237,8 @@ test('a person profile separates own events from events the person is only linke
   const goncelin = getFamilyMapPayload(false, dbPath).places.find((pl) => pl.name === 'Goncelin');
   assert.deepEqual(goncelin.lines.flatMap((l) => l.people), ['denis', 'marie']);
 
-  // On the lineage map, witnessing a burial is a stay, not Jean's own death.
+  // On the lineage map, witnessing a burial is a stay, not Jean's own death, and his own death
+  // wins over a baptism he attended in the same year and parish.
   const lineMap = getLineagePageData('bati', dbPath).map.points.map((pt) => [pt.year, pt.label]);
   assert.deepEqual(lineMap, [[1696, 'Jean Bati (naissance)'], [1739, `Jean Bati (${getDictionary('fr').person.stayLabel})`], [1753, 'Jean Bati (décès)']]);
 });
