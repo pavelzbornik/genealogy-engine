@@ -507,7 +507,14 @@ def apply_record_bundle(
         store.upsert_sharded_dict(rec_path, {rec_id: rec})
         written_files.add(os.path.relpath(rec_path, store.root).replace("\\", "/"))
 
-        # 3. Write events into volume shard
+        # 3. Write events into volume shard. An event id already stored is replaced whole, so report what changed.
+        stored_events: Dict[str, Dict[str, Any]] = {}
+        bundle_ids = {e.get("id") for e in bundle.get("events") or []}
+        for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
+            for eid, old_ev in (read_json(path, {}) or {}).items():
+                if eid in bundle_ids:
+                    stored_events[eid] = old_ev
+        replaced: List[Dict[str, Any]] = []
         ev_by_shard: Dict[str, Dict[str, Any]] = {}
         for raw_ev in bundle.get("events") or []:
             ev = dict(raw_ev)
@@ -515,6 +522,11 @@ def apply_record_bundle(
             if not ev.get("evidence"):
                 ev["evidence"] = [{"record_id": rec_id, "confidence": "doc", "note": ""}]
             ev.setdefault("status", "accepted")
+            old_ev = stored_events.get(ev["id"])
+            if old_ev is not None:
+                changed = sorted(k for k in set(old_ev) | set(ev) if old_ev.get(k) != ev.get(k))
+                if changed:
+                    replaced.append({"id": ev["id"], "changed": changed})
             ep = store.event_shard_path(ev, {rec_id: vol_id})
             ev_by_shard.setdefault(ep, {})[ev["id"]] = ev
         for ep, items in ev_by_shard.items():
@@ -571,11 +583,16 @@ def apply_record_bundle(
         finally:
             con.close()
 
+        warnings = [f"Replaced existing event {r['id']}; changed: {', '.join(r['changed'])}. Check that the bundle "
+                    "kept what the stored event had (to change one event, use person correct-event or "
+                    "person add-participant)." for r in replaced]
         return {
             "record_id": rec_id,
             "written_files": sorted(written_files),
             "sync": sync_res,
             "affected_urls": urls,
+            "replaced_events": replaced,
+            "warnings": warnings,
         }
 
 
