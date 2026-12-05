@@ -82,27 +82,98 @@ def test_ebadatelna_writes_one_volume(workspace, monkeypatch):
     assert volumes["ebad_42"] == {"id": "ebad_42", "title": "Horní Lhota"}
 
 
-def test_aron_volume_command_writes_one_volume(workspace, tmp_path):
-    # aron_img keeps its volume cache beside the adapters folder, so run a copy to keep the cache in tmp_path.
-    adapters = tmp_path / "adapters" / "cz"
-    adapters.mkdir(parents=True)
-    shutil.copyfile(CZ / "aron_img.py", adapters / "aron_img.py")
-    cache = tmp_path / "adapters" / "pracovni" / ".cache_aron"
-    cache.mkdir(parents=True)
-    apu = "12345678-aaaa-bbbb-cccc-000000000000"
-    (cache / f"{apu}.json").write_text(json.dumps({"id": apu, "name": "Fond: Horní Lhota"}), encoding="utf-8")
-    code = ("import runpy, sys\n"
+# Run an adapter in place from engine/adapters/cz/ with only cz/ and common/ on sys.path, the way the workspace's
+# tools/ shim imports them, but without the engine checkout: the adapter must find the engine package itself.
+IN_PLACE = ("import runpy, sys\n"
             "sys.path[:0] = [sys.argv[1], sys.argv[2]]\n"
             "sys.argv = sys.argv[3:]\n"
             "runpy.run_path(sys.argv[0], run_name='__main__')\n")
 
-    run = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", code, str(COMMON), str(ROOT),
-                          str(adapters / "aron_img.py"), apu, "volume", "--engine-root", workspace.root],
-                         capture_output=True, encoding="utf-8", timeout=60)
+
+def _run_in_place(script, *args, cwd):
+    return subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", IN_PLACE, str(CZ), str(COMMON),
+                           str(CZ / script), *args], capture_output=True, encoding="utf-8", timeout=60, cwd=cwd)
+
+
+def _adapter_caches():
+    """Cache files in the engine's own adapters folder. Only files count, so an empty leftover folder in a
+    developer's checkout does not fail the test."""
+    return [p for name in ("work", "pracovni") for p in (ROOT / "engine" / "adapters" / name).rglob("*") if p.is_file()]
+
+
+@pytest.fixture(params=["czech", "english"])
+def any_layout(request, workspace):
+    """The workspace in either folder layout; returns the store and its scratch folder."""
+    from engine.core.layout import folder
+    if request.param == "english":
+        workspace.save_project({"id": "test", "layout": "english"})
+    return workspace, Path(folder(workspace.root, "work"))
+
+
+def test_aron_volume_command_writes_one_volume(any_layout, tmp_path):
+    workspace, work = any_layout
+    cache = work / ".cache_aron"
+    cache.mkdir(parents=True)
+    apu = "12345678-aaaa-bbbb-cccc-000000000000"
+    (cache / f"{apu}.json").write_text(json.dumps({"id": apu, "name": "Fond: Horní Lhota"}), encoding="utf-8")
+
+    run = _run_in_place("aron_img.py", apu, "volume", "--engine-root", workspace.root, cwd=tmp_path)
 
     assert run.returncode == 0, run.stderr
     assert read_json(workspace.volumes_path())["12345678"]["title"] == "Horní Lhota"
     assert read_json(workspace.volumes_path())["12345678"]["archive"] == "Fond"
+    assert _adapter_caches() == []
+
+
+def test_portafontium_volume_command_reads_the_workspace_cache(any_layout, tmp_path):
+    workspace, work = any_layout
+    cache = work / ".cache_pf"
+    cache.mkdir(parents=True)
+    (cache / "dolni-bela-17.html").write_text(
+        '<div class="field-label">Signatura:</div> <div class="field-items">17</div> </div>'
+        '<a href="/iipimage/1/a"><img data-iip-path="/x/a.jp2"></a>', encoding="utf-8")
+
+    run = _run_in_place("portafontium.py", "--engine-root", workspace.root, "volume", "dolni-bela-17", cwd=tmp_path)
+
+    assert run.returncode == 0, run.stderr
+    assert read_json(workspace.volumes_path())["pf_dolni-bela-17"]["title"] == "17"
+    assert _adapter_caches() == []
+
+
+def test_ebadatelna_writes_a_volume_when_run_in_place(workspace, tmp_path):
+    code = ("import sys\n"
+            "sys.path[:0] = [sys.argv[1], sys.argv[2]]\n"
+            "import ebadatelna\n"
+            "ebadatelna.ENGINE_ROOT = sys.argv[3]\n"
+            "ebadatelna.write_volume('ebad_42', {'svazek': 'Horní Lhota'})\n")
+
+    run = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", code, str(CZ), str(COMMON), workspace.root],
+                         capture_output=True, encoding="utf-8", timeout=60, cwd=tmp_path)
+
+    assert run.returncode == 0, run.stderr
+    assert read_json(workspace.volumes_path())["ebad_42"] == {"id": "ebad_42", "title": "Horní Lhota"}
+
+
+@pytest.mark.parametrize("script", ["parishes.py", "fary.py"])
+def test_parishes_missing_with_engine_root_runs_from_the_engine(tmp_path, script):
+    (tmp_path / "project.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "places.json").write_text(json.dumps({"p": {"name": "Horní Lhota"}}), encoding="utf-8")
+
+    run = subprocess.run([sys.executable, "-I", "-X", "utf8", str(CZ / script), "--engine-root", str(tmp_path),
+                          "missing"], capture_output=True, encoding="utf-8", timeout=60, cwd=tmp_path)
+
+    assert run.returncode == 0, run.stderr
+    assert "Horní Lhota" in run.stdout
+
+
+def test_an_adapter_cache_inside_the_engine_is_git_ignored():
+    if shutil.which("git") is None or not (ROOT / ".git").exists():
+        pytest.skip("needs a git checkout")
+    paths = [f"engine/adapters/{work}/{cache}" for work in ("work", "pracovni")
+             for cache in (".cache_pf/book.html", ".cache_aron/apu.json")]
+    run = subprocess.run(["git", "check-ignore", *paths], cwd=ROOT, capture_output=True, encoding="utf-8", timeout=30)
+    assert run.stdout.split() == paths
 
 
 @pytest.mark.parametrize("host", ["kramerius.cbvk.cz", "kramerius.svkpk.cz"])

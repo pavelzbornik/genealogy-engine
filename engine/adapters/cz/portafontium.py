@@ -15,7 +15,8 @@ Usage (from the project root `python3 -I tools/portafontium.py ...`, on Windows 
   portafontium.py link <book> <scan>         -> permanent link to the scan (the "odkaz" field in zaznamy.json)
   portafontium.py volume <book> [print]      -> writes the volume to data/svazky.json (key pf_<book>);
                                                 "print" only prints the entry
-Scan = the position of the thumbnail in the portal's viewer (1, 2, 3...). Book pages are cached in work/.cache_pf/.
+Scan = the position of the thumbnail in the portal's viewer (1, 2, 3...). Book pages are cached in
+work/.cache_pf/ (pracovni/ in an unmigrated workspace) of the workspace, the --engine-root folder when given.
 Go easy on the server: download only the scans you read.
 The Czech aliases fara, obec, snimek, svazek, nahled and vypis still work until every known workspace uses the English names.
 """
@@ -74,8 +75,6 @@ def _workspace_folder(root, new, old):
     return os.path.join(root, old if any(os.path.exists(os.path.join(root, m)) for m in markers) else new)
 
 
-_WORK = _workspace_folder(ROOT, "work", "pracovni")
-CACHE = os.path.join(_WORK, ".cache_pf")
 UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}   # a browser-like agent (or the portal returns 403); the rodokmen name stays, see brake.UA
 PAUSE_S = 0.5   # s before each request, to go easy on the server even when called in a loop
 
@@ -159,8 +158,9 @@ def text(s):
 @_old_kwargs(kniha="book")
 def book_page(book):
     book = book.strip("/").split("/")[-1]
-    os.makedirs(CACHE, exist_ok=True)
-    path = os.path.join(CACHE, book + ".html")
+    cache_dir = os.path.join(_workspace_folder(ENGINE_ROOT or ROOT, "work", "pracovni"), ".cache_pf")
+    os.makedirs(cache_dir, exist_ok=True)
+    path = os.path.join(cache_dir, book + ".html")
     if os.path.exists(path):
         return book, open(path, encoding="utf-8").read()
     page = get(f"/register/{ARCHIVE}/{book}")
@@ -289,6 +289,15 @@ def shorten(s, n=300):
     return s if len(s) <= n else s[:n].rsplit(" ", 1)[0] + " …"
 
 
+def _find_engine():
+    """Put the engine checkout on sys.path when this adapter runs in place from engine/adapters/cz/.
+
+    Through a workspace's tools/ shim the engine is importable already, and __file__ points into the workspace."""
+    import importlib.util
+    if importlib.util.find_spec("engine") is None:
+        sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")))
+
+
 @_old_kwargs(kniha="book", jen_vypsat="print_only")
 def write_volume(book, print_only=False):
     book, fields, scans, _ = info(book)
@@ -303,7 +312,7 @@ def write_volume(book, print_only=False):
         return
     if ENGINE_ROOT or (os.path.isfile(os.path.join(ROOT, 'project.json')) and
                        not os.path.exists(os.path.join(ROOT, 'data', 'osoby.py'))):
-        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        _find_engine()
         from engine.core.ref_data import upsert_volume_engine
         upsert_volume_engine(ENGINE_ROOT or ROOT, volume_key, record)
     else:

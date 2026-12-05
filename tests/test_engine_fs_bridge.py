@@ -54,7 +54,7 @@ def test_mapping_persists_in_canonical_person_and_database(tmp_path):
 
 def test_history_and_relatives_use_engine_tables(tmp_path):
     root, db = _seed_family(tmp_path)
-    # engine_profile_history recognises a past FS search by Czech words ("hled…", "nena…"), so the text stays Czech.
+    # Old workspace logs are Czech ("hled…", "nena…"); engine_profile_history still recognises them.
     append_search_log(root, {"id": "find", "text": "FamilySearch hledání bez shody",
                              "persons": [{"id": "I3", "role": "searched", "how": "id"}],
                              "outcome": "not_found"}, db_path=db)
@@ -66,6 +66,37 @@ def test_history_and_relatives_use_engine_tables(tmp_path):
         assert notes["I3"][0]["possible"] is False
     finally:
         con.close()
+
+
+@pytest.mark.parametrize("text", ["FamilySearch search, no match", "FS: searched by name",
+                                  "FamilySearch: not found", "FamilySearch: no match for the parents",
+                                  "FamilySearch: no results", "FS: nothing found"])
+def test_profile_history_recognises_english_search_logs(tmp_path, text):
+    root, db = _seed_family(tmp_path)
+    append_search_log(root, {"id": "find", "text": text,
+                             "persons": [{"id": "I3", "role": "searched", "how": "name"}],
+                             "outcome": "not_found"}, db_path=db)
+    local = fs_bridge.load_local_from_engine(root, db)
+    con = connect_db(db, read_only=True)
+    try:
+        notes, _ = fs_bridge.engine_profile_history(con, local)
+    finally:
+        con.close()
+    assert notes["I3"] == [{"line": "find", "date": notes["I3"][0]["date"], "possible": True}]
+
+
+def test_profile_history_ignores_familysearch_logs_that_are_not_searches(tmp_path):
+    root, db = _seed_family(tmp_path)
+    append_search_log(root, {"id": "linked", "text": "FamilySearch profile linked to the parents",
+                             "persons": [{"id": "I3", "role": "searched", "how": "name"}],
+                             "outcome": "found"}, db_path=db)
+    local = fs_bridge.load_local_from_engine(root, db)
+    con = connect_db(db, read_only=True)
+    try:
+        notes, _ = fs_bridge.engine_profile_history(con, local)
+    finally:
+        con.close()
+    assert "I3" not in notes
 
 
 def test_log_result_is_idempotent(tmp_path):
@@ -149,7 +180,35 @@ def test_profile_search_log_saves_once_and_rejects_bad_plans(tmp_path):
         con.close()
     assert len(rows) == 1 and rows[0][0] == "not_found"
     assert rows[0][1].startswith("<!-- fs-profile-search:v1 I3 0123456789abcdef01234567 ")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Use a local key from the sync plan"):
         fs_bridge.log_profile_search_to_engine(root, {"schema": "other"}, "I3", db)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="no search with saved clues"):
         fs_bridge.log_profile_search_to_engine(root, dict(plan, missing_ids=[{"local": "I3"}]), "I3", db)
+
+
+@pytest.mark.parametrize("mapping, message", [
+    ({"local": "I1", "fs": "ABCD-123"}, "Unknown or living person: I1"),
+    ({"local": "I3", "fs": "bad"}, "Invalid ID mapping"),
+])
+def test_mapping_errors_are_english(tmp_path, mapping, message):
+    root, db = _seed_family(tmp_path)
+    with pytest.raises(ValueError, match=message):
+        fs_bridge.write_mappings_to_engine(root, [mapping], db)
+
+
+def test_mapping_conflict_error_is_english(tmp_path):
+    root, db = _seed_family(tmp_path)
+    with pytest.raises(ValueError, match="FamilySearch ID conflict: I4"):
+        fs_bridge.write_mappings_to_engine(root, [{"local": "I3", "fs": "ABCD-123"},
+                                                  {"local": "I4", "fs": "ABCD-123"}], db)
+
+
+def test_result_errors_are_english(tmp_path):
+    root, db = _seed_family(tmp_path)
+    plan = {"id": "p1", "items": [{"id": "i1"}]}
+    ledger = tmp_path / "ledger.json"
+    with pytest.raises(ValueError, match="does not belong to the plan"):
+        fs_bridge.log_fs_result_to_engine(root, {"schema": "rodokmen.fs-result.v1", "plan_id": "p2"}, plan, ledger, db)
+    with pytest.raises(ValueError, match="item that is not in the plan"):
+        fs_bridge.log_fs_result_to_engine(root, {"schema": "rodokmen.fs-result.v1", "plan_id": "p1",
+                                                 "items": [{"id": "other"}]}, plan, ledger, db)

@@ -161,16 +161,16 @@ def write_mappings_to_engine(root, mappings, db_path=None):
                 row = con.execute("SELECT p.id, pc.is_living, p.familysearch_id FROM persons p JOIN person_computed pc ON pc.person_id=p.id JOIN person_legacy_ids l ON l.person_id=p.id WHERE l.legacy_id=?", (legacy,)).fetchone()
             fs_id = mapping.get("fs")
             if row is None or row[1] != 0:
-                raise ValueError("Neznámá nebo žijící osoba: " + key)
+                raise ValueError("Unknown or living person: " + key)
             if not isinstance(fs_id, str) or not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{3}", fs_id):
-                raise ValueError("Neplatné mapování ID")
+                raise ValueError("Invalid ID mapping")
             if row[2] and row[2] != fs_id:
-                raise ValueError("Konflikt FS ID: " + key)
+                raise ValueError("FamilySearch ID conflict: " + key)
             owner = con.execute("SELECT id FROM persons WHERE familysearch_id=? AND id<>?", (fs_id, row[0])).fetchone()
             if owner or any((other_id == row[0] and other_fs != fs_id) or
                             (other_id != row[0] and other_fs == fs_id)
                             for other_id, other_fs in resolved):
-                raise ValueError("Konflikt FS ID: " + key)
+                raise ValueError("FamilySearch ID conflict: " + key)
             resolved.append((row[0], fs_id))
     for pid, fs_id in dict.fromkeys(resolved):
         set_fs_id(str(root), pid, fs_id, db_path=target)
@@ -193,6 +193,11 @@ def engine_search_relatives(con, local):
     return {key: sorted(values) for key, values in hints.items()}
 
 
+# A log counts as a FamilySearch search when it says so in English or, in old workspace logs, in Czech
+# ("hledání", "nenalezen"). "\bsearch" needs a word start, so "FamilySearch" on its own does not count.
+_SEARCH_WORDS = re.compile(r"\bsearch|\bnot found\b|\bno match|\bno results?\b|\bnothing found\b|hled|nena", re.I)
+
+
 def engine_profile_history(con, local):
     marker_pattern = re.compile(r"<!-- fs-profile-search:v1 ([A-Za-z0-9_@:.-]+) ([a-f0-9]{24}) (\d{4}-\d{2}-\d{2}) -->")
     notes, completed = {}, {}
@@ -208,7 +213,7 @@ def engine_profile_history(con, local):
             key = aliases[marker[1]]
             completed.setdefault((key, marker[2]), note)
             notes.setdefault(key, []).append(dict(note, possible=False))
-        elif re.search(r"\b(?:familysearch|fs)\b", body, re.I) and re.search(r"hled|nena", body, re.I):
+        elif re.search(r"\b(?:familysearch|fs)\b", body, re.I) and _SEARCH_WORDS.search(body):
             for pid, how in con.execute("SELECT person_id, how FROM search_log_persons WHERE log_id=?", (ident,)):
                 if pid in local and len(notes.setdefault(pid, [])) < 3:
                     notes[pid].append(dict(note, possible=how == "name"))
@@ -312,7 +317,7 @@ def log_profile_search_to_engine(root, plan, key, db_path=None):
     from .writer import append_search_log
 
     if plan.get("schema") != "rodokmen.fs-plan.v1" or not re.fullmatch(r"[A-Za-z0-9_@:.-]+", str(key or "")):
-        raise ValueError("Použij místní klíč z plánu synchronizace.")
+        raise ValueError("Use a local key from the sync plan.")
     row = next(
         (
             r
@@ -324,7 +329,7 @@ def log_profile_search_to_engine(root, plan, key, db_path=None):
     )
     scope = row.get("search_scope", "")
     if not re.fullmatch(r"[a-f0-9]{24}", scope):
-        raise ValueError("Plán neobsahuje hledání s uloženými vodítky. Spusť nový diff.")
+        raise ValueError("The plan has no search with saved clues. Run a new diff.")
 
     target = str(db_path or default_db_path(str(root)))
     sync_db(str(root), db_path=target)
@@ -357,11 +362,11 @@ def log_fs_result_to_engine(root, result, plan, ledger_path, db_path=None):
     from .writer import append_search_log
 
     if result.get("schema") != "rodokmen.fs-result.v1" or result.get("plan_id") != plan["id"]:
-        raise ValueError("Výsledek nepatří k plánu")
+        raise ValueError("The result does not belong to the plan")
     allowed = {item["id"]: item for item in plan["items"]}
     entries = result.get("items", [])
     if any(entry.get("id") not in allowed for entry in entries):
-        raise ValueError("Výsledek obsahuje položku mimo plán")
+        raise ValueError("The result has an item that is not in the plan")
     successful = [entry for entry in entries if entry.get("status") in ("applied", "skipped") or
                   (entry.get("status") == "unlinked" and (entry.get("new_pid") or entry.get("new_pids")))]
     if not successful:

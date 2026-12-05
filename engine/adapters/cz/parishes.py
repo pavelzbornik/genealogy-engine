@@ -204,6 +204,15 @@ def _line(k):
     return f"  {_get(k, 'parish')} {_get(k, 'number')}: {d} | {status}" + (f" | {_get(k, 'note')}" if _get(k, "note") else "")
 
 
+def _find_engine():
+    """Put the engine checkout on sys.path when this adapter runs in place from engine/adapters/cz/.
+
+    Through a workspace's tools/ shim the engine is importable already, and __file__ points into the workspace."""
+    import importlib.util
+    if importlib.util.find_spec("engine") is None:
+        sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")))
+
+
 def main(a):
     global ROOT, DATA_FILE
     a = list(a)
@@ -241,7 +250,7 @@ def main(a):
     if a[0] == "missing":
         if explicit_engine or (os.path.isfile(os.path.join(ROOT, 'project.json')) and
                                not os.path.exists(os.path.join(ROOT, 'data', 'osoby.py'))):
-            sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            _find_engine()
             from engine.core.ref_data import load_places_legacy_shape
             places = load_places_legacy_shape(ROOT)
         else:

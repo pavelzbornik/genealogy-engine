@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 pracovni/
+engine/adapters/work/
 dist/
 build/
 *.egg-info/
