@@ -93,7 +93,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_rec_rm.add_argument("id", help="Canonical record ID")
     p_rec_rm.add_argument("--cascade", action="store_true",
                           help="Remove events and relationships whose only evidence is this record, detach it from the rest")
-    p_rec_rm.add_argument("--keep-media", action="store_true", help="Keep zdroje/<id>.jpg and vyrezy/<id>.jpg")
+    p_rec_rm.add_argument("--keep-media", action="store_true", help="Keep the record's scan and crop (sources/ and crops/, or zdroje/ and vyrezy/)")
     p_rec_rm.add_argument("--reason", default=None, help="Why the record goes; written to the research log")
     p_rec_rm.add_argument("--dry-run", action="store_true", help="Print what would change and write nothing")
 
