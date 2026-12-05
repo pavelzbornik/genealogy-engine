@@ -41,6 +41,7 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   ```bash
   python -I -X utf8 -m engine record apply work/bundle.json
   ```
+- New ids (persons, records, events, relationships) must be plain ASCII: letters, digits, `_`, `-`, `.` and `:`. Write `ad38_francois_bourne_1772`, not `ad38_françois_bourne_1772`; `record apply` refuses the accented form and suggests the ASCII one. A new person without a `slug` gets one from the name and birth year (`francois-bourne-1772`, then `-2` for a namesake). A slug already in use is refused.
 - Evidence confidence hierarchy: `doc` (read directly on scan) > `prob` (strong inference) > `fam` (family testimony) > `mh` (unverified external tree).
 - **Maximum structured extraction on every primary scan** — never leave facts trapped only in prose `transcription`/`summary`:
   - **Every named participant** in `events[].participants[]`: principal, `father`, `mother`, `groom`, `bride`, `spouse`, **`witness`**, **`godparent`**, **`midwife`**, **`officiant`** (priest/mayor), and **`mentioned`** (declarant, named relative). Add unknown witnesses/declarants as standalone `new_persons` (outside the main component unless kinship is stated) so every name, occupation, and witness link is indexed.
@@ -93,6 +94,10 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
 - Merge duplicate persons safely:
   ```bash
   python -I -X utf8 -m engine person merge <keep_id> <drop_id> --reason "..."
+  ```
+- Fix a person id that is wrong, for example one with accents from before the ASCII rule. Every event, relationship, research item, log entry and branch that names it moves to the new id, the old id stays in `legacy_ids`, and the slug stays the same:
+  ```bash
+  python -I -X utf8 -m engine person rename-id <old_id> <new_id> [--reason "..."] [--dry-run]
   ```
 - Remove a record that was applied by mistake, or a volume registered by mistake. Run with `--dry-run` first:
   ```bash

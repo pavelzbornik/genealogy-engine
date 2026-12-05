@@ -68,7 +68,16 @@ def _graph_errors(relationships):
     return errors
 
 
-def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None):
+def rename_person(root, old_id, new_id, reason='', dry_run=False, db_path=None):
+    """Give a person a new id and move every reference to it. The old id stays in `legacy_ids`."""
+    from .writer import id_error
+    err = id_error('Person', new_id)
+    if err:
+        raise ValueError(err['message'])
+    return merge_person(root, new_id, old_id, reason, dry_run, db_path, _rename=True)
+
+
+def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rename=False):
     store = CanonicalStore(root)
     with (contextlib.nullcontext() if dry_run else workspace_lock(root)):
         files = {}
@@ -80,8 +89,17 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None):
                 files[path] = read_jsonl(path) if path.endswith('.jsonl') else read_json(path)
         if os.path.isfile(store.project_path):
             files[store.project_path] = read_json(store.project_path)
-        original = copy.deepcopy(files)
         kp, dp = store.person_shard_path(keep), store.person_shard_path(drop)
+        if _rename:
+            if drop not in files.get(dp, {}):
+                raise ValueError('Unknown person: ' + drop)
+            if any(keep in data for path, data in files.items()
+                   if os.path.basename(os.path.dirname(path)) == 'persons'):
+                raise ValueError(f'Person {keep} already exists; use person merge to join the two')
+            files.setdefault(kp, {})
+        original = copy.deepcopy(files)
+        if _rename:
+            files[kp][keep] = dict(copy.deepcopy(files[dp][drop]), id=keep)
         if keep == drop or keep not in files.get(kp, {}) or drop not in files.get(dp, {}):
             raise ValueError('Two distinct existing persons are required')
         person, other = files[kp][keep], files[dp][drop]
@@ -118,9 +136,13 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None):
         notes = _unique([note for note in (person.get('notes'), other.get('notes')) if note])
         if notes:
             person['notes'] = '\n\n'.join(notes)
-        person['legacy_ids'] = _unique((person.get('legacy_ids') or []) + [drop]
-                                       + ([other['slug']] if other.get('slug') else [])
-                                       + (other.get('legacy_ids') or []))
+        if _rename:
+            # The slug moves with the person, so only the old id becomes a legacy id.
+            person['legacy_ids'] = _unique((other.get('legacy_ids') or []) + [drop])
+        else:
+            person['legacy_ids'] = _unique((person.get('legacy_ids') or []) + [drop]
+                                           + ([other['slug']] if other.get('slug') else [])
+                                           + (other.get('legacy_ids') or []))
         for key, value in other.items():
             if key in ('id', 'legacy_ids', 'notes'):
                 continue
@@ -249,7 +271,7 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None):
             raise ValueError('New invalid family graph: ' + str(sorted(graph_errors)))
         changed = {path: data for path, data in files.items() if data != original[path]}
         check_changes(root, changed, write_file=_write, person_aliases={drop: keep})
-        plan = {'keep_id': keep, 'drop_id': drop, 'reason': reason,
+        plan = {'keep_id': keep, 'drop_id': drop, 'reason': reason, **({'renamed': True} if _rename else {}),
                 'files': [os.path.relpath(path, root).replace('\\', '/') for path in sorted(changed)]}
         if dry_run:
             return plan
