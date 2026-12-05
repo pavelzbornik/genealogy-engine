@@ -46,7 +46,7 @@ ARCHIVY = ["mza.cz", "actapublica.eu", "archives.cz", "ceskearchivy.cz", "soapra
            "soalitomerice.cz", "vychodoceskearchivy.cz", "ahmp.cz", "nacr.cz", "matricula-online.eu", "familysearch.org"]
 RADA_WEBFETCH = ("Do not read archive sites with WebFetch. It bypasses the brake that prevents blocking, and some archives "
                  "forbid automated downloads. Use a tool in tools/ (through the brake), or the browser as reference/portaly.md "
-                 "describes (at least 10 s between pages, SKILL.md, the section on being gentle with archives). Do not get around the brake.")
+                 "describes (at least 10 s between pages, archives-cz SKILL.md, 'Polite traffic limits'). Do not get around the brake.")
 
 
 def archiv(host):

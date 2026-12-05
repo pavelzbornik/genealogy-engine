@@ -33,7 +33,7 @@ Rules (per site, shared by all processes and projects on the machine, since they
     scans 1 per s.
 localhost, your own site (Netlify, Cloudflare), GitHub and npm are not braked. The brake does not apply in a browser
 (Playwright, Claude in Chrome); there, wait at least 5-10 s between pages, send no concurrent requests and do not loop
-over whole volumes (SKILL.md, the section on being gentle with archives).
+over whole volumes (archives-cz SKILL.md, "Polite traffic limits").
 State lives in ~/.cache/rodokmen_slusne/ (Windows %LOCALAPPDATA%\\rodokmen_slusne), small JSON files only.
 """
 import http.client, io, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
