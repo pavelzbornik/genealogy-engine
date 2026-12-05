@@ -191,3 +191,11 @@ def test_person_rename_id_moves_side_references(tmp_path, capsys):
     card = _person(root, "I1")["side_notes"][0]
     assert card["linked"] == ["P_e"] and card["matches"] == {"P_e": "vlastni"}
     assert _person(root, "P_x")["side_text"][0]["anchor_id"] == "P_e"
+
+
+def test_record_apply_self_id_slug_still_checks_collisions(tmp_path):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _baptism("rec_1", {"id": "P1", "full_name": "Anne", "sex": "F", "slug": "P2"}))
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, _baptism("rec_2", {"id": "P2", "full_name": "Marie", "sex": "F", "slug": "P2"}))
+    assert "duplicate_slug" in [e["code"] for e in exc.value.errors]

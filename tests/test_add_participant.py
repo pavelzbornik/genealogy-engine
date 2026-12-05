@@ -144,3 +144,15 @@ def test_add_participant_does_not_reuse_a_legacy_slug(tmp_path):
     with pytest.raises(ValueError, match="already used"):
         add_event_participant(root, "ev_res", {"role": "mentioned", "new_person": {
             "id": "P_y", "full_name": "Y", "slug": "marie-guerraz"}})
+
+
+def test_new_person_with_one_name_is_fine_and_a_self_id_slug_still_collides(tmp_path):
+    root = _workspace(tmp_path)
+    # Old registers often give one name only ("Nicolas"); that is enough.
+    add_event_participant(root, "ev_b", {"role": "godparent", "new_person": {"id": "P_nic", "given_name": "Nicolas"}})
+    store = CanonicalStore(root)
+    store.upsert_sharded_dict(store.person_shard_path("P_gp"), {"P_gp": dict(
+        read_json(store.person_shard_path("P_gp"))["P_gp"], legacy_ids=["P2"])})
+    with pytest.raises(ValueError, match="already used"):
+        add_event_participant(root, "ev_res", {"role": "mentioned", "new_person": {
+            "id": "P2", "full_name": "Y", "slug": "P2"}})

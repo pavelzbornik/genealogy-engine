@@ -264,7 +264,7 @@ def add_event_participant(root, event_id, entry, db_path=None):
             raise ValueError("new_person must be an object with id, full_name and sex")
         if not any(isinstance(new_person.get(k), str) and new_person[k].strip()
                    for k in ("full_name", "given_name", "surname")):
-            raise ValueError("new_person needs a name: full_name, or given_name and surname")
+            raise ValueError("new_person needs a name: full_name, given_name or surname (one name is enough)")
         if new_person.get("sex", "U") not in ("M", "F", "U"):
             raise ValueError("new_person sex must be M, F or U")
     person_id = entry.get("person_id") or (new_person or {}).get("id")

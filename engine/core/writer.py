@@ -70,7 +70,7 @@ def slug_error(person_id: str, slug: Any, taken: Set[str]) -> Optional[str]:
     if not isinstance(slug, str) or not _SLUG_RE.match(slug):
         return (f"Slug '{slug}' of {person_id} must be ASCII letters, digits, '_', '-' or '.'. "
                 "Leave it out and the engine makes one from the name.")
-    if slug != person_id and slug in taken:
+    if slug in taken:
         return f"Slug '{slug}' of {person_id} is already used by another person (an id, slug or legacy id)"
     return None
 
