@@ -18,7 +18,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.4"
+SCHEMA_VERSION = "1.3.5"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -368,7 +368,10 @@ CREATE TABLE IF NOT EXISTS person_computed (
     est_death_min INTEGER,
     est_death_max INTEGER,
     has_conflict INTEGER NOT NULL DEFAULT 0,
-    profile_url TEXT
+    profile_url TEXT,
+    -- 1 when the place comes from another accepted event of the same kind, not from the chosen one
+    birth_place_derived INTEGER NOT NULL DEFAULT 0,
+    death_place_derived INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS person_records (
@@ -1071,9 +1074,18 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
                 "vague": 0 if row["precision"] in ("exact", "month", "year") else 1,
             })
 
-    def pick_vital(items: List[Dict[str, Any]], kind: str) -> Tuple[Optional[int], Optional[str], Optional[str], bool, Optional[int]]:
+    def compatible(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+        """Two events could be the same fact: equal full dates, or years at most one apart, or no date to compare."""
+        da, db_ = a["date_iso"] or "", b["date_iso"] or ""
+        if len(da) == 10 and len(db_) == 10:
+            return da == db_
+        if a["year"] is not None and b["year"] is not None:
+            return abs(a["year"] - b["year"]) <= 1
+        return True
+
+    def pick_vital(items: List[Dict[str, Any]], kind: str) -> Tuple[Optional[int], Optional[str], Optional[str], bool, Optional[int], bool]:
         if not items:
-            return None, None, None, False, None
+            return None, None, None, False, None, False
         ranked = sorted(items, key=lambda x: (
             x["status"] != "accepted", x["rank"], x["vague"], x["kind"] != kind, not x["date_iso"],
         ))
@@ -1090,14 +1102,21 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
                     if x["rank"] == group[0]["rank"] and x["date_iso"] and len(x["date_iso"]) == 10
                 }
                 conflict = conflict or len(top_dates) > 1
+        place = top["place_id"] if top else None
+        derived = False
+        if top and not place:
+            # The best-sourced event may lack a place another event of the same kind gives (a tree import, say).
+            other = next((x for x in direct if x is not top and x["place_id"] and compatible(top, x)), None)
+            if other:
+                place, derived = other["place_id"], True
         # A disputed birth year can still trigger living-person redaction.
-        return year, top["date_iso"] if top else None, top["place_id"] if top else None, conflict, ranked[0]["year"]
+        return year, top["date_iso"] if top else None, place, conflict, ranked[0]["year"], derived
 
     con.execute("DELETE FROM person_computed")
     rows_to_insert = []
     for pid, p in persons.items():
-        b_yr, b_iso, b_pl, b_conf, previous_birth_year = pick_vital(vitals[pid]["birth"], "birth")
-        d_yr, d_iso, d_pl, d_conf, _ = pick_vital(vitals[pid]["death"], "death")
+        b_yr, b_iso, b_pl, b_conf, previous_birth_year, b_derived = pick_vital(vitals[pid]["birth"], "birth")
+        d_yr, d_iso, d_pl, d_conf, _, d_derived = pick_vital(vitals[pid]["death"], "death")
         ks = sorted(kekules.get(pid, ()))
         primary_k = ks[0] if ks else None
         is_anc = 1 if primary_k is not None else 0
@@ -1133,6 +1152,8 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
             None, None, None, None,
             1 if (b_conf or d_conf) else 0,
             prof_url,
+            1 if b_derived else 0,
+            1 if d_derived else 0,
         ))
 
     con.executemany(
@@ -1140,8 +1161,9 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
             person_id, in_main_component, is_direct_ancestor, primary_kekule, all_kekules_json,
             blood_relation, is_blood, is_living, derived_status,
             birth_year, birth_date, birth_place_id, death_year, death_date, death_place_id,
-            est_birth_min, est_birth_max, est_death_min, est_death_max, has_conflict, profile_url
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            est_birth_min, est_birth_max, est_death_min, est_death_max, has_conflict, profile_url,
+            birth_place_derived, death_place_derived
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         rows_to_insert,
     )
 
