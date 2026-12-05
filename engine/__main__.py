@@ -12,7 +12,8 @@ from .core.calendars import parse_date
 from .core.coverage import build_coverage, diff_coverage, filter_coverage_queue, format_coverage_markdown
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (add_event_evidence, add_name_variant, correct_person_event, link_person_record,
-                         remove_event_evidence, remove_record, set_boxes, set_fs_id, upsert_registry)
+                         remove_event_evidence, remove_record, remove_volume, set_boxes, set_fs_id,
+                         upsert_registry)
 from .core.merge import merge_person
 from .core.research import add_item, write_event, status as research_status
 from .core.export_gedcom import export_gedcom
@@ -124,6 +125,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     p_registry = sub.add_parser("registry", help="Edit volumes, places, addresses and documents")
     registry_sub = p_registry.add_subparsers(dest="registry_cmd", required=True)
+    p_reg_rm = registry_sub.add_parser("remove", help="Remove an entry; a volume must have no records, events or jurisdictions")
+    p_reg_rm.add_argument("kind", choices=("volumes",))
+    p_reg_rm.add_argument("id")
+    p_reg_rm.add_argument("--reason", default=None, help="Why the entry goes; written to the research log")
+    p_reg_rm.add_argument("--dry-run", action="store_true", help="Check without writing")
     p_upsert = registry_sub.add_parser("upsert")
     p_upsert.add_argument("kind", choices=("volumes", "places", "addresses", "documents"))
     p_upsert.add_argument("id")
@@ -576,6 +582,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
             else:
                 res = write_event(root, read_json(args.entry),
                                   target=args.event_id if args.research_cmd == "fix" else None, db_path=db_path)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "registry" and args.registry_cmd == "remove":
+        try:
+            res = remove_volume(root, args.id, reason=args.reason, dry_run=args.dry_run, db_path=db_path)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2

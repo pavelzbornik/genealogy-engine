@@ -421,3 +421,37 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
         res["log_id"] = _append_removal_log(store, _removal_text("record", record_id, reason), volume_id,
                                             record_ids=[record_id])
         return dict(res, **_sync_result(root, db_path, reasoner=True))
+
+
+def remove_volume(root, volume_id, reason=None, dry_run=False, db_path=None):
+    """Remove an empty volume. Records, events with its volume_id and place jurisdictions that list it block."""
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        volumes = read_json(store.volumes_path(), {})
+        if volume_id not in volumes:
+            raise ValueError("Unknown volume: " + volume_id)
+        records = sorted(rid for path in glob.glob(os.path.join(store.data_dir, "records", "*.json"))
+                         for rid, rec in read_json(path, {}).items()
+                         if rec.get("volume_id") == volume_id or path == store.record_shard_path(volume_id))
+        blockers = []
+        if records:
+            shown = ", ".join(records[:10]) + (", ..." if len(records) > 10 else "")
+            blockers.append(f"{len(records)} record{'s' if len(records) != 1 else ''}: {shown}. "
+                            "Remove them first with record remove.")
+        for path in sorted(glob.glob(os.path.join(store.data_dir, "events", "*", "*.json"))):
+            blockers += [f"event {eid} has this volume_id" for eid, ev in sorted(read_json(path, {}).items())
+                         if ev.get("volume_id") == volume_id]
+        for pid, place in sorted(read_json(store.places_path(), {}).items()):
+            if any(volume_id in (jur.get("volume_ids") or []) for jur in place.get("jurisdictions") or []):
+                blockers.append(f"place {pid} lists it in a jurisdiction")
+        if blockers:
+            raise ValueError(f"Volume {volume_id} is still in use:\n" + "\n".join("  - " + b for b in blockers))
+        if dry_run:
+            return {"id": volume_id, "dry_run": True, "log_id": None}
+        del volumes[volume_id]
+        write_json_atomic(store.volumes_path(), volumes)
+        shard = store.record_shard_path(volume_id)
+        if os.path.isfile(shard):
+            os.remove(shard)
+        log_id = _append_removal_log(store, _removal_text("volume", volume_id, reason), volume_id)
+        return dict({"id": volume_id, "log_id": log_id}, **_sync_result(root, db_path))

@@ -12,7 +12,7 @@ if ROOT not in sys.path:
 
 from engine.__main__ import main
 from engine.core.db import connect_db, fts_search, sync_db
-from engine.core.edits import add_name_variant, link_person_record, remove_record
+from engine.core.edits import add_name_variant, link_person_record, remove_record, remove_volume
 from engine.core.storage import CanonicalStore, read_json, read_jsonl, write_json_atomic
 from engine.core.writer import append_search_log, apply_record_bundle
 
@@ -294,3 +294,74 @@ def test_cli_record_remove_cascade(tmp_path, capsys):
 def test_check_changes_reads_legacy_links_as_links():
     from engine.core.write_checks import _kind_for_rel
     assert _kind_for_rel("data/legacy_record_links.json") == "record_links"
+
+
+def test_remove_volume_blocks_while_it_has_records(tmp_path):
+    store = _cited_workspace(tmp_path)
+    before = _snapshot(store.root)
+    with pytest.raises(ValueError) as exc:
+        remove_volume(store.root, "vol_parish", db_path=_db(store))
+    msg = str(exc.value)
+    assert "1 record" in msg and PARISH in msg and "record remove" in msg
+    assert _snapshot(store.root) == before
+
+
+def test_remove_volume_blocks_on_events_and_jurisdictions(tmp_path):
+    store = _base(tmp_path)
+    write_json_atomic(store.volumes_path(), dict(read_json(store.volumes_path()), vol_empty={"title": "Empty"}))
+    store.upsert_sharded_dict(store.event_shard_path({"id": "ev_x"}), {"ev_x": {
+        "id": "ev_x", "kind": "residence", "volume_id": "vol_empty",
+        "participants": [{"person_id": "P1", "role": "principal"}]}})
+    write_json_atomic(store.places_path(), {"pl_hilltown": {"name": "Hilltown", "country": "CZ", "jurisdictions": [
+        {"kind": "parish", "name": "Hilltown parish", "volume_ids": ["vol_empty"]}]}})
+    with pytest.raises(ValueError) as exc:
+        remove_volume(store.root, "vol_empty", db_path=_db(store))
+    msg = str(exc.value)
+    assert "event ev_x" in msg and "place pl_hilltown" in msg
+    assert "vol_empty" in read_json(store.volumes_path())
+
+
+def test_remove_empty_volume(tmp_path):
+    store = _cited_workspace(tmp_path)
+    remove_record(store.root, FAM, cascade=True, db_path=_db(store))
+    old_log = _log_rows(store)
+    res = remove_volume(store.root, "vol_family_paul", reason="Merged into another collection", db_path=_db(store))
+    assert res["id"] == "vol_family_paul"
+    assert "vol_family_paul" not in read_json(store.volumes_path())
+    new_log = _log_rows(store)
+    assert new_log[:len(old_log)] == old_log
+    row = new_log[-1]
+    assert row["id"] == res["log_id"] and row["kind"] == "removal" and row["volume_id"] == "vol_family_paul"
+    assert row["text"] == "Removed volume vol_family_paul. Merged into another collection"
+    con = connect_db(_db(store), read_only=True)
+    try:
+        assert con.execute("SELECT COUNT(*) FROM volumes WHERE id='vol_family_paul'").fetchone()[0] == 0
+    finally:
+        con.close()
+
+
+def test_remove_volume_dry_run_and_unknown(tmp_path):
+    store = _base(tmp_path)
+    before = _snapshot(store.root)
+    res = remove_volume(store.root, "vol_family_paul", dry_run=True, db_path=_db(store))
+    assert res == {"id": "vol_family_paul", "dry_run": True, "log_id": None}
+    assert _snapshot(store.root) == before
+    with pytest.raises(ValueError, match="Unknown volume: nope"):
+        remove_volume(store.root, "nope", db_path=_db(store))
+
+
+def test_remove_volume_deletes_its_empty_record_shard(tmp_path):
+    store = _base(tmp_path)
+    write_json_atomic(store.record_shard_path("vol_family_paul"), {})
+    remove_volume(store.root, "vol_family_paul", db_path=_db(store))
+    assert not os.path.exists(store.record_shard_path("vol_family_paul"))
+
+
+def test_cli_registry_remove_volume(tmp_path, capsys):
+    store = _cited_workspace(tmp_path)
+    assert main(["--root", store.root, "registry", "remove", "volumes", "vol_parish"]) == 2
+    assert PARISH in capsys.readouterr().err
+    assert main(["--root", store.root, "record", "remove", FAM, "--cascade"]) == 0
+    capsys.readouterr()
+    assert main(["--root", store.root, "registry", "remove", "volumes", "vol_family_paul"]) == 0
+    assert '"log_id"' in capsys.readouterr().out
