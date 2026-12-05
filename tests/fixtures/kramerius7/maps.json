@@ -1,0 +1,24 @@
+{
+  "response": {
+    "docs": [
+      {
+        "date_range_end.year": 1912,
+        "licenses": [
+          "public"
+        ],
+        "root.pid": "uuid:3bf5a933-00c9-11e5-b939-0800200c9a66",
+        "root.title": "Písek - Blatná",
+        "accessibility": "public",
+        "date_range_start.year": 1912,
+        "model": "map",
+        "pid": "uuid:3bf5a933-00c9-11e5-b939-0800200c9a66",
+        "date.str": "1912",
+        "title.search": "Písek - Blatná",
+        "own_pid_path": "uuid:3bf5a933-00c9-11e5-b939-0800200c9a66"
+      }
+    ],
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true
+  }
+}

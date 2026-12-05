@@ -1,0 +1,24 @@
+{
+  "response": {
+    "docs": [
+      {
+        "licenses_of_ancestors": [
+          "public"
+        ],
+        "date_range_end.year": 1883,
+        "root.pid": "uuid:ae876087-435d-11dd-b505-00145e5790ea",
+        "root.title": "Národní listy",
+        "accessibility": "public",
+        "date_range_start.year": 1883,
+        "model": "page",
+        "pid": "uuid:81d9edc5-435f-11dd-b505-00145e5790ea",
+        "date.str": "21.7.1883",
+        "title.search": "(3)",
+        "own_pid_path": "uuid:ae876087-435d-11dd-b505-00145e5790ea/uuid:b2af86f1-435d-11dd-b505-00145e5790ea/uuid:fa18ee16-435d-11dd-b505-00145e5790ea/uuid:81d9edc5-435f-11dd-b505-00145e5790ea"
+      }
+    ],
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true
+  }
+}

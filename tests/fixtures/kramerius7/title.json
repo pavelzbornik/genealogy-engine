@@ -1,0 +1,55 @@
+{
+  "response": {
+    "docs": [
+      {
+        "date_range_end.year": 1912,
+        "licenses": [
+          "public"
+        ],
+        "root.pid": "uuid:3bf5a933-00c9-11e5-b939-0800200c9a66",
+        "root.title": "Písek - Blatná",
+        "accessibility": "public",
+        "date_range_start.year": 1912,
+        "model": "map",
+        "pid": "uuid:3bf5a933-00c9-11e5-b939-0800200c9a66",
+        "date.str": "1912",
+        "title.search": "Písek - Blatná",
+        "own_pid_path": "uuid:3bf5a933-00c9-11e5-b939-0800200c9a66"
+      },
+      {
+        "licenses_of_ancestors": [
+          "onsite"
+        ],
+        "date_range_end.year": 2018,
+        "root.pid": "uuid:a7012b64-46c5-4a6b-b7df-c48ffb477394",
+        "root.title": "Českobudějovický deník: nejčtenější regionální noviny",
+        "accessibility": "private",
+        "date_range_start.year": 2018,
+        "model": "article",
+        "pid": "uuid:e867859e-fc24-4e17-8d5c-c3d07bd9c0e9",
+        "date.str": "17.08.2018",
+        "title.search": "Naše město Blatná",
+        "own_pid_path": "uuid:a7012b64-46c5-4a6b-b7df-c48ffb477394/uuid:d8d35518-33bc-4f57-bc39-78845bcde811/uuid:e27043d1-d360-4cf7-91cb-c36e7c7f2286/uuid:e1259514-f1f2-4d05-bd23-481874f8159d/uuid:e867859e-fc24-4e17-8d5c-c3d07bd9c0e9"
+      },
+      {
+        "licenses_of_ancestors": [
+          "dnnto",
+          "onsite"
+        ],
+        "date_range_end.year": 2014,
+        "root.pid": "uuid:a7012b64-46c5-4a6b-b7df-c48ffb477394",
+        "root.title": "Českobudějovický deník: nejčtenější regionální noviny",
+        "accessibility": "private",
+        "date_range_start.year": 2014,
+        "model": "article",
+        "pid": "uuid:d80efc72-fb13-4f83-8352-02e785952cd0",
+        "date.str": "25.04.2014",
+        "title.search": "Město na dlani: Blatná",
+        "own_pid_path": "uuid:a7012b64-46c5-4a6b-b7df-c48ffb477394/uuid:ada0fc7a-c3b7-40ff-967c-cb7838e6fe88/uuid:e6ae563c-c22a-4bd8-af46-726b52bc01ff/uuid:e4712ab4-518f-4e3d-8c33-7df677a4e0ad/uuid:d80efc72-fb13-4f83-8352-02e785952cd0"
+      }
+    ],
+    "numFound": 145,
+    "start": 0,
+    "numFoundExact": true
+  }
+}
