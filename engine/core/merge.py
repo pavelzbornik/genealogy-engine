@@ -179,6 +179,14 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rena
                     elif key == 'participants' and isinstance(val, list):
                         repoint(val)
                         obj[key] = _unique(val)
+                    # SIDE cards: side_notes[].linked and .matches, side_text[].anchor_id
+                    elif key == 'anchor_id' and val == drop:
+                        obj[key] = keep
+                    elif key == 'linked' and isinstance(val, list):
+                        obj[key] = _unique([keep if x == drop else x for x in val])
+                    elif key == 'matches' and isinstance(val, dict) and drop in val:
+                        moved = val.pop(drop)
+                        val.setdefault(keep, moved)
                     else:
                         repoint(val)
             elif isinstance(obj, list):

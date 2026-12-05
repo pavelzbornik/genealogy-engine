@@ -155,3 +155,39 @@ def test_missing_address_message_quotes_the_mention(tmp_path):
     msg = next(e["message"] for e in exc.value.errors if e["code"] == "missing_address_id")
     assert "hameau de Ruche" in msg
     assert "čp." not in msg
+
+
+def test_record_apply_reserves_legacy_ids_and_new_ids_for_slugs(tmp_path):
+    root = _workspace(tmp_path)
+    store = CanonicalStore(root)
+    store.upsert_sharded_dict(store.person_shard_path("OLD"), {"OLD": {
+        "id": "OLD", "full_name": "Old", "legacy_ids": ["francois-bourne-1772"]}})
+    apply_record_bundle(root, _baptism("rec_1", {"id": "P1", "full_name": "François Bourne", "sex": "M"}))
+    # The merged-away slug still opens OLD on the web, so the new person gets another one.
+    assert _person(root, "P1")["slug"] == "francois-bourne-1772-2"
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, _baptism("rec_2", {"id": "P2", "full_name": "X", "sex": "M",
+                                                     "slug": "francois-bourne-1772"}))
+    assert [e["code"] for e in exc.value.errors] == ["duplicate_slug"]
+    bundle = _baptism("rec_3", {"id": "P3", "full_name": "Y", "sex": "M", "slug": "P4"})
+    bundle["new_persons"].append({"id": "P4", "full_name": "Z", "sex": "M"})
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, bundle)
+    assert "duplicate_slug" in [e["code"] for e in exc.value.errors]
+
+
+def test_person_rename_id_moves_side_references(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    store = CanonicalStore(root)
+    store.upsert_sharded_dict(store.person_shard_path("P_é"), {"P_é": {"id": "P_é", "full_name": "Anne"}})
+    anchor = read_json(store.person_shard_path("I1"))["I1"]
+    anchor["side_notes"] = [{"name": "Anne", "linked": ["P_é"], "matches": {"P_é": "vlastni"}}]
+    store.upsert_sharded_dict(store.person_shard_path("I1"), {"I1": anchor})
+    store.upsert_sharded_dict(store.person_shard_path("P_é"), {"P_é": {
+        "id": "P_é", "full_name": "Anne", "side_text": [{"anchor_id": "I1", "name": "Anne"}]}})
+    store.upsert_sharded_dict(store.person_shard_path("P_x"), {"P_x": {
+        "id": "P_x", "full_name": "X", "side_text": [{"anchor_id": "P_é", "name": "X"}]}})
+    assert main(["--root", root, "person", "rename-id", "P_é", "P_e"]) == 0, capsys.readouterr().err
+    card = _person(root, "I1")["side_notes"][0]
+    assert card["linked"] == ["P_e"] and card["matches"] == {"P_e": "vlastni"}
+    assert _person(root, "P_x")["side_text"][0]["anchor_id"] == "P_e"

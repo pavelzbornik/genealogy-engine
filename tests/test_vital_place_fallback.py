@@ -56,3 +56,24 @@ def test_death_place_fallback_and_a_doc_place_is_not_derived(tmp_path):
     row = _vitals(tmp_path, "1781-04-02", kind="death")
     assert (row["death_place_id"], row["death_place_derived"]) == ("pl_laval", 1)
     assert row["birth_place_derived"] == 0
+
+
+def test_no_derived_place_when_compatible_events_disagree(tmp_path):
+    store = CanonicalStore(str(tmp_path))
+    store.save_project({"id": "t", "root_person_id": "I1"})
+    store.upsert_sharded_dict(store.person_shard_path("I1"), {"I1": {"id": "I1", "full_name": "A"}})
+    events = {eid: {"id": eid, "kind": "birth", "status": "accepted", "date": parse_date(date), "place_id": place,
+                    "participants": [{"person_id": "I1", "role": "principal"}],
+                    "evidence": [{"record_id": "r", "confidence": conf}]}
+              for eid, date, place, conf in [("a", "1781-04-02", None, "doc"), ("b", "1781", "pl_laval", "mh"),
+                                             ("c", "1781", "pl_theys", "mh")]}
+    for ev in events.values():
+        if ev["place_id"] is None:
+            del ev["place_id"]
+    store.upsert_sharded_dict(str(tmp_path / "data" / "events" / "unlinked" / "0.json"), events)
+    sync_db(str(tmp_path))
+    con = sqlite3.connect(default_db_path(str(tmp_path)))
+    try:
+        assert con.execute("SELECT birth_place_id, birth_place_derived FROM person_computed").fetchone() == (None, 0)
+    finally:
+        con.close()

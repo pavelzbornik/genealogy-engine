@@ -65,6 +65,16 @@ def id_error(kind: str, value: Any) -> Optional[Dict[str, Any]]:
                        f"starting with a letter or digit.{hint}"}
 
 
+def slug_error(person_id: str, slug: Any, taken: Set[str]) -> Optional[str]:
+    """Why a given slug can't be used: bad characters, or a token that already opens another person."""
+    if not isinstance(slug, str) or not _SLUG_RE.match(slug):
+        return (f"Slug '{slug}' of {person_id} must be ASCII letters, digits, '_', '-' or '.'. "
+                "Leave it out and the engine makes one from the name.")
+    if slug != person_id and slug in taken:
+        return f"Slug '{slug}' of {person_id} is already used by another person (an id, slug or legacy id)"
+    return None
+
+
 def person_slug(person: Dict[str, Any], birth_year: Optional[int], taken: Set[str]) -> Optional[str]:
     """A readable URL slug (`francois-bourne-1772`) that is not in `taken`; None for a person with no name."""
     name = person.get("full_name") or f"{person.get('given_name') or ''} {person.get('surname') or ''}"
@@ -222,6 +232,8 @@ def validate_record_bundle(
             row["person_id"]: row["birth_year"] for row in con.execute("SELECT person_id, birth_year FROM person_computed")
         }
         existing_slugs: Set[str] = {row[0] for row in con.execute("SELECT slug FROM persons WHERE slug IS NOT NULL")}
+        # Merged-away ids and slugs still open a person on the web, so a new slug can't take them.
+        existing_slugs |= {row[0] for row in con.execute("SELECT legacy_id FROM person_legacy_ids")}
         existing_events: Set[str] = {row[0] for row in con.execute("SELECT id FROM events")}
         existing_rels: Set[str] = {row[0] for row in con.execute("SELECT id FROM relationships")}
     finally:
@@ -244,17 +256,17 @@ def validate_record_bundle(
         err = id_error("Person", pid)
         if err:
             errors.append(err)
-        slug = np.get("slug")
-        if slug is not None:
-            if not isinstance(slug, str) or not _SLUG_RE.match(slug):
-                errors.append({"severity": "hard", "code": "invalid_slug",
-                               "message": f"Slug '{slug}' of {pid} must be ASCII letters, digits, '_', '-' or '.'. "
-                                          "Leave it out and record apply makes one from the name."})
-            elif slug in existing_slugs or slug in existing_persons or any(
-                    o.get("slug") == slug for o in new_persons.values()):
-                errors.append({"severity": "hard", "code": "duplicate_slug",
-                               "message": f"Slug '{slug}' of {pid} is already used by another person"})
         new_persons[pid] = np
+    new_ids = {np.get("id") for np in bundle.get("new_persons") or [] if np.get("id")}
+    for pid, np in new_persons.items():
+        if np.get("slug") is None:
+            continue
+        taken = existing_slugs | set(existing_persons) | (new_ids - {pid}) | {
+            o.get("slug") for o_id, o in new_persons.items() if o_id != pid and o.get("slug")}
+        msg = slug_error(pid, np["slug"], taken)
+        if msg:
+            code = "duplicate_slug" if "already used" in msg else "invalid_slug"
+            errors.append({"severity": "hard", "code": code, "message": msg})
 
     known_persons = set(existing_persons.keys()) | set(new_persons.keys())
 
@@ -501,11 +513,12 @@ def apply_record_bundle(
         try:
             taken = {row[0] for row in con.execute("SELECT slug FROM persons WHERE slug IS NOT NULL")}
             taken |= {row[0] for row in con.execute("SELECT id FROM persons")}
+            taken |= {row[0] for row in con.execute("SELECT legacy_id FROM person_legacy_ids")}
         finally:
             con.close()
         births = _principal_birth_years(bundle.get("events") or [])
         new_list = [dict(np) for np in bundle.get("new_persons") or []]
-        taken |= {np["slug"] for np in new_list if np.get("slug")}
+        taken |= {np["slug"] for np in new_list if np.get("slug")} | {np["id"] for np in new_list}
         for np in new_list:
             if not np.get("slug"):
                 slug = person_slug(np, births.get(np["id"]), taken)
