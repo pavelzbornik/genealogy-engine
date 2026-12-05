@@ -332,3 +332,48 @@ def test_init_scaffolds_merge_attributes(tmp_path: Path):
     assert "merge=genealogy-jsonl" in attrs and "merge=lfs" in attrs
     assert res["merge_drivers"]["git_config"] == "registered"
     assert git(ws, "config", "--get", "merge.genealogy-news.driver")
+
+
+# ---- review round 1 ----
+
+def test_json_boolean_and_number_are_different_values():
+    with pytest.raises(MergeConflict):
+        merge_json('{"x": 0}', '{"x": false}', '{"x": 2}')
+
+
+def test_jsonl_boolean_and_number_are_different_rows():
+    with pytest.raises(MergeConflict):
+        merge_jsonl("", '{"id": "x", "v": 0}\n', '{"id": "x", "v": false}\n')
+    with pytest.raises(MergeConflict):
+        merge_jsonl('{"id": "x", "v": 0}\n', '{"id": "x", "v": false}\n', '{"id": "x", "v": 0}\n{"id": "y"}\n')
+
+
+def test_news_repeated_heading_is_a_conflict():
+    base = "## D\n- A\n## D\n- B\n"
+    ours = "## D\n- A\n"
+    theirs = "## D\n- C\n"
+    with pytest.raises(MergeConflict, match="more than once"):
+        merge_news(base, ours, theirs)
+
+
+def test_news_extra_copy_of_an_entry_is_kept():
+    merged = merge_news("## D\n", "## D\n- A\n", "## D\n- A\n- A\n")
+    assert entries_of(merged) == ["A", "A"]
+
+
+@needs_git
+def test_driver_command_survives_shell_characters_in_paths(tmp_path: Path, monkeypatch):
+    from engine.core import merge_driver
+    weird = tmp_path / "py $HOME `x` 'q'"
+    weird.mkdir()
+    py = weird / "python"
+    py.symlink_to(sys.executable)
+    monkeypatch.setattr(merge_driver.sys, "executable", str(py))
+    repo = make_repo(tmp_path)
+    cmd = merge_driver.driver_command("json", str(repo))
+    for name, obj in (("o", {"x": 1}), ("a", {"x": 1, "y": 2}), ("b", {"x": 1, "z": 3})):
+        (tmp_path / name).write_text(dumps(obj), encoding="utf-8")
+    line = (cmd.replace("%O", str(tmp_path / "o")).replace("%A", str(tmp_path / "a"))
+            .replace("%B", str(tmp_path / "b")).replace("%P", "data/x.json"))
+    subprocess.run(line, shell=True, check=True, cwd=str(repo))
+    assert json.loads((tmp_path / "a").read_text(encoding="utf-8")) == {"x": 1, "y": 2, "z": 3}

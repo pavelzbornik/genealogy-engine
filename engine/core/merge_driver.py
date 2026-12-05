@@ -14,8 +14,10 @@ import difflib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
+from collections import Counter
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 ABSENT = object()
@@ -61,6 +63,13 @@ def _load_json(text: str, side: str) -> Any:
         raise MergeConflict([f"{side} is not valid JSON ({exc})"]) from None
 
 
+def _same(a: Any, b: Any) -> bool:
+    """JSON equality: unlike Python's `==`, false is not 0 and true is not 1."""
+    if a is ABSENT or b is ABSENT:
+        return a is b
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+
 def _is_id_list(value: Any) -> bool:
     if not isinstance(value, list):
         return False
@@ -81,11 +90,11 @@ def _merge_id_list(base: list, ours: list, theirs: list, path: str, problems: Li
 
 
 def _merge_value(base: Any, ours: Any, theirs: Any, path: str, problems: List[str]) -> Any:
-    if ours == theirs:
+    if _same(ours, theirs):
         return ours
-    if ours == base:
+    if _same(ours, base):
         return theirs
-    if theirs == base:
+    if _same(theirs, base):
         return ours
     if all(isinstance(v, dict) for v in (base, ours, theirs)):
         return _merge_dict(base, ours, theirs, path, problems)
@@ -165,11 +174,11 @@ def merge_jsonl(base_text: str, ours_text: str, theirs_text: str) -> str:
         for row_id, obj in base_ids.items():
             if row_id not in seen:
                 problems.append(f"{side} removed existing row {row_id}")
-            elif seen[row_id] != obj:
+            elif not _same(seen[row_id], obj):
                 problems.append(f"{side} rewrote existing row {row_id}")
         added[side] = {k: v for k, v in seen.items() if k not in base_ids}
     for row_id, obj in added["theirs"].items():
-        if row_id in added["ours"] and added["ours"][row_id] != obj:
+        if row_id in added["ours"] and not _same(added["ours"][row_id], obj):
             problems.append(f"both sides added id {row_id} with different content")
     if problems:
         raise MergeConflict(problems)
@@ -255,7 +264,13 @@ def _concat(ours: list, theirs: list) -> list:
     tail: List[str] = []
     while core and core[-1] == "":
         tail.append(core.pop())
-    extra = [x for x in theirs if x == "" or x not in ours]
+    already = Counter(ours)
+    extra = []
+    for x in theirs:
+        if x and already[x]:
+            already[x] -= 1
+        else:
+            extra.append(x)
     while extra and extra[0] == "":
         extra.pop(0)
     while extra and extra[-1] == "":
@@ -298,8 +313,18 @@ def _merge_seq(base: list, ours: list, theirs: list, where: str, problems: List[
 
 def merge_news(base_text: str, ours_text: str, theirs_text: str) -> str:
     """Entry-wise merge of a dated news file (`## <date>` sections of bullet entries)."""
+    if ours_text == theirs_text or theirs_text == base_text:
+        return ours_text
+    if ours_text == base_text:
+        return theirs_text
     (bp, bs), (op, os_), (tp, ts) = (_parse_news(t) for t in (base_text, ours_text, theirs_text))
     problems: List[str] = []
+    for label, sections in (("base", bs), ("ours", os_), ("theirs", ts)):
+        for (heading, n) in (key for key, _ in sections):
+            if n == 2:
+                problems.append(f"heading {heading!r} appears more than once in {label}; merge this file by hand")
+    if problems:
+        raise MergeConflict(problems)
     preamble = _merge_seq(bp, op, tp, "the introduction", problems)
     bmap, omap, tmap = dict(bs), dict(os_), dict(ts)
     order = _merge_seq([k for k, _ in bs], [k for k, _ in os_], [k for k, _ in ts], "the section order", problems)
@@ -375,7 +400,7 @@ def _git(root: str, *args: str) -> subprocess.CompletedProcess:
 
 def driver_command(kind: str, root: str) -> str:
     """Shell command Git runs for a driver; uses this interpreter and this engine checkout."""
-    py = sys.executable.replace("\\", "/")
+    py = shlex.quote(sys.executable.replace("\\", "/"))
     cli = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "cli.py")
     if os.path.isfile(cli):
         top = _git(root, "rev-parse", "--show-toplevel").stdout.strip() or root
@@ -384,9 +409,9 @@ def driver_command(kind: str, root: str) -> str:
             target = cli if rel.startswith("..") else rel
         except ValueError:
             target = cli
-        launcher = f'"{py}" -I -X utf8 "{target.replace(os.sep, "/")}"'
+        launcher = f'{py} -I -X utf8 {shlex.quote(target.replace(os.sep, "/"))}'
     else:
-        launcher = f'"{py}" -I -X utf8 -m engine'
+        launcher = f'{py} -I -X utf8 -m engine'
     return f"{launcher} merge-driver {kind} %O %A %B %P"
 
 
