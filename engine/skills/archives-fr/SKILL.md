@@ -34,6 +34,19 @@ Inspect an IIIF Presentation 2.0/3.0 manifest, generate a `data/volumes.json` en
 python -I -X utf8 -m engine fr iiif "<manifest_url>" --volume-id ad69_lyon_n_1850
 python -I -X utf8 -m engine fr iiif "<manifest_url>" --out pracovni/scans/ad69_lyon_n_1850 --start 1 --end 5 --delay 3.0
 ```
+
+**Arkothèque viewers (AD38 Isère, `archivesenligne1.archives-isere.fr`).** These portals answer `curl` and other scripts with a JavaScript cookie check, so don't fetch them from the shell and don't try to get past the check. Download through a browser tab instead (in T3, the preview browser). The archive allows downloads (`allowDownload: true`), and you get full-size views (about 3500 px wide), which read better than viewer screenshots.
+1. Open the volume's viewer URL (the `url` in `data/volumes.json`) in a browser tab.
+2. Print the downloader script, then run it in that tab (`preview_evaluate`). It returns at once and downloads one view at a time, at least 3 s apart:
+   ```bash
+   python -I -X utf8 -m engine fr arko js "<viewer_url>" --views 97-116 --prefix lt1
+   python -I -X utf8 -m engine fr arko status-js   # run its output in the tab to see progress: "done 97:1079897 98:…"
+   ```
+3. When the status says `done`, copy the files into the scan folder. Pass the `view:size` pairs from the status line; the browser stores downloads under opaque names, so they are matched by size:
+   ```bash
+   python -I -X utf8 -m engine fr arko collect ~/.t3/userdata/server-browser/downloads/<profile-hash> pracovni/scans/<volume> "97:1079897 98:1022203 …"
+   ```
+   The T3 preview browser keeps only its 20 most recent downloads, so a batch holds at most 20 views. Collect each batch before you start the next one.
 Downloaded canvases in `pracovni/scans/` are a local working cache only (not served by the web). Whenever you transcribe an act and save it via `record apply`:
 1. **Extract every structured detail from the French civil act (*acte d'état civil*):**
    - **Professions & ages** (`occupation`, `age_text`) for parents, spouses, declarant, and witnesses (`cultivateur`, `propriétaire`, `ménagère`, `charron`, `maréchal ferrant`, `gendarme`, etc.).

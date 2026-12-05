@@ -252,3 +252,48 @@ def test_fr_geocoder_and_fr_census_coverage(tmp_path: Path):
         assert 1890 not in missing_yrs
     finally:
         con.close()
+
+
+def test_arko_viewer_url_views_js_and_collect(tmp_path: Path):
+    from engine.adapters.fr.arko import (
+        arko_downloader_js,
+        collect_arko_downloads,
+        parse_arko_viewer_url,
+        parse_view_ranges,
+    )
+    import pytest
+
+    url = (
+        "https://archivesenligne1.archives-isere.fr/etat-civil-et-registres-paroissiaux-5"
+        "#/_recherche-api/visionneuse-infos/arko_default_68495321cfc3a/arko_fiche_685d3b298e62d"
+        "/arko_default_68495562d31a4/image/92979"
+    )
+    parsed = parse_arko_viewer_url(url)
+    assert parsed["origin"] == "https://archivesenligne1.archives-isere.fr"
+    assert parsed["image_id"] == 92979
+    assert parsed["infos_path"] == (
+        "/_recherche-api/visionneuse-infos/arko_default_68495321cfc3a/arko_fiche_685d3b298e62d"
+        "/arko_default_68495562d31a4/image/92979"
+    )
+    with pytest.raises(ValueError):
+        parse_arko_viewer_url("https://example.org/no-viewer-here")
+
+    assert parse_view_ranges("97-99, 110,98") == [97, 98, 99, 110]
+    with pytest.raises(ValueError):
+        parse_view_ranges("0-2")
+
+    js = arko_downloader_js(url, [97, 98], "lt1", delay_sec=1.0)
+    assert parsed["infos_path"] in js
+    with pytest.raises(ValueError):
+        arko_downloader_js(url, list(range(1, 22)), "lt1")
+    assert "3000" in js  # the delay never drops below 3 s between views
+    assert '"prefix": "lt1"' in js and "-vue-" in js and "/full/full/0/default.jpg" in js
+
+    downloads = tmp_path / "dl"
+    downloads.mkdir()
+    (downloads / "opaque-a").write_bytes(b"a" * 11)
+    (downloads / "opaque-b").write_bytes(b"b" * 22)
+    dest = tmp_path / "scans"
+    res = collect_arko_downloads(downloads, dest, "97:11 98:22 99:33")
+    assert res == {"copied": [97, 98], "missing": [99]}
+    assert (dest / "vue-98.jpg").read_bytes() == b"b" * 22
