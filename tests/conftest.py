@@ -10,22 +10,23 @@ def _ignore_exported_db_env(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _private_brake_state(tmp_path, monkeypatch):
+def _private_brake_state(tmp_path_factory, monkeypatch):
     """Keep the brake and the image cache off this machine's real folders (~/.cache/genealogy_brake,
     ~/.cache/rodokmen_slusne, ~/.cache/genealogy_images ...). The suite loads both module copies
     (`slusne` and `engine.adapters.common.slusne`), so patch each one."""
     import importlib
 
     import engine.adapters.common  # noqa: F401  (puts common/ on sys.path)
-    brake_dir, image_dir = tmp_path / "_brake_state", tmp_path / "_image_cache"
+    base = tmp_path_factory.mktemp("brake")   # its own folder, so a test's tmp_path holds only the test's files
+    brake_dir, image_dir = base / "_brake_state", base / "_image_cache"
     import tempfile
-    (tmp_path / "_tmp").mkdir()
-    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path / "_tmp"))   # the brake's sandbox fallbacks
+    (base / "_tmp").mkdir()
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(base / "_tmp"))   # the brake's sandbox fallbacks
     for name in ("slusne", "engine.adapters.common.slusne"):
         m = importlib.import_module(name)
         monkeypatch.setattr(m, "STATE_DIR", str(brake_dir))
         monkeypatch.setattr(m, "DEFAULT_STATE_DIR", str(brake_dir))
-        monkeypatch.setattr(m, "LEGACY_STATE_DIR", str(tmp_path / "_brake_state_legacy"))
+        monkeypatch.setattr(m, "LEGACY_STATE_DIR", str(base / "_brake_state_legacy"))
         monkeypatch.setattr(m, "_state_dir_found", [])
     for name in ("cache", "engine.adapters.common.cache"):
         monkeypatch.setattr(importlib.import_module(name), "ROOT_DIR", str(image_dir))
