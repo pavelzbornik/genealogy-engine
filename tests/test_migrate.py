@@ -291,9 +291,49 @@ def test_a_failure_gives_a_workspace_scoped_undo_that_lets_migrate_run_again(cze
     text = str(exc.value)
     assert "git restore --source=HEAD --staged --worktree -- ." in text and "--force" not in text
     monkeypatch.setattr(m.os, "rename", real)
-    git(czech_ws, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".")
-    git(czech_ws, "clean", "-fdq", "--", "sources", "crops", "documents", "data")
+    git(czech_ws, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".")   # the printed recipe, nothing else
+    assert not (czech_ws / "data" / "parishes.json").exists() and (czech_ws / "data" / "fary.json").exists()
     assert migrate_workspace(str(czech_ws))["steps"]
+
+
+# --- escalation ruling -----------------------------------------------------------------------------------------------
+def test_an_untracked_novinky_survives_the_undo_recipe(czech_ws, monkeypatch):
+    import engine.core.migrate as m
+    git(czech_ws, "rm", "-q", "--cached", "data/novinky.md")
+    git(czech_ws, "commit", "-q", "-m", "untrack novinky")
+    original = (czech_ws / "data" / "novinky.md").read_text(encoding="utf-8")
+    real = os.rename
+    monkeypatch.setattr(m.os, "rename", lambda s, d: (_ for _ in ()).throw(PermissionError("busy"))
+                        if str(s).endswith("pracovni") else real(s, d))
+    with pytest.raises(ValueError):
+        migrate_workspace(str(czech_ws))
+    git(czech_ws, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".")
+    assert (czech_ws / "data" / "novinky.md.before-migrate").read_text(encoding="utf-8") == original
+
+
+def test_an_untracked_novinky_is_kept_as_before_migrate(czech_ws):
+    git(czech_ws, "rm", "-q", "--cached", "data/novinky.md")
+    git(czech_ws, "commit", "-q", "-m", "untrack novinky")
+    original = (czech_ws / "data" / "novinky.md").read_text(encoding="utf-8")
+    res = migrate_workspace(str(czech_ws))
+    assert (czech_ws / "data" / "news.md").read_text(encoding="utf-8") == original
+    assert (czech_ws / "data" / "novinky.md.before-migrate").is_file()
+    assert any("novinky.md.before-migrate" in n for n in res["notes"])
+
+
+def test_a_first_step_that_fails_halfway_does_not_claim_nothing_changed(czech_ws, monkeypatch):
+    import engine.core.migrate as m
+    real = m._git_ok
+
+    def mv_then_fail(root, *args):   # the first folder move's git mv runs, then the step fails
+        real(root, *args)
+        if args[0] == "mv":
+            raise OSError("disk full")
+    monkeypatch.setattr(m, "_git_ok", mv_then_fail)
+    with pytest.raises(ValueError) as exc:
+        migrate_workspace(str(czech_ws))
+    text = str(exc.value)
+    assert "before changing anything" not in text and "git restore" in text and " -> " in text
 
 
 def test_no_empty_pracovni_is_left_in_a_fresh_clone(czech_ws):

@@ -212,10 +212,16 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
     after: List[Tuple[str, Callable[[], None]]] = []    # pracovni/ itself, the layout marker, the changelog
     written: List[str] = []                             # files to stage
 
+    def stage(rel: str) -> None:
+        """Stage a written file at once, so `git restore` in the undo text also removes files migrate created."""
+        written.append(rel)
+        if git:
+            _git_ok(root, "add", "--", rel)
+
     def put(rel: str, text: str) -> Callable[[], None]:
         def act():
             _write_text(os.path.join(root, rel), text)
-            written.append(rel)
+            stage(rel)
         return act
 
     def move_folder(old: str, new: str) -> Callable[[], None]:
@@ -245,9 +251,10 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
                     os.remove(news_new)
             if git and _tracked(root, "data/novinky.md"):
                 _git_ok(root, "mv", "data/novinky.md", "data/news.md")
-            else:
-                os.rename(news_old, news_new)
-                written.append("data/news.md")
+            else:   # no copy in Git: keep the original aside, so the undo recipe cannot delete the only copy
+                shutil.copy2(news_old, news_new)
+                os.replace(news_old, news_old + ".before-migrate")
+                stage("data/news.md")
         locked.append(("data/novinky.md -> data/news.md", move_news))
 
     fary = os.path.join(root, "data", "fary.json")
@@ -331,6 +338,8 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
                      "must move to data/parishes.json (parish, books, kinds, B/M/D).")
         if not fary_tracked:
             notes.append("data/fary.json was not in Git, so the original stays as data/fary.json.before-migrate.")
+    if os.path.isfile(news_old) and not (git and _tracked(root, "data/novinky.md")):
+        notes.append("data/novinky.md was not in Git, so the original stays as data/novinky.md.before-migrate.")
     notes.append("mentions_left lists files that still name the old folders in free text; look at them by hand.")
 
     # what still names the old folders in free text, after the path rewrites (also in a dry run)
@@ -357,11 +366,12 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
         for text, act in after:
             act()
             done.append(text)
-        if git:
-            for rel in dict.fromkeys(written):
-                _git_ok(root, "add", "--", rel)
     except (OSError, ValueError, TimeoutError) as exc:
-        if not done:
-            raise ValueError(f"migrate stopped before changing anything: {exc}") from None
-        raise ValueError(f"migrate stopped: {exc}. Steps that ran: {'; '.join(done)}. {UNDO}") from None
+        steps = [text for text, _ in locked + after]
+        failed = steps[len(done)] if len(done) < len(steps) else "staging"
+        created = f" Files it wrote: {', '.join(dict.fromkeys(written))}." if written else ""
+        if not done and not written and " -> " not in failed:   # a single atomic write that did not happen
+            raise ValueError(f"migrate stopped at its first step ({failed}) before changing anything: {exc}") from None
+        ran = "; ".join(done) or "none"
+        raise ValueError(f"migrate stopped at {failed}: {exc}. Steps that ran: {ran}.{created} {UNDO}") from None
     return res
