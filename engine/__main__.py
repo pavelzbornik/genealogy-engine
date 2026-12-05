@@ -251,6 +251,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_init.add_argument("--root-birth-year", type=int, default=None)
     p_init.add_argument("--overwrite", action="store_true")
 
+    # migrate (Czech folder and file names -> English, issue #17)
+    p_mig = sub.add_parser("migrate", help="Move a workspace from pracovni/, zdroje/, vyrezy/, dokumenty/ to work/, "
+                                           "sources/, crops/, documents/ (run after a backup, with a clean Git tree)")
+    p_mig.add_argument("--dry-run", action="store_true", help="List the steps; change nothing")
+    p_mig.add_argument("--force", action="store_true", help="Run although tracked files have uncommitted changes")
+
     # merge-driver (Git merge drivers for workspace data)
     p_md = sub.add_parser("merge-driver", help="Install or run the Git merge drivers for data/ JSON, JSONL and news.md")
     md_sub = p_md.add_subparsers(dest="md_cmd", required=True)
@@ -757,6 +763,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(json.dumps({"count": len(view), "duplicates": fs_id_duplicates(con)}, ensure_ascii=False, indent=2))
         finally:
             con.close()
+        return 0
+
+    if args.cmd == "migrate":
+        from .core.migrate import migrate_workspace
+        try:
+            res = migrate_workspace(root, dry_run=args.dry_run, force=args.force)
+        except ValueError as exc:
+            print(f"migrate: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "init":

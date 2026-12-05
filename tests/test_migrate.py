@@ -1,0 +1,177 @@
+"""`migrate`: move a workspace from the Czech folder and file names to the English ones (issue #17)."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.core import layout  # noqa: E402
+from engine.core.migrate import migrate_workspace  # noqa: E402
+
+GIT = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+
+
+def git(root, *args):
+    return subprocess.run(GIT + ["-C", str(root), *args], check=True, capture_output=True, text=True).stdout
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def czech_ws(tmp_path):
+    """An unmigrated workspace in a Git repo, as created before the English names."""
+    ws = tmp_path / "ws"
+    write(ws / "project.json", json.dumps({"schema_version": 1, "id": "rodina", "locale": "cs"}, indent=1))
+    write(ws / "data" / "novinky.md", "# Novinky\n\n## 2026-12-01\n- Nový zápis.\n")
+    write(ws / "data" / "fary.json", json.dumps({"Vinice": {
+        "fara": "Hořice", "portal": "SOA Třeboň", "id_mista": 7, "nazev_portal": "Vinice", "zjisteno": "2026-11-04",
+        "knihy": [{"fara": "Hořice", "cislo": "1", "druhy": {"N": [1700, 1750], "Z": [1720, 1760]}, "rejstrik": False,
+                   "id": 11, "online": True, "pozn": ""}]}}, ensure_ascii=False, indent=1))
+    write(ws / "data" / "volumes.json", json.dumps({"v1": {"id": "v1", "title": "Book 1", "snimku": 120}}, indent=1))
+    write(ws / "data" / "records" / "v1.json", json.dumps({"r1": {
+        "id": "r1", "volume_id": "v1", "scan": "dokumenty/listiny/r1.jpg",
+        "notes": "Copy in `dokumenty/listiny/r1.jpg`, crop in vyrezy/r1.jpg."}}, ensure_ascii=False, indent=1))
+    write(ws / "data" / "log" / "2026.jsonl", json.dumps({"id": "l1", "text": "saved pracovni/x.html"}) + "\n")
+    write(ws / "zdroje" / "r1.jpg", "scan")
+    write(ws / "vyrezy" / "r1.jpg", "crop")
+    write(ws / "dokumenty" / "listiny" / "r1.jpg", "doc")
+    write(ws / ".gitattributes", "vyrezy/** filter=lfs diff=lfs merge=lfs -text\n"
+                                 "zdroje/** filter=lfs diff=lfs merge=lfs -text\n"
+                                 "dokumenty/** filter=lfs diff=lfs merge=lfs -text\n"
+                                 "data/novinky.md merge=genealogy-news\n")
+    write(ws / ".gitignore", "pracovni/\n__pycache__/\n")
+    write(ws / "AGENTS.md", "Put scratch files in pracovni/.\n")
+    git(ws, "init", "-q")
+    git(ws, "add", "-A")
+    git(ws, "commit", "-q", "-m", "workspace")
+    write(ws / "pracovni" / "engine.sqlite", "db")   # git-ignored scratch
+    return ws
+
+
+def snapshot(root):
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file() and ".git" not in p.parts}
+
+
+def test_dry_run_changes_nothing_and_lists_the_steps(czech_ws):
+    before = snapshot(czech_ws)
+    res = migrate_workspace(str(czech_ws), dry_run=True)
+    assert res["dry_run"] and snapshot(czech_ws) == before
+    steps = "\n".join(res["steps"])
+    for text in ("zdroje/ -> sources/", "vyrezy/ -> crops/", "dokumenty/ -> documents/", "pracovni/ -> work/",
+                 "data/novinky.md -> data/news.md", "data/fary.json -> data/parishes.json", "project.json"):
+        assert text in steps
+
+
+def test_migrate_moves_everything_to_the_english_names(czech_ws):
+    res = migrate_workspace(str(czech_ws))
+    assert not res["dry_run"] and not layout.is_unmigrated(czech_ws)
+    for old, new in (("zdroje", "sources"), ("vyrezy", "crops"), ("dokumenty", "documents"), ("pracovni", "work")):
+        assert not (czech_ws / old).exists() and (czech_ws / new).is_dir()
+    assert (czech_ws / "sources" / "r1.jpg").read_text() == "scan"
+    assert (czech_ws / "work" / "engine.sqlite").read_text() == "db"
+    assert (czech_ws / "data" / "news.md").read_text(encoding="utf-8").startswith("# Novinky")
+    assert not (czech_ws / "data" / "novinky.md").exists()
+    assert json.loads((czech_ws / "project.json").read_text())["layout"] == "english"
+
+
+def test_migrate_converts_the_parish_file_and_volume_keys(czech_ws):
+    migrate_workspace(str(czech_ws))
+    assert not (czech_ws / "data" / "fary.json").exists()
+    parishes = json.loads((czech_ws / "data" / "parishes.json").read_text(encoding="utf-8"))
+    assert parishes["Vinice"] == {
+        "parish": "Hořice", "portal": "SOA Třeboň", "place_id": 7, "portal_name": "Vinice", "found_on": "2026-11-04",
+        "books": [{"parish": "Hořice", "number": "1", "kinds": {"B": [1700, 1750], "D": [1720, 1760]}, "index": False,
+                   "id": 11, "online": True, "note": ""}]}
+    assert json.loads((czech_ws / "data" / "volumes.json").read_text())["v1"] == {"id": "v1", "title": "Book 1", "scans": 120}
+
+
+def test_migrate_rewrites_path_values_but_reports_text_mentions_and_leaves_logs(czech_ws):
+    res = migrate_workspace(str(czech_ws))
+    rec = json.loads((czech_ws / "data" / "records" / "v1.json").read_text(encoding="utf-8"))["r1"]
+    assert rec["scan"] == "documents/listiny/r1.jpg"
+    assert "dokumenty/listiny/r1.jpg" in rec["notes"]   # free text is reported, not rewritten
+    assert "data/records/v1.json" in res["mentions_left"] and "AGENTS.md" in res["mentions_left"]
+    assert "pracovni/x.html" in (czech_ws / "data" / "log" / "2026.jsonl").read_text()   # history stays as written
+
+
+def test_migrate_updates_gitattributes_gitignore_and_the_changelog(czech_ws):
+    migrate_workspace(str(czech_ws))
+    attrs = (czech_ws / ".gitattributes").read_text()
+    assert "sources/** filter=lfs" in attrs and "crops/** filter=lfs" in attrs and "documents/** filter=lfs" in attrs
+    assert "zdroje/**" not in attrs and "data/novinky.md merge=genealogy-news" in attrs   # old news line stays harmless
+    assert "work/" in (czech_ws / ".gitignore").read_text().split()
+    assert "English folder names" in (czech_ws / "CHANGELOG.md").read_text(encoding="utf-8")
+
+
+def test_migrate_moves_tracked_files_with_git(czech_ws):
+    migrate_workspace(str(czech_ws))
+    staged = git(czech_ws, "status", "--porcelain")
+    assert "R  zdroje/r1.jpg -> sources/r1.jpg" in staged
+
+
+def test_migrate_refuses_uncommitted_changes_unless_forced(czech_ws):
+    write(czech_ws / "data" / "volumes.json", "{}")
+    with pytest.raises(ValueError, match="uncommitted"):
+        migrate_workspace(str(czech_ws))
+    assert (czech_ws / "zdroje").is_dir()
+    migrate_workspace(str(czech_ws), force=True)
+    assert (czech_ws / "sources").is_dir()
+
+
+def test_migrate_refuses_a_clash_with_a_non_empty_english_folder(czech_ws):
+    write(czech_ws / "sources" / "other.jpg", "x")
+    with pytest.raises(ValueError, match="sources/ already has files"):
+        migrate_workspace(str(czech_ws), force=True)
+    assert (czech_ws / "zdroje" / "r1.jpg").exists()
+
+
+def test_migrate_refuses_while_the_engine_lock_is_held(czech_ws):
+    write(czech_ws / "pracovni" / "engine.lock", "123\n")
+    with pytest.raises(ValueError, match="engine.lock"):
+        migrate_workspace(str(czech_ws))
+
+
+def test_a_migrated_workspace_is_left_alone(czech_ws):
+    migrate_workspace(str(czech_ws))
+    res = migrate_workspace(str(czech_ws))
+    assert res["steps"] == [] and res["already_migrated"]
+
+
+def test_init_scaffolds_the_english_layout(tmp_path):
+    from engine.core.scaffold import init_workspace
+    init_workspace(str(tmp_path / "new"), project_id="x", name="X", locale="en", build_db=False)
+    ws = tmp_path / "new"
+    for name in ("sources", "crops", "documents", "work"):
+        assert (ws / name).is_dir()
+    for name in ("zdroje", "vyrezy", "dokumenty", "pracovni"):
+        assert not (ws / name).exists()
+    assert json.loads((ws / "project.json").read_text())["layout"] == "english"
+    attrs = (ws / ".gitattributes").read_text()
+    assert "sources/** filter=lfs" in attrs and "zdroje" not in attrs
+    assert "work/" in (ws / "AGENTS.md").read_text() and "pracovni" not in (ws / "AGENTS.md").read_text()
+
+
+def test_cli_migrate_dry_run_and_refusal(czech_ws, capsys):
+    from engine.__main__ import main
+    assert main(["--root", str(czech_ws), "migrate", "--dry-run"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["dry_run"] and "zdroje/ -> sources/" in out["steps"]
+    write(czech_ws / "data" / "volumes.json", "{}")
+    assert main(["--root", str(czech_ws), "migrate"]) == 2
+    assert "uncommitted" in capsys.readouterr().err
+
+
+def test_a_dry_run_reports_the_same_mentions_left_as_a_real_run(czech_ws):
+    dry = migrate_workspace(str(czech_ws), dry_run=True)["mentions_left"]
+    assert dry == migrate_workspace(str(czech_ws))["mentions_left"]
