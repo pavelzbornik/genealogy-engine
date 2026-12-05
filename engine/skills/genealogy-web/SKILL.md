@@ -61,7 +61,7 @@ Family readers come to the site for highlights and stories more than for tables 
 - Link it in `project.json` → `lineages[]`: set `story` to the story URL. That is the stories route plus the slug (`/recits/<slug>/` in `fr`, `/pribehy/<slug>/` in `cs`, `/stories/<slug>/` in `en`), or the bare route for the main story. Without `story` the lineage page and the home page show no link. For the main story also set `site.story`: `{"menu": "...", "rod": <legacy_k>, "tlacitko": "..."}`.
 - Then tell the user in chat what you wrote: the title, the chapters and the link. Say which parts come from records, which from the family, which from an imported tree, and what you left out as sensitive. The user can ask for changes afterwards.
 - Shape, about 800 to 1500 words: chapters by generation from the oldest ancestor to today. A chapter heading names a person or role and years ("The miller of Theys (about 1756–1812)"). Each chapter has 1 to 3 short paragraphs on where they lived, their work, marriage, children and one human detail from a record (a witness, an accident, a move). Quote the record where it helps.
-- Be honest. Write what you don't know as a question or as "probably" or "according to the family". Never invent detail to make the text flow. Ask the user which spelling of place names the family uses and keep it throughout.
+- Be honest. Write what you don't know as a question or as "probably" or "according to the family". Never invent detail to make the text flow. Use the spelling of place names that the family uses in the workspace, or else the one in the records, and keep it throughout. List the spellings you weren't sure of in your report.
 - The last chapter is about today: only names and relationships of living people, no details.
 
 ### Privacy
