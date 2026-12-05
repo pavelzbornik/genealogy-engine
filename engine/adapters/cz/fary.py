@@ -6,10 +6,12 @@ lists all books that mention the village, including other parishes where brides 
 so the lookup does not have to be repeated.
 
 Usage (from the project root):
-  fary.py <obec> [rok] [N|O|Z]   books of the village (with a year, only those covering it; own parish first)
-  fary.py prevezmi <obec:velikost:...> ...   takes over files from da.faryUloz([...]) in the preview (tools/da_prohlizec.js)
-  fary.py zapis <vstup.json> ...   saves da.fary() output that was saved to a file
-  fary.py chybi                  villages from data/mista.json whose parish is not known yet
+  fary.py <village> [year] [N|O|Z]   books of the village (with a year, only those covering it; own parish first);
+                                     N birth, O marriage, Z death (the record-type codes in data/fary.json)
+  fary.py import <village:size:...> ...   takes over files from da.faryUloz([...]) in the preview (tools/da_prohlizec.js)
+  fary.py save <input.json> ...      saves da.fary() output that was saved to a file
+  fary.py missing                    villages from data/mista.json whose parish is not known yet
+The Czech aliases prevezmi, zapis and chybi still work for one release.
 """
 import datetime, json, os, re, sys
 for _s in (sys.stdout, sys.stderr):
@@ -17,72 +19,72 @@ for _s in (sys.stdout, sys.stderr):
         _s.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SOUBOR = os.path.join(ROOT, "data", "fary.json")
-DRUH = {"B": "N", "M": "O", "D": "Z"}   # the portal writes in English: birth, marriage, death
-CIRKEV = [(r"Roman Catholic Church\s+", ""), (r"Evangelical Church of Czech Brethren\s+(.*)", r"\1 (evang.)")]
+DATA_FILE = os.path.join(ROOT, "data", "fary.json")
+RECORD_TYPE = {"B": "N", "M": "O", "D": "Z"}   # the portal writes in English: birth, marriage, death
+CHURCH_PATTERNS = [(r"Roman Catholic Church\s+", ""), (r"Evangelical Church of Czech Brethren\s+(.*)", r"\1 (evang.)")]
 
 
-def _fara(nadpis):
+def _parish_name(heading):
     """"Parish registers : Roman Catholic Church Horní Záhoří" -> "Horní Záhoří"; books not scanned -> None."""
-    if ":" not in nadpis:
+    if ":" not in heading:
         return None
-    f = nadpis.split(":", 1)[1].strip()
-    for vzor, nahrada in CIRKEV:
-        f = re.sub(vzor, nahrada, f)
+    f = heading.split(":", 1)[1].strip()
+    for pattern, replacement in CHURCH_PATTERNS:
+        f = re.sub(pattern, replacement, f)
     return f.strip()
 
 
-def rozeber(portal, zjisteno=None):
+def parse_portal(portal, found_on=None):
     """da.fary() output -> the village record for data/fary.json."""
-    knihy, fara, vlastni = [], None, None
-    for sk in portal["skupiny"]:
-        f = _fara(sk["nadpis"])
+    books, parish, own = [], None, None
+    for section in portal["skupiny"]:
+        f = _parish_name(section["nadpis"])
         online = f is not None
-        if f is None and vlastni is None:
-            vlastni = fara   # "Not digitized ... until 1949" (the civil register office) follows right after the own parish's books
-        fara = f or fara
-        for k in sk["knihy"]:
-            druhy = {}
+        if f is None and own is None:
+            own = parish   # "Not digitized ... until 1949" (the civil register office) follows right after the own parish's books
+        parish = f or parish
+        for k in section["knihy"]:
+            kinds = {}
             for r in k["roky"]:
                 m = re.match(r"([BMD])\s*(\d{4})\s*-\s*(\d{4})", r)
                 if m:
-                    druhy[DRUH[m.group(1)]] = [int(m.group(2)), int(m.group(3))]
-            knihy.append({"fara": fara, "cislo": k["cislo"], "druhy": druhy, "rejstrik": "index" in k["typ"],
+                    kinds[RECORD_TYPE[m.group(1)]] = [int(m.group(2)), int(m.group(3))]
+            books.append({"fara": parish, "cislo": k["cislo"], "druhy": kinds, "rejstrik": "index" in k["typ"],
                           "id": k["id"], "online": online and k["id"] is not None, "pozn": k.get("pozn", "")})
-    if vlastni is None:   # without unscanned books: the portal lists the own parish first
-        vlastni = next((k["fara"] for k in knihy if k["online"]), None)
-    return {"fara": vlastni, "portal": portal.get("portal", ""),
+    if own is None:   # without unscanned books: the portal lists the own parish first
+        own = next((k["fara"] for k in books if k["online"]), None)
+    return {"fara": own, "portal": portal.get("portal", ""),
             "id_mista": portal.get("id_mista"), "nazev_portal": portal.get("nazev_portal", ""),
-            "zjisteno": zjisteno or datetime.date.today().isoformat(), "knihy": knihy}
+            "zjisteno": found_on or datetime.date.today().isoformat(), "knihy": books}
 
 
-def knihy(zaznam, rok=None, druh=None):
+def matching_books(record, year=None, kind=None):
     """Books that cover the year (and the kind N/O/Z); own parish first, then by id."""
     out = []
-    for k in zaznam["knihy"]:
-        rozsahy = [v for d, v in k["druhy"].items() if druh is None or d == druh]
-        if rok is not None and not any(a <= rok <= b for a, b in rozsahy):
+    for k in record["knihy"]:
+        ranges = [v for d, v in k["druhy"].items() if kind is None or d == kind]
+        if year is not None and not any(a <= year <= b for a, b in ranges):
             continue
-        if rok is None and druh is not None and not rozsahy:
+        if year is None and kind is not None and not ranges:
             continue
         out.append(k)
-    return sorted(out, key=lambda k: (k["fara"] != zaznam["fara"], k["id"] or 0))
+    return sorted(out, key=lambda k: (k["fara"] != record["fara"], k["id"] or 0))
 
 
-def chybi(mista, fary):
-    return [m for m in mista if m not in fary]
+def missing(places, parishes):
+    return [m for m in places if m not in parishes]
 
 
-STAZENE = os.environ.get("FS_DOWNLOADS") or os.path.join(os.path.expanduser("~"), ".t3", "userdata", "server-browser",
-                                                          "downloads")
+DOWNLOADS = os.environ.get("FS_DOWNLOADS") or os.path.join(os.path.expanduser("~"), ".t3", "userdata", "server-browser",
+                                                            "downloads")
 
 
-def najdi_stazeny(slozka, velikost):
+def find_download(folder, size):
     """A file from da.faryUloz() in the preview's download folder (no name or extension), found by size in bytes."""
-    for koren, _, soubory in os.walk(slozka):
-        for s in soubory:
-            p = os.path.join(koren, s)
-            if os.path.getsize(p) != velikost:
+    for dirpath, _, files in os.walk(folder):
+        for s in files:
+            p = os.path.join(dirpath, s)
+            if os.path.getsize(p) != size:
                 continue
             try:
                 v = json.load(open(p, encoding="utf-8"))
@@ -93,29 +95,29 @@ def najdi_stazeny(slozka, velikost):
     return None
 
 
-def nacti():
-    if not os.path.exists(SOUBOR):
+def load_parishes():
+    if not os.path.exists(DATA_FILE):
         return {}
-    return json.load(open(SOUBOR, encoding="utf-8"))
+    return json.load(open(DATA_FILE, encoding="utf-8"))
 
 
-def uloz(fary, puvodni=None):
-    """Without `puvodni` it overwrites the whole file; with it, it carries over only its own changes (parallel threads, tools/zamek.py)."""
+def save_parishes(parishes, original=None):
+    """Without `original` it overwrites the whole file; with it, it carries over only its own changes (parallel threads, tools/zamek.py)."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import zamek
-    zamek.update_json(SOUBOR, zamek.carry_changes(puvodni, fary) if puvodni is not None else
-                     lambda d: (d.clear(), d.update(fary)),
+    zamek.update_json(DATA_FILE, zamek.carry_changes(original, parishes) if original is not None else
+                     lambda d: (d.clear(), d.update(parishes)),
                      serialize=lambda d: json.dumps(dict(sorted(d.items())), ensure_ascii=False, indent=1) + "\n")
 
 
-def _radek(k):
+def _line(k):
     d = ", ".join(f"{x} {a}-{b}" for x, (a, b) in k["druhy"].items())
-    stav = ("index " if k["rejstrik"] else "") + (f"book {k['id']}" if k["online"] else "not scanned")
-    return f"  {k['fara']} {k['cislo']}: {d} | {stav}" + (f" | {k['pozn']}" if k["pozn"] else "")
+    status = ("index " if k["rejstrik"] else "") + (f"book {k['id']}" if k["online"] else "not scanned")
+    return f"  {k['fara']} {k['cislo']}: {d} | {status}" + (f" | {k['pozn']}" if k["pozn"] else "")
 
 
 def main(a):
-    global ROOT, SOUBOR
+    global ROOT, DATA_FILE
     a = list(a)
     explicit_engine = '--engine-root' in a
     if explicit_engine:
@@ -123,52 +125,71 @@ def main(a):
         if pos + 1 >= len(a):
             raise ValueError('--engine-root requires a directory')
         ROOT = os.path.abspath(a[pos + 1])
-        SOUBOR = os.path.join(ROOT, 'data', 'fary.json')
+        DATA_FILE = os.path.join(ROOT, 'data', 'fary.json')
         del a[pos:pos + 2]
     if not a:
         print(__doc__)
         return 1
-    fary = nacti()
-    puvodni = json.loads(json.dumps(fary))
-    if a[0] in ("zapis", "prevezmi"):
-        if a[0] == "zapis":
-            vstupy = [json.load(open(p, encoding="utf-8")) for p in a[1:]]
-        else:   # prevezmi obec:velikost:name, or only velikost (as listed by da.faryUloz)
-            vstupy = []
+    parishes = load_parishes()
+    original = json.loads(json.dumps(parishes))
+    a[0] = _CLI_ALIASES.get(a[0], a[0])
+    if a[0] in ("save", "import"):
+        if a[0] == "save":
+            inputs = [json.load(open(p, encoding="utf-8")) for p in a[1:]]
+        else:   # import village:size:name, or only size (as listed by da.faryUloz)
+            inputs = []
             for x in a[1:]:
-                v = najdi_stazeny(STAZENE, int(x.split(":")[1] if ":" in x else x))
+                v = find_download(DOWNLOADS, int(x.split(":")[1] if ":" in x else x))
                 if v is None:
                     print(f"missing {x} (not in the download folder)")
                 else:
-                    vstupy.append(v)
-        for portal in vstupy:
-            fary[portal["obec"]] = rozeber(portal)
-            z = fary[portal["obec"]]
+                    inputs.append(v)
+        for portal in inputs:
+            parishes[portal["obec"]] = parse_portal(portal)
+            z = parishes[portal["obec"]]
             print(f"{portal['obec']} ({z['nazev_portal']}): parish {z['fara']}, {len(z['knihy'])} books")
-        uloz(fary, puvodni)
+        save_parishes(parishes, original)
         return 0
-    if a[0] == "chybi":
+    if a[0] == "missing":
         if explicit_engine or (os.path.isfile(os.path.join(ROOT, 'project.json')) and
                                not os.path.exists(os.path.join(ROOT, 'data', 'osoby.py'))):
             sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
             from engine.core.ref_data import load_places_legacy_shape
-            mista = load_places_legacy_shape(ROOT)
+            places = load_places_legacy_shape(ROOT)
         else:
-            mista = json.load(open(os.path.join(ROOT, "data", "mista.json"), encoding="utf-8"))
-        for m in chybi(mista, fary):
+            places = json.load(open(os.path.join(ROOT, "data", "mista.json"), encoding="utf-8"))
+        for m in missing(places, parishes):
             print(m)
         return 0
-    obec = a[0]
-    if obec not in fary:
-        print(f"{obec}: parish not known yet. In the SOA Třeboň preview: await da.fary('{obec}'), then fary.py zapis.")
+    village = a[0]
+    if village not in parishes:
+        print(f"{village}: parish not known yet. In the SOA Třeboň preview: await da.fary('{village}'), then fary.py save.")
         return 2
-    z = fary[obec]
-    rok = int(a[1]) if len(a) > 1 else None
-    druh = a[2] if len(a) > 2 else None
-    print(f"{obec}: parish {z['fara']} ({z['portal']}, place {z['id_mista']}, found {z['zjisteno']})")
-    for k in knihy(z, rok, druh):
-        print(_radek(k))
+    z = parishes[village]
+    year = int(a[1]) if len(a) > 1 else None
+    kind = a[2] if len(a) > 2 else None
+    print(f"{village}: parish {z['fara']} ({z['portal']}, place {z['id_mista']}, found {z['zjisteno']})")
+    for k in matching_books(z, year, kind):
+        print(_line(k))
     return 0
+
+
+_CLI_ALIASES = {"prevezmi": "import", "zapis": "save", "chybi": "missing"}
+_DEPRECATED = {
+    "SOUBOR": "DATA_FILE", "DRUH": "RECORD_TYPE", "CIRKEV": "CHURCH_PATTERNS", "STAZENE": "DOWNLOADS",
+    "rozeber": "parse_portal", "knihy": "matching_books", "chybi": "missing", "najdi_stazeny": "find_download",
+    "nacti": "load_parishes", "uloz": "save_parishes",
+}
+
+
+def __getattr__(name):
+    """Old Czech names still resolve, with a DeprecationWarning, so open PRs and workspace scripts keep working."""
+    new = _DEPRECATED.get(name)
+    if new is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import warnings
+    warnings.warn(f"fary.{name} is deprecated, use fary.{new}", DeprecationWarning, stacklevel=2)
+    return globals()[new]
 
 
 if __name__ == "__main__":
