@@ -43,16 +43,24 @@ def parishes_file(root):
     English one. engine/core/layout.py decides from project.json; without the engine package, project.json is read
     here with the same rule."""
     try:
-        from engine.core.layout import is_unmigrated
-        czech = is_unmigrated(root)
+        from engine.core.layout import parishes_file as shared
     except ImportError:
-        try:
-            with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
-                project = json.load(f)
-            czech = not (isinstance(project, dict) and project.get("layout") == "english")
-        except (OSError, ValueError):
-            czech = os.path.exists(os.path.join(root, "data", "fary.json"))
-    return os.path.join(root, "data", "fary.json" if czech else "parishes.json")
+        shared = None
+    if shared is not None:
+        return shared(root)
+    # without the engine package: a copy of engine/core/layout.py's rule
+    try:
+        with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
+            project = json.load(f)
+        czech = not (isinstance(project, dict) and project.get("layout") == "english")
+    except FileNotFoundError:
+        markers = ("zdroje", "vyrezy", "dokumenty", os.path.join("data", "novinky.md"), os.path.join("data", "fary.json"), "pracovni")
+        czech = any(os.path.exists(os.path.join(root, m)) for m in markers)
+    except (OSError, ValueError):
+        czech = True
+    names = ("fary.json", "parishes.json") if czech else ("parishes.json", "fary.json")
+    chosen, other = (os.path.join(root, "data", n) for n in names)
+    return other if not os.path.exists(chosen) and os.path.exists(other) else chosen
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -244,8 +252,9 @@ def main(a):
     z = parishes[village]
     year = int(a[1]) if len(a) > 1 else None
     kind = a[2].upper() if len(a) > 2 else None
-    if kind is not None and kind not in "BMDNOZ":
-        sys.exit("the record type must be B, M, D (birth, marriage, death; or the Czech N, O, Z)")
+    if kind is not None and kind not in {"B", "M", "D", "N", "O", "Z"}:
+        print("the record type must be one of B, M, D (birth, marriage, death; or the Czech N, O, Z)", file=sys.stderr)
+        return 2
     print(f"{village}: parish {_get(z, 'parish')} ({z['portal']}, place {_get(z, 'place_id')}, found {_get(z, 'found_on')})")
     for k in matching_books(z, year, kind):
         print(_line(k))

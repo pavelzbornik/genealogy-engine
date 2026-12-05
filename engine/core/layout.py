@@ -70,3 +70,13 @@ def find_media(root: PathLike, kind: str, rel: str) -> Optional[str]:
 def media_heads(kind: str) -> Tuple[str, ...]:
     """Both spellings of a folder, for record paths such as zdroje/<key>.jpg or sources/<key>.jpg."""
     return FOLDERS[kind]
+
+
+def parishes_file(root: PathLike) -> str:
+    """The workspace's parish file (cz/parishes.py writes it, coverage reads it): data/fary.json, with Czech keys,
+    while the workspace uses the Czech names, data/parishes.json in an English one; but the other one if only it
+    exists, so the two readers never look at different files."""
+    data = os.path.join(os.fspath(root), "data")
+    names = ("fary.json", "parishes.json") if is_unmigrated(root) else ("parishes.json", "fary.json")
+    chosen, other = (os.path.join(data, n) for n in names)
+    return other if not os.path.exists(chosen) and os.path.exists(other) else chosen

@@ -13,7 +13,7 @@ import sqlite3
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Set
 from .side_records import record_of
-from .layout import folder as layout_folder, is_unmigrated
+from .layout import folder as layout_folder, parishes_file
 import re
 import unicodedata
 from collections import deque
@@ -57,17 +57,16 @@ def _vzdalenost(people):
 
 
 def load_parishes(root):
-    """Village -> parish record from the workspace's parish file: data/fary.json while it uses the Czech names,
-    data/parishes.json in an English one (the same choice as cz/fary.py), else the other one if only it exists.
+    """Village -> parish record from the workspace's parish file (layout.parishes_file, the same file cz/parishes.py
+    uses): data/fary.json while it uses the Czech names, data/parishes.json in an English one, else the other one if
+    only it exists.
     Only the parish name is read here, so only that key is given its English name (fara -> parish)."""
-    names = ("fary.json", "parishes.json") if is_unmigrated(root) else ("parishes.json", "fary.json")
-    for name in names:
-        path = os.path.join(root, "data", name)
-        if os.path.isfile(path):
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-            return {village: {("parish" if k == "fara" else k): v for k, v in rec.items()} for village, rec in data.items()}
-    return {}
+    path = parishes_file(root)
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    return {village: {("parish" if k == "fara" else k): v for k, v in rec.items()} for village, rec in data.items()}
 
 
 def stav(people, zaznamy, snapshot, fary, census_years_override=None):

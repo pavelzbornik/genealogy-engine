@@ -124,13 +124,6 @@ def test_cli_lists_books_with_either_code_alphabet(fary, monkeypatch, tmp_path, 
     assert "Hořice 1:" in capsys.readouterr().out
 
 
-def test_cli_rejects_an_unknown_record_type_code(fary, monkeypatch, tmp_path):
-    write_parishes(fary, monkeypatch, tmp_path, True)
-    with pytest.raises(SystemExit) as exc:
-        fary.main(["Vinice", "1710", "X"])
-    assert "B, M, D" in str(exc.value)
-
-
 def test_cli_save_writes_english_records_into_parishes_json(fary, monkeypatch, tmp_path):
     (tmp_path / "data").mkdir()
     monkeypatch.setattr(fary, "DATA_FILE", str(tmp_path / "data" / "parishes.json"))
@@ -138,3 +131,48 @@ def test_cli_save_writes_english_records_into_parishes_json(fary, monkeypatch, t
     assert fary.main(["save", str(tmp_path / "portal.json")]) == 0
     saved = json.loads((tmp_path / "data" / "parishes.json").read_text(encoding="utf-8"))
     assert saved["Vinice"]["parish"] == "Hořice" and "fara" not in saved["Vinice"]
+
+
+# --- review round 2 -------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("layout_json,only", [("{}", "parishes.json"), ('{"layout": "english"}', "fary.json")])
+def test_when_only_the_other_parish_file_exists_both_readers_use_it(fary, tmp_path, layout_json, only):
+    from engine.core import coverage
+    (tmp_path / "project.json").write_text(layout_json, encoding="utf-8")
+    (tmp_path / "data").mkdir()
+    key = "parish" if only == "parishes.json" else "fara"
+    (tmp_path / "data" / only).write_text(json.dumps({"Vinice": {key: "Hořice"}}), encoding="utf-8")
+    assert fary.parishes_file(str(tmp_path)) == str(tmp_path / "data" / only)
+    assert coverage.load_parishes(str(tmp_path))["Vinice"]["parish"] == "Hořice"
+
+
+@pytest.mark.parametrize("setup,expected", [("none", "parishes.json"), ("pracovni", "fary.json"), ("project", "fary.json"),
+                                            ("project_english", "parishes.json"), ("fary", "fary.json")])
+def test_the_standalone_fallback_picks_the_same_parish_file(fary, tmp_path, monkeypatch, setup, expected):
+    import sys as _sys
+    if setup == "pracovni":
+        (tmp_path / "pracovni").mkdir()
+    elif setup.startswith("project"):
+        (tmp_path / "project.json").write_text('{"layout": "english"}' if setup == "project_english" else "{}")
+    elif setup == "fary":
+        (tmp_path / "data").mkdir()
+        (tmp_path / "data" / "fary.json").write_text("{}")
+    assert fary.parishes_file(str(tmp_path)).endswith(expected)
+    monkeypatch.setitem(_sys.modules, "engine.core.layout", None)   # running without the engine package
+    assert fary.parishes_file(str(tmp_path)).endswith(expected)
+
+
+@pytest.mark.parametrize("kind", ["", "BM", "NOZ", "X"])
+def test_cli_rejects_anything_but_one_record_type_code(fary, monkeypatch, tmp_path, capsys, kind):
+    write_parishes(fary, monkeypatch, tmp_path, True)
+    assert fary.main(["Vinice", "1710", kind]) == 2
+    assert "B, M, D" in capsys.readouterr().err
+
+
+def test_volume_scan_counts_in_a_workspace_without_project_json(tmp_path):
+    from engine.core import ref_data
+    from engine.core.storage import read_json
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "volumes.json").write_text("{}", encoding="utf-8")
+    for n in (1, 2):
+        ref_data.upsert_volume_engine(str(tmp_path), f"v{n}", {"svazek": f"Book {n}", "snimku": 120})
+    assert [sorted(v) for v in read_json(str(tmp_path / "data" / "volumes.json"), {}).values()] == [["id", "scans", "title"]] * 2
