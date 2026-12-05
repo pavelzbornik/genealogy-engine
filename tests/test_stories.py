@@ -157,6 +157,21 @@ def test_ideas_skip_imprecise_dates(tmp_path):
     assert "Child born before the wedding" not in ideas
 
 
+def test_sync_indexes_curiosities_file(tmp_path):
+    store = _workspace(tmp_path, generations=(1,))
+    with open(os.path.join(store.data_dir, "curiosities.md"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("# Highlights\n\nThe blacksmith at No. 81.\n")
+    db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
+    sync_db(store.root, db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        rows = con.execute("SELECT path, title FROM stories").fetchall()
+    finally:
+        con.close()
+    assert [tuple(r) for r in rows] == [("data/curiosities.md", "Highlights")]
+    assert not [f for f in _audit(store, db_path) if f["code"] == "story_unknown_lineage"]
+
+
 def test_ideas_cli_prints_suggestions(tmp_path, capsys):
     store = _workspace(tmp_path)
     _story_events(store)
