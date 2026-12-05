@@ -128,20 +128,24 @@ def _normalize_date_field(raw: Any) -> Dict[str, Any]:
 
 
 def _detect_unresolved_address(bundle: Dict[str, Any], ont: Ontology, places: Dict[str, Any]) -> List[str]:
-    """Check if summary/translation mentions a house number/address in a known place without address_id."""
+    """Check if summary/translation mentions a house, street or hamlet in a known place without address_id."""
     rec = bundle.get("record") or {}
     text = f"{rec.get('summary') or ''} {(rec.get('transcription') or {}).get('translation') or ''}"
     if not text.strip():
         return []
     addr_re = re.compile("|".join(ont.address_patterns()), re.I)
-    if not addr_re.search(text):
+    m = addr_re.search(text)
+    if not m:
         return []
     events = bundle.get("events") or []
     if any(e.get("address_id") or e.get("address_unresolved") for e in events):
         return []
+    # Quote the mention with the words after it ("hameau de Ruche", "čp. 81"), up to punctuation.
+    mention = re.match(r"[^.,;:()\n]{0,40}", text[m.end():]).group(0)
+    mention = (m.group(0) + mention).strip()
     return [
-        "Record text mentions a house/street number (e.g. čp./Nr./n°), "
-        "but no event specifies `address_id` (or explicit `address_unresolved` reason)."
+        f"Record text mentions an address ('{mention}'), but no event specifies `address_id`. Register it with "
+        "`registry upsert addresses` and set `address_id` on the event, or give `address_unresolved` with the reason."
     ]
 
 

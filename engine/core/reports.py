@@ -323,8 +323,31 @@ def run_readonly_sql(db_path: str, sql: str) -> Dict[str, Any]:
         con.close()
 
 
-def format_report(report: Any) -> str:
-    """Format structured results for reading, retaining all evidence and caveats."""
+# Text report labels for workspaces that are not Czech.
+_LABELS_EN = {
+    'id': 'ID', 'full_name': 'Name', 'primary_kekule': 'Kekulé', 'birth_year': 'Birth year',
+    'death_year': 'Death year', 'derived_status': 'Evidence status', 'in_main_component': 'Main family',
+    'familysearch_id': 'FamilySearch', 'profile_url': 'Profile', 'legacy_ids': 'Older ids',
+    'parents': 'Parents', 'families': 'Families', 'spouse': 'Spouse', 'marriages': 'Marriages',
+    'children': 'Children', 'events': 'Events', 'evidence': 'Sources', 'records': 'Records',
+    'history': 'Research history', 'confirmed': 'Confirmed mentions',
+    'possible': 'Possible mentions (unverified lead)', 'side_notes': 'SIDE notes',
+    'date_conflicts': 'Date conflicts', 'title': 'Title', 'summary': 'Summary',
+    'orig_text': 'Transcription', 'translation_text': 'Translation', 'volume_id': 'Volume',
+    'volume_title': 'Volume title', 'volume_archive': 'Archive', 'scan': 'Scan',
+    'text': 'Text', 'date_iso': 'Date', 'kind': 'Kind', 'url': 'Link',
+    'persons': 'Persons', 'source_file': 'Source file', 'scan_ranges': 'Scan ranges',
+    'verification_note': 'Verification note', 'jurisdictions': 'Jurisdictions',
+    'address_count': 'Addresses', 'ancestors': 'Ancestors', 'branches': 'Branches',
+    'hypotheses': 'Hypotheses', 'without_transcription': 'Records without transcription',
+    'unlinked_records': 'Records without persons', 'unlinked_logs': 'Log entries without persons',
+    'documented_ancestors_without_records': 'Documented ancestors without records',
+}
+
+
+def format_report(report: Any, locale: str = 'cs') -> str:
+    """Format structured results for reading, retaining all evidence and caveats. Labels are Czech only for `cs`."""
+    czech = (locale or 'cs').lower().startswith('cs')
     labels = {'id': 'ID', 'full_name': 'Jméno', 'primary_kekule': 'Kekulé', 'birth_year': 'Rok narození',
               'death_year': 'Rok úmrtí', 'derived_status': 'Stav doložení', 'in_main_component': 'Velká rodina',
               'familysearch_id': 'FamilySearch', 'profile_url': 'Profil', 'legacy_ids': 'Starší identifikátory',
@@ -341,14 +364,15 @@ def format_report(report: Any) -> str:
               'address_count': 'Počet adres', 'ancestors': 'Předkové', 'branches': 'Větve',
               'hypotheses': 'Hypotézy', 'without_transcription': 'Zápisy bez přepisu',
               'unlinked_records': 'Zápisy bez osob', 'unlinked_logs': 'Deník bez osob',
-              'documented_ancestors_without_records': 'Doložení předkové bez zápisu'}
+              'documented_ancestors_without_records': 'Doložení předkové bez zápisu'} if czech else _LABELS_EN
+    no_transcription = '[BEZ PŘEPISU]' if czech else '[NO TRANSCRIPTION]'
     def render(value: Any, indent: int = 0) -> List[str]:
         lines = []
         if isinstance(value, dict):
             for key, item in value.items():
                 label = labels.get(key, key)
                 if key == 'transcription_missing' and item:
-                    lines.append(' ' * indent + '[BEZ PŘEPISU]')
+                    lines.append(' ' * indent + no_transcription)
                 elif key == 'transcription_missing':
                     continue
                 elif isinstance(item, (list, dict)):
@@ -363,4 +387,4 @@ def format_report(report: Any) -> str:
         else:
             lines.append(' ' * indent + str(value))
         return lines
-    return '\n'.join(render(report)).strip() or 'Nenalezeno.'
+    return '\n'.join(render(report)).strip() or ('Nenalezeno.' if czech else 'Not found.')

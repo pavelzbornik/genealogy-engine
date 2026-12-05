@@ -144,3 +144,14 @@ def test_record_apply_warns_when_the_text_names_an_officiant_or_godparent_not_ex
     res = apply_record_bundle(root, bundle)
     assert sorted(w.split("'")[1] for w in res["warnings"]) == ["parrain", "vicaire"]
     assert any("officiant" in w for w in res["warnings"])
+
+
+def test_missing_address_message_quotes_the_mention(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _baptism("rec_1", {"id": "P1", "full_name": "Jean Roux", "sex": "M"},
+                      summary="Baptême de Jean, né au hameau de Ruche.")
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, bundle)
+    msg = next(e["message"] for e in exc.value.errors if e["code"] == "missing_address_id")
+    assert "hameau de Ruche" in msg
+    assert "čp." not in msg
