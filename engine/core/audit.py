@@ -98,6 +98,15 @@ def _project_json(con) -> Dict[str, Any]:
     return {}
 
 
+# Volume kinds with no archive scan to crop: family papers and testimony, online trees, database extracts.
+FAMILY_VOLUME_KINDS = ("family_document", "family_tree", "interview", "gravestone")
+NO_SCAN_VOLUME_KINDS = FAMILY_VOLUME_KINDS + ("external_tree", "database")
+
+
+def _lang(code: str) -> str:
+    return code.strip().lower().replace("_", "-").split("-")[0]
+
+
 def address_slug(address_id: str, extra: Optional[Dict[str, Any]] = None) -> str:
     """The token of an address's web URL, as the web builds it (db.ts and views.ts addressSlug)."""
     if extra and extra.get("slug"):
@@ -414,20 +423,31 @@ def check_references_and_media(
             )
 
     if include_media:
-        for ident, url, orig, translation, boxes in con.execute(
+        locale = _lang(_project_json(con).get("locale") or "")
+        for ident, url, orig, translation, boxes, lang, portal, vol_extra in con.execute(
             "SELECT r.id, r.url, COALESCE(NULLIF(r.orig_text, ''), p.orig_text, ''), "
-            "COALESCE(NULLIF(r.translation_text, ''), p.translation_text, ''), r.boxes_json "
-            "FROM records r LEFT JOIN private_record_texts p ON p.record_id = r.id ORDER BY r.id"
+            "COALESCE(NULLIF(r.translation_text, ''), p.translation_text, ''), r.boxes_json, r.orig_lang, "
+            "v.portal, v.extra_json "
+            "FROM records r LEFT JOIN private_record_texts p ON p.record_id = r.id "
+            "LEFT JOIN volumes v ON v.id = r.volume_id ORDER BY r.id"
         ):
             crop = Path(find_media(root_path, "crops", ident + ".jpg") or root_path / folder_name(root_path, "crops") / (ident + ".jpg"))
             scan = Path(find_media(root_path, "sources", ident + ".jpg") or root_path / folder_name(root_path, "sources") / (ident + ".jpg"))
+            try:
+                vol_kind = str((json.loads(vol_extra or "{}") or {}).get("kind") or "")
+            except ValueError:
+                vol_kind = ""
+            # A family volume, a tree or a database extract has no archive scan; an unknown volume still counts as one.
+            family = portal == "family" or vol_kind in FAMILY_VOLUME_KINDS
+            scanless = portal is not None and (family or not portal or vol_kind in NO_SCAN_VOLUME_KINDS)
             checks = [
-                ("missing_url", not url),
-                ("missing_crop", not crop.is_file()),
-                ("missing_scan", not scan.is_file()),
-                ("missing_boxes", crop.is_file() and not json.loads(boxes or "[]")),
+                ("missing_url", not url and not family),
+                ("missing_crop", not crop.is_file() and not scanless),
+                ("missing_scan", not scan.is_file() and not scanless),
+                ("missing_boxes", crop.is_file() and not scanless and not json.loads(boxes or "[]")),
                 ("missing_transcription", not orig),
-                ("missing_translation", not translation),
+                # Text in the workspace's own language needs no translation.
+                ("missing_translation", not translation and not (locale and _lang(lang or "") == locale)),
             ]
             for code, missing in checks:
                 if missing:
