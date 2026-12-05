@@ -404,7 +404,9 @@ def check_references_and_media(
 
     if include_media:
         for ident, url, orig, translation, boxes in con.execute(
-            "SELECT id, url, orig_text, translation_text, boxes_json FROM records ORDER BY id"
+            "SELECT r.id, r.url, COALESCE(NULLIF(r.orig_text, ''), p.orig_text, ''), "
+            "COALESCE(NULLIF(r.translation_text, ''), p.translation_text, ''), r.boxes_json "
+            "FROM records r LEFT JOIN private_record_texts p ON p.record_id = r.id ORDER BY r.id"
         ):
             crop = root_path / "vyrezy" / (ident + ".jpg")
             scan = root_path / "zdroje" / (ident + ".jpg")

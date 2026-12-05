@@ -167,3 +167,64 @@ def test_handoff_cli(tmp_path, capsys):
     assert "## In progress" in capsys.readouterr().out
     assert main(["--root", store.root, "report", "handoff", "--today", "2026-12-05", "--json"]) == 0
     assert '"overdue_requests"' in capsys.readouterr().out
+
+
+def test_family_text_stays_private_when_its_volume_disappears(tmp_path):
+    store = _workspace(tmp_path)
+    db_path = _apply_interview(store)
+    write_json_atomic(store.volumes_path(), {})
+    sync_db(store.root, db_path=db_path)
+    assert _record_row(db_path)["orig_text"] == ""
+    con = connect_db(db_path, read_only=True)
+    try:
+        assert [h["entity_type"] for h in fts_search(con, "flood")] == ["private_record"]
+    finally:
+        con.close()
+
+
+def test_top_level_public_flag_does_not_publish(tmp_path):
+    db_path = _apply_interview(_workspace(tmp_path, {"public": True}))
+    assert _record_row(db_path)["orig_text"] == ""
+
+
+def test_reapplying_a_family_record_keeps_it_private(tmp_path):
+    store = _workspace(tmp_path)
+    db_path = _apply_interview(store)
+    con = connect_db(db_path, read_only=True)
+    try:
+        stored = record_report(con, "fam_paul_2026_10_29")[0]
+    finally:
+        con.close()
+    assert stored["orig_text"] == INTERVIEW
+    _apply_interview(store)
+    assert _record_row(db_path)["orig_text"] == ""
+    con = connect_db(db_path, read_only=True)
+    try:
+        assert con.execute("SELECT orig_text FROM private_record_texts").fetchone()[0] == INTERVIEW
+    finally:
+        con.close()
+
+
+def test_reports_count_family_text_as_transcribed(tmp_path):
+    from engine.core.reports import missing_report, person_report
+    db_path = _apply_interview(_workspace(tmp_path))
+    con = connect_db(db_path, read_only=True)
+    try:
+        assert "fam_paul_2026_10_29" not in [r["id"] for r in missing_report(con)["without_transcription"]]
+        records = person_report(con, "P1")[0]["records"]
+        assert [r["transcription_missing"] for r in records] == [False]
+    finally:
+        con.close()
+
+
+def test_handoff_recent_log_sorts_dates_like_report_log(tmp_path):
+    from engine.core.reports import handoff_report
+    from engine.core.writer import append_search_log
+    store, db_path = _research_workspace(tmp_path)
+    append_search_log(store.root, {"date": "9. 3. 2024", "text": "Old migrated entry"}, db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        dates = [log["date"] for log in handoff_report(con, store.root, today="2026-12-05")["recent_log"]]
+    finally:
+        con.close()
+    assert dates == ["2026-11-02", "2026-11-03", "2026-11-04"]

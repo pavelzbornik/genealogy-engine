@@ -479,16 +479,18 @@ def _delete_for_file(con: sqlite3.Connection, rel_path: str, kind: str) -> None:
 
 def _split_private_records(con: sqlite3.Connection) -> None:
     """Move the text of records in private family volumes out of `records`, and back when a volume turns public."""
-    private_volumes = set()
-    for vid, extra_json in con.execute("SELECT id, extra_json FROM volumes WHERE portal = 'family'"):
-        extra = json.loads(extra_json or "{}")
-        if not (extra.get("public") or (extra.get("extra") or {}).get("public")):
+    private_volumes, published_volumes = set(), set()
+    for vid, portal, extra_json in con.execute("SELECT id, portal, extra_json FROM volumes"):
+        if portal == "family" and not (json.loads(extra_json or "{}").get("extra") or {}).get("public"):
             private_volumes.add(vid)
+        else:
+            published_volumes.add(vid)
     for rec_id, volume_id, summary, orig, trans, src in con.execute(
         "SELECT r.id, r.volume_id, p.summary, p.orig_text, p.translation_text, p.source_file "
         "FROM private_record_texts p JOIN records r ON r.id = p.record_id"
     ).fetchall():
-        if volume_id not in private_volumes:
+        # Fail closed: text goes back only to a volume that exists and is public or not a family volume.
+        if volume_id in published_volumes:
             con.execute("UPDATE records SET summary=?, orig_text=?, translation_text=? WHERE id=?",
                         (summary, orig, trans, rec_id))
             con.execute("DELETE FROM private_record_texts WHERE record_id=?", (rec_id,))

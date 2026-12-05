@@ -74,8 +74,9 @@ def person_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
         for event in p['events']:
             event['evidence'] = _rows(con, 'SELECT * FROM event_evidence WHERE event_id=?', (event['id'],))
         p['records'] = _rows(con, 'SELECT DISTINCT r.* FROM records r JOIN person_records pr ON pr.record_id=r.id WHERE pr.person_id=?', (pid,))
+        private_ids = {row[0] for row in con.execute("SELECT record_id FROM private_record_texts WHERE orig_text != '' OR translation_text != ''")}
         for rec in p['records']:
-            rec['transcription_missing'] = not (rec['orig_text'].strip() or rec['translation_text'].strip())
+            rec['transcription_missing'] = not (rec['orig_text'].strip() or rec['translation_text'].strip() or rec['id'] in private_ids)
         history = _rows(con, 'SELECT l.*, lp.how, lp.role FROM search_log l JOIN search_log_persons lp ON lp.log_id=l.id WHERE lp.person_id=? ORDER BY l.log_date, l.id', (pid,))
         p['history'] = {'confirmed': [h for h in history if h['how'] == 'id'], 'possible': [h for h in history if h['how'] == 'name']}
         p['date_conflicts'] = [c for c in conflicts if c['person_id'] == pid]
@@ -210,7 +211,8 @@ def line_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
 
 def missing_report(con: sqlite3.Connection) -> Dict[str, Any]:
     return {
-        'without_transcription': _rows(con, "SELECT id, title FROM records WHERE trim(orig_text)='' AND trim(translation_text)=''"),
+        'without_transcription': _rows(con, "SELECT id, title FROM records WHERE trim(orig_text)='' AND trim(translation_text)='' "
+                                            "AND id NOT IN (SELECT record_id FROM private_record_texts WHERE orig_text != '' OR translation_text != '')"),
         'unlinked_records': _rows(con, 'SELECT id, title FROM records WHERE NOT EXISTS (SELECT 1 FROM person_records WHERE record_id=records.id)'),
         'unlinked_logs': _rows(con, 'SELECT id, text FROM search_log WHERE NOT EXISTS (SELECT 1 FROM search_log_persons WHERE log_id=search_log.id)'),
         'documented_ancestors_without_records': _rows(con, "SELECT p.id, p.full_name FROM persons p JOIN person_computed pc ON pc.person_id=p.id WHERE pc.is_direct_ancestor=1 AND pc.derived_status='doc' AND NOT EXISTS (SELECT 1 FROM person_records pr WHERE pr.person_id=p.id)"),
@@ -244,10 +246,9 @@ def handoff_report(con: sqlite3.Connection, root: str, today: Optional[str] = No
          'sent_date': research['requests'][key].get('sent_date'), 'item_ids': research['requests'][key].get('item_ids') or []}
         for key in research['overdue_requests']
     ]
-    recent = _rows(con, 'SELECT id, log_date, outcome, text FROM search_log ORDER BY log_date DESC, id DESC LIMIT 3')
     recent_log = [{'id': log['id'], 'date': log['log_date'], 'outcome': log['outcome'],
                    'text': (log['text'] or '').strip().splitlines()[0] if (log['text'] or '').strip() else ''}
-                  for log in reversed(recent)]
+                  for log in log_report(con, last=3)]
     findings = run_audit(con, root, sections=['content'])['findings']
     warnings = [{'code': f['code'], 'message': f['message']} for f in findings if f['severity'] in ('warning', 'error')]
     return {'in_progress': in_progress, 'overdue_requests': overdue, 'recent_log': recent_log,

@@ -29,7 +29,7 @@ Every canonical fact lives in sharded JSON/JSONL files under `data/` and `projec
 ## 2. Querying Data (Never Grep Raw Shards)
 - Person dossier: `python -I -X utf8 -m engine report person <id|slug|name>`
 - Volume scan history: `python -I -X utf8 -m engine report volume <volume_id>`
-- Full-text search (diacritic-insensitive FTS5): `python -I -X utf8 -m engine search "<query>" [--type person|record|log|story|research]`
+- Full-text search (diacritic-insensitive FTS5): `python -I -X utf8 -m engine search "<query>" [--type person|record|private_record|log|story|research]` (`private_record` is the text of family records)
 - Read-only SQL: `python -I -X utf8 -m engine sql "SELECT ..."`
 - Inspect event ontology rules before writing: `python -I -X utf8 -m engine ontology describe baptism`
 
