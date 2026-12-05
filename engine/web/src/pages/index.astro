@@ -2,7 +2,7 @@
 import Base from '../layouts/Base.astro';
 import FamilyMap from '../components/FamilyMap.astro';
 import { getProjectConfig, getStats } from '../lib/db.ts';
-import { getGenerationCoverage, getLineagesAndBranches, getMapData, getStructuredNews, listStories } from '../lib/views.ts';
+import { getGenerationCoverage, getLineagesAndBranches, getMapData, getStructuredNews, lineageStorySlug, listStories } from '../lib/views.ts';
 import { renderFanChartSvg } from '../lib/fanChart.ts';
 import { generationLabel, getDictionary, getRoutes, tpl } from '../i18n/index.ts';
 
@@ -25,8 +25,7 @@ const cards = cfg.site?.curiosities_cards ?? [];
 const lineageStories = lineages
   .filter((l) => l.story)
   .map((l) => {
-    const slug = l.story === '/pribehy/' ? 'pribeh' : l.slug;
-    const st = storyBySlug.get(slug);
+    const st = storyBySlug.get(lineageStorySlug(l, cfg.locale));
     return {
       line: l,
       href: l.story!,

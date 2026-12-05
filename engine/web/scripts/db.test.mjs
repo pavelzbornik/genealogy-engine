@@ -16,7 +16,7 @@ import {
   resolveDbPath,
 } from '../src/lib/db.ts';
 import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
-import { exportGedcom551, getStructuredNews } from '../src/lib/views.ts';
+import { exportGedcom551, getStructuredNews, lineageStorySlug } from '../src/lib/views.ts';
 
 const LIVE_DB = process.env.GENEALOGY_ENGINE_DB
   || (fs.existsSync(resolveDbPath()) ? resolveDbPath() : path.resolve(process.cwd(), '..', '..', 'pracovni', 'engine.sqlite'));
@@ -69,6 +69,14 @@ test('web GEDCOM exports distinct rites even with old computed dates', (t) => {
   assert.match(ged, /1 BURI\n2 DATE 20 MAR 1694\n2 PLAC Brno\n/);
   assert.doesNotMatch(ged, /1 DEAT|2000|PRIVATE/);
   assert.match(ged, /0 @I4@ INDI\n1 NAME Dan \/Example\/\n1 SEX M\n1 BIRT\n2 DATE 2001\n0 TRLR/);
+});
+
+test('home story card finds the main story under each locale stories route', () => {
+  assert.equal(lineageStorySlug({ slug: 'novakovi', story: '/pribehy/' }, 'cs'), 'pribeh');
+  assert.equal(lineageStorySlug({ slug: 'martin', story: '/recits/' }, 'fr'), 'pribeh');
+  assert.equal(lineageStorySlug({ slug: 'smith', story: '/stories/' }, 'en'), 'pribeh');
+  assert.equal(lineageStorySlug({ slug: 'dunovsti', story: '/pribehy/dunovsti/' }, 'cs'), 'dunovsti');
+  assert.equal(lineageStorySlug({ slug: 'martin', story: '/pribehy/' }, 'fr'), 'martin');
 });
 
 test('i18n dictionaries and date formatting (cs/fr/en + Republican calendar)', () => {

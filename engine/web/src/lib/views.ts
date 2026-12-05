@@ -421,6 +421,11 @@ export function listStories(dbPath?: string) {
   }, dbPath);
 }
 
+/** Story slug behind a lineage's home card: the bare stories route is the main story (`pribeh`). */
+export function lineageStorySlug(line: { slug: string; story?: string | null }, locale?: string): string {
+  return line.story === getRoutes(locale).stories ? 'pribeh' : line.slug;
+}
+
 export function getStoryBySlug(slug: string, dbPath?: string) {
   const clean = slug.replace(/^\/+|\/+$/g, '');
   return withDb((db) => {
