@@ -92,6 +92,12 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   ```bash
   python -I -X utf8 -m engine person merge <keep_id> <drop_id> --reason "..."
   ```
+- Remove a record that was applied by mistake, or a volume registered by mistake. Run with `--dry-run` first:
+  ```bash
+  python -I -X utf8 -m engine record remove <record_id> [--cascade] [--keep-media] [--reason "..."] [--dry-run]
+  python -I -X utf8 -m engine registry remove volumes <volume_id> [--reason "..."] [--dry-run]
+  ```
+  `record remove` refuses while events, relationships, person links, name variants or exceptions cite the record, and lists them. `--cascade` removes the events and relationships whose only evidence is the record, takes it out of the evidence of the others, and drops its links and exceptions. Persons stay; the output lists people left without events. The scans in `zdroje/` and `vyrezy/` go too unless you pass `--keep-media`. `registry remove volumes` refuses while the volume has records, events or place jurisdictions. Both append a `removal` entry to the research log; Git history is the undo.
 
 ### Family sources
 What relatives tell you, copies of certificates they hold, gravestone photos and a relative's own tree are sources too. Record them as records, not as notes in a file:

@@ -37,6 +37,10 @@ python -I -X utf8 -m engine --root ./my-family-tree report handoff
 # Suggest highlights (fun facts) from the direct line, to check in the records and write up for the website
 python -I -X utf8 -m engine --root ./my-family-tree ideas
 
+# Remove a record applied by mistake (refuses while events cite it unless --cascade), or an empty volume
+python -I -X utf8 -m engine --root ./my-family-tree record remove <record_id> --cascade --dry-run
+python -I -X utf8 -m engine --root ./my-family-tree registry remove volumes <volume_id>
+
 # Export GEDCOM 5.5.1 (with living-person redaction)
 python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 ```
