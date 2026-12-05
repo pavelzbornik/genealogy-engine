@@ -5,6 +5,8 @@ description: "French archive research. Use when working with Archives departemen
 
 # French Archival Research (`adapters/fr`)
 
+Folder names below are the English ones (`work/`, `sources/`, `crops/`); a workspace not yet migrated uses `pracovni/`, `zdroje/` and `vyrezy/` instead (see genealogy-core).
+
 ## Find the archive
 
 Identify the *commune*, its department, and the event year. Search the relevant *Archives départementales* for *état civil*, *registres paroissiaux*, or *recensements*. Use FranceArchives to locate catalogs and archive offices. For example, the Archives d'Alsace has a dedicated portal for its holdings. [FranceArchives](https://francearchives.gouv.fr/) · [Archives d'Alsace](https://archives.alsace.eu/)

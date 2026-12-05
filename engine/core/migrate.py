@@ -1,6 +1,7 @@
 """Move a workspace from the Czech folder and file names to the English ones (issue #17).
 
-Run it one workspace at a time, after a backup, with a clean Git working tree:
+Run it one workspace at a time, after a backup, with a clean Git working tree, and with every engine process and the
+web server stopped:
 
     python -I -X utf8 -m engine migrate --dry-run     # the steps, nothing changed
     python -I -X utf8 -m engine migrate
@@ -8,8 +9,13 @@ Run it one workspace at a time, after a backup, with a clean Git working tree:
 Steps: pracovni/ -> work/, zdroje/ -> sources/, vyrezy/ -> crops/, dokumenty/ -> documents/ (tracked files with
 `git mv`); data/novinky.md -> data/news.md; data/fary.json -> data/parishes.json with English keys and B/M/D codes;
 the snimku key in data/volumes.json -> scans; path values in data/ that start with an old folder; the LFS lines in
-.gitattributes; work/ in .gitignore; "layout": "english" in project.json; a note in CHANGELOG.md. Free-text mentions
-of the old names (notes, transcriptions, AGENTS.md ...) are listed, not rewritten, and logs stay as written.
+.gitattributes; work/ in .gitignore; "layout": "english" in project.json; a note in CHANGELOG.md. Everything it writes
+is staged, ready for `git commit`. Free-text mentions of the old names (notes, transcriptions, AGENTS.md ...) are
+listed, not rewritten, and logs stay as written.
+
+It reads and checks everything before it changes anything. If a step still fails (a file held open on Windows, a
+full disk), the error lists the steps that ran; `git reset --hard`, moving work/ back to pracovni/ if it moved, and a
+run with --force undo and redo it.
 """
 from __future__ import annotations
 
@@ -19,20 +25,23 @@ import os
 import re
 import shutil
 import subprocess
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .layout import FOLDERS, is_unmigrated
+from .storage import workspace_lock
 
-# English key -> the key data/fary.json uses (cz/fary.py has the same map), and its record-type codes
+# English key -> the key data/fary.json uses (cz/parishes.py has the same map), and its record-type codes
 PARISH_KEYS = {"parish": "fara", "place_id": "id_mista", "portal_name": "nazev_portal", "found_on": "zjisteno",
                "books": "knihy", "number": "cislo", "kinds": "druhy", "index": "rejstrik", "note": "pozn"}
 PARISH_CODES = {"N": "B", "O": "M", "Z": "D"}
-FOLDER_ORDER = ("work", "sources", "crops", "documents")
+MEDIA_KINDS = ("sources", "crops", "documents")
 OLD_PREFIX = re.compile(r"^(pracovni|zdroje|vyrezy|dokumenty)/")
 MENTION = re.compile(r"(?<![\w/.-])(pracovni|zdroje|vyrezy|dokumenty)/|data/novinky\.md|data/fary\.json")
 HISTORY = ("data/log/", "data/merges/")   # what happened then, under the names used then
 NEW_NAME = {old: new for new, old in FOLDERS.values()}
 TEXT_FILES = ("AGENTS.md", "CLAUDE.md", "README.md")
+UNDO = ("To undo: `git reset --hard`, move work/ back to pracovni/ if it was moved, then fix the cause and run "
+        "migrate again with --force.")
 
 
 def _git(root: str, *args: str) -> Optional[subprocess.CompletedProcess]:
@@ -42,13 +51,19 @@ def _git(root: str, *args: str) -> Optional[subprocess.CompletedProcess]:
         return None
 
 
+def _git_ok(root: str, *args: str) -> None:
+    r = _git(root, *args)
+    if r is None or r.returncode != 0:
+        raise OSError(f"git {' '.join(args)} failed: {r.stderr.strip() if r else 'git not found'}")
+
+
 def _in_git(root: str) -> bool:
-    r = _git(root, "rev-parse", "--show-toplevel")
-    return bool(r and r.returncode == 0 and os.path.samefile(r.stdout.strip(), root))
+    r = _git(root, "rev-parse", "--is-inside-work-tree")
+    return bool(r and r.returncode == 0 and r.stdout.strip() == "true")
 
 
 def _uncommitted(root: str) -> List[str]:
-    r = _git(root, "status", "--porcelain", "--untracked-files=no")
+    r = _git(root, "status", "--porcelain", "--untracked-files=no", "--", ".")
     return [line for line in (r.stdout.splitlines() if r and r.returncode == 0 else []) if line.strip()]
 
 
@@ -57,18 +72,25 @@ def _tracked(root: str, rel: str) -> bool:
     return bool(r and r.returncode == 0 and r.stdout.strip())
 
 
-def _read_json(path: str, default: Any) -> Any:
+def _read_json(path: str, default: Any, rel: str) -> Any:
     try:
         with open(path, encoding="utf-8-sig") as f:
             return json.load(f)
     except FileNotFoundError:
         return default
+    except ValueError as exc:
+        raise ValueError(f"{rel} is not valid JSON ({exc}); fix it, then run migrate again") from None
 
 
-def _write_json(path: str, data: Any) -> None:
+def _json_text(data: Any, sort_keys: bool = False) -> str:
+    return json.dumps(data, ensure_ascii=False, indent=1, sort_keys=sort_keys) + "\n"
+
+
+def _write_text(path: str, text: str) -> None:
+    """Write through a temp file, so a failure never leaves half a file."""
     tmp = path + ".tmp_migrate"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(data, ensure_ascii=False, indent=1) + "\n")
+        f.write(text)
     os.replace(tmp, path)
 
 
@@ -110,11 +132,34 @@ def _heading_only(path: str) -> bool:
         return all(not line.strip() or line.startswith("# ") for line in f)
 
 
+def _merge_move(src: str, dst: str) -> None:
+    """Move what is left in src into dst, merging folders file by file (git mv moved the tracked files already)."""
+    for name in os.listdir(src):
+        s, d = os.path.join(src, name), os.path.join(dst, name)
+        if os.path.isdir(s) and os.path.isdir(d):
+            _merge_move(s, d)
+        elif os.path.exists(d):
+            raise OSError(f"{d} exists already; {s} was left where it is")
+        else:
+            shutil.move(s, d)
+    os.rmdir(src)
+
+
+def _changelog_text(old: Optional[str], note: str) -> str:
+    if not old or not old.strip():
+        return f"# Changelog\n\n{note}"
+    first, _, rest = old.partition("\n")
+    if first.startswith("# "):
+        return f"{first}\n\n{note}\n{rest.lstrip()}" if rest.strip() else f"{first}\n\n{note}"
+    return f"# Changelog\n\n{note}\n{old.lstrip()}"
+
+
 def migrate_workspace(root: str, dry_run: bool = False, force: bool = False) -> Dict[str, Any]:
-    """Migrate one workspace; with dry_run, only report the steps. Raises ValueError when it must not run."""
+    """Migrate one workspace; with dry_run, only report the steps. Raises ValueError when it must not run or when a
+    step fails (the message then lists the steps that ran and how to undo them)."""
     root = os.path.abspath(root)
-    res: Dict[str, Any] = {"root": root, "dry_run": dry_run, "already_migrated": False, "steps": [], "mentions_left": {},
-                           "notes": []}
+    res: Dict[str, Any] = {"root": root, "dry_run": dry_run, "already_migrated": False, "steps": [],
+                           "mentions_left": {}, "notes": []}
     if not os.path.isfile(os.path.join(root, "project.json")):
         raise ValueError(f"{root} has no project.json; is it a workspace?")
     if not is_unmigrated(root):
@@ -125,151 +170,142 @@ def migrate_workspace(root: str, dry_run: bool = False, force: bool = False) -> 
         raise ValueError("the workspace has uncommitted changes to tracked files; commit them first, so the migration "
                          "can be undone with Git (or pass --force)")
     if os.path.exists(os.path.join(root, "pracovni", "engine.lock")):
-        raise ValueError("pracovni/engine.lock exists: another engine process is writing; wait for it, or delete the "
-                         "lock if no process is running")
-    for kind in FOLDER_ORDER:
+        raise ValueError("pracovni/engine.lock exists: another engine process is writing; stop every engine process "
+                         "and the web server, or delete the lock if no process is running")
+    for kind in ("work",) + MEDIA_KINDS:
         new, old = FOLDERS[kind]
         if os.path.isdir(os.path.join(root, old)) and os.path.isdir(os.path.join(root, new)) and os.listdir(os.path.join(root, new)):
             raise ValueError(f"{new}/ already has files and {old}/ exists too; merge them by hand first")
     news_new, news_old = os.path.join(root, "data", "news.md"), os.path.join(root, "data", "novinky.md")
     if os.path.isfile(news_old) and os.path.isfile(news_new) and not _heading_only(news_new):
         raise ValueError("data/news.md and data/novinky.md both have entries; merge them into data/news.md by hand first")
-    steps: List[str] = res["steps"]
 
-    def step(text: str, action=None) -> None:
-        steps.append(text)
-        if action is not None and not dry_run:
-            action()
+    # --- plan: read and check everything first; nothing is written until the whole plan is known -----------------
+    locked: List[Tuple[str, Callable[[], None]]] = []   # run while holding the workspace lock (in pracovni/)
+    after: List[Tuple[str, Callable[[], None]]] = []    # pracovni/ itself, the layout marker, the changelog
+    written: List[str] = []                             # files to stage
 
-    # folders (tracked ones with git mv, so Git records renames)
-    for kind in FOLDER_ORDER:
-        new, old = FOLDERS[kind]
-        src, dst = os.path.join(root, old), os.path.join(root, new)
-        if not os.path.isdir(src):
-            continue
+    def put(rel: str, text: str) -> Callable[[], None]:
+        def act():
+            _write_text(os.path.join(root, rel), text)
+            written.append(rel)
+        return act
 
-        def move(src=src, dst=dst, old=old, new=new):
+    def move_folder(old: str, new: str) -> Callable[[], None]:
+        def act():
+            src, dst = os.path.join(root, old), os.path.join(root, new)
             if os.path.isdir(dst):
                 os.rmdir(dst)   # empty (checked above)
             if git and _tracked(root, old):
-                r = _git(root, "mv", old, new)
-                if r is None or r.returncode != 0:
-                    raise ValueError(f"git mv {old} {new} failed: {r.stderr.strip() if r else 'git not found'}")
+                _git_ok(root, "mv", old, new)
                 if os.path.isdir(src):   # untracked files git mv left behind
-                    for name in os.listdir(src):
-                        shutil.move(os.path.join(src, name), os.path.join(dst, name))
-                    os.rmdir(src)
+                    _merge_move(src, dst)
             else:
                 os.rename(src, dst)
-        step(f"{old}/ -> {new}/", move)
+        return act
+
+    for kind in MEDIA_KINDS:
+        new, old = FOLDERS[kind]
+        if os.path.isdir(os.path.join(root, old)):
+            locked.append((f"{old}/ -> {new}/", move_folder(old, new)))
 
     if os.path.isfile(news_old):
         def move_news():
             if os.path.isfile(news_new):
-                os.remove(news_new)   # only init's heading (checked above)
+                if git and _tracked(root, "data/news.md"):
+                    _git_ok(root, "rm", "-q", "data/news.md")   # only init's heading (checked above)
+                else:
+                    os.remove(news_new)
             if git and _tracked(root, "data/novinky.md"):
-                if _tracked(root, "data/news.md"):
-                    _git(root, "rm", "-q", "--cached", "data/news.md")
-                r = _git(root, "mv", "data/novinky.md", "data/news.md")
-                if r is None or r.returncode != 0:
-                    raise ValueError(f"git mv data/novinky.md failed: {r.stderr.strip() if r else 'git not found'}")
+                _git_ok(root, "mv", "data/novinky.md", "data/news.md")
             else:
                 os.rename(news_old, news_new)
-        step("data/novinky.md -> data/news.md", move_news)
+                written.append("data/news.md")
+        locked.append(("data/novinky.md -> data/news.md", move_news))
 
     fary = os.path.join(root, "data", "fary.json")
     had_fary = os.path.isfile(fary)
+    fary_tracked = had_fary and git and _tracked(root, "data/fary.json")
     if had_fary:
-        def convert_parishes():
-            data = _read_json(fary, {})
-            _write_json(os.path.join(root, "data", "parishes.json"), {v: _english_parish(r) for v, r in data.items()})
-            if git and _tracked(root, "data/fary.json"):
-                _git(root, "rm", "-q", "data/fary.json")
-                _git(root, "add", "data/parishes.json")
-            else:
-                os.remove(fary)
-        step("data/fary.json -> data/parishes.json (English keys, B/M/D codes)", convert_parishes)
+        parishes_text = _json_text({v: _english_parish(r) for v, r in _read_json(fary, {}, "data/fary.json").items()})
 
-    volumes_path = os.path.join(root, "data", "volumes.json")
-    volumes = _read_json(volumes_path, {})
+        def convert_parishes():
+            put("data/parishes.json", parishes_text)()
+            if fary_tracked:
+                _git_ok(root, "rm", "-q", "data/fary.json")
+            else:   # no copy in Git: keep the original next to the new file
+                os.replace(fary, fary + ".before-migrate")
+        locked.append(("data/fary.json -> data/parishes.json (English keys, B/M/D codes)", convert_parishes))
+
+    volumes = _read_json(os.path.join(root, "data", "volumes.json"), {}, "data/volumes.json")
     if any(isinstance(v, dict) and "snimku" in v for v in volumes.values()):
-        def rename_scans():
-            _write_json(volumes_path, {k: ({("scans" if f == "snimku" else f): x for f, x in v.items()}
-                                           if isinstance(v, dict) else v) for k, v in volumes.items()})
-        step("data/volumes.json: snimku -> scans", rename_scans)
+        renamed = {k: ({("scans" if f == "snimku" else f): x for f, x in v.items()} if isinstance(v, dict) else v)
+                   for k, v in volumes.items()}
+        locked.append(("data/volumes.json: snimku -> scans", put("data/volumes.json", _json_text(renamed, sort_keys=True))))
 
     # path values in data/ (records citing zdroje/<key>.jpg, documents ...); history files stay as written
-    rewrites = []
+    rewritten: Dict[str, str] = {}
     for rel, path in _data_files(root):
-        if rel.startswith(HISTORY):
+        if rel.startswith(HISTORY) or rel in ("data/fary.json", "data/volumes.json"):
             continue
         with open(path, encoding="utf-8-sig") as f:
             text = f.read()
-        if not re.search(r'"(pracovni|zdroje|vyrezy|dokumenty)/', text):   # no path value can start with one
-            continue
-        if rel.endswith(".jsonl"):
-            rows = [json.loads(line) for line in text.splitlines() if line.strip()]
-            new_rows = [_rewrite_paths(r) for r in rows]
-            if new_rows != rows:
-                rewrites.append((rel, path, "\n".join(json.dumps(r, ensure_ascii=False) for r in new_rows) + "\n"))
-        else:
-            data = json.loads(text)
-            new_data = _rewrite_paths(data)
-            if new_data != data:
-                rewrites.append((rel, path, json.dumps(new_data, ensure_ascii=False, indent=1) + "\n"))
-    for rel, path, new_text in rewrites:
-        def write(path=path, new_text=new_text):
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(new_text)
-        step(f"{rel}: path values -> English folders", write)
+        if not re.search(r'"(pracovni|zdroje|vyrezy|dokumenty)/', text):
+            continue   # no path value can start with an old folder
+        try:
+            if rel.endswith(".jsonl"):
+                rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+                new_rows = [_rewrite_paths(r) for r in rows]
+                new_text = "\n".join(json.dumps(r, ensure_ascii=False) for r in new_rows) + "\n" if new_rows != rows else None
+            else:
+                data = json.loads(text)
+                new_data = _rewrite_paths(data)
+                new_text = _json_text(new_data) if new_data != data else None
+        except ValueError as exc:
+            raise ValueError(f"{rel} is not valid JSON ({exc}); fix it, then run migrate again") from None
+        if new_text is not None:
+            rewritten[rel] = new_text
+            locked.append((f"{rel}: path values -> English folders", put(rel, new_text)))
 
     attrs = os.path.join(root, ".gitattributes")
     if os.path.isfile(attrs):
         with open(attrs, encoding="utf-8") as f:
             text = f.read()
-        new_text = re.sub(r"(?m)^(vyrezy|zdroje|dokumenty)/", lambda m: NEW_NAME[m.group(1)] + "/", text)
+        new_text = re.sub(r"(?m)^(/?)(vyrezy|zdroje|dokumenty)/", lambda m: m.group(1) + NEW_NAME[m.group(2)] + "/", text)
         if new_text != text:
-            def write_attrs():
-                with open(attrs, "w", encoding="utf-8", newline="\n") as f:
-                    f.write(new_text)
-            step(".gitattributes: Git LFS lines for sources/, crops/, documents/", write_attrs)
+            locked.append((".gitattributes: Git LFS lines for sources/, crops/, documents/", put(".gitattributes", new_text)))
 
     ignore = os.path.join(root, ".gitignore")
-    ignored = open(ignore, encoding="utf-8").read().split() if os.path.isfile(ignore) else []
-    if "work/" not in ignored:
-        def add_ignore():
-            with open(ignore, "a", encoding="utf-8", newline="\n") as f:
-                f.write(("" if not ignored else "\n") + "work/\n")
-        step(".gitignore: work/", add_ignore)
+    ignore_text = open(ignore, encoding="utf-8").read() if os.path.isfile(ignore) else ""
+    if "work/" not in ignore_text.split():
+        sep = "" if not ignore_text or ignore_text.endswith("\n") else "\n"
+        locked.append((".gitignore: work/", put(".gitignore", ignore_text + sep + "work/\n")))
 
-    def mark_project():
-        path = os.path.join(root, "project.json")
-        cfg = _read_json(path, {})
-        cfg["layout"] = "english"
-        _write_json(path, cfg)
-    step('project.json: "layout": "english"', mark_project)
+    if os.path.isdir(os.path.join(root, "pracovni")):
+        after.append(("pracovni/ -> work/", move_folder("pracovni", "work")))
+    project = _read_json(os.path.join(root, "project.json"), {}, "project.json")
+    after.append(('project.json: "layout": "english"', put("project.json", _json_text(dict(project, layout="english")))))
+    changelog = os.path.join(root, "CHANGELOG.md")
+    old_log = open(changelog, encoding="utf-8").read() if os.path.isfile(changelog) else None
+    summary = "; ".join(text for text, _ in locked + after)
+    note = (f"## {datetime.date.today().isoformat()}\n\n- Moved the workspace to the English folder names with "
+            f"`engine migrate`: {summary}.\n")
+    after.append(("CHANGELOG.md: a note about the migration", put("CHANGELOG.md", _changelog_text(old_log, note))))
 
-    def changelog():
-        path = os.path.join(root, "CHANGELOG.md")
-        note = (f"## {datetime.date.today().isoformat()}\n\n- Moved the workspace to the English folder names with "
-                "`engine migrate`: " + "; ".join(s for s in steps if not s.startswith("CHANGELOG")) + ".\n")
-        old = open(path, encoding="utf-8").read() if os.path.isfile(path) else "# Changelog\n"
-        head, _, rest = old.partition("\n")
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(f"{head}\n\n{note}" + (f"\n{rest.lstrip()}" if rest.strip() else ""))
-    step("CHANGELOG.md: a note about the migration", changelog)
-
+    res["steps"] = [text for text, _ in locked + after]
     notes = res["notes"]
+    if dry_run:
+        notes.append("Stop every engine process and the web server before the real run, and back the workspace up.")
     notes.append("Review the staged changes with `git status`, then `git commit` them.")
     notes.append("Restart a running web server (astro dev, start:ssr): it keeps the folder layout it read at start.")
     if had_fary:
         notes.append("Workspace scripts and tests that read data/fary.json or its Czech keys (fara, knihy, druhy, N/O/Z) "
                      "must move to data/parishes.json (parish, books, kinds, B/M/D).")
+        if not fary_tracked:
+            notes.append("data/fary.json was not in Git, so the original stays as data/fary.json.before-migrate.")
     notes.append("mentions_left lists files that still name the old folders in free text; look at them by hand.")
 
-    # what still names the old folders in free text: listed for the user to look at (after the path rewrites,
-    # also in a dry run)
-    rewritten = {rel: text for rel, _, text in rewrites}
+    # what still names the old folders in free text, after the path rewrites (also in a dry run)
     for rel, path in list(_data_files(root)) + [(n, os.path.join(root, n)) for n in TEXT_FILES]:
         if rel.startswith(HISTORY) or not os.path.isfile(path):
             continue
@@ -280,4 +316,23 @@ def migrate_workspace(root: str, dry_run: bool = False, force: bool = False) -> 
                 count = len(MENTION.findall(f.read()))
         if count:
             res["mentions_left"][rel] = count
+    if dry_run:
+        return res
+
+    # --- apply ------------------------------------------------------------------------------------------------------
+    done: List[str] = []
+    try:
+        with workspace_lock(root):   # no engine write can land between reading a data file and rewriting it
+            for text, act in locked:
+                act()
+                done.append(text)
+        for text, act in after:      # pracovni/ holds the lock file, so it moves once the lock is released
+            act()
+            done.append(text)
+        if git:
+            for rel in dict.fromkeys(written):
+                _git_ok(root, "add", "--", rel)
+    except (OSError, ValueError, TimeoutError) as exc:
+        ran = "; ".join(done) or "nothing"
+        raise ValueError(f"migrate stopped: {exc}. Steps that ran: {ran}. {UNDO}") from None
     return res

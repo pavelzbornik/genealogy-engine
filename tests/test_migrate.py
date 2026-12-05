@@ -181,7 +181,7 @@ def test_the_converted_parish_file_matches_what_fary_writes_in_an_english_worksp
     import importlib
     import engine.adapters.cz  # noqa: F401  (puts cz/ on sys.path)
     from engine.core.migrate import _english_parish
-    fary = importlib.import_module("fary")
+    fary = importlib.import_module("parishes")
     portal = {"obec": "Vinice", "portal": "SOA", "id_mista": 7, "nazev_portal": "Vinice",
               "skupiny": [{"nadpis": "Parish registers : Roman Catholic Church Hořice",
                            "knihy": [{"cislo": "1", "id": 11, "typ": "book index", "roky": ["B 1700-1750", "M 1701-1760"],
@@ -195,3 +195,55 @@ def test_the_converted_parish_file_matches_what_fary_writes_in_an_english_worksp
 def test_migrate_says_what_to_do_afterwards(czech_ws):
     notes = " ".join(migrate_workspace(str(czech_ws))["notes"])
     assert "Restart a running web server" in notes and "data/parishes.json" in notes and "git commit" in notes
+
+
+# --- review round 1 -------------------------------------------------------------------------------------------------
+def test_everything_migrate_writes_is_staged(czech_ws):
+    migrate_workspace(str(czech_ws))
+    status = git(czech_ws, "status", "--porcelain").splitlines()
+    assert status and all(line[1] == " " for line in status), status   # nothing left unstaged or untracked
+
+
+def test_a_broken_data_file_stops_migrate_before_anything_changes(czech_ws):
+    write(czech_ws / "data" / "records" / "bad.json", '{"scan": "zdroje/x.jpg", <<<<<<< HEAD')
+    git(czech_ws, "add", "-A")
+    git(czech_ws, "commit", "-q", "-m", "bad file")
+    before = snapshot(czech_ws)
+    with pytest.raises(ValueError, match="data/records/bad.json"):
+        migrate_workspace(str(czech_ws))
+    assert snapshot(czech_ws) == before and (czech_ws / "zdroje").is_dir()
+
+
+def test_a_failure_mid_run_says_what_already_ran_and_how_to_undo_it(czech_ws, monkeypatch):
+    import engine.core.migrate as m
+    real = os.rename
+    def failing(src, dst):
+        if str(src).endswith("pracovni"):
+            raise PermissionError("pracovni is in use")
+        return real(src, dst)
+    monkeypatch.setattr(m.os, "rename", failing)
+    with pytest.raises(ValueError) as exc:
+        migrate_workspace(str(czech_ws))
+    text = str(exc.value)
+    assert "pracovni is in use" in text and "zdroje/ -> sources/" in text and "git reset --hard" in text
+
+
+def test_the_volumes_file_keeps_the_engines_sorted_keys(czech_ws):
+    write(czech_ws / "data" / "volumes.json", json.dumps({"v1": {"title": "Book 1", "snimku": 120, "id": "v1"}}, indent=1))
+    git(czech_ws, "commit", "-qam", "unsorted")
+    migrate_workspace(str(czech_ws))
+    assert list(json.loads((czech_ws / "data" / "volumes.json").read_text())["v1"]) == ["id", "scans", "title"]
+
+
+def test_the_dry_run_says_to_stop_the_engine_and_web_server_first(czech_ws):
+    notes = " ".join(migrate_workspace(str(czech_ws), dry_run=True)["notes"])
+    assert "Stop every engine process and the web server" in notes
+
+
+def test_a_changelog_without_a_title_gets_one(czech_ws):
+    write(czech_ws / "CHANGELOG.md", "Some note.\n")
+    git(czech_ws, "add", "-A")
+    git(czech_ws, "commit", "-q", "-m", "changelog")
+    migrate_workspace(str(czech_ws))
+    text = (czech_ws / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert text.startswith("# Changelog\n\n## ") and text.rstrip().endswith("Some note.")
