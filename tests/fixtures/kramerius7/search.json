@@ -1,0 +1,53 @@
+{
+  "response": {
+    "docs": [
+      {
+        "licenses_of_ancestors": [
+          "public"
+        ],
+        "date_range_end.year": 1883,
+        "root.pid": "uuid:ae876087-435d-11dd-b505-00145e5790ea",
+        "root.title": "Národní listy",
+        "accessibility": "public",
+        "date_range_start.year": 1883,
+        "model": "page",
+        "pid": "uuid:81d9edc5-435f-11dd-b505-00145e5790ea",
+        "date.str": "21.7.1883",
+        "title.search": "(3)",
+        "own_pid_path": "uuid:ae876087-435d-11dd-b505-00145e5790ea/uuid:b2af86f1-435d-11dd-b505-00145e5790ea/uuid:fa18ee16-435d-11dd-b505-00145e5790ea/uuid:81d9edc5-435f-11dd-b505-00145e5790ea"
+      },
+      {
+        "licenses_of_ancestors": [
+          "dnnto",
+          "onsite",
+          "public"
+        ],
+        "date_range_end.year": 1866,
+        "root.pid": "uuid:d0544d7b-c808-47e0-8c1b-d182695d3fca",
+        "root.title": "Mittheilungen des Vereins für Geschichte der Deutschen in Böhmen",
+        "accessibility": "public",
+        "date_range_start.year": 1866,
+        "model": "page",
+        "pid": "uuid:579356fe-2805-11e6-b0c1-001b63bd97ba",
+        "date.str": "1866",
+        "title.search": "151",
+        "own_pid_path": "uuid:d0544d7b-c808-47e0-8c1b-d182695d3fca/uuid:fca4964e-f480-4166-af76-7e11f9a1453b/uuid:c4527aa6-14e6-4a9c-94a2-e187c0554587/uuid:579356fe-2805-11e6-b0c1-001b63bd97ba"
+      }
+    ],
+    "numFound": 503,
+    "start": 0,
+    "numFoundExact": true
+  },
+  "highlighting": {
+    "uuid:579356fe-2805-11e6-b0c1-001b63bd97ba": {
+      "text_ocr": [
+        " und den Johann <strong>Dvorak</strong> gestellig machen. Euch seiner (in guter Vorsicht) bis auf unsere weitere dießfähige Weisung"
+      ]
+    },
+    "uuid:81d9edc5-435f-11dd-b505-00145e5790ea": {
+      "text_ocr": [
+        " pudu, o němž napsal Ovid, že nikdo neví, kde počíná a kde končí. < Vrah, jehož jméno František <strong>Dvořák</strong>, vstoupil do soudní"
+      ]
+    }
+  }
+}

@@ -19,11 +19,28 @@ Scan = the position of the thumbnail in the portal's viewer (1, 2, 3...). Book p
 Go easy on the server: download only the scans you read.
 The Czech aliases fara, obec, snimek, svazek, nahled and vypis still work for one release.
 """
-import html, http.client, json, os, re, ssl, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
+import functools, html, http.client, json, os, re, ssl, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
 if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # show help instead of crashing
     sys.exit(__doc__.strip())
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 - brake against archive blocking (shared request limit, tools/slusne.py)
 import cache  # noqa: E402 - shared image cache (tools/cache.py): crop and preview from the saved scan
+
+
+def _old_kwargs(**renamed):
+    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(*a, **k):
+            for old, new in renamed.items():
+                if old in k:
+                    import warnings
+                    warnings.warn(f"portafontium.{fn.__name__}({old}=) is deprecated, use {new}=", DeprecationWarning, stacklevel=2)
+                    if new in k:
+                        raise TypeError(f"{fn.__name__}() got both {old}= and {new}=")
+                    k[new] = k.pop(old)
+            return fn(*a, **k)
+        return inner
+    return wrap
 for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows even without -X utf8 (cp1250 cannot print e.g. "→")
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
@@ -113,6 +130,7 @@ def text(s):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s)).replace("\xa0", " ")).strip()
 
 
+@_old_kwargs(kniha="book")
 def book_page(book):
     book = book.strip("/").split("/")[-1]
     os.makedirs(CACHE, exist_ok=True)
@@ -126,6 +144,7 @@ def book_page(book):
     return book, page
 
 
+@_old_kwargs(kniha="book")
 def info(book):
     book, page = book_page(book)
     fields = {}
@@ -142,6 +161,7 @@ def info(book):
     return book, fields, scans, links
 
 
+@_old_kwargs(kniha="book")
 def scan(book, n):
     book, fields, scans, links = info(book)
     if not str(n).isdigit():
@@ -157,6 +177,7 @@ def scan(book, n):
     return book, fields, path, link
 
 
+@_old_kwargs(kniha="book", nahled="preview")
 def fetch_scan(book, n, out, preview=False, crop=None):
     book, _, path, link = scan(book, n)
     if crop:
@@ -199,6 +220,7 @@ def parish_books(slug):
             return out
 
 
+@_old_kwargs(nazev="name")
 def place_books(name):
     """Books whose description names the place (historical and similar names too), via the portal's register search by place."""
     url = "/searching/register?search_api_views_fulltext_1=" + urllib.parse.quote(name.strip())
@@ -221,6 +243,7 @@ def _year(s):
     return int(m.group()) if m else 9999
 
 
+@_old_kwargs(knihy="books")
 def print_by_parish(books):
     """Books grouped by parish (or office), parishes and books sorted by first year, so a place moving between parishes shows."""
     groups = {}
@@ -240,6 +263,7 @@ def shorten(s, n=300):
     return s if len(s) <= n else s[:n].rsplit(" ", 1)[0] + " …"
 
 
+@_old_kwargs(kniha="book", jen_vypsat="print_only")
 def write_volume(book, print_only=False):
     book, fields, scans, _ = info(book)
     sig = fields.get("Signatura", book)

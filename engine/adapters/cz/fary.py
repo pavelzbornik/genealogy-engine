@@ -13,7 +13,24 @@ Usage (from the project root):
   fary.py missing                    villages from data/mista.json whose parish is not known yet
 The Czech aliases prevezmi, zapis and chybi still work for one release.
 """
-import datetime, json, os, re, sys
+import datetime, functools, json, os, re, sys
+
+
+def _old_kwargs(**renamed):
+    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(*a, **k):
+            for old, new in renamed.items():
+                if old in k:
+                    import warnings
+                    warnings.warn(f"fary.{fn.__name__}({old}=) is deprecated, use {new}=", DeprecationWarning, stacklevel=2)
+                    if new in k:
+                        raise TypeError(f"{fn.__name__}() got both {old}= and {new}=")
+                    k[new] = k.pop(old)
+            return fn(*a, **k)
+        return inner
+    return wrap
 for _s in (sys.stdout, sys.stderr):
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
@@ -34,6 +51,7 @@ def _parish_name(heading):
     return f.strip()
 
 
+@_old_kwargs(zjisteno="found_on")
 def parse_portal(portal, found_on=None):
     """da.fary() output -> the village record for data/fary.json."""
     books, parish, own = [], None, None
@@ -58,6 +76,7 @@ def parse_portal(portal, found_on=None):
             "zjisteno": found_on or datetime.date.today().isoformat(), "knihy": books}
 
 
+@_old_kwargs(zaznam="record", rok="year", druh="kind")
 def matching_books(record, year=None, kind=None):
     """Books that cover the year (and the kind N/O/Z); own parish first, then by id."""
     out = []
@@ -71,6 +90,7 @@ def matching_books(record, year=None, kind=None):
     return sorted(out, key=lambda k: (k["fara"] != record["fara"], k["id"] or 0))
 
 
+@_old_kwargs(mista="places", fary="parishes")
 def missing(places, parishes):
     return [m for m in places if m not in parishes]
 
@@ -79,6 +99,7 @@ DOWNLOADS = os.environ.get("FS_DOWNLOADS") or os.path.join(os.path.expanduser("~
                                                             "downloads")
 
 
+@_old_kwargs(slozka="folder", velikost="size")
 def find_download(folder, size):
     """A file from da.faryUloz() in the preview's download folder (no name or extension), found by size in bytes."""
     for dirpath, _, files in os.walk(folder):
@@ -101,6 +122,7 @@ def load_parishes():
     return json.load(open(DATA_FILE, encoding="utf-8"))
 
 
+@_old_kwargs(fary="parishes", puvodni="original")
 def save_parishes(parishes, original=None):
     """Without `original` it overwrites the whole file; with it, it carries over only its own changes (parallel threads, tools/zamek.py)."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

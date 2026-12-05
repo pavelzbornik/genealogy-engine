@@ -8,15 +8,33 @@ It denies, in Bash and PowerShell:
 AGENTS.md forbids both, yet they kept recurring in sessions (session review of 8 Nov 2026). It is a text
 heuristic; on an error of its own it lets the command through, because a broken guard must not block the work.
 """
-import json, os, re, sys
+import functools, json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # with -I the script folder is not on the path
 from hlidac_site import CMD
+
+
+def _old_kwargs(**renamed):
+    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(*a, **k):
+            for old, new in renamed.items():
+                if old in k:
+                    import warnings
+                    warnings.warn(f"hlidac_prikazu.{fn.__name__}({old}=) is deprecated, use {new}=", DeprecationWarning, stacklevel=2)
+                    if new in k:
+                        raise TypeError(f"{fn.__name__}() got both {old}= and {new}=")
+                    k[new] = k.pop(old)
+            return fn(*a, **k)
+        return inner
+    return wrap
 
 PYTHON = re.compile(CMD + r"(?:\S*/)?python(?:\.exe)?((?:\s+-[A-Za-z]+(?:\s+utf8\b)?)*)(?=\s|$)", re.I)
 HEREDOC = re.compile(r"\s-\s*<<")
 
 
+@_old_kwargs(nastroj="tool", prikaz="command")
 def reason(tool, command):
     """Why to deny the command, or None."""
     if tool not in ("Bash", "PowerShell"):
