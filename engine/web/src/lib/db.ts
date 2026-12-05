@@ -1480,7 +1480,7 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
       } else {
         rows = db.prepare(`
           SELECT entity_type, entity_id, title, snippet(search_fts, 4, '<mark>', '</mark>', '…', 20) AS snippet
-          FROM search_fts WHERE search_fts MATCH ?
+          FROM search_fts WHERE search_fts MATCH ? AND entity_type != 'private_record'
           ORDER BY rank LIMIT ?
         `).all(folded, limit) as Array<Record<string, any>>;
       }

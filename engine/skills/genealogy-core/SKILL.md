@@ -17,10 +17,9 @@ Every canonical fact lives in sharded JSON/JSONL files under `data/` and `projec
    ```bash
    python -I -X utf8 -m engine sync
    ```
-3. Check open research requests and recent search log:
+3. Read the handoff from the last session: open research threads with their next steps, requests without a reply after 30 days, the last log entries and content warnings. Remind the user about overdue requests.
    ```bash
-   python -I -X utf8 -m engine research status
-   python -I -X utf8 -m engine report log --last 3
+   python -I -X utf8 -m engine report handoff
    ```
 4. Capture baseline coverage snapshot for the round:
    ```bash
@@ -30,7 +29,7 @@ Every canonical fact lives in sharded JSON/JSONL files under `data/` and `projec
 ## 2. Querying Data (Never Grep Raw Shards)
 - Person dossier: `python -I -X utf8 -m engine report person <id|slug|name>`
 - Volume scan history: `python -I -X utf8 -m engine report volume <volume_id>`
-- Full-text search (diacritic-insensitive FTS5): `python -I -X utf8 -m engine search "<query>" [--type person|record|log|story|research]`
+- Full-text search (diacritic-insensitive FTS5): `python -I -X utf8 -m engine search "<query>" [--type person|record|private_record|log|story|research]` (`private_record` is the text of family records)
 - Read-only SQL: `python -I -X utf8 -m engine sql "SELECT ..."`
 - Inspect event ontology rules before writing: `python -I -X utf8 -m engine ontology describe baptism`
 
@@ -88,6 +87,16 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   python -I -X utf8 -m engine person merge <keep_id> <drop_id> --reason "..."
   ```
 
+### Family sources
+What relatives tell you, copies of certificates they hold, gravestone photos and a relative's own tree are sources too. Record them as records, not as notes in a file:
+- Register one family volume per informant or collection with `"portal": "family"`, `"archive": "Family"` and a title that names it, for example `"Paul Miller (family testimony)"`:
+  ```bash
+  python -I -X utf8 -m engine registry upsert volumes vol_family_paul pracovni/volume.json
+  ```
+- Apply each interview, document copy, gravestone or tree as one record in that volume with `record apply`. Use kind `interview`, `family_document`, `gravestone` or `family_tree`, the date the family gave it, what was said or written in `transcription.orig`, and a one-line `summary`. Photos and scans go through `record media`.
+- Cite it from events like any record. Use confidence `fam` for memories and relatives' trees, and `doc` for an official document copy you read yourself.
+- The website never shows the text of a family record (it often describes living people). It shows the title, date and the facts it supports. Only when the user agrees to publish a volume's text, add `"extra": {"public": true}` to the volume. `report record` and `search` always show the text.
+
 ## 4. Verification & End of Session
 1. Run ontological reasoner, link audit and content audit:
    ```bash
@@ -105,7 +114,11 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
    ```
 4. If new primary records were verified, add a short dated discovery entry to `data/news.md` (or `data/novinky.md` for Czech projects) so family readers see what changed.
 5. Run `python -I -X utf8 -m engine ideas`, check the new suggestions in their records, and write the confirmed ones into `data/curiosities.md` (`data/zajimavosti.md` in Czech workspaces) as described in the `genealogy-web` skill. Tell the user about the best finds as a story, not as a table.
-6. Stage only your own changed files explicitly (never `git add .`), commit, and push.
+6. Leave a handoff in the data, not in a notes file. For each thread you didn't finish, record its next step so the next session's `report handoff` shows it. Add the research item first if it doesn't exist (`research add`):
+   ```bash
+   python -I -X utf8 -m engine research event pracovni/next.json   # {"kind": "dalsi_krok", "item_ids": ["<item>"], "next_step": "..."}
+   ```
+7. Stage only your own changed files explicitly (never `git add .`), commit, and push.
 
 ## 5. Improving the Engine During Research
 When you work out something that other sessions will need, build it into the engine before you go back to the research. A note in chat or a script in `pracovni/` is lost to the next session. These are the triggers:

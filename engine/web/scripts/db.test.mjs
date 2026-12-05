@@ -75,6 +75,32 @@ test('web GEDCOM exports distinct rites even with old computed dates', (t) => {
   assert.match(ged, /0 @I4@ INDI\n1 NAME Dan \/Example\/\n1 SEX M\n1 BIRT\n2 DATE 2001\n0 TRLR/);
 });
 
+test('web search leaves out private family record text', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-private-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    const project = { locale: 'en', url_policy: { ancestor_prefix: '/person/', relative_prefix: '/relative/', record_prefix: '/record/' } };
+    db.exec(`
+      CREATE TABLE _meta (key, value);
+      CREATE TABLE records (id, title, kind, date_iso, date_text, summary, volume_id);
+      INSERT INTO records VALUES ('rec_parish', 'Baptism', 'baptism', NULL, '', '', 'vol_parish'),
+                                 ('fam_paul', 'Interview with Paul', 'interview', NULL, '', '', 'vol_family');
+      CREATE VIRTUAL TABLE search_fts USING fts5(entity_type UNINDEXED, entity_id UNINDEXED, source_file UNINDEXED, title, body);
+      INSERT INTO search_fts VALUES ('record', 'rec_parish', 'x', 'baptism', 'mill flood baptism'),
+                                    ('private_record', 'fam_paul', 'x', 'interview', 'mill flood grandmother');
+    `);
+    db.prepare("INSERT INTO _meta VALUES ('project_json', ?)").run(JSON.stringify(project));
+  } finally {
+    db.close();
+  }
+  const ids = searchFts('flood', undefined, 10, dbPath).map((h) => h.entity_id ?? h.id);
+  assert.ok(ids.includes('rec_parish'), JSON.stringify(ids));
+  assert.ok(!ids.includes('fam_paul'), JSON.stringify(ids));
+  assert.deepEqual(searchFts('flood', 'private_record', 10, dbPath).filter((h) => (h.entity_id ?? h.id) === 'fam_paul'), []);
+});
+
 test('i18n dictionaries and date formatting (cs/fr/en + Republican calendar)', () => {
   const cs = getDictionary('cs');
   const fr = getDictionary('fr');

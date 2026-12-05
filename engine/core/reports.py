@@ -74,8 +74,9 @@ def person_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
         for event in p['events']:
             event['evidence'] = _rows(con, 'SELECT * FROM event_evidence WHERE event_id=?', (event['id'],))
         p['records'] = _rows(con, 'SELECT DISTINCT r.* FROM records r JOIN person_records pr ON pr.record_id=r.id WHERE pr.person_id=?', (pid,))
+        private_ids = {row[0] for row in con.execute("SELECT record_id FROM private_record_texts WHERE orig_text != '' OR translation_text != ''")}
         for rec in p['records']:
-            rec['transcription_missing'] = not (rec['orig_text'].strip() or rec['translation_text'].strip())
+            rec['transcription_missing'] = not (rec['orig_text'].strip() or rec['translation_text'].strip() or rec['id'] in private_ids)
         history = _rows(con, 'SELECT l.*, lp.how, lp.role FROM search_log l JOIN search_log_persons lp ON lp.log_id=l.id WHERE lp.person_id=? ORDER BY l.log_date, l.id', (pid,))
         p['history'] = {'confirmed': [h for h in history if h['how'] == 'id'], 'possible': [h for h in history if h['how'] == 'name']}
         p['date_conflicts'] = [c for c in conflicts if c['person_id'] == pid]
@@ -89,6 +90,9 @@ def record_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
     if len(records) > 5:
         return [{k: r[k] for k in ('id', 'title', 'date_iso')} for r in records]
     for r in records:
+        private = _rows(con, 'SELECT summary, orig_text, translation_text FROM private_record_texts WHERE record_id=?', (r['id'],))
+        if private:
+            r.update(private[0], private_family_text=True)
         r['transcription_missing'] = not (r['orig_text'].strip() or r['translation_text'].strip())
         r['persons'] = _rows(con, 'SELECT DISTINCT p.id, p.full_name FROM persons p JOIN person_records pr ON pr.person_id=p.id WHERE pr.record_id=?', (r['id'],))
         r['history'] = [l for l in _rows(con, 'SELECT * FROM search_log') if r['id'] in l['text'] or r['id'] in _json(l['record_ids_json'], [])]
@@ -207,7 +211,8 @@ def line_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
 
 def missing_report(con: sqlite3.Connection) -> Dict[str, Any]:
     return {
-        'without_transcription': _rows(con, "SELECT id, title FROM records WHERE trim(orig_text)='' AND trim(translation_text)=''"),
+        'without_transcription': _rows(con, "SELECT id, title FROM records WHERE trim(orig_text)='' AND trim(translation_text)='' "
+                                            "AND id NOT IN (SELECT record_id FROM private_record_texts WHERE orig_text != '' OR translation_text != '')"),
         'unlinked_records': _rows(con, 'SELECT id, title FROM records WHERE NOT EXISTS (SELECT 1 FROM person_records WHERE record_id=records.id)'),
         'unlinked_logs': _rows(con, 'SELECT id, text FROM search_log WHERE NOT EXISTS (SELECT 1 FROM search_log_persons WHERE log_id=search_log.id)'),
         'documented_ancestors_without_records': _rows(con, "SELECT p.id, p.full_name FROM persons p JOIN person_computed pc ON pc.person_id=p.id WHERE pc.is_direct_ancestor=1 AND pc.derived_status='doc' AND NOT EXISTS (SELECT 1 FROM person_records pr WHERE pr.person_id=p.id)"),
@@ -220,6 +225,48 @@ def status_report(con: sqlite3.Connection) -> Dict[str, int]:
     for name, condition in [('main_component', 'in_main_component=1'), ('living', 'is_living=1'), ('outside', 'in_main_component=0'), ('direct_ancestors', 'is_direct_ancestor=1')]:
         result[name] = con.execute('SELECT count(*) FROM person_computed WHERE ' + condition).fetchone()[0]
     return result
+
+
+IN_PROGRESS_STATUSES = ('probiha', 'cekame')  # research item statuses: in progress, waiting for a reply
+
+
+def handoff_report(con: sqlite3.Connection, root: str, today: Optional[str] = None) -> Dict[str, Any]:
+    """What the next session needs: open research threads, overdue requests, recent log, content warnings."""
+    from .audit import run_audit
+    from .research import status as research_status
+
+    research = research_status(root, today=today)
+    in_progress = [
+        {'id': key, 'title': item.get('title') or key, 'status': item.get('status'), 'next_step': item.get('next_step')}
+        for key, item in sorted(research['items'].items())
+        if item.get('status') in IN_PROGRESS_STATUSES or (item.get('status') != 'uzavreno' and item.get('next_step'))
+    ]
+    overdue = [
+        {'id': key, 'source_id': research['requests'][key].get('source_id'),
+         'sent_date': research['requests'][key].get('sent_date'), 'item_ids': research['requests'][key].get('item_ids') or []}
+        for key in research['overdue_requests']
+    ]
+    recent_log = [{'id': log['id'], 'date': log['log_date'], 'outcome': log['outcome'],
+                   'text': (log['text'] or '').strip().splitlines()[0] if (log['text'] or '').strip() else ''}
+                  for log in log_report(con, last=3)]
+    findings = run_audit(con, root, sections=['content'])['findings']
+    warnings = [{'code': f['code'], 'message': f['message']} for f in findings if f['severity'] in ('warning', 'error')]
+    return {'in_progress': in_progress, 'overdue_requests': overdue, 'recent_log': recent_log,
+            'content_warnings': warnings}
+
+
+def format_handoff(report: Dict[str, Any]) -> str:
+    out = ['## In progress']
+    out += [f"- {i['id']} ({i['status']}): {i['title']}" + (f" -> next: {i['next_step']}" if i['next_step'] else '')
+            for i in report['in_progress']] or ['- nothing open']
+    out += ['', '## Overdue requests (sent more than 30 days ago, no reply)']
+    out += [f"- {r['id']} to {r['source_id']}, sent {r['sent_date']} (items: {', '.join(r['item_ids'])})"
+            for r in report['overdue_requests']] or ['- none']
+    out += ['', '## Recent log']
+    out += [f"- {log['date']} [{log['outcome']}] {log['text']}" for log in report['recent_log']] or ['- empty']
+    out += ['', '## Content warnings']
+    out += [f"- {w['code']}: {w['message']}" for w in report['content_warnings']] or ['- none']
+    return '\n'.join(out) + '\n'
 
 
 def date_conflicts_report(con: sqlite3.Connection) -> List[Dict[str, Any]]:

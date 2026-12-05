@@ -31,6 +31,9 @@ python -I -X utf8 -m engine --root ./my-family-tree sync
 python -I -X utf8 -m engine --root ./my-family-tree check --main-only
 python -I -X utf8 -m engine --root ./my-family-tree audit --section links --section content
 
+# What the next session needs: open research threads, overdue requests, recent log, content warnings
+python -I -X utf8 -m engine --root ./my-family-tree report handoff
+
 # Suggest highlights (fun facts) from the direct line, to check in the records and write up for the website
 python -I -X utf8 -m engine --root ./my-family-tree ideas
 
