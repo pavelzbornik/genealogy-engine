@@ -624,11 +624,13 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
             lat: ev.place_lat,
             lon: ev.place_lon,
             years: [],
-            url: `${cfg.url_policy.place_prefix}${placeSlug(ev.place_id)}/`,
+            url: ev.place_url || `${cfg.url_policy.place_prefix}${placeSlug(ev.place_id)}/`,
           };
           mapPointMap.set(ev.place_id, pt);
         }
-        if (ev.year != null && !pt.years.includes(ev.year)) pt.years.push(ev.year);
+        // Same year fallback as the life line
+        const y = ev.year ?? (ev.date_iso ? Number(ev.date_iso.slice(0, 4)) || null : null);
+        if (y != null && !pt.years.includes(y)) pt.years.push(y);
       }
     }
     const mapPoints = Array.from(mapPointMap.values()).map((pt) => ({
