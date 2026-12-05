@@ -368,11 +368,20 @@ def save_scan(kind, xid, n, out, options):
 
 # ---------- svazky.json ----------
 
+def _find_engine():
+    """Put the engine checkout on sys.path when this adapter runs in place from engine/adapters/cz/.
+
+    Through a workspace's tools/ shim the engine is importable already, and __file__ points into the workspace."""
+    import importlib.util
+    if importlib.util.find_spec("engine") is None:
+        sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")))
+
+
 @_old_kwargs(klic="key", zaznam="record")
 def write_volume(key, record):
     if ENGINE_ROOT or (os.path.isfile(os.path.join(ROOT, 'project.json')) and
                        not os.path.exists(os.path.join(ROOT, 'data', 'osoby.py'))):
-        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        _find_engine()
         from engine.core.ref_data import upsert_volume_engine
         upsert_volume_engine(ENGINE_ROOT or ROOT, key, record)
     else:

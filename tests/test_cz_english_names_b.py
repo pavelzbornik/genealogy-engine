@@ -121,7 +121,7 @@ def test_portafontium_help_names_the_english_subcommands(run_cli):
 @pytest.mark.parametrize("cmd", ["volume", "svazek"])
 def test_aron_img_volume_and_czech_alias_write_the_czech_keys(cmd, run_cli, tmp_path, monkeypatch):
     apu = "abcdef12-0000-0000-0000-000000000000"
-    cache = tmp_path / "pracovni" / ".cache_aron"
+    cache = tmp_path / "proj" / "pracovni" / ".cache_aron"   # the cache lives in the --engine-root workspace
     cache.mkdir(parents=True)
     (cache / f"{apu}.json").write_text(json.dumps({
         "id": apu, "name": "Fond X: Kniha 5", "description": "Vinice",

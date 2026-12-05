@@ -14,7 +14,8 @@ Usage:
 
 The Czech alias svazek still works until every known workspace uses the English names.
 
-Volume descriptions are saved to work/.cache_aron/<apu_id>.json (in the project folder).
+Volume descriptions are saved to work/.cache_aron/<apu_id>.json (pracovni/ in an unmigrated workspace) in the
+workspace, the --engine-root folder when given.
 """
 import glob, json, math, os, shutil, ssl, subprocess, sys, tempfile, time, urllib.error, urllib.request
 import concurrent.futures as cf
@@ -52,8 +53,16 @@ def _workspace_folder(root, new, old):
     return os.path.join(root, old if any(os.path.exists(os.path.join(root, m)) for m in markers) else new)
 
 
-_WORK = _workspace_folder(ROOT, "work", "pracovni")
-CACHE = os.path.join(_WORK, ".cache_aron")
+ENGINE_ROOT = None   # the workspace from --engine-root
+
+
+def _find_engine():
+    """Put the engine checkout on sys.path when this adapter runs in place from engine/adapters/cz/.
+
+    Through a workspace's tools/ shim the engine is importable already, and __file__ points into the workspace."""
+    import importlib.util
+    if importlib.util.find_spec("engine") is None:
+        sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")))
 
 
 def magick():
@@ -79,8 +88,9 @@ def get(url, binary=False, tries=4):
 
 
 def volume(apu_id):
-    os.makedirs(CACHE, exist_ok=True)
-    path = os.path.join(CACHE, apu_id + ".json")
+    cache_dir = os.path.join(_workspace_folder(ENGINE_ROOT or ROOT, "work", "pracovni"), ".cache_aron")
+    os.makedirs(cache_dir, exist_ok=True)
+    path = os.path.join(cache_dir, apu_id + ".json")
     if not os.path.exists(path):
         data = get(f"{API}/apu/{apu_id}")
         tmp = f"{path}.{os.getpid()}.tmp"
@@ -262,10 +272,9 @@ sys.modules[__name__].__class__ = _CompatModule
 
 
 if __name__ == "__main__":
-    engine_root = None
     if '--engine-root' in sys.argv:
         pos = sys.argv.index('--engine-root')
-        engine_root = os.path.abspath(sys.argv[pos + 1])
+        ENGINE_ROOT = os.path.abspath(sys.argv[pos + 1])
         del sys.argv[pos:pos + 2]
     if len(sys.argv) < 3 or sys.argv[1] in ("-h", "--help"):
         sys.exit(__doc__)
@@ -289,11 +298,11 @@ if __name__ == "__main__":
         record = {"archiv": fond if rest else "", "portal": "ARON", "svazek": rest or vol["name"],
                   "popis": (vol.get("description") or "")[:300], "snimku": len(tiles),
                   "url": f"https://aron.vychodoceskearchivy.cz/apu/{vol['id']}"}
-        if engine_root or (os.path.isfile(os.path.join(ROOT, 'project.json')) and
+        if ENGINE_ROOT or (os.path.isfile(os.path.join(ROOT, 'project.json')) and
                            not os.path.exists(os.path.join(ROOT, 'data', 'osoby.py'))):
-            sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            _find_engine()
             from engine.core.ref_data import upsert_volume_engine
-            upsert_volume_engine(engine_root or ROOT, apu[:8], record)
+            upsert_volume_engine(ENGINE_ROOT or ROOT, apu[:8], record)
         else:
             import zapis
             zapis.zapis("svazky", apu[:8], record, sloucit=True)
