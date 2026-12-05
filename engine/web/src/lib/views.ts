@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { withDb, getProjectConfig, foldAscii, resolveMediaRoot } from './db.ts';
+import { withDb, getProjectConfig, foldAscii, resolveMediaRoot, recordMediaFlags } from './db.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
 import { getRoutes } from '../i18n/routes.ts';
@@ -308,7 +308,7 @@ export function getBranchDetail(lineSlug: string, branchSlug: string, dbPath?: s
       const rids = Array.from(recIdSet);
       const phR = rids.map(() => '?').join(',');
       const rRows = db.prepare(`
-        SELECT r.id, r.title, r.kind, r.date_text, r.summary, r.scan, r.url, r.boxes_json, r.orig_text, r.translation_text,
+        SELECT r.id, r.title, r.kind, r.date_text, r.summary, r.scan, r.url, r.boxes_json, r.orig_text, r.translation_text, r.private,
                v.title AS volume_title
         FROM records r LEFT JOIN volumes v ON v.id = r.volume_id
         WHERE r.id IN (${phR})
@@ -326,8 +326,7 @@ export function getBranchDetail(lineSlug: string, branchSlug: string, dbPath?: s
         boxes: parseJson<number[][]>(r.boxes_json, []),
         orig_text: String(r.orig_text || ''),
         translation_text: String(r.translation_text || ''),
-        has_img: fs.existsSync(path.join(mediaRoot, 'vyrezy', `${r.id}.jpg`)),
-        has_full: fs.existsSync(path.join(mediaRoot, 'zdroje', `${r.id}.jpg`)),
+        ...recordMediaFlags(mediaRoot, String(r.id), r.private),
         href: `${cfg.url_policy.record_prefix}${r.id}/`,
       }));
     }
@@ -915,7 +914,7 @@ export function getRecordsByIds(ids: string[], dbPath?: string) {
   return withDb((db) => {
     const ph = clean.map(() => '?').join(',');
     const rows = db.prepare(`
-      SELECT r.id, r.title, r.kind, r.date_text, r.summary, r.scan, r.url, r.boxes_json, r.orig_text, r.translation_text,
+      SELECT r.id, r.title, r.kind, r.date_text, r.summary, r.scan, r.url, r.boxes_json, r.orig_text, r.translation_text, r.private,
              v.title AS volume_title
       FROM records r LEFT JOIN volumes v ON v.id = r.volume_id
       WHERE r.id IN (${ph})
@@ -935,8 +934,7 @@ export function getRecordsByIds(ids: string[], dbPath?: string) {
         boxes: parseJson<number[][]>(r.boxes_json, []),
         orig_text: String(r.orig_text || ''),
         translation_text: String(r.translation_text || ''),
-        has_img: fs.existsSync(path.join(mediaRoot, 'vyrezy', `${rid}.jpg`)),
-        has_full: fs.existsSync(path.join(mediaRoot, 'zdroje', `${rid}.jpg`)),
+        ...recordMediaFlags(mediaRoot, rid, r.private),
         href: `${cfg.url_policy.record_prefix}${rid}/`,
       };
     }

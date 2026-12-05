@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveMediaRoot } from '../../lib/db.ts';
+import { isPrivateRecordMedia, resolveMediaRoot } from '../../lib/db.ts';
 
 export function getStaticPaths() {
   // Static assets are copied directly into dist-static/img by build-static.mjs.
@@ -14,7 +14,8 @@ export const GET: APIRoute = ({ params }) => {
     return new Response('Bad request', { status: 400 });
   }
   const full = path.join(resolveMediaRoot(), 'vyrezy', rel);
-  if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
+  // A private family record's scan or photo is answered like a missing file.
+  if (!fs.existsSync(full) || !fs.statSync(full).isFile() || isPrivateRecordMedia(rel)) {
     return new Response('Not found', { status: 404 });
   }
   const ext = path.extname(full).toLowerCase();

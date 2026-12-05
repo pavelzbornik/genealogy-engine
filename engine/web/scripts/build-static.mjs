@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXACT_ROUTE_REWRITES, PREFIX_ROUTE_REWRITES } from '../src/i18n/routes.ts';
+import { privateRecordIds } from '../src/lib/db.ts';
+import { copyMediaTree } from '../src/lib/media.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webDir = path.resolve(__dirname, '..');
@@ -13,35 +15,6 @@ const candidateRoots = [
 ].filter(Boolean);
 const repoRoot = candidateRoots.find((p) => fs.existsSync(path.join(p, 'project.json'))) || path.resolve(webDir, '..', '..');
 const outDir = path.resolve(webDir, process.env.GENEALOGY_STATIC_OUT || 'dist-static');
-
-function copyTreeIncremental(src, dst) {
-  if (!fs.existsSync(src)) return { copied: 0, skipped: 0 };
-  fs.mkdirSync(dst, { recursive: true });
-  let copied = 0;
-  let skipped = 0;
-  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-    const sPath = path.join(src, entry.name);
-    const dPath = path.join(dst, entry.name);
-    if (entry.isDirectory()) {
-      const sub = copyTreeIncremental(sPath, dPath);
-      copied += sub.copied;
-      skipped += sub.skipped;
-    } else if (entry.isFile()) {
-      const sStat = fs.statSync(sPath);
-      if (fs.existsSync(dPath)) {
-        const dStat = fs.statSync(dPath);
-        if (dStat.size === sStat.size && Math.abs(dStat.mtimeMs - sStat.mtimeMs) < 1000) {
-          skipped += 1;
-          continue;
-        }
-      }
-      fs.copyFileSync(sPath, dPath);
-      fs.utimesSync(dPath, sStat.atime, sStat.mtime);
-      copied += 1;
-    }
-  }
-  return { copied, skipped };
-}
 
 const env = {
   ...process.env,
@@ -60,10 +33,12 @@ if (res.status !== 0) {
   process.exit(res.status ?? 1);
 }
 
-const imgStats = copyTreeIncremental(path.join(repoRoot, 'vyrezy'), path.join(outDir, 'img'));
-const srcStats = copyTreeIncremental(path.join(repoRoot, 'zdroje'), path.join(outDir, 'zdroje'));
+// Private family records keep their pages (title, date) but not their scans or photos.
+const hiddenIds = privateRecordIds();
+const imgStats = copyMediaTree(path.join(repoRoot, 'vyrezy'), path.join(outDir, 'img'), hiddenIds);
+const srcStats = copyMediaTree(path.join(repoRoot, 'zdroje'), path.join(outDir, 'zdroje'), hiddenIds);
 console.log(
-  `[build-static] Media synced: img (+${imgStats.copied}, ${imgStats.skipped} unchanged), zdroje (+${srcStats.copied}, ${srcStats.skipped} unchanged)`,
+  `[build-static] Media synced: img (+${imgStats.copied}, ${imgStats.skipped} unchanged, ${imgStats.removed} private removed), zdroje (+${srcStats.copied}, ${srcStats.skipped} unchanged, ${srcStats.removed} private removed), ${hiddenIds.size} private records left out`,
 );
 
 // Optional Pagefind indexing (uses local binary if present, no surprise network download)

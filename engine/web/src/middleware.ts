@@ -1,7 +1,7 @@
 import { defineMiddleware } from 'astro:middleware';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveMediaRoot } from './lib/db.ts';
+import { isPrivateRecordMedia, resolveMediaRoot } from './lib/db.ts';
 import { EXACT_ROUTE_REWRITES, PREFIX_ROUTE_REWRITES } from './i18n/routes.ts';
 
 function serveMedia(dirName: 'vyrezy' | 'zdroje', relPath: string): Response {
@@ -10,7 +10,8 @@ function serveMedia(dirName: 'vyrezy' | 'zdroje', relPath: string): Response {
     return new Response('Bad request', { status: 400 });
   }
   const full = path.join(resolveMediaRoot(), dirName, clean);
-  if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
+  // A private family record's scan or photo is answered like a missing file.
+  if (!fs.existsSync(full) || !fs.statSync(full).isFile() || isPrivateRecordMedia(clean)) {
     return new Response('Not found', { status: 404 });
   }
   const ext = path.extname(full).toLowerCase();

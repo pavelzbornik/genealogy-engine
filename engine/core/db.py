@@ -18,7 +18,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.3"
+SCHEMA_VERSION = "1.3.4"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -148,6 +148,9 @@ CREATE TABLE IF NOT EXISTS records (
     crop_status TEXT NOT NULL DEFAULT '',
     extraction_state TEXT NOT NULL DEFAULT 'complete',
     diffs_json TEXT NOT NULL DEFAULT '[]',
+    -- 1 for a record in a private family volume (or with no volume): the web shows no text or media for it.
+    -- Set by sync; the default fails closed until then.
+    private INTEGER NOT NULL DEFAULT 1,
     source_file TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_rec_vol ON records(volume_id);
@@ -478,7 +481,10 @@ def _delete_for_file(con: sqlite3.Connection, rel_path: str, kind: str) -> None:
 
 
 def _split_private_records(con: sqlite3.Connection) -> None:
-    """Move the text of records in private family volumes (or with no volume) out of `records`, and back when published."""
+    """Move the text of records in private family volumes (or with no volume) out of `records`, and back when published.
+
+    Also sets `records.private`, which the web reads to leave out the media of those records.
+    """
     published_volumes = {
         vid for vid, portal, extra_json in con.execute("SELECT id, portal, extra_json FROM volumes")
         if portal != "family" or (json.loads(extra_json or "{}").get("extra") or {}).get("public")
@@ -507,6 +513,9 @@ def _split_private_records(con: sqlite3.Connection) -> None:
         con.execute("UPDATE records SET summary='', orig_text='', translation_text='' WHERE id=?", (rec_id,))
         con.execute("UPDATE search_fts SET entity_type='private_record' WHERE entity_type='record' AND entity_id=?",
                     (rec_id,))
+    # The flag covers records without text too, so the web and the static build can leave out their media.
+    con.execute("UPDATE records SET private=1")
+    con.executemany("UPDATE records SET private=0 WHERE volume_id=?", [(vid,) for vid in published_volumes])
 
 
 def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, kind: str) -> None:

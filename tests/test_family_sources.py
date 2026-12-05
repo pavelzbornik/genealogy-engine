@@ -242,3 +242,49 @@ def test_family_text_stays_private_after_volume_loss_and_rebuild(tmp_path):
         assert [h["entity_type"] for h in fts_search(con, "flood")] == ["private_record"]
     finally:
         con.close()
+
+
+def _private_flag(db_path, rec_id="fam_paul_2026_10_29"):
+    con = connect_db(db_path, read_only=True)
+    try:
+        return con.execute("SELECT private FROM records WHERE id=?", (rec_id,)).fetchone()[0]
+    finally:
+        con.close()
+
+
+def test_records_carry_a_private_flag_for_the_web(tmp_path):
+    assert _private_flag(_apply_interview(_workspace(tmp_path / "private"))) == 1
+    assert _private_flag(_apply_interview(_workspace(tmp_path / "public", {"extra": {"public": True}}))) == 0
+
+
+def test_private_flag_set_when_the_volume_disappears_even_without_text(tmp_path):
+    store = _workspace(tmp_path, {"extra": {"public": True}})
+    db_path = _apply_interview(store)
+    assert _private_flag(db_path) == 0
+    write_json_atomic(store.volumes_path(), {})
+    sync_db(store.root, db_path=db_path)
+    assert _private_flag(db_path) == 1
+    sync_db(store.root, db_path=db_path, force=True)
+    assert _private_flag(db_path) == 1
+
+
+def _media_for(store, db_path):
+    for folder in ("zdroje", "vyrezy"):
+        os.makedirs(os.path.join(store.root, folder), exist_ok=True)
+        with open(os.path.join(store.root, folder, "fam_paul_2026_10_29.jpg"), "wb") as fh:
+            fh.write(b"\xff\xd8\xff")
+    media = {}
+    con = connect_db(db_path, read_only=True)
+    try:
+        export_gedcom(con, only_main_component=False, _media_root=store.root, _media=media)
+    finally:
+        con.close()
+    return media
+
+
+def test_gedcom_bundle_leaves_out_private_record_media(tmp_path):
+    store = _workspace(tmp_path / "private")
+    assert _media_for(store, _apply_interview(store)) == {}
+    public = _workspace(tmp_path / "public", {"extra": {"public": True}})
+    assert list(_media_for(public, _apply_interview(public))) == ["media/fam_paul_2026_10_29.jpg"]
+

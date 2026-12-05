@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getDictionary } from '../i18n/index.ts';
 import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
+import { mediaRecordId } from './media.ts';
 
 export interface ProjectConfig {
   schema_version: number;
@@ -122,6 +123,28 @@ export function resolveMediaRoot(): string {
     if (fs.existsSync(path.join(c, 'vyrezy'))) return c;
   }
   return candidates[0];
+}
+
+/** Ids of private family records (`records.private`, set by sync): their scans and photos stay off the website. */
+export function privateRecordIds(dbPath?: string): Set<string> {
+  return withDb((db) => new Set(
+    (db.prepare('SELECT id FROM records WHERE private <> 0 ORDER BY id').all() as Array<{ id: string }>).map((r) => String(r.id)),
+  ), dbPath);
+}
+
+/** Whether a file under vyrezy/ or zdroje/ belongs to a private record, so the media handlers must not serve it. */
+export function isPrivateRecordMedia(relPath: string, dbPath?: string): boolean {
+  const id = mediaRecordId(relPath);
+  return withDb((db) => Boolean(db.prepare('SELECT 1 FROM records WHERE id = ? AND private <> 0').get(id)), dbPath);
+}
+
+/** Which of a record's crop (vyrezy/) and full scan (zdroje/) the web may link; none for a private record. */
+export function recordMediaFlags(mediaRoot: string, recordId: string, isPrivate: unknown) {
+  if (Number(isPrivate)) return { has_img: false, has_full: false };
+  return {
+    has_img: fs.existsSync(path.join(mediaRoot, 'vyrezy', `${recordId}.jpg`)),
+    has_full: fs.existsSync(path.join(mediaRoot, 'zdroje', `${recordId}.jpg`)),
+  };
 }
 
 /** Open a fresh read-only connection (fast <1ms in WAL mode, always sees latest incremental writes). */
@@ -489,7 +512,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     // Linked records across all roles (with scans, red highlight boxes & transcriptions!)
     const recRows = db.prepare(`
       SELECT DISTINCT r.id, r.volume_id, r.scan, r.kind, r.date_iso, r.year, r.date_text,
-             r.title, r.summary, r.url, r.orig_text, r.translation_text, r.boxes_json, r.diffs_json, r.extraction_state,
+             r.title, r.summary, r.url, r.orig_text, r.translation_text, r.boxes_json, r.diffs_json, r.extraction_state, r.private,
              pr.role, pr.confidence,
              v.archive, v.portal, v.title AS volume_title
       FROM person_records pr
@@ -533,8 +556,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         role: String(r.role || ''),
         confidence: String(r.confidence || 'unk'),
         extraction_state: String(r.extraction_state || 'complete'),
-        has_img: fs.existsSync(path.join(mediaRoot, 'vyrezy', `${rid}.jpg`)),
-        has_full: fs.existsSync(path.join(mediaRoot, 'zdroje', `${rid}.jpg`)),
+        ...recordMediaFlags(mediaRoot, rid, r.private),
         href: `${cfg.url_policy.record_prefix}${rid}/`,
       });
     }
@@ -1306,8 +1328,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
     `).all(recordId) as Array<Record<string, any>>;
 
     const mediaRoot = resolveMediaRoot();
-    const hasImg = fs.existsSync(path.join(mediaRoot, 'vyrezy', `${recordId}.jpg`));
-    const hasFull = fs.existsSync(path.join(mediaRoot, 'zdroje', `${recordId}.jpg`));
+    const { has_img: hasImg, has_full: hasFull } = recordMediaFlags(mediaRoot, String(rec.id), rec.private);
 
     return {
       record: {
