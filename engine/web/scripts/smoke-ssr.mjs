@@ -160,10 +160,12 @@ try {
     const html = await page.text();
     assert.equal(page.status, 200, `${recPref}${id}/ returned ${page.status}`);
     assert.ok(!html.includes(`/img/${id}.jpg`) && !html.includes(`/zdroje/${id}.jpg`), `${recPref}${id}/ links private media`);
-    for (const route of [`/img/${id}.jpg`, `/zdroje/${id}.jpg`, `/sources/${id}.jpg`]) {
+    const routes = [`/img/${id}.jpg`, `/zdroje/${id}.jpg`, `/sources/${id}.jpg`, `/img/${id}.jpg%2F.`,
+      `/zdroje/${id}.jpg%2F.`, `/sources/${id}.jpg%2F.`, `/img/${id.toUpperCase()}.jpg`];
+    for (const route of routes) {
       const res = await fetch(`${base}${route}`);
       await res.arrayBuffer();
-      assert.equal(res.status, 404, `${route} returned ${res.status} for a private record`);
+      assert.ok([400, 404].includes(res.status), `${route} returned ${res.status} for a private record`);
     }
     console.log(`OK private record ${id}: page without media, media routes 404`);
   }

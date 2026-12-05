@@ -321,6 +321,10 @@ test('private family records keep their title but no image on the web', (t) => {
   // The SSR media handlers refuse private records by file name; other images are served as before.
   assert.equal(isPrivateRecordMedia('fam_grave.jpg', dbPath), true);
   assert.equal(isPrivateRecordMedia('/fam_grave.png', dbPath), true);
+  // Paths the file system resolves to the same file must not slip past the check.
+  for (const rel of ['fam_grave.jpg/.', 'fam_grave.jpg/', 'FAM_GRAVE.jpg', 'fam_grave.JPG', 'fam_grave.jpg.', 'fam_grave.jpg ']) {
+    assert.equal(isPrivateRecordMedia(rel, dbPath), true, rel);
+  }
   assert.equal(isPrivateRecordMedia('rec_parish.jpg', dbPath), false);
   assert.equal(isPrivateRecordMedia('village_map.jpg', dbPath), false);
   assert.deepEqual([...privateRecordIds(dbPath)], ['fam_grave']);
@@ -329,6 +333,7 @@ test('private family records keep their title but no image on the web', (t) => {
   const out = path.join(dir, 'out');
   fs.mkdirSync(out);
   fs.writeFileSync(path.join(out, 'fam_grave.jpg'), 'stale');
+  fs.writeFileSync(path.join(dir, 'vyrezy', 'FAM_GRAVE.png'), 'png');
   const hidden = privateRecordIds(dbPath);
   const stats = copyMediaTree(path.join(dir, 'vyrezy'), out, hidden);
   assert.deepEqual(fs.readdirSync(out).sort(), ['rec_parish.jpg', 'village_map.jpg']);

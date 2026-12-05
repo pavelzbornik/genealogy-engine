@@ -135,7 +135,8 @@ export function privateRecordIds(dbPath?: string): Set<string> {
 /** Whether a file under vyrezy/ or zdroje/ belongs to a private record, so the media handlers must not serve it. */
 export function isPrivateRecordMedia(relPath: string, dbPath?: string): boolean {
   const id = mediaRecordId(relPath);
-  return withDb((db) => Boolean(db.prepare('SELECT 1 FROM records WHERE id = ? AND private <> 0').get(id)), dbPath);
+  // NOCASE: on a case-insensitive file system `<ID>.jpg` opens the same file.
+  return withDb((db) => Boolean(db.prepare('SELECT 1 FROM records WHERE id = ? COLLATE NOCASE AND private <> 0').get(id)), dbPath);
 }
 
 /** Which of a record's crop (vyrezy/) and full scan (zdroje/) the web may link; none for a private record. */
