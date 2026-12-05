@@ -190,3 +190,8 @@ def test_the_converted_parish_file_matches_what_fary_writes_in_an_english_worksp
     czech = fary.parse_portal(portal, found_on="2026-12-05")
     monkeypatch.setattr(fary, "DATA_FILE", str(tmp_path / "data" / "parishes.json"))
     assert _english_parish(czech) == fary.parse_portal(portal, found_on="2026-12-05")
+
+
+def test_migrate_says_what_to_do_afterwards(czech_ws):
+    notes = " ".join(migrate_workspace(str(czech_ws))["notes"])
+    assert "Restart a running web server" in notes and "data/parishes.json" in notes and "git commit" in notes

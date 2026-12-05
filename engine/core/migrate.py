@@ -113,7 +113,8 @@ def _heading_only(path: str) -> bool:
 def migrate_workspace(root: str, dry_run: bool = False, force: bool = False) -> Dict[str, Any]:
     """Migrate one workspace; with dry_run, only report the steps. Raises ValueError when it must not run."""
     root = os.path.abspath(root)
-    res: Dict[str, Any] = {"root": root, "dry_run": dry_run, "already_migrated": False, "steps": [], "mentions_left": {}}
+    res: Dict[str, Any] = {"root": root, "dry_run": dry_run, "already_migrated": False, "steps": [], "mentions_left": {},
+                           "notes": []}
     if not os.path.isfile(os.path.join(root, "project.json")):
         raise ValueError(f"{root} has no project.json; is it a workspace?")
     if not is_unmigrated(root):
@@ -177,7 +178,8 @@ def migrate_workspace(root: str, dry_run: bool = False, force: bool = False) -> 
         step("data/novinky.md -> data/news.md", move_news)
 
     fary = os.path.join(root, "data", "fary.json")
-    if os.path.isfile(fary):
+    had_fary = os.path.isfile(fary)
+    if had_fary:
         def convert_parishes():
             data = _read_json(fary, {})
             _write_json(os.path.join(root, "data", "parishes.json"), {v: _english_parish(r) for v, r in data.items()})
@@ -256,6 +258,14 @@ def migrate_workspace(root: str, dry_run: bool = False, force: bool = False) -> 
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(f"{head}\n\n{note}" + (f"\n{rest.lstrip()}" if rest.strip() else ""))
     step("CHANGELOG.md: a note about the migration", changelog)
+
+    notes = res["notes"]
+    notes.append("Review the staged changes with `git status`, then `git commit` them.")
+    notes.append("Restart a running web server (astro dev, start:ssr): it keeps the folder layout it read at start.")
+    if had_fary:
+        notes.append("Workspace scripts and tests that read data/fary.json or its Czech keys (fara, knihy, druhy, N/O/Z) "
+                     "must move to data/parishes.json (parish, books, kinds, B/M/D).")
+    notes.append("mentions_left lists files that still name the old folders in free text; look at them by hand.")
 
     # what still names the old folders in free text: listed for the user to look at (after the path rewrites,
     # also in a dry run)
