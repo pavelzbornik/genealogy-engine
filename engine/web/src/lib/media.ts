@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /**
- * Record id a media file belongs to: `vyrezy/<id>.jpg` and `zdroje/<id>.jpg` are named after the record.
+ * Record id a media file belongs to: `crops/<id>.jpg` and `sources/<id>.jpg` (`vyrezy/`, `zdroje/`) are named after the record.
  * The path is normalised first, and trailing dots and spaces dropped (Windows ignores them), so `<id>.jpg/.`
  * or `<id>.jpg.` give the same id as the file they open.
  */

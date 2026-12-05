@@ -85,7 +85,7 @@ const fmtAge = (ageText: string | null | undefined) => {
 
   {r.has_img && (
     <p style="margin-top:1rem">
-      <a href={r.has_full ? `/zdroje/${r.id}.jpg` : `/img/${r.id}.jpg`} target="_blank" rel="noopener">
+      <a href={r.has_full ? `/sources/${r.id}.jpg` : `/img/${r.id}.jpg`} target="_blank" rel="noopener">
         <span class="hl-wrap" style="border:1px solid var(--line);border-radius:8px">
           <img src={`/img/${r.id}.jpg`} alt={`${t.recordsPage.cropAltPrefix} ${r.title}`} />
           {boxes.map((b: number[]) => (

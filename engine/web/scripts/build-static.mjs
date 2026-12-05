@@ -35,10 +35,16 @@ if (res.status !== 0) {
 
 // Private family records keep their pages (title, date) but not their scans or photos.
 const hiddenIds = privateRecordIds();
-const imgStats = copyMediaTree(path.join(repoRoot, 'vyrezy'), path.join(outDir, 'img'), hiddenIds);
-const srcStats = copyMediaTree(path.join(repoRoot, 'zdroje'), path.join(outDir, 'zdroje'), hiddenIds);
+// Older workspaces keep vyrezy/ and zdroje/; copy the Czech folder first so the English one wins on a clash.
+// Full scans go to /sources/; the _redirects rule below keeps old /zdroje/ links working.
+const sumStats = (a, b) => ({ copied: a.copied + b.copied, skipped: a.skipped + b.skipped, removed: a.removed + b.removed });
+const copyKind = (names, dest) => names.slice().reverse()
+  .map((name) => copyMediaTree(path.join(repoRoot, name), path.join(outDir, dest), hiddenIds))
+  .reduce(sumStats);
+const imgStats = copyKind(['crops', 'vyrezy'], 'img');
+const srcStats = copyKind(['sources', 'zdroje'], 'sources');
 console.log(
-  `[build-static] Media synced: img (+${imgStats.copied}, ${imgStats.skipped} unchanged, ${imgStats.removed} private removed), zdroje (+${srcStats.copied}, ${srcStats.skipped} unchanged, ${srcStats.removed} private removed), ${hiddenIds.size} private records left out`,
+  `[build-static] Media synced: img (+${imgStats.copied}, ${imgStats.skipped} unchanged, ${imgStats.removed} private removed), sources (+${srcStats.copied}, ${srcStats.skipped} unchanged, ${srcStats.removed} private removed), ${hiddenIds.size} private records left out`,
 );
 
 // Optional Pagefind indexing (uses local binary if present, no surprise network download)

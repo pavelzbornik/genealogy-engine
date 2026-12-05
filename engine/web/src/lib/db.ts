@@ -96,13 +96,15 @@ export function resolveDbPath(): string {
   if (process.env.GENEALOGY_ENGINE_DB) {
     return path.resolve(process.env.GENEALOGY_ENGINE_DB);
   }
-  const candidates = [
-    path.resolve(process.cwd(), '..', '..', '..', '..', 'pracovni', 'engine.sqlite'),
-    path.resolve(process.cwd(), '..', '..', 'pracovni', 'engine.sqlite'),
-    path.resolve(process.cwd(), '..', '..', 'pracovni', 'migrace_test', 'pracovni', 'engine.sqlite'),
-    path.resolve(process.cwd(), '..', 'pracovni', 'engine.sqlite'),
-    path.resolve(process.cwd(), 'pracovni', 'engine.sqlite'),
+  // pracovni/ until the workspace is migrated, then work/ (engine/core/layout.py).
+  const bases = [
+    path.resolve(process.cwd(), '..', '..', '..', '..'),
+    path.resolve(process.cwd(), '..', '..'),
+    path.resolve(process.cwd(), '..'),
+    process.cwd(),
   ];
+  const candidates = bases.flatMap((b) => [path.join(b, 'pracovni', 'engine.sqlite'), path.join(b, 'work', 'engine.sqlite')]);
+  candidates.splice(4, 0, path.resolve(process.cwd(), '..', '..', 'pracovni', 'migrace_test', 'pracovni', 'engine.sqlite'));
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
   }
@@ -120,9 +122,22 @@ export function resolveMediaRoot(): string {
     process.cwd(),
   ];
   for (const c of candidates) {
-    if (fs.existsSync(path.join(c, 'vyrezy'))) return c;
+    if (MEDIA_FOLDERS.crops.some((name) => fs.existsSync(path.join(c, name)))) return c;
   }
   return candidates[0];
+}
+
+/** Media folders of a workspace: the English name first, then the older Czech one (engine/core/layout.py). */
+export const MEDIA_FOLDERS = { crops: ['crops', 'vyrezy'], sources: ['sources', 'zdroje'] } as const;
+export type MediaKind = keyof typeof MEDIA_FOLDERS;
+
+/** The existing file `rel` under the English or the Czech media folder, or null. */
+export function mediaFile(mediaRoot: string, kind: MediaKind, rel: string): string | null {
+  for (const name of MEDIA_FOLDERS[kind]) {
+    const full = path.join(mediaRoot, name, rel);
+    if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
+  }
+  return null;
 }
 
 /** Ids of private family records (`records.private`, set by sync): their scans and photos stay off the website. */
@@ -132,19 +147,19 @@ export function privateRecordIds(dbPath?: string): Set<string> {
   ), dbPath);
 }
 
-/** Whether a file under vyrezy/ or zdroje/ belongs to a private record, so the media handlers must not serve it. */
+/** Whether a file under crops/ or sources/ (vyrezy/, zdroje/) belongs to a private record, so the media handlers must not serve it. */
 export function isPrivateRecordMedia(relPath: string, dbPath?: string): boolean {
   const id = mediaRecordId(relPath);
   // NOCASE: on a case-insensitive file system `<ID>.jpg` opens the same file.
   return withDb((db) => Boolean(db.prepare('SELECT 1 FROM records WHERE id = ? COLLATE NOCASE AND private <> 0').get(id)), dbPath);
 }
 
-/** Which of a record's crop (vyrezy/) and full scan (zdroje/) the web may link; none for a private record. */
+/** Which of a record's crop (crops/) and full scan (sources/) the web may link; none for a private record. */
 export function recordMediaFlags(mediaRoot: string, recordId: string, isPrivate: unknown) {
   if (Number(isPrivate)) return { has_img: false, has_full: false };
   return {
-    has_img: fs.existsSync(path.join(mediaRoot, 'vyrezy', `${recordId}.jpg`)),
-    has_full: fs.existsSync(path.join(mediaRoot, 'zdroje', `${recordId}.jpg`)),
+    has_img: mediaFile(mediaRoot, 'crops', `${recordId}.jpg`) !== null,
+    has_full: mediaFile(mediaRoot, 'sources', `${recordId}.jpg`) !== null,
   };
 }
 
@@ -632,7 +647,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       id: String(d.id),
       caption: String(d.caption || ''),
       img: `/img/${d.id}.jpg`,
-      full: fs.existsSync(path.join(mediaRoot, 'zdroje', `${d.id}.jpg`)) ? `/zdroje/${d.id}.jpg` : `/img/${d.id}.jpg`,
+      full: mediaFile(mediaRoot, 'sources', `${d.id}.jpg`) ? `/sources/${d.id}.jpg` : `/img/${d.id}.jpg`,
     }));
 
     // Map points from the same own accepted events as the life line, so pins and line match
@@ -1054,7 +1069,7 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
     `).all(addr.place_id, addressId) as Array<Record<string, any>>;
 
     const mediaRoot = resolveMediaRoot();
-    const mapImg = villageMaps[0] && fs.existsSync(path.join(mediaRoot, 'vyrezy', `${villageMaps[0].img}.jpg`))
+    const mapImg = villageMaps[0] && mediaFile(mediaRoot, 'crops', `${villageMaps[0].img}.jpg`)
       ? villageMaps[0]
       : null;
 
@@ -1174,7 +1189,7 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
     const evCount = Number((db.prepare("SELECT COUNT(*) AS c FROM events WHERE place_id = ? AND status <> 'superseded'").get(placeId) as { c: number }).c);
     const mediaRoot = resolveMediaRoot();
     const maps = parseJson<Array<{ img: string; popis?: string; dum?: string }>>(pl.maps_json, [])
-      .filter((m) => fs.existsSync(path.join(mediaRoot, 'vyrezy', `${m.img}.jpg`)));
+      .filter((m) => mediaFile(mediaRoot, 'crops', `${m.img}.jpg`) !== null);
 
     const mappedHouses = houses.map((h) => {
       const he = parseJson<Record<string, any>>(h.extra_json, {});
