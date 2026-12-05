@@ -160,7 +160,7 @@ def holdings(
         if f["id"] in seen:
             continue
         f = dict(f)
-        f["children"] = walk(f["id"], 1, re.sub(r"\s*\([^)]*\d[^)]*\)\s*$", "", f["title"]) or place)
+        f["children"] = walk(f["id"], 1, re.sub(r"\s*\(\d{3,4}\s*-\s*\d{0,4}\)\s*$", "", f["title"]) or place)
         out.append(f)
     out = [f for f in out if f["id"] not in seen]
     coverage = list({c["ref"]: c for c in coverage}.values())

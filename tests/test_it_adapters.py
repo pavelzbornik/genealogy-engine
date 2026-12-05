@@ -195,6 +195,9 @@ def test_holdings_repository_per_fonds_and_request_cap():
 
     res = holdings("Introd", fetch_json=fetch_json, fetch_text=lambda u: DETAIL_HTML, match="leva")
     assert [c["repository"] for c in res["coverage"]] == ["Comune di Introd", "Parrocchia di Introd"]
+    search["data"]["units"][0]["items"][1]["title"] = "Parrocchia di Introd (sezione 2)"
+    again = holdings("Introd", fetch_json=fetch_json, fetch_text=lambda u: DETAIL_HTML, match="leva")
+    assert again["coverage"][1]["repository"] == "Parrocchia di Introd (sezione 2)"
     assert res["truncated"] is False
     sent.clear()
     capped = holdings("Introd", fetch_json=fetch_json, fetch_text=lambda u: DETAIL_HTML, match="leva", max_nodes=3)
