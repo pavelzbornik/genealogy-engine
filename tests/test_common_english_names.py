@@ -101,3 +101,19 @@ def test_network_guard_still_denies_curl_to_an_archive():
 def test_windows_guard_still_denies_a_python_heredoc():
     hp = importlib.import_module("hlidac_prikazu")
     assert "heredoc" in hp.reason("Bash", "python - <<'EOF'\nprint(1)\nEOF")
+
+
+def test_update_json_still_accepts_the_czech_serializuj_keyword(tmp_path):
+    zamek = importlib.import_module("zamek")
+    target = tmp_path / "x.json"
+    with pytest.warns(DeprecationWarning, match="zamek.update_json.serializuj=. is deprecated, use serialize="):
+        zamek.update_json(str(target), lambda d: d.update({"a": 1}), serializuj=lambda d: "custom\n")
+    assert target.read_text(encoding="utf-8") == "custom\n"
+
+
+def test_fary_save_writes_through_zamek(tmp_path, monkeypatch):
+    import engine.adapters.cz  # noqa: F401  (puts cz/ on sys.path)
+    fary = importlib.import_module("fary")
+    monkeypatch.setattr(fary, "SOUBOR", str(tmp_path / "fary.json"))
+    fary.uloz({"Vinice": {"fara": "Hořice"}})
+    assert '"fara": "Hořice"' in (tmp_path / "fary.json").read_text(encoding="utf-8")

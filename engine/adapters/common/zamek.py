@@ -57,8 +57,14 @@ def default_dumps(d):
     return json.dumps(d, ensure_ascii=False, indent=1)
 
 
-def update_json(path, change, serialize=default_dumps):
-    """Read path under the lock, call change(d) (which changes d in place) and rewrite the file. Return the changed dict."""
+def update_json(path, change, serialize=default_dumps, *, serializuj=None):
+    """Read path under the lock, call change(d) (which changes d in place) and rewrite the file. Return the changed dict.
+
+    `serializuj=` is the old Czech name of `serialize=`, accepted for one release."""
+    if serializuj is not None:
+        import warnings
+        warnings.warn("zamek.update_json(serializuj=) is deprecated, use serialize=", DeprecationWarning, stacklevel=2)
+        serialize = serializuj
     with locked(path):
         d = json.load(open(path, encoding="utf-8-sig")) if os.path.exists(path) else {}
         change(d)

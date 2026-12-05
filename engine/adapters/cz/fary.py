@@ -105,7 +105,7 @@ def uloz(fary, puvodni=None):
     import zamek
     zamek.update_json(SOUBOR, zamek.carry_changes(puvodni, fary) if puvodni is not None else
                      lambda d: (d.clear(), d.update(fary)),
-                     serializuj=lambda d: json.dumps(dict(sorted(d.items())), ensure_ascii=False, indent=1) + "\n")
+                     serialize=lambda d: json.dumps(dict(sorted(d.items())), ensure_ascii=False, indent=1) + "\n")
 
 
 def _radek(k):
