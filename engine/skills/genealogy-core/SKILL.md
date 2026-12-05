@@ -76,12 +76,18 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
     {"op": "research event", "entry": "pracovni/event.json"}
   ]}
   ```
-  The other ops are `person correct-event` (`person_id`, `event_id`, `changes`) and `registry upsert` (`kind`, `id`, `entry`). Paths are relative to the workspace root, and `bundle`, `entry` and `changes` take a path or an inline object. The report gives each step's status; when a step fails in the rehearsal, nothing is written. If a step still fails on the real run (another process changed the workspace in between), the steps before it stay written and the report names them; fix the cause and rerun only the remaining steps.
+  The other ops are `person correct-event` (`person_id`, `event_id`, `changes`), `person add-evidence` (`person_id`, `event_id`, `entry`), `person remove-evidence` (`person_id`, `event_id`, `record_id`) and `registry upsert` (`kind`, `id`, `entry`). Paths are relative to the workspace root, and `bundle`, `entry` and `changes` take a path or an inline object. The report gives each step's status; when a step fails in the rehearsal, nothing is written. If a step still fails on the real run (another process changed the workspace in between), the steps before it stay written and the report names them; fix the cause and rerun only the remaining steps.
 - Change one existing event without re-applying its record bundle (a bundle replaces the whole record, and `record apply` refuses one that would erase the stored title, summary or transcription):
   ```bash
   python -I -X utf8 -m engine person correct-event <person_id> <event_id> pracovni/changes.json
   ```
   `changes.json` takes any of `date`, `place_id`, `status` (`accepted`, `disputed`, `superseded`), `conflict_note` and `detail`. `null` removes a note, for example `{"status": "disputed", "conflict_note": "The 1819 death gives the mother as Marie Fabre."}`. Setting `"status": "accepted"` keeps an existing `conflict_note`; send `"conflict_note": null` with it to drop the note. To clear a record field such as `url` on purpose, set it to `null` in the bundle; leaving it out is refused.
+- Cite another record on an existing event, or drop a citation, without re-applying either record's bundle:
+  ```bash
+  python -I -X utf8 -m engine person add-evidence <person_id> <event_id> pracovni/evidence.json
+  python -I -X utf8 -m engine person remove-evidence <person_id> <event_id> <record_id>
+  ```
+  `evidence.json` is `{"record_id": "<record_id>", "confidence": "doc|prob|fam|mh", "note": "..."}`; `note` is optional. The record must exist, and the person must take part in the event. A record the event already cites is refused; add `"replace": true` to change that citation's confidence or note. `remove-evidence` refuses to drop an event's only citation: add the right record first, or set `"status": "superseded"` with `person correct-event`. Both commands sync, so `report person` lists the record at once.
 - Merge duplicate persons safely:
   ```bash
   python -I -X utf8 -m engine person merge <keep_id> <drop_id> --reason "..."
@@ -94,7 +100,7 @@ What relatives tell you, copies of certificates they hold, gravestone photos and
   python -I -X utf8 -m engine registry upsert volumes vol_family_paul pracovni/volume.json
   ```
 - Apply each interview, document copy, gravestone or tree as one record in that volume with `record apply`. Use kind `interview`, `family_document`, `gravestone` or `family_tree`, the date the family gave it, what was said or written in `transcription.orig`, and a one-line `summary`. Photos and scans go through `record media`.
-- Cite it from events like any record. Use confidence `fam` for memories and relatives' trees, and `doc` for an official document copy you read yourself.
+- Cite it from events like any record. Use confidence `fam` for memories and relatives' trees, and `doc` for an official document copy you read yourself. When the event already exists from a parish record, cite the family record on it with `person add-evidence`.
 - The website never shows the text of a family record (it often describes living people). It shows the title, date and the facts it supports. Only when the user agrees to publish a volume's text, add `"extra": {"public": true}` to the volume. `report record` and `search` always show the text.
 
 ## 4. Verification & End of Session
