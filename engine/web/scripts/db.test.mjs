@@ -202,7 +202,7 @@ test('a person profile separates own events from events the person is only linke
         ('g', 'burial', 'accepted', '1727-09-18', 1727, 'exact', 'touvet', NULL, 'x'),
         ('w', 'burial', 'accepted', '1739-05-25', 1739, 'exact', 'terrasse', NULL, 'x'),
         ('c', 'baptism', 'accepted', '1753-03-30', 1753, 'exact', 'touvet', NULL, 'x'),
-        ('h', 'residence', 'accepted', '1740-06-01', NULL, 'exact', 'goncelin', NULL, 'x'),
+        ('h', 'residence', 'accepted', '1740-06-01', NULL, 'exact', 'terrasse', NULL, 'x'),
         ('d', 'death', 'accepted', '1753-05-27', 1753, 'exact', 'touvet', NULL, 'x'),
         ('m', 'marriage', 'accepted', '1754-01-22', 1754, 'exact', 'goncelin', 'peigneur', 'x');
       INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
@@ -227,7 +227,7 @@ test('a person profile separates own events from events the person is only linke
   assert.deepEqual(prof.occupations, []);
   // Map pins come from the same own events as the life line: no witness stay, no posthumous mention.
   // A dated event without a stored year still gives its pin the year the life line shows.
-  assert.deepEqual(prof.mapPoints.map((p) => [p.name, p.years]), [['Le Touvet', [1696, 1753]], ['Goncelin', [1740]]]);
+  assert.deepEqual(prof.mapPoints.map((p) => [p.name, p.years]), [['Le Touvet', [1696, 1753]], ['La Terrasse', [1740]]]);
 
   // A marriage with the groom's father linked still dates the couple in the family tree.
   const graph = buildFullFamilyGraph(dbPath);
