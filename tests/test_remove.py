@@ -84,7 +84,14 @@ def _cited_workspace(tmp_path):
     write_json_atomic(store.exceptions_path(), [
         {"id": "exc_fam", "rule_id": "some_rule", "entity_ids": ["P1"], "record_id": FAM, "reason": "family says so"},
         {"id": "exc_other", "rule_id": "other_rule", "entity_ids": ["P1"], "record_id": PARISH, "reason": "keep"},
+        {"id": "exc_birth", "rule_id": "event_rule", "entity_ids": ["ev_john_birth_fam", "P1"], "reason": "odd date"},
+        {"id": "exc_bapt", "rule_id": "event_rule", "entity_ids": ["ev_john_bapt"], "reason": "keep, event stays"},
     ])
+    write_json_atomic(store.branches_path(), {
+        "br_mill": {"line_slug": "miller", "slug": "mill", "name": "Mill branch", "founder_ids": ["P1"],
+                    "extra": {"record_ids": [PARISH, FAM], "note": "kept"}},
+        "br_other": {"line_slug": "miller", "slug": "other", "name": "Other branch", "extra": {"record_ids": [PARISH]}},
+    })
     append_search_log(store.root, {"date": "2026-10-29", "text": "Talked to Paul.", "record_ids": [FAM]}, db_path=db_path)
     for folder in ("zdroje", "vyrezy"):
         os.makedirs(os.path.join(store.root, folder), exist_ok=True)
@@ -200,9 +207,12 @@ def test_remove_cited_record_blocks_and_names_referrers(tmp_path):
         remove_record(store.root, FAM, db_path=_db(store))
     msg = str(exc.value)
     for needle in ("event ev_john_birth_fam", "event ev_john_bapt", "relationship rel_p2_p1",
-                   "legacy link P1", "name variant of P1", "exception exc_fam", "--cascade"):
+                   "legacy link P1", "name variant of P1", "exception exc_fam",
+                   "exception exc_birth names removed event ev_john_birth_fam",
+                   "branch br_mill lists it in extra.record_ids", "--cascade"):
         assert needle in msg
-    assert "exc_other" not in msg
+    for needle in ("exc_other", "exc_bapt", "br_other"):
+        assert needle not in msg
     assert _snapshot(store.root) == before
 
 
@@ -223,7 +233,8 @@ def test_cascade_removes_and_detaches_referrers(tmp_path):
     assert res["detached_relationships"] == []
     assert res["removed_links"] == ["P1"]
     assert res["cleared_name_variants"] == ["P1"]
-    assert res["removed_exceptions"] == ["exc_fam"]
+    assert res["removed_exceptions"] == ["exc_fam", "exc_birth"]
+    assert res["detached_branches"] == ["br_mill"]
     assert res["orphaned_persons"] == ["P2"]
 
     events = _all_events(store)
@@ -233,7 +244,10 @@ def test_cascade_removes_and_detaches_referrers(tmp_path):
     assert read_json(store.legacy_record_links_path(), []) == []
     variants = read_json(store.person_shard_path("P1"), {})["P1"]["name_variants"]
     assert variants == [{"name": "Johann Müller"}]
-    assert [e["id"] for e in read_json(store.exceptions_path(), [])] == ["exc_other"]
+    assert [e["id"] for e in read_json(store.exceptions_path(), [])] == ["exc_other", "exc_bapt"]
+    branches = read_json(store.branches_path(), {})
+    assert branches["br_mill"]["extra"] == {"record_ids": [PARISH], "note": "kept"}
+    assert branches["br_other"]["extra"] == {"record_ids": [PARISH]}
     assert not os.path.exists(store.record_shard_path("vol_family_paul"))
     assert not os.path.exists(os.path.join(store.data_dir, "events", "by-volume", "vol_family_paul.json"))
     # Persons are never deleted.
@@ -414,3 +428,25 @@ def test_cascade_detaches_relationship_with_other_evidence(tmp_path):
     assert res["removed_relationships"] == [] and res["detached_relationships"] == ["rel_p2_p1"]
     assert [e["record_id"] for e in _all_relationships(store)["rel_p2_p1"]["evidence"]] == [PARISH]
     assert res["orphaned_persons"] == []
+
+
+def test_cascade_drops_exceptions_in_dict_form(tmp_path):
+    store = _cited_workspace(tmp_path)
+    write_json_atomic(store.exceptions_path(), {
+        "exc_birth": {"id": "exc_birth", "rule_id": "event_rule", "entity_ids": ["ev_john_birth_fam"]},
+        "exc_bapt": {"id": "exc_bapt", "rule_id": "event_rule", "entity_ids": ["ev_john_bapt"]},
+    })
+    res = remove_record(store.root, FAM, cascade=True, db_path=_db(store))
+    assert res["removed_exceptions"] == ["exc_birth"]
+    assert list(read_json(store.exceptions_path(), {})) == ["exc_bapt"]
+
+
+def test_record_without_branch_leaves_branches_file_alone(tmp_path):
+    store = _cited_workspace(tmp_path)
+    write_json_atomic(store.branches_path(), {"br_other": {"name": "Other", "extra": {"record_ids": [PARISH]}}})
+    with open(store.branches_path(), "rb") as f:
+        before = f.read()
+    res = remove_record(store.root, FAM, cascade=True, db_path=_db(store))
+    assert res["detached_branches"] == []
+    with open(store.branches_path(), "rb") as f:
+        assert f.read() == before

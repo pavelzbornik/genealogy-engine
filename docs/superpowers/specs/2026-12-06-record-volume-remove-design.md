@@ -13,6 +13,8 @@ Git is the undo for both, but only for what was committed: `git restore` or `git
 | Person link | `data/legacy_record_links.json` | blocks | Rows for this record are removed. |
 | Name variant | `name_variants[].record_id` in `data/persons/*` | blocks | `record_id` is dropped from the variant. The name stays. |
 | Exception | `record_id` in `data/exceptions.json` | blocks | Exceptions with this `record_id` are removed. |
+| Exception on a removed event | `entity_ids` in `data/exceptions.json` naming an event that `--cascade` removes | blocks | The exception is removed, since its event is gone. Exceptions on detached events stay. |
+| Branch | `extra.record_ids` in `data/branches.json` | blocks | The id is removed from `extra.record_ids`. The branch stays, and removing its last id leaves `record_ids: []`, so the branch page falls back to the records of its members. |
 | Research log | `record_ids` in `data/log/*.jsonl` | never blocks | Old entries stay as they are (the log is append-only). |
 | Stories and person notes | links to `/<record_prefix>/<id>` | never blocks | Listed as warnings. `audit --section links` reports them too. |
 | Scans | `zdroje/<id>.jpg`, `vyrezy/<id>.jpg` | deleted if committed | deleted if committed |
@@ -27,7 +29,7 @@ Git is the undo for both, but only for what was committed: `git restore` or `git
 4. Write the changes under `workspace_lock`: the record leaves its volume shard, and the cascade edits land in their shards. A shard left empty (`{}`) is deleted rather than kept as an empty file. Shards stay sorted JSON, so the Git diff shows only the removed keys.
 5. Delete `zdroje/<id>.jpg` and `vyrezy/<id>.jpg` unless `--keep-media` is set. Media are named by record id, so a leftover scan would attach itself to a later record that reuses the id. A scan is deleted only when Git tracks it and its committed copy matches (`git ls-files --error-unmatch`, `git diff --quiet HEAD`). Any other scan, including every scan in a workspace that is not a Git repository, stays and gets a warning, because nothing could restore it. The log entry is appended before the scans are deleted, and a scan that fails to delete becomes a warning.
 6. Append one entry to the research log (`data/log/<YYYY-MM>.jsonl`): `kind: "removal"`, `record_ids: [<id>]`, `volume_id`, and `text: "Removed record <id>."` followed by `--reason` when given. The record's title and text never go into the log, because a family record's text is private.
-7. Sync (with the reasoner, as `correct-event` does) and print JSON: `id`, `volume_id`, `removed_events`, `detached_events`, `removed_relationships`, `detached_relationships`, `removed_links`, `cleared_name_variants`, `removed_exceptions`, `deleted_media`, `log_id`, `orphaned_persons` (people left with no events and no relationships; they are listed, never deleted) and `warnings`.
+7. Sync (with the reasoner, as `correct-event` does) and print JSON: `id`, `volume_id`, `removed_events`, `detached_events`, `removed_relationships`, `detached_relationships`, `removed_links`, `cleared_name_variants`, `removed_exceptions` (exceptions citing the record, then exceptions on removed events), `detached_branches`, `deleted_media`, `log_id`, `orphaned_persons` (people left with no events and no relationships; they are listed, never deleted) and `warnings`.
 
 `--dry-run` runs steps 1 to 3, prints the same JSON with `"dry_run": true` and writes nothing, the way `person merge --dry-run` works.
 
@@ -57,7 +59,7 @@ Sync already reloads a changed file by deleting every row whose `source_file` is
 
 | Thing | Create | View | Edit | Remove | Notes |
 |---|---|---|---|---|---|
-| Record | `record apply` | `report record` | `record apply` again, `record boxes`, `record media` | `record remove` (this change) | Blocks while events, relationships, links, name variants or exceptions point at it; `--cascade` removes or detaches them. Persons are never deleted. Undo is Git, for what was committed. |
+| Record | `record apply` | `report record` | `record apply` again, `record boxes`, `record media` | `record remove` (this change) | Blocks while events, relationships, links, name variants, exceptions or branches point at it; `--cascade` removes or detaches them. Persons are never deleted. Undo is Git, for what was committed. |
 | Volume | `registry upsert volumes` | `report volume` | `registry upsert volumes` again | `registry remove volumes` (this change) | Blocks while it has records, events or place jurisdictions. No cascade. |
 | Event | `record apply` | `report person` | `person correct-event` | only through `record remove --cascade` | A standalone `event remove` is out of scope. |
 | Person | `record apply` (`new_persons`) | `report person` | `person ...` commands | `person merge` only | Not changed here. `record remove` lists people it leaves without events. |
