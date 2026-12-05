@@ -4,9 +4,11 @@ import os
 import re
 
 from .db import sync_db
+from .ontology import load_ontology
 from .writer import _normalize_date_field
 from .write_checks import check_changes, refresh_reasoner
 from .storage import CanonicalStore, read_json, workspace_lock, write_json_atomic
+
 
 
 def _sync_result(root, db_path, reasoner=False):
@@ -138,8 +140,18 @@ def add_name_variant(root, person_id, name, record_id=None, db_path=None):
 
 
 def correct_person_event(root, person_id, event_id, changes, db_path=None):
-    if not isinstance(changes, dict) or not changes or set(changes) - {"date", "place_id"}:
-        raise ValueError("Expected date and/or place_id")
+    allowed = ("date", "place_id", "status", "conflict_note", "detail")
+    if not isinstance(changes, dict) or not changes or set(changes) - set(allowed):
+        extra = sorted(set(changes) - set(allowed)) if isinstance(changes, dict) else []
+        raise ValueError("Expected an object with " + ", ".join(allowed)
+                         + (f"; cannot change {', '.join(extra)} here. Use `record apply` with the full record "
+                            "bundle for participants, evidence or other fields." if extra else ""))
+    statuses = load_ontology().core["event_statuses"]
+    if "status" in changes and changes["status"] not in statuses:
+        raise ValueError(f"Unknown status {changes['status']!r}; use one of: {', '.join(statuses)}")
+    for key in ("conflict_note", "detail"):
+        if key in changes and changes[key] is not None and not isinstance(changes[key], str):
+            raise ValueError(f"{key} must be text, or null to remove it")
     store = CanonicalStore(root)
     with workspace_lock(root):
         if person_id not in read_json(store.person_shard_path(person_id), {}):
@@ -158,6 +170,14 @@ def correct_person_event(root, person_id, event_id, changes, db_path=None):
                     ev["date"] = date
                 if "place_id" in changes:
                     ev["place_id"] = place
+                if "status" in changes:
+                    ev["status"] = changes["status"]
+                for key in ("conflict_note", "detail"):
+                    if key in changes:
+                        if changes[key] is None:
+                            ev.pop(key, None)
+                        else:
+                            ev[key] = changes[key]
                 check_changes(root, {path: events})
                 write_json_atomic(path, events)
                 return dict({"id": event_id}, **_sync_result(root, db_path, reasoner=True))
