@@ -17,8 +17,8 @@ Rules (per site, shared by all processes and projects on the machine, since they
   - requests (pages, searches, API) at most 1 per 2 s (ZA Opava and digi.nacr.cz 1 per 4 s, Porta fontium 1 per 10 s,
     images included), images and tiles at most 10 per s;
     the brake limits the rate, not concurrency (parallel tile download threads are fine),
-  - after a 429/503 response (403 too for a request), after a "blocked" page, or after 3 failed connections in a row,
-    the site is stopped for all processes and the tool exits at once (code 3). Nothing is retried, nothing is worked
+  - after a 429/503 response (or a 403 on a request, not on an image), after a "blocked" page, or after 3 failed
+    connections in a row, the site is stopped for all processes and the tool exits at once (code 3). Nothing is retried, nothing is worked
     around. A stop lasts 30 minutes, 2 hours on the second refusal from a site within 24 h, 8 hours on the third and later.
   - curl, python and bash started from Python (subprocess) also go through the brake.
   - MZA Brno (mza.cz) does not allow scripts. A script may only search for books (.../actapublica/matrika/hledani...,
@@ -28,8 +28,9 @@ Rules (per site, shared by all processes and projects on the machine, since they
   - SOA Praha (soapraha.cz, eBadatelna) has banned the tool since 2 Nov 2026 (robots.txt): nothing by script, browser only.
   - ZA Opava (archives.cz) has refused scripts since 11/2026 (robots.txt, images 403/404): nothing by script, browser only.
   - Italy (12/2026): the Antenati portal, BeWeb and FamilySearch return 403 to scripts even for robots.txt, so browser only;
-    AS Torino only for the /fondi inventories. The archivinazionali catalogue and the Antenati IIIF manifests and scans
-    (dam-/iiif-antenati) work by script: 1 request per 3 s, scans 1 per s.
+    AS Torino is browser only for the /fondi inventories, the rest of its site works by script. The archivinazionali
+    catalogue and the Antenati IIIF manifests and scans (dam-/iiif-antenati) work by script: 1 request per 3 s,
+    scans 1 per s.
 localhost, your own site (Netlify, Cloudflare), GitHub and npm are not braked. The brake does not apply in a browser
 (Playwright, Claude in Chrome); there, wait at least 5-10 s between pages, send no concurrent requests and do not loop
 over whole volumes (SKILL.md, the section on being gentle with archives).

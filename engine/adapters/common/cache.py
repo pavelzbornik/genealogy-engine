@@ -251,7 +251,7 @@ AHMP_WEB = "digi-images.ahmp.cz"
 
 
 def z_prohlizece(adresa):
-    """(cache key, site) for a scan address from the viewer (eBadatelna, FamilySearch), otherwise None."""
+    """(cache key, site) for a scan address from the viewer (eBadatelna, FamilySearch, ZA Opava, AHMP), otherwise None."""
     m = EBAD.search(adresa or "")
     if m:
         return klic_ebadatelna(*m.groups()), EBAD_WEB
