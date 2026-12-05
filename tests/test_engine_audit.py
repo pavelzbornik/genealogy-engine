@@ -282,3 +282,23 @@ def test_address_slug_matches_the_web():
     assert address_slug("addr_le_touvet_la_frette", {}) == "le_touvet_la-frette"
     assert address_slug("addr_lyon", None) == "lyon"
     assert address_slug("addr_x_y", {"slug": "maison-y"}) == "maison-y"
+
+
+def test_web_check_quotes_non_ascii_links(capsys):
+    quoted = "/parent/ad38_fran%C3%A7ois_bourne/"
+    site = _html_handler({
+        "/": "<a href='/parent/ad38_françois_bourne/'>F</a><a href='/parent/caf%C3%A9/'>C</a>".encode("utf-8"),
+        quoted: b"<h1>F</h1>",
+        "/parent/caf%C3%A9/": b"<h1>C</h1>",
+    })
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), site)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        rc = main(["web-check", f"http://127.0.0.1:{srv.server_port}/", "--json"])
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["broken"] == []
+        assert rc == 0
+        # An already quoted link is not quoted twice.
+        assert sorted(payload["visited_paths"]) == ["/", quoted, "/parent/caf%C3%A9/"]
+    finally:
+        srv.shutdown()
