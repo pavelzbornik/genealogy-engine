@@ -114,8 +114,8 @@ def test_update_json_still_accepts_the_czech_serializuj_keyword(tmp_path):
 def test_fary_save_writes_through_zamek(tmp_path, monkeypatch):
     import engine.adapters.cz  # noqa: F401  (puts cz/ on sys.path)
     fary = importlib.import_module("fary")
-    monkeypatch.setattr(fary, "SOUBOR", str(tmp_path / "fary.json"))
-    fary.uloz({"Vinice": {"fara": "Hořice"}})
+    monkeypatch.setattr(fary, "DATA_FILE", str(tmp_path / "fary.json"))
+    fary.save_parishes({"Vinice": {"fara": "Hořice"}})
     assert '"fara": "Hořice"' in (tmp_path / "fary.json").read_text(encoding="utf-8")
 
 
