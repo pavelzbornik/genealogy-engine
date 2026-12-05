@@ -146,7 +146,7 @@ def correct_person_event(root, person_id, event_id, changes, db_path=None):
         raise ValueError("Expected an object with " + ", ".join(allowed)
                          + (f"; cannot change {', '.join(extra)} here. Use `record apply` with the full record "
                             "bundle for participants, evidence or other fields." if extra else ""))
-    statuses = load_ontology().core.get("event_statuses") or ["accepted", "disputed", "superseded"]
+    statuses = load_ontology().core["event_statuses"]
     if "status" in changes and changes["status"] not in statuses:
         raise ValueError(f"Unknown status {changes['status']!r}; use one of: {', '.join(statuses)}")
     for key in ("conflict_note", "detail"):

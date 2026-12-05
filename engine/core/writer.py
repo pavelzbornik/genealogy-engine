@@ -6,7 +6,6 @@ and 3-tier ontology validation (hard blocks accepted, soft requires exception, i
 from __future__ import annotations
 
 import datetime
-import difflib
 import glob
 import json
 import os
@@ -525,9 +524,10 @@ def append_search_log(root: str, entry: Dict[str, Any], db_path: Optional[str] =
             for person in persons:
                 if not con.execute('SELECT 1 FROM persons WHERE id=?', (person.get('id'),)).fetchone():
                     pid = str(person.get('id'))
-                    suffix = pid.rsplit(":", 1)[1] if ":" in pid else ""
-                    near = difflib.get_close_matches(suffix.lower(), ("searched", "mentioned"), n=1, cutoff=0.6)
-                    hint = " The text after ':' must be ':searched' or ':mentioned'." if near else ""
+                    base = pid.rsplit(":", 1)[0] if ":" in pid else ""
+                    known = base and con.execute('SELECT 1 FROM persons WHERE id=?', (base,)).fetchone()
+                    hint = (f" {base} is a person; the text after ':' must be ':searched' or ':mentioned'."
+                            if known else "")
                     raise ValueError('unknown person ID: ' + pid + hint)
             if con.execute('SELECT 1 FROM search_log WHERE id=?', (row['id'],)).fetchone():
                 raise ValueError('log ID already exists: ' + str(row['id']))

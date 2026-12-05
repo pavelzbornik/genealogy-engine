@@ -162,12 +162,20 @@ def test_full_reapply_still_works(tmp_path):
     assert _reapply(root)["record_id"] == "rec_b"
 
 
-def test_correct_event_accepts_ontology_statuses(tmp_path, monkeypatch):
+def test_correct_event_reads_statuses_from_the_ontology(tmp_path, monkeypatch):
     from engine.core import edits
     root = _workspace(tmp_path)
     _seed_record(root)
-    with pytest.raises(ValueError, match="accepted, disputed, superseded"):
-        correct_person_event(root, "I1", "ev_b", {"status": "nope"})
+    real = edits.load_ontology
+
+    def with_extra(*a, **k):
+        ont = real(*a, **k)
+        ont.core = dict(ont.core, event_statuses=list(ont.core["event_statuses"]) + ["provisional"])
+        return ont
+
+    monkeypatch.setattr(edits, "load_ontology", with_extra)
+    correct_person_event(root, "I1", "ev_b", {"status": "provisional"})
+    assert _event(root, "ev_b")["status"] == "provisional"
 
 
 def test_colon_in_real_id_gets_no_role_hint(tmp_path):
@@ -175,4 +183,12 @@ def test_colon_in_real_id_gets_no_role_hint(tmp_path):
     with pytest.raises(ValueError) as exc:
         append_search_log(root, {"text": "x", "outcome": "found",
                                  "persons": [{"id": "fs:ABCD-123", "role": "searched", "how": "id"}]})
+    assert "':searched'" not in str(exc.value)
+
+
+def test_role_hint_only_when_the_base_id_is_a_person(tmp_path):
+    root = _workspace(tmp_path)
+    with pytest.raises(ValueError) as exc:
+        append_search_log(root, {"text": "x", "outcome": "found",
+                                 "persons": [{"id": "geneanet:searcher", "role": "searched", "how": "id"}]})
     assert "':searched'" not in str(exc.value)
