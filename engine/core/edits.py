@@ -1,13 +1,15 @@
 """Locked edits to canonical registries and existing records."""
+import datetime
 import glob
 import os
 import re
+import subprocess
 
 from .db import sync_db
 from .ontology import load_ontology
 from .writer import _normalize_date_field
 from .write_checks import check_changes, refresh_reasoner
-from .storage import CanonicalStore, read_json, workspace_lock, write_json_atomic
+from .storage import CanonicalStore, append_jsonl, read_json, workspace_lock, write_json_atomic
 
 
 
@@ -260,3 +262,219 @@ def remove_event_evidence(root, person_id, event_id, record_id, db_path=None):
         check_changes(root, {path: events})
         write_json_atomic(path, events)
         return dict({"id": event_id, "removed": record_id}, **_sync_result(root, db_path, reasoner=True))
+
+
+# Shard folders where a file left with no entries is deleted instead of kept as "{}".
+_SHARD_DIRS = ("records", "events", "relationships", "persons")
+
+
+def _cites(item, record_id):
+    return isinstance(item, dict) and item.get("record_id") == record_id
+
+
+def _write_changes(store, changes):
+    """Write changed canonical files; delete a shard left empty so Git shows the file gone."""
+    for path, data in changes.items():
+        rel = os.path.relpath(path, store.data_dir).replace("\\", "/")
+        if data == {} and rel.split("/")[0] in _SHARD_DIRS:
+            if os.path.isfile(path):
+                os.remove(path)
+        else:
+            write_json_atomic(path, data)
+
+
+def _append_removal_log(store, text, volume_id, record_ids=None):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    row = {"id": f"log_{now.strftime('%Y%m%dT%H%M%S%f')}", "date": datetime.date.today().isoformat(),
+           "kind": "removal", "persons": [], "outcome": "unspecified", "volume_id": volume_id, "text": text}
+    if record_ids:
+        row["record_ids"] = record_ids
+    append_jsonl(store.log_month_path(row["date"][:7]), row)
+    return row["id"]
+
+
+def _committed(root, rel):
+    """True when Git tracks the file and its committed copy matches, so deleting it can be undone."""
+    try:
+        for args in (["ls-files", "--error-unmatch", "--", rel], ["diff", "--quiet", "HEAD", "--", rel]):
+            if subprocess.run(["git", "-C", root] + args, capture_output=True).returncode != 0:
+                return False
+    except OSError:
+        return False
+    return True
+
+
+def _removal_text(kind, entity_id, reason):
+    reason = (reason or "").strip()
+    return f"Removed {kind} {entity_id}." + (f" {reason}" if reason else "")
+
+
+def _detach(shards, record_id, label, blockers, removed, detached):
+    """Remove items whose only evidence is the record and strip it from the others. Returns changed paths."""
+    changed = set()
+    for path, items in shards.items():
+        for item_id in sorted(items):
+            evidence = items[item_id].get("evidence") or []
+            if not any(_cites(src, record_id) for src in evidence):
+                continue
+            rest = [src for src in evidence if not _cites(src, record_id)]
+            if rest:
+                items[item_id]["evidence"] = rest
+                detached.append(item_id)
+                blockers.append(f"{label} {item_id} cites it")
+            else:
+                del items[item_id]
+                removed.append(item_id)
+                blockers.append(f"{label} {item_id} cites it (its only evidence)")
+            changed.add(path)
+    return changed
+
+
+def remove_record(root, record_id, cascade=False, keep_media=False, reason=None, dry_run=False, db_path=None):
+    """Remove a record. Referrers block unless `cascade` removes or detaches them; persons are never deleted."""
+    store = CanonicalStore(root)
+    data = store.data_dir
+
+    def shards(pattern):
+        return {path: read_json(path, {}) for path in sorted(glob.glob(os.path.join(data, *pattern.split("/"))))}
+
+    with workspace_lock(root):
+        records = shards("records/*.json")
+        rec_path = next((p for p, items in records.items() if record_id in items), None)
+        if rec_path is None:
+            raise ValueError("Unknown record: " + record_id)
+        volume_id = records[rec_path][record_id].get("volume_id") or ""
+        del records[rec_path][record_id]
+        changes = {rec_path: records[rec_path]}
+        blockers = []
+        res = {"id": record_id, "volume_id": volume_id, "removed_events": [], "detached_events": [],
+               "removed_relationships": [], "detached_relationships": [], "removed_links": [],
+               "cleared_name_variants": [], "removed_exceptions": []}
+
+        events = shards("events/*/*.json")
+        relationships = shards("relationships/*.json")
+        before_people = {p.get("person_id") for items in events.values() for ev in items.values()
+                         for p in ev.get("participants") or []}
+        before_people |= {pid for items in relationships.values() for rel in items.values()
+                          for pid in (rel.get("from_person_id"), rel.get("to_person_id"))}
+        for path in _detach(events, record_id, "event", blockers, res["removed_events"], res["detached_events"]):
+            changes[path] = events[path]
+        for path in _detach(relationships, record_id, "relationship", blockers,
+                            res["removed_relationships"], res["detached_relationships"]):
+            changes[path] = relationships[path]
+
+        links_path = store.legacy_record_links_path()
+        links = read_json(links_path, [])
+        kept_links = [row for row in links if not _cites(row, record_id)]
+        if len(kept_links) != len(links):
+            res["removed_links"] = sorted({row["person_id"] for row in links if _cites(row, record_id)})
+            blockers += [f"legacy link {pid} -> {record_id}" for pid in res["removed_links"]]
+            changes[links_path] = kept_links
+
+        persons = shards("persons/*.json")
+        for path, items in persons.items():
+            for pid in sorted(items):
+                variants = items[pid].get("name_variants")
+                hits = [v for v in variants if _cites(v, record_id)] if isinstance(variants, list) else []
+                for variant in hits:
+                    del variant["record_id"]
+                if hits:
+                    res["cleared_name_variants"].append(pid)
+                    blockers.append(f"name variant of {pid} cites it")
+                    changes[path] = items
+
+        exc_path = store.exceptions_path()
+        exceptions = read_json(exc_path, [])
+        exc_items = list(exceptions.values()) if isinstance(exceptions, dict) else exceptions
+        dropped = [ex for ex in exc_items if _cites(ex, record_id)]
+        if dropped:
+            res["removed_exceptions"] = [ex.get("id") for ex in dropped]
+            blockers += [f"exception {ex.get('id')} names it" for ex in dropped]
+            if isinstance(exceptions, dict):
+                changes[exc_path] = {k: v for k, v in exceptions.items() if not _cites(v, record_id)}
+            else:
+                changes[exc_path] = [ex for ex in exceptions if not _cites(ex, record_id)]
+
+        if blockers and not cascade:
+            raise ValueError(f"Record {record_id} is still referenced:\n"
+                             + "\n".join("  - " + b for b in blockers)
+                             + "\nRerun with --cascade to remove or detach them (add --dry-run to see the plan first).")
+
+        after_people = {p.get("person_id") for items in events.values() for ev in items.values()
+                        for p in ev.get("participants") or []}
+        after_people |= {pid for items in relationships.values() for rel in items.values()
+                         for pid in (rel.get("from_person_id"), rel.get("to_person_id"))}
+        res["orphaned_persons"] = sorted(p for p in before_people - after_people if p)
+
+        link_re = re.compile("/" + re.escape(record_id) + r"(?![\w-])")
+        warnings = []
+        for rel, abs_path, kind in store.iter_canonical_files():
+            if kind == "story":
+                with open(abs_path, encoding="utf-8-sig") as f:
+                    if link_re.search(f.read()):
+                        warnings.append(f"{rel} links to record {record_id}")
+        for items in persons.values():
+            for pid in sorted(items):
+                if link_re.search(str(items[pid].get("notes") or "")):
+                    warnings.append(f"notes of person {pid} link to record {record_id}")
+        res["warnings"] = warnings
+
+        media = [f"{folder}/{record_id}.jpg" for folder in ("zdroje", "vyrezy")
+                 if os.path.isfile(os.path.join(store.root, folder, record_id + ".jpg"))]
+        res["deleted_media"] = []
+        for rel in ([] if keep_media else media):
+            if _committed(store.root, rel):
+                res["deleted_media"].append(rel)
+            else:
+                # Git cannot bring back a scan that was never committed, so it stays.
+                warnings.append(f"{rel} kept: Git could not confirm it is committed, so deleting it might not be undone. "
+                                "Delete it by hand if it is not needed, before another record reuses the id.")
+
+        check_changes(root, changes, db_path=db_path)
+        if dry_run:
+            return dict(res, dry_run=True, log_id=None)
+
+        _write_changes(store, changes)
+        res["log_id"] = _append_removal_log(store, _removal_text("record", record_id, reason), volume_id,
+                                            record_ids=[record_id])
+        for rel in list(res["deleted_media"]):
+            try:
+                os.remove(os.path.join(store.root, *rel.split("/")))
+            except OSError as exc:
+                res["deleted_media"].remove(rel)
+                warnings.append(f"{rel} could not be deleted: {exc}")
+        return dict(res, **_sync_result(root, db_path, reasoner=True))
+
+
+def remove_volume(root, volume_id, reason=None, dry_run=False, db_path=None):
+    """Remove an empty volume. Records, events with its volume_id and place jurisdictions that list it block."""
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        volumes = read_json(store.volumes_path(), {})
+        if volume_id not in volumes:
+            raise ValueError("Unknown volume: " + volume_id)
+        records = sorted(rid for path in glob.glob(os.path.join(store.data_dir, "records", "*.json"))
+                         for rid, rec in read_json(path, {}).items()
+                         if rec.get("volume_id") == volume_id or path == store.record_shard_path(volume_id))
+        blockers = []
+        if records:
+            shown = ", ".join(records[:10]) + (", ..." if len(records) > 10 else "")
+            blockers.append(f"{len(records)} record{'s' if len(records) != 1 else ''}: {shown}. "
+                            "Remove them first with record remove.")
+        for path in sorted(glob.glob(os.path.join(store.data_dir, "events", "*", "*.json"))):
+            blockers += [f"event {eid} has this volume_id" for eid, ev in sorted(read_json(path, {}).items())
+                         if ev.get("volume_id") == volume_id]
+        for pid, place in sorted(read_json(store.places_path(), {}).items()):
+            if any(volume_id in (jur.get("volume_ids") or []) for jur in place.get("jurisdictions") or []):
+                blockers.append(f"place {pid} lists it in a jurisdiction")
+        if blockers:
+            raise ValueError(f"Volume {volume_id} is still in use:\n" + "\n".join("  - " + b for b in blockers))
+        if dry_run:
+            return {"id": volume_id, "dry_run": True, "log_id": None}
+        del volumes[volume_id]
+        write_json_atomic(store.volumes_path(), volumes)
+        shard = store.record_shard_path(volume_id)
+        if os.path.isfile(shard):
+            os.remove(shard)
+        log_id = _append_removal_log(store, _removal_text("volume", volume_id, reason), volume_id)
+        return dict({"id": volume_id, "log_id": log_id}, **_sync_result(root, db_path))

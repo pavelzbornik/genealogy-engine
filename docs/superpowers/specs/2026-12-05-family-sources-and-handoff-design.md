@@ -38,8 +38,8 @@ A family record's text and media never reach the website, unless its volume sets
 ### Lifecycle
 | Thing | Create | View | Edit | Remove | Notes |
 |---|---|---|---|---|---|
-| Family volume | `registry upsert volumes` | `report volume` | `registry upsert volumes` again | no | The registry has no delete for any volume today. Not added here; proposed as a follow-up. |
-| Family record | `record apply` | `report record` (with the private text) | `record apply` again (the existing guard stops a bundle from erasing fields) | no | The engine has no delete for any record. This change doesn't add a create path, so the missing remove goes to a follow-up instead of being built here. |
+| Family volume | `registry upsert volumes` | `report volume` | `registry upsert volumes` again | `registry remove volumes` | Not built here. Added later by `2026-12-06-record-volume-remove-design.md`. |
+| Family record | `record apply` | `report record` (with the private text) | `record apply` again (the existing guard stops a bundle from erasing fields) | `record remove` | Not built here. Added later by `2026-12-06-record-volume-remove-design.md`. |
 
 ## Session handoff
 
@@ -58,7 +58,7 @@ At session start, `genealogy-core` runs `report handoff` in place of `research s
 
 ## Out of scope
 - Moving the content of an existing `udaje_od_rodiny.md` or `STAV.md` into the new form. That's a task in each family workspace, done after this merges.
-- Record and volume removal (see Lifecycle).
+- Record and volume removal (see Lifecycle; added by `2026-12-06-record-volume-remove-design.md`).
 - Web design changes beyond hiding the text.
 
 ## Done when
