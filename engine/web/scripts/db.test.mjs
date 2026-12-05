@@ -223,8 +223,8 @@ test('a person profile separates own events from events the person is only linke
   );
   // The groom's trade on his marriage is not the father's trade.
   assert.deepEqual(prof.occupations, []);
-  // Places the person was alive at (own events, witness) but not a posthumous mention as father.
-  assert.deepEqual(prof.mapPoints.map((p) => [p.name, p.years]), [['Le Touvet', [1696, 1753]], ['La Terrasse', [1739]]]);
+  // Map pins come from the same own events as the life line: no witness stay, no posthumous mention.
+  assert.deepEqual(prof.mapPoints.map((p) => [p.name, p.years]), [['Le Touvet', [1696, 1753]]]);
 
   // A marriage with the groom's father linked still dates the couple in the family tree.
   const graph = buildFullFamilyGraph(dbPath);

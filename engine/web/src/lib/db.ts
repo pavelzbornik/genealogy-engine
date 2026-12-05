@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getDictionary } from '../i18n/index.ts';
-import { isOwnRole, placesPerson, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
+import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 
 export interface ProjectConfig {
   schema_version: number;
@@ -612,10 +612,10 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       full: fs.existsSync(path.join(mediaRoot, 'zdroje', `${d.id}.jpg`)) ? `/zdroje/${d.id}.jpg` : `/img/${d.id}.jpg`,
     }));
 
-    // Map points derived from accepted geocoded events the person was alive at
+    // Map points from the same own accepted events as the life line, so pins and line match
     const mapPointMap = new Map<string, { place_id: string; name: string; lat: number; lon: number; years: number[]; url: string }>();
-    for (const ev of allEvents) {
-      if (ev.status === 'accepted' && placesPerson(ev.role) && ev.place_id && ev.place_lat != null && ev.place_lon != null) {
+    for (const ev of events) {
+      if (ev.status === 'accepted' && ev.place_id && ev.place_lat != null && ev.place_lon != null) {
         let pt = mapPointMap.get(ev.place_id);
         if (!pt) {
           pt = {
