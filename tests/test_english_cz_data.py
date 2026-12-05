@@ -21,7 +21,7 @@ PORTAL = {"obec": "Vinice", "portal": "SOA Třeboň", "id_mista": 7, "nazev_port
 
 
 @pytest.fixture
-def fary(monkeypatch):
+def fary():
     return importlib.import_module("fary")
 
 
@@ -29,15 +29,27 @@ def use_file(fary, monkeypatch, path):
     monkeypatch.setattr(fary, "DATA_FILE", str(path))
 
 
-def test_a_new_workspace_writes_data_parishes_json(fary, tmp_path):
-    (tmp_path / "data").mkdir()
+def test_an_english_workspace_writes_data_parishes_json(fary, tmp_path):
+    (tmp_path / "project.json").write_text('{"layout": "english"}', encoding="utf-8")
     assert fary.parishes_file(str(tmp_path)) == str(tmp_path / "data" / "parishes.json")
 
 
-def test_an_unmigrated_workspace_keeps_data_fary_json(fary, tmp_path):
-    (tmp_path / "data").mkdir()
-    (tmp_path / "data" / "fary.json").write_text("{}", encoding="utf-8")
+def test_a_workspace_made_before_the_english_names_keeps_data_fary_json(fary, tmp_path):
+    (tmp_path / "project.json").write_text("{}", encoding="utf-8")   # no data file yet: still the Czech one
     assert fary.parishes_file(str(tmp_path)) == str(tmp_path / "data" / "fary.json")
+
+
+@pytest.mark.parametrize("layout_json", [None, "{}", '{"layout": "english"}'])
+def test_fary_and_coverage_pick_the_same_file_when_both_exist(fary, tmp_path, layout_json):
+    from engine.core import coverage
+    (tmp_path / "data").mkdir()
+    if layout_json is not None:
+        (tmp_path / "project.json").write_text(layout_json, encoding="utf-8")
+    (tmp_path / "data" / "fary.json").write_text(json.dumps({"Vinice": {"fara": "From fary"}}), encoding="utf-8")
+    (tmp_path / "data" / "parishes.json").write_text(json.dumps({"Vinice": {"parish": "From parishes"}}), encoding="utf-8")
+    chosen = fary.parishes_file(str(tmp_path))
+    expected = "From parishes" if chosen.endswith("parishes.json") else "From fary"
+    assert coverage.load_parishes(str(tmp_path))["Vinice"]["parish"] == expected
 
 
 def test_parse_portal_writes_english_keys_for_parishes_json(fary, monkeypatch, tmp_path):
@@ -73,34 +85,56 @@ def test_the_book_line_reads_either_format(fary, monkeypatch, tmp_path, data_fil
     assert fary._line(rec[fary._key("books")][0]).startswith("  Hořice 1: ")
 
 
-@pytest.mark.parametrize("name,key", [("parishes.json", "parish"), ("fary.json", "fara")])
-def test_coverage_reads_either_parish_file(tmp_path, name, key):
+@pytest.mark.parametrize("name,key,layout_json", [("parishes.json", "parish", '{"layout": "english"}'),
+                                                  ("fary.json", "fara", "{}")])
+def test_coverage_reads_the_workspaces_parish_file(tmp_path, name, key, layout_json):
     from engine.core import coverage
+    (tmp_path / "project.json").write_text(layout_json, encoding="utf-8")
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / name).write_text(json.dumps({"Vinice": {key: "Hořice"}}), encoding="utf-8")
-    assert coverage.load_parishes(str(tmp_path)) == {"Vinice": {"parish": "Hořice"}}
+    assert coverage.load_parishes(str(tmp_path))["Vinice"]["parish"] == "Hořice"
 
 
-def test_volume_scan_counts_are_stored_as_scans(tmp_path):
+@pytest.mark.parametrize("layout_json,key", [('{"layout": "english"}', "scans"), ("{}", "snimku")])
+def test_volume_scan_counts_follow_the_workspace_layout(tmp_path, layout_json, key):
     from engine.core import ref_data
-    seen = {}
-    real = ref_data.upsert_registry
-    ref_data.upsert_registry = lambda root, kind, vid, entry, db_path=None: seen.update(entry)
-    try:
-        ref_data.upsert_volume_engine(str(tmp_path), "v1", {"svazek": "Book 1", "snimku": 120, "archiv": "SOA"})
-    finally:
-        ref_data.upsert_registry = real
-    assert seen == {"title": "Book 1", "scans": 120, "archive": "SOA"}
+    from engine.core.storage import read_json
+    (tmp_path / "project.json").write_text(layout_json, encoding="utf-8")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "volumes.json").write_text("{}", encoding="utf-8")
+    for n in (1, 2):   # the second write must not switch keys once the lock has made the work folder
+        ref_data.upsert_volume_engine(str(tmp_path), f"v{n}", {"svazek": f"Book {n}", "snimku": 120})
+    volumes = read_json(str(tmp_path / "data" / "volumes.json"), {})
+    assert [sorted(v) for v in volumes.values()] == [sorted(["id", "title", key])] * 2
 
 
-def test_an_unmigrated_workspace_keeps_storing_snimku(tmp_path):
-    from engine.core import ref_data
-    (tmp_path / "pracovni").mkdir()
-    seen = {}
-    real = ref_data.upsert_registry
-    ref_data.upsert_registry = lambda root, kind, vid, entry, db_path=None: seen.update(entry)
-    try:
-        ref_data.upsert_volume_engine(str(tmp_path), "v1", {"svazek": "Book 1", "snimku": 120})
-    finally:
-        ref_data.upsert_registry = real
-    assert seen == {"title": "Book 1", "snimku": 120}
+def write_parishes(fary, monkeypatch, tmp_path, english):
+    (tmp_path / "data").mkdir(exist_ok=True)
+    monkeypatch.setattr(fary, "DATA_FILE", str(tmp_path / "data" / ("parishes.json" if english else "fary.json")))
+    rec = fary.parse_portal(PORTAL, found_on="2026-12-05")
+    with open(fary.DATA_FILE, "w", encoding="utf-8") as f:
+        json.dump({"Vinice": rec}, f, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("english", [True, False])
+@pytest.mark.parametrize("kind", ["B", "N", "b"])
+def test_cli_lists_books_with_either_code_alphabet(fary, monkeypatch, tmp_path, capsys, english, kind):
+    write_parishes(fary, monkeypatch, tmp_path, english)
+    assert fary.main(["Vinice", "1710", kind]) == 0
+    assert "Hořice 1:" in capsys.readouterr().out
+
+
+def test_cli_rejects_an_unknown_record_type_code(fary, monkeypatch, tmp_path):
+    write_parishes(fary, monkeypatch, tmp_path, True)
+    with pytest.raises(SystemExit) as exc:
+        fary.main(["Vinice", "1710", "X"])
+    assert "B, M, D" in str(exc.value)
+
+
+def test_cli_save_writes_english_records_into_parishes_json(fary, monkeypatch, tmp_path):
+    (tmp_path / "data").mkdir()
+    monkeypatch.setattr(fary, "DATA_FILE", str(tmp_path / "data" / "parishes.json"))
+    (tmp_path / "portal.json").write_text(json.dumps(PORTAL, ensure_ascii=False), encoding="utf-8")
+    assert fary.main(["save", str(tmp_path / "portal.json")]) == 0
+    saved = json.loads((tmp_path / "data" / "parishes.json").read_text(encoding="utf-8"))
+    assert saved["Vinice"]["parish"] == "Hořice" and "fara" not in saved["Vinice"]

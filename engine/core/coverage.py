@@ -13,7 +13,7 @@ import sqlite3
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Set
 from .side_records import record_of
-from .layout import folder as layout_folder
+from .layout import folder as layout_folder, is_unmigrated
 import re
 import unicodedata
 from collections import deque
@@ -57,15 +57,16 @@ def _vzdalenost(people):
 
 
 def load_parishes(root):
-    """Village -> parish record from data/parishes.json, or data/fary.json in a workspace not yet migrated
-    (its Czech record keys come back in English)."""
-    keys = {"fara": "parish", "id_mista": "place_id", "nazev_portal": "portal_name", "zjisteno": "found_on", "knihy": "books"}
-    for name in ("parishes.json", "fary.json"):
+    """Village -> parish record from the workspace's parish file: data/fary.json while it uses the Czech names,
+    data/parishes.json in an English one (the same choice as cz/fary.py), else the other one if only it exists.
+    Only the parish name is read here, so only that key is given its English name (fara -> parish)."""
+    names = ("fary.json", "parishes.json") if is_unmigrated(root) else ("parishes.json", "fary.json")
+    for name in names:
         path = os.path.join(root, "data", name)
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
-            return {village: {keys.get(k, k): v for k, v in rec.items()} for village, rec in data.items()}
+            return {village: {("parish" if k == "fara" else k): v for k, v in rec.items()} for village, rec in data.items()}
     return {}
 
 

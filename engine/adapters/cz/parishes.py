@@ -39,9 +39,20 @@ for _s in (sys.stdout, sys.stderr):
 
 
 def parishes_file(root):
-    """data/fary.json while it exists (a workspace not yet migrated, Czech keys), else data/parishes.json."""
-    old = os.path.join(root, "data", "fary.json")
-    return old if os.path.exists(old) else os.path.join(root, "data", "parishes.json")
+    """data/fary.json (Czech keys, N/O/Z) in a workspace that still uses the Czech names, data/parishes.json in an
+    English one. engine/core/layout.py decides from project.json; without the engine package, project.json is read
+    here with the same rule."""
+    try:
+        from engine.core.layout import is_unmigrated
+        czech = is_unmigrated(root)
+    except ImportError:
+        try:
+            with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
+                project = json.load(f)
+            czech = not (isinstance(project, dict) and project.get("layout") == "english")
+        except (OSError, ValueError):
+            czech = os.path.exists(os.path.join(root, "data", "fary.json"))
+    return os.path.join(root, "data", "fary.json" if czech else "parishes.json")
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -232,7 +243,9 @@ def main(a):
         return 2
     z = parishes[village]
     year = int(a[1]) if len(a) > 1 else None
-    kind = a[2] if len(a) > 2 else None
+    kind = a[2].upper() if len(a) > 2 else None
+    if kind is not None and kind not in "BMDNOZ":
+        sys.exit("the record type must be B, M, D (birth, marriage, death; or the Czech N, O, Z)")
     print(f"{village}: parish {_get(z, 'parish')} ({z['portal']}, place {_get(z, 'place_id')}, found {_get(z, 'found_on')})")
     for k in matching_books(z, year, kind):
         print(_line(k))

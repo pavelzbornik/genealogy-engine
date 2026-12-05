@@ -38,7 +38,7 @@ def test_unknown_name_still_raises_attribute_error(mod):
         getattr(importlib.import_module(mod), "no_such_name")
 
 
-# parishes: the records keep their Czech keys and the N/O/Z codes (data/fary.json is a data contract).
+# parishes: where data/fary.json is in use, records keep their Czech keys and N/O/Z codes (older tools read it).
 
 PORTAL = {
     "obec": "Ves", "portal": "SOA", "id_mista": 7, "nazev_portal": "Ves (okr.)",
