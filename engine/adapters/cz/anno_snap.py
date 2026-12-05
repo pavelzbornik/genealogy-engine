@@ -13,15 +13,15 @@ doc,q,out=sys.argv[1:4]; page=sys.argv[4] if len(sys.argv)>4 else None
 mode=sys.argv[5] if len(sys.argv)>5 else 'ctx'; w=sys.argv[6] if len(sys.argv)>6 else '1400'
 u='https://anno.onb.ac.at/anno-suche/rest/search/snippet?'+urllib.parse.urlencode({'documentId':doc,'query':q})
 d=json.load(urllib.request.urlopen(u,timeout=90))
-stranky=d.get('snippetPages') or []
-if not stranky:   # the query has no match in this issue: a clear message instead of a KeyError
+pages=d.get('snippetPages') or []
+if not pages:   # the query has no match in this issue: a clear message instead of a KeyError
     sys.exit(f'"{q}" was not found in issue {doc} (ANNO returned no page with a match). Check the query '
              '(the exact word form; OCR is often wrong) or the newspaper issue from the anno.py results.')
-vybrane=[sp for sp in stranky if not page or str(sp.get('page'))==page or sp.get('pageLabel')==page]
-if not vybrane:
-    sys.exit(f'The match is only on pages {", ".join(str(sp.get("pageLabel") or sp.get("page")) for sp in stranky)}, '
+selected=[sp for sp in pages if not page or str(sp.get('page'))==page or sp.get('pageLabel')==page]
+if not selected:
+    sys.exit(f'The match is only on pages {", ".join(str(sp.get("pageLabel") or sp.get("page")) for sp in pages)}, '
              f'not on page {page}.')
-for sp in vybrane:
+for sp in selected:
     if not sp.get('snippets'): continue
     s=sp['snippets'][0]; url=s.get('imageURL') or ''
     m=re.search(r'iiif=(/[^/]+/[^/]+)/(\d+),(\d+),(\d+),(\d+)/',url)
@@ -36,6 +36,6 @@ for sp in vybrane:
     open(out,'wb').write(urllib.request.urlopen(url2,timeout=120).read())
     print('saved',out,'page',sp['page'],sp['openURL']); break
 else:
-    misto=f' on page {page}' if page else ''
-    sys.exit(f'ANNO returned no usable crop{misto} for issue {doc} and the query "{q}". '
+    where=f' on page {page}' if page else ''
+    sys.exit(f'ANNO returned no usable crop{where} for issue {doc} and the query "{q}". '
              'Open the page in the browser from the link in the anno.py output.')

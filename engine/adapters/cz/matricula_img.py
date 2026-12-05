@@ -2,7 +2,8 @@
 """Matricula without a browser: list the scans of a book and download a scan.
 
 python -I -X utf8 pracovni/matricula_img.py <book url> info
-python -I -X utf8 pracovni/matricula_img.py <book url> <pg> <out.jpg> [nahled]
+python -I -X utf8 pracovni/matricula_img.py <book url> <pg> <out.jpg> [preview]
+  preview = 1/4 resolution (needs ImageMagick); the Czech alias nahled still works for one release.
   pg = the scan number as in the viewer (?pg=N, from 1). The book page holds a "files" array (base64 image addresses
   on hosted-images.matricula-online.eu), and those can be downloaded directly.
 """
