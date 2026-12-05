@@ -44,9 +44,9 @@ python -I -X utf8 -m engine fr iiif "<manifest_url>" --out pracovni/scans/ad69_l
    ```
 3. When the status says `done`, save the `downloads` list from `preview_status` (each entry has `fileName` and `path`) to a JSON file and copy the batch into the scan folder. Files are matched by name; when a name was downloaded twice, the latest one wins. Nothing is deleted:
    ```bash
-   python -I -X utf8 -m engine fr arko collect pracovni/arko-downloads.json pracovni/scans/<volume> --prefix lt1-b3 --views 97-116
+   python -I -X utf8 -m engine fr arko collect pracovni/arko-downloads.json pracovni/scans/<volume> --prefix lt1-b3 --views 97-116 --status "done 97:1079897 98:…"
    ```
-   The T3 preview browser keeps only its 20 most recent downloads, so a batch holds at most 20 views. Collect each batch before you start the next one; the script refuses to start while a batch is still running. `collect` exits with 1 when a view is `missing`; download it again with a new prefix.
+   The T3 preview browser keeps only its 20 most recent downloads, so a batch holds at most 20 views. Collect each batch before you start the next one; the script refuses to start while a batch is still running. Pass the status line as `--status`: each file must then have the size the server sent, or its view is listed under `size_mismatch` and not copied. `collect` exits with 1 when a view is `missing` or mismatched; download it again with a new prefix. Never number views by download time.
 4. **Volume limits and blocks.** On 5 December 2026 AD38's firewall blocked two threads on the same machine (one IP address): it returned a 403 "Attack detected" page of 654 bytes after about 150 views in 20 minutes per thread, at 3.2–3.5 s spacing. The trigger is volume, not only spacing. `fr arko js` therefore books each batch in the machine-wide `slusne` state and refuses a batch while the portal is stopped, within 10 minutes of the previous batch, or when it would pass 60 views in the last hour, for all threads together. The same pacing applies to every Arkothèque portal, since no other is known to be safer. Download only the views you need.
    When the status line says `BLOCKED` or `ERROR`, or a page shows "Attack detected" / "Your request has been blocked", stop at once and record it, so every process halts; the downloader never saves the block page as a view:
    ```bash

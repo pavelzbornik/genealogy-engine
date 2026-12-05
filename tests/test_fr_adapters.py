@@ -344,3 +344,17 @@ def test_arko_batches_respect_slusne_stop_and_hourly_cap(tmp_path: Path, monkeyp
 
     js = arko.arko_downloader_js("https://x.fr/#/_recherche-api/visionneuse-infos/a/b/c/image/1", [1], "p")
     assert "Attack detected" in js and "654" in js and "BLOCKED" in js and "'ERROR '+m" in js
+
+
+def test_arko_collect_checks_sizes_reported_by_the_server(tmp_path: Path):
+    from engine.adapters.fr.arko import collect_arko_downloads, parse_status_sizes
+
+    (tmp_path / "f1").write_bytes(b"x" * 5)
+    (tmp_path / "f2").write_bytes(b"y" * 7)
+    listing = [{"fileName": "p-vue-1.jpg", "path": str(tmp_path / "f1")},
+               {"fileName": "p-vue-2.jpg", "path": str(tmp_path / "f2")}]
+    sizes = parse_status_sizes("done 1:5 2:9 3:none")
+    assert sizes == {1: 5, 2: 9}
+    res = collect_arko_downloads(listing, tmp_path / "out", "p", [1, 2], expected_sizes=sizes)
+    assert res == {"copied": [1], "missing": [], "size_mismatch": [2]}
+    assert not (tmp_path / "out" / "vue-2.jpg").exists()

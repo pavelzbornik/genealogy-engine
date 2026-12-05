@@ -261,6 +261,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_arko_col.add_argument("dest")
     p_arko_col.add_argument("--prefix", required=True)
     p_arko_col.add_argument("--views", required=True, help="The views of the batch, e.g. 97-116")
+    p_arko_col.add_argument("--status", default=None, help="Status line from status-js; each file must match the size the server sent")
     p_fr_ged = fr_sub.add_parser("geneanet-diff", help="Safely diff a local Geneanet GEDCOM export against engine.sqlite")
     p_fr_ged.add_argument("gedcom_path")
     p_fr_ged.add_argument("--surname", default=None)
@@ -716,9 +717,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     listing = json.loads(raw)
                     if isinstance(listing, dict):
                         listing = listing.get("downloads", [])
-                    res = arko.collect_arko_downloads(listing, args.dest, args.prefix, arko.parse_view_ranges(args.views))
+                    sizes = arko.parse_status_sizes(args.status) if args.status else None
+                    res = arko.collect_arko_downloads(listing, args.dest, args.prefix, arko.parse_view_ranges(args.views),
+                                                      expected_sizes=sizes)
                     print(json.dumps(res))
-                    if res["missing"]:
+                    if res["missing"] or res.get("size_mismatch"):
                         return 1
             except ValueError as exc:
                 print(str(exc), file=sys.stderr)

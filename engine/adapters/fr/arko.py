@@ -150,14 +150,27 @@ def stop_portal(host: str, reason: str) -> None:
     slusne.zastav(host, reason)
 
 
+def parse_status_sizes(status: str) -> Dict[int, int]:
+    """Read the "view:size" pairs from a status line ("done 97:1079897 98:none …")."""
+    sizes = {}
+    for token in status.split():
+        view, sep, size = token.partition(":")
+        if sep and view.isdigit() and size.isdigit():
+            sizes[int(view)] = int(size)
+    return sizes
+
+
 def collect_arko_downloads(
-    downloads: Sequence[Dict[str, Any]], dest: Union[str, Path], prefix: str, views: Iterable[int]
+    downloads: Sequence[Dict[str, Any]], dest: Union[str, Path], prefix: str, views: Iterable[int],
+    expected_sizes: Optional[Dict[int, int]] = None,
 ) -> Dict[str, List[int]]:
     """Copy `<prefix>-vue-N.jpg` downloads into `dest/vue-N.jpg` for the wanted views.
 
     `downloads` is the browser's download list: dicts with `fileName`, `path` and
     optionally `completedAt`. When a name appears more than once, the latest download
     wins. Nothing is deleted. Views without a matching, existing file are `missing`.
+    With `expected_sizes` (from the status line, i.e. the bytes the server sent), a file
+    of another size is not copied and its view is listed under `size_mismatch`.
     """
     name_re = re.compile(re.escape(prefix) + r"-vue-(\d+)\.jpg")
     candidates: Dict[int, List[Dict[str, Any]]] = {}
@@ -173,14 +186,20 @@ def collect_arko_downloads(
         else:
             latest[view] = items[-1]
     out = Path(dest)
-    copied, missing = [], []
+    copied, missing, mismatch = [], [], []
     for view in views:
         item = latest.get(view)
         src = Path(str(item["path"])) if item else None
         if src is None or not src.is_file():
             missing.append(view)
             continue
+        if expected_sizes is not None and src.stat().st_size != expected_sizes.get(view):
+            mismatch.append(view)
+            continue
         out.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, out / f"vue-{view}.jpg")
         copied.append(view)
-    return {"copied": copied, "missing": missing}
+    res: Dict[str, List[int]] = {"copied": copied, "missing": missing}
+    if expected_sizes is not None:
+        res["size_mismatch"] = mismatch
+    return res
