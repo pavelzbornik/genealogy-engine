@@ -97,6 +97,15 @@ def _project_json(con) -> Dict[str, Any]:
     return {}
 
 
+def address_slug(address_id: str, extra: Optional[Dict[str, Any]] = None) -> str:
+    """The token of an address's web URL, as the web builds it (db.ts and views.ts addressSlug)."""
+    if extra and extra.get("slug"):
+        return str(extra["slug"])
+    tail = address_id[5:] if address_id.startswith("addr_") else address_id
+    idx = tail.rfind("_")
+    return f"{tail[:idx]}-{tail[idx + 1:]}" if idx > 0 else tail
+
+
 def _table_exists(con, table: str) -> bool:
     row = con.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
@@ -823,31 +832,45 @@ def check_links(con, root: Any) -> List[AuditFinding]:
         except ValueError:
             pass
 
-    valid_addresses: Set[str] = set()
+    # Resolve house URLs the way the web does (db.ts getAddressPage): an id or a stored slug first,
+    # then the slug derived from the id.
+    addr_rows: List[Tuple[str, Dict[str, Any]]] = []
     if _table_exists(con, "addresses"):
-        addr_cols = {r[1] for r in con.execute("PRAGMA table_info(addresses)")}
-        sel_cols = ["id"]
-        if "slug" in addr_cols:
-            sel_cols.append("slug")
-        if "extra_json" in addr_cols:
-            sel_cols.append("extra_json")
-        for row in con.execute(f"SELECT {', '.join(sel_cols)} FROM addresses"):
-            aid_s = str(row[0])
-            valid_addresses.add(aid_s)
-            if aid_s.startswith("addr_"):
-                valid_addresses.add(aid_s[5:].replace("_", "-"))
-            idx = 1
-            if "slug" in addr_cols:
-                if row[idx]:
-                    valid_addresses.add(str(row[idx]))
-                idx += 1
-            if "extra_json" in addr_cols and row[idx]:
-                try:
-                    ex = json.loads(row[idx] or "{}")
-                    if ex.get("slug"):
-                        valid_addresses.add(str(ex["slug"]))
-                except ValueError:
-                    pass
+        for aid, ex_json in con.execute("SELECT id, extra_json FROM addresses ORDER BY rowid"):
+            try:
+                ex = json.loads(ex_json or "{}")
+            except ValueError:
+                ex = {}
+            addr_rows.append((str(aid), ex if isinstance(ex, dict) else {}))
+    addr_by_key: Dict[str, str] = {}
+    for aid, ex in addr_rows:
+        addr_by_key.setdefault(aid, aid)
+        if ex.get("slug"):
+            addr_by_key.setdefault(str(ex["slug"]), aid)
+    addr_by_derived: Dict[str, str] = {}
+    for aid, ex in addr_rows:
+        addr_by_derived.setdefault(address_slug(aid, ex), aid)
+
+    def _resolve_address(token: str) -> Optional[str]:
+        return addr_by_key.get(token) or addr_by_derived.get(token)
+
+    valid_addresses: Set[str] = set(addr_by_key) | set(addr_by_derived)
+    house_prefix = "/" + (str((proj.get("url_policy") or {}).get("house_prefix") or "/dum/").strip("/")) + "/"
+    for aid, ex in addr_rows:
+        token = address_slug(aid, ex)
+        shown = _resolve_address(token)
+        if shown != aid:
+            url = f"{house_prefix}{token}/"
+            findings.append(
+                AuditFinding(
+                    "links",
+                    "error",
+                    "address_page_unreachable",
+                    f"Address {aid} links to {url}, but that URL opens address {shown}. "
+                    "Give one of them a distinct `slug` with `registry upsert addresses`.",
+                    [aid, url],
+                )
+            )
 
     valid_records: Set[str] = {str(r[0]) for r in con.execute("SELECT id FROM records")}
     valid_stories: Set[str] = set()

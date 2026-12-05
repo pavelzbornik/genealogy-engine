@@ -69,4 +69,5 @@ Sensitive matters from the last hundred years (suicide, illness, divorce, illegi
 
 ## 4. Link & Quality Verification
 - Static link audit: `python -I -X utf8 -m engine audit --no-sync --section links` (must be 0 errors).
+  It also checks every house page: an address without a stored `slug` gets the URL `<house_prefix><id without addr_, last _ as ->/` (`addr_le_touvet_la_frette` → `/maison/le_touvet_la-frette/`). `address_page_unreachable` means that URL opens another address, usually because a stored `slug` repeats it. Give one of them a distinct `slug` with `registry upsert addresses`.
 - Live HTTP crawl: `python -I -X utf8 -m engine web-check <base_url> --max-pages 6000 --concurrency 16` (must be 0 broken).
