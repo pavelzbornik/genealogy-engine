@@ -252,3 +252,109 @@ def test_fr_geocoder_and_fr_census_coverage(tmp_path: Path):
         assert 1890 not in missing_yrs
     finally:
         con.close()
+
+
+def test_arko_viewer_url_views_js_and_collect(tmp_path: Path):
+    from engine.adapters.fr.arko import (
+        arko_downloader_js,
+        collect_arko_downloads,
+        parse_arko_viewer_url,
+        parse_view_ranges,
+    )
+    import pytest
+
+    url = (
+        "https://archivesenligne1.archives-isere.fr/etat-civil-et-registres-paroissiaux-5"
+        "#/_recherche-api/visionneuse-infos/arko_default_68495321cfc3a/arko_fiche_685d3b298e62d"
+        "/arko_default_68495562d31a4/image/92979"
+    )
+    parsed = parse_arko_viewer_url(url)
+    assert parsed["origin"] == "https://archivesenligne1.archives-isere.fr"
+    assert parsed["image_id"] == 92979
+    assert parsed["infos_path"] == (
+        "/_recherche-api/visionneuse-infos/arko_default_68495321cfc3a/arko_fiche_685d3b298e62d"
+        "/arko_default_68495562d31a4/image/92979"
+    )
+    with pytest.raises(ValueError):
+        parse_arko_viewer_url("https://example.org/no-viewer-here")
+
+    assert parse_view_ranges("97-99, 110,98") == [97, 98, 99, 110]
+    with pytest.raises(ValueError):
+        parse_view_ranges("0-2")
+
+    js = arko_downloader_js(url, [97, 98], "lt1", delay_sec=1.0)
+    assert parsed["infos_path"] in js
+    with pytest.raises(ValueError):
+        arko_downloader_js(url, list(range(1, 22)), "lt1")
+    assert "3000" in js  # the delay never drops below 3 s between views
+    assert '"prefix": "lt1"' in js and "-vue-" in js and "/full/full/0/default.jpg" in js
+
+    downloads = tmp_path / "dl"
+    downloads.mkdir()
+    (downloads / "opaque-a").write_bytes(b"old")
+    (downloads / "opaque-b").write_bytes(b"b" * 22)
+    (downloads / "opaque-c").write_bytes(b"new")
+    listing = [
+        {"fileName": "lt1-vue-97.jpg", "path": str(downloads / "opaque-a"), "completedAt": "2026-12-05T15:00:00Z"},
+        {"fileName": "lt1-vue-98.jpg", "path": str(downloads / "opaque-b"), "completedAt": "2026-12-05T15:00:04Z"},
+        {"fileName": "lt1-vue-97.jpg", "path": str(downloads / "opaque-c"), "completedAt": "2026-12-05T15:10:00Z"},
+        {"fileName": "other-vue-99.jpg", "path": str(downloads / "opaque-b"), "completedAt": "2026-12-05T15:00:08Z"},
+        {"fileName": "lt1-vue-100.jpg", "path": str(downloads / "gone"), "completedAt": "2026-12-05T15:00:09Z"},
+    ]
+    dest = tmp_path / "scans"
+    res = collect_arko_downloads(listing, dest, "lt1", [97, 98, 99, 100])
+    assert res == {"copied": [97, 98], "missing": [99, 100]}
+    assert (dest / "vue-97.jpg").read_bytes() == b"new"  # the latest download of a name wins
+    assert (dest / "vue-98.jpg").read_bytes() == b"b" * 22
+    assert (downloads / "opaque-a").exists()  # nothing is deleted
+    mixed = [listing[0], {"fileName": "lt1-vue-97.jpg", "path": str(downloads / "opaque-c")}]
+    collect_arko_downloads(mixed, dest, "lt1", [97])
+    assert (dest / "vue-97.jpg").read_bytes() == b"new"  # without timestamps, list order decides
+
+
+def test_arko_js_guards():
+    from engine.adapters.fr.arko import arko_downloader_js
+
+    js = arko_downloader_js("https://x.fr/#/_recherche-api/visionneuse-infos/a/b/c/image/1", [1], "p")
+    assert "already running" in js and "revokeObjectURL" in js and "blocked" in js
+
+
+def test_arko_batches_respect_slusne_stop_and_hourly_cap(tmp_path: Path, monkeypatch):
+    from engine.adapters.common import slusne
+    from engine.adapters.fr import arko
+    import pytest
+
+    monkeypatch.setattr(slusne, "_slozka", lambda: str(tmp_path))
+    host = "archivesenligne1.archives-isere.fr"
+    assert slusne._skupina(host)[0] == "archives-isere.fr"
+    now = 1_000_000.0
+    arko.reserve_batch(host, 20, now=now)
+    with pytest.raises(ValueError, match="pause"):
+        arko.reserve_batch(host, 20, now=now + 60)
+    arko.reserve_batch(host, 20, now=now + arko.BATCH_PAUSE_SEC)
+    arko.reserve_batch(host, 20, now=now + 2 * arko.BATCH_PAUSE_SEC)
+    with pytest.raises(ValueError, match="hour"):
+        arko.reserve_batch(host, 1, now=now + 3 * arko.BATCH_PAUSE_SEC)
+    arko.reserve_batch(host, 20, now=now + 3600 + 1)
+
+    with pytest.raises(SystemExit):
+        arko.stop_portal(host, "test block")
+    with pytest.raises(ValueError, match="stopped"):
+        arko.reserve_batch(host, 1, now=None)
+
+    js = arko.arko_downloader_js("https://x.fr/#/_recherche-api/visionneuse-infos/a/b/c/image/1", [1], "p")
+    assert "Attack detected" in js and "654" in js and "BLOCKED" in js and "'ERROR '+m" in js
+
+
+def test_arko_collect_checks_sizes_reported_by_the_server(tmp_path: Path):
+    from engine.adapters.fr.arko import collect_arko_downloads, parse_status_sizes
+
+    (tmp_path / "f1").write_bytes(b"x" * 5)
+    (tmp_path / "f2").write_bytes(b"y" * 7)
+    listing = [{"fileName": "p-vue-1.jpg", "path": str(tmp_path / "f1")},
+               {"fileName": "p-vue-2.jpg", "path": str(tmp_path / "f2")}]
+    sizes = parse_status_sizes("done 1:5 2:9 3:none")
+    assert sizes == {1: 5, 2: 9}
+    res = collect_arko_downloads(listing, tmp_path / "out", "p", [1, 2], expected_sizes=sizes)
+    assert res == {"copied": [1], "missing": [], "size_mismatch": [2]}
+    assert not (tmp_path / "out" / "vue-2.jpg").exists()

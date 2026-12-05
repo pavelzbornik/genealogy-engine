@@ -11,7 +11,7 @@ Canonical Git-friendly genealogy data engine with:
   - Multi-locale i18n (`cs`, `fr`, `en`) + French Republican calendar (1792–1805).
 - **Pluggable regional adapters (`engine/adapters/{cz,fr,it}/`)**:
   - Czech archives ontology & tools.
-  - French adapters: IIIF Presentation 2.0/3.0 downloader (*Archives départementales*), *tables décennales* & 5-year census windows, *FranceArchives* / *Mémoire des hommes* + military conscription classes, *mairie* civil registry letter generator (*Code du patrimoine* art. L213-2), and safe offline Geneanet GEDCOM diff (zero scraping).
+  - French adapters: IIIF Presentation 2.0/3.0 downloader (*Archives départementales*), browser-side downloads from Arkothèque viewers (AD38 Isère), *tables décennales* & 5-year census windows, *FranceArchives* / *Mémoire des hommes* + military conscription classes, *mairie* civil registry letter generator (*Code du patrimoine* art. L213-2), and safe offline Geneanet GEDCOM diff (zero scraping).
   - Italian adapters: series and year coverage from the *Portale Archivi Nazionali* catalog (`it holdings`), Antenati IIIF manifests copied from the browser (`it iiif`), cached search of PDF finding aids (`it inventory`), and birth windows with Italian and Latin given-name search forms (`it window`).
 
 ## Quick start

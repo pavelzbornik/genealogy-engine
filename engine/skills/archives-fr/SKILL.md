@@ -34,6 +34,25 @@ Inspect an IIIF Presentation 2.0/3.0 manifest, generate a `data/volumes.json` en
 python -I -X utf8 -m engine fr iiif "<manifest_url>" --volume-id ad69_lyon_n_1850
 python -I -X utf8 -m engine fr iiif "<manifest_url>" --out pracovni/scans/ad69_lyon_n_1850 --start 1 --end 5 --delay 3.0
 ```
+
+**Arkothèque viewers (AD38 Isère, `archivesenligne1.archives-isere.fr`).** These portals answer `curl` and other scripts with a JavaScript cookie check, so don't fetch them from the shell and don't try to get past the check. Download through a browser tab instead (in T3, the preview browser). The archive allows downloads (`allowDownload: true`), and you get full-size views (about 3500 px wide), which read better than viewer screenshots.
+1. Open the volume's viewer URL (the `url` in `data/volumes.json`) in a browser tab.
+2. Print the downloader script, then run it in that tab (`preview_evaluate`). It returns at once and downloads one view at a time (default 6 s apart, never under 3 s) as `<prefix>-vue-N.jpg`. Use a prefix unique to the volume and batch (for example `lt1-b3`), so an old download of another volume can't be filed by mistake:
+   ```bash
+   python -I -X utf8 -m engine fr arko js "<viewer_url>" --views 97-116 --prefix lt1-b3
+   python -I -X utf8 -m engine fr arko status-js   # run its output in the tab to see progress: "done 97:1079897 98:…"
+   ```
+3. When the status says `done`, save the `downloads` list from `preview_status` (each entry has `fileName` and `path`) to a JSON file and copy the batch into the scan folder. Files are matched by name; when a name was downloaded twice, the latest one wins. Nothing is deleted:
+   ```bash
+   python -I -X utf8 -m engine fr arko collect pracovni/arko-downloads.json pracovni/scans/<volume> --prefix lt1-b3 --views 97-116 --status "done 97:1079897 98:…"
+   ```
+   The T3 preview browser keeps only its 20 most recent downloads, so a batch holds at most 20 views. Collect each batch before you start the next one; the script refuses to start while a batch is still running. Pass the status line as `--status`: each file must then have the size the server sent, or its view is listed under `size_mismatch` and not copied. `collect` exits with 1 when a view is `missing` or mismatched; download it again with a new prefix. Never number views by download time.
+4. **Volume limits and blocks.** On 5 December 2026 AD38's firewall blocked two threads on the same machine (one IP address): it returned a 403 "Attack detected" page of 654 bytes after about 150 views in 20 minutes per thread, at 3.2–3.5 s spacing. The trigger is volume, not only spacing. `fr arko js` therefore books each batch in the machine-wide `slusne` state and refuses a batch while the portal is stopped, within 10 minutes of the previous batch, or when it would pass 60 views in the last hour, for all threads together. The same pacing applies to every Arkothèque portal, since no other is known to be safer. Download only the views you need.
+   When the status line says `BLOCKED` or `ERROR`, or a page shows "Attack detected" / "Your request has been blocked", stop at once and record it, so every process halts; the downloader never saves the block page as a view:
+   ```bash
+   python -I -X utf8 -m engine fr arko stop "<viewer_url>" "Attack detected at view 97"
+   ```
+   Don't retry, don't try another route, and tell the user. `slusne` lifts the stop after 30 minutes (2 h and 8 h after repeated blocks within 24 h); even then, test with a single view first.
 Downloaded canvases in `pracovni/scans/` are a local working cache only (not served by the web). Whenever you transcribe an act and save it via `record apply`:
 1. **Extract every structured detail from the French civil act (*acte d'état civil*):**
    - **Professions & ages** (`occupation`, `age_text`) for parents, spouses, declarant, and witnesses (`cultivateur`, `propriétaire`, `ménagère`, `charron`, `maréchal ferrant`, `gendarme`, etc.).
