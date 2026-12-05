@@ -106,7 +106,8 @@ def collect_arko_downloads(download_dir: Union[str, Path], dest: Union[str, Path
     """Copy downloaded views into `dest/vue-N.jpg`, matching "view:size" pairs by byte size.
 
     A size that matches several downloaded files, or that several views share, is
-    ambiguous: nothing is copied for it. Views the downloader marked unavailable
+    ambiguous: nothing is copied for it, and the clashing files are listed in
+    `ambiguous_files` so they can be deleted before the views are downloaded again. Views the downloader marked unavailable
     (`N:none`) or whose file is gone are reported as missing.
     """
     parsed = []
@@ -122,14 +123,20 @@ def collect_arko_downloads(download_dir: Union[str, Path], dest: Union[str, Path
             files_by_size.setdefault(p.stat().st_size, []).append(p)
     wanted_sizes = [size for _, size in parsed if size is not None]
     copied, missing, ambiguous = [], [], []
+    stale: List[str] = []
     for view, size in parsed:
         matches = files_by_size.get(size, []) if size is not None else []
         if not matches:
             missing.append(view)
         elif len(matches) > 1 or wanted_sizes.count(size) > 1:
             ambiguous.append(view)
+            stale.extend(str(m) for m in matches if str(m) not in stale)
         else:
             out.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(matches[0], out / f"vue-{view}.jpg")
             copied.append(view)
-    return {"copied": copied, "missing": missing, "ambiguous": ambiguous}
+    res: Dict[str, List] = {"copied": copied, "missing": missing, "ambiguous": ambiguous}
+    if stale:
+        # Delete these, then download the ambiguous views again in a batch of their own.
+        res["ambiguous_files"] = sorted(stale)
+    return res

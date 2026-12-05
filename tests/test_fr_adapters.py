@@ -310,10 +310,19 @@ def test_arko_collect_refuses_ambiguous_and_reports_unavailable(tmp_path: Path):
     (downloads / "c").write_bytes(b"c" * 30)
     dest = tmp_path / "scans"
     res = collect_arko_downloads(downloads, dest, "1:10 2:30 3:none")
-    assert res == {"copied": [2], "missing": [3], "ambiguous": [1]}
+    assert res == {"copied": [2], "missing": [3], "ambiguous": [1],
+                   "ambiguous_files": [str(downloads / "a"), str(downloads / "b")]}
     assert not (dest / "vue-1.jpg").exists()
     res = collect_arko_downloads(downloads, dest, "4:30 5:30")
     assert res["ambiguous"] == [4, 5] and res["copied"] == []
+    assert res["ambiguous_files"] == [str(downloads / "c")]
+    res = collect_arko_downloads(downloads, dest, "1:10")
+    assert res["ambiguous"] == [1]
+    for stale in res["ambiguous_files"]:
+        Path(stale).unlink()
+    (downloads / "retry").write_bytes(b"r" * 10)
+    assert collect_arko_downloads(downloads, dest, "1:10")["copied"] == [1]
+    assert (dest / "vue-1.jpg").read_bytes() == b"r" * 10
     with pytest.raises(ValueError):
         collect_arko_downloads(downloads, dest, "garbage")
 
