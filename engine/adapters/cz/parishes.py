@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Parish overview: which parish a village belonged to and which parish registers to search. Data in data/fary.json.
+"""Parish overview: which parish a village belonged to and which parish registers to search. Data in data/parishes.json
+(data/fary.json, with Czech keys and N/O/Z codes, in a workspace not yet migrated).
 
 The parish is not guessed from the nearest town. It is read from the place page in the archive portal (SOA Třeboň
 lists all books that mention the village, including other parishes where brides married, for example) and saved,
 so the lookup does not have to be repeated.
 
 Usage (from the project root):
-  parishes.py <village> [year] [N|O|Z]   books of the village (with a year, only those covering it; own parish first);
-                                     N birth, O marriage, Z death (the record-type codes in data/fary.json)
+  parishes.py <village> [year] [B|M|D]   books of the village (with a year, only those covering it; own parish first);
+                                     B birth, M marriage, D death (the Czech codes N, O, Z work too)
   parishes.py import <village:size:...> ...   takes over files from da.faryUloz([...]) in the preview (tools/da_prohlizec.js)
   parishes.py save <input.json> ...      saves da.fary() output that was saved to a file
   parishes.py missing                    villages from data/mista.json whose parish is not known yet
@@ -35,9 +36,72 @@ for _s in (sys.stdout, sys.stderr):
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
 
+
+
+# engine/core/layout.py CZECH_MARKERS, for running without the engine package (a test keeps the two equal)
+_CZECH_MARKERS = ("zdroje", "vyrezy", "dokumenty", os.path.join("data", "novinky.md"), os.path.join("data", "fary.json"),
+                  "pracovni")
+
+
+def parishes_file(root):
+    """data/fary.json (Czech keys, N/O/Z) in a workspace that still uses the Czech names, data/parishes.json in an
+    English one. engine/core/layout.py decides from project.json; without the engine package, project.json is read
+    here with the same rule."""
+    try:
+        from engine.core.layout import parishes_file as shared
+    except ImportError:
+        shared = None
+    if shared is not None:
+        return shared(root)
+    # without the engine package: a copy of engine/core/layout.py's rule
+    try:
+        with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
+            project = json.load(f)
+        czech = not (isinstance(project, dict) and project.get("layout") == "english")
+    except FileNotFoundError:
+        czech = any(os.path.exists(os.path.join(root, m)) for m in _CZECH_MARKERS)
+    except (OSError, ValueError):
+        czech = True
+    names = ("fary.json", "parishes.json") if czech else ("parishes.json", "fary.json")
+    chosen, other = (os.path.join(root, "data", n) for n in names)
+    return other if not os.path.exists(chosen) and os.path.exists(other) else chosen
+
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_FILE = os.path.join(ROOT, "data", "fary.json")
-RECORD_TYPE = {"B": "N", "M": "O", "D": "Z"}   # the portal writes in English: birth, marriage, death
+DATA_FILE = parishes_file(ROOT)
+RECORD_TYPE = {"B": "N", "M": "O", "D": "Z"}   # the portal's English letters -> the Czech codes in data/fary.json
+# English key -> the key data/fary.json uses, for village records and their books
+CZECH_KEYS = {"parish": "fara", "place_id": "id_mista", "portal_name": "nazev_portal", "found_on": "zjisteno",
+              "books": "knihy", "number": "cislo", "kinds": "druhy", "index": "rejstrik", "note": "pozn"}
+
+
+def _czech():
+    """True while records follow data/fary.json (Czech keys, N/O/Z), which older tools still read."""
+    return os.path.basename(DATA_FILE) == "fary.json"
+
+
+def _key(english):
+    """The key records use in this workspace."""
+    return CZECH_KEYS.get(english, english) if _czech() else english
+
+
+def _get(d, english, default=None):
+    """A field from a record in either format."""
+    return d[english] if english in d else d.get(CZECH_KEYS.get(english, english), default)
+
+
+def _english_code(kind):
+    """B/M/D for a record type given as B/M/D or as the Czech N/O/Z."""
+    return {v: k for k, v in RECORD_TYPE.items()}.get(kind, kind)
+
+
+def _to_file_format(record):
+    """An English-keyed village record in the format of the data file in use."""
+    if not _czech():
+        return record
+    books = [{CZECH_KEYS.get(k, k): ({RECORD_TYPE.get(c, c): v for c, v in val.items()} if k == "kinds" else val)
+              for k, val in b.items()} for b in record["books"]]
+    return {CZECH_KEYS.get(k, k): (books if k == "books" else v) for k, v in record.items()}
 CHURCH_PATTERNS = [(r"Roman Catholic Church\s+", ""), (r"Evangelical Church of Czech Brethren\s+(.*)", r"\1 (evang.)")]
 
 
@@ -53,7 +117,7 @@ def _parish_name(heading):
 
 @_old_kwargs(zjisteno="found_on")
 def parse_portal(portal, found_on=None):
-    """da.fary() output -> the village record for data/fary.json."""
+    """da.fary() output -> the village record, in the format of the data file in use."""
     books, parish, own = [], None, None
     for section in portal["skupiny"]:
         f = _parish_name(section["nadpis"])
@@ -66,28 +130,30 @@ def parse_portal(portal, found_on=None):
             for r in k["roky"]:
                 m = re.match(r"([BMD])\s*(\d{4})\s*-\s*(\d{4})", r)
                 if m:
-                    kinds[RECORD_TYPE[m.group(1)]] = [int(m.group(2)), int(m.group(3))]
-            books.append({"fara": parish, "cislo": k["cislo"], "druhy": kinds, "rejstrik": "index" in k["typ"],
-                          "id": k["id"], "online": online and k["id"] is not None, "pozn": k.get("pozn", "")})
+                    kinds[m.group(1)] = [int(m.group(2)), int(m.group(3))]
+            books.append({"parish": parish, "number": k["cislo"], "kinds": kinds, "index": "index" in k["typ"],
+                          "id": k["id"], "online": online and k["id"] is not None, "note": k.get("pozn", "")})
     if own is None:   # without unscanned books: the portal lists the own parish first
-        own = next((k["fara"] for k in books if k["online"]), None)
-    return {"fara": own, "portal": portal.get("portal", ""),
-            "id_mista": portal.get("id_mista"), "nazev_portal": portal.get("nazev_portal", ""),
-            "zjisteno": found_on or datetime.date.today().isoformat(), "knihy": books}
+        own = next((k["parish"] for k in books if k["online"]), None)
+    return _to_file_format({"parish": own, "portal": portal.get("portal", ""),
+                            "place_id": portal.get("id_mista"), "portal_name": portal.get("nazev_portal", ""),
+                            "found_on": found_on or datetime.date.today().isoformat(), "books": books})
 
 
 @_old_kwargs(zaznam="record", rok="year", druh="kind")
 def matching_books(record, year=None, kind=None):
-    """Books that cover the year (and the kind N/O/Z); own parish first, then by id."""
+    """Books that cover the year (and the kind B/M/D, or the Czech N/O/Z); own parish first, then by id.
+    Reads records in either format (data/parishes.json or data/fary.json)."""
     out = []
-    for k in record["knihy"]:
-        ranges = [v for d, v in k["druhy"].items() if kind is None or d == kind]
+    want = _english_code(kind) if kind is not None else None
+    for k in _get(record, "books", []):
+        ranges = [v for d, v in _get(k, "kinds", {}).items() if want is None or _english_code(d) == want]
         if year is not None and not any(a <= year <= b for a, b in ranges):
             continue
         if year is None and kind is not None and not ranges:
             continue
         out.append(k)
-    return sorted(out, key=lambda k: (k["fara"] != record["fara"], k["id"] or 0))
+    return sorted(out, key=lambda k: (_get(k, "parish") != _get(record, "parish"), k["id"] or 0))
 
 
 @_old_kwargs(mista="places", fary="parishes")
@@ -133,9 +199,9 @@ def save_parishes(parishes, original=None):
 
 
 def _line(k):
-    d = ", ".join(f"{x} {a}-{b}" for x, (a, b) in k["druhy"].items())
-    status = ("index " if k["rejstrik"] else "") + (f"book {k['id']}" if k["online"] else "not scanned")
-    return f"  {k['fara']} {k['cislo']}: {d} | {status}" + (f" | {k['pozn']}" if k["pozn"] else "")
+    d = ", ".join(f"{x} {a}-{b}" for x, (a, b) in _get(k, "kinds", {}).items())
+    status = ("index " if _get(k, "index") else "") + (f"book {k['id']}" if k["online"] else "not scanned")
+    return f"  {_get(k, 'parish')} {_get(k, 'number')}: {d} | {status}" + (f" | {_get(k, 'note')}" if _get(k, "note") else "")
 
 
 def main(a):
@@ -147,7 +213,7 @@ def main(a):
         if pos + 1 >= len(a):
             raise ValueError('--engine-root requires a directory')
         ROOT = os.path.abspath(a[pos + 1])
-        DATA_FILE = os.path.join(ROOT, 'data', 'fary.json')
+        DATA_FILE = parishes_file(ROOT)
         del a[pos:pos + 2]
     if not a:
         print(__doc__)
@@ -169,7 +235,7 @@ def main(a):
         for portal in inputs:
             parishes[portal["obec"]] = parse_portal(portal)
             z = parishes[portal["obec"]]
-            print(f"{portal['obec']} ({z['nazev_portal']}): parish {z['fara']}, {len(z['knihy'])} books")
+            print(f"{portal['obec']} ({_get(z, 'portal_name')}): parish {_get(z, 'parish')}, {len(_get(z, 'books', []))} books")
         save_parishes(parishes, original)
         return 0
     if a[0] == "missing":
@@ -189,8 +255,11 @@ def main(a):
         return 2
     z = parishes[village]
     year = int(a[1]) if len(a) > 1 else None
-    kind = a[2] if len(a) > 2 else None
-    print(f"{village}: parish {z['fara']} ({z['portal']}, place {z['id_mista']}, found {z['zjisteno']})")
+    kind = a[2].upper() if len(a) > 2 else None
+    if kind is not None and kind not in {"B", "M", "D", "N", "O", "Z"}:
+        print("the record type must be one of B, M, D (birth, marriage, death; or the Czech N, O, Z)", file=sys.stderr)
+        return 2
+    print(f"{village}: parish {_get(z, 'parish')} ({z['portal']}, place {_get(z, 'place_id')}, found {_get(z, 'found_on')})")
     for k in matching_books(z, year, kind):
         print(_line(k))
     return 0

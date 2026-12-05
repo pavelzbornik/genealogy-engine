@@ -13,7 +13,7 @@ import sqlite3
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Set
 from .side_records import record_of
-from .layout import folder as layout_folder
+from .layout import folder as layout_folder, parishes_file
 import re
 import unicodedata
 from collections import deque
@@ -54,6 +54,19 @@ def _vzdalenost(people):
         for j in p.get("parents", []) + p.get("children", []) + [s["id"] for s in p.get("spouses", [])]:
             q.append((j, d + 1))
     return dist
+
+
+def load_parishes(root):
+    """Village -> parish record from the workspace's parish file (layout.parishes_file, the same file cz/parishes.py
+    uses): data/fary.json while it uses the Czech names, data/parishes.json in an English one, else the other one if
+    only it exists.
+    Only the parish name is read here, so only that key is given its English name (fara -> parish)."""
+    path = parishes_file(root)
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    return {village: {("parish" if k == "fara" else k): v for k, v in rec.items()} for village, rec in data.items()}
 
 
 def stav(people, zaznamy, snapshot, fary, census_years_override=None):
@@ -117,7 +130,7 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None):
             kroky.append((3, "; ".join(f"sčítání {y}, {kde}" for y, kde in znama)))
         rodiste = _obec((p.get("birth") or ["", ""])[1])
         if not p.get("records") and by and rodiste in fary:
-            kroky.append((4, f"křest {by}: fara {fary[rodiste].get('fara', rodiste)} (obec {rodiste})"))
+            kroky.append((4, f"křest {by}: fara {fary[rodiste].get('parish', rodiste)} (obec {rodiste})"))
         if not kroky:
             kroky.append((5, "zatím bez stopy"))
         kroky.sort()
@@ -452,11 +465,7 @@ def coverage_rows(con, root=None, snapshots=None, legacy_before=None):
     for pid, history in coverage_history(con).items():
         if pid in people:
             people[pid]["historie_badani"] = history
-    fary_path = os.path.join(root, "data", "fary.json")
-    fary = {}
-    if os.path.isfile(fary_path):
-        with open(fary_path, encoding="utf-8") as f:
-            fary = json.load(f)
+    fary = load_parishes(root)
     pattern = snapshots or os.path.join(layout_folder(root, "work"), "fs_sync", "snapshot-*.json")
     if not os.path.isabs(pattern):
         pattern = os.path.join(root, pattern)
