@@ -43,7 +43,7 @@ def test_the_old_module_is_the_new_module(pkg, old, new):
 def test_each_shim_is_a_few_lines_that_point_at_the_new_file(pkg, old, new):
     folder = COMMON if pkg == "common" else CZ
     text = (folder / f"{old}.py").read_text(encoding="utf-8")
-    assert f"{new}.py" in text and len(text.splitlines()) < 40
+    assert f"{new}.py" in text and len(text.splitlines()) < 45
     assert (folder / f"{new}.py").is_file()
 
 
@@ -166,7 +166,7 @@ def test_the_guard_does_not_trust_a_script_that_only_ends_in_brake(script, tmp_p
 @pytest.mark.parametrize("pkg,old,new", SHIMS)
 def test_every_forwarded_old_tool_runs_without_a_traceback(forwarding_workspace, pkg, old, new):
     r = run(forwarding_workspace / "tools" / f"{old}.py", "--help", stdin="{}")
-    assert "Traceback" not in r.stderr, r.stderr
+    assert "Traceback" not in r.stderr and "cannot find" not in r.stderr, r.stderr
 
 
 def test_a_forwarded_shim_that_cannot_find_its_module_says_so(tmp_path):
@@ -204,3 +204,10 @@ def test_the_engines_own_adapters_import_the_old_brake_name_without_a_warning():
     command = subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
     r = subprocess.run(command, shell=True, capture_output=True, text=True)
     assert r.stdout.strip() == "ok", r.stderr
+
+
+def test_the_brake_shim_stays_while_the_engines_adapters_import_it():
+    # cz/ and cache.py import "slusne as brake" so a workspace's tools/slusne.py forwarder stays the brake;
+    # removing common/slusne.py would break them in the engine itself.
+    importers = [p.name for p in list(CZ.glob("*.py")) + [COMMON / "cache.py"] if "import slusne as brake" in p.read_text(encoding="utf-8")]
+    assert importers and (COMMON / "slusne.py").is_file()

@@ -25,8 +25,11 @@ else:
     _caller = _sys._getframe(1)
     while _caller is not None and _caller.f_code.co_filename.startswith("<frozen"):
         _caller = _caller.f_back   # past the import machinery
-    _adapters = _os.path.dirname(_here)
-    if _caller is None or not _os.path.abspath(_caller.f_code.co_filename).startswith(_adapters + _os.sep):
+    _adapters = _os.path.dirname(_here)   # engine/adapters, if this shim sits in the engine
+    _real = lambda p: _os.path.normcase(_os.path.realpath(p))   # symlinked vendor/engine, drive-letter case
+    _ours = (_os.path.basename(_adapters) == "adapters" and _os.path.isfile(_os.path.join(_adapters, "common", "brake.py"))
+             and _caller is not None and _real(_caller.f_code.co_filename).startswith(_real(_adapters) + _os.sep))
+    if not _ours:
         warnings.warn("cuzk_mapy is deprecated, use cuzk_maps", DeprecationWarning, stacklevel=2)   # not for the engine's own adapters
     if __package__:
         _sys.modules[__name__] = importlib.import_module("." + "cuzk_maps", __package__)
