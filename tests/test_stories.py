@@ -117,7 +117,7 @@ def test_ideas_find_story_material_in_the_direct_line(tmp_path):
 
     assert "151 days after" in _joined(ideas, "Wedding shortly before a birth")
     assert "John Miller" in _joined(ideas, "Wedding shortly before a birth")
-    assert ideas["Very young bride or groom"] == ["Anne Carter [P3] married at 17 (1899-10-01)"]
+    assert ideas["Very young bride or groom"] == ["Anne Carter [P3] married at 16 (1899-10-01)"]
     assert "12 years" in _joined(ideas, "Large age gap between spouses")
     assert "Joseph Miller" in _joined(ideas, "Long life")
     assert "19 days after" in _joined(ideas, "Mother died soon after a birth")
@@ -155,6 +155,24 @@ def test_ideas_skip_imprecise_dates(tmp_path):
     ideas = _ideas(store)
     assert "Wedding shortly before a birth" not in ideas
     assert "Child born before the wedding" not in ideas
+
+
+def test_ideas_give_completed_ages(tmp_path):
+    store = _workspace(tmp_path, generations=(1, 2, 3))
+    _events(store, {
+        "e2b": ("birth", "1904-05-20", [("P2", "principal")], {}),
+        "e2d": ("death", "2005-04-02", [("P2", "principal")], {}),
+        "e3b": ("birth", "1891-10-01", [("P3", "principal")], {}),
+        "e23m": ("marriage", "1923-05-19", [("P2", "groom"), ("P3", "bride")], {}),
+    })
+    ideas = _ideas(store)
+    # 100 years and 317 days: still 100, not 101.
+    assert ideas["Long life"] == ["Joseph Miller [P2] lived to 100 (1904-05-20 – 2005-04-02)"]
+    # 18 years and 364 days at the wedding: 18.
+    assert ideas["Very young bride or groom"] == ["Joseph Miller [P2] married at 18 (1923-05-19)"]
+    # 12 years and 7 months apart: 12, not 13.
+    assert ideas["Large age gap between spouses"] == [
+        "Joseph Miller [P2] and Anne Carter [P3]: 12 years apart (Anne Carter [P3] older)"]
 
 
 def test_sync_indexes_curiosities_file(tmp_path):

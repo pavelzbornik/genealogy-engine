@@ -53,8 +53,11 @@ def _year(ev: Dict[str, Any]) -> Optional[int]:
     return ev.get("year") if ev.get("precision") in YEAR_PRECISIONS else None
 
 
-def _age(start: datetime.date, end: datetime.date) -> float:
-    return (end - start).days / 365.25
+def _age(start: datetime.date, end: datetime.date) -> int:
+    """Completed years from start to end, negative when end comes first."""
+    if end < start:
+        return -_age(end, start)
+    return end.year - start.year - ((end.month, end.day) < (start.month, start.day))
 
 
 def _hazard_years(project: Dict[str, Any]) -> Dict[int, Tuple[str, str]]:
@@ -161,7 +164,7 @@ def collect_ideas(con, project: Dict[str, Any]) -> Dict[str, List[str]]:
             if born and wife_born and abs(_age(born, wife_born)) >= 12:
                 older = name if wife_born > born else anc[mother]["name"]
                 ideas["Large age gap between spouses"].append(
-                    f"{name} and {anc[mother]['name']}: {abs(_age(born, wife_born)):.0f} years apart ({older} older)")
+                    f"{name} and {anc[mother]['name']}: {abs(_age(born, wife_born))} years apart ({older} older)")
 
         weddings = marriages(pid)
         for ev in weddings:
@@ -169,15 +172,15 @@ def collect_ideas(con, project: Dict[str, Any]) -> Dict[str, List[str]]:
             if born and wed:
                 age = _age(born, wed)
                 if age < 19:
-                    ideas["Very young bride or groom"].append(f"{name} married at {age:.0f} ({wed})")
+                    ideas["Very young bride or groom"].append(f"{name} married at {age} ({wed})")
                 elif age > 45:
-                    ideas["Marriage late in life"].append(f"{name} married at {age:.0f} ({wed})")
+                    ideas["Marriage late in life"].append(f"{name} married at {age} ({wed})")
         if len(weddings) >= 2 or couples.get(pid, 0) >= 2:
             ideas["Married more than once"].append(
                 f"{name}: {max(len(weddings), couples.get(pid, 0))} marriages or partnerships")
 
         if born and died and _age(born, died) >= 85:
-            ideas["Long life"].append(f"{name} lived to {_age(born, died):.0f} ({born} – {died})")
+            ideas["Long life"].append(f"{name} lived to {_age(born, died)} ({born} – {died})")
         elif not (born and died) and p["birth_year"] and p["death_year"] and p["death_year"] - p["birth_year"] >= 86:
             ideas["Long life"].append(f"{name} lived to about {p['death_year'] - p['birth_year']} "
                                       f"({p['birth_year']} – {p['death_year']})")
