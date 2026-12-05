@@ -52,6 +52,7 @@ LIMITY = {                           # konec názvu webu: (dotaz, obrázek)
     "iiif-antenati.cultura.gov.it": (3.0, 1.0),      # Antenati – snímky IIIF, nejvýš 1 za s
     "archives-isere.fr": (6.0, 6.0),   # AD38 Isère (Arkothèque) – firewall „Attack detected“ po ~150 snímcích za 20 min;
                                        # snímky jen přes prohlížeč (fr arko), nejvýš 60 za hodinu, 10 min mezi dávkami
+    "caids.geneabank.org": (10.0, 10.0),  # CGD Dauphiné indexes on GeneaBank: robots.txt Crawl-delay: 10
 }
 ZAKAZ = {                            # konec názvu webu: (cesty povolené skriptům, hláška pro ostatní)
     suffix: (re.compile(r"/actapublica/matrika/hledani"),

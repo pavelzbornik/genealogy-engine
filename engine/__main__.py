@@ -232,7 +232,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         p_md_run.add_argument("path", nargs="?", default="")
 
     # fr (French genealogy adapters)
-    p_fr = sub.add_parser("fr", help="French archive adapters (IIIF, tables decennales, mairies, Geneanet GEDCOM diff)")
+    p_fr = sub.add_parser("fr", help="French archive adapters (IIIF, tables decennales, CGD indexes, mairies, Geneanet GEDCOM diff)")
     fr_sub = p_fr.add_subparsers(dest="fr_cmd", required=True)
     p_fr_td = fr_sub.add_parser("td", help="List Tables decennales & 5-year census windows for a year range")
     p_fr_td.add_argument("year_min", type=int)
@@ -284,6 +284,20 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fr_ged.add_argument("--json", dest="as_json", action="store_true")
     p_fr_geo = fr_sub.add_parser("geocode", help="Populate GPS coordinates for French places from INSEE codes (geo.api.gouv.fr)")
     p_fr_geo.add_argument("--dry-run", action="store_true")
+    p_fr_cgd = fr_sub.add_parser("cgd", help="Search the Centre Genealogique du Dauphine indexes on GeneaBank (bap, mar, dec, sep)")
+    p_fr_cgd.add_argument("kind", choices=("bap", "mar", "dec", "sep"), help="baptisms, marriages, deaths or burials")
+    p_fr_cgd.add_argument("--from", dest="year_from", type=int, required=True, help="First year")
+    p_fr_cgd.add_argument("--to", dest="year_to", type=int, required=True, help="Last year")
+    p_fr_cgd.add_argument("--commune", action="append", default=None,
+                          help="Commune as CGD writes it, e.g. GONCELIN or 'SAINT PIERRE*' (repeatable; omit for all)")
+    p_fr_cgd.add_argument("--surname", default="", help="bap/dec/sep: surname, wildcard * allowed")
+    p_fr_cgd.add_argument("--given", default="", help="bap/dec/sep: given names")
+    p_fr_cgd.add_argument("--mother", default="", help="bap/dec/sep: mother's surname")
+    p_fr_cgd.add_argument("--husband", default="", help="mar: husband's surname")
+    p_fr_cgd.add_argument("--husband-given", default="", help="mar: husband's given names")
+    p_fr_cgd.add_argument("--wife", default="", help="mar: wife's surname")
+    p_fr_cgd.add_argument("--wife-given", default="", help="mar: wife's given names")
+    p_fr_cgd.add_argument("--json", dest="as_json", action="store_true")
 
     # it (Italian genealogy adapters)
     p_it = sub.add_parser("it", help="Italian archive adapters (national archives catalog, IIIF, finding aids, name variants)")
@@ -802,6 +816,21 @@ def _main(argv: Optional[List[str]] = None) -> int:
             else:
                 print(fr_mod.format_diff_markdown(diff), end="")
             return 0
+        if args.fr_cmd == "cgd":
+            from .adapters.fr import cgd as cgd_mod
+            names = {k: getattr(args, k) for k in ("surname", "given", "mother", "husband", "husband_given",
+                                                     "wife", "wife_given")}
+            try:
+                res = cgd_mod.search(root, args.kind, communes=args.commune, year_from=args.year_from,
+                                     year_to=args.year_to, **names)
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            except cgd_mod.CgdRefused as exc:
+                print(str(exc), file=sys.stderr)
+                return 3
+            print(json.dumps(res, ensure_ascii=False, indent=2) if args.as_json else cgd_mod.format_search(res), end="" if not args.as_json else "\n")
+            return res["exit_code"] or (0 if res["ok"] else 1)
         if args.fr_cmd == "geocode":
             res = fr_mod.geocode_french_places(root, dry_run=args.dry_run)
             print(json.dumps(res, ensure_ascii=False, indent=2))
