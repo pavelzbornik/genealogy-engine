@@ -1,0 +1,103 @@
+"""English names in the common/ modules besides slusne, with the Czech names kept as deprecated aliases."""
+from __future__ import annotations
+
+import importlib
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import engine.adapters.common  # noqa: E402,F401  (puts common/ on sys.path)
+
+RENAMED = {
+    "cache": {
+        "KOREN": "ROOT_DIR", "PRIPONY": "EXTENSIONS", "cesta": "cache_path", "pripona": "extension_of",
+        "cely": "is_complete", "cely_soubor": "is_complete_file", "klic_url": "url_key", "najdi_url": "find_url",
+        "uloz_url": "save_url", "uklid": "cleanup", "uloz": "save", "odvod": "derive",
+        "klic_ebadatelna": "ebadatelna_key", "z_prohlizece": "from_viewer", "dlazdice_z_prohlizece": "viewer_tiles",
+        "urovne": "zoom_levels", "sloz_z_prohlizece": "assemble_from_viewer", "NAHLED_PX": "PREVIEW_PX",
+    },
+    "zamek": {
+        "CEKAT_S": "STALE_LOCK_S", "zamceno": "locked", "zapis_text": "write_text", "vychozi": "default_dumps",
+        "uprav_json": "update_json", "prenes_zmeny": "carry_changes",
+    },
+    "vyrez": {"KONTRAST": "CONTRAST_ARGS"},
+    "hlidac_site": {
+        "ARCHIVY": "ARCHIVE_SITES", "RADA": "ADVICE", "RADA_WEBFETCH": "ADVICE_WEBFETCH", "VOLNE": "UNBRAKED",
+        "archiv": "is_archive", "posoudit": "judge", "bez_textu": "without_quoted_text",
+    },
+    "hlidac_prikazu": {"duvod": "reason"},
+}
+PAIRS = [(mod, old, new) for mod, names in RENAMED.items() for old, new in sorted(names.items())]
+
+
+@pytest.mark.parametrize("mod,old,new", PAIRS)
+def test_czech_name_is_a_deprecated_alias(mod, old, new):
+    m = importlib.import_module(mod)
+    assert hasattr(m, new)
+    with pytest.warns(DeprecationWarning, match=f"{mod}.{old} is deprecated, use {mod}.{new}"):
+        assert getattr(m, old) is getattr(m, new)
+
+
+@pytest.mark.parametrize("mod", sorted(RENAMED))
+def test_unknown_name_still_raises_attribute_error(mod):
+    with pytest.raises(AttributeError):
+        getattr(importlib.import_module(mod), "no_such_name")
+
+
+@pytest.fixture
+def cache_root(tmp_path, monkeypatch):
+    cache = importlib.import_module("cache")
+    monkeypatch.setattr(cache, "ROOT_DIR", str(tmp_path))
+    return cache
+
+
+@pytest.mark.parametrize("cmd", ["status", "stav"])
+def test_cache_status_and_czech_alias(cmd, cache_root, capsys):
+    cache_root.main([cmd])
+    assert " 0 files, 0 MB of " in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("cmd", ["find", "najdi"])
+def test_cache_find_and_czech_alias_exit_1_when_missing(cmd, cache_root):
+    with pytest.raises(SystemExit) as exc:
+        cache_root.main([cmd, "https://ebadatelna.soapraha.cz/d/123/4"])
+    assert exc.value.code == 1
+
+
+@pytest.mark.parametrize("flag", ["--preview", "--nahled"])
+def test_cache_preview_flag_and_czech_alias_need_a_file(flag, cache_root):
+    with pytest.raises(SystemExit) as exc:
+        cache_root.main(["find", "https://ebadatelna.soapraha.cz/d/123/4", flag])
+    assert str(exc.value).startswith(f"{flag} needs a file")
+
+
+@pytest.mark.parametrize("cmd", ["from-chrome", "z-chromu"])
+def test_cache_from_chrome_and_czech_alias_check_their_arguments(cmd, cache_root):
+    with pytest.raises(SystemExit) as exc:
+        cache_root.main([cmd, "https://example.org/not-a-viewer", "x", "100x100"])
+    assert str(exc.value).startswith("usage: cache.py from-chrome")
+
+
+def test_cache_help_names_the_english_subcommands(cache_root):
+    with pytest.raises(SystemExit) as exc:
+        cache_root.main(["--help"])
+    text = str(exc.value)
+    for name in ("cache.py status", "cache.py save", "cache.py find", "cache.py from-chrome", "--preview", "--full"):
+        assert name in text
+    assert "Czech aliases" in text
+
+
+def test_network_guard_still_denies_curl_to_an_archive():
+    hs = importlib.import_module("hlidac_site")
+    assert hs.judge("Bash", "curl https://www.mza.cz/x", ".") == "curl straight to the web"
+    assert hs.judge("Bash", "python3 -I tools/slusne.py curl https://www.mza.cz/x", ".") is None
+
+
+def test_windows_guard_still_denies_a_python_heredoc():
+    hp = importlib.import_module("hlidac_prikazu")
+    assert "heredoc" in hp.reason("Bash", "python - <<'EOF'\nprint(1)\nEOF")
