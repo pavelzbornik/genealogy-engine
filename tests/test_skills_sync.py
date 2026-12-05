@@ -1,6 +1,7 @@
 """Tests for portable genealogy-engine skills library and workspace skill sync."""
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -22,7 +23,28 @@ def test_list_available_skills_filters_by_adapters():
     cz_names = {s["name"] for s in list_available_skills(["cz", "at", "global"])}
     assert "genealogy-core" in cz_names
     assert "archives-cz" in cz_names
+    assert "archives-at" in cz_names
     assert "archives-fr" not in cz_names
+
+
+def test_country_archive_skills_sync_from_project_adapters(tmp_path: Path):
+    countries = ("cz", "at", "de", "it", "fr")
+    for country in countries:
+        skills = list_available_skills([country])
+        assert {s["name"] for s in skills if s["name"].startswith("archives-")} == {
+            f"archives-{country}"
+        }
+
+    config = tmp_path / "project.json"
+    config.write_text(json.dumps({"adapters": [*countries, "global"]}), encoding="utf-8")
+    result = sync_skills(str(tmp_path))
+    for country in countries:
+        name = f"archives-{country}"
+        assert name in result["updated"]
+        guide = tmp_path / ".agents" / "skills" / name / "SKILL.md"
+        pointer = tmp_path / ".claude" / "skills" / name / "SKILL.md"
+        assert guide.is_file()
+        assert f".agents/skills/{name}/SKILL.md" in pointer.read_text(encoding="utf-8")
 
 
 def test_init_workspace_installs_matching_skills_and_claude_pointers(tmp_path: Path):

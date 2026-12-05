@@ -34,3 +34,21 @@ python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 ```
 
 The SQLite `birth_date`, `death_date`, and corresponding place fields come from birth and death events. The `birth_year` and `death_year` fields prefer a year recorded for the vital event and can fall back to a baptism or burial year for chronology. Both GEDCOM exports keep baptisms (`CHR`) and burials (`BURI`) as separate events when privacy settings permit. Run `sync` to refresh an existing SQLite database after upgrading the engine.
+
+## Archive research skills
+
+Each country guide links to archive websites and explains how to locate a register, verify an index entry, and cite the source in a family workspace.
+
+- `cz` for regional parish registers and the Prague City Archives. [Czech guide](engine/skills/archives-cz/SKILL.md)
+- `at` for Austrian parish books on Matricula, civil registration, and military archives. [Austrian guide](engine/skills/archives-at/SKILL.md)
+- `de` for civil registers, Archion, and Matricula. [German guide](engine/skills/archives-de/SKILL.md)
+- `it` for Antenati, municipal and parish records, conscription lists, and the Trentino birth index. [Italian guide](engine/skills/archives-it/SKILL.md)
+- `fr` for departmental archives, civil registration, and ten-year indexes. [French guide](engine/skills/archives-fr/SKILL.md)
+
+Add the country codes your family needs to the existing `adapters` list in the family workspace's `project.json`. From the engine checkout, run:
+
+```bash
+python -m engine --root ./my-family-tree skills sync
+```
+
+The full guides appear under `.agents/skills/` with pointers under `.claude/skills/`. Austria, Germany, and Italy use these guides with the shared engine workflow. Archive-specific automated tools are available for the sources listed under the Czech and French adapters above.

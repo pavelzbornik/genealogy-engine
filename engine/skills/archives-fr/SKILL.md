@@ -5,6 +5,12 @@ description: "French archive research. Use when working with Archives departemen
 
 # French Archival Research (`adapters/fr`)
 
+## Find the archive
+
+Identify the *commune*, its department, and the event year. Search the relevant *Archives départementales* for *état civil*, *registres paroissiaux*, or *recensements*. Use FranceArchives to locate catalogs and archive offices. For example, the Archives d'Alsace has a dedicated portal for its holdings. [FranceArchives](https://francearchives.gouv.fr/) · [Archives d'Alsace](https://archives.alsace.eu/)
+
+Open the relevant annual or ten-year index when available, then use its date or act number to read the full register entry. Cite the archive, commune, register reference, act number or page, and stable link. If the event is too recent for the online collection, check the holder's access and copy request instructions.
+
 ## 1. Civil Registry & Historical Rules (`engine/adapters/fr/ontology.json`)
 - **Civil registry (*état civil*)** begins **20 September 1792** (*actes de naissance, mariage, décès* kept by *commune*, deposited at *Archives départementales* after 100 years / *mairies* for recent decades). Before Sept 1792, use parish registers (*registres paroissiaux BMS*).
 - **French Republican Calendar (22 Sept 1792 – 31 Dec 1805 / An I–XIV):**
