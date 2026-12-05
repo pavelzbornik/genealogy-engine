@@ -186,7 +186,7 @@ def init_workspace(
     gitignore = root / ".gitignore"
     if overwrite or not gitignore.exists():
         gitignore.write_text(
-            "pracovni/\n__pycache__/\n*.pyc\n.DS_Store\nThumbs.db\n",
+            "pracovni/\nwork/\n__pycache__/\n*.pyc\n.DS_Store\nThumbs.db\n",
             encoding="utf-8",
         )
 

@@ -5,7 +5,7 @@ description: "Family website management (engine/web). Use after every research r
 
 # Family Website (`engine/web`)
 
-The unified Astro web reads directly from `work/engine.sqlite` (`pracovni/engine.sqlite` in a workspace not yet migrated) via built-in `node:sqlite` (`Node >= 22.12`) and adapts language/URLs from `project.json` (`locale`: `cs` | `fr` | `en`, `url_policy`).
+The unified Astro web reads directly from `pracovni/engine.sqlite` via built-in `node:sqlite` (`Node >= 22.12`) and adapts language/URLs from `project.json` (`locale`: `cs` | `fr` | `en`, `url_policy`).
 
 ## 1. Local Live Preview (SSR)
 - After data edits (`data/`), refresh SQLite only (< 1 second, no Astro rebuild needed):
@@ -28,7 +28,7 @@ The unified Astro web reads directly from `work/engine.sqlite` (`pracovni/engine
   ```bash
   cd engine/web && npm run build:static
   ```
-  This generates all static HTML routes, syncs `crops/` and `sources/` (or the older `vyrezy/` and `zdroje/`), builds the Pagefind search index (if installed), and mirrors the Netlify Edge invites gate (if present).
+  This generates all static HTML routes, syncs `vyrezy/` and `zdroje/`, builds the Pagefind search index (if installed), and mirrors the Netlify Edge invites gate (if present).
 
 ## 3. News, Highlights & Stories
 Family readers come to the site for highlights and stories more than for tables of names and dates. Write them during the research, not at the end. Write them in the workspace language (`project.json` → `locale`).

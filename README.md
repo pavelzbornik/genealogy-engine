@@ -2,7 +2,7 @@
 
 Canonical Git-friendly genealogy data engine with:
 - **Sharded JSON/JSONL canonical data model** (`persons`, `relationships`, `events`, `records`, `volumes`, `places`, `addresses`, `research`, `log`) safe for concurrent edits and Git history.
-- **Incremental SQLite + FTS5 projection** (`work/engine.sqlite`) with zero external Python runtime dependencies (Python 3.9–3.14).
+- **Incremental SQLite + FTS5 projection** (`pracovni/engine.sqlite`) with zero external Python runtime dependencies (Python 3.9–3.14).
   Person summaries use accepted events for life milestones. Disputed events keep their status and date in the profile's event details.
   A profile lists the person's own events (principal, groom, bride, household member) apart from other people's records that name them as a parent, spouse, witness or godparent, or in a mention. The profile's life line and map use the same own events. The family and lineage maps also count events the person attended alive as a witness or godparent. A son's marriage that names his late father never places the father there.
 - **Declarative 3-layer ontological reasoner** (`engine/ontology/core.json` + regional adapter rules) with CSP lifespan interval propagation, biological/role validation, and `exceptions.json`.
