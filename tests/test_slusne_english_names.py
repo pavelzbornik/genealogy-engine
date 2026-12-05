@@ -104,3 +104,23 @@ def test_help_names_the_english_subcommands(capsys):
     for line in ("slusne.py status", "slusne.py unblock [site]", "slusne.py stop <site|url> [reason]"):
         assert line in out
     assert "Czech aliases" in out
+
+
+def test_calls_inside_without_rewrite_are_not_sent_back_through_the_brake():
+    # A clean interpreter: in the test run two copies of slusne are loaded, and only the first patches Popen.
+    import subprocess
+    script = (
+        "import sys, slusne\n"
+        "seen = []\n"
+        "slusne._rewrite_argv = lambda argv: seen.append(list(argv)) or argv\n"
+        "slusne._without_rewrite(slusne.subprocess.run, [sys.executable, '-c', 'pass'])\n"
+        "assert seen == [], seen   # the real curl and bash run as they are, or slusne.py curl calls itself forever\n"
+        "slusne.subprocess.run([sys.executable, '-c', 'pass'])\n"
+        "assert len(seen) == 1, seen\n"
+    )
+    common = ROOT / "engine" / "adapters" / "common"
+    # The test process has the brake loaded too, and it rewrites argv lists; a shell command is left alone.
+    import shlex
+    r = subprocess.run(f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}", shell=True, cwd=common,
+                       capture_output=True, text=True, env={**__import__("os").environ, "PYTHONPATH": str(common)})
+    assert r.returncode == 0, r.stderr

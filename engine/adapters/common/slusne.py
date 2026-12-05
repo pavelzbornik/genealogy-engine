@@ -188,20 +188,20 @@ def is_image(url):
 
 class _FileLock:
     """File lock shared by all processes (flock, msvcrt on Windows)."""
-    _threads = threading.Lock()
+    _thread_lock = threading.Lock()
 
     def __init__(self, path):
         self.path = path
 
     def __enter__(self):
-        self._threads.acquire()
+        self._thread_lock.acquire()
         self.f = None
         if self.path.startswith("pamet:"):
             return self
         try:
             self.f = open(self.path, "a+b")
         except OSError:
-            self._threads.release()
+            self._thread_lock.release()
             raise
         if os.name == "nt":
             import msvcrt
@@ -226,7 +226,7 @@ class _FileLock:
             if self.f:
                 self.f.close()
         finally:
-            self._threads.release()
+            self._thread_lock.release()
 
 
 def _state_path(group_name):
@@ -545,7 +545,7 @@ def _install_subprocess_brake():
     init = P.__init__
 
     def init_(self, args, *a, **k):
-        if isinstance(args, (list, tuple)) and args and not k.get("shell") and not getattr(_direct, "ano", False):
+        if isinstance(args, (list, tuple)) and args and not k.get("shell") and not getattr(_direct, "active", False):
             args = _rewrite_argv(list(args))
         init(self, args, *a, **k)
 
@@ -749,8 +749,9 @@ def _status():
                       f"refusal no. {st.get('poradi', 1)} within 24 h)")
             elif refusals:
                 next_stop = STOP_DURATIONS[min(len(refusals) + 1, len(STOP_DURATIONS)) - 1]
-                declared_len = f"{next_stop // 60} min" if next_stop < 3600 else f"{next_stop // 3600} h"
-                print(f"  {f[:-5]}: {len(refusals)} refusals within 24 h (last {_fmt_time(refusals[-1])}), the next stop would last {declared_len}")
+                next_stop_text = f"{next_stop // 60} min" if next_stop < 3600 else f"{next_stop // 3600} h"
+                print(f"  {f[:-5]}: {len(refusals)} refusals within 24 h (last {_fmt_time(refusals[-1])}), "
+                      f"the next stop would last {next_stop_text}")
     if none_stopped:
         print("  no site is stopped")
     _cache_status(d)
