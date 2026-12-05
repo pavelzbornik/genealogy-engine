@@ -37,8 +37,25 @@ localhost, your own site (Netlify, Cloudflare), GitHub and npm are not braked. T
 over whole volumes (archives-cz SKILL.md, "Polite traffic limits").
 State lives in ~/.cache/rodokmen_slusne/ (Windows %LOCALAPPDATA%\\rodokmen_slusne), small JSON files only.
 """
-import http.client, io, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import functools, http.client, io, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 from urllib.parse import urlsplit
+
+
+def _old_kwargs(**renamed):
+    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(*a, **k):
+            for old, new in renamed.items():
+                if old in k:
+                    import warnings
+                    warnings.warn(f"slusne.{fn.__name__}({old}=) is deprecated, use {new}=", DeprecationWarning, stacklevel=2)
+                    if new in k:
+                        raise TypeError(f"{fn.__name__}() got both {old}= and {new}=")
+                    k[new] = k.pop(old)
+            return fn(*a, **k)
+        return inner
+    return wrap
 
 REQUEST_GAP, IMAGE_GAP = 2.0, 0.1            # default spacing in seconds
 LIMITS = {                           # end of the host name: (request, image)
@@ -273,6 +290,7 @@ def check_banned(host, url):
                 raise Stopped(EXIT_CODE)
 
 
+@_old_kwargs(url_nebo_host="url_or_host", obrazek="image")
 def wait_turn(url_or_host, image=None):
     """Before a request: wait for a free slot (reserved under the lock, the wait happens outside it). Stopped site -> Stopped."""
     host = urlsplit(url_or_host).hostname if "://" in url_or_host else url_or_host
@@ -299,6 +317,7 @@ def wait_turn(url_or_host, image=None):
         time.sleep(slot - now)
 
 
+@_old_kwargs(duvod="reason")
 def stop_site(host, reason):
     group_name, _ = _site_group(host)
     if not group_name:
@@ -334,6 +353,7 @@ KRAMERIUS = re.compile(r"kramerius|(^|\.)(ndk|digitalniknihovna|ceskadigitalnikn
 KRAMERIUS_WORK = re.compile(r"/(item|uuid)[/:].*/(ocr|streams|full|image|thumb|preview|foxml)|/iiif/|/ocr\b|/img\b", re.I)
 
 
+@_old_kwargs(obrazek="image", telo="body", cesta="url_path")
 def check_response(host, status, image, body=None, url_path=None):
     group_name, _ = _site_group(host)
     if not group_name:
@@ -373,6 +393,7 @@ def _full_url(conn, url):
     return f"{'https' if https else 'http'}://{_host(conn)}{'' if not port or port == default_port else f':{port}'}{url}"
 
 
+@_old_kwargs(velikost="size", z_disku="from_disk")
 def count_image(host, size, from_disk=True):
     """Statistics for slusne.py status: an image taken from the cache instead of the archive (from_disk=True), or downloaded
     from the archive and saved to the cache (from_disk=False). ebadatelna.py and cache.py (browser scans) call it too."""

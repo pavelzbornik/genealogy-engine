@@ -10,7 +10,24 @@ A tool that waits a long time on the network between reading and writing (mista.
 and carries its changes over only at write time: `update_json(path, carry_changes(original, new))`, which writes only
 the added, changed and deleted keys.
 """
-import contextlib, copy, json, os, time
+import contextlib, copy, functools, json, os, time
+
+
+def _old_kwargs(**renamed):
+    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(*a, **k):
+            for old, new in renamed.items():
+                if old in k:
+                    import warnings
+                    warnings.warn(f"zamek.{fn.__name__}({old}=) is deprecated, use {new}=", DeprecationWarning, stacklevel=2)
+                    if new in k:
+                        raise TypeError(f"{fn.__name__}() got both {old}= and {new}=")
+                    k[new] = k.pop(old)
+            return fn(*a, **k)
+        return inner
+    return wrap
 
 STALE_LOCK_S = 120   # a lock older than 2 minutes was left behind by a crashed process
 
@@ -57,14 +74,9 @@ def default_dumps(d):
     return json.dumps(d, ensure_ascii=False, indent=1)
 
 
-def update_json(path, change, serialize=default_dumps, *, serializuj=None):
-    """Read path under the lock, call change(d) (which changes d in place) and rewrite the file. Return the changed dict.
-
-    `serializuj=` is the old Czech name of `serialize=`, accepted for one release."""
-    if serializuj is not None:
-        import warnings
-        warnings.warn("zamek.update_json(serializuj=) is deprecated, use serialize=", DeprecationWarning, stacklevel=2)
-        serialize = serializuj
+@_old_kwargs(serializuj="serialize")
+def update_json(path, change, serialize=default_dumps):
+    """Read path under the lock, call change(d) (which changes d in place) and rewrite the file. Return the changed dict."""
     with locked(path):
         d = json.load(open(path, encoding="utf-8-sig")) if os.path.exists(path) else {}
         change(d)
@@ -72,6 +84,7 @@ def update_json(path, change, serialize=default_dumps, *, serializuj=None):
         return d
 
 
+@_old_kwargs(puvodni="original", nove="new")
 def carry_changes(original, new):
     """Change for update_json: write to disk only the keys added, changed or deleted relative to `original`."""
     original = copy.deepcopy(original)

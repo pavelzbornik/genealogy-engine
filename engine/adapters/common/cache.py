@@ -35,8 +35,25 @@ Only what would otherwise really go to the archive again is counted: for tools b
 returned from disk; for eBadatelna, each hit through "find" (not crops and previews from ebadatelna.py, which would
 come from disk even without the cache).
 """
-import base64, glob, hashlib, json, os, re, shutil, subprocess, sys
+import base64, functools, glob, hashlib, json, os, re, shutil, subprocess, sys
 from urllib.parse import parse_qsl, urlencode, urlsplit
+
+
+def _old_kwargs(**renamed):
+    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(*a, **k):
+            for old, new in renamed.items():
+                if old in k:
+                    import warnings
+                    warnings.warn(f"cache.{fn.__name__}({old}=) is deprecated, use {new}=", DeprecationWarning, stacklevel=2)
+                    if new in k:
+                        raise TypeError(f"{fn.__name__}() got both {old}= and {new}=")
+                    k[new] = k.pop(old)
+            return fn(*a, **k)
+        return inner
+    return wrap
 
 ROOT_DIR = os.environ.get("RODOKMEN_SNIMKY") or os.path.join(
     os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".cache"), "rodokmen_snimky")
@@ -45,6 +62,7 @@ EXTENSIONS = ((b"\xff\xd8\xff", ".jpg"), (b"\x89PNG\r\n\x1a\n", ".png"), (b"GIF8
            (b"MM\x00*", ".tif"), (b"\x00\x00\x00\x0cjP  ", ".jp2"), (b"\xffO\xffQ", ".j2k"))
 
 
+@_old_kwargs(klic="key")
 def cache_path(key):
     """File in the cache; the key is a relative path with "/"."""
     return os.path.join(ROOT_DIR, *key.split("/"))
@@ -71,6 +89,7 @@ def _is_complete(head, tail, size):
     return p is not None   # TIFF has no end marker, only the server's length checks it
 
 
+@_old_kwargs(delka="declared_len")
 def is_complete(data, declared_len=None):
     """A complete image: the length matches the server's (Content-Length), if given, and it has an end marker."""
     if declared_len is not None and len(data) != declared_len:
@@ -129,6 +148,7 @@ def find_url(url):
 _saved_count = [0]
 
 
+@_old_kwargs(delka="declared_len")
 def save_url(url, data, declared_len=None):
     """Saves an image downloaded from an address (only a real, complete image). Returns the path or None."""
     p = extension_of(data)
@@ -168,6 +188,7 @@ def cleanup():
             break
 
 
+@_old_kwargs(klic="key")
 def save(key, data):
     """Writes bytes to the cache atomically (parallel downloads of the same image do not collide)."""
     p = cache_path(key)
@@ -190,6 +211,7 @@ def _magick():
             or (os.name != "nt" and shutil.which("convert")))
 
 
+@_old_kwargs(zmenseni="scale_down")
 def derive(src, out, crop=None, scale_down=1):
     """Crop (fractions 0-1) and downscale (1, 2, 4 ...) from a saved scan without the network. True = it worked."""
     M = _magick()
@@ -235,6 +257,7 @@ def _count(host, size, from_disk=True):
         pass
 
 
+@_old_kwargs(druh="kind")
 def ebadatelna_key(kind, xid, n):
     return f"ebadatelna/{kind}/{xid}/sn{int(n):04d}.jpg"
 
@@ -251,6 +274,7 @@ AHMP = re.compile(r"digi\.ahmp\.cz/pragapublica/showZoomifySeparate\?.*?\bmyImag
 AHMP_WEB = "digi-images.ahmp.cz"
 
 
+@_old_kwargs(adresa="address")
 def from_viewer(address):
     """(cache key, site) for a scan address from the viewer (eBadatelna, FamilySearch, ZA Opava, AHMP), otherwise None."""
     m = EBAD.search(address or "")
@@ -355,6 +379,7 @@ def _blockfile(folder, needle):
             yield key, data
 
 
+@_old_kwargs(cesta_obrazku="image_path")
 def viewer_tiles(image_path):
     """{(level, x, y): bytes} for the scan by Z.imagePath from all browser caches; returns (tiles, formats)."""
     needle = urlsplit(image_path).path if "://" in image_path else image_path
@@ -383,6 +408,7 @@ def zoom_levels(W, H, T=256):
         W, H = (W + 1) // 2, (H + 1) // 2
 
 
+@_old_kwargs(cesta_obrazku="image_path", plne="full_res")
 def assemble_from_viewer(image_path, W, H, out, full_res=False):
     """Assembles the scan from tiles in the browser cache. Returns (w, h, missing [(x, y)], formats)."""
     t, formats = viewer_tiles(image_path)

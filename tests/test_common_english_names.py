@@ -117,3 +117,31 @@ def test_fary_save_writes_through_zamek(tmp_path, monkeypatch):
     monkeypatch.setattr(fary, "SOUBOR", str(tmp_path / "fary.json"))
     fary.uloz({"Vinice": {"fara": "Hořice"}})
     assert '"fara": "Hořice"' in (tmp_path / "fary.json").read_text(encoding="utf-8")
+
+
+SLUSNE_OLD_KWARGS = [
+    ("slusne", "wait_turn", {"url_nebo_host": "localhost", "obrazek": False}),
+    ("slusne", "stop_site", {"host": "localhost", "duvod": "x"}),
+    ("slusne", "check_response", {"host": "localhost", "status": 200, "obrazek": False, "telo": None, "cesta": "/"}),
+    ("slusne", "count_image", {"host": "localhost", "velikost": 1, "z_disku": True}),
+    ("cache", "cache_path", {"klic": "a/b"}),
+    ("cache", "is_complete", {"data": b"x", "delka": 1}),
+    ("cache", "save_url", {"url": "https://example.org/a.jpg", "data": b"x", "delka": 1}),
+    ("cache", "ebadatelna_key", {"druh": "d", "xid": "1", "n": 2}),
+    ("cache", "from_viewer", {"adresa": "https://example.org/"}),
+    ("zamek", "carry_changes", {"puvodni": {}, "nove": {}}),
+]
+
+
+@pytest.mark.parametrize("mod,func,kwargs", SLUSNE_OLD_KWARGS, ids=[f"{m}.{f}" for m, f, _ in SLUSNE_OLD_KWARGS])
+def test_public_functions_still_accept_the_czech_keyword_names(mod, func, kwargs):
+    import engine.adapters.common.slusne  # noqa: F401  (same module object as "slusne" below)
+    fn = getattr(importlib.import_module(mod), func)
+    with pytest.warns(DeprecationWarning, match=rf"{mod}\.{func}\(\w+=\) is deprecated, use \w+="):
+        fn(**kwargs)
+
+
+def test_old_and_new_keyword_together_is_an_error():
+    cache = importlib.import_module("cache")
+    with pytest.raises(TypeError), pytest.warns(DeprecationWarning):
+        cache.cache_path(klic="a", key="b")
