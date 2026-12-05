@@ -8,7 +8,7 @@ description: "Core genealogy-engine workflow. Use for syncing SQLite, searching 
 Every canonical fact lives in sharded JSON/JSONL files under `data/` and `project.json`. Local SQLite (`pracovni/engine.sqlite`) is a fast, derived cache rebuilt incrementally via `sync`.
 
 ## 1. Start of Session
-1. Check Git state (`git status`) and pull latest (`git pull`).
+1. Check Git state (`git status`) and pull latest (`git pull`). Leave the workspace's main checkout on its default branch, because the local SSR preview reads from it. Work on any other branch in a separate worktree.
 2. Sync local SQLite cache:
    ```bash
    python -I -X utf8 -m engine sync
@@ -80,3 +80,19 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
    ```
 4. If new primary records were verified, add a short dated discovery entry to `data/news.md` (or `data/novinky.md` for Czech projects) so family readers see what changed.
 5. Stage only your own changed files explicitly (never `git add .`), commit, and push.
+
+## 5. Improving the Engine During Research
+When you work out something that other sessions will need, build it into the engine before you go back to the research. A note in chat or a script in `pracovni/` is lost to the next session. These are the triggers:
+- You write a helper you would run again, or that another workspace could run. Examples are a viewer download routine, an index query, or a shell script that chains `record media`, `record boxes` and `log add`. A script for one record is fine. Writing the same kind of script a second time is the trigger.
+- You find out how an archive site behaves: whether it accepts scripts or needs the browser or a login, its rate limit, its image URL pattern, or a viewer limit such as a cap on downloaded files.
+- An engine command misled you and you had to retry, for example because of an unclear error message or an input format the help text doesn't give.
+
+Build it this way:
+1. Look for work in progress first. Find the engine repository with `git -C vendor/engine remote get-url origin`, then list its open pull requests and branches (`gh pr list -R <owner>/<repo>`, `git ls-remote --heads origin`). If someone else is already building the same thing, use their branch or add your findings to their pull request. Don't start a second one.
+2. Create a worktree of the engine repository from `origin/main`. Don't edit `vendor/engine` in place, and don't work in a throwaway clone.
+3. Write a failing test, then the code. Send every network request through `engine/adapters/common/slusne.py` and follow robots.txt. When a site refuses scripts (403, 429, a JavaScript or cookie check), record it as browser-only in the tool and the skill. Never work around the refusal.
+4. In the same change, update the skill that describes the route: the matching `archives-*` guide, or this file for workflow changes.
+5. Run the full test suite, commit with a Conventional Commits message, push, and open a pull request. Put its link in your reply.
+6. Go back to the research. Use your branch for your own work until the pull request merges, and tell the other threads running on the same workspace that it exists.
+
+After the pull request merges, update `vendor/engine` in each family workspace to the new `main`, run `python -I -X utf8 -m engine skills sync`, then commit and push the workspace.
