@@ -56,8 +56,8 @@ def _renamed_kwargs(**old_to_new):
 
 
 _OLD_LIBRARY = {"knihovna": "library"}
-_OLD_SEARCH_OPTIONS = {"od": "year_from", "do": "year_to", "radku": "rows", "jen_volne": "public_only",
-                       "nazvy": "titles"}
+_OLD_SEARCH_OPTIONS = {"slova": "words", "od": "year_from", "do": "year_to", "radku": "rows",
+                       "jen_volne": "public_only", "nazvy": "titles"}
 
 
 # ---------------------------------------------------------------- parsing responses without network

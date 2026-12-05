@@ -151,3 +151,13 @@ def test_policie_card_command_and_czech_alias_check_the_number(cmd):
     assert r.returncode == 1
     assert "policie_prihlasky.py card <number> <output.jpg>" in r.stderr
     assert "The Czech alias karta still works for one release." in r.stderr
+
+
+def test_kramerius7_old_slova_keyword_still_works(k7, monkeypatch):
+    with pytest.warns(DeprecationWarning, match=r"kramerius7\.search_params\(slova=\) is deprecated, use words="):
+        assert k7.search_params(slova="Novak") == k7.search_params("Novak")
+    seen = {}
+    monkeypatch.setattr(k7, "_search", lambda p, library: seen.update(p=p) or {"celkem": 0, "vysledky": []})
+    with pytest.warns(DeprecationWarning, match=r"kramerius7\.search\(slova=\) is deprecated, use words="):
+        k7.search(slova="Novak")
+    assert seen["p"] == k7.search_params("Novak")
