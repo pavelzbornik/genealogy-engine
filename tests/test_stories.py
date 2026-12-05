@@ -210,13 +210,80 @@ def test_audit_accepts_lineage_story_link(tmp_path):
     assert _content_findings(store) == []
 
 
-def test_audit_does_not_treat_workspace_notes_as_lineage_stories(tmp_path):
-    store = _workspace(tmp_path, generations=(1, 2, 3))
-    with open(os.path.join(store.data_dir, "STAV.md"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("# Stav\nRozpracováno.\n")
+def _write_story(store, rel, title="Příběh"):
+    path = os.path.join(store.data_dir, *rel.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"# {title}\nText.\n")
+
+
+def _story_findings(store, codes=("story_unknown_lineage", "story_unknown_branch")):
     db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
     sync_db(store.root, db_path=db_path)
-    assert not [f for f in _audit(store, db_path) if f["code"] == "story_unknown_lineage"]
+    return sorted((f["code"], f["entity_ids"][0]) for f in _audit(store, db_path) if f["code"] in codes)
+
+
+def test_audit_does_not_treat_workspace_notes_as_lineage_stories(tmp_path):
+    store = _workspace(tmp_path, generations=(1, 2, 3))
+    for name in ("STAV", "novinky", "zajimavosti", "pribeh", "archivni_dotazy"):
+        _write_story(store, f"{name}.md")
+    assert _story_findings(store) == []
+
+
+def test_audit_flags_flat_story_for_unknown_lineage(tmp_path):
+    store = _workspace(tmp_path, generations=(1, 2, 3))
+    _write_story(store, "stories/novakovi.md")
+    _write_story(store, "pribehy/neznami.md")
+    assert _story_findings(store) == [("story_unknown_lineage", "data/pribehy/neznami.md")]
+
+
+def test_audit_checks_nested_stories_against_branches(tmp_path):
+    store = _workspace(tmp_path, generations=(1, 2, 3))
+    project = store.load_project()
+    project["branch_redirects"] = {"branches": {"novakovi/lhota-12": "novakovi/lhota-81"}, "persons": {}}
+    store.save_project(project)
+    write_json_atomic(store.branches_path(), {
+        "novakovi/lhota-81": {"line_slug": "novakovi", "slug": "lhota-81", "name": "Lhota 81",
+                              "extra": {"stories": ["/pribehy/novakovi/lhota-81/", "/pribehy/novakovi/chalupa-5/"]}},
+    })
+    _write_story(store, "pribehy/novakovi/lhota-81.md")  # the branch itself
+    _write_story(store, "pribehy/novakovi/chalupa-5.md")  # a house story the branch links
+    _write_story(store, "pribehy/novakovi/lhota-12.md")  # a branch merged into another
+    _write_story(store, "pribehy/novakovi/sirotek.md")  # nothing points here
+    _write_story(store, "pribehy/neznami/dum.md")  # folder is no lineage
+    assert _story_findings(store) == [
+        ("story_unknown_branch", "data/pribehy/novakovi/sirotek.md"),
+        ("story_unknown_lineage", "data/pribehy/neznami/dum.md"),
+    ]
+
+
+def test_audit_warns_about_dangling_lineage_story_link(tmp_path):
+    store = _workspace(tmp_path, lineage_extra={"story": "/pribehy/novakovi/"})
+    _story_events(store)
+    findings = _content_findings(store)
+    assert len(findings) == 1 and "novakovi" in findings[0]["message"]
+    broken = _story_findings(store, codes=("lineage_story_link_broken",))
+    assert broken == [("lineage_story_link_broken", "novakovi")]
+
+
+def test_audit_resolves_lineage_story_link_with_locale_route(tmp_path):
+    store = _workspace(tmp_path, lineage_extra={"story": "/stories/rod-novak/"})
+    project = store.load_project()
+    project["locale"] = "en"
+    store.save_project(project)
+    _story_events(store)
+    _write_story(store, "stories/rod-novak.md")
+    assert _content_findings(store) == []
+    assert _story_findings(store, codes=("lineage_story_link_broken", "story_unknown_lineage")) == []
+
+
+def test_audit_rejects_lineage_story_link_with_other_locale_route(tmp_path):
+    store = _workspace(tmp_path, lineage_extra={"story": "/recits/novakovi/"})
+    _story_events(store)
+    _write_story(store, "pribehy/novakovi.md")
+    # The file counts as the lineage's story, but the link itself does not resolve in cs.
+    assert _content_findings(store) == []
+    assert _story_findings(store, codes=("lineage_story_link_broken",)) == [("lineage_story_link_broken", "novakovi")]
 
 
 def test_grandparent_lineages_get_trades_and_story_warning(tmp_path):

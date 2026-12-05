@@ -103,6 +103,33 @@ def _table_exists(con, table: str) -> bool:
     return row is not None
 
 
+_STORIES_ROUTE_BY_LOCALE = {"cs": "/pribehy/", "fr": "/recits/", "en": "/stories/"}
+_STORY_FILE_RE = re.compile(r"^data/(?:pribehy|stories)/(.+)\.md$")
+
+
+def _stories_route(proj: Dict[str, Any]) -> str:
+    """The locale's stories route, as the web's getRoutes picks it (unknown locales fall back to en)."""
+    locale = str(proj.get("locale") or "cs").lower()[:2]
+    return _STORIES_ROUTE_BY_LOCALE.get(locale, "/stories/")
+
+
+def _resolve_story_link(url: Any, route: str, story_paths: Set[str]) -> Optional[str]:
+    """Return the story row a web link points to, resolved the way the web's getStoryBySlug does."""
+    u = str(url or "").strip().split("#", 1)[0].split("?", 1)[0]
+    if u.rstrip("/") == route.rstrip("/"):
+        slug = "pribeh"  # the bare stories route shows the main story
+    elif u.startswith(route):
+        slug = u[len(route):].strip("/")
+    else:
+        return None
+    if not slug:
+        return None
+    for cand in (f"data/pribehy/{slug}.md", f"data/stories/{slug}.md", f"data/{slug}.md"):
+        if cand in story_paths:
+            return cand
+    return None
+
+
 def check_cardinality_and_conflicts(con, main_only: bool = False) -> List[AuditFinding]:
     """Report parent conflicts and ancestors reached at multiple positions."""
     findings: List[AuditFinding] = []
@@ -519,6 +546,16 @@ def check_research_and_content(
 
     if include_content:
         lineages = proj.get("lineages") or []
+        stories_route = _stories_route(proj)
+        story_rows: List[Tuple[str, Any, Any]] = []
+        if _table_exists(con, "stories"):
+            story_rows = [
+                (str(p).replace("\\", "/"), t, b)
+                for p, t, b in con.execute("SELECT path, title, body FROM stories ORDER BY path")
+            ]
+        story_paths: Set[str] = {r[0] for r in story_rows}
+        # Story rows something links to: lineages[].story and branches' extra.stories.
+        linked_story_paths: Set[str] = set()
         seen_slugs: Set[str] = set()
         seen_names: Set[str] = set()
         lineage_slugs: Set[str] = set()
@@ -536,8 +573,22 @@ def check_research_and_content(
                 seen_slugs.add(slug)
                 if lin.get("legacy_k"):
                     lineage_k_by_slug[slug] = int(lin["legacy_k"])
-                if str(lin.get("story") or "").strip():
-                    linked_story_slugs.add(slug)
+                story_url = str(lin.get("story") or "").strip()
+                if story_url:
+                    story_path = _resolve_story_link(story_url, stories_route, story_paths)
+                    if story_path:
+                        linked_story_slugs.add(slug)
+                        linked_story_paths.add(story_path)
+                    else:
+                        findings.append(
+                            AuditFinding(
+                                "content",
+                                "warning",
+                                "lineage_story_link_broken",
+                                f"Lineage {slug} links story {story_url}, which matches no story file",
+                                [slug],
+                            )
+                        )
             if name:
                 nf = fold_ascii(name).lower()
                 if nf in seen_names:
@@ -546,49 +597,77 @@ def check_research_and_content(
                     )
                 seen_names.add(nf)
 
-        branch_slugs: Set[str] = set()
+        # Branch keys as "<lineage>/<branch>", plus branches merged into another (branch_redirects).
+        branch_keys: Set[str] = set()
         if _table_exists(con, "branches"):
-            for (bslug,) in con.execute("SELECT slug FROM branches"):
-                branch_slugs.add(str(bslug))
+            for bid, line_slug, bslug, extra_json in con.execute(
+                "SELECT id, line_slug, slug, extra_json FROM branches"
+            ):
+                branch_keys.add(str(bid))
+                bslug = str(bslug or "")
+                branch_keys.add(bslug if "/" in bslug else f"{line_slug}/{bslug}")
+                try:
+                    extra = json.loads(extra_json or "{}")
+                except ValueError:
+                    extra = {}
+                linked = extra.get("stories") if isinstance(extra, dict) else None
+                for url in linked if isinstance(linked, list) else []:
+                    story_path = _resolve_story_link(url, stories_route, story_paths)
+                    if story_path:
+                        linked_story_paths.add(story_path)
+        if branch_keys:
+            branch_keys.update(((proj.get("branch_redirects") or {}).get("branches") or {}).keys())
 
         story_slugs: Set[str] = set()
-        if _table_exists(con, "stories"):
-            for spath, title, body in con.execute("SELECT path, title, body FROM stories ORDER BY path"):
-                sid_s = str(spath)
-                rel = sid_s.replace("\\", "/")
-                # Lineage stories live in data/stories/<slug>.md or data/pribehy/<slug>.md.
-                for prefix in ("data/stories/", "data/pribehy/"):
-                    if rel.startswith(prefix) and rel.endswith(".md"):
-                        story_slugs.add(rel[len(prefix) : -3])
-                if rel.startswith("pribehy/"):
-                    rel = rel[len("pribehy/") :]
-                stem = rel[:-3] if rel.endswith(".md") else rel
-                if not (title or "").strip() or not (body or "").strip():
-                    findings.append(
-                        AuditFinding("content", "warning", "story_empty", f"Story missing title or body: {sid_s}", [sid_s])
-                    )
-                if "/" in stem and lineage_slugs:
-                    rod_slug, b_slug = stem.split("/", 1)
-                    if rod_slug in lineage_slugs and branch_slugs and b_slug not in branch_slugs and stem not in branch_slugs:
-                        findings.append(
-                            AuditFinding(
-                                "content",
-                                "warning",
-                                "story_unknown_branch",
-                                f"Branch story references unknown branch: {sid_s}",
-                                [sid_s],
-                            )
-                        )
-                elif stem and stem not in ("pribeh", "novinky", "zajimavosti") and lineage_slugs and stem not in lineage_slugs:
+        for rel, title, body in story_rows:
+            if not (title or "").strip() or not (body or "").strip():
+                findings.append(
+                    AuditFinding("content", "warning", "story_empty", f"Story missing title or body: {rel}", [rel])
+                )
+            # Only data/pribehy/ and data/stories/ hold lineage and branch stories; top-level
+            # data/*.md files (pribeh.md, novinky.md, STAV.md, ...) are pages and workspace notes.
+            m = _STORY_FILE_RE.match(rel)
+            if not m:
+                continue
+            stem = m.group(1)
+            if "/" not in stem:
+                story_slugs.add(stem)
+            if rel in linked_story_paths or not lineage_slugs:
+                continue
+            if "/" in stem:
+                # data/pribehy/<lineage>/<name>.md: a branch story, or a house or person story a
+                # branch lists in extra.stories (the web shows these on the branch page).
+                rod_slug = stem.split("/", 1)[0]
+                if rod_slug not in lineage_slugs:
                     findings.append(
                         AuditFinding(
                             "content",
                             "warning",
                             "story_unknown_lineage",
-                            f"Lineage story references unknown lineage: {sid_s}",
-                            [sid_s],
+                            f"Story folder is not a lineage: {rel}",
+                            [rel],
                         )
                     )
+                elif branch_keys and stem not in branch_keys:
+                    findings.append(
+                        AuditFinding(
+                            "content",
+                            "warning",
+                            "story_unknown_branch",
+                            f"Story matches no branch and no branch links it in extra.stories: {rel}",
+                            [rel],
+                        )
+                    )
+            elif stem != "pribeh" and stem not in lineage_slugs:
+                findings.append(
+                    AuditFinding(
+                        "content",
+                        "warning",
+                        "story_unknown_lineage",
+                        f"Lineage story references unknown lineage: {rel}",
+                        [rel],
+                    )
+                )
 
         # A lineage with 5+ documented generations is ready for its story (rodokmen-skill's kontrola.py rule)
         if lineage_k_by_slug:
