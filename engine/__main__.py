@@ -269,6 +269,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_it_iiif = it_sub.add_parser("iiif", help="Inspect or politely download an Antenati IIIF manifest copied from the browser")
     p_it_iiif.add_argument("manifest_url")
     p_it_iiif.add_argument("--volume-id", default=None)
+    p_it_iiif.add_argument("--archive", default="Portale Antenati", help="Archive named in the volume entry, e.g. 'Archivio di Stato di Bergamo'")
     p_it_iiif.add_argument("--out", default=None)
     p_it_iiif.add_argument("--start", type=int, default=1)
     p_it_iiif.add_argument("--end", type=int, default=None)
@@ -748,7 +749,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             out_obj = {"title": manifest.title, "api_version": manifest.api_version,
                        "canvas_count": len(manifest.canvases)}
             if args.volume_id:
-                out_obj["volume_entry"] = iiif_mod.manifest_to_volume_entry(manifest, args.volume_id)
+                out_obj["volume_entry"] = iiif_mod.manifest_to_volume_entry(manifest, args.volume_id,
+                                                                            archive=args.archive)
             if args.out:
                 out_obj["downloaded"] = iiif_mod.download_canvases(
                     manifest, args.out, start=args.start, end=args.end, delay_sec=args.delay)

@@ -86,11 +86,9 @@ def parse_detail_text(page: str) -> Dict[str, str]:
 def access_kind(detail: Optional[Dict[str, str]], digital: bool = False) -> str:
     """Map a SIAS access note onto the log coverage vocabulary."""
     note = ((detail or {}).get("access") or "").lower()
-    if digital:
-        return "browser"
     if any(w in note for w in ("esclus", "non consultabil", "riservat")):
         return "blocked"
-    return "on_request"
+    return "browser" if digital else "on_request"
 
 
 def _fetch_json(url: str) -> Dict[str, Any]:
@@ -119,33 +117,42 @@ def holdings(
     """Find a place's archival fonds and list their series with years.
 
     Only series whose title matches `match` (a regular expression) get their detail page fetched for extent and access
-    conditions, and become coverage entries. `max_nodes` caps the requests a single run sends.
+    conditions, and become coverage entries. `max_nodes` caps all requests a single run sends, the search included.
+    Each coverage entry names the fonds it belongs to as its repository, without the fonds' date span.
     """
     pattern = re.compile(match, re.I) if match else None
+    budget, skipped = [max_nodes], [False]
+
+    def spend() -> bool:
+        if budget[0] <= 0:
+            skipped[0] = True
+            return False
+        budget[0] -= 1
+        return True
+
+    if not spend():
+        return {"place": place, "repository": "", "matches": [], "fonds": [], "coverage": [], "truncated": True}
     hits = parse_search(fetch_json(SEARCH_URL + urllib.parse.urlencode({"keywords": place})))
     folded = place.lower()
     fonds = [h for h in hits if h["kind"] == "fonds" and folded in h["title"].lower()]
     # A place returns its root fonds and its sub-fonds. A sub-fonds already reached from its root is not walked twice.
-    budget = [max_nodes]
     seen: set = set()
     coverage: List[Dict[str, str]] = []
     repository = next((h["title"] for h in hits if h["kind"] == "place"), "")
 
-    def walk(node_id: str, level: int) -> List[Dict[str, Any]]:
-        if level > depth or budget[0] <= 0:
+    def walk(node_id: str, level: int, holder: str) -> List[Dict[str, Any]]:
+        if level > depth or not spend():
             return []
-        budget[0] -= 1
         kids = parse_children(fetch_json(CHILDREN_URL + node_id))
         for kid in kids:
             seen.add(kid["id"])
-            if pattern and pattern.search(kid["title"]) and budget[0] > 0:
-                budget[0] -= 1
+            if pattern and pattern.search(kid["title"]) and spend():
                 kid["detail"] = parse_detail_text(fetch_text(kid["url"]))
-                coverage.append({"repository": repository or place, "collection": kid["title"],
+                coverage.append({"repository": holder, "collection": kid["title"],
                                  "ref": "SIAS " + kid["id"], "years": kid["years"], "checked": "catalog",
                                  "access": access_kind(kid["detail"], kid["digital"]), "url": ARK["ca"] + kid["id"]})
             if kid["has_children"]:
-                kid["children"] = walk(kid["id"], level + 1)
+                kid["children"] = walk(kid["id"], level + 1, holder)
         return kids
 
     out = []
@@ -153,12 +160,12 @@ def holdings(
         if f["id"] in seen:
             continue
         f = dict(f)
-        f["children"] = walk(f["id"], 1)
+        f["children"] = walk(f["id"], 1, re.sub(r"\s*\([^)]*\d[^)]*\)\s*$", "", f["title"]) or place)
         out.append(f)
     out = [f for f in out if f["id"] not in seen]
     coverage = list({c["ref"]: c for c in coverage}.values())
     return {"place": place, "repository": repository, "matches": hits, "fonds": out, "coverage": coverage,
-            "truncated": budget[0] <= 0}
+            "truncated": skipped[0]}
 
 
 def format_holdings(res: Dict[str, Any]) -> str:

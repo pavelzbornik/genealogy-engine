@@ -1,6 +1,7 @@
 """Tests for Italian archive adapters (engine/adapters/it/), polite-fetch rules and log coverage."""
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -36,6 +37,8 @@ CHILDREN_JSON = {"status": "success", "data": {"nodi": [
     {"id": "12249615", "title": "Liste di leva e affari militari", "data": {"estremiCronologici": ["1792 - 1899"]},
      "hasChildren": False, "type": "Serie", "hasOggettiDigitali": False},
 ]}}
+
+BASE_CA = "https://archivinazionali.cultura.gov.it/it/patrimonio-documentario/-/ca/view/"
 
 DETAIL_HTML = """<html><head><title>x</title><script>var a=1;</script></head><body>
 <h1>Liste di leva e affari militari</h1>
@@ -163,3 +166,44 @@ def test_log_coverage_validation_and_listing(tmp_path):
     assert [(r["log_id"], r["collection"]) for r in rows] == [("log_a", "Liste di leva"), ("log_d", "Nati 1876")]
     assert [r["log_id"] for r in log_coverage(root, access="on_request")] == ["log_a"]
     assert log_coverage(root, person_id=pid)[0]["person_ids"] == [pid]
+
+
+def test_it_iiif_volume_entry_names_italian_archive(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("SLUSNE_STAV", str(tmp_path))
+    from engine.__main__ import main
+    from engine.adapters.fr import iiif as iiif_mod
+    monkeypatch.setattr(iiif_mod, "fetch_manifest",
+                        lambda url: iiif_mod.parse_manifest({"@context": "", "label": "Nati 1876", "sequences": []}, url))
+    assert main(["it", "iiif", "https://dam-antenati.cultura.gov.it/antenati/containers/x/manifest",
+                 "--volume-id", "it_introd_n_1876"]) == 0
+    entry = json.loads(capsys.readouterr().out)["volume_entry"]
+    assert entry["archive"] == "Portale Antenati"
+
+
+def test_holdings_repository_per_fonds_and_request_cap():
+    search = {"data": {"units": [{"items": [
+        {"title": "Comune di Introd", "route": BASE_CA + "1"},
+        {"title": "Parrocchia di Introd (1600-1900)", "route": BASE_CA + "2"},
+    ]}]}}
+    kids = {"1": [{"id": "11", "title": "Liste di leva", "hasChildren": False}],
+            "2": [{"id": "21", "title": "Liste di leva parrocchiali", "hasChildren": False}]}
+    sent = []
+
+    def fetch_json(url):
+        sent.append(url)
+        return search if "multiple_search" in url else {"data": {"nodi": kids[url.rsplit("=", 1)[1]]}}
+
+    res = holdings("Introd", fetch_json=fetch_json, fetch_text=lambda u: DETAIL_HTML, match="leva")
+    assert [c["repository"] for c in res["coverage"]] == ["Comune di Introd", "Parrocchia di Introd"]
+    assert res["truncated"] is False
+    sent.clear()
+    capped = holdings("Introd", fetch_json=fetch_json, fetch_text=lambda u: DETAIL_HTML, match="leva", max_nodes=3)
+    assert len(sent) + len(capped["coverage"]) <= 3 and capped["truncated"] is True
+    sent.clear()
+    assert holdings("Introd", fetch_json=fetch_json, max_nodes=0)["truncated"] is True and sent == []
+
+
+def test_access_kind_restriction_beats_digital_flag():
+    from engine.adapters.it import access_kind
+    assert access_kind({"access": "non consultabile"}, digital=True) == "blocked"
+    assert access_kind({"access": ""}, digital=True) == "browser"
