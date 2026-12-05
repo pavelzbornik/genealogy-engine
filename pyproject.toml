@@ -16,3 +16,6 @@ genealogy-engine = "engine.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["engine*"]
+
+[tool.setuptools.package-data]
+engine = ["skills/manifest.json", "skills/*/SKILL.md"]

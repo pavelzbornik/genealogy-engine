@@ -1,9 +1,15 @@
 ---
 name: archives-cz
-description: "Czech and Austrian archive research. Use when locating parishes, downloading scans from SOA Trebon, ARON, AHMP, Porta Fontium, eBadatelna, Matricula, or handling archive rate limits and CAPTCHAs."
+description: "Czech archive research. Use for regional parish registers, civil records, Prague archives, and archive tools for SOA Trebon, ARON, AHMP, Porta Fontium, and eBadatelna."
 ---
 
-# Czech & Austrian Archival Research (`adapters/cz`)
+# Czech archive research
+
+## Find the register
+
+1. Identify the village, historical parish, denomination, and year. Check alternate Czech and German names and the parishes that served the village at the time.
+2. Choose the archive by locality. Start with the Třeboň Digital Archive for its South Bohemian holdings, eBadatelna for the State Regional Archives in Prague, ARON for the State Regional Archives in Hradec Králové, or the Prague City Archives for Prague. Check Porta Fontium for western Bohemian and Bavarian collections. [Třeboň](https://digi.ceskearchivy.cz/) · [eBadatelna](https://ebadatelna.soapraha.cz/) · [ARON](https://aron.vychodoceskearchivy.cz/) · [Prague City Archives](https://digi.ahmp.cz/) · [Porta Fontium](https://www.portafontium.eu/)
+3. Browse the relevant *matrika narozených* (births), *oddaných* (marriages), or *zemřelých* (deaths). Start with an index if available, then verify the entry and record the shelfmark, image, and house number. For books still held by a registry office, find the responsible *matriční úřad* and check its request procedures.
 
 ## Principles
 1. **Polite traffic limits:** At most ONE downloading worker per archive portal at a time. Space page-by-page browsing by ~10 seconds. Stop immediately on HTTP `403`, `429`, `503`, or rate-limit notices.

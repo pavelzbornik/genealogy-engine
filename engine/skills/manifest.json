@@ -29,7 +29,22 @@
     {
       "name": "archives-cz",
       "group": "cz",
-      "description": "Czech and Austrian archive research. Use when locating parishes, downloading scans from SOA Trebon, ARON, AHMP, Porta Fontium, eBadatelna, Matricula, or handling archive rate limits and CAPTCHAs."
+      "description": "Czech archive research. Use for regional parish registers, civil records, Prague archives, and archive tools for SOA Trebon, ARON, AHMP, Porta Fontium, and eBadatelna."
+    },
+    {
+      "name": "archives-at",
+      "group": "at",
+      "description": "Austrian genealogy research. Use for Matricula parish registers, historical jurisdictions, civil registry offices, ANNO newspapers, and Austrian military holdings."
+    },
+    {
+      "name": "archives-de",
+      "group": "de",
+      "description": "German genealogy research. Use for Standesamt civil registers, Archion and Matricula church books, and locating German municipal and state archives."
+    },
+    {
+      "name": "archives-it",
+      "group": "it",
+      "description": "Italian genealogy research. Use for Antenati, comune civil registers, parish and diocesan records, military lists, and families in former Habsburg territories."
     },
     {
       "name": "archives-fr",
