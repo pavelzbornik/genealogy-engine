@@ -137,6 +137,9 @@ def validate_record_bundle(
         errors.append({"severity": "hard", "code": "unknown_volume",
                        "message": f"Unknown volume_id '{vol_id}' (add to data/volumes.json first)"})
 
+    # A family record's date is when the family told us, and testimony needs no structured event to be kept.
+    family = (volumes.get(vol_id) or {}).get("portal") == "family"
+
     rec_date = _normalize_date_field(rec.get("date"))
     rec_ord = to_ordinal_date(rec_date)
     rec_kind = rec.get("kind", "other")
@@ -168,16 +171,16 @@ def validate_record_bundle(
 
     known_persons = set(existing_persons.keys()) | set(new_persons.keys())
 
-    # Completeness: non-index records MUST have >= 1 structured event with >= 1 participant
+    # Completeness: non-index records MUST have >= 1 structured event with >= 1 participant (family records may wait)
     events = bundle.get("events") or []
-    if rec_kind != "index" and not events:
+    if rec_kind != "index" and not events and not family:
         errors.append({
             "severity": "hard",
             "code": "missing_events",
             "message": f"Record '{rec_id}' (kind={rec_kind}) must declare at least one structured event in `events[]`.",
         })
 
-    for msg in _detect_unresolved_address(bundle, ont, places):
+    for msg in ([] if family and not events else _detect_unresolved_address(bundle, ont, places)):
         errors.append({"severity": "hard", "code": "missing_address_id", "message": msg})
 
     tol_days = int(ont.constraints.get("lifespan", {}).get("record_date_tolerance_days", 31))
@@ -239,7 +242,7 @@ def validate_record_bundle(
         # Check event date vs record date on primary vital event
         ev_date = _normalize_date_field(ev.get("date"))
         ev_ord = to_ordinal_date(ev_date)
-        if rec_ord and ev_ord and ekind in ("birth", "baptism", "marriage", "death", "burial"):
+        if not family and rec_ord and ev_ord and ekind in ("birth", "baptism", "marriage", "death", "burial"):
             if abs((ev_ord - rec_ord).days) > tol_days and ev.get("status", "accepted") == "accepted":
                 if not ev.get("date_mismatch_note"):
                     errors.append({

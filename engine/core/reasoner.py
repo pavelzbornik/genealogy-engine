@@ -520,10 +520,12 @@ def run_reasoner(
         d["volume_ids"] = set(json.loads(d["volume_ids_json"] or "[]"))
         jurisdictions[d["place_id"]].append(d)
 
+    # Family testimony isn't kept by a parish or registry, so it has no jurisdiction to match.
     rec_volume: Dict[str, Tuple[str, str]] = {}
     for row in con.execute("""
         SELECT r.id, r.volume_id, COALESCE(v.title, '') AS vol_title
         FROM records r LEFT JOIN volumes v ON v.id = r.volume_id
+        WHERE COALESCE(v.portal, '') <> 'family'
     """):
         rec_volume[row["id"]] = (row["volume_id"], row["vol_title"])
 

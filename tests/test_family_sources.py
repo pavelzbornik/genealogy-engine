@@ -288,3 +288,75 @@ def test_gedcom_bundle_leaves_out_private_record_media(tmp_path):
     public = _workspace(tmp_path / "public", {"extra": {"public": True}})
     assert list(_media_for(public, _apply_interview(public))) == ["media/fam_paul_2026_10_29.jpg"]
 
+
+def _family_bundle(events, rec_date="2026-10-29"):
+    return {
+        "record": {
+            "id": "fam_grave_1", "volume_id": "vol_family_paul", "kind": "gravestone",
+            "date": rec_date, "title": "Gravestone of John Miller",
+        },
+        "events": events,
+    }
+
+
+def test_family_record_date_is_not_compared_with_event_dates(tmp_path):
+    store = _workspace(tmp_path)
+    apply_record_bundle(store.root, _family_bundle([{
+        "id": "ev_john_death_fam", "kind": "death", "date": "1910-03-01", "place_id": "pl_hilltown",
+        "participants": [{"person_id": "P1", "role": "principal"}],
+        "evidence": [{"record_id": "fam_grave_1", "confidence": "fam"}],
+    }]))
+
+
+def test_family_record_needs_no_events(tmp_path):
+    store = _workspace(tmp_path)
+    from engine.core.reports import missing_report
+    res = apply_record_bundle(store.root, _family_bundle([]))
+    assert res["record_id"] == "fam_grave_1"
+    con = connect_db(os.path.join(store.root, "pracovni", "engine.sqlite"), read_only=True)
+    try:
+        # It stays on the to-do list until a later apply adds events or another record's event cites it.
+        assert "fam_grave_1" in [r["id"] for r in missing_report(con)["unlinked_records"]]
+    finally:
+        con.close()
+
+
+def test_parish_record_still_needs_events_and_a_matching_date(tmp_path):
+    import pytest
+    from engine.core.writer import ValidationError
+    store = _workspace(tmp_path)
+    volumes = {"vol_parish": {"archive": "Archive", "portal": "actapublica", "title": "Hilltown parish"}}
+    write_json_atomic(store.volumes_path(), volumes)
+    bundle = _family_bundle([])
+    bundle["record"]["volume_id"] = "vol_parish"
+    with pytest.raises(ValidationError, match="missing_events"):
+        apply_record_bundle(store.root, bundle)
+    bundle = _family_bundle([{
+        "id": "ev_john_death", "kind": "death", "date": "1910-03-01", "place_id": "pl_hilltown",
+        "participants": [{"person_id": "P1", "role": "principal"}],
+    }])
+    bundle["record"]["volume_id"] = "vol_parish"
+    with pytest.raises(ValidationError, match="record_date_mismatch"):
+        apply_record_bundle(store.root, bundle)
+
+
+def test_family_record_skips_the_jurisdiction_check(tmp_path):
+    from engine.core.reasoner import run_reasoner
+    store = _workspace(tmp_path)
+    write_json_atomic(store.places_path(), {"pl_hilltown": {
+        "name": "Hilltown", "country": "CZ",
+        "jurisdictions": [{"kind": "parish", "name": "Hilltown", "from_year": 1700, "to_year": 1950,
+                           "volume_ids": ["vol_parish"]}],
+    }})
+    db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
+    apply_record_bundle(store.root, _family_bundle([{
+        "id": "ev_john_death_fam", "kind": "death", "date": "1910", "place_id": "pl_hilltown",
+        "participants": [{"person_id": "P1", "role": "principal"}],
+        "evidence": [{"record_id": "fam_grave_1", "confidence": "fam"}],
+    }]), db_path=db_path)
+    con = connect_db(db_path, read_only=False)
+    try:
+        found = run_reasoner(con, write_results=False)
+    finally:
+        con.close()
+    assert not [f for f in found["hard"] + found["soft"] if f["rule_id"] == "jurisdiction_mismatch"]
