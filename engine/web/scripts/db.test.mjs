@@ -77,6 +77,7 @@ test('home story card finds the main story under each locale stories route', () 
   assert.equal(lineageStorySlug({ slug: 'smith', story: '/stories/' }, 'en'), 'pribeh');
   assert.equal(lineageStorySlug({ slug: 'dunovsti', story: '/pribehy/dunovsti/' }, 'cs'), 'dunovsti');
   assert.equal(lineageStorySlug({ slug: 'martin', story: '/pribehy/' }, 'fr'), 'martin');
+  assert.equal(lineageStorySlug({ slug: 'martin', story: '/recits#debut' }, 'fr'), 'pribeh');
 });
 
 test('i18n dictionaries and date formatting (cs/fr/en + Republican calendar)', () => {

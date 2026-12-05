@@ -103,6 +103,7 @@ def _table_exists(con, table: str) -> bool:
     return row is not None
 
 
+# Keep in step with `stories` in engine/web/src/i18n/routes.ts.
 _STORIES_ROUTE_BY_LOCALE = {"cs": "/pribehy/", "fr": "/recits/", "en": "/stories/"}
 _STORY_FILE_RE = re.compile(r"^data/(?:pribehy|stories)/(.+)\.md$")
 
@@ -615,6 +616,7 @@ def check_research_and_content(
                     story_path = _resolve_story_link(url, stories_route, story_paths)
                     if story_path:
                         linked_story_paths.add(story_path)
+        # Without branches.json a nested story is a plain lineage sub-story, so the branch check is off.
         if branch_keys:
             branch_keys.update(((proj.get("branch_redirects") or {}).get("branches") or {}).keys())
 
