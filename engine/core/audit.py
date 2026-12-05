@@ -855,7 +855,8 @@ def check_links(con, root: Any) -> List[AuditFinding]:
     if _table_exists(con, "stories"):
         for (spath,) in con.execute("SELECT path FROM stories"):
             rel = str(spath).replace("\\", "/")
-            for pref in ("data/pribehy/", "pribehy/", "data/"):
+            # Same slugs as the web (views.ts listStories/getStoryBySlug).
+            for pref in ("data/stories/", "data/pribehy/", "pribehy/", "data/"):
                 if rel.startswith(pref):
                     rel = rel[len(pref) :]
                     break

@@ -278,6 +278,28 @@ def test_audit_warns_when_both_main_story_files_exist(tmp_path):
     assert any("unknown story 'pribeh'" in f["message"] for f in links)
 
 
+def test_audit_resolves_links_to_lineage_stories_in_data_stories(tmp_path):
+    store = _workspace(tmp_path, generations=(1,))
+    os.makedirs(os.path.join(store.data_dir, "stories"))
+    with open(os.path.join(store.data_dir, "stories", "carter.md"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("# The Carters\n\nText.\n")
+    with open(os.path.join(store.data_dir, "story.md"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(
+            "# Story\n\nSee [the Carters](/stories/carter/), [les Carter](/recits/carter/), "
+            "[Carterovi](/pribehy/carter/) and [nobody](/stories/nobody/).\n"
+        )
+    db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
+    sync_db(store.root, db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        links = run_audit(con, store.root, sections=["links"])["findings"]
+    finally:
+        con.close()
+    messages = [f["message"] for f in links]
+    assert not [m for m in messages if "/carter/" in m]
+    assert any("unknown story 'nobody'" in m for m in messages)
+
+
 def test_audit_does_not_treat_workspace_notes_as_lineage_stories(tmp_path):
     store = _workspace(tmp_path, generations=(1, 2, 3))
     with open(os.path.join(store.data_dir, "STAV.md"), "w", encoding="utf-8", newline="\n") as f:
