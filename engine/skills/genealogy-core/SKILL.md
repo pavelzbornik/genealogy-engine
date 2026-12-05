@@ -5,7 +5,9 @@ description: "Core genealogy-engine workflow. Use for syncing SQLite, searching 
 
 # Genealogy Engine — Core Workflow
 
-Every canonical fact lives in sharded JSON/JSONL files under `data/` and `project.json`. Local SQLite (`pracovni/engine.sqlite`) is a fast, derived cache rebuilt incrementally via `sync`.
+Every canonical fact lives in sharded JSON/JSONL files under `data/` and `project.json`. Local SQLite (`work/engine.sqlite`) is a fast, derived cache rebuilt incrementally via `sync`.
+
+Workspace folders are `work/` (scratch files, the SQLite cache), `sources/` (full scans), `crops/` (web previews), `documents/` and `data/news.md`. A workspace created before these English names keeps `pracovni/`, `zdroje/`, `vyrezy/`, `dokumenty/` and `data/novinky.md` until it is migrated, and the engine uses them while they exist. In such a workspace, put scratch files in `pracovni/`.
 
 ## 1. Start of Session
 1. Check Git state (`git status`) and pull latest (`git pull`). Leave the workspace's main checkout on its default branch, because the local SSR preview reads from it. Work on any other branch in a separate worktree. In a fresh clone, first register the merge drivers once so a pull or rebase merges `data/` by key, by log id and by news entry:
@@ -23,7 +25,7 @@ Every canonical fact lives in sharded JSON/JSONL files under `data/` and `projec
    ```
 4. Capture baseline coverage snapshot for the round:
    ```bash
-   python -I -X utf8 -m engine coverage --out pracovni/cov_start.json
+   python -I -X utf8 -m engine coverage --out work/cov_start.json
    ```
 
 ## 2. Querying Data (Never Grep Raw Shards)
@@ -37,7 +39,7 @@ Every canonical fact lives in sharded JSON/JSONL files under `data/` and `projec
 Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationships/` by hand.
 - Apply a transcribed source bundle (validated by the 3-layer ontological reasoner before write):
   ```bash
-  python -I -X utf8 -m engine record apply pracovni/bundle.json
+  python -I -X utf8 -m engine record apply work/bundle.json
   ```
 - Evidence confidence hierarchy: `doc` (read directly on scan) > `prob` (strong inference) > `fam` (family testimony) > `mh` (unverified external tree).
 - **Maximum structured extraction on every primary scan** — never leave facts trapped only in prose `transcription`/`summary`:
@@ -51,40 +53,40 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   ```bash
   python -I -X utf8 -m engine record media <scan.jpg> <record_id> [x0,y0,x1,y1] [--contrast]
   ```
-  This saves `zdroje/<record_id>.jpg` (full resolution, Git LFS) and `vyrezy/<record_id>.jpg` (web preview resized to max 1800 px, Git LFS). Always include the archive permalink `url` in the record bundle and highlight coordinates `boxes` (`[[x0, y0, x1, y1]]` in `0..1` fractions) via `python -I -X utf8 -m engine record boxes <record_id> pracovni/boxes.json` when highlighting a specific entry on a multi-entry page.
+  This saves `sources/<record_id>.jpg` (full resolution, Git LFS) and `crops/<record_id>.jpg` (web preview resized to max 1800 px, Git LFS). Always include the archive permalink `url` in the record bundle and highlight coordinates `boxes` (`[[x0, y0, x1, y1]]` in `0..1` fractions) via `python -I -X utf8 -m engine record boxes <record_id> work/boxes.json` when highlighting a specific entry on a multi-entry page.
 - Log every research attempt (including negative results so nobody repeats the work):
   ```bash
-  python -I -X utf8 -m engine log add pracovni/attempt.json --person <ID>:searched --outcome limited
+  python -I -X utf8 -m engine log add work/attempt.json --person <ID>:searched --outcome limited
   ```
   Use `limited` when you could only check part of the source or could not access it. Use `not_found` when you searched the relevant pages or index.
   Optionally list what the attempt covered in `coverage`: `[{"repository": …, "collection": …, "ref": …, "years": "1792-1899", "checked": "catalog|index|register", "access": "script|browser|on_request|blocked", "url": …}]`. With coverage present, `not_found` needs an `index` or `register` item. `log coverage [--access on_request] [--person <ID>]` lists the coverage recorded so far.
 - Register new volumes/places/addresses/documents:
   ```bash
-  python -I -X utf8 -m engine registry upsert volumes|places|addresses|documents <id> pracovni/entry.json
+  python -I -X utf8 -m engine registry upsert volumes|places|addresses|documents <id> work/entry.json
   ```
 - Run several write steps as one batch instead of a shell script. List them in a JSON manifest; `batch` rehearses every step on a scratch copy of `data/` and writes only when all of them pass:
   ```bash
-  python -I -X utf8 -m engine batch pracovni/manifest.json [--dry-run]
+  python -I -X utf8 -m engine batch work/manifest.json [--dry-run]
   ```
   ```json
   {"steps": [
-    {"op": "record apply", "bundle": "pracovni/bundle.json"},
-    {"op": "record media", "src": "pracovni/scans/vue-25.jpg", "record_id": "<record_id>", "crop": "0.1,0.2,0.9,0.6"},
+    {"op": "record apply", "bundle": "work/bundle.json"},
+    {"op": "record media", "src": "work/scans/vue-25.jpg", "record_id": "<record_id>", "crop": "0.1,0.2,0.9,0.6"},
     {"op": "record boxes", "record_id": "<record_id>", "boxes": [[0.1, 0.2, 0.5, 0.4]]},
     {"op": "person name-variant", "person_id": "<ID>", "name": "<variant>", "record_id": "<record_id>"},
     {"op": "log add", "entry": {"text": "..."}, "persons": ["<ID>:searched"], "outcome": "found"},
-    {"op": "research event", "entry": "pracovni/event.json"}
+    {"op": "research event", "entry": "work/event.json"}
   ]}
   ```
   The other ops are `person correct-event` (`person_id`, `event_id`, `changes`), `person add-evidence` (`person_id`, `event_id`, `entry`), `person remove-evidence` (`person_id`, `event_id`, `record_id`) and `registry upsert` (`kind`, `id`, `entry`). Paths are relative to the workspace root, and `bundle`, `entry` and `changes` take a path or an inline object. The report gives each step's status; when a step fails in the rehearsal, nothing is written. If a step still fails on the real run (another process changed the workspace in between), the steps before it stay written and the report names them; fix the cause and rerun only the remaining steps.
 - Change one existing event without re-applying its record bundle (a bundle replaces the whole record, and `record apply` refuses one that would erase the stored title, summary or transcription):
   ```bash
-  python -I -X utf8 -m engine person correct-event <person_id> <event_id> pracovni/changes.json
+  python -I -X utf8 -m engine person correct-event <person_id> <event_id> work/changes.json
   ```
   `changes.json` takes any of `date`, `place_id`, `status` (`accepted`, `disputed`, `superseded`), `conflict_note` and `detail`. `null` removes a note, for example `{"status": "disputed", "conflict_note": "The 1819 death gives the mother as Marie Fabre."}`. Setting `"status": "accepted"` keeps an existing `conflict_note`; send `"conflict_note": null` with it to drop the note. To clear a record field such as `url` on purpose, set it to `null` in the bundle; leaving it out is refused.
 - Cite another record on an existing event, or drop a citation, without re-applying either record's bundle:
   ```bash
-  python -I -X utf8 -m engine person add-evidence <person_id> <event_id> pracovni/evidence.json
+  python -I -X utf8 -m engine person add-evidence <person_id> <event_id> work/evidence.json
   python -I -X utf8 -m engine person remove-evidence <person_id> <event_id> <record_id>
   ```
   `evidence.json` is `{"record_id": "<record_id>", "confidence": "doc|prob|fam|mh", "note": "..."}`; `note` is optional. The record must exist, and the person must take part in the event. A record the event already cites is refused; add `"replace": true` to change that citation's confidence or note. `remove-evidence` refuses to drop an event's only citation: add the right record first, or set `"status": "superseded"` with `person correct-event`. Both commands sync, so `report person` lists the record at once.
@@ -103,7 +105,7 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
 What relatives tell you, copies of certificates they hold, gravestone photos and a relative's own tree are sources too. Record them as records, not as notes in a file:
 - Register one family volume per informant or collection with `"portal": "family"`, `"archive": "Family"` and a title that names it, for example `"Paul Miller (family testimony)"`:
   ```bash
-  python -I -X utf8 -m engine registry upsert volumes vol_family_paul pracovni/volume.json
+  python -I -X utf8 -m engine registry upsert volumes vol_family_paul work/volume.json
   ```
 - Apply each interview, document copy, gravestone or tree as one record in that volume with `record apply`. Use kind `interview`, `family_document`, `gravestone` or `family_tree`, the date the family gave it, what was said or written in `transcription.orig`, and a one-line `summary`. Save photos and scans with `record media`, as for any record. The website and the GEDCOM export leave them out (see below).
 - The record date is the day the family told you, so `record apply` doesn't compare it with the event dates, and it skips the parish jurisdiction check for family volumes.
@@ -120,22 +122,22 @@ What relatives tell you, copies of certificates they hold, gravestone photos and
    A `deep_lineage_without_story` warning means a lineage has a documented ancestor five generations back from the root person (a great-great-great-grandparent) and no story yet: write it (`genealogy-web` skill, Lineage stories). A `sensitive_text` warning needs the user's consent before it stays on the site.
 2. Diff coverage progress:
    ```bash
-   python -I -X utf8 -m engine coverage --diff pracovni/cov_start.json
+   python -I -X utf8 -m engine coverage --diff work/cov_start.json
    ```
 3. Export GEDCOM 5.5.1 (living persons automatically redacted by default):
    ```bash
-   python -I -X utf8 -m engine export gedcom -o pracovni/tree.ged
+   python -I -X utf8 -m engine export gedcom -o work/tree.ged
    ```
 4. If new primary records were verified, add a short dated discovery entry to `data/news.md` (or `data/novinky.md` for Czech projects) so family readers see what changed.
 5. Run `python -I -X utf8 -m engine ideas`, check the new suggestions in their records, and write the confirmed ones into `data/curiosities.md` (`data/zajimavosti.md` in Czech workspaces) as described in the `genealogy-web` skill. Tell the user about the best finds as a story, not as a table.
 6. Leave a handoff in the data, not in a notes file. For each thread you didn't finish, record its next step so the next session's `report handoff` shows it. Add the research item first if it doesn't exist (`research add`):
    ```bash
-   python -I -X utf8 -m engine research event pracovni/next.json   # {"kind": "dalsi_krok", "item_ids": ["<item>"], "next_step": "..."}
+   python -I -X utf8 -m engine research event work/next.json   # {"kind": "dalsi_krok", "item_ids": ["<item>"], "next_step": "..."}
    ```
 7. Stage only your own changed files explicitly (never `git add .`), commit, and push.
 
 ## 5. Improving the Engine During Research
-When you work out something that other sessions will need, build it into the engine before you go back to the research. A note in chat or a script in `pracovni/` is lost to the next session. These are the triggers:
+When you work out something that other sessions will need, build it into the engine before you go back to the research. A note in chat or a script in `work/` is lost to the next session. These are the triggers:
 - You write a helper you would run again, or that another workspace could run. Examples are a viewer download routine, an index query, or a shell script that chains `record media`, `record boxes` and `log add`. A script for one record is fine. Writing the same kind of script a second time is the trigger.
 - You find out how an archive site behaves: whether it accepts scripts or needs the browser or a login, its rate limit, its image URL pattern, or a viewer limit such as a cap on downloaded files.
 - An engine command misled you and you had to retry, for example because of an unclear error message or an input format the help text doesn't give.

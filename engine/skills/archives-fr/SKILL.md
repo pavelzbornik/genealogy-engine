@@ -34,13 +34,13 @@ The Centre Généalogique du Dauphiné indexes parish and civil acts on GeneaBan
 python -I -X utf8 -m engine fr cgd mar --husband "GRISOL*" --wife "BAT*" --commune GONCELIN --commune "SAINT PIERRE*" --from 1760 --to 1775
 python -I -X utf8 -m engine fr cgd bap --surname "BOURN*" --given JEAN --mother "BIL*" --from 1755 --to 1775
 ```
-The command reads robots.txt first, waits 10 s between requests through the shared brake, and saves each raw result page with its URL as `pracovni/cgd-<index>-<names>-<commune>-<years>-<hash>.html` and `.url`, where the hash of the URL keeps similar searches apart. A network error stops the run, keeps the results so far and exits 1. The site asks robots to visit between 01:00 and 06:45 UT. Outside that window a run makes at most 3 searches and lists the communes it skipped. A hit gives the year and names only. Read the act itself in the AD38 registers before you record it, and cite the CGD page as a finding aid in `log add`.
+The command reads robots.txt first, waits 10 s between requests through the shared brake, and saves each raw result page with its URL as `work/cgd-<index>-<names>-<commune>-<years>-<hash>.html` and `.url`, where the hash of the URL keeps similar searches apart. A network error stops the run, keeps the results so far and exits 1. The site asks robots to visit between 01:00 and 06:45 UT. Outside that window a run makes at most 3 searches and lists the communes it skipped. A hit gives the year and names only. Read the act itself in the AD38 registers before you record it, and cite the CGD page as a finding aid in `log add`.
 
 ## 3. Downloading Scans from *Archives départementales* (IIIF)
 Inspect an IIIF Presentation 2.0/3.0 manifest, generate a `data/volumes.json` entry, or politely download canvases (respecting delay between requests, max 1 worker per archive):
 ```bash
 python -I -X utf8 -m engine fr iiif "<manifest_url>" --volume-id ad69_lyon_n_1850
-python -I -X utf8 -m engine fr iiif "<manifest_url>" --out pracovni/scans/ad69_lyon_n_1850 --start 1 --end 5 --delay 3.0
+python -I -X utf8 -m engine fr iiif "<manifest_url>" --out work/scans/ad69_lyon_n_1850 --start 1 --end 5 --delay 3.0
 ```
 
 **Arkothèque viewers (AD38 Isère, `archivesenligne1.archives-isere.fr`).** These portals answer `curl` and other scripts with a JavaScript cookie check, so don't fetch them from the shell and don't try to get past the check. Download through a browser tab instead (in T3, the preview browser). The archive allows downloads (`allowDownload: true`), and you get full-size views (about 3500 px wide), which read better than viewer screenshots.
@@ -52,7 +52,7 @@ python -I -X utf8 -m engine fr iiif "<manifest_url>" --out pracovni/scans/ad69_l
    ```
 3. When the status says `done`, save the `downloads` list from `preview_status` (each entry has `fileName` and `path`) to a JSON file and copy the batch into the scan folder. Files are matched by name; when a name was downloaded twice, the latest one wins. Nothing is deleted:
    ```bash
-   python -I -X utf8 -m engine fr arko collect pracovni/arko-downloads.json pracovni/scans/<volume> --prefix lt1-b3 --views 97-116 --status "done 97:1079897 98:…"
+   python -I -X utf8 -m engine fr arko collect work/arko-downloads.json work/scans/<volume> --prefix lt1-b3 --views 97-116 --status "done 97:1079897 98:…"
    ```
    The T3 preview browser keeps only its 20 most recent downloads, so a batch holds at most 20 views. Collect each batch before you start the next one; the script refuses to start while a batch is still running. Pass the status line as `--status`: each file must then have the size the server sent, or its view is listed under `size_mismatch` and not copied. `collect` exits with 1 when a view is `missing` or mismatched; download it again with a new prefix. Never number views by download time.
 4. **Volume limits and blocks.** On 5 December 2026 AD38's firewall blocked two threads on the same machine (one IP address): it returned a 403 "Attack detected" page of 654 bytes after about 150 views in 20 minutes per thread, at 3.2–3.5 s spacing. The trigger is volume, not only spacing. `fr arko js` therefore books each batch in the machine-wide `slusne` state and refuses a batch while the portal is stopped, within 10 minutes of the previous batch, or when it would pass 60 views in the last hour, for all threads together. The same pacing applies to every Arkothèque portal, since no other is known to be safer. Download only the views you need.
@@ -61,7 +61,7 @@ python -I -X utf8 -m engine fr iiif "<manifest_url>" --out pracovni/scans/ad69_l
    python -I -X utf8 -m engine fr arko stop "<viewer_url>" "Attack detected at view 97"
    ```
    Don't retry, don't try another route, and tell the user. `slusne` lifts the stop after 30 minutes (2 h and 8 h after repeated blocks within 24 h); even then, test with a single view first.
-Downloaded canvases in `pracovni/scans/` are a local working cache only (not served by the web). Whenever you transcribe an act and save it via `record apply`:
+Downloaded canvases in `work/scans/` are a local working cache only (not served by the web). Whenever you transcribe an act and save it via `record apply`:
 1. **Extract every structured detail from the French civil act (*acte d'état civil*):**
    - **Professions & ages** (`occupation`, `age_text`) for parents, spouses, declarant, and witnesses (`cultivateur`, `propriétaire`, `ménagère`, `charron`, `maréchal ferrant`, `gendarme`, etc.).
    - **All participants:** `principal`, `father`, `mother`, `witness` (both *témoins*), `officiant` (*maire / adjoint*), and `mentioned` (declarant if not the father, e.g. uncle or midwife), creating standalone `new_persons` when not yet in the tree.
@@ -70,9 +70,9 @@ Downloaded canvases in `pracovni/scans/` are a local working cache only (not ser
    - **Name variants & inferred ages:** record acts' exact surname spellings (e.g. simple vs compound *dit*-names) via `person name-variant <person_id> "<variant>" --record <record_id>`, and add approximate `prob` birth events from stated ages for newly discovered parents who have no birth date yet.
    - **Offline blockers & *mairie* leads:** register every post-1902/communicability blocker or *mairie* verification need via `research add`.
    - **Handwriting escalation:** on difficult pre-1792 parish registers (*registres paroissiaux BMS*) or cramped marginal notes, verify uncertain readings with the strongest vision model before writing `doc` facts.
-2. **Publish its scan and highlight box** into `zdroje/<record_id>.jpg` and `vyrezy/<record_id>.jpg` (tracked by Git LFS) plus `record boxes` so the record page displays the archival image with the exact act highlighted:
+2. **Publish its scan and highlight box** into `sources/<record_id>.jpg` and `crops/<record_id>.jpg` (tracked by Git LFS) plus `record boxes` so the record page displays the archival image with the exact act highlighted:
 ```bash
-python -I -X utf8 -m engine record media pracovni/scans/<dir>/<scan.jpg> <record_id> [x0,y0,x1,y1]
+python -I -X utf8 -m engine record media work/scans/<dir>/<scan.jpg> <record_id> [x0,y0,x1,y1]
 ```
 Never bypass CAPTCHAs or archive anti-bot gates; ask the user if one appears.
 
@@ -97,5 +97,5 @@ python -I -X utf8 -m engine fr geocode
 ## 7. Safe Offline Geneanet Comparison (Zero Scraping)
 Never scrape Geneanet web pages. Instead, ask the user to export a `.ged` file and run the safe read-only diff (protects `doc`-verified local facts):
 ```bash
-python -I -X utf8 -m engine fr geneanet-diff pracovni/geneanet_export.ged --surname Dupont
+python -I -X utf8 -m engine fr geneanet-diff work/geneanet_export.ged --surname Dupont
 ```

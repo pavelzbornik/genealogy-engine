@@ -17,15 +17,15 @@ All open research questions, archive inquiries, registry office letters, and for
      ```
    - Add a new research item:
      ```bash
-     python -I -X utf8 -m engine research add pracovni/item.json
+     python -I -X utf8 -m engine research add work/item.json
      ```
    - Record an event (drafted, sent, replied, resolved):
      ```bash
-     python -I -X utf8 -m engine research event pracovni/event.json
+     python -I -X utf8 -m engine research event work/event.json
      ```
    - Correct an existing event:
      ```bash
-     python -I -X utf8 -m engine research fix <event_id> pracovni/patch.json
+     python -I -X utf8 -m engine research fix <event_id> work/patch.json
      ```
 3. **French civil registry requests (`mairies`):** Generate legally compliant letters (citing *Code du patrimoine* art. L213-2) via:
    ```bash
