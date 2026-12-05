@@ -1,7 +1,7 @@
 """Lightweight upstream watcher for sarsonj/rodokmen-skill.
 
-Watches ONLY archive knowledge (skills/rodokmen/reference/*) and standalone archive tools,
-replacing the legacy .skill_sablona/ three-way template merge.
+Watches ONLY archive knowledge (skills/rodokmen/reference/*), standalone archive tools and the
+highlight suggester ported as `engine ideas`, replacing the legacy .skill_sablona/ three-way template merge.
 """
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ WATCHED_TOOLS = frozenset({
     "skills/rodokmen/tools/mapa_knihy.py",
     "skills/rodokmen/tools/matricula_batch.sh",
     "skills/rodokmen/tools/matricula_dl.sh",
+    "skills/rodokmen/tools/napady.py",
     "skills/rodokmen/tools/policie_prihlasky.py",
     "skills/rodokmen/tools/portafontium.py",
     "skills/rodokmen/tools/ramecek.py",
