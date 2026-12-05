@@ -622,8 +622,8 @@ def check_research_and_content(
                             "content",
                             "warning",
                             "deep_lineage_without_story",
-                            f"Lineage {slug} reaches generation {max_gen_by_k[lk]} without a story: draft it in chat "
-                            "for approval (genealogy-web skill, Lineage stories)",
+                            f"Lineage {slug} reaches generation {max_gen_by_k[lk]} without a story: write it "
+                            "(genealogy-web skill, Lineage stories)",
                             [slug],
                         )
                     )

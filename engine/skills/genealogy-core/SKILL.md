@@ -111,7 +111,7 @@ What relatives tell you, copies of certificates they hold, gravestone photos and
    python -I -X utf8 -m engine check --main-only
    python -I -X utf8 -m engine audit --no-sync --section links --section content
    ```
-   A `deep_lineage_without_story` warning means a lineage has a documented ancestor five generations back from the root person (a great-great-great-grandparent) and no story yet: offer to draft it (`genealogy-web` skill, Lineage stories). A `sensitive_text` warning needs the user's consent before it stays on the site.
+   A `deep_lineage_without_story` warning means a lineage has a documented ancestor five generations back from the root person (a great-great-great-grandparent) and no story yet: write it (`genealogy-web` skill, Lineage stories). A `sensitive_text` warning needs the user's consent before it stays on the site.
 2. Diff coverage progress:
    ```bash
    python -I -X utf8 -m engine coverage --diff pracovni/cov_start.json

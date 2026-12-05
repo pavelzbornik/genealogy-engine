@@ -224,6 +224,9 @@ def test_audit_warns_when_lineage_reaches_five_generations_without_story(tmp_pat
     assert len(findings) == 1
     assert findings[0]["severity"] == "warning"
     assert "miller" in findings[0]["message"]
+    # Stories are written and saved straight away, then reported; no approval step.
+    assert "write it (genealogy-web skill, Lineage stories)" in findings[0]["message"]
+    assert "approval" not in findings[0]["message"]
 
 
 def test_audit_accepts_story_file_for_the_lineage(tmp_path):

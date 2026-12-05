@@ -45,9 +45,9 @@ Family readers come to the site for highlights and stories more than for tables 
 - Put the best 2 to 4 on the home page through `project.json` → `site.curiosities_cards`: `[{"nadpis": "...", "text": "..."}]`.
 
 ### Lineage stories
-- Offer the story of a lineage once it has a documented ancestor five generations back from the root person (a great-great-great-grandparent). Don't wait until the research feels finished, because a story can grow later. `engine audit --section content` warns with `deep_lineage_without_story` for each lineage that is ready. Offer it even if the user said earlier "when there is more data".
+- Write the story of a lineage once it has a documented ancestor five generations back from the root person (a great-great-great-grandparent). Don't wait until the research feels finished, because a story can grow later. `engine audit --section content` warns with `deep_lineage_without_story` for each lineage that is ready. Write it even if the user said earlier "when there is more data".
 - Gather the material first: facts and notes of the lineage's people (`engine report line <slug>`, `engine report person`), the highlights, family testimony, documents and clippings.
-- Write the draft in chat and get the user's approval on length, tone and what to include. Under the draft, say which parts come from records and which from the family, and what you left out as sensitive. Save it only after approval.
+- You don't need the user's approval to write and save the story. The Privacy rule below still applies: leave out sensitive matters that the user hasn't agreed to publish.
 - Save the story of the main lineage (the root person's birth surname) as `data/story.md`, and every other lineage as `data/stories/<lineage-slug>.md`. Older Czech workspaces keep the main story in `data/pribeh.md`, which still works. If both files exist, the web shows `data/story.md` and the content audit warns with `duplicate_main_story`: merge them into `data/story.md`. The file starts with frontmatter:
   ```markdown
   ---
@@ -59,6 +59,7 @@ Family readers come to the site for highlights and stories more than for tables 
   ...
   ```
 - Link it in `project.json` → `lineages[]`: set `story` to the story URL. That is the stories route plus the slug (`/recits/<slug>/` in `fr`, `/pribehy/<slug>/` in `cs`, `/stories/<slug>/` in `en`), or the bare route for the main story. Without `story` the lineage page and the home page show no link. For the main story also set `site.story`: `{"menu": "...", "rod": <legacy_k>, "tlacitko": "..."}`.
+- Then tell the user in chat what you wrote: the title, the chapters and the link. Say which parts come from records, which from the family, which from an imported tree, and what you left out as sensitive. The user can ask for changes afterwards.
 - Shape, about 800 to 1500 words: chapters by generation from the oldest ancestor to today. A chapter heading names a person or role and years ("The miller of Theys (about 1756–1812)"). Each chapter has 1 to 3 short paragraphs on where they lived, their work, marriage, children and one human detail from a record (a witness, an accident, a move). Quote the record where it helps.
 - Be honest. Write what you don't know as a question or as "probably" or "according to the family". Never invent detail to make the text flow. Ask the user which spelling of place names the family uses and keep it throughout.
 - The last chapter is about today: only names and relationships of living people, no details.
