@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .calendars import fold_ascii
+from .ideas import in_lineage
 
 
 AUDIT_SECTIONS = ("graph", "duplicates", "godparents", "references", "media", "research", "content", "links")
@@ -597,13 +598,9 @@ def check_research_and_content(
                 "WHERE is_direct_ancestor=1 AND derived_status='doc' AND primary_kekule IS NOT NULL"
             ):
                 k = int(k_val)
-                if k >= 8:
-                    root_k = k
-                    while root_k >= 16:
-                        root_k >>= 1
-                    gen = k.bit_length() - 1
-                    if gen > max_gen_by_k[root_k]:
-                        max_gen_by_k[root_k] = gen
+                for lk in set(lineage_k_by_slug.values()):
+                    if in_lineage(k, lk):
+                        max_gen_by_k[lk] = max(max_gen_by_k[lk], k.bit_length() - 1)
             for slug, lk in sorted(lineage_k_by_slug.items()):
                 if max_gen_by_k.get(lk, 0) >= 5 and slug not in story_slugs and slug not in linked_story_slugs:
                     findings.append(

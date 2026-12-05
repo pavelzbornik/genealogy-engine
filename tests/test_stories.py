@@ -217,3 +217,22 @@ def test_audit_does_not_treat_workspace_notes_as_lineage_stories(tmp_path):
     db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
     sync_db(store.root, db_path=db_path)
     assert not [f for f in _audit(store, db_path) if f["code"] == "story_unknown_lineage"]
+
+
+def test_grandparent_lineages_get_trades_and_story_warning(tmp_path):
+    # GEDCOM import builds lineages at k=4..7 when few great-grandparents are known.
+    store = _workspace(tmp_path, lineage_extra={"legacy_k": 4, "anchor_person_id": "P4"})
+    _story_events(store)
+    assert "Novákovi: sedlák" in _joined(_ideas(store), "Trades and positions by lineage")
+    findings = _content_findings(store)
+    assert len(findings) == 1 and "novakovi" in findings[0]["message"]
+
+
+def test_rejected_partnership_is_not_a_remarriage(tmp_path):
+    store = _workspace(tmp_path, generations=(1, 2, 3))
+    for rid, other, status in (("c1", "P3", "accepted"), ("c2", "PX", "rejected")):
+        store.upsert_sharded_dict(store.relationship_shard_path(rid), {
+            rid: {"id": rid, "kind": "couple", "from_person_id": "P2", "to_person_id": other,
+                  "role": "marriage", "status": status},
+        })
+    assert "Married more than once" not in _ideas(store)

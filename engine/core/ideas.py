@@ -72,10 +72,9 @@ def _hazard_years(project: Dict[str, Any]) -> Dict[int, Tuple[str, str]]:
     return years
 
 
-def _lineage_root(k: int) -> Optional[int]:
-    while k >= 16:
-        k >>= 1
-    return k if k >= 8 else None
+def in_lineage(k: int, lk: int) -> bool:
+    """True when Kekule number k descends from lineage anchor lk (k's binary form starts with lk's)."""
+    return k >= lk and k >> (k.bit_length() - lk.bit_length()) == lk
 
 
 def collect_ideas(con, project: Dict[str, Any]) -> Dict[str, List[str]]:
@@ -113,6 +112,8 @@ def collect_ideas(con, project: Dict[str, Any]) -> Dict[str, List[str]]:
                 occupations[row[7]].add(row[6].strip())
         if row[9]:
             occupations[row[7]].add(row[9].strip())
+    for evs in own.values():
+        evs.sort(key=lambda ev: ev["date_iso"] or "~")  # earliest dated event first when two conflict
 
     def first(pid: str, kinds: Tuple[str, ...], fn) -> Any:
         for kind in kinds:
@@ -127,7 +128,8 @@ def collect_ideas(con, project: Dict[str, Any]) -> Dict[str, List[str]]:
     ideas: Dict[str, List[str]] = defaultdict(list)
     hazards = _hazard_years(project)
     couples = defaultdict(int)
-    for a, b in con.execute("SELECT from_person_id, to_person_id FROM relationships WHERE kind = 'couple'"):
+    for a, b in con.execute(
+            "SELECT from_person_id, to_person_id FROM relationships WHERE kind = 'couple' AND status = 'accepted'"):
         couples[a] += 1
         couples[b] += 1
 
@@ -231,18 +233,20 @@ def collect_ideas(con, project: Dict[str, Any]) -> Dict[str, List[str]]:
     for pid, p in anc.items():
         if p["status"] != "doc":
             continue
-        year = first(pid, ("birth", "baptism", "marriage"), lambda ev: ev.get("year"))
+        year = first(pid, ("birth", "baptism", "marriage"), _year)
         if year:
             dated.append((year, p["k"], pid))
     for year, _, pid in sorted(dated)[:3]:
         ideas["Earliest documented ancestors"].append(f"{anc[pid]['name']}: {year}")
 
-    lineage_names = {int(lin["legacy_k"]): lin.get("name") or lin.get("slug")
-                     for lin in project.get("lineages") or [] if lin.get("legacy_k")}
+    # The most specific configured lineage wins (an anchor at k=9 beats one at k=4).
+    lineages = sorted(((int(lin["legacy_k"]), lin.get("name") or lin.get("slug"))
+                       for lin in project.get("lineages") or [] if lin.get("legacy_k")), reverse=True)
     trades: Dict[str, set] = defaultdict(set)
     for pid, occ in occupations.items():
-        root = _lineage_root(anc[pid]["k"])
-        trades[lineage_names.get(root, f"line {root}") if root else "Root family"].update(o for o in occ if o)
+        k = anc[pid]["k"]
+        line = next((name for lk, name in lineages if in_lineage(k, lk)), "Root family" if k < 8 else "Other ancestors")
+        trades[line].update(o for o in occ if o)
     for line, occ in sorted(trades.items()):
         if occ:
             ideas["Trades and positions by lineage"].append(f"{line}: {', '.join(sorted(occ))}"[:300])
