@@ -1,0 +1,239 @@
+"""Run a JSON manifest of engine write steps: rehearse all of them on a scratch copy, then write.
+
+A manifest replaces the shell scripts that chained `record media`, `record boxes`, `person name-variant`, `log add`
+and `research event`. Those scripts stopped halfway on the first bad step and left the workspace half written.
+
+`run_manifest` first checks the manifest's shape. It then copies `project.json`, `data/` and the SQLite cache into a
+temporary directory and runs every step there with the same engine functions the CLI uses, so a step can rely on a
+record or person that an earlier step creates. Only when every step succeeds there does it run them on the workspace.
+
+Manifest:
+
+    {"steps": [
+      {"op": "record apply", "bundle": "pracovni/bundle.json"},
+      {"op": "record media", "src": "pracovni/scans/vue-25.jpg", "record_id": "rec_1", "crop": "0.1,0.2,0.9,0.6"},
+      {"op": "record boxes", "record_id": "rec_1", "boxes": [[0.1, 0.2, 0.5, 0.4]], "note": ""},
+      {"op": "person name-variant", "person_id": "I246", "name": "Izabeo", "record_id": "rec_1"},
+      {"op": "log add", "entry": "pracovni/log.json", "persons": ["I246:searched"], "outcome": "found"},
+      {"op": "research event", "entry": {...}}
+    ]}
+
+The other ops are `person correct-event` and `registry upsert`.
+
+Paths are relative to the workspace root. `bundle`, `entry` and `changes` take a path or an inline object.
+
+Another process can still write between the rehearsal and the real run; if a step then fails, the report says which
+steps were already written.
+"""
+from __future__ import annotations
+
+import glob
+import os
+import shutil
+import tempfile
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from .db import default_db_path
+from .storage import read_json
+from .writer import ValidationError
+
+
+class ManifestError(ValueError):
+    """The manifest is malformed; nothing ran."""
+
+
+# op: (required keys, optional keys)
+OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
+    "record apply": (("bundle",), ("allow_homonym",)),
+    "record media": (("src", "record_id"), ("crop", "contrast")),
+    "record boxes": (("record_id",), ("boxes", "note", "entry")),
+    "person name-variant": (("person_id", "name"), ("record_id",)),
+    "person correct-event": (("person_id", "event_id", "changes"), ()),
+    "log add": (("entry",), ("persons", "outcome", "same_attempt")),
+    "research event": (("entry",), ()),
+    "registry upsert": (("kind", "id", "entry"), ()),
+}
+PATH_KEYS = ("src",)
+OBJECT_KEYS = ("bundle", "entry", "changes")
+
+
+def log_entry_with_persons(entry: Dict[str, Any], persons: List[str], outcome: Optional[str] = None,
+                           same_attempt: Optional[str] = None) -> Dict[str, Any]:
+    """Add `ID[:searched|:mentioned]` persons and an outcome to a log entry, as `log add --person` does."""
+    entry = dict(entry)
+    rows = entry.get("persons") or []
+    rows = list(rows) if isinstance(rows, list) else [rows]
+    for value in persons:
+        parts = value.rsplit(":", 1)
+        pid, role = (parts[0], parts[1]) if len(parts) == 2 and parts[1] in ("searched", "mentioned") else (value, "searched")
+        rows.append({"id": pid, "role": role, "how": "id"})
+    entry["persons"] = rows
+    if outcome is not None:
+        entry["outcome"] = outcome
+    if same_attempt is not None:
+        entry["same_attempt"] = same_attempt
+    return entry
+
+
+def _steps_of(manifest: Any) -> List[Dict[str, Any]]:
+    steps = manifest.get("steps") if isinstance(manifest, dict) else manifest
+    if not isinstance(steps, list) or not steps:
+        raise ManifestError("A manifest is a non-empty list of steps, or an object with a non-empty \"steps\" list")
+    return steps
+
+
+def check_manifest(root: str, manifest: Any) -> List[Dict[str, Any]]:
+    """Check every step's op and keys and load file arguments. Return steps with absolute paths and inline objects."""
+    problems: List[str] = []
+    resolved: List[Dict[str, Any]] = []
+    for n, step in enumerate(_steps_of(manifest), 1):
+        if not isinstance(step, dict):
+            problems.append(f"step {n}: expected an object")
+            continue
+        op = step.get("op")
+        if not isinstance(op, str) or op not in OPS:
+            problems.append(f"step {n}: unknown op {op!r}; use one of: {', '.join(OPS)}")
+            continue
+        required, optional = OPS[op]
+        missing = [k for k in required if k not in step]
+        unknown = [k for k in step if k != "op" and k not in required + optional]
+        if missing:
+            problems.append(f"step {n} ({op}): missing {', '.join(missing)}")
+        if unknown:
+            problems.append(f"step {n} ({op}): unknown key {', '.join(unknown)}; allowed: {', '.join(required + optional)}")
+        if op == "record boxes" and "boxes" not in step and "entry" not in step:
+            problems.append(f"step {n} ({op}): give boxes or entry")
+        out = dict(step)
+        for key in PATH_KEYS:
+            if isinstance(out.get(key), str):
+                out[key] = os.path.join(root, out[key])
+        for key in OBJECT_KEYS:
+            if isinstance(out.get(key), str):
+                path = os.path.join(root, out[key])
+                try:
+                    out[key] = read_json(path)
+                except ValueError as exc:
+                    problems.append(f"step {n} ({op}): {out[key]} is not valid JSON ({exc})")
+                    continue
+                if out[key] is None:
+                    problems.append(f"step {n} ({op}): file not found: {step[key]}")
+            if key in out and out[key] is not None and not isinstance(out[key], dict):
+                problems.append(f"step {n} ({op}): {key} must be a path to a JSON object, or an object")
+        if "persons" in out and (not isinstance(out["persons"], list) or not all(isinstance(p, str) for p in out["persons"])):
+            problems.append(f"step {n} ({op}): persons must be a list like [\"I12:searched\"]")
+        resolved.append(out)
+    if problems:
+        raise ManifestError("Manifest not run:\n  " + "\n  ".join(problems))
+    return resolved
+
+
+def _record_exists(root: str, record_id: str) -> bool:
+    return any(record_id in (read_json(p, {}) or {})
+               for p in glob.glob(os.path.join(root, "data", "records", "*.json")))
+
+
+def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
+    from .edits import add_name_variant, correct_person_event, set_boxes, upsert_registry
+    from .research import write_event
+    from .writer import append_search_log, apply_record_bundle
+
+    op = step["op"]
+    if op == "record apply":
+        return apply_record_bundle(root, step["bundle"], db_path=db_path, allow_homonym=bool(step.get("allow_homonym")))
+    if op == "record media":
+        from ..adapters.common.vyrez import save_record_media
+        if not _record_exists(root, step["record_id"]):
+            raise ValueError("Unknown record: " + step["record_id"] + " (apply its bundle in an earlier step)")
+        return save_record_media(root, step["src"], step["record_id"], crop=step.get("crop"),
+                                 contrast=bool(step.get("contrast")))
+    if op == "record boxes":
+        data = step.get("entry") or {}
+        return set_boxes(root, step["record_id"], step.get("boxes", data.get("boxes")),
+                         step.get("note", data.get("note", "")), db_path=db_path)
+    if op == "person name-variant":
+        return add_name_variant(root, step["person_id"], step["name"], record_id=step.get("record_id"), db_path=db_path)
+    if op == "person correct-event":
+        return correct_person_event(root, step["person_id"], step["event_id"], step["changes"], db_path=db_path)
+    if op == "log add":
+        entry = log_entry_with_persons(step["entry"], step.get("persons") or [], step.get("outcome"),
+                                       step.get("same_attempt"))
+        return append_search_log(root, entry, db_path=db_path)
+    if op == "research event":
+        return write_event(root, step["entry"], db_path=db_path)
+    if op == "registry upsert":
+        return upsert_registry(root, step["kind"], step["id"], step["entry"], db_path=db_path)
+    raise ValueError("unknown op " + op)
+
+
+def _error_text(exc: BaseException) -> str:
+    errors = getattr(exc, "errors", None)
+    if errors:
+        return "; ".join(f"{e.get('code', '')}: {e.get('message', e)}" if isinstance(e, dict) else str(e) for e in errors)
+    if isinstance(exc, SystemExit):
+        return type(exc).__name__ if exc.code is None else str(exc.code)
+    return str(exc) or type(exc).__name__
+
+
+def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
+             on_result: Callable[[int, Dict[str, Any]], None]) -> bool:
+    for n, step in enumerate(steps):
+        try:
+            result = _run_step(root, db_path, step)
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 – every failure must end in a per-step report
+            on_result(n, {"status": "failed", "error": _error_text(exc)})
+            return False
+        outcome = {"status": done, "result": result}
+        if isinstance(result, dict) and result.get("sync_error"):
+            outcome["warning"] = "written, but the SQLite sync failed: " + str(result["sync_error"])
+        on_result(n, outcome)
+    return True
+
+
+def _scratch_copy(root: str, db_path: str, scratch: str) -> str:
+    if os.path.isfile(os.path.join(root, "project.json")):
+        shutil.copy2(os.path.join(root, "project.json"), os.path.join(scratch, "project.json"))
+    if os.path.isdir(os.path.join(root, "data")):
+        shutil.copytree(os.path.join(root, "data"), os.path.join(scratch, "data"))
+    os.makedirs(os.path.join(scratch, "pracovni"), exist_ok=True)
+    scratch_db = os.path.join(scratch, "pracovni", "engine.sqlite")
+    for suffix in ("", "-wal", "-shm"):   # WAL mode: the main file alone can be stale
+        if os.path.isfile(db_path + suffix):
+            shutil.copy2(db_path + suffix, scratch_db + suffix)
+    return scratch_db
+
+
+def run_manifest(root: str, manifest: Any, db_path: Optional[str] = None, dry_run: bool = False) -> Dict[str, Any]:
+    """Rehearse every step on a scratch copy; if all pass and not `dry_run`, run them on the workspace."""
+    root = os.path.abspath(root)
+    db_path = db_path or default_db_path(root)
+    steps = check_manifest(root, manifest)
+    report = [{"step": n, "op": s["op"], "status": "not run"} for n, s in enumerate(steps, 1)]
+
+    def record(n: int, outcome: Dict[str, Any]) -> None:
+        report[n].update(outcome)
+
+    with tempfile.TemporaryDirectory(prefix="engine-batch-") as scratch:
+        scratch_db = _scratch_copy(root, db_path, scratch)
+        rehearsed = _run_all(scratch, scratch_db, steps, "rehearsed", record)
+    if not rehearsed:
+        failed = next(r for r in report if r["status"] == "failed")
+        return {"ok": False, "dry_run": dry_run, "steps": report,
+                "message": f"Step {failed['step']} ({failed['op']}) failed in the rehearsal. Nothing was written."}
+    if dry_run:
+        return {"ok": True, "dry_run": True, "steps": report,
+                "message": f"All {len(steps)} steps passed the rehearsal. Nothing was written (--dry-run)."}
+    for r in report:
+        r.update(status="not run")
+        r.pop("result", None)
+        r.pop("warning", None)
+    applied = _run_all(root, db_path, steps, "applied", record)
+    if not applied:
+        failed = next(r for r in report if r["status"] == "failed")
+        written = failed["step"] - 1
+        return {"ok": False, "dry_run": False, "steps": report,
+                "message": f"Step {failed['step']} ({failed['op']}) failed on the workspace after passing the rehearsal "
+                           f"(the workspace changed in between?). "
+                           + ("Step 1 was" if written == 1 else f"Steps 1-{written} were")
+                           + " written; fix and rerun the rest."
+                           if written else f"Step 1 ({failed['op']}) failed on the workspace. Nothing was written."}
+    return {"ok": True, "dry_run": False, "steps": report, "message": f"All {len(steps)} steps applied."}

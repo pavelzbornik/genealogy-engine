@@ -100,6 +100,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_log_cov.add_argument("--person", default=None, help="Only searches for this person ID")
     p_log_cov.add_argument("--json", dest="as_json", action="store_true")
 
+    p_batch = sub.add_parser("batch", help="Run a JSON manifest of write steps; rehearse all on a scratch copy before writing")
+    p_batch.add_argument("manifest", help="Path to the manifest JSON (see engine/core/batch.py)")
+    p_batch.add_argument("--dry-run", action="store_true", help="Rehearse only; write nothing")
+
     p_research = sub.add_parser("research", help="Research evidence")
     research_sub = p_research.add_subparsers(dest="research_cmd", required=True)
     for name in ("add", "event"):
@@ -503,25 +507,26 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "log" and args.log_cmd == "add":
-        entry = read_json(args.entry)
-        persons = entry.get("persons") or []
-        if not isinstance(persons, list):
-            persons = [persons]
-        for value in args.person:
-            parts = value.rsplit(':', 1)
-            pid, role = (parts[0], parts[1]) if len(parts) == 2 and parts[1] in ('searched', 'mentioned') else (value, 'searched')
-            persons.append({'id': pid, 'role': role, 'how': 'id'})
-        entry['persons'] = persons
-        if args.outcome is not None:
-            entry['outcome'] = args.outcome
-        if args.same_attempt is not None:
-            entry['same_attempt'] = args.same_attempt
+        from .core.batch import log_entry_with_persons
+        entry = log_entry_with_persons(read_json(args.entry), args.person, args.outcome, args.same_attempt)
         try:
             res = append_search_log(root, entry, db_path=db_path)
         except ValueError as exc:
             parser.error(str(exc))
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
+
+    if args.cmd == "batch":
+        from .core.batch import ManifestError, run_manifest
+        try:
+            res = run_manifest(root, read_json(args.manifest), db_path=db_path, dry_run=args.dry_run)
+        except (ManifestError, ValueError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        if not res["ok"]:
+            print(res["message"], file=sys.stderr)
+        return 0 if res["ok"] else 2
 
     if args.cmd == "research":
         try:

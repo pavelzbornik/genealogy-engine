@@ -63,6 +63,21 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   ```bash
   python -I -X utf8 -m engine registry upsert volumes|places|addresses|documents <id> pracovni/entry.json
   ```
+- Run several write steps as one batch instead of a shell script. List them in a JSON manifest; `batch` rehearses every step on a scratch copy of `data/` and writes only when all of them pass:
+  ```bash
+  python -I -X utf8 -m engine batch pracovni/manifest.json [--dry-run]
+  ```
+  ```json
+  {"steps": [
+    {"op": "record apply", "bundle": "pracovni/bundle.json"},
+    {"op": "record media", "src": "pracovni/scans/vue-25.jpg", "record_id": "<record_id>", "crop": "0.1,0.2,0.9,0.6"},
+    {"op": "record boxes", "record_id": "<record_id>", "boxes": [[0.1, 0.2, 0.5, 0.4]]},
+    {"op": "person name-variant", "person_id": "<ID>", "name": "<variant>", "record_id": "<record_id>"},
+    {"op": "log add", "entry": {"text": "..."}, "persons": ["<ID>:searched"], "outcome": "found"},
+    {"op": "research event", "entry": "pracovni/event.json"}
+  ]}
+  ```
+  The other ops are `person correct-event` (`person_id`, `event_id`, `changes`) and `registry upsert` (`kind`, `id`, `entry`). Paths are relative to the workspace root, and `bundle`, `entry` and `changes` take a path or an inline object. The report gives each step's status; when a step fails in the rehearsal, nothing is written. If a step still fails on the real run (another process changed the workspace in between), the steps before it stay written and the report names them; fix the cause and rerun only the remaining steps.
 - Merge duplicate persons safely:
   ```bash
   python -I -X utf8 -m engine person merge <keep_id> <drop_id> --reason "..."
