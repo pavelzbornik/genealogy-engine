@@ -95,8 +95,10 @@ def _run_in_place(script, *args, cwd):
                            str(CZ / script), *args], capture_output=True, encoding="utf-8", timeout=60, cwd=cwd)
 
 
-def _no_adapter_cache():
-    return not any((ROOT / "engine" / "adapters" / name).exists() for name in ("work", "pracovni"))
+def _adapter_caches():
+    """Cache files in the engine's own adapters folder. Only files count, so an empty leftover folder in a
+    developer's checkout does not fail the test."""
+    return [p for name in ("work", "pracovni") for p in (ROOT / "engine" / "adapters" / name).rglob("*") if p.is_file()]
 
 
 @pytest.fixture(params=["czech", "english"])
@@ -110,7 +112,6 @@ def any_layout(request, workspace):
 
 def test_aron_volume_command_writes_one_volume(any_layout, tmp_path):
     workspace, work = any_layout
-    assert _no_adapter_cache()
     cache = work / ".cache_aron"
     cache.mkdir(parents=True)
     apu = "12345678-aaaa-bbbb-cccc-000000000000"
@@ -121,12 +122,11 @@ def test_aron_volume_command_writes_one_volume(any_layout, tmp_path):
     assert run.returncode == 0, run.stderr
     assert read_json(workspace.volumes_path())["12345678"]["title"] == "Horní Lhota"
     assert read_json(workspace.volumes_path())["12345678"]["archive"] == "Fond"
-    assert _no_adapter_cache()
+    assert _adapter_caches() == []
 
 
 def test_portafontium_volume_command_reads_the_workspace_cache(any_layout, tmp_path):
     workspace, work = any_layout
-    assert _no_adapter_cache()
     cache = work / ".cache_pf"
     cache.mkdir(parents=True)
     (cache / "dolni-bela-17.html").write_text(
@@ -137,7 +137,7 @@ def test_portafontium_volume_command_reads_the_workspace_cache(any_layout, tmp_p
 
     assert run.returncode == 0, run.stderr
     assert read_json(workspace.volumes_path())["pf_dolni-bela-17"]["title"] == "17"
-    assert _no_adapter_cache()
+    assert _adapter_caches() == []
 
 
 def test_ebadatelna_writes_a_volume_when_run_in_place(workspace, tmp_path):
