@@ -99,9 +99,11 @@ What relatives tell you, copies of certificates they hold, gravestone photos and
   ```bash
   python -I -X utf8 -m engine registry upsert volumes vol_family_paul pracovni/volume.json
   ```
-- Apply each interview, document copy, gravestone or tree as one record in that volume with `record apply`. Use kind `interview`, `family_document`, `gravestone` or `family_tree`, the date the family gave it, what was said or written in `transcription.orig`, and a one-line `summary`. Photos and scans go through `record media`.
+- Apply each interview, document copy, gravestone or tree as one record in that volume with `record apply`. Use kind `interview`, `family_document`, `gravestone` or `family_tree`, the date the family gave it, what was said or written in `transcription.orig`, and a one-line `summary`. Save photos and scans with `record media`, as for any record. The website and the GEDCOM export leave them out (see below).
+- The record date is the day the family told you, so `record apply` doesn't compare it with the event dates, and it skips the parish jurisdiction check for family volumes.
+- A family record may be applied with no events, for example a gravestone photo before you know who is buried there. It isn't linked to anyone yet and `report missing` lists it under `unlinked_records`. Link it later with `person add-evidence` on the event it supports, or by applying the same record again with its events.
 - Cite it from events like any record. Use confidence `fam` for memories and relatives' trees, and `doc` for an official document copy you read yourself. When the event already exists from a parish record, cite the family record on it with `person add-evidence`.
-- The website never shows the text of a family record (it often describes living people). It shows the title, date and the facts it supports. Only when the user agrees to publish a volume's text, add `"extra": {"public": true}` to the volume. `report record` and `search` always show the text.
+- The website never shows the text, photos or scans of a family record (they often show living people). It shows the title, date and the facts it supports. The GEDCOM export leaves out its text and media too. Only when the user agrees to publish a volume, add `"extra": {"public": true}` to it. `report record` and `search` always show the text.
 
 ## 4. Verification & End of Session
 1. Run ontological reasoner, link audit and content audit:
