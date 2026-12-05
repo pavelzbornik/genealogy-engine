@@ -15,7 +15,7 @@ Usage (from the project root `python3 -I tools/portafontium.py ...`, on Windows 
   portafontium.py link <book> <scan>         -> permanent link to the scan (the "odkaz" field in zaznamy.json)
   portafontium.py volume <book> [print]      -> writes the volume to data/svazky.json (key pf_<book>);
                                                 "print" only prints the entry
-Scan = the position of the thumbnail in the portal's viewer (1, 2, 3...). Book pages are cached in pracovni/.cache_pf/.
+Scan = the position of the thumbnail in the portal's viewer (1, 2, 3...). Book pages are cached in work/.cache_pf/.
 Go easy on the server: download only the scans you read.
 The Czech aliases fara, obec, snimek, svazek, nahled and vypis still work for one release.
 """
@@ -49,7 +49,9 @@ BASE = "https://www.portafontium.eu"
 ARCHIVE = "soap-pn"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENGINE_ROOT = None
-CACHE = os.path.join(ROOT, "pracovni", ".cache_pf")
+_WORK = os.path.join(ROOT, "pracovni") if os.path.isdir(os.path.join(ROOT, "pracovni")) \
+    else os.path.join(ROOT, "work")   # pracovni/ until the workspace is migrated, then work/ (engine/core/layout.py)
+CACHE = os.path.join(_WORK, ".cache_pf")
 UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}   # a browser-like agent (or the portal returns 403); the rodokmen name stays, see slusne.UA
 PAUSE_S = 0.5   # s before each request, to go easy on the server even when called in a loop
 

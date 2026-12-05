@@ -11,6 +11,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .calendars import fold_ascii
 from .ideas import in_lineage
+from .layout import find_media, folder_name, media_heads
 
 
 AUDIT_SECTIONS = ("graph", "duplicates", "godparents", "references", "media", "research", "content", "links")
@@ -408,8 +409,8 @@ def check_references_and_media(
             "COALESCE(NULLIF(r.translation_text, ''), p.translation_text, ''), r.boxes_json "
             "FROM records r LEFT JOIN private_record_texts p ON p.record_id = r.id ORDER BY r.id"
         ):
-            crop = root_path / "vyrezy" / (ident + ".jpg")
-            scan = root_path / "zdroje" / (ident + ".jpg")
+            crop = Path(find_media(root_path, "crops", ident + ".jpg") or root_path / folder_name(root_path, "crops") / (ident + ".jpg"))
+            scan = Path(find_media(root_path, "sources", ident + ".jpg") or root_path / folder_name(root_path, "sources") / (ident + ".jpg"))
             checks = [
                 ("missing_url", not url),
                 ("missing_crop", not crop.is_file()),
@@ -442,9 +443,7 @@ def check_references_and_media(
                             [doc_id],
                         )
                     )
-                has_img = (root_path / "vyrezy" / (doc_id + ".jpg")).is_file() or (
-                    root_path / "zdroje" / (doc_id + ".jpg")
-                ).is_file()
+                has_img = bool(find_media(root_path, "crops", doc_id + ".jpg") or find_media(root_path, "sources", doc_id + ".jpg"))
                 if not has_img:
                     findings.append(
                         AuditFinding(
@@ -890,7 +889,7 @@ def check_links(con, root: Any) -> List[AuditFinding]:
     place_heads = _pref_token("place_prefix", ("obec", "place", "commune"))
     record_heads = _pref_token("record_prefix", ("zdroj", "zapis", "record", "acte"))
     story_heads = {"pribehy", "stories", "recits", "histoires"}
-    source_heads = {"zdroje", "sources"}
+    source_heads = set(media_heads("sources"))
 
     def _check_path(path: str) -> Optional[str]:
         if path in _STATIC_WEB_ROUTES:
@@ -930,12 +929,12 @@ def check_links(con, root: Any) -> List[AuditFinding]:
             return None if stem in valid_stories else f"unknown story '{stem}'"
         if head == "img" and len(parts) >= 2:
             rel = "/".join(parts[1:])
-            if (root_path / "vyrezy" / rel).is_file() or (root_path / "zdroje" / rel).is_file():
+            if find_media(root_path, "crops", rel) or find_media(root_path, "sources", rel):
                 return None
             return f"missing image file '{rel}'"
         if head in source_heads and len(parts) >= 2:
             rel = "/".join(parts[1:])
-            return None if (root_path / "zdroje" / rel).is_file() else f"missing full scan '{rel}'"
+            return None if find_media(root_path, "sources", rel) else f"missing full scan '{rel}'"
         return f"unknown route '{path}'"
 
     sources_to_scan: List[Tuple[str, str]] = []

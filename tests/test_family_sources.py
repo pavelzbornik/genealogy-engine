@@ -8,7 +8,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from engine.core.db import connect_db, fts_search, sync_db
+from engine.core.db import connect_db, default_db_path, fts_search, sync_db
 from engine.core.export_gedcom import export_gedcom
 from engine.core.reports import record_report
 from engine.core.storage import CanonicalStore, write_json_atomic
@@ -316,7 +316,7 @@ def test_family_record_needs_no_events(tmp_path):
     bundle["record"]["summary"] = "Grave of John Miller, Hilltown čp. 81"
     res = apply_record_bundle(store.root, bundle)
     assert res["record_id"] == "fam_grave_1"
-    con = connect_db(os.path.join(store.root, "pracovni", "engine.sqlite"), read_only=True)
+    con = connect_db(default_db_path(store.root), read_only=True)
     try:
         # It stays on the to-do list until a later apply adds events or another record's event cites it.
         assert "fam_grave_1" in [r["id"] for r in missing_report(con)["unlinked_records"]]

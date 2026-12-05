@@ -13,6 +13,7 @@ import sqlite3
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Set
 from .side_records import record_of
+from .layout import folder as layout_folder
 import re
 import unicodedata
 from collections import deque
@@ -456,7 +457,7 @@ def coverage_rows(con, root=None, snapshots=None, legacy_before=None):
     if os.path.isfile(fary_path):
         with open(fary_path, encoding="utf-8") as f:
             fary = json.load(f)
-    pattern = snapshots or os.path.join("pracovni", "fs_sync", "snapshot-*.json")
+    pattern = snapshots or os.path.join(layout_folder(root, "work"), "fs_sync", "snapshot-*.json")
     if not os.path.isabs(pattern):
         pattern = os.path.join(root, pattern)
     paths = glob.glob(pattern)

@@ -2,7 +2,7 @@
 """ČÚZK archive maps (ags.cuzk.gov.cz/archiv) from the command line, the stable cadastre for house locations.
 
 A project extension (not part of the rodokmen skill). The token comes from the public GenerateToken service, the same
-way the ČÚZK Archive web app gets it; the tool saves it for just under an hour to pracovni/.cuzk_token.
+way the ČÚZK Archive web app gets it; the tool saves it for just under an hour to work/.cuzk_token.
 
 Usage (from the project root, python -I -X utf8 tools/cuzk_mapy.py ...):
   services                                services in the Archiv folder (ImageServer/MapServer)
@@ -24,7 +24,9 @@ for _s in (sys.stdout, sys.stderr):
         _s.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TOKEN_FILE = os.path.join(ROOT, "pracovni", ".cuzk_token")
+_WORK = os.path.join(ROOT, "pracovni") if os.path.isdir(os.path.join(ROOT, "pracovni")) \
+    else os.path.join(ROOT, "work")   # pracovni/ until the workspace is migrated, then work/ (engine/core/layout.py)
+TOKEN_FILE = os.path.join(_WORK, ".cuzk_token")
 REFERER = "https://ags.cuzk.gov.cz/archiv/"
 BASE = "https://ags.cuzk.gov.cz/arcgis4/rest/services/Archiv"
 GEN = "https://ags.cuzk.gov.cz/arcgis2/rest/services/GenerateToken/Token/GPServer/GenerateToken"

@@ -165,7 +165,7 @@ def crawl_site(
                         sources[nxt].add(path)
                         if nxt not in queued:
                             queued.add(nxt)
-                            kinds[nxt] = "asset" if (lkind == "asset" or npath.startswith(("/img/", "/zdroje/", "/_astro/"))) else "page"
+                            kinds[nxt] = "asset" if (lkind == "asset" or npath.startswith(("/img/", "/sources/", "/zdroje/", "/_astro/"))) else "page"
                             queue.append(nxt)
 
     broken.sort(key=lambda x: (x["status"], x["path"]))

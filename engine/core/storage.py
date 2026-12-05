@@ -26,8 +26,9 @@ def safe_filename(token: str) -> str:
 
 @contextlib.contextmanager
 def workspace_lock(root: str, timeout_s: float = 30.0) -> Iterator[None]:
-    """Cross-platform exclusive lockfile inside pracovni/ (or work/) for atomic multi-file writes."""
-    lock_dir = os.path.join(root, "pracovni")
+    """Cross-platform exclusive lockfile inside work/ (or pracovni/ in an unmigrated workspace) for atomic multi-file writes."""
+    from .layout import folder
+    lock_dir = folder(root, "work")
     os.makedirs(lock_dir, exist_ok=True)
     lock_path = os.path.join(lock_dir, "engine.lock")
     deadline = time.time() + timeout_s
@@ -118,7 +119,8 @@ class CanonicalStore:
     def __init__(self, root: str) -> None:
         self.root = os.path.abspath(root)
         self.data_dir = os.path.join(self.root, "data")
-        self.work_dir = os.path.join(self.root, "pracovni")
+        from .layout import folder
+        self.work_dir = folder(self.root, "work")
 
     @property
     def project_path(self) -> str:

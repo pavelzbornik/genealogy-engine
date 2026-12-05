@@ -10,11 +10,11 @@ record or person that an earlier step creates. Only when every step succeeds the
 Manifest:
 
     {"steps": [
-      {"op": "record apply", "bundle": "pracovni/bundle.json"},
-      {"op": "record media", "src": "pracovni/scans/vue-25.jpg", "record_id": "rec_1", "crop": "0.1,0.2,0.9,0.6"},
+      {"op": "record apply", "bundle": "work/bundle.json"},
+      {"op": "record media", "src": "work/scans/vue-25.jpg", "record_id": "rec_1", "crop": "0.1,0.2,0.9,0.6"},
       {"op": "record boxes", "record_id": "rec_1", "boxes": [[0.1, 0.2, 0.5, 0.4]], "note": ""},
       {"op": "person name-variant", "person_id": "I246", "name": "Izabeo", "record_id": "rec_1"},
-      {"op": "log add", "entry": "pracovni/log.json", "persons": ["I246:searched"], "outcome": "found"},
+      {"op": "log add", "entry": "work/log.json", "persons": ["I246:searched"], "outcome": "found"},
       {"op": "research event", "entry": {...}}
     ]}
 
@@ -201,8 +201,8 @@ def _scratch_copy(root: str, db_path: str, scratch: str) -> str:
         shutil.copy2(os.path.join(root, "project.json"), os.path.join(scratch, "project.json"))
     if os.path.isdir(os.path.join(root, "data")):
         shutil.copytree(os.path.join(root, "data"), os.path.join(scratch, "data"))
-    os.makedirs(os.path.join(scratch, "pracovni"), exist_ok=True)
-    scratch_db = os.path.join(scratch, "pracovni", "engine.sqlite")
+    os.makedirs(os.path.join(scratch, "work"), exist_ok=True)
+    scratch_db = os.path.join(scratch, "work", "engine.sqlite")
     for suffix in ("", "-wal", "-shm"):   # WAL mode: the main file alone can be stale
         if os.path.isfile(db_path + suffix):
             shutil.copy2(db_path + suffix, scratch_db + suffix)

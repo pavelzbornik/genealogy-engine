@@ -14,7 +14,7 @@ Usage:
 
 The Czech alias svazek still works for one release.
 
-Volume descriptions are saved to pracovni/.cache_aron/<apu_id>.json (in the project folder).
+Volume descriptions are saved to work/.cache_aron/<apu_id>.json (in the project folder).
 """
 import glob, json, math, os, shutil, ssl, subprocess, sys, tempfile, time, urllib.error, urllib.request
 import concurrent.futures as cf
@@ -27,7 +27,9 @@ for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too, without -X 
 
 API = "https://aron.vychodoceskearchivy.cz/api/aron"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CACHE = os.path.join(ROOT, "pracovni", ".cache_aron")
+_WORK = os.path.join(ROOT, "pracovni") if os.path.isdir(os.path.join(ROOT, "pracovni")) \
+    else os.path.join(ROOT, "work")   # pracovni/ until the workspace is migrated, then work/ (engine/core/layout.py)
+CACHE = os.path.join(_WORK, ".cache_aron")
 
 
 def magick():

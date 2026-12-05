@@ -4,8 +4,9 @@
 Usage:
   vyrez.py <scan.jpg> <key> [x0,y0,x1,y1] [--contrast]
       x0..y1 = the record's area as fractions of the page width and height (0..1); without them the whole page is used.
-      Saves zdroje/<key>.jpg (full resolution) and vyrezy/<key>.jpg (scaled down to at most 1800 px for the web).
-      --contrast = faded record: greyscale, whiten the paper and darken the writing (in both zdroje/ and vyrezy/).
+      Saves sources/<key>.jpg (full resolution) and crops/<key>.jpg (scaled down to at most 1800 px for the web);
+      an unmigrated workspace keeps zdroje/ and vyrezy/.
+      --contrast = faded record: greyscale, whiten the paper and darken the writing (in both the full scan and the crop).
 
 Crop generously: the whole record including the column headers, margin notes and signatures.
 Needs ImageMagick (the `magick` command). The Czech alias --kontrast still works for one release.
@@ -46,14 +47,20 @@ def magick():
     return m
 
 
+def _folder(root, new, old):
+    """The Czech workspace folder while it exists (unmigrated workspace), else the English one (engine/core/layout.py)."""
+    n, o = os.path.join(root, new), os.path.join(root, old)
+    return o if os.path.isdir(o) else n
+
+
 def save_record_media(root, src, key, crop=None, contrast=False):
-    """Save full-resolution scan to zdroje/<key>.jpg and web preview to vyrezy/<key>.jpg."""
+    """Save the full-resolution scan to sources/<key>.jpg and the web preview to crops/<key>.jpg (zdroje/ and vyrezy/ in an unmigrated workspace)."""
     if not os.path.isfile(src):
         raise ValueError(f"Source image not found: {src}")
     magick_bin = magick()
     root = os.path.abspath(root)
-    full = os.path.join(root, "zdroje", key + ".jpg")
-    small = os.path.join(root, "vyrezy", key + ".jpg")
+    full = os.path.join(_folder(root, "sources", "zdroje"), key + ".jpg")
+    small = os.path.join(_folder(root, "crops", "vyrezy"), key + ".jpg")
     os.makedirs(os.path.dirname(full), exist_ok=True)
     os.makedirs(os.path.dirname(small), exist_ok=True)
     cmd = [magick_bin, src, "-auto-orient"]
