@@ -9,7 +9,7 @@ python -I -X utf8 pracovni/matricula_img.py <book url> <pg> <out.jpg> [preview]
 """
 import base64, json, re, subprocess, sys, urllib.request, glob, shutil
 
-UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}
+UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}   # the rodokmen name stays on purpose, see slusne.UA
 
 
 def book(url):

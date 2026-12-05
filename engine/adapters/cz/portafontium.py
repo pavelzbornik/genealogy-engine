@@ -50,7 +50,7 @@ ARCHIVE = "soap-pn"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENGINE_ROOT = None
 CACHE = os.path.join(ROOT, "pracovni", ".cache_pf")
-UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}   # without a browser User-Agent the portal returns 403
+UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}   # a browser-like agent (or the portal returns 403); the rodokmen name stays, see slusne.UA
 PAUSE_S = 0.5   # s before each request, to go easy on the server even when called in a loop
 
 # The portal's server sends only its own certificate without the intermediate (browsers and curl look it up, Python
