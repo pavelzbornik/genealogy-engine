@@ -214,7 +214,7 @@ def test_batch_duplicate_citation_fails_in_rehearsal(tmp_path):
 def test_cli_add_and_remove_evidence(tmp_path, capsys):
     from engine.__main__ import main
     root = _workspace(tmp_path)
-    entry = Path(root) / "pracovni" / "evidence.json"
+    entry = Path(root) / "work" / "evidence.json"
     entry.write_text('{"record_id": "rec_fam", "confidence": "fam", "note": "Paul"}', encoding="utf-8")
     assert main(["--root", root, "person", "add-evidence", "I1", "ev_b", str(entry)]) == 0
     capsys.readouterr()

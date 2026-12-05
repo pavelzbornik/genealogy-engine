@@ -82,7 +82,7 @@ ENGINE_README = """# genealogy-engine
 
 Canonical Git-friendly genealogy data engine with:
 - **Sharded JSON/JSONL canonical data model** (`persons`, `relationships`, `events`, `records`, `volumes`, `places`, `addresses`, `research`, `log`) safe for concurrent edits and Git history.
-- **Incremental SQLite + FTS5 projection** (`pracovni/engine.sqlite`) with zero external Python runtime dependencies (Python 3.9–3.14).
+- **Incremental SQLite + FTS5 projection** (`work/engine.sqlite`) with zero external Python runtime dependencies (Python 3.9–3.14).
 - **Declarative 3-layer ontological reasoner** (`engine/ontology/core.json` + regional adapter rules) with CSP lifespan interval propagation, biological/role validation, and `exceptions.json`.
 - **Dual-mode Astro web (`engine/web/`)** backed by built-in `node:sqlite` (`Node >= 22.12`):
   - **SSR mode (`npm run build:ssr`)** for instant local preview (< 1 s sync after edits).

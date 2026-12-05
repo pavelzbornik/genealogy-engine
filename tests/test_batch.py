@@ -49,7 +49,7 @@ def _steps():
          "entry": {"archive": "AD38", "portal": "iiif", "title": "X BMS 1890", "url": ""}},
         {"op": "registry upsert", "kind": "places", "id": "pl_x",
          "entry": {"name": "X", "country": "FR", "jurisdictions": []}},
-        {"op": "record apply", "bundle": "pracovni/bundle.json"},
+        {"op": "record apply", "bundle": "work/bundle.json"},
         {"op": "record boxes", "record_id": "rec_b_1890", "boxes": [[0.1, 0.2, 0.5, 0.4]], "note": "acte 3"},
         {"op": "person name-variant", "person_id": "I1", "name": "Jehan Dupond", "record_id": "rec_b_1890"},
         {"op": "log add", "entry": {"date": "2026-12-05", "text": "Baptême trouvé, registre X 1890."},
@@ -58,7 +58,7 @@ def _steps():
 
 
 def _write_bundle(root):
-    with open(os.path.join(root, "pracovni", "bundle.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(root, "work", "bundle.json"), "w", encoding="utf-8") as f:
         json.dump(BUNDLE, f)
 
 
@@ -127,23 +127,23 @@ def test_structure_errors_are_reported_before_anything_runs(tmp_path):
 
 def test_media_for_unknown_record_fails_rehearsal(tmp_path):
     root = _workspace(tmp_path)
-    img = Path(root) / "pracovni" / "scan.jpg"
+    img = Path(root) / "work" / "scan.jpg"
     img.write_bytes(b"\xff\xd8\xff\xd9")
-    res = run_manifest(root, {"steps": [{"op": "record media", "src": "pracovni/scan.jpg", "record_id": "rec_none"}]})
+    res = run_manifest(root, {"steps": [{"op": "record media", "src": "work/scan.jpg", "record_id": "rec_none"}]})
     assert res["ok"] is False
     assert "rec_none" in res["steps"][0]["error"]
-    assert not (Path(root) / "zdroje" / "rec_none.jpg").exists()
+    assert not (Path(root) / "sources" / "rec_none.jpg").exists()
 
 
 def test_cli_batch_reports_and_exit_codes(tmp_path, capsys):
     from engine.__main__ import main
     root = _workspace(tmp_path)
     _write_bundle(root)
-    manifest = Path(root) / "pracovni" / "manifest.json"
+    manifest = Path(root) / "work" / "manifest.json"
     manifest.write_text(json.dumps({"steps": _steps()}), encoding="utf-8")
     assert main(["--root", root, "batch", str(manifest), "--dry-run"]) == 0
     assert '"rehearsed"' in capsys.readouterr().out
-    bad = Path(root) / "pracovni" / "bad.json"
+    bad = Path(root) / "work" / "bad.json"
     bad.write_text(json.dumps([{"op": "person name-variant", "person_id": "NOBODY", "name": "X"}]), encoding="utf-8")
     assert main(["--root", root, "batch", str(bad)]) == 2
 
@@ -177,10 +177,10 @@ def test_removed_ops_are_rejected(tmp_path):
 
 def test_unhashable_op_and_wrong_file_type_are_manifest_errors(tmp_path):
     root = _workspace(tmp_path)
-    (Path(root) / "pracovni" / "boxes.json").write_text("[[0.1, 0.2, 0.5, 0.4]]", encoding="utf-8")
+    (Path(root) / "work" / "boxes.json").write_text("[[0.1, 0.2, 0.5, 0.4]]", encoding="utf-8")
     with pytest.raises(ManifestError) as exc:
         run_manifest(root, {"steps": [{"op": ["log add"]},
-                                      {"op": "record boxes", "record_id": "r", "entry": "pracovni/boxes.json"}]})
+                                      {"op": "record boxes", "record_id": "r", "entry": "work/boxes.json"}]})
     assert "step 1" in str(exc.value) and "step 2" in str(exc.value)
 
 
@@ -190,16 +190,16 @@ def test_record_media_step_writes_images_only_on_real_run(tmp_path):
     import subprocess
     root = _workspace(tmp_path)
     _write_bundle(root)
-    img = Path(root) / "pracovni" / "scan.jpg"
+    img = Path(root) / "work" / "scan.jpg"
     magick = __import__("shutil").which("magick") or __import__("shutil").which("convert")
     subprocess.run([magick, "-size", "40x30", "xc:white", str(img)], check=True)
-    steps = _steps()[:3] + [{"op": "record media", "src": "pracovni/scan.jpg", "record_id": "rec_b_1890",
+    steps = _steps()[:3] + [{"op": "record media", "src": "work/scan.jpg", "record_id": "rec_b_1890",
                              "crop": "0.1,0.1,0.9,0.9"}]
     res = run_manifest(root, {"steps": steps}, dry_run=True)
-    assert res["ok"] and not (Path(root) / "zdroje" / "rec_b_1890.jpg").exists()
+    assert res["ok"] and not (Path(root) / "sources" / "rec_b_1890.jpg").exists()
     res = run_manifest(root, {"steps": steps})
-    assert res["ok"] and (Path(root) / "zdroje" / "rec_b_1890.jpg").exists()
-    assert (Path(root) / "vyrezy" / "rec_b_1890.jpg").exists()
+    assert res["ok"] and (Path(root) / "sources" / "rec_b_1890.jpg").exists()
+    assert (Path(root) / "crops" / "rec_b_1890.jpg").exists()
 
 
 def test_unexpected_error_in_real_run_still_reports(tmp_path, monkeypatch):

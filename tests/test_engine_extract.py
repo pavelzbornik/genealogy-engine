@@ -50,4 +50,4 @@ def test_extract_standalone_engine_repo_is_self_contained(tmp_path: Path):
     )
     assert proc.returncode == 0, f"init failed: {proc.stderr}\n{proc.stdout}"
     assert (fr_ws / "project.json").is_file()
-    assert (fr_ws / "pracovni" / "engine.sqlite").is_file()
+    assert (fr_ws / "work" / "engine.sqlite").is_file()

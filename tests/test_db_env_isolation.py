@@ -21,7 +21,7 @@ SENTINEL = b"live database, do not touch\n"
 def test_sync_writes_to_workspace_db(tmp_path):
     ws = tmp_path / "ws"
     init_workspace(str(ws), project_id="ws", name="WS", locale="fr", root_name="Jean Dupont")
-    assert (ws / "pracovni" / "engine.sqlite").is_file()
+    assert (ws / "work" / "engine.sqlite").is_file()
 
 
 def test_suite_ignores_exported_db_env(tmp_path):

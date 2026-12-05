@@ -88,10 +88,10 @@ def init_workspace(
         "data/log",
         "data/research",
         "data/stories",
-        "vyrezy",
-        "zdroje",
-        "dokumenty",
-        "pracovni",
+        "crops",
+        "sources",
+        "documents",
+        "work",
     ):
         (root / sub).mkdir(parents=True, exist_ok=True)
 
@@ -101,6 +101,7 @@ def init_workspace(
 
     project_cfg: Dict[str, Any] = {
         "schema_version": 1,
+        "layout": "english",   # engine/core/layout.py: English folder names (work/, sources/, crops/, documents/)
         "id": project_id,
         "locale": loc,
         "name": name,
@@ -186,16 +187,16 @@ def init_workspace(
     gitignore = root / ".gitignore"
     if overwrite or not gitignore.exists():
         gitignore.write_text(
-            "pracovni/\nwork/\n__pycache__/\n*.pyc\n.DS_Store\nThumbs.db\n",
+            "work/\n__pycache__/\n*.pyc\n.DS_Store\nThumbs.db\n",
             encoding="utf-8",
         )
 
     gitattributes = root / ".gitattributes"
     if overwrite or not gitattributes.exists():
         gitattributes.write_text(
-            "vyrezy/** filter=lfs diff=lfs merge=lfs -text\n"
-            "zdroje/** filter=lfs diff=lfs merge=lfs -text\n"
-            "dokumenty/** filter=lfs diff=lfs merge=lfs -text\n",
+            "crops/** filter=lfs diff=lfs merge=lfs -text\n"
+            "sources/** filter=lfs diff=lfs merge=lfs -text\n"
+            "documents/** filter=lfs diff=lfs merge=lfs -text\n",
             encoding="utf-8",
         )
     merge_res = install_merge_drivers(str(root))
@@ -208,9 +209,9 @@ def init_workspace(
             "## Core workflow\n"
             "- Sync local SQLite cache: `python -I -X utf8 -m engine sync`\n"
             "- Check graph & ontology: `python -I -X utf8 -m engine check --main-only`\n"
-            "- Apply transcribed source bundle: `python -I -X utf8 -m engine record apply pracovni/bundle.json`\n"
-            "- Log every research attempt: `python -I -X utf8 -m engine log add pracovni/attempt.json --person <ID>:searched --outcome <outcome>`\n"
-            "- Export GEDCOM 5.5.1: `python -I -X utf8 -m engine export gedcom -o pracovni/tree.ged`\n"
+            "- Apply transcribed source bundle: `python -I -X utf8 -m engine record apply work/bundle.json`\n"
+            "- Log every research attempt: `python -I -X utf8 -m engine log add work/attempt.json --person <ID>:searched --outcome <outcome>`\n"
+            "- Export GEDCOM 5.5.1: `python -I -X utf8 -m engine export gedcom -o work/tree.ged`\n"
             "- Register the data/ merge drivers in every new clone: `python -I -X utf8 -m engine merge-driver install`\n",
             encoding="utf-8",
         )
