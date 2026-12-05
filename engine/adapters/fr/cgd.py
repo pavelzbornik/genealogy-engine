@@ -24,7 +24,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 HOST = "caids.geneabank.org"
 SEARCH_URL = f"https://{HOST}/cgi-bin/cgdauphine/gbk-search.pl"
 ROBOTS_URL = f"https://{HOST}/robots.txt"
-USER_AGENT = "Mozilla/5.0 (rodokmen)"   # the brake's agent string (slusne.UA)
+USER_AGENT = "genealogy-engine/1.0 (+https://github.com/pavelzbornik/genealogy-engine)"
 OFF_HOURS_LIMIT = 3
 
 TABLES = {"bap": "bapcgd", "mar": "marcgd", "dec": "deccgd", "sep": "sepcgd"}
