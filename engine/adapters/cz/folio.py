@@ -13,7 +13,24 @@ Outside the known points it extends the nearest segment and warns. The result is
 Do not mix pairs from different sections with their own numbering; run the tool separately for each section.
 No network, writes nothing.
 """
-import re, sys
+import functools, re, sys
+
+
+def _old_kwargs(**renamed):
+    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(*a, **k):
+            for old, new in renamed.items():
+                if old in k:
+                    import warnings
+                    warnings.warn(f"folio.{fn.__name__}({old}=) is deprecated, use {new}=", DeprecationWarning, stacklevel=2)
+                    if new in k:
+                        raise TypeError(f"{fn.__name__}() got both {old}= and {new}=")
+                    k[new] = k.pop(old)
+            return fn(*a, **k)
+        return inner
+    return wrap
 
 FOLIO = re.compile(r"(\d+)\s*([rv]?)", re.I)
 
@@ -27,6 +44,7 @@ def position(text, pagina=False):
     return n if pagina else 2 * n + (m.group(2).lower() == "v")
 
 
+@_old_kwargs(dvojice="pairs", cil="target")
 def estimate(pairs, target):
     """(scan, note) for position target from pairs [(position, scan)] sorted by position."""
     if len(pairs) == 1:   # a single point: a double-page spread = 2 pages per scan (the most common for book scans)

@@ -29,10 +29,27 @@ Scans are numbered from 1 (as in the portal's viewer). Crop and preview need Ima
 The portal has daily maintenance around 4:44 (about 2 minutes). Go easy on the server: download only the scans you read.
 The Czech aliases hledat, matriky, snimek, svazek, a-snimek, a-svazek and nahled still work for one release.
 """
-import glob, html, http.client, http.cookiejar, json, os, re, shutil, subprocess, sys, tempfile, time, unicodedata
+import functools, glob, html, http.client, http.cookiejar, json, os, re, shutil, subprocess, sys, tempfile, time, unicodedata
 import urllib.error, urllib.parse, urllib.request
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 - brake against archive blocking (shared request limit, tools/slusne.py)
 import cache  # noqa: E402 - shared scan cache (tools/cache.py)
+
+
+def _old_kwargs(**renamed):
+    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(*a, **k):
+            for old, new in renamed.items():
+                if old in k:
+                    import warnings
+                    warnings.warn(f"ebadatelna.{fn.__name__}({old}=) is deprecated, use {new}=", DeprecationWarning, stacklevel=2)
+                    if new in k:
+                        raise TypeError(f"{fn.__name__}() got both {old}= and {new}=")
+                    k[new] = k.pop(old)
+            return fn(*a, **k)
+        return inner
+    return wrap
 for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows even without -X utf8 (cp1250 cannot print e.g. "→")
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
@@ -118,6 +135,7 @@ def localities(page):
     return [text(x).split(" / ")[0] for x in re.findall(r'<div class="obecCastLabel">(.*?)</div>', page, re.S)]
 
 
+@_old_kwargs(co="what")
 def fetch_page(path, what):
     page, url = get(path)
     if MISSING_PAGE_MARK in page:
@@ -181,6 +199,7 @@ def _matches(tag, token):
     return any(re.search(r"(^|\s)" + re.escape(token), w) for w in (place_name, municipality))
 
 
+@_old_kwargs(nazev="title", tagy="tags")
 def find_localities(title, tags=None):
     tags = tags or _search_page()[0]
     token = strip_diacritics(title.strip())
@@ -292,10 +311,12 @@ def dimensions(path):
     return r.stdout.strip() or "?"
 
 
+@_old_kwargs(druh="kind")
 def scan_link(kind, xid, n):
     return f"{BASE}/{kind}/{xid}/{n}"
 
 
+@_old_kwargs(druh="kind", volby="options")
 def save_scan(kind, xid, n, out, options):
     if not str(n).isdigit() or int(n) < 1:
         raise ToolError(f"the scan number must be a whole number from 1 (got \"{n}\").")
@@ -347,6 +368,7 @@ def save_scan(kind, xid, n, out, options):
 
 # ---------- svazky.json ----------
 
+@_old_kwargs(klic="key", zaznam="record")
 def write_volume(key, record):
     if ENGINE_ROOT or (os.path.isfile(os.path.join(ROOT, 'project.json')) and
                        not os.path.exists(os.path.join(ROOT, 'data', 'osoby.py'))):

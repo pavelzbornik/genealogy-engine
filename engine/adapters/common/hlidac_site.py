@@ -9,7 +9,24 @@ It also denies WebFetch to an archive site (it lets other sites, such as Wikiped
 not cover it. The guard downloads nothing and sends nothing anywhere. It is a text heuristic, not airtight protection.
 On any error of its own it lets the command through, because a broken guard must not block the work.
 """
-import json, os, re, sys
+import functools, json, os, re, sys
+
+
+def _old_kwargs(**renamed):
+    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(*a, **k):
+            for old, new in renamed.items():
+                if old in k:
+                    import warnings
+                    warnings.warn(f"hlidac_site.{fn.__name__}({old}=) is deprecated, use {new}=", DeprecationWarning, stacklevel=2)
+                    if new in k:
+                        raise TypeError(f"{fn.__name__}() got both {old}= and {new}=")
+                    k[new] = k.pop(old)
+            return fn(*a, **k)
+        return inner
+    return wrap
 
 CMD = r"(?:^|[;&|(\n`]|\$\(|\b(?:then|do|else|exec|env|time|nohup|xargs|sudo)\s|\b(?:bash|sh|zsh)\s+-c\s+[\"']|\beval\s+[\"']?)\s*"
 CURL = re.compile(CMD + r"(curl|wget)(?:\.exe)?(?=\s|$)", re.I)
@@ -96,8 +113,9 @@ def without_quoted_text(cmd):
     return QUOTED.sub(blank, cmd)
 
 
+@_old_kwargs(od="pos")
 def python_code(cmd, pos):
-    """Code that the Python started at position `od` really runs: the text after -c (with only Python options before it)
+    """Code that the Python started at position `pos` really runs: the text after -c (with only Python options before it)
     and the heredoc bodies in the command (including a heredoc that only writes the script, when the file does not exist yet)."""
     m = PY_C.match(cmd[pos:])
     return ([m.group(2).strip("\"'")] if m else []), [t for _, t in HEREDOC_BODY.findall(cmd)]
@@ -170,7 +188,7 @@ def main():
 _DEPRECATED = {
     "ARCHIVY": "ARCHIVE_SITES", "RADA": "ADVICE", "RADA_WEBFETCH": "ADVICE_WEBFETCH", "VOLNE": "UNBRAKED",
     "SIT_PY": "NET_PY", "archiv": "is_archive", "volny": "is_unbraked", "jen_volne": "only_unbraked",
-    "posoudit": "judge", "bez_textu": "without_quoted_text", "python_kod": "python_code",
+    "posoudit": "judge", "bez_textu": "without_quoted_text", "python_kod": "python_code", "cist": "read_file",
 }
 
 
