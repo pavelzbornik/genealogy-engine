@@ -230,8 +230,11 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
     def hidden(pid):
         return privacy == 'private' and bool(protected[pid]) or privacy == 'web' and protected[pid] == 'living'
 
+    # Scans and photos of private family records stay out of the export, like their text.
+    private_records = {row[0] for row in con.execute("SELECT id FROM records WHERE private <> 0")}
+
     def media_lines(key):
-        if _media_root is None or _media is None or not key or Path(key).name != key:
+        if _media_root is None or _media is None or not key or Path(key).name != key or key in private_records:
             return []
         for folder in (('zdroje', 'vyrezy') if _full_res else ('vyrezy',)):
             path = Path(_media_root) / folder / (key + '.jpg')

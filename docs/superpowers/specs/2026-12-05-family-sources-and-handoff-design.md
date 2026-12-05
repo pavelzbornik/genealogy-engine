@@ -14,17 +14,26 @@ The original rodokmen skill keeps three free-text notes per workspace. The engin
 Family testimony uses the existing record model. Nothing new is added to the canonical format.
 
 - A **family volume** is a volume with `"portal": "family"`. Its `title` names the informant or the collection, for example `"Pavel Zbornik (family testimony)"` or `"Gravestone photos"`. Its `archive` is `"Family"`. Register it with `engine registry upsert volumes`.
-- Each interview, certificate copy, gravestone photo or relative's tree is one **record** in that volume, applied with `engine record apply`. Use these record kinds: `interview`, `family_document`, `gravestone`, `family_tree`. `date` is the day the family gave it, `orig_text` holds what was said or the document's text, and `summary` is a one-line description. Photos and scans go through `engine record media` as usual.
+- Each interview, certificate copy, gravestone photo or relative's tree is one **record** in that volume, applied with `engine record apply`. Use these record kinds: `interview`, `family_document`, `gravestone`, `family_tree`. `date` is the day the family gave it, `orig_text` holds what was said or the document's text, and `summary` is a one-line description. Photos and scans are saved with `engine record media` (`zdroje/<id>.jpg`, `vyrezy/<id>.jpg`), and the web leaves them out (see Privacy).
 - Events cite the record like any other record. Use confidence `fam` for what someone remembers or a relative's tree says, and `doc` for an official document copy read directly (for example a birth certificate).
 
+### Write checks
+The record date of family testimony is the day the family told us, not the day of the event, and a family volume belongs to no parish or registry. So for records in a `portal: "family"` volume (public or not):
+
+- `record apply` skips `record_date_mismatch`.
+- The reasoner's `jurisdiction_mismatch` check ignores evidence from family records.
+- `record apply` accepts the record without events (`missing_events` doesn't apply), for example a gravestone photo before anyone knows who is buried there. Such a record links to nobody, and `engine report missing` lists it under `unlinked_records` until it does. It gets linked with `engine person add-evidence` on the event it supports, by applying the same record again with events (or relationships), or by citing it in another bundle's event `evidence`. The house-number check (`missing_address_id`) is skipped only while the record has no events, because nothing could carry the address yet.
+
 ### Privacy
-A family record's text never reaches the website, unless its volume sets `"extra": {"public": true}`.
+A family record's text and media never reach the website, unless its volume sets `"extra": {"public": true}`.
 
 - During `sync`, a private family record keeps its id, volume, kind, date and title in `records`. Its `summary`, `orig_text` and `translation_text` go into a new table, `private_record_texts(record_id, summary, orig_text, translation_text)`, and are blank in `records`. `SCHEMA_VERSION` goes up, so the next sync rebuilds the database.
 - The full-text index stores private text under `entity_type = 'private_record'`. `engine search` finds it. The website's search leaves out `private_record` (`engine/web/src/lib/db.ts`, both `search_fts` queries).
 - `engine report record` merges the private text back in, so agents still read it.
 - The GEDCOM export reads `records`, so it writes no text for private family records without any change.
-- The website shows the record page with its title, date and the facts that cite it, but no text.
+- Sync also sets `records.private` (1 for a record in a private family volume or with no volume, 0 otherwise). The column defaults to 1, so a row nobody has classified yet stays private. It covers records without any text, which matter for media.
+- Media follow the flag. The web links no crop (`vyrezy/`) or full scan (`zdroje/`) of a private record (`has_img` and `has_full` are false on the record page, the person profile and lineage branches). The SSR media handlers (`/img/`, `/zdroje/`, `/sources/` in `middleware.ts` and the `img` and `sources` routes) answer 404 for a file named after a private record, matched after path normalisation and without regard to case, so `<id>.jpg%2F.` or `<ID>.jpg` can't get around it. They send media with `Cache-Control: private`, so a shared cache can't keep serving an image after its volume turns private. Copies viewers already fetched can't be recalled. The static build (`build-static.mjs`) leaves those files out and deletes copies an earlier build left in the output. The GEDCOM bundle export leaves out their media.
+- The website shows the record page with its title, date and the facts that cite it, but no text and no image.
 
 ### Lifecycle
 | Thing | Create | View | Edit | Remove | Notes |

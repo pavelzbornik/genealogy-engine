@@ -14,9 +14,12 @@ import {
   searchFts,
   listStaticSlugs,
   resolveDbPath,
+  isPrivateRecordMedia,
+  privateRecordIds,
 } from '../src/lib/db.ts';
+import { copyMediaTree } from '../src/lib/media.ts';
 import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
-import { exportGedcom551, getFamilyPage, getStructuredNews } from '../src/lib/views.ts';
+import { exportGedcom551, getFamilyPage, getRecordsByIds, getStructuredNews } from '../src/lib/views.ts';
 import { buildFullFamilyGraph } from '../src/lib/familyTreeGraph.ts';
 import { getFamilyMapPayload } from '../src/lib/familyMapData.ts';
 import { getLineagePageData } from '../src/lib/lineages.ts';
@@ -270,4 +273,69 @@ test('a person profile separates own events from events the person is only linke
   // wins over a baptism he attended in the same year and parish.
   const lineMap = getLineagePageData('bati', dbPath).map.points.map((pt) => [pt.year, pt.label]);
   assert.deepEqual(lineMap, [[1696, 'Jean Bati (naissance)'], [1739, `Jean Bati (${getDictionary('fr').person.stayLabel})`], [1753, 'Jean Bati (décès)']]);
+});
+
+test('private family records keep their title but no image on the web', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-private-media-'));
+  const oldMediaRoot = process.env.GENEALOGY_MEDIA_ROOT;
+  t.after(() => {
+    if (oldMediaRoot === undefined) delete process.env.GENEALOGY_MEDIA_ROOT;
+    else process.env.GENEALOGY_MEDIA_ROOT = oldMediaRoot;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  for (const folder of ['vyrezy', 'zdroje']) {
+    fs.mkdirSync(path.join(dir, folder));
+    for (const id of ['rec_parish', 'fam_grave', 'village_map']) fs.writeFileSync(path.join(dir, folder, `${id}.jpg`), 'jpg');
+  }
+  process.env.GENEALOGY_MEDIA_ROOT = dir;
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"en","root_person_id":"J","url_policy":{"ancestor_prefix":"/a/","relative_prefix":"/r/","record_prefix":"/record/"}}');
+      INSERT INTO persons (id, slug, given_name, surname, full_name, sex, source_file) VALUES ('J', 'john', 'John', 'Miller', 'John Miller', 'M', 'x');
+      INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, derived_status) VALUES ('J', 1, 1, 'doc');
+      INSERT INTO volumes (id, portal, title, source_file) VALUES ('vol_parish', 'actapublica', 'Parish', 'x'), ('vol_family', 'family', 'Gravestones', 'x');
+      INSERT INTO records (id, volume_id, kind, title, private, source_file) VALUES
+        ('rec_parish', 'vol_parish', 'baptism', 'Baptism of John', 0, 'x'),
+        ('fam_grave', 'vol_family', 'gravestone', 'Gravestone of John', 1, 'x');
+      INSERT INTO person_records (person_id, record_id, via, role, confidence) VALUES
+        ('J', 'rec_parish', 'event', 'principal', 'doc'), ('J', 'fam_grave', 'event', 'principal', 'fam');
+    `);
+  } finally {
+    db.close();
+  }
+
+  const page = getRecordPage('fam_grave', dbPath);
+  assert.equal(page.record.title, 'Gravestone of John');
+  assert.deepEqual([page.record.has_img, page.record.has_full], [false, false]);
+  assert.deepEqual([getRecordPage('rec_parish', dbPath).record.has_img], [true]);
+
+  const prof = getPersonProfile('john', dbPath);
+  assert.deepEqual(prof.records.map((r) => [r.id, r.title, r.has_img, r.has_full]),
+    [['fam_grave', 'Gravestone of John', false, false], ['rec_parish', 'Baptism of John', true, true]]);
+  const byId = getRecordsByIds(['fam_grave', 'rec_parish'], dbPath);
+  assert.deepEqual([byId.fam_grave.has_img, byId.fam_grave.has_full, byId.rec_parish.has_img], [false, false, true]);
+
+  // The SSR media handlers refuse private records by file name; other images are served as before.
+  assert.equal(isPrivateRecordMedia('fam_grave.jpg', dbPath), true);
+  assert.equal(isPrivateRecordMedia('/fam_grave.png', dbPath), true);
+  // Paths the file system resolves to the same file must not slip past the check.
+  for (const rel of ['fam_grave.jpg/.', 'fam_grave.jpg/', 'FAM_GRAVE.jpg', 'fam_grave.JPG', 'fam_grave.jpg.', 'fam_grave.jpg ']) {
+    assert.equal(isPrivateRecordMedia(rel, dbPath), true, rel);
+  }
+  assert.equal(isPrivateRecordMedia('rec_parish.jpg', dbPath), false);
+  assert.equal(isPrivateRecordMedia('village_map.jpg', dbPath), false);
+  assert.deepEqual([...privateRecordIds(dbPath)], ['fam_grave']);
+
+  // The static build copies the media folders without them, and removes a copy left by an earlier build.
+  const out = path.join(dir, 'out');
+  fs.mkdirSync(out);
+  fs.writeFileSync(path.join(out, 'fam_grave.jpg'), 'stale');
+  fs.writeFileSync(path.join(dir, 'vyrezy', 'FAM_GRAVE.png'), 'png');
+  const hidden = privateRecordIds(dbPath);
+  const stats = copyMediaTree(path.join(dir, 'vyrezy'), out, hidden);
+  assert.deepEqual(fs.readdirSync(out).sort(), ['rec_parish.jpg', 'village_map.jpg']);
+  assert.deepEqual(stats, { copied: 2, skipped: 0, removed: 1 });
 });

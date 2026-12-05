@@ -11,9 +11,11 @@ import {
   getPersonProfile,
   getProjectConfig,
   listStaticSlugs,
+  privateRecordIds,
   resolveDbPath,
   resolveMediaRoot,
 } from '../src/lib/db.ts';
+import { mediaRecordId } from '../src/lib/media.ts';
 import { listStaticBranchPaths, listStaticFamilyIds } from '../src/lib/views.ts';
 import { getRoutes } from '../src/i18n/routes.ts';
 
@@ -136,17 +138,36 @@ try {
   }
 
   // Dynamically test first available JPEG image in vyrezy/ if present
+  const hidden = privateRecordIds(dbPath);
   const vyrezyDir = path.join(resolveMediaRoot(), 'vyrezy');
   if (fs.existsSync(vyrezyDir)) {
-    const firstJpg = fs.readdirSync(vyrezyDir).find((f) => f.toLowerCase().endsWith('.jpg'));
+    const firstJpg = fs.readdirSync(vyrezyDir).find((f) => f.toLowerCase().endsWith('.jpg') && !hidden.has(mediaRecordId(f)));
     if (firstJpg) {
       const imgRes = await fetch(`${base}/img/${encodeURIComponent(firstJpg)}`);
       assert.equal(imgRes.status, 200, `/img/${firstJpg} returned ${imgRes.status}`);
       assert.ok((imgRes.headers.get('content-type') || '').includes('image/jpeg'));
+      // A shared cache must not keep serving an image after its family volume turns private.
+      assert.ok((imgRes.headers.get('cache-control') || '').startsWith('private'), 'media must not be publicly cacheable');
       const imgBuf = await imgRes.arrayBuffer();
       assert.ok(imgBuf.byteLength > 1000, 'Expected real JPEG image');
       console.log(`OK /img/${firstJpg} (200, ${imgBuf.byteLength} bytes)`);
     }
+  }
+
+  // Private family records: the page shows the title, but no image is linked or served.
+  for (const id of [...hidden].slice(0, 5)) {
+    const page = await fetch(`${base}${recPref}${encodeURIComponent(id)}/`);
+    const html = await page.text();
+    assert.equal(page.status, 200, `${recPref}${id}/ returned ${page.status}`);
+    assert.ok(!html.includes(`/img/${id}.jpg`) && !html.includes(`/zdroje/${id}.jpg`), `${recPref}${id}/ links private media`);
+    const routes = [`/img/${id}.jpg`, `/zdroje/${id}.jpg`, `/sources/${id}.jpg`, `/img/${id}.jpg%2F.`,
+      `/zdroje/${id}.jpg%2F.`, `/sources/${id}.jpg%2F.`, `/img/${id.toUpperCase()}.jpg`];
+    for (const route of routes) {
+      const res = await fetch(`${base}${route}`);
+      await res.arrayBuffer();
+      assert.ok([400, 404].includes(res.status), `${route} returned ${res.status} for a private record`);
+    }
+    console.log(`OK private record ${id}: page without media, media routes 404`);
   }
   console.log('ALL SSR SMOKE CHECKS PASSED');
 } finally {
