@@ -383,3 +383,16 @@ def log_fs_result_to_engine(root, result, plan, ledger_path, db_path=None):
                                     fs=item.get("pid"), image=item["image"],
                                     **{k: entry[k] for k in ("new_pid", "partner_pid", "new_pids") if entry.get(k)})
     write_json_atomic(str(ledger_path), ledger)
+    # Persons created on FamilySearch get their new ID on the local person right away.
+    mappings = []
+    for entry in successful:
+        item = allowed[entry["id"]]
+        if item["kind"] not in ("new-person", "new-family"):
+            continue
+        if entry.get("new_pid") and item.get("local"):
+            mappings.append({"local": item["local"], "fs": entry["new_pid"]})
+        if entry.get("partner_pid") and (item.get("partner_new") or {}).get("local"):
+            mappings.append({"local": item["partner_new"]["local"], "fs": entry["partner_pid"]})
+        mappings += [{"local": key, "fs": fs_id} for key, fs_id in (entry.get("new_pids") or {}).items()]
+    if mappings:
+        write_mappings_to_engine(root, mappings, db_path=target)
