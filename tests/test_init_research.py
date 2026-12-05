@@ -41,3 +41,24 @@ def test_workspace_created_with_list_registries_still_works(tmp_path):
     write_event(str(ws), {"kind": "dalsi_krok", "item_ids": ["q1"], "next_step": "Read the 1890 register."})
     items = json.loads((ws / "data" / "research" / "items.json").read_text(encoding="utf-8"))
     assert isinstance(items, dict) and "q1" in items
+
+
+def test_non_empty_legacy_list_is_kept(tmp_path):
+    ws = _workspace(tmp_path)
+    path = ws / "data" / "research" / "items.json"
+    path.write_text(json.dumps([{"id": "q0", "title": "Old question"}]), encoding="utf-8")
+    add_item(str(ws), {"id": "q1", "title": "New question"})
+    assert set(json.loads(path.read_text(encoding="utf-8"))) == {"q0", "q1"}
+
+
+def test_legacy_list_with_missing_or_duplicate_ids_is_refused_untouched(tmp_path):
+    import pytest
+    ws = _workspace(tmp_path)
+    path = ws / "data" / "research" / "items.json"
+    for rows, needle in (([{"title": "No id"}, {"id": "q0", "title": "x"}], "without an id"),
+                         ([{"id": "q0", "title": "a"}, {"id": "q0", "title": "b"}], "q0")):
+        text = json.dumps(rows)
+        path.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match=needle):
+            add_item(str(ws), {"id": "q1", "title": "New question"})
+        assert path.read_text(encoding="utf-8") == text
