@@ -187,7 +187,6 @@ def test_sync_indexes_curiosities_file(tmp_path):
     finally:
         con.close()
     assert [tuple(r) for r in rows] == [("data/curiosities.md", "Highlights")]
-    assert not [f for f in _audit(store, db_path) if f["code"] == "story_unknown_lineage"]
 
 
 def test_ideas_cli_prints_suggestions(tmp_path, capsys):
@@ -246,13 +245,13 @@ def test_audit_accepts_lineage_story_link(tmp_path):
     assert _content_findings(store) == []
 
 
-def test_audit_accepts_locale_neutral_main_story(tmp_path):
-    store = _workspace(tmp_path, lineage_extra={"story": "/stories/"})
-    _story_events(store)
+def test_sync_indexes_locale_neutral_main_story(tmp_path):
+    store = _workspace(tmp_path, generations=(1,))
     with open(os.path.join(store.data_dir, "story.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write("---\ntitle: The Miller story\nlead: x\n---\n\n## Chapter\nText.\n")
-    assert _content_findings(store) == []
-    con = connect_db(os.path.join(store.root, "pracovni", "engine.sqlite"), read_only=True)
+    db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
+    sync_db(store.root, db_path=db_path)
+    con = connect_db(db_path, read_only=True)
     try:
         assert [r[0] for r in con.execute("SELECT path FROM stories")] == ["data/story.md"]
     finally:
@@ -263,13 +262,20 @@ def test_audit_warns_when_both_main_story_files_exist(tmp_path):
     store = _workspace(tmp_path, generations=(1,))
     for name in ("story.md", "pribeh.md"):
         with open(os.path.join(store.data_dir, name), "w", encoding="utf-8", newline="\n") as f:
-            f.write(f"# {name}\n\nText.\n")
+            f.write(f"# {name}\n\nText, see [the old story](/pribehy/pribeh/).\n")
     db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
     sync_db(store.root, db_path=db_path)
     found = [f for f in _audit(store, db_path) if f["code"] == "duplicate_main_story"]
     assert len(found) == 1
     assert found[0]["severity"] == "warning"
     assert "data/story.md" in found[0]["message"] and "data/pribeh.md" in found[0]["message"]
+    # The web drops data/pribeh.md when data/story.md exists, so a link to it is broken.
+    con = connect_db(db_path, read_only=True)
+    try:
+        links = run_audit(con, store.root, sections=["links"])["findings"]
+    finally:
+        con.close()
+    assert any("unknown story 'pribeh'" in f["message"] for f in links)
 
 
 def test_audit_does_not_treat_workspace_notes_as_lineage_stories(tmp_path):

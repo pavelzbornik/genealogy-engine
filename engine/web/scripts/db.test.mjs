@@ -366,7 +366,8 @@ test('the main story is data/story.md, with data/pribeh.md as the fallback', (t)
     db2.close();
   }
   // Both files: data/story.md wins and data/pribeh.md drops out of the story list.
+  // The main story stays first, so the book opens with it.
   const main = getMainStory(dbPath);
   assert.deepEqual([main.path, main.slug, main.title], ['data/story.md', 'story', 'Main story']);
-  assert.deepEqual(listStories(dbPath).map((s) => s.slug), ['carter', 'story']);
+  assert.deepEqual(listStories(dbPath).map((s) => s.slug), ['story', 'carter']);
 });

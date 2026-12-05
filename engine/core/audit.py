@@ -593,7 +593,7 @@ def check_research_and_content(
                                 [sid_s],
                             )
                         )
-                elif stem and stem not in ("story", "pribeh", "novinky", "zajimavosti") and lineage_slugs and stem not in lineage_slugs:
+                elif stem and stem not in ("pribeh", "novinky", "zajimavosti") and lineage_slugs and stem not in lineage_slugs:
                     findings.append(
                         AuditFinding(
                             "content",
@@ -863,6 +863,9 @@ def check_links(con, root: Any) -> List[AuditFinding]:
                 rel = rel[:-3]
             if rel:
                 valid_stories.add(rel)
+        # The web ignores data/pribeh.md when data/story.md exists (duplicate_main_story).
+        if "story" in valid_stories:
+            valid_stories.discard("pribeh")
 
     def _suggest_person(token: str, prefix: str) -> str:
         base = re.sub(r"-\d{4}(?:-\d+)?$", "", token)

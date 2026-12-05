@@ -410,6 +410,8 @@ export function listStories(dbPath?: string) {
     if (rows.some((r) => r.path === MAIN_STORY_PATHS[0])) {
       rows = rows.filter((r) => !MAIN_STORY_PATHS.slice(1).includes(String(r.path)));
     }
+    // The main story comes first (the book opens with it); data/story.md would otherwise sort after data/stories/.
+    rows.sort((a, b) => Number(MAIN_STORY_PATHS.includes(String(b.path))) - Number(MAIN_STORY_PATHS.includes(String(a.path))));
     return rows.map((r) => {
       const p = String(r.path);
       const parsed = parseStoryMarkdown(String(r.body), String(r.title));
