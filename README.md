@@ -45,7 +45,7 @@ python -I -X utf8 -m engine --root ./my-family-tree registry remove volumes <vol
 python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 ```
 
-The SQLite `birth_date`, `death_date`, and corresponding place fields come from birth and death events. The `birth_year` and `death_year` fields prefer a year recorded for the vital event and can fall back to a baptism or burial year for chronology. Both GEDCOM exports keep baptisms (`CHR`) and burials (`BURI`) as separate events when privacy settings permit. Run `sync` to refresh an existing SQLite database after upgrading the engine.
+The SQLite `birth_date`, `death_date`, and corresponding place fields come from birth and death events. When the chosen birth or death event has no place, the place comes from another accepted event of the same kind whose date agrees (same full date, or years at most one apart), and `birth_place_derived` or `death_place_derived` is 1. The `birth_year` and `death_year` fields prefer a year recorded for the vital event and can fall back to a baptism or burial year for chronology. Both GEDCOM exports keep baptisms (`CHR`) and burials (`BURI`) as separate events when privacy settings permit. Run `sync` to refresh an existing SQLite database after upgrading the engine.
 
 ## Merging concurrent research branches
 

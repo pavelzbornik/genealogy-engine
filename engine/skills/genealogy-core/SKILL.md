@@ -33,6 +33,7 @@ Workspace folders are `work/` (scratch files, the SQLite cache), `sources/` (ful
 - Volume scan history: `python -I -X utf8 -m engine report volume <volume_id>`
 - Full-text search (diacritic-insensitive FTS5): `python -I -X utf8 -m engine search "<query>" [--type person|record|private_record|log|story|research]` (`private_record` is the text of family records)
 - Read-only SQL: `python -I -X utf8 -m engine sql "SELECT ..."`
+- A person's birth and death place in `person_computed` may come from a second event of the same kind (a tree import, say) when the best-sourced event has no place. `birth_place_derived` / `death_place_derived` = 1 marks it; find the record that states the place before you cite it.
 - Inspect event ontology rules before writing: `python -I -X utf8 -m engine ontology describe baptism`
 
 ## 3. Recording Transcribed Sources Atomically
