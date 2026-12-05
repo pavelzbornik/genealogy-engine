@@ -18,7 +18,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.2"
+SCHEMA_VERSION = "1.3.3"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -152,6 +152,15 @@ CREATE TABLE IF NOT EXISTS records (
 );
 CREATE INDEX IF NOT EXISTS idx_rec_vol ON records(volume_id);
 CREATE INDEX IF NOT EXISTS idx_rec_state ON records(extraction_state);
+
+-- Text of records in private family volumes (portal "family"): reports and engine search read it, the web never does.
+CREATE TABLE IF NOT EXISTS private_record_texts (
+    record_id TEXT PRIMARY KEY,
+    summary TEXT NOT NULL DEFAULT '',
+    orig_text TEXT NOT NULL DEFAULT '',
+    translation_text TEXT NOT NULL DEFAULT '',
+    source_file TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS volumes (
     id TEXT PRIMARY KEY,
@@ -451,7 +460,7 @@ def _delete_for_file(con: sqlite3.Connection, rel_path: str, kind: str) -> None:
         "persons": ("persons", "person_legacy_ids"),
         "relationships": ("relationships", "relationship_evidence"),
         "events": ("events", "event_participants", "event_evidence"),
-        "records": ("records",),
+        "records": ("records", "private_record_texts"),
         "volumes": ("volumes",),
         "places": ("places", "place_jurisdictions"),
         "addresses": ("addresses",),
@@ -466,6 +475,37 @@ def _delete_for_file(con: sqlite3.Connection, rel_path: str, kind: str) -> None:
     for tbl in tables_by_kind.get(kind, ()):
         con.execute(f"DELETE FROM {tbl} WHERE source_file = ?", (rel_path,))
     con.execute("DELETE FROM search_fts WHERE source_file = ?", (rel_path,))
+
+
+def _split_private_records(con: sqlite3.Connection) -> None:
+    """Move the text of records in private family volumes out of `records`, and back when a volume turns public."""
+    private_volumes = set()
+    for vid, extra_json in con.execute("SELECT id, extra_json FROM volumes WHERE portal = 'family'"):
+        extra = json.loads(extra_json or "{}")
+        if not (extra.get("public") or (extra.get("extra") or {}).get("public")):
+            private_volumes.add(vid)
+    for rec_id, volume_id, summary, orig, trans, src in con.execute(
+        "SELECT r.id, r.volume_id, p.summary, p.orig_text, p.translation_text, p.source_file "
+        "FROM private_record_texts p JOIN records r ON r.id = p.record_id"
+    ).fetchall():
+        if volume_id not in private_volumes:
+            con.execute("UPDATE records SET summary=?, orig_text=?, translation_text=? WHERE id=?",
+                        (summary, orig, trans, rec_id))
+            con.execute("DELETE FROM private_record_texts WHERE record_id=?", (rec_id,))
+            con.execute("UPDATE search_fts SET entity_type='record' WHERE entity_type='private_record' AND entity_id=?",
+                        (rec_id,))
+    if not private_volumes:
+        return
+    marks = ",".join("?" * len(private_volumes))
+    for rec_id, summary, orig, trans, src in con.execute(
+        f"SELECT id, summary, orig_text, translation_text, source_file FROM records WHERE volume_id IN ({marks}) "
+        "AND (summary != '' OR orig_text != '' OR translation_text != '')", sorted(private_volumes)
+    ).fetchall():
+        con.execute("INSERT OR REPLACE INTO private_record_texts(record_id, summary, orig_text, translation_text, "
+                    "source_file) VALUES (?,?,?,?,?)", (rec_id, summary, orig, trans, src))
+        con.execute("UPDATE records SET summary='', orig_text='', translation_text='' WHERE id=?", (rec_id,))
+        con.execute("UPDATE search_fts SET entity_type='private_record' WHERE entity_type='record' AND entity_id=?",
+                    (rec_id,))
 
 
 def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, kind: str) -> None:
@@ -1187,6 +1227,10 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Di
                         "INSERT OR REPLACE INTO _file_manifest(path, kind, mtime_ns, size, sha1) VALUES (?,?,?,?,?)",
                         (rel, kind, mtime_ns, size, sha1),
                     )
+                if full_rebuild or any(existing[rel][0] in ("records", "volumes") for rel in deleted) or any(
+                    kind in ("records", "volumes") for _, _, kind, _, _, _ in changed
+                ):
+                    _split_private_records(con)
                 if needs_derived:
                     _recompute_derived(con, ont)
                 persons_changed = full_rebuild or any(

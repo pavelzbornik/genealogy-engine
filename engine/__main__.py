@@ -78,7 +78,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     # search
     p_search = sub.add_parser("search", help="Diacritic-insensitive FTS5 search")
     p_search.add_argument("query")
-    p_search.add_argument("--type", dest="entity_type", choices=["person", "record", "log", "story", "research"])
+    p_search.add_argument("--type", dest="entity_type", choices=["person", "record", "private_record", "log", "story", "research"])
     p_search.add_argument("-n", "--limit", type=int, default=20)
 
     # record apply

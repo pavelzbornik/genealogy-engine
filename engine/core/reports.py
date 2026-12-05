@@ -89,6 +89,9 @@ def record_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
     if len(records) > 5:
         return [{k: r[k] for k in ('id', 'title', 'date_iso')} for r in records]
     for r in records:
+        private = _rows(con, 'SELECT summary, orig_text, translation_text FROM private_record_texts WHERE record_id=?', (r['id'],))
+        if private:
+            r.update(private[0], private_family_text=True)
         r['transcription_missing'] = not (r['orig_text'].strip() or r['translation_text'].strip())
         r['persons'] = _rows(con, 'SELECT DISTINCT p.id, p.full_name FROM persons p JOIN person_records pr ON pr.person_id=p.id WHERE pr.record_id=?', (r['id'],))
         r['history'] = [l for l in _rows(con, 'SELECT * FROM search_log') if r['id'] in l['text'] or r['id'] in _json(l['record_ids_json'], [])]
