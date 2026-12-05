@@ -8,7 +8,11 @@ description: "Core genealogy-engine workflow. Use for syncing SQLite, searching 
 Every canonical fact lives in sharded JSON/JSONL files under `data/` and `project.json`. Local SQLite (`pracovni/engine.sqlite`) is a fast, derived cache rebuilt incrementally via `sync`.
 
 ## 1. Start of Session
-1. Check Git state (`git status`) and pull latest (`git pull`). Leave the workspace's main checkout on its default branch, because the local SSR preview reads from it. Work on any other branch in a separate worktree.
+1. Check Git state (`git status`) and pull latest (`git pull`). Leave the workspace's main checkout on its default branch, because the local SSR preview reads from it. Work on any other branch in a separate worktree. In a fresh clone, first register the merge drivers once so a pull or rebase merges `data/` by key, by log id and by news entry:
+   ```bash
+   python -I -X utf8 -m engine merge-driver install
+   ```
+   When a driver stops with `CONFLICT`, both branches changed the same key, log row or news entry. Read the listed keys, fix the file by hand, then `git add` it. Never resolve a `data/` conflict with `git checkout --ours/--theirs`.
 2. Sync local SQLite cache:
    ```bash
    python -I -X utf8 -m engine sync

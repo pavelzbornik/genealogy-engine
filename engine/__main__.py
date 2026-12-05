@@ -220,6 +220,17 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_init.add_argument("--root-birth-year", type=int, default=None)
     p_init.add_argument("--overwrite", action="store_true")
 
+    # merge-driver (Git merge drivers for workspace data)
+    p_md = sub.add_parser("merge-driver", help="Install or run the Git merge drivers for data/ JSON, JSONL and news.md")
+    md_sub = p_md.add_subparsers(dest="md_cmd", required=True)
+    md_sub.add_parser("install", help="Add merge attributes to .gitattributes and register the drivers in .git/config")
+    for kind in ("json", "jsonl", "news"):
+        p_md_run = md_sub.add_parser(kind, help=f"Run the {kind} driver (Git calls this with %%O %%A %%B %%P)")
+        p_md_run.add_argument("base")
+        p_md_run.add_argument("ours")
+        p_md_run.add_argument("theirs")
+        p_md_run.add_argument("path", nargs="?", default="")
+
     # fr (French genealogy adapters)
     p_fr = sub.add_parser("fr", help="French archive adapters (IIIF, tables decennales, mairies, Geneanet GEDCOM diff)")
     fr_sub = p_fr.add_subparsers(dest="fr_cmd", required=True)
@@ -686,6 +697,18 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(f"{r['date']} {r['log_id']} [{r['outcome']}] {r['repository']} – {r.get('collection', '')} "
                       f"{r.get('years', '')} ({r['checked']}, {r['access']}) {r.get('ref', '')}".rstrip())
         return 0
+
+    if args.cmd == "merge-driver":
+        from .core.merge_driver import install_merge_drivers, run_driver
+        if args.md_cmd == "install":
+            try:
+                res = install_merge_drivers(root)
+            except RuntimeError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        return run_driver(args.md_cmd, args.base, args.ours, args.theirs, args.path)
 
     if args.cmd == "fr":
         from .adapters import fr as fr_mod
