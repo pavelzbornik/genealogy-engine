@@ -17,19 +17,19 @@ from engine.core.storage import CanonicalStore, write_json_atomic
 
 # Paternal chain by Kekule number: 1 (root), 2 father, 4 grandfather, 8, 16, 32; 3 is the mother.
 PEOPLE = {
-    1: ("P1", "Jan Novák", "M"),
-    2: ("P2", "Josef Novák", "M"),
-    3: ("P3", "Anna Dvořáková", "F"),
-    4: ("P4", "Václav Novák", "M"),
-    8: ("P8", "Matěj Novák", "M"),
-    16: ("P16", "Jiří Novák", "M"),
-    32: ("P32", "Tomáš Novák", "M"),
+    1: ("P1", "John Miller", "M"),
+    2: ("P2", "Joseph Miller", "M"),
+    3: ("P3", "Anne Carter", "F"),
+    4: ("P4", "Walter Miller", "M"),
+    8: ("P8", "Matthew Miller", "M"),
+    16: ("P16", "George Miller", "M"),
+    32: ("P32", "Thomas Miller", "M"),
 }
 
 
 def _workspace(tmp_path, lineage_extra=None, generations=(1, 2, 3, 4, 8, 16, 32)):
     store = CanonicalStore(str(tmp_path))
-    lineage = {"slug": "novakovi", "name": "Novákovi", "legacy_k": 8, "anchor_person_id": "P8"}
+    lineage = {"slug": "miller", "name": "Miller", "legacy_k": 8, "anchor_person_id": "P8"}
     lineage.update(lineage_extra or {})
     store.save_project({
         "schema_version": 1, "id": "test", "locale": "cs", "name": "Test", "root_person_id": "P1",
@@ -37,12 +37,12 @@ def _workspace(tmp_path, lineage_extra=None, generations=(1, 2, 3, 4, 8, 16, 32)
         "url_policy": {"ancestor_prefix": "/osoba/", "relative_prefix": "/pribuzny/", "record_prefix": "/zapis/"},
         "living_policy": {"show_on_web": True, "presumed_dead_after_years": 100},
         "lineages": [lineage],
-        "historical_events": [{"druh": "nemoc", "nazev": "Španělská chřipka", "od": 1918, "do": 1919},
-                              {"druh": "valka", "nazev": "Prusko-rakouská válka", "od": 1866, "do": 1866}],
+        "historical_events": [{"druh": "nemoc", "nazev": "Spanish flu", "od": 1918, "do": 1919},
+                              {"druh": "valka", "nazev": "Austro-Prussian War", "od": 1866, "do": 1866}],
     })
-    write_json_atomic(store.places_path(), {"pl_lhota": {"name": "Lhota", "country": "CZ", "jurisdictions": []}})
+    write_json_atomic(store.places_path(), {"pl_hilltown": {"name": "Hilltown", "country": "CZ", "jurisdictions": []}})
     write_json_atomic(store.addresses_path(), {
-        "addr_lhota_81": {"place_id": "pl_lhota", "kind": "house_number", "label": "čp. 81", "house_number": "81"},
+        "addr_hilltown_81": {"place_id": "pl_hilltown", "kind": "house_number", "label": "No. 81", "house_number": "81"},
     })
     write_json_atomic(store.exceptions_path(), [])
     for k in generations:
@@ -76,20 +76,20 @@ def _events(store, events):
 
 
 def _story_events(store):
-    house = {"place_id": "pl_lhota", "address_id": "addr_lhota_81"}
+    house = {"place_id": "pl_hilltown", "address_id": "addr_hilltown_81"}
     _events(store, {
         "e1b": ("birth", "1900-03-01", [("P1", "principal")], house),
         "e1l": ("legitimation", "1901-05-02", [("P1", "principal")], {}),
         "e2b": ("birth", "1870-12-25", [("P2", "principal")], house),
         "e2d": ("death", "1960-01-10", [("P2", "principal")], {}),
-        "e2o": ("occupation", "1899", [("P2", "principal")], {"occupation": "kovář"}),
+        "e2o": ("occupation", "1899", [("P2", "principal")], {"occupation": "blacksmith"}),
         "e3b": ("birth", "1883-01-01", [("P3", "principal")], {}),
         "e3d": ("death", "1900-03-20", [("P3", "principal")], {}),
         "e23m": ("marriage", "1899-10-01", [("P2", "groom"), ("P3", "bride"), ("P3", "principal")], {}),
         "e23n": ("marriage", "1899-10-01", [("P2", "groom"), ("P3", "bride")], {}),
         "e4b": ("birth", "1840-05-05", [("P4", "principal")], house),
         "e4d": ("death", "1918-11-01", [("P4", "principal")], {}),
-        "e8o": ("occupation", "1790", [("P8", "principal")], {"occupation": "sedlák"}),
+        "e8o": ("occupation", "1790", [("P8", "principal")], {"occupation": "farmer"}),
         "e32b": ("birth", "1700-01-01", [("P32", "principal")], {}),
         "e16b": ("birth", "1760-01-01", [("P16", "principal")], {}),
         "e16d": ("death", "1866-07-03", [("P16", "principal")], {}),
@@ -116,19 +116,19 @@ def test_ideas_find_story_material_in_the_direct_line(tmp_path):
     ideas = _ideas(store)
 
     assert "151 days after" in _joined(ideas, "Wedding shortly before a birth")
-    assert "Jan Novák" in _joined(ideas, "Wedding shortly before a birth")
-    assert ideas["Very young bride or groom"] == ["Anna Dvořáková [P3] married at 17 (1899-10-01)"]
+    assert "John Miller" in _joined(ideas, "Wedding shortly before a birth")
+    assert ideas["Very young bride or groom"] == ["Anne Carter [P3] married at 17 (1899-10-01)"]
     assert "12 years" in _joined(ideas, "Large age gap between spouses")
-    assert "Josef Novák" in _joined(ideas, "Long life")
+    assert "Joseph Miller" in _joined(ideas, "Long life")
     assert "19 days after" in _joined(ideas, "Mother died soon after a birth")
-    assert "Španělská chřipka" in _joined(ideas, "Death in an epidemic or war year")
-    assert "Jiří Novák" not in _joined(ideas, "Death in an epidemic or war year")  # 106 at death: not a soldier
-    assert "Josef Novák" in _joined(ideas, "Born at Christmas")
+    assert "Spanish flu" in _joined(ideas, "Death in an epidemic or war year")
+    assert "George Miller" not in _joined(ideas, "Death in an epidemic or war year")  # 106 at death: not a soldier
+    assert "Joseph Miller" in _joined(ideas, "Born at Christmas")
     assert "3 generations" in _joined(ideas, "Family in one house")
-    assert "Tomáš Novák" in _joined(ideas, "Earliest documented ancestors")
-    assert "Root family: kovář" in _joined(ideas, "Trades and positions by lineage")
-    assert "Novákovi: sedlák" in _joined(ideas, "Trades and positions by lineage")
-    assert "Jan Novák" in _joined(ideas, "Legitimation")
+    assert "Thomas Miller" in _joined(ideas, "Earliest documented ancestors")
+    assert "Root family: blacksmith" in _joined(ideas, "Trades and positions by lineage")
+    assert "Miller: farmer" in _joined(ideas, "Trades and positions by lineage")
+    assert "John Miller" in _joined(ideas, "Legitimation")
 
     text = format_ideas(ideas)
     assert "## Family in one house" in text
@@ -139,11 +139,11 @@ def test_ideas_leave_out_living_people(tmp_path):
     store = _workspace(tmp_path, generations=(1, 2, 3))
     _events(store, {
         "e1b": ("birth", "1990-12-24", [("P1", "principal")], {}),
-        "e1o": ("occupation", "2015", [("P1", "principal")], {"occupation": "programátor"}),
+        "e1o": ("occupation", "2015", [("P1", "principal")], {"occupation": "programmer"}),
     })
     ideas = _ideas(store)
     assert "Born at Christmas" not in ideas
-    assert "programátor" not in _joined(ideas, "Trades and positions by lineage")
+    assert "programmer" not in _joined(ideas, "Trades and positions by lineage")
 
 
 def test_ideas_skip_imprecise_dates(tmp_path):
@@ -190,15 +190,15 @@ def test_audit_warns_when_lineage_reaches_five_generations_without_story(tmp_pat
     findings = _content_findings(store)
     assert len(findings) == 1
     assert findings[0]["severity"] == "warning"
-    assert "novakovi" in findings[0]["message"]
+    assert "miller" in findings[0]["message"]
 
 
 def test_audit_accepts_story_file_for_the_lineage(tmp_path):
     store = _workspace(tmp_path)
     _story_events(store)
     os.makedirs(os.path.join(store.data_dir, "stories"), exist_ok=True)
-    with open(os.path.join(store.data_dir, "stories", "novakovi.md"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("---\ntitle: Příběh Novákových\nlead: Od kováře k učiteli.\n---\n\n## Kovář z čp. 81\nText.\n")
+    with open(os.path.join(store.data_dir, "stories", "miller.md"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("---\ntitle: The Miller story\nlead: From blacksmith to teacher.\n---\n\n## The blacksmith at No. 81\nText.\n")
     assert _content_findings(store) == []
 
 
@@ -206,14 +206,14 @@ def test_audit_accepts_lineage_story_link(tmp_path):
     store = _workspace(tmp_path, lineage_extra={"story": "/pribehy/"})
     _story_events(store)
     with open(os.path.join(store.data_dir, "pribeh.md"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("---\ntitle: Příběh Novákových\nlead: x\n---\n\n## Kapitola\nText.\n")
+        f.write("---\ntitle: The Miller story\nlead: x\n---\n\n## Chapter\nText.\n")
     assert _content_findings(store) == []
 
 
 def test_audit_does_not_treat_workspace_notes_as_lineage_stories(tmp_path):
     store = _workspace(tmp_path, generations=(1, 2, 3))
     with open(os.path.join(store.data_dir, "STAV.md"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("# Stav\nRozpracováno.\n")
+        f.write("# Status\nIn progress.\n")
     db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
     sync_db(store.root, db_path=db_path)
     assert not [f for f in _audit(store, db_path) if f["code"] == "story_unknown_lineage"]
@@ -223,9 +223,9 @@ def test_grandparent_lineages_get_trades_and_story_warning(tmp_path):
     # GEDCOM import builds lineages at k=4..7 when few great-grandparents are known.
     store = _workspace(tmp_path, lineage_extra={"legacy_k": 4, "anchor_person_id": "P4"})
     _story_events(store)
-    assert "Novákovi: sedlák" in _joined(_ideas(store), "Trades and positions by lineage")
+    assert "Miller: farmer" in _joined(_ideas(store), "Trades and positions by lineage")
     findings = _content_findings(store)
-    assert len(findings) == 1 and "novakovi" in findings[0]["message"]
+    assert len(findings) == 1 and "miller" in findings[0]["message"]
 
 
 def test_rejected_partnership_is_not_a_remarriage(tmp_path):
