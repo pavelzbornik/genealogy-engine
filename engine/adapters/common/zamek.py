@@ -1,17 +1,18 @@
-"""Zámek pro souběžné přepisy celého data/*.json (mista, fary, svazky).
+"""Lock for concurrent rewrites of a whole data/*.json file (mista, fary, svazky).
 
-Na projektu běží naráz víc vláken (20. 11. 2026 přes deset). Nástroj, který soubor načte, upraví a celý přepíše,
-jinak přepíše změny ostatních nebo soubor rozbije. `uprav_json` drží zámek <soubor>.lock (stejný jako `zapis.py`)
-od čtení po přepsání a zapisuje přes dočasný soubor s číslem procesu.
+Several threads run on a project at once (over ten on 20 Nov 2026). A tool that reads a file, changes it and rewrites
+all of it would otherwise overwrite the others' changes or corrupt the file. `uprav_json` holds the lock <file>.lock
+(the same one `zapis.py` uses) from the read to the rewrite and writes through a temp file named with the process id.
 
-    zamek.uprav_json(cesta, lambda d: d.update({klic: zaznam}))
+    zamek.uprav_json(path, lambda d: d.update({key: record}))
 
-Nástroj, který mezi načtením a zápisem dlouho čeká na síť (mista.py), si soubor načte bez zámku a změny přenese až
-při zápisu: `uprav_json(cesta, prenes_zmeny(puvodni, nove))` – jen přidané, změněné a smazané klíče.
+A tool that waits a long time on the network between reading and writing (mista.py) reads the file without the lock
+and carries its changes over only at write time: `uprav_json(path, prenes_zmeny(original, new))`, which writes only
+the added, changed and deleted keys.
 """
 import contextlib, copy, json, os, time
 
-CEKAT_S = 120   # zámek starší než 2 minuty zůstal po spadlém procesu
+CEKAT_S = 120   # a lock older than 2 minutes was left behind by a crashed process
 
 
 @contextlib.contextmanager
@@ -30,7 +31,7 @@ def zamceno(path):
                 pass
             time.sleep(0.1)
     else:
-        raise SystemExit(f"{zamek} drží jiný zápis přes 2 minuty – zkontroluj, jestli neběží, a zámek smaž.")
+        raise SystemExit(f"Another write has held {zamek} for over 2 minutes. Check that it is not running, then delete the lock.")
     try:
         yield
     finally:
@@ -38,7 +39,7 @@ def zamceno(path):
 
 
 def zapis_text(path, text):
-    """Celý soubor naráz přes vlastní dočasný soubor (bez zámku; volá se pod `zamceno`)."""
+    """Write the whole file at once through its own temp file (no lock; call it under `zamceno`)."""
     tmp = f"{path}.tmp.{os.getpid()}"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
@@ -46,7 +47,7 @@ def zapis_text(path, text):
         try:
             os.replace(tmp, path)
             return
-        except PermissionError:   # OneDrive soubor na chvíli zamkne, když ho synchronizuje
+        except PermissionError:   # OneDrive locks the file briefly while it syncs it
             if pokus == 9:
                 raise
             time.sleep(0.5)
@@ -57,7 +58,7 @@ def vychozi(d):
 
 
 def uprav_json(path, zmena, serializuj=vychozi):
-    """Načte path pod zámkem, zavolá zmena(d) (mění d na místě) a soubor přepíše. Vrací upravený slovník."""
+    """Read path under the lock, call zmena(d) (which changes d in place) and rewrite the file. Return the changed dict."""
     with zamceno(path):
         d = json.load(open(path, encoding="utf-8-sig")) if os.path.exists(path) else {}
         zmena(d)
@@ -66,7 +67,7 @@ def uprav_json(path, zmena, serializuj=vychozi):
 
 
 def prenes_zmeny(puvodni, nove):
-    """Změna pro uprav_json: na disk přenese jen klíče přidané, změněné nebo smazané proti `puvodni`."""
+    """Change for uprav_json: write to disk only the keys added, changed or deleted relative to `puvodni`."""
     puvodni = copy.deepcopy(puvodni)
 
     def zmena(d):

@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Výřez zápisu ze staženého snímku stránky (z jakéhokoli portálu).
+"""Crop a record from a downloaded page scan (from any portal).
 
-Použití:
-  vyrez.py <snimek.jpg> <klic> [x0,y0,x1,y1] [--kontrast]
-      x0..y1 = oblast zápisu jako zlomky šířky a výšky stránky (0..1); bez nich se bere celá stránka.
-      Uloží zdroje/<klic>.jpg (plné rozlišení) a vyrezy/<klic>.jpg (zmenšeno na max. 1800 px pro web).
-      --kontrast = vybledlý zápis: šedá škála, papír vybělit a písmo ztmavit (obojí ve zdroje/ i vyrezy/).
+Usage:
+  vyrez.py <scan.jpg> <key> [x0,y0,x1,y1] [--kontrast]
+      x0..y1 = the record's area as fractions of the page width and height (0..1); without them the whole page is used.
+      Saves zdroje/<key>.jpg (full resolution) and vyrezy/<key>.jpg (scaled down to at most 1800 px for the web).
+      --kontrast = faded record: greyscale, whiten the paper and darken the writing (in both zdroje/ and vyrezy/).
 
-Výřez dělejte velkoryse: celý zápis včetně hlavičky sloupců, okrajových poznámek a podpisů.
-Potřebuje ImageMagick (příkaz `magick`).
+Crop generously: the whole record including the column headers, margin notes and signatures.
+Needs ImageMagick (the `magick` command).
 """
 import glob, os, shutil, subprocess, sys
-for _s in (sys.stdout, sys.stderr):   # UTF-8 výstup i na Windows bez -X utf8 (cp1250 neumí třeba „→“)
+for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows without -X utf8 too (cp1250 cannot encode e.g. "→")
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
 
@@ -31,18 +31,18 @@ def find_root(start=None):
 
 
 ROOT = find_root()
-# Vybledlé snímky: nejsvětlejších 35 % pixelů (papír) do bílé, nejtmavší 2 % do černé. Řídí se rozložením jasu,
-# takže funguje i vedle tmavých předtištěných linek (pevné -level by tam písmo skoro nezměnilo).
+# Faded scans: the lightest 35 % of pixels (paper) go to white, the darkest 2 % to black. This follows the brightness
+# distribution, so it also works next to dark preprinted lines (a fixed -level would barely change the writing there).
 KONTRAST = ["-colorspace", "Gray", "-contrast-stretch", "2%x35%"]
 
 
 def magick():
-    """Cesta k ImageMagicku; když chybí, skončí hned (před stahováním) srozumitelnou hláškou."""
+    """Path to ImageMagick; when it is missing, exit at once (before any download) with a clear message."""
     m = (shutil.which("magick") or next(iter(sorted(glob.glob(r"C:\Program Files\ImageMagick*\magick.exe"))), None)
-         or (os.name != "nt" and shutil.which("convert")))   # ImageMagick 6 bez magick; na Windows je convert.exe jiný program
+         or (os.name != "nt" and shutil.which("convert")))   # ImageMagick 6 has no magick; on Windows convert.exe is another program
     if not m:
-        sys.exit("Chybí ImageMagick (příkaz magick). Nainstaluj ho (macOS: brew install imagemagick, "
-                 "Windows: winget install ImageMagick.ImageMagick a restart Claude Code) a spusť nástroj znovu.")
+        sys.exit("ImageMagick (the magick command) is missing. Install it (macOS: brew install imagemagick, "
+                 "Windows: winget install ImageMagick.ImageMagick and restart Claude Code) and run the tool again.")
     return m
 
 
@@ -64,8 +64,8 @@ def save_record_media(root, src, key, crop=None, contrast=False):
         x0, y0, x1, y1 = parts
         if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1):
             raise ValueError(
-                f"Oblast {crop} musí být zlomky 0..1 (x0 < x1, y0 < y1), ne pixely – "
-                "např. 0.1,0.25,0.9,0.6 = od 10 % do 90 % šířky a od 25 % do 60 % výšky."
+                f"Area {crop} must be fractions 0..1 (x0 < x1, y0 < y1), not pixels, "
+                "e.g. 0.1,0.25,0.9,0.6 = from 10 % to 90 % of the width and from 25 % to 60 % of the height."
             )
         w, h = (int(v) for v in subprocess.run(
             [magick_bin, src + "[0]", "-auto-orient", "-format", "%w %h", "info:"],
@@ -90,7 +90,7 @@ def main():
         res = save_record_media(find_root(), src, key, crop=crop, contrast=kontrast)
     except ValueError as exc:
         sys.exit(str(exc))
-    print("uloženo:", res["full"], "a", res["preview"], "(zvýšený kontrast – poznamenej to v přepisu)" if kontrast else "")
+    print("saved:", res["full"], "and", res["preview"], "(contrast raised, note it in the transcription)" if kontrast else "")
 
 
 if __name__ == "__main__":
