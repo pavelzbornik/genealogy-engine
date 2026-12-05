@@ -1,0 +1,255 @@
+"""Audit checks: graph, duplicates, godparents, references, research/content, links and the web crawler."""
+from __future__ import annotations
+
+import http.server
+import json
+import sqlite3
+import sys
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.__main__ import main
+from engine.core.audit import (
+    check_cardinality_and_conflicts,
+    check_duplicates,
+    check_links,
+    check_recurring_godparents,
+    check_references_and_media,
+    check_research_and_content,
+)
+from engine.core.db import SCHEMA_SQL
+
+
+def _memory_db():
+    con = sqlite3.connect(":memory:")
+    con.executescript(SCHEMA_SQL)
+    return con
+
+
+def test_graph_reports_generic_parent_overflow_and_implex():
+    con = _memory_db()
+    for i in range(3):
+        con.execute(
+            "INSERT INTO relationships (id,kind,from_person_id,to_person_id,role,source_file) "
+            "VALUES (?, 'parent_child', ?, 'child', '', '')",
+            (str(i), str(i)),
+        )
+    con.execute("INSERT INTO person_computed (person_id,all_kekules_json) VALUES ('ancestor','[4,6]')")
+    findings = check_cardinality_and_conflicts(con)
+    assert {f.code for f in findings} >= {"too_many_parents", "implex"}
+
+
+def test_graph_reports_disputed_and_duplicate_links_without_counting_same_parent_twice():
+    con = _memory_db()
+    for ident, parent, status in [("1", "a", "accepted"), ("2", "a", "accepted"),
+                                  ("3", "b", "accepted"), ("4", "c", "disputed")]:
+        con.execute(
+            "INSERT INTO relationships (id,kind,from_person_id,to_person_id,role,status,source_file) "
+            "VALUES (?, 'parent_child', ?, 'child', '', ?, '')",
+            (ident, parent, status),
+        )
+    codes = {f.code for f in check_cardinality_and_conflicts(con)}
+    assert "too_many_parents" not in codes
+    assert {"conflicting_parent", "duplicate_relationship"} <= codes
+
+
+def test_empty_graph_has_no_findings():
+    assert check_cardinality_and_conflicts(_memory_db()) == []
+
+
+def test_duplicates_match_names_and_dates_but_skip_linked_people():
+    con = _memory_db()
+    for pid, given, surname, year, fs in [("a", "Jan", "Novák", 1800, "FS-1"),
+                                          ("b", "Jan", "Novak", 1802, "FS-1"),
+                                          ("c", "Josef", "Novák", 1801, None),
+                                          ("d", "Jan", "Novák", 1800, None)]:
+        con.execute(
+            "INSERT INTO persons (id,given_name,surname,familysearch_id,source_file) VALUES (?,?,?,?,?)",
+            (pid, given, surname, fs, ""),
+        )
+        con.execute("INSERT INTO person_computed (person_id,birth_year) VALUES (?,?)", (pid, year))
+    con.execute(
+        "INSERT INTO relationships (id,kind,from_person_id,to_person_id,role,source_file) "
+        "VALUES ('r','parent_child','a','d','','')"
+    )
+    findings = check_duplicates(con)
+    assert any(f.code == "candidate_duplicate" and f.entity_ids == ["a", "b"] for f in findings)
+    assert not any(f.code == "candidate_duplicate" and f.entity_ids == ["a", "d"] for f in findings)
+    assert not any(f.code == "candidate_duplicate" and "c" in f.entity_ids for f in findings)
+    assert any(f.code == "duplicate_familysearch_id" and set(f.entity_ids) == {"a", "b"} for f in findings)
+
+
+def test_missing_references_and_record_media_are_reported(tmp_path):
+    con = _memory_db()
+    con.execute("INSERT INTO records (id,volume_id,source_file) VALUES ('r','missing','')")
+    con.execute("INSERT INTO person_records (person_id,record_id,via) VALUES ('missing','r','test')")
+    findings = check_references_and_media(con, tmp_path)
+    assert {"missing_volume", "missing_person", "missing_url", "missing_crop",
+            "missing_scan", "missing_transcription", "missing_translation"} <= {f.code for f in findings}
+
+
+def test_recurring_godparents_from_transcriptions_and_participants():
+    con = _memory_db()
+    # The godparent parser reads the Czech role labels used in transcriptions.
+    con.execute("INSERT INTO records (id, orig_text, source_file) VALUES ('r1', '[Kmotr] Jan Novák, farmer', 't')")
+    con.execute("INSERT INTO records (id, orig_text, source_file) VALUES ('r2', '[Kmotři] Jan Novak a Marie Malá, Horní Lhota', 't')")
+    con.execute("INSERT INTO records (id, orig_text, source_file) VALUES ('r3', '[Svědek] Petr Král', 't')")
+    con.execute("INSERT INTO persons (id, full_name, source_file) VALUES ('gp1', 'Petr Král', 't')")
+    con.execute("INSERT INTO events (id, kind, source_file) VALUES ('e1', 'marriage', 't')")
+    con.execute("INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES ('e1', 'gp1', 'witness', 't')")
+    con.execute("INSERT INTO event_evidence (event_id, record_id, source_file) VALUES ('e1', 'r2', 't')")
+    msgs = [f.message for f in check_recurring_godparents(con)]
+    assert any("Jan Novák" in m and "2 records" in m for m in msgs)
+    assert any("Petr Král" in m and "2 records" in m for m in msgs)
+    assert not any("Marie Malá" in m for m in msgs)
+
+
+def test_research_content_historical_events_and_sensitive_text(tmp_path):
+    con = _memory_db()
+    proj = {
+        "lineages": [
+            {"slug": "novakovi", "name": "Novákovi", "legacy_k": 8},
+            {"slug": "novakovi", "name": "Novákovi", "legacy_k": 8},
+        ],
+        "citlive_schvaleno": ["povolený dluh v kronice"],
+    }
+    con.execute("INSERT INTO _meta (key, value) VALUES ('project_json', ?)", (json.dumps(proj),))
+    con.execute("INSERT INTO research_items (id, title, status, source_file) VALUES ('ri1', '', 'bad_status', 't')")
+    con.execute(
+        "INSERT INTO research_events (id, item_ids_json, event_date, source_file) "
+        "VALUES ('re1', '[\"ri1\"]', 'not-a-date', 't')"
+    )
+    # The sensitive-text scanner matches Czech terms (rozvod = divorce, dluh = debt, nemanželské = illegitimate).
+    con.execute("INSERT INTO stories (path, title, body, source_file) VALUES ('unknown.md', 'Title', 'Text o rozvodu.', 't')")
+    con.execute("INSERT INTO persons (id, full_name, notes, source_file) VALUES ('p1', 'Living Person', 'Měl rozvod roku 1990.', 't')")
+    con.execute("INSERT INTO person_computed (person_id, birth_year, is_living) VALUES ('p1', 1960, 1)")
+    # A negated term and an approved phrase are not reported.
+    con.execute(
+        "INSERT INTO persons (id, full_name, notes, source_file) "
+        "VALUES ('p2', 'Negated', 'Nikdy neměl dluh a povolený dluh v kronice.', 't')"
+    )
+    con.execute("INSERT INTO person_computed (person_id, birth_year, is_living) VALUES ('p2', 1960, 1)")
+    # Old ancestors are out of the scan's range.
+    con.execute("INSERT INTO persons (id, full_name, notes, source_file) VALUES ('p3', 'Ancestor 1700', 'Nemanželské dítě 1700.', 't')")
+    con.execute(
+        "INSERT INTO person_computed (person_id, primary_kekule, is_direct_ancestor, derived_status, birth_year) "
+        "VALUES ('p3', 64, 1, 'doc', 1700)"
+    )
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "data" / "udalosti.json").write_text(
+        json.dumps([{"nazev": "War", "od": 1918, "do": 1914, "druh": "unknown", "veta": "  ", "rody": ["other"]}]),
+        encoding="utf-8",
+    )
+    findings = check_research_and_content(con, tmp_path)
+    codes = {f.code for f in findings}
+    assert {
+        "research_missing_title",
+        "research_invalid_status",
+        "research_invalid_date",
+        "duplicate_lineage_slug",
+        "duplicate_lineage_name",
+        "story_unknown_lineage",
+        "deep_lineage_without_story",
+        "udalost_invalid_range",
+        "udalost_invalid_kind",
+        "udalost_empty_veta",
+        "udalost_unknown_rod",
+        "sensitive_text",
+    } <= codes
+    sensitive_ids = {f.entity_ids[0] for f in findings if f.code == "sensitive_text"}
+    assert "p1" in sensitive_ids and "unknown.md" in sensitive_ids
+    assert "p2" not in sensitive_ids and "p3" not in sensitive_ids
+
+
+def test_audit_cli_sections_strict_and_clean_fixture(tmp_path, capsys):
+    db_path = tmp_path / "engine.sqlite"
+    con = sqlite3.connect(str(db_path))
+    con.executescript(SCHEMA_SQL)
+    con.execute("INSERT INTO persons (id, full_name, source_file) VALUES ('p1', 'Jan Novák', 't')")
+    con.execute("INSERT INTO person_computed (person_id, in_main_component) VALUES ('p1', 1)")
+    con.execute("INSERT INTO documents (id, caption, source_file) VALUES ('doc1', '', 't')")
+    con.commit()
+    con.close()
+
+    before = db_path.read_bytes()
+    # Warnings only: exit 0 normally, exit 1 with --strict.
+    rc_normal = main(["--root", str(tmp_path), "--db", str(db_path), "audit", "--no-sync", "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert rc_normal == 0
+    assert payload["summary"]["error"] == 0
+    assert payload["summary"]["warning"] >= 2
+    assert db_path.read_bytes() == before
+
+    rc_strict = main(["--root", str(tmp_path), "--db", str(db_path), "audit", "--no-sync", "--strict", "--section", "media"])
+    capsys.readouterr()
+    assert rc_strict == 1
+
+    rc_clean = main(["--root", str(tmp_path), "--db", str(db_path), "audit", "--no-sync", "--strict", "--section", "graph"])
+    capsys.readouterr()
+    assert rc_clean == 0
+
+
+def test_audit_links_detects_broken_person_url_with_suggestion(tmp_path):
+    con = _memory_db()
+    con.execute("INSERT INTO persons (id, slug, full_name, source_file) VALUES ('I900001', 'jan-novak', 'Jan Novák', 't')")
+    con.execute("INSERT INTO records (id, source_file) VALUES ('rec1', 't')")
+    con.execute(
+        "INSERT INTO stories (path, title, body, source_file) VALUES ('data/news.md', 'News', "
+        "'See [Jan](/relative/jan-novak-1956/), [valid](/record/rec1/) and [ok](/news/).', 't')"
+    )
+    findings = check_links(con, tmp_path)
+    assert len(findings) == 1
+    assert findings[0].code == "broken_internal_link"
+    assert "/relative/jan-novak-1956/" in findings[0].message
+    assert "/relative/jan-novak/" in findings[0].message
+
+
+def _html_handler(pages):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path in pages:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(pages[self.path])
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    return Handler
+
+
+def test_web_check_crawls_and_compares_local_http_servers(capsys):
+    legacy = _html_handler({
+        "/": b"<a href='/news/'>News</a><a href='/relative/jan-novak-1956/'>J</a>",
+        "/news/": b"<a href='/relative/jan-novak-1956/'>J</a>",
+        "/relative/jan-novak-1956/": b"<h1>Jan</h1>",
+    })
+    new = _html_handler({
+        "/": b"<a href='/news/'>News</a>",
+        "/news/": b"<a href='/relative/jan-novak-1956/'>J</a>",
+    })
+    srv_leg = http.server.ThreadingHTTPServer(("127.0.0.1", 0), legacy)
+    srv_new = http.server.ThreadingHTTPServer(("127.0.0.1", 0), new)
+    threading.Thread(target=srv_leg.serve_forever, daemon=True).start()
+    threading.Thread(target=srv_new.serve_forever, daemon=True).start()
+    try:
+        new_url = f"http://127.0.0.1:{srv_new.server_port}/"
+        leg_url = f"http://127.0.0.1:{srv_leg.server_port}/"
+        rc = main(["web-check", new_url, "--compare", leg_url, "--seed", "/", "--json"])
+        payload = json.loads(capsys.readouterr().out)
+        assert rc == 1
+        assert any(x["path"] == "/relative/jan-novak-1956/" for x in payload["missing_on_new"])
+        assert any(
+            x["path"] == "/relative/jan-novak-1956/" and "/news/" in x["sources"] for x in payload["new_broken"]
+        )
+    finally:
+        srv_leg.shutdown()
+        srv_new.shutdown()
