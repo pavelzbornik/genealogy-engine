@@ -18,7 +18,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.1"
+SCHEMA_VERSION = "1.3.2"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -1006,7 +1006,7 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         all_ev_confs_by_person[pid].append(conf)
         if row["role"] == "principal" and row["kind"] in ("birth", "baptism", "death", "burial"):
             bucket = "birth" if row["kind"] in ("birth", "baptism") else "death"
-            if bucket == "death":
+            if bucket == "death" and row["status"] == "accepted":
                 has_death_event.add(pid)
             vitals[pid][bucket].append({
                 "kind": row["kind"],
@@ -1026,8 +1026,9 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         ranked = sorted(items, key=lambda x: (
             x["status"] != "accepted", x["rank"], x["vague"], x["kind"] != kind, not x["date_iso"],
         ))
-        direct = [x for x in ranked if x["kind"] == kind]
-        rite = [x for x in ranked if x["kind"] != kind]
+        accepted = [x for x in ranked if x["status"] == "accepted"]
+        direct = [x for x in accepted if x["kind"] == kind]
+        rite = [x for x in accepted if x["kind"] != kind]
         top = direct[0] if direct else None
         year = top["year"] if top and top["year"] is not None else (rite[0]["year"] if rite else None)
         conflict = any(x["status"] == "disputed" for x in items)
@@ -1035,11 +1036,10 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
             if group:
                 top_dates = {
                     x["date_iso"] for x in group
-                    if x["status"] == group[0]["status"] and x["rank"] == group[0]["rank"]
-                    and x["date_iso"] and len(x["date_iso"]) == 10
+                    if x["rank"] == group[0]["rank"] and x["date_iso"] and len(x["date_iso"]) == 10
                 }
                 conflict = conflict or len(top_dates) > 1
-        # Keep the previously ranked year available for living-person redaction.
+        # A disputed birth year can still trigger living-person redaction.
         return year, top["date_iso"] if top else None, top["place_id"] if top else None, conflict, ranked[0]["year"]
 
     con.execute("DELETE FROM person_computed")
@@ -1054,7 +1054,7 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         # Unified living rule
         if p["living_override"] is not None:
             living = bool(p["living_override"])
-        elif pid in has_death_event or d_yr is not None:
+        elif pid in has_death_event:
             living = False
         else:
             living = any(year is not None and year > today_year - presumed_dead_years

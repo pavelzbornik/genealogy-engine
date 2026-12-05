@@ -579,10 +579,10 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       full: fs.existsSync(path.join(mediaRoot, 'zdroje', `${d.id}.jpg`)) ? `/zdroje/${d.id}.jpg` : `/img/${d.id}.jpg`,
     }));
 
-    // Map points derived strictly from person's geocoded events
+    // Map points derived from the person's accepted geocoded events
     const mapPointMap = new Map<string, { place_id: string; name: string; lat: number; lon: number; years: number[]; url: string }>();
     for (const ev of events) {
-      if (ev.status !== 'superseded' && ev.place_id && ev.place_lat != null && ev.place_lon != null) {
+      if (ev.status === 'accepted' && ev.place_id && ev.place_lat != null && ev.place_lon != null) {
         let pt = mapPointMap.get(ev.place_id);
         if (!pt) {
           pt = {
