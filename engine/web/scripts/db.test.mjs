@@ -18,6 +18,7 @@ import {
   privateRecordIds,
   mediaFile,
   recordMediaFlags,
+  isUnmigratedWorkspace,
 } from '../src/lib/db.ts';
 import { copyMediaTree } from '../src/lib/media.ts';
 import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
@@ -372,6 +373,7 @@ test('the main story is data/story.md, with data/pribeh.md as the fallback', (t)
   const main = getMainStory(dbPath);
   assert.deepEqual([main.path, main.slug, main.title], ['data/story.md', 'story', 'Main story']);
   assert.deepEqual(listStories(dbPath).map((s) => s.slug), ['story', 'carter']);
+});
 
 test('media is found in the English folders and in the older Czech ones', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-media-folders-'));
@@ -388,4 +390,14 @@ test('media is found in the English folders and in the older Czech ones', (t) =>
   assert.equal(mediaFile(dir, 'sources', 'new.jpg'), null);
   assert.deepEqual(recordMediaFlags(dir, 'new', 0), { has_img: true, has_full: false });
   assert.deepEqual(recordMediaFlags(dir, 'old', 0), { has_img: true, has_full: true });
+});
+
+test('a workspace stays Czech while a tracked Czech folder exists, English once migrate marks it', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-layout-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.equal(isUnmigratedWorkspace(dir), false);
+  fs.mkdirSync(path.join(dir, 'zdroje'));   // a fresh clone: LFS media, no git-ignored pracovni/
+  assert.equal(isUnmigratedWorkspace(dir), true);
+  fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ layout: 'english' }));
+  assert.equal(isUnmigratedWorkspace(dir), false);
 });
