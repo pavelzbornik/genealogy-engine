@@ -291,40 +291,53 @@ def test_arko_viewer_url_views_js_and_collect(tmp_path: Path):
 
     downloads = tmp_path / "dl"
     downloads.mkdir()
-    (downloads / "opaque-a").write_bytes(b"a" * 11)
+    (downloads / "opaque-a").write_bytes(b"old")
     (downloads / "opaque-b").write_bytes(b"b" * 22)
+    (downloads / "opaque-c").write_bytes(b"new")
+    listing = [
+        {"fileName": "lt1-vue-97.jpg", "path": str(downloads / "opaque-a"), "completedAt": "2026-12-05T15:00:00Z"},
+        {"fileName": "lt1-vue-98.jpg", "path": str(downloads / "opaque-b"), "completedAt": "2026-12-05T15:00:04Z"},
+        {"fileName": "lt1-vue-97.jpg", "path": str(downloads / "opaque-c"), "completedAt": "2026-12-05T15:10:00Z"},
+        {"fileName": "other-vue-99.jpg", "path": str(downloads / "opaque-b"), "completedAt": "2026-12-05T15:00:08Z"},
+        {"fileName": "lt1-vue-100.jpg", "path": str(downloads / "gone"), "completedAt": "2026-12-05T15:00:09Z"},
+    ]
     dest = tmp_path / "scans"
-    res = collect_arko_downloads(downloads, dest, "97:11 98:22 99:33")
-    assert res == {"copied": [97, 98], "missing": [99], "ambiguous": []}
+    res = collect_arko_downloads(listing, dest, "lt1", [97, 98, 99, 100])
+    assert res == {"copied": [97, 98], "missing": [99, 100]}
+    assert (dest / "vue-97.jpg").read_bytes() == b"new"  # the latest download of a name wins
     assert (dest / "vue-98.jpg").read_bytes() == b"b" * 22
+    assert (downloads / "opaque-a").exists()  # nothing is deleted
 
 
-def test_arko_collect_refuses_ambiguous_and_reports_unavailable(tmp_path: Path):
-    from engine.adapters.fr.arko import arko_downloader_js, collect_arko_downloads
-    import pytest
-
-    downloads = tmp_path / "dl"
-    downloads.mkdir()
-    (downloads / "a").write_bytes(b"a" * 10)
-    (downloads / "b").write_bytes(b"b" * 10)
-    (downloads / "c").write_bytes(b"c" * 30)
-    dest = tmp_path / "scans"
-    res = collect_arko_downloads(downloads, dest, "1:10 2:30 3:none")
-    assert res == {"copied": [2], "missing": [3], "ambiguous": [1],
-                   "ambiguous_files": [str(downloads / "a"), str(downloads / "b")]}
-    assert not (dest / "vue-1.jpg").exists()
-    res = collect_arko_downloads(downloads, dest, "4:30 5:30")
-    assert res["ambiguous"] == [4, 5] and res["copied"] == []
-    assert res["ambiguous_files"] == [str(downloads / "c")]
-    res = collect_arko_downloads(downloads, dest, "1:10")
-    assert res["ambiguous"] == [1]
-    for stale in res["ambiguous_files"]:
-        Path(stale).unlink()
-    (downloads / "retry").write_bytes(b"r" * 10)
-    assert collect_arko_downloads(downloads, dest, "1:10")["copied"] == [1]
-    assert (dest / "vue-1.jpg").read_bytes() == b"r" * 10
-    with pytest.raises(ValueError):
-        collect_arko_downloads(downloads, dest, "garbage")
+def test_arko_js_guards():
+    from engine.adapters.fr.arko import arko_downloader_js
 
     js = arko_downloader_js("https://x.fr/#/_recherche-api/visionneuse-infos/a/b/c/image/1", [1], "p")
-    assert "already running" in js and "revokeObjectURL" in js
+    assert "already running" in js and "revokeObjectURL" in js and "blocked" in js
+
+
+def test_arko_batches_respect_slusne_stop_and_hourly_cap(tmp_path: Path, monkeypatch):
+    from engine.adapters.common import slusne
+    from engine.adapters.fr import arko
+    import pytest
+
+    monkeypatch.setattr(slusne, "_slozka", lambda: str(tmp_path))
+    host = "archivesenligne1.archives-isere.fr"
+    assert slusne._skupina(host)[0] == "archives-isere.fr"
+    now = 1_000_000.0
+    arko.reserve_batch(host, 20, now=now)
+    with pytest.raises(ValueError, match="pause"):
+        arko.reserve_batch(host, 20, now=now + 60)
+    arko.reserve_batch(host, 20, now=now + arko.BATCH_PAUSE_SEC)
+    arko.reserve_batch(host, 20, now=now + 2 * arko.BATCH_PAUSE_SEC)
+    with pytest.raises(ValueError, match="hour"):
+        arko.reserve_batch(host, 1, now=now + 3 * arko.BATCH_PAUSE_SEC)
+    arko.reserve_batch(host, 20, now=now + 3600 + 1)
+
+    with pytest.raises(SystemExit):
+        arko.stop_portal(host, "test block")
+    with pytest.raises(ValueError, match="stopped"):
+        arko.reserve_batch(host, 1, now=None)
+
+    js = arko.arko_downloader_js("https://x.fr/#/_recherche-api/visionneuse-infos/a/b/c/image/1", [1], "p")
+    assert "Attack detected" in js and "654" in js and "BLOCKED" in js

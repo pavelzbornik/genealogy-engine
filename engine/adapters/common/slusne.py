@@ -44,6 +44,8 @@ LIMITY = {                           # konec názvu webu: (dotaz, obrázek)
     "portafontium.eu": (10.0, 10.0), # SOA Plzeň – robots.txt „Crawl-delay: 10“ (snímek IIIF je jeden požadavek)
     "kramerius.cbvk.cz": (10.0, 10.0),   # krajské Krameriusy JVK a SVK Plzeň
     "kramerius.svkpk.cz": (10.0, 10.0),
+    "archives-isere.fr": (6.0, 6.0),   # AD38 Isère (Arkothèque) – firewall „Attack detected“ po ~150 snímcích za 20 min;
+                                       # snímky jen přes prohlížeč (fr arko), nejvýš 60 za hodinu, 10 min mezi dávkami
 }
 ZAKAZ = {                            # konec názvu webu: (cesty povolené skriptům, hláška pro ostatní)
     suffix: (re.compile(r"/actapublica/matrika/hledani"),
@@ -85,7 +87,8 @@ VOLNE = ("localhost", "127.0.0.1", "::1", "0.0.0.0", "netlify.app", "netlify.com
 UA = "Mozilla/5.0 (rodokmen)"           # jak se představuje slusne.py curl (stejně jako nástroje)
 STOPKY = (30 * 60, 2 * 3600, 8 * 3600)   # stopka po 1., 2. a 3. (i každém dalším) odmítnutí webu během OKNO
 OKNO = 24 * 3600
-BAN_TEXT = {"archives.cz": re.compile(rb"zablokov[a\xc3\xa1]n|byl[a ]+zablokov|blocked", re.I)}
+BAN_TEXT = {"archives.cz": re.compile(rb"zablokov[a\xc3\xa1]n|byl[a ]+zablokov|blocked", re.I),
+            "archives-isere.fr": re.compile(rb"Attack detected|Your request has been blocked", re.I)}
 OBRAZEK_RE = re.compile(r"\.(jpe?g|png|gif|webp|tiff?|jp2|bmp)(\?|$)|_files/|/tilegroup|/ximage/|zoomify|iipsrv|"
                         r"isrv8\.cgi|/iiif/|/tile|/image/|/thumb|//img\.|/referencedfiles/", re.I)   # ARON: celý sken
 STAV = os.environ.get("SLUSNE_STAV") or os.path.join(

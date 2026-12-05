@@ -251,12 +251,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_arko_js.add_argument("viewer_url", help="Viewer URL, e.g. the volume url from data/volumes.json")
     p_arko_js.add_argument("--views", required=True, help="1-based views, e.g. 97-124,130")
     p_arko_js.add_argument("--prefix", required=True, help="Download file name prefix (<prefix>-vue-N.jpg)")
-    p_arko_js.add_argument("--delay", type=float, default=3.5, help="Seconds between views (minimum 3)")
+    p_arko_js.add_argument("--delay", type=float, default=6.0, help="Seconds between views (minimum 3)")
     arko_sub.add_parser("status-js", help="Print a script that reports the in-page downloader's progress")
-    p_arko_col = arko_sub.add_parser("collect", help="Copy downloaded views into a scan folder as vue-N.jpg")
-    p_arko_col.add_argument("download_dir")
+    p_arko_stop = arko_sub.add_parser("stop", help="Record a portal block in slusne so every process stops (exit 3)")
+    p_arko_stop.add_argument("viewer_url", help="Viewer URL or host name of the portal")
+    p_arko_stop.add_argument("reason", nargs="?", default="block page in the browser")
+    p_arko_col = arko_sub.add_parser("collect", help="Copy <prefix>-vue-N.jpg downloads into a scan folder as vue-N.jpg")
+    p_arko_col.add_argument("downloads_json", help="Browser download list as JSON ([{fileName, path}, ...] or {downloads: [...]}); - for stdin")
     p_arko_col.add_argument("dest")
-    p_arko_col.add_argument("pairs", help='"view:size" pairs reported by the downloader')
+    p_arko_col.add_argument("--prefix", required=True)
+    p_arko_col.add_argument("--views", required=True, help="The views of the batch, e.g. 97-116")
     p_fr_ged = fr_sub.add_parser("geneanet-diff", help="Safely diff a local Geneanet GEDCOM export against engine.sqlite")
     p_fr_ged.add_argument("gedcom_path")
     p_fr_ged.add_argument("--surname", default=None)
@@ -692,17 +696,29 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(out_obj, ensure_ascii=False, indent=2))
             return 0
         if args.fr_cmd == "arko":
+            from pathlib import Path as _Path
+            from urllib.parse import urlsplit
             from .adapters.fr import arko
             try:
                 if args.arko_cmd == "js":
-                    print(arko.arko_downloader_js(args.viewer_url, arko.parse_view_ranges(args.views),
-                                                  args.prefix, delay_sec=args.delay))
+                    views = arko.parse_view_ranges(args.views)
+                    js = arko.arko_downloader_js(args.viewer_url, views, args.prefix, delay_sec=args.delay)
+                    host = urlsplit(str(arko.parse_arko_viewer_url(args.viewer_url)["origin"])).hostname or ""
+                    arko.reserve_batch(host, len(views))
+                    print(js)
+                elif args.arko_cmd == "stop":
+                    target = args.viewer_url
+                    arko.stop_portal(urlsplit(target).hostname if "://" in target else target, args.reason)
                 elif args.arko_cmd == "status-js":
                     print(arko.arko_status_js())
                 else:
-                    res = arko.collect_arko_downloads(args.download_dir, args.dest, args.pairs)
+                    raw = sys.stdin.read() if args.downloads_json == "-" else _Path(args.downloads_json).read_text(encoding="utf-8")
+                    listing = json.loads(raw)
+                    if isinstance(listing, dict):
+                        listing = listing.get("downloads", [])
+                    res = arko.collect_arko_downloads(listing, args.dest, args.prefix, arko.parse_view_ranges(args.views))
                     print(json.dumps(res))
-                    if res["missing"] or res["ambiguous"]:
+                    if res["missing"]:
                         return 1
             except ValueError as exc:
                 print(str(exc), file=sys.stderr)
