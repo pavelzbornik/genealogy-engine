@@ -133,8 +133,31 @@ def test_add_evidence_requires_the_person_to_take_part(tmp_path):
     root = _workspace(tmp_path)
     with pytest.raises(ValueError, match="Unknown person: I_nobody"):
         add_event_evidence(root, "I_nobody", "ev_b", {"record_id": "rec_fam", "confidence": "fam"})
+    with pytest.raises(ValueError, match="Unknown event for person: ev_b"):
+        add_event_evidence(root, "I2", "ev_b", {"record_id": "rec_fam", "confidence": "fam"})
+    with pytest.raises(ValueError, match="Unknown event for person: ev_b"):
+        remove_event_evidence(root, "I2", "ev_b", "rec_b")
     with pytest.raises(ValueError, match="Unknown event for person: ev_missing"):
         add_event_evidence(root, "I1", "ev_missing", {"record_id": "rec_fam", "confidence": "fam"})
+
+
+def _derived_status(root, person_id):
+    con = sqlite3.connect(default_db_path(root))
+    try:
+        return con.execute("SELECT derived_status FROM person_computed WHERE person_id=?", (person_id,)).fetchone()[0]
+    finally:
+        con.close()
+
+
+def test_derived_status_follows_added_replaced_and_removed_citations(tmp_path):
+    root = _workspace(tmp_path)
+    assert _derived_status(root, "I2") == "fam"
+    add_event_evidence(root, "I2", "ev_p_birth", {"record_id": "rec_fam", "confidence": "mh", "replace": True})
+    assert _derived_status(root, "I2") == "mh"
+    add_event_evidence(root, "I2", "ev_p_birth", {"record_id": "rec_b", "confidence": "doc"})
+    assert _derived_status(root, "I2") == "doc"
+    remove_event_evidence(root, "I2", "ev_p_birth", "rec_b")
+    assert _derived_status(root, "I2") == "mh"
 
 
 def test_remove_evidence_drops_citation_and_person_record(tmp_path):
