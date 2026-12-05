@@ -1114,10 +1114,9 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         all_confs = all_ev_confs_by_person.get(pid, []) + rel_confs_by_person.get(pid, [])
         d_status = _best_confidence(all_confs, ont) if all_confs else "unk"
 
-        slug = p.get("slug")
-        prof_url = None
-        if slug:
-            prof_url = f"{anc_prefix}{slug}/" if is_anc else f"{rel_prefix}{slug}/"
+        # Same as the web's personUrl: the slug, or the id when there is none.
+        token = p.get("slug") or pid
+        prof_url = f"{anc_prefix}{token}/" if is_anc else f"{rel_prefix}{token}/"
 
         rows_to_insert.append((
             pid,

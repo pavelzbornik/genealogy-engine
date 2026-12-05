@@ -13,6 +13,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import unicodedata
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .calendars import fold_ascii, parse_date, to_ordinal_date
@@ -41,6 +42,53 @@ def _has_text(value: Any) -> bool:
     if isinstance(value, list):
         return any(_has_text(v) for v in value)
     return value is not None
+
+
+# New ids end up in URLs and file names, so they stay plain ASCII.
+_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*\Z")
+_SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
+
+
+def ascii_id(value: str) -> str:
+    """The id with accents dropped and other characters outside [A-Za-z0-9_.:-] turned into `_`."""
+    folded = unicodedata.normalize("NFKD", value or "").encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^A-Za-z0-9_.:-]", "_", folded).lstrip("_.:-")
+
+
+def id_error(kind: str, value: Any) -> Optional[Dict[str, Any]]:
+    """A hard `invalid_id` error when a new id is not plain ASCII, else None."""
+    if isinstance(value, str) and _ID_RE.match(value):
+        return None
+    hint = f" Use '{ascii_id(value)}'." if isinstance(value, str) and ascii_id(value) else ""
+    return {"severity": "hard", "code": "invalid_id",
+            "message": f"{kind} id '{value}' must be ASCII letters, digits, '_', '-', '.' or ':', "
+                       f"starting with a letter or digit.{hint}"}
+
+
+def person_slug(person: Dict[str, Any], birth_year: Optional[int], taken: Set[str]) -> Optional[str]:
+    """A readable URL slug (`francois-bourne-1772`) that is not in `taken`; None for a person with no name."""
+    name = person.get("full_name") or f"{person.get('given_name') or ''} {person.get('surname') or ''}"
+    base = re.sub(r"[^a-z0-9]+", "-", fold_ascii(name)).strip("-")
+    if not base:
+        return None
+    if birth_year:
+        base = f"{base}-{birth_year}"
+    slug, n = base, 2
+    while slug in taken:
+        slug, n = f"{base}-{n}", n + 1
+    return slug
+
+
+def _principal_birth_years(events: List[Dict[str, Any]]) -> Dict[str, Optional[int]]:
+    years: Dict[str, Optional[int]] = {}
+    for ev in events:
+        if ev.get("kind") in ("birth", "baptism"):
+            ed = _normalize_date_field(ev.get("date"))
+            for part in ev.get("participants") or []:
+                if part.get("role") == "principal" and part.get("person_id"):
+                    if ev.get("kind") == "birth" or years.get(part["person_id"]) is None:
+                        years[part["person_id"]] = ed.get("year")
+    return years
 
 
 class ValidationError(Exception):
@@ -155,8 +203,16 @@ def validate_record_bundle(
         existing_births: Dict[str, Optional[int]] = {
             row["person_id"]: row["birth_year"] for row in con.execute("SELECT person_id, birth_year FROM person_computed")
         }
+        existing_slugs: Set[str] = {row[0] for row in con.execute("SELECT slug FROM persons WHERE slug IS NOT NULL")}
+        existing_events: Set[str] = {row[0] for row in con.execute("SELECT id FROM events")}
+        existing_rels: Set[str] = {row[0] for row in con.execute("SELECT id FROM relationships")}
     finally:
         con.close()
+
+    if not stored:
+        err = id_error("Record", rec_id)
+        if err:
+            errors.append(err)
 
     new_persons: Dict[str, Dict[str, Any]] = {}
     for np in bundle.get("new_persons") or []:
@@ -167,6 +223,19 @@ def validate_record_bundle(
         if pid in existing_persons:
             errors.append({"severity": "hard", "code": "duplicate_person_id", "message": f"Person {pid} already exists"})
             continue
+        err = id_error("Person", pid)
+        if err:
+            errors.append(err)
+        slug = np.get("slug")
+        if slug is not None:
+            if not isinstance(slug, str) or not _SLUG_RE.match(slug):
+                errors.append({"severity": "hard", "code": "invalid_slug",
+                               "message": f"Slug '{slug}' of {pid} must be ASCII letters, digits, '_', '-' or '.'. "
+                                          "Leave it out and record apply makes one from the name."})
+            elif slug in existing_slugs or slug in existing_persons or any(
+                    o.get("slug") == slug for o in new_persons.values()):
+                errors.append({"severity": "hard", "code": "duplicate_slug",
+                               "message": f"Slug '{slug}' of {pid} is already used by another person"})
         new_persons[pid] = np
 
     known_persons = set(existing_persons.keys()) | set(new_persons.keys())
@@ -191,6 +260,10 @@ def validate_record_bundle(
         if not eid:
             errors.append({"severity": "hard", "code": "missing_event_id", "message": "Event missing `id`"})
             continue
+        if eid not in existing_events:
+            err = id_error("Event", eid)
+            if err:
+                errors.append(err)
         if ekind not in ont.event_kinds:
             errors.append({"severity": "hard", "code": "unknown_event_kind", "message": f"Unknown event kind '{ekind}'"})
             continue
@@ -255,6 +328,10 @@ def validate_record_bundle(
     for rel in bundle.get("relationships") or []:
         if not rel.get("id"):
             errors.append({"severity": "hard", "code": "missing_rel_id", "message": "Relationship missing `id`"})
+        elif rel["id"] not in existing_rels:
+            err = id_error("Relationship", rel["id"])
+            if err:
+                errors.append(err)
         if rel.get("from_person_id") not in known_persons or rel.get("to_person_id") not in known_persons:
             errors.append({"severity": "hard", "code": "unknown_rel_person",
                            "message": f"Relationship '{rel.get('id')}' references unknown person"})
@@ -401,9 +478,24 @@ def apply_record_bundle(
 
         written_files: Set[str] = set()
 
-        # 1. Write new persons by bucket
+        # 1. Write new persons by bucket, each with a readable slug unless the bundle gives one
+        con = connect_db(target_db, read_only=True)
+        try:
+            taken = {row[0] for row in con.execute("SELECT slug FROM persons WHERE slug IS NOT NULL")}
+            taken |= {row[0] for row in con.execute("SELECT id FROM persons")}
+        finally:
+            con.close()
+        births = _principal_birth_years(bundle.get("events") or [])
+        new_list = [dict(np) for np in bundle.get("new_persons") or []]
+        taken |= {np["slug"] for np in new_list if np.get("slug")}
+        for np in new_list:
+            if not np.get("slug"):
+                slug = person_slug(np, births.get(np["id"]), taken)
+                if slug:
+                    np["slug"] = slug
+                    taken.add(slug)
         by_p_shard: Dict[str, Dict[str, Any]] = {}
-        for np in bundle.get("new_persons") or []:
+        for np in new_list:
             sp = store.person_shard_path(np["id"])
             by_p_shard.setdefault(sp, {})[np["id"]] = np
         for sp, items in by_p_shard.items():

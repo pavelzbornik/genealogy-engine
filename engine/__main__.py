@@ -14,7 +14,7 @@ from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (add_event_evidence, add_name_variant, correct_person_event, link_person_record,
                          remove_event_evidence, remove_record, remove_volume, set_boxes, set_fs_id,
                          upsert_registry)
-from .core.merge import merge_person
+from .core.merge import merge_person, rename_person
 from .core.research import add_item, write_event, status as research_status
 from .core.export_gedcom import export_gedcom
 from .core.fs_bridge import export_fs_local_view, fs_id_duplicates
@@ -170,6 +170,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_rm_ev.add_argument("id")
     p_person_rm_ev.add_argument("event_id")
     p_person_rm_ev.add_argument("record_id")
+    p_person_rename = person_sub.add_parser("rename-id", help="Give a person a new id and move every reference to it")
+    p_person_rename.add_argument("old_id")
+    p_person_rename.add_argument("new_id", help="Plain ASCII id; the old id is kept in legacy_ids")
+    p_person_rename.add_argument("--reason", default="")
+    p_person_rename.add_argument("--dry-run", action="store_true")
     p_person_merge = person_sub.add_parser("merge")
     p_person_merge.add_argument("keep_id")
     p_person_merge.add_argument("drop_id")
@@ -628,6 +633,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = add_name_variant(root, args.id, args.name, record_id=args.record_id, db_path=db_path)
             elif args.person_cmd == "merge":
                 res = merge_person(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path)
+            elif args.person_cmd == "rename-id":
+                res = rename_person(root, args.old_id, args.new_id, args.reason, args.dry_run, db_path=db_path)
             elif args.person_cmd == "add-evidence":
                 res = add_event_evidence(root, args.id, args.event_id, read_json(args.entry), db_path=db_path)
             elif args.person_cmd == "remove-evidence":
