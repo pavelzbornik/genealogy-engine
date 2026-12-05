@@ -295,5 +295,27 @@ def test_arko_viewer_url_views_js_and_collect(tmp_path: Path):
     (downloads / "opaque-b").write_bytes(b"b" * 22)
     dest = tmp_path / "scans"
     res = collect_arko_downloads(downloads, dest, "97:11 98:22 99:33")
-    assert res == {"copied": [97, 98], "missing": [99]}
+    assert res == {"copied": [97, 98], "missing": [99], "ambiguous": []}
     assert (dest / "vue-98.jpg").read_bytes() == b"b" * 22
+
+
+def test_arko_collect_refuses_ambiguous_and_reports_unavailable(tmp_path: Path):
+    from engine.adapters.fr.arko import arko_downloader_js, collect_arko_downloads
+    import pytest
+
+    downloads = tmp_path / "dl"
+    downloads.mkdir()
+    (downloads / "a").write_bytes(b"a" * 10)
+    (downloads / "b").write_bytes(b"b" * 10)
+    (downloads / "c").write_bytes(b"c" * 30)
+    dest = tmp_path / "scans"
+    res = collect_arko_downloads(downloads, dest, "1:10 2:30 3:none")
+    assert res == {"copied": [2], "missing": [3], "ambiguous": [1]}
+    assert not (dest / "vue-1.jpg").exists()
+    res = collect_arko_downloads(downloads, dest, "4:30 5:30")
+    assert res["ambiguous"] == [4, 5] and res["copied"] == []
+    with pytest.raises(ValueError):
+        collect_arko_downloads(downloads, dest, "garbage")
+
+    js = arko_downloader_js("https://x.fr/#/_recherche-api/visionneuse-infos/a/b/c/image/1", [1], "p")
+    assert "already running" in js and "revokeObjectURL" in js

@@ -700,7 +700,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 elif args.arko_cmd == "status-js":
                     print(arko.arko_status_js())
                 else:
-                    print(json.dumps(arko.collect_arko_downloads(args.download_dir, args.dest, args.pairs)))
+                    res = arko.collect_arko_downloads(args.download_dir, args.dest, args.pairs)
+                    print(json.dumps(res))
+                    if res["missing"] or res["ambiguous"]:
+                        return 1
             except ValueError as exc:
                 print(str(exc), file=sys.stderr)
                 return 2

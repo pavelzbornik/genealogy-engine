@@ -46,7 +46,7 @@ python -I -X utf8 -m engine fr iiif "<manifest_url>" --out pracovni/scans/ad69_l
    ```bash
    python -I -X utf8 -m engine fr arko collect ~/.t3/userdata/server-browser/downloads/<profile-hash> pracovni/scans/<volume> "97:1079897 98:1022203 …"
    ```
-   The T3 preview browser keeps only its 20 most recent downloads, so a batch holds at most 20 views. Collect each batch before you start the next one.
+   The T3 preview browser keeps only its 20 most recent downloads, so a batch holds at most 20 views. Collect each batch before you start the next one; the script refuses to start while a batch is still running. `collect` exits with 1 when a view is `missing` (unavailable, or no file of that size) or `ambiguous` (several files of the same size, for example the same view downloaded twice); download those views again in a batch of their own.
 Downloaded canvases in `pracovni/scans/` are a local working cache only (not served by the web). Whenever you transcribe an act and save it via `record apply`:
 1. **Extract every structured detail from the French civil act (*acte d'état civil*):**
    - **Professions & ages** (`occupation`, `age_text`) for parents, spouses, declarant, and witnesses (`cultivateur`, `propriétaire`, `ménagère`, `charron`, `maréchal ferrant`, `gendarme`, etc.).
