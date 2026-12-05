@@ -19,7 +19,7 @@ only to find the book and the path to the images, then download the scans one at
 """
 import glob, math, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 import concurrent.futures as cf
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 - brake against archive blocking (shared request limit, tools/slusne.py)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne as brake  # noqa: E402 - the brake, imported by its old file name: in a workspace whose tools/slusne.py forwards to the engine, that forwarder stays the brake child processes run (issue #17)
 for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X utf8 (cp1250 cannot encode "→", for example)
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
@@ -46,7 +46,7 @@ def get(url):
         except urllib.error.HTTPError as e:
             if e.code in (403, 429, 503):   # the archive refuses: do not retry, put a stop on the site in the brake (images too)
                 host = urllib.parse.urlsplit(url).hostname
-                slusne.stop_site(host, f"HTTP {e.code} on a scan")
+                brake.stop_site(host, f"HTTP {e.code} on a scan")
                 sys.exit(f"The archive refused the scan (HTTP {e.code}). The brake has stopped the site {host}. Stop using it "
                          "for today and try another day; the user should save the scans you need now in the browser.")
             if e.code == 404:   # do not retry: a wrong path, or the archive refuses the tool (the browser loads the scan)

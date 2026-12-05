@@ -13,7 +13,7 @@ def _ignore_exported_db_env(monkeypatch):
 def _private_brake_state(tmp_path_factory, monkeypatch):
     """Keep the brake and the image cache off this machine's real folders (~/.cache/genealogy_brake,
     ~/.cache/rodokmen_slusne, ~/.cache/genealogy_images ...). The suite loads both module copies
-    (`slusne` and `engine.adapters.common.slusne`), so patch each one."""
+    (`brake` and `engine.adapters.common.brake`), so patch each one."""
     import importlib
 
     import engine.adapters.common  # noqa: F401  (puts common/ on sys.path)
@@ -22,7 +22,7 @@ def _private_brake_state(tmp_path_factory, monkeypatch):
     import tempfile
     (base / "_tmp").mkdir()
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(base / "_tmp"))   # the brake's sandbox fallbacks
-    for name in ("slusne", "engine.adapters.common.slusne"):
+    for name in ("brake", "engine.adapters.common.brake"):
         m = importlib.import_module(name)
         monkeypatch.setattr(m, "STATE_DIR", str(brake_dir))
         monkeypatch.setattr(m, "DEFAULT_STATE_DIR", str(brake_dir))

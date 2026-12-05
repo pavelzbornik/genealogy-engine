@@ -3,13 +3,13 @@
 
 python -I -X utf8 work/matricula_img.py <book url> info
 python -I -X utf8 work/matricula_img.py <book url> <pg> <out.jpg> [preview]
-  preview = 1/4 resolution (needs ImageMagick); the Czech alias nahled still works for one release.
+  preview = 1/4 resolution (needs ImageMagick); the Czech alias nahled still works until every known workspace uses the English names.
   pg = the scan number as in the viewer (?pg=N, from 1). The book page holds a "files" array (base64 image addresses
   on hosted-images.matricula-online.eu), and those can be downloaded directly.
 """
 import base64, json, re, subprocess, sys, urllib.request, glob, shutil
 
-UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}   # the rodokmen name stays on purpose, see slusne.UA
+UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}   # the rodokmen name stays on purpose, see brake.UA
 
 
 def book(url):

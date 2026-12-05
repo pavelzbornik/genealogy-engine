@@ -17,17 +17,17 @@ Usage (from the project root `python3 -I tools/portafontium.py ...`, on Windows 
                                                 "print" only prints the entry
 Scan = the position of the thumbnail in the portal's viewer (1, 2, 3...). Book pages are cached in work/.cache_pf/.
 Go easy on the server: download only the scans you read.
-The Czech aliases fara, obec, snimek, svazek, nahled and vypis still work for one release.
+The Czech aliases fara, obec, snimek, svazek, nahled and vypis still work until every known workspace uses the English names.
 """
 import functools, html, http.client, json, os, re, ssl, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
 if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # show help instead of crashing
     sys.exit(__doc__.strip())
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 - brake against archive blocking (shared request limit, tools/slusne.py)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne as brake  # noqa: E402 - the brake, imported by its old file name: in a workspace whose tools/slusne.py forwards to the engine, that forwarder stays the brake child processes run (issue #17)
 import cache  # noqa: E402 - shared image cache (tools/cache.py): crop and preview from the saved scan
 
 
 def _old_kwargs(**renamed):
-    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
+    """Accept the Czech keyword names of a renamed function until every known workspace has moved on, with a DeprecationWarning."""
     def wrap(fn):
         @functools.wraps(fn)
         def inner(*a, **k):
@@ -76,7 +76,7 @@ def _workspace_folder(root, new, old):
 
 _WORK = _workspace_folder(ROOT, "work", "pracovni")
 CACHE = os.path.join(_WORK, ".cache_pf")
-UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}   # a browser-like agent (or the portal returns 403); the rodokmen name stays, see slusne.UA
+UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}   # a browser-like agent (or the portal returns 403); the rodokmen name stays, see brake.UA
 PAUSE_S = 0.5   # s before each request, to go easy on the server even when called in a loop
 
 # The portal's server sends only its own certificate without the intermediate (browsers and curl look it up, Python
@@ -211,7 +211,7 @@ def fetch_scan(book, n, out, preview=False, crop=None):
         if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1):
             sys.exit("crop x0,y0,x1,y1 must be fractions 0-1 with x0 < x1, y0 < y1")
     iiif = f"/fcgi-bin/iipsrv.fcgi?IIIF={urllib.parse.quote(path)}"
-    # after the first download the whole scan sits in the shared cache (the brake in slusne.py, tools/cache.py); crop and preview come from it
+    # after the first download the whole scan sits in the shared cache (the brake in brake.py, tools/cache.py); crop and preview come from it
     cached = cache.find_url(BASE + iiif + "/full/full/0/default.jpg") if (crop or preview) else None
     if cached and cache.derive(cached, out, crop, 4 if preview else 1):
         print("from the cache, no download:", cached)

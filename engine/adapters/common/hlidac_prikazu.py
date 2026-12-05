@@ -1,115 +1,39 @@
-#!/usr/bin/env python3
-"""Guard against two Windows traps (a PreToolUse hook in the project's .claude/settings.json, a project extension).
+"""Old name of command_guard.py, kept until every known workspace uses command_guard.py (issue #17).
 
-It denies, in Bash and PowerShell:
-- Python as a heredoc (`python ... - <<'EOF'`): in Git Bash it fails with "unexpected EOF" and writes CRLF,
-- `python -I` without `-X utf8`: `-I` ignores PYTHONUTF8, so the output is in cp1250/cp1252 and Czech text fails
-  with UnicodeEncodeError.
-AGENTS.md forbids both, yet they kept recurring in sessions (session review of 8 Nov 2026). It is a text
-heuristic; on an error of its own it lets the command through, because a broken guard must not block the work.
+Imported, it is the command_guard module itself, so `import hlidac_prikazu` and monkeypatching keep working. Run as a script, or run by a
+workspace forwarder that executes this file's code in its own globals (rodokmen's tools/_adapter_shim.py, which keeps
+the tool's __file__ so ROOT is the workspace), it runs command_guard.py's code the same way. Loading this file with
+importlib.util.spec_from_file_location gives an empty module; import it by name instead.
 """
-import functools, json, os, re, sys
+import os as _os
+import sys as _sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # with -I the script folder is not on the path
-from hlidac_site import CMD
-
-
-def _old_kwargs(**renamed):
-    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
-    def wrap(fn):
-        @functools.wraps(fn)
-        def inner(*a, **k):
-            for old, new in renamed.items():
-                if old in k:
-                    import warnings
-                    warnings.warn(f"hlidac_prikazu.{fn.__name__}({old}=) is deprecated, use {new}=", DeprecationWarning, stacklevel=2)
-                    if new in k:
-                        raise TypeError(f"{fn.__name__}() got both {old}= and {new}=")
-                    k[new] = k.pop(old)
-            return fn(*a, **k)
-        return inner
-    return wrap
-
-PYTHON = re.compile(CMD + r"(?:\S*/)?python(?:\.exe)?((?:\s+-[A-Za-z]+(?:\s+utf8\b)?)*)(?=\s|$)", re.I)
-HEREDOC = re.compile(r"\s-\s*<<")
-
-
-@_old_kwargs(nastroj="tool", prikaz="command")
-def reason(tool, command):
-    """Why to deny the command, or None."""
-    if tool not in ("Bash", "PowerShell"):
-        return None
-    for m in PYTHON.finditer(command or ""):
-        opts = m.group(1)
-        if HEREDOC.match(command, m.end(1)):
-            return ('Do not write Python as a heredoc (in Git Bash it fails with "unexpected EOF"). Write the script to a file '
-                    "in pracovni/ (with the Write tool) and run `python -I -X utf8 pracovni/<script>.py`.")
-        if re.search(r"-I\b", opts) and not re.search(r"-X\s+utf8", opts):
-            return ("Always use `python -I` with `-X utf8` (`python -I -X utf8 ...`), otherwise Czech text in the output breaks "
-                    "and the tools fail with UnicodeEncodeError.")
-    return None
-
-
-def main():
-    try:
-        d = json.load(sys.stdin)
-        r = reason(d.get("tool_name"), (d.get("tool_input") or {}).get("command", ""))
-    except Exception:
-        return 0
-    if r:
-        print(r, file=sys.stderr)
-        return 2
-    return 0
-
-
-# --- Czech names kept for one release ------------------------------------------------------------------------------
-_DEPRECATED = {
-    "duvod": "reason",
-}
-
-
-def __getattr__(name):
-    """Old Czech names still resolve, with a DeprecationWarning, so open PRs and workspace scripts keep working."""
-    new = _DEPRECATED.get(name)
-    if new is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+_here = _os.path.dirname(_os.path.abspath(__file__))
+_target = _os.path.join(_here, "command_guard.py")
+if __name__ == "__main__" or not _os.path.isfile(_target):
+    if not _os.path.isfile(_target):   # a forwarder in another folder: command_guard.py is on the path it set up
+        import importlib.util
+        _spec = importlib.util.find_spec("command_guard")
+        if _spec is None or not _spec.origin:
+            _sys.exit(f"{__file__}: cannot find command_guard.py next to it or on sys.path; update vendor/engine or the forwarder")
+        _target = _spec.origin
+    with open(_target, "rb") as _f:
+        exec(compile(_f.read(), _target, "exec"), globals())
+else:
+    import importlib
     import warnings
-    warnings.warn(f"hlidac_prikazu.{name} is deprecated, use hlidac_prikazu.{new}", DeprecationWarning, stacklevel=2)
-    return globals()[new]
-
-
-_module_getattr = __getattr__
-_patched = {}   # English value saved when a test sets the old name, restored when it deletes it
-
-
-class _CompatModule(type(sys.modules[__name__])):
-    """Setting an old Czech name (e.g. monkeypatch.setattr in a test) sets the English one, which the code uses."""
-    def __getattr__(self, name):   # a module subclass no longer falls back to the module-level __getattr__
-        return _module_getattr(name)
-
-    def __setattr__(self, name, value):
-        new = _DEPRECATED.get(name)
-        if new is not None:
-            _warn_renamed(name, new)
-            _patched.setdefault(new, vars(self)[new])
-            name = new
-        super().__setattr__(name, value)
-
-    def __delattr__(self, name):
-        new = _DEPRECATED.get(name)
-        if new is not None and new in _patched:
-            _warn_renamed(name, new)
-            return super().__setattr__(new, _patched.pop(new))
-        super().__delattr__(name)
-
-
-def _warn_renamed(old, new):
-    import warnings
-    warnings.warn(f"hlidac_prikazu.{old} is deprecated, use hlidac_prikazu.{new}", DeprecationWarning, stacklevel=3)
-
-
-sys.modules[__name__].__class__ = _CompatModule
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    _caller = _sys._getframe(1)
+    while _caller is not None and _caller.f_code.co_filename.startswith("<frozen"):
+        _caller = _caller.f_back   # past the import machinery
+    _adapters = _os.path.dirname(_here)   # engine/adapters, if this shim sits in the engine
+    _real = lambda p: _os.path.normcase(_os.path.realpath(p))   # symlinked vendor/engine, drive-letter case
+    _ours = (_os.path.basename(_adapters) == "adapters" and _os.path.isfile(_os.path.join(_adapters, "common", "brake.py"))
+             and _caller is not None and _real(_caller.f_code.co_filename).startswith(_real(_adapters) + _os.sep))
+    if not _ours:
+        warnings.warn("hlidac_prikazu is deprecated, use command_guard", DeprecationWarning, stacklevel=2)   # not for the engine's own adapters
+    if __package__:
+        _sys.modules[__name__] = importlib.import_module("." + "command_guard", __package__)
+    else:
+        if _here not in _sys.path:
+            _sys.path.insert(0, _here)
+        _sys.modules[__name__] = importlib.import_module("command_guard")

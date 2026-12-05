@@ -2,7 +2,7 @@
 """Parish registers and archival records of SOA Praha (eBadatelna, ebadatelna.soapraha.cz) without a browser or login.
 
 DISABLED FOR NOW: since 2 Nov 2026 the archive bans this tool (robots.txt "User-agent: rodokmen / Disallow: /", HTTP 403),
-so the brake in tools/slusne.py stops it. Only link and a-link (no network) work, plus scan / a-scan with scans
+so the brake in tools/brake.py stops it. Only link and a-link (no network) work, plus scan / a-scan with scans
 that the browser saved to the cache (crop and preview with no network). Read the registers in the browser
 (reference/portaly.md, SOA Praha). The tool stays in case the archive allows access again.
 
@@ -27,16 +27,16 @@ Permanent links: register https://ebadatelna.soapraha.cz/d/<matrikaId>/<scan>,
                  archival record https://ebadatelna.soapraha.cz/a/<archivalieId>/<scan>
 Scans are numbered from 1 (as in the portal's viewer). Crop and preview need ImageMagick (magick).
 The portal has daily maintenance around 4:44 (about 2 minutes). Go easy on the server: download only the scans you read.
-The Czech aliases hledat, matriky, snimek, svazek, a-snimek, a-svazek and nahled still work for one release.
+The Czech aliases hledat, matriky, snimek, svazek, a-snimek, a-svazek and nahled still work until every known workspace uses the English names.
 """
 import functools, glob, html, http.client, http.cookiejar, json, os, re, shutil, subprocess, sys, tempfile, time, unicodedata
 import urllib.error, urllib.parse, urllib.request
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 - brake against archive blocking (shared request limit, tools/slusne.py)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne as brake  # noqa: E402 - the brake, imported by its old file name: in a workspace whose tools/slusne.py forwards to the engine, that forwarder stays the brake child processes run (issue #17)
 import cache  # noqa: E402 - shared scan cache (tools/cache.py)
 
 
 def _old_kwargs(**renamed):
-    """Accept the Czech keyword names of a renamed function for one release, with a DeprecationWarning."""
+    """Accept the Czech keyword names of a renamed function until every known workspace has moved on, with a DeprecationWarning."""
     def wrap(fn):
         @functools.wraps(fn)
         def inner(*a, **k):
@@ -58,7 +58,7 @@ BASE = "https://ebadatelna.soapraha.cz"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _cj = http.cookiejar.CookieJar()
 _op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(_cj))
-_op.addheaders = [("User-Agent", "Mozilla/5.0 (rodokmen)"), ("Accept-Language", "cs")]   # the rodokmen name stays on purpose, see slusne.UA
+_op.addheaders = [("User-Agent", "Mozilla/5.0 (rodokmen)"), ("Accept-Language", "cs")]   # the rodokmen name stays on purpose, see brake.UA
 MISSING_PAGE_MARK = "neexistující stránku"
 PAUSE_S = 0.5   # s before each request, to go easy on the server even when called in a loop
 

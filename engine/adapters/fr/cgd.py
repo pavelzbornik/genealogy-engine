@@ -3,7 +3,7 @@
 The CGD indexes baptisms, marriages, deaths and burials for Isère and the Dauphiné. A free search returns the year and
 names of each matching act plus a GeneaBank link; the full transcription costs points and is not fetched here.
 
-Every request goes through the shared brake (`common/slusne.py`), which holds this host to its robots.txt
+Every request goes through the shared brake (`common/brake.py`), which holds this host to its robots.txt
 `Crawl-delay: 10` for all processes. Each run reads robots.txt first and stops if the search path is disallowed. The
 site asks robots to visit only between 01:00 and 06:45 UT (`Visit-time`); outside that window a run makes at most
 three searches and says which communes it skipped.
@@ -29,7 +29,7 @@ SEARCH_URL = f"https://{HOST}/cgi-bin/cgdauphine/gbk-search.pl"
 ROBOTS_URL = f"https://{HOST}/robots.txt"
 USER_AGENT = "genealogy-engine/1.0 (+https://github.com/pavelzbornik/genealogy-engine)"
 OFF_HOURS_LIMIT = 3
-BRAKE_DELAY = 10.0   # slusne LIMITY for this host
+BRAKE_DELAY = 10.0   # brake.LIMITS for this host
 
 TABLES = {"bap": "bapcgd", "mar": "marcgd", "dec": "deccgd", "sep": "sepcgd"}
 KIND_NAMES = {"bap": "baptisms", "mar": "marriages", "dec": "deaths", "sep": "burials"}
@@ -150,7 +150,7 @@ def _decode(data: bytes, header_charset: Optional[str] = None) -> str:
 
 def _fetch_text(url: str) -> Union[str, bytes]:
     """robots.txt as text; search pages as the raw bytes the site sent."""
-    from ..common import slusne  # noqa: F401 – import patches http.client with the shared brake
+    from ..common import brake  # noqa: F401 – import patches http.client with the shared brake
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
@@ -188,7 +188,7 @@ def search(
     delay = policies[0]["crawl_delay"]
     if delay and float(delay) > BRAKE_DELAY:
         warnings.append(f"{HOST} robots.txt now asks for Crawl-delay: {delay}, more than the brake's {BRAKE_DELAY:g} s; "
-                        "this run waits the difference. Raise caids.geneabank.org in slusne LIMITY.")
+                        "this run waits the difference. Raise caids.geneabank.org in brake.LIMITS.")
     extra_wait = max(0.0, float(delay or 0) - BRAKE_DELAY)
     window = policies[0]["visit_time"]
     skipped: List[str] = []
@@ -217,7 +217,7 @@ def search(
             exit_code = 1
             skipped = targets[n + 1:] + skipped
             break
-        except SystemExit as exc:   # the shared brake stopped this host (slusne.Stopped)
+        except SystemExit as exc:   # the shared brake stopped this host (brake.Stopped)
             error = f"{commune or 'all communes'}: the shared brake stopped {HOST}; do not retry before it lifts"
             exit_code = exc.code if isinstance(exc.code, int) else 3
             skipped = targets[n:] + skipped

@@ -72,7 +72,7 @@ def fetch_document(url: str, cache_dir: str = CACHE_DIR) -> str:
     path = os.path.join(cache_dir, hashlib.sha256(url.encode()).hexdigest()[:24] + ext)
     if os.path.isfile(path) and os.path.getsize(path) > 0:
         return path
-    from ..common import slusne  # noqa: F401 – import patches http.client with the shared brake
+    from ..common import brake  # noqa: F401 – import patches http.client with the shared brake
     os.makedirs(cache_dir, exist_ok=True)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     tmp = f"{path}.part.{os.getpid()}"

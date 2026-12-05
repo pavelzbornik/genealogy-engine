@@ -299,7 +299,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_arko_js.add_argument("--prefix", required=True, help="Download file name prefix (<prefix>-vue-N.jpg)")
     p_arko_js.add_argument("--delay", type=float, default=6.0, help="Seconds between views (minimum 3)")
     arko_sub.add_parser("status-js", help="Print a script that reports the in-page downloader's progress")
-    p_arko_stop = arko_sub.add_parser("stop", help="Record a portal block in slusne so every process stops (exit 3)")
+    p_arko_stop = arko_sub.add_parser("stop", help="Record a portal block in brake so every process stops (exit 3)")
     p_arko_stop.add_argument("viewer_url", help="Viewer URL or host name of the portal")
     p_arko_stop.add_argument("reason", nargs="?", default="block page in the browser")
     p_arko_col = arko_sub.add_parser("collect", help="Copy <prefix>-vue-N.jpg downloads into a scan folder as vue-N.jpg")
@@ -522,7 +522,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "record" and args.rec_cmd == "media":
-        from .adapters.common.vyrez import save_record_media
+        from .adapters.common.crop import save_record_media
         try:
             res = save_record_media(root, args.src, args.id, crop=args.crop, contrast=args.contrast)
         except ValueError as exc:
@@ -916,7 +916,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(res, ensure_ascii=False, indent=2) if args.as_json else it_mod.format_holdings(res), end="\n" if args.as_json else "")
             return 0
         if args.it_cmd == "iiif":
-            from .adapters.common import slusne  # noqa: F401 – manifest and images go through the shared brake
+            from .adapters.common import brake  # noqa: F401 – manifest and images go through the shared brake
             from .adapters.fr import iiif as iiif_mod
             manifest = iiif_mod.fetch_manifest(args.manifest_url)
             out_obj = {"title": manifest.title, "api_version": manifest.api_version,

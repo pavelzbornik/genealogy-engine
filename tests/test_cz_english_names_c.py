@@ -1,7 +1,7 @@
-"""English names in kramerius7, folio and policie_prihlasky, with the Czech names kept as deprecated aliases.
+"""English names in kramerius7, folio and police_registrations, with the Czech names kept as deprecated aliases.
 
 kramerius.py runs its whole job at import time and has no Czech identifiers, so it has no test here.
-policie_prihlasky exits at import time without arguments, so it gets no alias block; its CLI is tested through a
+police_registrations exits at import time without arguments, so it gets no alias block; its CLI is tested through a
 subprocess with arguments that fail before any request.
 """
 from __future__ import annotations
@@ -138,19 +138,19 @@ def test_folio_main_still_estimates(capsys):
     assert "folio 9v" in capsys.readouterr().out
 
 
-# ---------------------------------------------------------------- policie_prihlasky
+# ---------------------------------------------------------------- police_registrations
 
 @pytest.mark.parametrize("cmd", ["card", "karta"])
 def test_policie_card_command_and_czech_alias_check_the_number(cmd):
     """A non-numeric card number fails before any request, so the subprocess stays off the network."""
-    script = ROOT / "engine" / "adapters" / "cz" / "policie_prihlasky.py"
-    # slusne lives in common/ here (next to the script upstream), so put common/ on the path.
+    script = ROOT / "engine" / "adapters" / "cz" / "police_registrations.py"
+    # brake lives in common/ here (next to the script upstream), so put common/ on the path.
     env = {**os.environ, "PYTHONPATH": str(ROOT / "engine" / "adapters" / "common")}
     r = subprocess.run([sys.executable, "-X", "utf8", str(script), cmd, "abc", "out.jpg", "Novak"],
                        capture_output=True, text=True, encoding="utf-8", timeout=30, env=env)
     assert r.returncode == 1
-    assert "policie_prihlasky.py card <number> <output.jpg>" in r.stderr
-    assert "The Czech alias karta still works for one release." in r.stderr
+    assert "police_registrations.py card <number> <output.jpg>" in r.stderr
+    assert "The Czech alias karta still works until every known workspace uses the English names." in r.stderr
 
 
 def test_kramerius7_old_slova_keyword_still_works(k7, monkeypatch):
