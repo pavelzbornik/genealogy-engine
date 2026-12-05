@@ -91,6 +91,19 @@ def test_correct_person_event_date_and_place(tmp_path):
         edits.correct_person_event(store.root, "P1", "e1", {"place_id": "missing"})
 
 
+def test_correct_person_event_clears_a_date_with_null(tmp_path):
+    store = _store(tmp_path)
+    write_json_atomic(store.person_shard_path("P1"), {"P1": {"id": "P1"}})
+    event = {"id": "e1", "kind": "residence", "date": parse_date("1801"),
+             "participants": [{"person_id": "P1", "role": "principal"}]}
+    path = store.event_shard_path(event)
+    write_json_atomic(path, {"e1": event})
+    edits.correct_person_event(store.root, "P1", "e1", {"date": None})
+    assert "date" not in read_json(path)["e1"]
+    with pytest.raises(ValueError, match="Unrecognized date"):
+        edits.correct_person_event(store.root, "P1", "e1", {"date": "sometime"})
+
+
 def test_correct_event_rejects_new_hard_reasoner_violation(tmp_path):
     store = _store(tmp_path)
     write_json_atomic(store.person_shard_path("P1"), {"P1": {"id": "P1"}})

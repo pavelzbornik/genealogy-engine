@@ -167,10 +167,12 @@ def correct_person_event(root, person_id, event_id, changes, db_path=None):
             events = read_json(path, {})
             ev = events.get(event_id)
             if ev and any(p.get("person_id") == person_id for p in ev.get("participants", [])):
-                if "date" in changes:
+                if "date" in changes and changes["date"] is None:
+                    ev.pop("date", None)   # null clears a date that was wrong
+                elif "date" in changes:
                     date = _normalize_date_field(changes["date"])
                     if date.get("precision") == "unknown":
-                        raise ValueError("Unrecognized date")
+                        raise ValueError("Unrecognized date; send null to clear the date")
                     ev["date"] = date
                 if "place_id" in changes:
                     ev["place_id"] = place

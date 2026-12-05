@@ -160,7 +160,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_event = person_sub.add_parser("correct-event", help="Change date, place_id, status, conflict_note or detail of one event")
     p_person_event.add_argument("id")
     p_person_event.add_argument("event_id")
-    p_person_event.add_argument("entry", help="JSON object with any of date, place_id, status (accepted|disputed|superseded), conflict_note, detail (null removes a note)")
+    p_person_event.add_argument("entry", help="JSON object with any of date, place_id, status (accepted|disputed|superseded), conflict_note, detail (null removes a note or the date)")
     p_person_add_ev = person_sub.add_parser("add-evidence", help="Cite one record on an existing event")
     p_person_add_ev.add_argument("id")
     p_person_add_ev.add_argument("event_id")
