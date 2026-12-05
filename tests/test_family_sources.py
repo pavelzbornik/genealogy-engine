@@ -311,7 +311,10 @@ def test_family_record_date_is_not_compared_with_event_dates(tmp_path):
 def test_family_record_needs_no_events(tmp_path):
     store = _workspace(tmp_path)
     from engine.core.reports import missing_report
-    res = apply_record_bundle(store.root, _family_bundle([]))
+    bundle = _family_bundle([])
+    # A house number in the text needs an event to carry it, and there is none yet.
+    bundle["record"]["summary"] = "Grave of John Miller, Hilltown čp. 81"
+    res = apply_record_bundle(store.root, bundle)
     assert res["record_id"] == "fam_grave_1"
     con = connect_db(os.path.join(store.root, "pracovni", "engine.sqlite"), read_only=True)
     try:
@@ -360,3 +363,4 @@ def test_family_record_skips_the_jurisdiction_check(tmp_path):
     finally:
         con.close()
     assert not [f for f in found["hard"] + found["soft"] if f["rule_id"] == "jurisdiction_mismatch"]
+

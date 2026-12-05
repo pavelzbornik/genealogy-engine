@@ -21,6 +21,6 @@ export const GET: APIRoute = ({ params }) => {
   const ext = path.extname(full).toLowerCase();
   const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
   return new Response(fs.readFileSync(full), {
-    headers: { 'Content-Type': mime, 'Cache-Control': 'public, max-age=3600' },
+    headers: { 'Content-Type': mime, 'Cache-Control': 'private, max-age=3600' },
   });
 };

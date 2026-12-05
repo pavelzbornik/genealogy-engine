@@ -146,6 +146,8 @@ try {
       const imgRes = await fetch(`${base}/img/${encodeURIComponent(firstJpg)}`);
       assert.equal(imgRes.status, 200, `/img/${firstJpg} returned ${imgRes.status}`);
       assert.ok((imgRes.headers.get('content-type') || '').includes('image/jpeg'));
+      // A shared cache must not keep serving an image after its family volume turns private.
+      assert.ok((imgRes.headers.get('cache-control') || '').startsWith('private'), 'media must not be publicly cacheable');
       const imgBuf = await imgRes.arrayBuffer();
       assert.ok(imgBuf.byteLength > 1000, 'Expected real JPEG image');
       console.log(`OK /img/${firstJpg} (200, ${imgBuf.byteLength} bytes)`);
