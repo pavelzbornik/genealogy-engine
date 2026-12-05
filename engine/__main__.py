@@ -354,7 +354,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     p_report = sub.add_parser('report', help='Read-only reports')
     report_sub = p_report.add_subparsers(dest='report_cmd', required=True)
-    for name in ('person', 'record', 'volume', 'log', 'place', 'line', 'missing', 'status', 'conflicts', 'missing-parents'):
+    for name in ('person', 'record', 'volume', 'log', 'place', 'line', 'missing', 'status', 'conflicts', 'missing-parents',
+                 'handoff'):
         p = report_sub.add_parser(name)
         p.add_argument('--json', action='store_true')
         p.add_argument('--no-sync', action='store_true')
@@ -364,6 +365,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             p.add_argument('--full', action='store_true')
         elif name in ('person', 'record', 'volume', 'place', 'line'):
             p.add_argument('query')
+        elif name == 'handoff':
+            p.add_argument('--today', help='Reference date YYYY-MM-DD for overdue requests')
     p_sql = sub.add_parser('sql', help='Run a read-only SQL query')
     p_sql.add_argument('query')
     p_sql.add_argument('--json', action='store_true')
@@ -387,6 +390,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                                  'line': reports.line_report, 'missing': reports.missing_report,
                                  'status': reports.status_report, 'conflicts': reports.date_conflicts_report,
                                  'missing-parents': reports.missing_parents_report}
+                    if args.report_cmd == 'handoff':
+                        result = reports.handoff_report(con, root, today=args.today)
+                        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
+                              else reports.format_handoff(result), end='\n' if args.json else '')
+                        return 0
                     if args.report_cmd == 'log':
                         result = reports.log_report(con, args.refs, args.last, args.full)
                     elif args.report_cmd in ('person', 'record', 'volume', 'place', 'line'):

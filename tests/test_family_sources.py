@@ -108,3 +108,62 @@ def test_making_a_family_volume_public_restores_text_on_next_sync(tmp_path):
         assert [h["entity_type"] for h in fts_search(con, "flood")] == ["record"]
     finally:
         con.close()
+
+
+def _research_workspace(tmp_path):
+    from engine.core.research import add_item, write_event
+    from engine.core.writer import append_search_log
+    store = _workspace(tmp_path)
+    db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
+    research = os.path.join(store.data_dir, "research")
+    write_json_atomic(os.path.join(research, "sources.json"), {"soa": {"id": "soa", "name": "Regional archive"}})
+    write_json_atomic(os.path.join(research, "requests.json"),
+                      {"r1": {"id": "r1", "source_id": "soa", "item_ids": ["q_waiting"]}})
+    for item_id, title in (("q_waiting", "Marriage of John Miller"), ("q_next", "Birth of Anne Carter"),
+                           ("q_closed", "Death of George Miller"), ("q_idle", "Origin of the mill")):
+        add_item(store.root, {"id": item_id, "title": title}, db_path=db_path)
+    write_event(store.root, {"kind": "odeslani", "request_id": "r1", "item_ids": ["q_waiting"], "date": "2026-10-01"},
+                db_path=db_path)
+    write_event(store.root, {"kind": "dalsi_krok", "item_ids": ["q_next"], "next_step": "Read the 1850 baptisms."},
+                db_path=db_path)
+    write_event(store.root, {"kind": "dalsi_krok", "item_ids": ["q_closed"], "next_step": "Old step."}, db_path=db_path)
+    write_event(store.root, {"kind": "uzavreni", "item_ids": ["q_closed"], "reason": "vyreseno"}, db_path=db_path)
+    for day in ("2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04"):
+        append_search_log(store.root, {"date": day, "text": f"Searched register on {day}"}, db_path=db_path)
+    os.makedirs(os.path.join(store.data_dir, "stories"), exist_ok=True)
+    open(os.path.join(store.data_dir, "stories", "empty.md"), "w", encoding="utf-8").close()
+    sync_db(store.root, db_path=db_path)
+    return store, db_path
+
+
+def test_handoff_report_lists_what_the_next_session_needs(tmp_path):
+    from engine.core.reports import format_handoff, handoff_report
+    store, db_path = _research_workspace(tmp_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        report = handoff_report(con, store.root, today="2026-12-05")
+    finally:
+        con.close()
+
+    in_progress = {item["id"]: item for item in report["in_progress"]}
+    assert set(in_progress) == {"q_waiting", "q_next"}
+    assert in_progress["q_waiting"]["status"] == "cekame"
+    assert in_progress["q_next"]["next_step"] == "Read the 1850 baptisms."
+    assert [r["id"] for r in report["overdue_requests"]] == ["r1"]
+    assert report["overdue_requests"][0]["sent_date"] == "2026-10-01"
+    assert [log["date"] for log in report["recent_log"]] == ["2026-11-02", "2026-11-03", "2026-11-04"]
+    assert [w["code"] for w in report["content_warnings"]] == ["story_empty"]
+
+    text = format_handoff(report)
+    for heading in ("## In progress", "## Overdue requests", "## Recent log", "## Content warnings"):
+        assert heading in text
+    assert "Read the 1850 baptisms." in text
+
+
+def test_handoff_cli(tmp_path, capsys):
+    from engine.__main__ import main
+    store, _ = _research_workspace(tmp_path)
+    assert main(["--root", store.root, "report", "handoff", "--today", "2026-12-05"]) == 0
+    assert "## In progress" in capsys.readouterr().out
+    assert main(["--root", store.root, "report", "handoff", "--today", "2026-12-05", "--json"]) == 0
+    assert '"overdue_requests"' in capsys.readouterr().out

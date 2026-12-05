@@ -225,6 +225,49 @@ def status_report(con: sqlite3.Connection) -> Dict[str, int]:
     return result
 
 
+IN_PROGRESS_STATUSES = ('probiha', 'cekame')  # research item statuses: in progress, waiting for a reply
+
+
+def handoff_report(con: sqlite3.Connection, root: str, today: Optional[str] = None) -> Dict[str, Any]:
+    """What the next session needs: open research threads, overdue requests, recent log, content warnings."""
+    from .audit import run_audit
+    from .research import status as research_status
+
+    research = research_status(root, today=today)
+    in_progress = [
+        {'id': key, 'title': item.get('title') or key, 'status': item.get('status'), 'next_step': item.get('next_step')}
+        for key, item in sorted(research['items'].items())
+        if item.get('status') in IN_PROGRESS_STATUSES or (item.get('status') != 'uzavreno' and item.get('next_step'))
+    ]
+    overdue = [
+        {'id': key, 'source_id': research['requests'][key].get('source_id'),
+         'sent_date': research['requests'][key].get('sent_date'), 'item_ids': research['requests'][key].get('item_ids') or []}
+        for key in research['overdue_requests']
+    ]
+    recent = _rows(con, 'SELECT id, log_date, outcome, text FROM search_log ORDER BY log_date DESC, id DESC LIMIT 3')
+    recent_log = [{'id': log['id'], 'date': log['log_date'], 'outcome': log['outcome'],
+                   'text': (log['text'] or '').strip().splitlines()[0] if (log['text'] or '').strip() else ''}
+                  for log in reversed(recent)]
+    findings = run_audit(con, root, sections=['content'])['findings']
+    warnings = [{'code': f['code'], 'message': f['message']} for f in findings if f['severity'] in ('warning', 'error')]
+    return {'in_progress': in_progress, 'overdue_requests': overdue, 'recent_log': recent_log,
+            'content_warnings': warnings}
+
+
+def format_handoff(report: Dict[str, Any]) -> str:
+    out = ['## In progress']
+    out += [f"- {i['id']} ({i['status']}): {i['title']}" + (f" -> next: {i['next_step']}" if i['next_step'] else '')
+            for i in report['in_progress']] or ['- nothing open']
+    out += ['', '## Overdue requests (sent more than 30 days ago, no reply)']
+    out += [f"- {r['id']} to {r['source_id']}, sent {r['sent_date']} (items: {', '.join(r['item_ids'])})"
+            for r in report['overdue_requests']] or ['- none']
+    out += ['', '## Recent log']
+    out += [f"- {log['date']} [{log['outcome']}] {log['text']}" for log in report['recent_log']] or ['- empty']
+    out += ['', '## Content warnings']
+    out += [f"- {w['code']}: {w['message']}" for w in report['content_warnings']] or ['- none']
+    return '\n'.join(out) + '\n'
+
+
 def date_conflicts_report(con: sqlite3.Connection) -> List[Dict[str, Any]]:
     rows = _rows(con, "SELECT ep.person_id, p.full_name, e.kind, e.date_iso, e.id, e.status, e.source_file FROM events e JOIN event_participants ep ON ep.event_id=e.id JOIN persons p ON p.id=ep.person_id WHERE e.kind IN ('birth','baptism','death','burial')")
     groups = defaultdict(list)
