@@ -337,3 +337,29 @@ def test_extraction_audit_flags_complete_records_missing_named_roles():
     found = sorted((f.entity_ids[0], f.entity_ids[1]) for f in check_extraction(con)
                    if f.code == "extraction_incomplete")
     assert found == [("r1", "godparent"), ("r1", "officiant"), ("r4", "witness")]
+
+
+def test_media_audit_skips_same_language_translations_and_scanless_sources(tmp_path):
+    con = _memory_db()
+    con.execute("INSERT INTO _meta VALUES ('project_json', '{\"locale\": \"fr\"}')")
+    con.executemany("INSERT INTO volumes (id, portal, extra_json, source_file) VALUES (?, ?, ?, 't')", [
+        ("ad38", "archivesenligne1.archives-isere.fr", '{"kind": "parish_register"}'),
+        ("fam", "", '{"kind": "family_document"}'),
+        ("fs", "", '{"kind": "external_tree"}'),
+        ("insee", "", '{"kind": "index"}'),
+        ("fam2", "family", "{}"),
+    ])
+    rows = [("r_fr", "ad38", "fr", "https://x"), ("r_la", "ad38", "la", "https://x"),
+            ("r_fam", "fam", "fr", ""), ("r_fs", "fs", "fr", "https://fs"), ("r_insee", "insee", "fr", "https://i"),
+            ("r_fam2", "fam2", "fr", "")]
+    for rid, vol, lang, url in rows:
+        con.execute("INSERT INTO records (id, volume_id, orig_lang, orig_text, url, source_file) "
+                    "VALUES (?, ?, ?, 'texte', ?, 't')", (rid, vol, lang, url))
+    found = {(f.code, f.entity_ids[0]) for f in check_references_and_media(con, tmp_path, include_references=False)}
+    # A French record in a French workspace needs no translation; Latin does.
+    assert ("missing_translation", "r_la") in found
+    assert ("missing_translation", "r_fr") not in found
+    # Archive registers still need their scan and crop; family, tree and index sources have none.
+    assert {("missing_crop", "r_fr"), ("missing_scan", "r_fr")} <= found
+    scanless = {"r_fam", "r_fs", "r_insee", "r_fam2"}
+    assert not {(c, r) for c, r in found if r in scanless and c in ("missing_crop", "missing_scan", "missing_url")}
