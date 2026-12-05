@@ -441,7 +441,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         result = functions[args.report_cmd](con)
                 finally:
                     con.close()
-            print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else reports.format_report(result))
+            locale = CanonicalStore(root).load_project().get('locale') or 'cs'
+            print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
+                  else reports.format_report(result, locale=locale))
             return 0
         except (sqlite3.Error, ValueError, OSError) as exc:
             print(str(exc), file=sys.stderr)
