@@ -36,6 +36,20 @@ python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 
 The SQLite `birth_date`, `death_date`, and corresponding place fields come from birth and death events. The `birth_year` and `death_year` fields prefer a year recorded for the vital event and can fall back to a baptism or burial year for chronology. Both GEDCOM exports keep baptisms (`CHR`) and burials (`BURI`) as separate events when privacy settings permit. Run `sync` to refresh an existing SQLite database after upgrading the engine.
 
+## Merging concurrent research branches
+
+Several research threads can push to the same workspace branch. `merge-driver install` adds merge attributes to the workspace's `.gitattributes` and registers three Git merge drivers in `.git/config`. `init` runs it for you, but every new clone needs it once because Git does not copy `.git/config`.
+
+```bash
+python -I -X utf8 -m engine --root ./my-family-tree merge-driver install
+```
+
+- `genealogy-json` merges `project.json` and `data/**/*.json` key by key, down into nested objects, and merges lists of objects by `id`.
+- `genealogy-jsonl` merges `data/**/*.jsonl` logs by appending the other side's new rows. It refuses when a side rewrote or removed an existing row, or when both sides added the same `id` with different content.
+- `genealogy-news` merges `data/news.md` and `data/novinky.md` entry by entry inside each `## <date>` section, so entries both sides added are all kept.
+
+When both sides changed the same key, row or entry differently, the driver prints the keys involved, leaves conflict markers in the file, and Git stops the merge or rebase. It never picks a side on its own.
+
 ## Archive research skills
 
 Each country guide links to archive websites and explains how to locate a register, verify an index entry, and cite the source in a family workspace.

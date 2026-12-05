@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .db import default_db_path, sync_db
+from .merge_driver import install_merge_drivers
 from .skills_sync import sync_skills
 from .storage import CanonicalStore, write_json_atomic
 
@@ -197,6 +198,7 @@ def init_workspace(
             "dokumenty/** filter=lfs diff=lfs merge=lfs -text\n",
             encoding="utf-8",
         )
+    merge_res = install_merge_drivers(str(root))
 
     agents_md = root / "AGENTS.md"
     if overwrite or not agents_md.exists():
@@ -208,7 +210,8 @@ def init_workspace(
             "- Check graph & ontology: `python -I -X utf8 -m engine check --main-only`\n"
             "- Apply transcribed source bundle: `python -I -X utf8 -m engine record apply pracovni/bundle.json`\n"
             "- Log every research attempt: `python -I -X utf8 -m engine log add pracovni/attempt.json --person <ID>:searched --outcome <outcome>`\n"
-            "- Export GEDCOM 5.5.1: `python -I -X utf8 -m engine export gedcom -o pracovni/tree.ged`\n",
+            "- Export GEDCOM 5.5.1: `python -I -X utf8 -m engine export gedcom -o pracovni/tree.ged`\n"
+            "- Register the data/ merge drivers in every new clone: `python -I -X utf8 -m engine merge-driver install`\n",
             encoding="utf-8",
         )
 
@@ -225,5 +228,6 @@ def init_workspace(
         "root_person_id": root_id,
         "adapters": project_cfg["adapters"],
         "skills": skills_res["selected"],
+        "merge_drivers": merge_res,
         "sync": sync_res,
     }
