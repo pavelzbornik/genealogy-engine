@@ -307,6 +307,9 @@ def test_arko_viewer_url_views_js_and_collect(tmp_path: Path):
     assert (dest / "vue-97.jpg").read_bytes() == b"new"  # the latest download of a name wins
     assert (dest / "vue-98.jpg").read_bytes() == b"b" * 22
     assert (downloads / "opaque-a").exists()  # nothing is deleted
+    mixed = [listing[0], {"fileName": "lt1-vue-97.jpg", "path": str(downloads / "opaque-c")}]
+    collect_arko_downloads(mixed, dest, "lt1", [97])
+    assert (dest / "vue-97.jpg").read_bytes() == b"new"  # without timestamps, list order decides
 
 
 def test_arko_js_guards():
@@ -340,4 +343,4 @@ def test_arko_batches_respect_slusne_stop_and_hourly_cap(tmp_path: Path, monkeyp
         arko.reserve_batch(host, 1, now=None)
 
     js = arko.arko_downloader_js("https://x.fr/#/_recherche-api/visionneuse-infos/a/b/c/image/1", [1], "p")
-    assert "Attack detected" in js and "654" in js and "BLOCKED" in js
+    assert "Attack detected" in js and "654" in js and "BLOCKED" in js and "'ERROR '+m" in js

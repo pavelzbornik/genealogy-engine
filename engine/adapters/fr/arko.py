@@ -99,7 +99,7 @@ def arko_downloader_js(url: str, views: Iterable[int], prefix: str, delay_sec: f
         "'stop all access to this portal, run fr arko stop, do not retry, tell the user';break}const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;"
         "a.download=c.prefix+'-vue-'+v+'.jpg';a.click();s.results.push(v+':'+b.size);"
         "await new Promise(t=>setTimeout(t,c.delay));URL.revokeObjectURL(u)}}"
-        "catch(e){s.error=String(e)}s.done=true})();"
+        "catch(e){const m=String(e);s.error=m.startsWith('Error: BLOCKED')?m.slice(7):'ERROR '+m}s.done=true})();"
         "return 'started '+c.views.length+' views'})()"
     )
 
@@ -160,15 +160,18 @@ def collect_arko_downloads(
     wins. Nothing is deleted. Views without a matching, existing file are `missing`.
     """
     name_re = re.compile(re.escape(prefix) + r"-vue-(\d+)\.jpg")
-    latest: Dict[int, Dict[str, Any]] = {}
-    for order, item in enumerate(downloads):
+    candidates: Dict[int, List[Dict[str, Any]]] = {}
+    for item in downloads:
         match = name_re.fullmatch(str(item.get("fileName", "")))
-        if not match:
-            continue
-        key = (str(item.get("completedAt") or ""), order)
-        view = int(match.group(1))
-        if view not in latest or key >= latest[view]["_key"]:
-            latest[view] = {**item, "_key": key}
+        if match:
+            candidates.setdefault(int(match.group(1)), []).append(item)
+    latest: Dict[int, Dict[str, Any]] = {}
+    for view, items in candidates.items():
+        # Latest download wins: by completedAt when every duplicate has one, else by list order.
+        if all(i.get("completedAt") for i in items):
+            latest[view] = max(enumerate(items), key=lambda e: (str(e[1]["completedAt"]), e[0]))[1]
+        else:
+            latest[view] = items[-1]
     out = Path(dest)
     copied, missing = [], []
     for view in views:
