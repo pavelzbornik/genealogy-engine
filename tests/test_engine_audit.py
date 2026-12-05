@@ -253,3 +253,32 @@ def test_web_check_crawls_and_compares_local_http_servers(capsys):
     finally:
         srv_leg.shutdown()
         srv_new.shutdown()
+
+
+def test_audit_links_uses_the_web_address_slug_and_flags_unreachable_address_pages(tmp_path):
+    con = _memory_db()
+    con.execute("INSERT INTO _meta VALUES ('project_json', '{\"url_policy\": {\"house_prefix\": \"/maison/\"}}')")
+    rows = [("addr_le_touvet_la_frette", "{}"),
+            # Its stored slug is the derived slug of the address above, so that page shows this one.
+            ("addr_le_touvet_ruche", '{"slug": "le_touvet_la-frette"}')]
+    for aid, extra in rows:
+        con.execute("INSERT INTO addresses (id, place_id, extra_json, source_file) VALUES (?, 'pl', ?, 't')",
+                    (aid, extra))
+    con.execute(
+        "INSERT INTO stories (path, title, body, source_file) VALUES ('data/news.md', 'News', "
+        "'[web form](/maison/addr_le_touvet_la_frette/) [all dashes](/maison/le-touvet-la-frette/)', 't')"
+    )
+    findings = check_links(con, tmp_path)
+    broken = [f.entity_ids[1] for f in findings if f.code == "broken_internal_link"]
+    # The web derives le_touvet_la-frette; the all-dashes form was never a page.
+    assert broken == ["/maison/le-touvet-la-frette/"]
+    unreachable = [f for f in findings if f.code == "address_page_unreachable"]
+    assert [f.entity_ids for f in unreachable] == [["addr_le_touvet_la_frette", "/maison/le_touvet_la-frette/"]]
+    assert "addr_le_touvet_ruche" in unreachable[0].message
+
+
+def test_address_slug_matches_the_web():
+    from engine.core.audit import address_slug
+    assert address_slug("addr_le_touvet_la_frette", {}) == "le_touvet_la-frette"
+    assert address_slug("addr_lyon", None) == "lyon"
+    assert address_slug("addr_x_y", {"slug": "maison-y"}) == "maison-y"

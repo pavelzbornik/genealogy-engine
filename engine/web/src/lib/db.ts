@@ -990,14 +990,21 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
 export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
   return withDb((db) => {
     const cfg = getProjectConfigFromDb(db);
-    const addr = db.prepare(`
+    const lookup = db.prepare(`
       SELECT a.*, pl.name AS place_name, pl.country AS place_country, pl.lat AS place_lat, pl.lon AS place_lon,
              pl.maps_json AS place_maps_json, pl.extra_json AS place_extra_json
       FROM addresses a
       LEFT JOIN places pl ON pl.id = a.place_id
       WHERE a.id = ? OR json_extract(a.extra_json, '$.slug') = ?
       LIMIT 1
-    `).get(addressIdOrSlug, addressIdOrSlug) as Record<string, any> | undefined;
+    `);
+    let addr = lookup.get(addressIdOrSlug, addressIdOrSlug) as Record<string, any> | undefined;
+    if (!addr) {
+      // Links to an address without a stored slug use the slug derived from its id (addressSlug).
+      const match = (db.prepare('SELECT id, extra_json FROM addresses').all() as Array<{ id: string; extra_json?: string }>)
+        .find((r) => addressSlug(String(r.id), parseJson<Record<string, any>>(r.extra_json, {})) === addressIdOrSlug);
+      if (match) addr = lookup.get(match.id, match.id) as Record<string, any> | undefined;
+    }
     if (!addr) return null;
     const addressId = String(addr.id);
     const aExtra = parseJson<Record<string, any>>(addr.extra_json, {});
