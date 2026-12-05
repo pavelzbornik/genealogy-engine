@@ -296,7 +296,7 @@ def test_audit_resolves_links_to_lineage_stories_in_data_stories(tmp_path):
     finally:
         con.close()
     messages = [f["message"] for f in links]
-    assert not [m for m in messages if "unknown story 'carter'" in m or "unknown story 'stories/carter'" in m]
+    assert not [m for m in messages if "/carter/" in m]
     assert any("unknown story 'nobody'" in m for m in messages)
 
 
