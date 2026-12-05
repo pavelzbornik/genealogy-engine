@@ -15,7 +15,7 @@ The cache is shared by all projects on the computer: ~/.cache/rodokmen_snimky/ (
 any time, and the tools will download the images again.
 
 Usage (from the project root):
-  cache.py stav                       -> how much space it takes and how many archive downloads it saved (details: slusne.py stav)
+  cache.py stav                       -> how much space it takes and how many archive downloads it saved (details: slusne.py status)
   cache.py uloz <file.json> [output.jpg] [--nahled preview.jpg]
                                       -> saves a scan from the eBadatelna, FamilySearch or ZA Opava viewer (the result
                                          of the snippet in reference/portaly.md), then deletes the .json file
@@ -226,10 +226,10 @@ def _slusne():
 
 
 def _zapocti(host, velikost, z_disku=True):
-    """Statistics for slusne.py stav (downloaded from the archive / taken from disk). Without the brake nothing is counted."""
+    """Statistics for slusne.py status (downloaded from the archive / taken from disk). Without the brake nothing is counted."""
     try:
         slusne = _slusne()
-        slusne.zapocti(host, velikost, z_disku)
+        slusne.count_image(host, velikost, z_disku)
     except Exception:   # noqa: BLE001 - statistics must not stop the work
         pass
 
@@ -458,7 +458,7 @@ def main(a):
               "(over the limit, the least recently used are deleted automatically)")
         try:
             slusne = _slusne()
-            slusne._stav_mezipameti(slusne._slozka())
+            slusne._cache_status(slusne._state_dir())
         except Exception:   # noqa: BLE001
             pass
     elif a[0] == "uloz" and len(a) > 1:

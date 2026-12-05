@@ -120,34 +120,34 @@ def reserve_batch(host: str, count: int, now: Optional[float] = None) -> None:
     """
     from ..common import slusne
 
-    group, _ = slusne._skupina(host)
+    group, _ = slusne._site_group(host)
     if not group:
         return
-    path = slusne._cesta(group)
+    path = slusne._state_path(group)
     t = time.time() if now is None else now
-    with slusne._Zamek(path + ".lock"):
-        st = slusne._nacti(path)
+    with slusne._FileLock(path + ".lock"):
+        st = slusne._load(path)
         if st.get("stop", 0) > t:
-            raise ValueError(f"{group} is stopped until {slusne._cas(st['stop'])} ({st.get('duvod', '')}); "
+            raise ValueError(f"{group} is stopped until {slusne._fmt_time(st['stop'])} ({st.get('duvod', '')}); "
                              "do other work and tell the user")
         last = st.get("arko_last_batch", 0)
         if t - last < BATCH_PAUSE_SEC:
-            raise ValueError(f"{group}: pause between batches; next batch from {slusne._cas(last + BATCH_PAUSE_SEC)}")
+            raise ValueError(f"{group}: pause between batches; next batch from {slusne._fmt_time(last + BATCH_PAUSE_SEC)}")
         recent = [x for x in st.get("arko_views", []) if x > t - 3600]
         if len(recent) + count > MAX_VIEWS_PER_HOUR:
             free_at = sorted(recent)[len(recent) + count - MAX_VIEWS_PER_HOUR - 1] + 3600
             raise ValueError(f"{group}: at most {MAX_VIEWS_PER_HOUR} views per hour; "
-                             f"{count} more views from {slusne._cas(free_at)}")
+                             f"{count} more views from {slusne._fmt_time(free_at)}")
         st["arko_views"] = recent + [t] * count
         st["arko_last_batch"] = t
-        slusne._uloz(path, st)
+        slusne._save(path, st)
 
 
 def stop_portal(host: str, reason: str) -> None:
     """Record a slusne stop for the portal, so every process on the machine halts (raises SystemExit 3)."""
     from ..common import slusne
 
-    slusne.zastav(host, reason)
+    slusne.stop_site(host, reason)
 
 
 def parse_status_sizes(status: str) -> Dict[int, int]:

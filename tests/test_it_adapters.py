@@ -130,13 +130,13 @@ def test_slusne_italian_rules(tmp_path, monkeypatch):
                 "https://beweb.chiesacattolica.it/istituti/",
                 "https://www.familysearch.org/en/search/catalog/results",
                 "https://archiviodistatotorino.cultura.gov.it/fondi/?id=509000"):
-        with pytest.raises(slusne.Zastaveno):
-            slusne.zakaz(slusne.urlsplit(url).hostname, url)
-    slusne.zakaz("archiviodistatotorino.cultura.gov.it",
+        with pytest.raises(slusne.Stopped):
+            slusne.check_banned(slusne.urlsplit(url).hostname, url)
+    slusne.check_banned("archiviodistatotorino.cultura.gov.it",
                  "https://archiviodistatotorino.cultura.gov.it/ruoli-matricolari-distretto-militare-di-torino/")
-    slusne.zakaz("iiif-antenati.cultura.gov.it", "https://iiif-antenati.cultura.gov.it/iiif/2/x/full/full/0/default.jpg")
-    assert slusne._skupina("iiif-antenati.cultura.gov.it")[1] == (3.0, 1.0)
-    assert slusne._skupina("archivinazionali.cultura.gov.it")[1] == (3.0, 3.0)
+    slusne.check_banned("iiif-antenati.cultura.gov.it", "https://iiif-antenati.cultura.gov.it/iiif/2/x/full/full/0/default.jpg")
+    assert slusne._site_group("iiif-antenati.cultura.gov.it")[1] == (3.0, 1.0)
+    assert slusne._site_group("archivinazionali.cultura.gov.it")[1] == (3.0, 3.0)
 
 
 def _workspace(tmp_path):

@@ -46,7 +46,7 @@ def get(url):
         except urllib.error.HTTPError as e:
             if e.code in (403, 429, 503):   # the archive refuses: do not retry, put a stop on the site in the brake (images too)
                 host = urllib.parse.urlsplit(url).hostname
-                slusne.zastav(host, f"HTTP {e.code} on a scan")
+                slusne.stop_site(host, f"HTTP {e.code} on a scan")
                 sys.exit(f"The archive refused the scan (HTTP {e.code}). The brake has stopped the site {host}. Stop using it "
                          "for today and try another day; the user should save the scans you need now in the browser.")
             if e.code == 404:   # do not retry: a wrong path, or the archive refuses the tool (the browser loads the scan)

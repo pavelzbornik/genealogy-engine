@@ -41,7 +41,7 @@ RADA = ("Reach archive sites only through the brake that prevents blocking (tool
 
 
 # Archive sites for WebFetch (it goes through neither the brake nor the browser; other sites, such as Wikipedia,
-# pass). The sites the brake in tools/slusne.py knows (LIMITY, ZAKAZ) are added, so a new archive only needs adding there.
+# pass). The sites the brake in tools/slusne.py knows (LIMITS, BANNED) are added, so a new archive only needs adding there.
 ARCHIVY = ["mza.cz", "actapublica.eu", "archives.cz", "ceskearchivy.cz", "soapraha.cz", "portafontium.eu",
            "soalitomerice.cz", "vychodoceskearchivy.cz", "ahmp.cz", "nacr.cz", "matricula-online.eu", "familysearch.org"]
 RADA_WEBFETCH = ("Do not read archive sites with WebFetch. It bypasses the brake that prevents blocking, and some archives "
@@ -54,7 +54,7 @@ def archiv(host):
     try:   # only here, since loading the brake takes ~0.1 s and the guard runs before every command
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import slusne
-        vse += [h for h in (*slusne.LIMITY, *slusne.ZAKAZ) if "openstreetmap" not in h]
+        vse += [h for h in (*slusne.LIMITS, *slusne.BANNED) if "openstreetmap" not in h]
     except Exception:   # without the brake, the list above is enough
         pass
     host = host.lower().rstrip(".")

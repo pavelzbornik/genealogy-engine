@@ -324,9 +324,9 @@ def test_arko_batches_respect_slusne_stop_and_hourly_cap(tmp_path: Path, monkeyp
     from engine.adapters.fr import arko
     import pytest
 
-    monkeypatch.setattr(slusne, "_slozka", lambda: str(tmp_path))
+    monkeypatch.setattr(slusne, "_state_dir", lambda: str(tmp_path))
     host = "archivesenligne1.archives-isere.fr"
-    assert slusne._skupina(host)[0] == "archives-isere.fr"
+    assert slusne._site_group(host)[0] == "archives-isere.fr"
     now = 1_000_000.0
     arko.reserve_batch(host, 20, now=now)
     with pytest.raises(ValueError, match="pause"):
