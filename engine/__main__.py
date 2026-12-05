@@ -830,7 +830,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(str(exc), file=sys.stderr)
                 return 3
             print(json.dumps(res, ensure_ascii=False, indent=2) if args.as_json else cgd_mod.format_search(res), end="" if not args.as_json else "\n")
-            return 0 if res["ok"] else 1
+            return res["exit_code"] or (0 if res["ok"] else 1)
         if args.fr_cmd == "geocode":
             res = fr_mod.geocode_french_places(root, dry_run=args.dry_run)
             print(json.dumps(res, ensure_ascii=False, indent=2))

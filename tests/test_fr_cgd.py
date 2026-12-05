@@ -216,7 +216,8 @@ def test_html_robots_page_is_refused(tmp_path):
                    fetch_text=FakeSite(robots="<html><body>Maintenance</body></html>"), now=NIGHT)
 
 
-def test_larger_crawl_delay_than_the_brake_warns(tmp_path):
+def test_larger_crawl_delay_than_the_brake_warns(tmp_path, monkeypatch):
+    monkeypatch.setattr(cgd, "_sleep", lambda s: None)
     res = cgd.search(str(tmp_path), "dec", communes=["A"], surname="X", year_from=1700, year_to=1701,
                      fetch_text=FakeSite(robots="User-agent: *\nCrawl-delay: 30\n"), now=NIGHT)
     assert any("Crawl-delay" in w for w in res["warnings"])
@@ -230,3 +231,64 @@ def test_saved_page_keeps_its_declared_charset(tmp_path):
                      fetch_text=site, now=NIGHT)
     raw = (tmp_path / res["results"][0]["saved_html"]).read_bytes()
     assert "Année".encode("iso-8859-1") in raw
+
+
+# ---- review round 2 minors ----
+
+def test_header_cells_with_attributes_and_uppercase_unquoted_href():
+    page = ("Il y a 1 r&eacute;ponse<table><TR class='rowheader'><TH align=center>Ann\xe9e</TH><th>Nom</th>"
+            "<th>acc&egrave;s G&eacute;n&eacute;abank</th></TR>"
+            "<TR><TD>1770</TD><TD>BILLET</TD><TD><A HREF=https://caids.geneabank.org/x?offset=1>acc</A></TD></TR></table>")
+    res = cgd.parse_results(page)
+    assert res["rows"] == [{"Année": "1770", "Nom": "BILLET", "direct_url": "https://caids.geneabank.org/x?offset=1"}]
+
+
+def test_bytes_from_the_fetcher_are_saved_unchanged(tmp_path):
+    raw = (FIXTURES / "cgd_deaths_two_results.html").read_bytes()
+
+    def fetch(url):
+        return ROBOTS if url.endswith("/robots.txt") else raw
+
+    res = cgd.search(str(tmp_path), "dec", communes=["A"], surname="X", year_from=1700, year_to=1701,
+                     fetch_text=fetch, now=NIGHT)
+    assert (tmp_path / res["results"][0]["saved_html"]).read_bytes() == raw
+    assert res["results"][0]["count"] == 2
+
+
+def test_brake_stop_mid_run_keeps_partial_results(tmp_path):
+    class Stopping(FakeSite):
+        def __call__(self, url):
+            if "qCommune=THEYS" in url:
+                raise SystemExit(3)
+            return super().__call__(url)
+
+    res = cgd.search(str(tmp_path), "mar", communes=["GONCELIN", "THEYS", "TENCIN"], husband="X",
+                     year_from=1760, year_to=1770, fetch_text=Stopping(), now=NIGHT)
+    assert [r["commune"] for r in res["results"]] == ["GONCELIN"]
+    assert res["exit_code"] == 3 and res["skipped_communes"] == ["THEYS", "TENCIN"]
+
+
+def test_larger_crawl_delay_is_waited_out(tmp_path, monkeypatch):
+    waits = []
+    monkeypatch.setattr(cgd, "_sleep", waits.append)
+    cgd.search(str(tmp_path), "dec", communes=["A", "B"], surname="X", year_from=1700, year_to=1701,
+               fetch_text=FakeSite(robots="User-agent: *\nCrawl-delay: 30\n"), now=NIGHT)
+    assert waits == [20.0]
+
+
+def test_cli_exit_code_and_output_after_failed_request(tmp_path, monkeypatch, capsys):
+    import urllib.error
+    from engine.__main__ import main
+
+    class Flaky(FakeSite):
+        def __call__(self, url):
+            if "qCommune=THEYS" in url:
+                raise urllib.error.URLError("timed out")
+            return super().__call__(url)
+
+    monkeypatch.setattr(cgd, "_fetch_text", Flaky())
+    monkeypatch.setattr(cgd, "_utcnow", lambda: NIGHT)
+    rc = main(["--root", str(tmp_path), "fr", "cgd", "mar", "--husband", "X", "--commune", "GONCELIN",
+               "--commune", "THEYS", "--from", "1768", "--to", "1768"])
+    out = capsys.readouterr().out
+    assert rc == 1 and "GONCELIN: 2" in out and "error: THEYS" in out

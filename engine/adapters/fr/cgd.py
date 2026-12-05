@@ -16,12 +16,13 @@ import html
 import http.client
 import os
 import re
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 import urllib.robotparser
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 HOST = "caids.geneabank.org"
 SEARCH_URL = f"https://{HOST}/cgi-bin/cgdauphine/gbk-search.pl"
@@ -79,14 +80,14 @@ def parse_results(page: str) -> Dict[str, Any]:
     elif "Pas de r&eacute;ponse" in page or "Pas de réponse" in page:
         count = 0
     header = re.search(r"<tr[^>]*class=['\"]?rowheader[^>]*>(.*?)</tr>", page, re.S | re.I)
-    columns = [_cell_text(c) for c in re.findall(r"<th>(.*?)</th>", header.group(1), re.S | re.I)] if header else []
+    columns = [_cell_text(c) for c in re.findall(r"<th[^>]*>(.*?)</th>", header.group(1), re.S | re.I)] if header else []
     columns = [c for c in columns if "abank" not in c]   # "accès Généabank" link column
     rows = []
     for body in re.findall(r"<tr(?![^>]*rowheader)[^>]*>\s*(<td.*?)</tr>", page, re.S | re.I):
         cells = re.findall(r"<td[^>]*>(.*?)</td>", body, re.S | re.I)
         row: Dict[str, str] = {}
         for i, cell in enumerate(cells):
-            link = re.search(r"href=['\"]([^'\"]+)['\"]", cell)
+            link = re.search(r"href\s*=\s*['\"]?([^'\"\s>]+)", cell, re.I)
             if link:
                 row["direct_url"] = html.unescape(link.group(1))
             elif i < len(columns):
@@ -128,21 +129,33 @@ def _slug(*parts: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text).strip("-")
 
 
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
 def _utcnow() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
 
 
-def _fetch_text(url: str) -> str:
+def _decode(data: bytes, header_charset: Optional[str] = None) -> str:
+    declared = re.search(rb"charset\s*=\s*['\"]?([\w-]+)", data[:2000], re.I)
+    for charset in (declared.group(1).decode("ascii") if declared else None, header_charset, "iso-8859-1"):
+        if charset:
+            try:
+                return data.decode(charset)
+            except (LookupError, UnicodeDecodeError):
+                continue
+    return data.decode("iso-8859-1")
+
+
+def _fetch_text(url: str) -> Union[str, bytes]:
+    """robots.txt as text; search pages as the raw bytes the site sent."""
     from ..common import slusne  # noqa: F401 – import patches http.client with the shared brake
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
-            charset = r.headers.get_content_charset() or "iso-8859-1"
             data = r.read()
-            try:
-                return data.decode(charset, errors="replace")
-            except LookupError:
-                return data.decode("iso-8859-1")
+            return _decode(data, r.headers.get_content_charset()) if url == ROBOTS_URL else data
     except urllib.error.HTTPError as exc:
         if url == ROBOTS_URL and exc.code == 404:
             return ""
@@ -156,7 +169,7 @@ def search(
     communes: Optional[List[str]] = None,
     year_from: int,
     year_to: int,
-    fetch_text: Optional[Callable[[str], str]] = None,
+    fetch_text: Optional[Callable[[str], Union[str, bytes]]] = None,
     now: Optional[dt.datetime] = None,
     **names: str,
 ) -> Dict[str, Any]:
@@ -166,14 +179,17 @@ def search(
     urls = [build_search_url(kind, year_from=year_from, year_to=year_to, commune=c, **names) for c in targets]
     try:
         robots_text = fetch(ROBOTS_URL)
-    except (OSError, urllib.error.URLError) as exc:
+    except (OSError, urllib.error.URLError, http.client.HTTPException) as exc:
         raise CgdRefused(f"Could not read {ROBOTS_URL} ({exc}); not searching without it.") from None
+    if isinstance(robots_text, bytes):
+        robots_text = _decode(robots_text)
     policies = [robots_policy(robots_text, url) for url in urls]
     warnings: List[str] = []
     delay = policies[0]["crawl_delay"]
     if delay and float(delay) > BRAKE_DELAY:
         warnings.append(f"{HOST} robots.txt now asks for Crawl-delay: {delay}, more than the brake's {BRAKE_DELAY:g} s; "
-                        "raise caids.geneabank.org in slusne LIMITY.")
+                        "this run waits the difference. Raise caids.geneabank.org in slusne LIMITY.")
+    extra_wait = max(0.0, float(delay or 0) - BRAKE_DELAY)
     window = policies[0]["visit_time"]
     skipped: List[str] = []
     if window and not _in_window(now or _utcnow(), window) and len(targets) > OFF_HOURS_LIMIT:
@@ -188,22 +204,34 @@ def search(
     work = os.path.join(os.path.abspath(root), "pracovni")
     results = []
     error = None
+    exit_code = 0
     for n, (commune, url) in enumerate(zip(targets, urls)):
+        if n and extra_wait:
+            _sleep(extra_wait)
         try:
-            page = fetch(url)
+            fetched = fetch(url)
         except (OSError, urllib.error.URLError, http.client.HTTPException) as exc:
             error = f"{commune or 'all communes'}: request failed ({exc}); stopped here"
+            exit_code = 1
             skipped = targets[n + 1:] + skipped
+            break
+        except SystemExit as exc:   # the shared brake stopped this host (slusne.Zastaveno)
+            error = f"{commune or 'all communes'}: the shared brake stopped {HOST}; do not retry before it lifts"
+            exit_code = exc.code if isinstance(exc.code, int) else 3
+            skipped = targets[n:] + skipped
             break
         readable = _slug(kind, *(v.replace("*", "") for v in names.values() if v), commune, str(year_from), str(year_to))
         stem = f"cgd-{readable}-{hashlib.sha1(url.encode('utf-8')).hexdigest()[:8]}"
         os.makedirs(work, exist_ok=True)
-        declared = re.search(r"charset=([\w-]+)", page[:2000], re.I)
-        encoding = declared.group(1) if declared else "utf-8"
-        try:
-            raw = page.encode(encoding, errors="xmlcharrefreplace")
-        except LookupError:
-            raw = page.encode("utf-8")
+        if isinstance(fetched, bytes):
+            raw, page = fetched, _decode(fetched)
+        else:
+            page = fetched
+            declared = re.search(r"charset\s*=\s*['\"]?([\w-]+)", page[:2000], re.I)
+            try:
+                raw = page.encode(declared.group(1) if declared else "utf-8", errors="xmlcharrefreplace")
+            except LookupError:
+                raw = page.encode("utf-8")
         with open(os.path.join(work, stem + ".html"), "wb") as f:
             f.write(raw)
         with open(os.path.join(work, stem + ".url"), "w", encoding="utf-8", newline="\n") as f:
@@ -217,7 +245,7 @@ def search(
         warnings.extend(f"{label}: {w}" for w in parsed.pop("warnings"))
         results.append({"commune": commune, "url": url, "saved_html": f"pracovni/{stem}.html",
                         "saved_url": f"pracovni/{stem}.url", **parsed})
-    return {"ok": error is None, "error": error, "index": KIND_NAMES[kind], "years": [year_from, year_to],
+    return {"ok": error is None, "error": error, "exit_code": exit_code, "index": KIND_NAMES[kind], "years": [year_from, year_to],
             "results": results, "skipped_communes": skipped, "warnings": warnings}
 
 
