@@ -49,7 +49,7 @@ def _registry(path):
     if isinstance(data, list):
         out = {}
         for n, row in enumerate(data, 1):
-            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"].strip():
                 raise ValueError(f"{os.path.basename(path)}: entry {n} is a row without an id; "
                                  "give it an id or remove it before writing")
             if row["id"] in out:
