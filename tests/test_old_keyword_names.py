@@ -5,6 +5,7 @@ slusne, cache, zamek and kramerius7 are covered in test_common_english_names.py 
 from __future__ import annotations
 
 import importlib
+import inspect
 import json
 import sys
 from pathlib import Path
@@ -46,6 +47,14 @@ OLD_KWARGS = {
         "write_volume": {"kniha": "book", "jen_vypsat": "print_only"},
     },
 }
+
+
+@pytest.fixture(autouse=True)
+def _long_argv(monkeypatch):
+    """portafontium exits at import on a short argv, so give every test one that lets it load."""
+    monkeypatch.setattr(sys, "argv", ["adapter.py", "info"])
+
+
 WIRED = [(mod, func, old, new) for mod, funcs in OLD_KWARGS.items() for func, names in funcs.items()
          for old, new in names.items()]
 
@@ -54,6 +63,8 @@ WIRED = [(mod, func, old, new) for mod, funcs in OLD_KWARGS.items() for func, na
 def test_every_old_keyword_maps_to_its_english_name(mod, func, old, new):
     """Passing both names is refused before the function body runs, which proves the mapping without network."""
     fn = getattr(importlib.import_module(mod), func)
+    assert old not in inspect.signature(fn.__wrapped__).parameters
+    assert new in inspect.signature(fn.__wrapped__).parameters
     with pytest.raises(TypeError, match=f"got both {old}= and {new}="), \
             pytest.warns(DeprecationWarning, match=rf"{mod}\.{func}\({old}=\) is deprecated, use {new}="):
         fn(**{old: None, new: None})

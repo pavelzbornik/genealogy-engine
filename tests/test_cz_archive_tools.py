@@ -35,7 +35,7 @@ def portafontium(monkeypatch):
     m = importlib.import_module("portafontium")
     scans = [1, 2, 3]
     monkeypatch.setattr(m, "info", lambda book: (book, {"Signatura": "1", "Typ": "N"}, scans, None))
-    m.scans = scans
+    monkeypatch.setattr(m, "scans", scans, raising=False)
     return m
 
 
