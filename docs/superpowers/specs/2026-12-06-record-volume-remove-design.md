@@ -2,7 +2,7 @@
 
 Users create records with `engine record apply` and volumes with `engine registry upsert volumes`, but the engine has no way to remove either. The family-sources spec (`2026-12-05-family-sources-and-handoff-design.md`, Lifecycle) left this as a follow-up. This change adds `engine record remove <id>` and `engine registry remove volumes <id>`.
 
-Git is the undo for both: every removal rewrites tracked files, so `git restore` or `git revert` brings a record back.
+Git is the undo for both, but only for what was committed: `git restore` or `git revert` brings back a record whose shard was committed. A record applied and removed in the same session is gone, so run `--dry-run` first.
 
 ## What points at a record
 
@@ -15,7 +15,7 @@ Git is the undo for both: every removal rewrites tracked files, so `git restore`
 | Exception | `record_id` in `data/exceptions.json` | blocks | Exceptions with this `record_id` are removed. |
 | Research log | `record_ids` in `data/log/*.jsonl` | never blocks | Old entries stay as they are (the log is append-only). |
 | Stories and person notes | links to `/<record_prefix>/<id>` | never blocks | Listed as warnings. `audit --section links` reports them too. |
-| Scans | `zdroje/<id>.jpg`, `vyrezy/<id>.jpg` | deleted | deleted |
+| Scans | `zdroje/<id>.jpg`, `vyrezy/<id>.jpg` | deleted if committed | deleted if committed |
 
 `person_records` is derived in SQLite from evidence and links, so it follows the canonical files on the next sync and needs no handling of its own.
 
@@ -25,7 +25,7 @@ Git is the undo for both: every removal rewrites tracked files, so `git restore`
 2. Collect the referrers in the table. If any blocking referrer exists and `--cascade` is not set, exit 2 and print each one by kind and id, for example `event ev_123 cites it (its only evidence)`, followed by `Rerun with --cascade to remove or detach them (add --dry-run to see the plan first).` Nothing is written.
 3. Build the changed files in memory and run `check_changes` (the reasoner dry run that `person correct-event` uses). A new hard violation stops the removal and writes nothing.
 4. Write the changes under `workspace_lock`: the record leaves its volume shard, and the cascade edits land in their shards. A shard left empty (`{}`) is deleted rather than kept as an empty file. Shards stay sorted JSON, so the Git diff shows only the removed keys.
-5. Delete `zdroje/<id>.jpg` and `vyrezy/<id>.jpg` unless `--keep-media` is set. Media are named by record id, so a leftover scan would attach itself to a later record that reuses the id.
+5. Delete `zdroje/<id>.jpg` and `vyrezy/<id>.jpg` unless `--keep-media` is set. Media are named by record id, so a leftover scan would attach itself to a later record that reuses the id. A scan is deleted only when Git tracks it and its committed copy matches (`git ls-files --error-unmatch`, `git diff --quiet HEAD`). Any other scan, including every scan in a workspace that is not a Git repository, stays and gets a warning, because nothing could restore it. The log entry is appended before the scans are deleted, and a scan that fails to delete becomes a warning.
 6. Append one entry to the research log (`data/log/<YYYY-MM>.jsonl`): `kind: "removal"`, `record_ids: [<id>]`, `volume_id`, and `text: "Removed record <id>."` followed by `--reason` when given. The record's title and text never go into the log, because a family record's text is private.
 7. Sync (with the reasoner, as `correct-event` does) and print JSON: `id`, `volume_id`, `removed_events`, `detached_events`, `removed_relationships`, `detached_relationships`, `removed_links`, `cleared_name_variants`, `removed_exceptions`, `deleted_media`, `log_id`, `orphaned_persons` (people left with no events and no relationships; they are listed, never deleted) and `warnings`.
 
@@ -57,7 +57,7 @@ Sync already reloads a changed file by deleting every row whose `source_file` is
 
 | Thing | Create | View | Edit | Remove | Notes |
 |---|---|---|---|---|---|
-| Record | `record apply` | `report record` | `record apply` again, `record boxes`, `record media` | `record remove` (this change) | Blocks while events, relationships, links, name variants or exceptions point at it; `--cascade` removes or detaches them. Persons are never deleted. Undo is Git. |
+| Record | `record apply` | `report record` | `record apply` again, `record boxes`, `record media` | `record remove` (this change) | Blocks while events, relationships, links, name variants or exceptions point at it; `--cascade` removes or detaches them. Persons are never deleted. Undo is Git, for what was committed. |
 | Volume | `registry upsert volumes` | `report volume` | `registry upsert volumes` again | `registry remove volumes` (this change) | Blocks while it has records, events or place jurisdictions. No cascade. |
 | Event | `record apply` | `report person` | `person correct-event` | only through `record remove --cascade` | A standalone `event remove` is out of scope. |
 | Person | `record apply` (`new_persons`) | `report person` | `person ...` commands | `person merge` only | Not changed here. `record remove` lists people it leaves without events. |
@@ -79,7 +79,7 @@ Sync already reloads a changed file by deleting every row whose `source_file` is
 - `record remove` on a record that nothing cites removes it from its shard, deletes both scans, appends a `removal` log entry and, after sync, leaves no row for it in `records`, `private_record_texts` or `search_fts` (test, including a private family record whose text was in `private_record_texts`).
 - `record remove` on a cited record exits 2, names every referrer kind from the table, and leaves all files byte-identical (test).
 - `record remove --cascade` removes a sole-evidence event, detaches a record from a multi-evidence event, removes its legacy link and exception, clears the name variant's `record_id`, and reports a person left without events in `orphaned_persons` (test).
-- `--dry-run` prints the plan and changes no file; `--keep-media` keeps both scans (tests).
+- `--dry-run` prints the plan and changes no file; `--keep-media` keeps both scans; a scan that is not committed stays, with a warning (tests).
 - Removing the last record of a volume deletes the empty shard file (test).
 - `registry remove volumes` blocks on a volume with a record, an event or a jurisdiction and names them; on an empty volume it removes the entry and appends a log entry (tests).
 - Old log entries are byte-identical after any removal (test).

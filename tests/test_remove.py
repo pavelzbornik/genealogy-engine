@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 
 import pytest
@@ -90,7 +91,17 @@ def _cited_workspace(tmp_path):
         with open(os.path.join(store.root, folder, FAM + ".jpg"), "wb") as f:
             f.write(b"jpg")
     sync_db(store.root, db_path=db_path)
+    _git_commit(store.root)
     return store
+
+
+def _git_commit(root):
+    """Commit the workspace so its scans count as recoverable from Git history."""
+    git = ["git", "-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com"]
+    if not os.path.isdir(os.path.join(root, ".git")):
+        subprocess.run(git + ["init", "-q"], check=True)
+    subprocess.run(git + ["add", "-A"], check=True)
+    subprocess.run(git + ["commit", "-q", "-m", "snapshot"], check=True)
 
 
 def _snapshot(root):
@@ -147,6 +158,7 @@ def test_remove_uncited_private_record_clears_db_and_media(tmp_path):
         with open(os.path.join(store.root, folder, FAM + ".jpg"), "wb") as f:
             f.write(b"jpg")
     sync_db(store.root, db_path=db_path)
+    _git_commit(store.root)
     con = connect_db(db_path, read_only=True)
     try:
         assert con.execute("SELECT COUNT(*) FROM private_record_texts WHERE record_id=?", (FAM,)).fetchone()[0] == 1
@@ -365,3 +377,39 @@ def test_cli_registry_remove_volume(tmp_path, capsys):
     capsys.readouterr()
     assert main(["--root", store.root, "registry", "remove", "volumes", "vol_family_paul"]) == 0
     assert '"log_id"' in capsys.readouterr().out
+
+
+def test_uncommitted_scans_are_kept(tmp_path):
+    store = _cited_workspace(tmp_path)
+    with open(os.path.join(store.root, "zdroje", FAM + ".jpg"), "wb") as f:
+        f.write(b"new scan, not committed")
+    res = remove_record(store.root, FAM, cascade=True, db_path=_db(store))
+    assert res["deleted_media"] == ["vyrezy/" + FAM + ".jpg"]
+    assert os.path.isfile(os.path.join(store.root, "zdroje", FAM + ".jpg"))
+    assert not os.path.exists(os.path.join(store.root, "vyrezy", FAM + ".jpg"))
+    assert any("zdroje/" + FAM + ".jpg" in w and "not committed" in w for w in res["warnings"])
+
+
+def test_scans_outside_git_are_kept(tmp_path):
+    store = _base(tmp_path)
+    store.upsert_sharded_dict(store.record_shard_path("vol_family_paul"), {FAM: {
+        "id": FAM, "volume_id": "vol_family_paul", "kind": "interview", "title": "Interview"}})
+    os.makedirs(os.path.join(store.root, "zdroje"), exist_ok=True)
+    with open(os.path.join(store.root, "zdroje", FAM + ".jpg"), "wb") as f:
+        f.write(b"jpg")
+    res = remove_record(store.root, FAM, db_path=_db(store))
+    assert res["deleted_media"] == []
+    assert os.path.isfile(os.path.join(store.root, "zdroje", FAM + ".jpg"))
+    assert any("not committed" in w for w in res["warnings"])
+
+
+def test_cascade_detaches_relationship_with_other_evidence(tmp_path):
+    store = _cited_workspace(tmp_path)
+    path = store.relationship_shard_path("rel_p2_p1")
+    rels = read_json(path, {})
+    rels["rel_p2_p1"]["evidence"].append({"record_id": PARISH, "confidence": "doc"})
+    write_json_atomic(path, rels)
+    res = remove_record(store.root, FAM, cascade=True, db_path=_db(store))
+    assert res["removed_relationships"] == [] and res["detached_relationships"] == ["rel_p2_p1"]
+    assert [e["record_id"] for e in _all_relationships(store)["rel_p2_p1"]["evidence"]] == [PARISH]
+    assert res["orphaned_persons"] == []

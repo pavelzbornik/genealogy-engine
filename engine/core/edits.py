@@ -3,6 +3,7 @@ import datetime
 import glob
 import os
 import re
+import subprocess
 
 from .db import sync_db
 from .ontology import load_ontology
@@ -292,6 +293,17 @@ def _append_removal_log(store, text, volume_id, record_ids=None):
     return row["id"]
 
 
+def _committed(root, rel):
+    """True when Git tracks the file and its committed copy matches, so deleting it can be undone."""
+    try:
+        for args in (["ls-files", "--error-unmatch", "--", rel], ["diff", "--quiet", "HEAD", "--", rel]):
+            if subprocess.run(["git", "-C", root] + args, capture_output=True).returncode != 0:
+                return False
+    except OSError:
+        return False
+    return True
+
+
 def _removal_text(kind, entity_id, reason):
     reason = (reason or "").strip()
     return f"Removed {kind} {entity_id}." + (f" {reason}" if reason else "")
@@ -409,17 +421,28 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
 
         media = [f"{folder}/{record_id}.jpg" for folder in ("zdroje", "vyrezy")
                  if os.path.isfile(os.path.join(store.root, folder, record_id + ".jpg"))]
-        res["deleted_media"] = [] if keep_media else media
+        res["deleted_media"] = []
+        for rel in ([] if keep_media else media):
+            if _committed(store.root, rel):
+                res["deleted_media"].append(rel)
+            else:
+                # Git cannot bring back a scan that was never committed, so it stays.
+                warnings.append(f"{rel} kept: it is not committed to Git, so deleting it could not be undone. "
+                                "Delete it by hand if it is not needed, before another record reuses the id.")
 
         check_changes(root, changes, db_path=db_path)
         if dry_run:
             return dict(res, dry_run=True, log_id=None)
 
         _write_changes(store, changes)
-        for rel in res["deleted_media"]:
-            os.remove(os.path.join(store.root, *rel.split("/")))
         res["log_id"] = _append_removal_log(store, _removal_text("record", record_id, reason), volume_id,
                                             record_ids=[record_id])
+        for rel in list(res["deleted_media"]):
+            try:
+                os.remove(os.path.join(store.root, *rel.split("/")))
+            except OSError as exc:
+                res["deleted_media"].remove(rel)
+                warnings.append(f"{rel} could not be deleted: {exc}")
         return dict(res, **_sync_result(root, db_path, reasoner=True))
 
 
