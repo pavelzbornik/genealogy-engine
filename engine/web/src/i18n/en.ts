@@ -92,6 +92,8 @@ export const en: Dictionary = {
     living: 'living',
     pedigreeCollapse: 'Pedigree collapse: Kekulé numbers',
     factsHeading: 'Events & Biography',
+    linkedEventsHeading: 'Named in other records',
+    linkedEventsOf: 'of',
     timelineHeading: 'Timeline',
     housesHeading: 'Houses & Addresses',
     familyHeading: 'Family',

@@ -4,6 +4,7 @@
  */
 import { withDb, getProjectConfig } from './db.ts';
 import { getDictionary } from '../i18n/index.ts';
+import { OWN_ROLES, PRESENT_ROLES, sqlRoleList } from './roles.ts';
 
 function parseJson<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== 'string' || !raw) return fallback;
@@ -101,6 +102,7 @@ export function getFamilyMapPayload(compact = false, dbPath?: string) {
       FROM event_participants ep
       JOIN events e ON e.id = ep.event_id
       WHERE e.place_id IS NOT NULL AND e.status <> 'superseded'
+        AND ep.role IN (${sqlRoleList(OWN_ROLES)}, ${sqlRoleList(PRESENT_ROLES)})
     `).all() as Array<{ person_id: string; place_id: string; year: number | null }>;
 
     // Group direct ancestors by (place_id, line_k)

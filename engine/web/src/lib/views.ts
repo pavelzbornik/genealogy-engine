@@ -8,6 +8,7 @@ import { withDb, getProjectConfig, foldAscii, resolveMediaRoot } from './db.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
 import { getRoutes } from '../i18n/routes.ts';
+import { MARRIAGE_ROLES, sqlRoleList } from './roles.ts';
 
 function parseJson<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== 'string' || !raw) return fallback;
@@ -1018,6 +1019,7 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
       JOIN events e ON e.id = ep.event_id
       LEFT JOIN places pl ON pl.id = e.place_id
       WHERE ep.person_id IN (${phP}) AND e.kind = 'marriage' AND e.status <> 'superseded'
+        AND ep.role IN (${sqlRoleList(MARRIAGE_ROLES)})
       ORDER BY COALESCE(e.year, 9999)
     `).all(...parentIds) as Array<Record<string, any>>;
 
