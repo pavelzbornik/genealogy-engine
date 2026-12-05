@@ -14,7 +14,7 @@ Git is the undo for both, but only for what was committed: `git restore` or `git
 | Name variant | `name_variants[].record_id` in `data/persons/*` | blocks | `record_id` is dropped from the variant. The name stays. |
 | Exception | `record_id` in `data/exceptions.json` | blocks | Exceptions with this `record_id` are removed. |
 | Exception on a removed event | `entity_ids` in `data/exceptions.json` naming an event that `--cascade` removes | blocks | The exception is removed, since its event is gone. Exceptions on detached events stay. |
-| Branch | `extra.record_ids` in `data/branches.json` | blocks | The id is removed from `extra.record_ids`. The branch stays. |
+| Branch | `extra.record_ids` in `data/branches.json` | blocks | The id is removed from `extra.record_ids`. The branch stays, and removing its last id leaves `record_ids: []`, so the branch page falls back to the records of its members. |
 | Research log | `record_ids` in `data/log/*.jsonl` | never blocks | Old entries stay as they are (the log is append-only). |
 | Stories and person notes | links to `/<record_prefix>/<id>` | never blocks | Listed as warnings. `audit --section links` reports them too. |
 | Scans | `zdroje/<id>.jpg`, `vyrezy/<id>.jpg` | deleted if committed | deleted if committed |
