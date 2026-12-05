@@ -2,21 +2,22 @@
 """Parish registers of SOA Plzeň on the Porta fontium portal (portafontium.eu) without a browser.
 
 Usage (from the project root `python3 -I tools/portafontium.py ...`, on Windows `python -I -X utf8 tools/portafontium.py ...`):
-  portafontium.py fara <parish>              -> books of a parish: book | places | years and types (* N, oo O, + Z, i index) | description
+  portafontium.py parish <parish>            -> books of a parish: book | places | years and types (* N, oo O, + Z, i index) | description
                                                 <parish> = the part of the Roman Catholic parish's URL, e.g. "dolni-bela"
                                                 (https://www.portafontium.eu/contents/register/soap-pn/cirkev-rimskokatolicka/dolni-bela);
-  portafontium.py obec <place>               -> books with the place in their description, grouped by parish (historical
+  portafontium.py place <place>              -> books with the place in their description, grouped by parish (historical
                                                 place names too; drop same-named places of other parishes by the places column)
   portafontium.py info <book>                -> book description (shelf mark, type, cover text...) and scan count
                                                 <book> = the part of the book's URL, e.g. "dolni-bela-17"
-  portafontium.py snimek <book> <scan> <output.jpg> [nahled] [x0,y0,x1,y1]
-                                             -> the scan at full resolution (IIIF, one request); "nahled" = 1/4;
+  portafontium.py scan <book> <scan> <output.jpg> [preview] [x0,y0,x1,y1]
+                                             -> the scan at full resolution (IIIF, one request); "preview" = 1/4;
                                                 x0,y0,x1,y1 = only a crop (fractions 0..1)
   portafontium.py link <book> <scan>         -> permanent link to the scan (the "odkaz" field in zaznamy.json)
-  portafontium.py svazek <book> [vypis]      -> writes the volume to data/svazky.json (key pf_<book>);
-                                                "vypis" only prints the entry
+  portafontium.py volume <book> [print]      -> writes the volume to data/svazky.json (key pf_<book>);
+                                                "print" only prints the entry
 Scan = the position of the thumbnail in the portal's viewer (1, 2, 3...). Book pages are cached in pracovni/.cache_pf/.
 Go easy on the server: download only the scans you read.
+The Czech aliases fara, obec, snimek, svazek, nahled and vypis still work for one release.
 """
 import html, http.client, json, os, re, ssl, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
 if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # show help instead of crashing
@@ -28,12 +29,12 @@ for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows even without -X 
         _s.reconfigure(encoding="utf-8", errors="replace")
 
 BASE = "https://www.portafontium.eu"
-ARCHIV = "soap-pn"
+ARCHIVE = "soap-pn"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENGINE_ROOT = None
 CACHE = os.path.join(ROOT, "pracovni", ".cache_pf")
 UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}   # without a browser User-Agent the portal returns 403
-PAUZA = 0.5   # s before each request, to go easy on the server even when called in a loop
+PAUSE_S = 0.5   # s before each request, to go easy on the server even when called in a loop
 
 # The portal's server sends only its own certificate without the intermediate (browsers and curl look it up, Python
 # does not, hence CERTIFICATE_VERIFY_FAILED). We add the intermediate GEANT TLS RSA 1 (issued by HARICA TLS RSA Root CA
@@ -86,7 +87,7 @@ def get(url, binary=False):
     err = None
     wait = 0
     for attempt in range(4):
-        time.sleep(wait or PAUZA)
+        time.sleep(wait or PAUSE_S)
         wait = 2 * (attempt + 1)
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120, context=SSL_CTX) as r:
@@ -112,21 +113,21 @@ def text(s):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s)).replace("\xa0", " ")).strip()
 
 
-def kniha_page(kniha):
-    kniha = kniha.strip("/").split("/")[-1]
+def book_page(book):
+    book = book.strip("/").split("/")[-1]
     os.makedirs(CACHE, exist_ok=True)
-    path = os.path.join(CACHE, kniha + ".html")
+    path = os.path.join(CACHE, book + ".html")
     if os.path.exists(path):
-        return kniha, open(path, encoding="utf-8").read()
-    page = get(f"/register/{ARCHIV}/{kniha}")
+        return book, open(path, encoding="utf-8").read()
+    page = get(f"/register/{ARCHIVE}/{book}")
     if "data-iip-path" in page:   # cache only a real book page with scans
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(page)
-    return kniha, page
+    return book, page
 
 
-def info(kniha):
-    kniha, page = kniha_page(kniha)
+def info(book):
+    book, page = book_page(book)
     fields = {}
     for m in re.finditer(r'<div class="field-label">(.*?)</div>\s*<div class="field-items">(.*?)</div>\s*</div>', page, re.S):
         lab, val = text(m.group(1)).rstrip(":"), text(m.group(2))
@@ -135,42 +136,42 @@ def info(kniha):
     scans = re.findall(r'data-iip-path="([^"]+)"', page)
     # a link belongs to the scan whose thumbnail it wraps (<a href="/iipimage/..."><img data-iip-path="...">), not by order,
     # or another link on the page would shift the pairing and the citation would point to the neighbouring scan
-    pary = dict((s, a) for a, s in re.findall(
+    pairs = dict((s, a) for a, s in re.findall(
         r'<a\s[^>]*?href="(/iipimage/\d+/[^"]+)"[^>]*>\s*<img\s[^>]*?data-iip-path="([^"]+)"', page))
-    links = [pary.get(s, "") for s in scans]
-    return kniha, fields, scans, links
+    links = [pairs.get(s, "") for s in scans]
+    return book, fields, scans, links
 
 
-def scan(kniha, n):
-    kniha, fields, scans, links = info(kniha)
+def scan(book, n):
+    book, fields, scans, links = info(book)
     if not str(n).isdigit():
         sys.exit(f"the scan number must be a whole number from 1 (got \"{n}\")")
     n = int(n)
     if not 1 <= n <= len(scans):
-        sys.exit(f"{kniha}: scan {n} does not exist (the book has {len(scans)} scans)")
+        sys.exit(f"{book}: scan {n} does not exist (the book has {len(scans)} scans)")
     path, link = scans[n - 1], links[n - 1]
     stem = os.path.splitext(os.path.basename(path))[0]
     if not link or link.rsplit("/", 1)[-1] != stem:   # the link must carry the same file name as the scan
-        sys.exit(f"{kniha}: could not find the link for scan {n} ({stem}). The portal has probably changed the page. "
+        sys.exit(f"{book}: could not find the link for scan {n} ({stem}). The portal has probably changed the page. "
                  "Do not cite the link; report it (poznamky_pro_skill.md).")
-    return kniha, fields, path, link
+    return book, fields, path, link
 
 
-def snimek(kniha, n, out, nahled=False, crop=None):
-    kniha, _, path, link = scan(kniha, n)
+def fetch_scan(book, n, out, preview=False, crop=None):
+    book, _, path, link = scan(book, n)
     if crop:
         x0, y0, x1, y1 = crop
         if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1):
             sys.exit("crop x0,y0,x1,y1 must be fractions 0-1 with x0 < x1, y0 < y1")
     iiif = f"/fcgi-bin/iipsrv.fcgi?IIIF={urllib.parse.quote(path)}"
     # after the first download the whole scan sits in the shared cache (the brake in slusne.py, tools/cache.py); crop and preview come from it
-    ulozeny = cache.find_url(BASE + iiif + "/full/full/0/default.jpg") if (crop or nahled) else None
-    if ulozeny and cache.derive(ulozeny, out, crop, 4 if nahled else 1):
-        print("from the cache, no download:", ulozeny)
+    cached = cache.find_url(BASE + iiif + "/full/full/0/default.jpg") if (crop or preview) else None
+    if cached and cache.derive(cached, out, crop, 4 if preview else 1):
+        print("from the cache, no download:", cached)
     else:
         region = "full" if not crop else "pct:" + ",".join(
             f"{v * 100:.3f}" for v in (crop[0], crop[1], crop[2] - crop[0], crop[3] - crop[1]))
-        data = get(f"{iiif}/{region}/{'pct:25' if nahled else 'full'}/0/default.jpg", binary=True)
+        data = get(f"{iiif}/{region}/{'pct:25' if preview else 'full'}/0/default.jpg", binary=True)
         if not data.startswith(b"\xff\xd8"):
             sys.exit("Porta fontium did not return a JPEG image (try again later)")
         os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
@@ -179,11 +180,11 @@ def snimek(kniha, n, out, nahled=False, crop=None):
     print(out, f"{os.path.getsize(out) // 1024} kB", "link:", BASE + link)
 
 
-def fara(slug):
+def parish_books(slug):
     slug = slug.strip("/").split("/")[-1]
     # "Mýto" → "myto", "Dolní Bělá" → "dolni-bela" (the parish URL on the portal has no diacritics)
     slug = unicodedata.normalize("NFKD", slug).encode("ascii", "ignore").decode().lower().replace(" ", "-")
-    url = f"/contents/register/{ARCHIV}/cirkev-rimskokatolicka/{slug}"
+    url = f"/contents/register/{ARCHIVE}/cirkev-rimskokatolicka/{slug}"
     out, n = [], 0
     while True:   # the book list shows 40 per page
         page = get(url + (f"?page={n}" if n else ""))
@@ -198,9 +199,9 @@ def fara(slug):
             return out
 
 
-def obec(nazev):
+def place_books(name):
     """Books whose description names the place (historical and similar names too), via the portal's register search by place."""
-    url = "/searching/register?search_api_views_fulltext_1=" + urllib.parse.quote(nazev.strip())
+    url = "/searching/register?search_api_views_fulltext_1=" + urllib.parse.quote(name.strip())
     out, n = [], 0
     while True:   # results come 40 per page
         page = get(url + (f"&page={n}" if n else ""))
@@ -215,50 +216,67 @@ def obec(nazev):
             return out
 
 
-def _rok(s):
+def _year(s):
     m = re.search(r"\d{4}", s)
     return int(m.group()) if m else 9999
 
 
-def vypis_obec(knihy):
+def print_by_parish(books):
     """Books grouped by parish (or office), parishes and books sorted by first year, so a place moving between parishes shows."""
-    skupiny = {}
-    for k, c in knihy:   # c = archive | book title | places | years and types | description
-        nazev = re.sub(r"\s+\S*\d+\w*$", "", c[1]) if len(c) > 1 else k
-        skupiny.setdefault((nazev, re.sub(r"-\d+\w*$", "", k)), []).append((k, c[2:]))
-    for (nazev, slug), kn in sorted(skupiny.items(), key=lambda g: min(_rok(" ".join(c)) for _, c in g[1])):
-        print(f"{nazev} (parish {slug})")
-        for k, c in sorted(kn, key=lambda x: _rok(x[1][1] if len(x[1]) > 1 else "")):
-            print(" ", k, "|", " | ".join(zkrat(x, 160) for x in c))
+    groups = {}
+    for k, c in books:   # c = archive | book title | places | years and types | description
+        name = re.sub(r"\s+\S*\d+\w*$", "", c[1]) if len(c) > 1 else k
+        groups.setdefault((name, re.sub(r"-\d+\w*$", "", k)), []).append((k, c[2:]))
+    for (name, slug), group_books in sorted(groups.items(), key=lambda g: min(_year(" ".join(c)) for _, c in g[1])):
+        print(f"{name} (parish {slug})")
+        for k, c in sorted(group_books, key=lambda x: _year(x[1][1] if len(x[1]) > 1 else "")):
+            print(" ", k, "|", " | ".join(shorten(x, 160) for x in c))
         print()
     print("Note: the portal also matches historical and similar names. Use the places column to drop same-named places of other parishes.\n"
           "A place could belong to different parishes in different years (see the years); district office books are civil registers.")
 
 
-def zkrat(s, n=300):
+def shorten(s, n=300):
     return s if len(s) <= n else s[:n].rsplit(" ", 1)[0] + " …"
 
 
-def svazek(kniha, jen_vypsat=False):
-    kniha, fields, scans, _ = info(kniha)
-    sig = fields.get("Signatura", kniha)
-    popis = "; ".join(x for x in (fields.get("Místo", ""), fields.get("Text desky", "")) if x)
-    klic = f"pf_{kniha}"
-    zaznam = {"archiv": "SOA Plzeň – Sbírka matrik západních Čech", "portal": "Porta fontium",
-              "svazek": f"{sig}, {fields.get('Typ', '')}".strip(", "), "popis": popis[:300],
-              "snimku": len(scans), "url": f"{BASE}/register/{ARCHIV}/{kniha}"}
-    if jen_vypsat:
-        print(klic, json.dumps(zaznam, ensure_ascii=False, indent=1))
+def write_volume(book, print_only=False):
+    book, fields, scans, _ = info(book)
+    sig = fields.get("Signatura", book)
+    description = "; ".join(x for x in (fields.get("Místo", ""), fields.get("Text desky", "")) if x)
+    volume_key = f"pf_{book}"
+    record = {"archiv": "SOA Plzeň – Sbírka matrik západních Čech", "portal": "Porta fontium",
+              "svazek": f"{sig}, {fields.get('Typ', '')}".strip(", "), "popis": description[:300],
+              "snimku": len(scans), "url": f"{BASE}/register/{ARCHIVE}/{book}"}
+    if print_only:
+        print(volume_key, json.dumps(record, ensure_ascii=False, indent=1))
         return
     if ENGINE_ROOT or (os.path.isfile(os.path.join(ROOT, 'project.json')) and
                        not os.path.exists(os.path.join(ROOT, 'data', 'osoby.py'))):
         sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         from engine.core.ref_data import upsert_volume_engine
-        upsert_volume_engine(ENGINE_ROOT or ROOT, klic, zaznam)
+        upsert_volume_engine(ENGINE_ROOT or ROOT, volume_key, record)
     else:
         import zapis
-        zapis.zapis("svazky", klic, zaznam, sloucit=True)
-    print(klic, "->", zaznam["svazek"])
+        zapis.zapis("svazky", volume_key, record, sloucit=True)
+    print(volume_key, "->", record["svazek"])
+
+
+_CLI_ALIASES = {"fara": "parish", "obec": "place", "snimek": "scan", "svazek": "volume"}
+_DEPRECATED = {
+    "ARCHIV": "ARCHIVE", "PAUZA": "PAUSE_S", "kniha_page": "book_page", "snimek": "fetch_scan", "fara": "parish_books",
+    "obec": "place_books", "vypis_obec": "print_by_parish", "zkrat": "shorten", "svazek": "write_volume",
+}
+
+
+def __getattr__(name):
+    """Old Czech names still resolve, with a DeprecationWarning, so open PRs and workspace scripts keep working."""
+    new = _DEPRECATED.get(name)
+    if new is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import warnings
+    warnings.warn(f"portafontium.{name} is deprecated, use portafontium.{new}", DeprecationWarning, stacklevel=2)
+    return globals()[new]
 
 
 if __name__ == "__main__":
@@ -269,26 +287,27 @@ if __name__ == "__main__":
         del a[pos:pos + 2]
     if not a:
         sys.exit(__doc__)
-    if a[0] == "fara" and len(a) > 1:
-        knihy = fara(a[1])
-        if not knihy:
+    a = [_CLI_ALIASES.get(a[0], a[0])] + a[1:]
+    if a[0] == "parish" and len(a) > 1:
+        books = parish_books(a[1])
+        if not books:
             sys.exit(f"Parish \"{a[1]}\" not found or has no books. Check the URL part (e.g. dolni-bela). "
                      f"Same-named parishes carry a district suffix (plana-ps, radnice-ro); "
-                     f"portafontium.py obec \"{a[1]}\" shows the right one.")
-        for k, c in knihy:
-            print(k, "|", " | ".join(zkrat(x) for x in c[1:]))
-    elif a[0] == "obec" and len(a) > 1:
-        knihy = obec(" ".join(a[1:]))
-        if not knihy:
+                     f"portafontium.py place \"{a[1]}\" shows the right one.")
+        for k, c in books:
+            print(k, "|", " | ".join(shorten(x) for x in c[1:]))
+    elif a[0] == "place" and len(a) > 1:
+        books = place_books(" ".join(a[1:]))
+        if not books:
             sys.exit(f"Place \"{' '.join(a[1:])}\" not found in book descriptions. Try another form of the name (Stajanovice vs. "
                      "Stojanovice, the German name) or a neighbouring place.")
-        vypis_obec(knihy)
+        print_by_parish(books)
     elif a[0] == "info" and len(a) > 1:
         k, f, s, _ = info(a[1])
         for lab, val in f.items():
             print(f"{lab}: {val}")
         print("scans:", len(s))
-    elif a[0] == "snimek" and len(a) > 3:
+    elif a[0] == "scan" and len(a) > 3:
         rest = a[4:]
         crop = None
         for x in rest:
@@ -299,10 +318,10 @@ if __name__ == "__main__":
                     crop = ()
                 if len(crop) != 4:   # a bad crop must not silently download the whole page
                     sys.exit(f"give crop \"{x}\" as four numbers x0,y0,x1,y1 (fractions 0-1)")
-        snimek(a[1], a[2], a[3], "nahled" in rest, crop)
+        fetch_scan(a[1], a[2], a[3], "preview" in rest or "nahled" in rest, crop)
     elif a[0] == "link" and len(a) > 2:
         print(BASE + scan(a[1], a[2])[3])
-    elif a[0] == "svazek" and len(a) > 1:
-        svazek(a[1], jen_vypsat="vypis" in a[2:])
+    elif a[0] == "volume" and len(a) > 1:
+        write_volume(a[1], print_only="print" in a[2:] or "vypis" in a[2:])
     else:
         sys.exit(__doc__)
