@@ -78,6 +78,11 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   ]}
   ```
   The other ops are `person correct-event` (`person_id`, `event_id`, `changes`) and `registry upsert` (`kind`, `id`, `entry`). Paths are relative to the workspace root, and `bundle`, `entry` and `changes` take a path or an inline object. The report gives each step's status; when a step fails in the rehearsal, nothing is written. If a step still fails on the real run (another process changed the workspace in between), the steps before it stay written and the report names them; fix the cause and rerun only the remaining steps.
+- Change one existing event without re-applying its record bundle (a bundle replaces the whole record, and `record apply` refuses one that would erase the stored title, summary or transcription):
+  ```bash
+  python -I -X utf8 -m engine person correct-event <person_id> <event_id> pracovni/changes.json
+  ```
+  `changes.json` takes any of `date`, `place_id`, `status` (`accepted`, `disputed`, `superseded`), `conflict_note` and `detail`. `null` removes a note, for example `{"status": "disputed", "conflict_note": "The 1819 death gives the mother as Marie Fabre."}`.
 - Merge duplicate persons safely:
   ```bash
   python -I -X utf8 -m engine person merge <keep_id> <drop_id> --reason "..."

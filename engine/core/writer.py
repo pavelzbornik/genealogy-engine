@@ -6,6 +6,7 @@ and 3-tier ontology validation (hard blocks accepted, soft requires exception, i
 from __future__ import annotations
 
 import datetime
+import glob
 import json
 import os
 import re
@@ -26,6 +27,10 @@ from .storage import (
     workspace_lock,
     write_json_atomic,
 )
+
+
+# Record fields a bundle may not silently erase when it re-applies an existing record.
+PROTECTED_RECORD_FIELDS = ("title", "summary", "transcription", "url", "scan")
 
 
 class ValidationError(Exception):
@@ -81,7 +86,10 @@ def validate_record_bundle(
 
     rec = bundle.get("record")
     if not isinstance(rec, dict) or not rec.get("id"):
-        errors.append({"severity": "hard", "code": "missing_record", "message": "Bundle must include record.id"})
+        errors.append({"severity": "hard", "code": "missing_record",
+                       "message": "Bundle must include record.id. A bundle writes a whole record. To change the date, "
+                                  "place, status, conflict_note or detail of one existing event, use "
+                                  "`person correct-event <person_id> <event_id> changes.json` instead."})
         raise ValidationError(errors)
 
     rec_id = rec["id"]
@@ -98,6 +106,18 @@ def validate_record_bundle(
     }
     for ex in bundle.get("exceptions") or []:
         exc_index[(ex["rule_id"], tuple(sorted(ex.get("entity_ids") or [])))] = ex.get("id", "bundle_exc")
+
+    stored = {}
+    for path in glob.glob(os.path.join(store.data_dir, "records", "*.json")):
+        stored = (read_json(path, {}) or {}).get(rec_id) or {}
+        if stored:
+            break
+    dropped = [k for k in PROTECTED_RECORD_FIELDS if stored.get(k) and not rec.get(k)]
+    if dropped:
+        errors.append({"severity": "hard", "code": "record_fields_dropped",
+                       "message": f"Record {rec_id} already exists and this bundle would erase its {', '.join(dropped)}. "
+                                  "A bundle replaces the whole record: copy those fields from the stored record, or "
+                                  "change one event with `person correct-event <person_id> <event_id> changes.json`."})
 
     if not vol_id or vol_id not in volumes:
         errors.append({"severity": "hard", "code": "unknown_volume",
@@ -472,14 +492,27 @@ def append_search_log(root: str, entry: Dict[str, Any], db_path: Optional[str] =
             if outcome and outcome not in OUTCOMES:
                 raise ValueError('unknown research outcome')
             validate_coverage(row)
-            searched = any(p.get('role') == 'searched' for p in persons)
-            if (outcome or searched or entry.get('kind') == 'search') and (not outcome or not searched):
-                raise ValueError('search requires an outcome and a searched person')
             for person in persons:
                 if person.get('role') not in ('searched', 'mentioned') or person.get('how') not in ('id', 'name'):
-                    raise ValueError('invalid person role or match type')
+                    raise ValueError(f"person {person.get('id')!r} has role {person.get('role')!r} and how "
+                                     f"{person.get('how')!r}; role must be 'searched' or 'mentioned' and how "
+                                     "'id' or 'name'")
+            searched = any(p.get('role') == 'searched' for p in persons)
+            if (outcome or searched or entry.get('kind') == 'search') and (not outcome or not searched):
+                if not outcome:
+                    raise ValueError("a search needs an outcome: add --outcome with one of "
+                                     + ", ".join(sorted(OUTCOMES)) + ". A note that searched nobody needs neither.")
+                hint = str(persons[0].get('id')) if persons else '<person_id>'
+                listed = ", ".join(f"{p.get('id')} ({p.get('role')})" for p in persons)
+                raise ValueError(f"outcome {outcome!r} needs at least one person with role 'searched': add "
+                                 f"--person {hint}:searched, or give that person \"role\": \"searched\" in persons."
+                                 + (f" Listed now: {listed}." if listed else ""))
+            for person in persons:
                 if not con.execute('SELECT 1 FROM persons WHERE id=?', (person.get('id'),)).fetchone():
-                    raise ValueError('unknown person ID: ' + str(person.get('id')))
+                    pid = str(person.get('id'))
+                    hint = (" The text after ':' must be ':searched' or ':mentioned'."
+                            if ":" in pid else "")
+                    raise ValueError('unknown person ID: ' + pid + hint)
             if con.execute('SELECT 1 FROM search_log WHERE id=?', (row['id'],)).fetchone():
                 raise ValueError('log ID already exists: ' + str(row['id']))
             if row.get('same_attempt'):
