@@ -9,9 +9,10 @@ Canonical Git-friendly genealogy data engine with:
   - **SSR mode (`npm run build:ssr`)** for instant local preview (< 1 s sync after edits).
   - **Static SSG mode (`npm run build:static`)** with Pagefind search and Netlify Edge gate support.
   - Multi-locale i18n (`cs`, `fr`, `en`) + French Republican calendar (1792–1805).
-- **Pluggable regional adapters (`engine/adapters/{cz,fr}/`)**:
+- **Pluggable regional adapters (`engine/adapters/{cz,fr,it}/`)**:
   - Czech archives ontology & tools.
   - French adapters: IIIF Presentation 2.0/3.0 downloader (*Archives départementales*), *tables décennales* & 5-year census windows, *FranceArchives* / *Mémoire des hommes* + military conscription classes, *mairie* civil registry letter generator (*Code du patrimoine* art. L213-2), and safe offline Geneanet GEDCOM diff (zero scraping).
+  - Italian adapters: series and year coverage from the *Portale Archivi Nazionali* catalog (`it holdings`), Antenati IIIF manifests copied from the browser (`it iiif`), cached search of PDF finding aids (`it inventory`), and birth windows with Italian and Latin given-name search forms (`it window`).
 
 ## Quick start
 
@@ -51,4 +52,4 @@ Add the country codes your family needs to the existing `adapters` list in the f
 python -m engine --root ./my-family-tree skills sync
 ```
 
-The full guides appear under `.agents/skills/` with pointers under `.claude/skills/`. Austria, Germany, and Italy use these guides with the shared engine workflow. Archive-specific automated tools are available for the sources listed under the Czech and French adapters above.
+The full guides appear under `.agents/skills/` with pointers under `.claude/skills/`. Austria and Germany use these guides with the shared engine workflow. Archive-specific automated tools are available for the sources listed under the Czech, French and Italian adapters above.

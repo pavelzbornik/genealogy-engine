@@ -54,6 +54,7 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   python -I -X utf8 -m engine log add pracovni/attempt.json --person <ID>:searched --outcome limited
   ```
   Use `limited` when you could only check part of the source or could not access it. Use `not_found` when you searched the relevant pages or index.
+  Optionally list what the attempt covered in `coverage`: `[{"repository": …, "collection": …, "ref": …, "years": "1792-1899", "checked": "catalog|index|register", "access": "script|browser|on_request|blocked", "url": …}]`. With coverage present, `not_found` needs an `index` or `register` item. `log coverage [--access on_request] [--person <ID>]` lists the coverage recorded so far.
 - Register new volumes/places/addresses/documents:
   ```bash
   python -I -X utf8 -m engine registry upsert volumes|places|addresses|documents <id> pracovni/entry.json
