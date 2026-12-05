@@ -17,6 +17,7 @@ from engine.core import write_checks
 from engine.core.calendars import parse_date
 from engine.core.merge import merge_person
 from engine.core.storage import CanonicalStore, append_jsonl, read_json, read_jsonl, write_json_atomic
+from engine.core.db import default_db_path
 
 
 def command(root, *args):
@@ -62,7 +63,7 @@ def test_merge_and_dry_run(tmp_path):
     person = read_json(store.person_shard_path('keep'))['keep']
     assert 'drop' in person['legacy_ids']
     assert person['external_ids']['familysearch'] == 'ABCD-123'
-    db = sqlite3.connect(str(tmp_path / 'pracovni' / 'engine.sqlite'))
+    db = sqlite3.connect(default_db_path(str(tmp_path)))
     assert db.execute('SELECT person_id FROM person_legacy_ids WHERE legacy_id = ?', ('drop',)).fetchone() == ('keep',)
     db.close()
     assert read_json(store.event_shard_path(event))['e1']['participants'][0]['person_id'] == 'keep'
