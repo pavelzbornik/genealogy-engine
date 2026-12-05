@@ -18,6 +18,12 @@
       }
     }
   },
+  "_role_cues_note": "Regexes on accent-free lowercase record text. A match with no participant of that role on a complete record is an extraction gap (audit --section extraction).",
+  "role_cues": {
+    "godparent": ["\\bpatrin(?:us|i|o)\\b", "\\bmatrin(?:a|ae)\\b", "\\bsuscept(?:or|rix)\\b", "\\blevantibus\\b"],
+    "witness": ["\\btest(?:es|ibus)\\b", "\\bp(?:ra)?esentibus\\b"],
+    "officiant": ["\\bparoch(?:us|i)\\b", "\\bvicari(?:us|i)\\b", "\\bcooperator\\b"]
+  },
   "participant_roles": {
     "principal": {"must_be_alive": true, "min_age": 0},
     "groom": {"must_be_alive": true, "expected_sex": "M", "min_age_hard": 12, "min_age_soft": 16},

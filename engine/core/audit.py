@@ -14,7 +14,8 @@ from .ideas import in_lineage
 from .layout import find_media, folder_name, media_heads
 
 
-AUDIT_SECTIONS = ("graph", "duplicates", "godparents", "references", "media", "research", "content", "links")
+AUDIT_SECTIONS = ("graph", "duplicates", "godparents", "references", "media", "research", "content", "links",
+                  "extraction")
 
 _STATIC_WEB_ROUTES = {
     "/",
@@ -765,6 +766,39 @@ def _extract_internal_links(text: str) -> List[str]:
     return found
 
 
+def check_extraction(con) -> List[AuditFinding]:
+    """Records marked complete whose text names a godparent, witness or officiant that no event of theirs has."""
+    from .extraction import unextracted_roles
+    from .ontology import load_ontology
+
+    ont = load_ontology(_project_json(con).get("adapters") or ("cz", "fr"))
+    roles_by_record: Dict[str, Set[str]] = defaultdict(set)
+    for rid, role in con.execute(
+        "SELECT ee.record_id, ep.role FROM event_evidence ee JOIN event_participants ep ON ep.event_id = ee.event_id"
+    ):
+        roles_by_record[str(rid)].add(str(role))
+    findings: List[AuditFinding] = []
+    for rid, orig, translation in con.execute(
+        "SELECT r.id, r.orig_text, r.translation_text FROM records r LEFT JOIN volumes v ON v.id = r.volume_id "
+        "WHERE COALESCE(NULLIF(r.extraction_state, ''), 'complete') = 'complete' AND r.kind <> 'index' "
+        "AND COALESCE(v.portal, '') <> 'family' ORDER BY r.id"
+    ):
+        text = f"{orig or ''}\n{translation or ''}"
+        for role, word in unextracted_roles(text, roles_by_record.get(str(rid), ()), ont):
+            findings.append(
+                AuditFinding(
+                    "extraction",
+                    "warning",
+                    "extraction_incomplete",
+                    f"Record {rid} is marked complete, but its text names a {role} ('{word}') and none of its "
+                    f"events has a {role} participant. Add them with `person add-participant`, or set "
+                    "extraction_state to partial.",
+                    [str(rid), role],
+                )
+            )
+    return findings
+
+
 def check_links(con, root: Any) -> List[AuditFinding]:
     """Validate every internal URL in stories (including novinky), notes, and research items against canonical routes."""
     findings: List[AuditFinding] = []
@@ -1007,6 +1041,8 @@ def run_audit(
     findings: List[AuditFinding] = []
     if "graph" in selected:
         findings.extend(check_cardinality_and_conflicts(con, main_only=main_only))
+    if "extraction" in selected:
+        findings.extend(check_extraction(con))
     if "duplicates" in selected:
         findings.extend(check_duplicates(con, main_only=main_only))
     if "godparents" in selected:

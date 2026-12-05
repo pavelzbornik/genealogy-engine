@@ -135,3 +135,12 @@ def test_person_rename_id_refuses_bad_or_taken_ids(tmp_path, capsys):
     assert "already exists" in capsys.readouterr().err
     assert main(["--root", root, "person", "rename-id", "nobody", "P9"]) == 2
     assert "Unknown person" in capsys.readouterr().err
+
+
+def test_record_apply_warns_when_the_text_names_an_officiant_or_godparent_not_extracted(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _baptism("rec_1", {"id": "P1", "full_name": "Jean Roux", "sex": "M"},
+                      transcription={"orig": "Baptisé Jean, parrain Pierre Bard, Guerraz vicaire"})
+    res = apply_record_bundle(root, bundle)
+    assert sorted(w.split("'")[1] for w in res["warnings"]) == ["parrain", "vicaire"]
+    assert any("officiant" in w for w in res["warnings"])

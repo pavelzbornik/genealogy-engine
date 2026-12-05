@@ -91,6 +91,20 @@ def _principal_birth_years(events: List[Dict[str, Any]]) -> Dict[str, Optional[i
     return years
 
 
+def extraction_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], ont: Ontology) -> List[str]:
+    """Warn when a complete act's text names a godparent, witness or officiant that no event in the bundle has."""
+    from .extraction import ACT_KINDS, unextracted_roles
+
+    events = bundle.get("events") or []
+    if rec.get("extraction_state", "complete") != "complete" or not any(e.get("kind") in ACT_KINDS for e in events):
+        return []
+    tr = rec.get("transcription") or {}
+    text = f"{tr.get('orig') or ''}\n{tr.get('translation') or ''}"
+    roles = {p.get("role") for e in events for p in e.get("participants") or []}
+    return [f"Record {rec.get('id')} text names a {role} ('{word}'), but no event in the bundle has a {role} "
+            "participant. Add them, or set extraction_state to partial." for role, word in unextracted_roles(text, roles, ont)]
+
+
 class ValidationError(Exception):
     """Raised when a write bundle violates schema, completeness, or hard/soft ontology rules."""
 
@@ -583,7 +597,8 @@ def apply_record_bundle(
         finally:
             con.close()
 
-        warnings = [f"Replaced existing event {r['id']}; changed: {', '.join(r['changed'])}. Check that the bundle "
+        warnings = extraction_warnings(bundle, rec, ont)
+        warnings += [f"Replaced existing event {r['id']}; changed: {', '.join(r['changed'])}. Check that the bundle "
                     "kept what the stored event had (to change one event, use person correct-event or "
                     "person add-participant)." for r in replaced]
         return {

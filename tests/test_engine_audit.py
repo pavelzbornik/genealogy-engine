@@ -302,3 +302,38 @@ def test_web_check_quotes_non_ascii_links(capsys):
         assert sorted(payload["visited_paths"]) == ["/", quoted, "/parent/caf%C3%A9/"]
     finally:
         srv.shutdown()
+
+
+def test_extraction_audit_flags_complete_records_missing_named_roles():
+    from engine.core.audit import check_extraction
+    con = _memory_db()
+    con.execute("INSERT INTO _meta VALUES ('project_json', '{\"adapters\": [\"fr\"]}')")
+    con.execute("INSERT INTO volumes (id, portal, source_file) VALUES ('v', 'iiif', 't'), ('fam', 'family', 't')")
+    rows = [
+        # Godparents and the priest named, only the child extracted.
+        ("r1", "v", "baptism", "complete", "Le 2 mars a été baptisé Jean; parrain Pierre Roux, marraine Marie. "
+                                           "Guerraz curé"),
+        # Everything named is extracted.
+        ("r2", "v", "baptism", "complete", "Baptisé Paul, parrain Louis Bard, Guerraz curé"),
+        # Not marked complete: the gap is known.
+        ("r3", "v", "baptism", "partial", "parrain Pierre Roux"),
+        # Latin witnesses, none extracted.
+        ("r4", "v", "marriage", "complete", "Praesentibus testibus Petro et Joanne"),
+        # Family testimony is not an act.
+        ("r5", "fam", "interview", "complete", "Her parrain was Pierre."),
+    ]
+    for rid, vol, kind, state, text in rows:
+        con.execute("INSERT INTO records (id, volume_id, kind, extraction_state, orig_text, source_file) "
+                    "VALUES (?, ?, ?, ?, ?, 't')", (rid, vol, kind, state, text))
+    parts = [("e1", "r1", "J", "principal"),
+             ("e2", "r2", "P", "principal"), ("e2", "r2", "L", "godparent"), ("e2", "r2", "G", "officiant"),
+             ("e4", "r4", "A", "groom"), ("e4", "r4", "B", "bride")]
+    for eid, rid, pid, role in parts:
+        con.execute("INSERT OR IGNORE INTO events (id, kind, source_file) VALUES (?, 'baptism', 't')", (eid,))
+        con.execute("INSERT OR IGNORE INTO event_evidence (event_id, record_id, source_file) VALUES (?, ?, 't')",
+                    (eid, rid))
+        con.execute("INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES (?, ?, ?, 't')",
+                    (eid, pid, role))
+    found = sorted((f.entity_ids[0], f.entity_ids[1]) for f in check_extraction(con)
+                   if f.code == "extraction_incomplete")
+    assert found == [("r1", "godparent"), ("r1", "officiant"), ("r4", "witness")]
