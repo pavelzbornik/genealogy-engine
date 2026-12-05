@@ -250,7 +250,7 @@ def add_event_evidence(root, person_id, event_id, entry, db_path=None):
 
 def add_event_participant(root, event_id, entry, db_path=None):
     """Add one participant to an existing event, optionally creating the person. The rest of the event stays."""
-    from .writer import id_error, person_slug
+    from .writer import id_error, person_slug, slug_error
 
     keys = ("person_id", "role", "occupation", "age_text", "new_person")
     if not isinstance(entry, dict):
@@ -259,8 +259,14 @@ def add_event_participant(root, event_id, entry, db_path=None):
     if extra:
         raise ValueError(f"Unknown key {', '.join(extra)}; allowed: {', '.join(keys)}")
     new_person = entry.get("new_person")
-    if new_person is not None and (not isinstance(new_person, dict) or not new_person.get("id")):
-        raise ValueError("new_person must be an object with id, full_name and sex")
+    if new_person is not None:
+        if not isinstance(new_person, dict) or not new_person.get("id"):
+            raise ValueError("new_person must be an object with id, full_name and sex")
+        if not any(isinstance(new_person.get(k), str) and new_person[k].strip()
+                   for k in ("full_name", "given_name", "surname")):
+            raise ValueError("new_person needs a name: full_name, or given_name and surname")
+        if new_person.get("sex", "U") not in ("M", "F", "U"):
+            raise ValueError("new_person sex must be M, F or U")
     person_id = entry.get("person_id") or (new_person or {}).get("id")
     if new_person is not None and person_id != new_person["id"]:
         raise ValueError("person_id and new_person.id differ; give one of them")
@@ -304,9 +310,12 @@ def add_event_participant(root, event_id, entry, db_path=None):
             if person_id in people:
                 raise ValueError(f"Person {person_id} already exists; give person_id instead of new_person")
             taken = set(people) | {p.get("slug") for p in people.values() if p.get("slug")}
+            taken |= {str(leg) for p in people.values() for leg in (p.get("legacy_ids") or [])}
             person = dict(new_person)
-            if person.get("slug") in taken:
-                raise ValueError(f"Slug {person['slug']!r} is already used by another person")
+            if person.get("slug") is not None:
+                msg = slug_error(person_id, person["slug"], taken)
+                if msg:
+                    raise ValueError(msg)
             if not person.get("slug"):
                 slug = person_slug(person, None, taken)
                 if slug:

@@ -1106,9 +1106,10 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         derived = False
         if top and not place:
             # The best-sourced event may lack a place another event of the same kind gives (a tree import, say).
-            other = next((x for x in direct if x is not top and x["place_id"] and compatible(top, x)), None)
-            if other:
-                place, derived = other["place_id"], True
+            # Only when every compatible event agrees on the place; two different places leave it unset.
+            places = {x["place_id"] for x in direct if x is not top and x["place_id"] and compatible(top, x)}
+            if len(places) == 1:
+                place, derived = places.pop(), True
         # A disputed birth year can still trigger living-person redaction.
         return year, top["date_iso"] if top else None, place, conflict, ranked[0]["year"], derived
 

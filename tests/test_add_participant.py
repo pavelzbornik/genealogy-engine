@@ -120,3 +120,27 @@ def test_record_apply_reports_existing_events_it_changes(tmp_path):
     })
     assert res["replaced_events"] == [{"id": "ev_res", "changed": ["date", "detail"]}]
     assert any("ev_res" in w and "detail" in w for w in res["warnings"])
+
+
+@pytest.mark.parametrize("new_person, needle", [
+    ({"id": "P_x", "sex": "F"}, "name"),
+    ({"id": "P_x", "full_name": "Anne", "sex": "W"}, "sex"),
+    ({"id": "P_x", "full_name": "Anne", "slug": "anne é"}, "Slug"),
+])
+def test_add_participant_validates_the_new_person(tmp_path, new_person, needle):
+    root = _workspace(tmp_path)
+    with pytest.raises(ValueError, match=needle):
+        add_event_participant(root, "ev_b", {"role": "godparent", "new_person": new_person})
+
+
+def test_add_participant_does_not_reuse_a_legacy_slug(tmp_path):
+    root = _workspace(tmp_path)
+    store = CanonicalStore(root)
+    store.upsert_sharded_dict(store.person_shard_path("P_gp"), {"P_gp": dict(
+        read_json(store.person_shard_path("P_gp"))["P_gp"], legacy_ids=["marie-guerraz"])})
+    add_event_participant(root, "ev_b", {"role": "godparent",
+                                         "new_person": {"id": "P_mar", "full_name": "Marie Guerraz", "sex": "F"}})
+    assert read_json(store.person_shard_path("P_mar"))["P_mar"]["slug"] == "marie-guerraz-2"
+    with pytest.raises(ValueError, match="already used"):
+        add_event_participant(root, "ev_res", {"role": "mentioned", "new_person": {
+            "id": "P_y", "full_name": "Y", "slug": "marie-guerraz"}})
