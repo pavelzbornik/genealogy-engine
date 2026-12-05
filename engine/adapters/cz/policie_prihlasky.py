@@ -25,7 +25,7 @@ for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X u
 
 BASE = "https://digi.nacr.cz/prihlasky2/"
 _op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
-_op.addheaders = [("User-Agent", "Mozilla/5.0 (rodokmen)")]
+_op.addheaders = [("User-Agent", "Mozilla/5.0 (rodokmen)")]   # the rodokmen name stays on purpose, see slusne.UA
 
 
 def get(url, data=None):

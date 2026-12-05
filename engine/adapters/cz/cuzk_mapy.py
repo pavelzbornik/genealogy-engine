@@ -33,6 +33,7 @@ GEN = "https://ags.cuzk.gov.cz/arcgis2/rest/services/GenerateToken/Token/GPServe
 def get(url, params=None, binary=False):
     if params:
         url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
+    # the rodokmen name stays on purpose, see slusne.UA
     req = urllib.request.Request(url, headers={"Referer": REFERER, "User-Agent": "rodokmen (badatel, rucni dotazy)"})
     with urllib.request.urlopen(req, timeout=120) as r:
         data = r.read()

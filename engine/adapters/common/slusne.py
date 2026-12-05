@@ -35,7 +35,9 @@ Rules (per site, shared by all processes and projects on the machine, since they
 localhost, your own site (Netlify, Cloudflare), GitHub and npm are not braked. The brake does not apply in a browser
 (Playwright, Claude in Chrome); there, wait at least 5-10 s between pages, send no concurrent requests and do not loop
 over whole volumes (archives-cz SKILL.md, "Polite traffic limits").
-State lives in ~/.cache/rodokmen_slusne/ (Windows %LOCALAPPDATA%\\rodokmen_slusne), small JSON files only.
+State lives in ~/.cache/genealogy_brake/ (Windows %LOCALAPPDATA%\\genealogy_brake), small JSON files only; GENEALOGY_BRAKE_STATE
+sets another folder. A machine that still has the older ~/.cache/rodokmen_slusne/ keeps using it (and SLUSNE_STAV still
+works), and a stop recorded in either folder stops every process.
 """
 import functools, http.client, io, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 from urllib.parse import urlsplit
@@ -128,15 +130,31 @@ BANNED["archiviodistatotorino.cultura.gov.it"] = (   # AS Torino: /fondi fonds p
     "Other pages (guides, the ruoli matricolari database) work by script. Do not work around this.")
 UNBRAKED = ("localhost", "127.0.0.1", "::1", "0.0.0.0", "netlify.app", "netlify.com", "workers.dev", "cloudflare.com", "github.com",
          "githubusercontent.com", "npmjs.org", "pypi.org", "pythonhosted.org")
-UA = "Mozilla/5.0 (rodokmen)"           # how slusne.py curl identifies itself (same as the tools)
+# How slusne.py curl and the tools identify themselves. It stays "rodokmen" on purpose: SOA Praha's robots.txt bans
+# this tool by that name ("User-agent: rodokmen / Disallow: /"), and a new name would slip past the ban (issue #17).
+UA = "Mozilla/5.0 (rodokmen)"
 STOP_DURATIONS = (30 * 60, 2 * 3600, 8 * 3600)   # stop after the 1st, 2nd and 3rd (and every later) refusal from a site within REFUSAL_WINDOW
 REFUSAL_WINDOW = 24 * 3600
 BAN_TEXT = {"archives.cz": re.compile(rb"zablokov[a\xc3\xa1]n|byl[a ]+zablokov|blocked", re.I),
             "archives-isere.fr": re.compile(rb"Attack detected|Your request has been blocked", re.I)}
 IMAGE_RE = re.compile(r"\.(jpe?g|png|gif|webp|tiff?|jp2|bmp)(\?|$)|_files/|/tilegroup|/ximage/|zoomify|iipsrv|"
                         r"isrv8\.cgi|/iiif/|/tile|/image/|/thumb|//img\.|/referencedfiles/", re.I)   # ARON: whole scan
-STATE_DIR = os.environ.get("SLUSNE_STAV") or os.path.join(
-    os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".cache"), "rodokmen_slusne")
+
+
+def _env(*names):
+    """The first of these environment variables that is set: the English name first, then the old one."""
+    return next((os.environ[n] for n in names if os.environ.get(n)), None)
+
+
+def _choose_dir(new, legacy):
+    """The English folder if it exists, else the old one if only it exists, else the English one (to be created)."""
+    return legacy if not os.path.isdir(new) and os.path.isdir(legacy) else new
+
+
+_CACHE_BASE = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".cache")
+DEFAULT_STATE_DIR = os.path.join(_CACHE_BASE, "genealogy_brake")
+LEGACY_STATE_DIR = os.path.join(_CACHE_BASE, "rodokmen_slusne")
+STATE_DIR = _env("GENEALOGY_BRAKE_STATE", "SLUSNE_STAV") or _choose_dir(DEFAULT_STATE_DIR, LEGACY_STATE_DIR)
 EXIT_CODE = 3
 _state_dir_found = []
 _state_dir_lock = threading.Lock()
@@ -151,7 +169,7 @@ def _state_dir():
 
 def _find_state_dir():
     if not _state_dir_found:
-        for d in dict.fromkeys([STATE_DIR, os.path.join(tempfile.gettempdir(), "rodokmen_slusne")]):
+        for d in dict.fromkeys([STATE_DIR, _temp_state_dirs()[0]]):
             try:
                 os.makedirs(d, exist_ok=True)
                 t = os.path.join(d, f".zkouska_{os.getpid()}_{threading.get_ident()}")
@@ -229,9 +247,83 @@ class _FileLock:
             self._thread_lock.release()
 
 
+def _state_file(group_name):
+    return re.sub(r"[^a-z0-9.-]", "_", group_name) + ".json"
+
+
 def _state_path(group_name):
     d = _state_dir()
-    return os.path.join(d, re.sub(r"[^a-z0-9.-]", "_", group_name) + ".json") if d else "pamet:" + group_name
+    return os.path.join(d, _state_file(group_name)) if d else "pamet:" + group_name
+
+
+def _temp_state_dirs():
+    """The sandbox fallback folders: (the one to use, the other name). Older copies of the brake fall back to
+    <tmp>/rodokmen_slusne, so it is used while it exists, like the home folder."""
+    new, old = (os.path.join(tempfile.gettempdir(), n) for n in ("genealogy_brake", "rodokmen_slusne"))
+    chosen = _choose_dir(new, old)
+    return chosen, (old if chosen == new else new)
+
+
+def _other_state_dirs():
+    """State folders this process does not use but other copies of the brake may (the old rodokmen_slusne name,
+    the new genealogy_brake name, and both sandbox fallbacks in the temp folder), if they exist."""
+    used = _state_dir()
+    candidates = [DEFAULT_STATE_DIR, LEGACY_STATE_DIR, *_temp_state_dirs()]
+    return [d for d in dict.fromkeys(candidates) if d != used and os.path.isdir(d)]
+
+
+def _legacy_counterpart():
+    """Where older copies of the brake look on this machine: the old temp folder if this process uses one of the
+    sandbox fallbacks, else the old home folder."""
+    if _state_dir() in _temp_state_dirs():
+        return os.path.join(tempfile.gettempdir(), "rodokmen_slusne")
+    return LEGACY_STATE_DIR
+
+
+def _other_states(group_name):
+    return [_load(os.path.join(d, _state_file(group_name))) for d in _other_state_dirs()]
+
+
+def _stop_elsewhere(group_name, now):
+    """The latest live stop for this site recorded in another state folder, or None."""
+    live = [st for st in _other_states(group_name) if st.get("stop", 0) > now]
+    return max(live, key=lambda st: st["stop"]) if live else None
+
+
+def _recent_refusals(states, now):
+    """Refusals within REFUSAL_WINDOW from several state files, merged without duplicates."""
+    return sorted({t for st in states for t in st.get("odmitnuti", []) if t > now - REFUSAL_WINDOW})
+
+
+_mirror_warned = []
+
+
+def _mirror_stop(group_name, st):
+    """Copy a stop into the other state folders, so older or newer copies of the brake see it too. Creates the old
+    folder if needed (older copies create it on their first request and would not see the stop otherwise). Runs after
+    the caller releases its own lock: holding two folder locks at once could deadlock with a process whose folders
+    are the other way round (an env override). So an unblock in between can be undone until the stop expires, and two
+    processes using different folders that are refused at the same moment both count a refusal."""
+    now = time.time()
+    targets = list(dict.fromkeys(_other_state_dirs() + [_legacy_counterpart()]))
+    for d in targets:
+        if d == _state_dir():
+            continue
+        path = os.path.join(d, _state_file(group_name))
+        try:
+            os.makedirs(d, exist_ok=True)
+            with _FileLock(path + ".lock"):
+                other = _load(path)
+                refusals = _recent_refusals([other, st], now)
+                if other.get("stop", 0) < st["stop"]:
+                    other.update({k: st[k] for k in ("stop", "duvod", "kdy") if k in st})
+                other.update({"odmitnuti": refusals, "poradi": max(other.get("poradi", 0), st.get("poradi", 0))})
+                _save(path, other)
+        except OSError as e:   # an unwritable old folder must not hide the stop from this process
+            if not _mirror_warned:
+                _mirror_warned.append(d)
+                print(f"brake: could not copy the stop into {d} ({e}); older copies of the brake may not see it",
+                      file=sys.stderr)
 
 
 _memory = {}
@@ -309,6 +401,10 @@ def wait_turn(url_or_host, image=None):
         if st.get("stop", 0) > now:
             _announce(group_name, st)
             raise Stopped(EXIT_CODE)
+        elsewhere = _stop_elsewhere(group_name, now)
+        if elsewhere:
+            _announce(group_name, elsewhere)
+            raise Stopped(EXIT_CODE)
         slot = max(now, st.get(slot_key, 0))
         st[slot_key] = slot + limits[1 if image else 0]
         st.pop("stop", None)
@@ -323,15 +419,20 @@ def stop_site(host, reason):
     if not group_name:
         return
     path = _state_path(group_name)
+    elsewhere = None
     with _FileLock(path + ".lock"):
         st = _load(path)
         now = time.time()
-        if st.get("stop", 0) <= now:   # an already stopped site = reply to a concurrent request, not a new refusal
-            refusals = [t for t in st.get("odmitnuti", []) if t > now - REFUSAL_WINDOW] + [now]
+        elsewhere = _stop_elsewhere(group_name, now)
+        # an already stopped site (in any folder) = reply to a concurrent request, not a new refusal
+        if st.get("stop", 0) <= now and not elsewhere:
+            refusals = _recent_refusals([st, *_other_states(group_name)], now) + [now]   # every copy's refusals count
             st.update({"stop": now + STOP_DURATIONS[min(len(refusals), len(STOP_DURATIONS)) - 1], "duvod": reason,   # state keys: shared on disk
                        "kdy": time.strftime("%Y-%m-%d %H:%M"), "odmitnuti": refusals, "poradi": len(refusals)})
             _save(path, st)
-    _announce(group_name, st)
+    if st.get("stop", 0) > now:
+        _mirror_stop(group_name, st)
+    _announce(group_name, st if st.get("stop", 0) > now else elsewhere)
     raise Stopped(EXIT_CODE)
 
 
@@ -568,7 +669,7 @@ _install_subprocess_brake()
 def _find_curl():
     """A curl that runs, and whether it supports %{stderr} (since 7.63). On Windows, after Git's curl, also the system
     curl.exe, because Smart App Control blocks running curl from Git (WinError 4551)."""
-    candidates = [os.environ.get("SLUSNE_CURL"), shutil.which("curl")]
+    candidates = [_env("GENEALOGY_BRAKE_CURL", "SLUSNE_CURL"), shutil.which("curl")]
     if os.name == "nt":
         candidates.append(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "curl.exe"))
     errs = []
@@ -581,7 +682,7 @@ def _find_curl():
         m = re.match(r"curl (\d+)\.(\d+)", v)
         return c, bool(m) and (int(m.group(1)), int(m.group(2))) >= (7, 63)
     sys.exit("slusne: cannot run curl" + (" (" + "; ".join(errs) + ")" if errs else ": it is not installed") +
-             ". On Windows, set this in .claude/settings.json: \"env\": {\"SLUSNE_CURL\": \"C:\\\\Windows\\\\System32\\\\curl.exe\"}.")
+             ". On Windows, set this in .claude/settings.json: \"env\": {\"GENEALOGY_BRAKE_CURL\": \"C:\\\\Windows\\\\System32\\\\curl.exe\"}.")
 
 
 def _bash_path():
@@ -708,7 +809,9 @@ def _bash(args):
             real_curl = _find_curl()[0]   # the real curl that runs (the substitute comes first in PATH)
         except SystemExit:
             real_curl = ""                 # the script may not need curl; if it does, the substitute curl prints the message
-        env = dict(os.environ, SLUSNE_CURL=real_curl,
+        state = _state_dir() or STATE_DIR   # older copies run from the script read SLUSNE_STAV, newer ones the English name
+        env = dict(os.environ, GENEALOGY_BRAKE_CURL=real_curl, SLUSNE_CURL=real_curl,
+                   GENEALOGY_BRAKE_STATE=state, SLUSNE_STAV=state,
                    PATH=shim + os.pathsep + os.environ.get("PATH", ""), BASH_ENV=_posix(os.path.join(shim, "env.sh")))
         return _without_rewrite(subprocess.run, [_bash_path(), *args], env=env).returncode
     finally:
@@ -739,19 +842,29 @@ def _status():
     d = _state_dir()
     print("State:", d or "in process memory only (the folder is not writable)")
     none_stopped, now = True, time.time()
-    for f in sorted(os.listdir(d)) if d else []:
-        if f.endswith(".json"):
-            st = _load(os.path.join(d, f))
-            refusals = [t for t in st.get("odmitnuti", []) if t > now - REFUSAL_WINDOW]
-            if st.get("stop", 0) > now:
-                none_stopped = False
-                print(f"  STOPPED {f[:-5]} until {_fmt_time(st['stop'])}: {st.get('duvod', '')} (since {st.get('kdy', '?')}, "
-                      f"refusal no. {st.get('poradi', 1)} within 24 h)")
-            elif refusals:
-                next_stop = STOP_DURATIONS[min(len(refusals) + 1, len(STOP_DURATIONS)) - 1]
-                next_stop_text = f"{next_stop // 60} min" if next_stop < 3600 else f"{next_stop // 3600} h"
-                print(f"  {f[:-5]}: {len(refusals)} refusals within 24 h (last {_fmt_time(refusals[-1])}), "
-                      f"the next stop would last {next_stop_text}")
+    others = _other_state_dirs()
+    if others:
+        print("Also checked for stops:", ", ".join(others))
+    by_site = {}   # file name -> the state files for this site, this process's folder first
+    for folder in ([d] if d else []) + others:
+        for f in sorted(os.listdir(folder)):
+            if f.endswith(".json"):
+                by_site.setdefault(f, []).append(_load(os.path.join(folder, f)))
+    for f, states in sorted(by_site.items()):
+        live = [s for s in states if s.get("stop", 0) > now]
+        st = max(live, key=lambda s: s["stop"]) if live else states[0]
+        if not live and d and not os.path.exists(os.path.join(d, f)):
+            continue   # another folder only matters for its live stops
+        refusals = _recent_refusals(states, now)
+        if live:
+            none_stopped = False
+            print(f"  STOPPED {f[:-5]} until {_fmt_time(st['stop'])}: {st.get('duvod', '')} (since {st.get('kdy', '?')}, "
+                  f"refusal no. {st.get('poradi', 1)} within 24 h)")
+        elif refusals:
+            next_stop = STOP_DURATIONS[min(len(refusals) + 1, len(STOP_DURATIONS)) - 1]
+            next_stop_text = f"{next_stop // 60} min" if next_stop < 3600 else f"{next_stop // 3600} h"
+            print(f"  {f[:-5]}: {len(refusals)} refusals within 24 h (last {_fmt_time(refusals[-1])}), "
+                  f"the next stop would last {next_stop_text}")
     if none_stopped:
         print("  no site is stopped")
     _cache_status(d)
@@ -787,15 +900,25 @@ def _saved_share(z, d):
 
 def _unblock(site=None):
     d = _state_dir()
-    for f in os.listdir(d) if d else []:
+    cleared = set()
+    for folder in ([d] if d else []) + _other_state_dirs():
+        cleared |= _unblock_in(folder, site)
+    for name in sorted(cleared):
+        print("unblocked:", name)
+
+
+def _unblock_in(d, site):
+    cleared = set()
+    for f in os.listdir(d):
         if f.endswith(".json") and (not site or f[:-5] in (site, _site_group(site)[0])):
             path = os.path.join(d, f)
             with _FileLock(path + ".lock"):
                 st = _load(path)
-                if st.pop("stop", None):
-                    print("unblocked:", f[:-5])
+                if st.pop("stop", 0) > time.time():   # an expired stop is just tidied away
+                    cleared.add(f[:-5])
                     st["odmitnuti"] = st.get("odmitnuti", [])[:-1]   # it was our mistake, so it doesn't count towards longer stops
                 _save(path, st)
+    return cleared
 
 
 def main(argv):

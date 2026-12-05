@@ -58,7 +58,7 @@ BASE = "https://ebadatelna.soapraha.cz"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _cj = http.cookiejar.CookieJar()
 _op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(_cj))
-_op.addheaders = [("User-Agent", "Mozilla/5.0 (rodokmen)"), ("Accept-Language", "cs")]
+_op.addheaders = [("User-Agent", "Mozilla/5.0 (rodokmen)"), ("Accept-Language", "cs")]   # the rodokmen name stays on purpose, see slusne.UA
 MISSING_PAGE_MARK = "neexistující stránku"
 PAUSE_S = 0.5   # s before each request, to go easy on the server even when called in a loop
 

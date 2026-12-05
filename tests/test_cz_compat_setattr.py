@@ -27,11 +27,12 @@ def test_monkeypatching_a_czech_name_patches_the_english_one(mod, monkeypatch):
     old, new = sorted(m._DEPRECATED.items())[0]
     original = vars(m)[new]
     sentinel = object()
-    with pytest.warns(DeprecationWarning):
-        monkeypatch.setattr(m, old, sentinel)
-    assert vars(m)[new] is sentinel and old not in vars(m)
-    with pytest.warns(DeprecationWarning):
-        monkeypatch.undo()
+    with pytest.MonkeyPatch.context() as mp:   # its own undo, not the autouse fixtures' patches
+        with pytest.warns(DeprecationWarning):
+            mp.setattr(m, old, sentinel)
+        assert vars(m)[new] is sentinel and old not in vars(m)
+        with pytest.warns(DeprecationWarning):
+            mp.undo()
     assert vars(m)[new] is original
 
 
