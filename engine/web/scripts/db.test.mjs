@@ -19,6 +19,7 @@ import {
   mediaFile,
   recordMediaFlags,
   isUnmigratedWorkspace,
+  clearLayoutCache,
 } from '../src/lib/db.ts';
 import { copyMediaTree } from '../src/lib/media.ts';
 import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
@@ -395,9 +396,28 @@ test('media is found in the English folders and in the older Czech ones', (t) =>
 test('a workspace stays Czech while a tracked Czech folder exists, English once migrate marks it', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-layout-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  assert.equal(isUnmigratedWorkspace(dir), false);
-  fs.mkdirSync(path.join(dir, 'zdroje'));   // a fresh clone: LFS media, no git-ignored pracovni/
-  assert.equal(isUnmigratedWorkspace(dir), true);
+  const fresh = (d) => { clearLayoutCache(); return isUnmigratedWorkspace(d); };
+  assert.equal(fresh(dir), false);
+  fs.mkdirSync(path.join(dir, 'zdroje'));   // no project.json: the folders decide
+  assert.equal(fresh(dir), true);
+  fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ id: 'x' }));   // a workspace made before the names
+  fs.rmSync(path.join(dir, 'zdroje'), { recursive: true });
+  assert.equal(fresh(dir), true);
   fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ layout: 'english' }));
-  assert.equal(isUnmigratedWorkspace(dir), false);
+  assert.equal(fresh(dir), false);
+});
+
+test("a file in both spellings comes from the workspace's own folder", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-media-both-'));
+  t.after(() => { fs.rmSync(dir, { recursive: true, force: true }); clearLayoutCache(); });
+  for (const folder of ['crops', 'vyrezy']) {
+    fs.mkdirSync(path.join(dir, folder));
+    fs.writeFileSync(path.join(dir, folder, 'r.jpg'), folder);
+  }
+  fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ id: 'x' }));
+  clearLayoutCache();
+  assert.equal(mediaFile(dir, 'crops', 'r.jpg'), path.join(dir, 'vyrezy', 'r.jpg'));
+  fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ layout: 'english' }));
+  clearLayoutCache();
+  assert.equal(mediaFile(dir, 'crops', 'r.jpg'), path.join(dir, 'crops', 'r.jpg'));
 });

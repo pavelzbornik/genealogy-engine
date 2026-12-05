@@ -115,13 +115,34 @@ export function resolveDbPath(): string {
 /** Czech markers of a workspace not yet migrated (engine/core/layout.py CZECH_MARKERS). */
 const CZECH_MARKERS = ['zdroje', 'vyrezy', 'dokumenty', path.join('data', 'novinky.md'), path.join('data', 'fary.json'), 'pracovni'];
 
-/** Whether a workspace still uses the Czech folder names: same rule as engine/core/layout.py is_unmigrated. */
+const layoutCache = new Map<string, boolean>();
+
+/** Whether a workspace still uses the Czech folder names: same rule as engine/core/layout.py is_unmigrated.
+ * Cached per root for the life of the process (a list page asks once per record); restart after `migrate`. */
 export function isUnmigratedWorkspace(root: string): boolean {
-  try {
-    const project = JSON.parse(fs.readFileSync(path.join(root, 'project.json'), 'utf-8').replace(/^\uFEFF/, ''));
-    if (project && project.layout === 'english') return false;
-  } catch {
-    // no project.json or not JSON: decide from the folders
+  const key = path.resolve(root);
+  let czech = layoutCache.get(key);
+  if (czech === undefined) {
+    czech = workspaceIsCzech(key);
+    layoutCache.set(key, czech);
+  }
+  return czech;
+}
+
+/** Forget the cached layout decisions (tests, or after `migrate` in a long-running process). */
+export function clearLayoutCache(): void {
+  layoutCache.clear();
+}
+
+function workspaceIsCzech(root: string): boolean {
+  const file = path.join(root, 'project.json');
+  if (fs.existsSync(file)) {
+    try {
+      const project = JSON.parse(fs.readFileSync(file, 'utf-8').replace(/^\uFEFF/, ''));
+      return !(project && project.layout === 'english');
+    } catch {
+      return true;   // a broken project.json is an existing workspace, not an English one
+    }
   }
   return CZECH_MARKERS.some((m) => fs.existsSync(path.join(root, m)));
 }

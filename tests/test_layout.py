@@ -86,3 +86,42 @@ def test_record_media_goes_to_the_workspace_folders(tmp_path):
     b = save_record_media(str(old), str(src), "r1")
     assert a["full"] == str(new / "sources" / "r1.jpg") and a["preview"] == str(new / "crops" / "r1.jpg")
     assert b["full"] == str(old / "zdroje" / "r1.jpg") and b["preview"] == str(old / "vyrezy" / "r1.jpg")
+
+
+# --- review round 2: the decision comes from project.json, so it never flips during a workspace's life --------------
+def test_a_workspace_with_project_json_but_no_marker_is_czech(tmp_path):
+    # init made the Czech layout until the English one; its empty folders aren't in a fresh clone, so only
+    # project.json tells: no "layout": "english" means Czech, before and after the first media file arrives.
+    (tmp_path / "project.json").write_text('{"id": "x"}', encoding="utf-8")
+    assert layout.folder(tmp_path, "work") == str(tmp_path / "pracovni")
+    (tmp_path / "sources").mkdir()
+    assert layout.folder(tmp_path, "work") == str(tmp_path / "pracovni")
+
+
+def test_without_project_json_the_folders_decide(tmp_path):
+    assert layout.folder(tmp_path, "work") == str(tmp_path / "work")
+    (tmp_path / "zdroje").mkdir()
+    assert layout.folder(tmp_path, "work") == str(tmp_path / "pracovni")
+
+
+INLINE_COPIES = [("engine.adapters.common.vyrez", "_folder"), ("engine.adapters.cz.aron_img", "_workspace_folder"),
+                 ("engine.adapters.cz.portafontium", "_workspace_folder"), ("engine.adapters.cz.cuzk_mapy", "_workspace_folder")]
+
+
+@pytest.mark.parametrize("module,func", INLINE_COPIES)
+@pytest.mark.parametrize("setup", ["empty", "project", "project_english", "zdroje", "pracovni", "fary"])
+def test_the_inline_copies_of_the_rule_agree_with_layout(module, func, setup, tmp_path, monkeypatch):
+    import importlib
+    monkeypatch.setattr(sys, "argv", ["x.py", "info"])   # portafontium exits at import on a short argv
+    fn = getattr(importlib.import_module(module), func)
+    if setup.startswith("project"):
+        (tmp_path / "project.json").write_text('{"layout": "english"}' if setup == "project_english" else "{}")
+    elif setup == "fary":
+        (tmp_path / "data").mkdir()
+        (tmp_path / "data" / "fary.json").write_text("{}")
+    elif setup != "empty":
+        (tmp_path / setup).mkdir()
+    expected = layout.folder(tmp_path, "work")
+    assert fn(str(tmp_path), "work", "pracovni") == expected
+    monkeypatch.setitem(sys.modules, "engine.core.layout", None)   # the fallback, without the engine package
+    assert fn(str(tmp_path), "work", "pracovni") == expected

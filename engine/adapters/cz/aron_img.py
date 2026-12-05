@@ -34,17 +34,22 @@ def _workspace_folder(root, new, old):
     tracked markers included); this copy of its rule is for running without the engine package on the path."""
     try:
         from engine.core.layout import FOLDERS, folder
-        return folder(root, next(k for k, names in FOLDERS.items() if names == (new, old)))
+        kind = next((k for k, names in FOLDERS.items() if names == (new, old)), None)
+        if kind is not None:
+            return folder(root, kind)
     except ImportError:
-        import json as _json
-        try:
-            with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
-                if _json.load(f).get("layout") == "english":
-                    return os.path.join(root, new)
-        except (OSError, ValueError, AttributeError):
-            pass
-        markers = ("zdroje", "vyrezy", "dokumenty", os.path.join("data", "novinky.md"), os.path.join("data", "fary.json"), "pracovni")
-        return os.path.join(root, old if any(os.path.exists(os.path.join(root, m)) for m in markers) else new)
+        pass
+    import json as _json
+    try:
+        with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
+            project = _json.load(f)
+        return os.path.join(root, new if isinstance(project, dict) and project.get("layout") == "english" else old)
+    except OSError:
+        pass
+    except ValueError:
+        return os.path.join(root, old)
+    markers = ("zdroje", "vyrezy", "dokumenty", os.path.join("data", "novinky.md"), os.path.join("data", "fary.json"), "pracovni")
+    return os.path.join(root, old if any(os.path.exists(os.path.join(root, m)) for m in markers) else new)
 
 
 _WORK = _workspace_folder(ROOT, "work", "pracovni")

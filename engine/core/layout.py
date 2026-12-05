@@ -1,15 +1,16 @@
 """Workspace folder names: English, with the older Czech names kept until a workspace migrates (issue #17).
 
-A workspace made before the rename has zdroje/, vyrezy/, dokumenty/, data/novinky.md (tracked) and the git-ignored
-pracovni/. The whole workspace uses one spelling, decided once:
+The whole workspace uses one spelling, decided from project.json, which is tracked and never appears by accident:
 
-- English when project.json says {"layout": "english"} (`migrate` writes it);
-- otherwise Czech while any Czech marker exists, tracked ones included, so a fresh clone or a new worktree without
-  pracovni/ still puts the SQLite database and the write lock in pracovni/, where the other processes look;
-- otherwise (a new workspace) English.
+- English when project.json says {"layout": "english"} (`init` and `migrate` write it);
+- Czech when project.json exists without it: every workspace made before the English names, including a fresh clone
+  whose empty Czech folders Git did not keep, and one that has no media yet;
+- with no project.json (a folder that is not an initialized workspace), Czech while any Czech folder or file exists,
+  else English.
 
-One decision for every folder means a stray English folder in an unmigrated workspace changes nothing, and the lock
-never splits between pracovni/ and work/. Media lookups check both spellings, the workspace's own first.
+So the decision never flips during a workspace's life (a first committed scan, a stray work/ folder), and the SQLite
+database and the write lock never split between pracovni/ and work/. Media lookups check both spellings, the
+workspace's own first.
 """
 from __future__ import annotations
 
@@ -36,10 +37,12 @@ def is_unmigrated(root: PathLike) -> bool:
     root = os.fspath(root)
     try:
         with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
-            if json.load(f).get("layout") == "english":
-                return False
-    except (OSError, ValueError, AttributeError):
-        pass
+            project = json.load(f)
+        return not (isinstance(project, dict) and project.get("layout") == "english")
+    except OSError:
+        pass   # no project.json: decide from the folders
+    except ValueError:
+        return True   # a broken project.json is an existing workspace, not an English one
     return any(os.path.exists(os.path.join(root, m)) for m in CZECH_MARKERS)
 
 
