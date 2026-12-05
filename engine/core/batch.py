@@ -18,14 +18,18 @@ Manifest:
       {"op": "research event", "entry": {...}}
     ]}
 
+The other ops are `person correct-event` and `registry upsert`.
+
 Paths are relative to the workspace root. `bundle`, `entry` and `changes` take a path or an inline object.
+
+Another process can still write between the rehearsal and the real run; if a step then fails, the report says which
+steps were already written.
 """
 from __future__ import annotations
 
 import glob
 import os
 import shutil
-import subprocess
 import tempfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -45,11 +49,8 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "record boxes": (("record_id",), ("boxes", "note", "entry")),
     "person name-variant": (("person_id", "name"), ("record_id",)),
     "person correct-event": (("person_id", "event_id", "changes"), ()),
-    "person link-record": (("person_id", "record_id"), ()),
     "log add": (("entry",), ("persons", "outcome", "same_attempt")),
-    "research add": (("entry",), ()),
     "research event": (("entry",), ()),
-    "research fix": (("event_id", "entry"), ()),
     "registry upsert": (("kind", "id", "entry"), ()),
 }
 PATH_KEYS = ("src",)
@@ -90,7 +91,7 @@ def check_manifest(root: str, manifest: Any) -> List[Dict[str, Any]]:
             problems.append(f"step {n}: expected an object")
             continue
         op = step.get("op")
-        if op not in OPS:
+        if not isinstance(op, str) or op not in OPS:
             problems.append(f"step {n}: unknown op {op!r}; use one of: {', '.join(OPS)}")
             continue
         required, optional = OPS[op]
@@ -116,8 +117,8 @@ def check_manifest(root: str, manifest: Any) -> List[Dict[str, Any]]:
                     continue
                 if out[key] is None:
                     problems.append(f"step {n} ({op}): file not found: {step[key]}")
-            elif key in out and not isinstance(out[key], dict):
-                problems.append(f"step {n} ({op}): {key} must be a path or an object")
+            if key in out and out[key] is not None and not isinstance(out[key], dict):
+                problems.append(f"step {n} ({op}): {key} must be a path to a JSON object, or an object")
         if "persons" in out and (not isinstance(out["persons"], list) or not all(isinstance(p, str) for p in out["persons"])):
             problems.append(f"step {n} ({op}): persons must be a list like [\"I12:searched\"]")
         resolved.append(out)
@@ -132,8 +133,8 @@ def _record_exists(root: str, record_id: str) -> bool:
 
 
 def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
-    from .edits import add_name_variant, correct_person_event, link_person_record, set_boxes, upsert_registry
-    from .research import add_item, write_event
+    from .edits import add_name_variant, correct_person_event, set_boxes, upsert_registry
+    from .research import write_event
     from .writer import append_search_log, apply_record_bundle
 
     op = step["op"]
@@ -153,18 +154,12 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
         return add_name_variant(root, step["person_id"], step["name"], record_id=step.get("record_id"), db_path=db_path)
     if op == "person correct-event":
         return correct_person_event(root, step["person_id"], step["event_id"], step["changes"], db_path=db_path)
-    if op == "person link-record":
-        return link_person_record(root, step["person_id"], step["record_id"], db_path=db_path)
     if op == "log add":
         entry = log_entry_with_persons(step["entry"], step.get("persons") or [], step.get("outcome"),
                                        step.get("same_attempt"))
         return append_search_log(root, entry, db_path=db_path)
-    if op == "research add":
-        return add_item(root, step["entry"], db_path=db_path)
     if op == "research event":
         return write_event(root, step["entry"], db_path=db_path)
-    if op == "research fix":
-        return write_event(root, step["entry"], target=step["event_id"], db_path=db_path)
     if op == "registry upsert":
         return upsert_registry(root, step["kind"], step["id"], step["entry"], db_path=db_path)
     raise ValueError("unknown op " + op)
@@ -184,11 +179,13 @@ def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
     for n, step in enumerate(steps):
         try:
             result = _run_step(root, db_path, step)
-        except (ValidationError, ValueError, KeyError, TypeError, OSError, TimeoutError,
-                subprocess.CalledProcessError, SystemExit) as exc:
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 – every failure must end in a per-step report
             on_result(n, {"status": "failed", "error": _error_text(exc)})
             return False
-        on_result(n, {"status": done, "result": result})
+        outcome = {"status": done, "result": result}
+        if isinstance(result, dict) and result.get("sync_error"):
+            outcome["warning"] = "written, but the SQLite sync failed: " + str(result["sync_error"])
+        on_result(n, outcome)
     return True
 
 
@@ -199,8 +196,9 @@ def _scratch_copy(root: str, db_path: str, scratch: str) -> str:
         shutil.copytree(os.path.join(root, "data"), os.path.join(scratch, "data"))
     os.makedirs(os.path.join(scratch, "pracovni"), exist_ok=True)
     scratch_db = os.path.join(scratch, "pracovni", "engine.sqlite")
-    if os.path.isfile(db_path):
-        shutil.copy2(db_path, scratch_db)
+    for suffix in ("", "-wal", "-shm"):   # WAL mode: the main file alone can be stale
+        if os.path.isfile(db_path + suffix):
+            shutil.copy2(db_path + suffix, scratch_db + suffix)
     return scratch_db
 
 

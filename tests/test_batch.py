@@ -146,3 +146,79 @@ def test_cli_batch_reports_and_exit_codes(tmp_path, capsys):
     bad = Path(root) / "pracovni" / "bad.json"
     bad.write_text(json.dumps([{"op": "person name-variant", "person_id": "NOBODY", "name": "X"}]), encoding="utf-8")
     assert main(["--root", root, "batch", str(bad)]) == 2
+
+
+# ---- review round 1 ----
+
+def test_research_event_and_correct_event_steps(tmp_path):
+    from engine.core.storage import write_json_atomic
+    root = _workspace(tmp_path)
+    _write_bundle(root)
+    write_json_atomic(os.path.join(root, "data", "research", "items.json"),
+                      {"q1": {"id": "q1", "title": "Baptism of Jean", "status": "k_provereni", "person_ids": ["I1"],
+                              "public": False, "extra": {}}})
+    for name in ("requests.json", "sources.json"):  # init scaffolds these as lists; research.py expects objects
+        write_json_atomic(os.path.join(root, "data", "research", name), {})
+    steps = _steps()[:3] + [
+        {"op": "person correct-event", "person_id": "I1", "event_id": "ev_b_1890",
+         "changes": {"place_id": "pl_x"}},
+        {"op": "research event", "entry": {"kind": "dalsi_krok", "item_ids": ["q1"], "next_step": "Read the 1890 register."}},
+    ]
+    res = run_manifest(root, {"steps": steps})
+    assert res["ok"] is True, res
+    rows = open(os.path.join(root, "data", "research", "events.jsonl"), encoding="utf-8").read()
+    assert "Read the 1890 register." in rows
+
+
+def test_removed_ops_are_rejected(tmp_path):
+    root = _workspace(tmp_path)
+    for op in ("person link-record", "research add", "research fix"):
+        with pytest.raises(ManifestError, match="unknown op"):
+            run_manifest(root, {"steps": [{"op": op}]})
+
+
+def test_unhashable_op_and_wrong_file_type_are_manifest_errors(tmp_path):
+    root = _workspace(tmp_path)
+    (Path(root) / "pracovni" / "boxes.json").write_text("[[0.1, 0.2, 0.5, 0.4]]", encoding="utf-8")
+    with pytest.raises(ManifestError) as exc:
+        run_manifest(root, {"steps": [{"op": ["log add"]},
+                                      {"op": "record boxes", "record_id": "r", "entry": "pracovni/boxes.json"}]})
+    assert "step 1" in str(exc.value) and "step 2" in str(exc.value)
+
+
+@pytest.mark.skipif(not (__import__("shutil").which("magick") or __import__("shutil").which("convert")),
+                    reason="ImageMagick not installed")
+def test_record_media_step_writes_images_only_on_real_run(tmp_path):
+    import subprocess
+    root = _workspace(tmp_path)
+    _write_bundle(root)
+    img = Path(root) / "pracovni" / "scan.jpg"
+    magick = __import__("shutil").which("magick") or __import__("shutil").which("convert")
+    subprocess.run([magick, "-size", "40x30", "xc:white", str(img)], check=True)
+    steps = _steps()[:3] + [{"op": "record media", "src": "pracovni/scan.jpg", "record_id": "rec_b_1890",
+                             "crop": "0.1,0.1,0.9,0.9"}]
+    res = run_manifest(root, {"steps": steps}, dry_run=True)
+    assert res["ok"] and not (Path(root) / "zdroje" / "rec_b_1890.jpg").exists()
+    res = run_manifest(root, {"steps": steps})
+    assert res["ok"] and (Path(root) / "zdroje" / "rec_b_1890.jpg").exists()
+    assert (Path(root) / "vyrezy" / "rec_b_1890.jpg").exists()
+
+
+def test_unexpected_error_in_real_run_still_reports(tmp_path, monkeypatch):
+    import sqlite3
+    from engine.core import batch
+    root = _workspace(tmp_path)
+    _write_bundle(root)
+    real = batch._run_step
+
+    def flaky(where, db_path, step):
+        if where == os.path.abspath(root) and step["op"] == "person name-variant":
+            raise sqlite3.OperationalError("database is locked")
+        return real(where, db_path, step)
+
+    monkeypatch.setattr(batch, "_run_step", flaky)
+    res = run_manifest(root, {"steps": _steps()})
+    assert res["ok"] is False
+    assert [s["status"] for s in res["steps"]] == ["applied"] * 4 + ["failed", "not run"]
+    assert "database is locked" in res["steps"][4]["error"]
+    assert "Steps 1-4 were written" in res["message"]
