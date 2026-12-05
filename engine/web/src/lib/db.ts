@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getDictionary } from '../i18n/index.ts';
-import { isOwnRole, placesPerson, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
+import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 
 export interface ProjectConfig {
   schema_version: number;
@@ -612,10 +612,10 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       full: fs.existsSync(path.join(mediaRoot, 'zdroje', `${d.id}.jpg`)) ? `/zdroje/${d.id}.jpg` : `/img/${d.id}.jpg`,
     }));
 
-    // Map points derived from accepted geocoded events the person was alive at
+    // Map points from the same own accepted events as the life line, so pins and line match
     const mapPointMap = new Map<string, { place_id: string; name: string; lat: number; lon: number; years: number[]; url: string }>();
-    for (const ev of allEvents) {
-      if (ev.status === 'accepted' && placesPerson(ev.role) && ev.place_id && ev.place_lat != null && ev.place_lon != null) {
+    for (const ev of events) {
+      if (ev.status === 'accepted' && ev.place_id && ev.place_lat != null && ev.place_lon != null) {
         let pt = mapPointMap.get(ev.place_id);
         if (!pt) {
           pt = {
@@ -624,11 +624,13 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
             lat: ev.place_lat,
             lon: ev.place_lon,
             years: [],
-            url: `${cfg.url_policy.place_prefix}${placeSlug(ev.place_id)}/`,
+            url: ev.place_url || `${cfg.url_policy.place_prefix}${placeSlug(ev.place_id)}/`,
           };
           mapPointMap.set(ev.place_id, pt);
         }
-        if (ev.year != null && !pt.years.includes(ev.year)) pt.years.push(ev.year);
+        // Same year fallback as the life line
+        const y = ev.year ?? (ev.date_iso ? Number(ev.date_iso.slice(0, 4)) || null : null);
+        if (y != null && !pt.years.includes(y)) pt.years.push(y);
       }
     }
     const mapPoints = Array.from(mapPointMap.values()).map((pt) => ({
