@@ -26,3 +26,8 @@ def _private_brake_state(tmp_path, monkeypatch):
         monkeypatch.setattr(m, "_state_dir_found", [])
     for name in ("cache", "engine.adapters.common.cache"):
         monkeypatch.setattr(importlib.import_module(name), "ROOT_DIR", str(image_dir))
+    # subprocesses (scripts run by the tests) read the env, not the patched module attributes
+    for var in ("GENEALOGY_BRAKE_STATE", "SLUSNE_STAV"):
+        monkeypatch.setenv(var, str(brake_dir))
+    for var in ("GENEALOGY_IMAGE_CACHE", "RODOKMEN_SNIMKY"):
+        monkeypatch.setenv(var, str(image_dir))

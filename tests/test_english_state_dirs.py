@@ -124,3 +124,79 @@ def test_arko_batches_refuse_while_the_old_folder_has_the_portal_stopped(two_dir
                                                   encoding="utf-8")
     with pytest.raises(ValueError, match="is stopped until"):
         arko.reserve_batch("archivesenligne1.archives-isere.fr", 5)
+
+
+# --- review round 1 ----------------------------------------------------------------------------------------------
+def state(folder):
+    return json.loads((folder / f"{HOST}.json").read_text(encoding="utf-8"))
+
+
+def test_status_shows_a_stop_in_the_old_folder_even_when_this_folder_has_the_site(two_dirs, capsys):
+    primary, other = two_dirs
+    (primary / f"{HOST}.json").write_text(json.dumps({"dalsi_dotaz": time.time()}), encoding="utf-8")
+    write_stop(other, time.time() + 600)
+    slusne.main(["status"])
+    out = capsys.readouterr().out
+    assert f"STOPPED {HOST}" in out and "no site is stopped" not in out
+
+
+def test_refusals_from_both_folders_count_towards_the_longer_stop(two_dirs):
+    primary, other = two_dirs
+    now = time.time()
+    (primary / f"{HOST}.json").write_text(json.dumps({"odmitnuti": [now - 7200]}), encoding="utf-8")
+    (other / f"{HOST}.json").write_text(json.dumps({"odmitnuti": [now - 3600], "stop": now - 1}), encoding="utf-8")
+    with pytest.raises(slusne.Stopped):
+        slusne.stop_site(HOST, "HTTP 429")
+    st = state(primary)
+    assert st["poradi"] == 3 and st["stop"] - time.time() > slusne.STOP_DURATIONS[2] - 60
+
+
+def test_the_mirror_keeps_the_other_folders_refusals(two_dirs):
+    primary, other = two_dirs
+    t1 = time.time() - 3600
+    (other / f"{HOST}.json").write_text(json.dumps({"odmitnuti": [t1], "stop": t1 + 1800}), encoding="utf-8")
+    with pytest.raises(slusne.Stopped):
+        slusne.stop_site(HOST, "HTTP 429")
+    assert t1 in state(other)["odmitnuti"] and len(state(other)["odmitnuti"]) == 2
+
+
+def test_a_reply_during_a_stop_in_the_old_folder_is_not_a_new_refusal(two_dirs):
+    primary, other = two_dirs
+    write_stop(other, time.time() + 600)
+    with pytest.raises(slusne.Stopped):
+        slusne.stop_site(HOST, "HTTP 403")
+    assert "odmitnuti" not in (state(primary) if (primary / f"{HOST}.json").exists() else {})
+
+
+def test_the_stop_reaches_an_old_folder_that_does_not_exist_yet(tmp_path, monkeypatch):
+    primary, legacy = tmp_path / "genealogy_brake", tmp_path / "rodokmen_slusne"
+    primary.mkdir()
+    monkeypatch.setattr(slusne, "_state_dir", lambda: str(primary))
+    monkeypatch.setattr(slusne, "_other_state_dirs", lambda: [])
+    monkeypatch.setattr(slusne, "_legacy_counterpart", lambda: str(legacy))
+    monkeypatch.setattr(slusne, "_announced", set())
+    with pytest.raises(slusne.Stopped):
+        slusne.stop_site(HOST, "HTTP 429")
+    assert state(legacy)["stop"] > time.time()
+
+
+def test_the_sandbox_fallback_shares_the_old_temp_folder(tmp_path, monkeypatch):
+    blocked = tmp_path / "a_file"
+    blocked.write_text("x")
+    (tmp_path / "rodokmen_slusne").mkdir()
+    monkeypatch.setattr(slusne.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(slusne, "STATE_DIR", str(blocked / "state"))   # not writable: a file is in the way
+    monkeypatch.setattr(slusne, "_state_dir_found", [])
+    assert slusne._state_dir() == str(tmp_path / "rodokmen_slusne")
+
+
+def test_unblock_reports_a_stop_it_cleared_only_in_the_old_folder(two_dirs, capsys):
+    _, other = two_dirs
+    write_stop(other, time.time() + 600)
+    slusne.main(["unblock", HOST])
+    assert f"unblocked: {HOST}" in capsys.readouterr().out
+
+
+def test_bash_children_get_this_state_folder_under_both_names():
+    src = Path(slusne.__file__).read_text(encoding="utf-8")
+    assert "GENEALOGY_BRAKE_STATE=" in src[src.index("def _bash("):] and "SLUSNE_STAV=" in src[src.index("def _bash("):]
