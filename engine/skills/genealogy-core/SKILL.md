@@ -51,8 +51,9 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   This saves `zdroje/<record_id>.jpg` (full resolution, Git LFS) and `vyrezy/<record_id>.jpg` (web preview resized to max 1800 px, Git LFS). Always include the archive permalink `url` in the record bundle and highlight coordinates `boxes` (`[[x0, y0, x1, y1]]` in `0..1` fractions) via `python -I -X utf8 -m engine record boxes <record_id> pracovni/boxes.json` when highlighting a specific entry on a multi-entry page.
 - Log every research attempt (including negative results so nobody repeats the work):
   ```bash
-  python -I -X utf8 -m engine log add pracovni/attempt.json --person <ID>:searched --outcome <found|not_found|partial|blocked>
+  python -I -X utf8 -m engine log add pracovni/attempt.json --person <ID>:searched --outcome limited
   ```
+  Use `limited` when you could only check part of the source or could not access it. Use `not_found` when you searched the relevant pages or index.
 - Register new volumes/places/addresses/documents:
   ```bash
   python -I -X utf8 -m engine registry upsert volumes|places|addresses|documents <id> pracovni/entry.json
