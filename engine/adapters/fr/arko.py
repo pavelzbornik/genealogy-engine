@@ -127,8 +127,9 @@ def reserve_batch(host: str, count: int, now: Optional[float] = None) -> None:
     t = time.time() if now is None else now
     with slusne._FileLock(path + ".lock"):
         st = slusne._load(path)
-        if st.get("stop", 0) > t:
-            raise ValueError(f"{group} is stopped until {slusne._fmt_time(st['stop'])} ({st.get('duvod', '')}); "
+        stopped = st if st.get("stop", 0) > t else slusne._stop_elsewhere(group, t)   # either state folder
+        if stopped:
+            raise ValueError(f"{group} is stopped until {slusne._fmt_time(stopped['stop'])} ({stopped.get('duvod', '')}); "
                              "do other work and tell the user")
         last = st.get("arko_last_batch", 0)
         if t - last < BATCH_PAUSE_SEC:

@@ -9,9 +9,10 @@ scan. Only a successful response that is really a whole image is saved: the leng
 has an end marker (an interrupted download is not saved, and a truncated saved scan is deleted and downloaded
 again). Porta fontium and eBadatelna make crops and previews from the saved whole scan without the network.
 
-The cache is shared by all projects on the computer: ~/.cache/rodokmen_snimky/ (on Windows
-%LOCALAPPDATA%\\rodokmen_snimky). The RODOKMEN_SNIMKY variable sets a different folder. At most 5 GB
-(RODOKMEN_SNIMKY_GB); the least recently used files are deleted automatically. You can delete the whole folder at
+The cache is shared by all projects on the computer: ~/.cache/genealogy_images/ (on Windows
+%LOCALAPPDATA%\\genealogy_images), or the older ~/.cache/rodokmen_snimky/ while only that one exists. The
+GENEALOGY_IMAGE_CACHE variable (or the older RODOKMEN_SNIMKY) sets a different folder. At most 5 GB
+(GENEALOGY_IMAGE_CACHE_GB, or RODOKMEN_SNIMKY_GB); the least recently used files are deleted automatically. You can delete the whole folder at
 any time, and the tools will download the images again.
 
 Usage (from the project root):
@@ -55,9 +56,23 @@ def _old_kwargs(**renamed):
         return inner
     return wrap
 
-ROOT_DIR = os.environ.get("RODOKMEN_SNIMKY") or os.path.join(
-    os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".cache"), "rodokmen_snimky")
-LIMIT = float(os.environ.get("RODOKMEN_SNIMKY_GB") or 5) * 1024 ** 3
+
+
+def _env(*names):
+    """The first of these environment variables that is set: the English name first, then the old one."""
+    return next((os.environ[n] for n in names if os.environ.get(n)), None)
+
+
+def _choose_dir(new, legacy):
+    """The English folder if it exists, else the old one if only it exists, else the English one (to be created)."""
+    return legacy if not os.path.isdir(new) and os.path.isdir(legacy) else new
+
+
+_CACHE_BASE = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".cache")
+DEFAULT_ROOT_DIR = os.path.join(_CACHE_BASE, "genealogy_images")
+LEGACY_ROOT_DIR = os.path.join(_CACHE_BASE, "rodokmen_snimky")
+ROOT_DIR = _env("GENEALOGY_IMAGE_CACHE", "RODOKMEN_SNIMKY") or _choose_dir(DEFAULT_ROOT_DIR, LEGACY_ROOT_DIR)
+LIMIT = float(_env("GENEALOGY_IMAGE_CACHE_GB", "RODOKMEN_SNIMKY_GB") or 5) * 1024 ** 3
 EXTENSIONS = ((b"\xff\xd8\xff", ".jpg"), (b"\x89PNG\r\n\x1a\n", ".png"), (b"GIF8", ".gif"), (b"II*\x00", ".tif"),
            (b"MM\x00*", ".tif"), (b"\x00\x00\x00\x0cjP  ", ".jp2"), (b"\xffO\xffQ", ".j2k"))
 
