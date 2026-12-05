@@ -11,7 +11,8 @@ from typing import List, Optional
 from .core.calendars import parse_date
 from .core.coverage import build_coverage, diff_coverage, filter_coverage_queue, format_coverage_markdown
 from .core.db import connect_db, default_db_path, fts_search, sync_db
-from .core.edits import add_name_variant, correct_person_event, link_person_record, set_boxes, set_fs_id, upsert_registry
+from .core.edits import (add_event_evidence, add_name_variant, correct_person_event, link_person_record,
+                         remove_event_evidence, set_boxes, set_fs_id, upsert_registry)
 from .core.merge import merge_person
 from .core.research import add_item, write_event, status as research_status
 from .core.export_gedcom import export_gedcom
@@ -147,6 +148,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_event.add_argument("id")
     p_person_event.add_argument("event_id")
     p_person_event.add_argument("entry", help="JSON object with any of date, place_id, status (accepted|disputed|superseded), conflict_note, detail (null removes a note)")
+    p_person_add_ev = person_sub.add_parser("add-evidence", help="Cite one record on an existing event")
+    p_person_add_ev.add_argument("id")
+    p_person_add_ev.add_argument("event_id")
+    p_person_add_ev.add_argument("entry", help='JSON object {"record_id", "confidence": "doc|prob|fam|mh", "note"}; '
+                                               'add "replace": true to change an existing citation')
+    p_person_rm_ev = person_sub.add_parser("remove-evidence", help="Drop one record's citation from an existing event")
+    p_person_rm_ev.add_argument("id")
+    p_person_rm_ev.add_argument("event_id")
+    p_person_rm_ev.add_argument("record_id")
     p_person_merge = person_sub.add_parser("merge")
     p_person_merge.add_argument("keep_id")
     p_person_merge.add_argument("drop_id")
@@ -580,6 +590,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = add_name_variant(root, args.id, args.name, record_id=args.record_id, db_path=db_path)
             elif args.person_cmd == "merge":
                 res = merge_person(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path)
+            elif args.person_cmd == "add-evidence":
+                res = add_event_evidence(root, args.id, args.event_id, read_json(args.entry), db_path=db_path)
+            elif args.person_cmd == "remove-evidence":
+                res = remove_event_evidence(root, args.id, args.event_id, args.record_id, db_path=db_path)
             else:
                 res = correct_person_event(root, args.id, args.event_id, read_json(args.entry), db_path=db_path)
         except ValueError as exc:

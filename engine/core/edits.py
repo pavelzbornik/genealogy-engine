@@ -144,8 +144,9 @@ def correct_person_event(root, person_id, event_id, changes, db_path=None):
     if not isinstance(changes, dict) or not changes or set(changes) - set(allowed):
         extra = sorted(set(changes) - set(allowed)) if isinstance(changes, dict) else []
         raise ValueError("Expected an object with " + ", ".join(allowed)
-                         + (f"; cannot change {', '.join(extra)} here. Use `record apply` with the full record "
-                            "bundle for participants, evidence or other fields." if extra else ""))
+                         + (f"; cannot change {', '.join(extra)} here. Cite or drop a record with "
+                            "`person add-evidence` and `person remove-evidence`; use `record apply` with the full "
+                            "record bundle for participants or other fields." if extra else ""))
     statuses = load_ontology().core["event_statuses"]
     if "status" in changes and changes["status"] not in statuses:
         raise ValueError(f"Unknown status {changes['status']!r}; use one of: {', '.join(statuses)}")
@@ -182,3 +183,80 @@ def correct_person_event(root, person_id, event_id, changes, db_path=None):
                 write_json_atomic(path, events)
                 return dict({"id": event_id}, **_sync_result(root, db_path, reasoner=True))
         raise ValueError("Unknown event for person: " + event_id)
+
+
+def _find_person_event(root, store, person_id, event_id):
+    """Return (shard path, shard data, event) for an event the person takes part in; raise if there is none."""
+    if person_id not in read_json(store.person_shard_path(person_id), {}):
+        raise ValueError("Unknown person: " + person_id)
+    for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
+        events = read_json(path, {})
+        ev = events.get(event_id)
+        if ev and any(p.get("person_id") == person_id for p in ev.get("participants", [])):
+            return path, events, ev
+    raise ValueError("Unknown event for person: " + event_id)
+
+
+def add_event_evidence(root, person_id, event_id, entry, db_path=None):
+    """Cite one record on an existing event. `replace: true` updates an existing citation's confidence and note."""
+    keys = ("record_id", "confidence", "note", "replace")
+    if not isinstance(entry, dict):
+        raise ValueError("Expected an object with record_id, confidence and optional note")
+    extra = sorted(set(entry) - set(keys))
+    if extra:
+        raise ValueError(f"Unknown key {', '.join(extra)}; allowed: {', '.join(keys)}")
+    record_id = entry.get("record_id")
+    if not isinstance(record_id, str) or not record_id.strip():
+        raise ValueError("record_id is required")
+    levels = [c for c in load_ontology().core["confidence_order"] if c != "unk"]
+    if entry.get("confidence") not in levels:
+        raise ValueError(f"confidence must be one of: {', '.join(levels)}")
+    note = entry.get("note", "")
+    if note is None:
+        note = ""
+    if not isinstance(note, str):
+        raise ValueError("note must be text")
+    replace = entry.get("replace", False)
+    if not isinstance(replace, bool):
+        raise ValueError("replace must be true or false")
+    citation = {"record_id": record_id, "confidence": entry["confidence"], "note": note}
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path, events, ev = _find_person_event(root, store, person_id, event_id)
+        if not any(record_id in read_json(p, {}) for p in
+                   glob.glob(os.path.join(store.data_dir, "records", "*.json"))):
+            raise ValueError("Unknown record: " + record_id)
+        evidence = ev.get("evidence") if isinstance(ev.get("evidence"), list) else []
+        at = next((i for i, e in enumerate(evidence) if isinstance(e, dict) and e.get("record_id") == record_id), None)
+        if replace and at is None:
+            raise ValueError(f"Event {event_id} does not cite {record_id}; leave out \"replace\" to add it")
+        if not replace and at is not None:
+            raise ValueError(f"Event {event_id} already cites {record_id}; send \"replace\": true to change "
+                             "its confidence or note")
+        if at is None:
+            evidence.append(citation)
+        else:
+            evidence[at] = citation
+        ev["evidence"] = evidence
+        check_changes(root, {path: events})
+        write_json_atomic(path, events)
+        return dict({"id": event_id, "evidence": citation}, **_sync_result(root, db_path, reasoner=True))
+
+
+def remove_event_evidence(root, person_id, event_id, record_id, db_path=None):
+    """Drop one record's citation from an existing event. The last citation stays: an event needs a source."""
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path, events, ev = _find_person_event(root, store, person_id, event_id)
+        evidence = ev.get("evidence") if isinstance(ev.get("evidence"), list) else []
+        kept = [e for e in evidence if not (isinstance(e, dict) and e.get("record_id") == record_id)]
+        if len(kept) == len(evidence):
+            raise ValueError(f"Event {event_id} does not cite {record_id}")
+        if not kept:
+            raise ValueError(f"{record_id} is the only citation of event {event_id}. Add the right record with "
+                             "`person add-evidence` first, or mark the event with `person correct-event` "
+                             "and {\"status\": \"superseded\"}")
+        ev["evidence"] = kept
+        check_changes(root, {path: events})
+        write_json_atomic(path, events)
+        return dict({"id": event_id, "removed": record_id}, **_sync_result(root, db_path, reasoner=True))
