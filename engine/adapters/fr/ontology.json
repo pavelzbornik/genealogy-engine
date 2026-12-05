@@ -8,6 +8,11 @@
     "tables_decennales_start": 1793,
     "five_year_census_start": 1836
   },
+  "role_cues": {
+    "godparent": ["\\bparrain", "\\bmarraine", "\\bfilleule?\\b"],
+    "witness": ["\\btemoins?\\b", "\\ben presence (?:de|du|des)\\b"],
+    "officiant": ["\\bcure\\b", "\\bvicaire\\b", "\\bmaire\\b", "\\bofficier (?:public )?de l.etat civil\\b"]
+  },
   "address_patterns": ["n°\\s*\\d", "rue\\s+", "hameau\\s+", "lieu-dit\\s+"],
   "jurisdiction_kinds": ["commune", "parish", "departement", "canton"]
 }

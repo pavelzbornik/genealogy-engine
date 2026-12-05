@@ -38,6 +38,14 @@ class Ontology:
             pats = [r"čp\.", r"Nr\.", r"n°\s*\d", r"No\s*\d"]
         return pats
 
+    def role_cues(self) -> Dict[str, List[str]]:
+        """Regexes per participant role (core plus enabled adapters) for words that name one in record text."""
+        cues: Dict[str, List[str]] = {}
+        for source in [self.core] + list(self.adapters.values()):
+            for role, pats in (source.get("role_cues") or {}).items():
+                cues.setdefault(role, []).extend(pats)
+        return cues
+
     def describe_event(self, kind: str) -> Dict[str, Any]:
         """Return machine- and agent-readable specification for an event kind."""
         if kind not in self.event_kinds:

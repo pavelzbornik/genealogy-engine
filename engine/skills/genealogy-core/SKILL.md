@@ -127,8 +127,9 @@ What relatives tell you, copies of certificates they hold, gravestone photos and
 1. Run ontological reasoner, link audit and content audit:
    ```bash
    python -I -X utf8 -m engine check --main-only
-   python -I -X utf8 -m engine audit --no-sync --section links --section content
+   python -I -X utf8 -m engine audit --no-sync --section links --section content --section extraction
    ```
+   An `extraction_incomplete` warning means a record marked `extraction_state: complete` names a godparent, witness or officiant in its text (parrain, témoin, en présence de, curé, maire, kmotr, testes ...) and none of its events has a participant with that role. Add them with `person add-participant`, or set `extraction_state` to `partial` when they can't be read. `record apply` prints the same warning when it writes such an act.
    A `deep_lineage_without_story` warning means a lineage has a documented ancestor five generations back from the root person (a great-great-great-grandparent) and no story yet: write it (`genealogy-web` skill, Lineage stories). A `sensitive_text` warning needs the user's consent before it stays on the site.
 2. Diff coverage progress:
    ```bash
