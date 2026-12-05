@@ -149,7 +149,35 @@ def test_profile_search_log_saves_once_and_rejects_bad_plans(tmp_path):
         con.close()
     assert len(rows) == 1 and rows[0][0] == "not_found"
     assert rows[0][1].startswith("<!-- fs-profile-search:v1 I3 0123456789abcdef01234567 ")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Use a local key from the sync plan"):
         fs_bridge.log_profile_search_to_engine(root, {"schema": "other"}, "I3", db)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="no search with saved clues"):
         fs_bridge.log_profile_search_to_engine(root, dict(plan, missing_ids=[{"local": "I3"}]), "I3", db)
+
+
+@pytest.mark.parametrize("mapping, message", [
+    ({"local": "I1", "fs": "ABCD-123"}, "Unknown or living person: I1"),
+    ({"local": "I3", "fs": "bad"}, "Invalid ID mapping"),
+])
+def test_mapping_errors_are_english(tmp_path, mapping, message):
+    root, db = _seed_family(tmp_path)
+    with pytest.raises(ValueError, match=message):
+        fs_bridge.write_mappings_to_engine(root, [mapping], db)
+
+
+def test_mapping_conflict_error_is_english(tmp_path):
+    root, db = _seed_family(tmp_path)
+    with pytest.raises(ValueError, match="FamilySearch ID conflict: I4"):
+        fs_bridge.write_mappings_to_engine(root, [{"local": "I3", "fs": "ABCD-123"},
+                                                  {"local": "I4", "fs": "ABCD-123"}], db)
+
+
+def test_result_errors_are_english(tmp_path):
+    root, db = _seed_family(tmp_path)
+    plan = {"id": "p1", "items": [{"id": "i1"}]}
+    ledger = tmp_path / "ledger.json"
+    with pytest.raises(ValueError, match="does not belong to the plan"):
+        fs_bridge.log_fs_result_to_engine(root, {"schema": "rodokmen.fs-result.v1", "plan_id": "p2"}, plan, ledger, db)
+    with pytest.raises(ValueError, match="item that is not in the plan"):
+        fs_bridge.log_fs_result_to_engine(root, {"schema": "rodokmen.fs-result.v1", "plan_id": "p1",
+                                                 "items": [{"id": "other"}]}, plan, ledger, db)
