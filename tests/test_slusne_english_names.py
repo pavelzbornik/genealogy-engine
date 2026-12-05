@@ -120,7 +120,10 @@ def test_calls_inside_without_rewrite_are_not_sent_back_through_the_brake():
     )
     common = ROOT / "engine" / "adapters" / "common"
     # The test process has the brake loaded too, and it rewrites argv lists; a shell command is left alone.
+    import os
     import shlex
-    r = subprocess.run(f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}", shell=True, cwd=common,
-                       capture_output=True, text=True, env={**__import__("os").environ, "PYTHONPATH": str(common)})
+    argv = [sys.executable, "-c", script]
+    command = subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)   # cmd.exe vs. sh quoting
+    r = subprocess.run(command, shell=True, cwd=common, capture_output=True, text=True,
+                       env={**os.environ, "PYTHONPATH": str(common)})
     assert r.returncode == 0, r.stderr
