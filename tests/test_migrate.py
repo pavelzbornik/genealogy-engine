@@ -175,3 +175,18 @@ def test_cli_migrate_dry_run_and_refusal(czech_ws, capsys):
 def test_a_dry_run_reports_the_same_mentions_left_as_a_real_run(czech_ws):
     dry = migrate_workspace(str(czech_ws), dry_run=True)["mentions_left"]
     assert dry == migrate_workspace(str(czech_ws))["mentions_left"]
+
+
+def test_the_converted_parish_file_matches_what_fary_writes_in_an_english_workspace(tmp_path, monkeypatch):
+    import importlib
+    import engine.adapters.cz  # noqa: F401  (puts cz/ on sys.path)
+    from engine.core.migrate import _english_parish
+    fary = importlib.import_module("fary")
+    portal = {"obec": "Vinice", "portal": "SOA", "id_mista": 7, "nazev_portal": "Vinice",
+              "skupiny": [{"nadpis": "Parish registers : Roman Catholic Church Hořice",
+                           "knihy": [{"cislo": "1", "id": 11, "typ": "book index", "roky": ["B 1700-1750", "M 1701-1760"],
+                                      "pozn": "x"}]}]}
+    monkeypatch.setattr(fary, "DATA_FILE", str(tmp_path / "data" / "fary.json"))
+    czech = fary.parse_portal(portal, found_on="2026-12-05")
+    monkeypatch.setattr(fary, "DATA_FILE", str(tmp_path / "data" / "parishes.json"))
+    assert _english_parish(czech) == fary.parse_portal(portal, found_on="2026-12-05")
