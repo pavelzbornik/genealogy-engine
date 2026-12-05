@@ -195,7 +195,7 @@ def engine_search_relatives(con, local):
 
 # A log counts as a FamilySearch search when it says so in English or, in old workspace logs, in Czech
 # ("hledání", "nenalezen"). "\bsearch" needs a word start, so "FamilySearch" on its own does not count.
-_SEARCH_WORDS = re.compile(r"\bsearch|\bnot found\b|\bno match|hled|nena", re.I)
+_SEARCH_WORDS = re.compile(r"\bsearch|\bnot found\b|\bno match|\bno results?\b|\bnothing found\b|hled|nena", re.I)
 
 
 def engine_profile_history(con, local):

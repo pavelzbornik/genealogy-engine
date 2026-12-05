@@ -69,7 +69,8 @@ def test_history_and_relatives_use_engine_tables(tmp_path):
 
 
 @pytest.mark.parametrize("text", ["FamilySearch search, no match", "FS: searched by name",
-                                  "FamilySearch: not found", "FamilySearch: no match for the parents"])
+                                  "FamilySearch: not found", "FamilySearch: no match for the parents",
+                                  "FamilySearch: no results", "FS: nothing found"])
 def test_profile_history_recognises_english_search_logs(tmp_path, text):
     root, db = _seed_family(tmp_path)
     append_search_log(root, {"id": "find", "text": text,
