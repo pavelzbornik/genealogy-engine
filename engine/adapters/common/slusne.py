@@ -27,6 +27,9 @@ Pravidla (pro každý web zvlášť, společně pro všechny procesy i projekty 
   - SOA Třeboň (digi.ceskearchivy.cz) nástroj od 2. 11. 2026 odmítá: skripty nic, jen prohlížeč.
   - SOA Praha (soapraha.cz, eBadatelna) nástroj od 2. 11. 2026 zakazuje (robots.txt): skripty nic, jen prohlížeč.
   - ZA Opava (archives.cz) od 11/2026 skripty nepouští (robots.txt, obrázky 403/404): skripty nic, jen prohlížeč.
+  - Itálie (12/2026): portál Antenati, BeWeb a FamilySearch vracejí skriptům 403 i na robots.txt – jen prohlížeč;
+    AS Torino jen u inventářů /fondi. Katalog archivinazionali a manifesty i snímky Antenati IIIF (dam-/iiif-antenati)
+    skriptem jdou: 1 dotaz za 3 s, snímky 1 za s.
 localhost, vlastní web (Netlify, Cloudflare), GitHub a npm se nebrzdí. V prohlížeči (Playwright, Claude in Chrome) brzda neplatí –
 tam aspoň 5–10 s mezi stránkami, žádné souběžné dotazy ani smyčky přes celé svazky (SKILL.md, Šetrně k archivům).
 Stav je v ~/.cache/rodokmen_slusne/ (Windows %LOCALAPPDATA%\\rodokmen_slusne), jen malé soubory JSON.
@@ -44,6 +47,9 @@ LIMITY = {                           # konec názvu webu: (dotaz, obrázek)
     "portafontium.eu": (10.0, 10.0), # SOA Plzeň – robots.txt „Crawl-delay: 10“ (snímek IIIF je jeden požadavek)
     "kramerius.cbvk.cz": (10.0, 10.0),   # krajské Krameriusy JVK a SVK Plzeň
     "kramerius.svkpk.cz": (10.0, 10.0),
+    "archivinazionali.cultura.gov.it": (3.0, 3.0),   # Portale Archivi Nazionali – katalog SIAS (JSON), robots.txt vše povoluje
+    "dam-antenati.cultura.gov.it": (3.0, 3.0),       # Antenati – manifesty IIIF (robots.txt: use=reference)
+    "iiif-antenati.cultura.gov.it": (3.0, 1.0),      # Antenati – snímky IIIF, nejvýš 1 za s
     "archives-isere.fr": (6.0, 6.0),   # AD38 Isère (Arkothèque) – firewall „Attack detected“ po ~150 snímcích za 20 min;
                                        # snímky jen přes prohlížeč (fr arko), nejvýš 60 za hodinu, 10 min mezi dávkami
 }
@@ -82,6 +88,23 @@ for _h in ("digi.ahmp.cz", "digi-images.ahmp.cz"):   # AHMP – nový Archivní 
         "automatizace na úvodní stránce). Čti v Claude in Chrome: snímek obrazovky přiblíženého zápisu, celý snímek "
         "z mezipaměti prohlížeče (cache.py z-chromu) – reference/portaly.md, AHMP. Neobcházej to (jiný User-Agent, "
         "nástroj, hlavičky).")
+ZAKAZ["antenati.cultura.gov.it"] = (   # portál Antenati: 403 nástrojům už na robots.txt (ochrana proti robotům, 12/2026)
+    re.compile(r"(?!)"),
+    "Portál Antenati (antenati.cultura.gov.it) nástroje odmítá (HTTP 403 i na robots.txt). Hledání a prohlížení "
+    "svazků jen v prohlížeči; adresu manifestu (dam-antenati.cultura.gov.it/…/manifest) z prohlížeče pak stáhne "
+    "`it iiif` (archives-it SKILL.md). Neobcházej to (jiný User-Agent, nástroj, hlavičky).")
+ZAKAZ["beweb.chiesacattolica.it"] = (  # BeWeb (CEI): 403 nástrojům i na robots.txt
+    re.compile(r"(?!)"),
+    "BeWeb nástroje odmítá (HTTP 403 i na robots.txt) – církevní archivy a farnosti hledej v prohlížeči. "
+    "Neobcházej to (jiný User-Agent, nástroj, hlavičky).")
+ZAKAZ["familysearch.org"] = (          # FamilySearch: katalog i záznamy skriptům 403; přihlášení je jen v prohlížeči
+    re.compile(r"/robots\.txt$"),
+    "FamilySearch skripty odmítá (HTTP 403) a záznamy vyžadují přihlášení – katalog a snímky jen v prohlížeči; "
+    "snímek ulož přes cache.py uloz (genealogy-fs, archives-it). Neobcházej to (jiný User-Agent, nástroj, hlavičky).")
+ZAKAZ["archiviodistatotorino.cultura.gov.it"] = (   # AS Torino: stránky fondů /fondi skriptům 403, zbytek webu volně
+    re.compile(r"(?!/fondi)"),
+    "Archivio di Stato di Torino vrací nástrojům u inventářů /fondi HTTP 403 – inventář otevři v prohlížeči. "
+    "Ostatní stránky (průvodci, databáze ruoli matricolari) skriptem jdou. Neobcházej to.")
 VOLNE = ("localhost", "127.0.0.1", "::1", "0.0.0.0", "netlify.app", "netlify.com", "workers.dev", "cloudflare.com", "github.com",
          "githubusercontent.com", "npmjs.org", "pypi.org", "pythonhosted.org")
 UA = "Mozilla/5.0 (rodokmen)"           # jak se představuje slusne.py curl (stejně jako nástroje)

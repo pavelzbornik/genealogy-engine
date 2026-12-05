@@ -32,8 +32,25 @@ Start with the exact *comune*, province, approximate year, and any *frazione* (h
 - **Bergamo.** For a sixteenth- or seventeenth-century baptism lead, confirm whether *Bergamo* means the city or a locality in the surrounding province. Work back from the earliest documented marriage or death to identify a parish, then ask the diocesan archive which parish registers survive for the period and how to consult them. Treat birthplaces given only in imported trees as leads. [Diocese of Bergamo historical archive](https://diocesibg.it/curia/vicariati-e-uffici/vicariato-per-i-laici-e-la-pastorale/archivio-storico-diocesano/)
 - **Matricula and South Tyrol.** Matricula's Italy catalog lists Reggio Calabria and points to South Tyrol's separate viewer for digitized Catholic baptisms, marriages, and deaths through 1923. Check the viewer's parish and volume dates. Use local civil or diocesan sources for Introd (Aosta) and Bergamo. [Matricula's Italian holdings](https://data.matricula-online.eu/en/italien/) · [Bozen-Brixen collection description](https://data.matricula-online.eu/en/italien/bozen-brixen/) · [South Tyrol parish register viewer](https://www.xn--kirchenbcher-sdtirol-wecg.findbuch.net/)
 
+## Engine tools and access rules
+
+Run these from the family workspace with `python3 -I -X utf8 vendor/engine/cli.py`. Network calls go through the shared brake (`common/slusne.py`), so one process at a time per site is enough.
+
+| Source | Scripts | Use |
+|---|---|---|
+| Portale Archivi Nazionali (`archivinazionali.cultura.gov.it`) | yes, 1 request per 3 s | `it holdings <comune> --match "leva\|stato civile"` lists the comune's fonds and series with years, extent and access conditions, and prints coverage entries for `log add` |
+| Antenati IIIF (`dam-antenati`, `iiif-antenati`) | yes, 1 image per s | open the register in the browser, copy its manifest URL, then `it iiif <manifest> --volume-id … --out …` |
+| Antenati portal, BeWeb, FamilySearch, AS Torino `/fondi` | no, browser only | they return HTTP 403 to scripts even for `robots.txt`; the brake refuses them before sending anything |
+| PDF finding aids (diocesan, parish, comune) | yes, once | `it inventory <url> morti 1670` downloads the file once into the local cache and searches it offline; PDFs need `uv run --with pypdf` or `pdftotext` |
+
+`it window --age 35 --on 1911-06-09 --given "Michel Léonard"` gives the birth window for a stated age and the Italian and Latin search forms of French given names (Michele Leonardo, Michael Leonardus). Treat the forms as search terms until a record attests them.
+
+In the browser, wait at least 5–10 s between pages and do not loop through whole volumes. When the brake reports that a site is stopped, leave that site alone until the stop ends, in the browser too.
+
 ## Record the result in the family workspace
 
 Capture the repository, collection, municipality or parish, volume, year, act number, page or image number, and stable URL. Record the names as written and distinguish index entries from acts you have read. Follow `genealogy-core` for `record apply` and `log add`. If an index or register is missing, log which sources and years you checked. For register extracts or offline copies, use `genealogy-requests` and include the name, event type, approximate date, and act reference if known.
 
 When a French act gives a relative's age and Italian birthplace, use both possible birth years implied by the stated age and declaration date. Search the French spelling and likely Italian forms of the given names. Keep these spellings as search terms until a record attests them. If a catalog returns an access error or omits the locality, log the attempt as `limited`. Use `not_found` after reading the relevant register or index and record the coverage you checked.
+
+Put that coverage in the log entry's `coverage` list: `repository`, `collection`, `ref`, `years`, `url`, `checked` (`catalog`, `index` or `register`) and `access` (`script`, `browser`, `on_request` or `blocked`). `log add` rejects `not_found` unless an index or register was checked. `log coverage --access on_request` lists the series that still wait on a request to the archive.
