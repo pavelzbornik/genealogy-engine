@@ -405,6 +405,8 @@ test('a workspace stays Czech while a tracked Czech folder exists, English once 
   assert.equal(fresh(dir), true);
   fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ layout: 'english' }));
   assert.equal(fresh(dir), false);
+  fs.writeFileSync(path.join(dir, 'project.json'), '{');   // broken: an existing workspace, Czech
+  assert.equal(fresh(dir), true);
 });
 
 test("a file in both spellings comes from the workspace's own folder", (t) => {

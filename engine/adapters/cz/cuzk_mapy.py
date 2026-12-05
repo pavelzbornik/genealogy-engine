@@ -41,9 +41,9 @@ def _workspace_folder(root, new, old):
         with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
             project = _json.load(f)
         return os.path.join(root, new if isinstance(project, dict) and project.get("layout") == "english" else old)
-    except OSError:
+    except FileNotFoundError:
         pass
-    except ValueError:
+    except (OSError, ValueError):   # an unreadable or broken project.json: an existing workspace
         return os.path.join(root, old)
     markers = ("zdroje", "vyrezy", "dokumenty", os.path.join("data", "novinky.md"), os.path.join("data", "fary.json"), "pracovni")
     return os.path.join(root, old if any(os.path.exists(os.path.join(root, m)) for m in markers) else new)

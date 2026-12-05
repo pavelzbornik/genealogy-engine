@@ -109,13 +109,17 @@ INLINE_COPIES = [("engine.adapters.common.vyrez", "_folder"), ("engine.adapters.
 
 
 @pytest.mark.parametrize("module,func", INLINE_COPIES)
-@pytest.mark.parametrize("setup", ["empty", "project", "project_english", "zdroje", "pracovni", "fary"])
+@pytest.mark.parametrize("setup", ["empty", "project", "project_english", "project_broken", "project_list", "project_dir",
+                                   "zdroje", "pracovni", "fary"])
 def test_the_inline_copies_of_the_rule_agree_with_layout(module, func, setup, tmp_path, monkeypatch):
     import importlib
     monkeypatch.setattr(sys, "argv", ["x.py", "info"])   # portafontium exits at import on a short argv
     fn = getattr(importlib.import_module(module), func)
-    if setup.startswith("project"):
-        (tmp_path / "project.json").write_text('{"layout": "english"}' if setup == "project_english" else "{}")
+    if setup == "project_dir":
+        (tmp_path / "project.json").mkdir()   # exists but cannot be read: an existing workspace, Czech
+    elif setup.startswith("project"):
+        (tmp_path / "project.json").write_text({"project_english": '{"layout": "english"}', "project_broken": "{",
+                                                "project_list": "[]"}.get(setup, "{}"))
     elif setup == "fary":
         (tmp_path / "data").mkdir()
         (tmp_path / "data" / "fary.json").write_text("{}")
@@ -125,3 +129,9 @@ def test_the_inline_copies_of_the_rule_agree_with_layout(module, func, setup, tm
     assert fn(str(tmp_path), "work", "pracovni") == expected
     monkeypatch.setitem(sys.modules, "engine.core.layout", None)   # the fallback, without the engine package
     assert fn(str(tmp_path), "work", "pracovni") == expected
+
+
+@pytest.mark.parametrize("content", ["{", "[]", "null"])
+def test_a_broken_or_odd_project_json_counts_as_an_existing_czech_workspace(tmp_path, content):
+    (tmp_path / "project.json").write_text(content, encoding="utf-8")
+    assert layout.is_unmigrated(tmp_path)

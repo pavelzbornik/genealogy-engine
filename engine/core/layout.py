@@ -39,10 +39,10 @@ def is_unmigrated(root: PathLike) -> bool:
         with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
             project = json.load(f)
         return not (isinstance(project, dict) and project.get("layout") == "english")
-    except OSError:
+    except FileNotFoundError:
         pass   # no project.json: decide from the folders
-    except ValueError:
-        return True   # a broken project.json is an existing workspace, not an English one
+    except (OSError, ValueError):
+        return True   # an unreadable or broken project.json is an existing workspace, not an English one
     return any(os.path.exists(os.path.join(root, m)) for m in CZECH_MARKERS)
 
 
