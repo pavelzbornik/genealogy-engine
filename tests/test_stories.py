@@ -117,7 +117,7 @@ def test_ideas_find_story_material_in_the_direct_line(tmp_path):
 
     assert "151 days after" in _joined(ideas, "Wedding shortly before a birth")
     assert "John Miller" in _joined(ideas, "Wedding shortly before a birth")
-    assert ideas["Very young bride or groom"] == ["Anne Carter [P3] married at 17 (1899-10-01)"]
+    assert ideas["Very young bride or groom"] == ["Anne Carter [P3] married at 16 (1899-10-01)"]
     assert "12 years" in _joined(ideas, "Large age gap between spouses")
     assert "Joseph Miller" in _joined(ideas, "Long life")
     assert "19 days after" in _joined(ideas, "Mother died soon after a birth")
@@ -157,6 +157,38 @@ def test_ideas_skip_imprecise_dates(tmp_path):
     assert "Child born before the wedding" not in ideas
 
 
+def test_ideas_give_completed_ages(tmp_path):
+    store = _workspace(tmp_path, generations=(1, 2, 3))
+    _events(store, {
+        "e2b": ("birth", "1904-05-20", [("P2", "principal")], {}),
+        "e2d": ("death", "2005-04-02", [("P2", "principal")], {}),
+        "e3b": ("birth", "1891-10-01", [("P3", "principal")], {}),
+        "e23m": ("marriage", "1923-05-19", [("P2", "groom"), ("P3", "bride")], {}),
+    })
+    ideas = _ideas(store)
+    # 100 years and 317 days: still 100, not 101.
+    assert ideas["Long life"] == ["Joseph Miller [P2] lived to 100 (1904-05-20 – 2005-04-02)"]
+    # 18 years and 364 days at the wedding: 18.
+    assert ideas["Very young bride or groom"] == ["Joseph Miller [P2] married at 18 (1923-05-19)"]
+    # 12 years and 7 months apart: 12, not 13.
+    assert ideas["Large age gap between spouses"] == [
+        "Joseph Miller [P2] and Anne Carter [P3]: 12 years apart (Anne Carter [P3] older)"]
+
+
+def test_sync_indexes_curiosities_file(tmp_path):
+    store = _workspace(tmp_path, generations=(1,))
+    with open(os.path.join(store.data_dir, "curiosities.md"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("# Highlights\n\nThe blacksmith at No. 81.\n")
+    db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
+    sync_db(store.root, db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        rows = con.execute("SELECT path, title FROM stories").fetchall()
+    finally:
+        con.close()
+    assert [tuple(r) for r in rows] == [("data/curiosities.md", "Highlights")]
+
+
 def test_ideas_cli_prints_suggestions(tmp_path, capsys):
     store = _workspace(tmp_path)
     _story_events(store)
@@ -191,6 +223,9 @@ def test_audit_warns_when_lineage_reaches_five_generations_without_story(tmp_pat
     assert len(findings) == 1
     assert findings[0]["severity"] == "warning"
     assert "miller" in findings[0]["message"]
+    # Stories are written and saved straight away, then reported; no approval step.
+    assert "write it (genealogy-web skill, Lineage stories)" in findings[0]["message"]
+    assert "approval" not in findings[0]["message"]
 
 
 def test_audit_accepts_story_file_for_the_lineage(tmp_path):
@@ -208,6 +243,39 @@ def test_audit_accepts_lineage_story_link(tmp_path):
     with open(os.path.join(store.data_dir, "pribeh.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write("---\ntitle: The Miller story\nlead: x\n---\n\n## Chapter\nText.\n")
     assert _content_findings(store) == []
+
+
+def test_sync_indexes_locale_neutral_main_story(tmp_path):
+    store = _workspace(tmp_path, generations=(1,))
+    with open(os.path.join(store.data_dir, "story.md"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("---\ntitle: The Miller story\nlead: x\n---\n\n## Chapter\nText.\n")
+    db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
+    sync_db(store.root, db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        assert [r[0] for r in con.execute("SELECT path FROM stories")] == ["data/story.md"]
+    finally:
+        con.close()
+
+
+def test_audit_warns_when_both_main_story_files_exist(tmp_path):
+    store = _workspace(tmp_path, generations=(1,))
+    for name in ("story.md", "pribeh.md"):
+        with open(os.path.join(store.data_dir, name), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"# {name}\n\nText, see [the old story](/pribehy/pribeh/).\n")
+    db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
+    sync_db(store.root, db_path=db_path)
+    found = [f for f in _audit(store, db_path) if f["code"] == "duplicate_main_story"]
+    assert len(found) == 1
+    assert found[0]["severity"] == "warning"
+    assert "data/story.md" in found[0]["message"] and "data/pribeh.md" in found[0]["message"]
+    # The web drops data/pribeh.md when data/story.md exists, so a link to it is broken.
+    con = connect_db(db_path, read_only=True)
+    try:
+        links = run_audit(con, store.root, sections=["links"])["findings"]
+    finally:
+        con.close()
+    assert any("unknown story 'pribeh'" in f["message"] for f in links)
 
 
 def test_audit_does_not_treat_workspace_notes_as_lineage_stories(tmp_path):

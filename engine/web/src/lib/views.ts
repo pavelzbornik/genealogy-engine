@@ -398,11 +398,20 @@ export function getFullFamilyList(q = '', statusFilter = '', limit = 200, dbPath
   }, dbPath);
 }
 
+// The main lineage story: data/story.md in every locale, data/pribeh.md in older Czech workspaces.
+// When both exist, data/story.md wins and the audit warns with duplicate_main_story.
+export const MAIN_STORY_PATHS = ['data/story.md', 'data/pribeh.md'];
+
 export function listStories(dbPath?: string) {
   const cfg = getProjectConfig(dbPath);
   const storiesPrefix = getRoutes(cfg.locale).stories;
   return withDb((db) => {
-    const rows = db.prepare("SELECT path, title, body FROM stories WHERE path NOT LIKE '%novinky.md' AND path NOT LIKE '%news.md' AND path NOT LIKE '%zajimavosti.md' AND path NOT LIKE '%curiosities.md' ORDER BY path").all() as Array<Record<string, any>>;
+    let rows = db.prepare("SELECT path, title, body FROM stories WHERE path NOT LIKE '%novinky.md' AND path NOT LIKE '%news.md' AND path NOT LIKE '%zajimavosti.md' AND path NOT LIKE '%curiosities.md' ORDER BY path").all() as Array<Record<string, any>>;
+    if (rows.some((r) => r.path === MAIN_STORY_PATHS[0])) {
+      rows = rows.filter((r) => !MAIN_STORY_PATHS.slice(1).includes(String(r.path)));
+    }
+    // The main story comes first (the book opens with it); data/story.md would otherwise sort after data/stories/.
+    rows.sort((a, b) => Number(MAIN_STORY_PATHS.includes(String(b.path))) - Number(MAIN_STORY_PATHS.includes(String(a.path))));
     return rows.map((r) => {
       const p = String(r.path);
       const parsed = parseStoryMarkdown(String(r.body), String(r.title));
@@ -418,6 +427,19 @@ export function listStories(dbPath?: string) {
         url: `${storiesPrefix}${slug}/`,
       };
     });
+  }, dbPath);
+}
+
+export function getMainStory(dbPath?: string) {
+  return withDb((db) => {
+    for (const p of MAIN_STORY_PATHS) {
+      const row = db.prepare('SELECT path, title, body FROM stories WHERE path = ?').get(p) as Record<string, any> | undefined;
+      if (row) {
+        const parsed = parseStoryMarkdown(String(row.body), String(row.title));
+        return { path: p, slug: p.replace(/^data\//, '').replace(/\.md$/, ''), ...parsed };
+      }
+    }
+    return null;
   }, dbPath);
 }
 

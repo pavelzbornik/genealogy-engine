@@ -555,6 +555,18 @@ def check_research_and_content(
 
         story_slugs: Set[str] = set()
         if _table_exists(con, "stories"):
+            main_paths = {str(p) for (p,) in con.execute("SELECT path FROM stories WHERE path IN ('data/story.md', 'data/pribeh.md')")}
+            if len(main_paths) == 2:
+                findings.append(
+                    AuditFinding(
+                        "content",
+                        "warning",
+                        "duplicate_main_story",
+                        "Both data/story.md and data/pribeh.md exist: the web shows data/story.md as the main story "
+                        "and ignores data/pribeh.md. Merge them into data/story.md and delete data/pribeh.md.",
+                        ["data/story.md", "data/pribeh.md"],
+                    )
+                )
             for spath, title, body in con.execute("SELECT path, title, body FROM stories ORDER BY path"):
                 sid_s = str(spath)
                 rel = sid_s.replace("\\", "/")
@@ -610,8 +622,8 @@ def check_research_and_content(
                             "content",
                             "warning",
                             "deep_lineage_without_story",
-                            f"Lineage {slug} reaches generation {max_gen_by_k[lk]} without a story: draft it in chat "
-                            "for approval (genealogy-web skill, Lineage stories)",
+                            f"Lineage {slug} reaches generation {max_gen_by_k[lk]} without a story: write it "
+                            "(genealogy-web skill, Lineage stories)",
                             [slug],
                         )
                     )
@@ -851,6 +863,9 @@ def check_links(con, root: Any) -> List[AuditFinding]:
                 rel = rel[:-3]
             if rel:
                 valid_stories.add(rel)
+        # The web ignores data/pribeh.md when data/story.md exists (duplicate_main_story).
+        if "story" in valid_stories:
+            valid_stories.discard("pribeh")
 
     def _suggest_person(token: str, prefix: str) -> str:
         base = re.sub(r"-\d{4}(?:-\d+)?$", "", token)

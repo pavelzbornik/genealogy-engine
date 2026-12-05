@@ -1,16 +1,16 @@
 ---
 import Base from '../../layouts/Base.astro';
 import { getProjectConfig } from '../../lib/db.ts';
-import { getLineagesAndBranches, getStoryBySlug, listAllDocuments, listStories } from '../../lib/views.ts';
+import { MAIN_STORY_PATHS, getLineagesAndBranches, getMainStory, listAllDocuments, listStories } from '../../lib/views.ts';
 import { getDictionary } from '../../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
-const mainStory = getStoryBySlug('pribeh');
+const mainStory = getMainStory();
 const stories = listStories();
 const lineages = getLineagesAndBranches();
 const docs = listAllDocuments();
-const otherStories = stories.filter((s) => s.slug !== 'pribeh');
+const otherStories = stories.filter((s) => !MAIN_STORY_PATHS.includes(s.path));
 const lineBySlug = new Map(lineages.map((l) => [l.slug, l]));
 ---
 <Base title={mainStory?.title || t.stories.title}>
