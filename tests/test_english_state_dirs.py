@@ -197,6 +197,28 @@ def test_unblock_reports_a_stop_it_cleared_only_in_the_old_folder(two_dirs, caps
     assert f"unblocked: {HOST}" in capsys.readouterr().out
 
 
-def test_bash_children_get_this_state_folder_under_both_names():
-    src = Path(slusne.__file__).read_text(encoding="utf-8")
-    assert "GENEALOGY_BRAKE_STATE=" in src[src.index("def _bash("):] and "SLUSNE_STAV=" in src[src.index("def _bash("):]
+def test_bash_children_get_this_state_folder_under_both_names(two_dirs, monkeypatch):
+    primary, _ = two_dirs
+    seen = {}
+    def fake_run(fn, argv, env=None, **k):
+        if env is not None:
+            seen.update(env)
+        return type("R", (), {"returncode": 0, "stdout": "curl 8.5.0"})()
+    monkeypatch.setattr(slusne, "_without_rewrite", fake_run)
+    slusne._bash(["-c", "true"])
+    assert seen["GENEALOGY_BRAKE_STATE"] == seen["SLUSNE_STAV"] == str(primary)
+
+
+def test_unblock_does_not_report_a_stop_that_had_already_ended(two_dirs, capsys):
+    _, other = two_dirs
+    write_stop(other, time.time() - 60)
+    slusne.main(["unblock", HOST])
+    assert "unblocked" not in capsys.readouterr().out
+
+
+def test_an_override_folder_under_tmp_mirrors_into_the_home_old_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(slusne.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(slusne, "_state_dir", lambda: str(tmp_path / "mybrake"))
+    assert slusne._legacy_counterpart() == slusne.LEGACY_STATE_DIR
+    monkeypatch.setattr(slusne, "_state_dir", lambda: str(tmp_path / "genealogy_brake"))
+    assert slusne._legacy_counterpart() == str(tmp_path / "rodokmen_slusne")

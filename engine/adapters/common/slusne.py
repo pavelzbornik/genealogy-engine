@@ -273,10 +273,10 @@ def _other_state_dirs():
 
 
 def _legacy_counterpart():
-    """Where older copies of the brake look on this machine: the old folder next to the one this process uses."""
-    used = _state_dir() or ""
-    if os.path.dirname(used) == os.path.dirname(_temp_state_dirs()[0]):
-        return os.path.join(os.path.dirname(used), "rodokmen_slusne")
+    """Where older copies of the brake look on this machine: the old temp folder if this process uses one of the
+    sandbox fallbacks, else the old home folder."""
+    if _state_dir() in _temp_state_dirs():
+        return os.path.join(tempfile.gettempdir(), "rodokmen_slusne")
     return LEGACY_STATE_DIR
 
 
@@ -302,7 +302,8 @@ def _mirror_stop(group_name, st):
     """Copy a stop into the other state folders, so older or newer copies of the brake see it too. Creates the old
     folder if needed (older copies create it on their first request and would not see the stop otherwise). Runs after
     the caller releases its own lock: holding two folder locks at once could deadlock with a process whose folders
-    are the other way round (an env override), so an unblock in between can be undone until the stop expires."""
+    are the other way round (an env override). So an unblock in between can be undone until the stop expires, and two
+    processes using different folders that are refused at the same moment both count a refusal."""
     now = time.time()
     targets = list(dict.fromkeys(_other_state_dirs() + [_legacy_counterpart()]))
     for d in targets:
@@ -913,7 +914,7 @@ def _unblock_in(d, site):
             path = os.path.join(d, f)
             with _FileLock(path + ".lock"):
                 st = _load(path)
-                if st.pop("stop", None):
+                if st.pop("stop", 0) > time.time():   # an expired stop is just tidied away
                     cleared.add(f[:-5])
                     st["odmitnuti"] = st.get("odmitnuti", [])[:-1]   # it was our mistake, so it doesn't count towards longer stops
                 _save(path, st)

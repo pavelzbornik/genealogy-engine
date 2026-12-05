@@ -18,6 +18,9 @@ def _private_brake_state(tmp_path, monkeypatch):
 
     import engine.adapters.common  # noqa: F401  (puts common/ on sys.path)
     brake_dir, image_dir = tmp_path / "_brake_state", tmp_path / "_image_cache"
+    import tempfile
+    (tmp_path / "_tmp").mkdir()
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path / "_tmp"))   # the brake's sandbox fallbacks
     for name in ("slusne", "engine.adapters.common.slusne"):
         m = importlib.import_module(name)
         monkeypatch.setattr(m, "STATE_DIR", str(brake_dir))
