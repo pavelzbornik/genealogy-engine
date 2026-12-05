@@ -43,6 +43,22 @@ def latest_events(rows, include_cancelled=False):
     return [event for event in originals.values() if include_cancelled or not event.get("cancel")]
 
 
+def _registry(path):
+    """items/requests/sources as {id: object}. Older `init` wrote these files as lists; read those too."""
+    data = read_json(path, {})
+    if isinstance(data, list):
+        out = {}
+        for n, row in enumerate(data, 1):
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"].strip():
+                raise ValueError(f"{os.path.basename(path)}: entry {n} is a row without an id; "
+                                 "give it an id or remove it before writing")
+            if row["id"] in out:
+                raise ValueError(f"{os.path.basename(path)}: id {row['id']} appears twice; merge the two rows first")
+            out[row["id"]] = row
+        return out
+    return data or {}
+
+
 def _paths(root):
     directory = CanonicalStore(root).research_dir()
     return [os.path.join(directory, name) for name in ("items.json", "events.jsonl", "requests.json", "sources.json")]
@@ -116,8 +132,8 @@ def add_item(root, item, db_path=None):
         raise ValueError("Item requires id and title")
     items_path, _, _, _ = _paths(root)
     with workspace_lock(root):
-        _check_public_item(item, read_json(_paths(root)[3], {}))
-        items = read_json(items_path, {})
+        _check_public_item(item, _registry(_paths(root)[3]))
+        items = _registry(items_path)
         if item["id"] in items:
             raise ValueError("Item already exists: " + item["id"])
         items[item["id"]] = dict({"status": "k_provereni", "person_ids": [], "public": False, "extra": {}}, **item)
@@ -160,7 +176,7 @@ def write_event(root, fields, target=None, db_path=None):
                         parsed = parsed.astimezone().replace(tzinfo=None)
                     recorded = max(recorded, parsed + datetime.timedelta(seconds=1))
             event["recorded_at"] = recorded.isoformat()
-        _validate(event, read_json(items_path, {}), read_json(requests_path, {}), read_json(sources_path, {}))
+        _validate(event, _registry(items_path), _registry(requests_path), _registry(sources_path))
         row = {"id": "u-" + uuid.uuid4().hex, "corrects": target, "event": event} if target else event
         errors = _sequence_errors(latest_events(rows + [row])) - _sequence_errors(latest_events(rows))
         if errors:
@@ -177,8 +193,8 @@ def status(root, today=None):
     items_path, events_path, requests_path, _ = _paths(root)
     today = today or datetime.date.today().isoformat()
     _date(today)
-    items = read_json(items_path, {})
-    requests = read_json(requests_path, {})
+    items = _registry(items_path)
+    requests = _registry(requests_path)
     rows = read_jsonl(events_path)
     events = sorted(latest_events(rows), key=lambda e: (e.get("date") or "", e.get("recorded_at") or "", e["id"]))
     result = {key: dict(item, events=[], sources={

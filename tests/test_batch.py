@@ -157,8 +157,6 @@ def test_research_event_and_correct_event_steps(tmp_path):
     write_json_atomic(os.path.join(root, "data", "research", "items.json"),
                       {"q1": {"id": "q1", "title": "Baptism of Jean", "status": "k_provereni", "person_ids": ["I1"],
                               "public": False, "extra": {}}})
-    for name in ("requests.json", "sources.json"):  # init scaffolds these as lists; research.py expects objects
-        write_json_atomic(os.path.join(root, "data", "research", name), {})
     steps = _steps()[:3] + [
         {"op": "person correct-event", "person_id": "I1", "event_id": "ev_b_1890",
          "changes": {"place_id": "pl_x"}},

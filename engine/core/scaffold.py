@@ -166,9 +166,9 @@ def init_workspace(
         ("data/exceptions.json", []),
         ("data/legacy_record_links.json", []),
         ("data/invites.json", []),
-        ("data/research/items.json", []),
-        ("data/research/sources.json", []),
-        ("data/research/requests.json", []),
+        ("data/research/items.json", {}),
+        ("data/research/sources.json", {}),
+        ("data/research/requests.json", {}),
     ):
         p = root / fname
         if overwrite or not p.exists():
