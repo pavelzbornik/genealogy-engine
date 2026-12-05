@@ -134,25 +134,30 @@ def test_cli_save_writes_english_records_into_parishes_json(fary, monkeypatch, t
 
 
 # --- review round 2 -------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("blocked", [False, True])
 @pytest.mark.parametrize("layout_json,only", [("{}", "parishes.json"), ('{"layout": "english"}', "fary.json")])
-def test_when_only_the_other_parish_file_exists_both_readers_use_it(fary, tmp_path, layout_json, only):
+def test_when_only_the_other_parish_file_exists_both_readers_use_it(fary, tmp_path, monkeypatch, layout_json, only, blocked):
     from engine.core import coverage
     (tmp_path / "project.json").write_text(layout_json, encoding="utf-8")
     (tmp_path / "data").mkdir()
     key = "parish" if only == "parishes.json" else "fara"
     (tmp_path / "data" / only).write_text(json.dumps({"Vinice": {key: "Hořice"}}), encoding="utf-8")
-    assert fary.parishes_file(str(tmp_path)) == str(tmp_path / "data" / only)
     assert coverage.load_parishes(str(tmp_path))["Vinice"]["parish"] == "Hořice"
+    if blocked:   # the standalone fallback, without the engine package
+        import sys as _sys
+        monkeypatch.setitem(_sys.modules, "engine.core.layout", None)
+    assert fary.parishes_file(str(tmp_path)) == str(tmp_path / "data" / only)
 
 
 @pytest.mark.parametrize("setup,expected", [("none", "parishes.json"), ("pracovni", "fary.json"), ("project", "fary.json"),
-                                            ("project_english", "parishes.json"), ("fary", "fary.json")])
+                                            ("project_english", "parishes.json"), ("fary", "fary.json"),
+                                            ("project_broken", "fary.json")])
 def test_the_standalone_fallback_picks_the_same_parish_file(fary, tmp_path, monkeypatch, setup, expected):
     import sys as _sys
     if setup == "pracovni":
         (tmp_path / "pracovni").mkdir()
     elif setup.startswith("project"):
-        (tmp_path / "project.json").write_text('{"layout": "english"}' if setup == "project_english" else "{}")
+        (tmp_path / "project.json").write_text({"project_english": '{"layout": "english"}', "project_broken": "{"}.get(setup, "{}"))
     elif setup == "fary":
         (tmp_path / "data").mkdir()
         (tmp_path / "data" / "fary.json").write_text("{}")
@@ -176,3 +181,8 @@ def test_volume_scan_counts_in_a_workspace_without_project_json(tmp_path):
     for n in (1, 2):
         ref_data.upsert_volume_engine(str(tmp_path), f"v{n}", {"svazek": f"Book {n}", "snimku": 120})
     assert [sorted(v) for v in read_json(str(tmp_path / "data" / "volumes.json"), {}).values()] == [["id", "scans", "title"]] * 2
+
+
+def test_the_standalone_marker_list_matches_layout(fary):
+    from engine.core import layout
+    assert tuple(fary._CZECH_MARKERS) == tuple(layout.CZECH_MARKERS)

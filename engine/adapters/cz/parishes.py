@@ -38,6 +38,11 @@ for _s in (sys.stdout, sys.stderr):
 
 
 
+# engine/core/layout.py CZECH_MARKERS, for running without the engine package (a test keeps the two equal)
+_CZECH_MARKERS = ("zdroje", "vyrezy", "dokumenty", os.path.join("data", "novinky.md"), os.path.join("data", "fary.json"),
+                  "pracovni")
+
+
 def parishes_file(root):
     """data/fary.json (Czech keys, N/O/Z) in a workspace that still uses the Czech names, data/parishes.json in an
     English one. engine/core/layout.py decides from project.json; without the engine package, project.json is read
@@ -54,8 +59,7 @@ def parishes_file(root):
             project = json.load(f)
         czech = not (isinstance(project, dict) and project.get("layout") == "english")
     except FileNotFoundError:
-        markers = ("zdroje", "vyrezy", "dokumenty", os.path.join("data", "novinky.md"), os.path.join("data", "fary.json"), "pracovni")
-        czech = any(os.path.exists(os.path.join(root, m)) for m in markers)
+        czech = any(os.path.exists(os.path.join(root, m)) for m in _CZECH_MARKERS)
     except (OSError, ValueError):
         czech = True
     names = ("fary.json", "parishes.json") if czech else ("parishes.json", "fary.json")
