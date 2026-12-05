@@ -1,0 +1,10 @@
+{
+  "adapter": "it",
+  "countries": ["IT"],
+  "historical_rules": {
+    "tridentine_parish_registers_from": 1563,
+    "kingdom_of_italy_civil_registry_start": "1866-01-01"
+  },
+  "address_patterns": ["frazione\\s+", "localit[àa]\\s+", "via\\s+", "borgata\\s+", "contrada\\s+"],
+  "jurisdiction_kinds": ["comune", "frazione", "parish", "diocese", "provincia"]
+}
