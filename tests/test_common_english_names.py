@@ -160,3 +160,30 @@ def test_monkeypatching_a_czech_name_patches_the_english_one(mod, old, new, monk
     with pytest.warns(DeprecationWarning):
         monkeypatch.undo()
     assert getattr(m, new) is original
+
+
+COMMON = ["slusne", "cache", "zamek", "vyrez", "hlidac_site", "hlidac_prikazu"]
+ALL_DEPRECATED = [(mod, old, new) for mod in COMMON
+                  for old, new in sorted(importlib.import_module(mod)._DEPRECATED.items())]
+
+
+@pytest.mark.parametrize("mod,old,new", ALL_DEPRECATED)
+def test_every_deprecated_entry_resolves_to_its_english_name(mod, old, new):
+    m = importlib.import_module(mod)
+    assert new in vars(m) and old not in vars(m)
+    with pytest.warns(DeprecationWarning):
+        assert getattr(m, old) is vars(m)[new]
+
+
+@pytest.mark.parametrize("args", [["--nahled", "p.jpg", "najdi"], ["najdi", "--preview", "p.jpg"]])
+def test_cache_flags_may_come_before_or_after_a_czech_subcommand(args, cache_root):
+    with pytest.raises(SystemExit) as exc:
+        cache_root.main([*args, "https://ebadatelna.soapraha.cz/d/123/4"])
+    assert exc.value.code == 1   # reached "find" and found nothing, instead of printing the usage
+
+
+def test_update_json_still_accepts_the_czech_zmena_keyword(tmp_path):
+    zamek = importlib.import_module("zamek")
+    with pytest.warns(DeprecationWarning, match=r"zamek\.update_json\(zmena=\) is deprecated, use change="):
+        zamek.update_json(str(tmp_path / "x.json"), zmena=lambda d: d.update({"a": 1}))
+    assert '"a": 1' in (tmp_path / "x.json").read_text(encoding="utf-8")

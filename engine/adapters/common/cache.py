@@ -331,8 +331,8 @@ def _simple(folder, needle):
         n = int.from_bytes(b[12:16], "little")
         key = b[24:24 + n].decode("utf-8", "replace")
         if needle in key:
-            tail = b.find(eof, 24 + n)
-            yield key, b[24 + n:tail if tail > 0 else None]
+            end = b.find(eof, 24 + n)
+            yield key, b[24 + n:end if end > 0 else None]
 
 
 def _blockfile(folder, needle):
@@ -449,7 +449,7 @@ PREVIEW_PX = 1600
 
 
 def _preview(src, out, width=None):
-    """A preview NAHLED_PX wide (a smaller scan is just copied)."""
+    """A preview PREVIEW_PX wide (a smaller scan is just copied)."""
     if not out:
         return
     if not width:
@@ -468,7 +468,6 @@ def main(a):
             s.reconfigure(encoding="utf-8", errors="replace")
     if not a or a[0] in ("-h", "--help"):
         sys.exit(__doc__)
-    a = [_CLI_ALIASES.get(a[0], a[0])] + ["--full" if x == "--plne" else x for x in a[1:]]
     preview = None
     for flag in ("--preview", "--nahled"):
         if flag in a:
@@ -477,6 +476,9 @@ def main(a):
                 sys.exit(f"{flag} needs a file, for example {flag} pracovni/preview.jpg")
             preview = a[i + 1]
             a = a[:i] + a[i + 2:]
+    if not a:
+        sys.exit(__doc__)
+    a = [_CLI_ALIASES.get(a[0], a[0])] + ["--full" if x == "--plne" else x for x in a[1:]]
     if a[0] == "status":
         n = s = 0
         for d, _, fs in os.walk(ROOT_DIR):
