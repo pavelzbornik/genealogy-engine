@@ -19,6 +19,7 @@ import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
 import { exportGedcom551, getFamilyPage, getStructuredNews } from '../src/lib/views.ts';
 import { buildFullFamilyGraph } from '../src/lib/familyTreeGraph.ts';
 import { getFamilyMapPayload } from '../src/lib/familyMapData.ts';
+import { getLineagePageData } from '../src/lib/lineages.ts';
 import { spawnSync } from 'node:child_process';
 
 const LIVE_DB = process.env.GENEALOGY_ENGINE_DB
@@ -181,7 +182,7 @@ test('a person profile separates own events from events the person is only linke
   try {
     db.exec(engineSchemaSql());
     db.exec(`
-      INSERT INTO _meta VALUES ('project_json', '{"locale":"fr","root_person_id":"D","url_policy":{"ancestor_prefix":"/a/","relative_prefix":"/r/"}}');
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"fr","root_person_id":"D","url_policy":{"ancestor_prefix":"/a/","relative_prefix":"/r/"},"lineages":[{"slug":"bati","name":"Bati","anchor_person_id":"J","surname_line":["jean"]}]}');
       INSERT INTO persons (id, slug, given_name, surname, full_name, sex, source_file) VALUES
         ('J', 'jean', 'Jean', 'Bati', 'Jean Bati', 'M', 'x'),
         ('D', 'denis', 'Denis', 'Bati', 'Denis Bati', 'M', 'x'),
@@ -227,10 +228,14 @@ test('a person profile separates own events from events the person is only linke
   const graph = buildFullFamilyGraph(dbPath);
   assert.match(JSON.stringify(graph.people.D.spouses), /"id":"M".*1754.*Goncelin/);
 
-  // The family map does not place Jean at Goncelin, where he is only named as the late father.
-  // Jean's family page lists his own marriages, not the ones he witnessed as a father.
+  // Jean's family page lists his own marriages, not the ones he attended as a father.
   assert.deepEqual(getFamilyPage('jean-rodina', dbPath).marriages, []);
 
+  // The family map does not place Jean at Goncelin, where he is only named as the late father.
   const goncelin = getFamilyMapPayload(false, dbPath).places.find((pl) => pl.name === 'Goncelin');
   assert.deepEqual(goncelin.lines.flatMap((l) => l.people), ['denis', 'marie']);
+
+  // On the lineage map, witnessing a burial is a stay, not Jean's own death.
+  const lineMap = getLineagePageData('bati', dbPath).map.points.map((pt) => [pt.year, pt.label]);
+  assert.deepEqual(lineMap, [[1696, 'Jean Bati (naissance)'], [1739, `Jean Bati (${getDictionary('fr').person.stayLabel})`], [1753, 'Jean Bati (décès)']]);
 });

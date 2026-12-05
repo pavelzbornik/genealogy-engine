@@ -97,7 +97,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
 
     const linePids = lineAncRows.map((r) => String(r.id));
     const factsByPid = new Map<string, string[]>();
-    const eventsByPid = new Map<string, Array<{ kind: string; year: number | null; place_id: string | null; occupation: string; detail: string; places: boolean }>>();
+    const eventsByPid = new Map<string, Array<{ kind: string; year: number | null; place_id: string | null; occupation: string; detail: string; own: boolean; places: boolean }>>();
     if (linePids.length > 0) {
       const ph = linePids.map(() => '?').join(',');
       const evRows = db.prepare(`
@@ -121,6 +121,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
           place_id: ev.place_id ? String(ev.place_id) : null,
           occupation: occStr,
           detail,
+          own,
           places: placesPerson(ev.role),
         });
         eventsByPid.set(pid, list);
@@ -325,8 +326,10 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         const key = `${ev.year}|${pl.name}`;
         if (seenPt.has(key)) continue;
         seenPt.add(key);
-        const kindLbl =
-          ev.kind === 'birth' || ev.kind === 'baptism'
+        // A witness or godparent appearance is a stay, never the person's own birth or death
+        const kindLbl = !ev.own
+          ? t.person.stayLabel
+          : ev.kind === 'birth' || ev.kind === 'baptism'
             ? (t.eventKinds.birth || 'birth').toLowerCase()
             : ev.kind === 'death' || ev.kind === 'burial'
               ? (t.eventKinds.death || 'death').toLowerCase()
