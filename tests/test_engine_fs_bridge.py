@@ -54,7 +54,7 @@ def test_mapping_persists_in_canonical_person_and_database(tmp_path):
 
 def test_history_and_relatives_use_engine_tables(tmp_path):
     root, db = _seed_family(tmp_path)
-    # engine_profile_history recognises a past FS search by Czech words ("hled…", "nena…"), so the text stays Czech.
+    # Old workspace logs are Czech ("hled…", "nena…"); engine_profile_history still recognises them.
     append_search_log(root, {"id": "find", "text": "FamilySearch hledání bez shody",
                              "persons": [{"id": "I3", "role": "searched", "how": "id"}],
                              "outcome": "not_found"}, db_path=db)
@@ -66,6 +66,36 @@ def test_history_and_relatives_use_engine_tables(tmp_path):
         assert notes["I3"][0]["possible"] is False
     finally:
         con.close()
+
+
+@pytest.mark.parametrize("text", ["FamilySearch search, no match", "FS: searched by name",
+                                  "FamilySearch: not found", "FamilySearch: no match for the parents"])
+def test_profile_history_recognises_english_search_logs(tmp_path, text):
+    root, db = _seed_family(tmp_path)
+    append_search_log(root, {"id": "find", "text": text,
+                             "persons": [{"id": "I3", "role": "searched", "how": "name"}],
+                             "outcome": "not_found"}, db_path=db)
+    local = fs_bridge.load_local_from_engine(root, db)
+    con = connect_db(db, read_only=True)
+    try:
+        notes, _ = fs_bridge.engine_profile_history(con, local)
+    finally:
+        con.close()
+    assert notes["I3"] == [{"line": "find", "date": notes["I3"][0]["date"], "possible": True}]
+
+
+def test_profile_history_ignores_familysearch_logs_that_are_not_searches(tmp_path):
+    root, db = _seed_family(tmp_path)
+    append_search_log(root, {"id": "linked", "text": "FamilySearch profile linked to the parents",
+                             "persons": [{"id": "I3", "role": "searched", "how": "name"}],
+                             "outcome": "found"}, db_path=db)
+    local = fs_bridge.load_local_from_engine(root, db)
+    con = connect_db(db, read_only=True)
+    try:
+        notes, _ = fs_bridge.engine_profile_history(con, local)
+    finally:
+        con.close()
+    assert "I3" not in notes
 
 
 def test_log_result_is_idempotent(tmp_path):

@@ -193,6 +193,11 @@ def engine_search_relatives(con, local):
     return {key: sorted(values) for key, values in hints.items()}
 
 
+# A log counts as a FamilySearch search when it says so in English or, in old workspace logs, in Czech
+# ("hledání", "nenalezen"). "\bsearch" needs a word start, so "FamilySearch" on its own does not count.
+_SEARCH_WORDS = re.compile(r"\bsearch|\bnot found\b|\bno match|hled|nena", re.I)
+
+
 def engine_profile_history(con, local):
     marker_pattern = re.compile(r"<!-- fs-profile-search:v1 ([A-Za-z0-9_@:.-]+) ([a-f0-9]{24}) (\d{4}-\d{2}-\d{2}) -->")
     notes, completed = {}, {}
@@ -208,7 +213,7 @@ def engine_profile_history(con, local):
             key = aliases[marker[1]]
             completed.setdefault((key, marker[2]), note)
             notes.setdefault(key, []).append(dict(note, possible=False))
-        elif re.search(r"\b(?:familysearch|fs)\b", body, re.I) and re.search(r"hled|nena", body, re.I):
+        elif re.search(r"\b(?:familysearch|fs)\b", body, re.I) and _SEARCH_WORDS.search(body):
             for pid, how in con.execute("SELECT person_id, how FROM search_log_persons WHERE log_id=?", (ident,)):
                 if pid in local and len(notes.setdefault(pid, [])) < 3:
                     notes[pid].append(dict(note, possible=how == "name"))
@@ -324,7 +329,7 @@ def log_profile_search_to_engine(root, plan, key, db_path=None):
     )
     scope = row.get("search_scope", "")
     if not re.fullmatch(r"[a-f0-9]{24}", scope):
-        raise ValueError("Plán neobsahuje hledání s uloženými vodítky. Spusť nový diff.")
+        raise ValueError("The plan has no search with saved clues. Run a new diff.")
 
     target = str(db_path or default_db_path(str(root)))
     sync_db(str(root), db_path=target)
