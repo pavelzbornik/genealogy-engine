@@ -36,7 +36,7 @@ A family record's text never reaches the website, unless its volume sets `"extra
 
 `engine report handoff [--today YYYY-MM-DD] [--json]` prints what the next session needs, read-only:
 
-1. **In progress:** research items with status `probiha` (in progress) or `cekame` (waiting), each with its `next_step`.
+1. **In progress:** research items with status `probiha` (in progress) or `cekame` (waiting), and every item not closed that has a `next_step`, each shown with its next step.
 2. **Overdue requests:** requests sent more than 30 days ago without a reply (from `research.status`).
 3. **Recent log:** the last 3 log entries.
 4. **Content warnings:** the `content` audit findings with severity `warning` or `error` (lineages ready for a story, sensitive text, empty stories).
