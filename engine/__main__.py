@@ -885,7 +885,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     listing = json.loads(raw)
                     if isinstance(listing, dict):
                         listing = listing.get("downloads", [])
-                    sizes = arko.parse_status_sizes(args.status) if args.status else None
+                    sizes = None
+                    if args.status is not None:
+                        sizes = arko.parse_status_sizes(args.status)
+                        if not sizes:
+                            raise ValueError("--status holds no view:size pairs; paste the status line from status-js")
                     res = arko.collect_arko_downloads(listing, args.dest, args.prefix, arko.parse_view_ranges(args.views),
                                                       expected_sizes=sizes)
                     print(json.dumps(res))
