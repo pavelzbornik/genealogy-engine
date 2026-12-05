@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""Archivní mapy ČÚZK (ags.cuzk.gov.cz/archiv) z příkazové řádky – stabilní katastr kvůli poloze domů.
+"""ČÚZK archive maps (ags.cuzk.gov.cz/archiv) from the command line, the stable cadastre for house locations.
 
-Rozšíření projektu (ve skillu rodokmen není). Token vydává veřejná služba GenerateToken stejně jako webová aplikace
-Archivu ČÚZK; nástroj ho uloží na necelou hodinu do pracovni/.cuzk_token.
+A project extension (not part of the rodokmen skill). The token comes from the public GenerateToken service, the same
+way the ČÚZK Archive web app gets it; the tool saves it for just under an hour to pracovni/.cuzk_token.
 
-Použití (z kořene projektu, python -I -X utf8 tools/cuzk_mapy.py …):
-  sluzby                                  služby ve složce Archiv (ImageServer/MapServer)
-  info <sluzba>                           popis služby (rozsah, souřadnicový systém, pole rastrů)
-  rastry <sluzba> <vzor> [pole]           rastry (listy), jejichž název obsahuje vzor
+Usage (from the project root, python -I -X utf8 tools/cuzk_mapy.py ...):
+  sluzby                                  services in the Archiv folder (ImageServer/MapServer)
+  info <sluzba>                           service description (extent, coordinate system, raster fields)
+  rastry <sluzba> <vzor> [pole]           rasters (sheets) whose name contains vzor
   kolem <sluzba> <lat> <lon> <vystup.jpg> [polomer_m=200] [px=1600] [rastr_id]
-                                          výřez georeferencované vrstvy kolem bodu (WGS84); s rastr_id jen ten list
+                                          crop of a georeferenced layer around a point (WGS84); with rastr_id only that sheet
   list <sluzba> <rastr_id> <vystup.jpg> [px=1500] [x0,y0,x1,y1]
-                                          jeden list nespojené služby (stable, skici, nonstable) celý, nebo jeho výřez
-                                          (podíly 0–1 od levého horního rohu), šířka px
+                                          one sheet of an unmerged service (stable, skici, nonstable) whole, or a crop
+                                          of it (fractions 0-1 from the top left corner), width px
   bod <sluzba> <lat> <lon> <polomer_m> <x> <y>
-                                          převod bodu ve výřezu „kolem“ (x, y jako podíl 0–1 šířky a výšky) na lat, lon
-Šetři server: stahuj jen výřezy, které opravdu čteš.
+                                          converts a point in a "kolem" crop (x, y as fractions 0-1 of width and height) to lat, lon
+Spare the server: download only the crops you actually read.
 """
 import json, math, os, sys, time, urllib.parse, urllib.request
 for _s in (sys.stdout, sys.stderr):
@@ -61,7 +61,7 @@ def svc(name):
     for s in d.get("services", []):
         if s["name"].split("/")[-1] == name:
             return f"https://ags.cuzk.gov.cz/arcgis4/rest/services/{s['name']}/{s['type']}"
-    sys.exit(f"služba {name} nenalezena (python -I -X utf8 tools/cuzk_mapy.py sluzby)")
+    sys.exit(f"service {name} not found (python -I -X utf8 tools/cuzk_mapy.py sluzby)")
 
 
 def to_mercator(lat, lon):
@@ -78,7 +78,7 @@ def to_wgs(x, y):
 
 def bbox(lat, lon, r):
     x, y = to_mercator(lat, lon)
-    k = 1 / math.cos(math.radians(lat))          # metry v Mercatoru jsou v naší šířce delší
+    k = 1 / math.cos(math.radians(lat))          # Mercator metres are longer at our latitude
     return x - r * k, y - r * k, x + r * k, y + r * k
 
 
@@ -107,13 +107,13 @@ def main():
         if len(a) > 7:
             p["mosaicRule"] = json.dumps({"mosaicMethod": "esriMosaicLockRaster", "lockRasterIds": [int(a[7])]})
         url = svc(a[1])
-        if url.endswith("MapServer"):              # spojené (georeferencované) vrstvy: export místo exportImage
+        if url.endswith("MapServer"):              # merged (georeferenced) layers: export instead of exportImage
             p.update(format="jpg", transparent="false")
         data = get(url + ("/export" if url.endswith("MapServer") else "/exportImage"), p, binary=True)
         if data[:1] == b"{":
             sys.exit(data.decode("utf-8", "replace")[:500])
         open(out, "wb").write(data)
-        print("uloženo", out, len(data), "B")
+        print("saved", out, len(data), "B")
     elif a[0] == "list":
         url, rid, out = svc(a[1]), int(a[2]), a[3]
         px = int(a[4]) if len(a) > 4 else 1500
@@ -131,7 +131,7 @@ def main():
         if data[:1] == b"{":
             sys.exit(data.decode("utf-8", "replace")[:500])
         open(out, "wb").write(data)
-        print("uloženo", out, g["features"][0]["attributes"].get("Name"), f"{px}x{h}")
+        print("saved", out, g["features"][0]["attributes"].get("Name"), f"{px}x{h}")
     elif a[0] == "bod":
         lat, lon, r, fx, fy = map(float, a[2:7])
         x0, y0, x1, y1 = bbox(lat, lon, r)

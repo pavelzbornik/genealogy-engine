@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
-"""Stažení snímku matriky z portálu ARON (SOA Zámrsk, aron.vychodoceskearchivy.cz).
+"""Downloads a parish register scan from the ARON portal (SOA Zámrsk, aron.vychodoceskearchivy.cz).
 
-Použití:
+Usage:
   aron_img.py <apu_id> <snimek> [uroven] [vystup.jpg] [x0,y0,x1,y1]
-      uroven: 0 = plné rozlišení, 1 = polovina (výchozí), 2 = čtvrtina
-      x0,y0,x1,y1: jen výřez (zlomky 0..1 celé stránky)
-      Stahuje celý sken jedním požadavkem (jako tlačítko „stáhnout“ v ARONu) a výřez i zmenšení dělá z disku;
-      sken se uloží do sdílené mezipaměti (tools/cache.py), další výřezy téže stránky už na archiv nejdou.
-      Když sken nejde stáhnout, vezme dlaždice (pomalejší, desítky požadavků).
-  aron_img.py <apu_id> info          -> název svazku a počet snímků
-  aron_img.py <apu_id> link <n>      -> trvalý odkaz na snímek n v prohlížeči ARON (pole "odkaz" v zaznamy.json)
-  aron_img.py <apu_id> svazek        -> zapíše svazek do data/svazky.json (klíč = prvních 8 znaků apu_id)
+      uroven: 0 = full resolution, 1 = half (default), 2 = quarter
+      x0,y0,x1,y1: only a crop (fractions 0..1 of the whole page)
+      Downloads the whole scan in one request (like the "download" button in ARON) and makes the crop and the
+      downscale from disk; the scan is saved to the shared cache (tools/cache.py), so later crops of the same page
+      no longer go to the archive. When the scan cannot be downloaded, it uses tiles (slower, dozens of requests).
+  aron_img.py <apu_id> info          -> volume name and number of scans
+  aron_img.py <apu_id> link <n>      -> permanent link to scan n in the ARON viewer (field "odkaz" in zaznamy.json)
+  aron_img.py <apu_id> svazek        -> writes the volume to data/svazky.json (key = first 8 characters of apu_id)
 
-Popis svazků se ukládá do pracovni/.cache_aron/<apu_id>.json (ve složce projektu).
+Volume descriptions are saved to pracovni/.cache_aron/<apu_id>.json (in the project folder).
 """
 import glob, json, math, os, shutil, ssl, subprocess, sys, tempfile, time, urllib.error, urllib.request
 import concurrent.futures as cf
 import xml.etree.ElementTree as ET
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 – brzda proti zablokování archivem (společný limit dotazů, tools/slusne.py)
-import cache  # noqa: E402 – výřez a zmenšení z uloženého skenu
-for _s in (sys.stdout, sys.stderr):   # UTF-8 výstup i na Windows bez -X utf8 (cp1250 neumí třeba „→“)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 - brake against archive blocking (shared request limit, tools/slusne.py)
+import cache  # noqa: E402 - crop and downscale from the saved scan
+for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too, without -X utf8 (cp1250 cannot encode "→", for example)
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
 
@@ -29,12 +29,12 @@ CACHE = os.path.join(ROOT, "pracovni", ".cache_aron")
 
 
 def magick():
-    """Cesta k ImageMagicku; když chybí, skončí hned (před stahováním) srozumitelnou hláškou."""
+    """Path to ImageMagick; when it is missing, exits right away (before downloading) with a clear message."""
     m = (shutil.which("magick") or next(iter(sorted(glob.glob(r"C:\Program Files\ImageMagick*\magick.exe"))), None)
-         or (os.name != "nt" and shutil.which("convert")))   # ImageMagick 6 bez magick; na Windows je convert.exe jiný program
+         or (os.name != "nt" and shutil.which("convert")))   # ImageMagick 6 has no magick; on Windows convert.exe is a different program
     if not m:
-        sys.exit("Chybí ImageMagick (příkaz magick). Nainstaluj ho (macOS: brew install imagemagick, "
-                 "Windows: winget install ImageMagick.ImageMagick a restart Claude Code) a spusť nástroj znovu.")
+        sys.exit("ImageMagick (the magick command) is missing. Install it (macOS: brew install imagemagick, "
+                 "Windows: winget install ImageMagick.ImageMagick and restart Claude Code) and run the tool again.")
     return m
 
 
@@ -104,13 +104,13 @@ def fetch_image(dzi_url, level_offset=1, out="page.jpg", crop=None):
                 f.write(get(url, binary=True, tries=6))
             return job
 
-        # 4 vlákna: brzda pustí 10 obrázků za s i tak a víc souběžných dotazů na macOS shazuje překlad adres
-        # (URLError [Errno 8] nodename nor servname) u plného rozlišení
+        # 4 threads: the brake lets 10 images per second through anyway, and more parallel requests break name
+        # resolution on macOS (URLError [Errno 8] nodename nor servname) at full resolution
         with cf.ThreadPoolExecutor(4) as ex:
             list(ex.map(dl, jobs))
         # a tile with c > 0 (r > 0) carries `ov` extra pixels on its left (top) edge;
         # crop every tile to its own ts x ts cell, then append rows and columns
-        # po řádcích: jeden příkaz na celou stránku by na Windows přesáhl limit délky příkazové řádky (32 767 znaků)
+        # row by row: one command for the whole page would exceed the Windows command line length limit (32,767 characters)
         row_files = []
         for r in range(r0, r1 + 1):
             args = [MAGICK]
@@ -119,16 +119,16 @@ def fetch_image(dzi_url, level_offset=1, out="page.jpg", crop=None):
                 cw, ch = min(ts, w - c * ts), min(ts, h - r * ts)
                 ox, oy = (ov if c > 0 else 0), (ov if r > 0 else 0)
                 args += ["(", p, "-crop", f"{cw}x{ch}+{ox}+{oy}", "+repage", ")"]
-            row_files.append(os.path.join(tmp, f"row_{r}.miff"))   # MIFF zachová vlastnosti JPEG (podvzorkování barev)
+            row_files.append(os.path.join(tmp, f"row_{r}.miff"))   # MIFF keeps the JPEG properties (chroma subsampling)
             subprocess.run(args + ["+append", row_files[-1]], check=True)
         subprocess.run([MAGICK, *row_files, "-append", "-quality", "88", out], check=True)
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)   # uklidit i při chybě stahování nebo magick
+        shutil.rmtree(tmp, ignore_errors=True)   # clean up even when the download or magick fails
     return out, (W, H)
 
 
 def sken(vol, n):
-    """Celý sken snímku n (soubor PUBLISHED) jedním požadavkem; None, když ve svazku není."""
+    """The whole scan n (the PUBLISHED file) in one request; None when the volume does not have it."""
     for dao in vol.get("digitalObjects", []):
         for f in dao.get("files", []):
             if f.get("type") == "PUBLISHED" and f.get("order") == n:
@@ -137,7 +137,7 @@ def sken(vol, n):
 
 
 def fetch_sken(url, level_offset=1, out="page.jpg", crop=None):
-    """Stáhne celý sken a z disku udělá výřez a zmenšení. Vrátí (out, (W, H)), nebo None (pak dlaždice)."""
+    """Downloads the whole scan and makes the crop and downscale from disk. Returns (out, (W, H)), or None (then tiles)."""
     M = magick()
     data = get(url, binary=True)
     if cache.pripona(data) != ".jpg" or not cache.cely(data):
@@ -150,7 +150,7 @@ def fetch_sken(url, level_offset=1, out="page.jpg", crop=None):
         r = subprocess.run([M, tmp + "[0]", "-format", "%w %h", "info:"], capture_output=True, text=True)
         W, H = map(int, r.stdout.split())
         if level_offset == 0 and not crop:
-            os.replace(tmp, out)   # plné rozlišení: původní sken beze změny (bez dalšího ukládání JPEG)
+            os.replace(tmp, out)   # full resolution: the original scan unchanged (no second JPEG save)
         elif not cache.odvod(tmp, out, crop, 2 ** level_offset):
             return None
     except ValueError:
@@ -162,26 +162,26 @@ def fetch_sken(url, level_offset=1, out="page.jpg", crop=None):
 
 
 def bez_snimku(vol, tiles, n):
-    """Snímek n ve svazku není: srozumitelná hláška místo KeyError."""
+    """Scan n is not in the volume: a clear message instead of a KeyError."""
     if not tiles:
-        sys.exit(f"Svazek „{vol.get('name', '')}“ nemá v ARONu zveřejněné snímky (scans: 0) – zkus jiný svazek fary "
-                 "(bývá i samostatný rejstřík nebo druhopis), nebo ho najdi v prohlížeči ARON.")
-    sys.exit(f"Snímek {n} ve svazku není – svazek má snímky {min(tiles)}–{max(tiles)} (aron_img.py <apu_id> info).")
+        sys.exit(f"Volume \"{vol.get('name', '')}\" has no published scans in ARON (scans: 0). Try another volume of "
+                 "the parish (there is often a separate index or a duplicate copy), or find it in the ARON viewer.")
+    sys.exit(f"Scan {n} is not in the volume. The volume has scans {min(tiles)}-{max(tiles)} (aron_img.py <apu_id> info).")
 
 
-SIT = (urllib.error.URLError, ssl.SSLError, ConnectionError, TimeoutError)   # chyby sítě (ne místních souborů)
+SIT = (urllib.error.URLError, ssl.SSLError, ConnectionError, TimeoutError)   # network errors (not local file errors)
 
 
 def chyba_archivu(e):
-    """Výpadek na straně ARONu (certifikát, jiná stránka místo snímku, server neodpovídá): hláška místo tracebacku."""
+    """An outage on ARON's side (certificate, another page instead of the scan, no response): a message instead of a traceback."""
     duvod = getattr(e, "reason", e)
     if isinstance(duvod, ssl.SSLError) or isinstance(e, ET.ParseError):
-        sys.exit("ARON: obrázkový server má neplatný certifikát nebo místo snímku vrací jinou stránku – chyba na straně "
-                 f"archivu ({type(duvod).__name__}). Zkus to později; info a link fungují dál, svazky jde plánovat. "
-                 "Kontrolu certifikátu nevypínej.")
+        sys.exit("ARON: the image server has an invalid certificate or returns another page instead of the scan. The "
+                 f"fault is on the archive's side ({type(duvod).__name__}). Try again later; info and link still work, "
+                 "and you can plan volumes. Do not turn off certificate checking.")
     if isinstance(e, urllib.error.HTTPError):
-        sys.exit(f"ARON vrátil chybu HTTP {e.code} – chyba na straně archivu, zkus to později.")
-    sys.exit(f"ARON neodpovídá ({duvod}) – zkus to později.")
+        sys.exit(f"ARON returned HTTP error {e.code}. The fault is on the archive's side, try again later.")
+    sys.exit(f"ARON does not respond ({duvod}). Try again later.")
 
 
 if __name__ == "__main__":
@@ -197,8 +197,8 @@ if __name__ == "__main__":
         vol = volume(apu)
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            sys.exit(f"Svazek {apu} v ARONu není (HTTP 404) – zkontroluj apu_id (celé id z aron_search.py); "
-                     "některé svazky z hledání ARON samotný nezveřejňuje, zkus jiný svazek fary.")
+            sys.exit(f"Volume {apu} is not in ARON (HTTP 404). Check the apu_id (the full id from aron_search.py); "
+                     "ARON itself does not publish some volumes that search finds, so try another volume of the parish.")
         chyba_archivu(e)
     except SIT + (ValueError,) as e:
         chyba_archivu(e)
@@ -244,7 +244,7 @@ if __name__ == "__main__":
         except SIT:
             vysledek = None
         if not vysledek:
-            print("Celý sken nejde stáhnout – zkouším dlaždice (pomalejší).", file=sys.stderr)
+            print("The whole scan cannot be downloaded. Trying tiles (slower).", file=sys.stderr)
     try:
         path, dims = vysledek or fetch_image(tiles[n], lo, out, crop)
     except SIT + (ET.ParseError,) as e:

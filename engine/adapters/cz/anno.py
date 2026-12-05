@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""ANNO (Rakouská národní knihovna) – fulltext v novinách 1700–1950. Jen REST API, bez prohlížeče.
-Volitelně ANNO_TITLE=<zkratka listu>[,<další>] omezí hledání na tyto listy (zkratka = písmena v docId: ANNO_ptb… = ptb).
---ztraty = jen seznamy ztrát 1914–1919: vll (Verlustliste), vlv (abecední rejstřík), nvv (Nachrichten über Verwundete).
+"""ANNO (Austrian National Library): full text of newspapers 1700-1950. REST API only, no browser.
+Optionally ANNO_TITLE=<paper code>[,<another>] limits the search to these papers (code = the letters in docId: ANNO_ptb... = ptb).
+--ztraty = only the casualty lists 1914-1919: vll (Verlustliste), vlv (alphabetical index), nvv (Nachrichten über Verwundete).
 Usage: anno.py "TEXT QUERY" [yearFrom] [yearTo] [maxpages] [--snip] [--ztraty]
 API: GET https://anno.onb.ac.at/anno-suche/rest/search/complex?text=..&dateFrom=YYYY&dateTo=YYYY&from=1&facets=true
      GET https://anno.onb.ac.at/anno-suche/rest/search/snippet?documentId=<docId>&query=<textQuery>
 """
 import html, os, re, sys, json, time, urllib.parse, urllib.request
-if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # nápověda místo pádu
+if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # show help instead of crashing
     sys.exit(__doc__.strip())
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 – brzda proti zablokování archivem (společný limit dotazů, tools/slusne.py)
-for _s in (sys.stdout, sys.stderr):   # UTF-8 výstup i na Windows bez -X utf8 (cp1250 neumí třeba „→“)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 - brake against archive blocking (shared request limit, tools/slusne.py)
+for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X utf8 (cp1250 cannot encode "→", for example)
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
 B='https://anno.onb.ac.at/anno-suche/rest/search/'
@@ -18,7 +18,7 @@ def get(path, params):
     u=B+path+'?'+urllib.parse.urlencode(params)
     with urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'genealogy-research'}),timeout=90) as r:
         return json.load(r)
-ZTRATY=['vll','vlv','nvv']   # Verlustliste (seznamy ztrát 1914–1919), jejich abecední rejstřík, Nachrichten über Verwundete
+ZTRATY=['vll','vlv','nvv']   # Verlustliste (casualty lists 1914-1919), their alphabetical index, Nachrichten über Verwundete
 
 
 def hledej(q, yf, yt, maxp, snip, titul=None):
@@ -26,9 +26,9 @@ def hledej(q, yf, yt, maxp, snip, titul=None):
         prm={'text':q,'from':1+p*10,'facets':'false'}
         if yf: prm['dateFrom']=yf
         if yt: prm['dateTo']=yt
-        if titul: prm['selectedFilters']='title:'+titul   # parametr title= ANNO nezná (vrací 0)
+        if titul: prm['selectedFilters']='title:'+titul   # ANNO does not know the title= parameter (returns 0)
         d=get('complex',prm)
-        if p==0: print('TOTAL',d.get('totalHits'),'|',d.get('textQuery'),'|',titul or 'všechny listy')
+        if p==0: print('TOTAL',d.get('totalHits'),'|',d.get('textQuery'),'|',titul or 'all papers')
         for doc in d.get('documents',[]):
             print('-',doc['docId'],'|',doc['displayTitle'],'| hits',doc.get('totalHitsInDoc'),'|',doc['openUrl'])
             if snip:
@@ -51,7 +51,7 @@ def main(argv, env):
     q=args[0]; yf=args[1] if len(args)>1 else ''; yt=args[2] if len(args)>2 else ''
     maxp=int(args[3]) if len(args)>3 else 1
     tituly=ZTRATY if '--ztraty' in argv else [t.strip() for t in env.get('ANNO_TITLE','').split(',') if t.strip()]
-    # víc filtrů v jednom dotazu ANNO sčítá jako „a zároveň“ (0 výsledků) – každý titul zvlášť
+    # ANNO combines several filters in one query as "and" (0 results), so query each title separately
     for t in tituly or [None]:
         hledej(q, yf, yt, maxp, '--snip' in argv, t)
 

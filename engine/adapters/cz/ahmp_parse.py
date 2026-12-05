@@ -1,9 +1,9 @@
-"""Pomocník pro ahmp_search.sh: z HTML stránky výsledků katalogu AHMP vypíše svazky (popis | farnost | XID, počet snímků).
-Použití: ahmp_parse.py <stránka.html>"""
+"""Helper for ahmp_search.sh: prints the volumes from an AHMP catalogue results HTML page (description | parish | XID, number of scans).
+Usage: ahmp_parse.py <page.html>"""
 import re,sys,html
-if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # nápověda místo pádu
+if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # show help instead of crashing
     sys.exit(__doc__.strip())
-for _s in (sys.stdout, sys.stderr):   # UTF-8 výstup i na Windows bez -X utf8 (cp1250 neumí třeba „→“)
+for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X utf8 (cp1250 cannot encode "→", for example)
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
 t=open(sys.argv[1],encoding='utf-8').read()

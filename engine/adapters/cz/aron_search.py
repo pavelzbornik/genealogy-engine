@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Hledání svazků na portálu ARON (SOA Zámrsk, fond Sbírka matrik Východočeského kraje).
-Použití: aron_search.py "<text v popisu, např. obec>" [filtr názvu fondu] [max]
-  Víc slov oddělených čárkou musí být v popisu všechna: "Vinice,Hořice" = Vinice ve farnosti Hořice
-  (stejnojmenných obcí bývá víc – výsledky jsou proto seřazené podle farnosti / první obce v popisu).
-Vypíše: apu_id | signatura, druh a roky | popis (obce, které svazek pokrývá).
-Vypisuje i svazky bez snímků (hlavně 20. století) – jestli je svazek online, ukáže `aron_img.py <apu_id> info` (scans: 0 = není)."""
+"""Search for volumes on the ARON portal (SOA Zámrsk, fond Sbírka matrik Východočeského kraje).
+Usage: aron_search.py "<text in the description, e.g. a village>" [fond name filter] [max]
+  Several words separated by commas must all be in the description: "Vinice,Hořice" = Vinice in the parish of Hořice
+  (there are often several villages with the same name, so the results are sorted by parish / first village in the description).
+Prints: apu_id | reference code, type and years | description (the villages the volume covers).
+It also lists volumes without scans (mostly 20th century). `aron_img.py <apu_id> info` shows whether a volume is online (scans: 0 = not online)."""
 import json, re, sys, time, urllib.request
-if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # nápověda místo pádu
+if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # show help instead of crashing
     sys.exit(__doc__.strip())
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 – brzda proti zablokování archivem (společný limit dotazů, tools/slusne.py)
-for _s in (sys.stdout, sys.stderr):   # UTF-8 výstup i na Windows bez -X utf8 (cp1250 neumí třeba „→“)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 - brake against archive blocking (shared request limit, tools/slusne.py)
+for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X utf8 (cp1250 cannot encode "→", for example)
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
 
@@ -18,7 +18,7 @@ API = "https://aron.vychodoceskearchivy.cz/api/aron"
 def post(path, body, tries=3):
     req = urllib.request.Request(API + path, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
-    for attempt in range(tries):   # ARON občas neodpoví (timeout) – zkusit znovu s pauzou
+    for attempt in range(tries):   # ARON sometimes does not answer (timeout); retry after a pause
         try:
             with urllib.request.urlopen(req, timeout=90) as r:
                 return json.load(r)
@@ -43,7 +43,7 @@ def search(desc, name="Sbírka matrik Východočeského kraje", maxn=500):
             return out, d.get("count")
 
 def place(desc):
-    """Řadicí klíč: popis bez úvodního druhu knihy („římskokatolická matrika NAROZENÝCH, …“), tj. od farnosti / první obce."""
+    """Sort key: the description without the leading book type ("římskokatolická matrika NAROZENÝCH, ..."), i.e. from the parish / first village."""
     parts = (desc or "").split(", ")
     while parts and re.search(r"matrika|index", parts[0]):
         parts.pop(0)
