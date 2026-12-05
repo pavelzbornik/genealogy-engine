@@ -18,7 +18,8 @@ Manifest:
       {"op": "research event", "entry": {...}}
     ]}
 
-The other ops are `person correct-event`, `person add-evidence`, `person remove-evidence` and `registry upsert`.
+The other ops are `person correct-event`, `person add-evidence`, `person remove-evidence`,
+`person add-participant` and `registry upsert`.
 
 Paths are relative to the workspace root. `bundle`, `entry` and `changes` take a path or an inline object.
 
@@ -51,6 +52,7 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "person correct-event": (("person_id", "event_id", "changes"), ()),
     "person add-evidence": (("person_id", "event_id", "entry"), ()),
     "person remove-evidence": (("person_id", "event_id", "record_id"), ()),
+    "person add-participant": (("event_id", "entry"), ()),
     "log add": (("entry",), ("persons", "outcome", "same_attempt")),
     "research event": (("entry",), ()),
     "registry upsert": (("kind", "id", "entry"), ()),
@@ -135,8 +137,8 @@ def _record_exists(root: str, record_id: str) -> bool:
 
 
 def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
-    from .edits import (add_event_evidence, add_name_variant, correct_person_event, remove_event_evidence, set_boxes,
-                        upsert_registry)
+    from .edits import (add_event_evidence, add_event_participant, add_name_variant, correct_person_event,
+                        remove_event_evidence, set_boxes, upsert_registry)
     from .research import write_event
     from .writer import append_search_log, apply_record_bundle
 
@@ -159,6 +161,8 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
         return correct_person_event(root, step["person_id"], step["event_id"], step["changes"], db_path=db_path)
     if op == "person add-evidence":
         return add_event_evidence(root, step["person_id"], step["event_id"], step["entry"], db_path=db_path)
+    if op == "person add-participant":
+        return add_event_participant(root, step["event_id"], step["entry"], db_path=db_path)
     if op == "person remove-evidence":
         return remove_event_evidence(root, step["person_id"], step["event_id"], step["record_id"], db_path=db_path)
     if op == "log add":

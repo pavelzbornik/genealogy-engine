@@ -5,6 +5,11 @@
     "tridentine_parish_registers_from": 1563,
     "kingdom_of_italy_civil_registry_start": "1866-01-01"
   },
+  "role_cues": {
+    "godparent": ["\\bpadrino\\b", "\\bmadrina\\b"],
+    "witness": ["\\btestimon[ei]\\b"],
+    "officiant": ["\\bparroco\\b", "\\bsindaco\\b", "\\bufficiale dello stato civile\\b"]
+  },
   "address_patterns": ["frazione\\s+", "localit[àa]\\s+", "via\\s+", "borgata\\s+", "contrada\\s+"],
   "jurisdiction_kinds": ["comune", "frazione", "parish", "diocese", "provincia"]
 }

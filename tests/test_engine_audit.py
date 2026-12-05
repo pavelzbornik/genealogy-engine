@@ -253,3 +253,113 @@ def test_web_check_crawls_and_compares_local_http_servers(capsys):
     finally:
         srv_leg.shutdown()
         srv_new.shutdown()
+
+
+def test_audit_links_uses_the_web_address_slug_and_flags_unreachable_address_pages(tmp_path):
+    con = _memory_db()
+    con.execute("INSERT INTO _meta VALUES ('project_json', '{\"url_policy\": {\"house_prefix\": \"/maison/\"}}')")
+    rows = [("addr_le_touvet_la_frette", "{}"),
+            # Its stored slug is the derived slug of the address above, so that page shows this one.
+            ("addr_le_touvet_ruche", '{"slug": "le_touvet_la-frette"}')]
+    for aid, extra in rows:
+        con.execute("INSERT INTO addresses (id, place_id, extra_json, source_file) VALUES (?, 'pl', ?, 't')",
+                    (aid, extra))
+    con.execute(
+        "INSERT INTO stories (path, title, body, source_file) VALUES ('data/news.md', 'News', "
+        "'[web form](/maison/addr_le_touvet_la_frette/) [all dashes](/maison/le-touvet-la-frette/)', 't')"
+    )
+    findings = check_links(con, tmp_path)
+    broken = [f.entity_ids[1] for f in findings if f.code == "broken_internal_link"]
+    # The web derives le_touvet_la-frette; the all-dashes form was never a page.
+    assert broken == ["/maison/le-touvet-la-frette/"]
+    unreachable = [f for f in findings if f.code == "address_page_unreachable"]
+    assert [f.entity_ids for f in unreachable] == [["addr_le_touvet_la_frette", "/maison/le_touvet_la-frette/"]]
+    assert "addr_le_touvet_ruche" in unreachable[0].message
+
+
+def test_address_slug_matches_the_web():
+    from engine.core.audit import address_slug
+    assert address_slug("addr_le_touvet_la_frette", {}) == "le_touvet_la-frette"
+    assert address_slug("addr_lyon", None) == "lyon"
+    assert address_slug("addr_x_y", {"slug": "maison-y"}) == "maison-y"
+
+
+def test_web_check_quotes_non_ascii_links(capsys):
+    quoted = "/parent/ad38_fran%C3%A7ois_bourne/"
+    site = _html_handler({
+        "/": "<a href='/parent/ad38_françois_bourne/'>F</a><a href='/parent/caf%C3%A9/'>C</a>".encode("utf-8"),
+        quoted: b"<h1>F</h1>",
+        "/parent/caf%C3%A9/": b"<h1>C</h1>",
+    })
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), site)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        rc = main(["web-check", f"http://127.0.0.1:{srv.server_port}/", "--json"])
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["broken"] == []
+        assert rc == 0
+        # An already quoted link is not quoted twice.
+        assert sorted(payload["visited_paths"]) == ["/", quoted, "/parent/caf%C3%A9/"]
+    finally:
+        srv.shutdown()
+
+
+def test_extraction_audit_flags_complete_records_missing_named_roles():
+    from engine.core.audit import check_extraction
+    con = _memory_db()
+    con.execute("INSERT INTO _meta VALUES ('project_json', '{\"adapters\": [\"fr\"]}')")
+    con.execute("INSERT INTO volumes (id, portal, source_file) VALUES ('v', 'iiif', 't'), ('fam', 'family', 't')")
+    rows = [
+        # Godparents and the priest named, only the child extracted.
+        ("r1", "v", "baptism", "complete", "Le 2 mars a été baptisé Jean; parrain Pierre Roux, marraine Marie. "
+                                           "Guerraz curé"),
+        # Everything named is extracted.
+        ("r2", "v", "baptism", "complete", "Baptisé Paul, parrain Louis Bard, Guerraz curé"),
+        # Not marked complete: the gap is known.
+        ("r3", "v", "baptism", "partial", "parrain Pierre Roux"),
+        # Latin witnesses, none extracted.
+        ("r4", "v", "marriage", "complete", "Praesentibus testibus Petro et Joanne"),
+        # Family testimony is not an act.
+        ("r5", "fam", "interview", "complete", "Her parrain was Pierre."),
+    ]
+    for rid, vol, kind, state, text in rows:
+        con.execute("INSERT INTO records (id, volume_id, kind, extraction_state, orig_text, source_file) "
+                    "VALUES (?, ?, ?, ?, ?, 't')", (rid, vol, kind, state, text))
+    parts = [("e1", "r1", "J", "principal"),
+             ("e2", "r2", "P", "principal"), ("e2", "r2", "L", "godparent"), ("e2", "r2", "G", "officiant"),
+             ("e4", "r4", "A", "groom"), ("e4", "r4", "B", "bride")]
+    for eid, rid, pid, role in parts:
+        con.execute("INSERT OR IGNORE INTO events (id, kind, source_file) VALUES (?, 'baptism', 't')", (eid,))
+        con.execute("INSERT OR IGNORE INTO event_evidence (event_id, record_id, source_file) VALUES (?, ?, 't')",
+                    (eid, rid))
+        con.execute("INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES (?, ?, ?, 't')",
+                    (eid, pid, role))
+    found = sorted((f.entity_ids[0], f.entity_ids[1]) for f in check_extraction(con)
+                   if f.code == "extraction_incomplete")
+    assert found == [("r1", "godparent"), ("r1", "officiant"), ("r4", "witness")]
+
+
+def test_media_audit_skips_same_language_translations_and_scanless_sources(tmp_path):
+    con = _memory_db()
+    con.execute("INSERT INTO _meta VALUES ('project_json', '{\"locale\": \"fr\"}')")
+    con.executemany("INSERT INTO volumes (id, portal, extra_json, source_file) VALUES (?, ?, ?, 't')", [
+        ("ad38", "archivesenligne1.archives-isere.fr", '{"kind": "parish_register"}'),
+        ("fam", "", '{"kind": "family_document"}'),
+        ("fs", "", '{"kind": "external_tree"}'),
+        ("insee", "", '{"kind": "index"}'),
+        ("fam2", "family", "{}"),
+    ])
+    rows = [("r_fr", "ad38", "fr", "https://x"), ("r_la", "ad38", "la", "https://x"),
+            ("r_fam", "fam", "fr", ""), ("r_fs", "fs", "fr", "https://fs"), ("r_insee", "insee", "fr", "https://i"),
+            ("r_fam2", "fam2", "fr", "")]
+    for rid, vol, lang, url in rows:
+        con.execute("INSERT INTO records (id, volume_id, orig_lang, orig_text, url, source_file) "
+                    "VALUES (?, ?, ?, 'texte', ?, 't')", (rid, vol, lang, url))
+    found = {(f.code, f.entity_ids[0]) for f in check_references_and_media(con, tmp_path, include_references=False)}
+    # A French record in a French workspace needs no translation; Latin does.
+    assert ("missing_translation", "r_la") in found
+    assert ("missing_translation", "r_fr") not in found
+    # Archive registers still need their scan and crop; family, tree and index sources have none.
+    assert {("missing_crop", "r_fr"), ("missing_scan", "r_fr")} <= found
+    scanless = {"r_fam", "r_fs", "r_insee", "r_fam2"}
+    assert not {(c, r) for c, r in found if r in scanless and c in ("missing_crop", "missing_scan", "missing_url")}

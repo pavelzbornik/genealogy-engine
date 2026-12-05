@@ -33,6 +33,7 @@ Workspace folders are `work/` (scratch files, the SQLite cache), `sources/` (ful
 - Volume scan history: `python -I -X utf8 -m engine report volume <volume_id>`
 - Full-text search (diacritic-insensitive FTS5): `python -I -X utf8 -m engine search "<query>" [--type person|record|private_record|log|story|research]` (`private_record` is the text of family records)
 - Read-only SQL: `python -I -X utf8 -m engine sql "SELECT ..."`
+- A person's birth and death place in `person_computed` may come from a second event of the same kind (a tree import, say) when the best-sourced event has no place. `birth_place_derived` / `death_place_derived` = 1 marks it; find the record that states the place before you cite it.
 - Inspect event ontology rules before writing: `python -I -X utf8 -m engine ontology describe baptism`
 
 ## 3. Recording Transcribed Sources Atomically
@@ -41,6 +42,7 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   ```bash
   python -I -X utf8 -m engine record apply work/bundle.json
   ```
+- New ids (persons, records, events, relationships) must be plain ASCII: letters, digits, `_`, `-`, `.` and `:`. Write `ad38_francois_bourne_1772`, not `ad38_françois_bourne_1772`; `record apply` refuses the accented form and suggests the ASCII one. A new person without a `slug` gets one from the name and birth year (`francois-bourne-1772`, then `-2` for a namesake). A slug already in use is refused.
 - Evidence confidence hierarchy: `doc` (read directly on scan) > `prob` (strong inference) > `fam` (family testimony) > `mh` (unverified external tree).
 - **Maximum structured extraction on every primary scan** — never leave facts trapped only in prose `transcription`/`summary`:
   - **Every named participant** in `events[].participants[]`: principal, `father`, `mother`, `groom`, `bride`, `spouse`, **`witness`**, **`godparent`**, **`midwife`**, **`officiant`** (priest/mayor), and **`mentioned`** (declarant, named relative). Add unknown witnesses/declarants as standalone `new_persons` (outside the main component unless kinship is stated) so every name, occupation, and witness link is indexed.
@@ -78,21 +80,30 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
     {"op": "research event", "entry": "work/event.json"}
   ]}
   ```
-  The other ops are `person correct-event` (`person_id`, `event_id`, `changes`), `person add-evidence` (`person_id`, `event_id`, `entry`), `person remove-evidence` (`person_id`, `event_id`, `record_id`) and `registry upsert` (`kind`, `id`, `entry`). Paths are relative to the workspace root, and `bundle`, `entry` and `changes` take a path or an inline object. The report gives each step's status; when a step fails in the rehearsal, nothing is written. If a step still fails on the real run (another process changed the workspace in between), the steps before it stay written and the report names them; fix the cause and rerun only the remaining steps.
+  The other ops are `person correct-event` (`person_id`, `event_id`, `changes`), `person add-evidence` (`person_id`, `event_id`, `entry`), `person remove-evidence` (`person_id`, `event_id`, `record_id`), `person add-participant` (`event_id`, `entry`) and `registry upsert` (`kind`, `id`, `entry`). Paths are relative to the workspace root, and `bundle`, `entry` and `changes` take a path or an inline object. The report gives each step's status; when a step fails in the rehearsal, nothing is written. If a step still fails on the real run (another process changed the workspace in between), the steps before it stay written and the report names them; fix the cause and rerun only the remaining steps.
 - Change one existing event without re-applying its record bundle (a bundle replaces the whole record, and `record apply` refuses one that would erase the stored title, summary or transcription):
   ```bash
   python -I -X utf8 -m engine person correct-event <person_id> <event_id> work/changes.json
   ```
-  `changes.json` takes any of `date`, `place_id`, `status` (`accepted`, `disputed`, `superseded`), `conflict_note` and `detail`. `null` removes a note, for example `{"status": "disputed", "conflict_note": "The 1819 death gives the mother as Marie Fabre."}`. Setting `"status": "accepted"` keeps an existing `conflict_note`; send `"conflict_note": null` with it to drop the note. To clear a record field such as `url` on purpose, set it to `null` in the bundle; leaving it out is refused.
+  `changes.json` takes any of `date`, `place_id`, `status` (`accepted`, `disputed`, `superseded`), `conflict_note` and `detail`. `null` removes a note or the date, for example `{"status": "disputed", "conflict_note": "The 1819 death gives the mother as Marie Fabre."}`. Setting `"status": "accepted"` keeps an existing `conflict_note`; send `"conflict_note": null` with it to drop the note. To clear a record field such as `url` on purpose, set it to `null` in the bundle; leaving it out is refused.
 - Cite another record on an existing event, or drop a citation, without re-applying either record's bundle:
   ```bash
   python -I -X utf8 -m engine person add-evidence <person_id> <event_id> work/evidence.json
   python -I -X utf8 -m engine person remove-evidence <person_id> <event_id> <record_id>
   ```
   `evidence.json` is `{"record_id": "<record_id>", "confidence": "doc|prob|fam|mh", "note": "..."}`; `note` is optional. The record must exist, and the person must take part in the event. A record the event already cites is refused; add `"replace": true` to change that citation's confidence or note. `remove-evidence` refuses to drop an event's only citation: add the right record first, or set `"status": "superseded"` with `person correct-event`. Both commands sync, so `report person` lists the record at once.
+- Add a godparent, witness or other participant to an existing event without rebuilding its bundle:
+  ```bash
+  python -I -X utf8 -m engine person add-participant <event_id> work/participant.json
+  ```
+  `participant.json` is `{"person_id": "<ID>", "role": "godparent", "occupation": "...", "age_text": "30"}`; `occupation` and `age_text` are optional. To add someone not yet in the tree, give `"new_person": {"id": "<new_id>", "full_name": "...", "sex": "M|F|U"}` instead of `person_id`. The role must be allowed on the event kind (`ontology describe <kind>`), and the rest of the event stays as it was. Re-applying a whole bundle instead replaces every event it lists by id: `record apply` then lists each stored event whose content changed in `replaced_events` and prints a warning. Read it, because a field the bundle left out (a residence `detail`, a date) is gone.
 - Merge duplicate persons safely:
   ```bash
   python -I -X utf8 -m engine person merge <keep_id> <drop_id> --reason "..."
+  ```
+- Fix a person id that is wrong, for example one with accents from before the ASCII rule. Every event, relationship, research item, log entry and branch that names it moves to the new id, the old id stays in `legacy_ids`, and the slug stays the same:
+  ```bash
+  python -I -X utf8 -m engine person rename-id <old_id> <new_id> [--reason "..."] [--dry-run]
   ```
 - Remove a record that was applied by mistake, or a volume registered by mistake. Run with `--dry-run` first:
   ```bash
@@ -117,8 +128,9 @@ What relatives tell you, copies of certificates they hold, gravestone photos and
 1. Run ontological reasoner, link audit and content audit:
    ```bash
    python -I -X utf8 -m engine check --main-only
-   python -I -X utf8 -m engine audit --no-sync --section links --section content
+   python -I -X utf8 -m engine audit --no-sync --section links --section content --section extraction
    ```
+   An `extraction_incomplete` warning means a record marked `extraction_state: complete` names a godparent, witness or officiant in its text (parrain, témoin, en présence de, curé, maire, kmotr, testes ...) and none of its events has a participant with that role. Add them with `person add-participant`, or set `extraction_state` to `partial` when they can't be read. `record apply` prints the same warning when it writes such an act.
    A `deep_lineage_without_story` warning means a lineage has a documented ancestor five generations back from the root person (a great-great-great-grandparent) and no story yet: write it (`genealogy-web` skill, Lineage stories). A `sensitive_text` warning needs the user's consent before it stays on the site.
 2. Diff coverage progress:
    ```bash
