@@ -68,7 +68,7 @@ def main():
     base = arg if arg.startswith("http") else BASE + arg
     if urllib.parse.urlsplit(base).hostname in ("images.archives.cz", "digi.archives.cz"):
         sys.exit("Since November 2026 ZA Opava blocks tools (robots.txt, images return HTTP 403/404). Save the scan "
-                 "in Claude in Chrome, as a screenshot or with cache.py z-chromu (reference/portaly.md, ZA Opava).")
+                 "in Claude in Chrome, as a screenshot or with cache.py from-chrome (reference/portaly.md, ZA Opava).")
     if urllib.parse.urlsplit(base).scheme != "https" or urllib.parse.urlsplit(base).hostname not in HOSTS:
         sys.exit(f"The address must be https:// on the archive's server ({', '.join(HOSTS)}), not {base[:80]}")
     red, out = int(sys.argv[2]), sys.argv[3]

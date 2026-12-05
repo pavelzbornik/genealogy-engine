@@ -140,7 +140,7 @@ def fetch_sken(url, level_offset=1, out="page.jpg", crop=None):
     """Downloads the whole scan and makes the crop and downscale from disk. Returns (out, (W, H)), or None (then tiles)."""
     M = magick()
     data = get(url, binary=True)
-    if cache.pripona(data) != ".jpg" or not cache.cely(data):
+    if cache.extension_of(data) != ".jpg" or not cache.is_complete(data):
         return None
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     tmp = f"{out}.{os.getpid()}.sken.jpg"
@@ -151,7 +151,7 @@ def fetch_sken(url, level_offset=1, out="page.jpg", crop=None):
         W, H = map(int, r.stdout.split())
         if level_offset == 0 and not crop:
             os.replace(tmp, out)   # full resolution: the original scan unchanged (no second JPEG save)
-        elif not cache.odvod(tmp, out, crop, 2 ** level_offset):
+        elif not cache.derive(tmp, out, crop, 2 ** level_offset):
             return None
     except ValueError:
         return None

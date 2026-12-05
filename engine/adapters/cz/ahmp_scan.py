@@ -24,7 +24,7 @@ def get(u):
     return urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=60).read()
 pl=get(f'https://katalog.ahmp.cz/pragapublica/permalink?xid={xid}&scan={scan}').decode('utf-8','replace')
 m=re.search(r'zoomifyImgPath = "([^"]+)"',pl)
-if not m: sys.exit("The old AHMP catalogue (katalog.ahmp.cz) closed on 30 Nov 2026. Read the Prague parish registers in Claude in Chrome in the new catalogue digi.ahmp.cz/pragapublica, as a screenshot of the zoomed-in record or with cache.py z-chromu (reference/portaly.md, AHMP).")
+if not m: sys.exit("The old AHMP catalogue (katalog.ahmp.cz) closed on 30 Nov 2026. Read the Prague parish registers in Claude in Chrome in the new catalogue digi.ahmp.cz/pragapublica, as a screenshot of the zoomed-in record or with cache.py from-chrome (reference/portaly.md, AHMP).")
 path=m.group(1)
 props=get(path+'/ImageProperties.xml').decode()
 W=int(re.search(r'WIDTH="(\d+)"',props).group(1)); H=int(re.search(r'HEIGHT="(\d+)"',props).group(1)); T=int(re.search(r'TILESIZE="(\d+)"',props).group(1))

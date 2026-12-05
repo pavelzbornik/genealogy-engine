@@ -83,14 +83,14 @@ BANNED["archives.cz"] = (            # ZA Opava: robots.txt "Disallow: /", since
     re.compile(r"(?!)"),             # nothing for scripts
     "Since November 2026 ZA Opava (digi.archives.cz, images.archives.cz) refuses tools (robots.txt, images "
     "HTTP 403/404), so use neither soal_zoomify.py nor your own scripts. Read in Claude in Chrome: a screenshot of the "
-    "zoomed record, the whole scan from the browser cache (cache.py z-chromu); see reference/portaly.md, ZA Opava. "
+    "zoomed record, the whole scan from the browser cache (cache.py from-chrome); see reference/portaly.md, ZA Opava. "
     "Do not work around this (another User-Agent, tool or headers).")
 for _h in ("digi.ahmp.cz", "digi-images.ahmp.cz"):   # AHMP, new Archive Catalogue: robots.txt "Disallow: /", bot protection
     BANNED[_h] = (
         re.compile(r"(?!)"),
         "The new AHMP Archive Catalogue (digi.ahmp.cz) refuses tools (robots.txt, bot protection, a ban on "
         "automation on the home page). Read in Claude in Chrome: a screenshot of the zoomed record, the whole scan "
-        "from the browser cache (cache.py z-chromu); see reference/portaly.md, AHMP. Do not work around this (another "
+        "from the browser cache (cache.py from-chrome); see reference/portaly.md, AHMP. Do not work around this (another "
         "User-Agent, tool or headers).")
 BANNED["antenati.cultura.gov.it"] = (   # Antenati portal: 403 to tools even for robots.txt (bot protection, 12/2026)
     re.compile(r"(?!)"),
@@ -104,7 +104,7 @@ BANNED["beweb.chiesacattolica.it"] = (  # BeWeb (CEI): 403 to tools even for rob
 BANNED["familysearch.org"] = (          # FamilySearch: catalogue and records 403 to scripts; sign-in only in the browser
     re.compile(r"/robots\.txt$"),
     "FamilySearch refuses scripts (HTTP 403) and records need a sign-in, so the catalogue and scans are browser only; "
-    "save a scan with cache.py uloz (genealogy-fs, archives-it). Do not work around this (another User-Agent, tool or headers).")
+    "save a scan with cache.py save (genealogy-fs, archives-it). Do not work around this (another User-Agent, tool or headers).")
 BANNED["archiviodistatotorino.cultura.gov.it"] = (   # AS Torino: /fondi fonds pages 403 to scripts, the rest of the site is open
     re.compile(r"(?!/fondi)"),
     "Archivio di Stato di Torino returns HTTP 403 to tools for the /fondi inventories, so open the inventory in the browser. "
@@ -429,7 +429,7 @@ def _install_http_brake():
         check_banned(_host(self), url)
         if _image_cache and method == "GET" and self._slusne_obr and _site_group(_host(self))[0]:
             full = _full_url(self, url)
-            cached = _image_cache.najdi_url(full) if type(self) in DIRECT_CLASSES else None
+            cached = _image_cache.find_url(full) if type(self) in DIRECT_CLASSES else None
             if cached:   # from the cache: nothing goes to the archive, no brake wait either
                 self._slusne_disk = cached
                 return None
@@ -480,7 +480,7 @@ def _install_http_brake():
             data = r.read()             # save the image and return all of it to the caller
             r.fp, r.length, r.chunked, r.will_close = io.BytesIO(data), len(data), False, True
             declared_len = int(declared_len) if declared_len and declared_len.strip().isdigit() else None
-            if _image_cache.uloz_url(full, data, declared_len):   # complete images only (length, end marker)
+            if _image_cache.save_url(full, data, declared_len):   # complete images only (length, end marker)
                 count_image(host, len(data), from_disk=False)
         return r
 
