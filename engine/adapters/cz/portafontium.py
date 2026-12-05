@@ -1,29 +1,29 @@
 #!/usr/bin/env python3
-"""Matriky SOA Plzeň na portálu Porta fontium (portafontium.eu) bez prohlížeče.
+"""Parish registers of SOA Plzeň on the Porta fontium portal (portafontium.eu) without a browser.
 
-Použití (z kořene projektu `python3 -I tools/portafontium.py …`, na Windows `python -I -X utf8 tools/portafontium.py …`):
-  portafontium.py fara <fara>                -> knihy fary: kniha | obce | roky a druhy (* N, oo O, + Z, i index) | popis
-                                                <fara> = část adresy římskokatolické fary, např. „dolni-bela“
+Usage (from the project root `python3 -I tools/portafontium.py ...`, on Windows `python -I -X utf8 tools/portafontium.py ...`):
+  portafontium.py fara <parish>              -> books of a parish: book | places | years and types (* N, oo O, + Z, i index) | description
+                                                <parish> = the part of the Roman Catholic parish's URL, e.g. "dolni-bela"
                                                 (https://www.portafontium.eu/contents/register/soap-pn/cirkev-rimskokatolicka/dolni-bela);
-  portafontium.py obec <obec>                -> knihy s obcí v popisu, seskupené podle fary (i historické názvy obce;
-                                                stejnojmenné obce jiných far vyřaď podle sloupce obcí)
-  portafontium.py info <kniha>               -> popis knihy (signatura, druh, text desky…) a počet snímků
-                                                <kniha> = část adresy knihy, např. „dolni-bela-17“
-  portafontium.py snimek <kniha> <snímek> <vystup.jpg> [nahled] [x0,y0,x1,y1]
-                                             -> snímek v plném rozlišení (IIIF, jeden požadavek); „nahled“ = 1/4;
-                                                x0,y0,x1,y1 = jen výřez (zlomky 0..1)
-  portafontium.py link <kniha> <snímek>      -> trvalý odkaz na snímek (pole „odkaz“ v zaznamy.json)
-  portafontium.py svazek <kniha> [vypis]     -> zapíše svazek do data/svazky.json (klíč pf_<kniha>);
-                                                „vypis“ jen vypíše položku
-Snímek = pořadové číslo náhledu v prohlížeči portálu (1, 2, 3…). Stránky knih se ukládají do pracovni/.cache_pf/.
-Ber ohled na server: stahuj jen snímky, které čteš.
+  portafontium.py obec <place>               -> books with the place in their description, grouped by parish (historical
+                                                place names too; drop same-named places of other parishes by the places column)
+  portafontium.py info <book>                -> book description (shelf mark, type, cover text...) and scan count
+                                                <book> = the part of the book's URL, e.g. "dolni-bela-17"
+  portafontium.py snimek <book> <scan> <output.jpg> [nahled] [x0,y0,x1,y1]
+                                             -> the scan at full resolution (IIIF, one request); "nahled" = 1/4;
+                                                x0,y0,x1,y1 = only a crop (fractions 0..1)
+  portafontium.py link <book> <scan>         -> permanent link to the scan (the "odkaz" field in zaznamy.json)
+  portafontium.py svazek <book> [vypis]      -> writes the volume to data/svazky.json (key pf_<book>);
+                                                "vypis" only prints the entry
+Scan = the position of the thumbnail in the portal's viewer (1, 2, 3...). Book pages are cached in pracovni/.cache_pf/.
+Go easy on the server: download only the scans you read.
 """
 import html, http.client, json, os, re, ssl, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
-if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # nápověda místo pádu
+if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # show help instead of crashing
     sys.exit(__doc__.strip())
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 – brzda proti zablokování archivem (společný limit dotazů, tools/slusne.py)
-import cache  # noqa: E402 – sdílená mezipaměť obrázků (tools/cache.py): výřez a náhled z uloženého snímku
-for _s in (sys.stdout, sys.stderr):   # UTF-8 výstup i na Windows bez -X utf8 (cp1250 neumí třeba „→“)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 - brake against archive blocking (shared request limit, tools/slusne.py)
+import cache  # noqa: E402 - shared image cache (tools/cache.py): crop and preview from the saved scan
+for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows even without -X utf8 (cp1250 cannot print e.g. "→")
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
 
@@ -32,13 +32,13 @@ ARCHIV = "soap-pn"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENGINE_ROOT = None
 CACHE = os.path.join(ROOT, "pracovni", ".cache_pf")
-UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}   # bez prohlížečového User-Agentu portál vrací 403
-PAUZA = 0.5   # s před každým požadavkem – ohled na server i při volání ve smyčce
+UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}   # without a browser User-Agent the portal returns 403
+PAUZA = 0.5   # s before each request, to go easy on the server even when called in a loop
 
-# Server portálu posílá jen svůj certifikát bez mezilehlého (prohlížeče a curl si ho dohledají, Python ne →
-# CERTIFICATE_VERIFY_FAILED). Mezilehlý certifikát GEANT TLS RSA 1 (vydal HARICA TLS RSA Root CA 2021, platí do 2039,
-# SHA-256 5B:67:8D:C4:…:A5:FB:8C:79, z http://crt.harica.gr/HARICA-GEANT-TLS-R1.cer) přidáme jen jako článek řetězce:
-# bez PARTIAL_CHAIN se z něj kotva důvěry nestane, ověření pořád musí skončit u systémového kořenového certifikátu.
+# The portal's server sends only its own certificate without the intermediate (browsers and curl look it up, Python
+# does not, hence CERTIFICATE_VERIFY_FAILED). We add the intermediate GEANT TLS RSA 1 (issued by HARICA TLS RSA Root CA
+# 2021, valid until 2039, SHA-256 5B:67:8D:C4:...:A5:FB:8C:79, from http://crt.harica.gr/HARICA-GEANT-TLS-R1.cer) only as
+# a link in the chain: without PARTIAL_CHAIN it does not become a trust anchor, so verification must still end at a system root.
 GEANT_TLS_RSA_1 = """
 -----BEGIN CERTIFICATE-----
 MIIGBTCCA+2gAwIBAgIQFNV782kiKCGaVWf6kWUbIjANBgkqhkiG9w0BAQsFADBs
@@ -94,18 +94,18 @@ def get(url, binary=False):
             return data if binary else data.decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             if e.code == 404:
-                sys.exit(f"Porta fontium: stránka nenalezena (404): {url}")
-            if e.code == 429:   # moc požadavků – počkat (podle Retry-After) a zkusit znovu
+                sys.exit(f"Porta fontium: page not found (404): {url}")
+            if e.code == 429:   # too many requests: wait (per Retry-After) and try again
                 ra = e.headers.get("Retry-After", "")
                 wait = min(int(ra), 120) if ra.isdigit() else 30 * (attempt + 1)
                 err = e
                 continue
-            if e.code < 500:   # 4xx se opakováním nespraví
-                sys.exit(f"Porta fontium odmítl požadavek ({e.code}): {url}")
+            if e.code < 500:   # retrying does not fix a 4xx
+                sys.exit(f"Porta fontium refused the request ({e.code}): {url}")
             err = e
-        except (OSError, http.client.HTTPException) as e:   # i useknutý přenos (IncompleteRead)
+        except (OSError, http.client.HTTPException) as e:   # also a cut-off transfer (IncompleteRead)
             err = e
-    sys.exit(f"Porta fontium neodpovídá ({err}): {url}")
+    sys.exit(f"Porta fontium does not respond ({err}): {url}")
 
 
 def text(s):
@@ -119,7 +119,7 @@ def kniha_page(kniha):
     if os.path.exists(path):
         return kniha, open(path, encoding="utf-8").read()
     page = get(f"/register/{ARCHIV}/{kniha}")
-    if "data-iip-path" in page:   # kešuj jen opravdovou stránku knihy se snímky
+    if "data-iip-path" in page:   # cache only a real book page with scans
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(page)
     return kniha, page
@@ -133,8 +133,8 @@ def info(kniha):
         if val and lab not in fields:
             fields[lab] = val
     scans = re.findall(r'data-iip-path="([^"]+)"', page)
-    # odkaz patří ke snímku, jehož náhled obaluje (<a href="/iipimage/…"><img data-iip-path="…">) – ne podle pořadí,
-    # jinak by jiný odkaz na stránce posunul párování a citace by vedla na vedlejší snímek
+    # a link belongs to the scan whose thumbnail it wraps (<a href="/iipimage/..."><img data-iip-path="...">), not by order,
+    # or another link on the page would shift the pairing and the citation would point to the neighbouring scan
     pary = dict((s, a) for a, s in re.findall(
         r'<a\s[^>]*?href="(/iipimage/\d+/[^"]+)"[^>]*>\s*<img\s[^>]*?data-iip-path="([^"]+)"', page))
     links = [pary.get(s, "") for s in scans]
@@ -144,15 +144,15 @@ def info(kniha):
 def scan(kniha, n):
     kniha, fields, scans, links = info(kniha)
     if not str(n).isdigit():
-        sys.exit(f"číslo snímku musí být celé číslo od 1 (zadáno „{n}“)")
+        sys.exit(f"the scan number must be a whole number from 1 (got \"{n}\")")
     n = int(n)
     if not 1 <= n <= len(scans):
-        sys.exit(f"{kniha}: snímek {n} neexistuje (kniha má {len(scans)} snímků)")
+        sys.exit(f"{kniha}: scan {n} does not exist (the book has {len(scans)} scans)")
     path, link = scans[n - 1], links[n - 1]
     stem = os.path.splitext(os.path.basename(path))[0]
-    if not link or link.rsplit("/", 1)[-1] != stem:   # odkaz musí nést stejné jméno souboru jako snímek
-        sys.exit(f"{kniha}: k snímku {n} ({stem}) se nepodařilo najít jeho odkaz – portál asi změnil stránku. "
-                 "Odkaz neuváděj, nahlas to (poznamky_pro_skill.md).")
+    if not link or link.rsplit("/", 1)[-1] != stem:   # the link must carry the same file name as the scan
+        sys.exit(f"{kniha}: could not find the link for scan {n} ({stem}). The portal has probably changed the page. "
+                 "Do not cite the link; report it (poznamky_pro_skill.md).")
     return kniha, fields, path, link
 
 
@@ -161,31 +161,31 @@ def snimek(kniha, n, out, nahled=False, crop=None):
     if crop:
         x0, y0, x1, y1 = crop
         if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1):
-            sys.exit("výřez x0,y0,x1,y1 musí být zlomky 0–1 a x0 < x1, y0 < y1")
+            sys.exit("crop x0,y0,x1,y1 must be fractions 0-1 with x0 < x1, y0 < y1")
     iiif = f"/fcgi-bin/iipsrv.fcgi?IIIF={urllib.parse.quote(path)}"
-    # celý snímek je po prvním stažení ve sdílené mezipaměti (brzda slusne.py, tools/cache.py) – výřez a náhled z něj
+    # after the first download the whole scan sits in the shared cache (the brake in slusne.py, tools/cache.py); crop and preview come from it
     ulozeny = cache.najdi_url(BASE + iiif + "/full/full/0/default.jpg") if (crop or nahled) else None
     if ulozeny and cache.odvod(ulozeny, out, crop, 4 if nahled else 1):
-        print("z mezipaměti, bez stahování:", ulozeny)
+        print("from the cache, no download:", ulozeny)
     else:
         region = "full" if not crop else "pct:" + ",".join(
             f"{v * 100:.3f}" for v in (crop[0], crop[1], crop[2] - crop[0], crop[3] - crop[1]))
         data = get(f"{iiif}/{region}/{'pct:25' if nahled else 'full'}/0/default.jpg", binary=True)
         if not data.startswith(b"\xff\xd8"):
-            sys.exit("Porta fontium nevrátil obrázek JPEG (zkus to později)")
+            sys.exit("Porta fontium did not return a JPEG image (try again later)")
         os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
         with open(out, "wb") as f:
             f.write(data)
-    print(out, f"{os.path.getsize(out) // 1024} kB", "odkaz:", BASE + link)
+    print(out, f"{os.path.getsize(out) // 1024} kB", "link:", BASE + link)
 
 
 def fara(slug):
     slug = slug.strip("/").split("/")[-1]
-    # „Mýto“ → „myto“, „Dolní Bělá“ → „dolni-bela“ (adresa fary na portálu je bez diakritiky)
+    # "Mýto" → "myto", "Dolní Bělá" → "dolni-bela" (the parish URL on the portal has no diacritics)
     slug = unicodedata.normalize("NFKD", slug).encode("ascii", "ignore").decode().lower().replace(" ", "-")
     url = f"/contents/register/{ARCHIV}/cirkev-rimskokatolicka/{slug}"
     out, n = [], 0
-    while True:   # seznam knih je po 40 na stránku
+    while True:   # the book list shows 40 per page
         page = get(url + (f"?page={n}" if n else ""))
         for row in re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S):
             m = re.search(r'href="/register/[^/]+/([^"]+)"[^>]*>([^<]+)</a>', row)
@@ -199,10 +199,10 @@ def fara(slug):
 
 
 def obec(nazev):
-    """Knihy, v jejichž popisu je obec (i historické a podobné názvy) – vyhledávání matrik portálu podle místa."""
+    """Books whose description names the place (historical and similar names too), via the portal's register search by place."""
     url = "/searching/register?search_api_views_fulltext_1=" + urllib.parse.quote(nazev.strip())
     out, n = [], 0
-    while True:   # výsledky po 40 na stránku
+    while True:   # results come 40 per page
         page = get(url + (f"&page={n}" if n else ""))
         for row in re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S):
             m = re.search(r'href="/register/[^/]+/([^"]+)"', row)
@@ -221,18 +221,18 @@ def _rok(s):
 
 
 def vypis_obec(knihy):
-    """Knihy seskupené podle fary (nebo úřadu), fary i knihy podle začátku let – přechod obce mezi farami je vidět."""
+    """Books grouped by parish (or office), parishes and books sorted by first year, so a place moving between parishes shows."""
     skupiny = {}
-    for k, c in knihy:   # c = archiv | název knihy | obce | roky a druhy | popis
+    for k, c in knihy:   # c = archive | book title | places | years and types | description
         nazev = re.sub(r"\s+\S*\d+\w*$", "", c[1]) if len(c) > 1 else k
         skupiny.setdefault((nazev, re.sub(r"-\d+\w*$", "", k)), []).append((k, c[2:]))
     for (nazev, slug), kn in sorted(skupiny.items(), key=lambda g: min(_rok(" ".join(c)) for _, c in g[1])):
-        print(f"{nazev} (fara {slug})")
+        print(f"{nazev} (parish {slug})")
         for k, c in sorted(kn, key=lambda x: _rok(x[1][1] if len(x[1]) > 1 else "")):
             print(" ", k, "|", " | ".join(zkrat(x, 160) for x in c))
         print()
-    print("Pozor: portál hledá i historické a podobné názvy – podle sloupce obcí vyřaď stejnojmenné obce jiných far.\n"
-          "Obec mohla v různých letech patřit k různým farám (viz roky); knihy okresních úřadů jsou civilní matriky.")
+    print("Note: the portal also matches historical and similar names. Use the places column to drop same-named places of other parishes.\n"
+          "A place could belong to different parishes in different years (see the years); district office books are civil registers.")
 
 
 def zkrat(s, n=300):
@@ -272,22 +272,22 @@ if __name__ == "__main__":
     if a[0] == "fara" and len(a) > 1:
         knihy = fara(a[1])
         if not knihy:
-            sys.exit(f"Fara „{a[1]}“ nenalezena nebo nemá knihy – zkontroluj část adresy (např. dolni-bela). "
-                     f"Stejnojmenné fary mají příponu okresu (plana-ps, radnice-ro): správnou adresu ukáže "
-                     f"portafontium.py obec \"{a[1]}\".")
+            sys.exit(f"Parish \"{a[1]}\" not found or has no books. Check the URL part (e.g. dolni-bela). "
+                     f"Same-named parishes carry a district suffix (plana-ps, radnice-ro); "
+                     f"portafontium.py obec \"{a[1]}\" shows the right one.")
         for k, c in knihy:
             print(k, "|", " | ".join(zkrat(x) for x in c[1:]))
     elif a[0] == "obec" and len(a) > 1:
         knihy = obec(" ".join(a[1:]))
         if not knihy:
-            sys.exit(f"Obec „{' '.join(a[1:])}“ v popisu knih nenalezena – zkus jiný tvar názvu (Stajanovice × "
-                     "Stojanovice, německý název) nebo sousední obec.")
+            sys.exit(f"Place \"{' '.join(a[1:])}\" not found in book descriptions. Try another form of the name (Stajanovice vs. "
+                     "Stojanovice, the German name) or a neighbouring place.")
         vypis_obec(knihy)
     elif a[0] == "info" and len(a) > 1:
         k, f, s, _ = info(a[1])
         for lab, val in f.items():
             print(f"{lab}: {val}")
-        print("snímků:", len(s))
+        print("scans:", len(s))
     elif a[0] == "snimek" and len(a) > 3:
         rest = a[4:]
         crop = None
@@ -297,8 +297,8 @@ if __name__ == "__main__":
                     crop = tuple(float(v) for v in x.split(","))
                 except ValueError:
                     crop = ()
-                if len(crop) != 4:   # špatný výřez nesmí potichu stáhnout celou stránku
-                    sys.exit(f"výřez „{x}“ zadej jako čtyři čísla x0,y0,x1,y1 (zlomky 0–1)")
+                if len(crop) != 4:   # a bad crop must not silently download the whole page
+                    sys.exit(f"give crop \"{x}\" as four numbers x0,y0,x1,y1 (fractions 0-1)")
         snimek(a[1], a[2], a[3], "nahled" in rest, crop)
     elif a[0] == "link" and len(a) > 2:
         print(BASE + scan(a[1], a[2])[3])

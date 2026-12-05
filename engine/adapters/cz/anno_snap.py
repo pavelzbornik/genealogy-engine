@@ -3,10 +3,10 @@
 Usage: anno_snap.py DOCID "QUERY" OUTFILE [page] [mode=full|ctx] [width]
 mode ctx = hit area expanded (+/-600px vertically, whole column width)"""
 import sys,json,re,urllib.request,urllib.parse
-if len(sys.argv) < 4 or sys.argv[1] in ("-h", "--help"):   # nápověda místo pádu
+if len(sys.argv) < 4 or sys.argv[1] in ("-h", "--help"):   # show help instead of crashing
     sys.exit(__doc__.strip())
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 – brzda proti zablokování archivem (společný limit dotazů, tools/slusne.py)
-for _s in (sys.stdout, sys.stderr):   # UTF-8 výstup i na Windows bez -X utf8 (cp1250 neumí třeba „→“)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne  # noqa: E402 - brake against archive blocking (shared request limit, tools/slusne.py)
+for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X utf8 (cp1250 cannot encode "→", for example)
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
 doc,q,out=sys.argv[1:4]; page=sys.argv[4] if len(sys.argv)>4 else None
@@ -14,13 +14,13 @@ mode=sys.argv[5] if len(sys.argv)>5 else 'ctx'; w=sys.argv[6] if len(sys.argv)>6
 u='https://anno.onb.ac.at/anno-suche/rest/search/snippet?'+urllib.parse.urlencode({'documentId':doc,'query':q})
 d=json.load(urllib.request.urlopen(u,timeout=90))
 stranky=d.get('snippetPages') or []
-if not stranky:   # dotaz v tomto čísle nemá shodu – srozumitelně místo KeyError
-    sys.exit(f'V čísle {doc} se „{q}“ nenašlo (ANNO nevrátilo žádnou stránku se shodou). Zkontroluj dotaz '
-             '(přesný tvar slova, OCR bývá chybné) nebo číslo novin z výsledků anno.py.')
+if not stranky:   # the query has no match in this issue: a clear message instead of a KeyError
+    sys.exit(f'"{q}" was not found in issue {doc} (ANNO returned no page with a match). Check the query '
+             '(the exact word form; OCR is often wrong) or the newspaper issue from the anno.py results.')
 vybrane=[sp for sp in stranky if not page or str(sp.get('page'))==page or sp.get('pageLabel')==page]
 if not vybrane:
-    sys.exit(f'Shoda je jen na stránkách {", ".join(str(sp.get("pageLabel") or sp.get("page")) for sp in stranky)}, '
-             f'ne na stránce {page}.')
+    sys.exit(f'The match is only on pages {", ".join(str(sp.get("pageLabel") or sp.get("page")) for sp in stranky)}, '
+             f'not on page {page}.')
 for sp in vybrane:
     if not sp.get('snippets'): continue
     s=sp['snippets'][0]; url=s.get('imageURL') or ''
@@ -36,6 +36,6 @@ for sp in vybrane:
     open(out,'wb').write(urllib.request.urlopen(url2,timeout=120).read())
     print('saved',out,'page',sp['page'],sp['openURL']); break
 else:
-    misto=f' na stránce {page}' if page else ''
-    sys.exit(f'ANNO nevrátilo použitelný výřez{misto} pro číslo {doc} a dotaz „{q}“. '
-             'Otevři stránku v prohlížeči podle odkazu z anno.py.')
+    misto=f' on page {page}' if page else ''
+    sys.exit(f'ANNO returned no usable crop{misto} for issue {doc} and the query "{q}". '
+             'Open the page in the browser from the link in the anno.py output.')
