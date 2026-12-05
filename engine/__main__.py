@@ -95,6 +95,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_log_add.add_argument("--person", action="append", default=[], help="Person ID with optional :searched or :mentioned")
     p_log_add.add_argument("--outcome", choices=sorted(OUTCOMES))
     p_log_add.add_argument("--same-attempt")
+    p_log_cov = log_sub.add_parser("coverage", help="List what logged searches covered (repository, years, how far, access)")
+    p_log_cov.add_argument("--access", choices=("script", "browser", "on_request", "blocked"))
+    p_log_cov.add_argument("--person", default=None, help="Only searches for this person ID")
+    p_log_cov.add_argument("--json", dest="as_json", action="store_true")
 
     p_research = sub.add_parser("research", help="Research evidence")
     research_sub = p_research.add_subparsers(dest="research_cmd", required=True)
@@ -252,6 +256,32 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fr_ged.add_argument("--json", dest="as_json", action="store_true")
     p_fr_geo = fr_sub.add_parser("geocode", help="Populate GPS coordinates for French places from INSEE codes (geo.api.gouv.fr)")
     p_fr_geo.add_argument("--dry-run", action="store_true")
+
+    # it (Italian genealogy adapters)
+    p_it = sub.add_parser("it", help="Italian archive adapters (national archives catalog, IIIF, finding aids, name variants)")
+    it_sub = p_it.add_subparsers(dest="it_cmd", required=True)
+    p_it_hold = it_sub.add_parser("holdings", help="List a comune's or parish's fonds and series in Portale Archivi Nazionali")
+    p_it_hold.add_argument("place", help="Place or archive name, e.g. Introd")
+    p_it_hold.add_argument("--match", default=None, help="Regex of series titles to describe in detail, e.g. 'leva|stato civile'")
+    p_it_hold.add_argument("--depth", type=int, default=2)
+    p_it_hold.add_argument("--max-nodes", type=int, default=60, help="Cap on catalog requests in one run")
+    p_it_hold.add_argument("--json", dest="as_json", action="store_true")
+    p_it_iiif = it_sub.add_parser("iiif", help="Inspect or politely download an Antenati IIIF manifest copied from the browser")
+    p_it_iiif.add_argument("manifest_url")
+    p_it_iiif.add_argument("--volume-id", default=None)
+    p_it_iiif.add_argument("--out", default=None)
+    p_it_iiif.add_argument("--start", type=int, default=1)
+    p_it_iiif.add_argument("--end", type=int, default=None)
+    p_it_iiif.add_argument("--delay", type=float, default=3.0)
+    p_it_inv = it_sub.add_parser("inventory", help="Search a PDF or text finding aid (downloaded once, then cached)")
+    p_it_inv.add_argument("source", help="URL or local path of the inventory")
+    p_it_inv.add_argument("terms", nargs="+", help="All terms must occur within --context lines")
+    p_it_inv.add_argument("--context", type=int, default=1)
+    p_it_inv.add_argument("--json", dest="as_json", action="store_true")
+    p_it_win = it_sub.add_parser("window", help="Birth window from a stated age, and Italian/Latin given-name search forms")
+    p_it_win.add_argument("--age", type=int, default=None)
+    p_it_win.add_argument("--on", default=None, help="ISO date the age was stated, e.g. 1911-06-09")
+    p_it_win.add_argument("--given", default="", help="French given names, e.g. 'Michel Léonard'")
 
     # backfill (legacy_backfill -> complete)
     p_bf = sub.add_parser("backfill", help="Inspect or apply deterministic text backfill for legacy_backfill records")
@@ -628,6 +658,17 @@ def _main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
+    if args.cmd == "log" and args.log_cmd == "coverage":
+        from .core.history import log_coverage
+        rows = log_coverage(root, access=args.access, person_id=args.person)
+        if args.as_json:
+            print(json.dumps(rows, ensure_ascii=False, indent=2))
+        else:
+            for r in rows:
+                print(f"{r['date']} {r['log_id']} [{r['outcome']}] {r['repository']} – {r.get('collection', '')} "
+                      f"{r.get('years', '')} ({r['checked']}, {r['access']}) {r.get('ref', '')}".rstrip())
+        return 0
+
     if args.cmd == "fr":
         from .adapters import fr as fr_mod
         if args.fr_cmd == "td":
@@ -692,6 +733,47 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.fr_cmd == "geocode":
             res = fr_mod.geocode_french_places(root, dry_run=args.dry_run)
             print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+    if args.cmd == "it":
+        from .adapters import it as it_mod
+        if args.it_cmd == "holdings":
+            res = it_mod.holdings(args.place, depth=args.depth, match=args.match, max_nodes=args.max_nodes)
+            print(json.dumps(res, ensure_ascii=False, indent=2) if args.as_json else it_mod.format_holdings(res), end="\n" if args.as_json else "")
+            return 0
+        if args.it_cmd == "iiif":
+            from .adapters.common import slusne  # noqa: F401 – manifest and images go through the shared brake
+            from .adapters.fr import iiif as iiif_mod
+            manifest = iiif_mod.fetch_manifest(args.manifest_url)
+            out_obj = {"title": manifest.title, "api_version": manifest.api_version,
+                       "canvas_count": len(manifest.canvases)}
+            if args.volume_id:
+                out_obj["volume_entry"] = iiif_mod.manifest_to_volume_entry(manifest, args.volume_id)
+            if args.out:
+                out_obj["downloaded"] = iiif_mod.download_canvases(
+                    manifest, args.out, start=args.start, end=args.end, delay_sec=args.delay)
+            print(json.dumps(out_obj, ensure_ascii=False, indent=2))
+            return 0
+        if args.it_cmd == "inventory":
+            path = it_mod.fetch_document(args.source)
+            hits = it_mod.search_pages(it_mod.load_pages(path), args.terms, context=args.context)
+            if args.as_json:
+                print(json.dumps({"source": args.source, "file": path, "hits": hits}, ensure_ascii=False, indent=2))
+            else:
+                for h in hits:
+                    print(f"--- page {h['page']}, line {h['line']}\n{h['text']}")
+                print(f"{len(hits)} hit(s) in {path}")
+            return 0
+        if args.it_cmd == "window":
+            out_obj = {}
+            if args.age is not None:
+                if not args.on:
+                    parser.error("--age needs --on")
+                lo, hi = it_mod.birth_window(args.age, args.on)
+                out_obj["birth_window"] = {"from": lo, "to": hi}
+            if args.given:
+                out_obj["given_name_variants"] = it_mod.given_name_variants(args.given)
+            print(json.dumps(out_obj, ensure_ascii=False, indent=2))
             return 0
 
     if args.cmd == "backfill":
