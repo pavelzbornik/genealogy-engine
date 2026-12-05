@@ -96,8 +96,8 @@ def _make_workspace(tmp_path, locale="cs", adapters=("cz", "fr")):
         "living_policy": {"show_on_web": True, "presumed_dead_after_years": 100},
     })
     write_json_atomic(store.volumes_path(), {
-        "vol_lhota_1": {"archive": "SOA Třeboň", "portal": "digi", "title": "Lhota N 1800-1850", "url": ""},
-        "vol_other_9": {"archive": "SOA Třeboň", "portal": "digi", "title": "Písek N 1800-1850", "url": ""},
+        "vol_lhota_1": {"archive": "Test Regional Archive", "portal": "digi", "title": "Lhota N 1800-1850", "url": ""},
+        "vol_other_9": {"archive": "Test Regional Archive", "portal": "digi", "title": "Písek N 1800-1850", "url": ""},
         "vol_fr_nord": {"archive": "AD Nord", "portal": "iiif", "title": "Lille N An VII", "url": ""},
     })
     write_json_atomic(store.places_path(), {
@@ -204,34 +204,34 @@ def test_incremental_sync_and_atomic_writer(tmp_path):
 
 # ---- 5. Ontology Reasoner: all 3 layers + hard/soft/confirmed exceptions ----
 
-def test_reasoner_csp_missing_date_impossibility_eva_case(tmp_path):
-    """Eva-3091 case: mother has NO birth date, child born 1678, mother dies 1790 -> impossible (age >= 124)."""
+def test_reasoner_csp_missing_date_impossibility_undated_mother(tmp_path):
+    """Undated mother: she has NO birth date, child born 1678, mother dies 1790 -> impossible (age >= 124)."""
     store = _make_workspace(tmp_path)
     root = store.root
     db_path = os.path.join(root, "pracovni", "engine.sqlite")
 
     for p in (
-        {"id": "EVA", "full_name": "Eva", "sex": "F"},
-        {"id": "JUL", "full_name": "Juliana", "sex": "F"},
+        {"id": "MOTHER", "full_name": "Mother", "sex": "F"},
+        {"id": "CHILD", "full_name": "Child", "sex": "F"},
     ):
         store.upsert_sharded_dict(store.person_shard_path(p["id"]), {p["id"]: p})
 
     store.upsert_sharded_dict(store.relationship_shard_path("r1"), {
-        "r1": {"id": "r1", "kind": "parent_child", "from_person_id": "EVA", "to_person_id": "JUL", "role": "mother",
+        "r1": {"id": "r1", "kind": "parent_child", "from_person_id": "MOTHER", "to_person_id": "CHILD", "role": "mother",
                "status": "accepted", "evidence": [{"confidence": "doc"}]}
     })
     store.upsert_sharded_dict(os.path.join(store.data_dir, "events", "unlinked", "0.json"), {
-        "e_jul_b": {"id": "e_jul_b", "kind": "birth", "status": "accepted", "date": parse_date("1678"),
-                    "participants": [{"person_id": "JUL", "role": "principal"}], "evidence": [{"confidence": "doc"}]},
-        "e_eva_d": {"id": "e_eva_d", "kind": "death", "status": "accepted", "date": parse_date("1790"),
-                    "participants": [{"person_id": "EVA", "role": "principal"}], "evidence": [{"confidence": "doc"}]},
+        "e_child_b": {"id": "e_child_b", "kind": "birth", "status": "accepted", "date": parse_date("1678"),
+                      "participants": [{"person_id": "CHILD", "role": "principal"}], "evidence": [{"confidence": "doc"}]},
+        "e_mother_d": {"id": "e_mother_d", "kind": "death", "status": "accepted", "date": parse_date("1790"),
+                       "participants": [{"person_id": "MOTHER", "role": "principal"}], "evidence": [{"confidence": "doc"}]},
     })
     sync_db(root, db_path=db_path)
     con = connect_db(db_path, read_only=False)
     try:
         res = run_reasoner(con, write_results=True)
         # Child born 1678 -> Eva born <= 1666; Eva died 1790 -> Eva born >= 1790 - 115 = 1675 -> UNSAT [1675..1666]!
-        unsat = [f for f in res["hard"] if f["rule_id"] == "lifespan_interval_unsat" and "EVA" in f["entity_ids"]]
+        unsat = [f for f in res["hard"] if f["rule_id"] == "lifespan_interval_unsat" and "MOTHER" in f["entity_ids"]]
         assert len(unsat) == 1
         assert len(unsat[0]["explanation_chain"]) == 2
     finally:
@@ -456,36 +456,36 @@ def test_vital_projection_keeps_rites_separate_after_sync(tmp_path):
 
 
 def test_reasoner_prefers_exact_birth_over_bound_and_ignores_approx(tmp_path):
-    """Jiří Řezníček case: "před 1740" next to an exact 1721 birth must not make him a 5-year-old father;
-    Anton Junge case: "asi 1773" must not make a 1772 fact happen before birth."""
+    """A "před 1740" birth bound next to an exact 1721 birth must not make a father 5 years old;
+    an "asi 1773" birth must not make a 1772 fact happen before birth."""
     store = _make_workspace(tmp_path)
     root = store.root
     db_path = os.path.join(root, "pracovni", "engine.sqlite")
     for p in (
-        {"id": "JIRI", "full_name": "Jiří", "sex": "M"},
-        {"id": "MATEJ", "full_name": "Matěj", "sex": "M"},
-        {"id": "ANTON", "full_name": "Anton", "sex": "M"},
+        {"id": "FATHER", "full_name": "Father", "sex": "M"},
+        {"id": "SON", "full_name": "Son", "sex": "M"},
+        {"id": "LODGER", "full_name": "Lodger", "sex": "M"},
     ):
         store.upsert_sharded_dict(store.person_shard_path(p["id"]), {p["id"]: p})
     store.upsert_sharded_dict(store.relationship_shard_path("r1"), {
-        "r1": {"id": "r1", "kind": "parent_child", "from_person_id": "JIRI", "to_person_id": "MATEJ",
+        "r1": {"id": "r1", "kind": "parent_child", "from_person_id": "FATHER", "to_person_id": "SON",
                "role": "father", "status": "accepted", "evidence": [{"confidence": "doc"}]}
     })
     _seed_events(store, {
-        "e_j_bound": ("birth", "před 1740", "JIRI", "principal"),
-        "e_j_exact": ("birth", "16. 4. 1721", "JIRI", "principal"),
-        "e_m_bapt": ("baptism", "10. 1. 1745", "MATEJ", "principal"),
-        "e_a_birth": ("birth", "asi 1773", "ANTON", "principal"),
-        "e_a_res": ("residence", "16. 4. 1772", "ANTON", "principal"),
+        "e_j_bound": ("birth", "před 1740", "FATHER", "principal"),
+        "e_j_exact": ("birth", "16. 4. 1721", "FATHER", "principal"),
+        "e_m_bapt": ("baptism", "10. 1. 1745", "SON", "principal"),
+        "e_a_birth": ("birth", "asi 1773", "LODGER", "principal"),
+        "e_a_res": ("residence", "16. 4. 1772", "LODGER", "principal"),
     })
     sync_db(root, db_path=db_path)
     con = connect_db(db_path, read_only=False)
     try:
-        pc = con.execute("SELECT birth_year FROM person_computed WHERE person_id='JIRI'").fetchone()
+        pc = con.execute("SELECT birth_year FROM person_computed WHERE person_id='FATHER'").fetchone()
         assert pc["birth_year"] == 1721
         res = run_reasoner(con, write_results=False)
-        assert [f for f in res["hard"] if "JIRI" in f["entity_ids"]] == []
-        assert [f for f in res["hard"] if "ANTON" in f["entity_ids"]] == []
+        assert [f for f in res["hard"] if "FATHER" in f["entity_ids"]] == []
+        assert [f for f in res["hard"] if "LODGER" in f["entity_ids"]] == []
     finally:
         con.close()
 
