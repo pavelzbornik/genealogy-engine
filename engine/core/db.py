@@ -18,7 +18,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.0"
+SCHEMA_VERSION = "1.3.2"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -1006,7 +1006,7 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         all_ev_confs_by_person[pid].append(conf)
         if row["role"] == "principal" and row["kind"] in ("birth", "baptism", "death", "burial"):
             bucket = "birth" if row["kind"] in ("birth", "baptism") else "death"
-            if bucket == "death":
+            if bucket == "death" and row["status"] == "accepted":
                 has_death_event.add(pid)
             vitals[pid][bucket].append({
                 "kind": row["kind"],
@@ -1016,32 +1016,37 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
                 "place_id": row["place_id"],
                 "conf": conf,
                 "rank": ont.confidence_rank.get(conf, 99),
-                "kind_pref": 0 if row["kind"] in ("birth", "death") else 1,
                 # "před 1740" or "asi 1773" must not win over an exact date of the same confidence
                 "vague": 0 if row["precision"] in ("exact", "month", "year") else 1,
             })
 
-    def pick_vital(items: List[Dict[str, Any]]) -> Tuple[Optional[int], Optional[str], Optional[str], bool]:
+    def pick_vital(items: List[Dict[str, Any]], kind: str) -> Tuple[Optional[int], Optional[str], Optional[str], bool, Optional[int]]:
         if not items:
-            return None, None, None, False
-        accepted = [x for x in items if x["status"] == "accepted"]
-        pool = accepted or items
-        pool.sort(key=lambda x: (x["rank"], x["vague"], x["kind_pref"], 0 if x["date_iso"] else 1))
-        top = pool[0]
-        # Conflict only within the SAME event kind (birth vs birth, death vs death — never birth vs baptism!)
-        top_dates = {
-            x["date_iso"]
-            for x in pool
-            if x["rank"] == top["rank"] and x["kind"] == top["kind"] and x["date_iso"] and len(x["date_iso"]) == 10
-        }
-        conflict = any(x["status"] == "disputed" for x in items) or len(top_dates) > 1
-        return top["year"], top["date_iso"], top["place_id"], conflict
+            return None, None, None, False, None
+        ranked = sorted(items, key=lambda x: (
+            x["status"] != "accepted", x["rank"], x["vague"], x["kind"] != kind, not x["date_iso"],
+        ))
+        accepted = [x for x in ranked if x["status"] == "accepted"]
+        direct = [x for x in accepted if x["kind"] == kind]
+        rite = [x for x in accepted if x["kind"] != kind]
+        top = direct[0] if direct else None
+        year = top["year"] if top and top["year"] is not None else (rite[0]["year"] if rite else None)
+        conflict = any(x["status"] == "disputed" for x in items)
+        for group in (direct, rite):
+            if group:
+                top_dates = {
+                    x["date_iso"] for x in group
+                    if x["rank"] == group[0]["rank"] and x["date_iso"] and len(x["date_iso"]) == 10
+                }
+                conflict = conflict or len(top_dates) > 1
+        # A disputed birth year can still trigger living-person redaction.
+        return year, top["date_iso"] if top else None, top["place_id"] if top else None, conflict, ranked[0]["year"]
 
     con.execute("DELETE FROM person_computed")
     rows_to_insert = []
     for pid, p in persons.items():
-        b_yr, b_iso, b_pl, b_conf = pick_vital(vitals[pid]["birth"])
-        d_yr, d_iso, d_pl, d_conf = pick_vital(vitals[pid]["death"])
+        b_yr, b_iso, b_pl, b_conf, previous_birth_year = pick_vital(vitals[pid]["birth"], "birth")
+        d_yr, d_iso, d_pl, d_conf, _ = pick_vital(vitals[pid]["death"], "death")
         ks = sorted(kekules.get(pid, ()))
         primary_k = ks[0] if ks else None
         is_anc = 1 if primary_k is not None else 0
@@ -1049,12 +1054,11 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         # Unified living rule
         if p["living_override"] is not None:
             living = bool(p["living_override"])
-        elif pid in has_death_event or d_yr is not None:
+        elif pid in has_death_event:
             living = False
-        elif b_yr is not None:
-            living = b_yr > (today_year - presumed_dead_years)
         else:
-            living = False
+            living = any(year is not None and year > today_year - presumed_dead_years
+                         for year in (b_yr, previous_birth_year))
 
         all_confs = all_ev_confs_by_person.get(pid, []) + rel_confs_by_person.get(pid, [])
         d_status = _best_confidence(all_confs, ont) if all_confs else "unk"

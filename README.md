@@ -3,6 +3,7 @@
 Canonical Git-friendly genealogy data engine with:
 - **Sharded JSON/JSONL canonical data model** (`persons`, `relationships`, `events`, `records`, `volumes`, `places`, `addresses`, `research`, `log`) safe for concurrent edits and Git history.
 - **Incremental SQLite + FTS5 projection** (`pracovni/engine.sqlite`) with zero external Python runtime dependencies (Python 3.9–3.14).
+  Person summaries use accepted events for life milestones. Disputed events keep their status and date in the profile's event details.
 - **Declarative 3-layer ontological reasoner** (`engine/ontology/core.json` + regional adapter rules) with CSP lifespan interval propagation, biological/role validation, and `exceptions.json`.
 - **Dual-mode Astro web (`engine/web/`)** backed by built-in `node:sqlite` (`Node >= 22.12`):
   - **SSR mode (`npm run build:ssr`)** for instant local preview (< 1 s sync after edits).
@@ -31,6 +32,8 @@ python -I -X utf8 -m engine --root ./my-family-tree audit --section links
 # Export GEDCOM 5.5.1 (with living-person redaction)
 python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 ```
+
+The SQLite `birth_date`, `death_date`, and corresponding place fields come from birth and death events. The `birth_year` and `death_year` fields prefer a year recorded for the vital event and can fall back to a baptism or burial year for chronology. Both GEDCOM exports keep baptisms (`CHR`) and burials (`BURI`) as separate events when privacy settings permit. Run `sync` to refresh an existing SQLite database after upgrading the engine.
 
 ## Archive research skills
 

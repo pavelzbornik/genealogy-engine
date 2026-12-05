@@ -84,7 +84,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
     persons = [
         dict(r)
         for r in con.execute(f"""
-            SELECT p.*, pc.in_main_component, pc.is_living, pc.birth_year, pc.birth_date, pc.death_year, pc.death_date
+            SELECT p.*, pc.in_main_component, pc.is_living, pc.death_year
             FROM persons p
             LEFT JOIN person_computed pc ON pc.person_id = p.id
             {where_scope}
@@ -197,7 +197,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
     ev_parts_all: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
 
     for r in con.execute("""
-        SELECT e.id, e.kind, e.date_iso, e.precision, e.orig_date, e.place_id, e.address_id, e.detail,
+        SELECT e.id, e.kind, e.date_iso, e.year, e.precision, e.orig_date, e.place_id, e.address_id, e.detail,
                ep.person_id, ep.role
         FROM events e
         JOIN event_participants ep ON ep.event_id = e.id
@@ -220,8 +220,13 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                         asso_by_person[pr_id].append((pid, rela))
 
     used_records: Set[str] = set()
+    recent_burials = {r[0] for r in con.execute("""
+        SELECT ep.person_id FROM events e JOIN event_participants ep ON ep.event_id = e.id
+        WHERE e.kind = 'burial' AND e.status <> 'superseded' AND ep.role = 'principal' AND e.year > ?
+    """, (today_year - 30,))} if privacy == 'private' else set()
     protected = {p['id']: ('living' if p.get('is_living') else 'recent' if
-                 p.get('death_year') and today_year - p['death_year'] < 30 else '') for p in persons}
+                 p['id'] in recent_burials or (p.get('death_year') and today_year - p['death_year'] < 30)
+                 else '') for p in persons}
     def hidden(pid):
         return privacy == 'private' and bool(protected[pid]) or privacy == 'web' and protected[pid] == 'living'
 
@@ -296,9 +301,12 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
             lines.extend(_ged_lines(1, '_FSFTID', p['familysearch_id']))
 
         if hidden(pid):
-            if privacy == 'web' and p.get("birth_year"):
+            birth_year = max((ev['year'] for ev in ev_by_person.get(pid, [])
+                              if ev['kind'] == 'birth' and ev['role'] == 'principal' and ev['year'] is not None
+                              and ev['precision'] in ('exact', 'month', 'year')), default=None)
+            if privacy == 'web' and birth_year is not None:
                 lines.append("1 BIRT")
-                lines.append(f"2 DATE {p['birth_year']}")
+                lines.append(f"2 DATE {birth_year}")
         else:
             for ev in ev_by_person.get(pid, []):
                 gtag = tag_map.get(ev["kind"])
