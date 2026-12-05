@@ -1,6 +1,6 @@
 ---
 name: genealogy-web
-description: "Family website management (engine/web). Use after every research round to write highlights (engine ideas), when a lineage reaches five generations and its story is due, when writing family news, refreshing SSR preview, building static SSG bundles, or running live web-check link audits."
+description: "Family website management (engine/web). Use after every research round to write highlights (engine ideas), when a lineage reaches a great-great-great-grandparent and its story is due, when writing family news, refreshing SSR preview, building static SSG bundles, or running live web-check link audits."
 ---
 
 # Family Website (`engine/web`)
@@ -45,7 +45,7 @@ Family readers come to the site for highlights and stories more than for tables 
 - Put the best 2 to 4 on the home page through `project.json` → `site.curiosities_cards`: `[{"nadpis": "...", "text": "..."}]`.
 
 ### Lineage stories
-- Offer the story of a lineage once it has about five documented generations. Don't wait until the research feels finished, because a story can grow later. `engine audit --section content` warns with `deep_lineage_without_story` for each lineage that is ready. Offer it even if the user said earlier "when there is more data".
+- Offer the story of a lineage once it has a documented ancestor five generations back from the root person (a great-great-great-grandparent). Don't wait until the research feels finished, because a story can grow later. `engine audit --section content` warns with `deep_lineage_without_story` for each lineage that is ready. Offer it even if the user said earlier "when there is more data".
 - Gather the material first: facts and notes of the lineage's people (`engine report line <slug>`, `engine report person`), the highlights, family testimony, documents and clippings.
 - Write the draft in chat and get the user's approval on length, tone and what to include. Under the draft, say which parts come from records and which from the family, and what you left out as sensitive. Save it only after approval.
 - Save the story of the main lineage (the root person's birth surname) as `data/pribeh.md`, and every other lineage as `data/stories/<lineage-slug>.md`. The file starts with frontmatter:
