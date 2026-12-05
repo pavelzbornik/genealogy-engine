@@ -34,7 +34,7 @@ The Centre Généalogique du Dauphiné indexes parish and civil acts on GeneaBan
 python -I -X utf8 -m engine fr cgd mar --husband "GRISOL*" --wife "BAT*" --commune GONCELIN --commune "SAINT PIERRE*" --from 1760 --to 1775
 python -I -X utf8 -m engine fr cgd bap --surname "BOURN*" --given JEAN --mother "BIL*" --from 1755 --to 1775
 ```
-The command reads robots.txt first, waits 10 s between requests through the shared brake, and saves each raw result page with its URL as `pracovni/cgd-<index>-<names>-<commune>-<years>.html` and `.url`. The site asks robots to visit between 01:00 and 06:45 UT. Outside that window a run makes at most 3 searches and lists the communes it skipped. A hit gives the year and names only. Read the act itself in the AD38 registers before you record it, and cite the CGD page as a finding aid in `log add`.
+The command reads robots.txt first, waits 10 s between requests through the shared brake, and saves each raw result page with its URL as `pracovni/cgd-<index>-<names>-<commune>-<years>-<hash>.html` and `.url`, where the hash of the URL keeps similar searches apart. A network error stops the run, keeps the results so far and exits 1. The site asks robots to visit between 01:00 and 06:45 UT. Outside that window a run makes at most 3 searches and lists the communes it skipped. A hit gives the year and names only. Read the act itself in the AD38 registers before you record it, and cite the CGD page as a finding aid in `log add`.
 
 ## 3. Downloading Scans from *Archives départementales* (IIIF)
 Inspect an IIIF Presentation 2.0/3.0 manifest, generate a `data/volumes.json` entry, or politely download canvases (respecting delay between requests, max 1 worker per archive):

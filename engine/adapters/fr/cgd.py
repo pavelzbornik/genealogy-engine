@@ -11,7 +11,9 @@ three searches and says which communes it skipped.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import html
+import http.client
 import os
 import re
 import unicodedata
@@ -26,6 +28,7 @@ SEARCH_URL = f"https://{HOST}/cgi-bin/cgdauphine/gbk-search.pl"
 ROBOTS_URL = f"https://{HOST}/robots.txt"
 USER_AGENT = "genealogy-engine/1.0 (+https://github.com/pavelzbornik/genealogy-engine)"
 OFF_HOURS_LIMIT = 3
+BRAKE_DELAY = 10.0   # slusne LIMITY for this host
 
 TABLES = {"bap": "bapcgd", "mar": "marcgd", "dec": "deccgd", "sep": "sepcgd"}
 KIND_NAMES = {"bap": "baptisms", "mar": "marriages", "dec": "deaths", "sep": "burials"}
@@ -75,25 +78,32 @@ def parse_results(page: str) -> Dict[str, Any]:
         count = int(m.group(1))
     elif "Pas de r&eacute;ponse" in page or "Pas de réponse" in page:
         count = 0
-    header = re.search(r"<tr class='rowheader'>(.*?)</tr>", page, re.S | re.I)
+    header = re.search(r"<tr[^>]*class=['\"]?rowheader[^>]*>(.*?)</tr>", page, re.S | re.I)
     columns = [_cell_text(c) for c in re.findall(r"<th>(.*?)</th>", header.group(1), re.S | re.I)] if header else []
     columns = [c for c in columns if "abank" not in c]   # "accès Généabank" link column
     rows = []
-    for body in re.findall(r"<tr><td>(.*?)</tr>", page, re.S | re.I):
-        cells = re.findall(r"<td>(.*?)</td>", "<td>" + body, re.S | re.I)
+    for body in re.findall(r"<tr(?![^>]*rowheader)[^>]*>\s*(<td.*?)</tr>", page, re.S | re.I):
+        cells = re.findall(r"<td[^>]*>(.*?)</td>", body, re.S | re.I)
         row: Dict[str, str] = {}
         for i, cell in enumerate(cells):
-            link = re.search(r"href='([^']+)'", cell)
+            link = re.search(r"href=['\"]([^'\"]+)['\"]", cell)
             if link:
                 row["direct_url"] = html.unescape(link.group(1))
             elif i < len(columns):
                 row[columns[i]] = _cell_text(cell)
-        rows.append(row)
-    return {"count": count, "too_many": (count or 0) > 100, "columns": columns, "rows": rows}
+        if any(k != "direct_url" for k in row):
+            rows.append(row)
+    warnings = []
+    if count and not rows:
+        warnings.append(f"the page reports {count} answers but no rows were parsed; the page layout may have changed")
+    return {"count": count, "too_many": count is not None and count > 100, "columns": columns, "rows": rows,
+            "warnings": warnings}
 
 
 def robots_policy(robots_text: str, url: str) -> Dict[str, Any]:
     """Refuse when robots.txt disallows `url`; return the crawl delay and the Visit-time window in UT minutes."""
+    if re.search(r"<\s*(html|body|!doctype)", robots_text, re.I):
+        raise CgdRefused(f"{ROBOTS_URL} returned an HTML page, not robots rules; not searching.")
     parser = urllib.robotparser.RobotFileParser()
     parser.parse(robots_text.splitlines())
     if not parser.can_fetch(USER_AGENT, url):
@@ -128,7 +138,11 @@ def _fetch_text(url: str) -> str:
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             charset = r.headers.get_content_charset() or "iso-8859-1"
-            return r.read().decode(charset, errors="replace")
+            data = r.read()
+            try:
+                return data.decode(charset, errors="replace")
+            except LookupError:
+                return data.decode("iso-8859-1")
     except urllib.error.HTTPError as exc:
         if url == ROBOTS_URL and exc.code == 404:
             return ""
@@ -148,7 +162,7 @@ def search(
 ) -> Dict[str, Any]:
     """Search one CGD index for each commune, saving each raw page and its URL under `<root>/pracovni/`."""
     fetch = fetch_text or _fetch_text
-    targets = list(communes or [""])
+    targets = list(dict.fromkeys(c.strip().upper() for c in communes)) if communes else [""]
     urls = [build_search_url(kind, year_from=year_from, year_to=year_to, commune=c, **names) for c in targets]
     try:
         robots_text = fetch(ROBOTS_URL)
@@ -156,6 +170,10 @@ def search(
         raise CgdRefused(f"Could not read {ROBOTS_URL} ({exc}); not searching without it.") from None
     policies = [robots_policy(robots_text, url) for url in urls]
     warnings: List[str] = []
+    delay = policies[0]["crawl_delay"]
+    if delay and float(delay) > BRAKE_DELAY:
+        warnings.append(f"{HOST} robots.txt now asks for Crawl-delay: {delay}, more than the brake's {BRAKE_DELAY:g} s; "
+                        "raise caids.geneabank.org in slusne LIMITY.")
     window = policies[0]["visit_time"]
     skipped: List[str] = []
     if window and not _in_window(now or _utcnow(), window) and len(targets) > OFF_HOURS_LIMIT:
@@ -169,24 +187,38 @@ def search(
 
     work = os.path.join(os.path.abspath(root), "pracovni")
     results = []
-    for commune, url in zip(targets, urls):
-        page = fetch(url)
-        stem = "cgd-" + _slug(kind, *(v.replace("*", "") for v in names.values() if v), commune,
-                              str(year_from), str(year_to))
+    error = None
+    for n, (commune, url) in enumerate(zip(targets, urls)):
+        try:
+            page = fetch(url)
+        except (OSError, urllib.error.URLError, http.client.HTTPException) as exc:
+            error = f"{commune or 'all communes'}: request failed ({exc}); stopped here"
+            skipped = targets[n + 1:] + skipped
+            break
+        readable = _slug(kind, *(v.replace("*", "") for v in names.values() if v), commune, str(year_from), str(year_to))
+        stem = f"cgd-{readable}-{hashlib.sha1(url.encode('utf-8')).hexdigest()[:8]}"
         os.makedirs(work, exist_ok=True)
-        with open(os.path.join(work, stem + ".html"), "w", encoding="utf-8", newline="\n") as f:
-            f.write(page)
+        declared = re.search(r"charset=([\w-]+)", page[:2000], re.I)
+        encoding = declared.group(1) if declared else "utf-8"
+        try:
+            raw = page.encode(encoding, errors="xmlcharrefreplace")
+        except LookupError:
+            raw = page.encode("utf-8")
+        with open(os.path.join(work, stem + ".html"), "wb") as f:
+            f.write(raw)
         with open(os.path.join(work, stem + ".url"), "w", encoding="utf-8", newline="\n") as f:
             f.write(url + "\n")
         parsed = parse_results(page)
+        label = commune or "all communes"
         if parsed["count"] is None:
-            warnings.append(f"{commune or 'all communes'}: the page is not a CGD result page; see pracovni/{stem}.html")
+            warnings.append(f"{label}: the page is not a CGD result page; see pracovni/{stem}.html")
         if parsed["too_many"]:
-            warnings.append(f"{commune or 'all communes'}: more than 100 answers; narrow the names or years")
+            warnings.append(f"{label}: more than 100 answers; narrow the names or years")
+        warnings.extend(f"{label}: {w}" for w in parsed.pop("warnings"))
         results.append({"commune": commune, "url": url, "saved_html": f"pracovni/{stem}.html",
                         "saved_url": f"pracovni/{stem}.url", **parsed})
-    return {"index": KIND_NAMES[kind], "years": [year_from, year_to], "results": results,
-            "skipped_communes": skipped, "warnings": warnings}
+    return {"ok": error is None, "error": error, "index": KIND_NAMES[kind], "years": [year_from, year_to],
+            "results": results, "skipped_communes": skipped, "warnings": warnings}
 
 
 def format_search(res: Dict[str, Any]) -> str:
@@ -197,4 +229,8 @@ def format_search(res: Dict[str, Any]) -> str:
         for row in r["rows"]:
             lines.append("  " + " | ".join(row.get(c, "") for c in r["columns"]))
     lines.extend("warning: " + w for w in res["warnings"])
+    if res.get("skipped_communes"):
+        lines.append("skipped: " + ", ".join(res["skipped_communes"]))
+    if res.get("error"):
+        lines.append("error: " + res["error"])
     return "\n".join(lines) + "\n"

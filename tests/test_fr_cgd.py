@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 import sys
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -125,7 +126,7 @@ def test_search_checks_robots_first_and_saves_html_and_url(tmp_path: Path):
     html_path = tmp_path / first["saved_html"]
     url_path = tmp_path / first["saved_url"]
     assert html_path.parent == tmp_path / "pracovni"
-    assert html_path.name == "cgd-mar-grizol-bati-goncelin-1760-1770.html"
+    assert re.fullmatch(r"cgd-mar-grizol-bati-goncelin-1760-1770-[0-9a-f]{8}\.html", html_path.name)
     assert "REVILLET" in html_path.read_text(encoding="utf-8")
     assert url_path.read_text(encoding="utf-8").strip() == first["url"]
     assert res["skipped_communes"] == []
@@ -160,3 +161,72 @@ def test_cli_fr_cgd_prints_rows(tmp_path: Path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert rc == 0
     assert "GONCELIN: 2" in out and "REVILLET" in out
+
+
+# ---- review round 1 ----
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def test_parse_real_saved_result_page():
+    page = (FIXTURES / "cgd_deaths_two_results.html").read_bytes().decode("iso-8859-1")
+    res = cgd.parse_results(page)
+    assert res["count"] == 2 and res["columns"] == ["Année", "Nom"]
+    assert [r["Nom"] for r in res["rows"]] == ["BILLET", "SOURD BILLARD"]
+    assert all(r["direct_url"].startswith("https://caids.geneabank.org/") for r in res["rows"])
+    assert res["warnings"] == []
+
+
+def test_count_without_parsed_rows_warns():
+    res = cgd.parse_results("<html>Il y a 3 r&eacute;ponses <table><tr class=\"x\"><td>1770</td></tr></table></html>")
+    assert res["count"] == 3 and res["rows"] == []
+    assert any("no rows" in w for w in res["warnings"])
+
+
+def test_similar_queries_do_not_overwrite_each_other(tmp_path):
+    site = FakeSite()
+    res = cgd.search(str(tmp_path), "dec", communes=["SAINT PIERRE*", "SAINT PIERRE", "saint pierre"],
+                     surname="BATI", year_from=1700, year_to=1750, fetch_text=site, now=NIGHT)
+    saved = [r["saved_html"] for r in res["results"]]
+    assert len(saved) == 2 and len(set(saved)) == 2  # duplicate commune dropped, wildcard kept apart
+    other = cgd.search(str(tmp_path), "dec", communes=["SAINT PIERRE"], mother="BATI",
+                       year_from=1700, year_to=1750, fetch_text=FakeSite(), now=NIGHT)
+    assert other["results"][0]["saved_html"] not in saved
+
+
+def test_network_error_mid_run_keeps_earlier_results(tmp_path):
+    import urllib.error
+
+    class Flaky(FakeSite):
+        def __call__(self, url):
+            if "qCommune=THEYS" in url:
+                raise urllib.error.URLError("timed out")
+            return super().__call__(url)
+
+    res = cgd.search(str(tmp_path), "mar", communes=["GONCELIN", "THEYS", "TENCIN"], husband="X",
+                     year_from=1760, year_to=1770, fetch_text=Flaky(), now=NIGHT)
+    assert [r["commune"] for r in res["results"]] == ["GONCELIN"]
+    assert res["ok"] is False and "THEYS" in res["error"]
+    assert res["skipped_communes"] == ["TENCIN"]
+
+
+def test_html_robots_page_is_refused(tmp_path):
+    with pytest.raises(cgd.CgdRefused, match="robots.txt"):
+        cgd.search(str(tmp_path), "dec", communes=["A"], surname="X", year_from=1700, year_to=1701,
+                   fetch_text=FakeSite(robots="<html><body>Maintenance</body></html>"), now=NIGHT)
+
+
+def test_larger_crawl_delay_than_the_brake_warns(tmp_path):
+    res = cgd.search(str(tmp_path), "dec", communes=["A"], surname="X", year_from=1700, year_to=1701,
+                     fetch_text=FakeSite(robots="User-agent: *\nCrawl-delay: 30\n"), now=NIGHT)
+    assert any("Crawl-delay" in w for w in res["warnings"])
+
+
+def test_saved_page_keeps_its_declared_charset(tmp_path):
+    page = (FIXTURES / "cgd_deaths_two_results.html").read_bytes().decode("iso-8859-1")
+    site = FakeSite()
+    site.pages = {"A": page.encode("iso-8859-1")}
+    res = cgd.search(str(tmp_path), "dec", communes=["A"], surname="X", year_from=1700, year_to=1701,
+                     fetch_text=site, now=NIGHT)
+    raw = (tmp_path / res["results"][0]["saved_html"]).read_bytes()
+    assert "Année".encode("iso-8859-1") in raw
