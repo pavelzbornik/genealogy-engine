@@ -1,17 +1,17 @@
 import { defineMiddleware } from 'astro:middleware';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isPrivateRecordMedia, resolveMediaRoot } from './lib/db.ts';
+import { isPrivateRecordMedia, mediaFile, resolveMediaRoot, type MediaKind } from './lib/db.ts';
 import { EXACT_ROUTE_REWRITES, PREFIX_ROUTE_REWRITES } from './i18n/routes.ts';
 
-function serveMedia(dirName: 'vyrezy' | 'zdroje', relPath: string): Response {
+function serveMedia(kind: MediaKind, relPath: string): Response {
   const clean = decodeURIComponent(relPath).replace(/^\/+/, '');
   if (!clean || clean.includes('..') || clean.includes('\\')) {
     return new Response('Bad request', { status: 400 });
   }
-  const full = path.join(resolveMediaRoot(), dirName, clean);
+  const full = mediaFile(resolveMediaRoot(), kind, clean);
   // A private family record's scan or photo is answered like a missing file.
-  if (!fs.existsSync(full) || !fs.statSync(full).isFile() || isPrivateRecordMedia(clean)) {
+  if (!full || isPrivateRecordMedia(clean)) {
     return new Response('Not found', { status: 404 });
   }
   const ext = path.extname(full).toLowerCase();
@@ -26,13 +26,13 @@ const EXACT_MAP = new Map<string, string>(EXACT_ROUTE_REWRITES);
 export const onRequest = defineMiddleware((context, next) => {
   const pathname = context.url.pathname;
   if (pathname.startsWith('/img/')) {
-    return serveMedia('vyrezy', pathname.slice('/img/'.length));
-  }
-  if (pathname.startsWith('/zdroje/')) {
-    return serveMedia('zdroje', pathname.slice('/zdroje/'.length));
+    return serveMedia('crops', pathname.slice('/img/'.length));
   }
   if (pathname.startsWith('/sources/')) {
-    return serveMedia('zdroje', pathname.slice('/sources/'.length));
+    return serveMedia('sources', pathname.slice('/sources/'.length));
+  }
+  if (pathname.startsWith('/zdroje/')) {   // links from before the English folder names
+    return serveMedia('sources', pathname.slice('/zdroje/'.length));
   }
 
   // Exact localized section/endpoint routes (with or without trailing slash)

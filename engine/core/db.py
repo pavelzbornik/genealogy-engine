@@ -1,6 +1,6 @@
 """Unified incremental SQLite + FTS5 projection for genealogy-engine.
 
-Single derived database (pracovni/engine.sqlite) replacing both databaze.sqlite and rejstrik.sqlite.
+Single derived database (work/engine.sqlite, pracovni/ in an unmigrated workspace) replacing both databaze.sqlite and rejstrik.sqlite.
 Automatically syncs only changed sharded files tracked in _file_manifest.
 """
 from __future__ import annotations
@@ -425,7 +425,8 @@ def default_db_path(root: str) -> str:
     env = os.environ.get("GENEALOGY_ENGINE_DB")
     if env:
         return env
-    return os.path.join(os.path.abspath(root), "pracovni", "engine.sqlite")
+    from .layout import folder
+    return os.path.join(folder(os.path.abspath(root), "work"), "engine.sqlite")
 
 
 def connect_db(db_path: str, read_only: bool = False) -> sqlite3.Connection:

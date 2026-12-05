@@ -514,7 +514,7 @@ function fmtAge(ageText: string | null | undefined): string {
             {r.summary && <p class="small" style="margin:0.3rem 0">{r.summary}</p>}
             {r.has_img && (
               <div style="margin:0.5rem 0">
-                <a href={r.has_full ? `/zdroje/${r.id}.jpg` : `/img/${r.id}.jpg`} target="_blank" rel="noopener">
+                <a href={r.has_full ? `/sources/${r.id}.jpg` : `/img/${r.id}.jpg`} target="_blank" rel="noopener">
                   <span class="hl-wrap" style="border:1px solid var(--line);border-radius:6px">
                     <img src={`/img/${r.id}.jpg`} alt={r.title} loading="lazy" />
                     {(r.boxes ?? []).map((b: number[]) => (

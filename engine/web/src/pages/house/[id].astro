@@ -157,7 +157,7 @@ const mapHouse = {
 
   {a.village_map && (
     <figure class="oldmap">
-      <a href={`/zdroje/${a.village_map.img}.jpg`} target="_blank" rel="noopener">
+      <a href={`/sources/${a.village_map.img}.jpg`} target="_blank" rel="noopener">
         <img src={`/img/${a.village_map.img}.jpg`} alt={`${t.houses.oldMapAlt} ${a.place_name}`} loading="lazy" />
       </a>
       <figcaption class="small muted">
@@ -170,7 +170,7 @@ const mapHouse = {
 
   {a.images.map((pic: any) => (
     <figure class="oldmap">
-      <a href={`/zdroje/${pic.img}.jpg`} target="_blank" rel="noopener">
+      <a href={`/sources/${pic.img}.jpg`} target="_blank" rel="noopener">
         <img src={`/img/${pic.img}.jpg`} alt={pic.alt ?? `${a.full_label}: ${pic.popis ?? ''}`} loading="lazy" />
       </a>
       <figcaption class="small muted">{pic.popis} {t.houses.imgClick}</figcaption>

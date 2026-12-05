@@ -6,6 +6,7 @@ import re
 import subprocess
 
 from .db import sync_db
+from .layout import media_heads
 from .ontology import load_ontology
 from .writer import _normalize_date_field
 from .write_checks import check_changes, refresh_reasoner
@@ -442,8 +443,8 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
                     warnings.append(f"notes of person {pid} link to record {record_id}")
         res["warnings"] = warnings
 
-        media = [f"{folder}/{record_id}.jpg" for folder in ("zdroje", "vyrezy")
-                 if os.path.isfile(os.path.join(store.root, folder, record_id + ".jpg"))]
+        media = [f"{folder}/{record_id}.jpg" for kind in ("sources", "crops") for folder in media_heads(kind)
+                 if os.path.isfile(os.path.join(store.root, folder, record_id + ".jpg"))]   # both spellings (issue #17)
         res["deleted_media"] = []
         for rel in ([] if keep_media else media):
             if _committed(store.root, rel):

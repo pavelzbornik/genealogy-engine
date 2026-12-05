@@ -19,6 +19,8 @@ from pathlib import Path
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from .layout import find_media
+
 MONTH_ABBR = ["", "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
 QUAY_MAP = {"doc": "3", "prob": "2", "fam": "1", "mh": "0", "unk": "0"}
 
@@ -236,9 +238,10 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
     def media_lines(key):
         if _media_root is None or _media is None or not key or Path(key).name != key or key in private_records:
             return []
-        for folder in (('zdroje', 'vyrezy') if _full_res else ('vyrezy',)):
-            path = Path(_media_root) / folder / (key + '.jpg')
-            if path.is_file():
+        for kind in (('sources', 'crops') if _full_res else ('crops',)):
+            found = find_media(_media_root, kind, key + '.jpg')
+            path = Path(found) if found else None
+            if path is not None:
                 dest = 'media/' + key + '.jpg'
                 _media[dest] = str(path)
                 return ['1 OBJE'] + _ged_lines(2, 'FILE', dest) + ['3 FORM jpeg']

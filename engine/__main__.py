@@ -93,7 +93,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_rec_rm.add_argument("id", help="Canonical record ID")
     p_rec_rm.add_argument("--cascade", action="store_true",
                           help="Remove events and relationships whose only evidence is this record, detach it from the rest")
-    p_rec_rm.add_argument("--keep-media", action="store_true", help="Keep zdroje/<id>.jpg and vyrezy/<id>.jpg")
+    p_rec_rm.add_argument("--keep-media", action="store_true", help="Keep the record's scan and crop (sources/ and crops/, or zdroje/ and vyrezy/)")
     p_rec_rm.add_argument("--reason", default=None, help="Why the record goes; written to the research log")
     p_rec_rm.add_argument("--dry-run", action="store_true", help="Print what would change and write nothing")
 
@@ -139,9 +139,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_boxes.add_argument("id")
     p_boxes.add_argument("entry", help="JSON object with boxes and optional note")
 
-    p_media = rec_sub.add_parser("media", help="Save full scan (zdroje/) and web preview (vyrezy/) for a record")
+    p_media = rec_sub.add_parser("media", help="Save full scan (sources/) and web preview (crops/) for a record")
     p_media.add_argument("src", help="Path to downloaded source scan image")
-    p_media.add_argument("id", help="Canonical record ID (files saved as zdroje/<id>.jpg and vyrezy/<id>.jpg)")
+    p_media.add_argument("id", help="Canonical record ID (files saved as sources/<id>.jpg and crops/<id>.jpg; zdroje/ and vyrezy/ in an unmigrated workspace)")
     p_media.add_argument("crop", nargs="?", default=None, help="Optional normalized crop x0,y0,x1,y1 in 0..1")
     p_media.add_argument("--contrast", "--kontrast", dest="contrast", action="store_true", help="Enhance contrast on faded scans")
 

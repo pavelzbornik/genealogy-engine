@@ -1,0 +1,72 @@
+"""Workspace folder names: English, with the older Czech names kept until a workspace migrates (issue #17).
+
+The whole workspace uses one spelling, decided from project.json, which is tracked and never appears by accident:
+
+- English when project.json says {"layout": "english"} (`init` and `migrate` write it);
+- Czech when project.json exists without it: every workspace made before the English names, including a fresh clone
+  whose empty Czech folders Git did not keep, and one that has no media yet;
+- with no project.json (a folder that is not an initialized workspace), Czech while any Czech folder or file exists,
+  else English.
+
+So the decision never flips during a workspace's life (a first committed scan, a stray work/ folder), and the SQLite
+database and the write lock never split between pracovni/ and work/. Media lookups check both spellings, the
+workspace's own first.
+"""
+from __future__ import annotations
+
+import json
+import os
+from typing import Optional, Tuple, Union
+
+PathLike = Union[str, "os.PathLike[str]"]
+
+# kind: (English folder, older Czech folder)
+FOLDERS = {
+    "work": ("work", "pracovni"),           # scratch files, the SQLite projection, the write lock (git-ignored)
+    "sources": ("sources", "zdroje"),       # full-resolution scans
+    "crops": ("crops", "vyrezy"),           # web-size crops of records
+    "documents": ("documents", "dokumenty"),
+}
+# Any of these means the workspace has not been migrated (tracked ones first; pracovni/ is git-ignored).
+CZECH_MARKERS = ("zdroje", "vyrezy", "dokumenty", os.path.join("data", "novinky.md"), os.path.join("data", "fary.json"),
+                 "pracovni")
+
+
+def is_unmigrated(root: PathLike) -> bool:
+    """True while the workspace still uses the Czech names (see the module docstring for the rule)."""
+    root = os.fspath(root)
+    try:
+        with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
+            project = json.load(f)
+        return not (isinstance(project, dict) and project.get("layout") == "english")
+    except FileNotFoundError:
+        pass   # no project.json: decide from the folders
+    except (OSError, ValueError):
+        return True   # an unreadable or broken project.json is an existing workspace, not an English one
+    return any(os.path.exists(os.path.join(root, m)) for m in CZECH_MARKERS)
+
+
+def folder(root: PathLike, kind: str) -> str:
+    """The folder of this kind in this workspace."""
+    new, old = FOLDERS[kind]
+    return os.path.join(os.fspath(root), old if is_unmigrated(root) else new)
+
+
+def folder_name(root: PathLike, kind: str) -> str:
+    """The folder's name as it appears in record paths of this workspace (sources or zdroje ...)."""
+    return os.path.basename(folder(root, kind))
+
+
+def find_media(root: PathLike, kind: str, rel: str) -> Optional[str]:
+    """The existing file `rel` under either spelling of the folder, the workspace's own first, or None."""
+    names = FOLDERS[kind][::-1] if is_unmigrated(root) else FOLDERS[kind]
+    for name in names:
+        path = os.path.join(os.fspath(root), name, rel)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def media_heads(kind: str) -> Tuple[str, ...]:
+    """Both spellings of a folder, for record paths such as zdroje/<key>.jpg or sources/<key>.jpg."""
+    return FOLDERS[kind]

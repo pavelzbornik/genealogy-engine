@@ -1100,7 +1100,7 @@ export function listAllDocuments(dbPath?: string) {
       id: String(d.id),
       caption: String(d.caption || ''),
       img: `/img/${d.id}.jpg`,
-      full: fs.existsSync(path.join(mediaRoot, 'zdroje', `${d.id}.jpg`)) ? `/zdroje/${d.id}.jpg` : `/img/${d.id}.jpg`,
+      full: mediaFile(mediaRoot, 'sources', `${d.id}.jpg`) ? `/sources/${d.id}.jpg` : `/img/${d.id}.jpg`,
     }));
   }, dbPath);
 }

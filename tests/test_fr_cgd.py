@@ -125,7 +125,7 @@ def test_search_checks_robots_first_and_saves_html_and_url(tmp_path: Path):
     assert first["commune"] == "GONCELIN" and first["count"] == 2 and second["count"] == 0
     html_path = tmp_path / first["saved_html"]
     url_path = tmp_path / first["saved_url"]
-    assert html_path.parent == tmp_path / "pracovni"
+    assert html_path.parent == tmp_path / "work"
     assert re.fullmatch(r"cgd-mar-grizol-bati-goncelin-1760-1770-[0-9a-f]{8}\.html", html_path.name)
     assert "REVILLET" in html_path.read_text(encoding="utf-8")
     assert url_path.read_text(encoding="utf-8").strip() == first["url"]
@@ -149,7 +149,7 @@ def test_search_refused_by_robots_fetches_nothing_else(tmp_path: Path):
         cgd.search(str(tmp_path), "dec", communes=["A"], surname="X", year_from=1700, year_to=1701,
                    fetch_text=site, now=NIGHT)
     assert site.calls == ["https://caids.geneabank.org/robots.txt"]
-    assert not (tmp_path / "pracovni").exists()
+    assert not (tmp_path / "work").exists() and not (tmp_path / "pracovni").exists()
 
 
 def test_cli_fr_cgd_prints_rows(tmp_path: Path, monkeypatch, capsys):

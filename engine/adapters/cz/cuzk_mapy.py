@@ -2,7 +2,7 @@
 """ČÚZK archive maps (ags.cuzk.gov.cz/archiv) from the command line, the stable cadastre for house locations.
 
 A project extension (not part of the rodokmen skill). The token comes from the public GenerateToken service, the same
-way the ČÚZK Archive web app gets it; the tool saves it for just under an hour to pracovni/.cuzk_token.
+way the ČÚZK Archive web app gets it; the tool saves it for just under an hour to work/.cuzk_token.
 
 Usage (from the project root, python -I -X utf8 tools/cuzk_mapy.py ...):
   services                                services in the Archiv folder (ImageServer/MapServer)
@@ -24,7 +24,33 @@ for _s in (sys.stdout, sys.stderr):
         _s.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TOKEN_FILE = os.path.join(ROOT, "pracovni", ".cuzk_token")
+
+
+def _workspace_folder(root, new, old):
+    """The workspace's folder: engine/core/layout.py decides (the Czech name while the workspace is unmigrated,
+    tracked markers included); this copy of its rule is for running without the engine package on the path."""
+    try:
+        from engine.core.layout import FOLDERS, folder
+        kind = next((k for k, names in FOLDERS.items() if names == (new, old)), None)
+        if kind is not None:
+            return folder(root, kind)
+    except ImportError:
+        pass
+    import json as _json
+    try:
+        with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
+            project = _json.load(f)
+        return os.path.join(root, new if isinstance(project, dict) and project.get("layout") == "english" else old)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):   # an unreadable or broken project.json: an existing workspace
+        return os.path.join(root, old)
+    markers = ("zdroje", "vyrezy", "dokumenty", os.path.join("data", "novinky.md"), os.path.join("data", "fary.json"), "pracovni")
+    return os.path.join(root, old if any(os.path.exists(os.path.join(root, m)) for m in markers) else new)
+
+
+_WORK = _workspace_folder(ROOT, "work", "pracovni")
+TOKEN_FILE = os.path.join(_WORK, ".cuzk_token")
 REFERER = "https://ags.cuzk.gov.cz/archiv/"
 BASE = "https://ags.cuzk.gov.cz/arcgis4/rest/services/Archiv"
 GEN = "https://ags.cuzk.gov.cz/arcgis2/rest/services/GenerateToken/Token/GPServer/GenerateToken"

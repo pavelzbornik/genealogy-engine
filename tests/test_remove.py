@@ -450,3 +450,21 @@ def test_record_without_branch_leaves_branches_file_alone(tmp_path):
     assert res["detached_branches"] == []
     with open(store.branches_path(), "rb") as f:
         assert f.read() == before
+
+
+def test_remove_deletes_media_under_the_english_folders_too(tmp_path):
+    store = _base(tmp_path)
+    db_path = _db(store)
+    store.upsert_sharded_dict(store.record_shard_path("vol_family_paul"), {FAM: {
+        "id": FAM, "volume_id": "vol_family_paul", "kind": "interview", "title": "Interview with Paul Miller",
+    }})
+    for folder in ("sources", "crops", "zdroje"):   # a workspace mid-migration can hold both spellings
+        os.makedirs(os.path.join(store.root, folder), exist_ok=True)
+        with open(os.path.join(store.root, folder, FAM + ".jpg"), "wb") as f:
+            f.write(b"jpg")
+    sync_db(store.root, db_path=db_path)
+    _git_commit(store.root)
+    res = remove_record(store.root, FAM, db_path=db_path)
+    assert sorted(res["deleted_media"]) == ["crops/" + FAM + ".jpg", "sources/" + FAM + ".jpg", "zdroje/" + FAM + ".jpg"]
+    for folder in ("sources", "crops", "zdroje"):
+        assert not os.path.exists(os.path.join(store.root, folder, FAM + ".jpg"))

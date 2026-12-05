@@ -173,7 +173,7 @@ def search(
     now: Optional[dt.datetime] = None,
     **names: str,
 ) -> Dict[str, Any]:
-    """Search one CGD index for each commune, saving each raw page and its URL under `<root>/pracovni/`."""
+    """Search one CGD index for each commune, saving each raw page and its URL under `<root>/work/` (pracovni/ in an unmigrated workspace)."""
     fetch = fetch_text or _fetch_text
     targets = list(dict.fromkeys(c.strip().upper() for c in communes)) if communes else [""]
     urls = [build_search_url(kind, year_from=year_from, year_to=year_to, commune=c, **names) for c in targets]
@@ -201,7 +201,9 @@ def search(
                         f"{end // 60:02d}:{end % 60:02d} UT. Outside it this tool runs at most {OFF_HOURS_LIMIT} searches"
                         + (f"; skipped: {', '.join(skipped)}. Run those after 01:00 UT." if skipped else "."))
 
-    work = os.path.join(os.path.abspath(root), "pracovni")
+    from ...core.layout import folder
+    work = folder(os.path.abspath(root), "work")
+    work_name = os.path.basename(work)
     results = []
     error = None
     exit_code = 0
@@ -239,12 +241,12 @@ def search(
         parsed = parse_results(page)
         label = commune or "all communes"
         if parsed["count"] is None:
-            warnings.append(f"{label}: the page is not a CGD result page; see pracovni/{stem}.html")
+            warnings.append(f"{label}: the page is not a CGD result page; see {work_name}/{stem}.html")
         if parsed["too_many"]:
             warnings.append(f"{label}: more than 100 answers; narrow the names or years")
         warnings.extend(f"{label}: {w}" for w in parsed.pop("warnings"))
-        results.append({"commune": commune, "url": url, "saved_html": f"pracovni/{stem}.html",
-                        "saved_url": f"pracovni/{stem}.url", **parsed})
+        results.append({"commune": commune, "url": url, "saved_html": f"{work_name}/{stem}.html",
+                        "saved_url": f"{work_name}/{stem}.url", **parsed})
     return {"ok": error is None, "error": error, "exit_code": exit_code, "index": KIND_NAMES[kind], "years": [year_from, year_to],
             "results": results, "skipped_communes": skipped, "warnings": warnings}
 

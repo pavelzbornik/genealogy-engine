@@ -16,6 +16,10 @@ import {
   resolveDbPath,
   isPrivateRecordMedia,
   privateRecordIds,
+  mediaFile,
+  recordMediaFlags,
+  isUnmigratedWorkspace,
+  clearLayoutCache,
 } from '../src/lib/db.ts';
 import { copyMediaTree } from '../src/lib/media.ts';
 import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
@@ -370,4 +374,52 @@ test('the main story is data/story.md, with data/pribeh.md as the fallback', (t)
   const main = getMainStory(dbPath);
   assert.deepEqual([main.path, main.slug, main.title], ['data/story.md', 'story', 'Main story']);
   assert.deepEqual(listStories(dbPath).map((s) => s.slug), ['story', 'carter']);
+});
+
+test('media is found in the English folders and in the older Czech ones', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-media-folders-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'crops'));
+  fs.mkdirSync(path.join(dir, 'vyrezy'));
+  fs.mkdirSync(path.join(dir, 'zdroje'));
+  fs.writeFileSync(path.join(dir, 'crops', 'new.jpg'), 'jpg');
+  fs.writeFileSync(path.join(dir, 'vyrezy', 'old.jpg'), 'jpg');
+  fs.writeFileSync(path.join(dir, 'zdroje', 'old.jpg'), 'jpg');
+  assert.equal(mediaFile(dir, 'crops', 'new.jpg'), path.join(dir, 'crops', 'new.jpg'));
+  assert.equal(mediaFile(dir, 'crops', 'old.jpg'), path.join(dir, 'vyrezy', 'old.jpg'));
+  assert.equal(mediaFile(dir, 'sources', 'old.jpg'), path.join(dir, 'zdroje', 'old.jpg'));
+  assert.equal(mediaFile(dir, 'sources', 'new.jpg'), null);
+  assert.deepEqual(recordMediaFlags(dir, 'new', 0), { has_img: true, has_full: false });
+  assert.deepEqual(recordMediaFlags(dir, 'old', 0), { has_img: true, has_full: true });
+});
+
+test('a workspace stays Czech while a tracked Czech folder exists, English once migrate marks it', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-layout-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const fresh = (d) => { clearLayoutCache(); return isUnmigratedWorkspace(d); };
+  assert.equal(fresh(dir), false);
+  fs.mkdirSync(path.join(dir, 'zdroje'));   // no project.json: the folders decide
+  assert.equal(fresh(dir), true);
+  fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ id: 'x' }));   // a workspace made before the names
+  fs.rmSync(path.join(dir, 'zdroje'), { recursive: true });
+  assert.equal(fresh(dir), true);
+  fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ layout: 'english' }));
+  assert.equal(fresh(dir), false);
+  fs.writeFileSync(path.join(dir, 'project.json'), '{');   // broken: an existing workspace, Czech
+  assert.equal(fresh(dir), true);
+});
+
+test("a file in both spellings comes from the workspace's own folder", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-media-both-'));
+  t.after(() => { fs.rmSync(dir, { recursive: true, force: true }); clearLayoutCache(); });
+  for (const folder of ['crops', 'vyrezy']) {
+    fs.mkdirSync(path.join(dir, folder));
+    fs.writeFileSync(path.join(dir, folder, 'r.jpg'), folder);
+  }
+  fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ id: 'x' }));
+  clearLayoutCache();
+  assert.equal(mediaFile(dir, 'crops', 'r.jpg'), path.join(dir, 'vyrezy', 'r.jpg'));
+  fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ layout: 'english' }));
+  clearLayoutCache();
+  assert.equal(mediaFile(dir, 'crops', 'r.jpg'), path.join(dir, 'crops', 'r.jpg'));
 });

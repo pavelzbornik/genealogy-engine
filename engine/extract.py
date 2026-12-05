@@ -117,6 +117,7 @@ ENGINE_GITIGNORE = """__pycache__/
 *.pyc
 .pytest_cache/
 pracovni/
+work/
 dist/
 build/
 *.egg-info/

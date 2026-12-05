@@ -14,7 +14,7 @@ Usage:
 
 The Czech alias svazek still works for one release.
 
-Volume descriptions are saved to pracovni/.cache_aron/<apu_id>.json (in the project folder).
+Volume descriptions are saved to work/.cache_aron/<apu_id>.json (in the project folder).
 """
 import glob, json, math, os, shutil, ssl, subprocess, sys, tempfile, time, urllib.error, urllib.request
 import concurrent.futures as cf
@@ -27,7 +27,33 @@ for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too, without -X 
 
 API = "https://aron.vychodoceskearchivy.cz/api/aron"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CACHE = os.path.join(ROOT, "pracovni", ".cache_aron")
+
+
+def _workspace_folder(root, new, old):
+    """The workspace's folder: engine/core/layout.py decides (the Czech name while the workspace is unmigrated,
+    tracked markers included); this copy of its rule is for running without the engine package on the path."""
+    try:
+        from engine.core.layout import FOLDERS, folder
+        kind = next((k for k, names in FOLDERS.items() if names == (new, old)), None)
+        if kind is not None:
+            return folder(root, kind)
+    except ImportError:
+        pass
+    import json as _json
+    try:
+        with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
+            project = _json.load(f)
+        return os.path.join(root, new if isinstance(project, dict) and project.get("layout") == "english" else old)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):   # an unreadable or broken project.json: an existing workspace
+        return os.path.join(root, old)
+    markers = ("zdroje", "vyrezy", "dokumenty", os.path.join("data", "novinky.md"), os.path.join("data", "fary.json"), "pracovni")
+    return os.path.join(root, old if any(os.path.exists(os.path.join(root, m)) for m in markers) else new)
+
+
+_WORK = _workspace_folder(ROOT, "work", "pracovni")
+CACHE = os.path.join(_WORK, ".cache_aron")
 
 
 def magick():
