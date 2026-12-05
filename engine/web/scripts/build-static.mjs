@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXACT_ROUTE_REWRITES, PREFIX_ROUTE_REWRITES } from '../src/i18n/routes.ts';
-import { privateRecordIds } from '../src/lib/db.ts';
+import { isUnmigratedWorkspace, privateRecordIds } from '../src/lib/db.ts';
 import { copyMediaTree } from '../src/lib/media.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -35,14 +35,18 @@ if (res.status !== 0) {
 
 // Private family records keep their pages (title, date) but not their scans or photos.
 const hiddenIds = privateRecordIds();
-// Older workspaces keep vyrezy/ and zdroje/; copy the Czech folder first so the English one wins on a clash.
-// Full scans go to /sources/; the _redirects rule below keeps old /zdroje/ links working.
+// Media folders have an English and an older Czech spelling (engine/core/layout.py). Copy both, the workspace's own
+// spelling last so it wins on a clash. Full scans go to /sources/; the _redirects rule below keeps /zdroje/ links working.
+const unmigrated = isUnmigratedWorkspace(repoRoot);
 const sumStats = (a, b) => ({ copied: a.copied + b.copied, skipped: a.skipped + b.skipped, removed: a.removed + b.removed });
-const copyKind = (names, dest) => names.slice().reverse()
+const copyKind = (names, dest) => (unmigrated ? names : names.slice().reverse())
   .map((name) => copyMediaTree(path.join(repoRoot, name), path.join(outDir, dest), hiddenIds))
   .reduce(sumStats);
 const imgStats = copyKind(['crops', 'vyrezy'], 'img');
 const srcStats = copyKind(['sources', 'zdroje'], 'sources');
+// Earlier builds copied full scans to dist-static/zdroje/. Netlify serves an existing file before the rewrite, so a
+// scan of a record made private since then would stay public there: remove the old folder.
+fs.rmSync(path.join(outDir, 'zdroje'), { recursive: true, force: true });
 console.log(
   `[build-static] Media synced: img (+${imgStats.copied}, ${imgStats.skipped} unchanged, ${imgStats.removed} private removed), sources (+${srcStats.copied}, ${srcStats.skipped} unchanged, ${srcStats.removed} private removed), ${hiddenIds.size} private records left out`,
 );

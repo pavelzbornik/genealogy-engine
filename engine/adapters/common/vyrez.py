@@ -48,9 +48,21 @@ def magick():
 
 
 def _folder(root, new, old):
-    """The Czech workspace folder while it exists (unmigrated workspace), else the English one (engine/core/layout.py)."""
-    n, o = os.path.join(root, new), os.path.join(root, old)
-    return o if os.path.isdir(o) else n
+    """The workspace's folder: engine/core/layout.py decides (the Czech name while the workspace is unmigrated,
+    tracked markers included); this copy of its rule is for running without the engine package on the path."""
+    try:
+        from engine.core.layout import FOLDERS, folder
+        return folder(root, next(k for k, names in FOLDERS.items() if names == (new, old)))
+    except ImportError:
+        import json as _json
+        try:
+            with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
+                if _json.load(f).get("layout") == "english":
+                    return os.path.join(root, new)
+        except (OSError, ValueError, AttributeError):
+            pass
+        markers = ("zdroje", "vyrezy", "dokumenty", os.path.join("data", "novinky.md"), os.path.join("data", "fary.json"), "pracovni")
+        return os.path.join(root, old if any(os.path.exists(os.path.join(root, m)) for m in markers) else new)
 
 
 def save_record_media(root, src, key, crop=None, contrast=False):

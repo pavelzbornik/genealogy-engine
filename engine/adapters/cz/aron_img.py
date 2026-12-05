@@ -27,8 +27,27 @@ for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too, without -X 
 
 API = "https://aron.vychodoceskearchivy.cz/api/aron"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_WORK = os.path.join(ROOT, "pracovni") if os.path.isdir(os.path.join(ROOT, "pracovni")) \
-    else os.path.join(ROOT, "work")   # pracovni/ until the workspace is migrated, then work/ (engine/core/layout.py)
+
+
+def _workspace_folder(root, new, old):
+    """The workspace's folder: engine/core/layout.py decides (the Czech name while the workspace is unmigrated,
+    tracked markers included); this copy of its rule is for running without the engine package on the path."""
+    try:
+        from engine.core.layout import FOLDERS, folder
+        return folder(root, next(k for k, names in FOLDERS.items() if names == (new, old)))
+    except ImportError:
+        import json as _json
+        try:
+            with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
+                if _json.load(f).get("layout") == "english":
+                    return os.path.join(root, new)
+        except (OSError, ValueError, AttributeError):
+            pass
+        markers = ("zdroje", "vyrezy", "dokumenty", os.path.join("data", "novinky.md"), os.path.join("data", "fary.json"), "pracovni")
+        return os.path.join(root, old if any(os.path.exists(os.path.join(root, m)) for m in markers) else new)
+
+
+_WORK = _workspace_folder(ROOT, "work", "pracovni")
 CACHE = os.path.join(_WORK, ".cache_aron")
 
 

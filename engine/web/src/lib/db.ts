@@ -96,19 +96,38 @@ export function resolveDbPath(): string {
   if (process.env.GENEALOGY_ENGINE_DB) {
     return path.resolve(process.env.GENEALOGY_ENGINE_DB);
   }
-  // pracovni/ until the workspace is migrated, then work/ (engine/core/layout.py).
-  const bases = [
-    path.resolve(process.cwd(), '..', '..', '..', '..'),
-    path.resolve(process.cwd(), '..', '..'),
-    path.resolve(process.cwd(), '..'),
-    process.cwd(),
+  // The work folder the Python engine uses for that workspace (engine/core/layout.py): pracovni/ while the
+  // workspace is unmigrated, else work/. Only that folder counts, so a stale copy in the other one is never read.
+  const db = (base: string) => path.join(base, workFolderName(base), 'engine.sqlite');
+  const candidates = [
+    db(path.resolve(process.cwd(), '..', '..', '..', '..')),
+    db(path.resolve(process.cwd(), '..', '..')),
+    path.resolve(process.cwd(), '..', '..', 'pracovni', 'migrace_test', 'pracovni', 'engine.sqlite'),   // the v1 migration test copy
+    db(path.resolve(process.cwd(), '..')),
+    db(process.cwd()),
   ];
-  const candidates = bases.flatMap((b) => [path.join(b, 'pracovni', 'engine.sqlite'), path.join(b, 'work', 'engine.sqlite')]);
-  candidates.splice(4, 0, path.resolve(process.cwd(), '..', '..', 'pracovni', 'migrace_test', 'pracovni', 'engine.sqlite'));
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
   }
   return candidates[0];
+}
+
+/** Czech markers of a workspace not yet migrated (engine/core/layout.py CZECH_MARKERS). */
+const CZECH_MARKERS = ['zdroje', 'vyrezy', 'dokumenty', path.join('data', 'novinky.md'), path.join('data', 'fary.json'), 'pracovni'];
+
+/** Whether a workspace still uses the Czech folder names: same rule as engine/core/layout.py is_unmigrated. */
+export function isUnmigratedWorkspace(root: string): boolean {
+  try {
+    const project = JSON.parse(fs.readFileSync(path.join(root, 'project.json'), 'utf-8').replace(/^\uFEFF/, ''));
+    if (project && project.layout === 'english') return false;
+  } catch {
+    // no project.json or not JSON: decide from the folders
+  }
+  return CZECH_MARKERS.some((m) => fs.existsSync(path.join(root, m)));
+}
+
+function workFolderName(root: string): string {
+  return isUnmigratedWorkspace(root) ? 'pracovni' : 'work';
 }
 
 export function resolveMediaRoot(): string {
@@ -131,9 +150,10 @@ export function resolveMediaRoot(): string {
 export const MEDIA_FOLDERS = { crops: ['crops', 'vyrezy'], sources: ['sources', 'zdroje'] } as const;
 export type MediaKind = keyof typeof MEDIA_FOLDERS;
 
-/** The existing file `rel` under the English or the Czech media folder, or null. */
+/** The existing file `rel` under either spelling of the media folder, the workspace's own first, or null. */
 export function mediaFile(mediaRoot: string, kind: MediaKind, rel: string): string | null {
-  for (const name of MEDIA_FOLDERS[kind]) {
+  const names = isUnmigratedWorkspace(mediaRoot) ? [...MEDIA_FOLDERS[kind]].reverse() : MEDIA_FOLDERS[kind];
+  for (const name of names) {
     const full = path.join(mediaRoot, name, rel);
     if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
   }

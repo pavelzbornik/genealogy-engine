@@ -17,39 +17,42 @@ PAIRS = [("work", "work", "pracovni"), ("sources", "sources", "zdroje"), ("crops
 
 
 @pytest.mark.parametrize("kind,new,old", PAIRS)
-def test_a_new_workspace_uses_the_english_folder(tmp_path, kind, new, old):
+def test_a_new_workspace_uses_the_english_folders(tmp_path, kind, new, old):
     assert layout.folder(tmp_path, kind) == str(tmp_path / new)
 
 
+@pytest.mark.parametrize("marker", ["zdroje", "vyrezy", "dokumenty", "pracovni", "data/novinky.md", "data/fary.json"])
 @pytest.mark.parametrize("kind,new,old", PAIRS)
-def test_an_unmigrated_workspace_keeps_its_czech_folder(tmp_path, kind, new, old):
-    (tmp_path / old).mkdir()
+def test_any_czech_marker_keeps_every_folder_czech(tmp_path, marker, kind, new, old):
+    # A fresh clone has the LFS media folders but not the git-ignored pracovni/: the lock and db must still go there.
+    path = tmp_path / marker
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.mkdir() if "." not in marker else path.write_text("{}", encoding="utf-8")
+    assert layout.is_unmigrated(tmp_path)
     assert layout.folder(tmp_path, kind) == str(tmp_path / old)
 
 
-@pytest.mark.parametrize("kind,new,old", PAIRS)
-def test_the_czech_folder_wins_until_the_workspace_is_migrated(tmp_path, kind, new, old):
-    # An English folder that appears by accident must not move the db or the lock away from pracovni/.
-    (tmp_path / old).mkdir(), (tmp_path / new).mkdir()
-    assert layout.folder(tmp_path, kind) == str(tmp_path / old)
+def test_a_stray_english_folder_does_not_flip_an_unmigrated_workspace(tmp_path):
+    (tmp_path / "zdroje").mkdir(), (tmp_path / "work").mkdir()
+    assert layout.folder(tmp_path, "work") == str(tmp_path / "pracovni")
 
 
-def test_media_is_found_in_either_folder(tmp_path):
+def test_the_project_marker_written_by_migrate_means_english(tmp_path):
+    (tmp_path / "zdroje").mkdir()
+    (tmp_path / "project.json").write_text('{"layout": "english"}', encoding="utf-8")
+    assert not layout.is_unmigrated(tmp_path)
+    assert layout.folder(tmp_path, "sources") == str(tmp_path / "sources")
+
+
+def test_media_is_found_in_either_folder_the_workspaces_own_first(tmp_path):
     (tmp_path / "crops").mkdir(), (tmp_path / "vyrezy").mkdir()
-    (tmp_path / "vyrezy" / "r1.jpg").write_bytes(b"x")
-    (tmp_path / "crops" / "r2.jpg").write_bytes(b"x")
+    for folder, name in (("vyrezy", "r1.jpg"), ("crops", "r2.jpg"), ("vyrezy", "both.jpg"), ("crops", "both.jpg")):
+        (tmp_path / folder / name).write_bytes(folder.encode())
     assert layout.find_media(tmp_path, "crops", "r1.jpg") == str(tmp_path / "vyrezy" / "r1.jpg")
     assert layout.find_media(tmp_path, "crops", "r2.jpg") == str(tmp_path / "crops" / "r2.jpg")
     assert layout.find_media(tmp_path, "crops", "r3.jpg") is None
-
-
-def test_news_file_falls_back_to_novinky(tmp_path):
-    (tmp_path / "data").mkdir()
-    assert layout.news_file(tmp_path) == str(tmp_path / "data" / "news.md")
-    (tmp_path / "data" / "novinky.md").write_text("x", encoding="utf-8")
-    assert layout.news_file(tmp_path) == str(tmp_path / "data" / "novinky.md")
-    (tmp_path / "data" / "news.md").write_text("x", encoding="utf-8")
-    assert layout.news_file(tmp_path) == str(tmp_path / "data" / "novinky.md")   # until migrate renames it
+    # vyrezy/ makes this an unmigrated workspace, so its own (Czech) copy wins over a stray English one
+    assert layout.find_media(tmp_path, "crops", "both.jpg") == str(tmp_path / "vyrezy" / "both.jpg")
 
 
 def test_media_path_prefixes_name_both_spellings():
@@ -62,7 +65,7 @@ def test_db_and_work_dir_follow_the_workspace_layout(tmp_path, monkeypatch):
     from engine.core.storage import CanonicalStore
     monkeypatch.delenv("GENEALOGY_ENGINE_DB", raising=False)
     old, new = tmp_path / "old", tmp_path / "new"
-    (old / "pracovni").mkdir(parents=True), new.mkdir()
+    (old / "zdroje").mkdir(parents=True), new.mkdir()   # a fresh clone: LFS media, no git-ignored pracovni/
     assert default_db_path(str(old)) == str(old / "pracovni" / "engine.sqlite")
     assert default_db_path(str(new)) == str(new / "work" / "engine.sqlite")
     assert CanonicalStore(str(old)).work_dir == str(old / "pracovni")

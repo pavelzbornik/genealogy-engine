@@ -159,7 +159,8 @@ try {
     const page = await fetch(`${base}${recPref}${encodeURIComponent(id)}/`);
     const html = await page.text();
     assert.equal(page.status, 200, `${recPref}${id}/ returned ${page.status}`);
-    assert.ok(!html.includes(`/img/${id}.jpg`) && !html.includes(`/zdroje/${id}.jpg`), `${recPref}${id}/ links private media`);
+    assert.ok(!html.includes(`/img/${id}.jpg`) && !html.includes(`/zdroje/${id}.jpg`) && !html.includes(`/sources/${id}.jpg`),
+      `${recPref}${id}/ links private media`);
     const routes = [`/img/${id}.jpg`, `/zdroje/${id}.jpg`, `/sources/${id}.jpg`, `/img/${id}.jpg%2F.`,
       `/zdroje/${id}.jpg%2F.`, `/sources/${id}.jpg%2F.`, `/img/${id.toUpperCase()}.jpg`];
     for (const route of routes) {
