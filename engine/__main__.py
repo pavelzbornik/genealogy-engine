@@ -11,8 +11,8 @@ from typing import List, Optional
 from .core.calendars import parse_date
 from .core.coverage import build_coverage, diff_coverage, filter_coverage_queue, format_coverage_markdown
 from .core.db import connect_db, default_db_path, fts_search, sync_db
-from .core.edits import (add_event_evidence, add_name_variant, correct_person_event, link_person_record,
-                         remove_event_evidence, remove_record, remove_volume, set_boxes, set_fs_id,
+from .core.edits import (add_event_evidence, add_event_participant, add_name_variant, correct_person_event,
+                         link_person_record, remove_event_evidence, remove_record, remove_volume, set_boxes, set_fs_id,
                          upsert_registry)
 from .core.merge import merge_person, rename_person
 from .core.research import add_item, write_event, status as research_status
@@ -166,6 +166,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_add_ev.add_argument("event_id")
     p_person_add_ev.add_argument("entry", help='JSON object {"record_id", "confidence": "doc|prob|fam|mh", "note"}; '
                                                'add "replace": true to change an existing citation')
+    p_person_add_part = person_sub.add_parser("add-participant", help="Add one participant to an existing event")
+    p_person_add_part.add_argument("event_id")
+    p_person_add_part.add_argument("entry", help='JSON object {"person_id", "role", "occupation", "age_text"}; '
+                                                 'give "new_person": {"id", "full_name", "sex"} to create the person')
     p_person_rm_ev = person_sub.add_parser("remove-evidence", help="Drop one record's citation from an existing event")
     p_person_rm_ev.add_argument("id")
     p_person_rm_ev.add_argument("event_id")
@@ -560,6 +564,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
+        for warning in res.get("warnings") or []:
+            print("warning: " + warning, file=sys.stderr)
         return 0
 
     if args.cmd == "log" and args.log_cmd == "add":
@@ -637,6 +643,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = rename_person(root, args.old_id, args.new_id, args.reason, args.dry_run, db_path=db_path)
             elif args.person_cmd == "add-evidence":
                 res = add_event_evidence(root, args.id, args.event_id, read_json(args.entry), db_path=db_path)
+            elif args.person_cmd == "add-participant":
+                res = add_event_participant(root, args.event_id, read_json(args.entry), db_path=db_path)
             elif args.person_cmd == "remove-evidence":
                 res = remove_event_evidence(root, args.id, args.event_id, args.record_id, db_path=db_path)
             else:

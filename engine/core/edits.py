@@ -248,6 +248,81 @@ def add_event_evidence(root, person_id, event_id, entry, db_path=None):
         return dict({"id": event_id, "evidence": citation}, **_sync_result(root, db_path, reasoner=True))
 
 
+def add_event_participant(root, event_id, entry, db_path=None):
+    """Add one participant to an existing event, optionally creating the person. The rest of the event stays."""
+    from .writer import id_error, person_slug
+
+    keys = ("person_id", "role", "occupation", "age_text", "new_person")
+    if not isinstance(entry, dict):
+        raise ValueError("Expected an object with person_id (or new_person), role, and optional occupation, age_text")
+    extra = sorted(set(entry) - set(keys))
+    if extra:
+        raise ValueError(f"Unknown key {', '.join(extra)}; allowed: {', '.join(keys)}")
+    new_person = entry.get("new_person")
+    if new_person is not None and (not isinstance(new_person, dict) or not new_person.get("id")):
+        raise ValueError("new_person must be an object with id, full_name and sex")
+    person_id = entry.get("person_id") or (new_person or {}).get("id")
+    if new_person is not None and person_id != new_person["id"]:
+        raise ValueError("person_id and new_person.id differ; give one of them")
+    if not isinstance(person_id, str) or not person_id:
+        raise ValueError("person_id (or new_person) is required")
+    for key in ("occupation", "age_text"):
+        if entry.get(key) is not None and not isinstance(entry[key], str):
+            raise ValueError(f"{key} must be text")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        found = None
+        for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
+            events = read_json(path, {})
+            if event_id in events:
+                found = path, events, events[event_id]
+                break
+        if found is None:
+            raise ValueError("Unknown event: " + event_id)
+        path, events, ev = found
+        kind = load_ontology(store.load_project().get("adapters") or ("cz", "fr")).event_kinds.get(ev.get("kind"), {})
+        role = entry.get("role")
+        if role not in kind.get("allowed_roles", []):
+            raise ValueError(f"Role {role!r} is not allowed on a {ev.get('kind')} event; use one of: "
+                             + ", ".join(kind.get("allowed_roles", [])))
+        parts = ev.get("participants") if isinstance(ev.get("participants"), list) else []
+        if any(p.get("person_id") == person_id and p.get("role") == role for p in parts):
+            raise ValueError(f"{person_id} is already a {role} on event {event_id}")
+        bounds = (kind.get("role_cardinality") or {}).get(role)
+        if bounds and sum(p.get("role") == role for p in parts) >= bounds[1]:
+            raise ValueError(f"Event {event_id} already has {bounds[1]} {role} participant(s)")
+        person_paths = glob.glob(os.path.join(store.data_dir, "persons", "*.json"))
+        changes = {}
+        if new_person is None:
+            if person_id not in read_json(store.person_shard_path(person_id), {}):
+                raise ValueError("Unknown person: " + person_id + " (give new_person to create it)")
+        else:
+            err = id_error("Person", person_id)
+            if err:
+                raise ValueError(err["message"])
+            people = {pid: p for pp in person_paths for pid, p in read_json(pp, {}).items()}
+            if person_id in people:
+                raise ValueError(f"Person {person_id} already exists; give person_id instead of new_person")
+            taken = set(people) | {p.get("slug") for p in people.values() if p.get("slug")}
+            person = dict(new_person)
+            if person.get("slug") in taken:
+                raise ValueError(f"Slug {person['slug']!r} is already used by another person")
+            if not person.get("slug"):
+                slug = person_slug(person, None, taken)
+                if slug:
+                    person["slug"] = slug
+            shard = store.person_shard_path(person_id)
+            changes[shard] = dict(read_json(shard, {}), **{person_id: person})
+        part = {"person_id": person_id, "role": role}
+        part.update({k: entry[k] for k in ("occupation", "age_text") if entry.get(k)})
+        ev["participants"] = parts + [part]
+        changes[path] = events
+        check_changes(root, changes)
+        for change_path, data in changes.items():
+            write_json_atomic(change_path, data)
+        return dict({"id": event_id, "participant": part}, **_sync_result(root, db_path, reasoner=True))
+
+
 def remove_event_evidence(root, person_id, event_id, record_id, db_path=None):
     """Drop one record's citation from an existing event. The last citation stays: an event needs a source."""
     store = CanonicalStore(root)
