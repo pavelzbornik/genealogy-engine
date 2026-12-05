@@ -56,6 +56,19 @@ def _vzdalenost(people):
     return dist
 
 
+def load_parishes(root):
+    """Village -> parish record from data/parishes.json, or data/fary.json in a workspace not yet migrated
+    (its Czech record keys come back in English)."""
+    keys = {"fara": "parish", "id_mista": "place_id", "nazev_portal": "portal_name", "zjisteno": "found_on", "knihy": "books"}
+    for name in ("parishes.json", "fary.json"):
+        path = os.path.join(root, "data", name)
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            return {village: {keys.get(k, k): v for k, v in rec.items()} for village, rec in data.items()}
+    return {}
+
+
 def stav(people, zaznamy, snapshot, fary, census_years_override=None):
     """Řádek na zemřelou osobu Velké rodiny se stavem a kroky, seřazeno: předci, pokrevní, přiženění (podle vzdálenosti)."""
     census_list = tuple(census_years_override) if census_years_override is not None else SCITANI
@@ -117,7 +130,7 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None):
             kroky.append((3, "; ".join(f"sčítání {y}, {kde}" for y, kde in znama)))
         rodiste = _obec((p.get("birth") or ["", ""])[1])
         if not p.get("records") and by and rodiste in fary:
-            kroky.append((4, f"křest {by}: fara {fary[rodiste].get('fara', rodiste)} (obec {rodiste})"))
+            kroky.append((4, f"křest {by}: fara {fary[rodiste].get('parish', rodiste)} (obec {rodiste})"))
         if not kroky:
             kroky.append((5, "zatím bez stopy"))
         kroky.sort()
@@ -452,11 +465,7 @@ def coverage_rows(con, root=None, snapshots=None, legacy_before=None):
     for pid, history in coverage_history(con).items():
         if pid in people:
             people[pid]["historie_badani"] = history
-    fary_path = os.path.join(root, "data", "fary.json")
-    fary = {}
-    if os.path.isfile(fary_path):
-        with open(fary_path, encoding="utf-8") as f:
-            fary = json.load(f)
+    fary = load_parishes(root)
     pattern = snapshots or os.path.join(layout_folder(root, "work"), "fs_sync", "snapshot-*.json")
     if not os.path.isabs(pattern):
         pattern = os.path.join(root, pattern)

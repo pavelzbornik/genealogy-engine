@@ -99,8 +99,19 @@ def load_persons_legacy_shape(root, db_path=None):
     return result
 
 
+CZECH_LAYOUT_MARKERS = ("pracovni", "zdroje", "vyrezy", "dokumenty", os.path.join("data", "fary.json"),
+                        os.path.join("data", "novinky.md"))
+
+
+def is_unmigrated_workspace(root):
+    """True while a workspace still has any of the Czech folder or file names (issue #17); `migrate` removes them."""
+    return any(os.path.exists(os.path.join(root, name)) for name in CZECH_LAYOUT_MARKERS)
+
+
 def upsert_volume_engine(root, vol_id, entry, db_path=None):
     keys = {'archiv': 'archive', 'nazev': 'title', 'svazek': 'title', 'popis': 'description', 'odkaz': 'url'}
+    if not is_unmigrated_workspace(root):   # an unmigrated workspace keeps the snimku key its tools know
+        keys['snimku'] = 'scans'
     return upsert_registry(root, 'volumes', vol_id, {keys.get(k, k): v for k, v in entry.items()}, db_path=db_path)
 
 
