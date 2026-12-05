@@ -177,7 +177,7 @@ export function getLineagesAndBranches(dbPath?: string) {
 
     const lineages = (cfg.lineages ?? []).map((l) => {
       const lk = l.legacy_k ? Number(l.legacy_k) : null;
-      const lineAncestors = lk
+      let lineAncestors = lk
         ? ancRows.filter((r) => {
             const ks = parseJson<number[]>(r.all_kekules_json, r.primary_kekule ? [Number(r.primary_kekule)] : []);
             return ks.some((k) => {
@@ -187,6 +187,10 @@ export function getLineagesAndBranches(dbPath?: string) {
             });
           })
         : [];
+      if (lineAncestors.length === 0 && l.anchor_person_id) {
+        const anc = ancRows.find((r) => String(r.id) === String(l.anchor_person_id));
+        if (anc) lineAncestors = [anc];
+      }
 
       const docCount = lineAncestors.filter((r) => r.derived_status === 'doc').length;
       const lineHyps = (cfg.hypotheses ?? []).filter((h) => lk && Number(h.line_k) === lk);

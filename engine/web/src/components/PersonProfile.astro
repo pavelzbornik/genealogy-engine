@@ -97,6 +97,46 @@ const lifePlaces = (data.mapPoints ?? []).map((pt: any, idx: number) => ({
   years: pt.years?.length ? [Math.min(...pt.years), Math.max(...pt.years)] as [number, number] : null,
 }));
 const godparents: Array<any> = data.godparents ?? [];
+const researchStatusLabels: Record<string, Record<string, string>> = {
+  cs: {
+    k_provereni: 'K prověření',
+    otevreno: 'Otevřené',
+    otevrene: 'Otevřené',
+    probiha: 'Probíhá',
+    cekame: 'Čekáme',
+    uzavreno: 'Uzavřeno',
+    vycerpano: 'Možnosti vyčerpány',
+  },
+  fr: {
+    k_provereni: 'À vérifier',
+    otevreno: 'Ouverte',
+    otevrene: 'Ouverte',
+    probiha: 'En cours',
+    cekame: 'En attente',
+    uzavreno: 'Clôturée',
+    vycerpano: 'Pistes épuisées',
+  },
+  en: {
+    k_provereni: 'To check',
+    otevreno: 'Open',
+    otevrene: 'Open',
+    probiha: 'In progress',
+    cekame: 'Waiting',
+    uzavreno: 'Closed',
+    vycerpano: 'Exhausted',
+  },
+};
+const researchStatusCls: Record<string, string> = {
+  k_provereni: 'st-unk',
+  otevreno: 'st-unk',
+  otevrene: 'st-unk',
+  probiha: 'st-prob',
+  cekame: 'st-fam',
+  uzavreno: 'st-doc',
+  vycerpano: 'st-doc',
+};
+const fmtResearchStatus = (st: string) =>
+  (researchStatusLabels[t.locale] ?? researchStatusLabels.en)[st] ?? st;
 const occupations: string[] = Array.isArray(data.occupations) ? data.occupations : [];
 function fmtAge(ageText: string | null | undefined): string {
   const s = String(ageText || '').trim();
@@ -463,7 +503,7 @@ function fmtAge(ageText: string | null | undefined): string {
       <div class="recs">
         {data.researchItems.map((it: any) => (
           <div class="rec">
-            <div class="meta"><span class="chip">{it.status}</span> · {it.id}</div>
+            <div class="meta"><span class={`chip ${researchStatusCls[it.status] ?? 'st-unk'}`}>{fmtResearchStatus(it.status)}</span> · {it.id}</div>
             <div><b>{it.title}</b></div>
             {it.next_step && <div class="small muted">{it.next_step}</div>}
             {(it.side ?? []).map((n: any) => (

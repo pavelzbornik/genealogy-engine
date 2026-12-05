@@ -1,16 +1,30 @@
 ---
 import { treeGrid, treeList } from '../lib/branchLayout.js';
+import { getProjectConfig } from '../lib/db.ts';
+import { getDictionary } from '../i18n/index.ts';
 
+const cfg = getProjectConfig();
+const dict = getDictionary(cfg.locale);
+const recPref = cfg.url_policy.record_prefix || '/record/';
 const { roots = [], color = '#efb45f' } = Astro.props;
 const g = treeGrid(roots);
 const list = treeList(roots);
 const range = (x: any) => (!x.from ? '' : x.from === x.to ? `${x.from}` : `${x.from}–${x.to}`);
-const deti = (n: number) => `${n} ${n < 5 ? 'děti' : 'dětí'}`;
+const deti = (n: number) =>
+  dict.locale === 'fr'
+    ? `${n} ${n === 1 ? 'enfant' : 'enfants'}`
+    : dict.locale === 'en'
+    ? `${n} ${n === 1 ? 'child' : 'children'}`
+    : `${n} ${n < 5 ? 'děti' : 'dětí'}`;
+const moreRightTxt = dict.locale === 'fr' ? 'L’arbre continue à droite →' : dict.locale === 'en' ? 'Tree continues to the right →' : 'Strom pokračuje vpravo →';
+const ariaTree = dict.locale === 'fr' ? 'Arbre de la branche par générations' : dict.locale === 'en' ? 'Branch tree by generations' : 'Strom větve po generacích';
+const recLbl = dict.locale === 'fr' ? 'acte' : dict.locale === 'en' ? 'record' : 'zápis';
+const moreRecLbl = (n: number) => dict.locale === 'fr' ? `autres actes : ${n}` : dict.locale === 'en' ? `more records: ${n}` : `další zápisy: ${n}`;
 ---
 {roots.length > 0 && (
   <>
-    <p class="more-right small muted" hidden>Strom pokračuje vpravo →</p>
-    <div class="bgraph" style={`--c:${color};--cols:${g.cols}`} role="region" aria-label="Strom větve po generacích" tabindex="0">
+    <p class="more-right small muted" hidden>{moreRightTxt}</p>
+    <div class="bgraph" style={`--c:${color};--cols:${g.cols}`} role="region" aria-label={ariaTree} tabindex="0">
       <div class="grid">
         {g.gens.map((x: any) => <div class="rowline" style={`grid-row:${2 * x.gen - 1}`}></div>)}
         {g.gens.map((x: any) => (
@@ -34,7 +48,7 @@ const deti = (n: number) => `${n} ${n < 5 ? 'děti' : 'dětí'}`;
               <>
                 <div class:list={['box', { leaf: c.leaf }]}>
                   {c.node.href ? <a class="p" href={c.node.href}>{c.node.name}</a> : <span class="p">{c.node.name}</span>}
-                  <span class="y">{c.node.years}{(c.node.records?.length ?? 0) > 0 && <> <a class="rec" href={`/zdroj/${c.node.records[0]}/`}>zápis</a></>}{(c.node.records?.length ?? 0) > 1 && <> <a class="rec" href={c.node.href ?? `/zdroj/${c.node.records[1]}/`} aria-label={`další zápisy: ${c.node.records.length - 1}`}>+{c.node.records.length - 1}</a></>}</span>
+                  <span class="y">{c.node.years}{(c.node.records?.length ?? 0) > 0 && <> <a class="rec" href={`${recPref}${c.node.records[0]}/`}>{recLbl}</a></>}{(c.node.records?.length ?? 0) > 1 && <> <a class="rec" href={c.node.href ?? `${recPref}${c.node.records[1]}/`} aria-label={moreRecLbl(c.node.records.length - 1)}>+{c.node.records.length - 1}</a></>}</span>
                   {(c.node.spouses?.length ?? 0) > 0 && (
                     <span class="sp">{c.node.spouses.map((s: any) => <span>× {s.href ? <a href={s.href}>{s.name}</a> : s.name}</span>)}</span>
                   )}
@@ -58,7 +72,7 @@ const deti = (n: number) => `${n} ${n < 5 ? 'děti' : 'dětí'}`;
           ) : (
             <div class:list={['box', { leaf: !r.node.children?.length }]}>
               <span class="p"><span class="g">{r.roman}</span> {r.node.href ? <a href={r.node.href}>{r.node.name}</a> : r.node.name}</span>
-              <span class="y">{r.node.years}{(r.node.records?.length ?? 0) > 0 && <> <a class="rec" href={`/zdroj/${r.node.records[0]}/`}>zápis</a></>}{(r.node.records?.length ?? 0) > 1 && <> <a class="rec" href={r.node.href ?? `/zdroj/${r.node.records[1]}/`} aria-label={`další zápisy: ${r.node.records.length - 1}`}>+{r.node.records.length - 1}</a></>}</span>
+              <span class="y">{r.node.years}{(r.node.records?.length ?? 0) > 0 && <> <a class="rec" href={`${recPref}${r.node.records[0]}/`}>{recLbl}</a></>}{(r.node.records?.length ?? 0) > 1 && <> <a class="rec" href={r.node.href ?? `${recPref}${r.node.records[1]}/`} aria-label={moreRecLbl(r.node.records.length - 1)}>+{r.node.records.length - 1}</a></>}</span>
               {(r.node.spouses?.length ?? 0) > 0 && (
                 <span class="sp">{r.node.spouses.map((s: any) => <span>× {s.href ? <a href={s.href}>{s.name}</a> : s.name}</span>)}</span>
               )}
