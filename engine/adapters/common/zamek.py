@@ -10,7 +10,7 @@ A tool that waits a long time on the network between reading and writing (mista.
 and carries its changes over only at write time: `update_json(path, carry_changes(original, new))`, which writes only
 the added, changed and deleted keys.
 """
-import contextlib, copy, functools, json, os, time
+import contextlib, copy, functools, json, os, sys, time
 
 
 def _old_kwargs(**renamed):
@@ -114,3 +114,36 @@ def __getattr__(name):
     import warnings
     warnings.warn(f"zamek.{name} is deprecated, use zamek.{new}", DeprecationWarning, stacklevel=2)
     return globals()[new]
+
+
+_module_getattr = __getattr__
+_patched = {}   # English value saved when a test sets the old name, restored when it deletes it
+
+
+class _CompatModule(type(sys.modules[__name__])):
+    """Setting an old Czech name (e.g. monkeypatch.setattr in a test) sets the English one, which the code uses."""
+    def __getattr__(self, name):   # a module subclass no longer falls back to the module-level __getattr__
+        return _module_getattr(name)
+
+    def __setattr__(self, name, value):
+        new = _DEPRECATED.get(name)
+        if new is not None:
+            _warn_renamed(name, new)
+            _patched.setdefault(new, vars(self)[new])
+            name = new
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        new = _DEPRECATED.get(name)
+        if new is not None and new in _patched:
+            _warn_renamed(name, new)
+            return super().__setattr__(new, _patched.pop(new))
+        super().__delattr__(name)
+
+
+def _warn_renamed(old, new):
+    import warnings
+    warnings.warn(f"zamek.{old} is deprecated, use zamek.{new}", DeprecationWarning, stacklevel=3)
+
+
+sys.modules[__name__].__class__ = _CompatModule

@@ -145,3 +145,18 @@ def test_old_and_new_keyword_together_is_an_error():
     cache = importlib.import_module("cache")
     with pytest.raises(TypeError), pytest.warns(DeprecationWarning):
         cache.cache_path(klic="a", key="b")
+
+
+@pytest.mark.parametrize("mod,old,new", [("slusne", "_slozka", "_state_dir"), ("cache", "KOREN", "ROOT_DIR"),
+                                         ("zamek", "CEKAT_S", "STALE_LOCK_S"), ("vyrez", "KONTRAST", "CONTRAST_ARGS"),
+                                         ("hlidac_site", "RADA", "ADVICE"), ("hlidac_prikazu", "duvod", "reason")])
+def test_monkeypatching_a_czech_name_patches_the_english_one(mod, old, new, monkeypatch):
+    m = importlib.import_module(mod)
+    original = getattr(m, new)
+    sentinel = object()
+    with pytest.warns(DeprecationWarning):
+        monkeypatch.setattr(m, old, sentinel)
+    assert getattr(m, new) is sentinel and old not in vars(m)
+    with pytest.warns(DeprecationWarning):
+        monkeypatch.undo()
+    assert getattr(m, new) is original
