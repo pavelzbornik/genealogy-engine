@@ -349,7 +349,7 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
         blockers = []
         res = {"id": record_id, "volume_id": volume_id, "removed_events": [], "detached_events": [],
                "removed_relationships": [], "detached_relationships": [], "removed_links": [],
-               "cleared_name_variants": [], "removed_exceptions": []}
+               "cleared_name_variants": [], "removed_exceptions": [], "detached_branches": []}
 
         events = shards("events/*/*.json")
         relationships = shards("relationships/*.json")
@@ -386,14 +386,37 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
         exc_path = store.exceptions_path()
         exceptions = read_json(exc_path, [])
         exc_items = list(exceptions.values()) if isinstance(exceptions, dict) else exceptions
-        dropped = [ex for ex in exc_items if _cites(ex, record_id)]
+        removed_events = set(res["removed_events"])
+
+        def gone_events(ex):
+            return sorted(removed_events & set(ex.get("entity_ids") or [])) if isinstance(ex, dict) else []
+
+        def dropped_exc(ex):
+            return _cites(ex, record_id) or bool(gone_events(ex))
+
+        # Record-cited exceptions first, then those left naming an event this removal deletes.
+        dropped = ([ex for ex in exc_items if _cites(ex, record_id)]
+                   + [ex for ex in exc_items if not _cites(ex, record_id) and gone_events(ex)])
         if dropped:
             res["removed_exceptions"] = [ex.get("id") for ex in dropped]
-            blockers += [f"exception {ex.get('id')} names it" for ex in dropped]
+            blockers += [f"exception {ex.get('id')} names it" if _cites(ex, record_id)
+                         else f"exception {ex.get('id')} names removed event {', '.join(gone_events(ex))}"
+                         for ex in dropped]
             if isinstance(exceptions, dict):
-                changes[exc_path] = {k: v for k, v in exceptions.items() if not _cites(v, record_id)}
+                changes[exc_path] = {k: v for k, v in exceptions.items() if not dropped_exc(v)}
             else:
-                changes[exc_path] = [ex for ex in exceptions if not _cites(ex, record_id)]
+                changes[exc_path] = [ex for ex in exceptions if not dropped_exc(ex)]
+
+        branches_path = store.branches_path()
+        branches = read_json(branches_path, {})
+        for bid in sorted(branches if isinstance(branches, dict) else []):
+            extra = branches[bid].get("extra") if isinstance(branches[bid], dict) else None
+            rids = extra.get("record_ids") if isinstance(extra, dict) else None
+            if isinstance(rids, list) and record_id in rids:
+                extra["record_ids"] = [rid for rid in rids if rid != record_id]
+                res["detached_branches"].append(bid)
+                blockers.append(f"branch {bid} lists it in extra.record_ids")
+                changes[branches_path] = branches
 
         if blockers and not cascade:
             raise ValueError(f"Record {record_id} is still referenced:\n"
