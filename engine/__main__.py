@@ -12,7 +12,7 @@ from .core.calendars import parse_date
 from .core.coverage import build_coverage, diff_coverage, filter_coverage_queue, format_coverage_markdown
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (add_event_evidence, add_name_variant, correct_person_event, link_person_record,
-                         remove_event_evidence, set_boxes, set_fs_id, upsert_registry)
+                         remove_event_evidence, remove_record, set_boxes, set_fs_id, upsert_registry)
 from .core.merge import merge_person
 from .core.research import add_item, write_event, status as research_status
 from .core.export_gedcom import export_gedcom
@@ -88,6 +88,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_apply = rec_sub.add_parser("apply", help="Validate and atomically apply a record bundle JSON")
     p_apply.add_argument("bundle", help="Path to JSON bundle file")
     p_apply.add_argument("--allow-homonym", action="store_true", help="Allow new person with same name/year as existing")
+    p_rec_rm = rec_sub.add_parser("remove", help="Remove a record; refuses while events, links or exceptions cite it")
+    p_rec_rm.add_argument("id", help="Canonical record ID")
+    p_rec_rm.add_argument("--cascade", action="store_true",
+                          help="Remove events and relationships whose only evidence is this record, detach it from the rest")
+    p_rec_rm.add_argument("--keep-media", action="store_true", help="Keep zdroje/<id>.jpg and vyrezy/<id>.jpg")
+    p_rec_rm.add_argument("--reason", default=None, help="Why the record goes; written to the research log")
+    p_rec_rm.add_argument("--dry-run", action="store_true", help="Print what would change and write nothing")
 
     # log add
     p_log = sub.add_parser("log", help="Research log operations")
@@ -512,6 +519,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
         from .adapters.common.vyrez import save_record_media
         try:
             res = save_record_media(root, args.src, args.id, crop=args.crop, contrast=args.contrast)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "record" and args.rec_cmd == "remove":
+        try:
+            res = remove_record(root, args.id, cascade=args.cascade, keep_media=args.keep_media,
+                                reason=args.reason, dry_run=args.dry_run, db_path=db_path)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2

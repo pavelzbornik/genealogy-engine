@@ -22,11 +22,11 @@ Git is the undo for both: every removal rewrites tracked files, so `git restore`
 ## `engine record remove <id> [--cascade] [--keep-media] [--reason TEXT] [--dry-run]`
 
 1. Find the record in `data/records/*.json`. An unknown id exits 2 with `Unknown record: <id>`.
-2. Collect the referrers in the table. If any blocking referrer exists and `--cascade` is not set, exit 2 and print each one by kind and id, for example `event ev_123 cites it (its only evidence)`, followed by `Rerun with --cascade to remove or detach them, or --dry-run to see the plan.` Nothing is written.
-3. With `--cascade`, build the changed files in memory and run `check_changes` (the reasoner dry run that `person correct-event` uses). A new hard violation stops the removal and writes nothing.
+2. Collect the referrers in the table. If any blocking referrer exists and `--cascade` is not set, exit 2 and print each one by kind and id, for example `event ev_123 cites it (its only evidence)`, followed by `Rerun with --cascade to remove or detach them (add --dry-run to see the plan first).` Nothing is written.
+3. Build the changed files in memory and run `check_changes` (the reasoner dry run that `person correct-event` uses). A new hard violation stops the removal and writes nothing.
 4. Write the changes under `workspace_lock`: the record leaves its volume shard, and the cascade edits land in their shards. A shard left empty (`{}`) is deleted rather than kept as an empty file. Shards stay sorted JSON, so the Git diff shows only the removed keys.
 5. Delete `zdroje/<id>.jpg` and `vyrezy/<id>.jpg` unless `--keep-media` is set. Media are named by record id, so a leftover scan would attach itself to a later record that reuses the id.
-6. Append one entry to the research log through the existing `append_search_log`: `kind: "removal"`, `record_ids: [<id>]`, `volume_id`, and `text: "Removed record <id>."` followed by `--reason` when given. The record's title and text never go into the log, because a family record's text is private.
+6. Append one entry to the research log (`data/log/<YYYY-MM>.jsonl`): `kind: "removal"`, `record_ids: [<id>]`, `volume_id`, and `text: "Removed record <id>."` followed by `--reason` when given. The record's title and text never go into the log, because a family record's text is private.
 7. Sync (with the reasoner, as `correct-event` does) and print JSON: `id`, `volume_id`, `removed_events`, `detached_events`, `removed_relationships`, `detached_relationships`, `removed_links`, `cleared_name_variants`, `removed_exceptions`, `deleted_media`, `log_id`, `orphaned_persons` (people left with no events and no relationships; they are listed, never deleted) and `warnings`.
 
 `--dry-run` runs steps 1 to 3, prints the same JSON with `"dry_run": true` and writes nothing, the way `person merge --dry-run` works.

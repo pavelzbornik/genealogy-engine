@@ -1,0 +1,296 @@
+"""Removing records (`record remove`) and volumes (`registry remove volumes`)."""
+from __future__ import annotations
+
+import os
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from engine.__main__ import main
+from engine.core.db import connect_db, fts_search, sync_db
+from engine.core.edits import add_name_variant, link_person_record, remove_record
+from engine.core.storage import CanonicalStore, read_json, read_jsonl, write_json_atomic
+from engine.core.writer import append_search_log, apply_record_bundle
+
+FAM = "fam_paul_2026_10_29"
+PARISH = "par_bapt_john_1850"
+INTERVIEW = "Grandmother said the family came from the mill at Hilltown after the great flood."
+
+
+def _db(store):
+    return os.path.join(store.root, "pracovni", "engine.sqlite")
+
+
+def _base(tmp_path):
+    store = CanonicalStore(str(tmp_path))
+    store.save_project({
+        "schema_version": 1, "id": "test", "locale": "en", "name": "Test", "root_person_id": "P1",
+        "adapters": ["cz"],
+        "url_policy": {"ancestor_prefix": "/person/", "relative_prefix": "/relative/", "record_prefix": "/record/"},
+        "living_policy": {"show_on_web": True, "presumed_dead_after_years": 100},
+    })
+    write_json_atomic(store.volumes_path(), {
+        "vol_family_paul": {"archive": "Family", "portal": "family", "title": "Paul Miller (family testimony)"},
+        "vol_parish": {"archive": "Regional archive", "portal": "matricula", "title": "Hilltown baptisms 1840-1860"},
+    })
+    write_json_atomic(store.places_path(), {"pl_hilltown": {"name": "Hilltown", "country": "CZ", "jurisdictions": []}})
+    write_json_atomic(store.addresses_path(), {})
+    write_json_atomic(store.exceptions_path(), [])
+    store.upsert_sharded_dict(store.person_shard_path("P1"), {
+        "P1": {"id": "P1", "full_name": "John Miller", "given_name": "John", "surname": "Miller", "sex": "M"},
+    })
+    store.upsert_sharded_dict(store.person_shard_path("P2"), {
+        "P2": {"id": "P2", "full_name": "Mary Miller", "given_name": "Mary", "surname": "Miller", "sex": "F"},
+    })
+    return store
+
+
+def _cited_workspace(tmp_path):
+    """FAM is cited by every referrer kind; PARISH also cites FAM on a shared event."""
+    store = _base(tmp_path)
+    db_path = _db(store)
+    apply_record_bundle(store.root, {
+        "record": {
+            "id": FAM, "volume_id": "vol_family_paul", "kind": "interview",
+            "date": "2026-10-29", "title": "Interview with Paul Miller",
+            "summary": "Where the Millers came from",
+            "transcription": {"orig_lang": "en", "orig": INTERVIEW, "translation": INTERVIEW},
+        },
+        "events": [{
+            "id": "ev_john_birth_fam", "kind": "birth", "date": "1850", "place_id": "pl_hilltown",
+            "participants": [{"person_id": "P1", "role": "principal"}],
+            "evidence": [{"record_id": FAM, "confidence": "fam"}],
+        }],
+        "relationships": [{"id": "rel_p2_p1", "kind": "parent_child", "from_person_id": "P2",
+                           "to_person_id": "P1", "role": "mother",
+                           "evidence": [{"record_id": FAM, "confidence": "fam"}]}],
+    }, db_path=db_path)
+    apply_record_bundle(store.root, {
+        "record": {"id": PARISH, "volume_id": "vol_parish", "kind": "baptism", "date": "1850-03-02",
+                   "title": "Baptism of John Miller", "summary": "John baptised"},
+        "events": [{
+            "id": "ev_john_bapt", "kind": "baptism", "date": "1850-03-02", "place_id": "pl_hilltown",
+            "participants": [{"person_id": "P1", "role": "principal"}],
+            "evidence": [{"record_id": PARISH, "confidence": "doc"}, {"record_id": FAM, "confidence": "fam"}],
+        }],
+    }, db_path=db_path)
+    link_person_record(store.root, "P1", FAM, db_path=db_path)
+    add_name_variant(store.root, "P1", "Johann Müller", record_id=FAM, db_path=db_path)
+    write_json_atomic(store.exceptions_path(), [
+        {"id": "exc_fam", "rule_id": "some_rule", "entity_ids": ["P1"], "record_id": FAM, "reason": "family says so"},
+        {"id": "exc_other", "rule_id": "other_rule", "entity_ids": ["P1"], "record_id": PARISH, "reason": "keep"},
+    ])
+    append_search_log(store.root, {"date": "2026-10-29", "text": "Talked to Paul.", "record_ids": [FAM]}, db_path=db_path)
+    for folder in ("zdroje", "vyrezy"):
+        os.makedirs(os.path.join(store.root, folder), exist_ok=True)
+        with open(os.path.join(store.root, folder, FAM + ".jpg"), "wb") as f:
+            f.write(b"jpg")
+    sync_db(store.root, db_path=db_path)
+    return store
+
+
+def _snapshot(root):
+    out = {}
+    for top in ("data", "zdroje", "vyrezy", "project.json"):
+        base = os.path.join(root, top)
+        if os.path.isfile(base):
+            paths = [base]
+        else:
+            paths = [os.path.join(d, n) for d, _, names in os.walk(base) for n in names]
+        for p in paths:
+            with open(p, "rb") as f:
+                out[os.path.relpath(p, root)] = f.read()
+    return out
+
+
+def _all_events(store):
+    out = {}
+    for d, _, names in os.walk(os.path.join(store.data_dir, "events")):
+        for n in names:
+            out.update(read_json(os.path.join(d, n), {}))
+    return out
+
+
+def _all_relationships(store):
+    out = {}
+    d = os.path.join(store.data_dir, "relationships")
+    for n in os.listdir(d):
+        out.update(read_json(os.path.join(d, n), {}))
+    return out
+
+
+def _log_rows(store):
+    rows = []
+    d = os.path.join(store.data_dir, "log")
+    for n in sorted(os.listdir(d)):
+        rows.extend(read_jsonl(os.path.join(d, n)))
+    return rows
+
+
+def test_remove_uncited_private_record_clears_db_and_media(tmp_path):
+    store = _base(tmp_path)
+    db_path = _db(store)
+    store.upsert_sharded_dict(store.record_shard_path("vol_family_paul"), {FAM: {
+        "id": FAM, "volume_id": "vol_family_paul", "kind": "interview", "date": {"iso": "2026-10-29"},
+        "title": "Interview with Paul Miller", "summary": "Where the Millers came from",
+        "transcription": {"orig_lang": "en", "orig": INTERVIEW},
+    }})
+    store.upsert_sharded_dict(store.record_shard_path("vol_parish"), {PARISH: {
+        "id": PARISH, "volume_id": "vol_parish", "kind": "baptism", "title": "Baptism of John Miller",
+    }})
+    for folder in ("zdroje", "vyrezy"):
+        os.makedirs(os.path.join(store.root, folder), exist_ok=True)
+        with open(os.path.join(store.root, folder, FAM + ".jpg"), "wb") as f:
+            f.write(b"jpg")
+    sync_db(store.root, db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        assert con.execute("SELECT COUNT(*) FROM private_record_texts WHERE record_id=?", (FAM,)).fetchone()[0] == 1
+    finally:
+        con.close()
+
+    res = remove_record(store.root, FAM, reason="Duplicate of another interview", db_path=db_path)
+
+    assert res["id"] == FAM and res["volume_id"] == "vol_family_paul"
+    assert sorted(res["deleted_media"]) == ["vyrezy/" + FAM + ".jpg", "zdroje/" + FAM + ".jpg"]
+    assert not os.path.exists(os.path.join(store.root, "zdroje", FAM + ".jpg"))
+    assert not os.path.exists(os.path.join(store.root, "vyrezy", FAM + ".jpg"))
+    # The volume's last record went, so its shard file goes too.
+    assert not os.path.exists(store.record_shard_path("vol_family_paul"))
+    assert PARISH in read_json(store.record_shard_path("vol_parish"), {})
+
+    log = _log_rows(store)[-1]
+    assert log["id"] == res["log_id"] and log["kind"] == "removal" and log["record_ids"] == [FAM]
+    assert log["volume_id"] == "vol_family_paul"
+    assert log["text"] == f"Removed record {FAM}. Duplicate of another interview"
+    assert "Interview" not in log["text"] and "flood" not in log["text"]
+
+    con = connect_db(db_path, read_only=True)
+    try:
+        for table, col in (("records", "id"), ("private_record_texts", "record_id")):
+            assert con.execute(f"SELECT COUNT(*) FROM {table} WHERE {col}=?", (FAM,)).fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM search_fts WHERE entity_id=? AND entity_type IN "
+                           "('record', 'private_record')", (FAM,)).fetchone()[0] == 0
+        assert fts_search(con, "flood") == []
+    finally:
+        con.close()
+
+
+def test_remove_cited_record_blocks_and_names_referrers(tmp_path):
+    store = _cited_workspace(tmp_path)
+    before = _snapshot(store.root)
+    with pytest.raises(ValueError) as exc:
+        remove_record(store.root, FAM, db_path=_db(store))
+    msg = str(exc.value)
+    for needle in ("event ev_john_birth_fam", "event ev_john_bapt", "relationship rel_p2_p1",
+                   "legacy link P1", "name variant of P1", "exception exc_fam", "--cascade"):
+        assert needle in msg
+    assert "exc_other" not in msg
+    assert _snapshot(store.root) == before
+
+
+def test_remove_unknown_record(tmp_path):
+    store = _base(tmp_path)
+    with pytest.raises(ValueError, match="Unknown record: nope"):
+        remove_record(store.root, "nope", db_path=_db(store))
+
+
+def test_cascade_removes_and_detaches_referrers(tmp_path):
+    store = _cited_workspace(tmp_path)
+    old_log = _log_rows(store)
+    res = remove_record(store.root, FAM, cascade=True, db_path=_db(store))
+
+    assert res["removed_events"] == ["ev_john_birth_fam"]
+    assert res["detached_events"] == ["ev_john_bapt"]
+    assert res["removed_relationships"] == ["rel_p2_p1"]
+    assert res["detached_relationships"] == []
+    assert res["removed_links"] == ["P1"]
+    assert res["cleared_name_variants"] == ["P1"]
+    assert res["removed_exceptions"] == ["exc_fam"]
+    assert res["orphaned_persons"] == ["P2"]
+
+    events = _all_events(store)
+    assert "ev_john_birth_fam" not in events
+    assert [e["record_id"] for e in events["ev_john_bapt"]["evidence"]] == [PARISH]
+    assert "rel_p2_p1" not in _all_relationships(store)
+    assert read_json(store.legacy_record_links_path(), []) == []
+    variants = read_json(store.person_shard_path("P1"), {})["P1"]["name_variants"]
+    assert variants == [{"name": "Johann Müller"}]
+    assert [e["id"] for e in read_json(store.exceptions_path(), [])] == ["exc_other"]
+    assert not os.path.exists(store.record_shard_path("vol_family_paul"))
+    assert not os.path.exists(os.path.join(store.data_dir, "events", "by-volume", "vol_family_paul.json"))
+    # Persons are never deleted.
+    assert "P2" in read_json(store.person_shard_path("P2"), {})
+    # Old log rows stay byte-identical; one removal row is appended.
+    new_log = _log_rows(store)
+    assert new_log[:len(old_log)] == old_log and len(new_log) == len(old_log) + 1
+
+    con = connect_db(_db(store), read_only=True)
+    try:
+        assert con.execute("SELECT COUNT(*) FROM person_records WHERE record_id=?", (FAM,)).fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM event_evidence WHERE record_id=?", (FAM,)).fetchone()[0] == 0
+    finally:
+        con.close()
+
+
+def test_old_log_file_bytes_unchanged_by_removal(tmp_path):
+    store = _cited_workspace(tmp_path)
+    log_dir = os.path.join(store.data_dir, "log")
+    before = {n: open(os.path.join(log_dir, n), "rb").read() for n in os.listdir(log_dir)}
+    remove_record(store.root, FAM, cascade=True, db_path=_db(store))
+    for name, data in before.items():
+        with open(os.path.join(log_dir, name), "rb") as f:
+            assert f.read().startswith(data)
+
+
+def test_dry_run_changes_nothing(tmp_path):
+    store = _cited_workspace(tmp_path)
+    before = _snapshot(store.root)
+    res = remove_record(store.root, FAM, cascade=True, dry_run=True, db_path=_db(store))
+    assert res["dry_run"] is True
+    assert res["removed_events"] == ["ev_john_birth_fam"]
+    assert sorted(res["deleted_media"]) == ["vyrezy/" + FAM + ".jpg", "zdroje/" + FAM + ".jpg"]
+    assert res["log_id"] is None
+    assert _snapshot(store.root) == before
+
+
+def test_keep_media(tmp_path):
+    store = _cited_workspace(tmp_path)
+    res = remove_record(store.root, FAM, cascade=True, keep_media=True, db_path=_db(store))
+    assert res["deleted_media"] == []
+    assert os.path.isfile(os.path.join(store.root, "zdroje", FAM + ".jpg"))
+    assert os.path.isfile(os.path.join(store.root, "vyrezy", FAM + ".jpg"))
+
+
+def test_story_link_is_a_warning(tmp_path):
+    store = _cited_workspace(tmp_path)
+    os.makedirs(os.path.join(store.data_dir, "stories"), exist_ok=True)
+    with open(os.path.join(store.data_dir, "stories", "mill.md"), "w", encoding="utf-8") as f:
+        f.write(f"# The mill\n\nSee [the interview](/record/{FAM}/).\n")
+    sync_db(store.root, db_path=_db(store))
+    res = remove_record(store.root, FAM, cascade=True, db_path=_db(store))
+    assert any("data/stories/mill.md" in w for w in res["warnings"])
+
+
+def test_cli_record_remove_blocks_with_exit_2(tmp_path, capsys):
+    store = _cited_workspace(tmp_path)
+    code = main(["--root", store.root, "record", "remove", FAM])
+    assert code == 2
+    assert "event ev_john_birth_fam" in capsys.readouterr().err
+
+
+def test_cli_record_remove_cascade(tmp_path, capsys):
+    store = _cited_workspace(tmp_path)
+    code = main(["--root", store.root, "record", "remove", FAM, "--cascade", "--reason", "wrong family"])
+    assert code == 0
+    assert '"removed_events"' in capsys.readouterr().out
+    assert _log_rows(store)[-1]["text"] == f"Removed record {FAM}. wrong family"
+
+
+def test_check_changes_reads_legacy_links_as_links():
+    from engine.core.write_checks import _kind_for_rel
+    assert _kind_for_rel("data/legacy_record_links.json") == "record_links"
