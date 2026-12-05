@@ -19,7 +19,7 @@
     {
       "name": "genealogy-web",
       "group": "common",
-      "description": "Family website management (engine/web). Use when writing family news/stories, refreshing SSR preview, building static SSG bundles, or running live web-check link audits."
+      "description": "Family website management (engine/web). Use after every research round to write highlights (engine ideas), when a lineage reaches a great-great-great-grandparent and its story is due, when writing family news, refreshing SSR preview, building static SSG bundles, or running live web-check link audits."
     },
     {
       "name": "genealogy-fs",
