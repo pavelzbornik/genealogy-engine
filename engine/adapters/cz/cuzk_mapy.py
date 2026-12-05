@@ -5,16 +5,17 @@ A project extension (not part of the rodokmen skill). The token comes from the p
 way the ČÚZK Archive web app gets it; the tool saves it for just under an hour to pracovni/.cuzk_token.
 
 Usage (from the project root, python -I -X utf8 tools/cuzk_mapy.py ...):
-  sluzby                                  services in the Archiv folder (ImageServer/MapServer)
-  info <sluzba>                           service description (extent, coordinate system, raster fields)
-  rastry <sluzba> <vzor> [pole]           rasters (sheets) whose name contains vzor
-  kolem <sluzba> <lat> <lon> <vystup.jpg> [polomer_m=200] [px=1600] [rastr_id]
-                                          crop of a georeferenced layer around a point (WGS84); with rastr_id only that sheet
-  list <sluzba> <rastr_id> <vystup.jpg> [px=1500] [x0,y0,x1,y1]
+  services                                services in the Archiv folder (ImageServer/MapServer)
+  info <service>                          service description (extent, coordinate system, raster fields)
+  rasters <service> <pattern> [field]     rasters (sheets) whose name contains pattern
+  around <service> <lat> <lon> <output.jpg> [radius_m=200] [px=1600] [raster_id]
+                                          crop of a georeferenced layer around a point (WGS84); with raster_id only that sheet
+  list <service> <raster_id> <output.jpg> [px=1500] [x0,y0,x1,y1]
                                           one sheet of an unmerged service (stable, skici, nonstable) whole, or a crop
                                           of it (fractions 0-1 from the top left corner), width px
-  bod <sluzba> <lat> <lon> <polomer_m> <x> <y>
-                                          converts a point in a "kolem" crop (x, y as fractions 0-1 of width and height) to lat, lon
+  point <service> <lat> <lon> <radius_m> <x> <y>
+                                          converts a point in an "around" crop (x, y as fractions 0-1 of width and height) to lat, lon
+The Czech aliases sluzby, rastry, kolem and bod still work for one release.
 Spare the server: download only the crops you actually read.
 """
 import json, math, os, sys, time, urllib.parse, urllib.request
@@ -61,7 +62,7 @@ def svc(name):
     for s in d.get("services", []):
         if s["name"].split("/")[-1] == name:
             return f"https://ags.cuzk.gov.cz/arcgis4/rest/services/{s['name']}/{s['type']}"
-    sys.exit(f"service {name} not found (python -I -X utf8 tools/cuzk_mapy.py sluzby)")
+    sys.exit(f"service {name} not found (python -I -X utf8 tools/cuzk_mapy.py services)")
 
 
 def to_mercator(lat, lon):
@@ -86,20 +87,21 @@ def main():
     a = sys.argv[1:]
     if not a:
         sys.exit(__doc__)
-    if a[0] == "sluzby":
+    a[0] = _CLI_ALIASES.get(a[0], a[0])
+    if a[0] == "services":
         for s in get(BASE, {"f": "json", "token": token()}).get("services", []):
             print(s["name"], s["type"])
     elif a[0] == "info":
         d = get(svc(a[1]), {"f": "json", "token": token()})
         print(json.dumps({k: d.get(k) for k in ("name", "description", "extent", "spatialReference", "fields", "pixelSizeX")},
                          ensure_ascii=False)[:4000])
-    elif a[0] == "rastry":
+    elif a[0] == "rasters":
         field = a[3] if len(a) > 3 else "Name"
         d = get(svc(a[1]) + "/query", {"f": "json", "token": token(), "where": f"{field} LIKE '%{a[2]}%'",
                                        "outFields": "*", "returnGeometry": "false"})
         for f in d.get("features", [])[:200]:
             print(json.dumps(f["attributes"], ensure_ascii=False))
-    elif a[0] == "kolem":
+    elif a[0] == "around":
         lat, lon, out = float(a[2]), float(a[3]), a[4]
         r, px = float(a[5]) if len(a) > 5 else 200, int(a[6]) if len(a) > 6 else 1600
         p = {"f": "image", "token": token(), "bbox": ",".join(map(str, bbox(lat, lon, r))), "bboxSR": 3857, "imageSR": 3857,
@@ -132,12 +134,15 @@ def main():
             sys.exit(data.decode("utf-8", "replace")[:500])
         open(out, "wb").write(data)
         print("saved", out, g["features"][0]["attributes"].get("Name"), f"{px}x{h}")
-    elif a[0] == "bod":
+    elif a[0] == "point":
         lat, lon, r, fx, fy = map(float, a[2:7])
         x0, y0, x1, y1 = bbox(lat, lon, r)
         print("%.6f, %.6f" % to_wgs(x0 + fx * (x1 - x0), y1 - fy * (y1 - y0)))
     else:
         sys.exit(__doc__)
+
+
+_CLI_ALIASES = {"sluzby": "services", "rastry": "rasters", "kolem": "around", "bod": "point"}
 
 
 if __name__ == "__main__":

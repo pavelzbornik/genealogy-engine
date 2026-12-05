@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """ANNO (Austrian National Library): full text of newspapers 1700-1950. REST API only, no browser.
 Optionally ANNO_TITLE=<paper code>[,<another>] limits the search to these papers (code = the letters in docId: ANNO_ptb... = ptb).
---ztraty = only the casualty lists 1914-1919: vll (Verlustliste), vlv (alphabetical index), nvv (Nachrichten über Verwundete).
-Usage: anno.py "TEXT QUERY" [yearFrom] [yearTo] [maxpages] [--snip] [--ztraty]
+--casualties = only the casualty lists 1914-1919: vll (Verlustliste), vlv (alphabetical index), nvv (Nachrichten über Verwundete).
+Usage: anno.py "TEXT QUERY" [yearFrom] [yearTo] [maxpages] [--snip] [--casualties]
+The Czech alias --ztraty still works for one release.
 API: GET https://anno.onb.ac.at/anno-suche/rest/search/complex?text=..&dateFrom=YYYY&dateTo=YYYY&from=1&facets=true
      GET https://anno.onb.ac.at/anno-suche/rest/search/snippet?documentId=<docId>&query=<textQuery>
 """
@@ -18,17 +19,17 @@ def get(path, params):
     u=B+path+'?'+urllib.parse.urlencode(params)
     with urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'genealogy-research'}),timeout=90) as r:
         return json.load(r)
-ZTRATY=['vll','vlv','nvv']   # Verlustliste (casualty lists 1914-1919), their alphabetical index, Nachrichten über Verwundete
+CASUALTY_TITLES=['vll','vlv','nvv']   # Verlustliste (casualty lists 1914-1919), their alphabetical index, Nachrichten über Verwundete
 
 
-def hledej(q, yf, yt, maxp, snip, titul=None):
+def search(q, yf, yt, maxp, snip, title=None):
     for p in range(maxp):
         prm={'text':q,'from':1+p*10,'facets':'false'}
         if yf: prm['dateFrom']=yf
         if yt: prm['dateTo']=yt
-        if titul: prm['selectedFilters']='title:'+titul   # ANNO does not know the title= parameter (returns 0)
+        if title: prm['selectedFilters']='title:'+title   # ANNO does not know the title= parameter (returns 0)
         d=get('complex',prm)
-        if p==0: print('TOTAL',d.get('totalHits'),'|',d.get('textQuery'),'|',titul or 'all papers')
+        if p==0: print('TOTAL',d.get('totalHits'),'|',d.get('textQuery'),'|',title or 'all papers')
         for doc in d.get('documents',[]):
             print('-',doc['docId'],'|',doc['displayTitle'],'| hits',doc.get('totalHitsInDoc'),'|',doc['openUrl'])
             if snip:
@@ -45,15 +46,16 @@ def hledej(q, yf, yt, maxp, snip, titul=None):
 
 
 def main(argv, env):
-    flags={'--snip','--ztraty'}
+    argv=['--casualties' if a=='--ztraty' else a for a in argv]
+    flags={'--snip','--casualties'}
     args=[a for a in argv if a not in flags]
     if not args: sys.exit(__doc__)
     q=args[0]; yf=args[1] if len(args)>1 else ''; yt=args[2] if len(args)>2 else ''
     maxp=int(args[3]) if len(args)>3 else 1
-    tituly=ZTRATY if '--ztraty' in argv else [t.strip() for t in env.get('ANNO_TITLE','').split(',') if t.strip()]
+    titles=CASUALTY_TITLES if '--casualties' in argv else [t.strip() for t in env.get('ANNO_TITLE','').split(',') if t.strip()]
     # ANNO combines several filters in one query as "and" (0 results), so query each title separately
-    for t in tituly or [None]:
-        hledej(q, yf, yt, maxp, '--snip' in argv, t)
+    for t in titles or [None]:
+        search(q, yf, yt, maxp, '--snip' in argv, t)
 
 
 if __name__ == '__main__':

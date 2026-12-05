@@ -459,7 +459,7 @@ def _preview(src, out, width=None):
     if derive(src, out, scale_down=max(1, int(width) / PREVIEW_PX)):
         print("preview:", out)
     else:
-        print("the preview failed (is ImageMagick missing?). The scan is saved; make the preview with ebadatelna.py snimek ... nahled")
+        print("the preview failed (is ImageMagick missing?). The scan is saved; make the preview with ebadatelna.py scan ... preview")
 
 
 def main(a):

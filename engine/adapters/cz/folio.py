@@ -18,7 +18,7 @@ import re, sys
 FOLIO = re.compile(r"(\d+)\s*([rv]?)", re.I)
 
 
-def poradi(text, pagina=False):
+def position(text, pagina=False):
     """Position of a page in the book: folio n r = 2n, n v = 2n + 1; page (pagina) p = p."""
     m = FOLIO.fullmatch(text.strip())
     if not m or (pagina and m.group(2)):
@@ -27,17 +27,17 @@ def poradi(text, pagina=False):
     return n if pagina else 2 * n + (m.group(2).lower() == "v")
 
 
-def odhad(dvojice, cil):
-    """(scan, note) for position cil from pairs [(position, scan)] sorted by position."""
-    if len(dvojice) == 1:   # a single point: a double-page spread = 2 pages per scan (the most common for book scans)
-        p, s = dvojice[0]
-        return s + (cil - p) / 2, "only one pair; assuming 2 pages per scan (double-page spread). Add a second one"
-    for (p0, s0), (p1, s1) in zip(dvojice, dvojice[1:]):
-        if p0 <= cil <= p1:
-            return s0 + (s1 - s0) * (cil - p0) / (p1 - p0), ""
-    (p0, s0), (p1, s1) = dvojice[:2] if cil < dvojice[0][0] else dvojice[-2:]
-    hrana = dvojice[0][0] if cil < dvojice[0][0] else dvojice[-1][0]
-    return s0 + (s1 - s0) * (cil - p0) / (p1 - p0), f"outside the known points (by {abs(cil - hrana)} pages). Add a closer pair"
+def estimate(pairs, target):
+    """(scan, note) for position target from pairs [(position, scan)] sorted by position."""
+    if len(pairs) == 1:   # a single point: a double-page spread = 2 pages per scan (the most common for book scans)
+        p, s = pairs[0]
+        return s + (target - p) / 2, "only one pair; assuming 2 pages per scan (double-page spread). Add a second one"
+    for (p0, s0), (p1, s1) in zip(pairs, pairs[1:]):
+        if p0 <= target <= p1:
+            return s0 + (s1 - s0) * (target - p0) / (p1 - p0), ""
+    (p0, s0), (p1, s1) = pairs[:2] if target < pairs[0][0] else pairs[-2:]
+    edge = pairs[0][0] if target < pairs[0][0] else pairs[-1][0]
+    return s0 + (s1 - s0) * (target - p0) / (p1 - p0), f"outside the known points (by {abs(target - edge)} pages). Add a closer pair"
 
 
 def main(argv):
@@ -48,33 +48,79 @@ def main(argv):
     argv = [a for a in argv if a != "--pagina"]
     if not argv or argv[0] in ("-h", "--help"):
         sys.exit(__doc__.strip())
-    zname, hledane = [], []
+    known, wanted = [], []
     try:
         for a in argv:
             if "=" in a:
                 s, f = a.split("=", 1)
-                zname.append((poradi(f, pagina), int(s), f.strip()))
+                known.append((position(f, pagina), int(s), f.strip()))
             else:
-                hledane.append((poradi(a, pagina), a))
+                wanted.append((position(a, pagina), a))
     except ValueError as e:
         sys.exit(f"cannot understand \"{e}\". Write pairs as scan=folio (14=5r, 31=13v) and a wanted folio as 30r"
                  + (" (with --pagina only page numbers, without r/v)" if pagina else ""))
-    if not zname or not hledane:
+    if not known or not wanted:
         sys.exit("need at least one scan=folio pair and at least one wanted folio (folio.py -h)")
-    zname.sort()
-    for (p0, s0, f0), (p1, s1, f1) in zip(zname, zname[1:]):
+    known.sort()
+    for (p0, s0, f0), (p1, s1, f1) in zip(known, known[1:]):
         if p0 == p1 and s0 != s1:
             sys.exit(f"folio {f0} is on two scans ({s0} and {s1}). Fix the pairs")
         if s1 < s0:
             print(f"WARNING: scan {s1} ({f1}) comes before scan {s0} ({f0}). Is it another section with its own numbering, "
                   "or a typo? Count sections separately.")
-    body = [(p, s) for p, s, _ in zname]
-    for p, text in hledane:
-        s, pozn = odhad(body, p)
+    points = [(p, s) for p, s, _ in known]
+    for p, text in wanted:
+        s, note = estimate(points, p)
         n = round(s)
-        rozpeti = "" if abs(s - n) < 0.25 else f" (between {int(s)} and {int(s) + 1})"
-        print(f"{'pagina' if pagina else 'folio'} {text} → scan ≈ {n}{rozpeti}" + (f"  - {pozn}" if pozn else ""))
+        between = "" if abs(s - n) < 0.25 else f" (between {int(s)} and {int(s) + 1})"
+        print(f"{'pagina' if pagina else 'folio'} {text} → scan ≈ {n}{between}" + (f"  - {note}" if note else ""))
     print("Estimate: check the leaf number on the scan. When it does not match, add that pair and run again.")
+
+
+_DEPRECATED = {"poradi": "position", "odhad": "estimate"}
+
+
+def __getattr__(name):
+    """Old Czech names still resolve, with a DeprecationWarning, so open PRs and workspace scripts keep working."""
+    new = _DEPRECATED.get(name)
+    if new is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import warnings
+    warnings.warn(f"folio.{name} is deprecated, use folio.{new}", DeprecationWarning, stacklevel=2)
+    return globals()[new]
+
+
+_module_getattr = __getattr__
+_patched = {}   # English value saved when a test sets the old name, restored when it deletes it
+
+
+class _CompatModule(type(sys.modules[__name__])):
+    """Setting an old Czech name (e.g. monkeypatch.setattr in a test) sets the English one, which the code uses."""
+    def __getattr__(self, name):   # a module subclass no longer falls back to the module-level __getattr__
+        return _module_getattr(name)
+
+    def __setattr__(self, name, value):
+        new = _DEPRECATED.get(name)
+        if new is not None:
+            _warn_renamed(name, new)
+            _patched.setdefault(new, vars(self)[new])
+            name = new
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        new = _DEPRECATED.get(name)
+        if new is not None and new in _patched:
+            _warn_renamed(name, new)
+            return super().__setattr__(new, _patched.pop(new))
+        super().__delattr__(name)
+
+
+def _warn_renamed(old, new):
+    import warnings
+    warnings.warn(f"folio.{old} is deprecated, use folio.{new}", DeprecationWarning, stacklevel=3)
+
+
+sys.modules[__name__].__class__ = _CompatModule
 
 
 if __name__ == "__main__":

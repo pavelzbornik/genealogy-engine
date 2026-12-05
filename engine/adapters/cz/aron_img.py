@@ -2,15 +2,17 @@
 """Downloads a parish register scan from the ARON portal (SOA Zámrsk, aron.vychodoceskearchivy.cz).
 
 Usage:
-  aron_img.py <apu_id> <snimek> [uroven] [vystup.jpg] [x0,y0,x1,y1]
-      uroven: 0 = full resolution, 1 = half (default), 2 = quarter
+  aron_img.py <apu_id> <scan> [level] [output.jpg] [x0,y0,x1,y1]
+      level: 0 = full resolution, 1 = half (default), 2 = quarter
       x0,y0,x1,y1: only a crop (fractions 0..1 of the whole page)
       Downloads the whole scan in one request (like the "download" button in ARON) and makes the crop and the
       downscale from disk; the scan is saved to the shared cache (tools/cache.py), so later crops of the same page
       no longer go to the archive. When the scan cannot be downloaded, it uses tiles (slower, dozens of requests).
   aron_img.py <apu_id> info          -> volume name and number of scans
   aron_img.py <apu_id> link <n>      -> permanent link to scan n in the ARON viewer (field "odkaz" in zaznamy.json)
-  aron_img.py <apu_id> svazek        -> writes the volume to data/svazky.json (key = first 8 characters of apu_id)
+  aron_img.py <apu_id> volume        -> writes the volume to data/svazky.json (key = first 8 characters of apu_id)
+
+The Czech alias svazek still works for one release.
 
 Volume descriptions are saved to pracovni/.cache_aron/<apu_id>.json (in the project folder).
 """
@@ -127,7 +129,7 @@ def fetch_image(dzi_url, level_offset=1, out="page.jpg", crop=None):
     return out, (W, H)
 
 
-def sken(vol, n):
+def published_scan_url(vol, n):
     """The whole scan n (the PUBLISHED file) in one request; None when the volume does not have it."""
     for dao in vol.get("digitalObjects", []):
         for f in dao.get("files", []):
@@ -136,7 +138,7 @@ def sken(vol, n):
     return None
 
 
-def fetch_sken(url, level_offset=1, out="page.jpg", crop=None):
+def fetch_scan(url, level_offset=1, out="page.jpg", crop=None):
     """Downloads the whole scan and makes the crop and downscale from disk. Returns (out, (W, H)), or None (then tiles)."""
     M = magick()
     data = get(url, binary=True)
@@ -161,7 +163,7 @@ def fetch_sken(url, level_offset=1, out="page.jpg", crop=None):
     return out, (W, H)
 
 
-def bez_snimku(vol, tiles, n):
+def missing_scan(vol, tiles, n):
     """Scan n is not in the volume: a clear message instead of a KeyError."""
     if not tiles:
         sys.exit(f"Volume \"{vol.get('name', '')}\" has no published scans in ARON (scans: 0). Try another volume of "
@@ -169,19 +171,68 @@ def bez_snimku(vol, tiles, n):
     sys.exit(f"Scan {n} is not in the volume. The volume has scans {min(tiles)}-{max(tiles)} (aron_img.py <apu_id> info).")
 
 
-SIT = (urllib.error.URLError, ssl.SSLError, ConnectionError, TimeoutError)   # network errors (not local file errors)
+NETWORK_ERRORS = (urllib.error.URLError, ssl.SSLError, ConnectionError, TimeoutError)   # network errors (not local file errors)
 
 
-def chyba_archivu(e):
+def archive_error(e):
     """An outage on ARON's side (certificate, another page instead of the scan, no response): a message instead of a traceback."""
-    duvod = getattr(e, "reason", e)
-    if isinstance(duvod, ssl.SSLError) or isinstance(e, ET.ParseError):
+    reason = getattr(e, "reason", e)
+    if isinstance(reason, ssl.SSLError) or isinstance(e, ET.ParseError):
         sys.exit("ARON: the image server has an invalid certificate or returns another page instead of the scan. The "
-                 f"fault is on the archive's side ({type(duvod).__name__}). Try again later; info and link still work, "
+                 f"fault is on the archive's side ({type(reason).__name__}). Try again later; info and link still work, "
                  "and you can plan volumes. Do not turn off certificate checking.")
     if isinstance(e, urllib.error.HTTPError):
         sys.exit(f"ARON returned HTTP error {e.code}. The fault is on the archive's side, try again later.")
-    sys.exit(f"ARON does not respond ({duvod}). Try again later.")
+    sys.exit(f"ARON does not respond ({reason}). Try again later.")
+
+
+_DEPRECATED = {
+    "sken": "published_scan_url", "fetch_sken": "fetch_scan", "bez_snimku": "missing_scan", "SIT": "NETWORK_ERRORS",
+    "chyba_archivu": "archive_error",
+}
+
+
+def __getattr__(name):
+    """Old Czech names still resolve, with a DeprecationWarning, so open PRs and workspace scripts keep working."""
+    new = _DEPRECATED.get(name)
+    if new is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import warnings
+    warnings.warn(f"aron_img.{name} is deprecated, use aron_img.{new}", DeprecationWarning, stacklevel=2)
+    return globals()[new]
+
+
+_module_getattr = __getattr__
+_patched = {}   # English value saved when a test sets the old name, restored when it deletes it
+
+
+class _CompatModule(type(sys.modules[__name__])):
+    """Setting an old Czech name (e.g. monkeypatch.setattr in a test) sets the English one, which the code uses."""
+    def __getattr__(self, name):   # a module subclass no longer falls back to the module-level __getattr__
+        return _module_getattr(name)
+
+    def __setattr__(self, name, value):
+        new = _DEPRECATED.get(name)
+        if new is not None:
+            _warn_renamed(name, new)
+            _patched.setdefault(new, vars(self)[new])
+            name = new
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        new = _DEPRECATED.get(name)
+        if new is not None and new in _patched:
+            _warn_renamed(name, new)
+            return super().__setattr__(new, _patched.pop(new))
+        super().__delattr__(name)
+
+
+def _warn_renamed(old, new):
+    import warnings
+    warnings.warn(f"aron_img.{old} is deprecated, use aron_img.{new}", DeprecationWarning, stacklevel=3)
+
+
+sys.modules[__name__].__class__ = _CompatModule
 
 
 if __name__ == "__main__":
@@ -199,35 +250,35 @@ if __name__ == "__main__":
         if e.code == 404:
             sys.exit(f"Volume {apu} is not in ARON (HTTP 404). Check the apu_id (the full id from aron_search.py); "
                      "ARON itself does not publish some volumes that search finds, so try another volume of the parish.")
-        chyba_archivu(e)
-    except SIT + (ValueError,) as e:
-        chyba_archivu(e)
+        archive_error(e)
+    except NETWORK_ERRORS + (ValueError,) as e:
+        archive_error(e)
     tiles = tiles_by_order(vol)
     if sys.argv[2] == "info":
         print(vol["name"], "|", vol.get("description"))
         print("scans:", len(tiles))
         sys.exit(0)
-    if sys.argv[2] == "svazek":
+    if sys.argv[2] in ("volume", "svazek"):
         fond, _, rest = vol["name"].partition(": ")
-        zaznam = dict(archiv=fond if rest else "", portal="ARON", svazek=rest or vol["name"],
-                      popis=(vol.get("description") or "")[:300], snimku=len(tiles),
-                      url=f"https://aron.vychodoceskearchivy.cz/apu/{vol['id']}")
+        record = {"archiv": fond if rest else "", "portal": "ARON", "svazek": rest or vol["name"],
+                  "popis": (vol.get("description") or "")[:300], "snimku": len(tiles),
+                  "url": f"https://aron.vychodoceskearchivy.cz/apu/{vol['id']}"}
         if engine_root or (os.path.isfile(os.path.join(ROOT, 'project.json')) and
                            not os.path.exists(os.path.join(ROOT, 'data', 'osoby.py'))):
             sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
             from engine.core.ref_data import upsert_volume_engine
-            upsert_volume_engine(engine_root or ROOT, apu[:8], zaznam)
+            upsert_volume_engine(engine_root or ROOT, apu[:8], record)
         else:
             import zapis
-            zapis.zapis("svazky", apu[:8], zaznam, sloucit=True)
-        print(apu[:8], "->", zaznam["svazek"])
+            zapis.zapis("svazky", apu[:8], record, sloucit=True)
+        print(apu[:8], "->", record["svazek"])
         sys.exit(0)
     if sys.argv[2] == "link":
         n = int(sys.argv[3])
         dao = (vol.get("digitalObjects") or [{}])[0]
         pub = [f for f in dao.get("files", []) if f["type"] == "PUBLISHED" and f["order"] == n]
         if not pub:
-            bez_snimku(vol, tiles, n)
+            missing_scan(vol, tiles, n)
         print(f"https://aron.vychodoceskearchivy.cz/apu/{apu}/dao/{dao['id']}/file/{pub[0]['id']}")
         sys.exit(0)
     n = int(sys.argv[2])
@@ -235,18 +286,18 @@ if __name__ == "__main__":
     out = sys.argv[4] if len(sys.argv) > 4 else f"{apu[:8]}_{n:04d}.jpg"
     crop = tuple(float(v) for v in sys.argv[5].split(",")) if len(sys.argv) > 5 else None
     if n not in tiles:
-        bez_snimku(vol, tiles, n)
+        missing_scan(vol, tiles, n)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    vysledek = None
-    if sken(vol, n):
+    result = None
+    if published_scan_url(vol, n):
         try:
-            vysledek = fetch_sken(sken(vol, n), lo, out, crop)
-        except SIT:
-            vysledek = None
-        if not vysledek:
+            result = fetch_scan(published_scan_url(vol, n), lo, out, crop)
+        except NETWORK_ERRORS:
+            result = None
+        if not result:
             print("The whole scan cannot be downloaded. Trying tiles (slower).", file=sys.stderr)
     try:
-        path, dims = vysledek or fetch_image(tiles[n], lo, out, crop)
-    except SIT + (ET.ParseError,) as e:
-        chyba_archivu(e)
+        path, dims = result or fetch_image(tiles[n], lo, out, crop)
+    except NETWORK_ERRORS + (ET.ParseError,) as e:
+        archive_error(e)
     print(path, "full size", dims)
