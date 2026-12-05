@@ -48,7 +48,7 @@ Family readers come to the site for highlights and stories more than for tables 
 - Offer the story of a lineage once it has a documented ancestor five generations back from the root person (a great-great-great-grandparent). Don't wait until the research feels finished, because a story can grow later. `engine audit --section content` warns with `deep_lineage_without_story` for each lineage that is ready. Offer it even if the user said earlier "when there is more data".
 - Gather the material first: facts and notes of the lineage's people (`engine report line <slug>`, `engine report person`), the highlights, family testimony, documents and clippings.
 - Write the draft in chat and get the user's approval on length, tone and what to include. Under the draft, say which parts come from records and which from the family, and what you left out as sensitive. Save it only after approval.
-- Save the story of the main lineage (the root person's birth surname) as `data/pribeh.md`, and every other lineage as `data/stories/<lineage-slug>.md`. The file starts with frontmatter:
+- Save the story of the main lineage (the root person's birth surname) as `data/story.md`, and every other lineage as `data/stories/<lineage-slug>.md`. Older Czech workspaces keep the main story in `data/pribeh.md`, which still works. If both files exist, the web shows `data/story.md` and the content audit warns with `duplicate_main_story`: merge them into `data/story.md`. The file starts with frontmatter:
   ```markdown
   ---
   title: Histoire des Bataillon

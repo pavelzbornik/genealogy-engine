@@ -19,7 +19,7 @@ import {
 } from '../src/lib/db.ts';
 import { copyMediaTree } from '../src/lib/media.ts';
 import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
-import { exportGedcom551, getFamilyPage, getRecordsByIds, getStructuredNews } from '../src/lib/views.ts';
+import { exportGedcom551, getFamilyPage, getMainStory, getRecordsByIds, getStructuredNews, listStories } from '../src/lib/views.ts';
 import { buildFullFamilyGraph } from '../src/lib/familyTreeGraph.ts';
 import { getFamilyMapPayload } from '../src/lib/familyMapData.ts';
 import { getLineagePageData } from '../src/lib/lineages.ts';
@@ -338,4 +338,35 @@ test('private family records keep their title but no image on the web', (t) => {
   const stats = copyMediaTree(path.join(dir, 'vyrezy'), out, hidden);
   assert.deepEqual(fs.readdirSync(out).sort(), ['rec_parish.jpg', 'village_map.jpg']);
   assert.deepEqual(stats, { copied: 2, skipped: 0, removed: 1 });
+});
+
+test('the main story is data/story.md, with data/pribeh.md as the fallback', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-main-story-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  const story = (p, title) => db.prepare('INSERT INTO stories (path, title, body, source_file) VALUES (?, ?, ?, ?)')
+    .run(p, title, `---\ntitle: ${title}\n---\n\nText.\n`, p);
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`INSERT INTO _meta VALUES ('project_json', '{"locale":"en","root_person_id":"J","url_policy":{}}');`);
+    story('data/pribeh.md', 'Czech main story');
+    story('data/stories/carter.md', 'Carter story');
+  } finally {
+    db.close();
+  }
+  assert.equal(getMainStory(dbPath).title, 'Czech main story');
+  assert.deepEqual(listStories(dbPath).map((s) => s.slug), ['pribeh', 'carter']);
+
+  const db2 = new DatabaseSync(dbPath);
+  try {
+    db2.prepare('INSERT INTO stories (path, title, body, source_file) VALUES (?, ?, ?, ?)')
+      .run('data/story.md', 'Main story', '---\ntitle: Main story\n---\n\nText.\n', 'data/story.md');
+  } finally {
+    db2.close();
+  }
+  // Both files: data/story.md wins and data/pribeh.md drops out of the story list.
+  const main = getMainStory(dbPath);
+  assert.deepEqual([main.path, main.slug, main.title], ['data/story.md', 'story', 'Main story']);
+  assert.deepEqual(listStories(dbPath).map((s) => s.slug), ['carter', 'story']);
 });

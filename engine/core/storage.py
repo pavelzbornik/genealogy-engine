@@ -245,7 +245,7 @@ class CanonicalStore:
                     found.append((f"data/research/{name}", os.path.join(res_dir, name), "research"))
 
         # Stories & news for FTS5
-        for md_rel in ("data/news.md", "data/pribeh.md", "data/novinky.md", "data/curiosities.md", "data/zajimavosti.md"):
+        for md_rel in ("data/news.md", "data/story.md", "data/pribeh.md", "data/novinky.md", "data/curiosities.md", "data/zajimavosti.md"):
             abs_md = os.path.join(self.root, *md_rel.split("/"))
             if os.path.isfile(abs_md):
                 found.append((md_rel, abs_md, "story"))
