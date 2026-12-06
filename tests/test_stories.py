@@ -300,13 +300,94 @@ def test_audit_resolves_links_to_lineage_stories_in_data_stories(tmp_path):
     assert any("unknown story 'nobody'" in m for m in messages)
 
 
-def test_audit_does_not_treat_workspace_notes_as_lineage_stories(tmp_path):
-    store = _workspace(tmp_path, generations=(1, 2, 3))
-    with open(os.path.join(store.data_dir, "STAV.md"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("# Status\nIn progress.\n")
+def _write_story(store, rel, title="Story"):
+    path = os.path.join(store.data_dir, *rel.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"# {title}\nText.\n")
+
+
+def _story_findings(store, codes=("story_unknown_lineage", "story_unknown_branch")):
     db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
     sync_db(store.root, db_path=db_path)
-    assert not [f for f in _audit(store, db_path) if f["code"] == "story_unknown_lineage"]
+    return sorted((f["code"], f["entity_ids"][0]) for f in _audit(store, db_path) if f["code"] in codes)
+
+
+def test_audit_does_not_treat_workspace_notes_as_lineage_stories(tmp_path):
+    store = _workspace(tmp_path, generations=(1, 2, 3))
+    for name in ("STAV", "novinky", "zajimavosti", "pribeh", "story", "archivni_dotazy"):
+        _write_story(store, f"{name}.md")
+    assert _story_findings(store) == []
+
+
+def test_audit_flags_flat_story_for_unknown_lineage(tmp_path):
+    store = _workspace(tmp_path, generations=(1, 2, 3))
+    _write_story(store, "stories/miller.md")
+    _write_story(store, "pribehy/nobody.md")
+    assert _story_findings(store) == [("story_unknown_lineage", "data/pribehy/nobody.md")]
+
+
+def test_audit_checks_nested_stories_against_branches(tmp_path):
+    store = _workspace(tmp_path, generations=(1, 2, 3))
+    project = store.load_project()
+    project["branch_redirects"] = {"branches": {"miller/mill-12": "miller/mill-81"}, "persons": {}}
+    store.save_project(project)
+    write_json_atomic(store.branches_path(), {
+        "miller/mill-81": {"line_slug": "miller", "slug": "mill-81", "name": "Mill 81",
+                           "extra": {"stories": ["/pribehy/miller/mill-81/", "/pribehy/miller/cottage-5/"]}},
+    })
+    _write_story(store, "pribehy/miller/mill-81.md")  # the branch itself
+    _write_story(store, "pribehy/miller/cottage-5.md")  # a house story the branch links
+    _write_story(store, "pribehy/miller/mill-12.md")  # a branch merged into another
+    _write_story(store, "pribehy/miller/orphan.md")  # nothing points here
+    _write_story(store, "pribehy/nobody/house.md")  # folder is no lineage
+    assert _story_findings(store) == [
+        ("story_unknown_branch", "data/pribehy/miller/orphan.md"),
+        ("story_unknown_lineage", "data/pribehy/nobody/house.md"),
+    ]
+
+
+def test_audit_warns_about_dangling_lineage_story_link(tmp_path):
+    store = _workspace(tmp_path, lineage_extra={"story": "/pribehy/miller/"})
+    _story_events(store)
+    findings = _content_findings(store)
+    assert len(findings) == 1 and "miller" in findings[0]["message"]
+    broken = _story_findings(store, codes=("lineage_story_link_broken",))
+    assert broken == [("lineage_story_link_broken", "miller")]
+
+
+def test_audit_resolves_lineage_story_link_with_locale_route(tmp_path):
+    store = _workspace(tmp_path, lineage_extra={"story": "/stories/miller-family/"})
+    project = store.load_project()
+    project["locale"] = "en"
+    store.save_project(project)
+    _story_events(store)
+    _write_story(store, "stories/miller-family.md")
+    assert _content_findings(store) == []
+    assert _story_findings(store, codes=("lineage_story_link_broken", "story_unknown_lineage")) == []
+
+
+def test_audit_rejects_lineage_story_link_with_other_locale_route(tmp_path):
+    store = _workspace(tmp_path, lineage_extra={"story": "/recits/miller/"})
+    _story_events(store)
+    _write_story(store, "pribehy/miller.md")
+    # The file counts as the lineage's story, but the link itself does not resolve in cs.
+    assert _content_findings(store) == []
+    assert _story_findings(store, codes=("lineage_story_link_broken",)) == [("lineage_story_link_broken", "miller")]
+
+
+def test_audit_resolves_bare_stories_route_to_the_main_story(tmp_path):
+    store = _workspace(tmp_path, lineage_extra={"story": "/recits/"})
+    project = store.load_project()
+    project["locale"] = "fr"
+    store.save_project(project)
+    _story_events(store)
+    # No main story yet: the bare route resolves to nothing.
+    assert _story_findings(store, codes=("lineage_story_link_broken",)) == [("lineage_story_link_broken", "miller")]
+    # data/story.md is the main story in every locale, as the web's getMainStory reads it.
+    _write_story(store, "story.md")
+    assert _content_findings(store) == []
+    assert _story_findings(store, codes=("lineage_story_link_broken",)) == []
 
 
 def test_grandparent_lineages_get_trades_and_story_warning(tmp_path):
@@ -326,3 +407,23 @@ def test_rejected_partnership_is_not_a_remarriage(tmp_path):
                   "role": "marriage", "status": status},
         })
     assert "Married more than once" not in _ideas(store)
+
+
+def test_audit_flags_lineage_story_link_to_a_page_the_web_drops(tmp_path):
+    # The web builds no page for data/pribeh.md when data/story.md exists, nor for news or curiosities.
+    store = _workspace(tmp_path, lineage_extra={"story": "/pribehy/pribeh/"})
+    _story_events(store)
+    _write_story(store, "story.md")
+    _write_story(store, "pribeh.md")
+    _write_story(store, "novinky.md")
+    assert _story_findings(store, codes=("lineage_story_link_broken",)) == [("lineage_story_link_broken", "miller")]
+    project = store.load_project()
+    project["lineages"][0]["story"] = "/pribehy/novinky/"
+    store.save_project(project)
+    assert _story_findings(store, codes=("lineage_story_link_broken",)) == [("lineage_story_link_broken", "miller")]
+
+
+def test_audit_skips_branch_check_without_branches_file(tmp_path):
+    store = _workspace(tmp_path, generations=(1, 2, 3))
+    _write_story(store, "pribehy/miller/anything.md")
+    assert _story_findings(store) == []

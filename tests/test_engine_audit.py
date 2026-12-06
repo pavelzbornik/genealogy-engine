@@ -124,7 +124,7 @@ def test_research_content_historical_events_and_sensitive_text(tmp_path):
         "VALUES ('re1', '[\"ri1\"]', 'not-a-date', 't')"
     )
     # The sensitive-text scanner matches Czech terms (rozvod = divorce, dluh = debt, nemanželské = illegitimate).
-    con.execute("INSERT INTO stories (path, title, body, source_file) VALUES ('unknown.md', 'Title', 'Text o rozvodu.', 't')")
+    con.execute("INSERT INTO stories (path, title, body, source_file) VALUES ('data/stories/unknown.md', 'Title', 'Text o rozvodu.', 't')")
     con.execute("INSERT INTO persons (id, full_name, notes, source_file) VALUES ('p1', 'Living Person', 'Měl rozvod roku 1990.', 't')")
     con.execute("INSERT INTO person_computed (person_id, birth_year, is_living) VALUES ('p1', 1960, 1)")
     # A negated term and an approved phrase are not reported.
@@ -161,7 +161,7 @@ def test_research_content_historical_events_and_sensitive_text(tmp_path):
         "sensitive_text",
     } <= codes
     sensitive_ids = {f.entity_ids[0] for f in findings if f.code == "sensitive_text"}
-    assert "p1" in sensitive_ids and "unknown.md" in sensitive_ids
+    assert "p1" in sensitive_ids and "data/stories/unknown.md" in sensitive_ids
     assert "p2" not in sensitive_ids and "p3" not in sensitive_ids
 
 
