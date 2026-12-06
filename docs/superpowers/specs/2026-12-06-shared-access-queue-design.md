@@ -12,7 +12,7 @@ These were settled with the user on 6 December 2026:
 - **Browser sources take part by ticket.** The agent, not the engine, runs the fetch in its preview tab, and the FamilySearch session lives in the user's browser, so a broker can't own the tab. The agent asks for a ticket before a batch and releases it afterwards.
 - **FamilySearch is view-only.** Its terms of use (updated 2023-09-01) say that without prior written permission users won't "use any software, technology, or device to perform a bulk download, to scrape content", or "circumvent any of the controls or usage rules". So the layer gives FamilySearch a *viewing lease*: one thread at a time, frames read one by one at reading pace in the viewer, and no scripted downloader. FamilySearch sign-in stays manual in the browser. The engine never automates it.
 - **Scope.** This PR covers the registry, the browser queue and `engine access status`. Scripted HTTP keeps brake's per-request slots, which are already FIFO. Long scripted jobs don't take tickets.
-- **Credentials.** Generic `.env` support with `op://` references only, plus credential slots for Czech archive reader accounts (see "Credentials").
+- **Credentials.** Generic `.env` support with `op://` references only. No account slots until an adapter needs one (see "Credentials").
 
 This supersedes open PR #39 (`feat/slusne-portal-lease`, `brake book`). That branch predates the English renames and conflicts with `main`. This spec carries over its useful parts: one budget across every state folder, the `arko_views`/`arko_last_batch` mirror for older engine copies, and the stricter 30-views-per-hour AD38 limit. Closing #39 is the user's call.
 
@@ -121,7 +121,7 @@ Carried from #39: a stop or refusal stored in an old per-host file (`<host>.json
   - `get(source, field) -> str` reads `GENEALOGY_<SOURCE>_<FIELD>` from the environment, and only for names listed in that source's `credentials`. An unresolved value (still `op://…`) raises `CredentialError("… run the command under op run --env-file .env")`. So does a missing one. The error names the variable, never the value.
   - `check_env(path)` reads the file without exporting it and lists the keys whose value is not `op://…` or empty. `access check-env` prints those key names and exits 2. It never prints a value.
 - `init` adds `.env` to the scaffolded `.gitignore` and writes `.env.example` with the slots as commented `op://` placeholders. `migrate` doesn't touch an existing `.env`.
-- Slots at the start: Czech archive reader accounts, as `GENEALOGY_<SOURCE>_USER` and `_PASSWORD` for the sources the user names when reviewing this spec. No engine code reads them yet, because those portals refuse scripts or have no scripted login. The slot records which 1Password item belongs to which source, for a later adapter. FamilySearch gets no slot: its sign-in stays manual.
+- No source has a slot yet (decided on review, 6 December 2026). No engine code needs a login today, and the Czech reader accounts belong to portals that refuse scripts. A slot is added with the first adapter that reads one, as `GENEALOGY_<SOURCE>_USER` / `_PASSWORD`, and `.env.example` lists only the slots the registry declares. FamilySearch gets no slot: its sign-in stays manual.
 
 ## Skills and docs
 
