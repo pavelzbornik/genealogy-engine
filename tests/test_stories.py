@@ -407,3 +407,23 @@ def test_rejected_partnership_is_not_a_remarriage(tmp_path):
                   "role": "marriage", "status": status},
         })
     assert "Married more than once" not in _ideas(store)
+
+
+def test_audit_flags_lineage_story_link_to_a_page_the_web_drops(tmp_path):
+    # The web builds no page for data/pribeh.md when data/story.md exists, nor for news or curiosities.
+    store = _workspace(tmp_path, lineage_extra={"story": "/pribehy/pribeh/"})
+    _story_events(store)
+    _write_story(store, "story.md")
+    _write_story(store, "pribeh.md")
+    _write_story(store, "novinky.md")
+    assert _story_findings(store, codes=("lineage_story_link_broken",)) == [("lineage_story_link_broken", "miller")]
+    project = store.load_project()
+    project["lineages"][0]["story"] = "/pribehy/novinky/"
+    store.save_project(project)
+    assert _story_findings(store, codes=("lineage_story_link_broken",)) == [("lineage_story_link_broken", "miller")]
+
+
+def test_audit_skips_branch_check_without_branches_file(tmp_path):
+    store = _workspace(tmp_path, generations=(1, 2, 3))
+    _write_story(store, "pribehy/miller/anything.md")
+    assert _story_findings(store) == []

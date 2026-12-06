@@ -589,6 +589,13 @@ def check_research_and_content(
                 for p, t, b in con.execute("SELECT path, title, body FROM stories ORDER BY path")
             ]
         story_paths: Set[str] = {r[0] for r in story_rows}
+        # Story rows the web builds a page for (views.ts listStories): no news or curiosities page,
+        # and no data/pribeh.md page when data/story.md exists. Links resolve against these only.
+        web_story_paths: Set[str] = {
+            p for p in story_paths if not p.endswith(("novinky.md", "news.md", "zajimavosti.md", "curiosities.md"))
+        }
+        if _MAIN_STORY_PATHS[0] in web_story_paths:
+            web_story_paths.difference_update(_MAIN_STORY_PATHS[1:])
         # Story rows something links to: lineages[].story and branches' extra.stories.
         linked_story_paths: Set[str] = set()
         seen_slugs: Set[str] = set()
@@ -610,7 +617,7 @@ def check_research_and_content(
                     lineage_k_by_slug[slug] = int(lin["legacy_k"])
                 story_url = str(lin.get("story") or "").strip()
                 if story_url:
-                    story_path = _resolve_story_link(story_url, stories_route, story_paths)
+                    story_path = _resolve_story_link(story_url, stories_route, web_story_paths)
                     if story_path:
                         linked_story_slugs.add(slug)
                         linked_story_paths.add(story_path)
@@ -647,7 +654,7 @@ def check_research_and_content(
                     extra = {}
                 linked = extra.get("stories") if isinstance(extra, dict) else None
                 for url in linked if isinstance(linked, list) else []:
-                    story_path = _resolve_story_link(url, stories_route, story_paths)
+                    story_path = _resolve_story_link(url, stories_route, web_story_paths)
                     if story_path:
                         linked_story_paths.add(story_path)
         # Without branches.json a nested story is a plain lineage sub-story, so the branch check is off.
