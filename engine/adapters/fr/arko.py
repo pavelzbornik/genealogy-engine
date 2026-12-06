@@ -122,8 +122,9 @@ def reserve_batch(host: str, count: int, now: Optional[float] = None) -> None:
     if not group:
         return
     if not brake.has_browser_limits(host):
-        raise ValueError(f"{group}: add this Arkothèque portal to LIMITS and BROWSER_LIMITS in brake.py (30 views per "
-                         "hour, 600 s between batches, like AD38) before downloading from it")
+        per_hour, pause = brake.BROWSER_LIMITS["archives-isere.fr"]
+        raise ValueError(f"{group}: add this Arkothèque portal to LIMITS and BROWSER_LIMITS in brake.py ({per_hour} views "
+                         f"per hour, {pause} s between batches, like AD38) before downloading from it")
     try:   # the budget in brake.BROWSER_LIMITS, shared with "brake book"; a stopped portal raises Stopped (exit 3)
         brake.book_views(host, count, now=now)
     except brake.BookingRefused as e:

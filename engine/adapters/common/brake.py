@@ -466,19 +466,23 @@ class BookingRefused(Exception):
     """A browser batch does not fit the portal's budget yet (not a stop: wait and try later)."""
 
 
-def has_browser_limits(host):
-    """True when the host's group has its own entry in BROWSER_LIMITS."""
-    group_name, _ = _site_group(host)
-    return bool(group_name) and any(group_name == k or group_name.endswith("." + k) for k in BROWSER_LIMITS)
-
-
-def browser_limits(host):
-    """(views per hour, seconds between batches) for browser downloads from this host."""
+def _browser_entry(host):
+    """The host's own (views per hour, seconds between batches) in BROWSER_LIMITS, or None."""
     group_name, _ = _site_group(host)
     for suffix, limits in BROWSER_LIMITS.items():
         if group_name and (group_name == suffix or group_name.endswith("." + suffix)):
             return limits
-    return BROWSER_PER_HOUR, BROWSER_BATCH_PAUSE
+    return None
+
+
+def has_browser_limits(host):
+    """True when the host's group has its own entry in BROWSER_LIMITS."""
+    return _browser_entry(host) is not None
+
+
+def browser_limits(host):
+    """(views per hour, seconds between batches) for browser downloads from this host."""
+    return _browser_entry(host) or (BROWSER_PER_HOUR, BROWSER_BATCH_PAUSE)
 
 
 def _booked(st, now):
@@ -948,8 +952,9 @@ def _status():
     for f, states in sorted(by_site.items()):
         live = [s for s in states if s.get("stop", 0) > now]
         st = max(live, key=lambda s: s["stop"]) if live else states[0]
-        if not live and d and not os.path.exists(os.path.join(d, f)):
-            continue   # another folder only matters for its live stops
+        booked = [x for s in states for x in _booked(s, now)[1]]   # every folder, as book_views counts them
+        if not live and not booked and d and not os.path.exists(os.path.join(d, f)):
+            continue   # another folder only matters for its live stops and bookings
         refusals = _recent_refusals(states, now)
         if live:
             none_stopped = False
@@ -960,7 +965,6 @@ def _status():
             next_stop_text = f"{next_stop // 60} min" if next_stop < 3600 else f"{next_stop // 3600} h"
             print(f"  {f[:-5]}: {len(refusals)} refusals within 24 h (last {_fmt_time(refusals[-1])}), "
                   f"the next stop would last {next_stop_text}")
-        booked = [x for s in states for x in _booked(s, now)[1]]   # every folder, as book_views counts them
         if booked:
             print(f"  {f[:-5]}: {len(booked)} browser views booked in the last hour (limit {browser_limits(f[:-5])[0]})")
     if none_stopped:

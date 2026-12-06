@@ -77,8 +77,10 @@ def test_browser_limits_for_ad38_are_slower_than_before():
 def _env():
     """Keep subprocesses off this machine's real brake folders: they find the other folders through these."""
     import os
-    base = os.environ["GENEALOGY_BRAKE_STATE"]
-    return {**os.environ, "LOCALAPPDATA": base + "_cache", "TMPDIR": base + "_tmp"}
+    base = Path(os.environ["GENEALOGY_BRAKE_STATE"])
+    tmp = base.parent / "_tmp"   # created by conftest; gettempdir() ignores a TMPDIR that does not exist
+    assert tmp.is_dir()
+    return {**os.environ, "LOCALAPPDATA": str(base.parent / "_cache"), "TMPDIR": str(tmp), "TMP": str(tmp), "TEMP": str(tmp)}
 
 
 def _cli(*args):
@@ -183,3 +185,13 @@ def test_fr_arko_refuses_a_portal_without_browser_limits(tmp_path, monkeypatch):
 
 def test_every_browser_limits_portal_is_one_brake_group():
     assert all(k in brake.LIMITS for k in brake.BROWSER_LIMITS)
+
+
+def test_status_shows_bookings_kept_only_in_another_folder(tmp_path, monkeypatch, capsys):
+    own, other = tmp_path / "own", tmp_path / "other"
+    own.mkdir(), other.mkdir()
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(own))
+    monkeypatch.setattr(brake, "_other_state_dirs", lambda: [str(other)])
+    (other / "archives-isere.fr.json").write_text(json.dumps({"browser_views": [time.time() - 60] * 4}))
+    brake._status()
+    assert "archives-isere.fr: 4 browser views booked" in capsys.readouterr().out
