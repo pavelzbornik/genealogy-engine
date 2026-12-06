@@ -89,6 +89,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_apply = rec_sub.add_parser("apply", help="Validate and atomically apply a record bundle JSON")
     p_apply.add_argument("bundle", help="Path to JSON bundle file")
     p_apply.add_argument("--allow-homonym", action="store_true", help="Allow new person with same name/year as existing")
+    p_apply.add_argument(
+        "--relocate-events",
+        action="store_true",
+        help="Replace copies of the supplied event IDs in other shards with the complete bundle versions",
+    )
     p_rec_rm = rec_sub.add_parser("remove", help="Remove a record; refuses while events, links or exceptions cite it")
     p_rec_rm.add_argument("id", help="Canonical record ID")
     p_rec_rm.add_argument("--cascade", action="store_true",
@@ -561,7 +566,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "record" and args.rec_cmd == "apply":
         bundle = read_json(args.bundle)
         try:
-            res = apply_record_bundle(root, bundle, db_path=db_path, allow_homonym=args.allow_homonym)
+            res = apply_record_bundle(
+                root, bundle, db_path=db_path, allow_homonym=args.allow_homonym,
+                relocate_events=args.relocate_events,
+            )
         except ValidationError as exc:
             print(str(exc), file=sys.stderr)
             return 2
