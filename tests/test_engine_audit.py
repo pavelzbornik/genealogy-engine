@@ -339,6 +339,62 @@ def test_extraction_audit_flags_complete_records_missing_named_roles():
     assert found == [("r1", "godparent"), ("r1", "officiant"), ("r4", "witness")]
 
 
+def test_extraction_audit_flags_address_mentions_left_unlinked():
+    from engine.core.audit import check_extraction
+    con = _memory_db()
+    con.execute("INSERT INTO _meta VALUES ('project_json', '{\"adapters\": [\"fr\"]}')")
+    con.execute("INSERT INTO volumes (id, portal, source_file) VALUES ('v', 'iiif', 't')")
+    con.execute("INSERT INTO addresses (id, place_id, kind, label, extra_json, source_file) VALUES "
+                "('addr_ruche', 'pl_g', 'hamlet', 'Ruche', '{\"aliases\": [\"Ruchet\"]}', 't')")
+    rows = [
+        # A hamlet named, no address and no reason.
+        ("r1", "baptism", "complete", "habitans de Solliere hameau de cette paroisse"),
+        # A registered hamlet named, the event gives a reason instead of linking it.
+        ("r2", "baptism", "complete", "habitans du Ruchet, hameau de cette paroisse"),
+        # Linked.
+        ("r3", "baptism", "complete", "habitans de Ruche hameau de cette paroisse"),
+        # Unlinked, with a reason, and no registered hamlet named.
+        ("r4", "death", "complete", "domicilié au bourg de Chambost"),
+        # Not marked complete.
+        ("r5", "baptism", "partial", "domicilié au lieu de la Loire"),
+    ]
+    for rid, kind, state, text in rows:
+        con.execute("INSERT INTO records (id, volume_id, kind, extraction_state, orig_text, source_file) "
+                    "VALUES (?, 'v', ?, ?, ?, 't')", (rid, kind, state, text))
+    events = [("e1", "r1", "pl_g", None, ""), ("e2", "r2", "pl_g", None, "non identifié"),
+              ("e3", "r3", "pl_g", "addr_ruche", ""), ("e4", "r4", "pl_c", None, "Au bourg, sans adresse."),
+              ("e5", "r5", "pl_c", None, "")]
+    for eid, rid, place, addr, why in events:
+        con.execute("INSERT INTO events (id, kind, place_id, address_id, address_unresolved, source_file) "
+                    "VALUES (?, 'baptism', ?, ?, ?, 't')", (eid, place, addr, why))
+        con.execute("INSERT INTO event_evidence (event_id, record_id, source_file) VALUES (?, ?, 't')", (eid, rid))
+    found = sorted((f.code, f.entity_ids[0]) for f in check_extraction(con) if f.code.startswith("address"))
+    assert found == [("address_not_linked", "r2"), ("address_not_recorded", "r1")]
+    assert any("addr_ruche" in f.message for f in check_extraction(con) if f.code == "address_not_linked")
+
+
+def test_named_addresses_match_whole_names_only():
+    from engine.core.extraction import named_addresses
+    addrs = [("a_villard", "le Villard", []), ("a_frette", "La Frette", []), ("a_mercier", "le Mercier", [])]
+    text = "décédée au Villard Étienne; domicilié à Villard-Bozon; de la Haute-Frette; Mercieres"
+    assert named_addresses(text, addrs) == [("a_villard", "le Villard")]
+
+
+def test_references_audit_flags_addresses_without_coordinates_or_far_from_their_place(tmp_path):
+    from engine.core.audit import check_references_and_media
+    con = _memory_db()
+    con.execute("INSERT INTO places (id, name, lat, lon, source_file) VALUES ('pl_g', 'Goncelin', 45.34, 5.98, 't')")
+    con.executemany("INSERT INTO addresses (id, place_id, kind, label, lat, lon, source_file) "
+                    "VALUES (?, 'pl_g', 'hamlet', ?, ?, ?, 't')", [
+                        ("addr_ok", "Ruche", 45.327, 5.97),
+                        ("addr_none", "Crestets", None, None),
+                        ("addr_far", "Lyon", 45.76, 4.83),
+                    ])
+    found = sorted((f.code, f.entity_ids[0]) for f in check_references_and_media(
+        con, tmp_path, include_media=False) if f.code.startswith("address_"))
+    assert found == [("address_far_from_place", "addr_far"), ("address_without_coordinates", "addr_none")]
+
+
 def test_media_audit_skips_same_language_translations_and_scanless_sources(tmp_path):
     con = _memory_db()
     con.execute("INSERT INTO _meta VALUES ('project_json', '{\"locale\": \"fr\"}')")

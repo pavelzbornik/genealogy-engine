@@ -101,6 +101,26 @@ def _principal_birth_years(events: List[Dict[str, Any]]) -> Dict[str, Optional[i
     return years
 
 
+def _record_text(rec: Dict[str, Any]) -> str:
+    """Summary, original text and translation: French acts often have only `orig`."""
+    tr = rec.get("transcription") or {}
+    return f"{rec.get('summary') or ''}\n{tr.get('orig') or ''}\n{tr.get('translation') or ''}"
+
+
+def address_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], addresses: Dict[str, Any]) -> List[str]:
+    """Warn when the text names a registered address of an event's place that no event links."""
+    from .extraction import named_addresses
+
+    events = bundle.get("events") or []
+    places = {e.get("place_id") for e in events if e.get("place_id")}
+    linked = {e.get("address_id") for e in events if e.get("address_id")}
+    candidates = [(aid, a.get("label") or "", a.get("aliases") or []) for aid, a in addresses.items()
+                  if a.get("place_id") in places and aid not in linked]
+    return [f"Record {rec.get('id')} text names the registered address {aid} ('{name}'), but no event links it. "
+            "Set its `address_id` on the event that took place there."
+            for aid, name in named_addresses(_record_text(rec), candidates)]
+
+
 def extraction_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], ont: Ontology) -> List[str]:
     """Warn when a complete act's text names a godparent, witness or officiant that no event in the bundle has."""
     from .extraction import ACT_KINDS, unextracted_roles
@@ -138,21 +158,18 @@ def _normalize_date_field(raw: Any) -> Dict[str, Any]:
 
 
 def _detect_unresolved_address(bundle: Dict[str, Any], ont: Ontology, places: Dict[str, Any]) -> List[str]:
-    """Check if summary/translation mentions a house, street or hamlet in a known place without address_id."""
-    rec = bundle.get("record") or {}
-    text = f"{rec.get('summary') or ''} {(rec.get('transcription') or {}).get('translation') or ''}"
-    if not text.strip():
-        return []
-    addr_re = re.compile("|".join(ont.address_patterns()), re.I)
-    m = addr_re.search(text)
-    if not m:
-        return []
+    """Check if the record text mentions a house, street or hamlet without any address_id or reason."""
+    from .extraction import address_mention
+
     events = bundle.get("events") or []
     if any(e.get("address_id") or e.get("address_unresolved") for e in events):
         return []
     # Quote the mention with the words after it ("hameau de Ruche", "čp. 81"), up to punctuation.
-    mention = re.match(r"[^.,;:()\n]{0,40}", text[m.end():]).group(0)
-    mention = (m.group(0) + mention).strip()
+    rec = bundle.get("record") or {}
+    tr = rec.get("transcription") or {}
+    mention = address_mention(f"{rec.get('summary') or ''}\n{tr.get('translation') or ''}", ont, tr.get("orig") or "")
+    if not mention:
+        return []
     return [
         f"Record text mentions an address ('{mention}'), but no event specifies `address_id`. Register it with "
         "`registry upsert addresses` and set `address_id` on the event, or give `address_unresolved` with the reason."
@@ -696,6 +713,8 @@ def apply_record_bundle(
             con.close()
 
         warnings = extraction_warnings(bundle, rec, ont)
+        if (read_json(store.volumes_path(), {}).get(rec.get("volume_id")) or {}).get("portal") != "family":
+            warnings += address_warnings(bundle, rec, read_json(store.addresses_path(), {}))
         warnings += [f"Replaced existing event {r['id']}{' in ' + r['file'] if r.get('file') else ''}; changed: {', '.join(r['changed'])}. Check that the bundle "
                     "kept what the stored event had (to change one event, use person correct-event or "
                     "person add-participant)." for r in replaced]

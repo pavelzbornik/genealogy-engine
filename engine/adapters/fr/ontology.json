@@ -13,6 +13,9 @@
     "witness": ["\\btemoins?\\b", "\\ben presence (?:de|du|des)\\b"],
     "officiant": ["\\bcure\\b", "\\bvicaire\\b", "\\bmaire\\b", "\\bofficier (?:public )?de l.etat civil\\b"]
   },
-  "address_patterns": ["n°\\s*\\d", "rue\\s+", "hameau\\s+", "lieu-dit\\s+"],
+  "address_patterns_in_orig": true,
+  "address_patterns": ["\\brue\\s+", "\\bhameau\\s+", "lieu-dit\\s+",
+    "\\b(?:demeur\\w*|domicili[ée]e?s?|r[ée]sid\\w*|habitan(?:te?s?|s)|d[ée]c[ée]d[ée]e?s?|n[ée]e?s?)\\b,?\\s+au\\s+lieu\\s+(?:de|du|des|d['’])", "\\bau\\s+lieu\\s+dit\\b", "\\bau bourg\\b(?!-)",
+    "\\bquartier (?:de|du|des|d['’])", "\\bdomaine (?:de|du|des|d['’])"],
   "jurisdiction_kinds": ["commune", "parish", "departement", "canton"]
 }

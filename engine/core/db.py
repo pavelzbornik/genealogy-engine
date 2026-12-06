@@ -18,7 +18,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.5"
+SCHEMA_VERSION = "1.3.6"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS events (
     orig_date TEXT NOT NULL DEFAULT '',
     place_id TEXT,
     address_id TEXT,
+    address_unresolved TEXT NOT NULL DEFAULT '',
     occupation TEXT,
     detail TEXT NOT NULL DEFAULT '',
     conflict_note TEXT NOT NULL DEFAULT '',
@@ -608,14 +609,15 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
             con.execute(
                 """INSERT OR REPLACE INTO events(
                     id, kind, status, date_iso, year, year_end, month, day, precision,
-                    orig_calendar, orig_date, place_id, address_id, occupation, detail, conflict_note, source_file
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    orig_calendar, orig_date, place_id, address_id, address_unresolved, occupation, detail,
+                    conflict_note, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     eid, ev.get("kind", "other"), ev.get("status", "accepted"),
                     d.get("iso"), d.get("year"), d.get("year_end"), d.get("month"), d.get("day"),
                     d.get("precision", "unknown"), d.get("orig_calendar", "gregorian"),
                     d.get("orig_text") or "", ev.get("place_id"), ev.get("address_id"),
-                    ev.get("occupation"), ev.get("detail") or "", ev.get("conflict_note") or "", rel_path,
+                    ev.get("address_unresolved") or "", ev.get("occupation"), ev.get("detail") or "", ev.get("conflict_note") or "", rel_path,
                 ),
             )
             for part in ev.get("participants") or []:
