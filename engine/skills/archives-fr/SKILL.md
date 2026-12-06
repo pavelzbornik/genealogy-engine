@@ -1,6 +1,6 @@
 ---
 name: archives-fr
-description: "French archive research. Use when working with Archives departementales (IIIF), tables decennales, 5-year censuses, FranceArchives/Memoire des hommes, mairie civil registry requests, Republican calendar dates, or offline Geneanet GEDCOM diffs."
+description: "French archive research. Use when working with Archives departementales (IIIF), FamilySearch microfilm frames when a portal is blocked, tables decennales, 5-year censuses, FranceArchives/Memoire des hommes, mairie civil registry requests, Republican calendar dates, or offline Geneanet GEDCOM diffs."
 ---
 
 # French Archival Research (`adapters/fr`)
@@ -62,7 +62,30 @@ python -I -X utf8 -m engine fr iiif "<manifest_url>" --out work/scans/ad69_lyon_
    ```bash
    python -I -X utf8 -m engine fr arko stop "<viewer_url>" "Attack detected at view 97"
    ```
-   Don't retry, don't try another route, and tell the user. `brake` lifts the stop after 30 minutes (2 h and 8 h after repeated blocks within 24 h); even then, test with a single view first.
+   Don't retry, don't reach the portal another way (another tool, address or headers), and tell the user. Reading the same register on FamilySearch microfilm (below) is a separate source and is allowed. `brake` lifts the stop after 30 minutes (2 h and 8 h after repeated blocks within 24 h); even then, test with a single view first.
+
+**FamilySearch microfilm when the portal is blocked or has no scans.** FamilySearch filmed many departmental registers. For Isère, the collection is "France, Isère, parish and civil registration, 1540-1900" (`cc=3661061`). Use it when the archive's portal is stopped in `brake`, keeps answering with a block page (AD38 still said "Attack detected" on its first request on 6 December 2026), or doesn't put the register online. It needs a FamilySearch account signed in to the browser tab (in T3, the preview browser). FamilySearch refuses scripts, so the engine only prints scripts to run in that tab. Never fetch it from the shell. If a sign-in page or CAPTCHA appears, ask the user.
+1. Find the film in the catalog by place: `https://www.familysearch.org/en/search/catalog/results?count=20&query=%2Bplace%3A%22France%2C%20Is%C3%A8re%2C%20<Commune>%22`. The catalog entry (for example Theys état civil, `koha:726885`) lists each film with its DGS number and contents. Note the original archive cote from the entry's notes.
+2. On a `www.familysearch.org` tab, run the frame-list script and save the JSON it returns to a file. `total` gives the film's frame count:
+   ```bash
+   python -I -X utf8 -m engine fr fsfilm list-js 008728734 --frames 1200-1210   # prints the script; it returns {dgs, total, frames}
+   ```
+   Films often group years by act type: all the births, then the marriages, then the deaths (Theys 1863–1882 is filmed that way). Use the contents note and a few probe frames to find a year before you download a batch.
+3. Print the downloader script. It writes the URL of the batch's first full image (`…/deepzoomcloud/dz/v1/3:1:…/dist.jpg`, about 3200×2500 px, greyscale) to stderr. Navigate the tab to that URL, because the image host refuses cross-origin fetches from `www.familysearch.org`. Then run the script there. It downloads one frame at a time as `<prefix>-fN.jpg`, 5 s apart by default and never under 4 s:
+   ```bash
+   python -I -X utf8 -m engine fr fsfilm js work/fsfilm-008728734.json --frames 1200-1210 --prefix theys-b1
+   python -I -X utf8 -m engine fr fsfilm status-js   # "done 1200:812345 1201:…"
+   ```
+4. Each JPEG carries a COM marker such as `film 8728734, frame 01200`, so `collect` names the files from their content, whatever names the browser gave them. Save the `downloads` list from `preview_status` to a JSON file, or point `collect` at the downloads folder:
+   ```bash
+   python -I -X utf8 -m engine fr fsfilm collect work/fs-downloads.json work/scans/fs-008728734 --film 008728734 --frames 1200-1210
+   ```
+   Files arrive as `film8728734-frame01200.jpg`. Files without the marker, such as an error page, appear under `not_a_frame`. A missing frame makes the command exit 1.
+
+Pacing follows the Arkothèque rules: one worker, only the frames you need, and at most 20 frames per batch, because the T3 browser keeps only its 20 most recent downloads. `fr fsfilm js` books each batch in the machine-wide `brake` state. It refuses a batch within 2 minutes of the previous one, when it would pass 120 frames in the last hour for all threads together, or while FamilySearch is stopped. When the status says `BLOCKED` or `ERROR`, or the site shows a refusal or rate-limit page, run `python -I -X utf8 -m engine fr fsfilm stop "HTTP 429 at frame 1200"`, stop, and tell the user.
+
+This route is for reading only. Read the act on the frame, then record it with `record apply` and cite the film image as the source. Cite three things: the image ark URL (`https://familysearch.org/ark:/61903/3:1:…`), the film and frame (`FamilySearch DGS 008728734, frame 1200`), and the original register's archive cote as the catalog note gives it. A filmed register is a direct view of the original, so `doc` confidence applies as it would to the portal's scan. Never edit the FamilySearch tree from this route. The living-person rules in genealogy-fs and genealogy-core still apply.
+
 Downloaded canvases in `work/scans/` are a local working cache only (not served by the web). Whenever you transcribe an act and save it via `record apply`:
 1. **Extract every structured detail from the French civil act (*acte d'état civil*):**
    - **Professions & ages** (`occupation`, `age_text`) for parents, spouses, declarant, and witnesses (`cultivateur`, `propriétaire`, `ménagère`, `charron`, `maréchal ferrant`, `gendarme`, etc.).
