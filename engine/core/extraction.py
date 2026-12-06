@@ -47,8 +47,9 @@ def named_addresses(text: str, addresses: Iterable[Tuple[str, str, Iterable[str]
     """(address id, matched name) for each (id, label, aliases) not in `linked` whose label or an alias appears in `text`.
 
     Names match as whole words, ignoring case, accents and a leading article, so "le Villard" also finds
-    "au Villard" but not "Villard-Bozon". A match inside a longer matching name of another address (linked
-    or not) gives way to it, so "la Frette" is not found in "la haute Frette". With `ont`, a match right after
+    "au Villard" but not "Villard-Bozon". A match that lies wholly inside a longer match (another address,
+    linked or not, or a longer alias) gives way to it, so "la Frette" is not found in "la haute Frette";
+    names that only overlap both count. With `ont`, a match right after
     a person title or next to a word for a département (`address_name_skip` in the adapters) is skipped."""
     folded = fold_ascii(text or "")
     before, after = ont.address_name_skip() if ont else ([], [])

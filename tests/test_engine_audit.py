@@ -406,6 +406,11 @@ def test_named_addresses_skip_person_titles_and_departements():
     assert named_addresses("dans la paroisse de Fayet; commune du Chirat", addrs, ont=ont) == []
     assert named_addresses("acte reçu par Loire, maire. Ce que dessus par moi Loire. Signé Loire maire",
                            addrs, ont=ont) == []
+    # A skipped mention does not hide a real one later; the skip words stay on one line and on whole words.
+    assert named_addresses("monsieur du Fayet, demeurant au Fayet", addrs, ont=ont) == [("a_fayet", "le Fayet")]
+    assert named_addresses("chapelle Notre-Dame du Fayet", addrs, ont=ont) == [("a_fayet", "le Fayet")]
+    assert named_addresses("Baptême par le curé\nFayet", addrs, ont=ont) == [("a_fayet", "le Fayet")]
+    assert named_addresses("demeurant au Fayet, département de l'Isère", addrs, ont=ont) == [("a_fayet", "le Fayet")]
     # Only the word right before counts: a surname after a given name is left to exceptions.
     assert named_addresses("honneste Jean Chirat demeurant au Fayet", addrs, ont=ont) == [
         ("a_fayet", "le Fayet"), ("a_chirat", "le Chirat")]
