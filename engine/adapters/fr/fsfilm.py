@@ -27,7 +27,8 @@ IMAGE_ORIGIN = "https://sg30p0.familysearch.org"
 MIN_DELAY_SEC = 4.0
 MAX_BATCH = 20                       # the T3 preview browser keeps only its 20 most recent downloads
 MAX_FRAMES_PER_HOUR = 120            # no block seen yet; stay well below what a reader could page through
-BATCH_PAUSE_SEC = 120                # one worker: a 20-frame batch at 4-6 s takes 80-120 s
+BATCH_PAUSE_SEC = 120                # least pause between batches; a slow batch keeps the next one out until it ends
+BATCH_MARGIN_SEC = 30
 
 _ARK_RE = re.compile(r"(3:1:[A-Z0-9-]+)")
 _COM_RE = re.compile(rb"film\s+(\d+),\s*frame\s+(\d+)", re.I)
@@ -55,7 +56,7 @@ def image_url(ark: str) -> str:
 
 
 def film_list_js(dgs: str, frames: Iterable[int]) -> str:
-    """Script for a www.familysearch.org tab: returns JSON {dgs, total, frames: {frame: ark id}}."""
+    """Script for a www.familysearch.org tab: returns JSON {dgs, total, frames: {frame: ark id}, unresolved}."""
     cfg = json.dumps({
         "body": {"type": "film-data", "args": {"dgsNum": normalize_dgs(dgs), "state": {"i": "0"}, "locale": "en"}},
         "frames": sorted(set(int(f) for f in frames)),
@@ -68,8 +69,9 @@ def film_list_js(dgs: str, frames: Iterable[int]) -> str:
         "if(!r.ok)return 'ERROR film-data HTTP '+r.status+(r.status===401||r.status===403?' - sign in to FamilySearch first':'');"
         "const d=await r.json();const imgs=d.images||[];"
         "if(!imgs.length)return 'ERROR no images in film-data; keys: '+Object.keys(d).join(',');"
-        "const out={dgs:c.body.args.dgsNum,total:imgs.length,frames:{}};"
-        "for(const f of c.frames){const u=imgs[f-1];const m=u&&String(u).match(/3:1:[A-Z0-9-]+/);if(m)out.frames[f]=m[0]}"
+        "const out={dgs:c.body.args.dgsNum,total:imgs.length,frames:{},unresolved:[]};"
+        "for(const f of c.frames){const u=imgs[f-1];const m=u&&(typeof u==='string'?u:JSON.stringify(u)).match(/3:1:[A-Z0-9-]+/);"
+        "if(m)out.frames[f]=m[0];else out.unresolved.push(f)}"
         "return JSON.stringify(out)})()"
     )
 
@@ -94,6 +96,7 @@ def downloader_js(frames: Dict[str, str], wanted: Sequence[int], prefix: str, de
         "delay": int(max(delay_sec, MIN_DELAY_SEC) * 1000),
     })
     stop = " - stop, run fr fsfilm stop, do not retry, tell the user"
+    signin = " - sign in to FamilySearch in this browser, then start a new batch (no brake stop)"
     return (
         "(()=>{const c=" + cfg + ";"
         "if(location.origin!==c.origin)return 'open one dist.jpg on '+c.origin+' in this tab first (fr fsfilm js prints its URL)';"
@@ -102,6 +105,7 @@ def downloader_js(frames: Dict[str, str], wanted: Sequence[int], prefix: str, de
         "(async()=>{try{for(const [f,id] of c.items){"
         "const i=await fetch('/service/records/storage/deepzoomcloud/dz/v1/'+id+'/dist.jpg',{credentials:'include'});"
         "if(!i.ok||!(i.headers.get('content-type')||'').includes('image')){"
+        "if(i.status===401){s.error='SIGNED OUT at frame '+f+': HTTP 401" + signin + "';break}"
         "s.error=((i.status===403||i.status===429)?'BLOCKED':'ERROR')+' at frame '+f+': HTTP '+i.status+'" + stop + "';break}"
         "const b=await i.blob();const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;"
         "a.download=c.prefix+'-f'+f+'.jpg';a.click();s.results.push(f+':'+b.size);"
@@ -137,11 +141,12 @@ def check_not_stopped(now: Optional[float] = None) -> None:
                          "do other work and tell the user")
 
 
-def reserve_batch(count: int, now: Optional[float] = None) -> None:
+def reserve_batch(count: int, delay_sec: float = MIN_DELAY_SEC, now: Optional[float] = None) -> None:
     """Book `count` frames in the machine-wide brake state, or raise ValueError.
 
-    Refuses while FamilySearch is stopped, within BATCH_PAUSE_SEC of the previous batch, and
-    when the batch would pass MAX_FRAMES_PER_HOUR in the last hour, for all threads together.
+    Refuses while FamilySearch is stopped, before the previous batch has had time to finish
+    (at least BATCH_PAUSE_SEC), and when the batch would pass MAX_FRAMES_PER_HOUR in the last
+    hour, for all threads together.
     """
     from ..common import brake
 
@@ -154,16 +159,17 @@ def reserve_batch(count: int, now: Optional[float] = None) -> None:
         if stopped:
             raise ValueError(f"{group} is stopped until {brake._fmt_time(stopped['stop'])} ({stopped.get('duvod', '')}); "
                              "do other work and tell the user")
-        last = st.get("fsfilm_last_batch", 0)
-        if t - last < BATCH_PAUSE_SEC:
-            raise ValueError(f"{group}: pause between batches; next batch from {brake._fmt_time(last + BATCH_PAUSE_SEC)}")
+        next_at = st.get("fsfilm_next_batch", 0)
+        if t < next_at:
+            raise ValueError(f"{group}: pause between batches; next batch from {brake._fmt_time(next_at)}")
         recent = [x for x in st.get("fsfilm_frames", []) if x > t - 3600]
         if len(recent) + count > MAX_FRAMES_PER_HOUR:
             free_at = sorted(recent)[len(recent) + count - MAX_FRAMES_PER_HOUR - 1] + 3600
             raise ValueError(f"{group}: at most {MAX_FRAMES_PER_HOUR} frames per hour; "
                              f"{count} more frames from {brake._fmt_time(free_at)}")
         st["fsfilm_frames"] = recent + [t] * count
-        st["fsfilm_last_batch"] = t
+        duration = count * max(delay_sec, MIN_DELAY_SEC) + BATCH_MARGIN_SEC
+        st["fsfilm_next_batch"] = t + max(BATCH_PAUSE_SEC, duration)
         brake._save(path, st)
 
 
@@ -192,11 +198,6 @@ def read_film_frame(data: bytes) -> Optional[Tuple[int, int]]:
     return None
 
 
-def _header(path: Path, limit: int = 65536) -> bytes:
-    with path.open("rb") as fh:
-        return fh.read(limit)
-
-
 def collect_frames(
     downloads: Union[Sequence[Dict[str, Any]], str, Path], dest: Union[str, Path],
     film: Optional[str] = None, frames: Optional[Iterable[int]] = None,
@@ -206,8 +207,9 @@ def collect_frames(
     `downloads` is the browser's download list (dicts with `path`) or a folder. Later entries
     win when a frame appears twice. Nothing is deleted. With `film`, other films are listed
     under `other_film` and `copied` holds frame numbers; without it, `copied` holds file names.
-    Files without a marker (a block page, another image) are listed under `not_a_frame`.
-    `missing` lists the wanted `frames` that were not found.
+    With `frames`, only those frames are copied and `missing` lists the ones not found.
+    Files without a marker (a block page, another image) are listed under `not_a_frame`, and
+    files without the JPEG end marker (a download cut off) under `truncated`.
     """
     if isinstance(downloads, (str, Path)):
         paths = sorted((p for p in Path(downloads).iterdir() if p.is_file()), key=lambda p: p.stat().st_mtime)
@@ -215,15 +217,21 @@ def collect_frames(
         paths = [Path(str(item.get("path", ""))) for item in downloads]
     want_film = int(normalize_dgs(film)) if film else None
     found: Dict[Tuple[int, int], Path] = {}
-    other, not_frame = [], []
+    wanted = set(frames) if frames is not None else None
+    other, not_frame, truncated = [], [], []
     for src in paths:
         if not src.is_file():
             continue
-        key = read_film_frame(_header(src))
+        data = src.read_bytes()
+        key = read_film_frame(data)
         if key is None:
             not_frame.append(src.name)
         elif want_film is not None and key[0] != want_film:
             other.append(src.name)
+        elif wanted is not None and key[1] not in wanted:
+            continue
+        elif not data.rstrip(b"\x00").endswith(b"\xff\xd9"):
+            truncated.append(src.name)
         else:
             found[key] = src
     out = Path(dest)
@@ -235,4 +243,4 @@ def collect_frames(
         copied.append(frame if want_film is not None else name)
     got = {frame for (_, frame) in found}
     missing = [f for f in (frames or []) if f not in got]
-    return {"copied": copied, "missing": missing, "other_film": other, "not_a_frame": not_frame}
+    return {"copied": copied, "missing": missing, "other_film": other, "not_a_frame": not_frame, "truncated": truncated}

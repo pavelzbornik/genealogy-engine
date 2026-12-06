@@ -51,6 +51,7 @@ def test_list_js_posts_film_data_and_returns_the_wanted_frames():
     assert '"dgsNum": "008728734"' in js and '"type": "film-data"' in js
     assert '"frames": [1200, 1201]' in js
     assert "www.familysearch.org" in js  # refuses to run on another origin
+    assert "unresolved" in js  # frames it could not map are listed, not dropped
 
 
 def test_downloader_js_keeps_pace_and_batch_size():
@@ -58,7 +59,8 @@ def test_downloader_js_keeps_pace_and_batch_size():
 
     frames = {"1200": "3:1:AAAA", "1201": "3:1:BBBB"}
     js = downloader_js(frames, [1200, 1201], "theys-b1", delay_sec=1.0)
-    assert "4000" in js  # never under 4 s between frames
+    assert '"delay": 4000' in js  # never under 4 s between frames
+    assert "SIGNED OUT" in js  # an expired sign-in is not a block
     assert "/dist.jpg" in js and "3:1:AAAA" in js and '"prefix": "theys-b1"' in js
     assert "already running" in js and "sg30p0.familysearch.org" in js
     with pytest.raises(ValueError, match="1203"):
@@ -74,6 +76,9 @@ def test_com_marker_names_film_and_frame():
     assert read_film_frame(_jpeg(b"film 8728734, frame 01200")) == (8728734, 1200)
     assert read_film_frame(_jpeg(b"something else")) is None
     assert read_film_frame(b"<html>Access denied</html>") is None
+    exif = b"\xff\xe1" + (65535).to_bytes(2, "big") + b"\x00" * 65533
+    data = _jpeg(b"film 8728734, frame 01200")
+    assert read_film_frame(data[:2] + exif + data[2:]) == (8728734, 1200)  # marker past the first 64 KB
 
 
 def test_collect_files_downloads_by_their_com_marker(tmp_path: Path):
@@ -85,11 +90,15 @@ def test_collect_files_downloads_by_their_com_marker(tmp_path: Path):
     (dl / "uuid-2").write_bytes(_jpeg(b"film 8728734, frame 01201"))
     (dl / "uuid-3").write_bytes(_jpeg(b"film 1111111, frame 00007"))
     (dl / "uuid-4").write_bytes(b"<html>blocked</html>")
-    listing = [{"fileName": f"x-{i}.jpg", "path": str(dl / f"uuid-{i}")} for i in range(1, 5)]
+    (dl / "uuid-5").write_bytes(_jpeg(b"film 8728734, frame 01203")[:-10])  # cut off: no end marker
+    (dl / "uuid-6").write_bytes(_jpeg(b"film 8728734, frame 01299"))  # not in this batch
+    listing = [{"fileName": f"x-{i}.jpg", "path": str(dl / f"uuid-{i}")} for i in range(1, 7)]
     listing.append({"fileName": "gone.jpg", "path": str(dl / "gone")})
     dest = tmp_path / "work" / "fs"
-    res = collect_frames(listing, dest, film="008728734", frames=[1200, 1201, 1202])
-    assert res["copied"] == [1200, 1201] and res["missing"] == [1202]
+    res = collect_frames(listing, dest, film="008728734", frames=[1200, 1201, 1202, 1203])
+    assert res["copied"] == [1200, 1201] and res["missing"] == [1202, 1203]
+    assert res["truncated"] == ["uuid-5"]
+    assert not (dest / "film8728734-frame01299.jpg").exists()  # only the frames asked for
     assert res["other_film"] == ["uuid-3"] and res["not_a_frame"] == ["uuid-4"]
     assert (dest / "film8728734-frame01200.jpg").read_bytes() == (dl / "uuid-1").read_bytes()
     assert (dl / "uuid-1").exists()  # nothing is deleted
@@ -97,7 +106,8 @@ def test_collect_files_downloads_by_their_com_marker(tmp_path: Path):
     # A folder works as well as a download list; without --film every film is filed.
     res = collect_frames(dl, tmp_path / "all")
     assert sorted(p.name for p in (tmp_path / "all").iterdir()) == [
-        "film1111111-frame00007.jpg", "film8728734-frame01200.jpg", "film8728734-frame01201.jpg"]
+        "film1111111-frame00007.jpg", "film8728734-frame01200.jpg", "film8728734-frame01201.jpg",
+        "film8728734-frame01299.jpg"]
     assert res["missing"] == []
 
 
@@ -116,6 +126,12 @@ def test_batches_are_booked_in_the_shared_brake(tmp_path: Path, monkeypatch):
         fsfilm.reserve_batch(20, now=t)
     with pytest.raises(ValueError, match="hour"):
         fsfilm.reserve_batch(1, now=t + fsfilm.BATCH_PAUSE_SEC)
+    # A slow batch keeps the next one out until it has finished, so only one worker runs.
+    later = t + 3 * 3600
+    fsfilm.reserve_batch(20, delay_sec=12.0, now=later)
+    with pytest.raises(ValueError, match="pause"):
+        fsfilm.reserve_batch(1, now=later + fsfilm.BATCH_PAUSE_SEC + 1)
+    fsfilm.reserve_batch(1, now=later + 20 * 12.0 + 31)
     with pytest.raises(SystemExit):
         fsfilm.stop("HTTP 429 at frame 1200")
     with pytest.raises(ValueError, match="stopped"):
@@ -138,6 +154,9 @@ def test_cli_prints_scripts_and_collects(tmp_path: Path, monkeypatch, capsys):
     assert "3:1:BBBB" in out.out and "3:1:AAAA/dist.jpg" in out.err  # the tab must sit on a dist.jpg first
     assert main(["fr", "fsfilm", "js", str(listing), "--frames", "1200", "--prefix", "theys"]) == 2  # pause
     assert "pause" in capsys.readouterr().err
+    listing.write_text("[]")
+    assert main(["fr", "fsfilm", "js", str(listing), "--frames", "1200", "--prefix", "theys"]) == 2
+    assert "list-js" in capsys.readouterr().err
 
     dl = tmp_path / "dl"
     dl.mkdir()

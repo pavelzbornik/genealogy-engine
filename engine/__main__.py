@@ -962,10 +962,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(js)
                 elif args.fsfilm_cmd == "js":
                     listing = json.loads(_Path(args.frames_json).read_text(encoding="utf-8"))
+                    if not isinstance(listing, dict) or not isinstance(listing.get("frames"), dict):
+                        raise ValueError(f"{args.frames_json} is not list-js output ({{dgs, frames: {{frame: id}}}})")
                     frames = arko.parse_view_ranges(args.frames)
-                    js = fsfilm.downloader_js(listing.get("frames") or {}, frames, args.prefix, delay_sec=args.delay)
-                    fsfilm.reserve_batch(len(frames))
-                    first = listing["frames"].get(str(frames[0])) or listing["frames"].get(frames[0])
+                    js = fsfilm.downloader_js(listing["frames"], frames, args.prefix, delay_sec=args.delay)
+                    fsfilm.reserve_batch(len(frames), delay_sec=args.delay)
+                    first = listing["frames"][str(frames[0])]
                     print(f"Open this in the tab first: {fsfilm.image_url(first)}", file=sys.stderr)
                     print(js)
                 elif args.fsfilm_cmd == "status-js":
