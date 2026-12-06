@@ -135,7 +135,7 @@ BANNED["beweb.chiesacattolica.it"] = (  # BeWeb (CEI): 403 to tools even for rob
 BANNED["familysearch.org"] = (          # FamilySearch: catalogue and records 403 to scripts; sign-in only in the browser
     re.compile(r"/robots\.txt$"),
     "FamilySearch refuses scripts (HTTP 403) and records need a sign-in, so the catalogue and scans are browser only; "
-    "save a scan with cache.py save (genealogy-fs, archives-it). Do not work around this (another User-Agent, tool or headers).")
+    "save a scan with cache.py save (genealogy-fs, archives-it), or French microfilm frames with fr fsfilm (archives-fr). Do not work around this (another User-Agent, tool or headers).")
 BANNED["archiviodistatotorino.cultura.gov.it"] = (   # AS Torino: /fondi fonds pages 403 to scripts, the rest of the site is open
     re.compile(r"(?!/fondi)"),
     "Archivio di Stato di Torino returns HTTP 403 to tools for the /fondi inventories, so open the inventory in the browser. "

@@ -49,7 +49,7 @@
     {
       "name": "archives-fr",
       "group": "fr",
-      "description": "French archive research. Use when working with Archives departementales (IIIF), tables decennales, 5-year censuses, FranceArchives/Memoire des hommes, mairie civil registry requests, Republican calendar dates, or offline Geneanet GEDCOM diffs."
+      "description": "French archive research. Use when working with Archives departementales (IIIF), FamilySearch microfilm frames when a portal is blocked, tables decennales, 5-year censuses, FranceArchives/Memoire des hommes, mairie civil registry requests, Republican calendar dates, or offline Geneanet GEDCOM diffs."
     }
   ]
 }

@@ -332,6 +332,24 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_arko_col.add_argument("--prefix", required=True)
     p_arko_col.add_argument("--views", required=True, help="The views of the batch, e.g. 97-116")
     p_arko_col.add_argument("--status", default=None, help="Status line from status-js; each file must match the size the server sent")
+    p_fr_fs = fr_sub.add_parser("fsfilm", help="Browser-side reading of FamilySearch microfilm frames (fallback when a portal is blocked)")
+    fs_sub = p_fr_fs.add_subparsers(dest="fsfilm_cmd", required=True)
+    p_fs_list = fs_sub.add_parser("list-js", help="Print a script for a www.familysearch.org tab; it returns the image ids of frames")
+    p_fs_list.add_argument("dgs", help="DGS film number from the catalog, e.g. 008728734")
+    p_fs_list.add_argument("--frames", required=True, help="Frames, e.g. 1200-1210,1300")
+    p_fs_js = fs_sub.add_parser("js", help="Print a script for a tab showing one dist.jpg; it downloads full-size frames")
+    p_fs_js.add_argument("frames_json", help="Output of list-js saved as JSON ({dgs, frames: {frame: id}})")
+    p_fs_js.add_argument("--frames", required=True, help="Frames of this batch (at most 20)")
+    p_fs_js.add_argument("--prefix", required=True, help="Download file name prefix (<prefix>-fN.jpg)")
+    p_fs_js.add_argument("--delay", type=float, default=5.0, help="Seconds between frames (minimum 4)")
+    fs_sub.add_parser("status-js", help="Print a script that reports the in-page downloader's progress")
+    p_fs_stop = fs_sub.add_parser("stop", help="Record a FamilySearch refusal in brake so every process stops (exit 3)")
+    p_fs_stop.add_argument("reason", nargs="?", default="refusal in the browser")
+    p_fs_col = fs_sub.add_parser("collect", help="File downloaded frames as film<F>-frame<NNNNN>.jpg by their JPEG COM marker")
+    p_fs_col.add_argument("downloads", help="Browser download list as JSON ([{fileName, path}, ...] or {downloads: [...]}), - for stdin, or a folder")
+    p_fs_col.add_argument("dest")
+    p_fs_col.add_argument("--film", default=None, help="Keep only this film (DGS or film number)")
+    p_fs_col.add_argument("--frames", default=None, help="Frames you expect, e.g. 1200-1210; missing ones exit 1")
     p_fr_ged = fr_sub.add_parser("geneanet-diff", help="Safely diff a local Geneanet GEDCOM export against engine.sqlite")
     p_fr_ged.add_argument("gedcom_path")
     p_fr_ged.add_argument("--surname", default=None)
@@ -929,6 +947,45 @@ def _main(argv: Optional[List[str]] = None) -> int:
                                                       expected_sizes=sizes)
                     print(json.dumps(res))
                     if res["missing"] or res.get("size_mismatch"):
+                        return 1
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            return 0
+        if args.fr_cmd == "fsfilm":
+            from pathlib import Path as _Path
+            from .adapters.fr import arko, fsfilm
+            try:
+                if args.fsfilm_cmd == "list-js":
+                    js = fsfilm.film_list_js(args.dgs, arko.parse_view_ranges(args.frames))
+                    fsfilm.check_not_stopped()
+                    print(js)
+                elif args.fsfilm_cmd == "js":
+                    listing = json.loads(_Path(args.frames_json).read_text(encoding="utf-8"))
+                    if not isinstance(listing, dict) or not isinstance(listing.get("frames"), dict):
+                        raise ValueError(f"{args.frames_json} is not list-js output ({{dgs, frames: {{frame: id}}}})")
+                    frames = arko.parse_view_ranges(args.frames)
+                    js = fsfilm.downloader_js(listing["frames"], frames, args.prefix, delay_sec=args.delay)
+                    first = {int(k): v for k, v in listing["frames"].items()}[frames[0]]
+                    fsfilm.reserve_batch(len(frames), delay_sec=args.delay)
+                    print(f"Open this in the tab first: {fsfilm.image_url(first)}", file=sys.stderr)
+                    print(js)
+                elif args.fsfilm_cmd == "status-js":
+                    print(fsfilm.status_js())
+                elif args.fsfilm_cmd == "stop":
+                    fsfilm.stop(args.reason)
+                else:
+                    src = args.downloads
+                    if src != "-" and _Path(src).is_dir():
+                        listing = src
+                    else:
+                        listing = json.loads(sys.stdin.read() if src == "-" else _Path(src).read_text(encoding="utf-8"))
+                        if isinstance(listing, dict):
+                            listing = listing.get("downloads", [])
+                    wanted = arko.parse_view_ranges(args.frames) if args.frames else None
+                    res = fsfilm.collect_frames(listing, args.dest, film=args.film, frames=wanted)
+                    print(json.dumps(res))
+                    if res["missing"] or res["truncated"] or not res["copied"]:
                         return 1
             except ValueError as exc:
                 print(str(exc), file=sys.stderr)

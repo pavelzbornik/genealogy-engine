@@ -21,3 +21,6 @@ description: "FamilySearch synchronization. Use when linking FamilySearch IDs, c
    ```
 3. Before writing to FamilySearch, ensure the underlying archival record is already transcribed and linked in canonical `data/records/` and `data/events/` with `confidence: "doc"`.
 4. Always confirm external write operations with the user when outside an approved sync batch.
+
+## Reading register images
+FamilySearch microfilm frames can stand in for an archive portal that is blocked or offline. They are for reading only and never lead to tree edits on FamilySearch. For French registers, the steps, pacing and citation rules are in archives-fr (`fr fsfilm`).
