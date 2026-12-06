@@ -116,26 +116,70 @@ def test_batches_are_booked_in_the_shared_brake(tmp_path: Path, monkeypatch):
     from engine.adapters.fr import fsfilm
 
     monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    per_hour = brake.BROWSER_LIMITS["familysearch.org"][0]
+    pause = fsfilm.BATCH_PAUSE_SEC
+    assert (per_hour, pause) == (120, 120)
     now = 1_000_000.0
     fsfilm.reserve_batch(20, now=now)
     with pytest.raises(ValueError, match="pause"):
         fsfilm.reserve_batch(5, now=now + 10)
     t = now
-    for _ in range(fsfilm.MAX_FRAMES_PER_HOUR // 20 - 1):
-        t += fsfilm.BATCH_PAUSE_SEC
+    for _ in range(per_hour // 20 - 1):
+        t += pause
         fsfilm.reserve_batch(20, now=t)
     with pytest.raises(ValueError, match="hour"):
-        fsfilm.reserve_batch(1, now=t + fsfilm.BATCH_PAUSE_SEC)
+        fsfilm.reserve_batch(1, now=t + pause)
     # A slow batch keeps the next one out until it has finished, so only one worker runs.
     later = t + 3 * 3600
     fsfilm.reserve_batch(20, delay_sec=12.0, now=later)
     with pytest.raises(ValueError, match="pause"):
-        fsfilm.reserve_batch(1, now=later + fsfilm.BATCH_PAUSE_SEC + 1)
+        fsfilm.reserve_batch(1, now=later + pause + 1)
     fsfilm.reserve_batch(1, now=later + 20 * 12.0 + 31)
     with pytest.raises(SystemExit):
         fsfilm.stop("HTTP 429 at frame 1200")
-    with pytest.raises(ValueError, match="stopped"):
+    with pytest.raises(SystemExit) as exc:   # a stopped site exits 3, like fr arko js and brake book
         fsfilm.reserve_batch(1)
+    assert exc.value.code == 3
+
+
+def test_brake_book_and_fsfilm_share_one_familysearch_budget(tmp_path: Path, monkeypatch):
+    from engine.adapters.common import brake
+    from engine.adapters.fr import fsfilm
+
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    now = 1_000_000.0
+    # brake book first: what it books leaves less for fr fsfilm js.
+    brake.book_views("familysearch.org", 110, now=now)
+    with pytest.raises(ValueError, match="hour"):
+        fsfilm.reserve_batch(11, now=now + 60)
+    fsfilm.reserve_batch(10, now=now + 60)
+
+    # fr fsfilm js first: a booking on any FamilySearch host draws on the same budget and waits for the batch to end.
+    later = now + 3 * 3600
+    for i in range(5):
+        fsfilm.reserve_batch(20, delay_sec=12.0, now=later + i * 300)
+    last = later + 4 * 300
+    with pytest.raises(brake.BookingRefused, match="pause"):
+        brake.book_views("www.familysearch.org", 1, now=last + 200)   # the 20 x 12 s batch is still running
+    with pytest.raises(brake.BookingRefused, match="per hour"):
+        brake.book_views("sg30p0.familysearch.org", 21, now=last + 271)
+    brake.book_views("sg30p0.familysearch.org", 20, now=last + 271)
+
+
+def test_book_views_honours_a_batch_booked_by_an_older_fsfilm_copy(tmp_path: Path, monkeypatch):
+    from engine.adapters.common import brake
+
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    now = 1_000_000.0
+    (tmp_path / "familysearch.org.json").write_text(json.dumps({"fsfilm_frames": [now - 100] * 110,
+                                                                "fsfilm_next_batch": now + 200}))
+    with pytest.raises(brake.BookingRefused, match="pause"):
+        brake.book_views("familysearch.org", 1, now=now)
+    with pytest.raises(brake.BookingRefused, match="per hour"):
+        brake.book_views("familysearch.org", 11, now=now + 200)
+    brake.book_views("familysearch.org", 10, now=now + 200)
+    st = json.loads((tmp_path / "familysearch.org.json").read_text())
+    assert len(st["fsfilm_frames"]) == 120   # older fsfilm copies read only fsfilm_*, so they see this booking too
 
 
 def test_cli_prints_scripts_and_collects(tmp_path: Path, monkeypatch, capsys):
@@ -174,3 +218,45 @@ def test_cli_prints_scripts_and_collects(tmp_path: Path, monkeypatch, capsys):
     (dl / "u2").write_bytes(_jpeg(b"film 8728734, frame 01201")[:-4])
     assert main(["fr", "fsfilm", "collect", str(dl), str(tmp_path / "out2"), "--film", "8728734"]) == 1  # cut off
     assert json.loads(capsys.readouterr().out)["truncated"] == ["u2"]
+
+
+def test_a_script_never_reaches_familysearch_so_it_cannot_stop_the_browser_budget(tmp_path: Path, monkeypatch):
+    from engine.adapters.common import brake
+
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    with pytest.raises(SystemExit) as exc:   # banned before any request, so no 403 can record a stop
+        brake.wait_turn("https://www.familysearch.org/robots.txt")
+    assert exc.value.code == 3
+    assert not list(tmp_path.glob("*.json"))
+    brake.book_views("familysearch.org", 1)
+
+
+def test_fsfilm_js_exits_3_while_familysearch_is_stopped(tmp_path: Path, monkeypatch):
+    from engine.__main__ import main
+    from engine.adapters.common import brake
+
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    with pytest.raises(SystemExit):
+        brake.stop_site("www.familysearch.org", "test block")
+    listing = tmp_path / "frames.json"
+    listing.write_text(json.dumps({"dgs": "008728734", "frames": {"1200": "3:1:AAAA"}}))
+    with pytest.raises(SystemExit) as exc:
+        main(["fr", "fsfilm", "js", str(listing), "--frames", "1200", "--prefix", "theys"])
+    assert exc.value.code == 3
+
+
+def test_a_running_batch_in_another_state_folder_holds_the_next_one(tmp_path: Path, monkeypatch):
+    from engine.adapters.common import brake
+    from engine.adapters.fr import fsfilm
+
+    own, other = tmp_path / "own", tmp_path / "other"
+    own.mkdir(), other.mkdir()
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(other))
+    monkeypatch.setattr(brake, "_other_state_dirs", lambda: [])
+    now = 1_000_000.0
+    fsfilm.reserve_batch(20, delay_sec=12.0, now=now)   # a sandboxed session on the fallback folder
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(own))
+    monkeypatch.setattr(brake, "_other_state_dirs", lambda: [str(other)])
+    with pytest.raises(brake.BookingRefused, match="pause"):
+        brake.book_views("familysearch.org", 1, now=now + 200)
+    brake.book_views("familysearch.org", 1, now=now + 271)
