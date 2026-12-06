@@ -250,6 +250,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_ideas = sub.add_parser("ideas", help="Suggest highlights (fun facts) from the direct line to verify and write up")
     p_ideas.add_argument("--json", action="store_true", help="Print every suggestion as JSON")
 
+    p_brake = sub.add_parser("brake", help="Shared archive request brake: status, book browser views, stop or unblock a site")
+    p_brake.add_argument("brake_args", nargs=argparse.REMAINDER,
+                         help="status | book <site|url> <views> | stop <site|url> [reason] | unblock [site]")
+
     # fs-local bridge
     p_fs = sub.add_parser("fs-local", help="FamilySearch canonical local view and duplicate FS ID check")
     p_fs.add_argument("--duplicates-only", action="store_true", help="Print only duplicate FS IDs")
@@ -838,6 +842,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
             return 0
         return run_driver(args.md_cmd, args.base, args.ours, args.theirs, args.path)
 
+    if args.cmd == "brake":
+        from .adapters.common import brake as brake_mod
+        if not args.brake_args or args.brake_args[0] not in ("status", "book", "stop", "unblock"):
+            print("brake: give status, book <site|url> <views>, stop <site|url> [reason] or unblock [site]", file=sys.stderr)
+            return 2
+        return brake_mod.main(args.brake_args) or 0
     if args.cmd == "fr":
         from .adapters import fr as fr_mod
         if args.fr_cmd == "td":
