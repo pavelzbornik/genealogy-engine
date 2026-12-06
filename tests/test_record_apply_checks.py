@@ -163,7 +163,10 @@ def test_missing_address_reads_the_original_text(tmp_path):
     for i, orig in enumerate(["fille de jean grisolet habitans de Ruche hameau de cette paroisse",
                               "Jean Bataillon, propriétaire domicilié au lieu de la Loire à Chambost",
                               "Michel Bataillon, tisserand, résidant au bourg de Chambost",
-                              "cultivateur au lieu dit les Granges"]):
+                              "cultivateur au lieu dit les Granges",
+                              "domicilié au\nlieu de la Loire", "née au lieu du Chirat",
+                              "décédé au lieu des Granges", "demeurant au lieu de la Loire",
+                              "résidant au lieu du Loi", "habitans au lieu de Giriat"]):
         bundle = _baptism(f"rec_{i}", {"id": f"P{i}", "full_name": "Jean Roux", "sex": "M"},
                           transcription={"orig": orig})
         with pytest.raises(ValidationError) as exc:
