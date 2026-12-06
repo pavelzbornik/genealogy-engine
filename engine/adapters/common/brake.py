@@ -80,6 +80,8 @@ LIMITS = {                           # end of the host name: (request, image)
     "archives-isere.fr": (6.0, 6.0),   # AD38 Isère (Arkothèque): firewall "Attack detected" after ~150 scans in 20 min;
                                        # scans only through the browser (fr arko), budget in BROWSER_LIMITS
     "caids.geneabank.org": (10.0, 10.0),  # CGD Dauphiné indexes on GeneaBank: robots.txt Crawl-delay: 10
+    "familysearch.org": (4.0, 4.0),   # FamilySearch: browser only (BANNED below); one group so every host shares the
+                                      # budget in BROWSER_LIMITS (fr fsfilm, brake book)
 }
 # Downloads in a browser tab (agent preview browser, Playwright) do not pass through this module, so every session books
 # them first with book_views() / "brake.py book": one budget per portal for all sessions on the machine (one IP address).
@@ -87,6 +89,8 @@ BROWSER_PER_HOUR, BROWSER_BATCH_PAUSE = 120, 0   # default: views per rolling ho
 BROWSER_LIMITS = {   # end of the host name, also listed in LIMITS so subdomains share one group: (views/hour, pause s)
     "archives-isere.fr": (30, 600),   # AD38: blocked after ~150 views in 20 min (5 Dec 2026) from two sessions at once,
                                       # and the block still held over 8 h later
+    "familysearch.org": (120, 120),   # microfilm frames (fr fsfilm): no block seen yet; stay well below what a reader
+                                      # could page through
 }
 BANNED = {                            # end of the host name: (paths allowed to scripts, message for the rest)
     suffix: (re.compile(r"/actapublica/matrika/hledani"),
@@ -485,19 +489,26 @@ def browser_limits(host):
     return _browser_entry(host) or (BROWSER_PER_HOUR, BROWSER_BATCH_PAUSE)
 
 
+_VIEW_KEYS = ("browser_views", "arko_views", "fsfilm_frames")
+
+
 def _booked(st, now):
-    """(time of the last batch, views in the last hour) from one state file. Older fr arko copies append to arko_views,
-    which this module keeps equal to browser_views, so the longer list of last-hour views holds every booking."""
-    views = max(([x for x in st.get(k, []) if x > now - 3600] for k in ("browser_views", "arko_views")), key=len)
-    return max(st.get("browser_last_batch", 0), st.get("arko_last_batch", 0)), views
+    """(time of the last batch, views in the last hour, end of the running batch) from one state file. Older fr arko
+    and fr fsfilm copies append to arko_views and fsfilm_frames, which this module keeps equal to browser_views, so the
+    longest list of last-hour views holds every booking. fsfilm_next_batch is when an older fr fsfilm copy lets the
+    next batch start."""
+    views = max(([x for x in st.get(k, []) if x > now - 3600] for k in _VIEW_KEYS), key=len)
+    last = max(st.get("browser_last_batch", 0), st.get("arko_last_batch", 0))
+    return last, views, max(st.get("browser_busy_until", 0), st.get("fsfilm_next_batch", 0))
 
 
-def book_views(host, count, per_hour=None, batch_pause=None, now=None):
+def book_views(host, count, per_hour=None, batch_pause=None, now=None, batch_seconds=0):
     """Book `count` browser views on the portal in the shared state, for every session on the machine.
 
     Raises Stopped while the portal is stopped (in any state folder or older per-host file), BookingRefused within
-    `batch_pause` seconds of the previous batch or when the batch would pass `per_hour` views in the last hour (views
-    booked in every state folder count), and ValueError for a count outside 1..per_hour. Other folders are read without
+    `batch_pause` seconds of the previous batch, before a previous batch booked with `batch_seconds` (how long the batch
+    will take to download) has had time to finish, or when the batch would pass `per_hour` views in the last hour
+    (views booked in every state folder count), and ValueError for a count outside 1..per_hour. Other folders are read without
     their locks (see _mirror_stop), so two sessions on different folders booking at the same moment can both fit.
     Returns (views booked in the last hour including this batch, per_hour)."""
     group_name, _ = _site_group(host)
@@ -516,21 +527,25 @@ def book_views(host, count, per_hour=None, batch_pause=None, now=None):
         if stopped:
             _announce(group_name, stopped)
             raise Stopped(EXIT_CODE)
-        last, own = _booked(st, t)
+        last, own, busy = _booked(st, t)
         recent = list(own)
         for other in (_load(os.path.join(d, _state_file(group_name))) for d in _other_state_dirs()):
-            other_last, other_views = _booked(other, t)   # a session using another state folder (sandbox fallback)
-            last, recent = max(last, other_last), recent + other_views
+            other_last, other_views, other_busy = _booked(other, t)   # a session using another state folder (sandbox fallback)
+            last, recent, busy = max(last, other_last), recent + other_views, max(busy, other_busy)
         recent.sort()
-        if t - last < batch_pause:
-            raise BookingRefused(f"{group_name}: pause between batches; next batch from {_fmt_time(last + batch_pause)}")
+        next_at = max(last + batch_pause, busy)
+        if t < next_at:
+            raise BookingRefused(f"{group_name}: pause between batches; next batch from {_fmt_time(next_at)}")
         if len(recent) + count > per_hour:
             free_at = recent[len(recent) + count - per_hour - 1] + 3600
             raise BookingRefused(f"{group_name}: at most {per_hour} views per hour for all sessions; "
                                  f"{count} more views from {_fmt_time(free_at)}")
-        # arko_* mirror browser_* so older fr arko copies, which read only arko_*, see this booking too
-        st["browser_views"] = st["arko_views"] = own + [t] * count
+        # arko_* and fsfilm_* mirror browser_* so older fr arko and fr fsfilm copies, which read only their own keys,
+        # see this booking too
+        st["browser_views"] = st["arko_views"] = st["fsfilm_frames"] = own + [t] * count
         st["browser_last_batch"] = st["arko_last_batch"] = t
+        st["browser_busy_until"] = t + batch_seconds
+        st["fsfilm_next_batch"] = max(st["browser_busy_until"], t + batch_pause)
         _save(path, st)
     return len(recent) + count, per_hour
 

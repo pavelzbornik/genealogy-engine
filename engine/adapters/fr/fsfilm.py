@@ -26,9 +26,7 @@ HOST = "familysearch.org"            # brake group shared by every FamilySearch 
 IMAGE_ORIGIN = "https://sg30p0.familysearch.org"
 MIN_DELAY_SEC = 4.0
 MAX_BATCH = 20                       # the T3 preview browser keeps only its 20 most recent downloads
-MAX_FRAMES_PER_HOUR = 120            # no block seen yet; stay well below what a reader could page through
-BATCH_PAUSE_SEC = 120                # least pause between batches; a slow batch keeps the next one out until it ends
-BATCH_MARGIN_SEC = 30
+BATCH_MARGIN_SEC = 30                # a batch holds the next one out for its frames x delay plus this margin
 
 _ARK_RE = re.compile(r"(3:1:[A-Z0-9-]+)")
 _COM_RE = re.compile(rb"film\s+(\d+),\s*frame\s+(\d+)", re.I)
@@ -143,35 +141,20 @@ def check_not_stopped(now: Optional[float] = None) -> None:
 
 
 def reserve_batch(count: int, delay_sec: float = MIN_DELAY_SEC, now: Optional[float] = None) -> None:
-    """Book `count` frames in the machine-wide brake state, or raise ValueError.
+    """Book `count` frames in the machine-wide FamilySearch budget, shared with `brake book`.
 
-    Refuses while FamilySearch is stopped, before the previous batch has had time to finish
-    (at least BATCH_PAUSE_SEC), and when the batch would pass MAX_FRAMES_PER_HOUR in the last
-    hour, for all threads together.
+    The budget is brake.BROWSER_LIMITS["familysearch.org"]. Raises brake.Stopped (exit 3) while
+    FamilySearch is stopped, and ValueError before the previous batch has had time to finish
+    (frames x delay + BATCH_MARGIN_SEC, and at least the budget's pause) or when the batch would
+    pass the hourly limit, for all threads together.
     """
     from ..common import brake
 
-    group, _ = brake._site_group(HOST)
-    path = brake._state_path(group)
-    t = time.time() if now is None else now
-    with brake._FileLock(path + ".lock"):
-        st = brake._load(path)
-        stopped = _stopped(st, group, t)
-        if stopped:
-            raise ValueError(f"{group} is stopped until {brake._fmt_time(stopped['stop'])} ({stopped.get('duvod', '')}); "
-                             "do other work and tell the user")
-        next_at = st.get("fsfilm_next_batch", 0)
-        if t < next_at:
-            raise ValueError(f"{group}: pause between batches; next batch from {brake._fmt_time(next_at)}")
-        recent = [x for x in st.get("fsfilm_frames", []) if x > t - 3600]
-        if len(recent) + count > MAX_FRAMES_PER_HOUR:
-            free_at = sorted(recent)[len(recent) + count - MAX_FRAMES_PER_HOUR - 1] + 3600
-            raise ValueError(f"{group}: at most {MAX_FRAMES_PER_HOUR} frames per hour; "
-                             f"{count} more frames from {brake._fmt_time(free_at)}")
-        st["fsfilm_frames"] = recent + [t] * count
-        duration = count * max(delay_sec, MIN_DELAY_SEC) + BATCH_MARGIN_SEC
-        st["fsfilm_next_batch"] = t + max(BATCH_PAUSE_SEC, duration)
-        brake._save(path, st)
+    duration = count * max(delay_sec, MIN_DELAY_SEC) + BATCH_MARGIN_SEC
+    try:
+        brake.book_views(HOST, count, now=now, batch_seconds=duration)
+    except brake.BookingRefused as e:
+        raise ValueError(str(e)) from None
 
 
 def stop(reason: str) -> None:
