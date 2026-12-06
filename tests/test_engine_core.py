@@ -240,7 +240,62 @@ def test_record_apply_relocates_existing_event_copies(tmp_path, already_removed)
         assert con.execute("SELECT COUNT(*) FROM event_evidence WHERE event_id='ev_birth'").fetchone()[0] == 1
 
 
-@pytest.mark.parametrize("incomplete", ["evidence", "participants", "record", "mixed", "kind", "citation"])
+def test_record_apply_relocation_accepts_stored_record_without_extraction_state(tmp_path):
+    from engine.core.storage import read_json
+
+    store = _make_workspace(tmp_path)
+    store.upsert_sharded_dict(store.person_shard_path("P1"),
+                              {"P1": {"id": "P1", "given_name": "Jan", "surname": "Novák", "sex": "M"}})
+    record = {"id": "rec_birth", "volume_id": "vol_lhota_1", "kind": "birth",
+              "date": "1830-05-01", "title": "Jan’s birth"}
+    event = {"id": "ev_birth", "kind": "birth", "date": "1830-05-01", "place_id": "pl_lhota",
+             "participants": [{"person_id": "P1", "role": "principal"}]}
+    bundle = {"record": record, "events": [event]}
+    apply_record_bundle(store.root, bundle)
+    # A record written by hand or by another tool may lack extraction_state; submitting it verbatim is unchanged.
+    rec_path = store.record_shard_path("vol_lhota_1")
+    stored = read_json(rec_path)["rec_birth"]
+    del stored["extraction_state"]
+    store.upsert_sharded_dict(rec_path, {"rec_birth": stored})
+    old_shard = store.event_shard_path({"volume_id": "vol_other_9"})
+    current = read_json(store.event_shard_path({"volume_id": "vol_lhota_1"}))["ev_birth"]
+    store.upsert_sharded_dict(old_shard, {"ev_birth": current})
+    sync_db(store.root)
+
+    apply_record_bundle(store.root, bundle, relocate_events=True)
+
+    assert "ev_birth" not in read_json(old_shard)
+
+
+@pytest.mark.parametrize("differing", ["vol_aaa", "vol_zzz"])
+def test_record_apply_relocation_reports_every_removed_copy_that_differs(tmp_path, differing):
+    from engine.core.storage import read_json
+
+    store = _make_workspace(tmp_path)
+    store.upsert_sharded_dict(store.person_shard_path("P1"),
+                              {"P1": {"id": "P1", "given_name": "Jan", "surname": "Novák", "sex": "M"}})
+    record = {"id": "rec_birth", "volume_id": "vol_lhota_1", "kind": "birth",
+              "date": "1830-05-01", "title": "Jan’s birth"}
+    event = {"id": "ev_birth", "kind": "birth", "date": "1830-05-01", "place_id": "pl_lhota",
+             "participants": [{"person_id": "P1", "role": "principal"}]}
+    bundle = {"record": record, "events": [event]}
+    apply_record_bundle(store.root, bundle)
+    current = read_json(store.event_shard_path({"volume_id": "vol_lhota_1"}))["ev_birth"]
+    # Two copies elsewhere, one identical and one with a different place; which one a single
+    # lookup would see depends on file order, so both placements must be reported the same way.
+    for vol in ("vol_aaa", "vol_zzz"):
+        copy = dict(current, place_id="pl_brno") if vol == differing else dict(current)
+        store.upsert_sharded_dict(store.event_shard_path({"volume_id": vol}), {"ev_birth": copy})
+    sync_db(store.root)
+
+    res = apply_record_bundle(store.root, bundle, relocate_events=True)
+
+    assert res["replaced_events"] == [
+        {"id": "ev_birth", "changed": ["place_id"], "file": f"data/events/by-volume/{differing}.json"}]
+    assert any(differing in w and "place_id" in w for w in res["warnings"])
+
+
+@pytest.mark.parametrize("incomplete",["evidence", "participants", "record", "mixed", "kind", "citation", "duplicate"])
 def test_record_apply_relocation_refuses_incomplete_bundle(tmp_path, incomplete):
     from engine.core.storage import read_json
 
@@ -269,6 +324,8 @@ def test_record_apply_relocation_refuses_incomplete_bundle(tmp_path, incomplete)
         old_event["kind"] = "baptism"
     elif incomplete == "citation":
         event["evidence"] = [{"record_id": None, "confidence": "mh"}]
+    elif incomplete == "duplicate":
+        bundle["events"] = [event, dict(event)]
     store.upsert_sharded_dict(old_shard, {"ev_birth": old_event})
 
     with pytest.raises(ValidationError, match="Relocation"):

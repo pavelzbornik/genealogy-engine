@@ -501,7 +501,9 @@ def _plan_event_relocation(store, record, events_by_shard):
     """Validate the replacement events before any canonical files are written."""
     record_id = record["id"]
     record_path = store.record_shard_path(record["volume_id"])
-    if read_json(record_path, {}).get(record_id) != record:
+    stored = read_json(record_path, {}).get(record_id)
+    # record apply gives a record without extraction_state "complete"; compare the stored one the same way.
+    if stored is None or dict(stored, extraction_state=stored.get("extraction_state", "complete")) != record:
         raise ValidationError([{
             "code": "relocation_record_changed",
             "message": f"Relocation requires the unchanged stored record '{record_id}'.",
@@ -572,13 +574,15 @@ def apply_record_bundle(
         vol_id = rec["volume_id"]
         rec_id = rec["id"]
 
-        # An event id already stored is replaced whole, so report what changed.
-        stored_events: Dict[str, Dict[str, Any]] = {}
+        # An event id already stored is replaced whole, so report what changed. Relocation removes every
+        # copy, so it reports each one that differs, with its file.
+        stored_events: Dict[str, List[Tuple[str, Dict[str, Any]]]] = {}
         bundle_ids = {e.get("id") for e in bundle.get("events") or []}
-        for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
+        for path in sorted(glob.glob(os.path.join(store.data_dir, "events", "*", "*.json"))):
             for eid, old_ev in (read_json(path, {}) or {}).items():
                 if eid in bundle_ids:
-                    stored_events[eid] = old_ev
+                    rel = os.path.relpath(path, store.root).replace("\\", "/")
+                    stored_events.setdefault(eid, []).append((rel, old_ev))
         replaced: List[Dict[str, Any]] = []
         ev_by_shard: Dict[str, Dict[str, Any]] = {}
         for raw_ev in bundle.get("events") or []:
@@ -587,11 +591,11 @@ def apply_record_bundle(
             if not ev.get("evidence"):
                 ev["evidence"] = [{"record_id": rec_id, "confidence": "doc", "note": ""}]
             ev.setdefault("status", "accepted")
-            old_ev = stored_events.get(ev["id"])
-            if old_ev is not None:
+            stored_copies = stored_events.get(ev["id"], [])
+            for rel, old_ev in stored_copies if relocate_events else stored_copies[-1:]:
                 changed = sorted(k for k in set(old_ev) | set(ev) if old_ev.get(k) != ev.get(k))
                 if changed:
-                    replaced.append({"id": ev["id"], "changed": changed})
+                    replaced.append({"id": ev["id"], "changed": changed, **({"file": rel} if relocate_events else {})})
             ep = store.event_shard_path(ev, {rec_id: vol_id})
             ev_by_shard.setdefault(ep, {})[ev["id"]] = ev
         copies = _plan_event_relocation(store, rec, ev_by_shard) if relocate_events else []
@@ -689,7 +693,7 @@ def apply_record_bundle(
             con.close()
 
         warnings = extraction_warnings(bundle, rec, ont)
-        warnings += [f"Replaced existing event {r['id']}; changed: {', '.join(r['changed'])}. Check that the bundle "
+        warnings += [f"Replaced existing event {r['id']}{' in ' + r['file'] if r.get('file') else ''}; changed: {', '.join(r['changed'])}. Check that the bundle "
                     "kept what the stored event had (to change one event, use person correct-event or "
                     "person add-participant)." for r in replaced]
         return {
