@@ -29,13 +29,17 @@ def unextracted_roles(text: str, roles_present: Iterable[str], ont: Ontology) ->
     return missing
 
 
-def address_mention(text: str, ont: Ontology) -> Optional[str]:
-    """The first house, street or hamlet mention in `text` with up to 40 following characters, or None."""
-    m = re.search("|".join(ont.address_patterns()), text or "", re.I)
-    if not m:
-        return None
-    tail = re.match(r"[^.,;:()\n]{0,40}", text[m.end():]).group(0)
-    return (m.group(0) + tail).strip()
+def address_mention(text: str, ont: Ontology, orig: str = "") -> Optional[str]:
+    """The first house, street or hamlet mention with up to 40 following characters, or None.
+
+    `text` (summary, translation) is matched against every adapter's patterns, `orig` only against those
+    tuned for original register text."""
+    for source, pats in ((text, ont.address_patterns()), (orig, ont.address_patterns(orig=True))):
+        m = re.search("|".join(pats), source or "", re.I) if pats else None
+        if m:
+            tail = re.match(r"[^.,;:()\n]{0,40}", source[m.end():]).group(0)
+            return (m.group(0) + tail).strip()
+    return None
 
 
 def named_addresses(text: str, addresses: Iterable[Tuple[str, str, Iterable[str]]]) -> List[Tuple[str, str]]:

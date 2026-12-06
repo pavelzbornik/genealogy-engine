@@ -175,8 +175,19 @@ def test_missing_address_ignores_the_town_hall_and_instead_of(tmp_path):
     bundle = _baptism("rec_1", {"id": "P1", "full_name": "Jean Roux", "sex": "M"},
                       transcription={"orig": "N° 14. Sont comparus en la maison commune, au lieu de signer ils ont "
                                              "fait leur marque, habitant du lieu de Goncelin, domiciliés au "
-                                             "Bourg-d’Oisans"})
+                                             "Bourg-d’Oisans. Il faut lire Marguerite au lieu de Marie, et le "
+                                             "treize au lieu du douze mars"})
     apply_record_bundle(root, bundle)
+
+
+def test_address_patterns_scan_the_original_text_only_for_tuned_adapters():
+    from engine.core.extraction import address_mention
+    from engine.core.ontology import load_ontology
+    ont = load_ontology(("cz", "it", "fr"))
+    # Czech and Italian patterns were written for summaries and translations, not for the original.
+    assert address_mention("", ont, orig="zápis No 3; per via di matrimonio") is None
+    assert address_mention("Narozen v čp. 81", ont) == "čp. 81"
+    assert address_mention("", ont, orig="habitant au hameau de Ruche") == "hameau de Ruche"
 
 
 def test_record_apply_warns_when_the_text_names_a_registered_address_left_unlinked(tmp_path):

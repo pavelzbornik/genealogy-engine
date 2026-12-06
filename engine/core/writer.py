@@ -165,7 +165,9 @@ def _detect_unresolved_address(bundle: Dict[str, Any], ont: Ontology, places: Di
     if any(e.get("address_id") or e.get("address_unresolved") for e in events):
         return []
     # Quote the mention with the words after it ("hameau de Ruche", "čp. 81"), up to punctuation.
-    mention = address_mention(_record_text(bundle.get("record") or {}), ont)
+    rec = bundle.get("record") or {}
+    tr = rec.get("transcription") or {}
+    mention = address_mention(f"{rec.get('summary') or ''}\n{tr.get('translation') or ''}", ont, tr.get("orig") or "")
     if not mention:
         return []
     return [
@@ -711,7 +713,8 @@ def apply_record_bundle(
             con.close()
 
         warnings = extraction_warnings(bundle, rec, ont)
-        warnings += address_warnings(bundle, rec, read_json(store.addresses_path(), {}))
+        if (read_json(store.volumes_path(), {}).get(rec.get("volume_id")) or {}).get("portal") != "family":
+            warnings += address_warnings(bundle, rec, read_json(store.addresses_path(), {}))
         warnings += [f"Replaced existing event {r['id']}{' in ' + r['file'] if r.get('file') else ''}; changed: {', '.join(r['changed'])}. Check that the bundle "
                     "kept what the stored event had (to change one event, use person correct-event or "
                     "person add-participant)." for r in replaced]

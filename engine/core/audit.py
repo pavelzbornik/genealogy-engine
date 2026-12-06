@@ -924,8 +924,9 @@ def check_extraction(con) -> List[AuditFinding]:
             aliases = (json.loads(ex_json or "{}") or {}).get("aliases") or []
             addresses_by_place[str(place)].append((str(aid), label or "", aliases))
     findings: List[AuditFinding] = []
-    for rid, orig, translation in con.execute(
-        "SELECT r.id, r.orig_text, r.translation_text FROM records r LEFT JOIN volumes v ON v.id = r.volume_id "
+    for rid, orig, translation, summary in con.execute(
+        "SELECT r.id, r.orig_text, r.translation_text, r.summary FROM records r "
+        "LEFT JOIN volumes v ON v.id = r.volume_id "
         "WHERE COALESCE(NULLIF(r.extraction_state, ''), 'complete') = 'complete' AND r.kind <> 'index' "
         "AND COALESCE(v.portal, '') <> 'family' ORDER BY r.id"
     ):
@@ -947,7 +948,7 @@ def check_extraction(con) -> List[AuditFinding]:
             continue
         linked = {addr for _, addr, _ in evs if addr}
         if not linked and not any(why for _, _, why in evs):
-            mention = address_mention(text, ont)
+            mention = address_mention(f"{summary or ''}\n{translation or ''}", ont, orig or "")
             if mention:
                 findings.append(AuditFinding(
                     "extraction", "warning", "address_not_recorded",
@@ -958,7 +959,7 @@ def check_extraction(con) -> List[AuditFinding]:
                 ))
         candidates = [a for place in {p for p, _, _ in evs if p} for a in addresses_by_place.get(str(place), [])
                       if a[0] not in linked]
-        for aid, name in named_addresses(text, candidates):
+        for aid, name in named_addresses(f"{summary or ''}\n{text}", candidates):
             findings.append(AuditFinding(
                 "extraction", "warning", "address_not_linked",
                 f"Record {rid} names the registered address {aid} ('{name}'), but none of its events links it. "

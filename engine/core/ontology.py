@@ -30,11 +30,14 @@ class Ontology:
     def confidence_better(self, a: str, b: str) -> bool:
         return self.confidence_rank.get(a, 99) < self.confidence_rank.get(b, 99)
 
-    def address_patterns(self) -> List[str]:
+    def address_patterns(self, orig: bool = False) -> List[str]:
+        """Patterns for house, street and hamlet mentions. With `orig`, only those of adapters whose patterns
+        were checked against original register text (`address_patterns_in_orig`)."""
         pats: List[str] = []
         for ad in self.adapters.values():
-            pats.extend(ad.get("address_patterns", []))
-        if not pats:
+            if not orig or ad.get("address_patterns_in_orig"):
+                pats.extend(ad.get("address_patterns", []))
+        if not pats and not orig:
             pats = [r"čp\.", r"Nr\.", r"n°\s*\d", r"No\s*\d"]
         return pats
 
