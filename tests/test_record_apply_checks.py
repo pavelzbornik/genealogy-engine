@@ -157,6 +157,43 @@ def test_missing_address_message_quotes_the_mention(tmp_path):
     assert "čp." not in msg
 
 
+def test_missing_address_reads_the_original_text(tmp_path):
+    # French acts keep the text in `orig` with no translation, so the hamlet is only there.
+    root = _workspace(tmp_path)
+    for i, orig in enumerate(["fille de jean grisolet habitans de Ruche hameau de cette paroisse",
+                              "Jean Bataillon, propriétaire domicilié au lieu de la Loire à Chambost",
+                              "Michel Bataillon, tisserand, résidant au bourg de Chambost"]):
+        bundle = _baptism(f"rec_{i}", {"id": f"P{i}", "full_name": "Jean Roux", "sex": "M"},
+                          transcription={"orig": orig})
+        with pytest.raises(ValidationError) as exc:
+            apply_record_bundle(root, bundle)
+        assert "missing_address_id" in [e["code"] for e in exc.value.errors], orig
+
+
+def test_missing_address_ignores_the_town_hall_and_instead_of(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _baptism("rec_1", {"id": "P1", "full_name": "Jean Roux", "sex": "M"},
+                      transcription={"orig": "N° 14. Sont comparus en la maison commune, au lieu de signer ils ont "
+                                             "fait leur marque, habitant du lieu de Goncelin, domiciliés au "
+                                             "Bourg-d’Oisans"})
+    apply_record_bundle(root, bundle)
+
+
+def test_record_apply_warns_when_the_text_names_a_registered_address_left_unlinked(tmp_path):
+    root = _workspace(tmp_path)
+    upsert_registry(root, "addresses", "addr_x_ruche", {"place_id": "pl_x", "kind": "hamlet", "label": "Ruche",
+                                                         "aliases": ["Ruchet"], "lat": 45.3, "lon": 5.9})
+    bundle = _baptism("rec_1", {"id": "P1", "full_name": "Jean Roux", "sex": "M"},
+                      transcription={"orig": "fils de Pierre Roux habitant au Ruchet, hameau de cette paroisse"})
+    bundle["events"][0]["address_unresolved"] = "Lieu non identifié."
+    res = apply_record_bundle(root, bundle)
+    assert any("addr_x_ruche" in w and "Ruchet" in w for w in res["warnings"]), res["warnings"]
+    bundle["new_persons"] = []
+    bundle["events"][0]["address_id"] = "addr_x_ruche"
+    res = apply_record_bundle(root, bundle)
+    assert not any("addr_x_ruche" in w for w in res["warnings"])
+
+
 def test_record_apply_reserves_legacy_ids_and_new_ids_for_slugs(tmp_path):
     root = _workspace(tmp_path)
     store = CanonicalStore(root)

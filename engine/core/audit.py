@@ -11,8 +11,12 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .calendars import fold_ascii
 from .ideas import in_lineage
+from .reasoner import _haversine_km
 from .layout import find_media, folder_name, media_heads
 
+
+# A hamlet or house further than this from its commune's point is likely geocoded to the wrong place.
+ADDRESS_MAX_KM_FROM_PLACE = 10.0
 
 AUDIT_SECTIONS = ("graph", "duplicates", "godparents", "references", "media", "research", "content", "links",
                   "extraction")
@@ -438,6 +442,26 @@ def check_references_and_media(
                     [event, place],
                 )
             )
+        if _table_exists(con, "addresses"):
+            for aid, a_lat, a_lon, p_lat, p_lon in con.execute(
+                "SELECT a.id, a.lat, a.lon, p.lat, p.lon FROM addresses a LEFT JOIN places p ON p.id=a.place_id "
+                "ORDER BY a.id"
+            ):
+                if a_lat is None or a_lon is None:
+                    findings.append(AuditFinding(
+                        "references", "warning", "address_without_coordinates",
+                        f"Address {aid} has no coordinates, so it is missing from the maps. Add lat/lon from "
+                        "IGN Géoplateforme, the cadastre or OSM with `registry upsert addresses`.",
+                        [aid],
+                    ))
+                elif p_lat is not None and p_lon is not None:
+                    km = _haversine_km(a_lat, a_lon, p_lat, p_lon)
+                    if km > ADDRESS_MAX_KM_FROM_PLACE:
+                        findings.append(AuditFinding(
+                            "references", "warning", "address_far_from_place",
+                            f"Address {aid} is {km:.0f} km from its place; check its coordinates and place_id.",
+                            [aid],
+                        ))
         for event, address in con.execute(
             "SELECT e.id, e.address_id FROM events e WHERE e.address_id IS NOT NULL "
             "AND e.address_id <> '' AND NOT EXISTS (SELECT 1 FROM event_evidence v "
@@ -878,8 +902,8 @@ def _extract_internal_links(text: str) -> List[str]:
 
 
 def check_extraction(con) -> List[AuditFinding]:
-    """Records marked complete whose text names a godparent, witness or officiant that no event of theirs has."""
-    from .extraction import unextracted_roles
+    """Records marked complete whose text names a participant role or an address that no event of theirs has."""
+    from .extraction import address_mention, named_addresses, unextracted_roles
     from .ontology import load_ontology
 
     ont = load_ontology(_project_json(con).get("adapters") or ("cz", "fr"))
@@ -888,6 +912,17 @@ def check_extraction(con) -> List[AuditFinding]:
         "SELECT ee.record_id, ep.role FROM event_evidence ee JOIN event_participants ep ON ep.event_id = ee.event_id"
     ):
         roles_by_record[str(rid)].add(str(role))
+    events_by_record: Dict[str, List[Tuple[Any, Any, Any]]] = defaultdict(list)
+    for rid, place, addr, why in con.execute(
+        "SELECT ee.record_id, e.place_id, e.address_id, e.address_unresolved FROM event_evidence ee "
+        "JOIN events e ON e.id = ee.event_id"
+    ):
+        events_by_record[str(rid)].append((place, addr, why))
+    addresses_by_place: Dict[str, List[Tuple[str, str, List[str]]]] = defaultdict(list)
+    if _table_exists(con, "addresses"):
+        for aid, place, label, ex_json in con.execute("SELECT id, place_id, label, extra_json FROM addresses"):
+            aliases = (json.loads(ex_json or "{}") or {}).get("aliases") or []
+            addresses_by_place[str(place)].append((str(aid), label or "", aliases))
     findings: List[AuditFinding] = []
     for rid, orig, translation in con.execute(
         "SELECT r.id, r.orig_text, r.translation_text FROM records r LEFT JOIN volumes v ON v.id = r.volume_id "
@@ -907,6 +942,29 @@ def check_extraction(con) -> List[AuditFinding]:
                     [str(rid), role],
                 )
             )
+        evs = events_by_record.get(str(rid), [])
+        if not evs:
+            continue
+        linked = {addr for _, addr, _ in evs if addr}
+        if not linked and not any(why for _, _, why in evs):
+            mention = address_mention(text, ont)
+            if mention:
+                findings.append(AuditFinding(
+                    "extraction", "warning", "address_not_recorded",
+                    f"Record {rid} is marked complete, but its text names an address ('{mention}') and none of its "
+                    "events has an address_id or an address_unresolved reason. Register it with `registry upsert "
+                    "addresses` and set address_id on the event.",
+                    [str(rid)],
+                ))
+        candidates = [a for place in {p for p, _, _ in evs if p} for a in addresses_by_place.get(str(place), [])
+                      if a[0] not in linked]
+        for aid, name in named_addresses(text, candidates):
+            findings.append(AuditFinding(
+                "extraction", "warning", "address_not_linked",
+                f"Record {rid} names the registered address {aid} ('{name}'), but none of its events links it. "
+                "Set address_id on the event that took place there.",
+                [str(rid), aid],
+            ))
     return findings
 
 

@@ -13,6 +13,8 @@
     "witness": ["\\btemoins?\\b", "\\ben presence (?:de|du|des)\\b"],
     "officiant": ["\\bcure\\b", "\\bvicaire\\b", "\\bmaire\\b", "\\bofficier (?:public )?de l.etat civil\\b"]
   },
-  "address_patterns": ["n°\\s*\\d", "rue\\s+", "hameau\\s+", "lieu-dit\\s+"],
+  "address_patterns": ["\\brue\\s+", "\\bhameau\\s+", "lieu-dit\\s+",
+    "\\bau lieu (?:du|des|de la|de l['’]|dit)\\s*", "\\bau lieu de (?-i:[A-ZÀ-Ý])", "\\bau bourg\\b(?!-)",
+    "\\bquartier (?:de|du|des|d['’])", "\\bdomaine (?:de|du|des|d['’])"],
   "jurisdiction_kinds": ["commune", "parish", "departement", "canton"]
 }
