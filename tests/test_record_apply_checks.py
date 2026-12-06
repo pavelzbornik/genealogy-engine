@@ -1,0 +1,201 @@
+"""record apply: id rules, slugs for new persons and profile URLs, and renaming a person id."""
+from __future__ import annotations
+
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.__main__ import main
+from engine.core.db import default_db_path
+from engine.core.edits import upsert_registry
+from engine.core.scaffold import init_workspace
+from engine.core.storage import CanonicalStore, read_json
+from engine.core.writer import ValidationError, apply_record_bundle
+
+
+def _workspace(tmp_path):
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="ws", name="WS", locale="fr", root_name="Jean Dupont",
+                   root_sex="M", root_birth_year=1890)
+    root = str(ws)
+    upsert_registry(root, "volumes", "vol_x", {"archive": "AD38", "portal": "iiif", "title": "X", "url": ""})
+    upsert_registry(root, "places", "pl_x", {"name": "X", "country": "FR", "jurisdictions": []})
+    return root
+
+
+def _baptism(rec_id, person, year="1772", **record):
+    rec = {"id": rec_id, "volume_id": "vol_x", "kind": "baptism", "date": f"{year}-03-02",
+           "title": "Baptême", "summary": "Baptême.", "transcription": {"orig": "Le deux mars"}}
+    rec.update(record)
+    return {
+        "record": rec,
+        "new_persons": [person],
+        "events": [{"id": f"ev_{rec_id}", "kind": "baptism", "date": f"{year}-03-02", "place_id": "pl_x",
+                    "participants": [{"person_id": person["id"], "role": "principal"}]}],
+    }
+
+
+def _computed(root, pid):
+    con = sqlite3.connect(default_db_path(root))
+    con.row_factory = sqlite3.Row
+    try:
+        return dict(con.execute("SELECT * FROM person_computed WHERE person_id=?", (pid,)).fetchone())
+    finally:
+        con.close()
+
+
+def _person(root, pid):
+    return read_json(CanonicalStore(root).person_shard_path(pid), {}).get(pid)
+
+
+def test_record_apply_rejects_non_ascii_ids(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _baptism("rec_é", {"id": "ad38_françois_bourne_1772", "full_name": "François Bourne", "sex": "M"})
+    bundle["events"][0]["id"] = "ev_baptême"
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, bundle)
+    bad = {e["message"].split("'")[1] for e in exc.value.errors if e["code"] == "invalid_id"}
+    assert bad == {"ad38_françois_bourne_1772", "rec_é", "ev_baptême"}
+    assert "ad38_francois_bourne_1772" in str(exc.value)
+
+
+def test_record_apply_gives_new_persons_a_readable_unique_slug(tmp_path):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _baptism("rec_1", {"id": "ad38_bourne_1", "full_name": "François Bourne", "sex": "M"}))
+    apply_record_bundle(root, _baptism("rec_2", {"id": "ad38_bourne_2", "full_name": "François Bourne", "sex": "M"},
+                                       year="1772"), allow_homonym=True)
+    apply_record_bundle(root, _baptism("rec_3", {"id": "ad38_bourne_3", "given_name": "Anne", "surname": "Bourne",
+                                                 "sex": "F", "slug": "anne-b"}))
+    assert _person(root, "ad38_bourne_1")["slug"] == "francois-bourne-1772"
+    assert _person(root, "ad38_bourne_2")["slug"] == "francois-bourne-1772-2"
+    # A slug the bundle gives is kept.
+    assert _person(root, "ad38_bourne_3")["slug"] == "anne-b"
+
+
+def test_record_apply_rejects_a_slug_already_taken(tmp_path):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _baptism("rec_1", {"id": "P1", "full_name": "Anne Bourne", "sex": "F", "slug": "anne"}))
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, _baptism("rec_2", {"id": "P2", "full_name": "Marie Roux", "sex": "F",
+                                                     "slug": "anne"}))
+    assert [e["code"] for e in exc.value.errors] == ["duplicate_slug"]
+
+
+def test_profile_url_falls_back_to_the_id_like_the_web(tmp_path):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _baptism("rec_1", {"id": "P1", "full_name": "", "sex": "F"}))
+    # No name, so no slug: the URL uses the id, as the web's personUrl does.
+    assert _person(root, "P1").get("slug") is None
+    assert _computed(root, "P1")["profile_url"] == "/parent/P1/"
+
+
+def test_person_rename_id_moves_every_reference(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    old, new = "ad38_françois_bourne_1772", "ad38_francois_bourne_1772"
+    store = CanonicalStore(root)
+    # Written by hand: record apply now refuses this id.
+    store.upsert_sharded_dict(store.person_shard_path(old), {old: {"id": old, "full_name": "François Bourne",
+                                                                    "sex": "M", "slug": "francois-bourne"}})
+    apply_record_bundle(root, {
+        "record": {"id": "rec_m", "volume_id": "vol_x", "kind": "marriage", "date": "1800-01-02",
+                   "title": "Mariage", "summary": "Mariage.", "transcription": {"orig": "Le deux janvier"}},
+        "new_persons": [{"id": "P_bride", "full_name": "Anne Roux", "sex": "F"}],
+        "events": [{"id": "ev_m", "kind": "marriage", "date": "1800-01-02", "place_id": "pl_x",
+                    "participants": [{"person_id": old, "role": "groom"}, {"person_id": "P_bride", "role": "bride"}]}],
+        "relationships": [{"id": "rel_m", "kind": "couple", "from_person_id": old, "to_person_id": "P_bride",
+                           "role": "spouse"}],
+    })
+    assert main(["--root", root, "person", "rename-id", old, new]) == 0
+    capsys.readouterr()
+    assert _person(root, old) is None
+    moved = _person(root, new)
+    assert moved["id"] == new and moved["slug"] == "francois-bourne" and moved["full_name"] == "François Bourne"
+    assert moved["legacy_ids"] == [old]
+    con = sqlite3.connect(default_db_path(root))
+    try:
+        assert con.execute("SELECT person_id FROM event_participants WHERE event_id='ev_m' AND role='groom'"
+                           ).fetchone() == (new,)
+        assert con.execute("SELECT from_person_id FROM relationships WHERE id='rel_m'").fetchone() == (new,)
+    finally:
+        con.close()
+
+
+def test_person_rename_id_refuses_bad_or_taken_ids(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _baptism("rec_1", {"id": "P1", "full_name": "Anne Bourne", "sex": "F"}))
+    assert main(["--root", root, "person", "rename-id", "P1", "P_é"]) == 2
+    assert "ASCII" in capsys.readouterr().err
+    assert main(["--root", root, "person", "rename-id", "P1", "I1"]) == 2
+    assert "already exists" in capsys.readouterr().err
+    assert main(["--root", root, "person", "rename-id", "nobody", "P9"]) == 2
+    assert "Unknown person" in capsys.readouterr().err
+
+
+def test_record_apply_warns_when_the_text_names_an_officiant_or_godparent_not_extracted(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _baptism("rec_1", {"id": "P1", "full_name": "Jean Roux", "sex": "M"},
+                      transcription={"orig": "Baptisé Jean, parrain Pierre Bard, Guerraz vicaire"})
+    res = apply_record_bundle(root, bundle)
+    assert sorted(w.split("'")[1] for w in res["warnings"]) == ["parrain", "vicaire"]
+    assert any("officiant" in w for w in res["warnings"])
+
+
+def test_missing_address_message_quotes_the_mention(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _baptism("rec_1", {"id": "P1", "full_name": "Jean Roux", "sex": "M"},
+                      summary="Baptême de Jean, né au hameau de Ruche.")
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, bundle)
+    msg = next(e["message"] for e in exc.value.errors if e["code"] == "missing_address_id")
+    assert "hameau de Ruche" in msg
+    assert "čp." not in msg
+
+
+def test_record_apply_reserves_legacy_ids_and_new_ids_for_slugs(tmp_path):
+    root = _workspace(tmp_path)
+    store = CanonicalStore(root)
+    store.upsert_sharded_dict(store.person_shard_path("OLD"), {"OLD": {
+        "id": "OLD", "full_name": "Old", "legacy_ids": ["francois-bourne-1772"]}})
+    apply_record_bundle(root, _baptism("rec_1", {"id": "P1", "full_name": "François Bourne", "sex": "M"}))
+    # The merged-away slug still opens OLD on the web, so the new person gets another one.
+    assert _person(root, "P1")["slug"] == "francois-bourne-1772-2"
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, _baptism("rec_2", {"id": "P2", "full_name": "X", "sex": "M",
+                                                     "slug": "francois-bourne-1772"}))
+    assert [e["code"] for e in exc.value.errors] == ["duplicate_slug"]
+    bundle = _baptism("rec_3", {"id": "P3", "full_name": "Y", "sex": "M", "slug": "P4"})
+    bundle["new_persons"].append({"id": "P4", "full_name": "Z", "sex": "M"})
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, bundle)
+    assert "duplicate_slug" in [e["code"] for e in exc.value.errors]
+
+
+def test_person_rename_id_moves_side_references(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    store = CanonicalStore(root)
+    store.upsert_sharded_dict(store.person_shard_path("P_é"), {"P_é": {"id": "P_é", "full_name": "Anne"}})
+    anchor = read_json(store.person_shard_path("I1"))["I1"]
+    anchor["side_notes"] = [{"name": "Anne", "linked": ["P_é"], "matches": {"P_é": "vlastni"}}]
+    store.upsert_sharded_dict(store.person_shard_path("I1"), {"I1": anchor})
+    store.upsert_sharded_dict(store.person_shard_path("P_é"), {"P_é": {
+        "id": "P_é", "full_name": "Anne", "side_text": [{"anchor_id": "I1", "name": "Anne"}]}})
+    store.upsert_sharded_dict(store.person_shard_path("P_x"), {"P_x": {
+        "id": "P_x", "full_name": "X", "side_text": [{"anchor_id": "P_é", "name": "X"}]}})
+    assert main(["--root", root, "person", "rename-id", "P_é", "P_e"]) == 0, capsys.readouterr().err
+    card = _person(root, "I1")["side_notes"][0]
+    assert card["linked"] == ["P_e"] and card["matches"] == {"P_e": "vlastni"}
+    assert _person(root, "P_x")["side_text"][0]["anchor_id"] == "P_e"
+
+
+def test_record_apply_self_id_slug_still_checks_collisions(tmp_path):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _baptism("rec_1", {"id": "P1", "full_name": "Anne", "sex": "F", "slug": "P2"}))
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, _baptism("rec_2", {"id": "P2", "full_name": "Marie", "sex": "F", "slug": "P2"}))
+    assert "duplicate_slug" in [e["code"] for e in exc.value.errors]

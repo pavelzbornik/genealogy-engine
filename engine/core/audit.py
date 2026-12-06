@@ -14,7 +14,8 @@ from .ideas import in_lineage
 from .layout import find_media, folder_name, media_heads
 
 
-AUDIT_SECTIONS = ("graph", "duplicates", "godparents", "references", "media", "research", "content", "links")
+AUDIT_SECTIONS = ("graph", "duplicates", "godparents", "references", "media", "research", "content", "links",
+                  "extraction")
 
 _STATIC_WEB_ROUTES = {
     "/",
@@ -95,6 +96,24 @@ def _project_json(con) -> Dict[str, Any]:
     except Exception:
         pass
     return {}
+
+
+# Volume kinds with no archive scan to crop: family papers and testimony, online trees, database extracts.
+FAMILY_VOLUME_KINDS = ("family_document", "family_tree", "interview", "gravestone")
+NO_SCAN_VOLUME_KINDS = FAMILY_VOLUME_KINDS + ("external_tree", "database")
+
+
+def _lang(code: str) -> str:
+    return code.strip().lower().replace("_", "-").split("-")[0]
+
+
+def address_slug(address_id: str, extra: Optional[Dict[str, Any]] = None) -> str:
+    """The token of an address's web URL, as the web builds it (db.ts and views.ts addressSlug)."""
+    if extra and extra.get("slug"):
+        return str(extra["slug"])
+    tail = address_id[5:] if address_id.startswith("addr_") else address_id
+    idx = tail.rfind("_")
+    return f"{tail[:idx]}-{tail[idx + 1:]}" if idx > 0 else tail
 
 
 def _table_exists(con, table: str) -> bool:
@@ -404,20 +423,31 @@ def check_references_and_media(
             )
 
     if include_media:
-        for ident, url, orig, translation, boxes in con.execute(
+        locale = _lang(_project_json(con).get("locale") or "")
+        for ident, url, orig, translation, boxes, lang, portal, vol_extra in con.execute(
             "SELECT r.id, r.url, COALESCE(NULLIF(r.orig_text, ''), p.orig_text, ''), "
-            "COALESCE(NULLIF(r.translation_text, ''), p.translation_text, ''), r.boxes_json "
-            "FROM records r LEFT JOIN private_record_texts p ON p.record_id = r.id ORDER BY r.id"
+            "COALESCE(NULLIF(r.translation_text, ''), p.translation_text, ''), r.boxes_json, r.orig_lang, "
+            "v.portal, v.extra_json "
+            "FROM records r LEFT JOIN private_record_texts p ON p.record_id = r.id "
+            "LEFT JOIN volumes v ON v.id = r.volume_id ORDER BY r.id"
         ):
             crop = Path(find_media(root_path, "crops", ident + ".jpg") or root_path / folder_name(root_path, "crops") / (ident + ".jpg"))
             scan = Path(find_media(root_path, "sources", ident + ".jpg") or root_path / folder_name(root_path, "sources") / (ident + ".jpg"))
+            try:
+                vol_kind = str((json.loads(vol_extra or "{}") or {}).get("kind") or "")
+            except ValueError:
+                vol_kind = ""
+            # A family volume, a tree or a database extract has no archive scan; an unknown volume still counts as one.
+            family = portal == "family" or vol_kind in FAMILY_VOLUME_KINDS
+            scanless = portal is not None and (family or not portal or vol_kind in NO_SCAN_VOLUME_KINDS)
             checks = [
-                ("missing_url", not url),
-                ("missing_crop", not crop.is_file()),
-                ("missing_scan", not scan.is_file()),
-                ("missing_boxes", crop.is_file() and not json.loads(boxes or "[]")),
+                ("missing_url", not url and not family),
+                ("missing_crop", not crop.is_file() and not scanless),
+                ("missing_scan", not scan.is_file() and not scanless),
+                ("missing_boxes", crop.is_file() and not scanless and not json.loads(boxes or "[]")),
                 ("missing_transcription", not orig),
-                ("missing_translation", not translation),
+                # Text in the workspace's own language needs no translation.
+                ("missing_translation", not translation and not (locale and _lang(lang or "") == locale)),
             ]
             for code, missing in checks:
                 if missing:
@@ -756,6 +786,39 @@ def _extract_internal_links(text: str) -> List[str]:
     return found
 
 
+def check_extraction(con) -> List[AuditFinding]:
+    """Records marked complete whose text names a godparent, witness or officiant that no event of theirs has."""
+    from .extraction import unextracted_roles
+    from .ontology import load_ontology
+
+    ont = load_ontology(_project_json(con).get("adapters") or ("cz", "fr"))
+    roles_by_record: Dict[str, Set[str]] = defaultdict(set)
+    for rid, role in con.execute(
+        "SELECT ee.record_id, ep.role FROM event_evidence ee JOIN event_participants ep ON ep.event_id = ee.event_id"
+    ):
+        roles_by_record[str(rid)].add(str(role))
+    findings: List[AuditFinding] = []
+    for rid, orig, translation in con.execute(
+        "SELECT r.id, r.orig_text, r.translation_text FROM records r LEFT JOIN volumes v ON v.id = r.volume_id "
+        "WHERE COALESCE(NULLIF(r.extraction_state, ''), 'complete') = 'complete' AND r.kind <> 'index' "
+        "AND COALESCE(v.portal, '') <> 'family' ORDER BY r.id"
+    ):
+        text = f"{orig or ''}\n{translation or ''}"
+        for role, word in unextracted_roles(text, roles_by_record.get(str(rid), ()), ont):
+            findings.append(
+                AuditFinding(
+                    "extraction",
+                    "warning",
+                    "extraction_incomplete",
+                    f"Record {rid} is marked complete, but its text names a {role} ('{word}') and none of its "
+                    f"events has a {role} participant. Add them with `person add-participant`, or set "
+                    "extraction_state to partial.",
+                    [str(rid), role],
+                )
+            )
+    return findings
+
+
 def check_links(con, root: Any) -> List[AuditFinding]:
     """Validate every internal URL in stories (including novinky), notes, and research items against canonical routes."""
     findings: List[AuditFinding] = []
@@ -823,31 +886,45 @@ def check_links(con, root: Any) -> List[AuditFinding]:
         except ValueError:
             pass
 
-    valid_addresses: Set[str] = set()
+    # Resolve house URLs the way the web does (db.ts getAddressPage): an id or a stored slug first,
+    # then the slug derived from the id.
+    addr_rows: List[Tuple[str, Dict[str, Any]]] = []
     if _table_exists(con, "addresses"):
-        addr_cols = {r[1] for r in con.execute("PRAGMA table_info(addresses)")}
-        sel_cols = ["id"]
-        if "slug" in addr_cols:
-            sel_cols.append("slug")
-        if "extra_json" in addr_cols:
-            sel_cols.append("extra_json")
-        for row in con.execute(f"SELECT {', '.join(sel_cols)} FROM addresses"):
-            aid_s = str(row[0])
-            valid_addresses.add(aid_s)
-            if aid_s.startswith("addr_"):
-                valid_addresses.add(aid_s[5:].replace("_", "-"))
-            idx = 1
-            if "slug" in addr_cols:
-                if row[idx]:
-                    valid_addresses.add(str(row[idx]))
-                idx += 1
-            if "extra_json" in addr_cols and row[idx]:
-                try:
-                    ex = json.loads(row[idx] or "{}")
-                    if ex.get("slug"):
-                        valid_addresses.add(str(ex["slug"]))
-                except ValueError:
-                    pass
+        for aid, ex_json in con.execute("SELECT id, extra_json FROM addresses ORDER BY rowid"):
+            try:
+                ex = json.loads(ex_json or "{}")
+            except ValueError:
+                ex = {}
+            addr_rows.append((str(aid), ex if isinstance(ex, dict) else {}))
+    addr_by_key: Dict[str, str] = {}
+    for aid, ex in addr_rows:
+        addr_by_key.setdefault(aid, aid)
+        if ex.get("slug"):
+            addr_by_key.setdefault(str(ex["slug"]), aid)
+    addr_by_derived: Dict[str, str] = {}
+    for aid, ex in addr_rows:
+        addr_by_derived.setdefault(address_slug(aid, ex), aid)
+
+    def _resolve_address(token: str) -> Optional[str]:
+        return addr_by_key.get(token) or addr_by_derived.get(token)
+
+    valid_addresses: Set[str] = set(addr_by_key) | set(addr_by_derived)
+    house_prefix = "/" + (str((proj.get("url_policy") or {}).get("house_prefix") or "/dum/").strip("/")) + "/"
+    for aid, ex in addr_rows:
+        token = address_slug(aid, ex)
+        shown = _resolve_address(token)
+        if shown != aid:
+            url = f"{house_prefix}{token}/"
+            findings.append(
+                AuditFinding(
+                    "links",
+                    "error",
+                    "address_page_unreachable",
+                    f"Address {aid} links to {url}, but that URL opens address {shown}. "
+                    "Give one of them a distinct `slug` with `registry upsert addresses`.",
+                    [aid, url],
+                )
+            )
 
     valid_records: Set[str] = {str(r[0]) for r in con.execute("SELECT id FROM records")}
     valid_stories: Set[str] = set()
@@ -984,6 +1061,8 @@ def run_audit(
     findings: List[AuditFinding] = []
     if "graph" in selected:
         findings.extend(check_cardinality_and_conflicts(con, main_only=main_only))
+    if "extraction" in selected:
+        findings.extend(check_extraction(con))
     if "duplicates" in selected:
         findings.extend(check_duplicates(con, main_only=main_only))
     if "godparents" in selected:

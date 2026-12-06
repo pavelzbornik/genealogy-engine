@@ -51,7 +51,9 @@ def _normalize_url(base_url: str, current_url: str, raw: str) -> Optional[str]:
         return None
     if parsed.netloc != base_parsed.netloc:
         return None
-    path = parsed.path or "/"
+    # Browsers percent-encode non-ASCII paths; urllib sends them raw and the request fails.
+    # Existing %XX escapes stay as they are, so a quoted link is not quoted twice.
+    path = urllib.parse.quote(parsed.path or "/", safe="/%:@!$&'()*+,;=~")
     # Drop fragments; preserve query string only for /hledat/
     query = parsed.query if path.startswith("/hledat") else ""
     return urllib.parse.urlunsplit((base_parsed.scheme, base_parsed.netloc, path, query, ""))

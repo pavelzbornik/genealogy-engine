@@ -423,3 +423,29 @@ test("a file in both spellings comes from the workspace's own folder", (t) => {
   clearLayoutCache();
   assert.equal(mediaFile(dir, 'crops', 'r.jpg'), path.join(dir, 'crops', 'r.jpg'));
 });
+
+test('an address page opens at the URL the site links to, with or without a stored slug', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-addr-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"fr","root_person_id":"I1","url_policy":{"house_prefix":"/maison/"}}');
+      INSERT INTO places (id, name, source_file) VALUES ('pl_le_touvet', 'Le Touvet', 'x');
+      INSERT INTO addresses (id, place_id, label, extra_json, source_file) VALUES
+        ('addr_le_touvet_la_frette', 'pl_le_touvet', 'La Frette', '{}', 'x'),
+        ('addr_le_touvet_ruche', 'pl_le_touvet', 'Ruche', '{"slug":"hameau-ruche"}', 'x');
+    `);
+  } finally {
+    db.close();
+  }
+  const slugs = listStaticSlugs(dbPath).addresses;
+  assert.deepEqual([...slugs].sort(), ['hameau-ruche', 'le_touvet_la-frette']);
+  // Every slug the static build and the place page link to must open the page.
+  for (const slug of slugs) assert.ok(getAddressPage(slug, dbPath), `no page for /maison/${slug}/`);
+  assert.equal(getAddressPage('le_touvet_la-frette', dbPath).address.id, 'addr_le_touvet_la_frette');
+  assert.equal(getAddressPage('addr_le_touvet_ruche', dbPath).address.id, 'addr_le_touvet_ruche');
+  assert.equal(getAddressPage('le_touvet_nowhere', dbPath), null);
+});

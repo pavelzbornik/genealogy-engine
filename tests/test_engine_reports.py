@@ -149,3 +149,20 @@ def test_log_report_skips_legacy_when_sections_exist(sample):
     last_one = reports.log_report(con, last=1)
     assert len(last_one) == 1
     assert last_one[0]["id"] == "rlog_00002"
+
+
+def test_text_report_labels_follow_the_workspace_locale(tmp_path, capsys):
+    report = {"unlinked_records": [{"id": "r1", "title": "Acte"}],
+              "documented_ancestors_without_records": [], "records": [{"transcription_missing": True}]}
+    english = reports.format_report(report, locale="fr")
+    assert "Records without persons:" in english and "[NO TRANSCRIPTION]" in english
+    assert "Zápisy" not in english
+    assert "Zápisy bez osob:" in reports.format_report(report, locale="cs")
+    assert reports.format_report([], locale="en") == "Not found."
+
+    from engine.core.scaffold import init_workspace
+    init_workspace(str(tmp_path / "ws"), project_id="ws", name="WS", locale="fr", root_name="Jean Dupont",
+                   root_sex="M", root_birth_year=1890)
+    assert main(["--root", str(tmp_path / "ws"), "report", "missing"]) == 0
+    out = capsys.readouterr().out
+    assert "Doložení" not in out and "Documented ancestors without records" in out

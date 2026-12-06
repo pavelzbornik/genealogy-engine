@@ -13,6 +13,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import unicodedata
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .calendars import fold_ascii, parse_date, to_ordinal_date
@@ -43,6 +44,77 @@ def _has_text(value: Any) -> bool:
     return value is not None
 
 
+# New ids end up in URLs and file names, so they stay plain ASCII.
+_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*\Z")
+_SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
+
+
+def ascii_id(value: str) -> str:
+    """The id with accents dropped and other characters outside [A-Za-z0-9_.:-] turned into `_`."""
+    folded = unicodedata.normalize("NFKD", value or "").encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^A-Za-z0-9_.:-]", "_", folded).lstrip("_.:-")
+
+
+def id_error(kind: str, value: Any) -> Optional[Dict[str, Any]]:
+    """A hard `invalid_id` error when a new id is not plain ASCII, else None."""
+    if isinstance(value, str) and _ID_RE.match(value):
+        return None
+    hint = f" Use '{ascii_id(value)}'." if isinstance(value, str) and ascii_id(value) else ""
+    return {"severity": "hard", "code": "invalid_id",
+            "message": f"{kind} id '{value}' must be ASCII letters, digits, '_', '-', '.' or ':', "
+                       f"starting with a letter or digit.{hint}"}
+
+
+def slug_error(person_id: str, slug: Any, taken: Set[str]) -> Optional[str]:
+    """Why a given slug can't be used: bad characters, or a token that already opens another person."""
+    if not isinstance(slug, str) or not _SLUG_RE.match(slug):
+        return (f"Slug '{slug}' of {person_id} must be ASCII letters, digits, '_', '-' or '.'. "
+                "Leave it out and the engine makes one from the name.")
+    if slug in taken:
+        return f"Slug '{slug}' of {person_id} is already used by another person (an id, slug or legacy id)"
+    return None
+
+
+def person_slug(person: Dict[str, Any], birth_year: Optional[int], taken: Set[str]) -> Optional[str]:
+    """A readable URL slug (`francois-bourne-1772`) that is not in `taken`; None for a person with no name."""
+    name = person.get("full_name") or f"{person.get('given_name') or ''} {person.get('surname') or ''}"
+    base = re.sub(r"[^a-z0-9]+", "-", fold_ascii(name)).strip("-")
+    if not base:
+        return None
+    if birth_year:
+        base = f"{base}-{birth_year}"
+    slug, n = base, 2
+    while slug in taken:
+        slug, n = f"{base}-{n}", n + 1
+    return slug
+
+
+def _principal_birth_years(events: List[Dict[str, Any]]) -> Dict[str, Optional[int]]:
+    years: Dict[str, Optional[int]] = {}
+    for ev in events:
+        if ev.get("kind") in ("birth", "baptism"):
+            ed = _normalize_date_field(ev.get("date"))
+            for part in ev.get("participants") or []:
+                if part.get("role") == "principal" and part.get("person_id"):
+                    if ev.get("kind") == "birth" or years.get(part["person_id"]) is None:
+                        years[part["person_id"]] = ed.get("year")
+    return years
+
+
+def extraction_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], ont: Ontology) -> List[str]:
+    """Warn when a complete act's text names a godparent, witness or officiant that no event in the bundle has."""
+    from .extraction import ACT_KINDS, unextracted_roles
+
+    events = bundle.get("events") or []
+    if rec.get("extraction_state", "complete") != "complete" or not any(e.get("kind") in ACT_KINDS for e in events):
+        return []
+    tr = rec.get("transcription") or {}
+    text = f"{tr.get('orig') or ''}\n{tr.get('translation') or ''}"
+    roles = {p.get("role") for e in events for p in e.get("participants") or []}
+    return [f"Record {rec.get('id')} text names a {role} ('{word}'), but no event in the bundle has a {role} "
+            "participant. Add them, or set extraction_state to partial." for role, word in unextracted_roles(text, roles, ont)]
+
+
 class ValidationError(Exception):
     """Raised when a write bundle violates schema, completeness, or hard/soft ontology rules."""
 
@@ -66,20 +138,24 @@ def _normalize_date_field(raw: Any) -> Dict[str, Any]:
 
 
 def _detect_unresolved_address(bundle: Dict[str, Any], ont: Ontology, places: Dict[str, Any]) -> List[str]:
-    """Check if summary/translation mentions a house number/address in a known place without address_id."""
+    """Check if summary/translation mentions a house, street or hamlet in a known place without address_id."""
     rec = bundle.get("record") or {}
     text = f"{rec.get('summary') or ''} {(rec.get('transcription') or {}).get('translation') or ''}"
     if not text.strip():
         return []
     addr_re = re.compile("|".join(ont.address_patterns()), re.I)
-    if not addr_re.search(text):
+    m = addr_re.search(text)
+    if not m:
         return []
     events = bundle.get("events") or []
     if any(e.get("address_id") or e.get("address_unresolved") for e in events):
         return []
+    # Quote the mention with the words after it ("hameau de Ruche", "čp. 81"), up to punctuation.
+    mention = re.match(r"[^.,;:()\n]{0,40}", text[m.end():]).group(0)
+    mention = (m.group(0) + mention).strip()
     return [
-        "Record text mentions a house/street number (e.g. čp./Nr./n°), "
-        "but no event specifies `address_id` (or explicit `address_unresolved` reason)."
+        f"Record text mentions an address ('{mention}'), but no event specifies `address_id`. Register it with "
+        "`registry upsert addresses` and set `address_id` on the event, or give `address_unresolved` with the reason."
     ]
 
 
@@ -155,8 +231,18 @@ def validate_record_bundle(
         existing_births: Dict[str, Optional[int]] = {
             row["person_id"]: row["birth_year"] for row in con.execute("SELECT person_id, birth_year FROM person_computed")
         }
+        existing_slugs: Set[str] = {row[0] for row in con.execute("SELECT slug FROM persons WHERE slug IS NOT NULL")}
+        # Merged-away ids and slugs still open a person on the web, so a new slug can't take them.
+        existing_slugs |= {row[0] for row in con.execute("SELECT legacy_id FROM person_legacy_ids")}
+        existing_events: Set[str] = {row[0] for row in con.execute("SELECT id FROM events")}
+        existing_rels: Set[str] = {row[0] for row in con.execute("SELECT id FROM relationships")}
     finally:
         con.close()
+
+    if not stored:
+        err = id_error("Record", rec_id)
+        if err:
+            errors.append(err)
 
     new_persons: Dict[str, Dict[str, Any]] = {}
     for np in bundle.get("new_persons") or []:
@@ -167,7 +253,20 @@ def validate_record_bundle(
         if pid in existing_persons:
             errors.append({"severity": "hard", "code": "duplicate_person_id", "message": f"Person {pid} already exists"})
             continue
+        err = id_error("Person", pid)
+        if err:
+            errors.append(err)
         new_persons[pid] = np
+    new_ids = {np.get("id") for np in bundle.get("new_persons") or [] if np.get("id")}
+    for pid, np in new_persons.items():
+        if np.get("slug") is None:
+            continue
+        taken = existing_slugs | set(existing_persons) | (new_ids - {pid}) | {
+            o.get("slug") for o_id, o in new_persons.items() if o_id != pid and o.get("slug")}
+        msg = slug_error(pid, np["slug"], taken)
+        if msg:
+            code = "duplicate_slug" if "already used" in msg else "invalid_slug"
+            errors.append({"severity": "hard", "code": code, "message": msg})
 
     known_persons = set(existing_persons.keys()) | set(new_persons.keys())
 
@@ -191,6 +290,10 @@ def validate_record_bundle(
         if not eid:
             errors.append({"severity": "hard", "code": "missing_event_id", "message": "Event missing `id`"})
             continue
+        if eid not in existing_events:
+            err = id_error("Event", eid)
+            if err:
+                errors.append(err)
         if ekind not in ont.event_kinds:
             errors.append({"severity": "hard", "code": "unknown_event_kind", "message": f"Unknown event kind '{ekind}'"})
             continue
@@ -255,6 +358,10 @@ def validate_record_bundle(
     for rel in bundle.get("relationships") or []:
         if not rel.get("id"):
             errors.append({"severity": "hard", "code": "missing_rel_id", "message": "Relationship missing `id`"})
+        elif rel["id"] not in existing_rels:
+            err = id_error("Relationship", rel["id"])
+            if err:
+                errors.append(err)
         if rel.get("from_person_id") not in known_persons or rel.get("to_person_id") not in known_persons:
             errors.append({"severity": "hard", "code": "unknown_rel_person",
                            "message": f"Relationship '{rel.get('id')}' references unknown person"})
@@ -401,9 +508,25 @@ def apply_record_bundle(
 
         written_files: Set[str] = set()
 
-        # 1. Write new persons by bucket
+        # 1. Write new persons by bucket, each with a readable slug unless the bundle gives one
+        con = connect_db(target_db, read_only=True)
+        try:
+            taken = {row[0] for row in con.execute("SELECT slug FROM persons WHERE slug IS NOT NULL")}
+            taken |= {row[0] for row in con.execute("SELECT id FROM persons")}
+            taken |= {row[0] for row in con.execute("SELECT legacy_id FROM person_legacy_ids")}
+        finally:
+            con.close()
+        births = _principal_birth_years(bundle.get("events") or [])
+        new_list = [dict(np) for np in bundle.get("new_persons") or []]
+        taken |= {np["slug"] for np in new_list if np.get("slug")} | {np["id"] for np in new_list}
+        for np in new_list:
+            if not np.get("slug"):
+                slug = person_slug(np, births.get(np["id"]), taken)
+                if slug:
+                    np["slug"] = slug
+                    taken.add(slug)
         by_p_shard: Dict[str, Dict[str, Any]] = {}
-        for np in bundle.get("new_persons") or []:
+        for np in new_list:
             sp = store.person_shard_path(np["id"])
             by_p_shard.setdefault(sp, {})[np["id"]] = np
         for sp, items in by_p_shard.items():
@@ -415,7 +538,14 @@ def apply_record_bundle(
         store.upsert_sharded_dict(rec_path, {rec_id: rec})
         written_files.add(os.path.relpath(rec_path, store.root).replace("\\", "/"))
 
-        # 3. Write events into volume shard
+        # 3. Write events into volume shard. An event id already stored is replaced whole, so report what changed.
+        stored_events: Dict[str, Dict[str, Any]] = {}
+        bundle_ids = {e.get("id") for e in bundle.get("events") or []}
+        for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
+            for eid, old_ev in (read_json(path, {}) or {}).items():
+                if eid in bundle_ids:
+                    stored_events[eid] = old_ev
+        replaced: List[Dict[str, Any]] = []
         ev_by_shard: Dict[str, Dict[str, Any]] = {}
         for raw_ev in bundle.get("events") or []:
             ev = dict(raw_ev)
@@ -423,6 +553,11 @@ def apply_record_bundle(
             if not ev.get("evidence"):
                 ev["evidence"] = [{"record_id": rec_id, "confidence": "doc", "note": ""}]
             ev.setdefault("status", "accepted")
+            old_ev = stored_events.get(ev["id"])
+            if old_ev is not None:
+                changed = sorted(k for k in set(old_ev) | set(ev) if old_ev.get(k) != ev.get(k))
+                if changed:
+                    replaced.append({"id": ev["id"], "changed": changed})
             ep = store.event_shard_path(ev, {rec_id: vol_id})
             ev_by_shard.setdefault(ep, {})[ev["id"]] = ev
         for ep, items in ev_by_shard.items():
@@ -479,11 +614,17 @@ def apply_record_bundle(
         finally:
             con.close()
 
+        warnings = extraction_warnings(bundle, rec, ont)
+        warnings += [f"Replaced existing event {r['id']}; changed: {', '.join(r['changed'])}. Check that the bundle "
+                    "kept what the stored event had (to change one event, use person correct-event or "
+                    "person add-participant)." for r in replaced]
         return {
             "record_id": rec_id,
             "written_files": sorted(written_files),
             "sync": sync_res,
             "affected_urls": urls,
+            "replaced_events": replaced,
+            "warnings": warnings,
         }
 
 

@@ -7,6 +7,11 @@
     "house_numbering_introduced": 1770,
     "gregorian_adopted_bohemia": "1584-01-17"
   },
+  "role_cues": {
+    "godparent": ["\\bkmot"],
+    "witness": ["\\bsvedek\\b", "\\bsvedci\\b", "\\bsvedkove\\b"],
+    "officiant": ["\\bfarar", "\\bkaplan"]
+  },
   "address_patterns": ["čp\\.", "č\\.p\\.", "č\\.", "Nr\\.", "No\\s*\\d"],
   "jurisdiction_kinds": ["parish", "civil_registry", "cadastre", "estate"]
 }
