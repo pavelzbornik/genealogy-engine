@@ -331,14 +331,14 @@ def test_arko_batches_respect_slusne_stop_and_hourly_cap(tmp_path: Path, monkeyp
     arko.reserve_batch(host, 20, now=now)
     with pytest.raises(ValueError, match="pause"):
         arko.reserve_batch(host, 20, now=now + 60)
-    arko.reserve_batch(host, 10, now=now + arko.BATCH_PAUSE_SEC)
+    arko.reserve_batch(host, 10, now=now + brake.browser_limits(host)[1])
     with pytest.raises(ValueError, match="hour"):
-        arko.reserve_batch(host, 1, now=now + 2 * arko.BATCH_PAUSE_SEC)
+        arko.reserve_batch(host, 1, now=now + 2 * brake.browser_limits(host)[1])
     arko.reserve_batch(host, 20, now=now + 3600 + 1)
 
     with pytest.raises(SystemExit):
         arko.stop_portal(host, "test block")
-    with pytest.raises(ValueError, match="stopped"):
+    with pytest.raises(SystemExit):
         arko.reserve_batch(host, 1, now=None)
 
     js = arko.arko_downloader_js("https://x.fr/#/_recherche-api/visionneuse-infos/a/b/c/image/1", [1], "p")

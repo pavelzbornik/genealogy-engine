@@ -296,9 +296,10 @@ def _stray_files(d, group_name):
     """State files in folder d for single hosts of the group (<host>.json), written before the site had a LIMITS entry."""
     suffix = "." + _state_file(group_name)
     try:
-        return [os.path.join(d, f) for f in os.listdir(d) if f.endswith(suffix)]
+        names = [f for f in os.listdir(d) if f.endswith(suffix)]
     except OSError:
         return []
+    return [os.path.join(d, f) for f in names if _site_group(f[:-5])[0] == group_name]
 
 
 def _other_states(group_name):
@@ -474,11 +475,19 @@ def browser_limits(host):
     return BROWSER_PER_HOUR, BROWSER_BATCH_PAUSE
 
 
+def _booked(st, now):
+    """(time of the last batch, views in the last hour) from one state file. Older fr arko copies append to arko_views,
+    which this module keeps equal to browser_views, so the longer list holds every booking."""
+    views = max(st.get("browser_views", []), st.get("arko_views", []), key=len)
+    return max(st.get("browser_last_batch", 0), st.get("arko_last_batch", 0)), [x for x in views if x > now - 3600]
+
+
 def book_views(host, count, per_hour=None, batch_pause=None, now=None):
     """Book `count` browser views on the portal in the shared state, for every session on the machine.
 
-    Raises Stopped while the portal is stopped (in any state folder or older per-host file), and BookingRefused within
-    `batch_pause` seconds of the previous batch or when the batch would pass `per_hour` views in the last hour.
+    Raises Stopped while the portal is stopped (in any state folder or older per-host file), BookingRefused within
+    `batch_pause` seconds of the previous batch or when the batch would pass `per_hour` views in the last hour (views
+    booked in every state folder count), and ValueError for a count outside 1..per_hour.
     Returns (views booked in the last hour including this batch, per_hour)."""
     group_name, _ = _site_group(host)
     if not group_name:
@@ -486,8 +495,8 @@ def book_views(host, count, per_hour=None, batch_pause=None, now=None):
     default_hour, default_pause = browser_limits(host)
     per_hour = default_hour if per_hour is None else per_hour
     batch_pause = default_pause if batch_pause is None else batch_pause
-    if count < 1:
-        raise BookingRefused("book at least 1 view")
+    if not 1 <= count <= per_hour:   # waiting would never make it fit
+        raise ValueError(f"{group_name}: book 1 to {per_hour} views at a time")
     path = _state_path(group_name)
     t = time.time() if now is None else now
     with _FileLock(path + ".lock"):
@@ -496,19 +505,21 @@ def book_views(host, count, per_hour=None, batch_pause=None, now=None):
         if stopped:
             _announce(group_name, stopped)
             raise Stopped(EXIT_CODE)
-        last = max(st.get("browser_last_batch", 0), st.get("arko_last_batch", 0))   # arko_*: state from older fr arko
+        last, own = _booked(st, t)
+        recent = list(own)
+        for other in (_load(os.path.join(d, _state_file(group_name))) for d in _other_state_dirs()):
+            other_last, other_views = _booked(other, t)   # a session using another state folder (sandbox fallback)
+            last, recent = max(last, other_last), recent + other_views
+        recent.sort()
         if t - last < batch_pause:
             raise BookingRefused(f"{group_name}: pause between batches; next batch from {_fmt_time(last + batch_pause)}")
-        recent = sorted(x for x in st.get("browser_views", []) + st.pop("arko_views", []) if x > t - 3600)
         if len(recent) + count > per_hour:
-            if count > per_hour:
-                raise BookingRefused(f"{group_name}: at most {per_hour} views per hour; book a smaller batch")
             free_at = recent[len(recent) + count - per_hour - 1] + 3600
             raise BookingRefused(f"{group_name}: at most {per_hour} views per hour for all sessions; "
                                  f"{count} more views from {_fmt_time(free_at)}")
-        st["browser_views"] = recent + [t] * count
-        st["browser_last_batch"] = t
-        st.pop("arko_last_batch", None)
+        # arko_* mirror browser_* so older fr arko copies, which read only arko_*, see this booking too
+        st["browser_views"] = st["arko_views"] = own + [t] * count
+        st["browser_last_batch"] = st["arko_last_batch"] = t
         _save(path, st)
     return len(recent) + count, per_hour
 
@@ -942,7 +953,7 @@ def _status():
             next_stop_text = f"{next_stop // 60} min" if next_stop < 3600 else f"{next_stop // 3600} h"
             print(f"  {f[:-5]}: {len(refusals)} refusals within 24 h (last {_fmt_time(refusals[-1])}), "
                   f"the next stop would last {next_stop_text}")
-        booked = [x for x in states[0].get("browser_views", []) + states[0].get("arko_views", []) if x > now - 3600]
+        booked = _booked(states[0], now)[1]
         if booked:
             print(f"  {f[:-5]}: {len(booked)} browser views booked in the last hour (limit {browser_limits(f[:-5])[0]})")
     if none_stopped:
@@ -992,7 +1003,7 @@ def _unblock_in(d, site):
     for f in os.listdir(d):
         group_name = _site_group(site)[0] if site else None
         if f.endswith(".json") and (not site or f[:-5] in (site, group_name) or
-                                    (group_name and f.endswith("." + _state_file(group_name)))):
+                                    (group_name and _site_group(f[:-5])[0] == group_name)):
             path = os.path.join(d, f)
             with _FileLock(path + ".lock"):
                 st = _load(path)
@@ -1026,7 +1037,7 @@ def main(argv):
             sys.exit(f"brake: the brake does not watch {rest[0]} (own site, localhost...), so there is nothing to stop")
         stop_site(site, "by hand: " + (" ".join(rest[1:]) or "the archive refused the browser"))
     if cmd == "book":   # before a batch of downloads in a browser tab
-        if len(rest) != 2 or not rest[1].isdigit():
+        if len(rest) != 2 or not (rest[1].isascii() and rest[1].isdigit()):
             sys.exit("brake.py book <site or address> <number of views>, e.g. book archivesenligne1.archives-isere.fr 20")
         site = urlsplit(rest[0] if "//" in rest[0] else "//" + rest[0]).hostname
         group_name = _site_group(site)[0]
@@ -1037,6 +1048,8 @@ def main(argv):
         except BookingRefused as e:
             print(f"brake: {e}. Do other work until then; do not download without a booking.", file=sys.stderr)
             return 2
+        except ValueError as e:
+            sys.exit(f"brake: {e}")
         print(f"booked {rest[1]} views on {group_name}: {used} of {limit} in the last hour for all sessions")
         return 0
     if cmd == "curl":

@@ -98,3 +98,59 @@ def test_engine_cli_brake_book_works_without_a_tools_folder():
     status = subprocess.run([sys.executable, "-I", str(ROOT / "cli.py"), "brake", "status"],
                             capture_output=True, text=True, check=False, cwd=ROOT)
     assert "3 browser views booked" in status.stdout
+
+
+def test_book_keeps_the_keys_older_fr_arko_copies_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    now = 1_000_000.0
+    brake.book_views(AD38, 5, now=now)
+    st = json.loads((tmp_path / "archives-isere.fr.json").read_text())
+    assert st["arko_views"] == st["browser_views"] == [now] * 5 and st["arko_last_batch"] == now
+    # an older copy then appends to arko_views only; the next booking counts its views
+    st["arko_views"] += [now + 700] * 20
+    st["arko_last_batch"] = now + 700
+    (tmp_path / "archives-isere.fr.json").write_text(json.dumps(st))
+    with pytest.raises(brake.BookingRefused, match="per hour"):
+        brake.book_views(AD38, 6, now=now + 1400)
+
+
+def test_book_counts_views_booked_in_another_state_folder(tmp_path, monkeypatch):
+    own, other = tmp_path / "own", tmp_path / "other"
+    own.mkdir(), other.mkdir()
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(own))
+    monkeypatch.setattr(brake, "_other_state_dirs", lambda: [str(other)])
+    now = 1_000_000.0
+    (other / "archives-isere.fr.json").write_text(json.dumps({"browser_views": [now - 100] * 25,
+                                                              "browser_last_batch": now - 100}))
+    with pytest.raises(brake.BookingRefused, match="pause"):
+        brake.book_views(AD38, 1, now=now)
+    with pytest.raises(brake.BookingRefused, match="per hour"):
+        brake.book_views(AD38, 6, now=now + 600)
+
+
+def test_a_separate_group_is_not_an_old_per_host_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    now = time.time()
+    (tmp_path / "www.example.org.json").write_text(json.dumps({"stop": now + 3600, "odmitnuti": [now]}))
+    brake.wait_turn("https://example.org/x", image=False)   # example.org is its own group, not stopped
+    brake._unblock("example.org")
+    assert json.loads((tmp_path / "www.example.org.json").read_text())["stop"] > now
+
+
+def test_book_rejects_counts_that_waiting_cannot_fix(tmp_path, monkeypatch):
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    for n in (0, 31):
+        with pytest.raises(ValueError):
+            brake.book_views(AD38, n)
+    assert _cli("book", AD38, "31").returncode == 1
+    assert _cli("book", AD38, "²").returncode == 1
+
+
+def test_fr_arko_js_exits_3_on_a_stopped_portal(tmp_path, monkeypatch):
+    from engine.adapters.fr import arko
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    with pytest.raises(SystemExit):
+        brake.stop_site(AD38, "test block")
+    with pytest.raises(SystemExit) as exc:
+        arko.reserve_batch(AD38, 1)
+    assert exc.value.code == 3

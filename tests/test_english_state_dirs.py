@@ -122,8 +122,9 @@ def test_arko_batches_refuse_while_the_old_folder_has_the_portal_stopped(two_dir
     _, other = two_dirs
     (other / "archives-isere.fr.json").write_text(json.dumps({"stop": time.time() + 600, "duvod": "HTTP 403"}),
                                                   encoding="utf-8")
-    with pytest.raises(ValueError, match="is stopped until"):
+    with pytest.raises(SystemExit) as exc:   # Stopped: exit 3, like every other brake stop
         arko.reserve_batch("archivesenligne1.archives-isere.fr", 5)
+    assert exc.value.code == 3
 
 
 # --- review round 1 ----------------------------------------------------------------------------------------------

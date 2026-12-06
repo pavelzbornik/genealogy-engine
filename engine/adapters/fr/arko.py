@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Union
 from urllib.parse import urlsplit
@@ -21,11 +20,9 @@ from urllib.parse import urlsplit
 MIN_DELAY_SEC = 3.0
 # The T3 preview browser keeps only its 20 most recent downloads; collect after each batch.
 MAX_BATCH = 20
-# AD38 blocked sessions after about 150 views in 20 minutes. Pace by volume as well as by gap,
-# shared by every process on the machine through the brake state (one IP address). Portals listed
-# in brake.BROWSER_LIMITS use that budget; these values apply to the other Arkothèque portals.
-MAX_VIEWS_PER_HOUR = 30
-BATCH_PAUSE_SEC = 600
+# AD38 blocked sessions after about 150 views in 20 minutes. Batches are paced by volume as well as
+# by gap through the shared brake budget (brake.BROWSER_LIMITS); list a new Arkothèque portal there
+# before downloading from it.
 
 _VIEWER_RE = re.compile(
     r"/_recherche-api/visionneuse-infos/(?P<moteur>[\w-]+)/(?P<fiche>[\w-]+)/(?P<field>[\w-]+)/image/(?P<image>\d+)"
@@ -116,24 +113,16 @@ def arko_status_js() -> str:
 def reserve_batch(host: str, count: int, now: Optional[float] = None) -> None:
     """Book `count` views for a new batch in the machine-wide brake state, or raise ValueError.
 
-    Refuses while brake has the portal stopped, within BATCH_PAUSE_SEC of the previous
-    batch, and when the batch would pass MAX_VIEWS_PER_HOUR in the last hour.
+    Raises brake.Stopped (exit 3) while the portal is stopped, and ValueError within the
+    portal's pause after the previous batch or when the batch would pass its hourly budget.
     """
     from ..common import brake
 
     group, _ = brake._site_group(host)
     if not group:
         return
-    per_hour, pause = brake.browser_limits(host)   # the same budget as "brake.py book", shared with every session
-    if (per_hour, pause) == (brake.BROWSER_PER_HOUR, brake.BROWSER_BATCH_PAUSE):   # an Arkothèque portal not listed
-        per_hour, pause = MAX_VIEWS_PER_HOUR, BATCH_PAUSE_SEC
-    try:
-        brake.book_views(host, count, per_hour=per_hour, batch_pause=pause, now=now)
-    except brake.Stopped:
-        st = brake._load(brake._state_path(group))
-        stopped = st if st.get("stop", 0) > time.time() else brake._stop_elsewhere(group, time.time()) or {}
-        raise ValueError(f"{group} is stopped until {brake._fmt_time(stopped.get('stop', time.time()))} "
-                         f"({stopped.get('duvod', '')}); do other work and tell the user") from None
+    try:   # the budget in brake.BROWSER_LIMITS, shared with "brake book"; a stopped portal raises Stopped (exit 3)
+        brake.book_views(host, count, now=now)
     except brake.BookingRefused as e:
         raise ValueError(str(e)) from None
 
