@@ -84,7 +84,7 @@ LIMITS = {                           # end of the host name: (request, image)
 # Downloads in a browser tab (agent preview browser, Playwright) do not pass through this module, so every session books
 # them first with book_views() / "brake.py book": one budget per portal for all sessions on the machine (one IP address).
 BROWSER_PER_HOUR, BROWSER_BATCH_PAUSE = 120, 0   # default: views per rolling hour, seconds between batches
-BROWSER_LIMITS = {                               # end of the host name: (views per hour, seconds between batches)
+BROWSER_LIMITS = {   # end of the host name, also listed in LIMITS so subdomains share one group: (views/hour, pause s)
     "archives-isere.fr": (30, 600),   # AD38: blocked after ~150 views in 20 min (5 Dec 2026) from two sessions at once,
                                       # and the block still held over 8 h later
 }
@@ -466,6 +466,12 @@ class BookingRefused(Exception):
     """A browser batch does not fit the portal's budget yet (not a stop: wait and try later)."""
 
 
+def has_browser_limits(host):
+    """True when the host's group has its own entry in BROWSER_LIMITS."""
+    group_name, _ = _site_group(host)
+    return bool(group_name) and any(group_name == k or group_name.endswith("." + k) for k in BROWSER_LIMITS)
+
+
 def browser_limits(host):
     """(views per hour, seconds between batches) for browser downloads from this host."""
     group_name, _ = _site_group(host)
@@ -477,9 +483,9 @@ def browser_limits(host):
 
 def _booked(st, now):
     """(time of the last batch, views in the last hour) from one state file. Older fr arko copies append to arko_views,
-    which this module keeps equal to browser_views, so the longer list holds every booking."""
-    views = max(st.get("browser_views", []), st.get("arko_views", []), key=len)
-    return max(st.get("browser_last_batch", 0), st.get("arko_last_batch", 0)), [x for x in views if x > now - 3600]
+    which this module keeps equal to browser_views, so the longer list of last-hour views holds every booking."""
+    views = max(([x for x in st.get(k, []) if x > now - 3600] for k in ("browser_views", "arko_views")), key=len)
+    return max(st.get("browser_last_batch", 0), st.get("arko_last_batch", 0)), views
 
 
 def book_views(host, count, per_hour=None, batch_pause=None, now=None):
@@ -487,7 +493,8 @@ def book_views(host, count, per_hour=None, batch_pause=None, now=None):
 
     Raises Stopped while the portal is stopped (in any state folder or older per-host file), BookingRefused within
     `batch_pause` seconds of the previous batch or when the batch would pass `per_hour` views in the last hour (views
-    booked in every state folder count), and ValueError for a count outside 1..per_hour.
+    booked in every state folder count), and ValueError for a count outside 1..per_hour. Other folders are read without
+    their locks (see _mirror_stop), so two sessions on different folders booking at the same moment can both fit.
     Returns (views booked in the last hour including this batch, per_hour)."""
     group_name, _ = _site_group(host)
     if not group_name:
@@ -953,7 +960,7 @@ def _status():
             next_stop_text = f"{next_stop // 60} min" if next_stop < 3600 else f"{next_stop // 3600} h"
             print(f"  {f[:-5]}: {len(refusals)} refusals within 24 h (last {_fmt_time(refusals[-1])}), "
                   f"the next stop would last {next_stop_text}")
-        booked = _booked(states[0], now)[1]
+        booked = [x for s in states for x in _booked(s, now)[1]]   # every folder, as book_views counts them
         if booked:
             print(f"  {f[:-5]}: {len(booked)} browser views booked in the last hour (limit {browser_limits(f[:-5])[0]})")
     if none_stopped:

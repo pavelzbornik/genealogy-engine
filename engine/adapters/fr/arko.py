@@ -21,8 +21,8 @@ MIN_DELAY_SEC = 3.0
 # The T3 preview browser keeps only its 20 most recent downloads; collect after each batch.
 MAX_BATCH = 20
 # AD38 blocked sessions after about 150 views in 20 minutes. Batches are paced by volume as well as
-# by gap through the shared brake budget (brake.BROWSER_LIMITS); list a new Arkothèque portal there
-# before downloading from it.
+# by gap through the shared brake budget (brake.BROWSER_LIMITS); list a new Arkothèque portal in both
+# LIMITS and BROWSER_LIMITS before downloading from it (reserve_batch refuses it otherwise).
 
 _VIEWER_RE = re.compile(
     r"/_recherche-api/visionneuse-infos/(?P<moteur>[\w-]+)/(?P<fiche>[\w-]+)/(?P<field>[\w-]+)/image/(?P<image>\d+)"
@@ -121,6 +121,9 @@ def reserve_batch(host: str, count: int, now: Optional[float] = None) -> None:
     group, _ = brake._site_group(host)
     if not group:
         return
+    if not brake.has_browser_limits(host):
+        raise ValueError(f"{group}: add this Arkothèque portal to LIMITS and BROWSER_LIMITS in brake.py (30 views per "
+                         "hour, 600 s between batches, like AD38) before downloading from it")
     try:   # the budget in brake.BROWSER_LIMITS, shared with "brake book"; a stopped portal raises Stopped (exit 3)
         brake.book_views(host, count, now=now)
     except brake.BookingRefused as e:

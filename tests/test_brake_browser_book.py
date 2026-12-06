@@ -74,9 +74,16 @@ def test_browser_limits_for_ad38_are_slower_than_before():
     assert brake.browser_limits("archive.example.org") == (brake.BROWSER_PER_HOUR, brake.BROWSER_BATCH_PAUSE)
 
 
+def _env():
+    """Keep subprocesses off this machine's real brake folders: they find the other folders through these."""
+    import os
+    base = os.environ["GENEALOGY_BRAKE_STATE"]
+    return {**os.environ, "LOCALAPPDATA": base + "_cache", "TMPDIR": base + "_tmp"}
+
+
 def _cli(*args):
     return subprocess.run([sys.executable, "-I", str(ROOT / "engine/adapters/common/brake.py"), *args],
-                          capture_output=True, text=True, check=False)
+                          capture_output=True, text=True, check=False, env=_env())
 
 
 def test_cli_book_and_status_show_the_shared_budget():
@@ -92,11 +99,11 @@ def test_cli_book_and_status_show_the_shared_budget():
 def test_engine_cli_brake_book_works_without_a_tools_folder():
     """French workspaces have no tools/brake.py; the engine CLI reaches the same budget."""
     run = subprocess.run([sys.executable, "-I", str(ROOT / "cli.py"), "brake", "book", AD38, "3"],
-                         capture_output=True, text=True, check=False, cwd=ROOT)
+                         capture_output=True, text=True, check=False, cwd=ROOT, env=_env())
     assert run.returncode == 0, run.stderr
     assert "3 of 30" in run.stdout
     status = subprocess.run([sys.executable, "-I", str(ROOT / "cli.py"), "brake", "status"],
-                            capture_output=True, text=True, check=False, cwd=ROOT)
+                            capture_output=True, text=True, check=False, cwd=ROOT, env=_env())
     assert "3 browser views booked" in status.stdout
 
 
@@ -154,3 +161,25 @@ def test_fr_arko_js_exits_3_on_a_stopped_portal(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as exc:
         arko.reserve_batch(AD38, 1)
     assert exc.value.code == 3
+
+
+def test_an_older_copy_that_drops_old_views_is_still_counted(tmp_path, monkeypatch):
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    brake.book_views(AD38, 25, now=0.0 + 10_000)
+    path = tmp_path / "archives-isere.fr.json"
+    st = json.loads(path.read_text())
+    st["arko_views"], st["arko_last_batch"] = [13_700.0] * 20, 13_700.0   # older copy: keeps the last hour only
+    path.write_text(json.dumps(st))
+    with pytest.raises(brake.BookingRefused, match="per hour"):
+        brake.book_views(AD38, 11, now=14_400.0)
+
+
+def test_fr_arko_refuses_a_portal_without_browser_limits(tmp_path, monkeypatch):
+    from engine.adapters.fr import arko
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    with pytest.raises(ValueError, match="BROWSER_LIMITS"):
+        arko.reserve_batch("archives.example-dept.fr", 1)
+
+
+def test_every_browser_limits_portal_is_one_brake_group():
+    assert all(k in brake.LIMITS for k in brake.BROWSER_LIMITS)
