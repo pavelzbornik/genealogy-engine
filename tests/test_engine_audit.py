@@ -356,7 +356,7 @@ def test_extraction_audit_flags_address_mentions_left_unlinked():
         # Unlinked, with a reason, and no registered hamlet named.
         ("r4", "death", "complete", "domicilié au bourg de Chambost"),
         # Not marked complete.
-        ("r5", "baptism", "partial", "au lieu de la Loire"),
+        ("r5", "baptism", "partial", "domicilié au lieu de la Loire"),
     ]
     for rid, kind, state, text in rows:
         con.execute("INSERT INTO records (id, volume_id, kind, extraction_state, orig_text, source_file) "

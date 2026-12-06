@@ -162,7 +162,8 @@ def test_missing_address_reads_the_original_text(tmp_path):
     root = _workspace(tmp_path)
     for i, orig in enumerate(["fille de jean grisolet habitans de Ruche hameau de cette paroisse",
                               "Jean Bataillon, propriétaire domicilié au lieu de la Loire à Chambost",
-                              "Michel Bataillon, tisserand, résidant au bourg de Chambost"]):
+                              "Michel Bataillon, tisserand, résidant au bourg de Chambost",
+                              "cultivateur au lieu dit les Granges"]):
         bundle = _baptism(f"rec_{i}", {"id": f"P{i}", "full_name": "Jean Roux", "sex": "M"},
                           transcription={"orig": orig})
         with pytest.raises(ValidationError) as exc:
@@ -176,7 +177,8 @@ def test_missing_address_ignores_the_town_hall_and_instead_of(tmp_path):
                       transcription={"orig": "N° 14. Sont comparus en la maison commune, au lieu de signer ils ont "
                                              "fait leur marque, habitant du lieu de Goncelin, domiciliés au "
                                              "Bourg-d’Oisans. Il faut lire Marguerite au lieu de Marie, et le "
-                                             "treize au lieu du douze mars"})
+                                             "treize au lieu du douze mars, âgé de dix-neuf au lieu de dix-huit ans, "
+                                             "lire neveu au lieu de fils, le neuf au lieu du huit"})
     apply_record_bundle(root, bundle)
 
 

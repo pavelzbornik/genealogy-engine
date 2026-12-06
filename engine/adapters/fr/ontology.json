@@ -15,7 +15,7 @@
   },
   "address_patterns_in_orig": true,
   "address_patterns": ["\\brue\\s+", "\\bhameau\\s+", "lieu-dit\\s+",
-    "\\b(?:demeur|domicili|r[ée]sid|habit|d[ée]c[ée]d|n[ée])\\w*,?\\s+au lieu (?:de|du|des|dit|d['’])", "\\bau bourg\\b(?!-)",
+    "\\b(?:demeur\\w*|domicili[ée]e?s?|r[ée]sid\\w*|habitan(?:te?s?|s)|d[ée]c[ée]d[ée]e?s?|n[ée]e?s?)\\b,?\\s+au lieu (?:de|du|des|d['’])", "\\bau lieu dit\\b", "\\bau bourg\\b(?!-)",
     "\\bquartier (?:de|du|des|d['’])", "\\bdomaine (?:de|du|des|d['’])"],
   "jurisdiction_kinds": ["commune", "parish", "departement", "canton"]
 }
