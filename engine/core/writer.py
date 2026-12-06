@@ -487,17 +487,85 @@ def validate_record_bundle(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def _retains_claims(previous, incoming):
+    for item in previous:
+        if not isinstance(item, dict):
+            return False
+        claim = {key: value for key, value in item.items() if value is not None and value != ""}
+        if not any(claim.items() <= replacement.items() for replacement in incoming):
+            return False
+    return True
+
+
+def _plan_event_relocation(store, record, events_by_shard):
+    """Validate the replacement events before any canonical files are written."""
+    record_id = record["id"]
+    record_path = store.record_shard_path(record["volume_id"])
+    stored = read_json(record_path, {}).get(record_id)
+    # record apply gives a record without extraction_state "complete"; compare the stored one the same way.
+    if stored is None or dict(stored, extraction_state=stored.get("extraction_state", "complete")) != record:
+        raise ValidationError([{
+            "code": "relocation_record_changed",
+            "message": f"Relocation requires the unchanged stored record '{record_id}'.",
+        }])
+
+    destination = store.event_shard_path({"volume_id": record["volume_id"]})
+    replacements = events_by_shard.get(destination, {})
+    if set(events_by_shard) - {destination} or any(
+        not any(e.get("record_id") == record_id for e in event["evidence"])
+        for event in replacements.values()
+    ):
+        raise ValidationError([{
+            "code": "relocation_wrong_volume",
+            "message": f"Relocation requires every event to cite record '{record_id}'.",
+        }])
+    copies = []
+    for rel_path, path, kind in store.iter_canonical_files():
+        if kind != "events":
+            continue
+        existing = read_json(path, {})
+        ids = sorted(existing.keys() & replacements.keys())
+        for event_id in ids:
+            old, new = existing[event_id], replacements[event_id]
+            # Null notes and other empty values carry no additional information.
+            if (
+                old.get("kind") != new["kind"]
+                or not _retains_claims(old.get("evidence") or [], new["evidence"])
+                or not _retains_claims(old.get("participants") or [], new["participants"])
+            ):
+                raise ValidationError([{
+                    "code": "relocation_incomplete_event",
+                    "message": f"Relocation would drop evidence or participants, or change the kind of '{event_id}' in {rel_path}.",
+                }])
+        if ids and path != destination:
+            copies.append((rel_path, path, ids))
+    return copies
+
+
 def apply_record_bundle(
     root: str,
     bundle: Dict[str, Any],
     db_path: Optional[str] = None,
     allow_homonym: bool = False,
+    relocate_events: bool = False,
 ) -> Dict[str, Any]:
-    """Validate and atomically write a record bundle into sharded files + incrementally update SQLite."""
+    """Validate and apply a bundle, optionally removing older copies of its event IDs."""
     store = CanonicalStore(root)
     target_db = db_path or default_db_path(root)
 
     with workspace_lock(root):
+        if relocate_events:
+            if any(bundle.get(key) for key in ("new_persons", "relationships", "exceptions")):
+                raise ValidationError([{
+                    "code": "relocation_mixed_bundle",
+                    "message": "Relocation only accepts an unchanged record and its replacement events.",
+                }])
+            event_ids = [event.get("id") for event in bundle.get("events") or []]
+            if len(event_ids) != len(set(event_ids)):
+                raise ValidationError([{
+                    "code": "duplicate_event_id",
+                    "message": "Relocation requires one complete bundle entry for each event ID.",
+                }])
         validate_record_bundle(store, bundle, db_path=target_db, allow_homonym=allow_homonym)
 
         rec = dict(bundle["record"])
@@ -505,6 +573,35 @@ def apply_record_bundle(
         rec.setdefault("extraction_state", "complete")
         vol_id = rec["volume_id"]
         rec_id = rec["id"]
+
+        # An event id already stored is replaced whole, so report what changed. Relocation overwrites or removes
+        # every copy in the canonical event files, so it reports each one of those that differs, with its file.
+        canonical_events = {rel for rel, _, kind in store.iter_canonical_files() if kind == "events"}
+        stored_events: Dict[str, List[Tuple[str, Dict[str, Any]]]] = {}
+        bundle_ids = {e.get("id") for e in bundle.get("events") or []}
+        for path in sorted(glob.glob(os.path.join(store.data_dir, "events", "*", "*.json"))):
+            for eid, old_ev in (read_json(path, {}) or {}).items():
+                if eid in bundle_ids:
+                    rel = os.path.relpath(path, store.root).replace("\\", "/")
+                    stored_events.setdefault(eid, []).append((rel, old_ev))
+        replaced: List[Dict[str, Any]] = []
+        ev_by_shard: Dict[str, Dict[str, Any]] = {}
+        for raw_ev in bundle.get("events") or []:
+            ev = dict(raw_ev)
+            ev["date"] = _normalize_date_field(ev.get("date"))
+            if not ev.get("evidence"):
+                ev["evidence"] = [{"record_id": rec_id, "confidence": "doc", "note": ""}]
+            ev.setdefault("status", "accepted")
+            stored_copies = stored_events.get(ev["id"], [])
+            if relocate_events:
+                stored_copies = [(rel, old_ev) for rel, old_ev in stored_copies if rel in canonical_events]
+            for rel, old_ev in stored_copies if relocate_events else stored_copies[-1:]:
+                changed = sorted(k for k in set(old_ev) | set(ev) if old_ev.get(k) != ev.get(k))
+                if changed:
+                    replaced.append({"id": ev["id"], "changed": changed, **({"file": rel} if relocate_events else {})})
+            ep = store.event_shard_path(ev, {rec_id: vol_id})
+            ev_by_shard.setdefault(ep, {})[ev["id"]] = ev
+        copies = _plan_event_relocation(store, rec, ev_by_shard) if relocate_events else []
 
         written_files: Set[str] = set()
 
@@ -538,31 +635,14 @@ def apply_record_bundle(
         store.upsert_sharded_dict(rec_path, {rec_id: rec})
         written_files.add(os.path.relpath(rec_path, store.root).replace("\\", "/"))
 
-        # 3. Write events into volume shard. An event id already stored is replaced whole, so report what changed.
-        stored_events: Dict[str, Dict[str, Any]] = {}
-        bundle_ids = {e.get("id") for e in bundle.get("events") or []}
-        for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
-            for eid, old_ev in (read_json(path, {}) or {}).items():
-                if eid in bundle_ids:
-                    stored_events[eid] = old_ev
-        replaced: List[Dict[str, Any]] = []
-        ev_by_shard: Dict[str, Dict[str, Any]] = {}
-        for raw_ev in bundle.get("events") or []:
-            ev = dict(raw_ev)
-            ev["date"] = _normalize_date_field(ev.get("date"))
-            if not ev.get("evidence"):
-                ev["evidence"] = [{"record_id": rec_id, "confidence": "doc", "note": ""}]
-            ev.setdefault("status", "accepted")
-            old_ev = stored_events.get(ev["id"])
-            if old_ev is not None:
-                changed = sorted(k for k in set(old_ev) | set(ev) if old_ev.get(k) != ev.get(k))
-                if changed:
-                    replaced.append({"id": ev["id"], "changed": changed})
-            ep = store.event_shard_path(ev, {rec_id: vol_id})
-            ev_by_shard.setdefault(ep, {})[ev["id"]] = ev
+        # 3. Write events into volume shard
         for ep, items in ev_by_shard.items():
             store.upsert_sharded_dict(ep, items)
             written_files.add(os.path.relpath(ep, store.root).replace("\\", "/"))
+
+        for rel_path, path, event_ids in copies:
+            store.delete_from_sharded_dict(path, event_ids)
+            written_files.add(rel_path)
 
         # 4. Write relationships by bucket
         rel_by_shard: Dict[str, Dict[str, Any]] = {}
@@ -593,7 +673,8 @@ def apply_record_bundle(
             written_files.add(os.path.relpath(ex_path, store.root).replace("\\", "/"))
 
         # 6. Incrementally sync SQLite & refresh reasoner
-        sync_res = sync_db(root, db_path=target_db)
+        # A retry may find no copies left to remove but still need to reload the retained shard.
+        sync_res = sync_db(root, db_path=target_db, force=relocate_events)
         con = connect_db(target_db, read_only=False)
         try:
             proj = store.load_project()
@@ -615,7 +696,7 @@ def apply_record_bundle(
             con.close()
 
         warnings = extraction_warnings(bundle, rec, ont)
-        warnings += [f"Replaced existing event {r['id']}; changed: {', '.join(r['changed'])}. Check that the bundle "
+        warnings += [f"Replaced existing event {r['id']}{' in ' + r['file'] if r.get('file') else ''}; changed: {', '.join(r['changed'])}. Check that the bundle "
                     "kept what the stored event had (to change one event, use person correct-event or "
                     "person add-participant)." for r in replaced]
         return {

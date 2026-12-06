@@ -17,7 +17,7 @@ from engine.core.calendars import (
     parse_date,
     republican_to_gregorian,
 )
-from engine.core.db import connect_db, fts_search, sync_db
+from engine.core.db import connect_db, default_db_path, fts_search, sync_db
 from engine.core.export_gedcom import export_gedcom
 from engine.core.ontology import load_ontology
 from engine.core.reasoner import run_reasoner
@@ -200,6 +200,160 @@ def test_incremental_sync_and_atomic_writer(tmp_path):
         assert len(hits_log) == 1
     finally:
         con.close()
+
+
+@pytest.mark.parametrize("already_removed", [False, True])
+def test_record_apply_relocates_existing_event_copies(tmp_path, already_removed):
+    from engine.__main__ import main
+    from engine.core.storage import read_json
+
+    store = _make_workspace(tmp_path)
+    person = {"id": "P1", "given_name": "Jan", "surname": "Novák", "sex": "M"}
+    store.upsert_sharded_dict(store.person_shard_path("P1"), {"P1": person})
+    record = {"id": "rec_birth", "volume_id": "vol_lhota_1", "kind": "birth",
+              "date": "1830-05-01", "title": "Jan’s birth"}
+    event = {"id": "ev_birth", "kind": "birth", "date": "1830-05-01",
+             "place_id": "pl_lhota", "participants": [{"person_id": "P1", "role": "principal"}]}
+    bundle = {"record": record, "events": [event]}
+    apply_record_bundle(store.root, bundle)
+    destination = store.event_shard_path({"volume_id": "vol_lhota_1"})
+    old_shard = store.event_shard_path({"volume_id": "vol_other_9"})
+    current = read_json(destination)["ev_birth"]
+    store.upsert_sharded_dict(old_shard, {"ev_birth": dict(current, detail="Duplicate copy")})
+    sync_db(store.root)
+
+    bundle_path = tmp_path / "bundle.json"
+    write_json_atomic(bundle_path, bundle)
+    args = ["--root", store.root, "record", "apply", str(bundle_path)]
+    assert main(args) == 0
+    assert "ev_birth" in read_json(old_shard)
+
+    if already_removed:
+        store.delete_from_sharded_dict(old_shard, ["ev_birth"])
+    assert main([*args, "--relocate-events"]) == 0
+    assert "ev_birth" not in read_json(old_shard)
+    assert read_json(destination)["ev_birth"] == current
+    with connect_db(default_db_path(store.root), read_only=True) as con:
+        row = con.execute("SELECT source_file, detail FROM events WHERE id='ev_birth'").fetchone()
+        assert row["source_file"] == "data/events/by-volume/vol_lhota_1.json"
+        assert row["detail"] == ""
+        assert con.execute("SELECT COUNT(*) FROM event_evidence WHERE event_id='ev_birth'").fetchone()[0] == 1
+
+
+def test_record_apply_relocation_accepts_stored_record_without_extraction_state(tmp_path):
+    from engine.core.storage import read_json
+
+    store = _make_workspace(tmp_path)
+    store.upsert_sharded_dict(store.person_shard_path("P1"),
+                              {"P1": {"id": "P1", "given_name": "Jan", "surname": "Novák", "sex": "M"}})
+    record = {"id": "rec_birth", "volume_id": "vol_lhota_1", "kind": "birth",
+              "date": "1830-05-01", "title": "Jan’s birth"}
+    event = {"id": "ev_birth", "kind": "birth", "date": "1830-05-01", "place_id": "pl_lhota",
+             "participants": [{"person_id": "P1", "role": "principal"}]}
+    bundle = {"record": record, "events": [event]}
+    apply_record_bundle(store.root, bundle)
+    # A record written by hand or by another tool may lack extraction_state; submitting it verbatim is unchanged.
+    rec_path = store.record_shard_path("vol_lhota_1")
+    stored = read_json(rec_path)["rec_birth"]
+    del stored["extraction_state"]
+    store.upsert_sharded_dict(rec_path, {"rec_birth": stored})
+    old_shard = store.event_shard_path({"volume_id": "vol_other_9"})
+    current = read_json(store.event_shard_path({"volume_id": "vol_lhota_1"}))["ev_birth"]
+    store.upsert_sharded_dict(old_shard, {"ev_birth": current})
+    sync_db(store.root)
+
+    apply_record_bundle(store.root, bundle, relocate_events=True)
+
+    assert "ev_birth" not in read_json(old_shard)
+
+
+@pytest.mark.parametrize("differing", ["vol_aaa", "vol_zzz"])
+def test_record_apply_relocation_reports_every_removed_copy_that_differs(tmp_path, differing):
+    from engine.core.storage import read_json
+
+    store = _make_workspace(tmp_path)
+    store.upsert_sharded_dict(store.person_shard_path("P1"),
+                              {"P1": {"id": "P1", "given_name": "Jan", "surname": "Novák", "sex": "M"}})
+    record = {"id": "rec_birth", "volume_id": "vol_lhota_1", "kind": "birth",
+              "date": "1830-05-01", "title": "Jan’s birth"}
+    event = {"id": "ev_birth", "kind": "birth", "date": "1830-05-01", "place_id": "pl_lhota",
+             "participants": [{"person_id": "P1", "role": "principal"}]}
+    bundle = {"record": record, "events": [event]}
+    apply_record_bundle(store.root, bundle)
+    current = read_json(store.event_shard_path({"volume_id": "vol_lhota_1"}))["ev_birth"]
+    # Two copies elsewhere, one identical and one with a different place; which one a single
+    # lookup would see depends on file order, so both placements must be reported the same way.
+    for vol in ("vol_aaa", "vol_zzz"):
+        copy = dict(current, place_id="pl_brno") if vol == differing else dict(current)
+        store.upsert_sharded_dict(store.event_shard_path({"volume_id": vol}), {"ev_birth": copy})
+    sync_db(store.root)
+
+    res = apply_record_bundle(store.root, bundle, relocate_events=True)
+
+    assert res["replaced_events"] == [
+        {"id": "ev_birth", "changed": ["place_id"], "file": f"data/events/by-volume/{differing}.json"}]
+    assert any(differing in w and "place_id" in w for w in res["warnings"])
+
+
+def test_record_apply_relocation_report_skips_files_it_does_not_touch(tmp_path):
+    from engine.core.storage import read_json
+
+    store = _make_workspace(tmp_path)
+    store.upsert_sharded_dict(store.person_shard_path("P1"),
+                              {"P1": {"id": "P1", "given_name": "Jan", "surname": "Novák", "sex": "M"}})
+    record = {"id": "rec_birth", "volume_id": "vol_lhota_1", "kind": "birth",
+              "date": "1830-05-01", "title": "Jan’s birth"}
+    event = {"id": "ev_birth", "kind": "birth", "date": "1830-05-01", "place_id": "pl_lhota",
+             "participants": [{"person_id": "P1", "role": "principal"}]}
+    bundle = {"record": record, "events": [event]}
+    apply_record_bundle(store.root, bundle)
+    current = read_json(store.event_shard_path({"volume_id": "vol_lhota_1"}))["ev_birth"]
+    # A folder outside data/events/by-volume and data/events/unlinked is not canonical: relocation leaves it alone.
+    write_json_atomic(os.path.join(store.data_dir, "events", "archive", "old.json"),
+                      {"ev_birth": dict(current, place_id="pl_brno")})
+
+    res = apply_record_bundle(store.root, bundle, relocate_events=True)
+
+    assert res["replaced_events"] == []
+
+
+@pytest.mark.parametrize("incomplete",["evidence", "participants", "record", "mixed", "kind", "citation", "duplicate"])
+def test_record_apply_relocation_refuses_incomplete_bundle(tmp_path, incomplete):
+    from engine.core.storage import read_json
+
+    store = _make_workspace(tmp_path)
+    for pid in ("P1", "P2"):
+        person = {"id": pid, "given_name": pid, "surname": "Novák", "sex": "M"}
+        store.upsert_sharded_dict(store.person_shard_path(pid), {pid: person})
+    record = {"id": "rec_birth", "volume_id": "vol_lhota_1", "kind": "birth",
+              "title": "Jan’s birth", "date": "1830-05-01"}
+    event = {"id": "ev_birth", "kind": "birth", "date": "1830-05-01", "place_id": "pl_lhota",
+             "participants": [{"person_id": "P1", "role": "principal"}]}
+    bundle = {"record": record, "events": [event]}
+    apply_record_bundle(store.root, bundle)
+    destination = store.event_shard_path({"volume_id": "vol_lhota_1"})
+    old_shard = store.event_shard_path({"volume_id": "vol_other_9"})
+    old_event = read_json(destination)["ev_birth"]
+    if incomplete == "evidence":
+        old_event["evidence"].append({"record_id": "rec_other", "confidence": "doc"})
+    elif incomplete == "participants":
+        old_event["participants"].append({"person_id": "P2", "role": "father"})
+    elif incomplete == "record":
+        bundle["record"] = dict(record, title="Incomplete")
+    elif incomplete == "mixed":
+        bundle["relationships"] = [{"id": "rel_1"}]
+    elif incomplete == "kind":
+        old_event["kind"] = "baptism"
+    elif incomplete == "citation":
+        event["evidence"] = [{"record_id": None, "confidence": "mh"}]
+    elif incomplete == "duplicate":
+        bundle["events"] = [event, dict(event)]
+    store.upsert_sharded_dict(old_shard, {"ev_birth": old_event})
+
+    with pytest.raises(ValidationError, match="Relocation"):
+        apply_record_bundle(store.root, bundle, relocate_events=True)
+    assert read_json(old_shard)["ev_birth"] == old_event
+    assert read_json(store.record_shard_path("vol_lhota_1"))["rec_birth"]["title"] == "Jan’s birth"
 
 
 # ---- 5. Ontology Reasoner: all 3 layers + hard/soft/confirmed exceptions ----

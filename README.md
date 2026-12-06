@@ -45,6 +45,8 @@ python -I -X utf8 -m engine --root ./my-family-tree registry remove volumes <vol
 python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 ```
 
+`record apply` writes each event to the file of its record's volume and leaves any copy of the same event id in another volume's file. To move an event there and remove those copies, run `record apply --relocate-events bundle.json`. Submit the stored record unchanged and each event once. Each event must cite that record, keep its kind, and carry the evidence and participants of every stored copy. Its other fields come from the bundle: `replaced_events` lists each overwritten or removed copy whose content differed, with its file, so you can check what was dropped. Edits to records, people, relationships and exceptions go in a separate bundle.
+
 The SQLite `birth_date`, `death_date`, and corresponding place fields come from birth and death events. When the chosen birth or death event has no place, the place comes from another accepted event of the same kind whose date agrees (same full date, years at most one apart, or no date to compare). When those events name different places, the place stays empty. A derived place sets `birth_place_derived` or `death_place_derived` to 1. The `birth_year` and `death_year` fields prefer a year recorded for the vital event and can fall back to a baptism or burial year for chronology. Both GEDCOM exports keep baptisms (`CHR`) and burials (`BURI`) as separate events when privacy settings permit. Run `sync` to refresh an existing SQLite database after upgrading the engine.
 
 ## Merging concurrent research branches
