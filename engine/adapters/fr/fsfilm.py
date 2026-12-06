@@ -26,6 +26,7 @@ HOST = "familysearch.org"            # brake group shared by every FamilySearch 
 IMAGE_ORIGIN = "https://sg30p0.familysearch.org"
 MIN_DELAY_SEC = 4.0
 MAX_BATCH = 20                       # the T3 preview browser keeps only its 20 most recent downloads
+BATCH_PAUSE_SEC = 120                # least pause between batches; a slow batch keeps the next one out until it ends
 BATCH_MARGIN_SEC = 30                # a batch holds the next one out for its frames x delay plus this margin
 
 _ARK_RE = re.compile(r"(3:1:[A-Z0-9-]+)")
@@ -145,12 +146,12 @@ def reserve_batch(count: int, delay_sec: float = MIN_DELAY_SEC, now: Optional[fl
 
     The budget is brake.BROWSER_LIMITS["familysearch.org"]. Raises brake.Stopped (exit 3) while
     FamilySearch is stopped, and ValueError before the previous batch has had time to finish
-    (frames x delay + BATCH_MARGIN_SEC, and at least the budget's pause) or when the batch would
+    (frames x delay + BATCH_MARGIN_SEC, and at least BATCH_PAUSE_SEC) or when the batch would
     pass the hourly limit, for all threads together.
     """
     from ..common import brake
 
-    duration = count * max(delay_sec, MIN_DELAY_SEC) + BATCH_MARGIN_SEC
+    duration = max(BATCH_PAUSE_SEC, count * max(delay_sec, MIN_DELAY_SEC) + BATCH_MARGIN_SEC)
     try:
         brake.book_views(HOST, count, now=now, batch_seconds=duration)
     except brake.BookingRefused as e:

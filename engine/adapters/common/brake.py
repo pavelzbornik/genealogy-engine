@@ -89,8 +89,8 @@ BROWSER_PER_HOUR, BROWSER_BATCH_PAUSE = 120, 0   # default: views per rolling ho
 BROWSER_LIMITS = {   # end of the host name, also listed in LIMITS so subdomains share one group: (views/hour, pause s)
     "archives-isere.fr": (30, 600),   # AD38: blocked after ~150 views in 20 min (5 Dec 2026) from two sessions at once,
                                       # and the block still held over 8 h later
-    "familysearch.org": (120, 120),   # microfilm frames (fr fsfilm): no block seen yet; stay well below what a reader
-                                      # could page through
+    "familysearch.org": (120, 0),     # no block seen yet; stay well below what a reader could page through. fr fsfilm
+                                      # holds the next batch until its own one could have finished (batch_seconds)
 }
 BANNED = {                            # end of the host name: (paths allowed to scripts, message for the rest)
     suffix: (re.compile(r"/actapublica/matrika/hledani"),
@@ -137,7 +137,7 @@ BANNED["beweb.chiesacattolica.it"] = (  # BeWeb (CEI): 403 to tools even for rob
     "BeWeb refuses tools (HTTP 403 even for robots.txt); search for church archives and parishes in the browser. "
     "Do not work around this (another User-Agent, tool or headers).")
 BANNED["familysearch.org"] = (          # FamilySearch: catalogue and records 403 to scripts; sign-in only in the browser
-    re.compile(r"/robots\.txt$"),
+    re.compile(r"(?!)"),                # nothing for scripts: a 403 on robots.txt would stop the shared browser budget
     "FamilySearch refuses scripts (HTTP 403) and records need a sign-in, so the catalogue and scans are browser only; "
     "save a scan with cache.py save (genealogy-fs, archives-it), or French microfilm frames with fr fsfilm (archives-fr). Do not work around this (another User-Agent, tool or headers).")
 BANNED["archiviodistatotorino.cultura.gov.it"] = (   # AS Torino: /fondi fonds pages 403 to scripts, the rest of the site is open
@@ -545,7 +545,7 @@ def book_views(host, count, per_hour=None, batch_pause=None, now=None, batch_sec
         st["browser_views"] = st["arko_views"] = st["fsfilm_frames"] = own + [t] * count
         st["browser_last_batch"] = st["arko_last_batch"] = t
         st["browser_busy_until"] = t + batch_seconds
-        st["fsfilm_next_batch"] = max(st["browser_busy_until"], t + batch_pause)
+        st["fsfilm_next_batch"] = st["browser_busy_until"]
         _save(path, st)
     return len(recent) + count, per_hour
 
