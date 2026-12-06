@@ -12,6 +12,8 @@ themselves (`import brake`). Run your own scripts, curl and shell scripts throug
   python3 -I tools/brake.py unblock [site]                         -> lift a stop (only when you know why it happened)
   python3 -I tools/brake.py stop <site|url> [reason]               -> record a stop by hand (the archive refused the
                                                                        browser: 403/429/503); it stops scripts and tools too
+  python3 -I tools/brake.py book <site|url> <views>                -> book a batch of browser downloads in the shared
+                                                                       budget (exit 2: not yet, exit 3: site stopped)
   The Czech aliases stav, odblokuj and zastav still work until every known workspace uses the English names.
 
 Rules (per site, shared by all processes and projects on the machine, since they have one IP address):
@@ -32,9 +34,12 @@ Rules (per site, shared by all processes and projects on the machine, since they
     AS Torino is browser only for the /fondi inventories, the rest of its site works by script. The archivinazionali
     catalogue and the Antenati IIIF manifests and scans (dam-/iiif-antenati) work by script: 1 request per 3 s,
     scans 1 per s.
-localhost, your own site (Netlify, Cloudflare), GitHub and npm are not braked. The brake does not apply in a browser
-(Playwright, Claude in Chrome); there, wait at least 5-10 s between pages, send no concurrent requests and do not loop
-over whole volumes (archives-cz SKILL.md, "Polite traffic limits").
+localhost, your own site (Netlify, Cloudflare), GitHub and npm are not braked. The brake cannot see a browser
+(Playwright, Claude in Chrome, an agent's preview tab); there, wait at least 5-10 s between pages, send no concurrent
+requests and do not loop over whole volumes (archives-cz SKILL.md, "Polite traffic limits"). Before downloading views
+in a browser tab, book them with "book": every session on the machine draws on one budget per portal (BROWSER_LIMITS,
+default 120 views per hour), so parallel sessions cannot add up to a block. A stop recorded under a single host name
+(<host>.json, from before the site had a LIMITS entry) stops the whole site group too.
 State lives in ~/.cache/genealogy_brake/ (Windows %LOCALAPPDATA%\\genealogy_brake), small JSON files only; GENEALOGY_BRAKE_STATE
 sets another folder. A machine that still has the older ~/.cache/rodokmen_slusne/ keeps using it (and SLUSNE_STAV still
 works), and a stop recorded in either folder stops every process.
@@ -73,8 +78,15 @@ LIMITS = {                           # end of the host name: (request, image)
     "dam-antenati.cultura.gov.it": (3.0, 3.0),       # Antenati: IIIF manifests (robots.txt: use=reference)
     "iiif-antenati.cultura.gov.it": (3.0, 1.0),      # Antenati: IIIF scans, at most 1 per s
     "archives-isere.fr": (6.0, 6.0),   # AD38 Isère (Arkothèque): firewall "Attack detected" after ~150 scans in 20 min;
-                                       # scans only through the browser (fr arko), at most 60 per hour, 10 min between batches
+                                       # scans only through the browser (fr arko), budget in BROWSER_LIMITS
     "caids.geneabank.org": (10.0, 10.0),  # CGD Dauphiné indexes on GeneaBank: robots.txt Crawl-delay: 10
+}
+# Downloads in a browser tab (agent preview browser, Playwright) do not pass through this module, so every session books
+# them first with book_views() / "brake.py book": one budget per portal for all sessions on the machine (one IP address).
+BROWSER_PER_HOUR, BROWSER_BATCH_PAUSE = 120, 0   # default: views per rolling hour, seconds between batches
+BROWSER_LIMITS = {                               # end of the host name: (views per hour, seconds between batches)
+    "archives-isere.fr": (30, 600),   # AD38: blocked after ~150 views in 20 min (5 Dec 2026) from two sessions at once,
+                                      # and the block still held over 8 h later
 }
 BANNED = {                            # end of the host name: (paths allowed to scripts, message for the rest)
     suffix: (re.compile(r"/actapublica/matrika/hledani"),
@@ -280,8 +292,21 @@ def _legacy_counterpart():
     return LEGACY_STATE_DIR
 
 
+def _stray_files(d, group_name):
+    """State files in folder d for single hosts of the group (<host>.json), written before the site had a LIMITS entry."""
+    suffix = "." + _state_file(group_name)
+    try:
+        return [os.path.join(d, f) for f in os.listdir(d) if f.endswith(suffix)]
+    except OSError:
+        return []
+
+
 def _other_states(group_name):
-    return [_load(os.path.join(d, _state_file(group_name))) for d in _other_state_dirs()]
+    """The group's state in the other folders, plus older per-host files in every folder."""
+    own = _state_dir()
+    paths = [os.path.join(d, _state_file(group_name)) for d in _other_state_dirs()]
+    paths += [p for d in ([own] if own else []) + _other_state_dirs() for p in _stray_files(d, group_name)]
+    return [_load(p) for p in paths]
 
 
 def _stop_elsewhere(group_name, now):
@@ -434,6 +459,58 @@ def stop_site(host, reason):
         _mirror_stop(group_name, st)
     _announce(group_name, st if st.get("stop", 0) > now else elsewhere)
     raise Stopped(EXIT_CODE)
+
+
+class BookingRefused(Exception):
+    """A browser batch does not fit the portal's budget yet (not a stop: wait and try later)."""
+
+
+def browser_limits(host):
+    """(views per hour, seconds between batches) for browser downloads from this host."""
+    group_name, _ = _site_group(host)
+    for suffix, limits in BROWSER_LIMITS.items():
+        if group_name and (group_name == suffix or group_name.endswith("." + suffix)):
+            return limits
+    return BROWSER_PER_HOUR, BROWSER_BATCH_PAUSE
+
+
+def book_views(host, count, per_hour=None, batch_pause=None, now=None):
+    """Book `count` browser views on the portal in the shared state, for every session on the machine.
+
+    Raises Stopped while the portal is stopped (in any state folder or older per-host file), and BookingRefused within
+    `batch_pause` seconds of the previous batch or when the batch would pass `per_hour` views in the last hour.
+    Returns (views booked in the last hour including this batch, per_hour)."""
+    group_name, _ = _site_group(host)
+    if not group_name:
+        return 0, 0
+    default_hour, default_pause = browser_limits(host)
+    per_hour = default_hour if per_hour is None else per_hour
+    batch_pause = default_pause if batch_pause is None else batch_pause
+    if count < 1:
+        raise BookingRefused("book at least 1 view")
+    path = _state_path(group_name)
+    t = time.time() if now is None else now
+    with _FileLock(path + ".lock"):
+        st = _load(path)
+        stopped = st if st.get("stop", 0) > t else _stop_elsewhere(group_name, t)
+        if stopped:
+            _announce(group_name, stopped)
+            raise Stopped(EXIT_CODE)
+        last = max(st.get("browser_last_batch", 0), st.get("arko_last_batch", 0))   # arko_*: state from older fr arko
+        if t - last < batch_pause:
+            raise BookingRefused(f"{group_name}: pause between batches; next batch from {_fmt_time(last + batch_pause)}")
+        recent = sorted(x for x in st.get("browser_views", []) + st.pop("arko_views", []) if x > t - 3600)
+        if len(recent) + count > per_hour:
+            if count > per_hour:
+                raise BookingRefused(f"{group_name}: at most {per_hour} views per hour; book a smaller batch")
+            free_at = recent[len(recent) + count - per_hour - 1] + 3600
+            raise BookingRefused(f"{group_name}: at most {per_hour} views per hour for all sessions; "
+                                 f"{count} more views from {_fmt_time(free_at)}")
+        st["browser_views"] = recent + [t] * count
+        st["browser_last_batch"] = t
+        st.pop("arko_last_batch", None)
+        _save(path, st)
+    return len(recent) + count, per_hour
 
 
 _failures = {}
@@ -865,6 +942,9 @@ def _status():
             next_stop_text = f"{next_stop // 60} min" if next_stop < 3600 else f"{next_stop // 3600} h"
             print(f"  {f[:-5]}: {len(refusals)} refusals within 24 h (last {_fmt_time(refusals[-1])}), "
                   f"the next stop would last {next_stop_text}")
+        booked = [x for x in states[0].get("browser_views", []) + states[0].get("arko_views", []) if x > now - 3600]
+        if booked:
+            print(f"  {f[:-5]}: {len(booked)} browser views booked in the last hour (limit {browser_limits(f[:-5])[0]})")
     if none_stopped:
         print("  no site is stopped")
     _cache_status(d)
@@ -910,7 +990,9 @@ def _unblock(site=None):
 def _unblock_in(d, site):
     cleared = set()
     for f in os.listdir(d):
-        if f.endswith(".json") and (not site or f[:-5] in (site, _site_group(site)[0])):
+        group_name = _site_group(site)[0] if site else None
+        if f.endswith(".json") and (not site or f[:-5] in (site, group_name) or
+                                    (group_name and f.endswith("." + _state_file(group_name)))):
             path = os.path.join(d, f)
             with _FileLock(path + ".lock"):
                 st = _load(path)
@@ -943,6 +1025,20 @@ def main(argv):
         if not _site_group(site)[0]:
             sys.exit(f"brake: the brake does not watch {rest[0]} (own site, localhost...), so there is nothing to stop")
         stop_site(site, "by hand: " + (" ".join(rest[1:]) or "the archive refused the browser"))
+    if cmd == "book":   # before a batch of downloads in a browser tab
+        if len(rest) != 2 or not rest[1].isdigit():
+            sys.exit("brake.py book <site or address> <number of views>, e.g. book archivesenligne1.archives-isere.fr 20")
+        site = urlsplit(rest[0] if "//" in rest[0] else "//" + rest[0]).hostname
+        group_name = _site_group(site)[0]
+        if not group_name:
+            sys.exit(f"brake: the brake does not watch {rest[0]} (own site, localhost...), so there is nothing to book")
+        try:
+            used, limit = book_views(site, int(rest[1]))
+        except BookingRefused as e:
+            print(f"brake: {e}. Do other work until then; do not download without a booking.", file=sys.stderr)
+            return 2
+        print(f"booked {rest[1]} views on {group_name}: {used} of {limit} in the last hour for all sessions")
+        return 0
     if cmd == "curl":
         return _curl(rest)
     if cmd in ("bash", "sh"):

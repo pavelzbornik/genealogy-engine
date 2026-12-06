@@ -22,8 +22,9 @@ MIN_DELAY_SEC = 3.0
 # The T3 preview browser keeps only its 20 most recent downloads; collect after each batch.
 MAX_BATCH = 20
 # AD38 blocked sessions after about 150 views in 20 minutes. Pace by volume as well as by gap,
-# shared by every process on the machine through the brake state (one IP address).
-MAX_VIEWS_PER_HOUR = 60
+# shared by every process on the machine through the brake state (one IP address). Portals listed
+# in brake.BROWSER_LIMITS use that budget; these values apply to the other Arkothèque portals.
+MAX_VIEWS_PER_HOUR = 30
 BATCH_PAUSE_SEC = 600
 
 _VIEWER_RE = re.compile(
@@ -123,25 +124,18 @@ def reserve_batch(host: str, count: int, now: Optional[float] = None) -> None:
     group, _ = brake._site_group(host)
     if not group:
         return
-    path = brake._state_path(group)
-    t = time.time() if now is None else now
-    with brake._FileLock(path + ".lock"):
-        st = brake._load(path)
-        stopped = st if st.get("stop", 0) > t else brake._stop_elsewhere(group, t)   # either state folder
-        if stopped:
-            raise ValueError(f"{group} is stopped until {brake._fmt_time(stopped['stop'])} ({stopped.get('duvod', '')}); "
-                             "do other work and tell the user")
-        last = st.get("arko_last_batch", 0)
-        if t - last < BATCH_PAUSE_SEC:
-            raise ValueError(f"{group}: pause between batches; next batch from {brake._fmt_time(last + BATCH_PAUSE_SEC)}")
-        recent = [x for x in st.get("arko_views", []) if x > t - 3600]
-        if len(recent) + count > MAX_VIEWS_PER_HOUR:
-            free_at = sorted(recent)[len(recent) + count - MAX_VIEWS_PER_HOUR - 1] + 3600
-            raise ValueError(f"{group}: at most {MAX_VIEWS_PER_HOUR} views per hour; "
-                             f"{count} more views from {brake._fmt_time(free_at)}")
-        st["arko_views"] = recent + [t] * count
-        st["arko_last_batch"] = t
-        brake._save(path, st)
+    per_hour, pause = brake.browser_limits(host)   # the same budget as "brake.py book", shared with every session
+    if (per_hour, pause) == (brake.BROWSER_PER_HOUR, brake.BROWSER_BATCH_PAUSE):   # an Arkothèque portal not listed
+        per_hour, pause = MAX_VIEWS_PER_HOUR, BATCH_PAUSE_SEC
+    try:
+        brake.book_views(host, count, per_hour=per_hour, batch_pause=pause, now=now)
+    except brake.Stopped:
+        st = brake._load(brake._state_path(group))
+        stopped = st if st.get("stop", 0) > time.time() else brake._stop_elsewhere(group, time.time()) or {}
+        raise ValueError(f"{group} is stopped until {brake._fmt_time(stopped.get('stop', time.time()))} "
+                         f"({stopped.get('duvod', '')}); do other work and tell the user") from None
+    except brake.BookingRefused as e:
+        raise ValueError(str(e)) from None
 
 
 def stop_portal(host: str, reason: str) -> None:

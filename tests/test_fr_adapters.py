@@ -331,10 +331,9 @@ def test_arko_batches_respect_slusne_stop_and_hourly_cap(tmp_path: Path, monkeyp
     arko.reserve_batch(host, 20, now=now)
     with pytest.raises(ValueError, match="pause"):
         arko.reserve_batch(host, 20, now=now + 60)
-    arko.reserve_batch(host, 20, now=now + arko.BATCH_PAUSE_SEC)
-    arko.reserve_batch(host, 20, now=now + 2 * arko.BATCH_PAUSE_SEC)
+    arko.reserve_batch(host, 10, now=now + arko.BATCH_PAUSE_SEC)
     with pytest.raises(ValueError, match="hour"):
-        arko.reserve_batch(host, 1, now=now + 3 * arko.BATCH_PAUSE_SEC)
+        arko.reserve_batch(host, 1, now=now + 2 * arko.BATCH_PAUSE_SEC)
     arko.reserve_batch(host, 20, now=now + 3600 + 1)
 
     with pytest.raises(SystemExit):
