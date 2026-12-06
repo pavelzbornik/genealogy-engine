@@ -157,6 +157,10 @@ def test_cli_prints_scripts_and_collects(tmp_path: Path, monkeypatch, capsys):
     listing.write_text("[]")
     assert main(["fr", "fsfilm", "js", str(listing), "--frames", "1200", "--prefix", "theys"]) == 2
     assert "list-js" in capsys.readouterr().err
+    listing.write_text(json.dumps({"dgs": "008728734", "frames": {"01205": "3:1:CCCC"}}))
+    # A padded key still resolves (no traceback); the batch above still holds the slot.
+    assert main(["fr", "fsfilm", "js", str(listing), "--frames", "1205", "--prefix", "theys"]) == 2
+    assert "pause" in capsys.readouterr().err
 
     dl = tmp_path / "dl"
     dl.mkdir()
@@ -167,3 +171,6 @@ def test_cli_prints_scripts_and_collects(tmp_path: Path, monkeypatch, capsys):
     assert main(["fr", "fsfilm", "collect", str(downloads), str(dest), "--film", "8728734", "--frames", "1200-1201"]) == 1
     assert json.loads(capsys.readouterr().out)["missing"] == [1201]
     assert (dest / "film8728734-frame01200.jpg").is_file()
+    (dl / "u2").write_bytes(_jpeg(b"film 8728734, frame 01201")[:-4])
+    assert main(["fr", "fsfilm", "collect", str(dl), str(tmp_path / "out2"), "--film", "8728734"]) == 1  # cut off
+    assert json.loads(capsys.readouterr().out)["truncated"] == ["u2"]

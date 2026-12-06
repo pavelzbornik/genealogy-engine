@@ -88,7 +88,8 @@ def downloader_js(frames: Dict[str, str], wanted: Sequence[int], prefix: str, de
     lookup = {int(k): ark_id(v) for k, v in frames.items()}
     absent = [f for f in wanted if f not in lookup]
     if absent:
-        raise ValueError(f"Frames not in the frame list: {', '.join(map(str, absent))}; run list-js for them")
+        raise ValueError(f"Frames not in the frame list: {', '.join(map(str, absent))}; run list-js for frames you haven't "
+                         "listed yet (a frame under `unresolved` has no image id in the film data)")
     cfg = json.dumps({
         "origin": IMAGE_ORIGIN,
         "items": [[f, lookup[f]] for f in wanted],
@@ -96,7 +97,7 @@ def downloader_js(frames: Dict[str, str], wanted: Sequence[int], prefix: str, de
         "delay": int(max(delay_sec, MIN_DELAY_SEC) * 1000),
     })
     stop = " - stop, run fr fsfilm stop, do not retry, tell the user"
-    signin = " - sign in to FamilySearch in this browser, then start a new batch (no brake stop)"
+    signin = " - sign in to FamilySearch in this browser, then start a new batch once brake allows it (no brake stop)"
     return (
         "(()=>{const c=" + cfg + ";"
         "if(location.origin!==c.origin)return 'open one dist.jpg on '+c.origin+' in this tab first (fr fsfilm js prints its URL)';"
