@@ -380,6 +380,56 @@ def test_named_addresses_match_whole_names_only():
     assert named_addresses(text, addrs) == [("a_villard", "le Villard")]
 
 
+
+def test_named_addresses_prefer_the_longest_name_and_count_linked_addresses():
+    from engine.core.extraction import named_addresses
+    addrs = [("a_frette", "la Frette", []), ("a_haute", "la Haute Frette", [])]
+    text = "habitant à la haute Frette"
+    assert named_addresses(text, addrs) == [("a_haute", "la Haute Frette")]
+    # The longer name already linked still hides the shorter one.
+    assert named_addresses(text, addrs, linked={"a_haute"}) == []
+    # Elsewhere in the text, the shorter name still counts.
+    assert named_addresses(text + "; parrain de la Frette", addrs, linked={"a_haute"}) == [("a_frette", "la Frette")]
+
+
+def test_named_addresses_skip_person_titles_and_departements():
+    from engine.core.extraction import named_addresses
+    from engine.core.ontology import load_ontology
+    ont = load_ontology(["fr"])
+    addrs = [("a_fayet", "le Fayet", []), ("a_loire", "la Loire", []), ("a_chirat", "le Chirat", [])]
+    assert named_addresses("présence de monsieur du Fayet", addrs, ont=ont) == []
+    assert named_addresses("par devant maître Chirat", addrs, ont=ont) == []
+    assert named_addresses("le sieur Fayet et Mre Loire", addrs, ont=ont) == []
+    assert named_addresses("né à Feurs, département de la Loire", addrs, ont=ont) == []
+    assert named_addresses("Feurs Loire département", addrs, ont=ont) == []
+    # A parish or commune of that name, and the maire signing.
+    assert named_addresses("dans la paroisse de Fayet; commune du Chirat", addrs, ont=ont) == []
+    assert named_addresses("acte reçu par Loire, maire. Ce que dessus par moi Loire. Signé Loire maire",
+                           addrs, ont=ont) == []
+    # Only the word right before counts: a surname after a given name is left to exceptions.
+    assert named_addresses("honneste Jean Chirat demeurant au Fayet", addrs, ont=ont) == [
+        ("a_fayet", "le Fayet"), ("a_chirat", "le Chirat")]
+    # Without an ontology nothing is skipped.
+    assert named_addresses("présence de monsieur du Fayet", addrs) == [("a_fayet", "le Fayet")]
+
+
+def test_extraction_audit_honours_address_not_linked_exceptions():
+    from engine.core.audit import check_extraction
+    con = _memory_db()
+    con.execute("INSERT INTO _meta VALUES ('project_json', '{\"adapters\": [\"fr\"]}')")
+    con.execute("INSERT INTO volumes (id, portal, source_file) VALUES ('v', 'iiif', 't')")
+    con.executemany("INSERT INTO addresses (id, place_id, kind, label, source_file) VALUES (?, 'pl_g', 'hamlet', ?, 't')",
+                    [("addr_mercier", "le Mercier"), ("addr_ruche", "Ruche")])
+    con.execute("INSERT INTO records (id, volume_id, kind, extraction_state, orig_text, source_file) "
+                "VALUES ('r1', 'v', 'baptism', 'complete', 'parrain Jean Mercier habitant a Ruche', 't')")
+    con.execute("INSERT INTO events (id, kind, place_id, address_unresolved, source_file) "
+                "VALUES ('e1', 'baptism', 'pl_g', 'non identifié', 't')")
+    con.execute("INSERT INTO event_evidence (event_id, record_id, source_file) VALUES ('e1', 'r1', 't')")
+    con.execute("INSERT INTO exceptions (id, rule_id, entity_ids_json, reason, source_file) VALUES "
+                "('exc_1', 'address_not_linked', '[\"addr_mercier\", \"r1\"]', 'Mercier is a surname.', 't')")
+    found = [f.entity_ids for f in check_extraction(con) if f.code == "address_not_linked"]
+    assert found == [["r1", "addr_ruche"]]
+
 def test_references_audit_flags_addresses_without_coordinates_or_far_from_their_place(tmp_path):
     from engine.core.audit import check_references_and_media
     con = _memory_db()

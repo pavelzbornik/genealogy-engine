@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 ENGINE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CORE_ONTOLOGY_PATH = os.path.join(ENGINE_DIR, "ontology", "core.json")
@@ -40,6 +40,17 @@ class Ontology:
         if not pats and not orig:
             pats = [r"čp\.", r"Nr\.", r"n°\s*\d", r"No\s*\d"]
         return pats
+
+    def address_name_skip(self) -> Tuple[List[str], List[str]]:
+        """Regexes, on accent-folded lowercase text, for what may come right before (ending at the name) or
+        right after a registered address name to show it names a person or a département instead."""
+        before: List[str] = []
+        after: List[str] = []
+        for ad in self.adapters.values():
+            skip = ad.get("address_name_skip") or {}
+            before.extend(skip.get("before", []))
+            after.extend(skip.get("after", []))
+        return before, after
 
     def role_cues(self) -> Dict[str, List[str]]:
         """Regexes per participant role (core plus enabled adapters) for words that name one in record text."""
