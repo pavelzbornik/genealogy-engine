@@ -574,8 +574,9 @@ def apply_record_bundle(
         vol_id = rec["volume_id"]
         rec_id = rec["id"]
 
-        # An event id already stored is replaced whole, so report what changed. Relocation removes every
-        # copy, so it reports each one that differs, with its file.
+        # An event id already stored is replaced whole, so report what changed. Relocation overwrites or removes
+        # every copy in the canonical event files, so it reports each one of those that differs, with its file.
+        canonical_events = {rel for rel, _, kind in store.iter_canonical_files() if kind == "events"}
         stored_events: Dict[str, List[Tuple[str, Dict[str, Any]]]] = {}
         bundle_ids = {e.get("id") for e in bundle.get("events") or []}
         for path in sorted(glob.glob(os.path.join(store.data_dir, "events", "*", "*.json"))):
@@ -592,6 +593,8 @@ def apply_record_bundle(
                 ev["evidence"] = [{"record_id": rec_id, "confidence": "doc", "note": ""}]
             ev.setdefault("status", "accepted")
             stored_copies = stored_events.get(ev["id"], [])
+            if relocate_events:
+                stored_copies = [(rel, old_ev) for rel, old_ev in stored_copies if rel in canonical_events]
             for rel, old_ev in stored_copies if relocate_events else stored_copies[-1:]:
                 changed = sorted(k for k in set(old_ev) | set(ev) if old_ev.get(k) != ev.get(k))
                 if changed:

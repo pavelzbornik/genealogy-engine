@@ -295,6 +295,28 @@ def test_record_apply_relocation_reports_every_removed_copy_that_differs(tmp_pat
     assert any(differing in w and "place_id" in w for w in res["warnings"])
 
 
+def test_record_apply_relocation_report_skips_files_it_does_not_touch(tmp_path):
+    from engine.core.storage import read_json
+
+    store = _make_workspace(tmp_path)
+    store.upsert_sharded_dict(store.person_shard_path("P1"),
+                              {"P1": {"id": "P1", "given_name": "Jan", "surname": "Novák", "sex": "M"}})
+    record = {"id": "rec_birth", "volume_id": "vol_lhota_1", "kind": "birth",
+              "date": "1830-05-01", "title": "Jan’s birth"}
+    event = {"id": "ev_birth", "kind": "birth", "date": "1830-05-01", "place_id": "pl_lhota",
+             "participants": [{"person_id": "P1", "role": "principal"}]}
+    bundle = {"record": record, "events": [event]}
+    apply_record_bundle(store.root, bundle)
+    current = read_json(store.event_shard_path({"volume_id": "vol_lhota_1"}))["ev_birth"]
+    # A folder outside data/events/by-volume and data/events/unlinked is not canonical: relocation leaves it alone.
+    write_json_atomic(os.path.join(store.data_dir, "events", "archive", "old.json"),
+                      {"ev_birth": dict(current, place_id="pl_brno")})
+
+    res = apply_record_bundle(store.root, bundle, relocate_events=True)
+
+    assert res["replaced_events"] == []
+
+
 @pytest.mark.parametrize("incomplete",["evidence", "participants", "record", "mixed", "kind", "citation", "duplicate"])
 def test_record_apply_relocation_refuses_incomplete_bundle(tmp_path, incomplete):
     from engine.core.storage import read_json
