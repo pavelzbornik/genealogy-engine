@@ -42,20 +42,35 @@ def address_mention(text: str, ont: Ontology, orig: str = "") -> Optional[str]:
     return None
 
 
-def named_addresses(text: str, addresses: Iterable[Tuple[str, str, Iterable[str]]]) -> List[Tuple[str, str]]:
-    """(address id, matched name) for each (id, label, aliases) whose label or an alias appears in `text`.
+def named_addresses(text: str, addresses: Iterable[Tuple[str, str, Iterable[str]]], linked: Iterable[str] = (),
+                    ont: Optional[Ontology] = None) -> List[Tuple[str, str]]:
+    """(address id, matched name) for each (id, label, aliases) not in `linked` whose label or an alias appears in `text`.
 
     Names match as whole words, ignoring case, accents and a leading article, so "le Villard" also finds
-    "au Villard" but not "Villard-Bozon"."""
+    "au Villard" but not "Villard-Bozon". A match that lies wholly inside a longer match (another address,
+    linked or not, or a longer alias) gives way to it, so "la Frette" is not found in "la haute Frette";
+    names that only overlap both count. With `ont`, a match right after
+    a person title or next to a word for a département (`address_name_skip` in the adapters) is skipped."""
     folded = fold_ascii(text or "")
-    found: List[Tuple[str, str]] = []
+    before, after = ont.address_name_skip() if ont else ([], [])
+    before_re = re.compile(rf"(?:{'|'.join(before)})$") if before else None
+    after_re = re.compile(rf"(?:{'|'.join(after)})") if after else None
+    matches: List[Tuple[int, int, str, str]] = []
     for aid, label, aliases in addresses:
         for name in [label, *aliases]:
             core = re.sub(r"^(?:le|la|les|l')\s*", "", fold_ascii(name or "").strip())
             if len(core) < 3:
                 continue
             words = r"[\s-]+".join(re.escape(w) for w in re.split(r"[\s-]+", core))
-            if re.search(rf"(?<![a-z-]){words}(?![a-z]|-[a-z])", folded):
-                found.append((aid, name))
-                break
+            for m in re.finditer(rf"(?<![a-z-]){words}(?![a-z]|-[a-z])", folded):
+                matches.append((m.start(), m.end(), aid, name))
+    skip = set(linked)
+    found: List[Tuple[str, str]] = []
+    for start, end, aid, name in matches:
+        if aid in skip or any(s <= start and end <= e and e - s > end - start for s, e, _, _ in matches):
+            continue
+        if (before_re and before_re.search(folded, 0, start)) or (after_re and after_re.match(folded, end)):
+            continue
+        found.append((aid, name))
+        skip.add(aid)
     return found

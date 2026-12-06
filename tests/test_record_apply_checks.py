@@ -210,6 +210,24 @@ def test_record_apply_warns_when_the_text_names_a_registered_address_left_unlink
     assert not any("addr_x_ruche" in w for w in res["warnings"])
 
 
+
+def test_record_apply_skips_address_warnings_covered_by_an_exception(tmp_path):
+    root = _workspace(tmp_path)
+    upsert_registry(root, "addresses", "addr_x_mercier", {"place_id": "pl_x", "kind": "hamlet", "label": "le Mercier",
+                                                           "lat": 45.3, "lon": 5.9})
+    bundle = _baptism("rec_1", {"id": "P1", "full_name": "Jean Roux", "sex": "M"},
+                      transcription={"orig": "parrain Pierre Mercier"})
+    bundle["events"][0]["address_unresolved"] = "Lieu non identifié."
+    bundle["exceptions"] = [{"id": "exc_rec_1_mercier", "rule_id": "address_not_linked",
+                             "entity_ids": ["addr_x_mercier", "rec_1"], "reason": "Mercier is the godfather's surname."}]
+    res = apply_record_bundle(root, bundle)
+    assert not any("addr_x_mercier" in w for w in res["warnings"]), res["warnings"]
+    # Stored in data/exceptions.json, so a later apply without it in the bundle stays quiet too.
+    bundle["new_persons"] = []
+    del bundle["exceptions"]
+    res = apply_record_bundle(root, bundle)
+    assert not any("addr_x_mercier" in w for w in res["warnings"]), res["warnings"]
+
 def test_record_apply_reserves_legacy_ids_and_new_ids_for_slugs(tmp_path):
     root = _workspace(tmp_path)
     store = CanonicalStore(root)

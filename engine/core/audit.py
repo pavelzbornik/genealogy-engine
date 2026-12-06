@@ -923,6 +923,10 @@ def check_extraction(con) -> List[AuditFinding]:
         for aid, place, label, ex_json in con.execute("SELECT id, place_id, label, extra_json FROM addresses"):
             aliases = (json.loads(ex_json or "{}") or {}).get("aliases") or []
             addresses_by_place[str(place)].append((str(aid), label or "", aliases))
+    dismissed: Set[Tuple[str, ...]] = set()
+    if _table_exists(con, "exceptions"):
+        for (eids,) in con.execute("SELECT entity_ids_json FROM exceptions WHERE rule_id = 'address_not_linked'"):
+            dismissed.add(tuple(sorted(json.loads(eids or "[]"))))
     findings: List[AuditFinding] = []
     for rid, orig, translation, summary in con.execute(
         "SELECT r.id, r.orig_text, r.translation_text, r.summary FROM records r "
@@ -957,9 +961,10 @@ def check_extraction(con) -> List[AuditFinding]:
                     "addresses` and set address_id on the event.",
                     [str(rid)],
                 ))
-        candidates = [a for place in {p for p, _, _ in evs if p} for a in addresses_by_place.get(str(place), [])
-                      if a[0] not in linked]
-        for aid, name in named_addresses(f"{summary or ''}\n{text}", candidates):
+        candidates = [a for place in {p for p, _, _ in evs if p} for a in addresses_by_place.get(str(place), [])]
+        for aid, name in named_addresses(f"{summary or ''}\n{text}", candidates, linked, ont):
+            if tuple(sorted((str(rid), aid))) in dismissed:
+                continue
             findings.append(AuditFinding(
                 "extraction", "warning", "address_not_linked",
                 f"Record {rid} names the registered address {aid} ('{name}'), but none of its events links it. "

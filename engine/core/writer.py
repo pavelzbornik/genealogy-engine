@@ -14,7 +14,7 @@ import shutil
 import sqlite3
 import tempfile
 import unicodedata
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from .calendars import fold_ascii, parse_date, to_ordinal_date
 from .db import connect_db, default_db_path, sync_db
@@ -107,18 +107,27 @@ def _record_text(rec: Dict[str, Any]) -> str:
     return f"{rec.get('summary') or ''}\n{tr.get('orig') or ''}\n{tr.get('translation') or ''}"
 
 
-def address_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], addresses: Dict[str, Any]) -> List[str]:
-    """Warn when the text names a registered address of an event's place that no event links."""
+def _exception_key(ex: Dict[str, Any]) -> Tuple[str, Tuple[str, ...]]:
+    return ex["rule_id"], tuple(sorted(ex.get("entity_ids") or []))
+
+
+def address_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], addresses: Dict[str, Any],
+                     ont: Optional[Ontology] = None, exceptions: Iterable[Dict[str, Any]] = ()) -> List[str]:
+    """Warn when the text names a registered address of an event's place that no event links, unless an
+    `address_not_linked` exception names the record and the address."""
     from .extraction import named_addresses
 
     events = bundle.get("events") or []
     places = {e.get("place_id") for e in events if e.get("place_id")}
     linked = {e.get("address_id") for e in events if e.get("address_id")}
     candidates = [(aid, a.get("label") or "", a.get("aliases") or []) for aid, a in addresses.items()
-                  if a.get("place_id") in places and aid not in linked]
+                  if a.get("place_id") in places]
+    dismissed = {_exception_key(ex) for ex in exceptions}
     return [f"Record {rec.get('id')} text names the registered address {aid} ('{name}'), but no event links it. "
-            "Set its `address_id` on the event that took place there."
-            for aid, name in named_addresses(_record_text(rec), candidates)]
+            "Set its `address_id` on the event that took place there, or add an `address_not_linked` exception "
+            "if the name means something else here."
+            for aid, name in named_addresses(_record_text(rec), candidates, linked, ont)
+            if ("address_not_linked", tuple(sorted((str(rec.get("id")), aid)))) not in dismissed]
 
 
 def extraction_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], ont: Ontology) -> List[str]:
@@ -203,12 +212,9 @@ def validate_record_bundle(
     exceptions_list = read_json(store.exceptions_path(), [])
     if isinstance(exceptions_list, dict):
         exceptions_list = list(exceptions_list.values())
-    exc_index = {
-        (ex["rule_id"], tuple(sorted(ex.get("entity_ids") or []))): ex["id"]
-        for ex in exceptions_list
-    }
+    exc_index = {_exception_key(ex): ex["id"] for ex in exceptions_list}
     for ex in bundle.get("exceptions") or []:
-        exc_index[(ex["rule_id"], tuple(sorted(ex.get("entity_ids") or [])))] = ex.get("id", "bundle_exc")
+        exc_index[_exception_key(ex)] = ex.get("id", "bundle_exc")
 
     stored: Dict[str, Any] = {}
     shards = sorted(glob.glob(os.path.join(store.data_dir, "records", "*.json")))
@@ -714,7 +720,10 @@ def apply_record_bundle(
 
         warnings = extraction_warnings(bundle, rec, ont)
         if (read_json(store.volumes_path(), {}).get(rec.get("volume_id")) or {}).get("portal") != "family":
-            warnings += address_warnings(bundle, rec, read_json(store.addresses_path(), {}))
+            stored_exc = read_json(store.exceptions_path(), [])
+            stored_exc = list(stored_exc.values()) if isinstance(stored_exc, dict) else stored_exc
+            warnings += address_warnings(bundle, rec, read_json(store.addresses_path(), {}), ont,
+                                         [*stored_exc, *(bundle.get("exceptions") or [])])
         warnings += [f"Replaced existing event {r['id']}{' in ' + r['file'] if r.get('file') else ''}; changed: {', '.join(r['changed'])}. Check that the bundle "
                     "kept what the stored event had (to change one event, use person correct-event or "
                     "person add-participant)." for r in replaced]
