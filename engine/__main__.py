@@ -287,7 +287,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         p_md_run.add_argument("path", nargs="?", default="")
 
     # fr (French genealogy adapters)
-    p_fr = sub.add_parser("fr", help="French archive adapters (IIIF, tables decennales, CGD indexes, mairies, Geneanet GEDCOM diff)")
+    p_fr = sub.add_parser("fr", help="French archive adapters (IIIF, tables decennales, CGD indexes, Memoire des hommes, mairies, Geneanet GEDCOM diff)")
     fr_sub = p_fr.add_subparsers(dest="fr_cmd", required=True)
     p_fr_td = fr_sub.add_parser("td", help="List Tables decennales & 5-year census windows for a year range")
     p_fr_td.add_argument("year_min", type=int)
@@ -350,6 +350,21 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fs_col.add_argument("dest")
     p_fs_col.add_argument("--film", default=None, help="Keep only this film (DGS or film number)")
     p_fs_col.add_argument("--frames", default=None, help="Frames you expect, e.g. 1200-1210; missing ones exit 1")
+    p_fr_mdh = fr_sub.add_parser("mdh", help="Offline search of the Memoire des hommes name databases (CSV downloaded once)")
+    mdh_sub = p_fr_mdh.add_subparsers(dest="mdh_cmd", required=True)
+    mdh_sub.add_parser("list", help="List the name databases and which ones are in the cache")
+    p_mdh_fetch = mdh_sub.add_parser("fetch", help="Download name databases into the cache (each link once, through the brake)")
+    p_mdh_fetch.add_argument("bases", nargs="*", help="Base keys from `fr mdh list` (default: all)")
+    p_mdh_search = mdh_sub.add_parser("search", help="Search the cached databases by surname; prints TSV and coverage entries")
+    p_mdh_search.add_argument("--surname", action="append", default=None,
+                              help="Surname (repeatable; default: every surname of the main family component)")
+    p_mdh_search.add_argument("--base", action="append", default=None, help="Only this base key (repeatable)")
+    p_mdh_search.add_argument("--place", default="", help="Birthplace or birth department, matched as whole words")
+    p_mdh_search.add_argument("--born-from", type=int, default=None)
+    p_mdh_search.add_argument("--born-to", type=int, default=None)
+    p_mdh_search.add_argument("--json", dest="as_json", action="store_true")
+    for p_mdh in (p_mdh_fetch, p_mdh_search):
+        p_mdh.add_argument("--cache", default=None, help="Cache folder (default: genealogy_documents/mdh in the user cache)")
     p_fr_ged = fr_sub.add_parser("geneanet-diff", help="Safely diff a local Geneanet GEDCOM export against engine.sqlite")
     p_fr_ged.add_argument("gedcom_path")
     p_fr_ged.add_argument("--surname", default=None)
@@ -990,6 +1005,33 @@ def _main(argv: Optional[List[str]] = None) -> int:
             except ValueError as exc:
                 print(str(exc), file=sys.stderr)
                 return 2
+            return 0
+        if args.fr_cmd == "mdh":
+            from .adapters.fr import mdh
+            if args.mdh_cmd == "list":
+                cached = set(mdh.cached_bases(mdh.default_cache_dir()))
+                for key, (title, urls) in mdh.BASES.items():
+                    print(f"{key}\t{'cached' if key in cached else '-'}\t{len(urls)} file(s)\t{title}")
+                return 0
+            cache_dir = args.cache or mdh.default_cache_dir()
+            if args.mdh_cmd == "fetch":
+                try:
+                    res = mdh.fetch_bases(cache_dir, args.bases)
+                except ValueError as exc:
+                    print(str(exc), file=sys.stderr)
+                    return 2
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0
+            if not mdh.cached_bases(cache_dir):
+                print(f"No Memoire des hommes base in {cache_dir}; run `fr mdh fetch [base ...]` first.", file=sys.stderr)
+                return 2
+            surnames = args.surname
+            if not surnames:
+                sync_db(root, db_path=db_path)
+                surnames = mdh.family_surnames(db_path)
+            res = mdh.search(cache_dir, surnames, bases=args.base, place=args.place,
+                             born_from=args.born_from, born_to=args.born_to)
+            print(json.dumps(res, ensure_ascii=False, indent=2) if args.as_json else mdh.format_search(res), end="\n" if args.as_json else "")
             return 0
         if args.fr_cmd == "geneanet-diff":
             sync_db(root, db_path=db_path)
