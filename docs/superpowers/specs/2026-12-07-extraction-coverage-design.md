@@ -17,7 +17,7 @@ Each check builds two inventories for a record and reports what the text has and
 
 Ages compare by value as a set. A marginal heading that repeats the principal's age ("Pierre, âgé de 62 ans") then matches the same participant and raises nothing. This was the cause of all five false positives a count-based prototype raised on famille-bataillon. The cost is that two people of the same age count once.
 
-An `age_text` such as `"81 ans 10 mois"` or `"20 a 3 měsíce"` parses to its first pair, `(81, year)` and `(20, year)`. Units are year, month, week and day, so an infant "âgé de trois jours" never matches a participant aged three years.
+An `age_text` such as `"81 ans 10 mois"` or `"20 a 3 měsíce"` gives every pair it holds, `(81, year)` and `(10, month)`, `(20, year)` and `(3, month)`, so a register that writes the months on their own still matches. Units are year, month, week and day, so an infant "âgé de trois jours" never matches a participant aged three years.
 
 Occupation terms match after accent folding, with the language's feminine and plural endings stripped (`cultivateur`, `cultivatrice`, `cultivateurs` are one term). A term must keep four letters after stripping, because shorter stems of one language are common words of another (Latin "miles" would match French "mil"). Words that name a role ("curé", "maire", "farář", "bába", "levatrice") are left out of the occupation lists: the role check covers them. A capitalised occupation word that follows another capitalised word is part of a name ("Pierre Marchand", "Rey-Maréchal") and is skipped.
 
@@ -70,7 +70,7 @@ The engine repository is public, so real family records stay in the workspaces. 
 - `engine record verify <record_id> --clear` removes the field and logs that.
 - `engine extraction eval [--list] [--json]` runs on every verified record:
   1. It runs all four checks on the record as stored. Every finding is a false positive, because the extraction is known to be complete. It reports the count and rate per check.
-  2. It then removes one item at a time from the record's bundle inventory and reruns the matching check: each participant's age, each participant's occupation, and each participant as a whole (for the name check). The share of removals that the check reports is that check's recall.
+  2. It then removes one item at a time from the record's bundle inventory and reruns the matching check: each participant's age, each participant's occupation, and each participant as a whole (for the name check). The share of removals that the check reports is that check's recall. Every stored item counts, so an age written in a phrasing the patterns miss lowers recall. `not_found_in_text` counts the items the text check found no trace of, a missed phrasing or a value taken from another source.
   3. `--list` prints the verified record ids with their dates and kinds instead.
 
   Removals happen in memory, never in the files. With no verified records, eval exits 2 with `No verified records. Mark some with record verify <id>.`
@@ -91,7 +91,7 @@ The README's command list gets `record coverage`, `record verify` and `extractio
 
 | Thing | Create | View | Edit | Remove | Notes |
 |---|---|---|---|---|---|
-| Verified mark | `record verify <id>` | `extraction eval --list`, the record shard | no, re-running `record verify` sets today's date | `record verify <id> --clear` | Dropped with the record by `record remove`, since it is a field of the record. Refused on records that are not `complete`. |
+| Verified mark | `record verify <id>` | `extraction eval --list`, the record shard | no, re-running `record verify` sets today's date | `record verify <id> --clear` | Dropped with the record by `record remove`, since it is a field of the record. Refused on records that are not `complete`. Re-applying the record's bundle clears it with a warning, because the new extraction is not the one checked; `record apply --relocate-events` keeps it, since the record stays unchanged. |
 | Dismissal of a coverage warning | bundle `exceptions` | `data/exceptions.json` | re-apply the bundle | as for `address_not_linked` exceptions today | Uses the existing exception handling. `record remove --cascade` already removes exceptions that cite the record. |
 
 ## Out of scope

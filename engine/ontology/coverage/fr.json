@@ -40,7 +40,7 @@
     "faite", "illisible", "signe", "ont", "a", "au", "aux", "mairie", "prefecture", "tribunal", "juge", "monseigneur",
     "monsr", "mgr", "jesus", "christ", "vierge", "comparu", "comparus", "comparue", "decede", "decedee", "benediction", "vue", "renvoi", "renvois", "loi", "approuve", "rature", "nul", "nuls", "mots", "baptizee", "baptise", "baptisee", "requis", "enquis", "illegitime", "legitime", "isere", "ain", "rhone", "loire", "savoie", "drome", "ardeche", "alpes", "basses-alpes", "hautes-alpes", "dauphine", "bresse", "bugey", "lyonnais", "forez", "beaujolais", "provence", "france", "capitaine", "nuptiale", "saintete", "pape", "premier", "premiere", "second", "seconde", "deuxieme", "troisieme", "quatrieme", "cinquieme", "sixieme", "septieme", "huitieme", "neuvieme", "dixieme", "toussaint", "noel", "paques", "pentecote", "careme"
   ],
-  "place_before": ["\\ba", "\\bau", "\\baux", "\\ben", "\\bdans", "\\bparoisse\\s+(?:de|d')", "\\bcommune\\s+(?:de|d')",
+  "place_before": ["\\bau", "\\baux", "\\ben", "\\bdans", "\\bparoisse\\s+(?:de|d')", "\\bcommune\\s+(?:de|d')",
                    "\\bhameau\\s+(?:de|d'|du)", "\\bcanton\\s+(?:de|d'|du)", "\\bdepartement\\s+(?:de|d'|du)",
                    "\\bdiocese\\s+(?:de|d')", "\\blieu\\s+(?:de|d'|du|dit)", "\\bville\\s+(?:de|d')",
                    "\\bmandement\\s+(?:de|d')", "\\barrondissement\\s+(?:de|d')", "\\bnatif\\s+(?:de|d')",

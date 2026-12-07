@@ -288,7 +288,9 @@ def coverage_findings(orig: str, translation: str, participants: Sequence[Partic
                     continue
                 seen_ages.add(age)
                 findings.append(Finding("age", text[start:end], field_name, start, end, f"{age[0]} {age[1]}"))
-    occupations = _Occupations(ont)
+    occupations = getattr(ont, "_occupations_cache", None)
+    if occupations is None:
+        occupations = ont._occupations_cache = _Occupations(ont)
     if "occupation" in checks:
         have_terms: Set[str] = set()
         for text in [p.occupation for p in participants] + list(occupation_details):
@@ -302,7 +304,8 @@ def coverage_findings(orig: str, translation: str, participants: Sequence[Partic
                 if not term or term in have_terms or term in seen_terms:
                     continue
                 start, end = index[m.start()], index[m.end()]
-                if m.group(0) in person_words or _in_name(text, start, end):
+                # A capitalised surname of a participant ("Berger Jean" in a heading) is a name, not an occupation.
+                if (_capitalised(text, start) and m.group(0) in person_words) or _in_name(text, start, end):
                     continue
                 seen_terms.add(term)
                 findings.append(Finding("occupation", text[start:end], field_name, start, end, term))
