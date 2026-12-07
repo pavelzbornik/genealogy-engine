@@ -1,0 +1,5 @@
+{
+  "adapter": "global",
+  "_note": "Records found through global sources (FamilySearch, US and British civil records, emigrant newspapers). They add English to the languages of the other adapters; with no other adapter, every language is checked.",
+  "extra_languages": ["en"]
+}

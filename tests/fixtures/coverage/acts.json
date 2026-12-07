@@ -95,5 +95,34 @@
       {"role": "witness", "names": ["Paolo Gallo"], "age_text": "25", "occupation": "falegname"},
       {"role": "officiant", "names": ["Luigi Conti"], "occupation": "sindaco"}
     ]
+    },
+  "en_death_certificate": {
+    "adapters": ["global"],
+    "orig": "[Standard Certificate of Death, State of Iowa, Registered No. 41]\n1. Place of death: County Linn | Township Fairview | City Fairview\n2. Full name: Thomas Brandt\n3. Male | 4. White | 5. Married | 5a. Husband of Anna Brandt\n6. Date of birth: March 3 1858 | 7. Age 61 years\n8. Occupation: Farmer\n9. Birthplace: Bohemia | 10. Father: Martin Brandt | 11. Bohemia | 12. Maiden name of mother: Rosa Kessler | 13. Bohemia\n14. Informant: Anna Brandt, Fairview, Iowa | 15. Filed Sept 13 1919\n16. Date of death: Sept 2 1919 | lobar pneumonia\n19. Burial: Calvary Cemetery, Sept 5 1919 | 20. Undertaker: Fairview Funeral Home",
+    "translation": "",
+    "known_names": ["Fairview"],
+    "participants": [
+      {"role": "principal", "names": ["Thomas Brandt"], "age_text": "61", "occupation": "Farmer"},
+      {"role": "spouse", "names": ["Anna Brandt"]},
+      {"role": "father", "names": ["Martin Brandt"]},
+      {"role": "mother", "names": ["Rosa Kessler"]}
+    ]
+  },
+  "en_marriage_license": {
+    "adapters": ["global"],
+    "orig": "[Franklin County Marriage Record, p. 112] Application No. 4417 | Filed and Marriage License Issued JUNE 3 1908\nName Karl Hruby | Age 24 | Residence 12 Elm St. | Place of Birth Bohemia | Occupation: Machinist | Father's Name Josef Hruby | Mother's Maiden Name Marie Dvorak | Applicant Karl Hruby\nName Emma Hale | Age 19 | Residence 40 Oak St. | Place of Birth Columbus, O. | Occupation: Dressmaker | Father's Name Peter Hale | Mother's Maiden Name Anna Stone\nThe State of Ohio, Franklin County, ss. I Certify, That on the 6th day of June 1908 Mr. Karl Hruby and Miss Emma Hale were by me legally joined in marriage. Witnesses: Paul Novy, Clara Hale. John Reed, Pastor.",
+    "translation": "",
+    "known_names": [],
+    "participants": [
+      {"role": "groom", "names": ["Karl Hruby"], "age_text": "24", "occupation": "Machinist"},
+      {"role": "bride", "names": ["Emma Hale"], "age_text": "19", "occupation": "Dressmaker"},
+      {"role": "father", "names": ["Josef Hruby"]},
+      {"role": "mother", "names": ["Marie Dvorak"]},
+      {"role": "father", "names": ["Peter Hale"]},
+      {"role": "mother", "names": ["Anna Stone"]},
+      {"role": "witness", "names": ["Paul Novy"]},
+      {"role": "witness", "names": ["Clara Hale"]},
+      {"role": "officiant", "names": ["John Reed"], "occupation": "Pastor"}
+    ]
   }
 }
