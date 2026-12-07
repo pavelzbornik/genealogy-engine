@@ -116,6 +116,12 @@ python -I -X utf8 -m engine fr mdh search --place "Lyon" --born-from 1870 --born
 ```
 Fetch only the bases you need: `mpf-14-18` alone unpacks to 1.3 GB. A base whose download stopped halfway is left out of the search until `fetch` finishes it. The search prints one TSV line per hit and a coverage entry per base for `log add`. Use the new host www.memoiredeshommes.defense.gouv.fr; the old `sga.` host returns 403.
 
+`fr classe` gives the conscription class and the series to search, from a birth year or from an age stated in a record (two possible birth years, so two classes). A French class is the birth year + 20, and the man registered in the département where he lived at 20. An Italian class (*classe di leva*) is the birth year itself, and the ruoli are kept by the military district of birth. With `--place`, the command reads the birthplace from `data/places.json`: its country picks the rules and, for France, its INSEE code gives the département. Other countries are refused.
+```bash
+python -I -X utf8 -m engine fr classe --born 1911 --place pl_lyon
+python -I -X utf8 -m engine fr classe --age 30 --on 1941-06-09 --country it
+```
+
 ## 5. Drafting *Mairie* Civil Registry Requests
 Generate a polite French request letter/email with automatic legal basis and Republican date conversion (always confirm with the user before sending!):
 ```bash

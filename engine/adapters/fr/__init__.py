@@ -17,6 +17,8 @@ from .tables_decennales import (
     tables_decennales_windows,
 )
 from .francearchives import (
+    conscription_class,
+    departement_of,
     francearchives_search_url,
     memoire_des_hommes_url,
     military_class_year,
@@ -48,6 +50,8 @@ __all__ = [
     "match_td_entries",
     "normalize_fr_surname",
     "tables_decennales_windows",
+    "conscription_class",
+    "departement_of",
     "francearchives_search_url",
     "memoire_des_hommes_url",
     "military_class_year",
