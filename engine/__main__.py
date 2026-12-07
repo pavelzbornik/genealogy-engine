@@ -297,6 +297,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fr_mil.add_argument("birth_year", type=int)
     p_fr_mil.add_argument("--given", default="")
     p_fr_mil.add_argument("--dept", default=None)
+    p_fr_cls = fr_sub.add_parser("classe", help="Conscription class (birth year + 20) and the series to search, for France or Italy")
+    p_fr_cls.add_argument("--born", type=int, default=None, help="Birth year")
+    p_fr_cls.add_argument("--age", type=int, default=None, help="Age stated in a record (needs --on)")
+    p_fr_cls.add_argument("--on", default=None, help="ISO date the age was stated, e.g. 1911-06-09")
+    p_fr_cls.add_argument("--place", default=None, help="Place ID of the birthplace from data/places.json, e.g. pl_lyon")
+    p_fr_cls.add_argument("--country", choices=("fr", "it"), default=None, help="Default: the place's country, else fr")
     p_fr_mairie = fr_sub.add_parser("mairie", help="Generate French mairie civil registry request letter")
     p_fr_mairie.add_argument("--commune", required=True)
     p_fr_mairie.add_argument("--departement", default="")
@@ -898,6 +904,23 @@ def _main(argv: Optional[List[str]] = None) -> int:
             info["francearchives_url"] = fr_mod.francearchives_search_url(
                 f"{args.given} {args.surname}".strip(), departement=args.dept
             )
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+            return 0
+        if args.fr_cmd == "classe":
+            place = None
+            if args.place:
+                places = read_json(os.path.join(root, "data", "places.json"), {})
+                place = places.get(args.place) if isinstance(places, dict) else None
+                if place is None:
+                    print(f"{args.place} is not in data/places.json", file=sys.stderr)
+                    return 2
+                place = dict(place, id=args.place)
+            try:
+                info = fr_mod.conscription_class(born=args.born, age=args.age, on=args.on, country=args.country,
+                                                 place=place)
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
             print(json.dumps(info, ensure_ascii=False, indent=2))
             return 0
         if args.fr_cmd == "mairie":
