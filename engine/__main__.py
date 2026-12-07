@@ -140,6 +140,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_upsert.add_argument("id")
     p_upsert.add_argument("entry", help="JSON object with fields to add or change")
 
+    p_rec_cov = rec_sub.add_parser("coverage", help="List ages, occupations and names a record's text has and its "
+                                   "participants lack (exit 1 when there are some)")
+    p_rec_cov.add_argument("target", help="Path to an unapplied bundle JSON, or a stored record ID")
+    p_rec_cov.add_argument("--json", dest="as_json", action="store_true")
     p_boxes = rec_sub.add_parser("boxes", help="Set record highlight boxes")
     p_boxes.add_argument("id")
     p_boxes.add_argument("entry", help="JSON object with boxes and optional note")
@@ -602,6 +606,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
+
+    if args.cmd == "record" and args.rec_cmd == "coverage":
+        from .core.extraction_coverage import format_findings, record_coverage
+        try:
+            rid, findings = record_coverage(root, args.target, db_path=db_path)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if args.as_json:
+            print(json.dumps([f.as_dict() for f in findings], ensure_ascii=False, indent=2))
+        else:
+            print(format_findings(rid, findings))
+        return 1 if findings else 0
 
     if args.cmd == "record" and args.rec_cmd == "remove":
         try:

@@ -225,6 +225,7 @@ def _name_findings(orig: str, keys: Set[str], ont: Ontology, occupations: _Occup
         if _fold(orig[spans[0][0]:spans[0][1]]) in ("saint", "sainte", "st", "ste", "san", "santa", "santo", "sankt"):
             continue  # a parish or place named after a saint
         content: List[str] = []
+        content_spans: List[Tuple[int, int]] = []
         for ws, we in spans:
             word = orig[ws:we]
             low = _fold(word)
@@ -233,6 +234,7 @@ def _name_findings(orig: str, keys: Set[str], ont: Ontology, occupations: _Occup
             if re.match(r"-\s*/", orig[we:we + 4]):  # a word broken across a register line: "Kate- / řiny"
                 continue
             content.append(word)
+            content_spans.append((ws, we))
         if not content:
             continue
         # A lone capitalised word is mostly a place, a heading or a formula word; report it only when it is a
@@ -244,6 +246,8 @@ def _name_findings(orig: str, keys: Set[str], ont: Ontology, occupations: _Occup
         covered = sum(1 for w in content if any(names_match(name_key(w), k) for k in keys))
         if covered * 2 >= len(content):
             continue
+        # Report the name without the formula words around it ("Parrain Claude Morel" -> "Claude Morel").
+        start, end = content_spans[0][0], content_spans[-1][1]
         text = orig[start:end]
         if text in seen:
             continue
@@ -341,3 +345,74 @@ def participants_from_db(con: Any, record_id: str) -> Tuple[List[Participant], L
         "SELECT e.occupation, e.detail FROM event_evidence ee JOIN events e ON e.id = ee.event_id "
         "WHERE ee.record_id = ?", (record_id,)) for t in (occ, detail) if t]
     return participants, details
+
+
+# ---------------------------------------------------------------- record coverage
+
+def _workspace_names(con: Any) -> Tuple[List[str], List[str]]:
+    """Place names, address labels and aliases (they cover capitalised words), and the workspace's given names."""
+    known = [n for (n,) in con.execute("SELECT name FROM places") if n]
+    for label, extra in con.execute("SELECT label, extra_json FROM addresses"):
+        known.append(label or "")
+        known += (json.loads(extra or "{}") or {}).get("aliases") or []
+    given = [n for (n,) in con.execute("SELECT DISTINCT given_name FROM persons") if n]
+    return known, given
+
+
+def record_coverage(root: str, target: str, db_path: Optional[str] = None) -> Tuple[str, List[Finding]]:
+    """(record id, findings) for an unapplied bundle file or a stored record id, with all checks.
+
+    Raises ValueError for a file that is not a record bundle or an unknown record id."""
+    import os
+
+    from .db import connect_db, default_db_path, sync_db
+    from .ontology import load_ontology
+    from .storage import CanonicalStore, read_json
+
+    store = CanonicalStore(root)
+    ont = load_ontology(store.load_project().get("adapters") or ("cz", "fr"))
+    db_path = db_path or default_db_path(root)
+    sync_db(root, db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        known, given = _workspace_names(con)
+        if os.path.isfile(target):
+            try:
+                bundle = read_json(target)
+            except ValueError as exc:
+                raise ValueError(f"{target} is not a record bundle: {exc}") from exc
+            rec = bundle.get("record") if isinstance(bundle, dict) else None
+            if not isinstance(rec, dict) or not rec.get("id"):
+                raise ValueError(f"{target} is not a record bundle: it needs a `record` object with an `id`.")
+            tr = rec.get("transcription") or {}
+            orig, translation = tr.get("orig") or "", tr.get("translation") or ""
+            participants, details = participants_from_bundle(
+                bundle, lambda pid: read_json(store.person_shard_path(pid), {}).get(pid))
+            known += [p.get("full_name") or "" for p in bundle.get("new_persons") or []]
+            rid = str(rec["id"])
+        else:
+            row = con.execute("SELECT orig_text, translation_text FROM records WHERE id = ?", (target,)).fetchone()
+            if not row:
+                raise ValueError(f"Unknown record: {target}")
+            orig, translation = row[0] or "", row[1] or ""
+            participants, details = participants_from_db(con, target)
+            rid = target
+    finally:
+        con.close()
+    return rid, coverage_findings(orig, translation, participants, ont, occupation_details=details,
+                                  extra_names=known, given_names=given)
+
+
+def format_findings(record_id: str, findings: Sequence[Finding]) -> str:
+    if not findings:
+        return f"{record_id}: nothing in the text is missing from the participants."
+    lines = [f"{record_id}: {len(findings)} item(s) in the text that no participant holds."]
+    for check in CHECKS:
+        group = [f for f in findings if f.check == check]
+        if not group:
+            continue
+        lines.append(f"{check}:")
+        for f in group:
+            extra = f"  ({f.value})" if f.check == "age" else ""
+            lines.append(f"  {f.field} {f.start}-{f.end}  '{f.text}'{extra}")
+    return "\n".join(lines)
