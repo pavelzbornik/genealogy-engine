@@ -310,8 +310,9 @@ def coverage_findings(orig: str, translation: str, participants: Sequence[Partic
                 if not term or term in have_terms or term in seen_terms:
                     continue
                 start, end = index[m.start()], index[m.end()]
-                # A capitalised surname of a participant ("Berger Jean" in a heading) is a name, not an occupation.
-                if (_capitalised(text, start) and m.group(0) in person_words) or _in_name(text, start, end):
+                # A word of a participant's name is a name, not an occupation, even in lowercase: old registers
+                # are often transcribed without capitals ("anne mercier", "claudine couturier").
+                if m.group(0) in person_words or _in_name(text, start, end):
                     continue
                 seen_terms.add(term)
                 findings.append(Finding("occupation", text[start:end], field_name, start, end, term))

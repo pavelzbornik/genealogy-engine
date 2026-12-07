@@ -136,3 +136,9 @@ def test_one_person_must_hold_the_name():
            "known_names": [], "participants": [{"role": "father", "names": ["Pierre Rosi"]},
                                                {"role": "godparent", "names": ["Paul Roux"]}]}
     assert [f.text for f in _run(act, checks=("name",))] == ["Jean Roux"]
+
+
+def test_lowercase_surname_of_a_participant_is_not_an_occupation():
+    act = {"adapters": ["fr"], "orig": "fille de feu andré et de deffuncte anne mercier, habitante audit lieu.",
+           "translation": "", "known_names": [], "participants": [{"role": "mother", "names": ["Anne Mercier"]}]}
+    assert _run(act, checks=("occupation",)) == []
