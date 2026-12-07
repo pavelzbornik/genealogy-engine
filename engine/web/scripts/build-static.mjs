@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { EXACT_ROUTE_REWRITES, PREFIX_ROUTE_REWRITES } from '../src/i18n/routes.ts';
 import { isUnmigratedWorkspace, privateRecordIds } from '../src/lib/db.ts';
 import { copyMediaTree } from '../src/lib/media.ts';
+import { gateProblem, writeGate } from './gate.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webDir = path.resolve(__dirname, '..');
@@ -15,6 +16,16 @@ const candidateRoots = [
 ].filter(Boolean);
 const repoRoot = candidateRoots.find((p) => fs.existsSync(path.join(p, 'project.json'))) || path.resolve(webDir, '..', '..');
 const outDir = path.resolve(webDir, process.env.GENEALOGY_STATIC_OUT || 'dist-static');
+
+// Fail before the long Astro build when a gated site has no invite (writeGate would throw afterwards).
+const problem = gateProblem(repoRoot);
+if (problem) {
+  console.error(`[build-static] ${problem}`);
+  process.exit(1);
+}
+
+// A build that stops halfway must not leave the last good stamp behind for `deploy netlify`.
+fs.rmSync(path.join(webDir, '.static-build.json'), { force: true });
 
 const env = {
   ...process.env,
@@ -89,17 +100,10 @@ for (const [alias, target] of PREFIX_ROUTE_REWRITES) {
 fs.writeFileSync(path.join(outDir, '_redirects'), redirectLines.join('\n') + '\n', 'utf-8');
 console.log(`[build-static] Wrote ${redirectLines.length} Netlify rewrite rules -> ${path.join(outDir, '_redirects')}`);
 
-// Mirror Netlify Edge invites gate if present in workspace
-const edgeCandidates = [
-  path.join(repoRoot, 'netlify', 'edge-functions', 'brana.js'),
-  path.join(repoRoot, 'web', 'netlify', 'edge-functions', 'brana.js'),
-];
-const edgeSrc = edgeCandidates.find((p) => fs.existsSync(p));
-if (edgeSrc) {
-  const edgeDstDir = path.join(webDir, 'netlify', 'edge-functions');
-  fs.mkdirSync(edgeDstDir, { recursive: true });
-  fs.copyFileSync(edgeSrc, path.join(edgeDstDir, 'brana.js'));
-  console.log(`[build-static] Mirrored Netlify edge gate -> ${path.join(edgeDstDir, 'brana.js')}`);
-}
+// Netlify Edge invite gate, regenerated from data/invites.json on every build (scripts/gate.mjs).
+const gate = writeGate({ repoRoot, webDir, outDir });
+console.log(gate.gated
+  ? `[build-static] Wrote Netlify invite gate (${gate.invites} invites) -> ${path.join(webDir, 'netlify', 'edge-functions', 'gate.js')}`
+  : '[build-static] No invite gate (project.json site.auth_mode is not "netlify-invites")');
 
 console.log('[build-static] Static build complete.');

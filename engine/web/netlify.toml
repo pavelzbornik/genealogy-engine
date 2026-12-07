@@ -1,5 +1,6 @@
 [build]
   publish = "dist-static"
+  edge_functions = "netlify/edge-functions"
 
 [[headers]]
   for = "/*"

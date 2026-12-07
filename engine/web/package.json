@@ -12,7 +12,7 @@
     "start:ssr": "node ./dist/server/entry.mjs",
     "build:static": "node scripts/build-static.mjs",
     "smoke:ssr": "node scripts/smoke-ssr.mjs",
-    "test": "node --test scripts/db.test.mjs"
+    "test": "node --test scripts/db.test.mjs scripts/gate.test.mjs"
   },
   "dependencies": {
     "@astrojs/node": "^11.1.15",
