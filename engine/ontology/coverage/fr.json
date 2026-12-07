@@ -1,0 +1,52 @@
+{
+  "_note": "French register patterns for extraction coverage checks. Regexes run on accent-folded lowercase text with straight apostrophes.",
+  "age_patterns": [
+    "\\ba+gee?s?\\s+(?:de\\s+|d')(?:environ\\s+|pres\\s+de\\s+)?(?P<n>\\d{1,3}|[a-z]+(?:[ -][a-z]+){0,4}?)\\s+(?P<unit>ans?|mois|jours?|semaines?)\\b"
+  ],
+  "units": {"an": "year", "ans": "year", "mois": "month", "jour": "day", "jours": "day", "semaine": "week", "semaines": "week"},
+  "occupations": [
+    "cultivateur", "laboureur", "journalier", "menager", "proprietaire", "granger", "fermier", "metayer", "grangier",
+    "vigneron", "berger", "meunier", "tisserand", "tisseur", "charpentier", "macon", "cordonnier", "tailleur",
+    "forgeron", "marechal", "boulanger", "boucher", "aubergiste", "cabaretier", "hotelier", "marchand", "negociant",
+    "notaire", "praticien", "chirurgien", "medecin", "instituteur", "domestique", "servante", "serviteur", "charron",
+    "menuisier", "couturier", "lingere", "fileur", "rentier", "tanneur", "voiturier", "roulier", "soldat",
+    "militaire", "gendarme", "huissier", "greffier", "ouvrier", "commis", "employe", "facteur", "colporteur",
+    "jardinier", "sabotier", "tonnelier", "tuilier", "chapelier", "patissier", "epicier", "mercier", "chaudronnier",
+    "serrurier", "platrier", "carrier", "bucheron", "charbonnier", "papetier", "peigneur", "cardeur", "drapier",
+    "bourgeois", "avocat", "procureur", "chatelain", "pharmacien", "apothicaire", "horloger", "cocher",
+    "postillon", "garde", "pretre", "regent", "magister", "batelier", "pecheur", "mineur", "teinturier",
+    "blanchisseur", "repasseur", "brodeur", "gantier", "taillandier", "cloutier", "scieur", "fondeur", "verrier",
+    "potier", "manouvrier", "valet", "laquais", "nourrice", "sacristain", "marguillier", "chantre"
+  ],
+  "endings": [["trices", "teur"], ["trice", "teur"], ["euses", "eur"], ["euse", "eur"], ["ieres", "ier"], ["iere", "ier"],
+              ["eres", "er"], ["ere", "er"], ["ennes", "en"], ["enne", "en"], ["es", ""], ["e", ""], ["s", ""], ["x", ""]],
+  "formula_words": [
+    "l'an", "lan", "an", "lequel", "laquelle", "lesquels", "lesquelles", "nous", "aucune", "aucun", "signature",
+    "signatures", "pardevant", "par-devant", "apres", "avant", "est", "sont", "et", "le", "la", "les", "du", "de",
+    "des", "ce", "cet", "cette", "ces", "ledit", "ladite", "lesdits", "lesdites", "dudit", "audit", "sieur", "sr",
+    "sieurs", "me", "maitre", "honorable", "honnete", "monsieur", "madame", "mademoiselle", "demoiselle", "dame",
+    "messire", "dom", "saint", "sainte", "st", "ste", "notre", "dieu", "eglise", "paroisse", "commune", "mairie",
+    "canton", "departement", "republique", "francaise", "empire", "roi", "code", "napoleon", "civil", "enfant",
+    "epouse", "epoux", "mari", "bap", "bapt", "bapteme", "mariage", "mar", "sep", "sepulture", "inhumation",
+    "deces", "naissance", "acte", "actes", "marge", "mention", "signe", "lecture", "son", "sa", "ses", "il", "elle",
+    "ils", "on", "je", "ay", "ai", "no", "mil", "aujourd'hui", "aujourdhui", "jourd'huy", "janvier", "fevrier",
+    "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre",
+    "vendemiaire", "brumaire", "frimaire", "nivose", "pluviose", "ventose", "germinal", "floreal", "prairial",
+    "messidor", "thermidor", "fructidor", "an", "pere", "mere", "fils", "fille", "veuf", "veuve", "feu", "feue",
+    "defunt", "defunte", "temoins", "temoin", "parrain", "marraine", "cure", "vicaire", "maire", "adjoint",
+    "officier", "etat", "lesdites", "lesdits", "vu", "attendu", "nota", "observation", "observations", "certifie",
+    "certifions", "certificat", "publication", "publications", "bans", "dispense", "enfin", "ainsi", "lui", "leur",
+    "leurs", "en", "par", "pour", "sans", "avec", "qui", "que", "dont", "tous", "toutes", "item", "idem", "fait",
+    "faite", "illisible", "signe", "ont", "a", "au", "aux", "mairie", "prefecture", "tribunal", "juge", "monseigneur",
+    "monsr", "mgr", "jesus", "christ", "vierge", "toussaint", "noel", "paques", "pentecote", "careme"
+  ],
+  "place_before": ["\\ba", "\\bau", "\\baux", "\\ben", "\\bdans", "\\bparoisse\\s+(?:de|d')", "\\bcommune\\s+(?:de|d')",
+                   "\\bhameau\\s+(?:de|d'|du)", "\\bcanton\\s+(?:de|d'|du)", "\\bdepartement\\s+(?:de|d'|du)",
+                   "\\bdiocese\\s+(?:de|d')", "\\blieu\\s+(?:de|d'|du|dit)", "\\bville\\s+(?:de|d')",
+                   "\\bmandement\\s+(?:de|d')", "\\barrondissement\\s+(?:de|d')", "\\bnatif\\s+(?:de|d')",
+                   "\\bnative\\s+(?:de|d')", "\\boriginaire\\s+(?:de|d')", "\\bhabitants?\\s+(?:de|d'|du)",
+                   "\\bdomicilie(?:e|s|es)?\\s+(?:a|au|aux|en)"],
+  "role_cues": {
+    "midwife": ["\\bsage[- ]femme\\b", "\\baccoucheuse\\b"]
+  }
+}
