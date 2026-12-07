@@ -268,3 +268,41 @@ def test_year_written_out_is_not_a_name():
     act = {"adapters": ["fr"], "orig": "L'an Mille Sept Cens Cinquante, Jean Roux.", "translation": "",
            "known_names": [], "participants": [{"role": "principal", "names": ["Jean Roux"]}]}
     assert _run(act, checks=("name",)) == []
+
+
+@pytest.mark.parametrize("orig, names, found", [
+    ("Kmotra Johanna Novak z Lhoty", ["Jan Novák"], "Johanna Novak"),
+    ("Kmotra Antonia Gruber", ["Antonín Gruber"], "Antonia Gruber"),
+])
+def test_given_name_group_does_not_join_a_man_and_a_woman(orig, names, found):
+    assert _cz(orig, names=names, checks=("name",)) == [("name", found)]
+
+
+def test_time_written_out_is_not_a_name():
+    act = {"adapters": ["fr"], "orig": "Jean Roux, à Cinq Heures du soir.", "translation": "",
+           "known_names": [], "participants": [{"role": "principal", "names": ["Jean Roux"]}]}
+    assert _run(act, checks=("name",)) == []
+
+
+def test_month_abbreviation_is_not_a_given_name():
+    assert _cz("am 3. Aug. Schneider Johann Gruber", checks=("occupation",)) == [("occupation", "schneider")]
+
+
+def test_lone_given_name_at_the_end_of_a_sentence_is_reported():
+    assert _cz("Kmotr Wenceslao.", names=["Jan Beneš"], checks=("name",), given_names=["Wenceslaus Malý"]) \
+        == [("name", "Wenceslao")]
+    assert _cz("Kmotr Mat.", names=["Jan Beneš"], checks=("name",), given_names=["Mathias Malý"]) == []
+
+
+def test_uncertain_reading_in_a_cell_is_not_a_column_label():
+    assert _cz("| [Kovář?] | Jan |", checks=("occupation",)) == [("occupation", "kovar")]
+
+
+@pytest.mark.parametrize("orig, names", [
+    ("Patris Antonii Swoboda venatoris loci", ["Antonín Svoboda"]),
+    ("[Mutter] Johanna uxor, kath.", ["Jana Malá"]),
+    ("[Ženich] Johan Branda Inmann", ["Jan Branda"]),
+    ("Patrona ma S. Tomasse. Patron ma Swaty Filipa.", ["Jan Beneš"]),
+])
+def test_case_forms_of_shared_keys_and_saints(orig, names):
+    assert _cz(orig, names=names, checks=("name",), given_names=["Tomáš", "Jakub", "Johanna"]) == []
