@@ -19,7 +19,7 @@ Ages compare by value as a set. A marginal heading that repeats the principal's 
 
 An `age_text` such as `"81 ans 10 mois"` or `"20 a 3 měsíce"` parses to its first pair, `(81, year)` and `(20, year)`. Units are year, month, week and day, so an infant "âgé de trois jours" never matches a participant aged three years.
 
-Occupation terms match after accent folding, with the language's feminine and plural endings stripped (`cultivateur`, `cultivatrice`, `cultivateurs` are one term). A term must keep four letters after stripping, because shorter stems of one language are common words of another (Latin "miles" would match French "mil"). Words that name a role ("curé", "maire", "farář", "bába", "levatrice") are left out of the occupation lists: the role check covers them. A capitalised occupation word that follows another capitalised word is part of a name ("Pierre Marchand", "Rouge-Maréchal") and is skipped.
+Occupation terms match after accent folding, with the language's feminine and plural endings stripped (`cultivateur`, `cultivatrice`, `cultivateurs` are one term). A term must keep four letters after stripping, because shorter stems of one language are common words of another (Latin "miles" would match French "mil"). Words that name a role ("curé", "maire", "farář", "bába", "levatrice") are left out of the occupation lists: the role check covers them. A capitalised occupation word that follows another capitalised word is part of a name ("Pierre Marchand", "Rey-Maréchal") and is skipped.
 
 The checks read `orig` and `translation` together for ages and occupations. They read only `orig` for names, because the translation repeats the same people in modern spelling.
 
