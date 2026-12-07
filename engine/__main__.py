@@ -13,7 +13,7 @@ from .core.coverage import build_coverage, diff_coverage, filter_coverage_queue,
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (add_event_evidence, add_event_participant, add_name_variant, correct_person_event,
                          link_person_record, remove_event_evidence, remove_record, remove_volume, set_boxes, set_fs_id,
-                         upsert_registry)
+                         set_person_note, upsert_registry)
 from .core.merge import merge_person, rename_person
 from .core.research import add_item, write_event, status as research_status
 from .core.export_gedcom import export_gedcom
@@ -175,6 +175,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_nv.add_argument("id")
     p_person_nv.add_argument("name")
     p_person_nv.add_argument("--record", dest="record_id", default=None)
+    p_person_note = person_sub.add_parser("note", help="Replace, append to or clear a person's notes")
+    p_person_note.add_argument("id")
+    p_person_note.add_argument("text", nargs="?", default=None, help="New note text")
+    p_person_note.add_argument("--append", action="store_true", help="Add the text as a new paragraph")
+    p_person_note.add_argument("--clear", action="store_true", help="Remove the notes")
     p_person_event = person_sub.add_parser("correct-event", help="Change date, place_id, status, conflict_note or detail of one event")
     p_person_event.add_argument("id")
     p_person_event.add_argument("event_id")
@@ -768,6 +773,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = link_person_record(root, args.id, args.record_id, db_path=db_path)
             elif args.person_cmd == "name-variant":
                 res = add_name_variant(root, args.id, args.name, record_id=args.record_id, db_path=db_path)
+            elif args.person_cmd == "note":
+                if args.clear == (args.text is not None):
+                    raise ValueError("Give the note text, or --clear to remove the notes")
+                res = set_person_note(root, args.id, None if args.clear else args.text, append=args.append,
+                                      db_path=db_path)
             elif args.person_cmd == "merge":
                 res = merge_person(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path)
             elif args.person_cmd == "rename-id":
