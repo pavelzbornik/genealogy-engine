@@ -41,9 +41,18 @@ python -I -X utf8 -m engine --root ./my-family-tree ideas
 python -I -X utf8 -m engine --root ./my-family-tree record remove <record_id> --cascade --dry-run
 python -I -X utf8 -m engine --root ./my-family-tree registry remove volumes <volume_id>
 
+# List ages, occupations and names in a bundle's or record's text that no participant holds (exit 1 when any)
+python -I -X utf8 -m engine --root ./my-family-tree record coverage work/bundle.json
+
+# Mark a record checked by hand against its scan, then measure the coverage checks on marked records
+python -I -X utf8 -m engine --root ./my-family-tree record verify <record_id>
+python -I -X utf8 -m engine --root ./my-family-tree extraction eval
+
 # Export GEDCOM 5.5.1 (with living-person redaction)
 python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 ```
+
+`record apply` and `audit --section extraction` warn with `age_not_extracted` or `occupation_not_extracted` when a complete act's text gives an age or an occupation that no participant holds. An exception with the record id and the value the warning names dismisses one.
 
 `record apply` writes each event to the file of its record's volume and leaves any copy of the same event id in another volume's file. To move an event there and remove those copies, run `record apply --relocate-events bundle.json`. Submit the stored record unchanged and each event once. Each event must cite that record, keep its kind, and carry the evidence and participants of every stored copy. Its other fields come from the bundle: `replaced_events` lists each overwritten or removed copy whose content differed, with its file, so you can check what was dropped. Edits to records, people, relationships and exceptions go in a separate bundle.
 

@@ -1,6 +1,7 @@
 {
   "adapter": "fr",
   "countries": ["FR", "BE"],
+  "languages": ["fr", "la"],
   "historical_rules": {
     "civil_registry_start": "1792-09-20",
     "republican_calendar_start": "1792-09-22",

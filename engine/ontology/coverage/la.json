@@ -1,0 +1,34 @@
+{
+  "_note": "Latin register patterns for extraction coverage checks. Regexes run on accent-folded lowercase text.",
+  "age_patterns": [
+    "\\b(?P<n>\\d{1,3}|[a-z]+(?:\\s+(?:et\\s+)?[a-z]+)?)\\s+(?P<unit>annorum|annos|annis|mensium|menses|hebdomadarum|hebdomadas|dierum|dies)\\b",
+    "\\b(?:annorum|annos|aetatis(?:\\s+suae)?(?:\\s+annorum)?)\\s+(?:circiter\\s+|fere\\s+|circa\\s+)?(?P<n>\\d{1,3}|[a-z]+(?:\\s+(?:et\\s+)?[a-z]+)?)\\b"
+  ],
+  "units": {"annorum": "year", "annos": "year", "annis": "year", "mensium": "month", "menses": "month",
+            "hebdomadarum": "week", "hebdomadas": "week", "dierum": "day", "dies": "day"},
+  "occupations": [
+    "agricola", "colonus", "rusticus", "inquilinus", "hortulanus", "faber", "molitor", "sutor", "sartor", "textor",
+    "lanio", "pistor", "caupo", "mercator", "famulus", "ancilla", "opifex", "ludimagister", "ludirector",
+    "aedituus", "molinarius", "carpentarius", "figulus", "nauta", "chirurgus", "notarius", "laborator",
+    "operarius", "vinitor", "subulcus", "bubulcus", "praedialista", "casarius",
+    "pellio", "doliarius", "cerdo", "lapicida", "murarius", "venator", "mercenarius", "auriga"
+  ],
+  "endings": [["orum", ""], ["arum", ""], ["ibus", ""], ["ri", "er"], ["us", ""], ["um", ""], ["ae", ""], ["am", ""],
+              ["is", ""], ["em", ""], ["es", ""], ["i", ""], ["o", ""], ["a", ""], ["e", ""]],
+  "formula_words": [
+    "die", "mensis", "anno", "domini", "januarii", "februarii", "martii", "aprilis", "maii", "junii", "julii",
+    "augusti", "septembris", "octobris", "novembris", "decembris", "baptizavi", "baptizatus", "baptizata",
+    "natus", "nata", "filius", "filia", "legitimus", "legitima", "patrini", "patrinus", "matrina", "susceptores",
+    "susceptor", "testes", "copulati", "copulavi", "sepultus", "sepulta", "obiit", "ego", "infrascriptus",
+    "parochus", "coram", "praesentibus", "presentibus", "ecclesia", "ecclesiae", "parochialis", "sancti", "sanctae",
+    "beatae", "virginis", "dominus", "domina", "dnus", "dna", "honestus", "honesta", "pater", "mater", "uxor",
+    "vidua", "viduus", "defunctus", "defuncta", "quondam", "item", "idem", "eadem", "eodem", "anno", "cur", "loc",
+    "baptizans", "baptizavit", "tribus", "promulg", "promulgationibus", "cooperator", "vicarius", "capellanus",
+    "sacerdos", "presbyter", "parochi", "nomen", "infans", "obstetrix", "et", "in", "ex", "de", "cum", "ad",
+    "per", "pro", "sub", "mors", "obitus", "matrimonium", "baptismus", "baptisma", "sepultura", "nativitas", "copulatio", "sponsalia", "rev", "reverendus", "adm", "perillustris", "generosus", "nobilis", "spectabilis"
+  ],
+  "place_before": ["\\bin", "\\bex", "\\bloco", "\\bpago", "\\bparochiae", "\\boppido", "\\bvilla"],
+  "role_cues": {
+    "midwife": ["\\bobstetri(?:x|ce|cis)\\b"]
+  }
+}

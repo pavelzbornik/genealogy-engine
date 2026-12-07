@@ -102,6 +102,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_rec_rm.add_argument("--reason", default=None, help="Why the record goes; written to the research log")
     p_rec_rm.add_argument("--dry-run", action="store_true", help="Print what would change and write nothing")
 
+    p_extr = sub.add_parser("extraction", help="Extraction quality")
+    extr_sub = p_extr.add_subparsers(dest="extr_cmd", required=True)
+    p_eval = extr_sub.add_parser("eval", help="Measure the coverage checks on records marked with record verify")
+    p_eval.add_argument("--list", dest="list_only", action="store_true", help="List the verified records instead")
+    p_eval.add_argument("--json", dest="as_json", action="store_true")
+
     # log add
     p_log = sub.add_parser("log", help="Research log operations")
     log_sub = p_log.add_subparsers(dest="log_cmd", required=True)
@@ -140,6 +146,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_upsert.add_argument("id")
     p_upsert.add_argument("entry", help="JSON object with fields to add or change")
 
+    p_rec_cov = rec_sub.add_parser("coverage", help="List ages, occupations and names a record's text has and its "
+                                   "participants lack (exit 1 when there are some)")
+    p_rec_cov.add_argument("target", help="Path to an unapplied bundle JSON, or a stored record ID")
+    p_rec_cov.add_argument("--json", dest="as_json", action="store_true")
+    p_rec_ver = rec_sub.add_parser("verify", help="Mark a complete record as checked by hand against its scan")
+    p_rec_ver.add_argument("id", help="Canonical record ID")
+    p_rec_ver.add_argument("--clear", action="store_true", help="Remove the mark")
     p_boxes = rec_sub.add_parser("boxes", help="Set record highlight boxes")
     p_boxes.add_argument("id")
     p_boxes.add_argument("entry", help="JSON object with boxes and optional note")
@@ -601,6 +614,47 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "record" and args.rec_cmd == "coverage":
+        from .core.extraction_coverage import format_findings, record_coverage
+        try:
+            rid, findings = record_coverage(root, args.target, db_path=db_path)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if args.as_json:
+            print(json.dumps([f.as_dict() for f in findings], ensure_ascii=False, indent=2))
+        else:
+            print(format_findings(rid, findings))
+        return 1 if findings else 0
+
+    if args.cmd == "record" and args.rec_cmd == "verify":
+        from .core.edits import set_verified
+        try:
+            res = set_verified(root, args.id, clear=args.clear, db_path=db_path)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "extraction" and args.extr_cmd == "eval":
+        from .core.coverage_eval import format_eval, run_eval, verified_records
+        if args.list_only:
+            rows = verified_records(root)
+            if args.as_json:
+                print(json.dumps(rows, ensure_ascii=False, indent=2))
+            else:
+                for r in rows:
+                    print(f"{r['id']}  {r['kind']}  verified {r['verified']}")
+            return 0
+        try:
+            res = run_eval(root, db_path=db_path)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2) if args.as_json else format_eval(res))
         return 0
 
     if args.cmd == "record" and args.rec_cmd == "remove":

@@ -1,0 +1,38 @@
+{
+  "_note": "Italian register patterns for extraction coverage checks. Regexes run on accent-folded lowercase text with straight apostrophes.",
+  "age_patterns": [
+    "\\b(?P<n>\\d{1,3}|[a-z]+)\\s+(?P<unit>anni|anno|mesi|mese|giorni|giorno|settimane)\\b",
+    "\\b(?:di|d'|dell'eta\\s+di)\\s*anni\\s+(?P<n>\\d{1,3}|[a-z]+)\\b"
+  ],
+  "units": {"anni": "year", "anno": "year", "mesi": "month", "mese": "month", "giorni": "day", "giorno": "day",
+            "settimane": "week"},
+  "occupations": [
+    "contadino", "bracciante", "possidente", "agricoltore", "colono", "mezzadro", "fittavolo", "massaro",
+    "pastore", "muratore", "falegname", "fabbro", "calzolaio", "sarto", "mugnaio", "negoziante",
+    "commerciante", "domestico", "serva", "filatrice", "tessitore", "cuoco", "giornaliero", "bottaio",
+    "carrettiere", "macellaio", "panettiere", "fornaio", "medico", "notaio", "maestro", "villico", "lavorante",
+    "campagnolo", "ortolano", "mulattiere", "vetturale", "barbiere", "speziale", "farmacista", "chirurgo",
+    "soldato", "militare", "carabiniere", "guardia", "boscaiolo", "minatore", "scalpellino", "fattore",
+    "casalinga", "filandiera", "tessitrice", "cucitrice", "sarta", "mercante"
+  ],
+  "endings": [["trice", "tor"], ["trici", "tor"], ["tore", "tor"], ["tori", "tor"], ["iere", "ier"], ["ieri", "ier"],
+              ["a", ""], ["e", ""], ["i", ""], ["o", ""]],
+  "formula_words": [
+    "il", "la", "lo", "nel", "nella", "della", "del", "dei", "delle", "degli", "anno", "giorno", "mese", "comune",
+    "parrocchia", "chiesa", "sindaco", "ufficiale", "stato", "civile", "atto", "atti", "nascita", "morte",
+    "matrimonio", "battesimo", "testimoni", "testimone", "padrino", "madrina", "figlio", "figlia", "signor",
+    "signora", "sig", "don", "donna", "santo", "santa", "san", "gennaio", "febbraio", "marzo", "aprile", "maggio",
+    "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre", "regno", "italia", "re",
+    "noi", "sono", "comparsi", "comparso", "e", "ed", "di", "da", "con", "per", "presente", "presenti", "fu",
+    "padre", "madre", "moglie", "marito", "vedovo", "vedova", "parroco", "curato", "sacerdote", "arciprete",
+    "prevosto", "vicario", "provincia", "mandamento", "circondario", "numero", "ore", "casa", "detto", "detta",
+    "suddetto", "suddetta", "firmato", "letto", "lettura", "dichiarante", "dichiaranti", "domini", "anni"
+  ],
+  "place_before": ["\\bin", "\\bnel", "\\bnella", "\\bcomune\\s+di", "\\bparrocchia\\s+di", "\\bprovincia\\s+di",
+                   "\\bfrazione\\s+di", "\\bfrazione", "\\bborgata", "\\bnato\\s+a", "\\bnata\\s+a",
+                   "\\bresidente\\s+(?:a|in)", "\\bdomiciliat[oaie]\\s+(?:a|in)"],
+  "role_cues": {
+    "godparent": ["\\bpadrin[oi]\\b", "\\bmadrin[ae]\\b", "\\bcompare\\b", "\\bcomare\\b"],
+    "midwife": ["\\blevatrice\\b", "\\bostetrica\\b", "\\bmammana\\b"]
+  }
+}

@@ -14,7 +14,7 @@ import shutil
 import sqlite3
 import tempfile
 import unicodedata
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from .calendars import fold_ascii, parse_date, to_ordinal_date
 from .db import connect_db, default_db_path, sync_db
@@ -142,6 +142,35 @@ def extraction_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], ont: Ontolo
     roles = {p.get("role") for e in events for p in e.get("participants") or []}
     return [f"Record {rec.get('id')} text names a {role} ('{word}'), but no event in the bundle has a {role} "
             "participant. Add them, or set extraction_state to partial." for role, word in unextracted_roles(text, roles, ont)]
+
+
+def coverage_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], ont: Ontology,
+                      person: Callable[[str], Optional[Dict[str, Any]]],
+                      exceptions: Iterable[Dict[str, Any]] = ()) -> List[str]:
+    """Warn when a complete act's text gives an age or an occupation that no participant or event holds, unless an
+    `age_not_extracted` or `occupation_not_extracted` exception names the record and the value."""
+    from .extraction import ACT_KINDS
+    from .extraction_coverage import COVERAGE_RULES, coverage_findings, participants_from_bundle
+
+    events = bundle.get("events") or []
+    if rec.get("extraction_state", "complete") != "complete" or not any(e.get("kind") in ACT_KINDS for e in events):
+        return []
+    tr = rec.get("transcription") or {}
+    participants, details = participants_from_bundle(bundle, person)
+    dismissed = {_exception_key(ex) for ex in exceptions}
+    rid = str(rec.get("id"))
+    out: List[str] = []
+    for f in coverage_findings(tr.get("orig") or "", tr.get("translation") or "", participants, ont,
+                               checks=("age", "occupation"), occupation_details=details):
+        rule = COVERAGE_RULES[f.check]
+        if (rule, tuple(sorted((rid, f.value)))) in dismissed:
+            continue
+        what = "an age" if f.check == "age" else "an occupation"
+        field = "age_text" if f.check == "age" else "occupation"
+        out.append(f"{rule}: Record {rid} text gives {what} ('{f.text}', {f.value}) that no participant's {field} "
+                   f"holds. Add it to the participant it belongs to, or add a `{rule}` exception with entity_ids "
+                   f"[\"{rid}\", \"{f.value}\"] if it belongs to no one the record names.")
+    return out
 
 
 class ValidationError(Exception):
@@ -525,8 +554,13 @@ def _plan_event_relocation(store, record, events_by_shard):
     record_id = record["id"]
     record_path = store.record_shard_path(record["volume_id"])
     stored = read_json(record_path, {}).get(record_id)
-    # record apply gives a record without extraction_state "complete"; compare the stored one the same way.
-    if stored is None or dict(stored, extraction_state=stored.get("extraction_state", "complete")) != record:
+    # record apply gives a record without extraction_state "complete"; compare the stored one the same way. The
+    # verified mark is not part of the bundle (record verify sets it), and relocation keeps it.
+    def unmarked(rec: Dict[str, Any]) -> Dict[str, Any]:
+        return {k: v for k, v in rec.items() if k != "extraction_verified"}
+
+    if stored is None or unmarked(dict(stored, extraction_state=stored.get("extraction_state", "complete"))) != \
+            unmarked(record):
         raise ValidationError([{
             "code": "relocation_record_changed",
             "message": f"Relocation requires the unchanged stored record '{record_id}'.",
@@ -596,6 +630,14 @@ def apply_record_bundle(
         rec.setdefault("extraction_state", "complete")
         vol_id = rec["volume_id"]
         rec_id = rec["id"]
+        # A new extraction is no longer the one checked by hand, so a re-apply drops the verified mark and says so.
+        # Relocation keeps the record unchanged, so it keeps the mark.
+        # The mark never comes from the bundle: only record verify sets it.
+        was_verified = (read_json(store.record_shard_path(vol_id), {}).get(rec_id) or {}).get("extraction_verified")
+        rec.pop("extraction_verified", None)
+        verified_cleared = bool(was_verified and not relocate_events)
+        if was_verified and relocate_events:
+            rec["extraction_verified"] = was_verified
 
         # An event id already stored is replaced whole, so report what changed. Relocation overwrites or removes
         # every copy in the canonical event files, so it reports each one of those that differs, with its file.
@@ -719,11 +761,17 @@ def apply_record_bundle(
             con.close()
 
         warnings = extraction_warnings(bundle, rec, ont)
+        if verified_cleared:
+            warnings.append(f"Record {rec_id} was marked verified on {was_verified}; re-applying its bundle cleared "
+                            f"the mark. Check the new extraction against the scan and run record verify {rec_id} "
+                            "again.")
+        stored_exc = read_json(store.exceptions_path(), [])
+        stored_exc = list(stored_exc.values()) if isinstance(stored_exc, dict) else stored_exc
+        all_exc = [*stored_exc, *(bundle.get("exceptions") or [])]
+        warnings += coverage_warnings(bundle, rec, ont,
+                                      lambda pid: read_json(store.person_shard_path(pid), {}).get(pid), all_exc)
         if (read_json(store.volumes_path(), {}).get(rec.get("volume_id")) or {}).get("portal") != "family":
-            stored_exc = read_json(store.exceptions_path(), [])
-            stored_exc = list(stored_exc.values()) if isinstance(stored_exc, dict) else stored_exc
-            warnings += address_warnings(bundle, rec, read_json(store.addresses_path(), {}), ont,
-                                         [*stored_exc, *(bundle.get("exceptions") or [])])
+            warnings += address_warnings(bundle, rec, read_json(store.addresses_path(), {}), ont, all_exc)
         warnings += [f"Replaced existing event {r['id']}{' in ' + r['file'] if r.get('file') else ''}; changed: {', '.join(r['changed'])}. Check that the bundle "
                     "kept what the stored event had (to change one event, use person correct-event or "
                     "person add-participant)." for r in replaced]
