@@ -263,6 +263,23 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_ideas = sub.add_parser("ideas", help="Suggest highlights (fun facts) from the direct line to verify and write up")
     p_ideas.add_argument("--json", action="store_true", help="Print every suggestion as JSON")
 
+    p_inv = sub.add_parser("invites", help="Personal invite links to the family website (Netlify gate)")
+    inv_sub = p_inv.add_subparsers(dest="inv_cmd", required=True)
+    inv_sub.add_parser("add", help="New link for a relative; the link is printed once").add_argument("name")
+    inv_sub.add_parser("list", help="Who has a link")
+    p_inv_ren = inv_sub.add_parser("rename", help="Change the name on a link")
+    p_inv_ren.add_argument("id")
+    p_inv_ren.add_argument("name")
+    inv_sub.add_parser("renew", help="Replace a lost link; the old one stops working").add_argument("id")
+    inv_sub.add_parser("revoke", help="Remove a link").add_argument("id")
+
+    p_deploy = sub.add_parser("deploy", help="Publish the static website build")
+    deploy_sub = p_deploy.add_subparsers(dest="deploy_cmd", required=True)
+    p_dn = deploy_sub.add_parser("netlify", help="Deploy engine/web/dist-static with NETLIFY_AUTH_TOKEN and "
+                                                 "NETLIFY_SITE_ID from the workspace .env")
+    p_dn.add_argument("--draft", action="store_true", help="Draft deploy on its own URL instead of production")
+    p_dn.add_argument("--message", help="Note shown in the Netlify deploy log")
+
     p_brake = sub.add_parser("brake", help="Shared archive request brake: status, book browser views, stop or unblock a site")
     p_brake.add_argument("brake_args", nargs=argparse.REMAINDER,
                          help="status | book <site|url> <views> | stop <site|url> [reason] | unblock [site]")
@@ -880,6 +897,51 @@ def _main(argv: Optional[List[str]] = None) -> int:
             con.close()
         print(json.dumps(found, ensure_ascii=False, indent=2) if args.json else format_ideas(found), end="" if not args.json else "\n")
         return 0
+
+    if args.cmd == "invites":
+        import datetime
+        from .core import invites
+        today = datetime.date.today().isoformat()
+        deploy_note = "Takes effect on the website after `npm run build:static` and `deploy netlify`."
+        try:
+            if args.inv_cmd == "list":
+                entries = invites.load(root)
+                if not entries:
+                    print('No invites yet. Add one: invites add "Name"')
+                for e in entries:
+                    print(f"{e['id']:>4}  {e['created']}  {e['name']}")
+                return 0
+            if args.inv_cmd in ("add", "renew"):
+                entry, key = (invites.add(root, args.name, today) if args.inv_cmd == "add"
+                              else invites.renew(root, args.id, today))
+                base = invites.site_url(root)
+                print(f"Link for {entry['name']} ({entry['id']}); keep it, it is not shown again:")
+                print(f"  {base}/?k={key}")
+                if not base:
+                    print("WARNING: project.json has no site.url; put the website address in front of the link.")
+                if args.inv_cmd == "renew":
+                    print("The old link stops working.")
+            elif args.inv_cmd == "rename":
+                entry = invites.rename(root, args.id, args.name)
+                print(f"{entry['id']} is now {entry['name']}.")
+            else:
+                entry = invites.revoke(root, args.id)
+                print(f"Revoked {entry['id']} ({entry['name']}). Older deploys keep their own URLs with the old list: "
+                      "delete them in the Netlify UI if the link was misused.")
+        except ValueError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
+        print(deploy_note)
+        return 0
+
+    if args.cmd == "deploy" and args.deploy_cmd == "netlify":
+        from .core.deploy import DeployError, deploy_netlify
+        try:
+            return deploy_netlify(root, os.path.join(os.path.dirname(os.path.abspath(__file__)), "web"),
+                                  prod=not args.draft, message=args.message)
+        except DeployError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
 
     if args.cmd == "fs-local":
         sync_db(root, db_path=db_path)

@@ -8,7 +8,8 @@ Canonical Git-friendly genealogy data engine with:
 - **Declarative 3-layer ontological reasoner** (`engine/ontology/core.json` + regional adapter rules) with CSP lifespan interval propagation, biological/role validation, and `exceptions.json`.
 - **Dual-mode Astro web (`engine/web/`)** backed by built-in `node:sqlite` (`Node >= 22.12`):
   - **SSR mode (`npm run build:ssr`)** for instant local preview (< 1 s sync after edits).
-  - **Static SSG mode (`npm run build:static`)** with Pagefind search and Netlify Edge gate support.
+  - **Static SSG mode (`npm run build:static`)** with Pagefind search and a Netlify Edge gate for personal invite links (`invites add|list|rename|renew|revoke`).
+  - **`deploy netlify`** publishes the static build with `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID` from the workspace `.env`, so each family site on one machine deploys to its own Netlify account.
   - Multi-locale i18n (`cs`, `fr`, `en`) + French Republican calendar (1792–1805).
 - **Pluggable regional adapters (`engine/adapters/{cz,fr,it}/`)**:
   - Czech archives ontology & tools.
