@@ -1,0 +1,110 @@
+# Extraction coverage checks
+
+An agent reads a register scan, writes `transcription.orig`, and turns the act into events and participants in a record bundle. When it leaves a fact in the text and out of the bundle, nothing notices except one check: `unextracted_roles` (`engine/core/extraction.py`) warns when the text has a cue word for a godparent, witness or officiant and the bundle has no participant with that role.
+
+Vital records are formulaic. A French civil death names the declarants with "âgé de N ans" and an occupation, a baptism names "parrain" and "marraine", a Czech register has a `[Kmotři]` column. This change adds deterministic checks that compare what the text says against what the bundle holds, and a way to measure how often those checks are right. It adds no runtime dependency.
+
+## What the checks look for
+
+Each check builds two inventories for a record and reports what the text has and the bundle lacks.
+
+| Check | Text inventory | Bundle inventory | Output |
+|---|---|---|---|
+| Ages | Age phrases in `orig` and `translation`, parsed to `(number, unit)`: "âgé de soixante-deux ans" and "62 ans" are both `(62, year)` | `age_text` of every participant, parsed the same way | `age_not_extracted` warning per value with no match |
+| Occupations | Terms from the language's occupation list in `orig` and `translation` | `occupation` of every participant, `detail` of `occupation` events | `occupation_not_extracted` warning per term with no match |
+| Roles | The existing `role_cues`, plus new cues for midwives and for Latin and German | Roles of the bundle's participants | the existing `extraction_incomplete` warning |
+| Names | Runs of capitalised words in `orig` that are not formula words | Given names, surnames, full names and `name_variants` of the participants, place names, address labels and aliases | report only, see "Names" |
+
+Ages compare by value as a set. A marginal heading that repeats the principal's age ("Pierre, âgé de 62 ans") then matches the same participant and raises nothing. This was the cause of all five false positives a count-based prototype raised on famille-bataillon. The cost is that two people of the same age count once.
+
+An `age_text` such as `"81 ans 10 mois"` or `"20 a 3 měsíce"` parses to its first pair, `(81, year)` and `(20, year)`. Units are year, month, week and day, so an infant "âgé de trois jours" never matches a participant aged three years.
+
+Occupation terms match after accent folding, with the language's feminine and plural endings stripped (`cultivateur`, `cultivatrice`, `cultivateurs` are one term). A stored `"maire de Theys"` covers "maire" in the text. Words that are both an occupation and a role cue ("curé", "maire", "farář") count as covered when the bundle has an officiant.
+
+The checks read `orig` and `translation` together for ages and occupations. They read only `orig` for names, because the translation repeats the same people in modern spelling.
+
+## Languages
+
+Version 1 covers French, Czech, Latin, German and Italian. Each language is a file under `engine/ontology/coverage/<lang>.json`:
+
+- `age_patterns`: regexes on accent-folded lowercase text with named groups `n` (the number, digits or words) and `unit`, plus a `units` map from the matched unit word to `year`, `month`, `week` or `day`.
+- `occupations`: folded occupation stems, with `endings` (the suffixes to strip before comparing).
+- `formula_words`: capitalised words that are not names in that language's registers (`Lequel`, `Nous`, `Signatures`, `Pardevant`, `Die`, `Susceptores`, `Svědkové`).
+- `role_cues`: added to the adapter role cues.
+
+Number words live in `engine/core/numbers.py`, which parses ages written out in each of the five languages, up to 120: "quatre-vingt-un", "soixante et dix", "septante", "dvacet pět", "fünfundvierzig", "sexaginta", "venticinque".
+
+An adapter declares the languages its registers use in a new `languages` key of its `ontology.json`: `fr` gets `["fr", "la"]`, `cz` gets `["cs", "de", "la"]`, `it` gets `["it", "la"]`. The checks run every language of every enabled adapter on every record, because Czech registers mix Czech, Latin and German in one entry and 2,880 rodokmen records have no `orig_lang`.
+
+## Names
+
+On famille-bataillon, a first prototype flagged uncovered names in 346 of 437 complete acts. Most were spelling variants of people already in the bundle (Guilliaume and Guillaume, Trollier and Trouillet, Bonet and Bonnet, Jaques and Jacques), Latin case forms (Catharinae, Philippi), sentence-initial formula words and unregistered places.
+
+The name check therefore compares tokens by a folded key: lowercase, no accents, doubled consonants made single, `y` read as `i`, `ph` as `f`, `th` as `t`, a final `s`, `x` or `e` dropped, and Latin endings (`-us`, `-um`, `-ae`, `-is`, `-i`, `-o`, `-a`) dropped before comparing. Two keys of five letters or more also match at an edit distance of one. A capitalised run is covered when at least half of its tokens that are not formula words match a participant, place or address token.
+
+Names stay out of `record apply` and the audit for now. They show only in `record coverage` (below), which the genealogy-core skill makes the agent's second pass. They become a warning in a later change once `extraction eval` shows they are precise enough.
+
+## Where the checks run
+
+`record apply` prints `age_not_extracted` and `occupation_not_extracted` next to the existing `extraction_incomplete`, under the same condition: the record has `extraction_state: complete` and at least one event of an act kind (`ACT_KINDS`). They are warnings. The bundle is still written.
+
+`audit --section extraction` reports the same two rules for every complete record outside family volumes, as it already does for `extraction_incomplete`. Old records will raise many of these on rodokmen, where 14,027 principals carry 4 occupations. That is the backlog the audit is there to show.
+
+A false positive is dismissed with an exception in the bundle's `exceptions` list, the way `address_not_linked` works: `{"rule_id": "age_not_extracted", "entity_ids": ["<record_id>", "62 year"], "reason": "..."}` or `{"rule_id": "occupation_not_extracted", "entity_ids": ["<record_id>", "cultivateur"], "reason": "..."}`. `record apply` and the audit skip a dismissed pair.
+
+## `engine record coverage <bundle.json | record_id> [--json]`
+
+Runs all four checks on an unapplied bundle or a stored record and prints what the text has that the bundle lacks, grouped by check, each with the matched text and its character offsets in `orig` or `translation`. It writes nothing. `--json` prints the same as a list of `{check, text, field, start, end, value}` objects. A bundle that names new persons in `new_persons` counts their names as bundle names.
+
+Exit code 0 means nothing is missing, 1 means findings, 2 means bad input (an unknown record, a file that is not a bundle).
+
+## Measuring the checks
+
+The engine repository is public, so real family records stay in the workspaces. A user marks a record they checked by hand against its scan, field by field, as verified:
+
+- `engine record verify <record_id>` sets `extraction_verified: "<YYYY-MM-DD>"` on the record in its shard and appends a log entry. It refuses a record whose `extraction_state` is not `complete`.
+- `engine record verify <record_id> --clear` removes the field and logs that.
+- `engine extraction eval [--list] [--json]` runs on every verified record:
+  1. It runs all four checks on the record as stored. Every finding is a false positive, because the extraction is known to be complete. It reports the count and rate per check.
+  2. It then removes one item at a time from the record's bundle inventory and reruns the matching check: each participant's age, each participant's occupation, and each participant as a whole (for the name check). The share of removals that the check reports is that check's recall.
+  3. `--list` prints the verified record ids with their dates and kinds instead.
+
+  Removals happen in memory, never in the files. With no verified records, eval exits 2 with `No verified records. Mark some with record verify <id>.`
+
+Engine tests use made-up acts in the five languages, written to the same formulas as real registers, under `tests/fixtures/coverage/`.
+
+## Skill and docs
+
+`engine/skills/genealogy-core/SKILL.md` gets:
+
+- a step between drafting a bundle and `record apply`: run `record coverage work/bundle.json`, add what it lists or note why an item is not a fact about a participant, and run it again until only explained items remain;
+- the two new warnings and how to dismiss them, next to the `extraction_incomplete` paragraph;
+- `record verify` and `extraction eval`, with the advice to verify 20 to 30 records per language across act kinds and centuries.
+
+The README's command list gets `record coverage`, `record verify` and `extraction eval`.
+
+## Lifecycle
+
+| Thing | Create | View | Edit | Remove | Notes |
+|---|---|---|---|---|---|
+| Verified mark | `record verify <id>` | `extraction eval --list`, the record shard | no, re-running `record verify` sets today's date | `record verify <id> --clear` | Dropped with the record by `record remove`, since it is a field of the record. Refused on records that are not `complete`. |
+| Dismissal of a coverage warning | bundle `exceptions` | `data/exceptions.json` | re-apply the bundle | as for `address_not_linked` exceptions today | Uses the existing exception handling. `record remove --cascade` already removes exceptions that cite the record. |
+
+## Out of scope
+
+- Name findings as `record apply` or audit warnings (later, once eval shows their precision).
+- Source grounding: a `source_text` field on each participant that quotes the text it came from.
+- Per-act-kind field templates handed to the agent before extraction.
+- Statistical NER models (spaCy, GLiNER2), which would add torch-sized dependencies.
+- Counting roles ("four witnesses named, two extracted"). The name report covers the same gap.
+- Lines the agent skipped when reading the scan. Every check here trusts `orig`.
+
+## Done when
+
+- `python -m pytest tests -q` passes, including new tests for each language's age and occupation fixtures, the name key, `record coverage` exit codes, `record verify` and `--clear`, eval on a fixture workspace, exceptions dismissing both new rules, and the warnings in `record apply` and `audit --section extraction`.
+- `numbers.py` parses "quatre-vingt-un", "soixante et dix", "septante", "dvacet pět", "fünfundvierzig", "sexaginta" and "venticinque" to 81, 70, 70, 25, 45, 60 and 25.
+- On a copy of famille-bataillon, `audit --section extraction` runs and prints counts for `age_not_extracted` and `occupation_not_extracted`. Of 20 findings sampled across both rules, at least 16 are real gaps when read against the record text. The PR quotes the counts and the sample.
+- On the same copy, `record coverage` on the 437 complete acts flags names in fewer than 120 records (the prototype flagged 346). The PR quotes the number and ten sampled findings.
+- `extraction eval` on a fixture workspace with three verified records prints false positives and recall per check.
+- `engine/skills/genealogy-core/SKILL.md` and `README.md` describe `record coverage`, `record verify`, `extraction eval` and the two new warnings.
+- No new entry in `pyproject.toml` `dependencies`.
