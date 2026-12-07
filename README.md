@@ -13,7 +13,7 @@ Canonical Git-friendly genealogy data engine with:
 - **Pluggable regional adapters (`engine/adapters/{cz,fr,it}/`)**:
   - Czech archives ontology & tools.
   - French adapters: IIIF Presentation 2.0/3.0 downloader (*Archives départementales*), browser-side downloads from Arkothèque viewers (AD38 Isère), FamilySearch microfilm frames as a fallback when a portal is blocked (`fr fsfilm`), *tables décennales* & 5-year census windows, Centre Généalogique du Dauphiné index search (`fr cgd`), *FranceArchives* links, conscription classes for France and Italy with the series to search (`fr classe`), offline search of the *Mémoire des hommes* name databases after a one-time CSV download (`fr mdh`), *mairie* civil registry letter generator (*Code du patrimoine* art. L213-2), and safe offline Geneanet GEDCOM diff (zero scraping).
-  - Italian adapters: series and year coverage from the *Portale Archivi Nazionali* catalog (`it holdings`), Antenati IIIF manifests copied from the browser (`it iiif`), cached search of PDF finding aids (`it inventory`), and birth windows with Italian and Latin given-name search forms (`it window`).
+  - Italian adapters: series and year coverage from the *Portale Archivi Nazionali* catalog (`it holdings`), Antenati IIIF manifests copied from the browser (`it iiif`), cached search of PDF finding aids (`it inventory`), the pages of a scanned Ivrea rubrica (ruoli matricolari name index) for one letter, rendered as PNG (`it rubrica`), and birth windows with Italian and Latin given-name search forms (`it window`).
 
 ## Quick start
 
