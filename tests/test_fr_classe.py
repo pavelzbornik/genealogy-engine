@@ -81,3 +81,10 @@ def test_cli_with_workspace_place(tmp_path, capsys):
     assert out["classes"] == [1931] and out["place"]["departement"] == "38"
     assert main(["--root", str(ws), "fr", "classe", "--born", "1911", "--place", "pl_missing"]) == 2
     assert "pl_missing" in capsys.readouterr().err
+
+
+def test_foreign_place_with_french_rules_gets_no_departement():
+    res = conscription_class(born=1890, country="fr",
+                             place={"id": "pl_y", "name": "Paese", "country": "IT", "admin_code": "001272"})
+    assert res["classes"] == [1910] and res["place"]["departement"] is None
+    assert "département 00" not in " ".join(res["series"])

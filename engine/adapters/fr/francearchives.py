@@ -104,13 +104,15 @@ def conscription_class(
         raise ValueError("give the birth year (--born), or an age and the date it was stated (--age, --on)")
     country = (country or (place or {}).get("country") or "fr").lower()
     if country not in ("fr", "it"):
-        raise ValueError(f"no conscription rules for place country {country.upper()}; pass --country fr or it")
+        raise ValueError(f"no conscription rules for country {country.upper()}; pass --country fr or it")
     classes = [y + 20 for y in years] if country == "fr" else list(years)
     label = " or ".join(str(c) for c in classes)
     out.update({"country": country, "birth_years": years, "classes": classes})
     if place:
         out["place"] = {"id": place.get("id"), "name": place.get("name"), "admin_code": place.get("admin_code"),
-                        "departement": departement_of(place.get("admin_code")) if country == "fr" else None}
+                        # an INSEE code only on a French place, even when --country fr overrides a foreign one
+                        "departement": departement_of(place.get("admin_code"))
+                        if country == "fr" and (place.get("country") or "fr").lower() == "fr" else None}
     if country == "it":
         where = f" covering {place['name']}" if place and place.get("name") else ""
         out["series"] = [
