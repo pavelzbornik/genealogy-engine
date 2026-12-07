@@ -14,19 +14,22 @@ export function findPagefind({ webDir, repoRoot }) {
 }
 
 const missing = (webDir) => `The static site has a search page but Pagefind is not installed. Run \`npm ci\` in ${webDir}.`;
+// Both checks key on the source page, so a changed output format or route cannot skip the index unnoticed.
+const hasSearchPage = (webDir) => fs.existsSync(path.join(webDir, 'src', 'pages', 'search.astro'));
 
 // Checked before the long Astro build, like the invite gate: the source has a search page but no Pagefind is installed.
 export function pagefindProblem({ webDir, repoRoot }) {
-  if (!fs.existsSync(path.join(webDir, 'src', 'pages', 'search.astro'))) return null;
+  if (!hasSearchPage(webDir)) return null;
   return findPagefind({ webDir, repoRoot }) ? null : missing(webDir);
 }
 
-export function indexSearch({ webDir, repoRoot, outDir, spawn = spawnSync }) {
-  if (!fs.existsSync(path.join(outDir, 'search', 'index.html'))) return { indexed: false };
+export function indexSearch({ webDir, repoRoot, outDir, spawn = spawnSync, log = console.log }) {
+  if (!hasSearchPage(webDir)) return { indexed: false };
   const bin = findPagefind({ webDir, repoRoot });
   if (!bin) {
     throw new Error(missing(webDir));
   }
+  log(`[build-static] Running Pagefind index -> ${path.join(outDir, 'pagefind')}`);
   const res = spawn(bin, ['--site', outDir], { cwd: webDir, stdio: 'inherit' });
   if (res.error) throw new Error(`Pagefind could not start: ${res.error.message}`);
   if (res.status !== 0) throw new Error(`Pagefind exited with ${res.status}`);

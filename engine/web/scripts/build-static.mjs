@@ -65,7 +65,6 @@ console.log(
 );
 
 // Pagefind search index for the static /search page (scripts/pagefind.mjs).
-console.log(`[build-static] Running Pagefind index -> ${path.join(outDir, 'pagefind')}`);
 try {
   indexSearch({ webDir, repoRoot, outDir });
 } catch (err) {
