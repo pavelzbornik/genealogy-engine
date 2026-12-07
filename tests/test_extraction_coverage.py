@@ -306,3 +306,16 @@ def test_uncertain_reading_in_a_cell_is_not_a_column_label():
 ])
 def test_case_forms_of_shared_keys_and_saints(orig, names):
     assert _cz(orig, names=names, checks=("name",), given_names=["Tomáš", "Jakub", "Johanna"]) == []
+
+
+def test_abbreviated_given_name_that_starts_a_formula_word_is_still_a_name():
+    assert _cz("[Kmotr] Mat. Kovář z Lhoty", checks=("occupation",)) == []
+
+
+def test_virgo_before_a_name_is_not_a_place():
+    found = _cz("Sponsa virg. Catharina Malá, ad B. Virg. Mariam", names=["Pavel Beneš"], checks=("name",))
+    assert found == [("name", "Catharina Malá")]
+
+
+def test_genitive_of_jan_matches_the_german_form():
+    assert _cz("syn Jana Nováka", names=["Johann Novák"], checks=("name",)) == []

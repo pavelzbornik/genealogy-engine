@@ -25,6 +25,9 @@ _WORD_RE = re.compile(r"[^\W\d_]+")
 # Titles of a saint at the start of a run: a parish, a place or a patron, not a person.
 _SAINTS = {"saint", "sainte", "st", "ste", "san", "santa", "santo", "sankt", "sv", "svaty", "svata", "svateho",
            "swaty", "swata", "swateho", "sanctus", "sancta", "sancti", "sanctae"}
+# Folded month abbreviations of register dates ("am 3. Aug.", "Sept. 1790").
+_MONTH_ABBREVIATIONS = {"jan", "jann", "febr", "feb", "mart", "mar", "apr", "aug", "augu", "sept", "sep", "oct",
+                        "octob", "okt", "nov", "novemb", "dec", "decemb", "dez", "jun", "jul"}
 _LATIN_ENDINGS = ("ibus", "orum", "arum", "us", "um", "ae", "am", "em", "es", "is", "i", "o", "a", "e", "s", "x")
 
 
@@ -137,12 +140,11 @@ def _capitalised(text: str, start: int) -> bool:
     return start < len(text) and text[start].isupper()
 
 
-def _in_name(text: str, start: int, end: int, given: Set[str] = frozenset(),
-             formula: Set[str] = frozenset()) -> bool:
+def _in_name(text: str, start: int, end: int, given: Set[str] = frozenset()) -> bool:
     """True when the capitalised word at start..end is joined to another capitalised word by a space or a
     hyphen before it ("Pierre Marchand", "Rey-Maréchal"), or follows an abbreviated given name ("Jos. Kolář"),
-    so it is part of a name. `given` holds the folded given names an abbreviation can stand for, `formula` the
-    formula words it must not stand for ("Aug." for August)."""
+    so it is part of a name. `given` holds the folded given names an abbreviation can stand for; a month
+    abbreviation ("Aug.", "Sept.") is not one."""
     if not _capitalised(text, start):
         return False
     before = re.search(r"([^\W\d_]+)(\.?)[ \t-]+$", text[max(0, start - 40):start])
@@ -152,8 +154,7 @@ def _in_name(text: str, start: int, end: int, given: Set[str] = frozenset(),
         return True
     # "Kind. Bauern", "Rel. Häusler": a period after a word that is not a given name ends a word, not a name.
     abbr = _fold(before.group(1))
-    return (len(abbr) >= 2 and any(g.startswith(abbr) for g in given)
-            and not any(f.startswith(abbr) for f in formula))
+    return len(abbr) >= 2 and abbr not in _MONTH_ABBREVIATIONS and any(g.startswith(abbr) for g in given)
 
 
 def _before_re(patterns: Sequence[str]) -> Optional["re.Pattern[str]"]:
@@ -372,7 +373,6 @@ def coverage_findings(orig: str, translation: str, participants: Sequence[Partic
             have_terms |= occupations.terms_in(text or "")
         person_words = {_fold(w) for p in participants for n in p.names for w in _WORD_RE.findall(n or "")}
         given = {form for group in ont.given_name_groups() for form in group}
-        formula = ont.formula_words()
         place_re, surname_re = _before_re(ont.place_before()), _before_re(ont.surname_before())
         seen_terms: Set[str] = set()
         for text, field_name in sources:
@@ -385,7 +385,7 @@ def coverage_findings(orig: str, translation: str, participants: Sequence[Partic
                 start, end = index[m.start()], index[m.end()]
                 # A word of a participant's name is a name, not an occupation, even in lowercase: old registers
                 # are often transcribed without capitals ("anne mercier", "claudine couturier").
-                if m.group(0) in person_words or _in_name(text, start, end, given, formula):
+                if m.group(0) in person_words or _in_name(text, start, end, given):
                     continue
                 # A maiden surname ("rozená Kolář", "geb. Schneider"), a village after a place word ("ze Sluh"),
                 # a column label ("[Úředníci]").
