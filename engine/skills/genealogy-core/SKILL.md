@@ -85,7 +85,7 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
     {"op": "research event", "entry": "work/event.json"}
   ]}
   ```
-  The other ops are `person correct-event` (`person_id`, `event_id`, `changes`), `person add-evidence` (`person_id`, `event_id`, `entry`), `person remove-evidence` (`person_id`, `event_id`, `record_id`), `person add-participant` (`event_id`, `entry`) and `registry upsert` (`kind`, `id`, `entry`). Paths are relative to the workspace root, and `bundle`, `entry` and `changes` take a path or an inline object. The report gives each step's status; when a step fails in the rehearsal, nothing is written. If a step still fails on the real run (another process changed the workspace in between), the steps before it stay written and the report names them; fix the cause and rerun only the remaining steps.
+  The other ops are `person correct-event` (`person_id`, `event_id`, `changes`), `person add-evidence` (`person_id`, `event_id`, `entry`), `person remove-evidence` (`person_id`, `event_id`, `record_id`), `person add-participant` (`event_id`, `entry`), `person note` (`person_id`, `text`, optional `append`) and `registry upsert` (`kind`, `id`, `entry`). Paths are relative to the workspace root, and `bundle`, `entry` and `changes` take a path or an inline object. The report gives each step's status; when a step fails in the rehearsal, nothing is written. If a step still fails on the real run (another process changed the workspace in between), the steps before it stay written and the report names them; fix the cause and rerun only the remaining steps.
 - Change one existing event without re-applying its record bundle (a bundle replaces the whole record, and `record apply` refuses one that would erase the stored title, summary or transcription):
   ```bash
   python -I -X utf8 -m engine person correct-event <person_id> <event_id> work/changes.json
@@ -102,6 +102,13 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   python -I -X utf8 -m engine person add-participant <event_id> work/participant.json
   ```
   `participant.json` is `{"person_id": "<ID>", "role": "godparent", "occupation": "...", "age_text": "30"}`; `occupation` and `age_text` are optional. To add someone not yet in the tree, give `"new_person": {"id": "<new_id>", "full_name": "...", "sex": "M|F|U"}` instead of `person_id`. The role must be allowed on the event kind (`ontology describe <kind>`), and the rest of the event stays as it was. Re-applying a whole bundle instead replaces every event it lists by id: `record apply` then lists each stored event whose content changed in `replaced_events` and prints a warning. Read it, because a field the bundle left out (a residence `detail`, a date) is gone.
+- Change a person's free-text notes, for example when a new act disproves a guess written there:
+  ```bash
+  python -I -X utf8 -m engine person note <person_id> "<text>"            # replace the notes
+  python -I -X utf8 -m engine person note <person_id> "<text>" --append   # add a paragraph
+  python -I -X utf8 -m engine person note <person_id> --clear
+  ```
+  The output gives the new and the previous text. Put facts from records in events, not in notes; notes hold context and open questions.
 - Merge duplicate persons safely:
   ```bash
   python -I -X utf8 -m engine person merge <keep_id> <drop_id> --reason "..."

@@ -142,6 +142,32 @@ def add_name_variant(root, person_id, name, record_id=None, db_path=None):
     return dict({"id": person_id, "name": name, "record_id": record_id}, **result)
 
 
+def set_person_note(root, person_id, text, append=False, db_path=None):
+    """Replace a person's notes with `text`, add it as a new paragraph (`append`), or clear them (`text` None)."""
+    if text is not None:
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Note text is required; use --clear (or text null) to remove the notes")
+        text = text.strip()
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path = store.person_shard_path(person_id)
+        persons = read_json(path, {})
+        if person_id not in persons:
+            raise ValueError("Unknown person: " + person_id)
+        old = persons[person_id].get("notes") or ""
+        if text is None:
+            new = ""
+        elif append and old.strip():
+            new = old.rstrip() + "\n\n" + text
+        else:
+            new = text
+        if new != old:
+            persons[person_id]["notes"] = new
+            write_json_atomic(path, persons)
+        result = _sync_result(root, db_path)
+    return dict({"id": person_id, "notes": new, "previous": old}, **result)
+
+
 def correct_person_event(root, person_id, event_id, changes, db_path=None):
     allowed = ("date", "place_id", "status", "conflict_note", "detail")
     if not isinstance(changes, dict) or not changes or set(changes) - set(allowed):
