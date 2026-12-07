@@ -23,7 +23,7 @@ import {
 } from '../src/lib/db.ts';
 import { copyMediaTree } from '../src/lib/media.ts';
 import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
-import { exportGedcom551, getFamilyPage, getMainStory, getRecordsByIds, getStructuredNews, listStories } from '../src/lib/views.ts';
+import { exportGedcom551, getFamilyPage, getMainStory, getRecordsByIds, getStructuredNews, listAllDocuments, listStories } from '../src/lib/views.ts';
 import { buildFullFamilyGraph } from '../src/lib/familyTreeGraph.ts';
 import { getFamilyMapPayload } from '../src/lib/familyMapData.ts';
 import { getLineagePageData } from '../src/lib/lineages.ts';
@@ -448,4 +448,29 @@ test('an address page opens at the URL the site links to, with or without a stor
   assert.equal(getAddressPage('le_touvet_la-frette', dbPath).address.id, 'addr_le_touvet_la_frette');
   assert.equal(getAddressPage('addr_le_touvet_ruche', dbPath).address.id, 'addr_le_touvet_ruche');
   assert.equal(getAddressPage('le_touvet_nowhere', dbPath), null);
+});
+
+test('listAllDocuments links the full scan when the sources folder has it', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-documents-'));
+  const oldMediaRoot = process.env.GENEALOGY_MEDIA_ROOT;
+  t.after(() => {
+    if (oldMediaRoot === undefined) delete process.env.GENEALOGY_MEDIA_ROOT;
+    else process.env.GENEALOGY_MEDIA_ROOT = oldMediaRoot;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  fs.mkdirSync(path.join(dir, 'sources'));
+  fs.writeFileSync(path.join(dir, 'sources', 'doc_letter.jpg'), 'jpg');
+  process.env.GENEALOGY_MEDIA_ROOT = dir;
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`INSERT INTO documents (id, caption, source_file) VALUES ('doc_letter', 'Letter', 't'), ('doc_card', 'Card', 't');`);
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(listAllDocuments(dbPath).map((d) => [d.id, d.full]), [
+    ['doc_card', '/img/doc_card.jpg'],
+    ['doc_letter', '/sources/doc_letter.jpg'],
+  ]);
 });
