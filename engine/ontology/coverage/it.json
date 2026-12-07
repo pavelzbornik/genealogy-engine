@@ -31,6 +31,8 @@
   "place_before": ["\\bin", "\\bnel", "\\bnella", "\\bcomune\\s+di", "\\bparrocchia\\s+di", "\\bprovincia\\s+di",
                    "\\bfrazione\\s+di", "\\bfrazione", "\\bborgata", "\\bnato\\s+a", "\\bnata\\s+a",
                    "\\bresidente\\s+(?:a|in)", "\\bdomiciliat[oaie]\\s+(?:a|in)"],
+  "surname_before": ["\\bnata"],
+  "title_words": ["signor", "signore", "sig", "don", "donna", "messer"],
   "role_cues": {
     "godparent": ["\\bpadrin[oi]\\b", "\\bmadrin[ae]\\b", "\\bcompare\\b", "\\bcomare\\b"],
     "midwife": ["\\blevatrice\\b", "\\bostetrica\\b", "\\bmammana\\b"]

@@ -49,8 +49,12 @@ _JOINERS = ("und", "et", "a")
 _VOCAB = sorted(list(_UNITS) + list(_JOINERS), key=len, reverse=True)
 
 
+# Vulgar fractions ("1½ Jahr", "102 ½ let"): NFKD turns "½" into "1⁄2", which folds to the digits "12".
+FRACTIONS_RE = re.compile("[\u00bc-\u00be\u2150-\u215f\u2189]")
+
+
 def _fold(text: str) -> str:
-    return fold_ascii((text or "").replace("ß", "ss"))
+    return fold_ascii(FRACTIONS_RE.sub(" ", (text or "").replace("ß", "ss")))
 
 
 def _segment(word: str) -> Optional[List[int]]:
