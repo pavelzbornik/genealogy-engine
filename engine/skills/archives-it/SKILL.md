@@ -42,6 +42,7 @@ Run these from the family workspace with `python3 -I -X utf8 vendor/engine/cli.p
 | Antenati IIIF (`dam-antenati`, `iiif-antenati`) | yes, 1 image per s | open the register in the browser, copy its manifest URL, then `it iiif <manifest> --volume-id … --out …` |
 | Antenati portal, BeWeb, FamilySearch, AS Torino `/fondi` | no, browser only | they return HTTP 403 to scripts even for `robots.txt`; the brake refuses them before sending anything |
 | PDF finding aids (diocesan, parish, comune) | yes, once | `it inventory <url> morti 1670` downloads the file once into the local cache and searches it offline; PDFs need `uv run --with pypdf` or `pdftotext` |
+| AS Torino rubriche of the Distretto militare di Ivrea (`archiviodistatotorino.beniculturali.it/upload/…`) | yes, once | `uv run --with pymupdf python -m engine it rubrica 1890 --letter T` downloads the class's rubrica once (40–70 MB), finds the pages whose label holds the letter in each alphabetical run, and renders them to PNG for reading; pages flagged `inferred` have no label and may be blank |
 
 `it window --age 35 --on 1911-06-09 --given "Michel Léonard"` gives the birth window for a stated age and the Italian and Latin search forms of French given names (Michele Leonardo, Michael Leonardus). Treat the forms as search terms until a record attests them.
 

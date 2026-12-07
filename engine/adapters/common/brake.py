@@ -77,6 +77,8 @@ LIMITS = {                           # end of the host name: (request, image)
     "archivinazionali.cultura.gov.it": (3.0, 3.0),   # Portale Archivi Nazionali: SIAS catalogue (JSON), robots.txt allows everything
     "dam-antenati.cultura.gov.it": (3.0, 3.0),       # Antenati: IIIF manifests (robots.txt: use=reference)
     "iiif-antenati.cultura.gov.it": (3.0, 1.0),      # Antenati: IIIF scans, at most 1 per s
+    "archiviodistatotorino.beniculturali.it": (3.0, 3.0),   # AS Torino: rubriche PDFs of the Ivrea district (it rubrica)
+    "archiviodistatotorino.cultura.gov.it": (3.0, 3.0),     # AS Torino: guides and the ruoli matricolari database
     "archives-isere.fr": (6.0, 6.0),   # AD38 Isère (Arkothèque): firewall "Attack detected" after ~150 scans in 20 min;
                                        # scans only through the browser (fr arko), budget in BROWSER_LIMITS
     "caids.geneabank.org": (10.0, 10.0),  # CGD Dauphiné indexes on GeneaBank: robots.txt Crawl-delay: 10

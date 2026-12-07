@@ -394,7 +394,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fr_cgd.add_argument("--json", dest="as_json", action="store_true")
 
     # it (Italian genealogy adapters)
-    p_it = sub.add_parser("it", help="Italian archive adapters (national archives catalog, IIIF, finding aids, name variants)")
+    p_it = sub.add_parser("it", help="Italian archive adapters (national archives catalog, IIIF, finding aids, rubriche, name variants)")
     it_sub = p_it.add_subparsers(dest="it_cmd", required=True)
     p_it_hold = it_sub.add_parser("holdings", help="List a comune's or parish's fonds and series in Portale Archivi Nazionali")
     p_it_hold.add_argument("place", help="Place or archive name, e.g. Introd")
@@ -415,6 +415,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_it_inv.add_argument("terms", nargs="+", help="All terms must occur within --context lines")
     p_it_inv.add_argument("--context", type=int, default=1)
     p_it_inv.add_argument("--json", dest="as_json", action="store_true")
+    p_it_rub = it_sub.add_parser("rubrica", help="Pages of a scanned rubrica (Ivrea ruoli matricolari name index) for one letter, as PNG")
+    p_it_rub.add_argument("source", help="Class year (Distretto di Ivrea, 1846-1926), or URL or path of a rubrica PDF")
+    p_it_rub.add_argument("--letter", required=True, help="Initial of the surname, e.g. T")
+    p_it_rub.add_argument("--out", default=None, help="Folder for the PNG pages (default: next to the cached PDF)")
+    p_it_rub.add_argument("--zoom", type=float, default=2.0)
+    p_it_rub.add_argument("--no-render", action="store_true", help="List the pages only")
+    p_it_rub.add_argument("--json", dest="as_json", action="store_true")
     p_it_win = it_sub.add_parser("window", help="Birth window from a stated age, and Italian/Latin given-name search forms")
     p_it_win.add_argument("--age", type=int, default=None)
     p_it_win.add_argument("--on", default=None, help="ISO date the age was stated, e.g. 1911-06-09")
@@ -1131,6 +1138,21 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 for h in hits:
                     print(f"--- page {h['page']}, line {h['line']}\n{h['text']}")
                 print(f"{len(hits)} hit(s) in {path}")
+            return 0
+        if args.it_cmd == "rubrica":
+            from .adapters.it import rubrica
+            try:
+                res = rubrica.find(args.source, args.letter, out_dir=args.out, zoom=args.zoom, render=not args.no_render)
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            if args.as_json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+            else:
+                for h, img in zip(res["pages"], res["images"] or [""] * len(res["pages"])):
+                    flag = " (unlabelled page, letters inferred)" if h["inferred"] else ""
+                    print(f"page {h['page']}\trun {h['run']}\t{'-'.join(h['letters'])}{flag}\t{img}")
+                print(f"{len(res['pages'])} page(s) for {res['letter']} in {res['runs']} run(s); {res['page_count']} pages in {res['file']}")
             return 0
         if args.it_cmd == "window":
             out_obj = {}
