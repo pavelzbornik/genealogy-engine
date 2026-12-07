@@ -137,14 +137,20 @@ def _in_name(text: str, start: int, end: int) -> bool:
 
 def name_key(token: str) -> str:
     """A spelling-tolerant key for one name token: folded, `ph` read as `f`, `th` as `t`, `y` as `i`, `w` as
-    `v`, a Latin case ending or a final s, x or e dropped, doubled letters made single."""
+    `v`, Latin case endings and final vowels, s and x dropped while three letters remain, doubled letters made
+    single."""
     key = _fold(token)
     for a, b in (("ph", "f"), ("th", "t"), ("y", "i"), ("w", "v")):
         key = key.replace(a, b)
-    for ending in _LATIN_ENDINGS:
-        if key.endswith(ending) and len(key) - len(ending) >= 3:
-            key = key[: -len(ending)]
-            break
+    # Strip endings until none applies, so "Batie" and "Bati" both end as "bat".
+    stripped = True
+    while stripped:
+        stripped = False
+        for ending in _LATIN_ENDINGS:
+            if key.endswith(ending) and len(key) - len(ending) >= 3:
+                key = key[: -len(ending)]
+                stripped = True
+                break
     return re.sub(r"(.)\1+", r"\1", key)
 
 
@@ -162,8 +168,8 @@ def _distance_at_most_one(a: str, b: str) -> bool:
 
 
 def names_match(a: str, b: str) -> bool:
-    """Equal keys, or keys one edit apart when the shorter has four letters or more and the longer five."""
-    return a == b or (min(len(a), len(b)) >= 4 and max(len(a), len(b)) >= 5 and _distance_at_most_one(a, b))
+    """Equal keys, or keys one edit apart when the shorter has three letters or more and the longer four."""
+    return a == b or (min(len(a), len(b)) >= 3 and max(len(a), len(b)) >= 4 and _distance_at_most_one(a, b))
 
 
 def _name_keys(names: Iterable[str]) -> Set[str]:
@@ -207,7 +213,7 @@ def _name_runs(text: str) -> List[Tuple[int, int, List[Tuple[int, int]]]]:
     return runs
 
 
-def _name_findings(orig: str, keys: Set[str], ont: Ontology, occupations: _Occupations,
+def _name_findings(orig: str, people: List[Set[str]], ont: Ontology, occupations: _Occupations,
                    given_keys: Set[str]) -> List[Finding]:
     folded, index = fold_map(orig)
     # index maps folded -> original; build the reverse to find the folded position of an original offset.
@@ -239,12 +245,16 @@ def _name_findings(orig: str, keys: Set[str], ont: Ontology, occupations: _Occup
             continue
         # A lone capitalised word is mostly a place, a heading or a formula word; report it only when it is a
         # given name the workspace knows.
-        if len(content) == 1 and len(spans) == 1 and not any(names_match(name_key(content[0]), k) for k in given_keys):
+        if len(content) == 1 and len(spans) == 1 and name_key(content[0]) not in given_keys:
             continue
         if place_re and place_re.search(folded, 0, orig_to_folded.get(start, len(folded))):
             continue
-        covered = sum(1 for w in content if any(names_match(name_key(w), k) for k in keys))
-        if covered * 2 >= len(content):
+        # One person (or place) must hold more than half of the words: "Pierre Roux" is not covered by a
+        # participant Jean Roux, "Guilliaume Giroud Trollier" is by Guillaume Giroud-Trouillet.
+        word_keys = [name_key(w) for w in content]
+        covered = max((sum(1 for wk in word_keys if any(names_match(wk, k) for k in keys)) for keys in people),
+                      default=0)
+        if covered * 2 > len(content):
             continue
         # Report the name without the formula words around it ("Parrain Claude Morel" -> "Claude Morel").
         start, end = content_spans[0][0], content_spans[-1][1]
@@ -297,8 +307,8 @@ def coverage_findings(orig: str, translation: str, participants: Sequence[Partic
                 seen_terms.add(term)
                 findings.append(Finding("occupation", text[start:end], field_name, start, end, term))
     if "name" in checks:
-        keys = _name_keys([n for p in participants for n in p.names] + list(extra_names))
-        findings.extend(_name_findings(orig or "", keys, ont, occupations, _name_keys(given_names)))
+        people = [_name_keys(p.names) for p in participants] + [_name_keys([n]) for n in extra_names]
+        findings.extend(_name_findings(orig or "", people, ont, occupations, _name_keys(given_names)))
     return findings
 
 
