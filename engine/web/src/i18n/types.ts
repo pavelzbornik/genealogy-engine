@@ -357,6 +357,7 @@ export interface Dictionary {
     modeDescendants: string;
     generations: string;
     branchColors: string;
+    repeatImplex: string;
     zoomAria: string;
     zoomOut: string;
     zoomIn: string;
@@ -369,6 +370,7 @@ export interface Dictionary {
     legDoc: string;
     legFam: string;
     legTree: string;
+    legImplex: string;
     hint: string;
     trailAria: string;
     parents: string;
