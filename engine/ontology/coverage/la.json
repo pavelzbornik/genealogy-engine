@@ -25,9 +25,13 @@
     "vidua", "viduus", "defunctus", "defuncta", "quondam", "item", "idem", "eadem", "eodem", "anno", "cur", "loc",
     "baptizans", "baptizavit", "tribus", "promulg", "promulgationibus", "cooperator", "vicarius", "capellanus",
     "sacerdos", "presbyter", "parochi", "nomen", "infans", "obstetrix", "et", "in", "ex", "de", "cum", "ad",
-    "per", "pro", "sub", "mors", "obitus", "matrimonium", "baptismus", "baptisma", "sepultura", "nativitas", "copulatio", "sponsalia", "rev", "reverendus", "adm", "perillustris", "generosus", "nobilis", "spectabilis"
+    "per", "pro", "sub", "mors", "obitus", "matrimonium", "baptismus", "baptisma", "sepultura", "nativitas", "copulatio", "sponsalia", "rev", "reverendus", "adm", "perillustris", "generosus", "nobilis", "spectabilis",
+    "curatus", "curato", "coop", "cooperatore", "capell", "capel", "capellano", "subditi", "subditus", "subdita", "subditorum", "mense", "copulavit", "sponsa", "sponsus", "sponsi", "dnio", "dominio", "dominii", "levans", "levantes", "lev", "testis", "civis", "regiae", "regii", "parentes", "parentum", "matris", "matre", "patris", "patre", "baptizati", "baptisatorum", "adstans", "loci", "urbis", "principis", "missarum", "solemnia", "festo", "januarius", "februarius", "martius", "majus", "maius", "junius", "julius", "augustus", "september", "october", "november", "december", "januario", "februario", "martio", "aprili", "majo", "junio", "julio", "augusto", "septembri", "octobri", "novembri", "decembri", "junij", "julij", "martij", "matrica", "admin", "administrator", "virgo", "juvenis", "conjuges", "conjugibus", "contraxit", "cath", "cathol", "catholica", "catholicus", "dominica", "neo", "ux", "uxoris", "fil", "legit", "pag", "pago", "nro", "ejus", "eius", "huius", "hujus",
+    "parochiali", "presbytero", "ecclesiastico", "virgine", "nomina", "baptizatorum", "consignatio", "testibus", "conjugis", "ecclesiam", "ecclae", "parocho", "subditum", "curat", "patrina", "patrinis", "sponsae", "sponso", "testium", "parochiae", "curatum", "cooperatorem"
   ],
   "place_before": ["\\bin", "\\bex", "\\bloco", "\\bpago", "\\bparochiae", "\\boppido", "\\bvilla"],
+  "surname_before": ["\\bnata", "\\bnatae"],
+  "title_words": ["dominus", "domina", "dnus", "dna", "rev", "reverendus", "adm", "perillustris", "generosus", "nobilis", "honestus", "honesta", "spectabilis"],
   "role_cues": {
     "midwife": ["\\bobstetri(?:x|ce|cis)\\b"]
   }

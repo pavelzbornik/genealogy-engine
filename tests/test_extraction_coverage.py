@@ -142,3 +142,129 @@ def test_lowercase_surname_of_a_participant_is_not_an_occupation():
     act = {"adapters": ["fr"], "orig": "fille de feu andré et de deffuncte anne mercier, habitante audit lieu.",
            "translation": "", "known_names": [], "participants": [{"role": "mother", "names": ["Anne Mercier"]}]}
     assert _run(act, checks=("occupation",)) == []
+
+
+# Czech workspace: registers that mix Czech, Latin and German in tabular entries.
+
+def _cz(orig, names=(), checks=("age", "occupation", "name"), age_text="", given_names=()):
+    parts = [Participant(names=[n], age_text=age_text if i == 0 else "", role="principal" if i == 0 else "mentioned")
+             for i, n in enumerate(names)]
+    return [(f.check, f.value) for f in coverage_findings(orig, "", parts, load_ontology(["cz"]), checks=checks,
+                                                          given_names=given_names)]
+
+
+@pytest.mark.parametrize("orig, ages", [
+    ("[Věk] 102 ½ let", ["102 year"]),
+    ("[Alter] 1½ Jahr", ["1 year"]),
+    ("Pavla Malá, 32 a 10/12 roku, vdova", []),
+    ("Josef Beneš, 30 5/12 Jahre, ledig", []),
+])
+def test_fractions_are_not_ages(orig, ages):
+    assert [v for c, v in _cz(orig, checks=("age",))] == ages
+
+
+def test_age_with_a_fraction_in_the_bundle_matches():
+    assert _cz("[Alter] 1½ Jahr", names=["Anna Malá"], checks=("age",), age_text="1½ Jahr") == []
+
+
+@pytest.mark.parametrize("orig", [
+    "syn Pavla Malého, devět měsíců po jejich svatbě",
+    "Křestní list byl vydán šest dní před oddavkami.",
+    "Povolení vystavil úředník o šest dní dříve.",
+])
+def test_time_span_in_a_note_is_not_an_age(orig):
+    assert _cz(orig, checks=("age",)) == []
+
+
+def test_german_date_after_a_folio_is_not_an_age():
+    orig = "Der Bräutigam wurde laut Taufbuch II fol. 12 den 3. Mai 1850 geboren."
+    assert _cz(orig, checks=("age",)) == []
+    assert _cz("Matrika uvádí věk 1 den.", checks=("age",)) == [("age", "1 day")]
+
+
+@pytest.mark.parametrize("orig", [
+    "a jeho manželky Ludmily rozené Kolář z Lhoty",
+    "a matky Doroty roz. Švec z Lhoty",
+    "und der Rosalia ux. geb. Schneider von Neudorf",
+    "und der Anna geborene Weber aus Neudorf",
+])
+def test_maiden_surname_is_not_an_occupation(orig):
+    assert _cz(orig, checks=("occupation",)) == []
+
+
+def test_capitalised_occupation_after_a_place_word_is_a_place():
+    assert _cz("kmotr Jan Beneš ze Sluh; Josephus Kraus ex Sluh", checks=("occupation",)) == []
+
+
+def test_column_label_is_not_an_occupation():
+    assert _cz("[Úředníci] Karel Novák, okresní hejtman", checks=("occupation",)) == []
+    assert _cz("Rozálie, dcera Tomáše [Kováře?] a Doroty.", checks=("occupation",)) == [("occupation", "kovar")]
+
+
+def test_surname_after_an_abbreviated_given_name_is_not_an_occupation():
+    assert _cz("[Křtil] Jos. Kolář, koop.\n[Pohřbil] Jos. Weber, Kpl.", checks=("occupation",)) == []
+    assert _cz("Johann Gruber, kath. Rel. Häusler in Neudorf", checks=("occupation",)) == [("occupation", "hausler")]
+
+
+@pytest.mark.parametrize("orig, names", [
+    ("Baptizavi Wenceslaum filium Georgii Novak et Catharinae", ["Václav Novák", "Jiří Novák", "Kateřina Nováková"]),
+    ("Parentes Adalbertus Beneš et Ludmilla", ["Vojtěch Beneš", "Lidmila Benešová"]),
+    ("Johannes Kraus Bauer, Gregorius Kraus", ["Jan Kraus", "Řehoř Kraus"]),
+])
+def test_latin_and_german_given_names_match_czech_ones(orig, names):
+    assert _cz(orig, names=names, checks=("name",)) == []
+
+
+@pytest.mark.parametrize("orig", [
+    "Kateřina Malá, Manželka Pavla",
+    "[Nevěsta] Sponsa Kateřina Malá",
+    "[Kmotři] Levans Kateřina Malá, Curatus Pavel Malý",
+    "Mense Aprilis contraxit Pavel Malý",
+])
+def test_formula_words_and_their_forms_are_not_names(orig):
+    assert _cz(orig, names=["Kateřina Malá", "Pavel Malý"], checks=("name",), given_names=["Pavel", "Kateřina"]) == []
+
+
+@pytest.mark.parametrize("orig", [
+    "Johann Gruber, von dem Ort Neudorf.",
+    "aus dem hierpfarrlichen Geburtsbuche Tom. V fol. 105, Johann Gruber",
+    "Johann Gruber, III. Ersatzkompagnie",
+    "Johann Gruber. Lev: Johanna Gruber",
+])
+def test_lone_word_that_is_not_a_given_name_is_not_reported(orig):
+    assert _cz(orig, names=["Johann Gruber", "Johanna Gruber"], checks=("name",),
+               given_names=["Johann", "Johanna", "Leo III", "Lewis", "Mathias"]) == []
+
+
+def test_place_after_an_old_spelling_place_word_is_not_a_name():
+    orig = "Jan Beneš, sedlák w Horní Lhotě; Johann Gruber v. Ober Neudorf"
+    assert _cz(orig, names=["Jan Beneš", "Johann Gruber"], checks=("name",)) == []
+
+
+def test_unextracted_godparent_is_still_reported():
+    orig = "[Kmotři] Wenceslaus Beneš, Catharina Malá"
+    assert _cz(orig, names=["Václav Beneš"], checks=("name",)) == [("name", "Catharina Malá")]
+
+
+@pytest.mark.parametrize("adapter, orig, found", [
+    ("fr", "contrat de mariage reçu par Me Sabrou, notaire à Lens.", "Sabrou"),
+    ("fr", "ayant reçu la remise de Sr Malet, vicaire.", "Malet"),
+    ("cz", "Beistand Herr Gruber aus Neudorf", "Gruber"),
+    ("cz", "svědek pan Beneš z Lhoty", "Beneš"),
+])
+def test_lone_surname_after_a_title_is_a_person(adapter, orig, found):
+    parts = [Participant(names=["Jean Roux"], role="principal")]
+    texts = [f.text for f in coverage_findings(orig, "", parts, load_ontology([adapter]), checks=("name",))]
+    assert found in texts
+
+
+def test_name_that_is_also_a_number_word_is_a_name():
+    orig = "[Kmotři] Lev.: P. Pavel Otto, test.: Vít Malý. [Otec] Otto Karl Gruber"
+    found = _cz(orig, names=["Vít Malý", "Pavel Beneš", "Karl Gruber"], checks=("name",))
+    assert found == [("name", "Pavel Otto")]
+
+
+def test_year_written_out_is_not_a_name():
+    act = {"adapters": ["fr"], "orig": "L'an Mille Sept Cens Cinquante, Jean Roux.", "translation": "",
+           "known_names": [], "participants": [{"role": "principal", "names": ["Jean Roux"]}]}
+    assert _run(act, checks=("name",)) == []

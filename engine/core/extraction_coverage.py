@@ -12,7 +12,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from .numbers import parse_age, parse_ages, parse_number
+from .numbers import FRACTIONS_RE, parse_age, parse_ages, parse_number
 from .ontology import Ontology
 
 CHECKS = ("age", "occupation", "name")
@@ -55,7 +55,7 @@ def fold_map(text: str) -> Tuple[str, List[int]]:
     out: List[str] = []
     index: List[int] = []
     for i, ch in enumerate(text or ""):
-        piece = _SPECIAL.get(ch)
+        piece = " " if FRACTIONS_RE.match(ch) else _SPECIAL.get(ch)
         if piece is None:
             piece = unicodedata.normalize("NFKD", ch).encode("ascii", "ignore").decode("ascii")
         for c in piece.lower():
@@ -80,6 +80,8 @@ def _text_ages(text: str, field_name: str, ont: Ontology) -> List[Tuple[Tuple[in
     found: List[Tuple[Tuple[int, str], int, int]] = []
     for rx, units in ont.age_patterns():
         for m in rx.finditer(folded):
+            if folded[m.start("n") - 1:m.start("n")] == "/":
+                continue  # the denominator of "10/12 roku", months as twelfths of a year
             unit = m.groupdict().get("unit") or ""
             age = parse_age(f"{m.group('n')} {unit}", units)
             if age:
@@ -132,13 +134,31 @@ def _capitalised(text: str, start: int) -> bool:
     return start < len(text) and text[start].isupper()
 
 
-def _in_name(text: str, start: int, end: int) -> bool:
+def _in_name(text: str, start: int, end: int, given: Set[str] = frozenset()) -> bool:
     """True when the capitalised word at start..end is joined to another capitalised word by a space or a
-    hyphen before it ("Pierre Marchand", "Rey-Maréchal"), so it is part of a name."""
+    hyphen before it ("Pierre Marchand", "Rey-Maréchal"), or follows an abbreviated given name ("Jos. Kolář"),
+    so it is part of a name. `given` holds the folded given names an abbreviation can stand for."""
     if not _capitalised(text, start):
         return False
-    before = re.search(r"([^\W\d_]+)[ \t-]+$", text[max(0, start - 40):start])
-    return bool(before and before.group(1)[0].isupper())
+    before = re.search(r"([^\W\d_]+)(\.?)[ \t-]+$", text[max(0, start - 40):start])
+    if not before or not before.group(1)[0].isupper():
+        return False
+    if not before.group(2):
+        return True
+    # "Kind. Bauern", "Rel. Häusler": a period after a word that is not a given name ends a word, not a name.
+    abbr = _fold(before.group(1))
+    return len(abbr) >= 2 and any(g.startswith(abbr) for g in given)
+
+
+def _before_re(patterns: Sequence[str]) -> Optional["re.Pattern[str]"]:
+    """A regex that matches when the folded text ends with one of `patterns` (place or maiden-name words)."""
+    return re.compile(rf"(?:{'|'.join(patterns)})\s*$") if patterns else None
+
+
+def _label_spans(text: str) -> List[Tuple[int, int]]:
+    """Column labels: a short bracket that starts a line or a table cell ("[Úředníci] Karel Novák")."""
+    return [(m.start(1), m.end(1)) for m in re.finditer(r"(?:^|\|)[ \t]*(\[[^\]\n]*\])", text, re.M)
+            if len(_WORD_RE.findall(m.group(1))) <= 4]
 
 
 # ---------------------------------------------------------------- names
@@ -221,15 +241,30 @@ def _name_runs(text: str) -> List[Tuple[int, int, List[Tuple[int, int]]]]:
     return runs
 
 
+def _group_ids(ont: Ontology) -> Dict[str, Set[int]]:
+    """Name key -> ids of the given-name groups with a form of that key ("Wenceslaus" and "Václav" share one)."""
+    cached = getattr(ont, "_group_ids_cache", None)
+    if cached is None:
+        cached = {}
+        for gid, group in enumerate(ont.given_name_groups()):
+            for form in group:
+                cached.setdefault(name_key(form), set()).add(gid)
+        ont._group_ids_cache = cached
+    return cached
+
+
 def _name_findings(orig: str, people: List[Set[str]], ont: Ontology, occupations: _Occupations,
-                   given_keys: Set[str]) -> List[Finding]:
+                   given_keys: Set[str], given_words: Set[str]) -> List[Finding]:
     folded, index = fold_map(orig)
     # index maps folded -> original; build the reverse to find the folded position of an original offset.
     orig_to_folded: Dict[int, int] = {}
     for fi, oi in enumerate(index):
         orig_to_folded.setdefault(oi, fi)
-    place_re = re.compile(rf"(?:{'|'.join(ont.place_before())})\s*$") if ont.place_before() else None
+    place_re = _before_re(ont.place_before())
     formula = ont.formula_words()
+    titles = ont.title_words()
+    group_ids = _group_ids(ont)
+    people_groups = [set().union(*(group_ids.get(k, ()) for k in keys)) for keys in people]
     brackets = _bracket_spans(orig)
     findings: List[Finding] = []
     seen: Set[str] = set()
@@ -238,30 +273,46 @@ def _name_findings(orig: str, people: List[Set[str]], ont: Ontology, occupations
             continue
         if _fold(orig[spans[0][0]:spans[0][1]]) in ("saint", "sainte", "st", "ste", "san", "santa", "santo", "sankt"):
             continue  # a parish or place named after a saint
-        content: List[str] = []
-        content_spans: List[Tuple[int, int]] = []
+        # Each word is a name word (True), a number word (None) or neither (False).
+        kinds: List[Optional[bool]] = []
         for ws, we in spans:
             word = orig[ws:we]
             low = _fold(word)
-            if len(low) < 3 or low in formula or occupations.term(low) or parse_number(low) is not None:
-                continue
-            if re.match(r"-\s*/", orig[we:we + 4]):  # a word broken across a register line: "Kate- / řiny"
-                continue
-            content.append(word)
-            content_spans.append((ws, we))
+            if (len(low) < 3 or low in formula or occupations.term(low) or re.fullmatch(r"[IVXLC]+", word)
+                    or re.match(r"-\s*/", orig[we:we + 4])):  # a word broken across a register line: "Kate- / řiny"
+                kinds.append(False)
+            else:
+                kinds.append(None if parse_number(low) is not None else True)
+        # A number word next to a name word is a name ("Pavel Otto"); elsewhere it is a date ("Le Vingt Cinq").
+        content: List[str] = []
+        content_spans: List[Tuple[int, int]] = []
+        for i, ((ws, we), kind) in enumerate(zip(spans, kinds)):
+            if kind is None:
+                kind = (i > 0 and kinds[i - 1] is True) or (i + 1 < len(kinds) and kinds[i + 1] is True)
+            if kind:
+                content.append(orig[ws:we])
+                content_spans.append((ws, we))
         if not content:
             continue
-        # A lone capitalised word is mostly a place, a heading or a formula word; report it only when it is a
-        # given name the workspace knows.
-        if len(content) == 1 and len(spans) == 1 and name_key(content[0]) not in given_keys:
-            continue
+        # A lone capitalised word, alone or next to formula words ("Ort Neudorf", "Mense Aprilis"), is mostly a
+        # place, a heading or a formula word; report it only when it is a given name the workspace knows. An
+        # abbreviation ("Lev:", "Mat.") must be one exactly, since short keys match too much.
+        if len(content) == 1:
+            word = content[0]
+            abbreviated = orig[content_spans[0][1]:content_spans[0][1] + 1] in (".", ":")
+            given = (_fold(word) in given_words) if abbreviated else (name_key(word) in given_keys)
+            # "Me Sabrou, notaire", "Herr Gruber", "pan Beneš": a surname after a title is a person.
+            before = re.search(r"([^\W\d_]+)[ \t]+$", orig[max(0, content_spans[0][0] - 20):content_spans[0][0]])
+            if not given and not (before and _fold(before.group(1)) in titles):
+                continue
         if place_re and place_re.search(folded, 0, orig_to_folded.get(start, len(folded))):
             continue
         # One person (or place) must hold more than half of the words: "Pierre Roux" is not covered by a
         # participant Jean Roux, "Guilliaume Morel Rolier" is by Guillaume Morel-Rollier.
         word_keys = [name_key(w) for w in content]
-        covered = max((sum(1 for wk in word_keys if any(names_match(wk, k) for k in keys)) for keys in people),
-                      default=0)
+        covered = max((sum(1 for wk in word_keys
+                           if any(names_match(wk, k) for k in keys) or group_ids.get(wk, set()) & groups)
+                       for keys, groups in zip(people, people_groups)), default=0)
         if covered * 2 > len(content):
             continue
         # Report the name without the formula words around it ("Parrain Claude Morel" -> "Claude Morel").
@@ -302,9 +353,12 @@ def coverage_findings(orig: str, translation: str, participants: Sequence[Partic
         for text in [p.occupation for p in participants] + list(occupation_details):
             have_terms |= occupations.terms_in(text or "")
         person_words = {_fold(w) for p in participants for n in p.names for w in _WORD_RE.findall(n or "")}
+        given = {form for group in ont.given_name_groups() for form in group}
+        place_re, surname_re = _before_re(ont.place_before()), _before_re(ont.surname_before())
         seen_terms: Set[str] = set()
         for text, field_name in sources:
             folded, index = fold_map(text)
+            labels = _label_spans(text)
             for m in _WORD_RE.finditer(folded):
                 term = occupations.term(m.group(0))
                 if not term or term in have_terms or term in seen_terms:
@@ -312,13 +366,22 @@ def coverage_findings(orig: str, translation: str, participants: Sequence[Partic
                 start, end = index[m.start()], index[m.end()]
                 # A word of a participant's name is a name, not an occupation, even in lowercase: old registers
                 # are often transcribed without capitals ("anne mercier", "claudine couturier").
-                if m.group(0) in person_words or _in_name(text, start, end):
+                if m.group(0) in person_words or _in_name(text, start, end, given):
+                    continue
+                # A maiden surname ("rozená Kolář", "geb. Schneider"), a village after a place word ("ze Sluh"),
+                # a column label ("[Úředníci]").
+                if surname_re and surname_re.search(folded, 0, m.start()):
+                    continue
+                if place_re and _capitalised(text, start) and place_re.search(folded, 0, m.start()):
+                    continue
+                if any(ls <= start < le for ls, le in labels):
                     continue
                 seen_terms.add(term)
                 findings.append(Finding("occupation", text[start:end], field_name, start, end, term))
     if "name" in checks:
         people = [_name_keys(p.names) for p in participants] + [_name_keys([n]) for n in extra_names]
-        findings.extend(_name_findings(orig or "", people, ont, occupations, _name_keys(given_names)))
+        findings.extend(_name_findings(orig or "", people, ont, occupations, _name_keys(given_names),
+                                       {_fold(w) for n in given_names for w in _WORD_RE.findall(n or "")}))
     return findings
 
 

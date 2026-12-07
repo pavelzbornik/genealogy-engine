@@ -27,10 +27,15 @@
     "verwitwet", "mannlich", "weiblich", "hebamme", "eltern", "vater", "mutter", "name", "stand", "ort",
     "wohnort", "sterbeort", "geburtsort", "anmerkung", "unterschrift", "seelsorger", "kaplan", "kooperator",
     "dechant", "ehelich", "unehelich", "kind", "knabe", "madchen", "uhr", "fruh", "abends", "mittags", "nachts",
-    "k", "u", "kk", "nummer", "folio", "tom", "protokoll", "von", "vom", "zum", "zur", "im", "bei", "aus", "nach"
+    "k", "u", "kk", "nummer", "folio", "tom", "protokoll", "von", "vom", "zum", "zur", "im", "bei", "aus", "nach",
+    "dorf", "braut", "brautigam", "brautleute", "brautpersonen", "eheweib", "eheweibes", "ehegattin", "gattin", "pfarr", "pfarramt", "pfarramte", "herrn", "mit", "unser", "sonntag", "sonntage", "vormittag", "nachmittag", "nahmen", "namen", "stadt", "orte", "ihro", "dispens", "geburtsbuch", "geburtsbuche", "taufbuch", "taufbuche", "trauungsbuch", "trauungs", "taufschein", "totenbuch", "todtenbuch", "beistand", "beistande", "pathen", "priester", "anm", "jahner", "janner", "witib", "wittib", "wittiber", "jungling", "nachbar",
+    "feste", "fest", "brauts", "brautigams", "beistandes"
   ],
   "place_before": ["\\bin", "\\bzu", "\\baus", "\\bbei", "\\bnach", "\\bbez\\.?", "\\bbezirk", "\\bgemeinde",
-                   "\\bpfarre", "\\bdorf"],
+                   "\\bpfarre", "\\bdorf",
+    "\\bvon", "\\bvom", "\\bv\\.", "\\bort", "\\borte"],
+  "surname_before": ["\\bgeb\\.?", "\\bgebor\\.?", "\\bgeborene?n?", "\\bgeborne", "\\bgebohrne"],
+  "title_words": ["herr", "herrn", "frau", "jungfrau", "hr"],
   "role_cues": {
     "godparent": ["\\btaufpat", "\\bpathe\\b", "\\bpate\\b", "\\bpatin\\b", "\\bpaten\\b"],
     "witness": ["\\bzeugen?\\b", "\\btrauzeugen?\\b"],

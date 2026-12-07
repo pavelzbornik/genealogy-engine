@@ -33,12 +33,16 @@ def test_no_adapter_with_languages_means_all():
 @pytest.mark.parametrize("lang", COVERAGE_LANGUAGES)
 def test_language_file_is_ascii_and_compiles(lang):
     data = json.loads((LANG_DIR / f"{lang}.json").read_text(encoding="utf-8"))
-    for key in ("age_patterns", "units", "occupations", "endings", "formula_words", "place_before", "role_cues"):
+    for key in ("age_patterns", "units", "occupations", "endings", "formula_words", "place_before", "surname_before",
+                "title_words", "role_cues"):
         assert key in data, key
     for pat in data["age_patterns"]:
         assert "(?P<n>" in pat
         re.compile(pat)
-    for word in data["occupations"] + data["formula_words"]:
+    for pat in data["place_before"] + data["surname_before"]:
+        re.compile(pat)
+    groups = [w for g in data.get("given_name_groups", []) for w in g.split()]
+    for word in data["occupations"] + data["formula_words"] + data["title_words"] + groups:
         assert word == fold_ascii(word), word
 
 

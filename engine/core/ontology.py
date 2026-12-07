@@ -104,6 +104,18 @@ class Ontology:
         """Regexes for the words right before a place name ("domicilié à", "z", "in"), on folded text."""
         return [p for data in self._coverage_files() for p in data.get("place_before") or []]
 
+    def surname_before(self) -> List[str]:
+        """Regexes for the words right before a maiden surname ("rozená", "geb.", "née"), on folded text."""
+        return [p for data in self._coverage_files() for p in data.get("surname_before") or []]
+
+    def title_words(self) -> Set[str]:
+        """Folded titles before a person's name ("Me", "Sieur", "Herr", "pan"): a lone surname after one is a person."""
+        return {w for data in self._coverage_files() for w in data.get("title_words") or []}
+
+    def given_name_groups(self) -> List[List[str]]:
+        """Folded forms of one given name across languages ("vaclav wenzel wenceslaus"), one list per name."""
+        return [g.split() for data in self._coverage_files() for g in data.get("given_name_groups") or []]
+
     def role_cues(self) -> Dict[str, List[str]]:
         """Regexes per participant role (core, enabled adapters and their languages) for words that name one in
         record text."""
