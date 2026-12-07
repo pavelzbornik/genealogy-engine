@@ -132,7 +132,7 @@ def test_numbers_and_saints_are_not_names():
 
 
 def test_one_person_must_hold_the_name():
-    act = {"adapters": ["fr"], "orig": "fils de Pierre Batie, parrain Jean Roux.", "translation": "",
-           "known_names": [], "participants": [{"role": "father", "names": ["Pierre Bati"]},
+    act = {"adapters": ["fr"], "orig": "fils de Pierre Rosie, parrain Jean Roux.", "translation": "",
+           "known_names": [], "participants": [{"role": "father", "names": ["Pierre Rosi"]},
                                                {"role": "godparent", "names": ["Paul Roux"]}]}
     assert [f.text for f in _run(act, checks=("name",))] == ["Jean Roux"]

@@ -29,14 +29,14 @@
   },
   "fr_parish_baptism": {
     "adapters": ["fr"],
-    "orig": "Bap. Jeanne, née et baptisée le trois mai mil sept cent dix, fille de Guilliaume Bonet, laboureur, et de Catherine Reynaud, mariés. Son parrain a été Jaques Giroud et sa marraine Marguerite Bonet, en présence de Me Claude Bouvier notaire. Ferrand curé.",
+    "orig": "Bap. Jeanne, née et baptisée le trois mai mil sept cent dix, fille de Guilliaume Bonet, laboureur, et de Catherine Reynaud, mariés. Son parrain a été Jaques Gauthier et sa marraine Marguerite Bonet, en présence de Me Claude Bouvier notaire. Ferrand curé.",
     "translation": "",
     "known_names": [],
     "participants": [
       {"role": "principal", "names": ["Jeanne Bonnet"]},
       {"role": "father", "names": ["Guillaume Bonnet"], "occupation": "laboureur"},
       {"role": "mother", "names": ["Catherine Reynaud"]},
-      {"role": "godparent", "names": ["Jacques Giroud"]},
+      {"role": "godparent", "names": ["Jacques Gauthier"]},
       {"role": "godparent", "names": ["Marguerite Bonnet"]},
       {"role": "witness", "names": ["Claude Bouvier"], "occupation": "notaire"},
       {"role": "officiant", "names": ["Ferrand"], "occupation": "curé"}

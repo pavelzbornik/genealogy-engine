@@ -126,7 +126,7 @@ def _capitalised(text: str, start: int) -> bool:
 
 def _in_name(text: str, start: int, end: int) -> bool:
     """True when the capitalised word at start..end is joined to another capitalised word by a space or a
-    hyphen before it ("Pierre Marchand", "Rouge-Maréchal"), so it is part of a name."""
+    hyphen before it ("Pierre Marchand", "Rey-Maréchal"), so it is part of a name."""
     if not _capitalised(text, start):
         return False
     before = re.search(r"([^\W\d_]+)[ \t-]+$", text[max(0, start - 40):start])
@@ -142,7 +142,7 @@ def name_key(token: str) -> str:
     key = _fold(token)
     for a, b in (("ph", "f"), ("th", "t"), ("y", "i"), ("w", "v")):
         key = key.replace(a, b)
-    # Strip endings until none applies, so "Batie" and "Bati" both end as "bat".
+    # Strip endings until none applies, so "Rosie" and "Rosi" both end as "ros".
     stripped = True
     while stripped:
         stripped = False
@@ -250,7 +250,7 @@ def _name_findings(orig: str, people: List[Set[str]], ont: Ontology, occupations
         if place_re and place_re.search(folded, 0, orig_to_folded.get(start, len(folded))):
             continue
         # One person (or place) must hold more than half of the words: "Pierre Roux" is not covered by a
-        # participant Jean Roux, "Guilliaume Giroud Trollier" is by Guillaume Giroud-Trouillet.
+        # participant Jean Roux, "Guilliaume Morel Rolier" is by Guillaume Morel-Rollier.
         word_keys = [name_key(w) for w in content]
         covered = max((sum(1 for wk in word_keys if any(names_match(wk, k) for k in keys)) for keys in people),
                       default=0)
