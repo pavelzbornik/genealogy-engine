@@ -19,7 +19,7 @@ Ages compare by value as a set. A marginal heading that repeats the principal's 
 
 An `age_text` such as `"81 ans 10 mois"` or `"20 a 3 měsíce"` parses to its first pair, `(81, year)` and `(20, year)`. Units are year, month, week and day, so an infant "âgé de trois jours" never matches a participant aged three years.
 
-Occupation terms match after accent folding, with the language's feminine and plural endings stripped (`cultivateur`, `cultivatrice`, `cultivateurs` are one term). A stored `"maire de Theys"` covers "maire" in the text. Words that are both an occupation and a role cue ("curé", "maire", "farář") count as covered when the bundle has an officiant.
+Occupation terms match after accent folding, with the language's feminine and plural endings stripped (`cultivateur`, `cultivatrice`, `cultivateurs` are one term). A term must keep four letters after stripping, because shorter stems of one language are common words of another (Latin "miles" would match French "mil"). Words that name a role ("curé", "maire", "farář", "bába", "levatrice") are left out of the occupation lists: the role check covers them. A capitalised occupation word that follows another capitalised word is part of a name ("Pierre Marchand", "Rouge-Maréchal") and is skipped.
 
 The checks read `orig` and `translation` together for ages and occupations. They read only `orig` for names, because the translation repeats the same people in modern spelling.
 
@@ -40,7 +40,11 @@ An adapter declares the languages its registers use in a new `languages` key of 
 
 On famille-bataillon, a first prototype flagged uncovered names in 346 of 437 complete acts. Most were spelling variants of people already in the bundle (Guilliaume and Guillaume, Trollier and Trouillet, Bonet and Bonnet, Jaques and Jacques), Latin case forms (Catharinae, Philippi), sentence-initial formula words and unregistered places.
 
-The name check therefore compares tokens by a folded key: lowercase, no accents, doubled consonants made single, `y` read as `i`, `ph` as `f`, `th` as `t`, a final `s`, `x` or `e` dropped, and Latin endings (`-us`, `-um`, `-ae`, `-is`, `-i`, `-o`, `-a`) dropped before comparing. Two keys of five letters or more also match at an edit distance of one. A capitalised run is covered when at least half of its tokens that are not formula words match a participant, place or address token.
+The name check therefore compares tokens by a folded key: lowercase, no accents, `y` read as `i`, `w` as `v`, `ph` as `f`, `th` as `t`, Latin case endings and final vowels, `s` and `x` stripped while three letters remain (so "Batie" and "Bati" are both `bat`), then doubled letters made single. Two keys also match at an edit distance of one when the shorter has three letters or more and the longer four.
+
+A capitalised run is covered when one participant, place or address holds more than half of its words that are not formula words, number words, occupations or abbreviations. One person must hold them: "Pierre Roux" is not covered by a participant Jean Roux, while "Guilliaume Giroud Trollier" is covered by Guillaume Giroud-Trouillet. Runs right after a place word ("domicilié à", "commune de", "z", "in") and runs that start with a saint's title (Saint, St, San) are places. A run of one word is reported only when that word is a given name somewhere in the workspace, because lone capitalised words were mostly départements, headings and formula words.
+
+With these rules the name check flags 115 of the 466 complete acts in famille-bataillon. The findings read in the sample were mostly real: mothers and fathers of the couple not extracted, notaries named in a contract clause. The rest were unregistered places and Latin given-name forms.
 
 Names stay out of `record apply` and the audit for now. They show only in `record coverage` (below), which the genealogy-core skill makes the agent's second pass. They become a warning in a later change once `extraction eval` shows they are precise enough.
 
@@ -103,8 +107,8 @@ The README's command list gets `record coverage`, `record verify` and `extractio
 
 - `python -m pytest tests -q` passes, including new tests for each language's age and occupation fixtures, the name key, `record coverage` exit codes, `record verify` and `--clear`, eval on a fixture workspace, exceptions dismissing both new rules, and the warnings in `record apply` and `audit --section extraction`.
 - `numbers.py` parses "quatre-vingt-un", "soixante et dix", "septante", "dvacet pět", "fünfundvierzig", "sexaginta" and "venticinque" to 81, 70, 70, 25, 45, 60 and 25.
-- On a copy of famille-bataillon, `audit --section extraction` runs and prints counts for `age_not_extracted` and `occupation_not_extracted`. Of 20 findings sampled across both rules, at least 16 are real gaps when read against the record text. The PR quotes the counts and the sample.
-- On the same copy, `record coverage` on the 437 complete acts flags names in fewer than 120 records (the prototype flagged 346). The PR quotes the number and ten sampled findings.
+- On a copy of famille-bataillon, `audit --section extraction` runs and prints counts for `age_not_extracted` and `occupation_not_extracted`. Of 20 findings sampled across both rules (all of them when there are fewer), at least 80% are real gaps when read against the record text. The PR quotes the counts and the sample.
+- On the same copy, `record coverage` on the complete acts (437 when this spec was written) flags names in fewer than 120 records (the prototype flagged 346). The PR quotes the number and ten sampled findings.
 - `extraction eval` on a fixture workspace with three verified records prints false positives and recall per check.
 - `engine/skills/genealogy-core/SKILL.md` and `README.md` describe `record coverage`, `record verify`, `extraction eval` and the two new warnings.
 - No new entry in `pyproject.toml` `dependencies`.

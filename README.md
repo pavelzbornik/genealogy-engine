@@ -41,6 +41,13 @@ python -I -X utf8 -m engine --root ./my-family-tree ideas
 python -I -X utf8 -m engine --root ./my-family-tree record remove <record_id> --cascade --dry-run
 python -I -X utf8 -m engine --root ./my-family-tree registry remove volumes <volume_id>
 
+# List ages, occupations and names in a bundle's or record's text that no participant holds (exit 1 when any)
+python -I -X utf8 -m engine --root ./my-family-tree record coverage work/bundle.json
+
+# Mark a record checked by hand against its scan, then measure the coverage checks on marked records
+python -I -X utf8 -m engine --root ./my-family-tree record verify <record_id>
+python -I -X utf8 -m engine --root ./my-family-tree extraction eval
+
 # Export GEDCOM 5.5.1 (with living-person redaction)
 python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 ```
