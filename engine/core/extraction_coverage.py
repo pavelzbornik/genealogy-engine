@@ -120,6 +120,14 @@ class _Occupations:
         return {t for t in (self.term(w) for w in _WORD_RE.findall(_fold(text))) if t}
 
 
+def occupations_for(ont: Ontology) -> _Occupations:
+    """The occupation terms of `ont`, built once per Ontology."""
+    cached = getattr(ont, "_occupations_cache", None)
+    if cached is None:
+        cached = ont._occupations_cache = _Occupations(ont)
+    return cached
+
+
 def _capitalised(text: str, start: int) -> bool:
     return start < len(text) and text[start].isupper()
 
@@ -288,9 +296,7 @@ def coverage_findings(orig: str, translation: str, participants: Sequence[Partic
                     continue
                 seen_ages.add(age)
                 findings.append(Finding("age", text[start:end], field_name, start, end, f"{age[0]} {age[1]}"))
-    occupations = getattr(ont, "_occupations_cache", None)
-    if occupations is None:
-        occupations = ont._occupations_cache = _Occupations(ont)
+    occupations = occupations_for(ont)
     if "occupation" in checks:
         have_terms: Set[str] = set()
         for text in [p.occupation for p in participants] + list(occupation_details):

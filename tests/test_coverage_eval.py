@@ -88,8 +88,8 @@ def test_eval_reports_false_positives_and_recall(tmp_path, capsys):
     assert (checks["occupation"]["removals"], checks["occupation"]["caught"],
             checks["occupation"]["not_found_in_text"]) == (6, 5, 1)
     # Every participant counts for the name check: four per record.
-    assert checks["name"]["removals"] == 12 and checks["name"]["false_positives"] == 0
-    assert 0 < checks["name"]["caught"] <= 12
+    assert checks["name"] == {"false_positives": 0, "records_with_false_positives": 0, "removals": 12, "caught": 12,
+                              "not_found_in_text": 0, "recall": 1.0}
     assert main(["--root", root, "extraction", "eval"]) == 0
     out = capsys.readouterr().out
     assert "age" in out and "recall" in out
@@ -130,3 +130,15 @@ def test_relocation_keeps_the_mark(tmp_path):
     res = apply_record_bundle(root, bundle, relocate_events=True)
     assert _record(root, "rec_1")["extraction_verified"] == stored["extraction_verified"]
     assert not any("was marked verified" in w for w in res["warnings"])
+
+
+def test_a_mark_in_the_bundle_is_ignored(tmp_path):
+    root = _workspace(tmp_path)
+    _apply(root, "rec_1")
+    main(["--root", root, "record", "verify", "rec_1"])
+    bundle = _bundle(father={"occupation": "cultivateur", "age_text": "31"}, godfather={"occupation": "tisserand"})
+    bundle["new_persons"] = []
+    bundle["record"]["extraction_verified"] = "2000-01-01"
+    res = apply_record_bundle(root, bundle)
+    assert "extraction_verified" not in _record(root, "rec_1")
+    assert any("was marked verified" in w for w in res["warnings"])

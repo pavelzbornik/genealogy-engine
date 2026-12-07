@@ -14,8 +14,8 @@ import os
 from typing import Any, Dict, List, Optional, Sequence
 
 from .db import connect_db, default_db_path, sync_db
-from .extraction_coverage import (CHECKS, Participant, _name_keys, _Occupations, _workspace_names,
-                                  coverage_findings, names_match, participants_from_db)
+from .extraction_coverage import (CHECKS, Participant, _name_keys, _workspace_names, coverage_findings, name_key,
+                                  names_match, occupations_for, participants_from_db)
 from .numbers import parse_ages
 from .ontology import load_ontology
 from .storage import CanonicalStore, read_json
@@ -48,7 +48,7 @@ def run_eval(root: str, db_path: Optional[str] = None) -> Dict[str, Any]:
     store = CanonicalStore(root)
     ont = load_ontology(store.load_project().get("adapters") or ("cz", "fr"))
     units = ont.age_units()
-    occupations = _Occupations(ont)
+    occupations = occupations_for(ont)
     db_path = db_path or default_db_path(root)
     sync_db(root, db_path=db_path)
     stats = {c: {"false_positives": 0, "records_with_false_positives": 0, "removals": 0, "caught": 0,
@@ -76,7 +76,7 @@ def run_eval(root: str, db_path: Optional[str] = None) -> Dict[str, Any]:
             in_text = run([], CHECKS)
             text_ages = {v for c, v in in_text if c == "age"}
             text_terms = {v for c, v in in_text if c == "occupation"}
-            text_names = [_name_keys([v]) for c, v in in_text if c == "name"]
+            text_names = [[name_key(w) for w in v.split()] for c, v in in_text if c == "name"]
             for i, p in enumerate(parts):
                 if p.age_text.strip():
                     stats["age"]["removals"] += 1
@@ -92,7 +92,9 @@ def run_eval(root: str, db_path: Optional[str] = None) -> Dict[str, Any]:
                 if p.names:
                     stats["name"]["removals"] += 1
                     keys = _name_keys(p.names)
-                    if not any(any(names_match(k, t) for k in keys for t in run_keys) for run_keys in text_names):
+                    # Found when one name finding is mostly this person's words, the rule the name check uses.
+                    if not any(2 * sum(1 for w in words if any(names_match(w, k) for k in keys)) > len(words)
+                               for words in text_names if words):
                         stats["name"]["not_found_in_text"] += 1
                     stats["name"]["caught"] += bool(run(_without(parts, i), ("name",)) - base)
     finally:

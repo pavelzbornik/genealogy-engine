@@ -632,10 +632,12 @@ def apply_record_bundle(
         rec_id = rec["id"]
         # A new extraction is no longer the one checked by hand, so a re-apply drops the verified mark and says so.
         # Relocation keeps the record unchanged, so it keeps the mark.
+        # The mark never comes from the bundle: only record verify sets it.
         was_verified = (read_json(store.record_shard_path(vol_id), {}).get(rec_id) or {}).get("extraction_verified")
-        verified_cleared = bool(was_verified and "extraction_verified" not in rec and not relocate_events)
+        rec.pop("extraction_verified", None)
+        verified_cleared = bool(was_verified and not relocate_events)
         if was_verified and relocate_events:
-            rec.setdefault("extraction_verified", was_verified)
+            rec["extraction_verified"] = was_verified
 
         # An event id already stored is replaced whole, so report what changed. Relocation overwrites or removes
         # every copy in the canonical event files, so it reports each one of those that differs, with its file.
