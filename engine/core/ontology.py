@@ -11,7 +11,7 @@ CORE_ONTOLOGY_PATH = os.path.join(ENGINE_DIR, "ontology", "core.json")
 ADAPTERS_DIR = os.path.join(ENGINE_DIR, "adapters")
 COVERAGE_DIR = os.path.join(ENGINE_DIR, "ontology", "coverage")
 # Languages with register patterns for extraction coverage (engine/ontology/coverage/<lang>.json).
-COVERAGE_LANGUAGES = ("fr", "cs", "la", "de", "it")
+COVERAGE_LANGUAGES = ("fr", "cs", "la", "de", "it", "en")
 
 
 class Ontology:

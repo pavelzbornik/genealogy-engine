@@ -319,3 +319,9 @@ def test_virgo_before_a_name_is_not_a_place():
 
 def test_genitive_of_jan_matches_the_german_form():
     assert _cz("syn Jana Nováka", names=["Johann Novák"], checks=("name",)) == []
+
+
+def test_english_certificate_reports_the_unextracted_mother_only():
+    act = ACTS["en_death_certificate"]
+    parts = [p for p in act["participants"] if p["role"] != "mother"]
+    assert [(f.check, f.text) for f in _run(act, parts)] == [("name", "Rosa Kessler")]
