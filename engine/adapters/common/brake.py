@@ -34,6 +34,8 @@ Rules (per site, shared by all processes and projects on the machine, since they
     AS Torino is browser only for the /fondi inventories, the rest of its site works by script. The archivinazionali
     catalogue and the Antenati IIIF manifests and scans (dam-/iiif-antenati) work by script: 1 request per 3 s,
     scans 1 per s.
+  - France (12/2026): AD69 Rhône (archives.rhone.fr) works by script for the registres matricules, 1 request per 3 s,
+    images included.
 localhost, your own site (Netlify, Cloudflare), GitHub and npm are not braked. The brake cannot see a browser
 (Playwright, Claude in Chrome, an agent's preview tab); there, wait at least 5-10 s between pages, send no concurrent
 requests and do not loop over whole volumes (archives-cz SKILL.md, "Polite traffic limits"). Before downloading views

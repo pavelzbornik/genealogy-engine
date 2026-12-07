@@ -133,6 +133,8 @@ The Archives du Rhône portal (archives.rhone.fr) answers scripts. Send every re
 4. `https://archives.rhone.fr/visualizer/api?arkName=<ark>&start=<a>&end=<b>&group=0` returns the views from index `a` to `b` (0-based) with their image URLs. Keep `start` and `end` inside the volume: to find its last view, test single indexes by binary search (a view outside the volume returns no `uuid`).
 5. Registers from class 1931 onward (for example `1RP3011`) are not online: the viewer shows only the inventory PDF. Their répertoires are online, so read the répertoire for the number, then log the register with `access: on_request` and ask the archive for a copy.
 
+The ids above were read on 7 December 2026. If one returns 404, open the 1RP series from the portal's search page in a browser and read the new id from its address.
+
 ## 5. Drafting *Mairie* Civil Registry Requests
 Generate a polite French request letter/email with automatic legal basis and Republican date conversion (always confirm with the user before sending!):
 ```bash
