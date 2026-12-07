@@ -80,6 +80,7 @@ LIMITS = {                           # end of the host name: (request, image)
     "archiviodistatotorino.beniculturali.it": (3.0, 3.0),   # AS Torino: rubriche PDFs of the Ivrea district (it rubrica)
     "archiviodistatotorino.cultura.gov.it": (3.0, 3.0),     # AS Torino: guides, the Distretto di Torino ruoli database;
                                                              # the beniculturali.it host may redirect here
+    "archives.rhone.fr": (3.0, 3.0),   # AD69 Rhône: registres matricules via the visualizer and classification plan APIs
     "archives-isere.fr": (6.0, 6.0),   # AD38 Isère (Arkothèque): firewall "Attack detected" after ~150 scans in 20 min;
                                        # scans only through the browser (fr arko), budget in BROWSER_LIMITS
     "caids.geneabank.org": (10.0, 10.0),  # CGD Dauphiné indexes on GeneaBank: robots.txt Crawl-delay: 10
