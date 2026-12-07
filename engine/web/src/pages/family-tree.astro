@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import { getStats, getProjectConfig, withDb } from '../lib/db.ts';
 import { getDictionary, getRoutes, localeTag, tpl } from '../i18n/index.ts';
+import { IMPLEX } from '../lib/familyTreeLayout.ts';
 
 const stats = getStats();
 const cfg = getProjectConfig();
@@ -55,7 +56,7 @@ const clientI18n = JSON.stringify({
       <button type="button" data-view="strom" aria-pressed="false">{t.bigFamily.viewTree}</button>
     </div>
   </div>
-  <div class="vt" hidden>
+  <div class="vt" hidden style={`--implex:${IMPLEX}`}>
     <div class="vt-bar">
       <div class="seg vt-mode" role="group" aria-label={t.bigFamily.modeAria}>
         <button type="button" data-mode="rodina" aria-pressed="true">{t.bigFamily.modeFamily}</button>
@@ -64,6 +65,7 @@ const clientI18n = JSON.stringify({
       </div>
       <label>{t.bigFamily.generations} <select class="vt-gens">{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option value={n} selected={n === 2}>{n}</option>)}</select></label>
       <label><input type="checkbox" class="vt-colors" checked /> {t.bigFamily.branchColors}</label>
+      <label><input type="checkbox" class="vt-repeat" /> {t.bigFamily.repeatImplex}</label>
       <div class="vt-zoom" role="group" aria-label={t.bigFamily.zoomAria}>
         <button type="button" data-zoom="-1" aria-label={t.bigFamily.zoomOut}>−</button><span class="vt-zv">100 %</span><button type="button" data-zoom="1" aria-label={t.bigFamily.zoomIn}>+</button>
       </div>
@@ -79,6 +81,7 @@ const clientI18n = JSON.stringify({
       <span><i class="dot" style="background:var(--doc)"></i>{t.bigFamily.legDoc}</span>
       <span><i class="dot" style="background:#3e6488"></i>{t.bigFamily.legFam}</span>
       <span><i class="dot" style="background:#7a5410"></i>{t.bigFamily.legTree}</span>
+      <span><i style="border:1.2px dashed var(--implex)"></i>{t.bigFamily.legImplex}</span>
     </div>
     <p class="small muted vt-hint">{t.bigFamily.hint}</p>
   </div>
@@ -175,9 +178,13 @@ const clientI18n = JSON.stringify({
   .vt-card .vt-nm { font-size: 12.5px; font-weight: 600; fill: var(--ink); }
   .vt-card .vt-yr { font-size: 11px; fill: var(--muted); }
   .vt-card .vt-rl, .vt-card .vt-sp { font-size: 10.5px; fill: #6b4a22; }
-  .vt-card:hover rect { stroke: var(--accent); }
+  .vt-card .vt-st { font-size: 10.5px; }
+  .vt-card .vt-bd { font-size: 10px; font-weight: 600; }
+  .vt-card:hover > rect:first-of-type { stroke: var(--accent); }
   .vt-card:focus { outline: none; }
-  .vt-card:focus-visible rect { stroke: var(--accent); stroke-width: 3; }
+  .vt-card:focus-visible > rect:first-of-type { stroke: var(--accent); stroke-width: 3; }
+  .vt-card.hl > rect:first-of-type { stroke: var(--implex); stroke-width: 2.5; }
+  .vt-card.flash > rect:first-of-type { stroke: var(--implex); stroke-width: 4; }
   .vt-leg { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-size: 0.8rem; color: var(--muted); margin-top: 0.5rem; }
   .vt-leg i { display: inline-block; width: 14px; height: 10px; border-radius: 3px; margin-right: 0.3rem; vertical-align: -1px; border: 1px solid #d8cfc2; box-sizing: border-box; }
   .vt-leg i.dot { width: 8px; height: 8px; border-radius: 50%; border: 0; }
@@ -185,7 +192,7 @@ const clientI18n = JSON.stringify({
 </style>
 
 <script>
-  import { layout, personStatus, svg, type Mode, type Person } from '../lib/familyTreeLayout.ts';
+  import { CH, CW, layout, personStatus, svg, type Mode, type Person } from '../lib/familyTreeLayout.ts';
 
   const L = JSON.parse(document.querySelector('#vr-i18n')!.textContent!);
   const ST: Record<string, string> = L.status;
@@ -200,6 +207,7 @@ const clientI18n = JSON.stringify({
   let mode: Mode = 'rodina';
   let gens = 2;
   let colors = true;
+  let repeat = false;
   let zoom = 1;
   let cur = '';
   let tx = 0;
@@ -311,7 +319,7 @@ const clientI18n = JSON.stringify({
     $('.vt-zv').textContent = Math.round(zoom * 100) + ' %';
   };
   function drawTree(recenter: boolean) {
-    const Lout = layout(P, cur, mode, gens);
+    const Lout = layout(P, cur, mode, gens, { repeat });
     rootG.innerHTML = svg(P, Lout, colors);
     if (recenter) {
       const W = stage.clientWidth;
@@ -370,6 +378,37 @@ const clientI18n = JSON.stringify({
     colors = (e.target as HTMLInputElement).checked;
     drawTree(false);
   });
+  $<HTMLInputElement>('.vt-repeat').addEventListener('change', (e) => {
+    repeat = (e.target as HTMLInputElement).checked;
+    drawTree(true);
+  });
+
+  // Every card of a person drawn more than once lights up while one of them is hovered or focused.
+  const highlight = (e: Event) => {
+    for (const el of rootG.querySelectorAll('.vt-card.hl')) el.classList.remove('hl');
+    const c = (e.target as Element).closest<SVGGElement>('.vt-card');
+    if (!c || e.type === 'pointerout' || e.type === 'focusout') return;
+    const same = rootG.querySelectorAll(`.vt-card[data-id="${CSS.escape(c.dataset.id!)}"]`);
+    if (same.length > 1) for (const el of same) el.classList.add('hl');
+  };
+  for (const t of ['pointerover', 'pointerout', 'focusin', 'focusout']) stage.addEventListener(t, highlight);
+
+  // A stub stands for a person drawn in full elsewhere: pan to that card and flash it.
+  let flashTimer = 0;
+  const goToFull = (id: string) => {
+    const el = rootG.querySelector<SVGGElement>(`.vt-card[data-id="${CSS.escape(id)}"]:not(.vt-stub)`);
+    const m = el?.getAttribute('transform')?.match(/translate\(([-\d.e]+),([-\d.e]+)\)/);
+    if (!el || !m) return;
+    const w = Number(el.querySelector('rect')?.getAttribute('width') || CW);
+    tx = stage.clientWidth / 2 - (Number(m[1]) + w / 2) * zoom;
+    ty = stage.clientHeight / 2 - (Number(m[2]) + CH / 2) * zoom;
+    applyT();
+    for (const f of rootG.querySelectorAll('.vt-card.flash')) f.classList.remove('flash');
+    el.classList.add('flash');
+    el.focus({ preventScroll: true });
+    clearTimeout(flashTimer);
+    flashTimer = window.setTimeout(() => el.classList.remove('flash'), 1200);
+  };
   stage.addEventListener('wheel', (e) => {
     e.preventDefault();
     userZoom = true;
@@ -417,6 +456,7 @@ const clientI18n = JSON.stringify({
     const c = (e.target as HTMLElement).closest<HTMLElement>('.vt-card');
     if (c?.dataset.id && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault();
+      if (c.classList.contains('vt-stub')) return goToFull(c.dataset.id);
       show(c.dataset.id);
       requestAnimationFrame(() => stage.querySelector<HTMLElement>(`.vt-card[data-id="${c.dataset.id}"]`)?.focus());
     }
@@ -424,6 +464,7 @@ const clientI18n = JSON.stringify({
 
   document.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-id]');
+    if (b?.classList.contains('vt-stub')) return goToFull(b.dataset.id!);
     if (b?.dataset.id) {
       show(b.dataset.id);
       hideResults();

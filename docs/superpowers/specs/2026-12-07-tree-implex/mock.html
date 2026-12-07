@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Implex dans l’explorateur</title>
+<style>
+  :root { --bg:#fbf8f2; --paper:#fff; --ink:#2b2620; --muted:#6e6153; --line:#e4ddd1; --accent:#8a5a2b; --doc:#3f7d4a; --unk:#8a8278;
+    --implex:#a4452c; --sans: system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif; --serif: Georgia,'Times New Roman',serif; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 var(--sans); padding:16px; }
+  h1 { font:400 1.5rem var(--serif); margin:0 0 .3rem; }
+  h2 { font:400 1.15rem var(--serif); margin:1.6rem 0 .2rem; }
+  p { margin:.2rem 0 .5rem; max-width:64rem; color:var(--muted); font-size:.9rem; }
+  .tag { display:inline-block; font:600 .72rem var(--sans); color:#fff; background:var(--accent); border-radius:4px; padding:.05rem .4rem; margin-right:.4rem; vertical-align:.15em; }
+  .vt-bar { display:flex; gap:1rem; align-items:center; font-size:.85rem; margin:.3rem 0 .4rem; color:var(--ink); }
+  .vt-sel { font-size:.85rem; margin:0 0 .4rem; }
+  .vt-sel b { color:var(--implex); }
+  .vt-stage { background:var(--paper); border:1px solid var(--line); border-radius:8px; overflow:auto; }
+  svg { display:block; }
+  .vt-links path { fill:none; stroke:#b9a68a; stroke-width:1.3; }
+  .vt-links path.stub { stroke-dasharray:4 4; }
+  .vt-links path.x { stroke:var(--implex); stroke-width:1.4; stroke-dasharray:5 4; }
+  .vt-card text { font-family:var(--sans); }
+  .vt-nm { font-size:12.5px; font-weight:600; fill:var(--ink); }
+  .vt-yr { font-size:11px; fill:var(--muted); }
+  .vt-rl { font-size:10.5px; fill:#6b4a22; }
+  .vt-st { font-size:10.5px; fill:var(--implex); }
+  .badge { font:600 10px var(--sans); fill:#fff; }
+</style>
+</head>
+<body>
+<h1>Implex dans l’explorateur</h1>
+<p>Descendants de Jean Morel (1790), famille inventée qui reprend la forme d’une branche réelle. André Faure descend de Jean par son père et par sa mère ; ses filles descendent aussi de Jean par leur mère, Hélène Morel. Aujourd’hui l’explorateur dessine André deux fois et ses filles trois fois, avec toute leur descendance.</p>
+<p>Ce que font les autres logiciels : Heredis arrête une branche en implexe à la deuxième apparition d’une personne (option « Répéter les branches en implexe »), la colore en rouge dans l’arbre descendant et garde le plus petit numéro Sosa. Legacy propose « Don’t repeat duplicate lines ». Family Tree Maker encadre les doublons en pointillé et leur ajoute un numéro de renvoi. FamilySearch répète tout. Quelques outils (Geneanet avec <code>dag=on</code>, Exploring Family Trees) dessinent un graphe où chacun n’apparaît qu’une fois.</p>
+
+<h2><span class="tag">A</span>Renvoi nommé (recommandé)</h2>
+<p>La personne et sa descendance sont dessinées une seule fois, sous le parent qui a le plus petit numéro Sosa (règle Heredis), soit le père quand les deux parents descendent de l’ancêtre. L’autre chemin s’arrête sur une carte pointillée qui dit où se trouve la suite (« ↗ sous René Faure » ; en mode Ancêtres « ↗ Sosa 102 »). Sélectionner une personne en implexe surligne toutes ses cartes ; un clic sur un renvoi recentre l’arbre sur la carte complète. Le badge « ×2 » marque la personne où les lignées se rejoignent. Une case « répéter les implexes » rend l’affichage actuel.</p>
+<div class="vt-bar"><label><input type="checkbox" checked> couleurs des branches</label><label><input type="checkbox"> répéter les implexes</label></div>
+<p class="vt-sel">Sélection : <b>André Faure</b> · implexe, 2 chemins depuis Jean · <a href="#">fiche</a></p>
+<div class="vt-stage"><svg id="A"></svg></div>
+
+<h2><span class="tag">D</span>Renvoi nommé et fusion des branches voisines</h2>
+<p>Comme A, mais quand les deux parents se trouvent dans des branches voisines, sans carte entre eux, la personne est dessinée une seule fois, centrée sous ses deux parents. Ici André fusionne entre Jeanne et René. Ses filles restent en renvoi sous Hélène, trop éloignée. Plus fidèle, plus de code : la règle de voisinage doit être testée sur les 74 implexes de l’arbre.</p>
+<div class="vt-stage"><svg id="D"></svg></div>
+
+<h2><span class="tag">B</span>Graphe complet (pour comparaison)</h2>
+<p>Une carte par personne, chaque second parent relié par un lien pointillé. C’est l’approche « graphe » ; les liens traversent l’arbre dès que les branches sont éloignées.</p>
+<div class="vt-stage"><svg id="B"></svg></div>
+
+<script>
+const P = {
+  jean:{n:'Jean Morel',y:'',r:'ancêtre (gén. 7)',c:['pierre','louis']},
+  pierre:{n:'Pierre Morel',y:'* 1823',r:'ancêtre (gén. 6)',k:56,c:['auguste']},
+  louis:{n:'Jean Morel',y:'1825–1888',r:'ancêtre (gén. 6)',k:51,c:['victor','adele','h']},
+  auguste:{n:'Auguste Morel',y:'* 1863',r:'ancêtre (gén. 4)',k:28,c:['marcel']},
+  marcel:{n:'Marcel Morel',y:'* 1899',r:'arrière-grand-père',k:14,c:['helene']},
+  helene:{n:'Hélène Morel',y:'1937–2003',r:'grand-mère',k:7,c:['claire','sophie','anne']},
+  victor:{n:'Victor Morel',y:'* 1848',r:'ancêtre (gén. 5)',k:52,c:['emile']},
+  adele:{n:'Adèle Morel',y:'* 1850',r:'ancêtre (gén. 5)',k:51,c:['paul','marie']},
+  h:{n:'Henri Morel',y:'',r:'frère d’un ancêtre',c:[]},
+  emile:{n:'Émile Morel',y:'* 1884',r:'ancêtre (gén. 4)',k:26,c:['jeanne','alice']},
+  jeanne:{n:'Jeanne Morel',y:'',r:'arrière-grand-mère',k:13,c:['andre']},
+  alice:{n:'Alice Morel',y:'',r:'sœur d’un ancêtre',c:[]},
+  paul:{n:'Paul Garnier',y:'* 1871',r:'frère d’un ancêtre',c:[]},
+  marie:{n:'Marie Garnier',y:'1884–1952',r:'ancêtre (gén. 4)',k:25,c:['rene']},
+  rene:{n:'René Faure',y:'',r:'arrière-grand-père',k:12,c:['andre']},
+  andre:{n:'André Faure',y:'* 1934',r:'grand-père',k:6,c:['claire','sophie','anne']},
+  claire:{n:'Claire Faure',y:'* 1958',r:'tante',c:[]},
+  sophie:{n:'Sophie Faure',y:'* 1962',r:'mère',k:3,c:['lucas','lea','hugo']},
+  anne:{n:'Anne Faure',y:'* 1965',r:'tante',c:[]},
+  lucas:{n:'Lucas Martin',y:'* 1988',r:'frère',c:[]},
+  lea:{n:'Léa Martin',y:'* 1990',r:'personne racine',k:1,c:[]},
+  hugo:{n:'Hugo Martin',y:'* 1993',r:'frère',c:[]},
+};
+const ROOT='jean';
+const CW=150, CH=54, GX=14, GY=46, ROW=CH+GY, NS='http://www.w3.org/2000/svg';
+const clip=(s,n)=>s.length>n?s.slice(0,n-1)+'…':s;
+
+// Parents inside the tree, and the number of paths from the root.
+const parents={}; for(const id in P) for(const c of P[id].c) (parents[c]??=[]).push(id);
+const paths={}; (function walk(id){ paths[id]=(paths[id]||0)+1; for(const c of P[id].c) walk(c); })(ROOT);
+// Home parent: the one with the lowest Sosa number (Heredis keeps the lowest number).
+const home=(id)=>[...parents[id]].sort((a,b)=>(P[a].k??1e9)-(P[b].k??1e9))[0];
+
+function layout(mode){
+  const cards=[], links=[], full=new Map(); let dx=0;
+  const desc=(id,d,from)=>{
+    const isImplex=(parents[id]?.length||0)>1;
+    if(isImplex && from!==home(id)){
+      if(mode==='B') return null;
+      const cx=dx+CW/2; dx+=CW+GX;
+      cards.push({id,x:cx-CW/2,y:d*ROW,stub:true,via:home(id),d}); return cx;
+    }
+    const sub=P[id].c.map(c=>[c,desc(c,d+1,id)]);
+    const placed=sub.filter(s=>s[1]!=null).map(s=>s[1]);
+    let cx;
+    if(!placed.length){ cx=dx+CW/2; dx+=CW+GX; }
+    else { cx=(placed[0]+placed[placed.length-1])/2; dx=Math.max(dx,cx+CW/2+GX); }
+    for(const [c,x] of sub){
+      if(x!=null) links.push({from:id,to:c,stubLink:!!cards.find(k=>k.id===c&&k.stub&&k.x===x-CW/2),x1:cx,y1:d*ROW+CH,x2:x,y2:(d+1)*ROW});
+      else links.push({later:[id,c]});
+    }
+    const card={id,x:cx-CW/2,y:d*ROW}; cards.push(card); full.set(id,card); return cx;
+  };
+  desc(ROOT,0,null);
+
+  if(mode==='D'){ // merge André: both parents in neighbouring branches, nothing between them below.
+    const id='andre', stub=cards.find(c=>c.stub&&c.id===id), f=full.get(id);
+    const a=full.get('jeanne'), g=full.get('rene');
+    const mid=(a.x+g.x)/2, shift=mid-f.x;
+    const moved=new Set(); (function sub(x){ moved.add(x); for(const c of P[x].c) sub(c); })(id);
+    for(const c of cards) if(moved.has(c.id) && !c.stub) c.x+=shift;
+    for(const l of links){
+      if(l.later) continue;
+      if(moved.has(l.from)) l.x1+=shift;
+      if(moved.has(l.to) && !l.stubLink && l.to!==id) l.x2+=shift;
+    }
+    cards.splice(cards.indexOf(stub),1);
+    for(const l of links) if(l.to===id){ l.x2=mid+CW/2; l.stubLink=false; }
+  }
+  return {cards,links,full};
+}
+
+function el(tag,attrs,parent){ const e=document.createElementNS(NS,tag); for(const k in attrs) e.setAttribute(k,attrs[k]); parent&&parent.appendChild(e); return e; }
+
+function render(svgId,mode,selected){
+  const L=layout(mode), svg=document.getElementById(svgId), pad=16;
+  const maxX=Math.max(...L.cards.map(c=>c.x+CW)), maxY=Math.max(...L.cards.map(c=>c.y+CH));
+  svg.setAttribute('width',maxX+pad*2); svg.setAttribute('height',maxY+pad*2);
+  const root=el('g',{transform:`translate(${pad},${pad})`},svg);
+  const lg=el('g',{class:'vt-links'},root);
+  for(const l of L.links){
+    if(!l.later){ const mid=l.y2-GY/2; el('path',{d:`M${l.x1},${l.y1}V${mid}H${l.x2}V${l.y2}`, class:l.stubLink?'stub':''},lg); }
+    else { const [pid,cid]=l.later; const p=L.full.get(pid), c=L.full.get(cid);
+      const x1=p.x+CW/2, y1=p.y+CH, x2=c.x+CW/2+18, y2=c.y;
+      el('path',{class:'x', d:`M${x1},${y1}V${y1+GY/2}C${x1},${y2-10} ${x2},${y1+GY} ${x2},${y2}`},lg); }
+  }
+  for(const c of L.cards){
+    const p=P[c.id], sel=selected===c.id;
+    const g=el('g',{class:'vt-card',transform:`translate(${c.x},${c.y})`},root);
+    if(c.stub){
+      el('rect',{width:CW,height:CH,rx:7,fill: sel?'#fbeee9':'#fffdf9',stroke:'var(--implex)','stroke-width':sel?2.2:1.1,'stroke-dasharray':'4 3'},g);
+      el('text',{x:8,y:17,class:'vt-nm'},g).textContent=clip(p.n,19);
+      el('text',{x:8,y:32,class:'vt-yr'},g).textContent=p.y;
+      el('text',{x:8,y:46,class:'vt-st'},g).textContent=clip('↗ sous '+P[c.via].n,26);
+      continue;
+    }
+    const isRoot=c.id===ROOT;
+    el('rect',{width:CW,height:CH,rx:7,fill: sel?'#fbeee9':'#eef6ee',
+      stroke: sel?'var(--implex)':isRoot?'#3b2e22':p.k?'var(--doc)':'#d8cfc2','stroke-width': sel||isRoot?2.5:p.k?2:1},g);
+    el('circle',{cx:CW-9,cy:9,r:3.5,fill:p.k?'var(--doc)':'#7a5410'},g);
+    el('text',{x:8,y:17,class:'vt-nm'},g).textContent=clip(p.n,19);
+    el('text',{x:8,y:32,class:'vt-yr'},g).textContent=p.y;
+    el('text',{x:8,y:46,class:'vt-rl'},g).textContent=clip(p.r,24);
+    if((parents[c.id]?.length||0)>1 && mode!=='B'){
+      el('rect',{x:CW-40,y:CH-17,width:22,height:13,rx:6,fill:'var(--implex)'},g);
+      el('text',{x:CW-29,y:CH-7,class:'badge','text-anchor':'middle'},g).textContent='×'+paths[c.id];
+    }
+  }
+}
+render('A','A','andre'); render('D','D',null); render('B','B',null);
+</script>
+</body>
+</html>
