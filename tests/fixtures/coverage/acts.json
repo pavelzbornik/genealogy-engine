@@ -122,7 +122,7 @@
       {"role": "mother", "names": ["Anna Stone"]},
       {"role": "witness", "names": ["Paul Novy"]},
       {"role": "witness", "names": ["Clara Hale"]},
-      {"role": "officiant", "names": ["John Reed"]}
+      {"role": "officiant", "names": ["John Reed"], "occupation": "Pastor"}
     ]
   }
 }

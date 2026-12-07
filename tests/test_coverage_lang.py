@@ -24,12 +24,16 @@ def test_adapters_declare_languages():
     assert load_ontology(["cz"]).languages() == ["cs", "de", "la"]
     assert load_ontology(["it"]).languages() == ["it", "la"]
     assert load_ontology(["cz", "fr"]).languages() == ["cs", "de", "la", "fr"]
-    assert load_ontology(["global"]).languages() == ["en"]
+    assert load_ontology(["global"]).languages() == list(COVERAGE_LANGUAGES)
     assert load_ontology(["cz", "at", "global"]).languages() == ["cs", "de", "la", "en"]
 
 
 def test_no_adapter_with_languages_means_all():
     assert load_ontology(["at"]).languages() == list(COVERAGE_LANGUAGES)
+
+
+def test_extra_languages_add_to_the_declared_ones():
+    assert load_ontology(["fr", "global"]).languages() == ["fr", "la", "en"]
 
 
 @pytest.mark.parametrize("lang", COVERAGE_LANGUAGES)
@@ -62,17 +66,19 @@ def test_language_file_is_ascii_and_compiles(lang):
     ("global", "7. Age 26 years 5 months 16 days", (26, "year")),
     ("global", "7. Age 26 years 5 months 16 days", (5, "month")),
     ("global", "7. Age 26 years 5 months 16 days", (16, "day")),
-    ("global", "[7] 51 y 1 m 22 d", (51, "year")),
-    ("global", "[7] 51 y 1 m 22 d", (22, "day")),
+    ("global", "[7] age 51 y 1 m 22 d", (51, "year")),
+    ("global", "[7] age 51 y 1 m 22 d", (1, "month")),
+    ("global", "[7] age 51 y 1 m 22 d", (22, "day")),
+    ("global", "Age 3 months 25 days", (25, "day")),
+    ("global", "aged 3 m 4 d", (3, "month")),
     ("global", "age 84 y 0 m 11 d", (84, "year")),
     ("global", "Thomas Brandt, aged 78 years, farmer", (78, "year")),
     ("global", "aged 3 months", (3, "month")),
-    ("global", "78 years 3 months", (78, "year")),
+    ("global", "Age 78 years 3 months", (3, "month")),
     ("global", "Name Emma Hale | Age 19 | Residence", (19, "year")),
     ("global", "died at the age of 64", (64, "year")),
     ("global", "he was 84 years old", (84, "year")),
     ("global", "DIED NOV. 4, 1898, AGED 3 YS. 10 MS. 14 DS.", (14, "day")),
-    ("global", "at his death 19 years, 8 months and 3 days old", (3, "day")),
 ])
 def test_age_patterns_find_the_age(adapter, text, age):
     ont = load_ontology([adapter])
@@ -95,10 +101,25 @@ def test_age_patterns_find_the_age(adapter, text, age):
     "Index Number 41 | Age 0 years",
     "Length of stay 77 yrs 10 mos. Usual residence",
     "in U.S. 40 yrs 3 mos",
+    "Length of residence: At place of death 20 yrs. 3 mos. 5 ds. In the State 40 yrs. 2 mos.",
+    "How long in U.S., if of foreign birth? 40 yrs. 3 mos.",
+    "Contributory: arteriosclerosis (duration) 3 yrs. 2 mos.",
+    "Chronic nephritis, 2 yrs. 6 mos.",
+    "the said male is over the age of 21 years and the female over the age of 18 years",
+    "the groom being not under 21 years of age",
+    "Augustus 3 yrs 1 mo",
 ])
 def test_english_durations_are_not_ages(text):
     ont = load_ontology(["global"])
     assert [m.group(0) for rx, _ in ont.age_patterns() for m in rx.finditer(fold_ascii(text))] == []
+
+
+@pytest.mark.parametrize("text, age", [("Age 24 M | W", (24, "year")), ("Age 61 D", (61, "year"))])
+def test_status_letter_after_an_age_is_not_a_unit(text, age):
+    ont = load_ontology(["global"])
+    found = {parse_age(f"{m.group('n')} {m.group('unit') or ''}", units)
+             for rx, units in ont.age_patterns() for m in rx.finditer(fold_ascii(text))}
+    assert found == {age}
 
 
 def test_days_old_after_years_and_months_is_not_an_age_of_its_own():

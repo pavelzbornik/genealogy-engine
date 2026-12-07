@@ -57,13 +57,17 @@ class Ontology:
         return before, after
 
     def languages(self) -> List[str]:
-        """Register languages of the enabled adapters (their `languages` key), in order; all when none declares any."""
+        """Register languages of the enabled adapters (their `languages` key), in order, then the languages
+        they add to those (`extra_languages`); all when none declares `languages`."""
         langs: List[str] = []
-        for ad in self.adapters.values():
-            for lang in ad.get("languages") or []:
-                if lang in COVERAGE_LANGUAGES and lang not in langs:
-                    langs.append(lang)
-        return langs or list(COVERAGE_LANGUAGES)
+        for key in ("languages", "extra_languages"):
+            for ad in self.adapters.values():
+                for lang in ad.get(key) or []:
+                    if lang in COVERAGE_LANGUAGES and lang not in langs:
+                        langs.append(lang)
+        if not any(ad.get("languages") for ad in self.adapters.values()):
+            return list(COVERAGE_LANGUAGES)
+        return langs
 
     def _coverage_files(self) -> List[Dict[str, Any]]:
         cached = getattr(self, "_coverage_cache", None)
