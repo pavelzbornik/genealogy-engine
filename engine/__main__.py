@@ -352,7 +352,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fs_col.add_argument("--frames", default=None, help="Frames you expect, e.g. 1200-1210; missing ones exit 1")
     p_fr_mdh = fr_sub.add_parser("mdh", help="Offline search of the Memoire des hommes name databases (CSV downloaded once)")
     mdh_sub = p_fr_mdh.add_subparsers(dest="mdh_cmd", required=True)
-    mdh_sub.add_parser("list", help="List the name databases and which ones are in the cache")
+    p_mdh_list = mdh_sub.add_parser("list", help="List the name databases and which ones are in the cache")
     p_mdh_fetch = mdh_sub.add_parser("fetch", help="Download name databases into the cache (each link once, through the brake)")
     p_mdh_fetch.add_argument("bases", nargs="*", help="Base keys from `fr mdh list` (default: all)")
     p_mdh_search = mdh_sub.add_parser("search", help="Search the cached databases by surname; prints TSV and coverage entries")
@@ -363,7 +363,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_mdh_search.add_argument("--born-from", type=int, default=None)
     p_mdh_search.add_argument("--born-to", type=int, default=None)
     p_mdh_search.add_argument("--json", dest="as_json", action="store_true")
-    for p_mdh in (p_mdh_fetch, p_mdh_search):
+    for p_mdh in (p_mdh_list, p_mdh_fetch, p_mdh_search):
         p_mdh.add_argument("--cache", default=None, help="Cache folder (default: genealogy_documents/mdh in the user cache)")
     p_fr_ged = fr_sub.add_parser("geneanet-diff", help="Safely diff a local Geneanet GEDCOM export against engine.sqlite")
     p_fr_ged.add_argument("gedcom_path")
@@ -1008,27 +1008,41 @@ def _main(argv: Optional[List[str]] = None) -> int:
             return 0
         if args.fr_cmd == "mdh":
             from .adapters.fr import mdh
+            cache_dir = args.cache or mdh.default_cache_dir()
             if args.mdh_cmd == "list":
-                cached = set(mdh.cached_bases(mdh.default_cache_dir()))
+                cached = set(mdh.cached_bases(cache_dir))
                 for key, (title, urls) in mdh.BASES.items():
                     print(f"{key}\t{'cached' if key in cached else '-'}\t{len(urls)} file(s)\t{title}")
                 return 0
-            cache_dir = args.cache or mdh.default_cache_dir()
             if args.mdh_cmd == "fetch":
+                unknown = [k for k in args.bases if k not in mdh.BASES]
+                if unknown:
+                    print(f"unknown base(s): {', '.join(unknown)}; `fr mdh list` shows the keys", file=sys.stderr)
+                    return 2
                 try:
                     res = mdh.fetch_bases(cache_dir, args.bases)
-                except ValueError as exc:
-                    print(str(exc), file=sys.stderr)
-                    return 2
+                except (OSError, ValueError) as exc:   # urllib errors are OSErrors; ValueError: not a name database
+                    print(f"fr mdh fetch stopped: {exc}", file=sys.stderr)
+                    return 1
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
             if not mdh.cached_bases(cache_dir):
                 print(f"No Memoire des hommes base in {cache_dir}; run `fr mdh fetch [base ...]` first.", file=sys.stderr)
                 return 2
+            unknown = [k for k in args.base or () if k not in mdh.BASES and k not in mdh.cached_bases(cache_dir)]
+            if unknown:
+                print(f"unknown base(s): {', '.join(unknown)}; `fr mdh list` shows the keys", file=sys.stderr)
+                return 2
+            if args.born_from is not None and args.born_to is not None and args.born_from > args.born_to:
+                print("--born-from is after --born-to", file=sys.stderr)
+                return 2
             surnames = args.surname
             if not surnames:
                 sync_db(root, db_path=db_path)
                 surnames = mdh.family_surnames(db_path)
+            if not any(mdh.normalize_name(s) for s in surnames):
+                print("no usable surname to search (give --surname, or check the main family component)", file=sys.stderr)
+                return 2
             res = mdh.search(cache_dir, surnames, bases=args.base, place=args.place,
                              born_from=args.born_from, born_to=args.born_to)
             print(json.dumps(res, ensure_ascii=False, indent=2) if args.as_json else mdh.format_search(res), end="\n" if args.as_json else "")

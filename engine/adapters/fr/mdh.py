@@ -7,13 +7,16 @@ www.memoiredeshommes.sga.defense.gouv.fr host has a broken TLS chain and returns
 
 `fetch_bases` downloads each base once through the shared brake (`common/brake.py`) into a local cache. Some links
 serve a zip of CSV files, others a bare CSV. `search` then reads the cached files offline, so a search sends no request.
-Two header formats exist: a flat one (`nom;prenom;...`) and a block one (`bloc_etat_civil.nom;...`).
+Three header formats exist: a flat one (`nom;prenom;...`), the same with `fiche_nom;fiche_prenom` in the "annotation"
+files of the WWI deaths base, and a block one (`bloc_etat_civil.nom;...`). A downloaded CSV without one of these name
+columns is refused, so no file is skipped without notice.
 
 The download page builds its list of links with JavaScript, so `BASES` holds the list as read on 7 December 2026
 (page last updated 21 January 2026). When the site adds or moves a base, update `BASES`.
 """
 from __future__ import annotations
 
+import contextlib
 import csv
 import datetime as dt
 import os
@@ -77,6 +80,8 @@ _FLAT = {"surname": "nom", "given": "prenom", "conflict": "id_conflit_intitule",
          "death_place": "id_deces_lieu_intitule", "class": "classe", "number": "recrutement_matricule",
          "bureau": "id_recrutement_bureau_intitule", "unit": "id_unite_intitule",
          "mention": "id_mention_intitule", "link": "lien_ark_fiche"}
+# The "annotation" files of mpf-14-18 use the flat columns with fiche_nom and fiche_prenom for the names.
+_FICHE = dict(_FLAT, surname="fiche_nom", given="fiche_prenom")
 # Output field -> column of the block format (dates are split into year, month and day columns). This format has no
 # link to the person's page; `source` names the archive that holds the file.
 _BLOC = {"surname": "bloc_etat_civil.nom", "given": "bloc_etat_civil.prenom",
@@ -102,28 +107,111 @@ def normalize_name(name: str) -> str:
     return "".join(c for c in folded if c.isalnum())
 
 
+def _copy_checked(src: Any, dst: Any, expected: Optional[int]) -> int:
+    """Copy src to dst; raise when fewer bytes came than Content-Length said (urllib does not raise on a cut-off body)."""
+    n = 0
+    while True:
+        chunk = src.read(1 << 20)
+        if not chunk:
+            break
+        dst.write(chunk)
+        n += len(chunk)
+    if expected is not None and n != expected:
+        raise OSError(f"download cut off: {n} of {expected} bytes")
+    return n
+
+
 def _http_fetch(url: str, dest: str) -> None:
     from ..common import brake  # noqa: F401 – import patches http.client with the shared brake
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as f:
-        shutil.copyfileobj(r, f, 1 << 20)
+        length = (r.headers.get("Content-Length") or "").strip()
+        _copy_checked(r, f, int(length) if length.isdigit() else None)
 
 
-def _extract_csvs(zip_path: str, folder: str, prefix: str) -> List[str]:
-    """Write the zip's CSV members as <prefix>-<basename>, skipping macOS resource forks. Member paths are ignored."""
-    out = []
-    with zipfile.ZipFile(zip_path) as z:
-        for info in z.infolist():
-            name = os.path.basename(info.filename.replace("\\", "/"))
-            if info.is_dir() or not name.lower().endswith(".csv") or name.startswith("._") \
-                    or "__MACOSX" in info.filename:
-                continue
-            dest = os.path.join(folder, f"{prefix}-{name}")
-            with z.open(info) as src, open(dest + ".part", "wb") as f:
-                shutil.copyfileobj(src, f, 1 << 20)
-            os.replace(dest + ".part", dest)
-            out.append(dest)
-    return out
+def _name_columns(header: List[str]) -> List[int]:
+    return [i for i, h in enumerate(header) if h.strip() in ("nom", "nom_autre", "fiche_nom")
+            or h.strip().endswith((".nom", ".nom_autre"))]
+
+
+def _has_name_column(path: str) -> bool:
+    csv.field_size_limit(2 ** 31 - 1)
+    with open(path, encoding="utf-8-sig", errors="replace", newline="") as fh:
+        try:
+            header = next(csv.reader(fh, delimiter=";"), None)
+        except csv.Error:
+            return False
+    return bool(header and _name_columns(header))
+
+
+@contextlib.contextmanager
+def _base_lock(folder: str) -> Iterator[None]:
+    """Exclusive lock on one base's folder, held for the whole fetch so two sessions never download it twice.
+
+    Not brake._FileLock: that one also holds a process-wide thread lock that the brake itself takes during the
+    download, which would deadlock.
+    """
+    with open(os.path.join(folder, ".lock"), "a+b") as f:
+        if os.name == "nt":
+            import msvcrt
+            while True:
+                try:
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    pass
+            try:
+                yield
+            finally:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
+def _not_a_base(url: str, why: str) -> ValueError:
+    return ValueError(f"{url} is not a Mémoire des hommes name database ({why}); nothing was kept. The download may "
+                      "have been cut off, or the link may have moved: check the download page and BASES in fr/mdh.py")
+
+
+def _stage(payload: str, staging: str, n: int, url: str) -> List[str]:
+    """Check the payload and put its CSV files in `staging` under their final names.
+
+    A zip's CSV members become <n>-<member index>-<basename> (member paths are ignored, macOS resource forks skipped);
+    a bare CSV becomes <n>.csv. Every CSV must have a name column.
+    """
+    os.makedirs(staging)
+    staged = []
+    if zipfile.is_zipfile(payload):
+        try:
+            with zipfile.ZipFile(payload) as z:
+                for i, info in enumerate(z.infolist()):
+                    name = os.path.basename(info.filename.replace("\\", "/"))
+                    if info.is_dir() or not name.lower().endswith(".csv") or name.startswith("._") \
+                            or "__MACOSX" in info.filename:
+                        continue
+                    dest = os.path.join(staging, f"{n}-{i}-{name}")
+                    with z.open(info) as src, open(dest, "wb") as f:
+                        shutil.copyfileobj(src, f, 1 << 20)
+                    staged.append(dest)
+        except (zipfile.BadZipFile, OSError, EOFError) as exc:
+            raise _not_a_base(url, f"damaged zip: {exc}")
+        if not staged:
+            raise _not_a_base(url, "zip without CSV files")
+    else:
+        dest = os.path.join(staging, f"{n}.csv")
+        os.replace(payload, dest)
+        staged.append(dest)
+    bad = [os.path.basename(p) for p in staged if not _has_name_column(p)]
+    if bad:
+        raise _not_a_base(url, "no nom column in " + ", ".join(bad))
+    return staged
 
 
 def fetch_bases(
@@ -131,10 +219,15 @@ def fetch_bases(
     keys: Optional[Sequence[str]] = None,
     *,
     bases: Optional[Dict[str, Tuple[str, List[str]]]] = None,
-    fetch: Callable[[str, str], None] = _http_fetch,
+    fetch: Optional[Callable[[str, str], None]] = None,
 ) -> List[Dict[str, Any]]:
-    """Download each link of each base once into <cache_dir>/<key>/; a link already on disk is skipped."""
+    """Download each link of each base once into <cache_dir>/<key>/; a link already on disk is skipped.
+
+    A link counts as on disk only after its payload was checked (a zip or a CSV with a name column) and its CSV files
+    were moved in; then its `.<n>.done` marker is written. A failed link raises and leaves no file behind.
+    """
     bases = BASES if bases is None else bases
+    fetch = fetch or _http_fetch
     keys = list(keys or bases)
     unknown = [k for k in keys if k not in bases]
     if unknown:
@@ -144,23 +237,32 @@ def fetch_bases(
         folder = os.path.join(cache_dir, key)
         os.makedirs(folder, exist_ok=True)
         done = 0
-        for n, url in enumerate(bases[key][1], 1):
-            marker = os.path.join(folder, f".{n}.done")
-            if os.path.isfile(marker):
-                continue
-            tmp = os.path.join(folder, f".{n}.part.{os.getpid()}")
-            try:
-                fetch(url, tmp)
-                if zipfile.is_zipfile(tmp):
-                    _extract_csvs(tmp, folder, str(n))
-                else:
-                    os.replace(tmp, os.path.join(folder, f"{n}.csv"))
-            finally:
-                if os.path.exists(tmp):
-                    os.remove(tmp)
-            with open(marker, "w", encoding="utf-8", newline="\n") as f:
-                f.write(f"{url}\n{dt.date.today().isoformat()}\n")
-            done += 1
+        with _base_lock(folder):
+            for entry in os.listdir(folder):   # leftovers of a run that was killed; nobody else holds the lock
+                if entry.startswith(".") and (".part." in entry or ".staging." in entry):
+                    path = os.path.join(folder, entry)
+                    shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+            for n, url in enumerate(bases[key][1], 1):
+                marker = os.path.join(folder, f".{n}.done")
+                if os.path.isfile(marker):
+                    continue
+                tmp = os.path.join(folder, f".{n}.part.{os.getpid()}")
+                staging = os.path.join(folder, f".{n}.staging.{os.getpid()}")
+                try:
+                    fetch(url, tmp)
+                    staged = _stage(tmp, staging, n, url)
+                    for old in os.listdir(folder):   # files of an earlier, unfinished try of this link
+                        if old == f"{n}.csv" or old.startswith(f"{n}-"):
+                            os.remove(os.path.join(folder, old))
+                    for path in staged:
+                        os.replace(path, os.path.join(folder, os.path.basename(path)))
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
+                    shutil.rmtree(staging, ignore_errors=True)
+                with open(marker, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(f"{url}\n{dt.date.today().isoformat()}\n")
+                done += 1
         report.append({"key": key, "title": bases[key][0], "downloaded": done, "folder": folder})
     return report
 
@@ -204,11 +306,11 @@ def _rows(path: str) -> Iterator[Tuple[Dict[str, str], List[str]]]:
         if not header:
             return
         idx = {h.strip(): i for i, h in enumerate(header)}
-        name_cols = [i for h, i in idx.items() if h in ("nom", "nom_autre") or h.endswith((".nom", ".nom_autre"))]
+        name_cols = _name_columns(header)
         if not name_cols:
             return
-        flat = "nom" in idx
-        cols = _FLAT if flat else _BLOC
+        flat = "nom" in idx or "fiche_nom" in idx
+        cols = _FLAT if "nom" in idx else _FICHE if flat else _BLOC
         for row in rd:
             names = [n for n in (normalize_name(row[i]) for i in name_cols if i < len(row)) if n]
             if not names:
@@ -261,25 +363,36 @@ def search(
     """
     wanted = sorted({normalize_name(s) for s in surnames} - {""})
     place_w = _words(place)
-    searched = [k for k in cached_bases(cache_dir) if not bases or k in bases]
-    incomplete = [k for k in _base_folders(cache_dir) if k not in searched and (not bases or k in bases)
+    finished = [k for k in cached_bases(cache_dir) if not bases or k in bases]
+    incomplete = [k for k in _base_folders(cache_dir) if k not in finished and (not bases or k in bases)
                   and not _complete(cache_dir, k)]
+    # a CSV without a name column can't be searched, so its base must not be claimed as covered
+    unreadable = [k for k in finished
+                  if not all(_has_name_column(p) for p in _csv_files(os.path.join(cache_dir, k)))]
+    searched = [k for k in finished if k not in unreadable]
     hits: List[Dict[str, str]] = []
-    if wanted:
-        wanted_set = set(wanted)
-        for key in searched:
-            for path in _csv_files(os.path.join(cache_dir, key)):
-                for rec, names in _rows(path):
-                    if not wanted_set.intersection(names):
-                        continue
-                    if place_w and not _has_words(rec["birth_place"], place_w) \
-                            and not _has_words(rec["birth_dept"], place_w):
-                        continue
-                    year = int(rec["birth_year"]) if rec["birth_year"] else None
-                    if year is not None and ((born_from is not None and year < born_from)
-                                             or (born_to is not None and year > born_to)):
-                        continue
-                    hits.append(dict({f: "" for f in FIELDS}, **rec, base=key))
+    if not wanted:
+        return {"surnames": [], "searched": [], "incomplete": incomplete, "unreadable": unreadable, "hits": [],
+                "coverage": []}
+    wanted_set = set(wanted)
+    seen: set = set()
+    for key in searched:
+        for path in _csv_files(os.path.join(cache_dir, key)):
+            for rec, names in _rows(path):
+                if not wanted_set.intersection(names):
+                    continue
+                if place_w and not _has_words(rec["birth_place"], place_w) \
+                        and not _has_words(rec["birth_dept"], place_w):
+                    continue
+                year = int(rec["birth_year"]) if rec["birth_year"] else None
+                if year is not None and ((born_from is not None and year < born_from)
+                                         or (born_to is not None and year > born_to)):
+                    continue
+                hit = dict({f: "" for f in FIELDS}, **rec, base=key)
+                row_key = tuple(hit[f] for f in FIELDS)
+                if row_key not in seen:   # the annotation files repeat a person once per annotation
+                    seen.add(row_key)
+                    hits.append(hit)
     note = "offline search of the downloaded CSV for " + ", ".join(wanted)
     if place:
         note += f"; born in {place}"
@@ -290,7 +403,8 @@ def search(
         n = sum(1 for h in hits if h["base"] == key)
         coverage.append({"repository": REPOSITORY, "collection": BASES.get(key, (key, []))[0], "checked": "index",
                          "access": "script", "url": PAGE_URL, "note": f"{note}; {n} hit(s)"})
-    return {"surnames": wanted, "searched": searched, "incomplete": incomplete, "hits": hits, "coverage": coverage}
+    return {"surnames": wanted, "searched": searched, "incomplete": incomplete, "unreadable": unreadable, "hits": hits,
+            "coverage": coverage}
 
 
 def family_surnames(db_path: str) -> List[str]:
@@ -314,6 +428,8 @@ def format_search(res: Dict[str, Any]) -> str:
     lines = ["\t".join(FIELDS)]
     lines += ["\t".join(h.get(f, "").replace("\t", " ") for f in FIELDS) for h in res["hits"]]
     lines.append(f"# {len(res['hits'])} hit(s) for {len(res['surnames'])} surname(s) in {len(res['searched'])} base(s)")
+    if res.get("unreadable"):
+        lines.append(f"# not searched, a CSV has no name column (delete the folder and fetch again): {', '.join(res['unreadable'])}")
     if res.get("incomplete"):
         lines.append(f"# not searched, download unfinished (rerun `fr mdh fetch`): {', '.join(res['incomplete'])}")
     if res["coverage"]:

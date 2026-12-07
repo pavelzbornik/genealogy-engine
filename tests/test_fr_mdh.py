@@ -90,6 +90,17 @@ def test_search_reads_both_header_formats(cache):
     assert res["searched"] == ["militaires-39-45", "mpf-14-18"]
 
 
+def test_annotation_files_with_fiche_nom_header_are_searched(cache):
+    # mpf-14-18 ships "annotation" CSVs with a third header format (fiche_nom;fiche_prenom;...)
+    _write(cache / "mpf-14-18" / "3-0-annotation_x.csv",
+           "fiche_nom;fiche_prenom;naissance_jour_mois_annee;id_naissance_lieu_intitule;lien_ark_fiche;classe",
+           ["EXEMPLAR;Victor;1880-01-18;Villeneuve-sur-Test;ark:/2/y;1900",
+            "EXEMPLAR;Victor;1880-01-18;Villeneuve-sur-Test;ark:/2/y;1900"])   # annotation rows repeat a person
+    hits = [h for h in mdh.search(str(cache), ["exemplar"])["hits"] if h["given"] == "Victor"]
+    assert len(hits) == 1 and hits[0]["birth_year"] == "1880" and hits[0]["link"] == "ark:/2/y"
+    assert hits[0]["class"] == "1900"
+
+
 def test_empty_normalized_names_never_match_every_row(cache):
     assert mdh.search(str(cache), ["", " - ", "'"])["hits"] == []
     assert mdh.search(str(cache), ["", "OTHER"])["hits"][0]["given"] == "Anne"
@@ -145,7 +156,7 @@ def test_fetch_extracts_zip_csvs_once_and_keeps_bare_csv(tmp_path):
     calls = []
     payloads = {
         "https://a.example/1": _zip({"base/A.csv": FLAT_HEADER + "\n", "__MACOSX/base/._A.csv": "junk",
-                                     "base/._B.csv": "junk", "../../evil.csv": "x", "base/readme.txt": "x"}),
+                                     "base/._B.csv": "junk", "../../evil.csv": FLAT_HEADER + "\n", "base/readme.txt": "x"}),
         "https://a.example/2": (FLAT_HEADER + "\n").encode(),
     }
 
@@ -156,10 +167,82 @@ def test_fetch_extracts_zip_csvs_once_and_keeps_bare_csv(tmp_path):
     bases = {"demo": ("Demo base", ["https://a.example/1", "https://a.example/2"])}
     res = mdh.fetch_bases(str(tmp_path), ["demo"], bases=bases, fetch=fetch)
     files = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file() and not p.name.startswith("."))
-    assert files == ["demo/1-A.csv", "demo/1-evil.csv", "demo/2.csv"]
+    assert files == ["demo/1-0-A.csv", "demo/1-3-evil.csv", "demo/2.csv"]
     assert res[0]["key"] == "demo" and res[0]["downloaded"] == 2
     mdh.fetch_bases(str(tmp_path), ["demo"], bases=bases, fetch=fetch)
     assert calls == ["https://a.example/1", "https://a.example/2"]   # cached: nothing fetched again
+
+
+def test_fetch_keeps_zip_members_that_share_a_name(tmp_path):
+    payload = _zip({"1914/liste.csv": FLAT_HEADER + "\nA;x\n", "1915/liste.csv": FLAT_HEADER + "\nB;y\n"})
+    mdh.fetch_bases(str(tmp_path), ["demo"], bases={"demo": ("Demo", ["u"])},
+                    fetch=lambda u, d: Path(d).write_bytes(payload))
+    assert sorted(p.name for p in (tmp_path / "demo").glob("*.csv")) == ["1-0-liste.csv", "1-1-liste.csv"]
+
+
+@pytest.mark.parametrize("payload", [
+    b"PK\x03\x04truncated zip",                         # cut off before the central directory
+    b"<!DOCTYPE html><html>maintenance</html>",           # an error page served with status 200
+    _zip({"x/readme.txt": "no csv"}),                      # a zip without CSV
+    _zip({"x/a.csv": "foo;bar\n1;2\n"}),                  # a CSV without a name column
+])
+def test_fetch_refuses_a_payload_that_is_not_a_name_database(tmp_path, payload):
+    with pytest.raises(ValueError, match="not a Mémoire des hommes"):
+        mdh.fetch_bases(str(tmp_path), ["demo"], bases={"demo": ("Demo", ["u"])},
+                        fetch=lambda u, d: Path(d).write_bytes(payload))
+    assert not list((tmp_path / "demo").glob(".*done")) and not list((tmp_path / "demo").glob("*.csv"))
+    assert not list((tmp_path / "demo").glob(".*part*"))
+
+
+def test_copy_checks_content_length():
+    out = io.BytesIO()
+    assert mdh._copy_checked(io.BytesIO(b"abcd"), out, 4) == 4
+    with pytest.raises(OSError, match="3 of 10"):
+        mdh._copy_checked(io.BytesIO(b"abc"), io.BytesIO(), 10)
+    assert mdh._copy_checked(io.BytesIO(b"abc"), io.BytesIO(), None) == 3
+
+
+def test_fetch_removes_stale_part_files(tmp_path):
+    folder = tmp_path / "demo"
+    folder.mkdir()
+    (folder / ".1.part.99999").write_bytes(b"old")
+    mdh.fetch_bases(str(tmp_path), ["demo"], bases={"demo": ("Demo", ["u"])},
+                    fetch=lambda u, d: Path(d).write_bytes((FLAT_HEADER + "\n").encode()))
+    assert not (folder / ".1.part.99999").exists()
+
+
+def test_unreadable_csv_in_a_finished_base_is_not_claimed_as_searched(cache):
+    (cache / "militaires-39-45" / "2.csv").write_text("foo;bar\n", encoding="utf-8")
+    res = mdh.search(str(cache), ["exemplar"])
+    assert res["searched"] == ["mpf-14-18"] and res["unreadable"] == ["militaires-39-45"]
+    assert [c["collection"] for c in res["coverage"]] == [mdh.BASES["mpf-14-18"][0]]
+
+
+def test_no_usable_surname_gives_no_coverage(cache):
+    res = mdh.search(str(cache), ["-", ""])
+    assert res["hits"] == [] and res["coverage"] == []
+
+
+def test_cli_refuses_empty_surnames_unknown_base_and_reversed_years(cache, capsys):
+    from engine.__main__ import main
+    assert main(["fr", "mdh", "search", "--surname", "-", "--cache", str(cache)]) == 2
+    assert "surname" in capsys.readouterr().err
+    assert main(["fr", "mdh", "search", "--surname", "x", "--base", "mpf-1418", "--cache", str(cache)]) == 2
+    assert "mpf-1418" in capsys.readouterr().err
+    assert main(["fr", "mdh", "search", "--surname", "x", "--born-from", "1900", "--born-to", "1890",
+                 "--cache", str(cache)]) == 2
+
+
+def test_cli_fetch_reports_network_error(tmp_path, monkeypatch, capsys):
+    import urllib.error
+    from engine.__main__ import main
+
+    def fail(url, dest):
+        raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr(mdh, "_http_fetch", fail)
+    assert main(["fr", "mdh", "fetch", "mont-valerien", "--cache", str(tmp_path)]) == 1
+    assert "404" in capsys.readouterr().err
 
 
 def test_fetch_rejects_unknown_base(tmp_path):
@@ -202,8 +285,9 @@ def test_cli_search_without_cache_says_to_fetch(tmp_path, capsys):
     assert "fr mdh fetch" in capsys.readouterr().err
 
 
-def test_cli_list_shows_catalog(capsys):
+def test_cli_list_shows_catalog(cache, capsys):
     from engine.__main__ import main
-    assert main(["fr", "mdh", "list"]) == 0
+    assert main(["fr", "mdh", "list", "--cache", str(cache)]) == 0
     out = capsys.readouterr().out
-    assert "mpf-14-18" in out and "Morts pour la France de la Première Guerre mondiale" in out
+    assert "Morts pour la France de la Première Guerre mondiale" in out
+    assert "mpf-14-18\tcached" in out and "fafl\t-" in out
