@@ -8,13 +8,13 @@
             "mesicu": "month", "tyden": "week", "tydny": "week", "tydnu": "week", "den": "day", "dni": "day", "dnu": "day"},
   "occupations": [
     "sedlak", "chalupnik", "domkar", "podruh", "nadenik", "tkadlec", "svec", "krejci", "kovar", "mlynar",
-    "hostinsky", "obchodnik", "sluzebn", "sluzk", "sluha", "pacholek", "devecka", "vymenkar", "rolnik", "zednik",
-    "tesar", "truhlar", "reznik", "pekar", "vozak", "vozka", "hajny", "myslivec", "ucitel", "statkar", "kramar",
-    "hospodar", "delnik", "baba", "porodn", "pastyr", "ovcak", "kocar", "kolar", "bednar", "hrncir", "sklar",
-    "sladek", "sladovnik", "pivovarnik", "lazebnik", "ranhojic", "lekar", "kupec", "mestan", "soused",
+    "hostinsky", "obchodnik", "sluzebna", "sluzka", "sluha", "pacholek", "devecka", "vymenkar", "rolnik", "zednik",
+    "tesar", "truhlar", "reznik", "pekar", "vozak", "hajny", "myslivec", "ucitel", "statkar", "kramar",
+    "hospodar", "delnik", "pastyr", "ovcak", "kocar", "kolar", "bednar", "hrncir", "sklar",
+    "sladek", "sladovnik", "pivovarnik", "lazebnik", "ranhojic", "lekar", "kupec", "mestan",
     "pulsedlnik", "ctvrtlanik", "zahradnik", "familiant", "pocestny", "vojak", "cetnik", "strazmistr",
-    "zeleznicar", "strojvedouci", "dozorce", "uredn", "panskyho", "porybny", "safar", "drabant",
-    "rychtar", "starosta", "konsel", "mlynarsky", "mlynarska", "uhlir", "dratenik", "podomni", "kominik"
+    "zeleznicar", "strojvedouci", "dozorce", "urednik", "porybny", "safar", "drabant",
+    "rychtar", "starosta", "konsel", "uhlir", "dratenik", "podomni", "kominik"
   ],
   "endings": [["acka", "ak"], ["acky", "ak"], ["aci", "ak"], ["nice", "nik"], ["nici", "nik"], ["kyne", ""],
               ["ka", ""], ["ky", ""], ["em", ""], ["ovi", ""], ["ou", ""], ["a", ""], ["e", ""], ["i", ""],

@@ -8,12 +8,12 @@
             "settimane": "week"},
   "occupations": [
     "contadino", "bracciante", "possidente", "agricoltore", "colono", "mezzadro", "fittavolo", "massaro",
-    "pastore", "muratore", "falegname", "fabbro", "calzolaio", "sarto", "mugnaio", "oste", "negoziante",
+    "pastore", "muratore", "falegname", "fabbro", "calzolaio", "sarto", "mugnaio", "negoziante",
     "commerciante", "domestico", "serva", "filatrice", "tessitore", "cuoco", "giornaliero", "bottaio",
     "carrettiere", "macellaio", "panettiere", "fornaio", "medico", "notaio", "maestro", "villico", "lavorante",
     "campagnolo", "ortolano", "mulattiere", "vetturale", "barbiere", "speziale", "farmacista", "chirurgo",
     "soldato", "militare", "carabiniere", "guardia", "boscaiolo", "minatore", "scalpellino", "fattore",
-    "casalinga", "filandiera", "tessitrice", "cucitrice", "sarta", "levatrice", "ostetrica", "mercante"
+    "casalinga", "filandiera", "tessitrice", "cucitrice", "sarta", "mercante"
   ],
   "endings": [["trice", "tor"], ["trici", "tor"], ["tore", "tor"], ["tori", "tor"], ["iere", "ier"], ["ieri", "ier"],
               ["a", ""], ["e", ""], ["i", ""], ["o", ""]],

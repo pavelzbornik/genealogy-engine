@@ -13,10 +13,10 @@
     "militaire", "gendarme", "huissier", "greffier", "ouvrier", "commis", "employe", "facteur", "colporteur",
     "jardinier", "sabotier", "tonnelier", "tuilier", "chapelier", "patissier", "epicier", "mercier", "chaudronnier",
     "serrurier", "platrier", "carrier", "bucheron", "charbonnier", "papetier", "peigneur", "cardeur", "drapier",
-    "bourgeois", "avocat", "procureur", "chatelain", "pharmacien", "apothicaire", "horloger", "cocher",
-    "postillon", "garde", "pretre", "regent", "magister", "batelier", "pecheur", "mineur", "teinturier",
+    "bourgeois", "avocat", "chatelain", "pharmacien", "apothicaire", "horloger", "cocher",
+    "postillon", "regent", "magister", "batelier", "pecheur", "teinturier",
     "blanchisseur", "repasseur", "brodeur", "gantier", "taillandier", "cloutier", "scieur", "fondeur", "verrier",
-    "potier", "manouvrier", "valet", "laquais", "nourrice", "sacristain", "marguillier", "chantre"
+    "potier", "manouvrier", "grenadier", "caporal", "sergent", "fusilier", "dragon", "cavalier", "canonnier", "chasseur", "voltigeur", "tambour", "valet", "laquais", "nourrice", "sacristain", "marguillier", "chantre"
   ],
   "endings": [["trices", "teur"], ["trice", "teur"], ["euses", "eur"], ["euse", "eur"], ["ieres", "ier"], ["iere", "ier"],
               ["eres", "er"], ["ere", "er"], ["ennes", "en"], ["enne", "en"], ["es", ""], ["e", ""], ["s", ""], ["x", ""]],
@@ -38,14 +38,14 @@
     "certifions", "certificat", "publication", "publications", "bans", "dispense", "enfin", "ainsi", "lui", "leur",
     "leurs", "en", "par", "pour", "sans", "avec", "qui", "que", "dont", "tous", "toutes", "item", "idem", "fait",
     "faite", "illisible", "signe", "ont", "a", "au", "aux", "mairie", "prefecture", "tribunal", "juge", "monseigneur",
-    "monsr", "mgr", "jesus", "christ", "vierge", "toussaint", "noel", "paques", "pentecote", "careme"
+    "monsr", "mgr", "jesus", "christ", "vierge", "comparu", "comparus", "comparue", "decede", "decedee", "benediction", "vue", "renvoi", "renvois", "loi", "approuve", "rature", "nul", "nuls", "mots", "baptizee", "baptise", "baptisee", "requis", "enquis", "illegitime", "legitime", "isere", "ain", "rhone", "loire", "savoie", "drome", "ardeche", "alpes", "basses-alpes", "hautes-alpes", "dauphine", "bresse", "bugey", "lyonnais", "forez", "beaujolais", "provence", "france", "capitaine", "nuptiale", "saintete", "pape", "premier", "premiere", "second", "seconde", "deuxieme", "troisieme", "quatrieme", "cinquieme", "sixieme", "septieme", "huitieme", "neuvieme", "dixieme", "toussaint", "noel", "paques", "pentecote", "careme"
   ],
   "place_before": ["\\ba", "\\bau", "\\baux", "\\ben", "\\bdans", "\\bparoisse\\s+(?:de|d')", "\\bcommune\\s+(?:de|d')",
                    "\\bhameau\\s+(?:de|d'|du)", "\\bcanton\\s+(?:de|d'|du)", "\\bdepartement\\s+(?:de|d'|du)",
                    "\\bdiocese\\s+(?:de|d')", "\\blieu\\s+(?:de|d'|du|dit)", "\\bville\\s+(?:de|d')",
                    "\\bmandement\\s+(?:de|d')", "\\barrondissement\\s+(?:de|d')", "\\bnatif\\s+(?:de|d')",
                    "\\bnative\\s+(?:de|d')", "\\boriginaire\\s+(?:de|d')", "\\bhabitants?\\s+(?:de|d'|du)",
-                   "\\bdomicilie(?:e|s|es)?\\s+(?:a|au|aux|en)"],
+                   "\\bdomicilie(?:e|s|es)?\\s+(?:a|au|aux|en)", "\\b(?:departement|canton|commune|paroisse|hameau|diocese|mandement|arrondissement|rue|place|quartier|domaine|faubourg|cure|vicaire|notaire|chanoine)\\s+(?:de\\s+la|de\\s+l'|des|du|de|d')"],
   "role_cues": {
     "midwife": ["\\bsage[- ]femme\\b", "\\baccoucheuse\\b"]
   }

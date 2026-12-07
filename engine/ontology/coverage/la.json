@@ -9,8 +9,8 @@
   "occupations": [
     "agricola", "colonus", "rusticus", "inquilinus", "hortulanus", "faber", "molitor", "sutor", "sartor", "textor",
     "lanio", "pistor", "caupo", "mercator", "famulus", "ancilla", "opifex", "ludimagister", "ludirector",
-    "aedituus", "molinarius", "carpentarius", "figulus", "nauta", "miles", "chirurgus", "notarius", "laborator",
-    "operarius", "vinitor", "pastor", "subulcus", "bubulcus", "civis", "incola", "praedialista", "casarius",
+    "aedituus", "molinarius", "carpentarius", "figulus", "nauta", "chirurgus", "notarius", "laborator",
+    "operarius", "vinitor", "subulcus", "bubulcus", "praedialista", "casarius",
     "pellio", "doliarius", "cerdo", "lapicida", "murarius", "venator", "mercenarius", "auriga"
   ],
   "endings": [["orum", ""], ["arum", ""], ["ibus", ""], ["ri", "er"], ["us", ""], ["um", ""], ["ae", ""], ["am", ""],
@@ -25,7 +25,7 @@
     "vidua", "viduus", "defunctus", "defuncta", "quondam", "item", "idem", "eadem", "eodem", "anno", "cur", "loc",
     "baptizans", "baptizavit", "tribus", "promulg", "promulgationibus", "cooperator", "vicarius", "capellanus",
     "sacerdos", "presbyter", "parochi", "nomen", "infans", "obstetrix", "et", "in", "ex", "de", "cum", "ad",
-    "per", "pro", "sub", "rev", "reverendus", "adm", "perillustris", "generosus", "nobilis", "spectabilis"
+    "per", "pro", "sub", "mors", "obitus", "matrimonium", "baptismus", "baptisma", "sepultura", "nativitas", "copulatio", "sponsalia", "rev", "reverendus", "adm", "perillustris", "generosus", "nobilis", "spectabilis"
   ],
   "place_before": ["\\bin", "\\bex", "\\bloco", "\\bpago", "\\bparochiae", "\\boppido", "\\bvilla"],
   "role_cues": {

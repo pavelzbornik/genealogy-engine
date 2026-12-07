@@ -112,8 +112,17 @@ def parse_number(text: str) -> Optional[int]:
 def parse_age(text: str, units: Dict[str, str]) -> Optional[Tuple[int, str]]:
     """The first (number, unit) of an age such as "81 ans 10 mois" or "environ 70"; the unit is the word
     right after the number looked up in `units` (folded word -> year, month, week or day), year by default."""
+    ages = parse_ages(text, units)
+    return ages[0] if ages else None
+
+
+def parse_ages(text: str, units: Dict[str, str]) -> List[Tuple[int, str]]:
+    """Every (number, unit) pair in an age: "20 a 3 měsíce" gives (20, year) and (3, month)."""
     words = _words(_fold(text))
-    for start, word in enumerate(words):
+    ages: List[Tuple[int, str]] = []
+    start = 0
+    while start < len(words):
+        word = words[start]
         if word.isdigit():
             end = start + 1
         elif word not in _JOINERS and _segment(word):
@@ -127,10 +136,13 @@ def parse_age(text: str, units: Dict[str, str]) -> Optional[Tuple[int, str]]:
                 else:
                     break
         else:
+            start += 1
             continue
         value = parse_number(" ".join(words[start:end]))
         if value is None:
+            start += 1
             continue
         unit = units.get(words[end], "year") if end < len(words) else "year"
-        return value, unit
-    return None
+        ages.append((value, unit))
+        start = end
+    return ages

@@ -81,3 +81,11 @@ def test_occupations_and_formula_words():
     assert "cultivateur" in stems and "agricola" in stems and "sedlak" not in stems
     assert "lequel" in ont.formula_words() and "baptizavi" in ont.formula_words()
     assert ont.place_before()
+
+
+def test_every_occupation_stem_can_match():
+    from engine.core.extraction_coverage import _normalize
+
+    short = [stem for stem, endings in load_ontology(["fr", "cz", "it"]).occupations()
+             if len(_normalize(stem, tuple(endings))) < 4]
+    assert short == []
