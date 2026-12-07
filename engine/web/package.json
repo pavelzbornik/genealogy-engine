@@ -12,11 +12,14 @@
     "start:ssr": "node ./dist/server/entry.mjs",
     "build:static": "node scripts/build-static.mjs",
     "smoke:ssr": "node scripts/smoke-ssr.mjs",
-    "test": "node --test scripts/db.test.mjs scripts/gate.test.mjs"
+    "test": "node --test scripts/db.test.mjs scripts/gate.test.mjs scripts/pagefind.test.mjs"
   },
   "dependencies": {
     "@astrojs/node": "^11.1.15",
     "astro": "^7.4.12",
     "leaflet": "^1.9.4"
+  },
+  "devDependencies": {
+    "pagefind": "1.6.0"
   }
 }

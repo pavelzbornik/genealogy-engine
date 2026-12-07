@@ -6,6 +6,7 @@ import { EXACT_ROUTE_REWRITES, PREFIX_ROUTE_REWRITES } from '../src/i18n/routes.
 import { isUnmigratedWorkspace, privateRecordIds } from '../src/lib/db.ts';
 import { copyMediaTree } from '../src/lib/media.ts';
 import { gateProblem, writeGate } from './gate.mjs';
+import { indexSearch, pagefindProblem } from './pagefind.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webDir = path.resolve(__dirname, '..');
@@ -17,8 +18,9 @@ const candidateRoots = [
 const repoRoot = candidateRoots.find((p) => fs.existsSync(path.join(p, 'project.json'))) || path.resolve(webDir, '..', '..');
 const outDir = path.resolve(webDir, process.env.GENEALOGY_STATIC_OUT || 'dist-static');
 
-// Fail before the long Astro build when a gated site has no invite (writeGate would throw afterwards).
-const problem = gateProblem(repoRoot);
+// Fail before the long Astro build when a gated site has no invite (writeGate would throw afterwards) or the search
+// page has no Pagefind to index it.
+const problem = gateProblem(repoRoot) || pagefindProblem({ webDir, repoRoot });
 if (problem) {
   console.error(`[build-static] ${problem}`);
   process.exit(1);
@@ -62,20 +64,12 @@ console.log(
   `[build-static] Media synced: img (+${imgStats.copied}, ${imgStats.skipped} unchanged, ${imgStats.removed} private removed), sources (+${srcStats.copied}, ${srcStats.skipped} unchanged, ${srcStats.removed} private removed), ${hiddenIds.size} private records left out`,
 );
 
-// Optional Pagefind indexing (uses local binary if present, no surprise network download)
-const pagefindCandidates = [
-  path.join(webDir, 'node_modules', '.bin', process.platform === 'win32' ? 'pagefind.cmd' : 'pagefind'),
-  path.join(repoRoot, 'web', 'node_modules', '.bin', process.platform === 'win32' ? 'pagefind.cmd' : 'pagefind'),
-];
-const pagefindBin = pagefindCandidates.find((p) => fs.existsSync(p));
-if (pagefindBin) {
-  console.log(`[build-static] Running Pagefind index -> ${path.join(outDir, 'pagefind')}`);
-  const pf = spawnSync(pagefindBin, ['--site', outDir], { cwd: webDir, stdio: 'inherit' });
-  if (pf.status !== 0) {
-    console.warn(`[build-static] Pagefind exited with ${pf.status}`);
-  }
-} else {
-  console.log('[build-static] Pagefind binary not found locally (skipping search index; install pagefind or build from web/node_modules).');
+// Pagefind search index for the static /search page (scripts/pagefind.mjs).
+try {
+  indexSearch({ webDir, repoRoot, outDir });
+} catch (err) {
+  console.error(`[build-static] ${err.message}`);
+  process.exit(1);
 }
 
 // Write Netlify _redirects (HTTP 200 internal rewrites for localized cs/fr routes -> built English files)
