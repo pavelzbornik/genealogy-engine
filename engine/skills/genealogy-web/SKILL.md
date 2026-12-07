@@ -28,7 +28,8 @@ The unified Astro web reads directly from `work/engine.sqlite` (`pracovni/engine
   ```bash
   cd engine/web && npm run build:static
   ```
-  This generates all static HTML routes, syncs `crops/` and `sources/` (or the older `vyrezy/` and `zdroje/`), builds the Pagefind search index (if installed), and writes the Netlify Edge invite gate when `project.json` → `site.auth_mode` is `"netlify-invites"`.
+  This generates all static HTML routes, syncs `crops/` and `sources/` (or the older `vyrezy/` and `zdroje/`), builds the Pagefind search index, and writes the Netlify Edge invite gate when `project.json` → `site.auth_mode` is `"netlify-invites"`.
+- Pagefind is a devDependency of `engine/web`, so run `npm ci` there first. The build stops before Astro starts when Pagefind is missing, and fails when indexing fails, so it never ships a `/search` page without its index.
 
 ### Invite links
 - A gated site opens only through a personal link `https://<site>/?k=<key>`. The gate swaps the key for an HttpOnly cookie (name from `site.invite_cookie`, default `family`) and serves `/login.html` with status 401 to everyone else.
