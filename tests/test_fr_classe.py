@@ -20,9 +20,9 @@ def test_class_is_birth_year_plus_twenty_in_france():
     assert "1931" in res["series"][0] and "département" in res["series"][0]
 
 
-def test_italy_points_to_district_of_birth():
+def test_italian_class_is_the_birth_year_and_points_to_district_of_birth():
     res = conscription_class(born=1890, country="it")
-    assert res["classes"] == [1910]
+    assert res["classes"] == [1890]   # classe di leva = birth year ("ragazzi del '99" were born in 1899)
     assert any("distretto militare" in s for s in res["series"])
     assert any("liste di leva" in s.lower() for s in res["series"])
 
@@ -38,8 +38,18 @@ def test_place_sets_country_and_departement():
                                                "admin_code": "69123"})
     assert res["place"]["departement"] == "69"
     assert any("69" in s for s in res["series"])
-    res = conscription_class(born=1900, place={"id": "pl_y", "name": "Paese", "country": "IT", "admin_code": None})
-    assert res["country"] == "it"
+    res = conscription_class(born=1900, place={"id": "pl_y", "name": "Paese", "country": "IT", "admin_code": "001272"})
+    assert res["country"] == "it" and res["place"]["departement"] is None   # ISTAT code, not INSEE
+
+
+def test_other_countries_are_refused():
+    with pytest.raises(ValueError, match="CZ"):
+        conscription_class(born=1880, place={"id": "pl_z", "name": "Vesnice", "country": "CZ", "admin_code": "555"})
+
+
+def test_two_birth_years_give_each_note_once():
+    res = conscription_class(age=20, on="1916-06-01")
+    assert len(res["notes"]) == len(set(res["notes"]))
 
 
 def test_departement_of_insee_codes():
@@ -49,11 +59,13 @@ def test_departement_of_insee_codes():
     assert departement_of("") is None and departement_of(None) is None
 
 
-def test_needs_a_birth_year_or_an_age():
+def test_needs_a_birth_year_or_an_age_but_not_both():
     with pytest.raises(ValueError):
         conscription_class()
     with pytest.raises(ValueError):
         conscription_class(age=30)
+    with pytest.raises(ValueError, match="not both"):
+        conscription_class(born=1911, age=30, on="1941-06-09")
 
 
 def test_cli_with_workspace_place(tmp_path, capsys):

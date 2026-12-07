@@ -83,13 +83,16 @@ def conscription_class(
     country: Optional[str] = None,
     place: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Conscription class (birth year + 20, in France and Italy) and the series to search for it.
+    """Conscription class and the series to search for it, in France or Italy.
 
-    Give the birth year, or an age stated on an ISO date; a stated age leaves two possible birth years, so two classes.
-    `place` is a workspace place (data/places.json entry): its country picks the rules and its INSEE code the
+    A French class is the birth year + 20; an Italian class (classe di leva) is the birth year itself. Give the birth
+    year, or an age stated on an ISO date; a stated age leaves two possible birth years, so two classes. `place` is a
+    workspace place (data/places.json entry): its country picks the rules and, in France, its INSEE code the
     département.
     """
     out: Dict[str, Any] = {}
+    if born is not None and (age is not None or on):
+        raise ValueError("give the birth year (--born) or a stated age (--age, --on), not both")
     if born is not None:
         years = [born]
     elif age is not None and on:
@@ -100,12 +103,14 @@ def conscription_class(
     else:
         raise ValueError("give the birth year (--born), or an age and the date it was stated (--age, --on)")
     country = (country or (place or {}).get("country") or "fr").lower()
-    classes = [y + 20 for y in years]
+    if country not in ("fr", "it"):
+        raise ValueError(f"no conscription rules for place country {country.upper()}; pass --country fr or it")
+    classes = [y + 20 for y in years] if country == "fr" else list(years)
     label = " or ".join(str(c) for c in classes)
     out.update({"country": country, "birth_years": years, "classes": classes})
     if place:
         out["place"] = {"id": place.get("id"), "name": place.get("name"), "admin_code": place.get("admin_code"),
-                        "departement": departement_of(place.get("admin_code"))}
+                        "departement": departement_of(place.get("admin_code")) if country == "fr" else None}
     if country == "it":
         where = f" covering {place['name']}" if place and place.get("name") else ""
         out["series"] = [
@@ -121,7 +126,7 @@ def conscription_class(
         "start with the alphabetical table of the class and recruiting bureau.",
         "Mémoire des hommes name databases for deaths in service (fr mdh search).",
     ]
-    out["notes"] = [n for y in years for n in military_class_year(y)["notes"]]
+    out["notes"] = list(dict.fromkeys(n for y in years for n in military_class_year(y)["notes"]))
     return out
 
 

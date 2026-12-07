@@ -297,7 +297,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fr_mil.add_argument("birth_year", type=int)
     p_fr_mil.add_argument("--given", default="")
     p_fr_mil.add_argument("--dept", default=None)
-    p_fr_cls = fr_sub.add_parser("classe", help="Conscription class (birth year + 20) and the series to search, for France or Italy")
+    p_fr_cls = fr_sub.add_parser("classe", help="Conscription class and the series to search, for France (birth year + 20) or Italy (birth year)")
     p_fr_cls.add_argument("--born", type=int, default=None, help="Birth year")
     p_fr_cls.add_argument("--age", type=int, default=None, help="Age stated in a record (needs --on)")
     p_fr_cls.add_argument("--on", default=None, help="ISO date the age was stated, e.g. 1911-06-09")
