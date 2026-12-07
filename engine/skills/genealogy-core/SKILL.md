@@ -85,7 +85,7 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
     {"op": "research event", "entry": "work/event.json"}
   ]}
   ```
-  The other ops are `person correct-event` (`person_id`, `event_id`, `changes`), `person add-evidence` (`person_id`, `event_id`, `entry`), `person remove-evidence` (`person_id`, `event_id`, `record_id`), `person add-participant` (`event_id`, `entry`), `person note` (`person_id`, `text`, optional `append`) and `registry upsert` (`kind`, `id`, `entry`). Paths are relative to the workspace root, and `bundle`, `entry` and `changes` take a path or an inline object. The report gives each step's status; when a step fails in the rehearsal, nothing is written. If a step still fails on the real run (another process changed the workspace in between), the steps before it stay written and the report names them; fix the cause and rerun only the remaining steps.
+  The other ops are `person correct-event` (`person_id`, `event_id`, `changes`), `person add-evidence` (`person_id`, `event_id`, `entry`), `person remove-evidence` (`person_id`, `event_id`, `record_id`), `person add-participant` (`event_id`, `entry`), `person note` (`person_id`, `text`, optional `append`), `person sex` (`person_id`, `sex`) and `registry upsert` (`kind`, `id`, `entry`). Paths are relative to the workspace root, and `bundle`, `entry` and `changes` take a path or an inline object. The report gives each step's status; when a step fails in the rehearsal, nothing is written. If a step still fails on the real run (another process changed the workspace in between), the steps before it stay written and the report names them; fix the cause and rerun only the remaining steps.
 - Change one existing event without re-applying its record bundle (a bundle replaces the whole record, and `record apply` refuses one that would erase the stored title, summary or transcription):
   ```bash
   python -I -X utf8 -m engine person correct-event <person_id> <event_id> work/changes.json
@@ -109,6 +109,7 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   python -I -X utf8 -m engine person note <person_id> --clear
   ```
   The output gives the new and the previous text. Put facts from records in events, not in notes; notes hold context and open questions.
+- Correct a person's recorded sex when a source was misread (a census column copied down, a first name read wrongly): `python -I -X utf8 -m engine person sex <person_id> M|F|U`. It refuses a value that contradicts the person's role as father or mother; fix that relationship first. `person merge` refuses two persons of different sex, so correct the wrong one before merging.
 - Merge duplicate persons safely:
   ```bash
   python -I -X utf8 -m engine person merge <keep_id> <drop_id> --reason "..."

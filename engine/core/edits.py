@@ -168,6 +168,33 @@ def set_person_note(root, person_id, text, append=False, db_path=None):
     return dict({"id": person_id, "notes": new, "previous": old}, **result)
 
 
+def set_person_sex(root, person_id, sex, db_path=None):
+    """Correct a person's recorded sex (M, F or U), for example after a census column was misread.
+
+    Refuses a value that contradicts the person's role as father or mother in a relationship."""
+    if sex not in ("M", "F", "U"):
+        raise ValueError("Sex must be M, F or U")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path = store.person_shard_path(person_id)
+        persons = read_json(path, {})
+        if person_id not in persons:
+            raise ValueError("Unknown person: " + person_id)
+        clash = {"M": "mother", "F": "father"}.get(sex)
+        if clash:
+            for rel_path in glob.glob(os.path.join(store.data_dir, "relationships", "*.json")):
+                for rel in read_json(rel_path, {}).values():
+                    if rel.get("from_person_id") == person_id and rel.get("role") == clash:
+                        raise ValueError(f"{person_id} is the {clash} in relationship {rel.get('id')}; "
+                                         f"fix that relationship before setting sex {sex}")
+        old = persons[person_id].get("sex") or "U"
+        if sex != old:
+            persons[person_id]["sex"] = sex
+            write_json_atomic(path, persons)
+        result = _sync_result(root, db_path)
+    return dict({"id": person_id, "sex": sex, "previous": old}, **result)
+
+
 def correct_person_event(root, person_id, event_id, changes, db_path=None):
     allowed = ("date", "place_id", "status", "conflict_note", "detail")
     if not isinstance(changes, dict) or not changes or set(changes) - set(allowed):
