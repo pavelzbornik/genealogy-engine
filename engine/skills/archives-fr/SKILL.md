@@ -122,6 +122,19 @@ python -I -X utf8 -m engine fr classe --born 1911 --place pl_lyon
 python -I -X utf8 -m engine fr classe --age 30 --on 1941-06-09 --country it
 ```
 
+### Registres matricules
+A man's *registre matricule* is filed under his class (birth year + 20) and the recruiting bureau of the département where he lived at 20, not where he was born. Find his number (*numéro matricule*) in the alphabetical *répertoire* of the class and bureau first, then open the register volume that holds that number. Mémoire des hommes's `registres-matricules` base (`fr mdh`) indexes some registers too.
+
+#### AD69 Rhône (série 1RP)
+The Archives du Rhône portal (archives.rhone.fr) answers scripts. Send every request through the brake (`python3 -I -X utf8 vendor/engine/cli.py brake curl ...`), which holds the site to 1 request per 3 s, and fetch only the views you need.
+1. The inventory PDF `https://archives.rhone.fr/media/e4429d7c-b3d8-4a56-a15c-94c0af9eee61.pdf` maps class, bureau (Lyon Nord, Lyon Sud, Lyon Central ...) and number range to the cote (for example `1RP3011`).
+2. The classification plan API lists the volumes in cote order: `https://archives.rhone.fr/api/classificationPlan/v1/children/<id>` with `Accept: application/json`. The répertoires are under `de2cbec9-55c7-4da3-8144-4fa41080b96b_45d937ef-d6cf-4749-9bc5-d6d980bdd201`, the registers under `0fc83133-7d4a-4076-9d70-ec30d8fe8069_45d937ef-d6cf-4749-9bc5-d6d980bdd201`. Each child carries an ark.
+3. `https://archives.rhone.fr/record/28729/<ark>/content` shows a volume's cote and dates; check the cote before you read.
+4. `https://archives.rhone.fr/visualizer/api?arkName=<ark>&start=<a>&end=<b>&group=0` returns the views from index `a` to `b` (0-based) with their image URLs. Keep `start` and `end` inside the volume: to find its last view, test single indexes by binary search (a view outside the volume returns no `uuid`).
+5. Registers from class 1931 onward (for example `1RP3011`) are not online: the viewer shows only the inventory PDF. Their répertoires are online, so read the répertoire for the number, then log the register with `access: on_request` and ask the archive for a copy.
+
+The ids above were read on 7 December 2026. If one returns 404, open the 1RP series from the portal's search page in a browser and read the new id from its address.
+
 ## 5. Drafting *Mairie* Civil Registry Requests
 Generate a polite French request letter/email with automatic legal basis and Republican date conversion (always confirm with the user before sending!):
 ```bash

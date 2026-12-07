@@ -34,6 +34,8 @@ Rules (per site, shared by all processes and projects on the machine, since they
     AS Torino is browser only for the /fondi inventories, the rest of its site works by script. The archivinazionali
     catalogue and the Antenati IIIF manifests and scans (dam-/iiif-antenati) work by script: 1 request per 3 s,
     scans 1 per s.
+  - France (12/2026): AD69 Rhône (archives.rhone.fr) works by script for the registres matricules, 1 request per 3 s,
+    images included.
 localhost, your own site (Netlify, Cloudflare), GitHub and npm are not braked. The brake cannot see a browser
 (Playwright, Claude in Chrome, an agent's preview tab); there, wait at least 5-10 s between pages, send no concurrent
 requests and do not loop over whole volumes (archives-cz SKILL.md, "Polite traffic limits"). Before downloading views
@@ -80,6 +82,7 @@ LIMITS = {                           # end of the host name: (request, image)
     "archiviodistatotorino.beniculturali.it": (3.0, 3.0),   # AS Torino: rubriche PDFs of the Ivrea district (it rubrica)
     "archiviodistatotorino.cultura.gov.it": (3.0, 3.0),     # AS Torino: guides, the Distretto di Torino ruoli database;
                                                              # the beniculturali.it host may redirect here
+    "archives.rhone.fr": (3.0, 3.0),   # AD69 Rhône: registres matricules via the visualizer and classification plan APIs
     "archives-isere.fr": (6.0, 6.0),   # AD38 Isère (Arkothèque): firewall "Attack detected" after ~150 scans in 20 min;
                                        # scans only through the browser (fr arko), budget in BROWSER_LIMITS
     "caids.geneabank.org": (10.0, 10.0),  # CGD Dauphiné indexes on GeneaBank: robots.txt Crawl-delay: 10
