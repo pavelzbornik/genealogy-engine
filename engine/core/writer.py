@@ -554,8 +554,13 @@ def _plan_event_relocation(store, record, events_by_shard):
     record_id = record["id"]
     record_path = store.record_shard_path(record["volume_id"])
     stored = read_json(record_path, {}).get(record_id)
-    # record apply gives a record without extraction_state "complete"; compare the stored one the same way.
-    if stored is None or dict(stored, extraction_state=stored.get("extraction_state", "complete")) != record:
+    # record apply gives a record without extraction_state "complete"; compare the stored one the same way. The
+    # verified mark is not part of the bundle (record verify sets it), and relocation keeps it.
+    def unmarked(rec: Dict[str, Any]) -> Dict[str, Any]:
+        return {k: v for k, v in rec.items() if k != "extraction_verified"}
+
+    if stored is None or unmarked(dict(stored, extraction_state=stored.get("extraction_state", "complete"))) != \
+            unmarked(record):
         raise ValidationError([{
             "code": "relocation_record_changed",
             "message": f"Relocation requires the unchanged stored record '{record_id}'.",
@@ -625,6 +630,12 @@ def apply_record_bundle(
         rec.setdefault("extraction_state", "complete")
         vol_id = rec["volume_id"]
         rec_id = rec["id"]
+        # A new extraction is no longer the one checked by hand, so a re-apply drops the verified mark and says so.
+        # Relocation keeps the record unchanged, so it keeps the mark.
+        was_verified = (read_json(store.record_shard_path(vol_id), {}).get(rec_id) or {}).get("extraction_verified")
+        verified_cleared = bool(was_verified and "extraction_verified" not in rec and not relocate_events)
+        if was_verified and relocate_events:
+            rec.setdefault("extraction_verified", was_verified)
 
         # An event id already stored is replaced whole, so report what changed. Relocation overwrites or removes
         # every copy in the canonical event files, so it reports each one of those that differs, with its file.
@@ -748,6 +759,10 @@ def apply_record_bundle(
             con.close()
 
         warnings = extraction_warnings(bundle, rec, ont)
+        if verified_cleared:
+            warnings.append(f"Record {rec_id} was marked verified on {was_verified}; re-applying its bundle cleared "
+                            f"the mark. Check the new extraction against the scan and run record verify {rec_id} "
+                            "again.")
         stored_exc = read_json(store.exceptions_path(), [])
         stored_exc = list(stored_exc.values()) if isinstance(stored_exc, dict) else stored_exc
         all_exc = [*stored_exc, *(bundle.get("exceptions") or [])]

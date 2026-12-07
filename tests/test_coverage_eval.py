@@ -15,17 +15,19 @@ from engine.__main__ import main
 from engine.core.storage import CanonicalStore, read_json, read_jsonl
 from engine.core.writer import apply_record_bundle
 
-from test_coverage_warnings import _bundle, _workspace
+from test_coverage_warnings import ORIG, _bundle, _workspace
 
 
 def _record(root, rid):
     return read_json(CanonicalStore(root).record_shard_path("vol_x"), {}).get(rid)
 
 
-def _apply(root, rid, state="complete"):
+def _apply(root, rid, state="complete", orig=None):
     bundle = copy.deepcopy(_bundle(father={"occupation": "cultivateur", "age_text": "30"},
                                    godfather={"occupation": "tisserand"}, state=state))
     bundle["record"]["id"] = rid
+    if orig:
+        bundle["record"]["transcription"]["orig"] = orig
     bundle["events"][0]["id"] = f"ev_{rid}"
     if rid != "rec_1":
         bundle["new_persons"] = []
@@ -69,19 +71,23 @@ def test_eval_without_verified_records_exits_2(tmp_path, capsys):
 
 def test_eval_reports_false_positives_and_recall(tmp_path, capsys):
     root = _workspace(tmp_path)
+    _apply(root, "rec_1")
+    # The same act with the age in a phrasing the patterns do not read: the age check cannot catch its removal.
+    _apply(root, "rec_2", orig=ORIG.replace("âgé de trente ans", "ayant trente années"))
+    # The godfather is a weaver in the bundle, but the text gives no occupation for him.
+    _apply(root, "rec_3", orig=ORIG.replace(", tisserand.", "."))
     for rid in ("rec_1", "rec_2", "rec_3"):
-        _apply(root, rid)
         assert main(["--root", root, "record", "verify", rid]) == 0
     capsys.readouterr()
     assert main(["--root", root, "extraction", "eval", "--json"]) == 0
     res = json.loads(capsys.readouterr().out)
     assert res["verified_records"] == 3
     checks = res["checks"]
-    assert checks["age"] == {"false_positives": 0, "records_with_false_positives": 0, "removals": 3, "caught": 3,
-                             "recall": 1.0}
-    # Father and godfather each have an occupation in the text.
-    assert checks["occupation"]["removals"] == 6 and checks["occupation"]["caught"] == 6
-    # Removing a person whose name the text gives: four per record.
+    assert checks["age"] == {"false_positives": 0, "records_with_false_positives": 0, "removals": 3, "caught": 2,
+                             "not_found_in_text": 1, "recall": 0.667}
+    assert (checks["occupation"]["removals"], checks["occupation"]["caught"],
+            checks["occupation"]["not_found_in_text"]) == (6, 5, 1)
+    # Every participant counts for the name check: four per record.
     assert checks["name"]["removals"] == 12 and checks["name"]["false_positives"] == 0
     assert 0 < checks["name"]["caught"] <= 12
     assert main(["--root", root, "extraction", "eval"]) == 0
@@ -98,3 +104,29 @@ def test_eval_list(tmp_path, capsys):
     assert main(["--root", root, "extraction", "eval", "--list"]) == 0
     out = capsys.readouterr().out
     assert "rec_2" in out and "rec_1" not in out and "baptism" in out
+
+
+def test_reapply_clears_the_mark_with_a_warning(tmp_path):
+    root = _workspace(tmp_path)
+    _apply(root, "rec_1")
+    main(["--root", root, "record", "verify", "rec_1"])
+    bundle = _bundle(father={"occupation": "cultivateur", "age_text": "30"}, godfather={"occupation": "tisserand"})
+    bundle["new_persons"] = []
+    res = apply_record_bundle(root, bundle)
+    assert "extraction_verified" not in _record(root, "rec_1")
+    assert any("was marked verified" in w and "record verify rec_1" in w for w in res["warnings"]), res["warnings"]
+
+
+def test_relocation_keeps_the_mark(tmp_path):
+    root = _workspace(tmp_path)
+    _apply(root, "rec_1")
+    main(["--root", root, "record", "verify", "rec_1"])
+    stored = _record(root, "rec_1")
+    bundle = _bundle(father={"occupation": "cultivateur", "age_text": "30"}, godfather={"occupation": "tisserand"})
+    bundle["new_persons"] = []
+    bundle["record"] = {k: v for k, v in stored.items() if k != "extraction_verified"}
+    events = read_json(CanonicalStore(root).event_shard_path({"volume_id": "vol_x"}), {})
+    bundle["events"] = [events["ev_rec_1"]]
+    res = apply_record_bundle(root, bundle, relocate_events=True)
+    assert _record(root, "rec_1")["extraction_verified"] == stored["extraction_verified"]
+    assert not any("was marked verified" in w for w in res["warnings"])

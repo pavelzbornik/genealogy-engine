@@ -2,8 +2,9 @@
 
 On a verified record every finding is a false positive, because its extraction is known to be complete. Recall
 comes from removing one item at a time from the stored participants (an age, an occupation, a whole person)
-and rerunning the matching check: the share of removals the check reports. Only items the text gives count, so a
-participant age taken from another source is not a removal the check could catch. Nothing is written.
+and rerunning the matching check: the share of removals the check reports. Every stored item counts, so an age
+phrasing the patterns miss lowers recall. `not_found_in_text` counts the items the text check found no trace of
+(a phrasing it misses, or a value taken from another source). Nothing is written.
 """
 from __future__ import annotations
 
@@ -50,7 +51,8 @@ def run_eval(root: str, db_path: Optional[str] = None) -> Dict[str, Any]:
     occupations = _Occupations(ont)
     db_path = db_path or default_db_path(root)
     sync_db(root, db_path=db_path)
-    stats = {c: {"false_positives": 0, "records_with_false_positives": 0, "removals": 0, "caught": 0} for c in CHECKS}
+    stats = {c: {"false_positives": 0, "records_with_false_positives": 0, "removals": 0, "caught": 0,
+                 "not_found_in_text": 0} for c in CHECKS}
     con = connect_db(db_path, read_only=True)
     try:
         known, given = _workspace_names(con)
@@ -76,16 +78,22 @@ def run_eval(root: str, db_path: Optional[str] = None) -> Dict[str, Any]:
             text_terms = {v for c, v in in_text if c == "occupation"}
             text_names = [_name_keys([v]) for c, v in in_text if c == "name"]
             for i, p in enumerate(parts):
-                if {f"{n} {u}" for n, u in parse_ages(p.age_text, units)} & text_ages:
+                if p.age_text.strip():
                     stats["age"]["removals"] += 1
+                    if not {f"{n} {u}" for n, u in parse_ages(p.age_text, units)} & text_ages:
+                        stats["age"]["not_found_in_text"] += 1
                     stats["age"]["caught"] += bool(run(_without(parts, i, age_text=""), ("age",)) - base)
-                if occupations.terms_in(p.occupation) & text_terms:
+                if p.occupation.strip():
                     stats["occupation"]["removals"] += 1
+                    if not occupations.terms_in(p.occupation) & text_terms:
+                        stats["occupation"]["not_found_in_text"] += 1
                     stats["occupation"]["caught"] += bool(run(_without(parts, i, occupation=""), ("occupation",))
                                                          - base)
-                keys = _name_keys(p.names)
-                if any(any(names_match(k, t) for k in keys for t in run_keys) for run_keys in text_names):
+                if p.names:
                     stats["name"]["removals"] += 1
+                    keys = _name_keys(p.names)
+                    if not any(any(names_match(k, t) for k in keys for t in run_keys) for run_keys in text_names):
+                        stats["name"]["not_found_in_text"] += 1
                     stats["name"]["caught"] += bool(run(_without(parts, i), ("name",)) - base)
     finally:
         con.close()
@@ -96,9 +104,10 @@ def run_eval(root: str, db_path: Optional[str] = None) -> Dict[str, Any]:
 
 def format_eval(res: Dict[str, Any]) -> str:
     lines = [f"{res['verified_records']} verified record(s).",
-             f"{'check':<11}{'false pos.':>11}{'in records':>11}{'removals':>10}{'caught':>8}{'recall':>8}"]
+             f"{'check':<11}{'false pos.':>11}{'in records':>11}{'removals':>10}{'caught':>8}{'recall':>8}"
+             f"{'not in text':>13}"]
     for check, s in res["checks"].items():
         recall = "-" if s["recall"] is None else f"{s['recall']:.0%}"
         lines.append(f"{check:<11}{s['false_positives']:>11}{s['records_with_false_positives']:>11}"
-                     f"{s['removals']:>10}{s['caught']:>8}{recall:>8}")
+                     f"{s['removals']:>10}{s['caught']:>8}{recall:>8}{s['not_found_in_text']:>13}")
     return "\n".join(lines)
