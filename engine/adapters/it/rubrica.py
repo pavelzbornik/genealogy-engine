@@ -7,7 +7,7 @@ have no OCR text, but each page's text layer holds a label such as `*16*00*(-T-)
 Some pages carry no letters; they take the letters between their labelled neighbours and are flagged `inferred`.
 
 The PDF is downloaded once through the shared brake (`it.inventory.fetch_document`). Reading labels and rendering pages
-needs pymupdf: run the command with `uv run --with pymupdf python -m engine ...`.
+needs pymupdf: from a family workspace, run `uv run --with pymupdf python3 -I -X utf8 vendor/engine/cli.py it rubrica ...`.
 """
 from __future__ import annotations
 
@@ -36,7 +36,8 @@ def parse_label(text: str) -> List[str]:
     m = _LABEL.search(text or "")
     if not m:
         return []
-    return [t.strip().upper() for t in m.group(1).split("-") if t.strip() and (t.strip() == COVER or t.strip().isalpha())]
+    tokens = [t.strip().upper() for t in m.group(1).split("-")]
+    return [t for t in tokens if t == COVER or (len(t) == 1 and t.isalpha())]   # skip words such as "bis"
 
 
 def _span(lo: str, hi: str) -> List[str]:
@@ -98,7 +99,8 @@ def _pymupdf():
     try:
         import pymupdf  # type: ignore
     except ImportError:
-        raise SystemExit("Reading a rubrica needs pymupdf: rerun as `uv run --with pymupdf python -m engine it rubrica ...`")
+        raise SystemExit("Reading a rubrica needs pymupdf: rerun as "
+                         "`uv run --with pymupdf python3 -I -X utf8 vendor/engine/cli.py it rubrica ...`")
     return pymupdf
 
 
@@ -121,27 +123,37 @@ def render_pages(path: str, pages: List[int], out_dir: str, zoom: float = 2.0) -
         for p in pages:
             dest = os.path.join(out_dir, f"p{p:04d}.png")
             if not os.path.isfile(dest):
-                doc[p - 1].get_pixmap(matrix=pymupdf.Matrix(zoom, zoom)).save(dest + ".part.png")
-                os.replace(dest + ".part.png", dest)
+                part = f"{dest}.{os.getpid()}.part.png"
+                doc[p - 1].get_pixmap(matrix=pymupdf.Matrix(zoom, zoom)).save(part)
+                os.replace(part, dest)
             out.append(dest)
     finally:
         doc.close()
     return out
 
 
-def default_out_dir(pdf_path: str) -> str:
-    return os.path.splitext(pdf_path)[0] + "-pages"
+def image_dir(base: str, source: str, zoom: float) -> str:
+    """<base>/<volume>/z<zoom>: pages of different volumes or zoom levels never share a file name."""
+    stem = os.path.splitext(os.path.basename(source.split("?")[0].rstrip("/")))[0] or "rubrica"
+    return os.path.join(base, stem, f"z{zoom:g}")
 
 
 def find(source: str, letter: str, *, out_dir: Optional[str] = None, zoom: float = 2.0,
          render: bool = True) -> Dict[str, Any]:
-    from .inventory import fetch_document
+    from . import inventory
     url = source_url(source)
-    path = fetch_document(url)
+    path = inventory.fetch_document(url)
+    with open(path, "rb") as f:
+        is_pdf = f.read(5) == b"%PDF-"
+    if not is_pdf:
+        if url.startswith(("http://", "https://")):
+            os.remove(path)   # an error page saved in the cache would fail every later run
+        raise ValueError(f"{url} is not a PDF (an error page, or the link moved); nothing was kept")
     labels = page_labels(path)
     hits = letter_pages(labels, letter)
-    res: Dict[str, Any] = {"source": url, "file": path, "page_count": len(labels), "letter": letter.upper(),
+    res: Dict[str, Any] = {"source": url, "file": path, "page_count": len(labels), "letter": letter.strip().upper(),
                            "runs": count_runs(labels), "pages": hits, "images": []}
     if render and hits:
-        res["images"] = render_pages(path, [h["page"] for h in hits], out_dir or default_out_dir(path), zoom=zoom)
+        base = out_dir or os.path.join(os.path.dirname(path), "rubrica-pages")
+        res["images"] = render_pages(path, [h["page"] for h in hits], image_dir(base, url, zoom), zoom=zoom)
     return res

@@ -1140,12 +1140,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(f"{len(hits)} hit(s) in {path}")
             return 0
         if args.it_cmd == "rubrica":
+            import http.client
             from .adapters.it import rubrica
             try:
                 res = rubrica.find(args.source, args.letter, out_dir=args.out, zoom=args.zoom, render=not args.no_render)
             except ValueError as exc:
                 print(str(exc), file=sys.stderr)
                 return 2
+            except (OSError, RuntimeError, http.client.HTTPException) as exc:   # download error, damaged PDF
+                print(f"it rubrica stopped: {exc}", file=sys.stderr)
+                return 1
             if args.as_json:
                 print(json.dumps(res, ensure_ascii=False, indent=2))
             else:

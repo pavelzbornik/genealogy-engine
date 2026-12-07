@@ -49,6 +49,28 @@ def test_repeated_letter_pair_stays_in_one_run_and_restart_without_cover_starts_
     assert rubrica.count_runs(LABELS) == 2
 
 
+def test_multi_letter_tokens_are_ignored():
+    assert rubrica.parse_label("*5*00*(-A-bis-)*") == ["A"]
+    labels = ["*1*00*(-A-bis-)*", "*1*01*", "*2*00*(-C-)*"]
+    assert [h["page"] for h in rubrica.letter_pages(labels, "B")] == [2]
+
+
+def test_page_images_are_named_by_volume_and_zoom():
+    assert rubrica.image_dir("/x/out", "https://h/upload/Distretto_Ivrea_1890_Rubrica.pdf", 2.0) == \
+        str(Path("/x/out") / "Distretto_Ivrea_1890_Rubrica" / "z2")
+    assert rubrica.image_dir("/x/out", "/c/abc.pdf", 1.5) == str(Path("/x/out") / "abc" / "z1.5")
+
+
+def test_cached_file_that_is_not_a_pdf_is_refused_and_removed(tmp_path, monkeypatch):
+    from engine.adapters.it import inventory
+    bad = tmp_path / "cached.pdf"
+    bad.write_bytes(b"<html>not found</html>")
+    monkeypatch.setattr(inventory, "fetch_document", lambda url: str(bad))
+    with pytest.raises(ValueError, match="not a PDF"):
+        rubrica.find("https://h/upload/Distretto_Ivrea_1890_Rubrica.pdf", "T")
+    assert not bad.exists()
+
+
 def test_letter_must_be_a_single_letter():
     with pytest.raises(ValueError):
         rubrica.letter_pages(LABELS, "TA")
@@ -74,11 +96,24 @@ def test_cli_lists_and_renders_pages(monkeypatch, tmp_path, capsys):
         return [str(Path(out_dir) / f"p{p:04d}.png") for p in pages]
 
     monkeypatch.setattr(rubrica, "render_pages", fake_render)
-    assert main(["it", "rubrica", str(pdf), "--letter", "T", "--out", str(tmp_path / "png"), "--json"]) == 0
+    assert main(["it", "rubrica", str(pdf), "--letter", " t", "--out", str(tmp_path / "png"), "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert [h["page"] for h in out["pages"]] == [9, 10, 15]
+    assert [h["page"] for h in out["pages"]] == [9, 10, 15] and out["letter"] == "T"
     assert out["images"][0].endswith("p0009.png")
-    assert rendered == [([9, 10, 15], str(tmp_path / "png"), 2.0)]
+    assert rendered == [([9, 10, 15], str(tmp_path / "png" / "r" / "z2"), 2.0)]
+
+
+def test_cli_reports_download_errors(monkeypatch, capsys):
+    import urllib.error
+    from engine.__main__ import main
+    from engine.adapters.it import inventory
+
+    def fail(url):
+        raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr(inventory, "fetch_document", fail)
+    assert main(["it", "rubrica", "1890", "--letter", "T"]) == 1
+    assert "404" in capsys.readouterr().err
 
 
 def test_render_pages_writes_png(tmp_path):
