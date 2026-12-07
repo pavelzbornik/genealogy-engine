@@ -1,0 +1,99 @@
+{
+  "_note": "Made-up acts written to the formulas of real registers, each with the participants a complete extraction holds.",
+  "fr_civil_birth": {
+    "adapters": ["fr"],
+    "orig": "N° 12. Martin Louis. L'an mil huit cent cinquante et le trois mars, à dix heures du matin, par-devant nous Antoine Girard, maire et officier de l'état civil de la commune de Saint-Ours, est comparu Jean Martin, âgé de trente-deux ans, cultivateur, domicilié à Saint-Ours, lequel nous a présenté un enfant du sexe masculin né hier, de lui déclarant et de Marie Fabre, ménagère, son épouse, auquel il a déclaré vouloir donner le prénom de Louis. En présence de Pierre Roux, âgé de quarante-cinq ans, tisserand, et de Claude Morel, âgé de vingt-huit ans, menuisier, domiciliés à Saint-Ours. [Signatures] J. Martin, Roux, Girard.",
+    "translation": "",
+    "known_names": ["Saint-Ours"],
+    "participants": [
+      {"role": "principal", "names": ["Louis Martin"]},
+      {"role": "father", "names": ["Jean Martin"], "age_text": "32", "occupation": "cultivateur"},
+      {"role": "mother", "names": ["Marie Fabre"], "occupation": "ménagère"},
+      {"role": "witness", "names": ["Pierre Roux"], "age_text": "45", "occupation": "tisserand"},
+      {"role": "witness", "names": ["Claude Morel"], "age_text": "28", "occupation": "menuisier"},
+      {"role": "officiant", "names": ["Antoine Girard"], "occupation": "maire de Saint-Ours"}
+    ]
+  },
+  "fr_civil_death": {
+    "adapters": ["fr"],
+    "orig": "N° 7. Blanc Joseph, âgé de 70 ans. L'an mil huit cent quarante et le deux mai, par-devant nous Paul Arnaud, maire de la commune de Saint-Ours, sont comparus Étienne Blanc, âgé de quarante ans, fils du défunt, et Louis Chabert, âgé de cinquante-deux ans, son voisin, tous deux cultivateurs domiciliés aux Granges, hameau de Saint-Ours, lesquels nous ont déclaré que Joseph Blanc, âgé de soixante et dix ans, veuf de Anne Perrin, laboureur, est décédé hier dans son domicile. [Signatures] E. Blanc, Chabert, Arnaud.",
+    "translation": "",
+    "known_names": ["Saint-Ours", "les Granges"],
+    "participants": [
+      {"role": "principal", "names": ["Joseph Blanc"], "age_text": "70", "occupation": "laboureur"},
+      {"role": "mentioned", "names": ["Étienne Blanc"], "age_text": "40", "occupation": "cultivateur"},
+      {"role": "mentioned", "names": ["Louis Chabert"], "age_text": "52", "occupation": "cultivateur"},
+      {"role": "spouse", "names": ["Anne Perrin"]},
+      {"role": "officiant", "names": ["Paul Arnaud"], "occupation": "maire"}
+    ]
+  },
+  "fr_parish_baptism": {
+    "adapters": ["fr"],
+    "orig": "Bap. Jeanne, née et baptisée le trois mai mil sept cent dix, fille de Guilliaume Bonet, laboureur, et de Catherine Reynaud, mariés. Son parrain a été Jaques Gauthier et sa marraine Marguerite Bonet, en présence de Me Claude Bouvier notaire. Ferrand curé.",
+    "translation": "",
+    "known_names": [],
+    "participants": [
+      {"role": "principal", "names": ["Jeanne Bonnet"]},
+      {"role": "father", "names": ["Guillaume Bonnet"], "occupation": "laboureur"},
+      {"role": "mother", "names": ["Catherine Reynaud"]},
+      {"role": "godparent", "names": ["Jacques Gauthier"]},
+      {"role": "godparent", "names": ["Marguerite Bonnet"]},
+      {"role": "witness", "names": ["Claude Bouvier"], "occupation": "notaire"},
+      {"role": "officiant", "names": ["Ferrand"], "occupation": "curé"}
+    ]
+  },
+  "cz_baptism": {
+    "adapters": ["cz"],
+    "orig": "[Datum] 6 / 7 listopadu 1830\n[Dům] 12\n[Jméno] Anna\n[Otec] Václav Dvořák / chalupník syn Jana / Dvořáka sedláka\n[Matka] Marie dcera Josefa / Svobody domkáře\n[Kmotři] Kateřina Malá, domkářka z Lhoty; Josef Beneš, sedlák z Lhoty\n[Bába] Anna Kopecká z Lhoty",
+    "translation": "Anna, narozená 6. a pokřtěná 7. listopadu 1830 v čp. 12, dcera Václava Dvořáka, chalupníka, a Marie, dcery Josefa Svobody, domkáře.",
+    "known_names": ["Lhota"],
+    "participants": [
+      {"role": "principal", "names": ["Anna Dvořáková"]},
+      {"role": "father", "names": ["Václav Dvořák"], "occupation": "chalupník"},
+      {"role": "mentioned", "names": ["Jan Dvořák"], "occupation": "sedlák"},
+      {"role": "mother", "names": ["Marie Svobodová"]},
+      {"role": "mentioned", "names": ["Josef Svoboda"], "occupation": "domkář"},
+      {"role": "godparent", "names": ["Kateřina Malá"], "occupation": "domkářka"},
+      {"role": "godparent", "names": ["Josef Beneš"], "occupation": "sedlák"},
+      {"role": "midwife", "names": ["Anna Kopecká"]}
+    ]
+  },
+  "la_baptism": {
+    "adapters": ["cz"],
+    "orig": "Die 3 Martii 1750 baptizavi Annam, filiam legitimam Joannis Kraus agricolae et Catharinae uxoris eius. Patrini fuerunt Philippus Weber faber et Rosina Huber. Baptizavi P. Antonius Richter parochus.",
+    "translation": "",
+    "known_names": [],
+    "participants": [
+      {"role": "principal", "names": ["Anna Kraus"]},
+      {"role": "father", "names": ["Joannes Kraus"], "occupation": "agricola"},
+      {"role": "mother", "names": ["Catharina Kraus"]},
+      {"role": "godparent", "names": ["Philipp Weber"], "occupation": "faber"},
+      {"role": "godparent", "names": ["Rosina Huber"]},
+      {"role": "officiant", "names": ["Anton Richter"]}
+    ]
+  },
+  "de_death": {
+    "adapters": ["cz"],
+    "orig": "Am 30. Juni 1915 starb in Neudorf Nr. 4 der Kaufmann Wenzel Hofer, alt 29 Jahre, verheiratet. Begraben am 2. Juli. Pfarrer Josef Lang.",
+    "translation": "",
+    "known_names": [],
+    "participants": [
+      {"role": "principal", "names": ["Wenzel Hofer"], "age_text": "29", "occupation": "Kaufmann"},
+      {"role": "officiant", "names": ["Josef Lang"], "occupation": "Pfarrer"}
+    ]
+  },
+  "it_birth": {
+    "adapters": ["it"],
+    "orig": "L'anno milleottocentosettanta, addì cinque di marzo, avanti di me Luigi Conti, sindaco ufficiale dello stato civile del comune di Valle, è comparso Giovanni Rossi, di anni trentadue, contadino, domiciliato in Valle, il quale mi ha dichiarato che da Maria Bianchi, sua moglie, filatrice, è nato un bambino al quale dà il nome di Pietro. Presenti Carlo Neri, di anni quaranta, muratore, e Paolo Gallo, di anni venticinque, falegname.",
+    "translation": "",
+    "known_names": ["Valle"],
+    "participants": [
+      {"role": "principal", "names": ["Pietro Rossi"]},
+      {"role": "father", "names": ["Giovanni Rossi"], "age_text": "32", "occupation": "contadino"},
+      {"role": "mother", "names": ["Maria Bianchi"], "occupation": "filatrice"},
+      {"role": "witness", "names": ["Carlo Neri"], "age_text": "40", "occupation": "muratore"},
+      {"role": "witness", "names": ["Paolo Gallo"], "age_text": "25", "occupation": "falegname"},
+      {"role": "officiant", "names": ["Luigi Conti"], "occupation": "sindaco"}
+    ]
+  }
+}

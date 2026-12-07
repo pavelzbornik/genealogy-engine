@@ -42,6 +42,11 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   ```bash
   python -I -X utf8 -m engine record apply work/bundle.json
   ```
+- Before `record apply`, run the coverage check on the bundle and work through what it lists:
+  ```bash
+  python -I -X utf8 -m engine record coverage work/bundle.json
+  ```
+  It prints the ages ("âgé de trente ans", "25 let", "annorum 60"), occupations and names in `transcription.orig` and `translation` that no participant of the bundle holds, each with its character offsets (`--json` for a list). Add each one to the participant it belongs to, or add the person it names. A name check finds a run of capitalised words that no single participant, place or address mostly matches, so spelling variants (Guilliaume and Guillaume) and the Latin or German form of a Czech given name (Wenceslaus for Václav) count as matched; a lone word is listed only when it is a given name the workspace knows or follows a title ("Me Sabrou", "Herr Gruber"). Some items are not facts about anyone in the record (a notary named only as "le notaire", a place the check took for a name). Leave those, and run the command again until only such items remain. It exits 1 while anything is listed and 0 when nothing is. `record coverage <record_id>` checks a stored record the same way.
 - New ids (persons, records, events, relationships) must be plain ASCII: letters, digits, `_`, `-`, `.` and `:`. Write `ad38_francois_bourne_1772`, not `ad38_françois_bourne_1772`; `record apply` refuses the accented form and suggests the ASCII one. A new person without a `slug` gets one from the name and birth year (`francois-bourne-1772`, then `-2` for a namesake). A slug already in use is refused.
 - Evidence confidence hierarchy: `doc` (read directly on scan) > `prob` (strong inference) > `fam` (family testimony) > `mh` (unverified external tree).
 - **Maximum structured extraction on every primary scan** — never leave facts trapped only in prose `transcription`/`summary`:
@@ -131,12 +136,18 @@ What relatives tell you, copies of certificates they hold, gravestone photos and
    python -I -X utf8 -m engine audit --no-sync --section links --section content --section extraction
    ```
    An `extraction_incomplete` warning means a record marked `extraction_state: complete` names a godparent, witness or officiant in its text (parrain, témoin, en présence de, curé, maire, kmotr, testes ...) and none of its events has a participant with that role. Add them with `person add-participant`, or set `extraction_state` to `partial` when they can't be read. `record apply` prints the same warning when it writes such an act.
+   `age_not_extracted` and `occupation_not_extracted` mean the text of a complete act gives an age or an occupation that no participant's `age_text` or `occupation` (nor any event's `occupation` or `detail`) holds. Ages compare by value and unit, so "soixante-deux ans" and `"62"` match, and a heading that repeats the age raises nothing. Occupations compare by term, with feminine and plural endings ignored (`cultivatrice` is `cultivateur`). `record apply` prints the same warnings. When the age or occupation belongs to no one the record names, add an exception with the record id and the value the warning gives (`"62 year"`, `"notaire"`):
+   ```json
+   {"id": "exc_<record_id>_notaire", "rule_id": "occupation_not_extracted", "entity_ids": ["<record_id>", "notaire"],
+    "record_id": "<record_id>", "reason": "The notary is not named.", "approved_at": "YYYY-MM-DD"}
+   ```
    The same section checks addresses. `address_not_recorded` means the text names a hamlet, street, *bourg* or *lieu* (hameau de, domicilié au lieu de, au bourg de, rue, quartier, domaine ...) and none of the record's events has an `address_id` or an `address_unresolved` reason. `address_not_linked` means the text names a hamlet already in `data/addresses.json` for the event's place and no event links it. `record apply` refuses the first case and warns about the second. The check skips a name inside a longer registered name that also matches ("la Frette" in "la haute Frette"), and, in French text, a name right after a title or a jurisdiction (monsieur, sieur, maître, curé, maire, par moi, paroisse de, commune de, département de ...) or right before "département" or ", maire". When the name still means something else (a surname, the commune of the same name), add an exception to `data/exceptions.json` and run `sync`:
    ```json
    {"id": "exc_<record_id>_<address>", "rule_id": "address_not_linked", "entity_ids": ["<record_id>", "<address_id>"],
     "record_id": "<record_id>", "reason": "Mercier is the godfather's surname.", "approved_at": "YYYY-MM-DD"}
    ```
    A record bundle can carry the same object in its `exceptions` list. The audit and `record apply` then stay quiet about that record and address. The `references` section adds `address_without_coordinates` and `address_far_from_place` (more than 10 km from its commune), so a hamlet that would be missing from the maps or pinned in the wrong place shows up.
+   To measure how well these checks work, check a record against its scan field by field and mark it: `python -I -X utf8 -m engine record verify <record_id>` (`--clear` removes the mark; re-applying the record's bundle clears it with a warning, and `--relocate-events` keeps it). Mark 20 to 30 records per register language, across act kinds and centuries. `python -I -X utf8 -m engine extraction eval` then reports, per check, the findings on those records (false positives, since their extraction is complete), the share of removed ages, occupations and people the check catches, and how many stored items the text check found no trace of. `--list` lists the marked records.
    A `deep_lineage_without_story` warning means a lineage has a documented ancestor five generations back from the root person (a great-great-great-grandparent) and no story yet: write it (`genealogy-web` skill, Lineage stories). A `sensitive_text` warning needs the user's consent before it stays on the site.
 2. Diff coverage progress:
    ```bash

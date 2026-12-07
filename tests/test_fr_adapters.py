@@ -357,3 +357,9 @@ def test_arko_collect_checks_sizes_reported_by_the_server(tmp_path: Path):
     res = collect_arko_downloads(listing, tmp_path / "out", "p", [1, 2], expected_sizes=sizes)
     assert res == {"copied": [1], "missing": [], "size_mismatch": [2]}
     assert not (tmp_path / "out" / "vue-2.jpg").exists()
+
+
+def test_brake_spaces_requests_to_ad69():
+    sys.path.insert(0, str(ROOT / "engine" / "adapters" / "common"))
+    import brake
+    assert brake._site_group("archives.rhone.fr")[1] == (3.0, 3.0)

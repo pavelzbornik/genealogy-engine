@@ -1,6 +1,7 @@
 {
   "adapter": "cz",
   "countries": ["CZ", "AT"],
+  "languages": ["cs", "de", "la"],
   "historical_rules": {
     "civil_marriage_earliest_year": 1870,
     "parish_registers_mandatory_from": 1784,

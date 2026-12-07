@@ -11,5 +11,6 @@ engine/web/dist/
 engine/web/dist-static/
 engine/web/.astro/
 engine/web/netlify/edge-functions/
+engine/web/.static-build.json
 .DS_Store
 Thumbs.db

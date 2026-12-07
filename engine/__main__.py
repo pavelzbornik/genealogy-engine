@@ -102,6 +102,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_rec_rm.add_argument("--reason", default=None, help="Why the record goes; written to the research log")
     p_rec_rm.add_argument("--dry-run", action="store_true", help="Print what would change and write nothing")
 
+    p_extr = sub.add_parser("extraction", help="Extraction quality")
+    extr_sub = p_extr.add_subparsers(dest="extr_cmd", required=True)
+    p_eval = extr_sub.add_parser("eval", help="Measure the coverage checks on records marked with record verify")
+    p_eval.add_argument("--list", dest="list_only", action="store_true", help="List the verified records instead")
+    p_eval.add_argument("--json", dest="as_json", action="store_true")
+
     # log add
     p_log = sub.add_parser("log", help="Research log operations")
     log_sub = p_log.add_subparsers(dest="log_cmd", required=True)
@@ -140,6 +146,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_upsert.add_argument("id")
     p_upsert.add_argument("entry", help="JSON object with fields to add or change")
 
+    p_rec_cov = rec_sub.add_parser("coverage", help="List ages, occupations and names a record's text has and its "
+                                   "participants lack (exit 1 when there are some)")
+    p_rec_cov.add_argument("target", help="Path to an unapplied bundle JSON, or a stored record ID")
+    p_rec_cov.add_argument("--json", dest="as_json", action="store_true")
+    p_rec_ver = rec_sub.add_parser("verify", help="Mark a complete record as checked by hand against its scan")
+    p_rec_ver.add_argument("id", help="Canonical record ID")
+    p_rec_ver.add_argument("--clear", action="store_true", help="Remove the mark")
     p_boxes = rec_sub.add_parser("boxes", help="Set record highlight boxes")
     p_boxes.add_argument("id")
     p_boxes.add_argument("entry", help="JSON object with boxes and optional note")
@@ -250,6 +263,23 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_ideas = sub.add_parser("ideas", help="Suggest highlights (fun facts) from the direct line to verify and write up")
     p_ideas.add_argument("--json", action="store_true", help="Print every suggestion as JSON")
 
+    p_inv = sub.add_parser("invites", help="Personal invite links to the family website (Netlify gate)")
+    inv_sub = p_inv.add_subparsers(dest="inv_cmd", required=True)
+    inv_sub.add_parser("add", help="New link for a relative; the link is printed once").add_argument("name")
+    inv_sub.add_parser("list", help="Who has a link")
+    p_inv_ren = inv_sub.add_parser("rename", help="Change the name on a link")
+    p_inv_ren.add_argument("id")
+    p_inv_ren.add_argument("name")
+    inv_sub.add_parser("renew", help="Replace a lost link; the old one stops working").add_argument("id")
+    inv_sub.add_parser("revoke", help="Remove a link").add_argument("id")
+
+    p_deploy = sub.add_parser("deploy", help="Publish the static website build")
+    deploy_sub = p_deploy.add_subparsers(dest="deploy_cmd", required=True)
+    p_dn = deploy_sub.add_parser("netlify", help="Deploy engine/web/dist-static with NETLIFY_AUTH_TOKEN and "
+                                                 "NETLIFY_SITE_ID from the workspace .env")
+    p_dn.add_argument("--draft", action="store_true", help="Draft deploy on its own URL instead of production")
+    p_dn.add_argument("--message", help="Note shown in the Netlify deploy log")
+
     p_brake = sub.add_parser("brake", help="Shared archive request brake: status, book browser views, stop or unblock a site")
     p_brake.add_argument("brake_args", nargs=argparse.REMAINDER,
                          help="status | book <site|url> <views> | stop <site|url> [reason] | unblock [site]")
@@ -297,6 +327,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fr_mil.add_argument("birth_year", type=int)
     p_fr_mil.add_argument("--given", default="")
     p_fr_mil.add_argument("--dept", default=None)
+    p_fr_cls = fr_sub.add_parser("classe", help="Conscription class and the series to search, for France (birth year + 20) or Italy (birth year)")
+    p_fr_cls.add_argument("--born", type=int, default=None, help="Birth year")
+    p_fr_cls.add_argument("--age", type=int, default=None, help="Age stated in a record (needs --on)")
+    p_fr_cls.add_argument("--on", default=None, help="ISO date the age was stated, e.g. 1911-06-09")
+    p_fr_cls.add_argument("--place", default=None, help="Place ID of the birthplace from data/places.json, e.g. pl_lyon")
+    p_fr_cls.add_argument("--country", choices=("fr", "it"), default=None, help="Default: the place's country, else fr")
     p_fr_mairie = fr_sub.add_parser("mairie", help="Generate French mairie civil registry request letter")
     p_fr_mairie.add_argument("--commune", required=True)
     p_fr_mairie.add_argument("--departement", default="")
@@ -388,7 +424,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fr_cgd.add_argument("--json", dest="as_json", action="store_true")
 
     # it (Italian genealogy adapters)
-    p_it = sub.add_parser("it", help="Italian archive adapters (national archives catalog, IIIF, finding aids, name variants)")
+    p_it = sub.add_parser("it", help="Italian archive adapters (national archives catalog, IIIF, finding aids, rubriche, name variants)")
     it_sub = p_it.add_subparsers(dest="it_cmd", required=True)
     p_it_hold = it_sub.add_parser("holdings", help="List a comune's or parish's fonds and series in Portale Archivi Nazionali")
     p_it_hold.add_argument("place", help="Place or archive name, e.g. Introd")
@@ -409,6 +445,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_it_inv.add_argument("terms", nargs="+", help="All terms must occur within --context lines")
     p_it_inv.add_argument("--context", type=int, default=1)
     p_it_inv.add_argument("--json", dest="as_json", action="store_true")
+    p_it_rub = it_sub.add_parser("rubrica", help="Pages of a scanned rubrica (Ivrea ruoli matricolari name index) for one letter, as PNG")
+    p_it_rub.add_argument("source", help="Class year (Distretto di Ivrea, 1846-1926), or URL or path of a rubrica PDF")
+    p_it_rub.add_argument("--letter", required=True, help="Initial of the surname, e.g. T")
+    p_it_rub.add_argument("--out", default=None, help="Folder for the PNG pages (default: next to the cached PDF)")
+    p_it_rub.add_argument("--zoom", type=float, default=2.0)
+    p_it_rub.add_argument("--no-render", action="store_true", help="List the pages only")
+    p_it_rub.add_argument("--json", dest="as_json", action="store_true")
     p_it_win = it_sub.add_parser("window", help="Birth window from a stated age, and Italian/Latin given-name search forms")
     p_it_win.add_argument("--age", type=int, default=None)
     p_it_win.add_argument("--on", default=None, help="ISO date the age was stated, e.g. 1911-06-09")
@@ -588,6 +631,47 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "record" and args.rec_cmd == "coverage":
+        from .core.extraction_coverage import format_findings, record_coverage
+        try:
+            rid, findings = record_coverage(root, args.target, db_path=db_path)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if args.as_json:
+            print(json.dumps([f.as_dict() for f in findings], ensure_ascii=False, indent=2))
+        else:
+            print(format_findings(rid, findings))
+        return 1 if findings else 0
+
+    if args.cmd == "record" and args.rec_cmd == "verify":
+        from .core.edits import set_verified
+        try:
+            res = set_verified(root, args.id, clear=args.clear, db_path=db_path)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "extraction" and args.extr_cmd == "eval":
+        from .core.coverage_eval import format_eval, run_eval, verified_records
+        if args.list_only:
+            rows = verified_records(root)
+            if args.as_json:
+                print(json.dumps(rows, ensure_ascii=False, indent=2))
+            else:
+                for r in rows:
+                    print(f"{r['id']}  {r['kind']}  verified {r['verified']}")
+            return 0
+        try:
+            res = run_eval(root, db_path=db_path)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2) if args.as_json else format_eval(res))
         return 0
 
     if args.cmd == "record" and args.rec_cmd == "remove":
@@ -814,6 +898,51 @@ def _main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(found, ensure_ascii=False, indent=2) if args.json else format_ideas(found), end="" if not args.json else "\n")
         return 0
 
+    if args.cmd == "invites":
+        import datetime
+        from .core import invites
+        today = datetime.date.today().isoformat()
+        deploy_note = "Takes effect on the website after `npm run build:static` and `deploy netlify`."
+        try:
+            if args.inv_cmd == "list":
+                entries = invites.load(root)
+                if not entries:
+                    print('No invites yet. Add one: invites add "Name"')
+                for e in entries:
+                    print(f"{e['id']:>4}  {e['created']}  {e['name']}")
+                return 0
+            if args.inv_cmd in ("add", "renew"):
+                entry, key = (invites.add(root, args.name, today) if args.inv_cmd == "add"
+                              else invites.renew(root, args.id, today))
+                base = invites.site_url(root)
+                print(f"Link for {entry['name']} ({entry['id']}); keep it, it is not shown again:")
+                print(f"  {base}/?k={key}")
+                if not base:
+                    print("WARNING: project.json has no site.url; put the website address in front of the link.")
+                if args.inv_cmd == "renew":
+                    print("The old link stops working.")
+            elif args.inv_cmd == "rename":
+                entry = invites.rename(root, args.id, args.name)
+                print(f"{entry['id']} is now {entry['name']}.")
+            else:
+                entry = invites.revoke(root, args.id)
+                print(f"Revoked {entry['id']} ({entry['name']}). Older deploys keep their own URLs with the old list: "
+                      "delete them in the Netlify UI if the link was misused.")
+        except ValueError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
+        print(deploy_note)
+        return 0
+
+    if args.cmd == "deploy" and args.deploy_cmd == "netlify":
+        from .core.deploy import DeployError, deploy_netlify
+        try:
+            return deploy_netlify(root, os.path.join(os.path.dirname(os.path.abspath(__file__)), "web"),
+                                  prod=not args.draft, message=args.message)
+        except DeployError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
+
     if args.cmd == "fs-local":
         sync_db(root, db_path=db_path)
         con = connect_db(db_path, read_only=True)
@@ -898,6 +1027,23 @@ def _main(argv: Optional[List[str]] = None) -> int:
             info["francearchives_url"] = fr_mod.francearchives_search_url(
                 f"{args.given} {args.surname}".strip(), departement=args.dept
             )
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+            return 0
+        if args.fr_cmd == "classe":
+            place = None
+            if args.place:
+                places = read_json(os.path.join(root, "data", "places.json"), {})
+                place = places.get(args.place) if isinstance(places, dict) else None
+                if place is None:
+                    print(f"{args.place} is not in data/places.json", file=sys.stderr)
+                    return 2
+                place = dict(place, id=args.place)
+            try:
+                info = fr_mod.conscription_class(born=args.born, age=args.age, on=args.on, country=args.country,
+                                                 place=place)
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
             print(json.dumps(info, ensure_ascii=False, indent=2))
             return 0
         if args.fr_cmd == "mairie":
@@ -1108,6 +1254,25 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 for h in hits:
                     print(f"--- page {h['page']}, line {h['line']}\n{h['text']}")
                 print(f"{len(hits)} hit(s) in {path}")
+            return 0
+        if args.it_cmd == "rubrica":
+            import http.client
+            from .adapters.it import rubrica
+            try:
+                res = rubrica.find(args.source, args.letter, out_dir=args.out, zoom=args.zoom, render=not args.no_render)
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            except (OSError, RuntimeError, http.client.HTTPException) as exc:   # download error, damaged PDF
+                print(f"it rubrica stopped: {exc}", file=sys.stderr)
+                return 1
+            if args.as_json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+            else:
+                for h, img in zip(res["pages"], res["images"] or [""] * len(res["pages"])):
+                    flag = " (unlabelled page, letters inferred)" if h["inferred"] else ""
+                    print(f"page {h['page']}\trun {h['run']}\t{'-'.join(h['letters'])}{flag}\t{img}")
+                print(f"{len(res['pages'])} page(s) for {res['letter']} in {res['runs']} run(s); {res['page_count']} pages in {res['file']}")
             return 0
         if args.it_cmd == "window":
             out_obj = {}

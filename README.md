@@ -8,12 +8,13 @@ Canonical Git-friendly genealogy data engine with:
 - **Declarative 3-layer ontological reasoner** (`engine/ontology/core.json` + regional adapter rules) with CSP lifespan interval propagation, biological/role validation, and `exceptions.json`.
 - **Dual-mode Astro web (`engine/web/`)** backed by built-in `node:sqlite` (`Node >= 22.12`):
   - **SSR mode (`npm run build:ssr`)** for instant local preview (< 1 s sync after edits).
-  - **Static SSG mode (`npm run build:static`)** with Pagefind search and Netlify Edge gate support.
+  - **Static SSG mode (`npm run build:static`)** with Pagefind search and a Netlify Edge gate for personal invite links (`invites add|list|rename|renew|revoke`).
+  - **`deploy netlify`** publishes the static build with `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID` from the workspace `.env`, so each family site on one machine deploys to its own Netlify account.
   - Multi-locale i18n (`cs`, `fr`, `en`) + French Republican calendar (1792–1805).
 - **Pluggable regional adapters (`engine/adapters/{cz,fr,it}/`)**:
   - Czech archives ontology & tools.
-  - French adapters: IIIF Presentation 2.0/3.0 downloader (*Archives départementales*), browser-side downloads from Arkothèque viewers (AD38 Isère), FamilySearch microfilm frames as a fallback when a portal is blocked (`fr fsfilm`), *tables décennales* & 5-year census windows, Centre Généalogique du Dauphiné index search (`fr cgd`), *FranceArchives* links and military conscription classes, offline search of the *Mémoire des hommes* name databases after a one-time CSV download (`fr mdh`), *mairie* civil registry letter generator (*Code du patrimoine* art. L213-2), and safe offline Geneanet GEDCOM diff (zero scraping).
-  - Italian adapters: series and year coverage from the *Portale Archivi Nazionali* catalog (`it holdings`), Antenati IIIF manifests copied from the browser (`it iiif`), cached search of PDF finding aids (`it inventory`), and birth windows with Italian and Latin given-name search forms (`it window`).
+  - French adapters: IIIF Presentation 2.0/3.0 downloader (*Archives départementales*), browser-side downloads from Arkothèque viewers (AD38 Isère), FamilySearch microfilm frames as a fallback when a portal is blocked (`fr fsfilm`), *tables décennales* & 5-year census windows, Centre Généalogique du Dauphiné index search (`fr cgd`), *FranceArchives* links, conscription classes for France and Italy with the series to search (`fr classe`), offline search of the *Mémoire des hommes* name databases after a one-time CSV download (`fr mdh`), *mairie* civil registry letter generator (*Code du patrimoine* art. L213-2), and safe offline Geneanet GEDCOM diff (zero scraping).
+  - Italian adapters: series and year coverage from the *Portale Archivi Nazionali* catalog (`it holdings`), Antenati IIIF manifests copied from the browser (`it iiif`), cached search of PDF finding aids (`it inventory`), the pages of a scanned Ivrea rubrica (ruoli matricolari name index) for one letter, rendered as PNG (`it rubrica`), and birth windows with Italian and Latin given-name search forms (`it window`).
 
 ## Quick start
 
@@ -41,9 +42,18 @@ python -I -X utf8 -m engine --root ./my-family-tree ideas
 python -I -X utf8 -m engine --root ./my-family-tree record remove <record_id> --cascade --dry-run
 python -I -X utf8 -m engine --root ./my-family-tree registry remove volumes <volume_id>
 
+# List ages, occupations and names in a bundle's or record's text that no participant holds (exit 1 when any)
+python -I -X utf8 -m engine --root ./my-family-tree record coverage work/bundle.json
+
+# Mark a record checked by hand against its scan, then measure the coverage checks on marked records
+python -I -X utf8 -m engine --root ./my-family-tree record verify <record_id>
+python -I -X utf8 -m engine --root ./my-family-tree extraction eval
+
 # Export GEDCOM 5.5.1 (with living-person redaction)
 python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 ```
+
+`record apply` and `audit --section extraction` warn with `age_not_extracted` or `occupation_not_extracted` when a complete act's text gives an age or an occupation that no participant holds. An exception with the record id and the value the warning names dismisses one.
 
 `record apply` writes each event to the file of its record's volume and leaves any copy of the same event id in another volume's file. To move an event there and remove those copies, run `record apply --relocate-events bundle.json`. Submit the stored record unchanged and each event once. Each event must cite that record, keep its kind, and carry the evidence and participants of every stored copy. Its other fields come from the bundle: `replaced_events` lists each overwritten or removed copy whose content differed, with its file, so you can check what was dropped. Edits to records, people, relationships and exceptions go in a separate bundle.
 

@@ -3,11 +3,15 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+import re
+from typing import Any, Dict, Iterable, List, Optional, Pattern, Set, Tuple
 
 ENGINE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CORE_ONTOLOGY_PATH = os.path.join(ENGINE_DIR, "ontology", "core.json")
 ADAPTERS_DIR = os.path.join(ENGINE_DIR, "adapters")
+COVERAGE_DIR = os.path.join(ENGINE_DIR, "ontology", "coverage")
+# Languages with register patterns for extraction coverage (engine/ontology/coverage/<lang>.json).
+COVERAGE_LANGUAGES = ("fr", "cs", "la", "de", "it")
 
 
 class Ontology:
@@ -52,10 +56,71 @@ class Ontology:
             after.extend(skip.get("after", []))
         return before, after
 
+    def languages(self) -> List[str]:
+        """Register languages of the enabled adapters (their `languages` key), in order; all when none declares any."""
+        langs: List[str] = []
+        for ad in self.adapters.values():
+            for lang in ad.get("languages") or []:
+                if lang in COVERAGE_LANGUAGES and lang not in langs:
+                    langs.append(lang)
+        return langs or list(COVERAGE_LANGUAGES)
+
+    def _coverage_files(self) -> List[Dict[str, Any]]:
+        cached = getattr(self, "_coverage_cache", None)
+        if cached is None:
+            cached = []
+            for lang in self.languages():
+                with open(os.path.join(COVERAGE_DIR, f"{lang}.json"), encoding="utf-8") as f:
+                    cached.append(json.load(f))
+            self._coverage_cache = cached
+        return cached
+
+    def age_patterns(self) -> List[Tuple[Pattern[str], Dict[str, str]]]:
+        """Compiled age regexes (groups `n` and optional `unit`, on folded text) with their language's unit words."""
+        cached = getattr(self, "_age_patterns_cache", None)
+        if cached is None:
+            cached = [(re.compile(pat), data.get("units") or {})
+                      for data in self._coverage_files() for pat in data.get("age_patterns") or []]
+            self._age_patterns_cache = cached
+        return cached
+
+    def age_units(self) -> Dict[str, str]:
+        """Unit words of every enabled language: folded word -> year, month, week or day."""
+        units: Dict[str, str] = {}
+        for data in self._coverage_files():
+            units.update(data.get("units") or {})
+        return units
+
+    def occupations(self) -> List[Tuple[str, List[Tuple[str, str]]]]:
+        """(stem, endings) per occupation term; each ending is (suffix, replacement) for that term's language."""
+        return [(stem, [tuple(e) for e in data.get("endings") or []])
+                for data in self._coverage_files() for stem in data.get("occupations") or []]
+
+    def formula_words(self) -> Set[str]:
+        """Folded capitalised words of register formulas that are not names (Lequel, Signatures, Baptizavi)."""
+        return {w for data in self._coverage_files() for w in data.get("formula_words") or []}
+
+    def place_before(self) -> List[str]:
+        """Regexes for the words right before a place name ("domicilié à", "z", "in"), on folded text."""
+        return [p for data in self._coverage_files() for p in data.get("place_before") or []]
+
+    def surname_before(self) -> List[str]:
+        """Regexes for the words right before a maiden surname ("rozená", "geb.", "née"), on folded text."""
+        return [p for data in self._coverage_files() for p in data.get("surname_before") or []]
+
+    def title_words(self) -> Set[str]:
+        """Folded titles before a person's name ("Me", "Sieur", "Herr", "pan"): a lone surname after one is a person."""
+        return {w for data in self._coverage_files() for w in data.get("title_words") or []}
+
+    def given_name_groups(self) -> List[List[str]]:
+        """Folded forms of one given name across languages ("vaclav wenzel wenceslaus"), one list per name."""
+        return [g.split() for data in self._coverage_files() for g in data.get("given_name_groups") or []]
+
     def role_cues(self) -> Dict[str, List[str]]:
-        """Regexes per participant role (core plus enabled adapters) for words that name one in record text."""
+        """Regexes per participant role (core, enabled adapters and their languages) for words that name one in
+        record text."""
         cues: Dict[str, List[str]] = {}
-        for source in [self.core] + list(self.adapters.values()):
+        for source in [self.core] + list(self.adapters.values()) + self._coverage_files():
             for role, pats in (source.get("role_cues") or {}).items():
                 cues.setdefault(role, []).extend(pats)
         return cues

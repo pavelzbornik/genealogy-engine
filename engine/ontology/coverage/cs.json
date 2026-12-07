@@ -1,0 +1,47 @@
+{
+  "_note": "Czech register patterns for extraction coverage checks. Regexes run on accent-folded lowercase text.",
+  "age_patterns": [
+    "\\b(?P<n>\\d{1,3}|[a-z]+(?:\\s+a\\s+[a-z]+)?)\\s+(?P<unit>let|roku|roky|rok|mesicu|mesice|mesic|tydnu|tydny|tyden|dnu|dni|den(?![ \\t]*\\d))\\b(?!\\s+(?:po|pred|drive|pozdeji)\\b)",
+    "(?:\\[vek\\]|\\bve\\s+veku|\\bstari)\\s*:?\\s*(?P<n>\\d{1,3})\\b"
+  ],
+  "units": {"let": "year", "rok": "year", "roku": "year", "roky": "year", "mesic": "month", "mesice": "month",
+            "mesicu": "month", "tyden": "week", "tydny": "week", "tydnu": "week", "den": "day", "dni": "day", "dnu": "day"},
+  "occupations": [
+    "sedlak", "chalupnik", "domkar", "podruh", "nadenik", "tkadlec", "svec", "krejci", "kovar", "mlynar",
+    "hostinsky", "obchodnik", "sluzebna", "sluzka", "sluha", "pacholek", "devecka", "vymenkar", "rolnik", "zednik",
+    "tesar", "truhlar", "reznik", "pekar", "vozak", "hajny", "myslivec", "ucitel", "statkar", "kramar",
+    "hospodar", "delnik", "pastyr", "ovcak", "kocar", "kolar", "bednar", "hrncir", "sklar",
+    "sladek", "sladovnik", "pivovarnik", "lazebnik", "ranhojic", "lekar", "kupec", "mestan",
+    "pulsedlnik", "ctvrtlanik", "zahradnik", "familiant", "pocestny", "vojak", "cetnik", "strazmistr",
+    "zeleznicar", "strojvedouci", "dozorce", "urednik", "porybny", "safar", "drabant",
+    "rychtar", "starosta", "konsel", "uhlir", "dratenik", "podomni", "kominik"
+  ],
+  "endings": [["acka", "ak"], ["acky", "ak"], ["aci", "ak"], ["nice", "nik"], ["nici", "nik"], ["kyne", ""],
+              ["ka", ""], ["ky", ""], ["em", ""], ["ovi", ""], ["ou", ""], ["a", ""], ["e", ""], ["i", ""],
+              ["y", ""], ["u", ""]],
+  "formula_words": [
+    "otec", "matka", "kmotri", "kmotr", "kmotra", "svedkove", "svedci", "svedek", "datum", "dum", "jmeno", "znaky",
+    "krtil", "oddal", "pohrben", "pohrbil", "nevesta", "zenich", "poznamka", "zahlavi", "pag", "katolik",
+    "katolicka", "katolicky", "manzelsky", "manzelska", "nemanzelsky", "nemanzelska", "panstvi", "farnost", "mesto",
+    "obec", "cislo", "leden", "unor", "brezen", "duben", "kveten", "cerven", "cervenec", "srpen", "zari", "rijen",
+    "listopad", "prosinec", "pan", "pani", "slecna", "urozeny", "dne", "roku", "leta", "pane", "nar", "zemrel",
+    "zemrela", "umrti", "narozeni", "krest", "snatek", "matrika", "matriky", "fol", "tom", "kniha", "jmeno",
+    "nemoc", "pricina", "vek", "pohlavi", "nabozenstvi", "stav", "povolani", "zaopatren", "pluk", "setnina",
+    "hodnost", "narozen", "pohrben", "knez", "prepsano", "preskrtnuto", "pripis", "tuzkou", "pozn", "porodni",
+    "baba", "bydliste", "puvod", "rodice", "prijmeni", "svobodny", "svobodna", "vdovec", "vdova", "zenaty",
+    "vdana", "stari", "farar", "kaplan", "lokalista", "kooperator", "dekan", "vikar", "mistni", "podpis",
+    "podpisy", "rozena", "rozeny", "syn", "dcera",
+    "matky", "matce", "otce", "otze", "otcze", "manzelka", "manzelky", "manzelce", "manzelstvi", "manzelstva", "manzelstwa", "panstwj", "panstvj", "panst", "mistr", "chramu", "chram", "poctivy", "poctiwy", "poctivou", "oddaval", "oddavajici", "krtici", "dite", "ditie", "mladenec", "mladenecz", "dczera", "dcery", "zjeveni", "nedele", "nedeli", "svedkuv", "kmotrove", "misto", "okraj", "zaopatril", "mesice", "nro",
+    "narozena", "narozeny", "kmotry", "kmotrem", "kmotrou", "staw", "swateho", "svateho", "manzelstwy", "manzelstvy", "poctiva", "poctiwa", "panna", "panny", "pannou", "manzel", "manzela", "vdovy", "wdowa", "wdowy", "otcem", "matkou", "dcerou", "synem",
+    "statek", "statku", "statkem", "velkostatek", "velkostatku", "dvur", "dvora", "dvore", "katho"
+  ],
+  "place_before": ["\\bz", "\\bze", "\\bv", "\\bve", "\\bdo", "\\bna", "\\bu", "\\bfara", "\\bobec", "\\bpanstvi",
+                   "\\bfarnost", "\\bokres", "\\bkraj",
+    "\\bw", "\\bwe", "\\bs\\.", "\\bsv\\.?", "\\bsvat[a-z]*", "\\bswat[a-z]*"],
+  "surname_before": ["\\broz\\.?", "\\brozen[aeyo]u?", "\\brod\\.?", "\\brodem"],
+  "given_name_groups": ["jan jana janem janovi janu johann johan johannes joannes ioannes hans johannis johanni johannem johanne joannis joanni joannem joanne", "josef joseph josephus jozef", "frantisek franz franciscus franc", "marie maria mariae", "marianna mariana", "antonin anton antonius antonii antonio antonium antoni", "antonie antonia antoniae antonina", "karel karl carl carolus", "matej mathias matthias matthaeus mates", "katerina katharina katherina catharina", "alzbeta alzbieta elisabeth elisabetha elisabetta", "vaclav wenzel wenzl wenceslaus waczlaw", "jakub jakob jacob jacobus", "terezie theresia therese teresia", "barbora barbara", "bartolomej bartholomaus bartholomaeus", "johana johanna jana johannae joanna joannae", "filip philipp philippus", "pavel paul paulus", "tomas thomas", "vojtech adalbert adalbertus", "rozalie rosalie rosalia", "ludmila ludmilla lidmila", "magdalena majdalena", "anezka agnes", "juliana julianna", "lorenc lorenz laurenz laurentius vavrinec", "mikulas nikolaus nicolaus", "jiri georg georgius", "petr peter petrus", "ondrej andreas", "ignac ignaz ignatius", "augustin augustinus", "rehor gregor gregorius", "simon simeon", "dorota dorothea", "zofie sophia sofie", "marketa margaretha margarita", "krystof christoph christophorus", "jindrich heinrich henricus", "lukas lucas", "marek marcus", "vit veit vitus", "kristina christina", "vorsila ursula", "marta martha", "eva", "anna", "martin martinus", "michal michael", "stepan stephan stephanus", "benedikt benedictus", "linhart leonhard leonardus", "dominik dominicus", "jachym joachim", "salomena salome"],
+  "title_words": ["pan", "pana", "panu", "pani", "panna", "slecna", "urozeny", "urozena", "poctivy", "poctiva"],
+  "role_cues": {
+    "midwife": ["\\bporodni\\s+bab", "\\bbaba\\b", "\\bbabou\\b"]
+  }
+}

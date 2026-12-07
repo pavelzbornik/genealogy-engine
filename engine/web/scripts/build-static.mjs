@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { EXACT_ROUTE_REWRITES, PREFIX_ROUTE_REWRITES } from '../src/i18n/routes.ts';
 import { isUnmigratedWorkspace, privateRecordIds } from '../src/lib/db.ts';
 import { copyMediaTree } from '../src/lib/media.ts';
+import { gateProblem, writeGate } from './gate.mjs';
+import { indexSearch, pagefindProblem } from './pagefind.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webDir = path.resolve(__dirname, '..');
@@ -15,6 +17,17 @@ const candidateRoots = [
 ].filter(Boolean);
 const repoRoot = candidateRoots.find((p) => fs.existsSync(path.join(p, 'project.json'))) || path.resolve(webDir, '..', '..');
 const outDir = path.resolve(webDir, process.env.GENEALOGY_STATIC_OUT || 'dist-static');
+
+// Fail before the long Astro build when a gated site has no invite (writeGate would throw afterwards) or the search
+// page has no Pagefind to index it.
+const problem = gateProblem(repoRoot) || pagefindProblem({ webDir, repoRoot });
+if (problem) {
+  console.error(`[build-static] ${problem}`);
+  process.exit(1);
+}
+
+// A build that stops halfway must not leave the last good stamp behind for `deploy netlify`.
+fs.rmSync(path.join(webDir, '.static-build.json'), { force: true });
 
 const env = {
   ...process.env,
@@ -51,20 +64,12 @@ console.log(
   `[build-static] Media synced: img (+${imgStats.copied}, ${imgStats.skipped} unchanged, ${imgStats.removed} private removed), sources (+${srcStats.copied}, ${srcStats.skipped} unchanged, ${srcStats.removed} private removed), ${hiddenIds.size} private records left out`,
 );
 
-// Optional Pagefind indexing (uses local binary if present, no surprise network download)
-const pagefindCandidates = [
-  path.join(webDir, 'node_modules', '.bin', process.platform === 'win32' ? 'pagefind.cmd' : 'pagefind'),
-  path.join(repoRoot, 'web', 'node_modules', '.bin', process.platform === 'win32' ? 'pagefind.cmd' : 'pagefind'),
-];
-const pagefindBin = pagefindCandidates.find((p) => fs.existsSync(p));
-if (pagefindBin) {
-  console.log(`[build-static] Running Pagefind index -> ${path.join(outDir, 'pagefind')}`);
-  const pf = spawnSync(pagefindBin, ['--site', outDir], { cwd: webDir, stdio: 'inherit' });
-  if (pf.status !== 0) {
-    console.warn(`[build-static] Pagefind exited with ${pf.status}`);
-  }
-} else {
-  console.log('[build-static] Pagefind binary not found locally (skipping search index; install pagefind or build from web/node_modules).');
+// Pagefind search index for the static /search page (scripts/pagefind.mjs).
+try {
+  indexSearch({ webDir, repoRoot, outDir });
+} catch (err) {
+  console.error(`[build-static] ${err.message}`);
+  process.exit(1);
 }
 
 // Write Netlify _redirects (HTTP 200 internal rewrites for localized cs/fr routes -> built English files)
@@ -89,17 +94,10 @@ for (const [alias, target] of PREFIX_ROUTE_REWRITES) {
 fs.writeFileSync(path.join(outDir, '_redirects'), redirectLines.join('\n') + '\n', 'utf-8');
 console.log(`[build-static] Wrote ${redirectLines.length} Netlify rewrite rules -> ${path.join(outDir, '_redirects')}`);
 
-// Mirror Netlify Edge invites gate if present in workspace
-const edgeCandidates = [
-  path.join(repoRoot, 'netlify', 'edge-functions', 'brana.js'),
-  path.join(repoRoot, 'web', 'netlify', 'edge-functions', 'brana.js'),
-];
-const edgeSrc = edgeCandidates.find((p) => fs.existsSync(p));
-if (edgeSrc) {
-  const edgeDstDir = path.join(webDir, 'netlify', 'edge-functions');
-  fs.mkdirSync(edgeDstDir, { recursive: true });
-  fs.copyFileSync(edgeSrc, path.join(edgeDstDir, 'brana.js'));
-  console.log(`[build-static] Mirrored Netlify edge gate -> ${path.join(edgeDstDir, 'brana.js')}`);
-}
+// Netlify Edge invite gate, regenerated from data/invites.json on every build (scripts/gate.mjs).
+const gate = writeGate({ repoRoot, webDir, outDir });
+console.log(gate.gated
+  ? `[build-static] Wrote Netlify invite gate (${gate.invites} invites) -> ${path.join(webDir, 'netlify', 'edge-functions', 'gate.js')}`
+  : '[build-static] No invite gate (project.json site.auth_mode is not "netlify-invites")');
 
 console.log('[build-static] Static build complete.');

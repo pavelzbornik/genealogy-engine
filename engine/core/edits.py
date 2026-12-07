@@ -588,3 +588,34 @@ def remove_volume(root, volume_id, reason=None, dry_run=False, db_path=None):
             os.remove(shard)
         log_id = _append_removal_log(store, _removal_text("volume", volume_id, reason), volume_id)
         return dict({"id": volume_id, "log_id": log_id}, **_sync_result(root, db_path))
+
+
+def set_verified(root, record_id, clear=False, db_path=None):
+    """Mark a complete record as checked by hand against its scan (`extraction_verified: <today>`), or clear the
+    mark, and log either. `extraction eval` measures the coverage checks on marked records."""
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        for path in glob.glob(os.path.join(store.data_dir, "records", "*.json")):
+            records = read_json(path, {})
+            if record_id not in records:
+                continue
+            rec = records[record_id]
+            if clear:
+                rec.pop("extraction_verified", None)
+                text = f"Cleared the verified mark of record {record_id}."
+            else:
+                if (rec.get("extraction_state") or "complete") != "complete":
+                    raise ValueError(f"Record {record_id} has extraction_state {rec.get('extraction_state')}; only a "
+                                     "complete record can be marked verified.")
+                rec["extraction_verified"] = datetime.date.today().isoformat()
+                text = f"Marked record {record_id} verified: its extraction was checked by hand against the scan."
+            write_json_atomic(path, records)
+            now = datetime.datetime.now(datetime.timezone.utc)
+            row = {"id": f"log_{now.strftime('%Y%m%dT%H%M%S%f')}", "date": datetime.date.today().isoformat(),
+                   "kind": "verification", "persons": [], "outcome": "unspecified",
+                   "volume_id": rec.get("volume_id") or "", "record_ids": [record_id], "text": text}
+            append_jsonl(store.log_month_path(row["date"][:7]), row)
+            result = _sync_result(root, db_path)
+            return dict({"id": record_id, "extraction_verified": rec.get("extraction_verified"),
+                         "log_id": row["id"]}, **result)
+    raise ValueError("Unknown record: " + record_id)

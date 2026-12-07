@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { withDb, getProjectConfig, foldAscii, resolveMediaRoot, recordMediaFlags } from './db.ts';
+import { withDb, getProjectConfig, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags } from './db.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
 import { getRoutes } from '../i18n/routes.ts';
