@@ -124,8 +124,12 @@ def render_pages(path: str, pages: List[int], out_dir: str, zoom: float = 2.0) -
             dest = os.path.join(out_dir, f"p{p:04d}.png")
             if not os.path.isfile(dest):
                 part = f"{dest}.{os.getpid()}.part.png"
-                doc[p - 1].get_pixmap(matrix=pymupdf.Matrix(zoom, zoom)).save(part)
-                os.replace(part, dest)
+                try:
+                    doc[p - 1].get_pixmap(matrix=pymupdf.Matrix(zoom, zoom)).save(part)
+                    os.replace(part, dest)
+                finally:
+                    if os.path.exists(part):
+                        os.remove(part)
             out.append(dest)
     finally:
         doc.close()
@@ -141,6 +145,7 @@ def image_dir(base: str, source: str, zoom: float) -> str:
 def find(source: str, letter: str, *, out_dir: Optional[str] = None, zoom: float = 2.0,
          render: bool = True) -> Dict[str, Any]:
     from . import inventory
+    letter_pages([], letter)   # check the letter before a 40-70 MB download
     url = source_url(source)
     path = inventory.fetch_document(url)
     with open(path, "rb") as f:
@@ -149,11 +154,21 @@ def find(source: str, letter: str, *, out_dir: Optional[str] = None, zoom: float
         if url.startswith(("http://", "https://")):
             os.remove(path)   # an error page saved in the cache would fail every later run
         raise ValueError(f"{url} is not a PDF (an error page, or the link moved); nothing was kept")
-    labels = page_labels(path)
+    try:
+        labels = page_labels(path)
+    except SystemExit:
+        raise
+    except Exception as exc:   # pymupdf raises its own exception classes on a damaged document
+        raise RuntimeError(f"cannot read {path}: {exc}") from exc
     hits = letter_pages(labels, letter)
     res: Dict[str, Any] = {"source": url, "file": path, "page_count": len(labels), "letter": letter.strip().upper(),
                            "runs": count_runs(labels), "pages": hits, "images": []}
     if render and hits:
         base = out_dir or os.path.join(os.path.dirname(path), "rubrica-pages")
-        res["images"] = render_pages(path, [h["page"] for h in hits], image_dir(base, url, zoom), zoom=zoom)
+        try:
+            res["images"] = render_pages(path, [h["page"] for h in hits], image_dir(base, url, zoom), zoom=zoom)
+        except (SystemExit, OSError):
+            raise
+        except Exception as exc:
+            raise RuntimeError(f"cannot render {path}: {exc}") from exc
     return res

@@ -134,3 +134,27 @@ def test_brake_spaces_requests_to_as_torino():
     import brake
     for host in ("archiviodistatotorino.beniculturali.it", "archiviodistatotorino.cultura.gov.it"):
         assert brake._site_group(host)[1][0] >= 3.0
+
+
+def test_bad_letter_is_refused_before_any_download(monkeypatch):
+    from engine.adapters.it import inventory
+    called = []
+    monkeypatch.setattr(inventory, "fetch_document", lambda url: called.append(url))
+    with pytest.raises(ValueError):
+        rubrica.find("1890", "TA")
+    assert called == []
+
+
+def test_pymupdf_errors_become_runtime_errors(tmp_path, monkeypatch):
+    pdf = tmp_path / "r.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n")
+
+    class Broken(Exception):
+        pass
+
+    def boom(path):
+        raise Broken("bad content stream")
+
+    monkeypatch.setattr(rubrica, "page_labels", boom)
+    with pytest.raises(RuntimeError, match="bad content stream"):
+        rubrica.find(str(pdf), "T")
