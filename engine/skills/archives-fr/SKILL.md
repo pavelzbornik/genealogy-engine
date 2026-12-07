@@ -108,6 +108,14 @@ Calculate the conscription class (*classe de recrutement* = `birth_year + 20`, w
 python -I -X utf8 -m engine fr military Dupont 1896 --given Jean --dept 69
 ```
 
+Mémoire des hommes publishes every name database (WWI and WWII military deaths, war graves, victims of German repression, WWII civilian victims and more) as free CSV files. Download them once, then search offline. With no `--surname`, the search covers every surname and maiden name of the main family component:
+```bash
+python -I -X utf8 -m engine fr mdh list                       # base keys, and which ones are cached
+python -I -X utf8 -m engine fr mdh fetch mpf-14-18 militaires-39-45 victimes-civiles-39-45   # no key: all bases
+python -I -X utf8 -m engine fr mdh search --place "Lyon" --born-from 1870 --born-to 1925
+```
+Fetch only the bases you need: `mpf-14-18` alone unpacks to 1.3 GB. A base whose download stopped halfway is left out of the search until `fetch` finishes it. The search prints one TSV line per hit and a coverage entry per base for `log add`. Use the new host www.memoiredeshommes.defense.gouv.fr; the old `sga.` host returns 403.
+
 ## 5. Drafting *Mairie* Civil Registry Requests
 Generate a polite French request letter/email with automatic legal basis and Republican date conversion (always confirm with the user before sending!):
 ```bash

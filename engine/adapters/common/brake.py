@@ -80,6 +80,7 @@ LIMITS = {                           # end of the host name: (request, image)
     "archives-isere.fr": (6.0, 6.0),   # AD38 Isère (Arkothèque): firewall "Attack detected" after ~150 scans in 20 min;
                                        # scans only through the browser (fr arko), budget in BROWSER_LIMITS
     "caids.geneabank.org": (10.0, 10.0),  # CGD Dauphiné indexes on GeneaBank: robots.txt Crawl-delay: 10
+    "memoiredeshommes.defense.gouv.fr": (3.0, 3.0),   # Mémoire des hommes: CSV downloads of the name databases (fr mdh)
     "familysearch.org": (4.0, 4.0),   # FamilySearch: browser only (BANNED below); one group so every host shares the
                                       # budget in BROWSER_LIMITS (fr fsfilm, brake book)
 }
