@@ -108,18 +108,21 @@ def test_age_patterns_find_the_age(adapter, text, age):
     "the said male is over the age of 21 years and the female over the age of 18 years",
     "the groom being not under 21 years of age",
     "Augustus 3 yrs 1 mo",
+    "the groom is 21 years of age or over",
+    "both being 21 years of age and upwards",
+    "being of the age of 21 years or over",
+    "the bride being over the age of 18 years or upwards",
 ])
 def test_english_durations_are_not_ages(text):
     ont = load_ontology(["global"])
     assert [m.group(0) for rx, _ in ont.age_patterns() for m in rx.finditer(fold_ascii(text))] == []
 
 
-@pytest.mark.parametrize("text, age", [("Age 24 M | W", (24, "year")), ("Age 61 D", (61, "year"))])
-def test_status_letter_after_an_age_is_not_a_unit(text, age):
+@pytest.mark.parametrize("text", ["Age 24 M | W", "Age 61 D", "Age 11 d"])
+def test_lone_letter_after_an_age_is_not_read(text):
+    # "M" may be married or months, "D" divorced or days: the age is left unread.
     ont = load_ontology(["global"])
-    found = {parse_age(f"{m.group('n')} {m.group('unit') or ''}", units)
-             for rx, units in ont.age_patterns() for m in rx.finditer(fold_ascii(text))}
-    assert found == {age}
+    assert [m.group(0) for rx, _ in ont.age_patterns() for m in rx.finditer(fold_ascii(text))] == []
 
 
 def test_days_old_after_years_and_months_is_not_an_age_of_its_own():

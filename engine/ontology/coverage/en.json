@@ -1,9 +1,9 @@
 {
   "_note": "English patterns for extraction coverage checks: US and British certificates, licences, census entries and obituaries. Regexes run on accent-folded lowercase text. Every age needs an age word ('Age 26 years 5 months', 'aged 3 months', 'at the age of 64', '84 years old'), since 'married 25 years', '27 years in US' and 'length of residence 20 yrs. 3 mos.' are durations.",
   "age_patterns": [
-    "\\baged?\\b\\s*:?\\s*(?:about\\s+|abt\\.?\\s+)?(?P<n>[1-9]\\d{0,2})(?!\\d|[./-]\\d)(?:\\s*(?P<unit>(?:years|year|yrs|yr|ys|months|month|mos|mo|ms|weeks|week|wks|wk|days|day|ds)\\b|[ymwd]\\b(?=\\.?,?\\s*\\d)))?",
-    "(?<!over the )(?<!under the )(?<!above the )\\bage\\s+of\\s+(?:about\\s+)?(?P<n>[1-9]\\d{0,2})(?!\\d|[./-]\\d)(?:\\s+(?P<unit>years|year|months|month|weeks|week|days|day)\\b)?",
-    "(?<!and )(?<!over )(?<!under )(?<!above )\\b(?P<n>[1-9]\\d{0,2})\\s+(?P<unit>years|year|yrs|months|month|weeks|week|days|day)\\s+(?:old|of\\s+age)\\b",
+    "\\baged?\\b\\s*:?\\s*(?:about\\s+|abt\\.?\\s+)?(?P<n>[1-9]\\d{0,2})(?!\\d|[./-]\\d)(?!\\s*[mwd]\\b(?!\\.?,?\\s*\\d))(?:\\s*(?P<unit>(?:years|year|yrs|yr|ys|months|month|mos|mo|ms|weeks|week|wks|wk|days|day|ds)\\b|[ymwd]\\b(?=\\.?,?\\s*\\d)))?",
+    "(?<!over the )(?<!under the )(?<!above the )\\bage\\s+of\\s+(?:about\\s+)?(?P<n>[1-9]\\d{0,2})(?!\\d|[./-]\\d)(?!(?:\\s+(?:years|year|months|month|weeks|week|days|day))?\\s+(?:or|and)\\s+(?:over|upwards?|above|more|older)\\b)(?:\\s+(?P<unit>years|year|months|month|weeks|week|days|day)\\b)?",
+    "(?<!and )(?<!over )(?<!under )(?<!above )\\b(?P<n>[1-9]\\d{0,2})\\s+(?P<unit>years|year|yrs|months|month|weeks|week|days|day)\\s+(?:old|of\\s+age)\\b(?!\\s+(?:or|and)\\s+(?:over|upwards?|above|more|older)\\b)",
     "\\baged?\\b\\s*:?\\s*(?:about\\s+|abt\\.?\\s+)?\\d{1,3}\\s*(?:years|year|yrs|yr|ys|y)\\b\\.?,?\\s*(?:and\\s+)?(?P<n>[1-9]\\d?)\\s*(?P<unit>months|month|mos|mo|ms|m)\\b",
     "\\baged?\\b\\s*:?\\s*(?:about\\s+|abt\\.?\\s+)?(?:\\d{1,3}\\s*(?:years|year|yrs|yr|ys|y)\\b\\.?,?\\s*(?:and\\s+)?)?\\d{1,2}\\s*(?:months|month|mos|mo|ms|m)\\b\\.?,?\\s*(?:and\\s+)?(?P<n>[1-9]\\d?)\\s*(?P<unit>days|day|ds|d)\\b"
   ],
