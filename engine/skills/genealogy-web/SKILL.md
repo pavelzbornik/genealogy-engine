@@ -28,7 +28,19 @@ The unified Astro web reads directly from `work/engine.sqlite` (`pracovni/engine
   ```bash
   cd engine/web && npm run build:static
   ```
-  This generates all static HTML routes, syncs `crops/` and `sources/` (or the older `vyrezy/` and `zdroje/`), builds the Pagefind search index (if installed), and mirrors the Netlify Edge invites gate (if present).
+  This generates all static HTML routes, syncs `crops/` and `sources/` (or the older `vyrezy/` and `zdroje/`), builds the Pagefind search index (if installed), and writes the Netlify Edge invite gate when `project.json` → `site.auth_mode` is `"netlify-invites"`.
+
+### Invite links
+- A gated site opens only through a personal link `https://<site>/?k=<key>`. The gate swaps the key for an HttpOnly cookie (name from `site.invite_cookie`, default `family`) and serves `/login.html` with status 401 to everyone else.
+- Manage links with `python -I -X utf8 vendor/engine/cli.py invites add "Name"` (prints the link once; the user sends it), `list`, `rename p1 "Name"`, `renew p1` (lost link, the old one stops working) and `revoke p1`. `data/invites.json` keeps only SHA-256 hashes (Czech workspaces: `data/pozvanky.json`).
+- Every `build:static` regenerates the gate from that list, and refuses to build a gated site with no invite. Changes reach the site with the next build and deploy.
+- Netlify keeps older deploys on their own URLs (`https://<deploy-id>--<site>.netlify.app`) with the old list. When revoking a misused link, delete the older deploys in the Netlify UI too.
+
+### Deploy to Netlify
+- Each workspace deploys with its own Netlify account, so several sites on one machine never mix: put `NETLIFY_AUTH_TOKEN` (a personal access token of that account) and `NETLIFY_SITE_ID` in the workspace's `.env`, which `.gitignore` must list. When `.env` exists both keys must be in it, and no `NETLIFY_*` variable from the shell reaches the Netlify CLI. Never print or commit the token.
+- After the user asks for a deploy: `engine audit --section content --section links`, `npm run build:static`, then `python -I -X utf8 vendor/engine/cli.py deploy netlify` (`--draft` for a preview URL, `--message` for the deploy log). The command refuses a missing build, a build of another workspace, a gate older than the invite list (rebuild after every `invites` change), a gated site without its gate, missing credentials, or a `.env` git would commit.
+- Each deploy costs Netlify credits on the free plan, failed ones too. Deploy at most weekly, batching changes.
+- The command always uploads a draft first. For a gated site it requests the draft without a link and publishes it only when it answers 401; otherwise it stops and leaves the live site as it was. `--draft` stops after the upload.
 
 ## 3. News, Highlights & Stories
 Family readers come to the site for highlights and stories more than for tables of names and dates. Write them during the research, not at the end. Write them in the workspace language (`project.json` → `locale`).
