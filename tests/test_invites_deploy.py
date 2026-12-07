@@ -1,0 +1,333 @@
+"""Personal invite links (engine invites) and the Netlify deploy (engine deploy netlify)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.__main__ import main
+from engine.core import deploy, invites
+
+
+def _ws(tmp_path, site=None, legacy=None):
+    (tmp_path / "data").mkdir()
+    (tmp_path / "project.json").write_text(json.dumps({"name": "T", "locale": "fr", "site": site or {}}), encoding="utf-8")
+    if legacy is not None:
+        (tmp_path / "data" / "pozvanky.json").write_text(json.dumps(legacy), encoding="utf-8")
+    return tmp_path
+
+
+def _sha(key):
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+# --- invites -----------------------------------------------------------------------------------------------------
+
+def test_add_stores_only_the_hash(tmp_path):
+    ws = _ws(tmp_path)
+    entry, key = invites.add(ws, "Tante Anne", "2026-12-07")
+    assert entry == {"id": "p1", "name": "Tante Anne", "hash": _sha(key), "created": "2026-12-07"}
+    raw = (ws / "data" / "invites.json").read_text(encoding="utf-8")
+    assert key not in raw
+    assert json.loads(raw) == [entry]
+    assert invites.add(ws, "B", "2026-12-07")[0]["id"] == "p2"
+
+
+def test_rename_renew_revoke(tmp_path):
+    ws = _ws(tmp_path)
+    invites.add(ws, "A", "2026-12-01")
+    old = invites.load(ws)[0]["hash"]
+    assert invites.rename(ws, "p1", "Anne")["name"] == "Anne"
+    entry, key = invites.renew(ws, "p1", "2026-12-07")
+    assert entry["hash"] == _sha(key) != old and entry["created"] == "2026-12-07"
+    assert invites.revoke(ws, "p1")["name"] == "Anne"
+    assert invites.load(ws) == []
+
+
+@pytest.mark.parametrize("call", [lambda ws: invites.rename(ws, "p9", "X"), lambda ws: invites.renew(ws, "p9", "d"),
+                                  lambda ws: invites.revoke(ws, "p9"), lambda ws: invites.add(ws, "  ", "d")])
+def test_bad_input_raises(tmp_path, call):
+    with pytest.raises(ValueError):
+        call(_ws(tmp_path))
+
+
+def test_legacy_czech_file_keeps_its_keys(tmp_path):
+    ws = _ws(tmp_path, legacy=[{"id": "p3", "jmeno": "Jana", "otisk": "aa", "vytvoreno": "2026-11-04"}])
+    assert invites.load(ws) == [{"id": "p3", "name": "Jana", "hash": "aa", "created": "2026-11-04"}]
+    invites.add(ws, "Petr", "2026-12-07")
+    saved = json.loads((ws / "data" / "pozvanky.json").read_text(encoding="utf-8"))
+    assert [s["jmeno"] for s in saved] == ["Jana", "Petr"] and saved[1]["id"] == "p4"
+    assert not (ws / "data" / "invites.json").exists()
+
+
+def test_cli_add_prints_link_once(tmp_path, capsys):
+    ws = _ws(tmp_path, site={"url": "https://fam.netlify.app/"})
+    assert main(["--root", str(ws), "invites", "add", "Anne"]) == 0
+    out = capsys.readouterr().out
+    key = out.split("?k=")[1].split()[0]
+    assert "https://fam.netlify.app/?k=" in out and invites.load(ws)[0]["hash"] == _sha(key)
+    assert main(["--root", str(ws), "invites", "list"]) == 0
+    listed = capsys.readouterr().out
+    assert "Anne" in listed and key not in listed
+
+
+def test_cli_unknown_id_fails(tmp_path, capsys):
+    assert main(["--root", str(_ws(tmp_path)), "invites", "revoke", "p7"]) == 1
+    assert "p7" in capsys.readouterr().err
+
+
+# --- deploy ------------------------------------------------------------------------------------------------------
+
+def test_read_env_file(tmp_path):
+    (tmp_path / ".env").write_text("# comment\nexport NETLIFY_AUTH_TOKEN='tok'\nNETLIFY_SITE_ID=\"abc\"\n\nOTHER = x\n",
+                                   encoding="utf-8")
+    assert deploy.read_env(tmp_path) == {"NETLIFY_AUTH_TOKEN": "tok", "NETLIFY_SITE_ID": "abc", "OTHER": "x"}
+    assert deploy.read_env(tmp_path / "missing") == {}
+
+
+def _built(tmp_path, site=None, env="NETLIFY_AUTH_TOKEN=tok\nNETLIFY_SITE_ID=site-1\n", gate=True):
+    (tmp_path / "ws").mkdir()
+    ws = _ws(tmp_path / "ws", site=site)
+    if env is not None:
+        (ws / ".env").write_text(env, encoding="utf-8")
+    web = tmp_path / "web"
+    (web / "dist-static").mkdir(parents=True)
+    (web / "dist-static" / "index.html").write_text("x", encoding="utf-8")
+    if gate:
+        (web / "netlify" / "edge-functions").mkdir(parents=True)
+        (web / "netlify" / "edge-functions" / "gate.js").write_text("x", encoding="utf-8")
+        (web / "dist-static" / "login.html").write_text("x", encoding="utf-8")
+    _stamp(ws, web, gated=(site or {}).get("auth_mode") == "netlify-invites" and gate)
+    return ws, web
+
+
+class _Runner:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, cmd, cwd, env):
+        self.calls.append((cmd, cwd, env))
+        return 0, json.dumps({"deploy_id": "abc", "deploy_url": "https://abc--fam.netlify.app"})
+
+
+class _Publish:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, site_id, deploy_id, token):
+        self.calls.append((site_id, deploy_id, token))
+        return "https://fam.netlify.app"
+
+
+class _Discard:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, deploy_id, token):
+        self.calls.append((deploy_id, token))
+
+
+def test_deploy_uses_workspace_env_not_the_shell(tmp_path, monkeypatch):
+    monkeypatch.setenv("NETLIFY_AUTH_TOKEN", "other-account")
+    monkeypatch.setenv("NETLIFY_SITE_ID", "other-site")
+    ws, web = _gated(tmp_path)
+    run, publish = _Runner(), _Publish()
+    assert deploy.deploy_netlify(ws, web, prod=True, runner=run, probe=_Probe(), publish=publish) == 0
+    (cmd, cwd, env), = run.calls
+    assert env["NETLIFY_AUTH_TOKEN"] == "tok" and env["NETLIFY_SITE_ID"] == "site-1"
+    assert "tok" not in " ".join(cmd), "the token must not reach the command line"
+    assert cmd[cmd.index("--site") + 1] == "site-1" and cmd[cmd.index("--dir") + 1] == "dist-static"
+    assert "--prod" not in cmd, "upload a draft first, publish only after the gate check"
+    assert "--no-build" in cmd and str(cwd) == str(web)
+    assert publish.calls == [("site-1", "abc", "tok")]
+    assert any(c.startswith("netlify-cli@") and c[len("netlify-cli@"):][0].isdigit() for c in cmd)
+
+
+def test_draft_deploy_is_not_published(tmp_path):
+    ws, web = _built(tmp_path, site={})
+    run, publish = _Runner(), _Publish()
+    assert deploy.deploy_netlify(ws, web, prod=False, runner=run, publish=publish) == 0
+    assert "--prod" not in run.calls[0][0] and publish.calls == []
+
+
+@pytest.mark.parametrize("env", [None, "NETLIFY_SITE_ID=s\n", "NETLIFY_AUTH_TOKEN=t\n"])
+def test_deploy_refuses_without_credentials(tmp_path, monkeypatch, env):
+    monkeypatch.delenv("NETLIFY_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("NETLIFY_SITE_ID", raising=False)
+    ws, web = _built(tmp_path, env=env)
+    with pytest.raises(deploy.DeployError, match="NETLIFY_"):
+        deploy.deploy_netlify(ws, web, runner=_Runner())
+
+
+def test_deploy_refuses_a_gated_site_without_gate(tmp_path):
+    ws, web = _built(tmp_path, site={"auth_mode": "netlify-invites"}, gate=False)
+    with pytest.raises(deploy.DeployError, match="gate"):
+        deploy.deploy_netlify(ws, web, runner=_Runner())
+
+
+def test_deploy_refuses_without_build(tmp_path):
+    ws, web = _built(tmp_path)
+    (web / "dist-static" / "index.html").unlink()
+    with pytest.raises(deploy.DeployError, match="build:static"):
+        deploy.deploy_netlify(ws, web, runner=_Runner())
+
+
+def test_deploy_refuses_an_env_file_git_would_commit(tmp_path):
+    import subprocess
+    ws, web = _built(tmp_path)
+    subprocess.run(["git", "init", "-q", str(ws)], check=True)
+    with pytest.raises(deploy.DeployError, match=".gitignore"):
+        deploy.deploy_netlify(ws, web, runner=_Runner())
+    (ws / ".gitignore").write_text(".env\n", encoding="utf-8")
+    assert deploy.deploy_netlify(ws, web, runner=_Runner(), publish=_Publish()) == 0
+
+
+# --- review round 1 ----------------------------------------------------------------------------------------------
+
+def test_empty_scaffold_invites_file_defers_to_legacy(tmp_path):
+    ws = _ws(tmp_path, legacy=[{"id": "p1", "jmeno": "Jana", "otisk": "aa", "vytvoreno": "d"}])
+    (ws / "data" / "invites.json").write_text("[]", encoding="utf-8")
+    assert [e["hash"] for e in invites.load(ws)] == ["aa"]
+    invites.revoke(ws, "p1")
+    assert json.loads((ws / "data" / "pozvanky.json").read_text(encoding="utf-8")) == []
+
+
+def test_two_filled_invite_files_are_refused(tmp_path):
+    ws = _ws(tmp_path, legacy=[{"id": "p1", "jmeno": "Jana", "otisk": "aa", "vytvoreno": "d"}])
+    (ws / "data" / "invites.json").write_text('[{"id": "p1", "name": "A", "hash": "bb", "created": "d"}]', encoding="utf-8")
+    with pytest.raises(ValueError, match="both"):
+        invites.load(ws)
+
+
+def _stamp(ws, web, gated=True, root=None, hashes=None):
+    hashes = [e["hash"] for e in invites.load(ws)] if hashes is None else hashes
+    (web / ".static-build.json").write_text(json.dumps({
+        "root": str(root or ws), "out_dir": str(web / "dist-static"), "gated": gated,
+        "invites_digest": invites.digest(hashes)}), encoding="utf-8")
+
+
+class _Probe:
+    def __init__(self, status=401, body=None):
+        self.status, self.urls = status, []
+        self.body = deploy.GATE_MARKER if body is None else body
+
+    def __call__(self, url):
+        self.urls.append(url)
+        return self.status, self.body
+
+
+def _gated(tmp_path, **kw):
+    ws, web = _built(tmp_path, site={"auth_mode": "netlify-invites"}, **kw)
+    invites.add(ws, "A", "d")
+    _stamp(ws, web)
+    return ws, web
+
+
+def test_deploy_refuses_a_stale_gate_after_revoke(tmp_path):
+    ws, web = _gated(tmp_path)
+    invites.revoke(ws, "p1")
+    invites.add(ws, "B", "d")
+    with pytest.raises(deploy.DeployError, match="build:static"):
+        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe())
+
+
+def test_deploy_refuses_a_build_of_another_workspace(tmp_path):
+    ws, web = _gated(tmp_path)
+    _stamp(ws, web, root=tmp_path / "other")
+    with pytest.raises(deploy.DeployError, match="another workspace"):
+        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe())
+
+
+def test_deploy_refuses_without_build_stamp(tmp_path):
+    ws, web = _gated(tmp_path)
+    (web / ".static-build.json").unlink()
+    with pytest.raises(deploy.DeployError, match="build:static"):
+        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe())
+
+
+def test_partial_env_file_does_not_borrow_from_the_shell(tmp_path, monkeypatch):
+    monkeypatch.setenv("NETLIFY_AUTH_TOKEN", "other-account")
+    ws, web = _gated(tmp_path, env="NETLIFY_SITE_ID=site-1\n")
+    with pytest.raises(deploy.DeployError, match="NETLIFY_AUTH_TOKEN"):
+        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe())
+
+
+def test_inherited_netlify_vars_do_not_reach_the_cli(tmp_path, monkeypatch):
+    monkeypatch.setenv("NETLIFY_API_URL", "https://elsewhere")
+    ws, web = _gated(tmp_path)
+    run = _Runner()
+    deploy.deploy_netlify(ws, web, runner=run, probe=_Probe(), publish=_Publish())
+    env = run.calls[0][2]
+    assert "NETLIFY_API_URL" not in env and env["NETLIFY_AUTH_TOKEN"] == "tok"
+
+
+def test_gated_deploy_checks_the_gate_is_live(tmp_path):
+    ws, web = _gated(tmp_path)
+    probe = _Probe(401)
+    assert deploy.deploy_netlify(ws, web, runner=_Runner(), probe=probe, publish=_Publish()) == 0
+    assert probe.urls == ["https://abc--fam.netlify.app/"]
+
+
+def test_open_draft_is_never_published_and_is_deleted(tmp_path):
+    ws, web = _gated(tmp_path)
+    publish, discard = _Publish(), _Discard()
+    with pytest.raises(deploy.DeployError, match="not published"):
+        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe(200), publish=publish, discard=discard)
+    assert publish.calls == [] and discard.calls == [("abc", "tok")]
+
+
+def test_a_401_that_is_not_the_gate_login_page_fails(tmp_path):
+    ws, web = _gated(tmp_path)
+    publish, discard = _Publish(), _Discard()
+    with pytest.raises(deploy.DeployError, match="not published"):
+        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe(401, "Password protected"), publish=publish,
+                              discard=discard)
+    assert publish.calls == [] and discard.calls == [("abc", "tok")]
+
+
+def test_gated_draft_mode_still_checks_the_gate(tmp_path):
+    ws, web = _gated(tmp_path)
+    with pytest.raises(deploy.DeployError, match="not published"):
+        deploy.deploy_netlify(ws, web, prod=False, runner=_Runner(), probe=_Probe(200), discard=_Discard())
+
+
+def test_failed_publish_is_reported(tmp_path):
+    ws, web = _gated(tmp_path)
+
+    def publish(site_id, deploy_id, token):
+        raise OSError("503")
+    with pytest.raises(deploy.DeployError, match="publish https://abc--fam.netlify.app in the Netlify UI"):
+        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe(), publish=publish)
+
+
+def test_unreachable_draft_is_not_published(tmp_path):
+    import urllib.error
+    ws, web = _gated(tmp_path)
+
+    def probe(url):
+        raise urllib.error.URLError("dns")
+    publish = _Publish()
+    with pytest.raises(deploy.DeployError, match="NOT verified"):
+        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=probe, publish=publish, discard=_Discard())
+    assert publish.calls == []
+
+
+def test_unreadable_cli_output_is_not_published(tmp_path):
+    ws, web = _gated(tmp_path)
+    publish = _Publish()
+    with pytest.raises(deploy.DeployError, match="not published"):
+        deploy.deploy_netlify(ws, web, runner=lambda c, w, e: (0, "{oops"), probe=_Probe(), publish=publish)
+    assert publish.calls == []
+
+
+def test_env_inline_comment_is_dropped(tmp_path):
+    (tmp_path / ".env").write_text("NETLIFY_SITE_ID=abc # site of the second account\nQ='a # b'\nR=\"r\" # note\n",
+                                   encoding="utf-8")
+    assert deploy.read_env(tmp_path) == {"NETLIFY_SITE_ID": "abc", "Q": "a # b", "R": "r"}
