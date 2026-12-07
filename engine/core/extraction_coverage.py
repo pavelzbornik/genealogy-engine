@@ -16,6 +16,8 @@ from .numbers import parse_age, parse_ages, parse_number
 from .ontology import Ontology
 
 CHECKS = ("age", "occupation", "name")
+# Warning rules of the checks that record apply and the extraction audit report; names stay in record coverage.
+COVERAGE_RULES = {"age": "age_not_extracted", "occupation": "occupation_not_extracted"}
 # Characters that NFKD does not reduce to ASCII on its own.
 _SPECIAL = {"ß": "ss", "œ": "oe", "Œ": "oe", "æ": "ae", "Æ": "ae", "’": "'", "‘": "'", "ł": "l", "Ł": "l",
             "đ": "d", "Đ": "d", "ø": "o", "Ø": "o"}

@@ -77,8 +77,12 @@ class Ontology:
 
     def age_patterns(self) -> List[Tuple[Pattern[str], Dict[str, str]]]:
         """Compiled age regexes (groups `n` and optional `unit`, on folded text) with their language's unit words."""
-        return [(re.compile(pat), data.get("units") or {})
-                for data in self._coverage_files() for pat in data.get("age_patterns") or []]
+        cached = getattr(self, "_age_patterns_cache", None)
+        if cached is None:
+            cached = [(re.compile(pat), data.get("units") or {})
+                      for data in self._coverage_files() for pat in data.get("age_patterns") or []]
+            self._age_patterns_cache = cached
+        return cached
 
     def age_units(self) -> Dict[str, str]:
         """Unit words of every enabled language: folded word -> year, month, week or day."""

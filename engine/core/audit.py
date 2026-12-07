@@ -903,7 +903,8 @@ def _extract_internal_links(text: str) -> List[str]:
 
 def check_extraction(con) -> List[AuditFinding]:
     """Records marked complete whose text names a participant role or an address that no event of theirs has."""
-    from .extraction import address_mention, named_addresses, unextracted_roles
+    from .extraction import ACT_KINDS, address_mention, named_addresses, unextracted_roles
+    from .extraction_coverage import COVERAGE_RULES, coverage_findings, participants_from_db
     from .ontology import load_ontology
 
     ont = load_ontology(_project_json(con).get("adapters") or ("cz", "fr"))
@@ -924,9 +925,16 @@ def check_extraction(con) -> List[AuditFinding]:
             aliases = (json.loads(ex_json or "{}") or {}).get("aliases") or []
             addresses_by_place[str(place)].append((str(aid), label or "", aliases))
     dismissed: Set[Tuple[str, ...]] = set()
+    dismissed_coverage: Set[Tuple[str, Tuple[str, ...]]] = set()
     if _table_exists(con, "exceptions"):
         for (eids,) in con.execute("SELECT entity_ids_json FROM exceptions WHERE rule_id = 'address_not_linked'"):
             dismissed.add(tuple(sorted(json.loads(eids or "[]"))))
+        for rule, eids in con.execute("SELECT rule_id, entity_ids_json FROM exceptions WHERE rule_id IN (?, ?)",
+                                      tuple(COVERAGE_RULES.values())):
+            dismissed_coverage.add((rule, tuple(sorted(json.loads(eids or "[]")))))
+    act_records = {str(rid) for (rid,) in con.execute(
+        f"SELECT DISTINCT ee.record_id FROM event_evidence ee JOIN events e ON e.id = ee.event_id "
+        f"WHERE e.kind IN ({','.join('?' * len(ACT_KINDS))})", ACT_KINDS)}
     findings: List[AuditFinding] = []
     for rid, orig, translation, summary in con.execute(
         "SELECT r.id, r.orig_text, r.translation_text, r.summary FROM records r "
@@ -947,6 +955,20 @@ def check_extraction(con) -> List[AuditFinding]:
                     [str(rid), role],
                 )
             )
+        if str(rid) in act_records:
+            participants, details = participants_from_db(con, str(rid))
+            for f in coverage_findings(orig or "", translation or "", participants, ont, checks=("age", "occupation"),
+                                       occupation_details=details):
+                rule = COVERAGE_RULES[f.check]
+                if (rule, tuple(sorted((str(rid), f.value)))) in dismissed_coverage:
+                    continue
+                what, field = ("an age", "age_text") if f.check == "age" else ("an occupation", "occupation")
+                findings.append(AuditFinding(
+                    "extraction", "warning", rule,
+                    f"Record {rid} is marked complete, but its text gives {what} ('{f.text}', {f.value}) that no "
+                    f"participant's {field} holds. Add it to the participant, or add a `{rule}` exception.",
+                    [str(rid), f.value],
+                ))
         evs = events_by_record.get(str(rid), [])
         if not evs:
             continue
