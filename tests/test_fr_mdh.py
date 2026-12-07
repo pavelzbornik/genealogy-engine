@@ -101,6 +101,19 @@ def test_annotation_files_with_fiche_nom_header_are_searched(cache):
     assert hits[0]["class"] == "1900"
 
 
+def test_rows_of_one_person_merge_by_link(cache):
+    # the main file and the annotation rows of one fiche share its link, each with part of the fields
+    _write(cache / "militaires-39-45" / "2.csv", "fiche_nom;fiche_prenom;naissance_jour_mois_annee;deces_jour_mois_annee;"
+           "id_unite_intitule;classe;lien_ark_fiche",
+           ["EXEMPLAR;Pierre;04/07/1911;0000-00-00;;1932;ark:/1/x",
+            "EXEMPLAR;Pierre;04/07/1911;;5e RI;;ark:/1/x"])
+    hits = [h for h in mdh.search(str(cache), ["exemplar"])["hits"] if h["base"] == "militaires-39-45"]
+    assert len(hits) == 1
+    h = hits[0]
+    assert h["death_date"] == "10/06/1940" and h["unit"] == "5e RI" and h["birth_place"] == "Villeneuve-sur-Test"
+    assert h["class"] == "1931 | 1932"   # rows that disagree keep both values
+
+
 def test_empty_normalized_names_never_match_every_row(cache):
     assert mdh.search(str(cache), ["", " - ", "'"])["hits"] == []
     assert mdh.search(str(cache), ["", "OTHER"])["hits"][0]["given"] == "Anne"
@@ -243,6 +256,18 @@ def test_cli_fetch_reports_network_error(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(mdh, "_http_fetch", fail)
     assert main(["fr", "mdh", "fetch", "mont-valerien", "--cache", str(tmp_path)]) == 1
     assert "404" in capsys.readouterr().err
+
+
+def test_cli_fetch_reports_a_chunked_body_cut_off(tmp_path, monkeypatch, capsys):
+    import http.client
+    from engine.__main__ import main
+
+    def fail(url, dest):
+        raise http.client.IncompleteRead(b"abc")
+
+    monkeypatch.setattr(mdh, "_http_fetch", fail)
+    assert main(["fr", "mdh", "fetch", "mont-valerien", "--cache", str(tmp_path)]) == 1
+    assert "fr mdh fetch stopped" in capsys.readouterr().err
 
 
 def test_fetch_rejects_unknown_base(tmp_path):

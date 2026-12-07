@@ -347,6 +347,19 @@ def _csv_files(folder: str) -> List[str]:
                   if f.lower().endswith(".csv") and not f.startswith((".", "._")))
 
 
+def _blank(value: str) -> bool:
+    return not value or not value.strip("0-/ ")   # empty, or a null date such as 0000-00-00
+
+
+def _merge(into: Dict[str, str], other: Dict[str, str]) -> None:
+    """Fill blank fields of `into` from `other`; when both hold different values, keep both, joined by " | "."""
+    for f in FIELDS:
+        a, b = into.get(f, ""), other.get(f, "")
+        if _blank(b) or b in a.split(" | "):
+            continue
+        into[f] = b if _blank(a) else f"{a} | {b}"
+
+
 def search(
     cache_dir: str,
     surnames: Iterable[str],
@@ -375,7 +388,7 @@ def search(
         return {"surnames": [], "searched": [], "incomplete": incomplete, "unreadable": unreadable, "hits": [],
                 "coverage": []}
     wanted_set = set(wanted)
-    seen: set = set()
+    seen: Dict[Any, Dict[str, str]] = {}
     for key in searched:
         for path in _csv_files(os.path.join(cache_dir, key)):
             for rec, names in _rows(path):
@@ -389,9 +402,12 @@ def search(
                                          or (born_to is not None and year > born_to)):
                     continue
                 hit = dict({f: "" for f in FIELDS}, **rec, base=key)
-                row_key = tuple(hit[f] for f in FIELDS)
-                if row_key not in seen:   # the annotation files repeat a person once per annotation
-                    seen.add(row_key)
+                # the main file and each annotation row repeat a person, with part of the fields: merge by link
+                row_key = (key, hit["link"]) if hit["link"] else tuple(hit[f] for f in FIELDS)
+                if row_key in seen:
+                    _merge(seen[row_key], hit)
+                else:
+                    seen[row_key] = hit
                     hits.append(hit)
     note = "offline search of the downloaded CSV for " + ", ".join(wanted)
     if place:

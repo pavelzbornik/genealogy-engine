@@ -1007,6 +1007,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 return 2
             return 0
         if args.fr_cmd == "mdh":
+            import http.client
             from .adapters.fr import mdh
             cache_dir = args.cache or mdh.default_cache_dir()
             if args.mdh_cmd == "list":
@@ -1021,7 +1022,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     return 2
                 try:
                     res = mdh.fetch_bases(cache_dir, args.bases)
-                except (OSError, ValueError) as exc:   # urllib errors are OSErrors; ValueError: not a name database
+                except (OSError, ValueError, http.client.HTTPException) as exc:
+                    # urllib errors are OSErrors, a cut-off chunked body is an HTTPException; ValueError: not a base
                     print(f"fr mdh fetch stopped: {exc}", file=sys.stderr)
                     return 1
                 print(json.dumps(res, ensure_ascii=False, indent=2))
