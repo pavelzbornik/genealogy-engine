@@ -439,6 +439,17 @@ export interface Dictionary {
     headingSuffix: string;
     lead: string;
     ancestorsHeading: string;
+    filterLabel: string;
+    all: string;
+    paternal: string;
+    maternal: string;
+    none: string;
+    includeStories: string;
+    includeAncestors: string;
+    printButton: string;
+    emptySelection: string;
+    summaryStories: string;
+    summaryAncestors: string;
   };
   researchPage: {
     title: string;

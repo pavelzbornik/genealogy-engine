@@ -1,38 +1,127 @@
 ---
 import Base from '../layouts/Base.astro';
 import { getProjectConfig } from '../lib/db.ts';
+import { ancestorLineageSlugs, lineageForStory } from '../lib/bookFilter.ts';
 import { getStoryBySlug, listAncestorsByGeneration, listStories } from '../lib/views.ts';
 import { generationLabel, getDictionary, kekuleRelation } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
+const lineages = (cfg.lineages ?? []).filter((l: any) => l && l.slug);
+const hasPaternal = lineages.some((l: any) => l.side === 'paternal');
+const hasMaternal = lineages.some((l: any) => l.side === 'maternal');
+
 const storiesMeta = listStories();
 const mainStories = storiesMeta
   .filter((s) => !s.slug.includes('/'))
-  .map((s) => getStoryBySlug(s.slug))
+  .map((s) => {
+    const full = getStoryBySlug(s.slug);
+    if (!full) return null;
+    const lin = lineageForStory(s.slug, cfg);
+    return { ...full, lineageSlug: lin ?? '' };
+  })
   .filter(Boolean) as Array<any>;
-const groups = listAncestorsByGeneration();
+
+const groups = listAncestorsByGeneration().map((grp) => ({
+  ...grp,
+  people: grp.people.map((p: any) => ({
+    ...p,
+    lineageSlugs: ancestorLineageSlugs(p.k, lineages),
+  })),
+}));
 ---
 <Base title={t.book.title}>
   <h1>{cfg.name} – {t.book.headingSuffix}</h1>
-  <p class="lead">{t.book.lead}</p>
+  <p class="lead no-print">{t.book.lead}</p>
+  <p class="book-selected-subtitle muted" id="book-selected-subtitle" hidden></p>
 
-  {mainStories.map((st) => (
-    <article style="margin-bottom:2.5rem;page-break-after:always">
-      <h2>{st.title}</h2>
-      {st.lead && <p class="lead">{st.lead}</p>}
-      <div class="prose" set:html={st.bodyHtml} />
-    </article>
-  ))}
+  <section
+    class="book-controls no-print"
+    aria-label={t.book.filterLabel}
+    data-all-lineages={lineages.map((l: any) => l.slug).join(',')}
+    data-summary-stories={t.book.summaryStories}
+    data-summary-ancestors={t.book.summaryAncestors}
+    data-of={t.common.of}
+  >
+    {lineages.length > 0 && (
+      <div class="book-filter-head">
+        <span class="book-filter-title">{t.book.filterLabel}</span>
+        <div class="book-quick-btns">
+          <button type="button" class="book-btn" data-book-preset="all">{t.book.all}</button>
+          {hasPaternal && hasMaternal && (
+            <>
+              <button type="button" class="book-btn" data-book-preset="paternal">{t.book.paternal}</button>
+              <button type="button" class="book-btn" data-book-preset="maternal">{t.book.maternal}</button>
+            </>
+          )}
+          <button type="button" class="book-btn" data-book-preset="none">{t.book.none}</button>
+        </div>
+      </div>
+    )}
 
-  <section>
+    {lineages.length > 0 && (
+      <div class="book-lineage-grid">
+        {lineages.map((l: any) => (
+          <label class="book-chip" data-side={l.side ?? ''}>
+            <input
+              type="checkbox"
+              name="book-lineage"
+              value={l.slug}
+              data-name={l.name}
+              data-side={l.side ?? ''}
+              checked
+            />
+            <span class="book-dot" style={`background:${l.color || '#8a5a2b'}`}></span>
+            <span>{l.name}</span>
+          </label>
+        ))}
+      </div>
+    )}
+
+    <div class="book-controls-foot">
+      <div class="book-section-toggles">
+        {mainStories.length > 0 && (
+          <label class="book-toggle">
+            <input type="checkbox" id="book-show-stories" checked />
+            <span>{t.book.includeStories}</span>
+          </label>
+        )}
+        <label class="book-toggle">
+          <input type="checkbox" id="book-show-ancestors" checked />
+          <span>{t.book.includeAncestors}</span>
+        </label>
+      </div>
+      <div class="book-actions">
+        <span class="small muted" id="book-summary" aria-live="polite"></span>
+        <button type="button" class="book-print-btn" id="book-print-btn">{t.book.printButton}</button>
+      </div>
+    </div>
+  </section>
+
+  <p class="book-empty muted no-print" id="book-empty" hidden>{t.book.emptySelection}</p>
+
+  <div id="book-stories-wrap">
+    {mainStories.map((st) => (
+      <article class="book-story has-page-break" data-lineages={st.lineageSlug}>
+        <h2>{st.title}</h2>
+        {st.lead && <p class="lead">{st.lead}</p>}
+        <div class="prose" set:html={st.bodyHtml} />
+      </article>
+    ))}
+  </div>
+
+  <section id="book-ancestors-section">
     <h2>{t.book.ancestorsHeading}</h2>
     {groups.map((grp) => (
-      <div style="margin-bottom:1.2rem">
-        <h3>{generationLabel(grp.gen, t.locale, 'full')} ({grp.people.length} {t.common.of} {grp.possible})</h3>
+      <div class="book-gen" data-possible={grp.possible}>
+        <h3>
+          {generationLabel(grp.gen, t.locale, 'full')}
+          {' '}
+          <span class="book-gen-count">({grp.people.length} {t.common.of} {grp.possible})</span>
+        </h3>
         <ul class="small" style="columns:2 260px">
           {grp.people.map((p: any) => (
-            <li>
+            <li class="book-person" data-lineages={p.lineageSlugs.join(',')}>
               <b>#{p.k}</b> <a href={p.profile_url}>{p.full_name}</a>
               {(p.birth_year || p.death_year) && <span class="muted"> ({p.birth_year ?? '?'}–{p.death_year ?? ''})</span>}
               {' · '}<span class="muted">{kekuleRelation(p.k, t.locale)}</span>
@@ -42,4 +131,275 @@ const groups = listAncestorsByGeneration();
       </div>
     ))}
   </section>
+
+  <style>
+    .book-controls {
+      margin: 1rem 0 2rem;
+      padding: 1rem 1.15rem;
+      background: var(--card, #fff);
+      border: 1px solid var(--line, #e4ddd1);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+    }
+    .book-filter-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem 1rem;
+    }
+    .book-filter-title {
+      font-weight: 600;
+      font-size: 0.95rem;
+    }
+    .book-quick-btns {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+    }
+    .book-btn {
+      font: inherit;
+      font-size: 0.84rem;
+      padding: 0.25rem 0.65rem;
+      border-radius: 999px;
+      border: 1px solid var(--line, #e4ddd1);
+      background: var(--bg, #fbf8f2);
+      color: inherit;
+      cursor: pointer;
+    }
+    .book-btn:hover {
+      border-color: var(--accent, #8a5a2b);
+    }
+    .book-lineage-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem 0.55rem;
+    }
+    .book-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.3rem 0.7rem;
+      border-radius: 999px;
+      border: 1px solid var(--line, #e4ddd1);
+      background: var(--bg, #fbf8f2);
+      font-size: 0.9rem;
+      cursor: pointer;
+      user-select: none;
+    }
+    .book-chip:has(input:checked) {
+      background: #fff;
+      border-color: var(--accent, #8a5a2b);
+    }
+    .book-chip input {
+      margin: 0;
+      accent-color: var(--accent, #8a5a2b);
+    }
+    .book-dot {
+      width: 0.65rem;
+      height: 0.65rem;
+      border-radius: 50%;
+      flex: none;
+    }
+    .book-controls-foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem 1rem;
+      padding-top: 0.75rem;
+      border-top: 1px solid var(--line, #e4ddd1);
+    }
+    .book-section-toggles {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.9rem;
+      font-size: 0.9rem;
+    }
+    .book-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      cursor: pointer;
+    }
+    .book-toggle input {
+      margin: 0;
+      accent-color: var(--accent, #8a5a2b);
+    }
+    .book-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem;
+    }
+    .book-print-btn {
+      font: inherit;
+      font-size: 0.9rem;
+      font-weight: 600;
+      padding: 0.45rem 0.95rem;
+      border-radius: 8px;
+      border: 1px solid var(--accent, #8a5a2b);
+      background: var(--accent, #8a5a2b);
+      color: #fff;
+      cursor: pointer;
+    }
+    .book-print-btn:hover {
+      opacity: 0.92;
+    }
+    .book-story {
+      margin-bottom: 2.5rem;
+    }
+    .book-story.has-page-break {
+      page-break-after: always;
+    }
+    .book-gen {
+      margin-bottom: 1.2rem;
+    }
+    .book-selected-subtitle {
+      margin-top: -0.4rem;
+      margin-bottom: 1.2rem;
+      font-size: 0.95rem;
+    }
+    .book-empty {
+      padding: 1.5rem 0;
+    }
+    [hidden] {
+      display: none !important;
+    }
+  </style>
+
+  <script>
+    import { isIncludedByFilter, parseLineageSelection } from '../lib/bookFilter.ts';
+
+    const controls = document.querySelector('.book-controls') as HTMLElement | null;
+    if (controls) {
+      const allSlugs = (controls.dataset.allLineages || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const storiesLabel = controls.dataset.summaryStories || 'stories';
+      const ancestorsLabel = controls.dataset.summaryAncestors || 'ancestors';
+      const ofWord = controls.dataset.of || 'of';
+
+      const checkboxes = Array.from(controls.querySelectorAll<HTMLInputElement>('input[name="book-lineage"]'));
+      const showStoriesEl = document.getElementById('book-show-stories') as HTMLInputElement | null;
+      const showAncestorsEl = document.getElementById('book-show-ancestors') as HTMLInputElement | null;
+      const printBtn = document.getElementById('book-print-btn') as HTMLButtonElement | null;
+      const summaryEl = document.getElementById('book-summary');
+      const subtitleEl = document.getElementById('book-selected-subtitle');
+      const emptyEl = document.getElementById('book-empty');
+      const storiesWrap = document.getElementById('book-stories-wrap');
+      const ancestorsSection = document.getElementById('book-ancestors-section');
+
+      const storyNodes = Array.from(document.querySelectorAll<HTMLElement>('.book-story'));
+      const genNodes = Array.from(document.querySelectorAll<HTMLElement>('.book-gen'));
+
+      const parseDataLineages = (el: HTMLElement) =>
+        (el.dataset.lineages || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+      // Initialize from URL query (?lineages=... or ?family=...)
+      const initial = parseLineageSelection(window.location.search, allSlugs);
+      for (const cb of checkboxes) cb.checked = initial.has(cb.value);
+
+      const syncUrl = (selected: Set<string>) => {
+        if (!allSlugs.length) return;
+        const url = new URL(window.location.href);
+        url.searchParams.delete('family');
+        if (selected.size === allSlugs.length) {
+          url.searchParams.delete('lineages');
+        } else {
+          url.searchParams.set('lineages', allSlugs.filter((s) => selected.has(s)).join(','));
+        }
+        window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+      };
+
+      const apply = (updateUrl = true) => {
+        const selected = new Set(checkboxes.filter((cb) => cb.checked).map((cb) => cb.value));
+        const showStories = showStoriesEl ? showStoriesEl.checked : true;
+        const showAncestors = showAncestorsEl ? showAncestorsEl.checked : true;
+
+        let visibleStories = 0;
+        const shownStoryEls: HTMLElement[] = [];
+        for (const el of storyNodes) {
+          const ok = showStories && isIncludedByFilter(parseDataLineages(el), selected, allSlugs);
+          el.hidden = !ok;
+          el.classList.remove('has-page-break');
+          if (ok) {
+            visibleStories += 1;
+            shownStoryEls.push(el);
+          }
+        }
+        if (storiesWrap) storiesWrap.hidden = visibleStories === 0;
+
+        let visibleAncestors = 0;
+        for (const gen of genNodes) {
+          const items = Array.from(gen.querySelectorAll<HTMLElement>('.book-person'));
+          let genVisible = 0;
+          for (const li of items) {
+            const ok = showAncestors && isIncludedByFilter(parseDataLineages(li), selected, allSlugs);
+            li.hidden = !ok;
+            if (ok) genVisible += 1;
+          }
+          gen.hidden = genVisible === 0;
+          visibleAncestors += genVisible;
+          const countEl = gen.querySelector('.book-gen-count');
+          if (countEl) {
+            const possible = gen.dataset.possible || '';
+            countEl.textContent = selected.size === allSlugs.length
+              ? `(${genVisible} ${ofWord} ${possible})`
+              : `(${genVisible})`;
+          }
+        }
+        if (ancestorsSection) ancestorsSection.hidden = visibleAncestors === 0;
+
+        // Add page breaks between stories and before the ancestors section, never after the very last block.
+        for (let i = 0; i < shownStoryEls.length; i += 1) {
+          const isLastBlock = i === shownStoryEls.length - 1 && visibleAncestors === 0;
+          if (!isLastBlock) shownStoryEls[i].classList.add('has-page-break');
+        }
+
+        if (subtitleEl) {
+          const isSubset = allSlugs.length > 0 && selected.size > 0 && selected.size < allSlugs.length;
+          subtitleEl.hidden = !isSubset;
+          if (isSubset) {
+            subtitleEl.textContent = checkboxes
+              .filter((cb) => cb.checked)
+              .map((cb) => cb.dataset.name || cb.value)
+              .join(' · ');
+          }
+        }
+
+        if (summaryEl) {
+          const parts: string[] = [];
+          if (storyNodes.length > 0) parts.push(`${visibleStories} ${storiesLabel}`);
+          parts.push(`${visibleAncestors} ${ancestorsLabel}`);
+          summaryEl.textContent = parts.join(' · ');
+        }
+
+        if (emptyEl) emptyEl.hidden = visibleStories > 0 || visibleAncestors > 0;
+        if (updateUrl) syncUrl(selected);
+      };
+
+      for (const cb of checkboxes) cb.addEventListener('change', () => apply(true));
+      showStoriesEl?.addEventListener('change', () => apply(false));
+      showAncestorsEl?.addEventListener('change', () => apply(false));
+
+      for (const btn of Array.from(controls.querySelectorAll<HTMLButtonElement>('[data-book-preset]'))) {
+        btn.addEventListener('click', () => {
+          const preset = btn.dataset.bookPreset;
+          for (const cb of checkboxes) {
+            if (preset === 'all') cb.checked = true;
+            else if (preset === 'none') cb.checked = false;
+            else cb.checked = cb.dataset.side === preset;
+          }
+          apply(true);
+        });
+      }
+
+      printBtn?.addEventListener('click', () => window.print());
+      apply(false);
+    }
+  </script>
 </Base>
