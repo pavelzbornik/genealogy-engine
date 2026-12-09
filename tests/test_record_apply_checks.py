@@ -210,6 +210,41 @@ def test_record_apply_warns_when_the_text_names_a_registered_address_left_unlink
     assert not any("addr_x_ruche" in w for w in res["warnings"])
 
 
+def test_record_apply_cross_place_shared_house_number_does_not_false_warn(tmp_path):
+    root = _workspace(tmp_path)
+    upsert_registry(root, "places", "pl_y", {"name": "Písek"})
+    upsert_registry(root, "addresses", "addr_x_81", {"place_id": "pl_x", "kind": "house", "label": "čp. 81"})
+    upsert_registry(root, "addresses", "addr_y_81", {"place_id": "pl_y", "kind": "house", "label": "čp. 81"})
+    bundle = _baptism(
+        "rec_shared_81",
+        {"id": "P1", "full_name": "Růžena Zborníková", "sex": "F"},
+        transcription={"lang": "cs", "orig": "Putim čp. 81; poznámka: sňatek v Písku"},
+    )
+    bundle["new_persons"].append({"id": "P2", "full_name": "Josef Král", "sex": "M"})
+    bundle["events"][0]["address_id"] = "addr_x_81"
+    bundle["events"].append({
+        "id": "ev_mar_1",
+        "kind": "marriage",
+        "date": "1795-06-12",
+        "date_mismatch_note": "Marginal marriage note",
+        "place_id": "pl_y",
+        "participants": [
+            {"person_id": "P2", "role": "groom"},
+            {"person_id": "P1", "role": "bride"},
+        ],
+    })
+    res = apply_record_bundle(root, bundle)
+    assert not any("addr_y_81" in w for w in res["warnings"]), res["warnings"]
+    # Writer auto-populates given_name/surname from full_name and normalizes transcription.lang -> orig_lang.
+    saved_person = _person(root, "P1")
+    assert saved_person["given_name"] == "Růžena"
+    assert saved_person["surname"] == "Zborníková"
+    store = CanonicalStore(root)
+    saved_rec = read_json(store.record_shard_path("vol_x"))["rec_shared_81"]
+    assert saved_rec["transcription"]["orig_lang"] == "cs"
+    assert "lang" not in saved_rec["transcription"]
+
+
 
 def test_record_apply_skips_address_warnings_covered_by_an_exception(tmp_path):
     root = _workspace(tmp_path)

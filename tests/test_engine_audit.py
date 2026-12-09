@@ -390,6 +390,14 @@ def test_named_addresses_prefer_the_longest_name_and_count_linked_addresses():
     assert named_addresses(text, addrs, linked={"a_haute"}) == []
     # Elsewhere in the text, the shorter name still counts.
     assert named_addresses(text + "; parrain de la Frette", addrs, linked={"a_haute"}) == [("a_frette", "la Frette")]
+    # Two places sharing a house number (e.g. Putim čp. 81 and Písek čp. 81) must not warn once one is linked.
+    shared = [("addr_putim_81", "čp. 81", []), ("addr_pisek_81", "čp. 81", [])]
+    assert named_addresses("Putim čp. 81, civilní sňatek v Písku", shared, linked={"addr_putim_81"}) == []
+    # A different unlinked house number elsewhere in the text still warns.
+    shared_plus = shared + [("addr_pisek_12", "čp. 12", [])]
+    assert named_addresses("Putim čp. 81, Písek čp. 12", shared_plus, linked={"addr_putim_81"}) == [
+        ("addr_pisek_12", "čp. 12")
+    ]
 
 
 def test_named_addresses_skip_person_titles_and_departements():

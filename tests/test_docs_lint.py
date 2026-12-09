@@ -88,3 +88,7 @@ def test_engine_bundled_skills_have_valid_frontmatter_and_no_windows_paths(tmp_p
     sync_skills(str(ws), adapters=["cz", "at", "de", "fr", "it", "global"])
     res = lint_workspace_docs(str(ws), check_paths=False)
     assert res["ok"], res["issues"]
+    # Keep bundled core/web/common skills concise so they stay within tight context budgets.
+    for name in ("genealogy-core", "genealogy-web", "genealogy-fs", "genealogy-places", "genealogy-requests"):
+        size = (ws / ".agents" / "skills" / name / "SKILL.md").stat().st_size
+        assert size <= 5120, f"{name}/SKILL.md is {size} B (budget <= 5120 B)"

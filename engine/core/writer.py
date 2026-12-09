@@ -182,6 +182,34 @@ class ValidationError(Exception):
         super().__init__("Write rejected:\n" + "\n".join(lines))
 
 
+def _normalize_person_names(np: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure full_name, given_name and surname stay populated when only one form is supplied."""
+    out = dict(np)
+    given = (out.get("given_name") or "").strip()
+    surname = (out.get("surname") or "").strip()
+    full = (out.get("full_name") or "").strip()
+    if not full and (given or surname):
+        out["full_name"] = f"{given} {surname}".strip()
+    elif full and not given and not surname:
+        parts = full.split()
+        if len(parts) >= 2:
+            out["given_name"] = " ".join(parts[:-1])
+            out["surname"] = parts[-1]
+        elif len(parts) == 1:
+            out["given_name"] = parts[0]
+    return out
+
+
+def _normalize_transcription(tr: Any) -> Any:
+    """Accept legacy `lang` alias by normalizing it to canonical `orig_lang`."""
+    if not isinstance(tr, dict):
+        return tr
+    out = dict(tr)
+    if "lang" in out and not out.get("orig_lang"):
+        out["orig_lang"] = out.pop("lang")
+    return out
+
+
 def _normalize_date_field(raw: Any) -> Dict[str, Any]:
     if isinstance(raw, dict):
         if raw.get("orig_calendar") == "republican" and raw.get("orig_text") and not raw.get("iso"):
@@ -457,7 +485,8 @@ def validate_record_bundle(
             base_keys = {(f["rule_id"], tuple(f["entity_ids"])) for f in baseline["hard"] + baseline["soft"]}
 
             with con:
-                for pid, np in new_persons.items():
+                for pid, raw_np in new_persons.items():
+                    np = _normalize_person_names(raw_np)
                     fn = np.get("full_name") or f"{np.get('given_name', '')} {np.get('surname', '')}".strip()
                     con.execute(
                         """INSERT INTO persons(id, slug, given_name, surname, full_name, sex, source_file)
@@ -627,6 +656,8 @@ def apply_record_bundle(
 
         rec = dict(bundle["record"])
         rec["date"] = _normalize_date_field(rec.get("date"))
+        if "transcription" in rec:
+            rec["transcription"] = _normalize_transcription(rec.get("transcription"))
         rec.setdefault("extraction_state", "complete")
         vol_id = rec["volume_id"]
         rec_id = rec["id"]
@@ -679,7 +710,7 @@ def apply_record_bundle(
         finally:
             con.close()
         births = _principal_birth_years(bundle.get("events") or [])
-        new_list = [dict(np) for np in bundle.get("new_persons") or []]
+        new_list = [_normalize_person_names(np) for np in bundle.get("new_persons") or []]
         taken |= {np["slug"] for np in new_list if np.get("slug")} | {np["id"] for np in new_list}
         for np in new_list:
             if not np.get("slug"):
