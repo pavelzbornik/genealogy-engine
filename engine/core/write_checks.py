@@ -57,7 +57,7 @@ def _kind_for_rel(rel_path: str) -> str:
     return "story"
 
 
-def check_changes(root, changes, write_file=write_json_atomic, person_aliases=None, db_path=None):
+def check_changes(root, changes, write_file=write_json_atomic, person_aliases=None, db_path=None, allow_soft=False):
     """Fast dry-run ontology check: clones existing engine.sqlite (never mutates root) and applies delta."""
     store = CanonicalStore(root)
     proj = store.load_project()
@@ -94,9 +94,17 @@ def check_changes(root, changes, write_file=write_json_atomic, person_aliases=No
             (f["rule_id"], tuple(sorted({aliases.get(entity, entity) for entity in f["entity_ids"]})))
             for f in before["hard"] + before["soft"]
         }
-        new = [f for f in after["hard"] if (f["rule_id"], tuple(f["entity_ids"])) not in base]
-        if new:
-            raise ValueError("New hard violations: " + "; ".join(f["message"] for f in new))
+        new_hard = [f for f in after["hard"] if (f["rule_id"], tuple(f["entity_ids"])) not in base]
+        if new_hard:
+            raise ValueError("New hard violations: " + "; ".join(f["message"] for f in new_hard))
+        if not allow_soft:
+            new_soft = [f for f in after["soft"] if (f["rule_id"], tuple(f["entity_ids"])) not in base]
+            if new_soft:
+                raise ValueError(
+                    "New soft violations: "
+                    + "; ".join(f["message"] for f in new_soft)
+                    + " (pass --allow-soft or add a confirmed exception in data/exceptions.json)"
+                )
 
 
 def refresh_reasoner(root, db_path=None):

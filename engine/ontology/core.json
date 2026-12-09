@@ -197,6 +197,7 @@
     "max_age_soft": {"severity": "soft", "description": "Lifespan exceeds 100 years"},
     "jurisdiction_mismatch": {"severity": "soft", "description": "Record parish/civil registry does not match place jurisdiction for the event year"},
     "geographic_jump": {"severity": "soft", "description": "Consecutive dated events for the same person jump an unusual distance in a short time"},
+    "place_country_mismatch": {"severity": "soft", "description": "Event place country conflicts with an explicit country or state named in the event detail"},
     "historical_regime_mismatch": {"severity": "soft", "description": "Event kind or calendar conflicts with regional historical registry dates"},
     "search_window_inferred": {"severity": "info", "description": "Inferred birth/death search window from temporal graph propagation"},
     "missing_jurisdiction_data": {"severity": "info", "description": "Place has no jurisdiction record covering the event year"}

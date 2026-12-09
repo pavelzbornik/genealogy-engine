@@ -501,8 +501,8 @@ def check_references_and_media(
                 ("missing_scan", not scan.is_file() and not scanless),
                 ("missing_boxes", crop.is_file() and not scanless and not json.loads(boxes or "[]")),
                 ("missing_transcription", not orig),
-                # Text in the workspace's own language needs no translation.
-                ("missing_translation", not translation and not (locale and _lang(lang or "") == locale)),
+                # Text in the workspace's own language (or family testimony with unspecified language) needs no translation.
+                ("missing_translation", not translation and not (locale and _lang(lang or "") == locale) and not (family and not (lang or "").strip())),
             ]
             for code, missing in checks:
                 if missing:

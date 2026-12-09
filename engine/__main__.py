@@ -13,7 +13,7 @@ from .core.coverage import build_coverage, diff_coverage, filter_coverage_queue,
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (add_event_evidence, add_event_participant, add_name_variant, correct_person_event,
                          link_person_record, remove_event_evidence, remove_record, remove_volume, set_boxes, set_fs_id,
-                         set_person_note, set_person_sex, upsert_registry)
+                         set_person_note, set_person_sex, unlink_person_record, upsert_registry)
 from .core.merge import merge_person, rename_person
 from .core.research import add_item, write_event, status as research_status
 from .core.export_gedcom import export_gedcom
@@ -51,6 +51,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     # check
     p_check = sub.add_parser("check", help="Run ontology & graph reasoner checks")
     p_check.add_argument("--main-only", action="store_true", help="Check only main family component")
+    p_check.add_argument("--staged", action="store_true", help="Check only staged Git changes (same as `hook check`)")
     p_check.add_argument("--json", dest="as_json", action="store_true", help="Emit full JSON report")
     p_check.add_argument("--audit", action="store_true", help="Also run full quality audit checks")
 
@@ -124,6 +125,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_batch = sub.add_parser("batch", help="Run a JSON manifest of write steps; rehearse all on a scratch copy before writing")
     p_batch.add_argument("manifest", help="Path to the manifest JSON (see engine/core/batch.py)")
     p_batch.add_argument("--dry-run", action="store_true", help="Rehearse only; write nothing")
+    p_batch.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations in deferred edit steps")
 
     p_research = sub.add_parser("research", help="Research evidence")
     research_sub = p_research.add_subparsers(dest="research_cmd", required=True)
@@ -171,6 +173,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_link = person_sub.add_parser("link-record")
     p_person_link.add_argument("id")
     p_person_link.add_argument("record_id")
+    p_person_unlink = person_sub.add_parser("unlink-record", help="Remove a legacy person-record link from legacy_record_links.json")
+    p_person_unlink.add_argument("id")
+    p_person_unlink.add_argument("record_id")
     p_person_nv = person_sub.add_parser("name-variant", help="Record an alternate spelling / name variant for a person")
     p_person_nv.add_argument("id")
     p_person_nv.add_argument("name")
@@ -187,19 +192,23 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_event.add_argument("id")
     p_person_event.add_argument("event_id")
     p_person_event.add_argument("entry", help="JSON object with any of date, place_id, status (accepted|disputed|superseded), conflict_note, detail (null removes a note or the date)")
+    p_person_event.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_person_add_ev = person_sub.add_parser("add-evidence", help="Cite one record on an existing event")
     p_person_add_ev.add_argument("id")
     p_person_add_ev.add_argument("event_id")
     p_person_add_ev.add_argument("entry", help='JSON object {"record_id", "confidence": "doc|prob|fam|mh", "note"}; '
                                                'add "replace": true to change an existing citation')
+    p_person_add_ev.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_person_add_part = person_sub.add_parser("add-participant", help="Add one participant to an existing event")
     p_person_add_part.add_argument("event_id")
     p_person_add_part.add_argument("entry", help='JSON object {"person_id", "role", "occupation", "age_text"}; '
                                                  'give "new_person": {"id", "full_name", "sex"} to create the person')
+    p_person_add_part.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_person_rm_ev = person_sub.add_parser("remove-evidence", help="Drop one record's citation from an existing event")
     p_person_rm_ev.add_argument("id")
     p_person_rm_ev.add_argument("event_id")
     p_person_rm_ev.add_argument("record_id")
+    p_person_rm_ev.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_person_rename = person_sub.add_parser("rename-id", help="Give a person a new id and move every reference to it")
     p_person_rename.add_argument("old_id")
     p_person_rename.add_argument("new_id", help="Plain ASCII id; the old id is kept in legacy_ids")
@@ -210,6 +219,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_merge.add_argument("drop_id")
     p_person_merge.add_argument("--reason", default="")
     p_person_merge.add_argument("--dry-run", action="store_true")
+    p_person_merge.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
 
     # ontology describe
     p_ont = sub.add_parser("ontology", help="Inspect declarative domain ontology")
@@ -323,6 +333,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
         p_md_run.add_argument("ours")
         p_md_run.add_argument("theirs")
         p_md_run.add_argument("path", nargs="?", default="")
+
+    p_hook = sub.add_parser("hook", help="Install or run the Git pre-commit data quality guard")
+    hook_sub = p_hook.add_subparsers(dest="hook_cmd", required=True)
+    p_hook_inst = hook_sub.add_parser("install", help="Install the managed Git pre-commit hook into .git/hooks/pre-commit")
+    p_hook_inst.add_argument("--force", action="store_true", help="Overwrite an existing unmanaged pre-commit hook")
+    hook_sub.add_parser("uninstall", help="Remove the managed Git pre-commit hook")
+    p_hook_chk = hook_sub.add_parser("check", help="Run the pre-commit check on staged changes (or --all for the working tree)")
+    p_hook_chk.add_argument("--all", dest="check_all", action="store_true", help="Check the whole working tree instead of staged changes")
+    p_hook_chk.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON report")
 
     # fr (French genealogy adapters)
     p_fr = sub.add_parser("fr", help="French archive adapters (IIIF, tables decennales, CGD indexes, Memoire des hommes, mairies, Geneanet GEDCOM diff)")
@@ -548,6 +567,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "check":
+        if args.staged:
+            from .core.hooks import check_staged, format_hook_result
+            try:
+                res = check_staged(root, db_path=db_path)
+            except RuntimeError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            if args.as_json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+            else:
+                out_stream = sys.stdout if res["ok"] else sys.stderr
+                print(format_hook_result(res), file=out_stream)
+            return 0 if res["ok"] else 1
         sync_db(root, db_path=db_path)
         con = connect_db(db_path, read_only=False)
         try:
@@ -720,7 +752,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "batch":
         from .core.batch import ManifestError, run_manifest
         try:
-            res = run_manifest(root, read_json(args.manifest), db_path=db_path, dry_run=args.dry_run)
+            res = run_manifest(root, read_json(args.manifest), db_path=db_path, dry_run=args.dry_run,
+                               allow_soft=args.allow_soft)
         except (ManifestError, ValueError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
@@ -774,6 +807,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = set_fs_id(root, args.id, args.fs_id, db_path=db_path)
             elif args.person_cmd == "link-record":
                 res = link_person_record(root, args.id, args.record_id, db_path=db_path)
+            elif args.person_cmd == "unlink-record":
+                res = unlink_person_record(root, args.id, args.record_id, db_path=db_path)
             elif args.person_cmd == "name-variant":
                 res = add_name_variant(root, args.id, args.name, record_id=args.record_id, db_path=db_path)
             elif args.person_cmd == "note":
@@ -784,17 +819,22 @@ def _main(argv: Optional[List[str]] = None) -> int:
             elif args.person_cmd == "sex":
                 res = set_person_sex(root, args.id, args.sex, db_path=db_path)
             elif args.person_cmd == "merge":
-                res = merge_person(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path)
+                res = merge_person(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path,
+                                   allow_soft=args.allow_soft)
             elif args.person_cmd == "rename-id":
                 res = rename_person(root, args.old_id, args.new_id, args.reason, args.dry_run, db_path=db_path)
             elif args.person_cmd == "add-evidence":
-                res = add_event_evidence(root, args.id, args.event_id, read_json(args.entry), db_path=db_path)
+                res = add_event_evidence(root, args.id, args.event_id, read_json(args.entry), db_path=db_path,
+                                         allow_soft=args.allow_soft)
             elif args.person_cmd == "add-participant":
-                res = add_event_participant(root, args.event_id, read_json(args.entry), db_path=db_path)
+                res = add_event_participant(root, args.event_id, read_json(args.entry), db_path=db_path,
+                                            allow_soft=args.allow_soft)
             elif args.person_cmd == "remove-evidence":
-                res = remove_event_evidence(root, args.id, args.event_id, args.record_id, db_path=db_path)
+                res = remove_event_evidence(root, args.id, args.event_id, args.record_id, db_path=db_path,
+                                            allow_soft=args.allow_soft)
             else:
-                res = correct_person_event(root, args.id, args.event_id, read_json(args.entry), db_path=db_path)
+                res = correct_person_event(root, args.id, args.event_id, read_json(args.entry), db_path=db_path,
+                                           allow_soft=args.allow_soft)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2
@@ -1018,6 +1058,32 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         return run_driver(args.md_cmd, args.base, args.ours, args.theirs, args.path)
+
+    if args.cmd == "hook":
+        from .core.hooks import check_staged, check_working_tree, format_hook_result, install_hook, uninstall_hook
+        try:
+            if args.hook_cmd == "install":
+                res = install_hook(root, force=args.force)
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0
+            if args.hook_cmd == "uninstall":
+                res = uninstall_hook(root)
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0
+            if os.environ.get("SKIP_GENEALOGY_HOOK") == "1":
+                print("genealogy pre-commit: skipped via env var", file=sys.stderr)
+                return 0
+            res = check_working_tree(root, db_path=db_path) if args.check_all else check_staged(root, db_path=db_path)
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if args.as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            if not res["ok"] or args.check_all:
+                out_stream = sys.stdout if res["ok"] else sys.stderr
+                print(format_hook_result(res), file=out_stream)
+        return 0 if res["ok"] else 1
 
     if args.cmd == "brake":
         from .adapters.common import brake as brake_mod

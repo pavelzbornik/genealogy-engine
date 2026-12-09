@@ -9,6 +9,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import sqlite3
 from collections import defaultdict, deque
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
@@ -867,7 +868,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                 con.execute(
                     "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
                     ("research", it["id"], rel_path, fold_ascii(it.get("title") or ""),
-                     fold_ascii(f"{it.get('title', '')} {it.get('next_step') or ''}")),
+                     fold_ascii(f"{it['id']} {it.get('title', '')} {it.get('next_step') or ''}")),
                 )
         elif base == "requests.json":
             data = read_json(abs_path, {})
@@ -1288,23 +1289,52 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Di
         con.close()
 
 
+_FTS_UNSAFE_RE = re.compile(r"[^0-9A-Za-z_*]")
+_FTS_TOKEN_RE = re.compile(r'"[^"]*"|\S+')
+
+
+def _sanitize_fts_query(folded: str) -> str:
+    """Escape FTS5 operator characters (such as `-` in IDs like `voda-vojtech`) without breaking phrases or prefixes."""
+    out: List[str] = []
+    for m in _FTS_TOKEN_RE.finditer(folded):
+        tok = m.group(0)
+        if tok.startswith('"') and tok.endswith('"') and len(tok) >= 2:
+            out.append(tok)
+        elif tok in ("AND", "OR", "NOT"):
+            out.append(tok)
+        elif _FTS_UNSAFE_RE.search(tok):
+            escaped = tok.replace('"', '""')
+            out.append(f'"{escaped}"')
+        else:
+            out.append(tok)
+    return " ".join(out)
+
+
 def fts_search(con: sqlite3.Connection, query: str, entity_type: Optional[str] = None, limit: int = 20) -> List[Dict[str, Any]]:
     """Diacritic-insensitive fulltext search across persons, records, log, stories, and research."""
     folded = fold_ascii(query).strip()
     if not folded:
         return []
-    if entity_type:
-        rows = con.execute(
-            """SELECT entity_type, entity_id, title, snippet(search_fts, 4, '[', ']', '…', 20) AS snippet
-               FROM search_fts WHERE search_fts MATCH ? AND entity_type = ?
-               ORDER BY rank LIMIT ?""",
-            (folded, entity_type, limit),
-        ).fetchall()
-    else:
-        rows = con.execute(
-            """SELECT entity_type, entity_id, title, snippet(search_fts, 4, '[', ']', '…', 20) AS snippet
-               FROM search_fts WHERE search_fts MATCH ?
-               ORDER BY rank LIMIT ?""",
-            (folded, limit),
-        ).fetchall()
+    safe_query = _sanitize_fts_query(folded)
+    sql_typed = (
+        """SELECT entity_type, entity_id, title, snippet(search_fts, 4, '[', ']', '…', 20) AS snippet
+           FROM search_fts WHERE search_fts MATCH ? AND entity_type = ?
+           ORDER BY rank LIMIT ?"""
+    )
+    sql_all = (
+        """SELECT entity_type, entity_id, title, snippet(search_fts, 4, '[', ']', '…', 20) AS snippet
+           FROM search_fts WHERE search_fts MATCH ?
+           ORDER BY rank LIMIT ?"""
+    )
+    try:
+        if entity_type:
+            rows = con.execute(sql_typed, (safe_query, entity_type, limit)).fetchall()
+        else:
+            rows = con.execute(sql_all, (safe_query, limit)).fetchall()
+    except sqlite3.OperationalError:
+        fallback = '"' + folded.replace('"', '""') + '"'
+        if entity_type:
+            rows = con.execute(sql_typed, (fallback, entity_type, limit)).fetchall()
+        else:
+            rows = con.execute(sql_all, (fallback, limit)).fetchall()
     return [dict(r) for r in rows]

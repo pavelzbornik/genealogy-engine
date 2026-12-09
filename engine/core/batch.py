@@ -28,11 +28,13 @@ steps were already written.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import glob
 import os
 import shutil
 import tempfile
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from .db import default_db_path
 from .storage import read_json
@@ -51,10 +53,11 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "person name-variant": (("person_id", "name"), ("record_id",)),
     "person note": (("person_id", "text"), ("append",)),
     "person sex": (("person_id", "sex"), ()),
-    "person correct-event": (("person_id", "event_id", "changes"), ()),
-    "person add-evidence": (("person_id", "event_id", "entry"), ()),
-    "person remove-evidence": (("person_id", "event_id", "record_id"), ()),
-    "person add-participant": (("event_id", "entry"), ()),
+    "person unlink-record": (("person_id", "record_id"), ()),
+    "person correct-event": (("person_id", "event_id", "changes"), ("allow_soft",)),
+    "person add-evidence": (("person_id", "event_id", "entry"), ("allow_soft",)),
+    "person remove-evidence": (("person_id", "event_id", "record_id"), ("allow_soft",)),
+    "person add-participant": (("event_id", "entry"), ("allow_soft",)),
     "log add": (("entry",), ("persons", "outcome", "same_attempt")),
     "research event": (("entry",), ()),
     "registry upsert": (("kind", "id", "entry"), ()),
@@ -138,12 +141,26 @@ def _record_exists(root: str, record_id: str) -> bool:
                for p in glob.glob(os.path.join(root, "data", "records", "*.json")))
 
 
+_DEFER_REASONER: contextvars.ContextVar[bool] = contextvars.ContextVar("engine_batch_defer_reasoner", default=False)
+
+
+@contextlib.contextmanager
+def _deferred_reasoner(enabled: bool) -> Iterator[None]:
+    tok = _DEFER_REASONER.set(enabled)
+    try:
+        yield
+    finally:
+        _DEFER_REASONER.reset(tok)
+
+
 def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
     from .edits import (add_event_evidence, add_event_participant, add_name_variant, correct_person_event,
-                        remove_event_evidence, set_boxes, set_person_note, set_person_sex, upsert_registry)
+                        remove_event_evidence, set_boxes, set_person_note, set_person_sex, unlink_person_record,
+                        upsert_registry)
     from .research import write_event
     from .writer import append_search_log, apply_record_bundle
 
+    defer_reasoner = _DEFER_REASONER.get()
     op = step["op"]
     if op == "record apply":
         return apply_record_bundle(root, step["bundle"], db_path=db_path, allow_homonym=bool(step.get("allow_homonym")))
@@ -163,14 +180,20 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
         return set_person_note(root, step["person_id"], step["text"], append=bool(step.get("append")), db_path=db_path)
     if op == "person sex":
         return set_person_sex(root, step["person_id"], step["sex"], db_path=db_path)
+    if op == "person unlink-record":
+        return unlink_person_record(root, step["person_id"], step["record_id"], db_path=db_path)
     if op == "person correct-event":
-        return correct_person_event(root, step["person_id"], step["event_id"], step["changes"], db_path=db_path)
+        return correct_person_event(root, step["person_id"], step["event_id"], step["changes"], db_path=db_path,
+                                    allow_soft=bool(step.get("allow_soft")), defer_reasoner=defer_reasoner)
     if op == "person add-evidence":
-        return add_event_evidence(root, step["person_id"], step["event_id"], step["entry"], db_path=db_path)
+        return add_event_evidence(root, step["person_id"], step["event_id"], step["entry"], db_path=db_path,
+                                  allow_soft=bool(step.get("allow_soft")), defer_reasoner=defer_reasoner)
     if op == "person add-participant":
-        return add_event_participant(root, step["event_id"], step["entry"], db_path=db_path)
+        return add_event_participant(root, step["event_id"], step["entry"], db_path=db_path,
+                                     allow_soft=bool(step.get("allow_soft")), defer_reasoner=defer_reasoner)
     if op == "person remove-evidence":
-        return remove_event_evidence(root, step["person_id"], step["event_id"], step["record_id"], db_path=db_path)
+        return remove_event_evidence(root, step["person_id"], step["event_id"], step["record_id"], db_path=db_path,
+                                     allow_soft=bool(step.get("allow_soft")), defer_reasoner=defer_reasoner)
     if op == "log add":
         entry = log_entry_with_persons(step["entry"], step.get("persons") or [], step.get("outcome"),
                                        step.get("same_attempt"))
@@ -191,18 +214,55 @@ def _error_text(exc: BaseException) -> str:
     return str(exc) or type(exc).__name__
 
 
+_DEFERRED_OPS = frozenset({
+    "person correct-event",
+    "person add-evidence",
+    "person add-participant",
+    "person remove-evidence",
+})
+
+
+def _reasoner_snapshot(root: str, db_path: str) -> Dict[str, Any]:
+    from .db import connect_db, sync_db
+    from .reasoner import run_reasoner
+
+    sync_db(root, db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        return run_reasoner(con, write_results=False)
+    finally:
+        con.close()
+
+
+def _check_batch_reasoner(before: Dict[str, Any], after: Dict[str, Any], allow_soft: bool) -> Optional[str]:
+    base = {(f["rule_id"], tuple(f["entity_ids"])) for f in before["hard"] + before["soft"]}
+    new_hard = [f for f in after["hard"] if (f["rule_id"], tuple(f["entity_ids"])) not in base]
+    if new_hard:
+        return "New hard violations: " + "; ".join(f["message"] for f in new_hard)
+    if not allow_soft:
+        new_soft = [f for f in after["soft"] if (f["rule_id"], tuple(f["entity_ids"])) not in base]
+        if new_soft:
+            return (
+                "New soft violations: "
+                + "; ".join(f["message"] for f in new_soft)
+                + " (pass --allow-soft or add a confirmed exception in data/exceptions.json)"
+            )
+    return None
+
+
 def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
-             on_result: Callable[[int, Dict[str, Any]], None]) -> bool:
-    for n, step in enumerate(steps):
-        try:
-            result = _run_step(root, db_path, step)
-        except (Exception, SystemExit) as exc:  # noqa: BLE001 – every failure must end in a per-step report
-            on_result(n, {"status": "failed", "error": _error_text(exc)})
-            return False
-        outcome = {"status": done, "result": result}
-        if isinstance(result, dict) and result.get("sync_error"):
-            outcome["warning"] = "written, but the SQLite sync failed: " + str(result["sync_error"])
-        on_result(n, outcome)
+             on_result: Callable[[int, Dict[str, Any]], None], defer_reasoner: bool = False) -> bool:
+    with _deferred_reasoner(defer_reasoner):
+        for n, step in enumerate(steps):
+            try:
+                result = _run_step(root, db_path, step)
+            except (Exception, SystemExit) as exc:  # noqa: BLE001 – every failure must end in a per-step report
+                on_result(n, {"status": "failed", "error": _error_text(exc)})
+                return False
+            outcome = {"status": done, "result": result}
+            if isinstance(result, dict) and result.get("sync_error"):
+                outcome["warning"] = "written, but the SQLite sync failed: " + str(result["sync_error"])
+            on_result(n, outcome)
     return True
 
 
@@ -219,19 +279,37 @@ def _scratch_copy(root: str, db_path: str, scratch: str) -> str:
     return scratch_db
 
 
-def run_manifest(root: str, manifest: Any, db_path: Optional[str] = None, dry_run: bool = False) -> Dict[str, Any]:
+def run_manifest(
+    root: str,
+    manifest: Any,
+    db_path: Optional[str] = None,
+    dry_run: bool = False,
+    allow_soft: bool = False,
+) -> Dict[str, Any]:
     """Rehearse every step on a scratch copy; if all pass and not `dry_run`, run them on the workspace."""
+    from .write_checks import refresh_reasoner
+
     root = os.path.abspath(root)
     db_path = db_path or default_db_path(root)
     steps = check_manifest(root, manifest)
     report = [{"step": n, "op": s["op"], "status": "not run"} for n, s in enumerate(steps, 1)]
+    has_deferred = any(s["op"] in _DEFERRED_OPS for s in steps)
+    batch_allow_soft = allow_soft or any(bool(s.get("allow_soft")) for s in steps if s["op"] in _DEFERRED_OPS)
 
     def record(n: int, outcome: Dict[str, Any]) -> None:
         report[n].update(outcome)
 
     with tempfile.TemporaryDirectory(prefix="engine-batch-") as scratch:
         scratch_db = _scratch_copy(root, db_path, scratch)
-        rehearsed = _run_all(scratch, scratch_db, steps, "rehearsed", record)
+        before_reasoner = _reasoner_snapshot(scratch, scratch_db) if has_deferred else None
+        rehearsed = _run_all(scratch, scratch_db, steps, "rehearsed", record, defer_reasoner=has_deferred)
+        if rehearsed and has_deferred and before_reasoner is not None:
+            after_reasoner = _reasoner_snapshot(scratch, scratch_db)
+            err = _check_batch_reasoner(before_reasoner, after_reasoner, allow_soft=batch_allow_soft)
+            if err:
+                last_deferred = max(i for i, s in enumerate(steps) if s["op"] in _DEFERRED_OPS)
+                record(last_deferred, {"status": "failed", "error": err})
+                rehearsed = False
     if not rehearsed:
         failed = next(r for r in report if r["status"] == "failed")
         return {"ok": False, "dry_run": dry_run, "steps": report,
@@ -243,7 +321,9 @@ def run_manifest(root: str, manifest: Any, db_path: Optional[str] = None, dry_ru
         r.update(status="not run")
         r.pop("result", None)
         r.pop("warning", None)
-    applied = _run_all(root, db_path, steps, "applied", record)
+    applied = _run_all(root, db_path, steps, "applied", record, defer_reasoner=has_deferred)
+    if applied and has_deferred:
+        refresh_reasoner(root, db_path=db_path)
     if not applied:
         failed = next(r for r in report if r["status"] == "failed")
         written = failed["step"] - 1
