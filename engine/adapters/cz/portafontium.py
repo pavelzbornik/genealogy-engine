@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Parish registers of SOA Plzeň on the Porta fontium portal (portafontium.eu) without a browser.
+"""Parish registers and official books (land books, urbariums) of SOA Plzeň on Porta fontium (portafontium.eu) without a browser.
 
 Usage (from the project root `python3 -I tools/portafontium.py ...`, on Windows `python -I -X utf8 tools/portafontium.py ...`):
   portafontium.py parish <parish>            -> books of a parish: book | places | years and types (* N, oo O, + Z, i index) | description
@@ -8,13 +8,17 @@ Usage (from the project root `python3 -I tools/portafontium.py ...`, on Windows 
   portafontium.py place <place>              -> books with the place in their description, grouped by parish (historical
                                                 place names too; drop same-named places of other parishes by the places column)
   portafontium.py info <book>                -> book description (shelf mark, type, cover text...) and scan count
-                                                <book> = the part of the book's URL, e.g. "dolni-bela-17"
+                                                <book> = the part of the book's URL, e.g. "dolni-bela-17"; official
+                                                (land) book = archive/fond/book from .../amtsbuch/...,
+                                                e.g. "soap-kt/am-kolinec/k05" (or full URL) — works in all commands below
   portafontium.py scan <book> <scan> <output.jpg> [preview] [x0,y0,x1,y1]
                                              -> the scan at full resolution (IIIF, one request); "preview" = 1/4;
                                                 x0,y0,x1,y1 = only a crop (fractions 0..1)
   portafontium.py link <book> <scan>         -> permanent link to the scan (the "odkaz" field in zaznamy.json)
   portafontium.py volume <book> [print]      -> writes the volume to data/svazky.json (key pf_<book>);
                                                 "print" only prints the entry
+Official books (gruntovní knihy, urbáře) are found in the browser via portafontium.eu -> Vyhledávání -> Úřední knihy
+(Místo = village, Typ knihy = pozemková kniha); pass the book URL to the commands above.
 Scan = the position of the thumbnail in the portal's viewer (1, 2, 3...). Book pages are cached in
 work/.cache_pf/ (pracovni/ in an unmigrated workspace) of the workspace, the --engine-root folder when given.
 Go easy on the server: download only the scans you read.
@@ -156,14 +160,31 @@ def text(s):
 
 
 @_old_kwargs(kniha="book")
+def address(book):
+    """(book, portal path): register "dolni-bela-17" -> /register/soap-pn/..., official book
+    "soap-kt/am-kolinec/k05" (or full .../amtsbuch/... URL) -> /amtsbuch/soap-kt/am-kolinec/k05."""
+    k = book.split("?")[0].split("#")[0].strip("/")
+    if "amtsbuch/" in k:
+        k = k.split("amtsbuch/", 1)[1].strip("/")
+        if k.count("/") != 2:
+            sys.exit(f"Official book URL \"{book}\" must end with .../amtsbuch/<archive>/<fond>/<book>.")
+    elif k.count("/") == 2 and not k.startswith(("http", "www.", "register")):
+        pass   # archive/fond/book
+    else:
+        slug = k.split("/")[-1]
+        return slug, f"/register/{ARCHIVE}/{slug}"
+    return k, f"/amtsbuch/{k}"
+
+
+@_old_kwargs(kniha="book")
 def book_page(book):
-    book = book.strip("/").split("/")[-1]
+    book, url = address(book)
     cache_dir = os.path.join(_workspace_folder(ENGINE_ROOT or ROOT, "work", "pracovni"), ".cache_pf")
     os.makedirs(cache_dir, exist_ok=True)
-    path = os.path.join(cache_dir, book + ".html")
+    path = os.path.join(cache_dir, book.replace("/", "_") + ".html")
     if os.path.exists(path):
         return book, open(path, encoding="utf-8").read()
-    page = get(f"/register/{ARCHIVE}/{book}")
+    page = get(url)
     if "data-iip-path" in page:   # cache only a real book page with scans
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(page)
@@ -301,12 +322,22 @@ def _find_engine():
 @_old_kwargs(kniha="book", jen_vypsat="print_only")
 def write_volume(book, print_only=False):
     book, fields, scans, _ = info(book)
-    sig = fields.get("Signatura", book)
-    description = "; ".join(x for x in (fields.get("Místo", ""), fields.get("Text desky", "")) if x)
-    volume_key = f"pf_{book}"
-    record = {"archiv": "SOA Plzeň – Sbírka matrik západních Čech", "portal": "Porta fontium",
-              "svazek": f"{sig}, {fields.get('Typ', '')}".strip(", "), "popis": description[:300],
-              "snimku": len(scans), "url": f"{BASE}/register/{ARCHIVE}/{book}"}
+    if "/" in book:   # official book (/amtsbuch/): archive and fond come from the book description
+        volume_key = "pf_" + book.replace("/", "_")
+        archive = " – ".join(x for x in (fields.get("Archiv", ""), fields.get("Název fondu", "")) if x)
+        sig = fields.get("Signatura – ev./ukl. j. č.", book)
+        kind = fields.get("Typ knihy", "")
+        description = "; ".join(x for x in (fields.get("Datace", ""), fields.get("Místo", ""),
+                                            fields.get("Původní nadpis", "")) if x)
+        url = f"{BASE}/amtsbuch/{book}"
+    else:
+        volume_key, archive = f"pf_{book}", "SOA Plzeň – Sbírka matrik západních Čech"
+        sig, kind = fields.get("Signatura", book), fields.get("Typ", "")
+        description = "; ".join(x for x in (fields.get("Místo", ""), fields.get("Text desky", "")) if x)
+        url = f"{BASE}/register/{ARCHIVE}/{book}"
+    record = {"archiv": archive, "portal": "Porta fontium",
+              "svazek": f"{sig}, {kind}".strip(", "), "popis": description[:300],
+              "snimku": len(scans), "url": url}
     if print_only:
         print(volume_key, json.dumps(record, ensure_ascii=False, indent=1))
         return
@@ -323,8 +354,9 @@ def write_volume(book, print_only=False):
 
 _CLI_ALIASES = {"fara": "parish", "obec": "place", "snimek": "scan", "svazek": "volume"}
 _DEPRECATED = {
-    "ARCHIV": "ARCHIVE", "PAUZA": "PAUSE_S", "kniha_page": "book_page", "snimek": "fetch_scan", "fara": "parish_books",
-    "obec": "place_books", "vypis_obec": "print_by_parish", "zkrat": "shorten", "svazek": "write_volume",
+    "ARCHIV": "ARCHIVE", "PAUZA": "PAUSE_S", "adresa": "address", "kniha_page": "book_page", "snimek": "fetch_scan",
+    "fara": "parish_books", "obec": "place_books", "vypis_obec": "print_by_parish", "zkrat": "shorten",
+    "svazek": "write_volume",
 }
 
 
