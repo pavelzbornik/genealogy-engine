@@ -377,7 +377,7 @@ def _hook_script_content(root: str) -> str:
         f"{HOOK_MARKER}\n"
         "# Installed by `python -I -X utf8 -m engine hook install`\n"
         "set -e\n"
-        'if [ "${SKIP_GENEALOGY_HOOK:-0}" = "1" ] || [ "${SKIP_RODOKMEN_HOOK:-0}" = "1" ]; then\n'
+        'if [ "${SKIP_GENEALOGY_HOOK:-0}" = "1" ]; then\n'
         '  echo "genealogy pre-commit: skipped via env var" >&2\n'
         "  exit 0\n"
         "fi\n"

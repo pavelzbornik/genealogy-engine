@@ -1070,7 +1070,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = uninstall_hook(root)
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
-            if os.environ.get("SKIP_GENEALOGY_HOOK") == "1" or os.environ.get("SKIP_RODOKMEN_HOOK") == "1":
+            if os.environ.get("SKIP_GENEALOGY_HOOK") == "1":
                 print("genealogy pre-commit: skipped via env var", file=sys.stderr)
                 return 0
             res = check_working_tree(root, db_path=db_path) if args.check_all else check_staged(root, db_path=db_path)

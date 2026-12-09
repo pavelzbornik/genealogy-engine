@@ -20,10 +20,9 @@ from .calendars import fold_ascii
 from .ontology import Ontology, load_ontology
 
 _US_DETAIL_RE = re.compile(
-    r"\b(?:Iowa|Howard\s+Co|Chickasaw|Winneshiek|Minnesota|Illinois|"
+    r"(?i:\b(?:Iowa|Howard\s+Co|Chickasaw|Winneshiek|Minnesota|Illinois|"
     r"Nebraska|Wisconsin|Ohio|Michigan|North\s+Dakota|South\s+Dakota|"
-    r"USA|U\.S\.A\.|United\s+States)\b|\bIA\b|\bMN\b",
-    re.I,
+    r"USA|U\.S\.A\.|United\s+States)\b)|\b(?:IA|MN)\b"
 )
 _EUROPEAN_COUNTRIES = frozenset({"CZ", "AT", "DE", "SK", "FR", "IT", "PL", "HU"})
 

@@ -244,6 +244,28 @@ def test_reasoner_place_country_mismatch(tmp_path: Path):
         con.close()
     assert not any(f["rule_id"] == "place_country_mismatch" for f in out["soft"])
 
+    # Lowercase "ia" / "mn" tokens must not false-positive; uppercase "IA" must match
+    evs["ev_us_wrong"]["place_id"] = "pl_protivin"
+    evs["ev_us_wrong"]["detail"] = "folio ia mn"
+    _write_json(efile, evs)
+    res_sync = sync_db(str(repo))
+    con = connect_db(res_sync["db_path"], read_only=True)
+    try:
+        out = run_reasoner(con, write_results=False)
+    finally:
+        con.close()
+    assert not any(f["rule_id"] == "place_country_mismatch" for f in out["soft"])
+
+    evs["ev_us_wrong"]["detail"] = "Protivin, IA"
+    _write_json(efile, evs)
+    res_sync = sync_db(str(repo))
+    con = connect_db(res_sync["db_path"], read_only=True)
+    try:
+        out = run_reasoner(con, write_results=False)
+    finally:
+        con.close()
+    assert any(f["rule_id"] == "place_country_mismatch" and "ev_us_wrong" in f["entity_ids"] for f in out["soft"])
+
 
 # --- 2. Soft write-check guard & --allow-soft ---
 
