@@ -57,3 +57,33 @@ def test_correct_commands_pass():
 
 def test_other_tools_are_ignored():
     assert reason("Edit", "python -I x.py") is None
+
+
+def test_concurrent_session_git_hazards_are_denied():
+    assert "git add" in reason("Bash", "git add .")
+    assert "git add" in reason("Bash", "git add -A")
+    assert "git add" in reason("Bash", "git -C /tmp/repo add --all")
+    assert "git commit" in reason("Bash", "git commit -a -m 'oops'")
+    assert "git commit" in reason("Bash", "git commit -am 'oops'")
+    assert "force-push" in reason("Bash", "git push --force origin main")
+    assert "force-push" in reason("Bash", "git push -f")
+    assert "data/" in reason("Bash", "git checkout --ours -- data/persons/a.json")
+    assert "data/" in reason("Bash", "git checkout --theirs project.json")
+
+
+def test_safe_git_and_quoted_mentions_pass():
+    for c in [
+        "git add data/persons/a.json data/log/2026.jsonl",
+        "git commit -m 'never use git add . or git push --force'",
+        "git commit --amend --no-edit",
+        "git push origin main",
+        "git checkout --ours README.md",
+        "grep -n 'git add -A' AGENTS.md",
+    ]:
+        assert reason("Bash", c) is None, c
+
+
+def test_bare_convert_is_denied_and_magick_passes():
+    assert "magick" in reason("Bash", "convert scan.png -quality 85 out.jpg")
+    assert reason("Bash", "magick scan.png -quality 85 out.jpg") is None
+    assert reason("Bash", "git commit -m 'convert script'") is None

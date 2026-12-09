@@ -165,6 +165,10 @@ def test_fs_id_handles_null_and_rejects_duplicates(tmp_path):
         edits.set_fs_id(store.root, "P1", "ABCD-123")
     edits.set_fs_id(store.root, "P1", "WXYZ-123")
     assert read_json(store.person_shard_path("P1"))["P1"]["external_ids"]["familysearch"] == "WXYZ-123"
+    edits.set_fs_id(store.root, "P1", "X3HG-XSLD")
+    assert read_json(store.person_shard_path("P1"))["P1"]["external_ids"]["familysearch"] == "X3HG-XSLD"
+    with pytest.raises(ValueError, match="Invalid FamilySearch ID"):
+        edits.set_fs_id(store.root, "P1", "bad-id")
 
 
 @pytest.mark.parametrize("error", [TimeoutError("busy"), KeyError("missing")])

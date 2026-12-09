@@ -73,8 +73,8 @@ def set_boxes(root, record_id, boxes, note="", db_path=None):
 
 
 def set_fs_id(root, person_id, fs_id, db_path=None):
-    if fs_id is not None and (not isinstance(fs_id, str) or not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{3}", fs_id)):
-        raise ValueError("Invalid FamilySearch ID")
+    if fs_id is not None and (not isinstance(fs_id, str) or not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{2,4}", fs_id)):
+        raise ValueError(f"Invalid FamilySearch ID '{fs_id}' (expected format like XXXX-XXX or XXXX-XXXX)")
     store = CanonicalStore(root)
     with workspace_lock(root):
         path = store.person_shard_path(person_id)

@@ -474,3 +474,37 @@ def test_media_audit_skips_same_language_translations_and_scanless_sources(tmp_p
     assert {("missing_crop", "r_fr"), ("missing_scan", "r_fr")} <= found
     scanless = {"r_fam", "r_fs", "r_insee", "r_fam2"}
     assert not {(c, r) for c, r in found if r in scanless and c in ("missing_crop", "missing_scan", "missing_url")}
+
+
+def test_audit_flags_technical_jargon_in_public_news(tmp_path):
+    from engine.core.audit import run_audit
+    from engine.core.db import connect_db, default_db_path, sync_db
+    from engine.core.storage import CanonicalStore
+    store = CanonicalStore(str(tmp_path))
+    store.save_project({"id": "demo", "name": "Demo", "locale": "cs", "root_person_id": "I1"})
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "data" / "novinky.md").write_text(
+        "## 9. prosince 2026\n\n<!-- scope:close -->\nDoplnili jsme zápis přes record apply v data/records/x.json.\n",
+        encoding="utf-8",
+    )
+    sync_db(str(tmp_path))
+    con = connect_db(default_db_path(str(tmp_path)), read_only=True)
+    try:
+        res = run_audit(con, str(tmp_path), sections=("content",))
+    finally:
+        con.close()
+    codes = [f["code"] for f in res["findings"]]
+    assert "news_technical_jargon" in codes
+
+    # Clean news (jargon only inside HTML comment) -> no warning
+    (tmp_path / "data" / "novinky.md").write_text(
+        "## 9. prosince 2026\n\n<!-- data/records/x.json -->\nNašli jsme křest Jana Nováka v Putimi roku 1842.\n",
+        encoding="utf-8",
+    )
+    sync_db(str(tmp_path))
+    con = connect_db(default_db_path(str(tmp_path)), read_only=True)
+    try:
+        res2 = run_audit(con, str(tmp_path), sections=("content",))
+    finally:
+        con.close()
+    assert not any(f["code"] == "news_technical_jargon" for f in res2["findings"])
