@@ -270,7 +270,14 @@ def format_handoff(report: Dict[str, Any]) -> str:
 
 
 def date_conflicts_report(con: sqlite3.Connection) -> List[Dict[str, Any]]:
-    rows = _rows(con, "SELECT ep.person_id, p.full_name, e.kind, e.date_iso, e.id, e.status, e.source_file FROM events e JOIN event_participants ep ON ep.event_id=e.id JOIN persons p ON p.id=ep.person_id WHERE e.kind IN ('birth','baptism','death','burial')")
+    rows = _rows(
+        con,
+        "SELECT ep.person_id, p.full_name, e.kind, e.date_iso, e.id, e.status, e.source_file "
+        "FROM events e JOIN event_participants ep ON ep.event_id=e.id "
+        "JOIN persons p ON p.id=ep.person_id "
+        "WHERE ep.role IN ('principal', 'subject', 'child') "
+        "AND e.kind IN ('birth','baptism','death','burial')",
+    )
     groups = defaultdict(list)
     for row in rows:
         if re.fullmatch(r'\d{4}-\d{2}-\d{2}', row['date_iso'] or ''):

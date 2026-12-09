@@ -113,6 +113,23 @@ def link_person_record(root, person_id, record_id, db_path=None):
     return dict({"id": person_id, "record_id": record_id}, **result)
 
 
+def unlink_person_record(root, person_id, record_id, db_path=None):
+    """Remove a legacy person-record link from `data/legacy_record_links.json`."""
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        if person_id not in read_json(store.person_shard_path(person_id), {}):
+            raise ValueError("Unknown person: " + person_id)
+        path = store.legacy_record_links_path()
+        links = read_json(path, [])
+        kept = [x for x in links if not (x.get("person_id") == person_id and x.get("record_id") == record_id)]
+        removed = len(links) - len(kept)
+        if removed == 0:
+            raise ValueError(f"No legacy link from {person_id} to {record_id}")
+        write_json_atomic(path, kept)
+        result = _sync_result(root, db_path)
+    return dict({"id": person_id, "record_id": record_id, "removed": removed}, **result)
+
+
 def add_name_variant(root, person_id, name, record_id=None, db_path=None):
     name = (name or "").strip()
     if not name:
@@ -195,7 +212,7 @@ def set_person_sex(root, person_id, sex, db_path=None):
     return dict({"id": person_id, "sex": sex, "previous": old}, **result)
 
 
-def correct_person_event(root, person_id, event_id, changes, db_path=None):
+def correct_person_event(root, person_id, event_id, changes, db_path=None, allow_soft=False, defer_reasoner=False):
     allowed = ("date", "place_id", "status", "conflict_note", "detail")
     if not isinstance(changes, dict) or not changes or set(changes) - set(allowed):
         extra = sorted(set(changes) - set(allowed)) if isinstance(changes, dict) else []
@@ -237,9 +254,10 @@ def correct_person_event(root, person_id, event_id, changes, db_path=None):
                             ev.pop(key, None)
                         else:
                             ev[key] = changes[key]
-                check_changes(root, {path: events})
+                if not defer_reasoner:
+                    check_changes(root, {path: events}, db_path=db_path, allow_soft=allow_soft)
                 write_json_atomic(path, events)
-                return dict({"id": event_id}, **_sync_result(root, db_path, reasoner=True))
+                return dict({"id": event_id}, **_sync_result(root, db_path, reasoner=not defer_reasoner))
         raise ValueError("Unknown event for person: " + event_id)
 
 
@@ -255,7 +273,7 @@ def _find_person_event(root, store, person_id, event_id):
     raise ValueError("Unknown event for person: " + event_id)
 
 
-def add_event_evidence(root, person_id, event_id, entry, db_path=None):
+def add_event_evidence(root, person_id, event_id, entry, db_path=None, allow_soft=False, defer_reasoner=False):
     """Cite one record on an existing event. `replace: true` updates an existing citation's confidence and note."""
     keys = ("record_id", "confidence", "note", "replace")
     if not isinstance(entry, dict):
@@ -296,12 +314,13 @@ def add_event_evidence(root, person_id, event_id, entry, db_path=None):
         else:
             evidence[at] = citation
         ev["evidence"] = evidence
-        check_changes(root, {path: events})
+        if not defer_reasoner:
+            check_changes(root, {path: events}, db_path=db_path, allow_soft=allow_soft)
         write_json_atomic(path, events)
-        return dict({"id": event_id, "evidence": citation}, **_sync_result(root, db_path, reasoner=True))
+        return dict({"id": event_id, "evidence": citation}, **_sync_result(root, db_path, reasoner=not defer_reasoner))
 
 
-def add_event_participant(root, event_id, entry, db_path=None):
+def add_event_participant(root, event_id, entry, db_path=None, allow_soft=False, defer_reasoner=False):
     """Add one participant to an existing event, optionally creating the person. The rest of the event stays."""
     from .writer import id_error, person_slug, slug_error
 
@@ -379,13 +398,14 @@ def add_event_participant(root, event_id, entry, db_path=None):
         part.update({k: entry[k] for k in ("occupation", "age_text") if entry.get(k)})
         ev["participants"] = parts + [part]
         changes[path] = events
-        check_changes(root, changes)
+        if not defer_reasoner:
+            check_changes(root, changes, db_path=db_path, allow_soft=allow_soft)
         for change_path, data in changes.items():
             write_json_atomic(change_path, data)
-        return dict({"id": event_id, "participant": part}, **_sync_result(root, db_path, reasoner=True))
+        return dict({"id": event_id, "participant": part}, **_sync_result(root, db_path, reasoner=not defer_reasoner))
 
 
-def remove_event_evidence(root, person_id, event_id, record_id, db_path=None):
+def remove_event_evidence(root, person_id, event_id, record_id, db_path=None, allow_soft=False, defer_reasoner=False):
     """Drop one record's citation from an existing event. The last citation stays: an event needs a source."""
     store = CanonicalStore(root)
     with workspace_lock(root):
@@ -399,9 +419,10 @@ def remove_event_evidence(root, person_id, event_id, record_id, db_path=None):
                              "`person add-evidence` first, or mark the event with `person correct-event` "
                              "and {\"status\": \"superseded\"}")
         ev["evidence"] = kept
-        check_changes(root, {path: events})
+        if not defer_reasoner:
+            check_changes(root, {path: events}, db_path=db_path, allow_soft=allow_soft)
         write_json_atomic(path, events)
-        return dict({"id": event_id, "removed": record_id}, **_sync_result(root, db_path, reasoner=True))
+        return dict({"id": event_id, "removed": record_id}, **_sync_result(root, db_path, reasoner=not defer_reasoner))
 
 
 # Shard folders where a file left with no entries is deleted instead of kept as "{}".

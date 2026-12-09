@@ -77,7 +77,7 @@ def rename_person(root, old_id, new_id, reason='', dry_run=False, db_path=None):
     return merge_person(root, new_id, old_id, reason, dry_run, db_path, _rename=True)
 
 
-def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rename=False):
+def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rename=False, allow_soft=False):
     store = CanonicalStore(root)
     with (contextlib.nullcontext() if dry_run else workspace_lock(root)):
         files = {}
@@ -278,7 +278,7 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rena
         if graph_errors:
             raise ValueError('New invalid family graph: ' + str(sorted(graph_errors)))
         changed = {path: data for path, data in files.items() if data != original[path]}
-        check_changes(root, changed, write_file=_write, person_aliases={drop: keep})
+        check_changes(root, changed, write_file=_write, person_aliases={drop: keep}, db_path=db_path, allow_soft=allow_soft)
         plan = {'keep_id': keep, 'drop_id': drop, 'reason': reason, **({'renamed': True} if _rename else {}),
                 'files': [os.path.relpath(path, root).replace('\\', '/') for path in sorted(changed)]}
         if dry_run:

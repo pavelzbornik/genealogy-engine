@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime
 import json
 import math
+import re
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -17,6 +18,14 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .calendars import fold_ascii
 from .ontology import Ontology, load_ontology
+
+_US_DETAIL_RE = re.compile(
+    r"\b(?:Iowa|Howard\s+Co|Chickasaw|Winneshiek|Minnesota|Illinois|"
+    r"Nebraska|Wisconsin|Ohio|Michigan|North\s+Dakota|South\s+Dakota|"
+    r"USA|U\.S\.A\.|United\s+States)\b|\bIA\b|\bMN\b",
+    re.I,
+)
+_EUROPEAN_COUNTRIES = frozenset({"CZ", "AT", "DE", "SK", "FR", "IT", "PL", "HU"})
 
 INF = 100000
 
@@ -564,17 +573,26 @@ def run_reasoner(
             if dt and (dt < datetime.date(1792, 9, 22) or dt > datetime.date(1805, 12, 31)):
                 add_finding("historical_regime_mismatch", [eid],
                             f"Event {eid} uses French Republican calendar outside 1792-09-22..1805-12-31 ({dt})")
-        if pl_id and pl_id in places and yr:
-            ctry = places[pl_id].get("country", "")
-            detail_f = fold_ascii(ev.get("detail") or "")
-            if ctry == "CZ" and ev["kind"] == "marriage" and "civil" in detail_f:
-                earliest = int(cz_hist.get("civil_marriage_earliest_year", 1870))
-                if yr < earliest:
+        if pl_id and pl_id in places:
+            ctry = (places[pl_id].get("country") or "").upper()
+            raw_detail = ev.get("detail") or ""
+            detail_f = fold_ascii(raw_detail)
+            if ctry in _EUROPEAN_COUNTRIES and raw_detail and _US_DETAIL_RE.search(raw_detail):
+                add_finding(
+                    "place_country_mismatch",
+                    [eid, pl_id],
+                    f"Event {eid} detail {raw_detail!r} points to the US, "
+                    f"but place {pl_id} ({places[pl_id].get('name', pl_id)}) has country {ctry}",
+                )
+            if yr:
+                if ctry == "CZ" and ev["kind"] == "marriage" and "civil" in detail_f:
+                    earliest = int(cz_hist.get("civil_marriage_earliest_year", 1870))
+                    if yr < earliest:
+                        add_finding("historical_regime_mismatch", [eid, pl_id],
+                                    f"Civil marriage in CZ before {earliest}: event {eid} ({yr})")
+                if ctry == "FR" and "etat civil" in detail_f and yr < 1792:
                     add_finding("historical_regime_mismatch", [eid, pl_id],
-                                f"Civil marriage in CZ before {earliest}: event {eid} ({yr})")
-            if ctry == "FR" and "etat civil" in detail_f and yr < 1792:
-                add_finding("historical_regime_mismatch", [eid, pl_id],
-                            f"French état civil cited before 1792: event {eid} ({yr})")
+                                f"French état civil cited before 1792: event {eid} ({yr})")
 
     # 3B: Geographic jump plausibility per person
     for pid in sorted(scope_ids):
