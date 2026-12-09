@@ -315,6 +315,88 @@ def missing_parents_report(con: sqlite3.Connection) -> List[Dict[str, Any]]:
     return sorted(result, key=lambda p: (not p['named_near_cue'], not p['in_main_component'], p['parent_count'], _fold(p['full_name']), p['id']))
 
 
+_UNCERTAIN_TEXT_RE = re.compile(
+    r'(nečitel|necitel|nejist|sporn|špatně čitel|těžko čitel|illegible|uncertain)',
+    re.IGNORECASE,
+)
+
+
+def uncertain_readings_report(
+    con: sqlite3.Connection,
+    review: Optional[str] = None,
+    confidence: Optional[str] = None,
+    direct_only: bool = False,
+    detect: bool = False,
+) -> List[Dict[str, Any]]:
+    """List records flagged with uncertain/illegible readings or pending review, prioritized by direct lineage."""
+    rows = _rows(
+        con,
+        "SELECT r.id, r.year, r.title, r.volume_id, r.scan, r.summary, r.orig_text, r.translation_text, "
+        "r.reading_confidence, r.reading_review, r.reading_note, r.read_by "
+        "FROM records r",
+    )
+    direct_recs = {
+        r[0]
+        for r in con.execute(
+            "SELECT DISTINCT pr.record_id FROM person_records pr "
+            "JOIN person_computed pc ON pc.person_id = pr.person_id "
+            "WHERE pc.is_direct_ancestor = 1 OR pc.primary_kekule IS NOT NULL"
+        )
+    }
+    rec_persons: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for row in _rows(
+        con,
+        "SELECT DISTINCT pr.record_id, p.id, p.full_name "
+        "FROM person_records pr JOIN persons p ON p.id = pr.person_id",
+    ):
+        rec_persons[row['record_id']].append({'id': row['id'], 'full_name': row['full_name']})
+
+    items: List[Dict[str, Any]] = []
+    for r in rows:
+        rc = r['reading_confidence'] or ''
+        rr = r['reading_review'] or ''
+        flagged = rc in ('uncertain', 'illegible') or rr in ('needs_review', 'council')
+        detected = False
+        if detect and not flagged and rc != 'clear' and rr != 'reviewed':
+            blob = f"{r['title']}\n{r['summary']}\n{r['orig_text']}\n{r['translation_text']}"
+            detected = bool(_UNCERTAIN_TEXT_RE.search(blob))
+        if not flagged and not detected:
+            continue
+        if review and rr != review:
+            continue
+        if confidence and rc != confidence:
+            continue
+        is_direct = r['id'] in direct_recs
+        if direct_only and not is_direct:
+            continue
+        items.append({
+            'id': r['id'],
+            'year': r['year'],
+            'title': r['title'],
+            'volume_id': r['volume_id'],
+            'scan': r['scan'],
+            'is_direct': is_direct,
+            'reading_confidence': rc or ('detected' if detected else ''),
+            'reading_review': rr,
+            'reading_note': r['reading_note'] or '',
+            'read_by': r['read_by'] or '',
+            'persons': rec_persons.get(r['id'], []),
+        })
+
+    review_rank = {'council': 0, 'needs_review': 1, '': 2, 'none': 3, 'reviewed': 4}
+    conf_rank = {'illegible': 0, 'uncertain': 1, 'detected': 2, '': 3, 'clear': 4}
+    return sorted(
+        items,
+        key=lambda x: (
+            not x['is_direct'],
+            review_rank.get(x['reading_review'], 9),
+            conf_rank.get(x['reading_confidence'], 9),
+            x['year'] if x['year'] is not None else 9999,
+            x['id'],
+        ),
+    )
+
+
 def run_readonly_sql(db_path: str, sql: str) -> Dict[str, Any]:
     uri = 'file:' + quote(os.path.abspath(db_path).replace('\\', '/'), safe='/:') + '?mode=ro'
     con = sqlite3.connect(uri, uri=True)
@@ -349,6 +431,8 @@ _LABELS_EN = {
     'hypotheses': 'Hypotheses', 'without_transcription': 'Records without transcription',
     'unlinked_records': 'Records without persons', 'unlinked_logs': 'Log entries without persons',
     'documented_ancestors_without_records': 'Documented ancestors without records',
+    'reading_confidence': 'Reading confidence', 'reading_review': 'Reading review',
+    'reading_note': 'Reading note', 'read_by': 'Read by', 'is_direct': 'Direct line',
 }
 
 
@@ -371,7 +455,10 @@ def format_report(report: Any, locale: str = 'cs') -> str:
               'address_count': 'Počet adres', 'ancestors': 'Předkové', 'branches': 'Větve',
               'hypotheses': 'Hypotézy', 'without_transcription': 'Zápisy bez přepisu',
               'unlinked_records': 'Zápisy bez osob', 'unlinked_logs': 'Deník bez osob',
-              'documented_ancestors_without_records': 'Doložení předkové bez zápisu'} if czech else _LABELS_EN
+              'documented_ancestors_without_records': 'Doložení předkové bez zápisu',
+              'reading_confidence': 'Jistota čtení', 'reading_review': 'Stav přezkoumání',
+              'reading_note': 'Poznámka ke čtení', 'read_by': 'Přečetl',
+              'is_direct': 'Přímá linie'} if czech else _LABELS_EN
     no_transcription = '[BEZ PŘEPISU]' if czech else '[NO TRANSCRIPTION]'
     def render(value: Any, indent: int = 0) -> List[str]:
         lines = []

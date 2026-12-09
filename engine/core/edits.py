@@ -693,3 +693,83 @@ def set_verified(root, record_id, clear=False, db_path=None):
             return dict({"id": record_id, "extraction_verified": rec.get("extraction_verified"),
                          "log_id": row["id"]}, **result)
     raise ValueError("Unknown record: " + record_id)
+
+
+def set_reading_status(
+    root,
+    record_id,
+    confidence=None,
+    review=None,
+    note=None,
+    read_by=None,
+    clear=False,
+    db_path=None,
+):
+    """Set or clear reading confidence and review status on an existing record, and log the change."""
+    from .writer import READING_CONFIDENCE_VALUES, READING_REVIEW_VALUES
+
+    if not clear:
+        if confidence is not None and confidence != "" and confidence not in READING_CONFIDENCE_VALUES:
+            raise ValueError(
+                f"Invalid reading_confidence '{confidence}' (expected one of {', '.join(READING_CONFIDENCE_VALUES)})"
+            )
+        if review is not None and review != "" and review not in READING_REVIEW_VALUES:
+            raise ValueError(
+                f"Invalid reading_review '{review}' (expected one of {', '.join(READING_REVIEW_VALUES)})"
+            )
+        if confidence is None and review is None and note is None and read_by is None:
+            raise ValueError("Specify at least one of --confidence, --review, --note, --read-by, or --clear.")
+
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        for path in glob.glob(os.path.join(store.data_dir, "records", "*.json")):
+            records = read_json(path, {})
+            if record_id not in records:
+                continue
+            rec = records[record_id]
+            if clear:
+                for key in ("reading_confidence", "reading_review", "reading_note", "read_by"):
+                    rec.pop(key, None)
+                text = f"Cleared reading status on record {record_id}."
+            else:
+                changes = []
+                for key, val in (
+                    ("reading_confidence", confidence),
+                    ("reading_review", review),
+                    ("reading_note", note),
+                    ("read_by", read_by),
+                ):
+                    if val is None:
+                        continue
+                    if val == "":
+                        rec.pop(key, None)
+                    else:
+                        rec[key] = val
+                    changes.append(f"{key}={val or '(cleared)'}")
+                text = f"Updated reading status on record {record_id}: {', '.join(changes)}."
+            write_json_atomic(path, records)
+            now = datetime.datetime.now(datetime.timezone.utc)
+            row = {
+                "id": f"log_{now.strftime('%Y%m%dT%H%M%S%f')}",
+                "date": datetime.date.today().isoformat(),
+                "kind": "reading_review",
+                "persons": [],
+                "outcome": "unspecified",
+                "volume_id": rec.get("volume_id") or "",
+                "record_ids": [record_id],
+                "text": text,
+            }
+            append_jsonl(store.log_month_path(row["date"][:7]), row)
+            result = _sync_result(root, db_path)
+            return dict(
+                {
+                    "id": record_id,
+                    "reading_confidence": rec.get("reading_confidence") or "",
+                    "reading_review": rec.get("reading_review") or "",
+                    "reading_note": rec.get("reading_note") or "",
+                    "read_by": rec.get("read_by") or "",
+                    "log_id": row["id"],
+                },
+                **result,
+            )
+    raise ValueError("Unknown record: " + record_id)
