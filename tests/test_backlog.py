@@ -162,9 +162,9 @@ def test_backlog_tiers_and_fs_living_exclusion(tmp_path):
 
     by_tier_kind = {(x["tier"], x["kind"]): x for x in data["items"]}
 
-    # P0: duplicate FS ID + overdue request
+    # P0: critical data errors only (duplicate FS ID)
     assert ("P0", "duplicate_fs_id") in by_tier_kind
-    assert ("P0", "overdue_request") in by_tier_kind
+    assert ("P0", "overdue_request") not in by_tier_kind
 
     # P1: disputed vital event + non-living direct ancestor without FS ID
     assert ("P1", "disputed_vital_event") in by_tier_kind
@@ -177,9 +177,10 @@ def test_backlog_tiers_and_fs_living_exclusion(tmp_path):
     assert "P_ROOT" not in all_fs_refs
     assert "P_ANC_LIVE" not in all_fs_refs
 
-    # P2: documented non-living FS sync + research_next_step + address_without_coordinates
+    # P2: documented non-living FS sync + waiting request (>30d) + research_next_step + address_without_coordinates
     assert by_tier_kind[("P2", "fs_missing_documented")]["count"] == 1
     assert by_tier_kind[("P2", "fs_missing_documented")]["refs"] == ["P_DOC_SIDE"]
+    assert ("P2", "overdue_request") in by_tier_kind
     assert ("P2", "research_next_step") in by_tier_kind
     assert ("P2", "address_without_coordinates") in by_tier_kind
 
@@ -193,7 +194,7 @@ def test_backlog_tiers_and_fs_living_exclusion(tmp_path):
 
     # Summary structure covers all 5 tiers
     assert tuple(data["summary"].keys()) == TIERS
-    assert data["summary"]["P0"]["total_units"] >= 2
+    assert data["summary"]["P0"]["total_units"] == 1
 
 
 def test_backlog_format_filters_and_locales(tmp_path):
@@ -260,7 +261,7 @@ def test_backlog_cli_end_to_end(tmp_path, capsys):
     assert rc == 0
     out = json.loads(capsys.readouterr().out)
     assert snap.exists()
-    assert out["summary"]["P0"]["total_units"] >= 2
+    assert out["summary"]["P0"]["total_units"] == 1
 
     rc_diff = main([
         "--root", str(ws),

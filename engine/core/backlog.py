@@ -21,16 +21,16 @@ TIERS: Tuple[str, ...] = ("P0", "P1", "P2", "P3", "P4")
 
 TIER_LABELS: Dict[str, Dict[str, str]] = {
     "en": {
-        "P0": "Critical errors and overdue requests",
+        "P0": "Critical data errors",
         "P1": "Direct ancestors, conflicts, and key links",
-        "P2": "Maps, parishes, FS sync (documented), and active threads",
+        "P2": "Maps, parishes, FS sync (documented), active threads, and waiting requests",
         "P3": "Missing transcriptions, scans, FS sync (other), and side duplicates",
         "P4": "Incremental extraction of older records",
     },
     "cs": {
-        "P0": "Kritické chyby a prošlé žádosti",
+        "P0": "Kritické chyby dat",
         "P1": "Přímí předci, rozpory a klíčové vazby",
-        "P2": "Mapy, farnosti, FS (doložení) a rozpracovaná vlákna",
+        "P2": "Mapy, farnosti, FS (doložení), vlákna a čekající žádosti",
         "P3": "Chybějící přepisy, snímky, FS (ostatní) a boční dvojníci",
         "P4": "Postupné dovytěžování starších zápisů",
     },
@@ -134,18 +134,8 @@ def build_backlog(
         else:
             soft_other.append(f)
 
-    # 3. Handoff: overdue requests -> P0; active threads with next_step -> P2
+    # 3. Handoff: waiting requests (>30d) and active threads with next_step -> P2
     handoff = handoff_report(con, root, today=today)
-    for rq in handoff.get("overdue_requests") or []:
-        item_ids = ", ".join(rq.get("item_ids") or [])
-        suffix = f", items: {item_ids}" if item_ids else ""
-        add(
-            "P0",
-            "overdue_request",
-            f"req:{rq['id']}",
-            f"Overdue request {rq['id']} -> {rq['source_id']} (sent {rq['sent_date']}{suffix})",
-            refs=[rq["id"]],
-        )
 
     # 4. Disputed vital events -> P1
     disp_rows = con.execute(
@@ -275,6 +265,16 @@ def build_backlog(
             f"Parish mismatch: {pl} x {vol} ({len(eids)} events)",
             count=len(eids),
             refs=[pl, vol],
+        )
+    for rq in handoff.get("overdue_requests") or []:
+        item_ids = ", ".join(rq.get("item_ids") or [])
+        suffix = f", items: {item_ids}" if item_ids else ""
+        add(
+            "P2",
+            "overdue_request",
+            f"req:{rq['id']}",
+            f"Awaiting reply (>30d): {rq['id']} -> {rq['source_id']} (sent {rq['sent_date']}{suffix})",
+            refs=[rq["id"]],
         )
     for item in handoff.get("in_progress") or []:
         if item.get("next_step"):
