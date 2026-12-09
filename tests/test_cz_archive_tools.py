@@ -140,6 +140,50 @@ def test_portafontium_volume_command_reads_the_workspace_cache(any_layout, tmp_p
     assert _adapter_caches() == []
 
 
+def test_portafontium_amtsbuch_address_info_scan_and_volume(workspace, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["portafontium.py", "info"])
+    pf = importlib.import_module("portafontium")
+    monkeypatch.setattr(pf, "ENGINE_ROOT", workspace.root)
+
+    fixture_html = (ROOT / "tests" / "fixtures" / "portafontium" / "amtsbuch_kolinec_k05.html").read_text(encoding="utf-8")
+    fetched = []
+
+    def fake_get(url, binary=False):
+        fetched.append(url)
+        if url == "/amtsbuch/soap-kt/am-kolinec/k05":
+            return fixture_html
+        return "<html></html>"
+
+    monkeypatch.setattr(pf, "get", fake_get)
+
+    assert pf.address("soap-kt/am-kolinec/k05") == ("soap-kt/am-kolinec/k05", "/amtsbuch/soap-kt/am-kolinec/k05")
+    assert pf.address("https://www.portafontium.eu/amtsbuch/soap-kt/am-kolinec/k05?page=1") == (
+        "soap-kt/am-kolinec/k05", "/amtsbuch/soap-kt/am-kolinec/k05"
+    )
+    assert pf.address("dolni-bela-17") == ("dolni-bela-17", "/register/soap-pn/dolni-bela-17")
+    assert pf.address("https://www.portafontium.eu/register/soap-pn/dolni-bela-17") == (
+        "dolni-bela-17", "/register/soap-pn/dolni-bela-17"
+    )
+
+    book, fields, scans, _ = pf.info("https://www.portafontium.eu/amtsbuch/soap-kt/am-kolinec/k05")
+    assert book == "soap-kt/am-kolinec/k05"
+    assert fields["Typ knihy"] == "pozemková kniha"
+    assert fields["Datace"] == "1779–1816"
+    assert len(scans) == 5
+
+    _, _, path, link = pf.scan("soap-kt/am-kolinec/k05", "2")
+    assert path.endswith("am-kolinec_k05_0020.jp2")
+    assert link.endswith("am-kolinec_k05_0020")
+
+    pf.write_volume("soap-kt/am-kolinec/k05")
+    vol = read_json(workspace.volumes_path())["pf_soap-kt_am-kolinec_k05"]
+    assert vol["archive"] == "Klatovy (státní archiv) – Archiv města Kolinec"
+    assert vol["title"] == "K 5, pozemková kniha"
+    assert vol["url"] == "https://www.portafontium.eu/amtsbuch/soap-kt/am-kolinec/k05"
+    assert vol["snimku"] == 5
+    assert fetched == ["/amtsbuch/soap-kt/am-kolinec/k05"]
+
+
 def test_ebadatelna_writes_a_volume_when_run_in_place(workspace, tmp_path):
     code = ("import sys\n"
             "sys.path[:0] = [sys.argv[1], sys.argv[2]]\n"

@@ -56,6 +56,14 @@ Never edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationsh
   - **Marginal notes & secondary facts:** extract every marginal marriage, divorce, legitimation, or death note as its own structured event (`marriage`, `death`, `legitimation`) with `date_mismatch_note`.
   - **Inferred approximate birth years from stated ages:** when a newly discovered parent or relative has no birth event yet and the act gives their exact age (e.g. aged 28 in 1889), add an approximate `birth` event (`precision: "about"`, `year: 1861`, `confidence: "prob"`) citing that record so downstream search windows stay accurate.
   - **Time of day, literacy/signatures, and spelling variants:** record birth/declaration time and who signed vs could not sign in `events[].detail`, and capture surname/given-name spellings that differ from the tree via `python -I -X utf8 -m engine person name-variant <person_id> "<variant>" --record <record_id>`.
+- **When a scan is hard to read** (frequent `[…]` gaps — roughly 1 in 5 words — or unreadable names/places, including a single image sent by the user), **do not stop at a half-transcription**; diagnose and address the cause first:
+  1. **Resolution:** check pixel dimensions (`magick identify <file>`). Never read a full book page from one image (downscaling merges strokes). Read in crops, take browser screenshots only after zooming in on the entry, and recognize when the source itself has too few pixels (line height under ~25 px: portal thumbnail, phone photo of a screen) — download or re-photograph at full resolution instead of guessing.
+  2. **Contrast & dense-script strips:** for faded ink, gray microfilm, or dense 18th-century brown-ink-on-gray-paper scripts (e.g. land books), read narrow **3–4 line strips** in grayscale with contrast stretch and slight upscaling:
+     `magick <scan.jpg> -crop <w>x<h>+<x>+<y> +repage -colorspace Gray -contrast-stretch 2%x30% -resize 125% work/strip.jpg`
+     and crop disputed words separately at 200–300% (`-filter Lanczos -resize 300%`).
+  3. **Script & language:** identify the script (Kurrent, Latin, cursive) and language, and compare uncertain letters against known letters written by the same hand on the same page.
+  4. **Context:** cross-check surrounding entries, local village lists, book indexes, or previous/next transfers of the same house/holding.
+  5. **Report clearly when still blocked:** tell the user what you *did* read, *why* the rest failed (e.g. "line height is ~20 px, too small for Kurrent"), and *what specifically would help* (full-resolution scan, village name, target surname).
 - **Publish the archival scan for every transcribed record** so the web UI renders the scan thumbnail and full-resolution viewer:
   ```bash
   python -I -X utf8 -m engine record media <scan.jpg> <record_id> [x0,y0,x1,y1] [--contrast]
