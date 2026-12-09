@@ -32,6 +32,8 @@ from .storage import (
 
 # Record fields a bundle may not silently erase when it re-applies an existing record.
 PROTECTED_RECORD_FIELDS = ("title", "summary", "transcription", "url", "scan")
+READING_CONFIDENCE_VALUES = ("clear", "uncertain", "illegible")
+READING_REVIEW_VALUES = ("none", "needs_review", "council", "reviewed")
 
 
 def _has_text(value: Any) -> bool:
@@ -304,6 +306,15 @@ def validate_record_bundle(
     if not vol_id or vol_id not in volumes:
         errors.append({"severity": "hard", "code": "unknown_volume",
                        "message": f"Unknown volume_id '{vol_id}' (add to data/volumes.json first)"})
+
+    r_conf = rec.get("reading_confidence")
+    if r_conf not in (None, "") and r_conf not in READING_CONFIDENCE_VALUES:
+        errors.append({"severity": "hard", "code": "invalid_reading_confidence",
+                       "message": f"Invalid reading_confidence '{r_conf}' (expected one of {', '.join(READING_CONFIDENCE_VALUES)})"})
+    r_rev = rec.get("reading_review")
+    if r_rev not in (None, "") and r_rev not in READING_REVIEW_VALUES:
+        errors.append({"severity": "hard", "code": "invalid_reading_review",
+                       "message": f"Invalid reading_review '{r_rev}' (expected one of {', '.join(READING_REVIEW_VALUES)})"})
 
     # A family record's date is when the family told us, and testimony needs no structured event to be kept.
     family = (volumes.get(vol_id) or {}).get("portal") == "family"

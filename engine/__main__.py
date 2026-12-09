@@ -215,6 +215,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_rec_ver = rec_sub.add_parser("verify", help="Mark a complete record as checked by hand against its scan")
     p_rec_ver.add_argument("id", help="Canonical record ID")
     p_rec_ver.add_argument("--clear", action="store_true", help="Remove the mark")
+    p_rec_read = rec_sub.add_parser("reading", help="Set or clear reading confidence and review status on a record")
+    p_rec_read.add_argument("id", help="Canonical record ID")
+    p_rec_read.add_argument("--confidence", choices=("clear", "uncertain", "illegible"), default=None)
+    p_rec_read.add_argument("--review", choices=("none", "needs_review", "council", "reviewed"), default=None)
+    p_rec_read.add_argument("--note", default=None, help="What is uncertain or needs re-reading")
+    p_rec_read.add_argument("--read-by", dest="read_by", default=None, help="Model or reader identifier")
+    p_rec_read.add_argument("--clear", action="store_true", help="Remove all reading status fields")
     p_boxes = rec_sub.add_parser("boxes", help="Set record highlight boxes")
     p_boxes.add_argument("id")
     p_boxes.add_argument("entry", help="JSON object with boxes and optional note")
@@ -572,7 +579,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_report = sub.add_parser('report', help='Read-only reports')
     report_sub = p_report.add_subparsers(dest='report_cmd', required=True)
     for name in ('person', 'record', 'volume', 'log', 'place', 'line', 'missing', 'status', 'conflicts', 'missing-parents',
-                 'handoff', 'backlog'):
+                 'uncertain', 'handoff', 'backlog'):
         p = report_sub.add_parser(name)
         p.add_argument('--json', action='store_true')
         p.add_argument('--no-sync', action='store_true')
@@ -582,6 +589,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
             p.add_argument('--full', action='store_true')
         elif name in ('person', 'record', 'volume', 'place', 'line'):
             p.add_argument('query')
+        elif name == 'uncertain':
+            p.add_argument('--review', choices=('none', 'needs_review', 'council', 'reviewed'), default=None)
+            p.add_argument('--confidence', choices=('clear', 'uncertain', 'illegible'), default=None)
+            p.add_argument('--direct-only', action='store_true', help='Only records linked to direct ancestors')
+            p.add_argument('--detect', action='store_true', help='Also detect unflagged records with uncertain wording')
         elif name == 'handoff':
             p.add_argument('--today', help='Reference date YYYY-MM-DD for overdue requests')
         elif name == 'backlog':
@@ -644,6 +656,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         return 0
                     if args.report_cmd == 'log':
                         result = reports.log_report(con, args.refs, args.last, args.full)
+                    elif args.report_cmd == 'uncertain':
+                        result = reports.uncertain_readings_report(
+                            con,
+                            review=args.review,
+                            confidence=args.confidence,
+                            direct_only=args.direct_only,
+                            detect=args.detect,
+                        )
                     elif args.report_cmd in ('person', 'record', 'volume', 'place', 'line'):
                         result = functions[args.report_cmd](con, args.query)
                     else:
@@ -787,6 +807,25 @@ def _main(argv: Optional[List[str]] = None) -> int:
         from .core.edits import set_verified
         try:
             res = set_verified(root, args.id, clear=args.clear, db_path=db_path)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "record" and args.rec_cmd == "reading":
+        from .core.edits import set_reading_status
+        try:
+            res = set_reading_status(
+                root,
+                args.id,
+                confidence=args.confidence,
+                review=args.review,
+                note=args.note,
+                read_by=args.read_by,
+                clear=args.clear,
+                db_path=db_path,
+            )
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2
