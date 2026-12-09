@@ -263,13 +263,35 @@ def _build_head_db(root: str, temp_dir: str, tmp_db: str, dirty: Set[str], ont, 
         sync_db(root, db_path=tmp_db)
 
 
+_FAMILY_DATA_PREFIXES = ("data/records/", "data/events/", "data/persons/")
+_NEWS_CANDIDATES = ("data/novinky.md", "data/news.md")
+
+
+def _news_reminder(root: str, staged_paths: List[str]) -> List[str]:
+    """Return a non-blocking reminder when family data is staged without updating news/novinky."""
+    family_files = [p for p in staged_paths if p.startswith(_FAMILY_DATA_PREFIXES)]
+    if not family_files:
+        return []
+    if any(p in _NEWS_CANDIDATES for p in staged_paths):
+        return []
+    news_rel = next(
+        (cand for cand in _NEWS_CANDIDATES if os.path.isfile(os.path.join(root, *cand.split("/")))),
+        "data/news.md",
+    )
+    return [
+        f"[REMINDER] This commit updates {len(family_files)} canonical family data file(s) without updating "
+        f"{news_rel}. If this round uncovered family-worthy findings or corrections, add a short entry to "
+        f"{news_rel} before finishing."
+    ]
+
+
 def check_staged(root: str, db_path: Optional[str] = None) -> Dict[str, Any]:
     """Run all pre-commit checks on staged canonical data changes."""
     root = os.path.abspath(root)
     t0 = time.monotonic()
     staged = _git_staged_changes(root)
     if not staged:
-        return {"ok": True, "errors": [], "checked_files": 0, "elapsed_s": round(time.monotonic() - t0, 3)}
+        return {"ok": True, "errors": [], "warnings": [], "checked_files": 0, "elapsed_s": round(time.monotonic() - t0, 3)}
 
     staged_blobs: Dict[str, Optional[bytes]] = {}
     staged_non_deleted: Dict[str, bytes] = {}
@@ -332,9 +354,11 @@ def check_staged(root: str, db_path: Optional[str] = None) -> Dict[str, Any]:
         finally:
             con.close()
 
+    warnings = _news_reminder(root, [rel for _, rel in staged])
     return {
         "ok": not errors,
         "errors": errors,
+        "warnings": warnings,
         "checked_files": len(staged),
         "elapsed_s": round(time.monotonic() - t0, 3),
     }
@@ -468,7 +492,10 @@ def uninstall_hook(root: str) -> Dict[str, Any]:
 
 def format_hook_result(res: Dict[str, Any], label: str = "genealogy pre-commit") -> str:
     if res["ok"]:
-        return f"{label}: OK ({res['checked_files']} files, {res['elapsed_s']:.1f}s)"
+        lines = [f"{label}: OK ({res['checked_files']} files, {res['elapsed_s']:.1f}s)"]
+        for warn in res.get("warnings") or []:
+            lines.append(f"  {warn}")
+        return "\n".join(lines)
     lines = [f"{label}: REJECTED ({len(res['errors'])} problem(s), {res['elapsed_s']:.1f}s):"]
     for err in res["errors"][:30]:
         lines.append(f"  - {err}")
