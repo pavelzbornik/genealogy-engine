@@ -715,11 +715,17 @@ def test_migrated_bio_fact_from_another_record_is_a_mention(text, role):
 def test_upstream_watcher_filtering():
     assert is_watched_path("skills/rodokmen/reference/portaly.md")
     assert is_watched_path("skills/rodokmen/tools/folio.py")
+    assert is_watched_path("skills/rodokmen/tools/brand_new_archive.py")
+    assert is_watched_path("skills/rodokmen/SKILL.md")
+    assert is_watched_path("CHANGELOG.md")
     assert not is_watched_path("skills/rodokmen/template/web/src/pages/index.astro")
     assert not is_watched_path("skills/rodokmen/tools/export_web.py")
 
     filtered = filter_watched_files([
         {"filename": "skills/rodokmen/reference/portaly.md", "status": "modified", "additions": 10, "deletions": 2},
+        {"filename": "skills/rodokmen/SKILL.md", "status": "modified", "additions": 4, "deletions": 1},
         {"filename": "skills/rodokmen/template/web/package.json", "status": "modified", "additions": 1, "deletions": 1},
     ])
-    assert len(filtered) == 1 and filtered[0]["filename"].endswith("portaly.md")
+    assert len(filtered) == 2
+    assert filtered[0]["filename"].endswith("portaly.md") and filtered[0]["category"] == "reference"
+    assert filtered[1]["filename"].endswith("SKILL.md") and filtered[1]["category"] == "process"

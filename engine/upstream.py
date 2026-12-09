@@ -1,7 +1,9 @@
 """Lightweight upstream watcher for sarsonj/rodokmen-skill.
 
-Watches ONLY archive knowledge (skills/rodokmen/reference/*), standalone archive tools and the
-highlight suggester ported as `engine ideas`, replacing the legacy .skill_sablona/ three-way template merge.
+Watches archive knowledge (skills/rodokmen/reference/*), process/skill guidance
+(skills/rodokmen/SKILL.md, CHANGELOG.md), and archive/imaging tools under
+skills/rodokmen/tools/ (excluding storage/web/GEDCOM tools replaced by
+genealogy-engine), replacing the legacy .skill_sablona/ three-way template merge.
 """
 from __future__ import annotations
 
@@ -12,40 +14,45 @@ import urllib.request
 from typing import Any, Dict, List, Optional
 
 UPSTREAM_REPO = "sarsonj/rodokmen-skill"
+WATCHED_FILES = frozenset({
+    "CHANGELOG.md",
+    "skills/rodokmen/SKILL.md",
+})
 WATCHED_PREFIXES = (
     "skills/rodokmen/reference/",
+    "skills/rodokmen/tools/",
 )
-WATCHED_TOOLS = frozenset({
-    "skills/rodokmen/tools/ahmp_parse.py",
-    "skills/rodokmen/tools/ahmp_scan.py",
-    "skills/rodokmen/tools/ahmp_search.sh",
-    "skills/rodokmen/tools/anno.py",
-    "skills/rodokmen/tools/anno_snap.py",
-    "skills/rodokmen/tools/aron_img.py",
-    "skills/rodokmen/tools/aron_search.py",
-    "skills/rodokmen/tools/cache.py",
-    "skills/rodokmen/tools/ebadatelna.py",
-    "skills/rodokmen/tools/folio.py",
-    "skills/rodokmen/tools/hlidac_site.py",
-    "skills/rodokmen/tools/kramerius.py",
-    "skills/rodokmen/tools/mapa_knihy.py",
-    "skills/rodokmen/tools/matricula_batch.sh",
-    "skills/rodokmen/tools/matricula_dl.sh",
-    "skills/rodokmen/tools/napady.py",
-    "skills/rodokmen/tools/policie_prihlasky.py",
-    "skills/rodokmen/tools/portafontium.py",
-    "skills/rodokmen/tools/ramecek.py",
-    "skills/rodokmen/tools/slusne.py",
-    "skills/rodokmen/tools/soal_zoomify.py",
-    "skills/rodokmen/tools/vyrez.py",
+IGNORED_TOOLS = frozenset({
+    "skills/rodokmen/tools/export_web.py",
+    "skills/rodokmen/tools/fan_chart.py",
+    "skills/rodokmen/tools/ftb_export.py",
+    "skills/rodokmen/tools/ged_export.py",
+    "skills/rodokmen/tools/ged_import.py",
+    "skills/rodokmen/tools/kontrola.py",
+    "skills/rodokmen/tools/mista.py",
+    "skills/rodokmen/tools/novy_projekt.py",
+    "skills/rodokmen/tools/overit.py",
+    "skills/rodokmen/tools/verze.py",
+    "skills/rodokmen/tools/zapis.py",
 })
 
 
+def classify_watched_path(path: str) -> Optional[str]:
+    """Return triage category ('process', 'reference', 'tool') or None if ignored."""
+    if path in IGNORED_TOOLS:
+        return None
+    if path in WATCHED_FILES:
+        return "process"
+    if path.startswith("skills/rodokmen/reference/"):
+        return "reference"
+    if path.startswith("skills/rodokmen/tools/"):
+        return "tool"
+    return None
+
+
 def is_watched_path(path: str) -> bool:
-    """Return True if an upstream file belongs to watched reference docs or archive tools."""
-    if path in WATCHED_TOOLS:
-        return True
-    return any(path.startswith(p) for p in WATCHED_PREFIXES)
+    """Return True if an upstream file belongs to watched process, reference docs, or archive tools."""
+    return classify_watched_path(path) is not None
 
 
 def _github_json(endpoint: str) -> Any:
@@ -69,17 +76,21 @@ def _github_json(endpoint: str) -> Any:
 
 
 def filter_watched_files(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Filter GitHub compare `files` list to only watched archive knowledge/tools."""
-    return [
-        {
-            "filename": f["filename"],
+    """Filter GitHub compare `files` list to only watched process, reference, or archive tool files."""
+    out: List[Dict[str, Any]] = []
+    for f in files:
+        filename = f.get("filename", "")
+        category = classify_watched_path(filename)
+        if category is None:
+            continue
+        out.append({
+            "filename": filename,
+            "category": category,
             "status": f.get("status", "modified"),
             "additions": f.get("additions", 0),
             "deletions": f.get("deletions", 0),
-        }
-        for f in files
-        if is_watched_path(f.get("filename", ""))
-    ]
+        })
+    return out
 
 
 def check_upstream(since_tag: str = "v0.12.1") -> Dict[str, Any]:
