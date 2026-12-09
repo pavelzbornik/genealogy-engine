@@ -174,6 +174,12 @@ export const en: Dictionary = {
     transcriptionTrans: 'Translation',
     legacyBackfillBadge: 'pending structured extraction',
     completeBadge: 'structured',
+    readingStatusLabel: 'Scan reading',
+    readingCouncilBadge: 'queued for council',
+    readingNeedsReviewBadge: 'needs re-reading',
+    readingUncertainBadge: 'uncertain reading',
+    readingIllegibleBadge: 'illegible parts',
+    readingFilterUncertain: 'Uncertain reading',
   },
   search: {
     title: 'Search',

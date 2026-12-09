@@ -174,6 +174,12 @@ export const cs: Dictionary = {
     transcriptionTrans: 'Překlad',
     legacyBackfillBadge: 'čeká na plné vytěžení událostí',
     completeBadge: 'vytěženo strukturovaně',
+    readingStatusLabel: 'Čtení snímku',
+    readingCouncilBadge: 'k přezkoumání (council)',
+    readingNeedsReviewBadge: 'k přepřečtení',
+    readingUncertainBadge: 'nejisté čtení',
+    readingIllegibleBadge: 'nečitelné části',
+    readingFilterUncertain: 'Nejisté čtení',
   },
   search: {
     title: 'Hledat',

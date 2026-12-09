@@ -570,6 +570,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     const recRows = db.prepare(`
       SELECT DISTINCT r.id, r.volume_id, r.scan, r.kind, r.date_iso, r.year, r.date_text,
              r.title, r.summary, r.url, r.orig_text, r.translation_text, r.boxes_json, r.diffs_json, r.extraction_state, r.private,
+             r.reading_confidence, r.reading_review, r.reading_note,
              pr.role, pr.confidence,
              v.archive, v.portal, v.title AS volume_title
       FROM person_records pr
@@ -613,6 +614,9 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         role: String(r.role || ''),
         confidence: String(r.confidence || 'unk'),
         extraction_state: String(r.extraction_state || 'complete'),
+        reading_confidence: String(r.reading_confidence || ''),
+        reading_review: String(r.reading_review || ''),
+        reading_note: String(r.reading_note || ''),
         ...recordMediaFlags(mediaRoot, rid, r.private),
         href: `${cfg.url_policy.record_prefix}${rid}/`,
       });
@@ -1414,6 +1418,9 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         boxes: parseJson<number[][]>(rec.boxes_json, []),
         diffs: parseJson<Array<{ co?: string; plati?: string; cte?: string }>>(rec.diffs_json, []),
         extraction_state: String(rec.extraction_state || 'complete'),
+        reading_confidence: String(rec.reading_confidence || ''),
+        reading_review: String(rec.reading_review || ''),
+        reading_note: String(rec.reading_note || ''),
         has_img: hasImg,
         has_full: hasFull,
       },

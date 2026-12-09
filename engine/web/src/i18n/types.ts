@@ -137,6 +137,12 @@ export interface Dictionary {
     transcriptionTrans: string;
     legacyBackfillBadge: string;
     completeBadge: string;
+    readingStatusLabel: string;
+    readingCouncilBadge: string;
+    readingNeedsReviewBadge: string;
+    readingUncertainBadge: string;
+    readingIllegibleBadge: string;
+    readingFilterUncertain: string;
   };
   search: {
     title: string;
