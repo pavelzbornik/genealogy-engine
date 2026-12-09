@@ -1,6 +1,7 @@
 ---
 import Base from '../../layouts/Base.astro';
 import { getProjectConfig, getRecordPage, listStaticSlugs } from '../../lib/db.ts';
+import { readingBadge } from '../../lib/readingBadge.ts';
 import { formatIsoDate, getDictionary, getRoutes } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
@@ -15,6 +16,7 @@ if (!data) {
   return new Response('Record not found', { status: 404 });
 }
 const r = data.record;
+const rBadge = readingBadge(r, t);
 const boxes: number[][] = Array.isArray(r.boxes) ? r.boxes : [];
 const fmtYrs = (p: any) => {
   if (p.birth_year && p.death_year) return `${p.birth_year}–${p.death_year}`;
@@ -38,6 +40,12 @@ const fmtAge = (ageText: string | null | undefined) => {
     <a href={routes.records}>{t.recordsPage.title}</a>
     <span>·</span>
     <span class="chip" style="text-transform:uppercase;font-size:0.75rem;padding:0.08rem 0.5rem">{t.eventKinds[r.kind] ?? r.kind}</span>
+    {rBadge && (
+      <>
+        <span>·</span>
+        <span class={`chip ${rBadge.cls}`} title={rBadge.note || undefined}>{rBadge.label}</span>
+      </>
+    )}
   </p>
 
   <h1>{r.title}</h1>
@@ -76,6 +84,15 @@ const fmtAge = (ageText: string | null | undefined) => {
                   {fmtYrs(p) && <span class="muted small"> {fmtYrs(p)}</span>}
                 </>
               ))}
+            </td>
+          </tr>
+        )}
+        {(rBadge || r.reading_note) && (
+          <tr>
+            <th>{t.record.readingStatusLabel}</th>
+            <td>
+              {rBadge && <span class={`chip ${rBadge.cls}`}>{rBadge.label}</span>}
+              {r.reading_note && <span class="small muted">{rBadge ? ' · ' : ''}{r.reading_note}</span>}
             </td>
           </tr>
         )}

@@ -1,6 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import { getProjectConfig, withDb, foldAscii } from '../lib/db.ts';
+import { isUncertainReading, readingBadge } from '../lib/readingBadge.ts';
 import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
@@ -9,27 +10,33 @@ const routes = getRoutes(cfg.locale);
 const isStatic = process.env.GENEALOGY_MODE === 'static';
 const q = isStatic ? '' : (Astro.url.searchParams.get('q') || '');
 const kind = isStatic ? '' : (Astro.url.searchParams.get('druh') || '');
+const uncertainOnly = isStatic ? false : Astro.url.searchParams.get('cteni') === 'nejiste';
 const page = isStatic ? 1 : Math.max(1, Number(Astro.url.searchParams.get('p') || '1') || 1);
 const perPage = isStatic ? 5000 : 80;
 
-const { total, matched, items, kindCounts } = withDb((db) => {
+const { total, matched, items, kindCounts, uncertainCount } = withDb((db) => {
   const rows = db.prepare(`
-    SELECT r.id, r.kind, r.date_text, r.year, r.title, r.summary, v.title AS volume_title
+    SELECT r.id, r.kind, r.date_text, r.year, r.title, r.summary,
+           r.reading_confidence, r.reading_review, r.reading_note,
+           v.title AS volume_title
     FROM records r
     LEFT JOIN volumes v ON v.id = r.volume_id
     ORDER BY COALESCE(r.year, 9999) DESC, r.id
   `).all() as Array<Record<string, any>>;
 
   const counts: Record<string, number> = {};
+  let uncCount = 0;
   for (const r of rows) {
     const k = String(r.kind || 'other');
     counts[k] = (counts[k] || 0) + 1;
+    if (isUncertainReading(r)) uncCount += 1;
   }
   const qf = foldAscii(q.trim());
   const filtered = rows.filter((r) => {
     if (kind && String(r.kind) !== kind) return false;
+    if (uncertainOnly && !isUncertainReading(r)) return false;
     if (qf) {
-      const hay = foldAscii(`${r.title} ${r.summary || ''} ${r.volume_title || ''} ${r.date_text || ''}`);
+      const hay = foldAscii(`${r.title} ${r.summary || ''} ${r.volume_title || ''} ${r.date_text || ''} ${r.reading_note || ''}`);
       if (!hay.includes(qf)) return false;
     }
     return true;
@@ -42,17 +49,21 @@ const { total, matched, items, kindCounts } = withDb((db) => {
     title: String(r.title || r.id),
     summary: String(r.summary || ''),
     volume_title: String(r.volume_title || ''),
+    reading_confidence: String(r.reading_confidence || ''),
+    reading_review: String(r.reading_review || ''),
+    reading_note: String(r.reading_note || ''),
     href: `${cfg.url_policy.record_prefix}${r.id}/`,
   }));
 
-  return { total: rows.length, matched: filtered.length, items: slice, kindCounts: counts };
+  return { total: rows.length, matched: filtered.length, items: slice, kindCounts: counts, uncertainCount: uncCount };
 });
 
 const totalPages = Math.max(1, Math.ceil(matched / perPage));
-const qs = (p: number, d = kind) => {
+const qs = (p: number, d = kind, unc = uncertainOnly) => {
   const sp = new URLSearchParams();
   if (q) sp.set('q', q);
   if (d) sp.set('druh', d);
+  if (unc) sp.set('cteni', 'nejiste');
   if (p > 1) sp.set('p', String(p));
   const s = sp.toString();
   return s ? `${routes.records}?${s}` : routes.records;
@@ -66,26 +77,35 @@ const qs = (p: number, d = kind) => {
     <button type="submit">{t.recordsPage.searchButton}</button>
   </form>
   <div class="chips">
-    <a class={`chip ${!kind ? 'st-doc' : ''}`} href={qs(1, '')}>{t.common.all} ({total})</a>
+    <a class={`chip ${!kind && !uncertainOnly ? 'st-doc' : ''}`} href={qs(1, '', false)}>{t.common.all} ({total})</a>
+    {uncertainCount > 0 && (
+      <a class={`chip ${uncertainOnly ? 'st-hard' : 'st-soft'}`} href={qs(1, kind, !uncertainOnly)}>
+        {t.record.readingFilterUncertain} ({uncertainCount})
+      </a>
+    )}
     {Object.entries(kindCounts).sort((a, b) => b[1] - a[1]).map(([k, cnt]) => (
-      <a class={`chip ${kind === k ? 'st-doc' : ''}`} href={qs(1, k)}>
+      <a class={`chip ${kind === k ? 'st-doc' : ''}`} href={qs(1, k, uncertainOnly)}>
         {(t.eventKinds as Record<string, string>)[k] ?? k} ({cnt})
       </a>
     ))}
   </div>
   <p class="small muted">{t.common.showing} {items.length} {t.common.of} {matched} {t.common.matchingRecords} ({t.common.page.toLowerCase()} {page} {t.common.of} {totalPages}).</p>
   <div class="recs">
-    {items.map((r) => (
+    {items.map((r) => {
+      const rb = readingBadge(r, t);
+      return (
       <div class="rec">
         <div class="meta">
           <span class="chip st-doc">{(t.eventKinds as Record<string, string>)[r.kind] ?? r.kind}</span>
+          {rb && <span class={`chip ${rb.cls}`} title={rb.note || undefined}>{rb.label}</span>}
           {r.date_text && <span>{r.date_text}</span>}
           {r.volume_title && <span> · {r.volume_title}</span>}
         </div>
         <div><a href={r.href}><b>{r.title}</b></a></div>
         {r.summary && <p class="small muted" style="margin:0.2rem 0 0">{r.summary}</p>}
       </div>
-    ))}
+      );
+    })}
   </div>
   {totalPages > 1 && (
     <p style="display:flex;gap:0.8rem;align-items:center;margin-top:1.4rem">

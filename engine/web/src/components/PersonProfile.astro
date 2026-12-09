@@ -10,6 +10,7 @@ import ParentProof from './ParentProof.astro';
 import MobileTree from './MobileTree.astro';
 import Godparents from './Godparents.astro';
 import { getProjectConfig } from '../lib/db.ts';
+import { readingBadge } from '../lib/readingBadge.ts';
 import { formatIsoDate, getDictionary, getRoutes, kekuleRelation } from '../i18n/index.ts';
 
 const { data } = Astro.props;
@@ -501,10 +502,13 @@ function fmtAge(ageText: string | null | undefined): string {
       <p class="muted">{t.person.recordsEmpty}</p>
     ) : (
       <div class="recs">
-        {data.records.map((r: any) => (
+        {data.records.map((r: any) => {
+          const rb = readingBadge(r, t);
+          return (
           <article class="rec" id={`zapis-${r.id}`}>
             <div class="meta">
               <span class="chip st-doc">{t.eventKinds[r.kind] ?? r.kind}</span>{' '}
+              {rb && <><span class={`chip ${rb.cls}`} title={rb.note || undefined}>{rb.label}</span>{' '}</>}
               {r.date_text && <span>{r.date_text}</span>}
               {r.volume_title && <span> · {r.volume_title}</span>}
               {r.scan && <span> · {t.record.scan} {r.scan}</span>}
@@ -537,7 +541,8 @@ function fmtAge(ageText: string | null | undefined): string {
               </details>
             )}
           </article>
-        ))}
+          );
+        })}
       </div>
     )}
   </section>
