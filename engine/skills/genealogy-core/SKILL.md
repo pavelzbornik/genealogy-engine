@@ -24,12 +24,15 @@ Workspace folders are `work/` (scratch files, the SQLite cache), `sources/` (ful
    ```bash
    python -I -X utf8 -m engine report handoff
    ```
-4. Capture baseline coverage snapshot for the round:
+4. Capture baseline coverage and prioritized backlog snapshots for the round (the backlog combines reasoner/audit findings, overdue requests, disputed vital events, FamilySearch sync gaps for non-living persons, active threads, and missing media/transcriptions into `P0`..`P4`):
    ```bash
    python -I -X utf8 -m engine coverage --out work/cov_start.json
+   python -I -X utf8 -m engine report backlog --out work/backlog_start.json
    ```
+   Filter the backlog by tier or kind when picking a work package (`--tier P1`, `--kind fs_missing_direct_ancestor`, `--kind missing_transcription`), and compare progress at the end of the round with `python -I -X utf8 -m engine report backlog --diff work/backlog_start.json`.
 
 ## 2. Querying Data (Never Grep Raw Shards)
+- Prioritized work backlog (`P0`..`P4`, including non-living FamilySearch sync gaps): `python -I -X utf8 -m engine report backlog [--tier P0..P4] [--kind <kind>] [--limit N] [--out <file>] [--diff <file>] [--json]`
 - Person dossier: `python -I -X utf8 -m engine report person <id|slug|name>`
 - Volume scan history: `python -I -X utf8 -m engine report volume <volume_id>`
 - Full-text search (diacritic-insensitive FTS5): `python -I -X utf8 -m engine search "<query>" [--type person|record|private_record|log|story|research]` (`private_record` is the text of family records)

@@ -25,6 +25,7 @@ from .core.storage import CanonicalStore, read_json
 from .core.writer import ValidationError, append_search_log, apply_record_bundle
 from .core.history import OUTCOMES
 from .core import audit as audit_mod
+from .core import backlog as backlog_mod
 from .core import reports
 from .core import web_check as web_check_mod
 from .upstream import check_upstream, read_baseline_tag
@@ -505,7 +506,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_report = sub.add_parser('report', help='Read-only reports')
     report_sub = p_report.add_subparsers(dest='report_cmd', required=True)
     for name in ('person', 'record', 'volume', 'log', 'place', 'line', 'missing', 'status', 'conflicts', 'missing-parents',
-                 'handoff'):
+                 'handoff', 'backlog'):
         p = report_sub.add_parser(name)
         p.add_argument('--json', action='store_true')
         p.add_argument('--no-sync', action='store_true')
@@ -516,6 +517,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
         elif name in ('person', 'record', 'volume', 'place', 'line'):
             p.add_argument('query')
         elif name == 'handoff':
+            p.add_argument('--today', help='Reference date YYYY-MM-DD for overdue requests')
+        elif name == 'backlog':
+            p.add_argument('--tier', choices=backlog_mod.TIERS, default=None, help='Show only one priority tier (P0..P4)')
+            p.add_argument('--kind', default=None, help='Filter to one backlog item kind (e.g. fs_missing_direct_ancestor)')
+            p.add_argument('-n', '--limit', type=int, default=10, help='Max items to print per tier (default 10)')
+            p.add_argument('--out', default=None, help='Write full JSON backlog snapshot to file')
+            p.add_argument('--diff', default=None, help='Compare against a previous JSON backlog snapshot')
             p.add_argument('--today', help='Reference date YYYY-MM-DD for overdue requests')
     p_sql = sub.add_parser('sql', help='Run a read-only SQL query')
     p_sql.add_argument('query')
@@ -544,6 +552,29 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         result = reports.handoff_report(con, root, today=args.today)
                         print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
                               else reports.format_handoff(result), end='\n' if args.json else '')
+                        return 0
+                    if args.report_cmd == 'backlog':
+                        result = backlog_mod.build_backlog(con, root, today=args.today)
+                        if args.out:
+                            os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+                            with open(args.out, 'w', encoding='utf-8') as fh:
+                                json.dump(result, fh, ensure_ascii=False, indent=2)
+                                fh.write('\n')
+                        locale = CanonicalStore(root).load_project().get('locale') or 'en'
+                        if args.diff:
+                            prev = read_json(args.diff)
+                            diff_res = backlog_mod.diff_backlog(prev, result)
+                            print(json.dumps(diff_res, ensure_ascii=False, indent=2) if args.json
+                                  else backlog_mod.format_backlog_diff(diff_res, locale=locale))
+                            return 0
+                        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
+                              else backlog_mod.format_backlog(
+                                  result,
+                                  tier=args.tier,
+                                  kind=args.kind,
+                                  limit=args.limit,
+                                  locale=locale,
+                              ))
                         return 0
                     if args.report_cmd == 'log':
                         result = reports.log_report(con, args.refs, args.last, args.full)
