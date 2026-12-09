@@ -38,6 +38,18 @@ GIT_CMD = re.compile(CMD + r"(?:\S*/)?git(?:\.exe)?(?=\s)", re.I)
 CONVERT_CMD = re.compile(CMD + r"convert(?:\.exe)?(?=\s|$)", re.I)
 
 
+def _short_bundle_has(tok, flag_char, value_flags=""):
+    """Check whether a short-option bundle (e.g. `-am`, `-uf`) sets `flag_char`, stopping at flags that take an inline value."""
+    if not (tok.startswith("-") and not tok.startswith("--") and len(tok) > 1):
+        return False
+    for ch in tok[1:]:
+        if ch == flag_char:
+            return True
+        if ch in value_flags:
+            return False
+    return False
+
+
 def _git_subcommand_reason(segment):
     """Inspect a single unquoted git command segment (after `git`) for concurrent-session hazards."""
     tokens = segment.split()
@@ -53,27 +65,35 @@ def _git_subcommand_reason(segment):
         return None
     sub = tokens[i]
     rest = tokens[i + 1:]
-    if sub == "add":
+    if sub in ("add", "stage"):
         for tok in rest:
             if tok == "--":
                 continue
-            if tok in (".", "./", "-A", "--all"):
-                return ("Never stage everything with `git add .` / `-A` / `--all` (concurrent threads share the checkout). "
+            if tok in (".", "./", "-A", "--all", ":/", ":/."):
+                return ("Never stage everything with `git add .` / `-A` / `--all` / `:/` (concurrent threads share the checkout). "
                         "Stage only your own explicit file paths.")
     elif sub == "commit":
         for tok in rest:
             if tok == "--":
                 break
-            if tok == "--all" or (tok.startswith("-") and not tok.startswith("--") and "a" in tok[1:]):
+            if tok == "--all" or _short_bundle_has(tok, "a", value_flags="cCFmStu"):
                 return ("Never use `git commit -a` / `--all` (concurrent threads share the checkout). "
                         "Stage only your own explicit file paths first.")
     elif sub == "push":
+        pos_args = 0
+        past_sep = False
         for tok in rest:
             if tok == "--":
-                break
-            if tok in ("-f", "--force"):
-                return ("Never force-push (`git push --force` / `-f`). Run `git pull --rebase` and push normally.")
-    elif sub == "checkout":
+                past_sep = True
+                continue
+            if not past_sep and tok.startswith("-"):
+                if tok == "--force" or _short_bundle_has(tok, "f", value_flags="o"):
+                    return ("Never force-push (`git push --force` / `-f`). Run `git pull --rebase` and push normally.")
+            else:
+                pos_args += 1
+                if pos_args >= 2 and tok.startswith("+"):
+                    return ("Never force-push with a `+refspec` (`git push origin +branch`). Run `git pull --rebase` and push normally.")
+    elif sub in ("checkout", "restore"):
         has_side = any(tok in ("--ours", "--theirs") for tok in rest)
         touches_data = any(
             tok == "project.json" or tok == "data" or tok.startswith("data/") or tok == "."
@@ -81,7 +101,7 @@ def _git_subcommand_reason(segment):
             if not tok.startswith("-")
         )
         if has_side and touches_data:
-            return ("Never resolve `data/` or `project.json` conflicts with `git checkout --ours/--theirs`. "
+            return ("Never resolve `data/` or `project.json` conflicts with `git checkout/restore --ours/--theirs`. "
                     "Read the conflicting keys, merge both sides by hand, and `git add` the resolved file.")
     return None
 

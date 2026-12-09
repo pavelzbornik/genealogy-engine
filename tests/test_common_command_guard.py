@@ -63,12 +63,17 @@ def test_concurrent_session_git_hazards_are_denied():
     assert "git add" in reason("Bash", "git add .")
     assert "git add" in reason("Bash", "git add -A")
     assert "git add" in reason("Bash", "git -C /tmp/repo add --all")
+    assert "git add" in reason("Bash", "git stage .")
+    assert "git add" in reason("Bash", "git add :/")
     assert "git commit" in reason("Bash", "git commit -a -m 'oops'")
     assert "git commit" in reason("Bash", "git commit -am 'oops'")
     assert "force-push" in reason("Bash", "git push --force origin main")
     assert "force-push" in reason("Bash", "git push -f")
+    assert "force-push" in reason("Bash", "git push -uf origin main")
+    assert "force-push" in reason("Bash", "git push origin +main")
     assert "data/" in reason("Bash", "git checkout --ours -- data/persons/a.json")
     assert "data/" in reason("Bash", "git checkout --theirs project.json")
+    assert "data/" in reason("Bash", "git restore --ours -- data/persons/a.json")
 
 
 def test_safe_git_and_quoted_mentions_pass():
@@ -76,8 +81,10 @@ def test_safe_git_and_quoted_mentions_pass():
         "git add data/persons/a.json data/log/2026.jsonl",
         "git commit -m 'never use git add . or git push --force'",
         "git commit --amend --no-edit",
+        "git commit -uall -m 'ok'",
         "git push origin main",
         "git checkout --ours README.md",
+        "git restore --ours README.md",
         "grep -n 'git add -A' AGENTS.md",
     ]:
         assert reason("Bash", c) is None, c

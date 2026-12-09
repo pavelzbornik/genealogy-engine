@@ -182,8 +182,14 @@ class ValidationError(Exception):
         super().__init__("Write rejected:\n" + "\n".join(lines))
 
 
+_NON_SIMPLE_NAME_TOKENS = {
+    "p", "dr", "ing", "mudr", "judr", "phdr", "ml", "st", "jr", "sr",
+    "roz", "geb", "nee", "née", "vd", "von", "van", "de", "du", "la", "le", "del", "della",
+}
+
+
 def _normalize_person_names(np: Dict[str, Any]) -> Dict[str, Any]:
-    """Ensure full_name, given_name and surname stay populated when only one form is supplied."""
+    """Ensure full_name, given_name and surname stay populated without mis-splitting titles or particles."""
     out = dict(np)
     given = (out.get("given_name") or "").strip()
     surname = (out.get("surname") or "").strip()
@@ -192,21 +198,25 @@ def _normalize_person_names(np: Dict[str, Any]) -> Dict[str, Any]:
         out["full_name"] = f"{given} {surname}".strip()
     elif full and not given and not surname:
         parts = full.split()
-        if len(parts) >= 2:
-            out["given_name"] = " ".join(parts[:-1])
-            out["surname"] = parts[-1]
-        elif len(parts) == 1:
+        # Only auto-split unambiguous two-word names (never titles/suffixes like "Josef Král ml." or "P. Novotný").
+        if len(parts) == 2 and all(
+            not tok.endswith(".") and fold_ascii(tok).lower() not in _NON_SIMPLE_NAME_TOKENS
+            for tok in parts
+        ):
             out["given_name"] = parts[0]
+            out["surname"] = parts[1]
     return out
 
 
 def _normalize_transcription(tr: Any) -> Any:
-    """Accept legacy `lang` alias by normalizing it to canonical `orig_lang`."""
+    """Normalize legacy `lang` alias to canonical `orig_lang` and drop stray `lang`."""
     if not isinstance(tr, dict):
         return tr
     out = dict(tr)
-    if "lang" in out and not out.get("orig_lang"):
-        out["orig_lang"] = out.pop("lang")
+    if "lang" in out:
+        lang = out.pop("lang")
+        if not out.get("orig_lang") and lang:
+            out["orig_lang"] = lang
     return out
 
 
@@ -260,6 +270,8 @@ def validate_record_bundle(
                                   "place, status, conflict_note or detail of one existing event, use "
                                   "`person correct-event <person_id> <event_id> changes.json` instead."})
         raise ValidationError(errors)
+    if "transcription" in rec:
+        rec = dict(rec, transcription=_normalize_transcription(rec.get("transcription")))
 
     rec_id = rec["id"]
     vol_id = rec.get("volume_id")

@@ -235,12 +235,33 @@ def test_record_apply_cross_place_shared_house_number_does_not_false_warn(tmp_pa
     })
     res = apply_record_bundle(root, bundle)
     assert not any("addr_y_81" in w for w in res["warnings"]), res["warnings"]
-    # Writer auto-populates given_name/surname from full_name and normalizes transcription.lang -> orig_lang.
+    # Writer auto-populates given_name/surname for unambiguous two-word names and normalizes transcription.lang -> orig_lang.
     saved_person = _person(root, "P1")
     assert saved_person["given_name"] == "Růžena"
     assert saved_person["surname"] == "Zborníková"
     store = CanonicalStore(root)
     saved_rec = read_json(store.record_shard_path("vol_x"))["rec_shared_81"]
+    assert saved_rec["transcription"]["orig_lang"] == "cs"
+    assert "lang" not in saved_rec["transcription"]
+
+
+def test_record_apply_does_not_missplit_complex_names_or_keep_stray_lang(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _baptism(
+        "rec_complex_names",
+        {"id": "P1", "full_name": "Josef Král ml.", "sex": "M"},
+        transcription={"lang": "de", "orig_lang": "cs", "orig": "Test"},
+    )
+    bundle["new_persons"].extend([
+        {"id": "P2", "full_name": "Anna roz. Nováková", "sex": "F"},
+        {"id": "P3", "full_name": "P. František Novotný", "sex": "M"},
+    ])
+    apply_record_bundle(root, bundle)
+    for pid in ("P1", "P2", "P3"):
+        p = _person(root, pid)
+        assert not p.get("given_name") and not p.get("surname"), p
+    store = CanonicalStore(root)
+    saved_rec = read_json(store.record_shard_path("vol_x"))["rec_complex_names"]
     assert saved_rec["transcription"]["orig_lang"] == "cs"
     assert "lang" not in saved_rec["transcription"]
 
