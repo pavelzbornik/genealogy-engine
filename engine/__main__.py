@@ -88,7 +88,26 @@ def _main(argv: Optional[List[str]] = None) -> int:
     # record apply
     p_rec = sub.add_parser("record", help="Record operations")
     rec_sub = p_rec.add_subparsers(dest="rec_cmd", required=True)
-    p_apply = rec_sub.add_parser("apply", help="Validate and atomically apply a record bundle JSON")
+    p_apply = rec_sub.add_parser(
+        "apply",
+        help="Validate and atomically apply a record bundle JSON",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Bundle JSON shape:\n"
+            '  {"record": {"id": "<ascii_id>", "volume_id": "<vol>", "kind": "baptism|marriage|death|census|...",\n'
+            '              "date": "YYYY-MM-DD", "title": "...", "summary": "...", "url": "https://...",\n'
+            '              "extraction_state": "complete|partial", "transcription": {"orig": "...", "translation": "..."}},\n'
+            '   "new_persons": [{"id": "<ascii_id>", "full_name": "...", "sex": "M|F|U"}],\n'
+            '   "events": [{"id": "<ascii_id>", "kind": "baptism", "date": {"raw": "...", "year": 1850, "precision": "exact"},\n'
+            '               "place_id": "pl_...", "address_id": "addr_...", "detail": "...",\n'
+            '               "participants": [{"person_id": "...", "role": "principal|father|mother|godparent|witness|...",\n'
+            '                                 "occupation": "...", "age_text": "30"}],\n'
+            '               "evidence": [{"record_id": "<rec>", "confidence": "doc|prob|fam|mh"}]}],\n'
+            '   "relationships": [{"id": "<ascii_id>", "kind": "parent_child|spouse", "from_id": "...", "to_id": "...",\n'
+            '                      "role": "father|mother", "evidence": [{"record_id": "<rec>", "confidence": "doc"}]}]}\n'
+            "Run `record coverage <bundle.json>` before applying to verify all ages/occupations/names are extracted."
+        ),
+    )
     p_apply.add_argument("bundle", help="Path to JSON bundle file")
     p_apply.add_argument("--allow-homonym", action="store_true", help="Allow new person with same name/year as existing")
     p_apply.add_argument(
@@ -113,7 +132,18 @@ def _main(argv: Optional[List[str]] = None) -> int:
     # log add
     p_log = sub.add_parser("log", help="Research log operations")
     log_sub = p_log.add_subparsers(dest="log_cmd", required=True)
-    p_log_add = log_sub.add_parser("add", help="Append a log entry from JSON file")
+    p_log_add = log_sub.add_parser(
+        "add",
+        help="Append a log entry from JSON file",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Entry JSON shape:\n"
+            '  {"date": "YYYY-MM-DD", "title": "...", "text": "...",\n'
+            '   "coverage": [{"repository": "...", "collection": "...", "ref": "...", "years": "1850-1890",\n'
+            '                 "checked": "catalog|index|register", "access": "script|browser|on_request|blocked", "url": "..."}]}\n'
+            "Use --outcome limited when only part of the source was checked; not_found requires index or register coverage."
+        ),
+    )
     p_log_add.add_argument("entry", help="Path to JSON log entry file")
     p_log_add.add_argument("--person", action="append", default=[], help="Person ID with optional :searched or :mentioned")
     p_log_add.add_argument("--outcome", choices=sorted(OUTCOMES))
@@ -123,15 +153,44 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_log_cov.add_argument("--person", default=None, help="Only searches for this person ID")
     p_log_cov.add_argument("--json", dest="as_json", action="store_true")
 
-    p_batch = sub.add_parser("batch", help="Run a JSON manifest of write steps; rehearse all on a scratch copy before writing")
+    p_batch = sub.add_parser(
+        "batch",
+        help="Run a JSON manifest of write steps; rehearse all on a scratch copy before writing",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Manifest JSON shape:\n"
+            '  {"steps": [\n'
+            '    {"op": "record apply", "bundle": "work/bundle.json"},\n'
+            '    {"op": "record media", "src": "work/scan.jpg", "record_id": "<id>", "crop": "0.1,0.2,0.9,0.6"},\n'
+            '    {"op": "record boxes", "record_id": "<id>", "boxes": [[0.1, 0.2, 0.5, 0.4]]},\n'
+            '    {"op": "person name-variant", "person_id": "<id>", "name": "<variant>", "record_id": "<rec>"},\n'
+            '    {"op": "log add", "entry": {"text": "..."}, "persons": ["<id>:searched"], "outcome": "found"},\n'
+            '    {"op": "research event", "entry": "work/event.json"}\n'
+            "  ]}\n"
+            "Other ops: person correct-event, person add-evidence, person remove-evidence,\n"
+            "person add-participant, person unlink-record, person note, person sex, registry upsert."
+        ),
+    )
     p_batch.add_argument("manifest", help="Path to the manifest JSON (see engine/core/batch.py)")
     p_batch.add_argument("--dry-run", action="store_true", help="Rehearse only; write nothing")
     p_batch.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations in deferred edit steps")
 
     p_research = sub.add_parser("research", help="Research evidence")
     research_sub = p_research.add_subparsers(dest="research_cmd", required=True)
-    for name in ("add", "event"):
-        research_sub.add_parser(name).add_argument("entry", help="Path to JSON object")
+    p_res_add = research_sub.add_parser(
+        "add",
+        help="Add a research item from JSON",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog='JSON shape: {"id": "<ascii_id>", "title": "...", "person_ids": ["..."], "source_ids": ["..."], "reason": "..."}',
+    )
+    p_res_add.add_argument("entry", help="Path to JSON object")
+    p_res_ev = research_sub.add_parser(
+        "event",
+        help="Append a research event (e.g. dalsi_krok, koncept, odeslano, odpoved, uzavreno)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog='JSON shape: {"kind": "dalsi_krok|koncept|odeslano|odpoved|uzavreno", "item_ids": ["<item>"], "next_step": "...", "text": "..."}',
+    )
+    p_res_ev.add_argument("entry", help="Path to JSON object")
     p_fix = research_sub.add_parser("fix")
     p_fix.add_argument("event_id")
     p_fix.add_argument("entry", help="Path to JSON changes")
@@ -502,6 +561,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_sk_sync.add_argument("--dry-run", action="store_true", help="Report changes without writing files")
     p_sk_sync.add_argument("--prune", action="store_true", help="Remove previously managed skills no longer in adapters")
     p_sk_sync.add_argument("--no-claude-pointers", action="store_true", help="Do not write .claude/skills/ pointer stubs")
+    p_sk_check = sk_sub.add_parser("check", help="Lint AGENTS.md and .agents/.claude skills for frontmatter, parity, broken links, and byte budgets")
+    p_sk_check.add_argument("--max-root-bytes", type=int, default=None, help="Fail if AGENTS.md exceeds this byte size")
+    p_sk_check.add_argument("--max-skill-bytes", type=int, default=None, help="Fail if any SKILL.md exceeds this byte size")
+    p_sk_check.add_argument("--max-total-bytes", type=int, default=None, help="Fail if total agent-facing text exceeds this byte size")
+    p_sk_check.add_argument("--no-claude-parity", action="store_true", help="Skip .claude/skills/ parity check")
+    p_sk_check.add_argument("--no-paths", action="store_true", help="Skip local file path existence checks")
+    p_sk_check.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON lint report")
 
     p_report = sub.add_parser('report', help='Read-only reports')
     report_sub = p_report.add_subparsers(dest='report_cmd', required=True)
@@ -1426,6 +1492,21 @@ def _main(argv: Optional[List[str]] = None) -> int:
             )
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
+        if args.sk_cmd == "check":
+            from .core.docs_lint import format_docs_lint, lint_workspace_docs
+            res = lint_workspace_docs(
+                root,
+                max_root_bytes=args.max_root_bytes,
+                max_skill_bytes=args.max_skill_bytes,
+                max_total_bytes=args.max_total_bytes,
+                check_claude_parity=not args.no_claude_parity,
+                check_paths=not args.no_paths,
+            )
+            if args.as_json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+            else:
+                print(format_docs_lint(res))
+            return 0 if res["ok"] else 1
 
     return 0
 

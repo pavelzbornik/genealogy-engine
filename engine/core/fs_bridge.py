@@ -162,7 +162,7 @@ def write_mappings_to_engine(root, mappings, db_path=None):
             fs_id = mapping.get("fs")
             if row is None or row[1] != 0:
                 raise ValueError("Unknown or living person: " + key)
-            if not isinstance(fs_id, str) or not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{3}", fs_id):
+            if not isinstance(fs_id, str) or not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{2,4}", fs_id):
                 raise ValueError("Invalid ID mapping")
             if row[2] and row[2] != fs_id:
                 raise ValueError("FamilySearch ID conflict: " + key)

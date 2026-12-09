@@ -66,6 +66,12 @@ _SENSITIVE_RE = re.compile(
     r"rozvod|rozvedl|psychiatr|léčebn|duševn|rakovin|nemanželsk|cizoložst|dluh|exekuc|interrupc|potrat",
     re.I,
 )
+_NEWS_JARGON_RE = re.compile(
+    r"(?:(?:^|[\s(`\"'])(?:data|tools|pracovni|work)/[\w./-]+|"
+    r"\b[\w-]+\.(?:json|jsonl|py|sqlite)\b|"
+    r"\b(?:record\s+apply|engine\.py|git\s+commit|git\s+push)\b)",
+    re.I,
+)
 _NEGATION_RE = re.compile(
     r"(?:^|\s)(?:bez|žádn\w*|nejsou|nebyl\w*|neměl\w*|nemá\w*|není)\s+(?:\w+\s+)?$",
     re.I,
@@ -872,6 +878,19 @@ def check_research_and_content(
                             [str(spath)],
                         )
                     )
+                if spath in ("data/news.md", "data/novinky.md"):
+                    visible = re.sub(r"<!--.*?-->", " ", body or "", flags=re.S)
+                    jargon = _NEWS_JARGON_RE.search(visible)
+                    if jargon:
+                        findings.append(
+                            AuditFinding(
+                                "content",
+                                "warning",
+                                "news_technical_jargon",
+                                f"Internal/technical reference '{jargon.group(0).strip()}' in public family news {spath}",
+                                [str(spath)],
+                            )
+                        )
 
     return findings
 

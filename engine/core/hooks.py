@@ -40,10 +40,17 @@ from .ontology import load_ontology
 from .reasoner import run_reasoner
 from .storage import CanonicalStore
 from .write_checks import _kind_for_rel
+from .writer import id_error
 
 HOOK_MARKER = "# genealogy-engine-pre-commit"
 CONFLICT_MARKER_RE = re.compile(r"^(?:<<<<<<< |=======$|>>>>>>> )", re.M)
 AUDIT_PRECOMMIT_SECTIONS = ("graph", "references", "research", "links")
+_ID_CHECKED_PREFIXES = (
+    ("data/persons/", "person"),
+    ("data/events/", "event"),
+    ("data/records/", "record"),
+    ("data/relationships/", "relationship"),
+)
 
 
 def _is_canonical_data_path(rel: str) -> bool:
@@ -137,6 +144,34 @@ def _check_syntax_and_markers(files: Dict[str, bytes]) -> List[str]:
                         errors.append(f"[jsonl] {rel}:{lineno}: row must be a JSON object")
                 except ValueError as exc:
                     errors.append(f"[jsonl] {rel}:{lineno}: invalid JSON ({exc})")
+    return errors
+
+
+def _check_new_entity_ids(root: str, staged_non_deleted: Dict[str, bytes]) -> List[str]:
+    """Validate that newly added canonical entity keys in staged JSON shards are plain ASCII."""
+    errors: List[str] = []
+    has_head = _git_has_head(root)
+    for rel, raw in sorted(staged_non_deleted.items()):
+        entity_kind = next((k for pref, k in _ID_CHECKED_PREFIXES if rel.startswith(pref) and rel.endswith(".json")), None)
+        if not entity_kind:
+            continue
+        staged_obj = json.loads(raw.decode("utf-8").lstrip("\ufeff"))
+        if not isinstance(staged_obj, dict):
+            continue
+        head_keys: Set[str] = set()
+        if has_head:
+            head_raw = _git_show_bytes(root, f"HEAD:{rel}")
+            if head_raw:
+                try:
+                    head_obj = json.loads(head_raw.decode("utf-8").lstrip("\ufeff"))
+                    if isinstance(head_obj, dict):
+                        head_keys = set(head_obj.keys())
+                except ValueError:
+                    pass
+        for key in sorted(set(staged_obj.keys()) - head_keys):
+            err = id_error(entity_kind, key)
+            if err:
+                errors.append(f"[invalid_id] {rel}: {err['message']}")
     return errors
 
 
@@ -250,6 +285,8 @@ def check_staged(root: str, db_path: Optional[str] = None) -> Dict[str, Any]:
                 staged_non_deleted[rel] = raw
 
     errors = _check_syntax_and_markers(staged_non_deleted)
+    if not errors:
+        errors.extend(_check_new_entity_ids(root, staged_non_deleted))
     if errors:
         return {
             "ok": False,

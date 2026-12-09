@@ -74,6 +74,15 @@ def test_person_fs_id_and_record_link(tmp_path):
         edits.link_person_record(store.root, "P1", "missing")
     result = _run_cli(store, "person", "fs-id", "P1", "ABCD-123")
     assert result.returncode == 0, result.stderr
+    # 4-char FamilySearch suffixes (e.g. X3HG-XSLD) are accepted consistently by edits and fs_bridge.
+    edits.set_fs_id(store.root, "P1", None)
+    write_json_atomic(store.event_shard_path({"id": "e_p1_b", "kind": "birth"}), {
+        "e_p1_b": {"id": "e_p1_b", "kind": "birth", "date": parse_date("1850-01-01"),
+                   "participants": [{"person_id": "P1", "role": "principal"}]}
+    })
+    from engine.core.fs_bridge import write_mappings_to_engine
+    write_mappings_to_engine(store.root, [{"local": "P1", "fs": "X3HG-XSLD"}])
+    assert read_json(store.person_shard_path("P1"))["P1"]["external_ids"]["familysearch"] == "X3HG-XSLD"
 
 
 def test_correct_person_event_date_and_place(tmp_path):
@@ -165,6 +174,10 @@ def test_fs_id_handles_null_and_rejects_duplicates(tmp_path):
         edits.set_fs_id(store.root, "P1", "ABCD-123")
     edits.set_fs_id(store.root, "P1", "WXYZ-123")
     assert read_json(store.person_shard_path("P1"))["P1"]["external_ids"]["familysearch"] == "WXYZ-123"
+    edits.set_fs_id(store.root, "P1", "X3HG-XSLD")
+    assert read_json(store.person_shard_path("P1"))["P1"]["external_ids"]["familysearch"] == "X3HG-XSLD"
+    with pytest.raises(ValueError, match="Invalid FamilySearch ID"):
+        edits.set_fs_id(store.root, "P1", "bad-id")
 
 
 @pytest.mark.parametrize("error", [TimeoutError("busy"), KeyError("missing")])

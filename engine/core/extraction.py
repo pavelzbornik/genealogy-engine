@@ -64,10 +64,14 @@ def named_addresses(text: str, addresses: Iterable[Tuple[str, str, Iterable[str]
             words = r"[\s-]+".join(re.escape(w) for w in re.split(r"[\s-]+", core))
             for m in re.finditer(rf"(?<![a-z-]){words}(?![a-z]|-[a-z])", folded):
                 matches.append((m.start(), m.end(), aid, name))
-    skip = set(linked)
+    linked_set = set(linked)
+    linked_spans = [(s, e) for s, e, a, _ in matches if a in linked_set]
+    skip = set(linked_set)
     found: List[Tuple[str, str]] = []
     for start, end, aid, name in matches:
         if aid in skip or any(s <= start and end <= e and e - s > end - start for s, e, _, _ in matches):
+            continue
+        if any(s <= start and end <= e for s, e in linked_spans):
             continue
         if (before_re and before_re.search(folded, 0, start)) or (after_re and after_re.match(folded, end)):
             continue

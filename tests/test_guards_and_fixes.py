@@ -488,3 +488,15 @@ def test_batch_defers_reasoner_for_coupled_swaps_and_catches_final_soft(tmp_path
     bad_out = run_manifest(str(repo), bad_manifest)
     assert not bad_out["ok"]
     assert "New soft violations" in bad_out["steps"][0]["error"]
+
+
+def test_precommit_hook_rejects_new_non_ascii_entity_id(tmp_path: Path):
+    repo = _make_repo(tmp_path)
+    pfile = repo / "data" / "persons" / "0.json"
+    persons = json.loads(pfile.read_text(encoding="utf-8"))
+    persons["françois_bad"] = {"id": "françois_bad", "full_name": "François Bad", "sex": "M"}
+    _write_json(pfile, persons)
+    _git(repo, "add", "data/persons/0.json")
+    res = check_staged(str(repo))
+    assert not res["ok"]
+    assert any("[invalid_id]" in err and "françois_bad" in err for err in res["errors"])

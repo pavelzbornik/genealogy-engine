@@ -182,6 +182,44 @@ class ValidationError(Exception):
         super().__init__("Write rejected:\n" + "\n".join(lines))
 
 
+_NON_SIMPLE_NAME_TOKENS = {
+    "p", "dr", "ing", "mudr", "judr", "phdr", "ml", "st", "jr", "sr",
+    "roz", "geb", "nee", "née", "vd", "von", "van", "de", "du", "la", "le", "del", "della",
+}
+
+
+def _normalize_person_names(np: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure full_name, given_name and surname stay populated without mis-splitting titles or particles."""
+    out = dict(np)
+    given = (out.get("given_name") or "").strip()
+    surname = (out.get("surname") or "").strip()
+    full = (out.get("full_name") or "").strip()
+    if not full and (given or surname):
+        out["full_name"] = f"{given} {surname}".strip()
+    elif full and not given and not surname:
+        parts = full.split()
+        # Only auto-split unambiguous two-word names (never titles/suffixes like "Josef Král ml." or "P. Novotný").
+        if len(parts) == 2 and all(
+            not tok.endswith(".") and fold_ascii(tok).lower() not in _NON_SIMPLE_NAME_TOKENS
+            for tok in parts
+        ):
+            out["given_name"] = parts[0]
+            out["surname"] = parts[1]
+    return out
+
+
+def _normalize_transcription(tr: Any) -> Any:
+    """Normalize legacy `lang` alias to canonical `orig_lang` and drop stray `lang`."""
+    if not isinstance(tr, dict):
+        return tr
+    out = dict(tr)
+    if "lang" in out:
+        lang = out.pop("lang")
+        if not out.get("orig_lang") and lang:
+            out["orig_lang"] = lang
+    return out
+
+
 def _normalize_date_field(raw: Any) -> Dict[str, Any]:
     if isinstance(raw, dict):
         if raw.get("orig_calendar") == "republican" and raw.get("orig_text") and not raw.get("iso"):
@@ -232,6 +270,8 @@ def validate_record_bundle(
                                   "place, status, conflict_note or detail of one existing event, use "
                                   "`person correct-event <person_id> <event_id> changes.json` instead."})
         raise ValidationError(errors)
+    if "transcription" in rec:
+        rec = dict(rec, transcription=_normalize_transcription(rec.get("transcription")))
 
     rec_id = rec["id"]
     vol_id = rec.get("volume_id")
@@ -457,7 +497,8 @@ def validate_record_bundle(
             base_keys = {(f["rule_id"], tuple(f["entity_ids"])) for f in baseline["hard"] + baseline["soft"]}
 
             with con:
-                for pid, np in new_persons.items():
+                for pid, raw_np in new_persons.items():
+                    np = _normalize_person_names(raw_np)
                     fn = np.get("full_name") or f"{np.get('given_name', '')} {np.get('surname', '')}".strip()
                     con.execute(
                         """INSERT INTO persons(id, slug, given_name, surname, full_name, sex, source_file)
@@ -627,6 +668,8 @@ def apply_record_bundle(
 
         rec = dict(bundle["record"])
         rec["date"] = _normalize_date_field(rec.get("date"))
+        if "transcription" in rec:
+            rec["transcription"] = _normalize_transcription(rec.get("transcription"))
         rec.setdefault("extraction_state", "complete")
         vol_id = rec["volume_id"]
         rec_id = rec["id"]
@@ -679,7 +722,7 @@ def apply_record_bundle(
         finally:
             con.close()
         births = _principal_birth_years(bundle.get("events") or [])
-        new_list = [dict(np) for np in bundle.get("new_persons") or []]
+        new_list = [_normalize_person_names(np) for np in bundle.get("new_persons") or []]
         taken |= {np["slug"] for np in new_list if np.get("slug")} | {np["id"] for np in new_list}
         for np in new_list:
             if not np.get("slug"):
