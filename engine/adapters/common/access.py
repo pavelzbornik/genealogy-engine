@@ -281,7 +281,7 @@ def take(
     wait: float = 0.0,
     *,
     now: Optional[float] = None,
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Optional[Callable[[float], None]] = None,
 ) -> Union[Grant, Waiting]:
     """Request or poll a browser-access ticket for `source`."""
     src = _require_browser_source(source)
@@ -292,11 +292,12 @@ def take(
     max_wait = min(max(float(wait), 0.0), MAX_WAIT_SEC)
     t_cur = time.time() if now is None else float(now)
     deadline = t_cur + max_wait
+    sleep_fn = time.sleep if sleep is None else sleep
 
     res = _take_once(src, count, owner, ticket, t_cur)
     while isinstance(res, Waiting) and t_cur < deadline:
         step = min(POLL_INTERVAL_SEC, deadline - t_cur)
-        sleep(step)
+        sleep_fn(step)
         t_cur = (t_cur + step) if now is not None else time.time()
         res = _take_once(src, count, owner, res.ticket, t_cur)
     return res
@@ -346,7 +347,7 @@ def next_item(
     ticket: str,
     *,
     now: Optional[float] = None,
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Optional[Callable[[float], None]] = None,
 ) -> int:
     """Advance a granted ticket by one item, sleeping for `item_gap` when needed."""
     src = _source_from_ticket(ticket)
@@ -356,6 +357,7 @@ def next_item(
     group_name = src.hosts[0]
     path = brake._state_path(group_name)
     t = time.time() if now is None else float(now)
+    sleep_fn = time.sleep if sleep is None else sleep
 
     while True:
         with brake._FileLock(path + ".lock"):
@@ -383,7 +385,7 @@ def next_item(
                 _write_budget(st, src, own_items, last_end)
                 brake._save(path, st)
                 return int(entry["used"])
-        sleep(wait_sec)
+        sleep_fn(wait_sec)
         t = (t + wait_sec) if now is not None else time.time()
 
 

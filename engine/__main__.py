@@ -376,6 +376,27 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_brake.add_argument("brake_args", nargs=argparse.REMAINDER,
                          help="status | book <site|url> <views> | stop <site|url> [reason] | unblock [site]")
 
+    p_access = sub.add_parser("access", help="Shared FIFO ticket queue and status for external sources")
+    access_sub = p_access.add_subparsers(dest="access_cmd", required=True)
+    p_acc_status = access_sub.add_parser("status", help="Show limits, stops, hourly budget, and queue per source")
+    p_acc_status.add_argument("source", nargs="?", default=None, help="Source name, host, or URL (default: all)")
+    p_acc_status.add_argument("--json", dest="as_json", action="store_true")
+    p_acc_take = access_sub.add_parser("take", help="Request or poll a browser-access ticket")
+    p_acc_take.add_argument("source", help="Source name, host, or URL (e.g. ad38, familysearch)")
+    p_acc_take.add_argument("--count", type=int, required=True, help="Number of items for this batch")
+    p_acc_take.add_argument("--owner", default=None, help="Caller label (default: workspace folder name)")
+    p_acc_take.add_argument("--ticket", default=None, help="Existing ticket id to poll")
+    p_acc_take.add_argument("--wait", type=float, default=0.0, help="Seconds to poll before returning wait (capped at 540)")
+    p_acc_take.add_argument("--json", dest="as_json", action="store_true")
+    p_acc_next = access_sub.add_parser("next", help="Advance a granted viewing ticket by one item")
+    p_acc_next.add_argument("ticket", help="Granted ticket id")
+    p_acc_done = access_sub.add_parser("done", help="Release a ticket and return unused items to the hourly budget")
+    p_acc_done.add_argument("ticket", help="Ticket id")
+    p_acc_done.add_argument("--used", type=int, default=None, help="Items actually used (default: full ticket count)")
+    p_acc_block = access_sub.add_parser("block", help="Release any ticket and record a brake stop (exit 3)")
+    p_acc_block.add_argument("target", help="Source name, host, URL, or ticket id")
+    p_acc_block.add_argument("reason", help="Reason for the stop")
+
     p_dl = sub.add_parser("downloads", help="Inspect and ingest browser-downloaded archive scans")
     dl_sub = p_dl.add_subparsers(dest="dl_cmd", required=True)
     p_dl_list = dl_sub.add_parser("list", help="List recent completed scan downloads (newest first)")
@@ -1338,6 +1359,62 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print("brake: give status, book <site|url> <views>, stop <site|url> [reason] or unblock [site]", file=sys.stderr)
             return 2
         return brake_mod.main(args.brake_args) or 0
+    if args.cmd == "access":
+        from pathlib import Path as _Path
+        from .adapters.common import access as access_mod, brake as brake_mod
+        try:
+            if args.access_cmd == "status":
+                items = access_mod.status(args.source)
+                if args.as_json:
+                    print(json.dumps(items, ensure_ascii=False, indent=2))
+                else:
+                    for row in items:
+                        parts = [row["source"]]
+                        if row["script_gaps"]:
+                            parts.append(f"script {row['script_gaps'][0]:g}/{row['script_gaps'][1]:g}s")
+                        if row["browser"]:
+                            b = row["browser"]
+                            parts.append(f"browser:{b['kind']} {row['items_last_hour']}/{b['per_hour']}/h (max {b['batch_max']})")
+                        if row["stopped"]:
+                            parts.append(f"STOPPED until {brake_mod._fmt_time(row['stopped']['until'])}: {row['stopped']['reason']}")
+                        if row["queue"]:
+                            q_str = ", ".join(f"{e['ticket']}({e['owner']},{e['count']},{e['state']})" for e in row["queue"])
+                            parts.append(f"queue=[{q_str}]")
+                        print("  ".join(parts))
+                return 0
+            if args.access_cmd == "take":
+                owner = args.owner or _Path(args.root).resolve().name
+                res = access_mod.take(args.source, count=args.count, owner=owner, ticket=args.ticket, wait=args.wait)
+                if isinstance(res, access_mod.Grant):
+                    if args.as_json:
+                        print(json.dumps(res.to_dict(), ensure_ascii=False))
+                    else:
+                        print(f"go {res.ticket} until {brake_mod._fmt_time(res.expires_at)}")
+                    return 0
+                if args.as_json:
+                    print(json.dumps(res.to_dict(), ensure_ascii=False))
+                else:
+                    print(f"wait {res.ticket} position {res.position}, about {brake_mod._fmt_time(res.estimated_at)}")
+                return 2
+            if args.access_cmd == "next":
+                print(access_mod.next_item(args.ticket))
+                return 0
+            if args.access_cmd == "done":
+                access_mod.done(args.ticket, used=args.used)
+                return 0
+            if args.access_cmd == "block":
+                access_mod.block(args.target, args.reason)
+        except brake_mod.Stopped as exc:
+            return int(exc.code) if isinstance(exc.code, int) else 3
+        except SystemExit as exc:
+            return int(exc.code) if isinstance(exc.code, int) else 3
+        except access_mod.TicketError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        return 0
     if args.cmd == "fr":
         from .adapters import fr as fr_mod
         if args.fr_cmd == "td":
