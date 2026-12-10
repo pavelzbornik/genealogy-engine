@@ -450,3 +450,18 @@ def test_record_apply_preserves_and_validates_new_person_external_ids(tmp_path):
         apply_record_bundle(root, bundle_bad)
     assert "invalid_fs_id" in [e["code"] for e in exc_bad.value.errors]
     assert _person(root, "P_ext3") is None
+
+
+def test_record_coverage_handles_string_transcription(tmp_path, capsys):
+    import json
+
+    root = _workspace(tmp_path)
+    bundle = _baptism(
+        "rec_cov_str",
+        {"id": "P_cov_str", "full_name": "Jan Novak", "sex": "M"},
+        transcription="Le deux mars mil sept cent soixante douze",
+    )
+    bundle_path = tmp_path / "bundle.json"
+    bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+    assert main(["--root", root, "record", "coverage", str(bundle_path)]) == 0
+    assert "rec_cov_str" in capsys.readouterr().out

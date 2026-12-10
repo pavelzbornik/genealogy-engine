@@ -489,7 +489,13 @@ def record_coverage(root: str, target: str, db_path: Optional[str] = None) -> Tu
             rec = bundle.get("record") if isinstance(bundle, dict) else None
             if not isinstance(rec, dict) or not rec.get("id"):
                 raise ValueError(f"{target} is not a record bundle: it needs a `record` object with an `id`.")
-            tr = rec.get("transcription") or {}
+            raw_tr = rec.get("transcription")
+            if isinstance(raw_tr, str):
+                tr = {"orig": raw_tr}
+            elif isinstance(raw_tr, dict):
+                tr = raw_tr
+            else:
+                tr = {}
             orig, translation = tr.get("orig") or "", tr.get("translation") or ""
             participants, details = participants_from_bundle(
                 bundle, lambda pid: read_json(store.person_shard_path(pid), {}).get(pid))

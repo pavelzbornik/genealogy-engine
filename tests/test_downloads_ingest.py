@@ -150,3 +150,15 @@ def test_list_and_ingest_sniffs_extensionless_browser_scans(tmp_path):
     res = ingest_downloads(dest_dir, downloads_dir=dl_dir, count=1, prefix="sn")
     assert [Path(x["dest"]).name for x in res["ingested"]] == ["sn-01.jpg"]
     assert (dest_dir / "sn-01.jpg").read_bytes() == b"\xff\xd8\xff\xe0jpeg-scan"
+
+
+def test_ingest_rejects_destination_overlapping_selected_source(tmp_path):
+    dl_dir = tmp_path / "downloads"
+    now = time.time()
+    older = _touch(dl_dir / "scan-02.jpg", b"\xff\xd8\xff\xe0older", now - 20)
+    newer = _touch(dl_dir / "scan-01.jpg", b"\xff\xd8\xff\xe0newer", now - 10)
+
+    with pytest.raises(ValueError, match="selected source"):
+        ingest_downloads(dl_dir, downloads_dir=dl_dir, count=2, prefix="scan", move=True, overwrite=True)
+    assert older.read_bytes() == b"\xff\xd8\xff\xe0older"
+    assert newer.read_bytes() == b"\xff\xd8\xff\xe0newer"

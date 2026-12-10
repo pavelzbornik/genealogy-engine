@@ -113,13 +113,13 @@ def list_downloads(
 
 
 def _dedupe_path(path: Path, claimed: set) -> Path:
-    if not path.exists() and str(path) not in claimed:
+    if not path.exists() and str(path.resolve()) not in claimed:
         return path
     stem, suffix, parent = path.stem, path.suffix, path.parent
     idx = 2
     while True:
         cand = parent / f"{stem}-{idx}{suffix}"
-        if not cand.exists() and str(cand) not in claimed:
+        if not cand.exists() and str(cand.resolve()) not in claimed:
             return cand
         idx += 1
 
@@ -180,6 +180,7 @@ def ingest_downloads(
 
     # Order oldest-to-newest so numbered prefixes follow download order.
     ordered = sorted(items, key=lambda item: (item["mtime"], item["path"]))
+    selected_sources = {Path(item["path"]).resolve() for item in ordered}
     width = max(2, len(str(len(ordered))))
     claimed = set()
     plan: List[Dict[str, Any]] = []
@@ -193,18 +194,23 @@ def ingest_downloads(
         elif prefix:
             ext = item["ext"] or src.suffix
             target = dest_path / f"{prefix}-{idx:0{width}d}{ext}"
-            if (target.exists() or str(target) in claimed) and not overwrite:
+            if (target.exists() or str(target.resolve()) in claimed) and not overwrite:
                 raise ValueError(f"Destination already exists: {target} (pass --overwrite to replace)")
         else:
             raw_target = dest_path / src.name
             target = raw_target if overwrite else _dedupe_path(raw_target, claimed)
 
-        if str(target) in claimed:
+        resolved_target = target.resolve()
+        if resolved_target in selected_sources:
+            raise ValueError(
+                f"Destination '{target}' overlaps a selected source file; choose a separate target directory"
+            )
+        if str(resolved_target) in claimed:
             raise ValueError(
                 f"Multiple selected downloads map to the same destination: {target} "
                 "(use --prefix to disambiguate)"
             )
-        claimed.add(str(target))
+        claimed.add(str(resolved_target))
         plan.append({
             "src": str(src),
             "dest": str(target),
