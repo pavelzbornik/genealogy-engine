@@ -146,6 +146,9 @@ test('SQLite integration: URLs use ancestor_prefix, cfg.lineages populates names
     const fan = renderFanChartSvg('web', dbPath, 'anna-mother');
     assert.ok(fan.svg.includes('Václav Great'), 're-rooted fan must include relative key 4 ancestor');
     assert.equal(fan.rootLabel, 'Anna Mother (1895–1970)');
+    // Re-rooted fan trims viewBox tightly to occupied rings rather than full 10-ring canvas
+    const vbMatch = fan.svg.match(/viewBox="0 0 (\d+) (\d+)"/);
+    assert.ok(vbMatch && Number(vbMatch[1]) < 2500, `expected trimmed viewBox, got ${vbMatch?.[0]}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

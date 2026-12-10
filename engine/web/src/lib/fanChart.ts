@@ -261,7 +261,10 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
   }
 
   const isWeb = mode === 'web';
-  const outerR = RINGS[Math.min(RINGS.length - 1, Math.max(10, activeMaxGen))][1];
+  const maxRingIdx = fromSlug
+    ? Math.min(RINGS.length - 1, Math.max(2, activeMaxGen + 1))
+    : Math.min(RINGS.length - 1, Math.max(10, activeMaxGen));
+  const outerR = RINGS[maxRingIdx][1];
   const W = isWeb ? outerR * 2 + 40 : 4600;
   const H = isWeb ? outerR * 2 + 40 : 5650;
   const CX = isWeb ? outerR + 20 : W / 2;

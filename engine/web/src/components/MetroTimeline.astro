@@ -79,7 +79,32 @@ for (let y = Math.ceil(model.minYear / 50) * 50; y <= model.maxYear; y += 50) ti
             </g>
           );
         })}
+        {model.sharedOrigins.map((so) => {
+          const tA = model.tracks.find((t) => t.k === so.lines[0]);
+          const tB = model.tracks.find((t) => t.k === so.lines[1]);
+          if (!tA || !tB) return null;
+          const xs = xOf(so.year);
+          const tip = `${so.label} · ${so.count} ${isCs ? 'společných předků' : isFr ? 'ancêtres communs' : 'shared ancestors'}${so.sampleName ? ` (${so.sampleName}, ${so.year})` : ''}`;
+          return (
+            <g>
+              <line x1={xs} y1={tA.y} x2={xs} y2={tB.y} stroke="#a4452c" stroke-width="2.2" stroke-dasharray="4 3" opacity="0.85" />
+              <circle cx={xs} cy={tA.y} r="5.5" fill="#fff" stroke="#a4452c" stroke-width="2.2"><title>{tip}</title></circle>
+              <circle cx={xs} cy={tB.y} r="5.5" fill="#fff" stroke="#a4452c" stroke-width="2.2"><title>{tip}</title></circle>
+            </g>
+          );
+        })}
       </svg>
     </div>
+    {model.sharedOrigins.length > 0 && (
+      <div class="small muted" style="display:flex;flex-wrap:wrap;gap:0.4rem 1rem;margin-top:0.5rem">
+        <span style="display:inline-flex;align-items:center;gap:0.35rem">
+          <span style="display:inline-block;width:14px;border-top:2px dashed #a4452c"></span>
+          {isCs ? 'Společný původ (implex):' : isFr ? 'Origine commune (implexe) :' : 'Shared origin (implex):'}
+        </span>
+        {model.sharedOrigins.map((so) => (
+          <span><strong>{so.label}</strong> ({so.count}, ~{so.year})</span>
+        ))}
+      </div>
+    )}
   </section>
 )}
