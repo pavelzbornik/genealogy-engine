@@ -396,6 +396,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_acc_block = access_sub.add_parser("block", help="Release any ticket and record a brake stop (exit 3)")
     p_acc_block.add_argument("target", help="Source name, host, URL, or ticket id")
     p_acc_block.add_argument("reason", help="Reason for the stop")
+    p_acc_env = access_sub.add_parser("check-env", help="Verify .env holds only op:// references or empty values")
+    p_acc_env.add_argument("path", nargs="?", default=None, help="Path to .env file (default: <root>/.env)")
 
     p_dl = sub.add_parser("downloads", help="Inspect and ingest browser-downloaded archive scans")
     dl_sub = p_dl.add_subparsers(dest="dl_cmd", required=True)
@@ -1401,6 +1403,22 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 return 0
             if args.access_cmd == "block":
                 access_mod.block(args.target, args.reason)
+            if args.access_cmd == "check-env":
+                from .adapters.common import credentials as cred_mod
+                env_path = _Path(args.path) if args.path else (_Path(args.root) / ".env")
+                if not env_path.exists():
+                    if args.path:
+                        print(f"File not found: {env_path}", file=sys.stderr)
+                        return 2
+                    print("ok")
+                    return 0
+                bad = cred_mod.check_env(env_path)
+                if bad:
+                    for key in bad:
+                        print(key)
+                    return 2
+                print("ok")
+                return 0
         except brake_mod.Stopped as exc:
             return int(exc.code) if isinstance(exc.code, int) else 3
         except SystemExit as exc:
