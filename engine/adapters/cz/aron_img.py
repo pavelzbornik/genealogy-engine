@@ -3,7 +3,7 @@
 
 Usage:
   aron_img.py <apu_id> <scan> [level] [output.jpg] [x0,y0,x1,y1]
-      level: 0 = full resolution, 1 = half (default), 2 = quarter
+      level: 0 = full resolution (default, for reading), 1 = half, 2 = quarter (browsing only)
       x0,y0,x1,y1: only a crop (fractions 0..1 of the whole page)
       Downloads the whole scan in one request (like the "download" button in ARON) and makes the crop and the
       downscale from disk; the scan is saved to the shared cache (tools/cache.py), so later crops of the same page
@@ -110,7 +110,7 @@ def tiles_by_order(vol):
     return out
 
 
-def fetch_image(dzi_url, level_offset=1, out="page.jpg", crop=None):
+def fetch_image(dzi_url, level_offset=0, out="page.jpg", crop=None):
     MAGICK = magick()
     dzi = ET.fromstring(get(dzi_url))
     ns = {"d": "http://schemas.microsoft.com/deepzoom/2009"}
@@ -174,7 +174,7 @@ def published_scan_url(vol, n):
     return None
 
 
-def fetch_scan(url, level_offset=1, out="page.jpg", crop=None):
+def fetch_scan(url, level_offset=0, out="page.jpg", crop=None):
     """Downloads the whole scan and makes the crop and downscale from disk. Returns (out, (W, H)), or None (then tiles)."""
     M = magick()
     data = get(url, binary=True)
@@ -311,13 +311,14 @@ if __name__ == "__main__":
     if sys.argv[2] == "link":
         n = int(sys.argv[3])
         dao = (vol.get("digitalObjects") or [{}])[0]
-        pub = [f for f in dao.get("files", []) if f["type"] == "PUBLISHED" and f["order"] == n]
-        if not pub:
+        # The ARON viewer opens scan n by its TILE file id; PUBLISHED opens the book on scan 1.
+        tile = [f for f in dao.get("files", []) if f["type"] == "TILE" and f["order"] == n]
+        if not tile:
             missing_scan(vol, tiles, n)
-        print(f"https://aron.vychodoceskearchivy.cz/apu/{apu}/dao/{dao['id']}/file/{pub[0]['id']}")
+        print(f"https://aron.vychodoceskearchivy.cz/apu/{apu}/dao/{dao['id']}/file/{tile[0]['id']}")
         sys.exit(0)
     n = int(sys.argv[2])
-    lo = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    lo = int(sys.argv[3]) if len(sys.argv) > 3 else 0
     out = sys.argv[4] if len(sys.argv) > 4 else f"{apu[:8]}_{n:04d}.jpg"
     crop = tuple(float(v) for v in sys.argv[5].split(",")) if len(sys.argv) > 5 else None
     if n not in tiles:

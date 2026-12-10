@@ -97,11 +97,15 @@ def get(path, referer=None, binary=False, data=None, ajax_base=None):
             if e.code == 429 and attempt < 3:   # too many requests: wait (per Retry-After) and try again
                 ra = e.headers.get("Retry-After", "")
                 wait = min(int(ra), 120) if ra.isdigit() else 30 * (attempt + 1)
-            elif e.code < 500 or attempt == 3:
+                print(f"ebadatelna: HTTP 429, waiting {wait}s before retry {attempt + 2}/4 ({url})", file=sys.stderr)
+            elif e.code >= 500 and attempt < 3:
+                print(f"ebadatelna: HTTP {e.code}, waiting {wait}s before retry {attempt + 2}/4 ({url})", file=sys.stderr)
+            else:
                 raise ToolError(f"the portal returned HTTP error {e.code} ({url}).{maintenance_hint()}")
         except (OSError, http.client.HTTPException) as e:   # also a cut-off transfer (IncompleteRead)
             if attempt == 3:
                 raise ToolError(f"the portal does not respond ({e}).{maintenance_hint() or ' Try again in a while.'}")
+            print(f"ebadatelna: {e}, waiting {wait}s before retry {attempt + 2}/4 ({url})", file=sys.stderr)
 
 
 def text(s):
