@@ -1,0 +1,120 @@
+"""Tests for the external sources registry and brake's derived tables."""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+
+FROZEN_LIMITS = {
+    "archives.cz": (4.0, 0.3),
+    "nominatim.openstreetmap.org": (1.1, 1.1),
+    "mza.cz": (4.0, 4.0),
+    "digi.nacr.cz": (4.0, 4.0),
+    "aron.vychodoceskearchivy.cz": (2.0, 2.0),
+    "portafontium.eu": (10.0, 10.0),
+    "kramerius.cbvk.cz": (10.0, 10.0),
+    "kramerius.svkpk.cz": (10.0, 10.0),
+    "archivinazionali.cultura.gov.it": (3.0, 3.0),
+    "dam-antenati.cultura.gov.it": (3.0, 3.0),
+    "iiif-antenati.cultura.gov.it": (3.0, 1.0),
+    "archiviodistatotorino.beniculturali.it": (3.0, 3.0),
+    "archiviodistatotorino.cultura.gov.it": (3.0, 3.0),
+    "archives.rhone.fr": (3.0, 3.0),
+    "archives-isere.fr": (6.0, 6.0),
+    "caids.geneabank.org": (10.0, 10.0),
+    "memoiredeshommes.defense.gouv.fr": (3.0, 3.0),
+    "familysearch.org": (4.0, 4.0),
+}
+
+FROZEN_BROWSER_LIMITS = {
+    "archives-isere.fr": (30, 600),
+    "familysearch.org": (60, 120),
+}
+
+FROZEN_BANNED_PATTERNS = {
+    "mza.cz": r"/actapublica/matrika/hledani",
+    "actapublica.eu": r"(?!)",
+    "digi.ceskearchivy.cz": r"(?!)",
+    "soapraha.cz": r"(?!)",
+    "archives.cz": r"(?!)",
+    "digi.ahmp.cz": r"(?!)",
+    "digi-images.ahmp.cz": r"(?!)",
+    "antenati.cultura.gov.it": r"(?!)",
+    "beweb.chiesacattolica.it": r"(?!)",
+    "familysearch.org": r"(?!)",
+    "archiviodistatotorino.cultura.gov.it": r"(?!/fondi)",
+}
+
+FROZEN_BAN_TEXT_PATTERNS = {
+    "archives.cz": (rb"zablokov[a\xc3\xa1]n|byl[a ]+zablokov|blocked", re.I),
+    "archives-isere.fr": (rb"Attack detected|Your request has been blocked", re.I),
+}
+
+
+def test_brake_tables_unchanged():
+    from engine.adapters.common import brake, sources
+
+    assert brake.LIMITS == FROZEN_LIMITS
+    assert brake.BROWSER_LIMITS == FROZEN_BROWSER_LIMITS
+    assert set(brake.BANNED) == set(FROZEN_BANNED_PATTERNS)
+    for host, pat in FROZEN_BANNED_PATTERNS.items():
+        allowed, msg = brake.BANNED[host]
+        assert allowed.pattern == pat
+        assert isinstance(msg, str) and len(msg) > 20
+    assert set(brake.BAN_TEXT) == set(FROZEN_BAN_TEXT_PATTERNS)
+    for host, (pat, flags) in FROZEN_BAN_TEXT_PATTERNS.items():
+        compiled = brake.BAN_TEXT[host]
+        assert compiled.pattern == pat
+        assert compiled.flags & flags == flags
+    assert sources.SOURCES
+
+
+def test_source_for():
+    from engine.adapters.common import sources
+
+    ad38 = sources.source_for("ad38")
+    assert ad38 is not None and ad38.name == "ad38"
+    assert sources.source_for("AD38") == ad38
+    assert sources.source_for("archives-isere.fr") == ad38
+    assert sources.source_for("archivesenligne1.archives-isere.fr") == ad38
+    assert sources.source_for("https://archivesenligne1.archives-isere.fr/mdr/index.php/docnumViewer/1") == ad38
+
+    fs = sources.source_for("familysearch")
+    assert fs is not None and fs.name == "familysearch"
+    assert sources.source_for("www.familysearch.org") == fs
+    assert sources.source_for("https://sg30p0.familysearch.org/service/records/dist.jpg") == fs
+
+    assert sources.source_for("mza") is not None
+    assert sources.source_for("https://www.mza.cz/actapublica/matrika/hledani") == sources.SOURCES["mza"]
+    assert sources.source_for("unknown-archive.example.org") is None
+    assert sources.source_for("") is None
+
+
+def test_browser_policies():
+    from engine.adapters.common import sources
+
+    ad38 = sources.SOURCES["ad38"].browser
+    assert ad38 is not None
+    assert ad38.kind == "download"
+    assert ad38.batch_max == 20
+    assert ad38.per_hour == 30
+    assert ad38.batch_pause == 600
+    assert ad38.item_gap == 3
+    assert ad38.lease == 900
+
+    fs = sources.SOURCES["familysearch"].browser
+    assert fs is not None
+    assert fs.kind == "view"
+    assert fs.batch_max == 10
+    assert fs.per_hour == 60
+    assert fs.batch_pause == 120
+    assert fs.item_gap == 20
+    assert fs.lease == 1800
+
+    # No source declares credential slots yet
+    assert all(src.credentials == () for src in sources.SOURCES.values())
