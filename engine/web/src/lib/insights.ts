@@ -330,15 +330,38 @@ export interface PlaceLifeBar {
   end: number;
   startEst: boolean;
   endEst: boolean;
+  color: string;
+  lineName: string;
   profile_url: string;
 }
 
-export function getPlaceTimeline(placeId: string, dbPath?: string): { minYear: number; maxYear: number; bars: PlaceLifeBar[] } {
+const COLLATERAL_COLOR = '#a99f92';
+const CLOSE_ANCESTOR_COLOR = '#8a5a2b';
+
+export function getPlaceTimeline(
+  placeId: string,
+  dbPath?: string,
+): { minYear: number; maxYear: number; bars: PlaceLifeBar[]; legend: Array<{ name: string; color: string }> } {
   return withDb((db) => {
     const cfg = getProjectConfig(dbPath);
+    const lineInfo = new Map<number, { name: string; color: string }>();
+    for (const l of cfg.lineages ?? []) {
+      const k = l.legacy_k ? Number(l.legacy_k) : 0;
+      if (k >= 8 && k <= 15) {
+        lineInfo.set(k, { name: String(l.name || `Line #${k}`), color: String(l.color || CLOSE_ANCESTOR_COLOR) });
+      }
+    }
+    for (const [kStr, val] of Object.entries(cfg.site?.lines || {})) {
+      const k = Number(kStr);
+      if (k >= 8 && k <= 15 && !lineInfo.has(k) && val && typeof val === 'object') {
+        const v = val as Record<string, any>;
+        lineInfo.set(k, { name: String(v.name || `Line #${k}`), color: String(v.color || CLOSE_ANCESTOR_COLOR) });
+      }
+    }
+
     const rows = db.prepare(`
       SELECT DISTINCT p.id, p.slug, p.full_name,
-             pc.birth_year, pc.death_year, pc.is_living, pc.is_direct_ancestor,
+             pc.birth_year, pc.death_year, pc.is_living, pc.is_direct_ancestor, pc.primary_kekule,
              MIN(e.year) AS first_ev, MAX(e.year) AS last_ev
       FROM events e
       JOIN event_participants ep ON ep.event_id = e.id
@@ -351,6 +374,7 @@ export function getPlaceTimeline(placeId: string, dbPath?: string): { minYear: n
       LIMIT 80
     `).all(placeId) as Array<Record<string, any>>;
 
+    const usedLines = new Map<string, string>();
     const bars: PlaceLifeBar[] = [];
     for (const r of rows) {
       if (r.is_living) continue;
@@ -362,6 +386,12 @@ export function getPlaceTimeline(placeId: string, dbPath?: string): { minYear: n
       const end = dy ?? (le != null && start != null ? Math.max(le, start + 5) : start != null ? start + 50 : null);
       if (start == null || end == null) continue;
       const prefix = r.is_direct_ancestor ? cfg.url_policy.ancestor_prefix : cfg.url_policy.relative_prefix;
+      const pk = r.primary_kekule != null ? Number(r.primary_kekule) : null;
+      const lk = ancestorLineRoot(pk);
+      const info = lk ? lineInfo.get(lk) : undefined;
+      const color = info ? info.color : r.is_direct_ancestor ? CLOSE_ANCESTOR_COLOR : COLLATERAL_COLOR;
+      const lineName = info ? info.name : '';
+      if (info) usedLines.set(info.name, info.color);
       bars.push({
         id: String(r.id),
         full_name: String(r.full_name || r.id),
@@ -369,11 +399,14 @@ export function getPlaceTimeline(placeId: string, dbPath?: string): { minYear: n
         end: Math.max(start + 1, end),
         startEst: by == null,
         endEst: dy == null,
+        color,
+        lineName,
         profile_url: `${prefix}${r.slug || r.id}/`,
       });
     }
     const minYear = bars.length ? Math.min(...bars.map((b) => b.start)) : 1750;
     const maxYear = bars.length ? Math.max(...bars.map((b) => b.end)) : 1950;
-    return { minYear, maxYear, bars };
+    const legend = Array.from(usedLines.entries()).map(([name, color]) => ({ name, color }));
+    return { minYear, maxYear, bars, legend };
   }, dbPath);
 }

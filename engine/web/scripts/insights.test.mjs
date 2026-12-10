@@ -10,6 +10,7 @@ import {
   computeImplexEntries,
   computeCalendarEvents,
   getOverviewInsights,
+  getPlaceTimeline,
 } from '../src/lib/insights.ts';
 import { getMetroTimeline, getLineageHistoricalMaps } from '../src/lib/metroTimeline.ts';
 import { renderFanChartSvg } from '../src/lib/fanChart.ts';
@@ -134,6 +135,12 @@ test('SQLite integration: URLs use ancestor_prefix, cfg.lineages populates names
     const maps = getLineageHistoricalMaps(8, dbPath);
     assert.equal(maps.length, 1);
     assert.equal(maps[0].img, 'holice_1841');
+
+    const pt = getPlaceTimeline('pl_1', dbPath);
+    assert.equal(pt.bars.length, 1);
+    assert.equal(pt.bars[0].color, '#8a5a2b');
+    assert.equal(pt.bars[0].lineName, 'Novák');
+    assert.deepEqual(pt.legend, [{ name: 'Novák', color: '#8a5a2b' }]);
 
     // I5: re-rooting sparse tree {1,3,6,12} at p3 maps 12 -> relative key 4 (absent from original byK)
     const fan = renderFanChartSvg('web', dbPath, 'anna-mother');

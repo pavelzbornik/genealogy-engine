@@ -73,21 +73,38 @@ const mapHouses = hs.map((h: any) => ({
 
   {placeTimeline.bars.length >= 2 && (
     <section class="card" style="margin:1.2rem 0;padding:0.9rem 1.1rem">
-      <h2 style="margin:0 0 0.6rem;border:0;padding:0;font-size:1.15rem">{tlHeading}</h2>
+      <h2 style="margin:0 0 0.45rem;border:0;padding:0;font-size:1.15rem">{tlHeading}</h2>
+      {placeTimeline.legend.length > 0 && (
+        <div class="small muted" style="display:flex;flex-wrap:wrap;gap:0.35rem 0.9rem;margin-bottom:0.6rem">
+          {placeTimeline.legend.map((item) => (
+            <span style="display:inline-flex;align-items:center;gap:0.35rem">
+              <span style={`display:inline-block;width:10px;height:10px;border-radius:50%;background:${item.color}`}></span>
+              {item.name}
+            </span>
+          ))}
+          {placeTimeline.bars.some((b) => !b.lineName && b.color === '#a99f92') && (
+            <span style="display:inline-flex;align-items:center;gap:0.35rem">
+              <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#a99f92"></span>
+              {t.locale === 'cs' ? 'Širší rodina' : t.locale === 'fr' ? 'Famille élargie' : 'Wider family'}
+            </span>
+          )}
+        </div>
+      )}
       {placeTimeline.bars.map((b) => {
         const left = ((b.start - placeTimeline.minYear) / tlSpan) * 100;
         const width = Math.max(1.5, ((b.end - b.start) / tlSpan) * 100);
+        const soft = `color-mix(in srgb, ${b.color} 24%, transparent)`;
         const bg = b.startEst && b.endEst
-          ? 'rgba(138,90,43,0.45)'
+          ? `color-mix(in srgb, ${b.color} 45%, transparent)`
           : b.endEst
-            ? 'linear-gradient(90deg,var(--accent) 65%,rgba(138,90,43,0.2))'
+            ? `linear-gradient(90deg, ${b.color} 65%, ${soft})`
             : b.startEst
-              ? 'linear-gradient(90deg,rgba(138,90,43,0.2),var(--accent) 35%)'
-              : 'var(--accent)';
+              ? `linear-gradient(90deg, ${soft}, ${b.color} 35%)`
+              : b.color;
         return (
           <div style="display:grid;grid-template-columns:150px 1fr;gap:0.6rem;align-items:center;margin:0.3rem 0;font-size:0.86rem">
             <a href={b.profile_url} style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{b.full_name}</a>
-            <div style="position:relative;height:13px;background:#f2ece1;border-radius:4px" title={`${b.start}–${b.end}`}>
+            <div style="position:relative;height:13px;background:#f2ece1;border-radius:4px" title={`${b.start}–${b.end}${b.lineName ? ` · ${b.lineName}` : ''}`}>
               <div style={`position:absolute;top:2px;height:9px;border-radius:3px;left:${left}%;width:${width}%;background:${bg}`}></div>
             </div>
           </div>
