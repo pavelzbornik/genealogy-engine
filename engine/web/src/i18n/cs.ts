@@ -179,6 +179,11 @@ export const cs: Dictionary = {
     readingNeedsReviewBadge: 'k přepřečtení',
     readingUncertainBadge: 'nejisté čtení',
     readingIllegibleBadge: 'nečitelné části',
+    causeOfDeathLabel: 'Příčina úmrtí',
+    causeIllegible: 'nečitelná',
+    causeBlank: 'nevyplněná rubrika',
+    causeNoColumn: 'matrika rubriku nemá',
+    causeHistoricalNote: 'Dobový výraz, nikoli dnešní diagnóza.',
     readingFilterUncertain: 'Nejisté čtení',
   },
   search: {

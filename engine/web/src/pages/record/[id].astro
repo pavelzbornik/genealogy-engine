@@ -96,6 +96,34 @@ const fmtAge = (ageText: string | null | undefined) => {
             </td>
           </tr>
         )}
+        {r.cause_of_death && (
+          <tr>
+            <th>{t.record.causeOfDeathLabel}</th>
+            <td>
+              {r.cause_of_death.status === 'stated' && (
+                <>
+                  <strong>{r.cause_of_death.original}</strong>
+                  {r.cause_of_death.translation && <span> ({r.cause_of_death.translation})</span>}
+                  {r.cause_of_death.confidence === 'prob' && (
+                    <> <span class="chip st-soft">{t.record.readingUncertainBadge}</span></>
+                  )}
+                </>
+              )}
+              {r.cause_of_death.status === 'illegible' && (
+                <>
+                  <span class="chip st-hard">{t.record.causeIllegible}</span>
+                  {r.cause_of_death.original && <span class="small"> {r.cause_of_death.original}</span>}
+                </>
+              )}
+              {r.cause_of_death.status === 'blank' && <span class="muted">{t.record.causeBlank}</span>}
+              {r.cause_of_death.status === 'no_column' && <span class="muted">{t.record.causeNoColumn}</span>}
+              {r.cause_of_death.note && <span class="small muted"> · {r.cause_of_death.note}</span>}
+              {r.cause_of_death.status === 'stated' && (
+                <div class="small muted">{t.record.causeHistoricalNote}</div>
+              )}
+            </td>
+          </tr>
+        )}
       </tbody>
     </table>
   </div>

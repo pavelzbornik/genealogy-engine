@@ -175,6 +175,40 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_batch.add_argument("--dry-run", action="store_true", help="Rehearse only; write nothing")
     p_batch.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations in deferred edit steps")
 
+    p_case = sub.add_parser("case", help="Homonymous-couple BFS disambiguation cases")
+    case_sub = p_case.add_subparsers(dest="case_cmd", required=True)
+    case_sub.add_parser("list", help="List disambiguation cases")
+    p_case_new = case_sub.add_parser("new", help="Create a new disambiguation case")
+    p_case_new.add_argument("id")
+    p_case_new.add_argument("--subject", required=True)
+    p_case_new.add_argument("--notes", default="")
+    p_case_cand = case_sub.add_parser("candidate", help="Add or update a candidate couple")
+    p_case_cand.add_argument("id")
+    p_case_cand.add_argument("candidate_id")
+    p_case_cand.add_argument("--label", default=None)
+    p_case_cand.add_argument("--status", choices=("open", "excluded", "confirmed"), default=None)
+    p_case_cand.add_argument("--reason", default=None)
+    p_case_rec = case_sub.add_parser("record", help="Attach a record to anchor or a candidate")
+    p_case_rec.add_argument("id")
+    p_case_rec.add_argument("target", help="'anchor' or candidate_id")
+    p_case_rec.add_argument("record_id")
+    p_case_rec.add_argument("--summary", default="")
+    p_case_rec.add_argument("--house", action="append", default=[])
+    p_case_rec.add_argument("--people", default=None, help="JSON list of {name, role}")
+    p_case_task = case_sub.add_parser("task", help="Add a BFS layer task (1=own, 2=children/godparents/witnesses, 3=parents)")
+    p_case_task.add_argument("id")
+    p_case_task.add_argument("candidate_id")
+    p_case_task.add_argument("--layer", type=int, choices=(1, 2, 3), required=True)
+    p_case_task.add_argument("--desc", required=True)
+    p_case_done = case_sub.add_parser("done", help="Mark a BFS task complete")
+    p_case_done.add_argument("id")
+    p_case_done.add_argument("task_id")
+    p_case_done.add_argument("--outcome", default="")
+    p_case_st = case_sub.add_parser("status", help="Show current BFS layer and next tasks")
+    p_case_st.add_argument("id")
+    p_case_ov = case_sub.add_parser("overlap", help="Score shared houses and people between candidates and anchors")
+    p_case_ov.add_argument("id")
+
     p_research = sub.add_parser("research", help="Research evidence")
     research_sub = p_research.add_subparsers(dest="research_cmd", required=True)
     p_res_add = research_sub.add_parser(
@@ -222,6 +256,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_rec_read.add_argument("--note", default=None, help="What is uncertain or needs re-reading")
     p_rec_read.add_argument("--read-by", dest="read_by", default=None, help="Model or reader identifier")
     p_rec_read.add_argument("--clear", action="store_true", help="Remove all reading status fields")
+    p_rec_cause = rec_sub.add_parser("cause", help="Set or clear structured cause_of_death on a record")
+    p_rec_cause.add_argument("id", help="Canonical record ID")
+    p_rec_cause.add_argument("--status", choices=("stated", "illegible", "blank", "no_column"), default=None)
+    p_rec_cause.add_argument("--original", default=None, help="Verbatim historical cause wording")
+    p_rec_cause.add_argument("--translation", default=None, help="Localized translation of the historical term")
+    p_rec_cause.add_argument("--confidence", choices=("doc", "prob"), default=None)
+    p_rec_cause.add_argument("--note", default=None, help="Context or legibility note")
+    p_rec_cause.add_argument("--clear", action="store_true", help="Remove cause_of_death")
     p_boxes = rec_sub.add_parser("boxes", help="Set record highlight boxes")
     p_boxes.add_argument("id")
     p_boxes.add_argument("entry", help="JSON object with boxes and optional note")
@@ -827,6 +869,59 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 db_path=db_path,
             )
         except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "record" and args.rec_cmd == "cause":
+        from .core.edits import set_cause_of_death
+        try:
+            res = set_cause_of_death(
+                root,
+                args.id,
+                status=args.status,
+                original=args.original,
+                translation=args.translation,
+                confidence=args.confidence,
+                note=args.note,
+                clear=args.clear,
+                db_path=db_path,
+            )
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "case":
+        from .core import cases as cases_mod
+        try:
+            if args.case_cmd == "list":
+                res = {"cases": cases_mod.list_cases(root)}
+            elif args.case_cmd == "new":
+                res = cases_mod.create_case(root, args.id, subject=args.subject, notes=args.notes)
+            elif args.case_cmd == "candidate":
+                res = cases_mod.add_candidate(
+                    root, args.id, args.candidate_id, label=args.label, status=args.status, reason=args.reason
+                )
+            elif args.case_cmd == "record":
+                people = json.loads(args.people) if args.people else []
+                res = cases_mod.add_record(
+                    root, args.id, target=args.target, record_id=args.record_id,
+                    summary=args.summary, houses=args.house or [], people=people
+                )
+            elif args.case_cmd == "task":
+                res = cases_mod.add_task(root, args.id, args.candidate_id, layer=args.layer, description=args.desc)
+            elif args.case_cmd == "done":
+                res = cases_mod.complete_task(root, args.id, args.task_id, outcome=args.outcome)
+            elif args.case_cmd == "status":
+                res = cases_mod.case_status(root, args.id)
+            elif args.case_cmd == "overlap":
+                res = cases_mod.case_overlap(root, args.id)
+            else:
+                raise ValueError(f"Unknown case subcommand: {args.case_cmd}")
+        except (ValueError, json.JSONDecodeError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))

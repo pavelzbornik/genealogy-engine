@@ -1,0 +1,223 @@
+"""Homonymous-couple disambiguation BFS research cases (ported from rodokmen-skill #126).
+
+Stores each case as a Git-friendly JSON file under `data/research/cases/<case_id>.json`:
+- anchors: records known to belong to the target ancestor
+- candidates: competing same-name couples (`open`, `excluded`, `confirmed` + reason)
+- records: transcribed entries attached to `anchor` or a candidate id, with participants and houses
+- tasks: BFS queue by layer (1 = own records, 2 = children/godparents/witnesses/siblings, 3 = parents/in-laws)
+"""
+from __future__ import annotations
+
+import datetime
+import os
+import re
+from typing import Any, Dict, List, Optional
+
+from .calendars import fold_ascii
+from .storage import CanonicalStore, read_json, workspace_lock, write_json_atomic
+
+CANDIDATE_STATUSES = ("open", "excluded", "confirmed")
+_CASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+
+
+def _cases_dir(root: str) -> str:
+    return os.path.join(CanonicalStore(root).research_dir(), "cases")
+
+
+def _case_path(root: str, case_id: str) -> str:
+    if not _CASE_ID_RE.match(case_id or ""):
+        raise ValueError(f"Invalid case id '{case_id}': use ASCII letters, digits, '_', '-', '.'")
+    return os.path.join(_cases_dir(root), f"{case_id}.json")
+
+
+def _norm_token(text: str) -> str:
+    return re.sub(r"\s+", " ", fold_ascii(text or "").lower()).strip()
+
+
+def _load_case(root: str, case_id: str) -> Dict[str, Any]:
+    path = _case_path(root, case_id)
+    if not os.path.isfile(path):
+        raise ValueError(f"Unknown case: {case_id}")
+    return read_json(path, {})
+
+
+def list_cases(root: str) -> List[str]:
+    d = _cases_dir(root)
+    if not os.path.isdir(d):
+        return []
+    return sorted(f[:-5] for f in os.listdir(d) if f.endswith(".json"))
+
+
+def create_case(root: str, case_id: str, subject: str, notes: str = "") -> Dict[str, Any]:
+    path = _case_path(root, case_id)
+    with workspace_lock(root):
+        if os.path.exists(path):
+            raise ValueError(f"Case already exists: {case_id}")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        data = {
+            "id": case_id,
+            "subject": subject,
+            "notes": notes,
+            "created_at": now,
+            "anchors": [],
+            "candidates": {},
+            "tasks": [],
+        }
+        write_json_atomic(path, data)
+        return data
+
+
+def add_candidate(
+    root: str,
+    case_id: str,
+    candidate_id: str,
+    label: Optional[str] = None,
+    status: Optional[str] = None,
+    reason: Optional[str] = None,
+) -> Dict[str, Any]:
+    if status is not None and status not in CANDIDATE_STATUSES:
+        raise ValueError(f"Invalid candidate status '{status}' (expected {', '.join(CANDIDATE_STATUSES)})")
+    path = _case_path(root, case_id)
+    with workspace_lock(root):
+        data = _load_case(root, case_id)
+        cand = data["candidates"].get(candidate_id) or {
+            "id": candidate_id,
+            "label": label or candidate_id,
+            "status": "open",
+            "reason": "",
+            "records": [],
+        }
+        if label is not None:
+            cand["label"] = label
+        if status is not None:
+            cand["status"] = status
+        if reason is not None:
+            cand["reason"] = reason
+        data["candidates"][candidate_id] = cand
+        write_json_atomic(path, data)
+        return cand
+
+
+def add_record(
+    root: str,
+    case_id: str,
+    target: str,
+    record_id: str,
+    summary: str = "",
+    houses: Optional[List[str]] = None,
+    people: Optional[List[Dict[str, str]]] = None,
+) -> Dict[str, Any]:
+    path = _case_path(root, case_id)
+    with workspace_lock(root):
+        data = _load_case(root, case_id)
+        entry = {
+            "record_id": record_id,
+            "summary": summary,
+            "houses": list(houses or []),
+            "people": list(people or []),
+        }
+        if target == "anchor":
+            data["anchors"].append(entry)
+        else:
+            if target not in data["candidates"]:
+                raise ValueError(f"Unknown candidate '{target}' in case '{case_id}'")
+            data["candidates"][target]["records"].append(entry)
+        write_json_atomic(path, data)
+        return entry
+
+
+def add_task(
+    root: str,
+    case_id: str,
+    candidate_id: str,
+    layer: int,
+    description: str,
+) -> Dict[str, Any]:
+    if layer not in (1, 2, 3):
+        raise ValueError("BFS task layer must be 1 (own), 2 (children/godparents/witnesses/siblings), or 3 (parents/in-laws)")
+    path = _case_path(root, case_id)
+    with workspace_lock(root):
+        data = _load_case(root, case_id)
+        if candidate_id not in data["candidates"]:
+            raise ValueError(f"Unknown candidate '{candidate_id}' in case '{case_id}'")
+        task = {
+            "id": f"t{len(data['tasks']) + 1}",
+            "candidate_id": candidate_id,
+            "layer": int(layer),
+            "description": description,
+            "done": False,
+            "outcome": "",
+        }
+        data["tasks"].append(task)
+        write_json_atomic(path, data)
+        return task
+
+
+def complete_task(root: str, case_id: str, task_id: str, outcome: str = "") -> Dict[str, Any]:
+    path = _case_path(root, case_id)
+    with workspace_lock(root):
+        data = _load_case(root, case_id)
+        for task in data["tasks"]:
+            if task["id"] == task_id:
+                task["done"] = True
+                task["outcome"] = outcome
+                write_json_atomic(path, data)
+                return task
+        raise ValueError(f"Unknown task '{task_id}' in case '{case_id}'")
+
+
+def case_status(root: str, case_id: str) -> Dict[str, Any]:
+    data = _load_case(root, case_id)
+    open_cands = {cid for cid, c in data["candidates"].items() if c.get("status") == "open"}
+    pending = [t for t in data["tasks"] if not t.get("done") and t.get("candidate_id") in open_cands]
+    current_layer = min((t["layer"] for t in pending), default=None)
+    next_tasks = [t for t in pending if t["layer"] == current_layer] if current_layer is not None else []
+    return {
+        "id": data["id"],
+        "subject": data["subject"],
+        "anchor_count": len(data["anchors"]),
+        "candidates": {
+            cid: {
+                "label": c["label"],
+                "status": c["status"],
+                "reason": c.get("reason", ""),
+                "record_count": len(c.get("records") or []),
+            }
+            for cid, c in data["candidates"].items()
+        },
+        "current_layer": current_layer,
+        "next_tasks": next_tasks,
+        "done_tasks": sum(1 for t in data["tasks"] if t.get("done")),
+        "total_tasks": len(data["tasks"]),
+    }
+
+
+def case_overlap(root: str, case_id: str) -> Dict[str, Any]:
+    data = _load_case(root, case_id)
+    anchor_houses = {_norm_token(h) for rec in data["anchors"] for h in rec.get("houses") or [] if _norm_token(h)}
+    anchor_people = {
+        _norm_token(p.get("name", ""))
+        for rec in data["anchors"]
+        for p in rec.get("people") or []
+        if _norm_token(p.get("name", ""))
+    }
+    scored: Dict[str, Any] = {}
+    for cid, cand in data["candidates"].items():
+        cand_houses = {_norm_token(h) for rec in cand.get("records") or [] for h in rec.get("houses") or [] if _norm_token(h)}
+        cand_people = {
+            _norm_token(p.get("name", ""))
+            for rec in cand.get("records") or []
+            for p in rec.get("people") or []
+            if _norm_token(p.get("name", ""))
+        }
+        shared_houses = sorted(anchor_houses & cand_houses)
+        shared_people = sorted(anchor_people & cand_people)
+        scored[cid] = {
+            "label": cand["label"],
+            "status": cand["status"],
+            "shared_houses": shared_houses,
+            "shared_people": shared_people,
+            "score": len(shared_houses) * 2 + len(shared_people),
+        }
+    return {"id": data["id"], "subject": data["subject"], "candidates": scored}

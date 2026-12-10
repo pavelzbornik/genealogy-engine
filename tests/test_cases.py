@@ -1,0 +1,113 @@
+"""Tests for homonymous-couple disambiguation BFS cases (ported from rodokmen-skill #126)."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.core.cases import (  # noqa: E402
+    add_candidate,
+    add_record,
+    add_task,
+    case_overlap,
+    case_status,
+    complete_task,
+    create_case,
+    list_cases,
+)
+from engine.core.scaffold import init_workspace  # noqa: E402
+
+
+def _ws(tmp_path: Path) -> str:
+    ws = tmp_path / "fam"
+    init_workspace(str(ws), project_id="fam", name="Fam", locale="cs", root_name="Jan Novák", root_sex="M")
+    return str(ws)
+
+
+def test_case_bfs_workflow_and_overlap_scoring(tmp_path: Path):
+    ws = _ws(tmp_path)
+    create_case(ws, "vaclav_novak_1780", subject="Václav Novák & Kateřina (Horní Lhota)", notes="Two couples with same names")
+    assert "vaclav_novak_1780" in list_cases(ws)
+
+    # Anchor record for our known ancestor
+    add_record(
+        ws, "vaclav_novak_1780", target="anchor", record_id="rec_a1",
+        summary="Birth of Josef Novák 1785",
+        houses=["Horní Lhota čp. 14"],
+        people=[
+            {"name": "Matěj Dvořák", "role": "godparent"},
+            {"name": "Anna Svobodová", "role": "godparent"},
+        ],
+    )
+
+    add_candidate(ws, "vaclav_novak_1780", "cand_1", label="Václav Novák (sedlák čp. 14) + Kateřina")
+    add_candidate(ws, "vaclav_novak_1780", "cand_2", label="Václav Novák (podruh čp. 32) + Kateřina")
+
+    # Add layer-1 and layer-2 tasks for both candidates
+    t1 = add_task(ws, "vaclav_novak_1780", "cand_1", layer=1, description="Find marriage of cand_1")
+    t2 = add_task(ws, "vaclav_novak_1780", "cand_2", layer=1, description="Find marriage of cand_2")
+    add_task(ws, "vaclav_novak_1780", "cand_1", layer=2, description="List siblings & godparents of cand_1")
+
+    st = case_status(ws, "vaclav_novak_1780")
+    assert st["current_layer"] == 1
+    assert len(st["next_tasks"]) == 2
+
+    complete_task(ws, "vaclav_novak_1780", t1["id"], outcome="Found marriage 1781 at čp. 14")
+    complete_task(ws, "vaclav_novak_1780", t2["id"], outcome="Found marriage 1782 at čp. 32")
+
+    st2 = case_status(ws, "vaclav_novak_1780")
+    assert st2["current_layer"] == 2
+    assert len(st2["next_tasks"]) == 1
+
+    # Add candidate records and score overlap against anchors
+    add_record(
+        ws, "vaclav_novak_1780", target="cand_1", record_id="rec_c1",
+        summary="Marriage 1781",
+        houses=["Horní Lhota čp. 14"],
+        people=[{"name": "Matěj Dvořák", "role": "witness"}],
+    )
+    add_record(
+        ws, "vaclav_novak_1780", target="cand_2", record_id="rec_c2",
+        summary="Marriage 1782",
+        houses=["Horní Lhota čp. 32"],
+        people=[{"name": "František Král", "role": "witness"}],
+    )
+
+    ov = case_overlap(ws, "vaclav_novak_1780")
+    assert ov["candidates"]["cand_1"]["shared_houses"] == ["horni lhota cp. 14"]
+    assert ov["candidates"]["cand_1"]["shared_people"] == ["matej dvorak"]
+    assert ov["candidates"]["cand_1"]["score"] > ov["candidates"]["cand_2"]["score"]
+
+    # Exclude cand_2 and confirm cand_1
+    add_candidate(ws, "vaclav_novak_1780", "cand_2", status="excluded", reason="Wrong house and no shared witnesses")
+    add_candidate(ws, "vaclav_novak_1780", "cand_1", status="confirmed", reason="Matches house čp. 14 and witness Matěj Dvořák")
+    st3 = case_status(ws, "vaclav_novak_1780")
+    assert st3["candidates"]["cand_1"]["status"] == "confirmed"
+    assert st3["candidates"]["cand_2"]["status"] == "excluded"
+
+
+def test_case_cli_roundtrip(tmp_path: Path):
+    ws = _ws(tmp_path)
+
+    def run_cli(*args):
+        res = subprocess.run(
+            [sys.executable, "-X", "utf8", "-m", "engine", "--root", ws, "case", *args],
+            capture_output=True, encoding="utf-8", cwd=str(ROOT), timeout=30,
+        )
+        assert res.returncode == 0, res.stderr
+        return json.loads(res.stdout)
+
+    created = run_cli("new", "case_01", "--subject", "Jan & Marie")
+    assert created["id"] == "case_01"
+    run_cli("candidate", "case_01", "c1", "--label", "Jan (čp. 5)")
+    run_cli("task", "case_01", "c1", "--layer", "1", "--desc", "Check marriage")
+    st = run_cli("status", "case_01")
+    assert st["current_layer"] == 1
+    assert len(st["next_tasks"]) == 1
+    listed = run_cli("list")
+    assert "case_01" in listed["cases"]

@@ -153,6 +153,7 @@ CREATE TABLE IF NOT EXISTS records (
     reading_review TEXT NOT NULL DEFAULT '',
     reading_note TEXT NOT NULL DEFAULT '',
     read_by TEXT NOT NULL DEFAULT '',
+    cause_of_death_json TEXT NOT NULL DEFAULT '',
     diffs_json TEXT NOT NULL DEFAULT '[]',
     -- 1 for a record in a private family volume (or with no volume): the web shows no text or media for it.
     -- Set by sync; the default fails closed until then.
@@ -656,8 +657,8 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                     id, volume_id, scan, kind, date_iso, year, date_text, title, summary, url,
                     orig_lang, orig_text, translation_text, boxes_json, crop_status,
                     extraction_state, reading_confidence, reading_review, reading_note, read_by,
-                    diffs_json, source_file
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    cause_of_death_json, diffs_json, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     rec_id, rec.get("volume_id") or "", str(rec.get("scan") or ""),
                     rec.get("kind") or "other", d.get("iso"), d.get("year"),
@@ -670,6 +671,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                     rec.get("reading_review") or "",
                     rec.get("reading_note") or "",
                     rec.get("read_by") or "",
+                    json.dumps(rec["cause_of_death"], ensure_ascii=False) if rec.get("cause_of_death") else "",
                     json.dumps(rec.get("diffs") or [], ensure_ascii=False),
                     rel_path,
                 ),
