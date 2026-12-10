@@ -60,6 +60,10 @@ def test_normal_and_exception_parent_names_do_not_trigger(tmp_path: Path):
     report2 = run_reasoner(ws2)
     assert [f for f in report2["soft"] if f["rule_id"] == "parent_name_sex_mismatch"] == []
 
+    ws3 = _setup_family(tmp_path, father_name="Paul", mother_name="Mary", subdir="fam3")
+    report3 = run_reasoner(ws3)
+    assert [f for f in report3["soft"] if f["rule_id"] == "parent_name_sex_mismatch"] == []
+
 
 def test_unknown_and_initial_parent_names_do_not_trigger(tmp_path: Path):
     ws = _setup_family(tmp_path, father_name="N. N.", mother_name="A.")

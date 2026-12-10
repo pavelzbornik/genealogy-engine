@@ -75,15 +75,19 @@ _MALE_GIVEN_EXCEPTIONS = {
     "cesare", "dante", "giuseppe", "michele", "salvatore", "gabriele", "emanuele", "raffaele",
 }
 _FEMALE_GIVEN_EXCEPTIONS = {
-    "elisabeth", "agnes", "ruth", "gertrud", "edith", "judith", "miriam", "ingrid", "dagmar",
-    "carmen", "margareth", "esther", "rachel", "sarah", "hannah", "marion", "manon", "ninon",
+    "elisabeth", "elizabeth", "agnes", "ruth", "gertrud", "edith", "judith", "miriam", "ingrid", "dagmar",
+    "carmen", "margareth", "margaret", "esther", "rachel", "sarah", "hannah", "marion", "manon", "ninon",
     "ines", "beatrix", "doris", "iris", "astrid", "sigrid", "hildegard", "adelheid", "hedwig",
-    "kunigund",
+    "kunigund", "mary", "helen", "ellen", "susan", "karen", "carol", "sharon", "abigail", "mabel",
+    "pearl", "lillian", "evelyn", "marilyn", "carolyn", "vivian", "joan", "jean", "ann", "beth",
+    "dorothy", "emily", "lucy", "betty", "nancy", "sally", "molly", "polly", "peggy", "jenny",
+    "alice", "claire", "grace", "joyce", "florence", "beatrice", "rose", "jane", "anne", "louise",
+    "marie", "jeanne", "marguerite", "catherine", "madeleine", "helene", "suzanne", "therese",
 }
 _UNKNOWN_NAME_TOKENS = {"nn", "unknown", "neuveden", "neuvedena", "neznamy", "neznama", "inconnu", "inconnue"}
 
 
-def _inferred_given_name_sex(given_name: str) -> Optional[str]:
+def _inferred_given_name_sex(given_name: str, *, allow_cz_suffix: bool = True) -> Optional[str]:
     """Heuristic sex from a first given name ('M', 'F', or None when ambiguous/unknown)."""
     cleaned = re.sub(r"\(.*?\)", "", given_name or "").strip()
     if not cleaned:
@@ -98,6 +102,10 @@ def _inferred_given_name_sex(given_name: str) -> Optional[str]:
         return "M"
     if folded in _FEMALE_GIVEN_EXCEPTIONS:
         return "F"
+    if not allow_cz_suffix:
+        return None
+    if first[-1].lower() in ("y", "ý"):
+        return None
     if first[-1].lower() in ("a", "á"):
         return "F"
     if first[-1].lower() in ("e", "é") and folded.endswith(("ie", "ne", "se", "te", "de", "ke", "le")):
@@ -227,6 +235,8 @@ def run_reasoner(
                 f"{persons[child_id]['full_name']} ({child_id}) has {len(bio_mothers[child_id])} biological mothers",
             )
 
+    adapters_set = set(proj.get("adapters") or ())
+    allow_cz_suffix = (proj.get("locale") == "cs") or ("cz" in adapters_set)
     checked_parents: Set[str] = set()
     for child_id in sorted(scope_ids):
         for parent_id in bio_fathers.get(child_id, []) + bio_mothers.get(child_id, []):
@@ -236,7 +246,10 @@ def run_reasoner(
             p = persons[parent_id]
             if p["sex"] not in ("M", "F"):
                 continue
-            inferred = _inferred_given_name_sex(p.get("given_name") or p.get("full_name") or "")
+            inferred = _inferred_given_name_sex(
+                p.get("given_name") or p.get("full_name") or "",
+                allow_cz_suffix=allow_cz_suffix,
+            )
             if inferred and inferred != p["sex"]:
                 add_finding(
                     "parent_name_sex_mismatch",
