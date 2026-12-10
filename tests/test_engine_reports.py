@@ -166,3 +166,60 @@ def test_text_report_labels_follow_the_workspace_locale(tmp_path, capsys):
     assert main(["--root", str(tmp_path / "ws"), "report", "missing"]) == 0
     out = capsys.readouterr().out
     assert "Doložení" not in out and "Documented ancestors without records" in out
+
+
+def test_external_ids_exposed_in_sqlite_report_search_and_person_show(tmp_path, capsys):
+    from engine.core.db import default_db_path, sync_db
+    from engine.core.scaffold import init_workspace
+    from engine.core.storage import CanonicalStore
+
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="ws", name="WS", locale="en", root_name="Jan Novak",
+                   root_sex="M", root_birth_year=1890)
+    root = str(ws)
+    store = CanonicalStore(root)
+    store.upsert_sharded_dict(
+        store.person_shard_path("P_ext"),
+        {
+            "P_ext": {
+                "id": "P_ext",
+                "full_name": "Karel Novak",
+                "given_name": "Karel",
+                "surname": "Novak",
+                "sex": "M",
+                "external_ids": {"familysearch": "ABCD-123", "myheritage": "MH-42"},
+            }
+        },
+    )
+    sync_db(root)
+
+    # 1. SQLite exposes `external_ids` column directly without breaking `external_ids_json`
+    sql_res = run_readonly_sql(
+        default_db_path(root),
+        "SELECT id, full_name, external_ids, familysearch_id FROM persons WHERE id = 'P_ext'",
+    )
+    assert len(sql_res["rows"]) == 1
+    row = sql_res["rows"][0]
+    assert row[0] == "P_ext"
+    assert json.loads(row[2]) == {"familysearch": "ABCD-123", "myheritage": "MH-42"}
+    assert row[3] == "ABCD-123"
+
+    # 2. `report person --json` exposes parsed `external_ids` dict
+    assert main(["--root", root, "report", "person", "P_ext", "--json"]) == 0
+    rep = json.loads(capsys.readouterr().out)
+    assert rep[0]["external_ids"] == {"familysearch": "ABCD-123", "myheritage": "MH-42"}
+    assert rep[0]["familysearch_id"] == "ABCD-123"
+
+    # 3. `search --type person` includes `external_ids` and `familysearch_id`
+    assert main(["--root", root, "search", "Karel", "--type", "person"]) == 0
+    hits = json.loads(capsys.readouterr().out)
+    assert hits and hits[0]["entity_id"] == "P_ext"
+    assert hits[0]["familysearch_id"] == "ABCD-123"
+    assert hits[0]["external_ids"] == {"familysearch": "ABCD-123", "myheritage": "MH-42"}
+
+    # 4. `person show` looks up by id or FS ID and exposes `external_ids`
+    assert main(["--root", root, "person", "show", "ABCD-123", "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert len(shown) == 1
+    assert shown[0]["id"] == "P_ext"
+    assert shown[0]["external_ids"] == {"familysearch": "ABCD-123", "myheritage": "MH-42"}

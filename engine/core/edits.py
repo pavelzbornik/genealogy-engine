@@ -72,28 +72,89 @@ def set_boxes(root, record_id, boxes, note="", db_path=None):
         raise ValueError("Unknown record: " + record_id)
 
 
-def set_fs_id(root, person_id, fs_id, db_path=None):
-    if fs_id is not None and (not isinstance(fs_id, str) or not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{2,4}", fs_id)):
+FS_ID_RE = re.compile(r"[A-Z0-9]{4}-[A-Z0-9]{2,4}")
+
+
+def _validate_fs_id(fs_id):
+    if fs_id is not None and (not isinstance(fs_id, str) or not FS_ID_RE.fullmatch(fs_id)):
         raise ValueError(f"Invalid FamilySearch ID '{fs_id}' (expected format like XXXX-XXX or XXXX-XXXX)")
+
+
+def set_fs_ids(root, assignments, db_path=None):
+    """Set or clear FamilySearch IDs for one or more persons in a single locked write + sync."""
+    normalized = []
+    seen_pids = {}
+    for person_id, raw_fs in assignments:
+        fs_id = None if raw_fs in (None, "") else raw_fs
+        _validate_fs_id(fs_id)
+        if person_id in seen_pids and seen_pids[person_id] != fs_id:
+            raise ValueError(f"Conflicting FamilySearch ID assignments for person '{person_id}' in batch")
+        if person_id not in seen_pids:
+            seen_pids[person_id] = fs_id
+            normalized.append((person_id, fs_id))
+    if not normalized:
+        raise ValueError("No FamilySearch ID assignments given")
+
     store = CanonicalStore(root)
     with workspace_lock(root):
-        path = store.person_shard_path(person_id)
-        persons = read_json(path, {})
-        if person_id not in persons:
-            raise ValueError("Unknown person: " + person_id)
-        if fs_id is not None:
-            for other_path in glob.glob(os.path.join(store.data_dir, "persons", "*.json")):
-                for other_id, other in read_json(other_path, {}).items():
-                    if other_id != person_id and (other.get("external_ids") or {}).get("familysearch") == fs_id:
-                        raise ValueError("FamilySearch ID already used by " + other_id)
-        external = persons[person_id]["external_ids"] = persons[person_id].get("external_ids") or {}
-        if fs_id is None:
-            external.pop("familysearch", None)
-        else:
-            external["familysearch"] = fs_id
-        write_json_atomic(path, persons)
+        shard_cache = {}
+        all_persons = {}
+        for other_path in sorted(glob.glob(os.path.join(store.data_dir, "persons", "*.json"))):
+            data = read_json(other_path, {})
+            shard_cache[other_path] = data
+            all_persons.update(data)
+
+        for person_id, _ in normalized:
+            path = store.person_shard_path(person_id)
+            if path not in shard_cache:
+                shard_cache[path] = read_json(path, {})
+            if person_id not in shard_cache[path]:
+                raise ValueError("Unknown person: " + person_id)
+
+        # Check final FS ID uniqueness across all persons (allowing swaps/moves within the batch).
+        batch_map = dict(normalized)
+        fs_owners = {}
+        for other_id, other in all_persons.items():
+            if other_id in batch_map:
+                continue
+            existing_fs = (other.get("external_ids") or {}).get("familysearch")
+            if existing_fs:
+                fs_owners[existing_fs] = other_id
+
+        batch_fs_owners = {}
+        for person_id, fs_id in normalized:
+            if fs_id is None:
+                continue
+            if fs_id in batch_fs_owners:
+                raise ValueError(f"Duplicate FamilySearch ID '{fs_id}' in batch ({batch_fs_owners[fs_id]}, {person_id})")
+            if fs_id in fs_owners:
+                raise ValueError("FamilySearch ID already used by " + fs_owners[fs_id])
+            batch_fs_owners[fs_id] = person_id
+
+        touched_paths = set()
+        for person_id, fs_id in normalized:
+            path = store.person_shard_path(person_id)
+            persons = shard_cache[path]
+            external = persons[person_id]["external_ids"] = persons[person_id].get("external_ids") or {}
+            if fs_id is None:
+                external.pop("familysearch", None)
+            else:
+                external["familysearch"] = fs_id
+            touched_paths.add(path)
+
+        for path in sorted(touched_paths):
+            write_json_atomic(path, shard_cache[path])
         result = _sync_result(root, db_path)
-    return dict({"id": person_id}, **result)
+    return dict(
+        {"updated": [{"id": pid, "fs_id": fid} for pid, fid in normalized], "count": len(normalized)},
+        **result,
+    )
+
+
+def set_fs_id(root, person_id, fs_id, db_path=None):
+    res = set_fs_ids(root, [(person_id, fs_id)], db_path=db_path)
+    extra = {k: v for k, v in res.items() if k not in ("updated", "count")}
+    return dict({"id": person_id}, **extra)
 
 
 def link_person_record(root, person_id, record_id, db_path=None):
