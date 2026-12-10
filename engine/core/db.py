@@ -19,7 +19,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.7"
+SCHEMA_VERSION = "1.3.8"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS persons (
     living_override INTEGER,
     familysearch_id TEXT,
     external_ids_json TEXT NOT NULL DEFAULT '{}',
+    external_ids TEXT GENERATED ALWAYS AS (external_ids_json) VIRTUAL,
     name_variants_json TEXT NOT NULL DEFAULT '[]',
     notes TEXT NOT NULL DEFAULT '',
     privacy TEXT NOT NULL DEFAULT 'default',
@@ -647,7 +648,13 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
         data = read_json(abs_path, {})
         for rec_id, rec in data.items():
             d = rec.get("date") or {}
-            tr = rec.get("transcription") or {}
+            raw_tr = rec.get("transcription")
+            if isinstance(raw_tr, str):
+                tr: Dict[str, Any] = {"orig": raw_tr}
+            elif isinstance(raw_tr, dict):
+                tr = raw_tr
+            else:
+                tr = {}
             title = rec.get("title") or rec_id
             summary = rec.get("summary") or ""
             orig_t = tr.get("orig") or ""
@@ -1348,4 +1355,23 @@ def fts_search(con: sqlite3.Connection, query: str, entity_type: Optional[str] =
             rows = con.execute(sql_typed, (fallback, entity_type, limit)).fetchall()
         else:
             rows = con.execute(sql_all, (fallback, limit)).fetchall()
-    return [dict(r) for r in rows]
+    results = [dict(r) for r in rows]
+    person_ids = [r["entity_id"] for r in results if r.get("entity_type") == "person"]
+    if person_ids:
+        placeholders = ",".join("?" for _ in person_ids)
+        p_meta: Dict[str, Tuple[Optional[str], Dict[str, Any]]] = {}
+        for prow in con.execute(
+            f"SELECT id, familysearch_id, external_ids_json FROM persons WHERE id IN ({placeholders})",
+            person_ids,
+        ):
+            try:
+                ext = json.loads(prow["external_ids_json"] or "{}")
+            except (ValueError, TypeError):
+                ext = {}
+            p_meta[prow["id"]] = (prow["familysearch_id"], ext if isinstance(ext, dict) else {})
+        for hit in results:
+            if hit.get("entity_type") == "person" and hit["entity_id"] in p_meta:
+                fs_id, ext = p_meta[hit["entity_id"]]
+                hit["familysearch_id"] = fs_id
+                hit["external_ids"] = ext
+    return results
