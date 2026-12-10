@@ -142,6 +142,11 @@ export interface Dictionary {
     readingNeedsReviewBadge: string;
     readingUncertainBadge: string;
     readingIllegibleBadge: string;
+    causeOfDeathLabel: string;
+    causeIllegible: string;
+    causeBlank: string;
+    causeNoColumn: string;
+    causeHistoricalNote: string;
     readingFilterUncertain: string;
   };
   search: {

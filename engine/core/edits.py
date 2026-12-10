@@ -834,3 +834,73 @@ def set_reading_status(
                 **result,
             )
     raise ValueError("Unknown record: " + record_id)
+
+
+def set_cause_of_death(
+    root,
+    record_id,
+    status=None,
+    original=None,
+    translation=None,
+    confidence=None,
+    note=None,
+    clear=False,
+    db_path=None,
+):
+    """Set or clear structured cause_of_death on an existing record, and log the change."""
+    from .writer import validate_cause_of_death
+
+    if not clear:
+        if not status:
+            raise ValueError("Specify --status (stated|illegible|blank|no_column) or --clear.")
+        payload = {"status": status}
+        if original:
+            payload["original"] = original
+        if translation:
+            payload["translation"] = translation
+        if confidence:
+            payload["confidence"] = confidence
+        if note:
+            payload["note"] = note
+        err = validate_cause_of_death(payload)
+        if err:
+            raise ValueError(err)
+    else:
+        payload = None
+
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        for path in glob.glob(os.path.join(store.data_dir, "records", "*.json")):
+            records = read_json(path, {})
+            if record_id not in records:
+                continue
+            rec = records[record_id]
+            if clear:
+                rec.pop("cause_of_death", None)
+                text = f"Cleared cause_of_death on record {record_id}."
+            else:
+                rec["cause_of_death"] = payload
+                text = f"Set cause_of_death on record {record_id} (status={payload['status']})."
+            write_json_atomic(path, records)
+            now = datetime.datetime.now(datetime.timezone.utc)
+            row = {
+                "id": f"log_{now.strftime('%Y%m%dT%H%M%S%f')}",
+                "date": datetime.date.today().isoformat(),
+                "kind": "cause_of_death",
+                "persons": [],
+                "outcome": "unspecified",
+                "volume_id": rec.get("volume_id") or "",
+                "record_ids": [record_id],
+                "text": text,
+            }
+            append_jsonl(store.log_month_path(row["date"][:7]), row)
+            result = _sync_result(root, db_path)
+            return dict(
+                {
+                    "id": record_id,
+                    "cause_of_death": rec.get("cause_of_death"),
+                    "log_id": row["id"],
+                },
+                **result,
+            )
+    raise ValueError("Unknown record: " + record_id)

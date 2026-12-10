@@ -33,11 +33,20 @@ export function getFamilyMapPayload(compact = false, dbPath?: string) {
 
   return withDb((db) => {
     const placeRows = db
-      .prepare('SELECT id, name, lat, lon FROM places WHERE lat IS NOT NULL AND lon IS NOT NULL')
+      .prepare('SELECT id, name, lat, lon, maps_json FROM places WHERE lat IS NOT NULL AND lon IS NOT NULL')
       .all() as Array<Record<string, any>>;
-    const placeMap = new Map<string, { name: string; lat: number; lon: number }>();
+    const placeMap = new Map<string, { name: string; lat: number; lon: number; maps: Array<{ img: string; popis?: string; anchor: string }> }>();
     for (const pl of placeRows) {
-      placeMap.set(String(pl.id), { name: String(pl.name), lat: Number(pl.lat), lon: Number(pl.lon) });
+      let rawMaps: Array<{ img?: string; popis?: string }> = [];
+      try { rawMaps = JSON.parse(String(pl.maps_json || '[]')); } catch { rawMaps = []; }
+      const maps = rawMaps
+        .filter((m) => m?.img)
+        .map((m) => ({
+          img: String(m.img),
+          popis: m.popis ? String(m.popis) : '',
+          anchor: `map-${String(m.img).replace(/[^a-zA-Z0-9_-]/g, '-')}`,
+        }));
+      placeMap.set(String(pl.id), { name: String(pl.name), lat: Number(pl.lat), lon: Number(pl.lon), maps });
     }
 
     const pRows = db.prepare(`
@@ -167,6 +176,7 @@ export function getFamilyMapPayload(compact = false, dbPath?: string) {
       name: ap.place.name,
       lat: ap.place.lat,
       lon: ap.place.lon,
+      maps: ap.place.maps,
       years: ap.minY != null ? [ap.minY, ap.maxY ?? ap.minY] : null,
       hypothesis: false,
       lines: Array.from(ap.byLine.entries()).map(([k, bl]) => ({

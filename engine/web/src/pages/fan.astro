@@ -7,7 +7,16 @@ import { getDictionary, getRoutes } from '../i18n/index.ts';
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
 const routes = getRoutes(cfg.locale);
-const { svg: fan, names } = renderFanChartSvg('web');
+const fromSlug = Astro.url.searchParams.get('from') || '';
+const { svg: fan, names, rootLabel } = renderFanChartSvg('web', undefined, fromSlug || undefined);
+const isCs = t.locale === 'cs';
+const isFr = t.locale === 'fr';
+const fanL = {
+  viewingFrom: isCs ? 'Vějíř od:' : isFr ? 'Éventail depuis :' : 'Fan from:',
+  backFull: isCs ? '← Zpět na celý rodokmen' : isFr ? '← Retour à l’arbre complet' : '← Back to full tree',
+  personPage: isCs ? 'Stránka osoby →' : isFr ? 'Fiche personne →' : 'Person page →',
+  fanFromHere: isCs ? 'Vějíř od této osoby ↻' : isFr ? 'Éventail depuis cette personne ↻' : 'Fan from this person ↻',
+};
 ---
 <Base title={t.fan.title} full>
   <div class="fan-bar">
@@ -24,8 +33,23 @@ const { svg: fan, names } = renderFanChartSvg('web');
     </span>
     <span class="small fan-poster">{t.fan.posterLabel} <a href={routes.fanPosterSvg} download={routes.fanPosterSvg.slice(1)}>SVG</a></span>
     <span class="small muted fan-hint">{t.fan.hint}</span>
+    {rootLabel && (
+      <span class="small" style="margin-left:auto">
+        <strong>{fanL.viewingFrom}</strong> {rootLabel} · <a href={routes.fan}>{fanL.backFull}</a>
+      </span>
+    )}
   </div>
-  <div class="fan-stage" set:html={fan} />
+  <div class="fan-stage" style="position:relative">
+    <Fragment set:html={fan} />
+    <div id="fan-popover" hidden style="position:fixed;z-index:2500;background:#fff;border:1px solid #cdbfa9;border-left:3px solid var(--accent);border-radius:8px;padding:0.55rem 0.75rem;box-shadow:0 8px 22px rgba(43,38,32,0.16);font-size:0.86rem;min-width:190px;max-width:260px">
+      <strong id="fan-pop-name" style="display:block;font-family:var(--serif);color:#3b2e22"></strong>
+      <span id="fan-pop-years" class="small muted" style="display:block;margin-bottom:0.4rem"></span>
+      <div style="display:flex;flex-direction:column;gap:0.25rem">
+        <a id="fan-pop-person" href="#" style="font-weight:600">{fanL.personPage}</a>
+        <a id="fan-pop-reroot" href="#" style="font-weight:600">{fanL.fanFromHere}</a>
+      </div>
+    </div>
+  </div>
 
   <script>
     const stage = document.querySelector<HTMLElement>('.fan-stage')!;
@@ -34,6 +58,7 @@ const { svg: fan, names } = renderFanChartSvg('web');
     const home = { x: full.x, y: full.y, w: full.width, h: full.height };
     let vb = { ...home };
     const apply = () => svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+    svg.style.willChange = 'transform';
     const toSvg = (cx: number, cy: number) => {
       const r = svg.getBoundingClientRect();
       const s = Math.max(vb.w / r.width, vb.h / r.height);
@@ -44,7 +69,7 @@ const { svg: fan, names } = renderFanChartSvg('web');
     const zoomAt = (f: number, cx?: number, cy?: number) => {
       const r = svg.getBoundingClientRect();
       const p = toSvg(cx ?? r.left + r.width / 2, cy ?? r.top + r.height / 2);
-      const w = Math.min(home.w * 1.2, Math.max(home.w / 40, vb.w / f));
+      const w = Math.min(home.w * 1.2, Math.max(home.w / 120, vb.w / f));
       const k = w / vb.w;
       vb = { x: p.x - (p.x - vb.x) * k, y: p.y - (p.y - vb.y) * k, w, h: vb.h * k };
       apply();
@@ -55,7 +80,8 @@ const { svg: fan, names } = renderFanChartSvg('web');
       if (e.deltaMode === 1) d *= 33;
       else if (e.deltaMode === 2) d *= 300;
       d = Math.max(-120, Math.min(120, d));
-      zoomAt(Math.exp(-d * (e.ctrlKey ? 0.012 : 0.0022)), e.clientX, e.clientY);
+      // Keep fan centered while zooming with the wheel (#197)
+      zoomAt(Math.exp(-d * (e.ctrlKey ? 0.012 : 0.0022)));
     }, { passive: false });
 
     const pts = new Map<number, { x: number; y: number }>();
@@ -119,7 +145,7 @@ const { svg: fan, names } = renderFanChartSvg('web');
       if (!q) return;
       svg.querySelectorAll('.fan-links a.hit').forEach((a) => a.classList.remove('hit'));
       const hits = [...svg.querySelectorAll<SVGAElement>('.fan-links a')].filter((a) =>
-        norm(a.querySelector('title')?.textContent ?? '').includes(q)
+        norm(a.dataset.name || a.getAttribute('aria-label') || a.querySelector('title')?.textContent || '').includes(q)
       );
       if (!hits.length) return;
       hits.forEach((a) => a.classList.add('hit'));
@@ -128,5 +154,35 @@ const { svg: fan, names } = renderFanChartSvg('web');
       vb = { x: bb.x + bb.width / 2 - w / 2, y: bb.y + bb.height / 2 - w / 2, w, h: w };
       apply();
     });
+
+    const pop = document.getElementById('fan-popover')!;
+    const popName = document.getElementById('fan-pop-name')!;
+    const popYears = document.getElementById('fan-pop-years')!;
+    const popPerson = document.getElementById('fan-pop-person') as HTMLAnchorElement;
+    const popReroot = document.getElementById('fan-pop-reroot') as HTMLAnchorElement;
+    let hideTimer: number | undefined;
+    const showPop = (a: SVGAElement, x: number, y: number) => {
+      clearTimeout(hideTimer);
+      popName.textContent = a.dataset.name || a.getAttribute('aria-label') || '';
+      popYears.textContent = a.dataset.years || '';
+      popPerson.href = a.getAttribute('href') || '#';
+      const slug = a.dataset.slug || '';
+      popReroot.href = slug ? `${location.pathname}?from=${encodeURIComponent(slug)}` : location.pathname;
+      pop.hidden = false;
+      pop.style.left = `${Math.min(window.innerWidth - 260, Math.max(8, x + 12))}px`;
+      pop.style.top = `${Math.min(window.innerHeight - 130, Math.max(8, y + 12))}px`;
+    };
+    const scheduleHide = () => {
+      clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => { pop.hidden = true; }, 220);
+    };
+    svg.querySelectorAll<SVGAElement>('.fan-links a').forEach((a) => {
+      a.addEventListener('pointerenter', (e) => {
+        if ((e as PointerEvent).pointerType === 'mouse') showPop(a, (e as PointerEvent).clientX, (e as PointerEvent).clientY);
+      });
+      a.addEventListener('pointerleave', scheduleHide);
+    });
+    pop.addEventListener('pointerenter', () => clearTimeout(hideTimer));
+    pop.addEventListener('pointerleave', scheduleHide);
   </script>
 </Base>

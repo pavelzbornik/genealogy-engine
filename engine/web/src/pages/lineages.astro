@@ -1,12 +1,15 @@
 ---
 import Base from '../layouts/Base.astro';
+import MetroTimeline from '../components/MetroTimeline.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { getLineagesAndBranches } from '../lib/views.ts';
+import { getMetroTimeline } from '../lib/metroTimeline.ts';
 import { getDictionary } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
 const lineages = getLineagesAndBranches();
+const metro = getMetroTimeline();
 const paternal = lineages.filter((l) => l.side === 'paternal');
 const maternal = lineages.filter((l) => l.side === 'maternal');
 const pageTitle = lineages.length === 8 ? t.lineages.titleEight : `${t.lineages.titleMany} (${lineages.length})`;
@@ -14,6 +17,8 @@ const pageTitle = lineages.length === 8 ? t.lineages.titleEight : `${t.lineages.
 <Base title={lineages.length === 8 ? t.lineages.titleEight : t.lineages.titleMany}>
   <h1>{pageTitle}</h1>
   <p class="lead">{t.lineages.lead}</p>
+
+  <MetroTimeline model={metro} locale={t.locale} />
 
   {paternal.length > 0 && (
     <section>

@@ -1,0 +1,85 @@
+---
+import type { MetroTimelineModel } from '../lib/metroTimeline.ts';
+
+interface Props {
+  model: MetroTimelineModel;
+  locale: string;
+}
+const { model, locale } = Astro.props;
+const isCs = locale === 'cs';
+const isFr = locale === 'fr';
+const heading = isCs ? 'Časová osa rodů' : isFr ? 'Chronologie des lignées' : 'Lineages Over Time';
+const sub = isCs
+  ? 'Barevné tratě rodů se slévají sňatky předků napříč historickými obdobími.'
+  : isFr
+    ? 'Chaque lignée forme une ligne qui converge par les mariages au fil des époques.'
+    : 'Colored lineage tracks merge at ancestral marriages across historical eras.';
+
+const W = 820;
+const padL = 135;
+const padR = 24;
+const span = Math.max(1, model.maxYear - model.minYear);
+const xOf = (yr: number) => Math.round(padL + ((yr - model.minYear) / span) * (W - padL - padR));
+const H = Math.max(150, 64 + model.tracks.length * 32);
+const ticks: number[] = [];
+for (let y = Math.ceil(model.minYear / 50) * 50; y <= model.maxYear; y += 50) ticks.push(y);
+---
+{model.tracks.length >= 2 && (
+  <section class="card" style="margin:1.2rem 0 1.6rem;padding:1rem 1.1rem">
+    <h2 style="margin:0 0 0.25rem;border:0;padding:0;font-size:1.2rem">{heading}</h2>
+    <p class="small muted" style="margin:0 0 0.7rem">{sub}</p>
+    <div style="overflow-x:auto">
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={`min-width:560px;height:${H}px;display:block`} aria-label={heading}>
+        {model.eras.map((era) => {
+          const x1 = xOf(Math.max(model.minYear, era.start));
+          const x2 = Math.max(x1 + 6, xOf(Math.min(model.maxYear, era.end)));
+          return (
+            <g>
+              <rect x={x1} y={24} width={x2 - x1} height={H - 42} fill="#f4ede0" />
+              <text x={x1 + 3} y={20} font-size="9.5" fill="#7c6d5d">{era.label}</text>
+            </g>
+          );
+        })}
+        {ticks.map((y) => {
+          const x = xOf(y);
+          return (
+            <g>
+              <line x1={x} y1={26} x2={x} y2={H - 18} stroke="#e7dfd2" stroke-dasharray="3 3" />
+              <text x={x} y={H - 4} text-anchor="middle" font-size="10" fill="#7c6d5d">{y}</text>
+            </g>
+          );
+        })}
+        {model.tracks.map((tr) => {
+          const x1 = xOf(tr.minYear);
+          const x2 = xOf(tr.maxYear);
+          return (
+            <g>
+              <text x={padL - 10} y={tr.y + 4} text-anchor="end" font-size="11.5" font-weight="600" fill="#3b2e22">{tr.name}</text>
+              <line x1={x1} y1={tr.y} x2={x2} y2={tr.y} stroke={tr.color} stroke-width="4.5" stroke-linecap="round" />
+              <circle cx={x1} cy={tr.y} r="4.5" fill="#fff" stroke={tr.color} stroke-width="2.2">
+                <title>{tr.name}: {tr.minYear}–{tr.maxYear} ({tr.ancestorCount})</title>
+              </circle>
+              <circle cx={x2} cy={tr.y} r="4.5" fill={tr.color} stroke="#fff" stroke-width="1.5" />
+            </g>
+          );
+        })}
+        {model.merges.map((mg) => {
+          const tA = model.tracks.find((t) => t.k === mg.pair[0]);
+          const tB = model.tracks.find((t) => t.k === mg.pair[1]);
+          if (!tA || !tB) return null;
+          const xm = xOf(mg.year);
+          const xStart = Math.max(padL, xm - 36);
+          return (
+            <g>
+              <path d={`M ${xStart} ${tA.y} C ${xm - 12} ${tA.y}, ${xm - 12} ${mg.y}, ${xm} ${mg.y}`} fill="none" stroke={tA.color} stroke-width="3" opacity="0.85" />
+              <path d={`M ${xStart} ${tB.y} C ${xm - 12} ${tB.y}, ${xm - 12} ${mg.y}, ${xm} ${mg.y}`} fill="none" stroke={tB.color} stroke-width="3" opacity="0.85" />
+              <circle cx={xm} cy={mg.y} r="5.5" fill="#e0952f" stroke="#3b2e22" stroke-width="1.8">
+                <title>{mg.year} · {mg.label}</title>
+              </circle>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  </section>
+)}

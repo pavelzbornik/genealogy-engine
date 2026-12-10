@@ -2,6 +2,7 @@
 import Base from '../../layouts/Base.astro';
 import HouseMap from '../../components/HouseMap.astro';
 import { getPlacePage, getProjectConfig, listStaticSlugs } from '../../lib/db.ts';
+import { getPlaceTimeline } from '../../lib/insights.ts';
 import { getDictionary, getRoutes, pluralize, tpl } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
@@ -17,6 +18,9 @@ if (!data) {
 }
 const pl = data.place;
 const hs = data.houses;
+const placeTimeline = getPlaceTimeline(pl.id);
+const tlHeading = t.locale === 'cs' ? 'Kdo zde žil ve stejnou dobu' : t.locale === 'fr' ? 'Qui a vécu ici en même temps' : 'Who Lived Here Over Time';
+const tlSpan = Math.max(1, placeTimeline.maxYear - placeTimeline.minYear);
 
 function renderInlineLinks(text: string): string {
   const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -65,6 +69,36 @@ const mapHouses = hs.map((h: any) => ({
 
   {mapHouses.some((h: any) => h.lat != null && h.lon != null) && (
     <HouseMap houses={mapHouses} height="420px" zoom={17} />
+  )}
+
+  {placeTimeline.bars.length >= 2 && (
+    <section class="card" style="margin:1.2rem 0;padding:0.9rem 1.1rem">
+      <h2 style="margin:0 0 0.6rem;border:0;padding:0;font-size:1.15rem">{tlHeading}</h2>
+      {placeTimeline.bars.map((b) => {
+        const left = ((b.start - placeTimeline.minYear) / tlSpan) * 100;
+        const width = Math.max(1.5, ((b.end - b.start) / tlSpan) * 100);
+        const bg = b.startEst && b.endEst
+          ? 'rgba(138,90,43,0.45)'
+          : b.endEst
+            ? 'linear-gradient(90deg,var(--accent) 65%,rgba(138,90,43,0.2))'
+            : b.startEst
+              ? 'linear-gradient(90deg,rgba(138,90,43,0.2),var(--accent) 35%)'
+              : 'var(--accent)';
+        return (
+          <div style="display:grid;grid-template-columns:150px 1fr;gap:0.6rem;align-items:center;margin:0.3rem 0;font-size:0.86rem">
+            <a href={b.profile_url} style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{b.full_name}</a>
+            <div style="position:relative;height:13px;background:#f2ece1;border-radius:4px" title={`${b.start}–${b.end}`}>
+              <div style={`position:absolute;top:2px;height:9px;border-radius:3px;left:${left}%;width:${width}%;background:${bg}`}></div>
+            </div>
+          </div>
+        );
+      })}
+      <div class="small muted" style="display:flex;justify-content:space-between;margin-left:160px;margin-top:0.3rem">
+        <span>{placeTimeline.minYear}</span>
+        <span>{Math.round((placeTimeline.minYear + placeTimeline.maxYear) / 2)}</span>
+        <span>{placeTimeline.maxYear}</span>
+      </div>
+    </section>
   )}
 
   {pl.maps.map((m: any) => (

@@ -67,6 +67,52 @@ def _iso_date(iso: Optional[str]) -> Optional[datetime.date]:
         return None
 
 
+_MALE_GIVEN_EXCEPTIONS = {
+    "ilja", "nikola", "sasa", "luca", "kuba", "honza", "jura", "mila", "jirka", "sava", "toma",
+    "andrea", "nicola", "joshua", "ezra", "elijah", "isaiah", "jeremiah", "tobias", "matthias",
+    "baptiste", "claude", "camille", "dominique", "etienne", "eugene", "jerome", "maxime", "pierre",
+    "alexandre", "antoine", "guillaume", "philippe", "theodore", "gregoire", "maurice", "patrice",
+    "cesare", "dante", "giuseppe", "michele", "salvatore", "gabriele", "emanuele", "raffaele",
+}
+_FEMALE_GIVEN_EXCEPTIONS = {
+    "elisabeth", "elizabeth", "agnes", "ruth", "gertrud", "edith", "judith", "miriam", "ingrid", "dagmar",
+    "carmen", "margareth", "margaret", "esther", "rachel", "sarah", "hannah", "marion", "manon", "ninon",
+    "ines", "beatrix", "doris", "iris", "astrid", "sigrid", "hildegard", "adelheid", "hedwig",
+    "kunigund", "mary", "helen", "ellen", "susan", "karen", "carol", "sharon", "abigail", "mabel",
+    "pearl", "lillian", "evelyn", "marilyn", "carolyn", "vivian", "joan", "jean", "ann", "beth",
+    "dorothy", "emily", "lucy", "betty", "nancy", "sally", "molly", "polly", "peggy", "jenny",
+    "alice", "claire", "grace", "joyce", "florence", "beatrice", "rose", "jane", "anne", "louise",
+    "marie", "jeanne", "marguerite", "catherine", "madeleine", "helene", "suzanne", "therese",
+}
+_UNKNOWN_NAME_TOKENS = {"nn", "unknown", "neuveden", "neuvedena", "neznamy", "neznama", "inconnu", "inconnue"}
+
+
+def _inferred_given_name_sex(given_name: str, *, allow_cz_suffix: bool = True) -> Optional[str]:
+    """Heuristic sex from a first given name ('M', 'F', or None when ambiguous/unknown)."""
+    cleaned = re.sub(r"\(.*?\)", "", given_name or "").strip()
+    if not cleaned:
+        return None
+    first = cleaned.split()[0].strip(".,;:-")
+    if len(first) < 2 or not first.isalpha():
+        return None
+    folded = fold_ascii(first).lower()
+    if folded in _UNKNOWN_NAME_TOKENS:
+        return None
+    if folded in _MALE_GIVEN_EXCEPTIONS:
+        return "M"
+    if folded in _FEMALE_GIVEN_EXCEPTIONS:
+        return "F"
+    if not allow_cz_suffix:
+        return None
+    if first[-1].lower() in ("y", "ý"):
+        return None
+    if first[-1].lower() in ("a", "á"):
+        return "F"
+    if first[-1].lower() in ("e", "é") and folded.endswith(("ie", "ne", "se", "te", "de", "ke", "le")):
+        return "F"
+    return "M"
+
+
 def _load_exceptions(con: sqlite3.Connection) -> Dict[Tuple[str, Tuple[str, ...]], str]:
     exc: Dict[Tuple[str, Tuple[str, ...]], str] = {}
     for row in con.execute("SELECT id, rule_id, entity_ids_json FROM exceptions"):
@@ -117,7 +163,7 @@ def run_reasoner(
     persons: Dict[str, Dict[str, Any]] = {}
     scope_ids: Set[str] = set()
     for row in con.execute("""
-        SELECT p.id, p.full_name, p.sex,
+        SELECT p.id, p.given_name, p.full_name, p.sex,
                COALESCE(pc.in_main_component, 0) AS in_main,
                pc.birth_year, pc.birth_date, pc.death_year, pc.death_date
         FROM persons p
@@ -188,6 +234,29 @@ def run_reasoner(
                 [child_id] + bio_mothers[child_id],
                 f"{persons[child_id]['full_name']} ({child_id}) has {len(bio_mothers[child_id])} biological mothers",
             )
+
+    adapters_set = set(proj.get("adapters") or ())
+    allow_cz_suffix = (proj.get("locale") == "cs") or ("cz" in adapters_set)
+    checked_parents: Set[str] = set()
+    for child_id in sorted(scope_ids):
+        for parent_id in bio_fathers.get(child_id, []) + bio_mothers.get(child_id, []):
+            if parent_id in checked_parents or parent_id not in scope_ids:
+                continue
+            checked_parents.add(parent_id)
+            p = persons[parent_id]
+            if p["sex"] not in ("M", "F"):
+                continue
+            inferred = _inferred_given_name_sex(
+                p.get("given_name") or p.get("full_name") or "",
+                allow_cz_suffix=allow_cz_suffix,
+            )
+            if inferred and inferred != p["sex"]:
+                add_finding(
+                    "parent_name_sex_mismatch",
+                    [parent_id],
+                    f"{p['full_name']} ({parent_id}) has sex={p['sex']} as a biological parent, "
+                    f"but given name looks like {inferred} (possible swapped father/mother)",
+                )
 
     # Load accepted events & participants
     events_by_id: Dict[str, Dict[str, Any]] = {}

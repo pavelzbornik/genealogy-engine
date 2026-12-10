@@ -247,3 +247,106 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     assert "returned no usable crop" in run.stderr
     assert "Traceback" not in run.stderr
     assert not out.exists()
+
+
+def test_aron_link_uses_tile_file_id_not_published(tmp_path):
+    """PR #22/#89: ARON viewer opens scan n by its TILE file id; PUBLISHED opens scan 1."""
+    work = tmp_path / "pracovni"
+    cache = work / ".cache_aron"
+    cache.mkdir(parents=True)
+    apu = "12345678-aaaa-bbbb-cccc-000000000001"
+    dao_id = "dddddddd-1111-2222-3333-444444444444"
+    tile_id = "11111111-aaaa-bbbb-cccc-000000000005"
+    pub_id = "99999999-aaaa-bbbb-cccc-000000000005"
+    vol = {
+        "id": apu,
+        "name": "Fond: Horní Lhota",
+        "digitalObjects": [{
+            "id": dao_id,
+            "files": [
+                {"id": pub_id, "type": "PUBLISHED", "order": 5, "referencedFile": "https://example.invalid/pub.jpg"},
+                {"id": tile_id, "type": "TILE", "order": 5, "referencedFile": "https://example.invalid/tile.dzi"},
+            ],
+        }],
+    }
+    (cache / f"{apu}.json").write_text(json.dumps(vol), encoding="utf-8")
+
+    run = _run_in_place("aron_img.py", apu, "link", "5", "--engine-root", str(tmp_path), cwd=tmp_path)
+
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == f"https://aron.vychodoceskearchivy.cz/apu/{apu}/dao/{dao_id}/file/{tile_id}"
+
+
+def test_aron_defaults_to_full_resolution_level_zero():
+    """PR #120: aron_img defaults to level_offset=0 (full resolution) for reading scans."""
+    import inspect
+    aron_img = importlib.import_module("aron_img")
+    assert inspect.signature(aron_img.fetch_image).parameters["level_offset"].default == 0
+    assert inspect.signature(aron_img.fetch_scan).parameters["level_offset"].default == 0
+    src = (CZ / "aron_img.py").read_text(encoding="utf-8")
+    assert "lo = int(sys.argv[3]) if len(sys.argv) > 3 else 0" in src
+
+
+@pytest.mark.parametrize("extra_args,expect_public,expect_rows", [
+    ([], True, "30"),
+    (["50"], True, "50"),
+    (["--all"], False, "30"),
+    (["--vse", "15"], False, "15"),
+    (["25", "--all"], False, "25"),
+])
+def test_kramerius_defaults_to_public_works(extra_args, expect_public, expect_rows):
+    """PR #168: kramerius.py filters dostupnost:public by default to avoid 403 rate-limit bans."""
+    code = """
+import io, json, runpy, sys, urllib.parse, urllib.request
+sys.path.insert(0, sys.argv[1])
+import slusne
+captured = {}
+def fake_open(url, timeout=90):
+    captured['url'] = url
+    return io.BytesIO(json.dumps({'response': {'numFound': 0, 'docs': []}, 'highlighting': {}}).encode('utf-8'))
+urllib.request.urlopen = fake_open
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+print('CAPTURED_URL:' + captured['url'])
+"""
+    run = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", code, str(COMMON),
+                          str(CZ / "kramerius.py"), 'text_ocr:"Jan Novák"', *extra_args],
+                         capture_output=True, encoding="utf-8", timeout=20)
+    assert run.returncode == 0, run.stderr
+    import urllib.parse
+    url_line = next(line for line in run.stdout.splitlines() if line.startswith("CAPTURED_URL:"))
+    qs = urllib.parse.parse_qs(urllib.parse.urlparse(url_line.split("CAPTURED_URL:", 1)[1]).query)
+    q = qs["q"][0]
+    assert ("AND dostupnost:public" in q) is expect_public
+    assert qs["rows"][0] == expect_rows
+
+
+def test_ebadatelna_logs_retries_to_stderr(monkeypatch, capsys):
+    """PR #47: eBadatelna reports retry reason, wait time, and attempt number on stderr."""
+    import io, urllib.error
+    ebadatelna = importlib.import_module("ebadatelna")
+
+    class FakeResp:
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def read(self): return b"ok"
+        def geturl(self): return "https://example.test/ok"
+
+    err = urllib.error.HTTPError("https://example.test", 503, "Service Unavailable", {}, io.BytesIO(b""))
+    calls = iter([err, FakeResp()])
+    def fake_open(req, timeout=90):
+        item = next(calls)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    monkeypatch.setattr(ebadatelna.time, "sleep", lambda s: None)
+    monkeypatch.setattr(ebadatelna._op, "open", fake_open)
+
+    body, url = ebadatelna.get("https://example.test")
+    assert body == "ok"
+    assert url == "https://example.test/ok"
+    stderr = capsys.readouterr().err
+    assert "503" in stderr
+    assert "2/4" in stderr
+

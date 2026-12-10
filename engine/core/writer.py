@@ -35,6 +35,39 @@ from .storage import (
 PROTECTED_RECORD_FIELDS = ("title", "summary", "transcription", "url", "scan")
 READING_CONFIDENCE_VALUES = ("clear", "uncertain", "illegible")
 READING_REVIEW_VALUES = ("none", "needs_review", "council", "reviewed")
+CAUSE_OF_DEATH_STATUSES = ("stated", "illegible", "blank", "no_column")
+CAUSE_OF_DEATH_CONFIDENCES = ("doc", "prob")
+
+
+def validate_cause_of_death(cause: Any) -> Optional[str]:
+    """Return an error message if `cause` is not a valid cause_of_death dict, else None."""
+    if cause is None:
+        return None
+    if not isinstance(cause, dict):
+        return "cause_of_death must be a JSON object"
+    status = cause.get("status")
+    if status not in CAUSE_OF_DEATH_STATUSES:
+        return (f"Invalid cause_of_death status '{status}' "
+                f"(expected one of {', '.join(CAUSE_OF_DEATH_STATUSES)})")
+    orig = (cause.get("original") or "").strip() if isinstance(cause.get("original"), str) else ""
+    trans = (cause.get("translation") or "").strip() if isinstance(cause.get("translation"), str) else ""
+    conf = cause.get("confidence")
+    if status == "stated":
+        if not orig:
+            return "cause_of_death with status 'stated' requires non-empty 'original'"
+        if conf not in (None, "") and conf not in CAUSE_OF_DEATH_CONFIDENCES:
+            return (f"Invalid cause_of_death confidence '{conf}' "
+                    f"(expected one of {', '.join(CAUSE_OF_DEATH_CONFIDENCES)})")
+    elif status in ("blank", "no_column"):
+        if orig or trans:
+            return f"cause_of_death with status '{status}' must not set 'original' or 'translation'"
+    elif status == "illegible":
+        if conf not in (None, "") and conf not in CAUSE_OF_DEATH_CONFIDENCES:
+            return (f"Invalid cause_of_death confidence '{conf}' "
+                    f"(expected one of {', '.join(CAUSE_OF_DEATH_CONFIDENCES)})")
+    return None
+
+
 ALLOWED_BUNDLE_KEYS = frozenset({"record", "new_persons", "events", "relationships", "exceptions"})
 
 _BUNDLE_KEY_HINTS = {
@@ -402,6 +435,9 @@ def validate_record_bundle(
     if r_rev not in (None, "") and r_rev not in READING_REVIEW_VALUES:
         errors.append({"severity": "hard", "code": "invalid_reading_review",
                        "message": f"Invalid reading_review '{r_rev}' (expected one of {', '.join(READING_REVIEW_VALUES)})"})
+    cod_err = validate_cause_of_death(rec.get("cause_of_death"))
+    if cod_err:
+        errors.append({"severity": "hard", "code": "invalid_cause_of_death", "message": cod_err})
 
     # A family record's date is when the family told us, and testimony needs no structured event to be kept.
     family = (volumes.get(vol_id) or {}).get("portal") == "family"

@@ -179,6 +179,11 @@ export const en: Dictionary = {
     readingNeedsReviewBadge: 'needs re-reading',
     readingUncertainBadge: 'uncertain reading',
     readingIllegibleBadge: 'illegible parts',
+    causeOfDeathLabel: 'Cause of death',
+    causeIllegible: 'illegible',
+    causeBlank: 'column left blank',
+    causeNoColumn: 'register has no cause column',
+    causeHistoricalNote: 'Historical wording, not a modern diagnosis.',
     readingFilterUncertain: 'Uncertain reading',
   },
   search: {

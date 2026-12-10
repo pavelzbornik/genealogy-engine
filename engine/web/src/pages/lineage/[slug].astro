@@ -5,6 +5,7 @@ import LineTimeline from '../../components/LineTimeline.astro';
 import LineMap from '../../components/LineMap.astro';
 import { getProjectConfig } from '../../lib/db.ts';
 import { getLineagePageData } from '../../lib/lineages.ts';
+import { getLineageHistoricalMaps } from '../../lib/metroTimeline.ts';
 import { listStaticBranchPaths } from '../../lib/views.ts';
 import { generationLabel, getDictionary, getRoutes, kekuleRelation } from '../../i18n/index.ts';
 
@@ -25,6 +26,8 @@ const spouseP = l.spouseSlug ? l.peopleMap[l.spouseSlug] : null;
 const childP = l.childSlug ? l.peopleMap[l.childSlug] : null;
 const statusText = (st: string) => (t.status as Record<string, string>)[st] ?? st;
 const rootRel = rootP ? (rootP.k ? kekuleRelation(rootP.k, t.locale, rootP.sex) : rootP.rel) : '';
+const oldMaps = getLineageHistoricalMaps(l.legacy_k ?? null);
+const oldMapsHeading = t.locale === 'cs' ? 'Dobové mapy' : t.locale === 'fr' ? 'Cartes anciennes' : 'Historical Maps';
 ---
 <Base title={`${t.lineages.linePrefix} ${l.name}`} description={l.desc}>
   <p class="crumbs"><a href={routes.lineages}>{t.nav.lines}</a></p>
@@ -166,6 +169,24 @@ const rootRel = rootP ? (rootP.k ? kekuleRelation(rootP.k, t.locale, rootP.sex) 
       )}
     </>
   ))}
+
+  {oldMaps.length > 0 && (
+    <section class="line-block">
+      <h2>{oldMapsHeading}</h2>
+      <div class="grid2">
+        {oldMaps.map((m) => (
+          <figure id={m.anchor} class="card" style="margin:0;padding:0.75rem">
+            <a href={`/sources/${m.img}.jpg`} target="_blank" rel="noopener">
+              <img src={`/img/${m.img}.jpg`} alt={`${m.place_name}${m.popis ? ` — ${m.popis}` : ''}`} loading="lazy" style="border-radius:6px" />
+            </a>
+            <figcaption class="small muted" style="margin-top:0.4rem">
+              <strong>{m.place_name}</strong>{m.dum ? ` · ${m.dum}` : ''}{m.popis ? ` — ${m.popis}` : ''}
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+    </section>
+  )}
 
   <p class="book-link">
     <a class="btn" href={`${routes.book}#${l.slug}`}>{t.lineages.printBookBtn}</a>
