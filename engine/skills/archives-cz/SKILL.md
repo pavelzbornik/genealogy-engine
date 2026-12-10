@@ -16,6 +16,11 @@ description: "Czech archive research. Use for regional parish registers, civil r
    - Parishes often kept separate books per village with shared parish-wide entry numbering (gaps in entry numbers do not mean missing pages). Marriages normally occurred in the bride's parish/congregation.
    - On MZA Brno (*Acta Publica*), use the browser only (never curl/tile scraping). On SOA Třeboň (`digi.ceskearchivy.cz`), always read zoomed (`45–55%` page, `80–100%` single entry via `/<book>/<scan>/<x>/<y>/<zoom>/0`), pace to ≤1 scan per ~20 s, and treat any browser "Příliš mnoho požadavků" warning as a hard stop (`brake stop digi.ceskearchivy.cz`).
    - When parish registers run out (pre-1650, newcomers, missing parents), check estate records (*Velkostatek* fonds: *soupisy poddaných*, marriage contracts, orphan/probate files), *zemské desky* (for freeholders/estate owners), and `vodnimlyny.cz` (for millers).
+6. **Census, cemeteries, 20th-century victim archives & health checks:**
+   - **West Bohemian censuses (1857–1921):** `portafontium.py census [village] [district]` and `portafontium.py houses <id>` (then `info`/`scan`/`link` on the numeric house id). Note 1857 sheets record birth year only.
+   - **Slovak 1930–1940 census:** Browse Slovakiana (`slovakiana.sk`) census sheets by enumeration district (*sčítací obvod*) for post-1900 Slovak lines.
+   - **Browserless Central-European tools:** `cintoriny.py` (Slovak & selected Czech graves; `01.01.` dates are often year-only placeholders), `brno_encyklopedie.py` (Brno biographies/addresses/graves), `mauthausen.py` (Raum der Namen), `arolsen.py` (Arolsen Archives), and `holocaust.py` (holocaust.cz). `arolsen.py` and `holocaust.py` require interactive user terms consent (`consent` subcommand; agents never accept terms on the user's behalf).
+   - **Adapter health check:** Run `smoke_test.py` (`--list` to inspect) to verify live archive endpoints without downloading scans.
 
 ## Principles
 1. **Polite traffic limits:** At most ONE downloading worker per archive portal at a time. Space page-by-page browsing by ~10 seconds. Stop immediately on HTTP `403`, `429`, `503`, or rate-limit notices.

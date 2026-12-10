@@ -172,8 +172,16 @@ def address(book):
         pass   # archive/fond/book
     else:
         slug = k.split("/")[-1]
+        if slug.isdigit():
+            return slug, f"/iipimage/{slug}"
         return slug, f"/register/{ARCHIVE}/{slug}"
     return k, f"/amtsbuch/{k}"
+
+
+def _house_number(page):
+    """House number on a census house page (highlighted in the house list; missing from title on the first house)."""
+    m = re.search(r"<big>\s*Nr\.\s*([^<]+?)\s*</big>", page) or re.search(r"Nr\.\s*([^<|]+?)\s*(?:\||</title>)", page)
+    return m.group(1).strip() if m else ""
 
 
 @_old_kwargs(kniha="book")
@@ -181,7 +189,7 @@ def book_page(book):
     book, url = address(book)
     cache_dir = os.path.join(_workspace_folder(ENGINE_ROOT or ROOT, "work", "pracovni"), ".cache_pf")
     os.makedirs(cache_dir, exist_ok=True)
-    path = os.path.join(cache_dir, book.replace("/", "_") + ".html")
+    path = os.path.join(cache_dir, ("census_" if book.isdigit() else "") + book.replace("/", "_") + ".html")
     if os.path.exists(path):
         return book, open(path, encoding="utf-8").read()
     page = get(url)
@@ -199,6 +207,16 @@ def info(book):
         lab, val = text(m.group(1)).rstrip(":"), text(m.group(2))
         if val and lab not in fields:
             fields[lab] = val
+    if book.isdigit():
+        m = re.search(r"<title>(.*?)(?:\s*\|[^|<]*)?</title>", page, re.S)
+        if m:
+            fields["Název"] = text(m.group(1))
+            cp = _house_number(page)
+            if cp and "Nr." not in fields["Název"]:
+                fields["Název"] += f", Nr. {cp}"
+        m = re.search(r"Politický okres:.*?</div>", page, re.S)
+        if m:
+            fields["Okres"] = text(m.group(0)).replace(" ,", ",")
     scans = re.findall(r'data-iip-path="([^"]+)"', page)
     # a link belongs to the scan whose thumbnail it wraps (<a href="/iipimage/..."><img data-iip-path="...">), not by order,
     # or another link on the page would shift the pairing and the citation would point to the neighbouring scan
@@ -403,6 +421,109 @@ def _warn_renamed(old, new):
 sys.modules[__name__].__class__ = _CompatModule
 
 
+CENSUS_ARCHIVES = {
+    "amp": "Archiv města Plzně", "soap-ch": "SOkA Cheb", "soap-do": "SOkA Domažlice",
+    "soap-kt": "SOkA Klatovy", "soap-pj": "SOkA Plzeň-jih", "soap-pn": "SOA Plzeň",
+    "soap-ps": "SOkA Plzeň-sever", "soap-ro": "SOkA Rokycany", "soap-tc": "SOkA Tachov",
+}
+
+
+def _fold(s):
+    import unicodedata
+    return unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower().strip()
+
+
+def _census_page(url, name):
+    cache_dir = os.path.join(_workspace_folder(ENGINE_ROOT or ROOT, "work", "pracovni"), ".cache_pf")
+    os.makedirs(cache_dir, exist_ok=True)
+    path = os.path.join(cache_dir, name + ".html")
+    if os.path.exists(path):
+        return open(path, encoding="utf-8").read()
+    page = get(url)
+    if "/census/" in page or "/iipimage/" in page:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(page)
+    return page
+
+
+def census_overview():
+    """[(archive, district, [years])] from /contents/census."""
+    page = _census_page("/contents/census", "census_overview")
+    districts = {}
+    for arch, year, dist in re.findall(r'href="/census/([^/"]+)/(\d{4})/([^"?/]+)', page):
+        districts.setdefault((arch, dist), set()).add(int(year))
+    if not districts:
+        sys.exit("Porta fontium: census overview (/contents/census) did not match expected format.")
+    return [(a, d, sorted(yrs)) for (a, d), yrs in sorted(districts.items())]
+
+
+def census_district(arch, year, district):
+    """Villages/hamlets in one judicial district and year: [(name, house_count, first_house_id, summary_id)]."""
+    page = _census_page(f"/census/{arch}/{year}/{district}", f"census_{arch}_{year}_{district}")
+    out, seen = [], set()
+    for m in re.finditer(
+        r'<a href="/iipimage/(\d+)[^"]*" title="([^"]*)">[^<]*</a>\s*\((\d+) (?:domů|domy|dům)'
+        r'(?:,\s*<a href="/iipimage/(\d+)[^"]*">souhrn)?',
+        page,
+    ):
+        if m.group(1) not in seen:
+            seen.add(m.group(1))
+            out.append((text(m.group(2)), int(m.group(3)), m.group(1), m.group(4) or ""))
+    for name, summary in re.findall(r'(?:<br\s*/?>|<td[^>]*>)\s*([^<>()]+?)\s*\(<a href="/iipimage/(\d+)[^"]*">souhrn<', page):
+        if summary not in seen:
+            seen.add(summary)
+            out.append((text(name), 0, "", summary))
+    return out
+
+
+def _matches_village(name, query):
+    parts = re.split(r"\s+-\s+|\s*[(),]\s*", name)
+    return _fold(query) in [_fold(c) for c in parts if c.strip()]
+
+
+def census_search(village, district=None):
+    overview = census_overview()
+    if district:
+        dk = _fold(district).replace(" ", "-")
+        districts = [x for x in overview if x[1] in (dk, "okres-" + dk) or x[1].endswith("-" + dk)]
+        if not districts:
+            sys.exit(f"Judicial district \"{district}\" not found in census overview.")
+    else:
+        districts = [
+            (arch, dist, years) for arch, dist, years in overview
+            if any(_matches_village(n, village) for n, *_ in census_district(arch, years[-1], dist))
+        ]
+    hits = []
+    for arch, dist, years in districts:
+        for yr in years:
+            for name, houses, first_id, summary_id in census_district(arch, yr, dist):
+                if _matches_village(name, village):
+                    hits.append((yr, name, houses, first_id, summary_id, f"{arch}/{dist}"))
+    if not hits:
+        sys.exit(f"Village \"{village}\" not found in Porta fontium census.")
+    for yr, name, houses, first_id, summary_id, where in sorted(hits):
+        print(yr, "|", name, "|", f"{houses} houses" if houses else "summary only", "|",
+              first_id or "-", "|", f"summary {summary_id}" if summary_id else "-", "|", where)
+    return hits
+
+
+def census_houses(house_id):
+    _, page = book_page(str(house_id))
+    cp = _house_number(page)
+    items = [(cp, str(house_id))] if cp else []
+    items += [(c.strip(), i) for i, c in re.findall(r'<a href="/iipimage/(\d+)[^"]*">\s*Nr\.\s*([^<]+)</a>', page)]
+    if not items:
+        sys.exit(f"Page {house_id} has no census house list.")
+    sort_key = lambda c: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", c[0])]
+    rows = sorted(dict(items).items(), key=sort_key)
+    for num, hid in rows:
+        print(f"čp. {num} | {hid}")
+    other_years = re.findall(r'<a href="/iipimage/(\d+)[^"]*">\s*(\d{4})\s*</a>', page)
+    if other_years:
+        print(f"Same house (čp. {items[0][0]}) in other years:", ", ".join(f"{r} -> {i}" for i, r in other_years))
+    return rows
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if '--engine-root' in a:
@@ -447,5 +568,12 @@ if __name__ == "__main__":
         print(BASE + scan(a[1], a[2])[3])
     elif a[0] == "volume" and len(a) > 1:
         write_volume(a[1], print_only="print" in a[2:] or "vypis" in a[2:])
+    elif a[0] in ("census", "scitani") and len(a) == 1:
+        for arch, dist, years in census_overview():
+            print(arch, "|", dist.replace("okres-", ""), "|", ", ".join(map(str, years)))
+    elif a[0] in ("census", "scitani") and len(a) in (2, 3):
+        census_search(a[1], a[2] if len(a) > 2 else None)
+    elif a[0] in ("houses", "domy") and len(a) > 1 and a[1].isdigit():
+        census_houses(a[1])
     else:
         sys.exit(__doc__)
