@@ -22,12 +22,13 @@ def test_check_env_flags_plain_values_without_leaking_them(tmp_path: Path):
         "GOOD_OP=op://Genealogy/Archive/password\n"
         'QUOTED_OP="op://Genealogy/Archive/username"\n'
         f"BAD_PLAIN={secret}\n"
-        "export ALSO_BAD=plaintext\n",
+        "export ALSO_BAD=plaintext\n"
+        "op://PrivateVault/SecretItem/field=bad\n",
         encoding="utf-8",
     )
     bad = credentials.check_env(env_file)
-    assert bad == ["BAD_PLAIN", "ALSO_BAD"]
-    assert all(secret not in item for item in bad)
+    assert bad == ["BAD_PLAIN", "ALSO_BAD", "line 7 (invalid key)"]
+    assert all(secret not in item and "PrivateVault" not in item and "SecretItem" not in item for item in bad)
 
 
 def test_check_env_passes_when_only_op_or_empty(tmp_path: Path):

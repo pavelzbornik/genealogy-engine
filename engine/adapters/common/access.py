@@ -83,11 +83,21 @@ def _read_state_budget(st: Dict[str, Any], t: float) -> Tuple[float, List[float]
     return last_end, items, busy
 
 
-def _write_budget(st: Dict[str, Any], src: sources.Source, items: List[float], last_batch_end: float) -> None:
+def _write_budget(
+    st: Dict[str, Any],
+    src: sources.Source,
+    items: List[float],
+    last_batch_end: float,
+    busy_until: Optional[float] = None,
+) -> None:
     st["browser_items"] = list(items)
     st["browser_views"] = list(items)
     st["last_batch_end"] = last_batch_end
     st["browser_last_batch"] = last_batch_end
+    if busy_until is not None:
+        st["browser_busy_until"] = busy_until
+        if src.name == "familysearch":
+            st["fsfilm_next_batch"] = busy_until
     if src.name == "ad38":
         st["arko_views"] = list(items)
         st["arko_last_batch"] = last_batch_end
@@ -102,18 +112,30 @@ def _check_stopped(group_name: str, st: Dict[str, Any], t: float) -> None:
         raise brake.Stopped(brake.EXIT_CODE)
 
 
-def _other_folders_budget(group_name: str, t: float) -> Tuple[float, List[float], float]:
+def _other_folders_budget(
+    group_name: str,
+    t: float,
+    batch_pause: float = 0.0,
+) -> Tuple[float, List[float], float, bool, List[Dict[str, Any]]]:
     last_end = 0.0
     items: List[float] = []
     busy = 0.0
+    other_has_granted = False
+    other_queue: List[Dict[str, Any]] = []
     state_file = brake._state_file(group_name)
     for folder in brake._other_state_dirs():
         other = brake._load(os.path.join(folder, state_file))
         o_last, o_items, o_busy = _read_state_budget(other, t)
-        last_end = max(last_end, o_last)
+        o_queue, o_hk_last = _housekeep(other, t)
+        last_end = max(last_end, o_last, o_hk_last)
         items.extend(o_items)
         busy = max(busy, o_busy)
-    return last_end, items, busy
+        for entry in o_queue:
+            if entry.get("granted") is not None:
+                other_has_granted = True
+                busy = max(busy, float(entry.get("expires", 0.0)) + batch_pause)
+            other_queue.append(entry)
+    return last_end, items, busy, other_has_granted, other_queue
 
 
 def _housekeep(st: Dict[str, Any], t: float) -> Tuple[List[Dict[str, Any]], float]:
@@ -183,7 +205,9 @@ def _take_once(
         _check_stopped(group_name, st, t)
         queue, last_end = _housekeep(st, t)
         _, own_items, own_busy = _read_state_budget(st, t)
-        other_last, other_items, other_busy = _other_folders_budget(group_name, t)
+        other_last, other_items, other_busy, other_has_granted, _ = _other_folders_budget(
+            group_name, t, policy.batch_pause
+        )
         eff_last = max(last_end, other_last)
         eff_busy = max(own_busy, other_busy)
         all_items = sorted(own_items + other_items)
@@ -230,7 +254,7 @@ def _take_once(
             )
 
         # Can the head of the queue be granted right now?
-        has_granted = any(e.get("granted") is not None for e in queue)
+        has_granted = other_has_granted or any(e.get("granted") is not None for e in queue)
         if (
             not has_granted
             and queue
@@ -245,7 +269,7 @@ def _take_once(
             entry["next_item"] = 0.0
             own_items = own_items + [t] * int(entry["count"])
             st["queue"] = queue
-            _write_budget(st, src, own_items, last_end)
+            _write_budget(st, src, own_items, last_end, busy_until=float(entry["expires"]))
             brake._save(path, st)
             return Grant(
                 ticket=entry["ticket"],
@@ -426,6 +450,7 @@ def done(ticket: str, used: Optional[int] = None, *, now: Optional[float] = None
             brake._save(path, st)
             raise TicketError(f"Unknown or expired ticket: {ticket}")
         entry = queue.pop(idx)
+        busy_reset: Optional[float] = None
         if entry.get("granted") is not None:
             count = int(entry["count"])
             actual = count if used is None else int(used)
@@ -433,8 +458,9 @@ def done(ticket: str, used: Optional[int] = None, *, now: Optional[float] = None
                 raise ValueError(f"used must be between 0 and {count}")
             own_items = _return_unused(own_items, float(entry["granted"]), count - actual)
             last_end = max(last_end, t)
+            busy_reset = t
         st["queue"] = queue
-        _write_budget(st, src, own_items, last_end)
+        _write_budget(st, src, own_items, last_end, busy_until=busy_reset)
         brake._save(path, st)
 
 
@@ -471,7 +497,8 @@ def status(source: Optional[str] = None, *, now: Optional[float] = None) -> List
         stopped = st if float(st.get("stop", 0.0)) > t else brake._stop_elsewhere(group_name, t)
         queue, last_end = _housekeep(st, t)
         _, own_items, _ = _read_state_budget(st, t)
-        other_last, other_items, _ = _other_folders_budget(group_name, t)
+        batch_pause = src.browser.batch_pause if src.browser is not None else 0.0
+        other_last, other_items, _, _, other_queue = _other_folders_budget(group_name, t, batch_pause)
         last_end = max(last_end, other_last)
         total_items = len(own_items) + len(other_items)
         q_view = [
@@ -483,7 +510,7 @@ def status(source: Optional[str] = None, *, now: Optional[float] = None) -> List
                 "expires_at": e.get("expires"),
                 "used": int(e.get("used", 0)),
             }
-            for e in queue
+            for e in (queue + other_queue)
         ]
         out.append({
             "source": src.name,

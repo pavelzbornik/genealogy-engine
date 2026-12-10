@@ -413,3 +413,16 @@ def test_fr_arko_cli_ticket_flow(tmp_path: Path, monkeypatch, capsys):
     capsys.readouterr()
     assert main(["fr", "arko", "js", url, "--views", "5", "--prefix", "b4"]) == 3
 
+
+def test_arko_reserve_batch_default_clock_wait_raises_value_error(tmp_path: Path, monkeypatch):
+    import pytest
+    from engine.adapters.common import brake
+    from engine.adapters.fr import arko
+
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(brake, "_other_state_dirs", lambda: [])
+    host = "archivesenligne1.archives-isere.fr"
+    arko.reserve_batch(host, 5)
+    with pytest.raises(ValueError, match="pause"):
+        arko.reserve_batch(host, 5)
+

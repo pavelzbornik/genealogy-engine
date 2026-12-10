@@ -7,10 +7,13 @@ This module never runs `op` itself and never includes secret values in errors or
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import List, Union
 
 from . import sources
+
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class CredentialError(ValueError):
@@ -55,7 +58,7 @@ def check_env(path: Union[str, Path]) -> List[str]:
     """
     bad: List[str] = []
     text = Path(path).read_text(encoding="utf-8")
-    for raw_line in text.splitlines():
+    for lineno, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
@@ -65,7 +68,8 @@ def check_env(path: Union[str, Path]) -> List[str]:
             continue
         key, raw_val = line.split("=", 1)
         key = key.strip()
-        if not key:
+        if not _ENV_KEY_RE.fullmatch(key):
+            bad.append(f"line {lineno} (invalid key)")
             continue
         val = _strip_quotes(raw_val.strip()).strip()
         if val == "" or _is_op_reference(val):

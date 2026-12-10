@@ -240,3 +240,46 @@ def test_take_wait_polls_until_granted(isolated_brake):
     res = access.take("ad38", count=5, owner="b", wait=30, now=clock[0], sleep=fake_sleep)
     assert isinstance(res, access.Grant)
     assert slept == [5.0, 5.0]
+
+
+def test_legacy_book_views_cannot_overlap_granted_ticket(isolated_brake):
+    from engine.adapters.common import access, brake
+
+    t = 1_000_000.0
+    g = access.take("familysearch", count=10, owner="fs-reader", now=t)
+    assert isinstance(g, access.Grant)
+
+    # Legacy brake.book_views must be refused while ticket lease is active
+    with pytest.raises(brake.BookingRefused, match="pause"):
+        brake.book_views("familysearch.org", 10, now=t + 10)
+
+    # After done() + 120s pause, legacy booking is allowed again
+    access.done(g.ticket, now=t + 60)
+    with pytest.raises(brake.BookingRefused, match="pause"):
+        brake.book_views("familysearch.org", 10, now=t + 100)
+    brake.book_views("familysearch.org", 10, now=t + 180)
+
+
+def test_granted_ticket_in_other_state_folder_blocks_overlap_and_appears_in_status(tmp_path, monkeypatch):
+    from engine.adapters.common import access, brake
+
+    own, other = tmp_path / "own", tmp_path / "other"
+    own.mkdir(), other.mkdir()
+    now = 1_000_000.0
+
+    # Folder 'other' holds a granted AD38 ticket
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(other))
+    monkeypatch.setattr(brake, "_other_state_dirs", lambda: [str(own)])
+    g_other = access.take("ad38", count=10, owner="other-thread", now=now)
+    assert isinstance(g_other, access.Grant)
+
+    # Folder 'own' must wait rather than grant an overlapping ticket
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(own))
+    monkeypatch.setattr(brake, "_other_state_dirs", lambda: [str(other)])
+    w_own = access.take("ad38", count=10, owner="own-thread", now=now + 10)
+    assert isinstance(w_own, access.Waiting)
+
+    # Status from 'own' includes both tickets
+    st = access.status("ad38", now=now + 10)[0]
+    tickets = {e["ticket"] for e in st["queue"]}
+    assert g_other.ticket in tickets and w_own.ticket in tickets
