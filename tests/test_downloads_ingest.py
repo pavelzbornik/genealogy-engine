@@ -120,3 +120,33 @@ def test_cli_downloads_list_and_ingest(tmp_path, capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload["count"] == 1
     assert dest.read_bytes() == b"scan-data"
+
+
+def test_ingest_overwrite_rejects_duplicate_basenames_in_same_batch(tmp_path):
+    dl_dir = tmp_path / "downloads"
+    now = time.time()
+    s1 = _touch(dl_dir / "session-a" / "scan.jpg", b"\xff\xd8\xff\xe0one", now - 20)
+    s2 = _touch(dl_dir / "session-b" / "scan.jpg", b"\xff\xd8\xff\xe0two", now - 10)
+    dest_dir = tmp_path / "work" / "out"
+
+    with pytest.raises(ValueError, match="same destination"):
+        ingest_downloads(dest_dir, downloads_dir=dl_dir, count=2, move=True, overwrite=True)
+    assert s1.exists() and s2.exists()
+    assert not dest_dir.exists()
+
+
+def test_list_and_ingest_sniffs_extensionless_browser_scans(tmp_path):
+    dl_dir = tmp_path / "downloads"
+    now = time.time()
+    _touch(dl_dir / "tab1" / "9f2a7c8b-opaque-uuid", b"\xff\xd8\xff\xe0jpeg-scan", now - 10)
+    _touch(dl_dir / "tab1" / "plain-text-uuid", b"not an image at all", now - 5)
+
+    items = list_downloads(dl_dir)
+    assert len(items) == 1
+    assert items[0]["name"] == "9f2a7c8b-opaque-uuid"
+    assert items[0]["ext"] == ".jpg"
+
+    dest_dir = tmp_path / "work" / "trebon"
+    res = ingest_downloads(dest_dir, downloads_dir=dl_dir, count=1, prefix="sn")
+    assert [Path(x["dest"]).name for x in res["ingested"]] == ["sn-01.jpg"]
+    assert (dest_dir / "sn-01.jpg").read_bytes() == b"\xff\xd8\xff\xe0jpeg-scan"

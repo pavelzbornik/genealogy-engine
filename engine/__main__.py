@@ -998,8 +998,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     elif isinstance(raw_batch, list):
                         pairs = []
                         for item in raw_batch:
-                            if isinstance(item, dict) and "id" in item:
-                                pairs.append((item["id"], item.get("fs_id")))
+                            if isinstance(item, dict) and "id" in item and "fs_id" in item:
+                                pairs.append((item["id"], item["fs_id"]))
                             elif isinstance(item, (list, tuple)) and len(item) == 2:
                                 pairs.append((item[0], item[1]))
                             else:

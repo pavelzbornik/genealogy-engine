@@ -244,3 +244,11 @@ def test_bulk_person_fs_id_pairs_and_batch_syncs_once(tmp_path, monkeypatch, cap
     with pytest.raises(ValueError, match="Duplicate FamilySearch ID"):
         edits.set_fs_ids(store.root, [("P1", "WXYZ-999"), ("P2", "WXYZ-999")])
     assert "familysearch" not in read_json(store.person_shard_path("P1"))["P1"]["external_ids"]
+
+    # Rejects malformed --batch object missing explicit fs_id key (must not silently clear)
+    bad_batch = tmp_path / "bad_batch.json"
+    bad_batch.write_text(json.dumps([{"id": "P2", "familysearch": "WXYZ-999"}]), encoding="utf-8")
+    rc_bad = cli.main(["--root", store.root, "person", "fs-id", "--batch", str(bad_batch)])
+    assert rc_bad == 2
+    assert "fs_id" in capsys.readouterr().err
+    assert read_json(store.person_shard_path("P2"))["P2"]["external_ids"]["familysearch"] == "EFGH-456"

@@ -34,6 +34,28 @@ def _is_incomplete(path: Path) -> bool:
     )
 
 
+def _sniff_scan_ext(path: Path) -> str:
+    """Infer a scan extension from file magic bytes for extensionless browser downloads."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(12)
+    except OSError:
+        return ""
+    if head.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if head.startswith((b"II*\x00", b"MM\x00*")):
+        return ".tif"
+    if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return ".webp"
+    if head.startswith(b"\x00\x00\x00\x0cjP  "):
+        return ".jp2"
+    if head.startswith(b"%PDF-"):
+        return ".pdf"
+    return ""
+
+
 def list_downloads(
     downloads_dir: Optional[Union[str, Path]] = None,
     *,
@@ -59,7 +81,7 @@ def list_downloads(
             p = Path(dirpath) / fname
             if _is_incomplete(p):
                 continue
-            ext = p.suffix.lower()
+            ext = p.suffix.lower() or _sniff_scan_ext(p)
             if not all_files and ext not in SCAN_EXTENSIONS:
                 continue
             if pattern:
@@ -177,6 +199,11 @@ def ingest_downloads(
             raw_target = dest_path / src.name
             target = raw_target if overwrite else _dedupe_path(raw_target, claimed)
 
+        if str(target) in claimed:
+            raise ValueError(
+                f"Multiple selected downloads map to the same destination: {target} "
+                "(use --prefix to disambiguate)"
+            )
         claimed.add(str(target))
         plan.append({
             "src": str(src),
