@@ -6,6 +6,7 @@ and 3-tier ontology validation (hard blocks accepted, soft requires exception, i
 from __future__ import annotations
 
 import datetime
+import difflib
 import glob
 import json
 import os
@@ -34,6 +35,59 @@ from .storage import (
 PROTECTED_RECORD_FIELDS = ("title", "summary", "transcription", "url", "scan")
 READING_CONFIDENCE_VALUES = ("clear", "uncertain", "illegible")
 READING_REVIEW_VALUES = ("none", "needs_review", "council", "reviewed")
+ALLOWED_BUNDLE_KEYS = frozenset({"record", "new_persons", "events", "relationships", "exceptions"})
+
+_BUNDLE_KEY_HINTS = {
+    "persons": "new_persons",
+    "people": "new_persons",
+    "person": "new_persons",
+    "event": "events",
+    "relationship": "relationships",
+    "rels": "relationships",
+    "exception": "exceptions",
+}
+_EVENT_KIND_HINTS = {
+    "christening": "baptism",
+    "krest": "baptism",
+    "narod": "birth",
+    "narozeni": "birth",
+    "wedding": "marriage",
+    "snatek": "marriage",
+    "svatba": "marriage",
+    "funeral": "burial",
+    "pohreb": "burial",
+    "umrti": "death",
+    "scitani": "census",
+}
+_ROLE_HINTS = {
+    "child": "principal",
+    "infant": "principal",
+    "baby": "principal",
+    "subject": "principal",
+    "deceased": "principal",
+    "person": "principal",
+    "husband": "groom",
+    "wife": "bride",
+    "godfather": "godparent",
+    "godmother": "godparent",
+    "sponsor": "godparent",
+    "priest": "officiant",
+    "minister": "officiant",
+    "clergyman": "officiant",
+}
+
+
+def _suggest_value(value: Any, allowed: Iterable[str], aliases: Dict[str, str]) -> Optional[str]:
+    allowed_list = list(allowed)
+    allowed_set = set(allowed_list)
+    if not isinstance(value, str) or not value:
+        return None
+    norm = fold_ascii(value).strip().lower()
+    alias = aliases.get(norm)
+    if alias and alias in allowed_set:
+        return alias
+    matches = difflib.get_close_matches(norm, allowed_list, n=1, cutoff=0.6)
+    return matches[0] if matches else None
 
 
 def _has_text(value: Any) -> bool:
@@ -105,7 +159,9 @@ def _principal_birth_years(events: List[Dict[str, Any]]) -> Dict[str, Optional[i
 
 def _record_text(rec: Dict[str, Any]) -> str:
     """Summary, original text and translation: French acts often have only `orig`."""
-    tr = rec.get("transcription") or {}
+    tr = _normalize_transcription(rec.get("transcription"))
+    if not isinstance(tr, dict):
+        tr = {}
     return f"{rec.get('summary') or ''}\n{tr.get('orig') or ''}\n{tr.get('translation') or ''}"
 
 
@@ -139,7 +195,9 @@ def extraction_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], ont: Ontolo
     events = bundle.get("events") or []
     if rec.get("extraction_state", "complete") != "complete" or not any(e.get("kind") in ACT_KINDS for e in events):
         return []
-    tr = rec.get("transcription") or {}
+    tr = _normalize_transcription(rec.get("transcription"))
+    if not isinstance(tr, dict):
+        tr = {}
     text = f"{tr.get('orig') or ''}\n{tr.get('translation') or ''}"
     roles = {p.get("role") for e in events for p in e.get("participants") or []}
     return [f"Record {rec.get('id')} text names a {role} ('{word}'), but no event in the bundle has a {role} "
@@ -157,7 +215,9 @@ def coverage_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], ont: Ontology
     events = bundle.get("events") or []
     if rec.get("extraction_state", "complete") != "complete" or not any(e.get("kind") in ACT_KINDS for e in events):
         return []
-    tr = rec.get("transcription") or {}
+    tr = _normalize_transcription(rec.get("transcription"))
+    if not isinstance(tr, dict):
+        tr = {}
     participants, details = participants_from_bundle(bundle, person)
     dismissed = {_exception_key(ex) for ex in exceptions}
     rid = str(rec.get("id"))
@@ -211,7 +271,9 @@ def _normalize_person_names(np: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _normalize_transcription(tr: Any) -> Any:
-    """Normalize legacy `lang` alias to canonical `orig_lang` and drop stray `lang`."""
+    """Normalize string transcription to `{"orig": ...}` and legacy `lang` alias to `orig_lang`."""
+    if isinstance(tr, str):
+        return {"orig": tr}
     if not isinstance(tr, dict):
         return tr
     out = dict(tr)
@@ -244,7 +306,9 @@ def _detect_unresolved_address(bundle: Dict[str, Any], ont: Ontology, places: Di
         return []
     # Quote the mention with the words after it ("hameau de Ruche", "čp. 81"), up to punctuation.
     rec = bundle.get("record") or {}
-    tr = rec.get("transcription") or {}
+    tr = _normalize_transcription(rec.get("transcription"))
+    if not isinstance(tr, dict):
+        tr = {}
     mention = address_mention(f"{rec.get('summary') or ''}\n{tr.get('translation') or ''}", ont, tr.get("orig") or "")
     if not mention:
         return []
@@ -265,6 +329,21 @@ def validate_record_bundle(
     ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
     errors: List[Dict[str, Any]] = []
 
+    if not isinstance(bundle, dict):
+        errors.append({"severity": "hard", "code": "invalid_bundle",
+                       "message": f"Bundle must be a JSON object (got {type(bundle).__name__})."})
+        raise ValidationError(errors)
+
+    allowed_keys_sorted = sorted(ALLOWED_BUNDLE_KEYS)
+    for key in sorted(set(bundle.keys()) - ALLOWED_BUNDLE_KEYS):
+        hint = _suggest_value(key, allowed_keys_sorted, _BUNDLE_KEY_HINTS)
+        hint_txt = f" (did you mean '{hint}'?)" if hint else ""
+        errors.append({
+            "severity": "hard",
+            "code": "unknown_bundle_key",
+            "message": f"Unknown top-level bundle key '{key}'{hint_txt}. Allowed keys: {', '.join(allowed_keys_sorted)}.",
+        })
+
     rec = bundle.get("record")
     if not isinstance(rec, dict) or not rec.get("id"):
         errors.append({"severity": "hard", "code": "missing_record",
@@ -273,7 +352,15 @@ def validate_record_bundle(
                                   "`person correct-event <person_id> <event_id> changes.json` instead."})
         raise ValidationError(errors)
     if "transcription" in rec:
-        rec = dict(rec, transcription=_normalize_transcription(rec.get("transcription")))
+        raw_tr = rec.get("transcription")
+        if raw_tr is not None and not isinstance(raw_tr, (dict, str)):
+            errors.append({
+                "severity": "hard",
+                "code": "invalid_transcription",
+                "message": f"Record transcription must be an object or string (got {type(raw_tr).__name__})",
+            })
+        else:
+            rec = dict(rec, transcription=_normalize_transcription(raw_tr))
 
     rec_id = rec["id"]
     vol_id = rec.get("volume_id")
@@ -337,6 +424,10 @@ def validate_record_bundle(
         existing_slugs: Set[str] = {row[0] for row in con.execute("SELECT slug FROM persons WHERE slug IS NOT NULL")}
         # Merged-away ids and slugs still open a person on the web, so a new slug can't take them.
         existing_slugs |= {row[0] for row in con.execute("SELECT legacy_id FROM person_legacy_ids")}
+        existing_fs_ids: Dict[str, str] = {
+            row["familysearch_id"]: row["id"]
+            for row in con.execute("SELECT id, familysearch_id FROM persons WHERE familysearch_id IS NOT NULL")
+        }
         existing_events: Set[str] = {row[0] for row in con.execute("SELECT id FROM events")}
         existing_rels: Set[str] = {row[0] for row in con.execute("SELECT id FROM relationships")}
     finally:
@@ -370,6 +461,41 @@ def validate_record_bundle(
         if msg:
             code = "duplicate_slug" if "already used" in msg else "invalid_slug"
             errors.append({"severity": "hard", "code": code, "message": msg})
+    seen_new_fs: Dict[str, str] = {}
+    for pid, np in new_persons.items():
+        ext = np.get("external_ids")
+        if ext is None:
+            continue
+        if not isinstance(ext, dict):
+            errors.append({
+                "severity": "hard",
+                "code": "invalid_external_ids",
+                "message": f"Person {pid} external_ids must be an object (got {type(ext).__name__})",
+            })
+            continue
+        fs_id = ext.get("familysearch")
+        if fs_id is None:
+            continue
+        if not isinstance(fs_id, str) or not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{2,4}", fs_id):
+            errors.append({
+                "severity": "hard",
+                "code": "invalid_fs_id",
+                "message": f"Person {pid} has invalid FamilySearch ID '{fs_id}' (expected format like XXXX-XXX or XXXX-XXXX)",
+            })
+        elif fs_id in existing_fs_ids:
+            errors.append({
+                "severity": "hard",
+                "code": "duplicate_fs_id",
+                "message": f"Person {pid} FamilySearch ID '{fs_id}' is already used by {existing_fs_ids[fs_id]}",
+            })
+        elif fs_id in seen_new_fs:
+            errors.append({
+                "severity": "hard",
+                "code": "duplicate_fs_id",
+                "message": f"Duplicate FamilySearch ID '{fs_id}' in new_persons ({seen_new_fs[fs_id]}, {pid})",
+            })
+        else:
+            seen_new_fs[fs_id] = pid
 
     known_persons = set(existing_persons.keys()) | set(new_persons.keys())
 
@@ -398,7 +524,14 @@ def validate_record_bundle(
             if err:
                 errors.append(err)
         if ekind not in ont.event_kinds:
-            errors.append({"severity": "hard", "code": "unknown_event_kind", "message": f"Unknown event kind '{ekind}'"})
+            allowed_kinds = sorted(ont.event_kinds)
+            hint = _suggest_value(ekind, allowed_kinds, _EVENT_KIND_HINTS)
+            hint_txt = f" (did you mean '{hint}'?)" if hint else ""
+            errors.append({
+                "severity": "hard",
+                "code": "unknown_event_kind",
+                "message": f"Unknown event kind '{ekind}'{hint_txt}. Allowed kinds: {', '.join(allowed_kinds)}.",
+            })
             continue
 
         ev_spec = ont.event_kinds[ekind]
@@ -414,9 +547,16 @@ def validate_record_bundle(
             if pid not in known_persons:
                 errors.append({"severity": "hard", "code": "unknown_person",
                                "message": f"Event '{eid}' references unknown person_id '{pid}'"})
-            if role not in ev_spec.get("allowed_roles", []):
-                errors.append({"severity": "hard", "code": "invalid_role",
-                               "message": f"Role '{role}' is not allowed on event kind '{ekind}'"})
+            allowed_roles = list(ev_spec.get("allowed_roles", []))
+            if role not in allowed_roles:
+                hint = _suggest_value(role, allowed_roles, _ROLE_HINTS)
+                hint_txt = f" (did you mean '{hint}'?)" if hint else ""
+                errors.append({
+                    "severity": "hard",
+                    "code": "invalid_role",
+                    "message": f"Role '{role}' is not allowed on event kind '{ekind}'{hint_txt}. "
+                               f"Allowed roles: {', '.join(allowed_roles)}.",
+                })
             roles_present[role] = roles_present.get(role, 0) + 1
 
         for req_role in ev_spec.get("required_roles", []):
@@ -511,11 +651,13 @@ def validate_record_bundle(
                 for pid, raw_np in new_persons.items():
                     np = _normalize_person_names(raw_np)
                     fn = np.get("full_name") or f"{np.get('given_name', '')} {np.get('surname', '')}".strip()
+                    ext = np.get("external_ids") if isinstance(np.get("external_ids"), dict) else {}
                     con.execute(
-                        """INSERT INTO persons(id, slug, given_name, surname, full_name, sex, source_file)
-                           VALUES (?,?,?,?,?,?,?)""",
+                        """INSERT INTO persons(
+                            id, slug, given_name, surname, full_name, sex, familysearch_id, external_ids_json, source_file
+                        ) VALUES (?,?,?,?,?,?,?,?,?)""",
                         (pid, np.get("slug"), np.get("given_name", ""), np.get("surname", ""), fn,
-                         np.get("sex", "U"), "__bundle__"),
+                         np.get("sex", "U"), ext.get("familysearch"), json.dumps(ext, ensure_ascii=False), "__bundle__"),
                     )
                 for ex in bundle.get("exceptions") or []:
                     con.execute(

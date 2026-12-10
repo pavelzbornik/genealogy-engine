@@ -13,7 +13,7 @@ from .core.coverage import build_coverage, diff_coverage, filter_coverage_queue,
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (add_event_evidence, add_event_participant, add_name_variant, correct_person_event,
                          link_person_record, remove_event_evidence, remove_record, remove_volume, set_boxes, set_fs_id,
-                         set_person_note, set_person_sex, unlink_person_record, upsert_registry)
+                         set_fs_ids, set_person_note, set_person_sex, unlink_person_record, upsert_registry)
 from .core.merge import merge_person, rename_person
 from .core.research import add_item, write_event, status as research_status
 from .core.export_gedcom import export_gedcom
@@ -232,11 +232,18 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_media.add_argument("crop", nargs="?", default=None, help="Optional normalized crop x0,y0,x1,y1 in 0..1")
     p_media.add_argument("--contrast", "--kontrast", dest="contrast", action="store_true", help="Enhance contrast on faded scans")
 
-    p_person = sub.add_parser("person", help="Edit an existing person")
+    p_person = sub.add_parser("person", help="Inspect or edit an existing person")
     person_sub = p_person.add_subparsers(dest="person_cmd", required=True)
-    p_person_fs = person_sub.add_parser("fs-id")
-    p_person_fs.add_argument("id")
-    p_person_fs.add_argument("fs_id", nargs="?", help="Omit to clear")
+    p_person_show = person_sub.add_parser("show", help="Look up a person by ID, slug, FamilySearch ID, Kekulé or name")
+    p_person_show.add_argument("query", help="Person ID, slug, FamilySearch ID, Kekulé number or name substring")
+    p_person_show.add_argument("--json", dest="as_json", action="store_true")
+    p_person_show.add_argument("--no-sync", action="store_true")
+    p_person_fs = person_sub.add_parser(
+        "fs-id",
+        help="Set or clear FamilySearch ID for one person (<id> [fs_id]) or many (<id>=<fs_id> ... or --batch file.json)",
+    )
+    p_person_fs.add_argument("items", nargs="*", help="<id> [fs_id] or one or more <id>=<fs_id> pairs (empty value clears)")
+    p_person_fs.add_argument("--batch", default=None, help="JSON file (or - for stdin) mapping person_id -> fs_id (or null)")
     p_person_link = person_sub.add_parser("link-record")
     p_person_link.add_argument("id")
     p_person_link.add_argument("record_id")
@@ -368,6 +375,29 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_brake = sub.add_parser("brake", help="Shared archive request brake: status, book browser views, stop or unblock a site")
     p_brake.add_argument("brake_args", nargs=argparse.REMAINDER,
                          help="status | book <site|url> <views> | stop <site|url> [reason] | unblock [site]")
+
+    p_dl = sub.add_parser("downloads", help="Inspect and ingest browser-downloaded archive scans")
+    dl_sub = p_dl.add_subparsers(dest="dl_cmd", required=True)
+    p_dl_list = dl_sub.add_parser("list", help="List recent completed scan downloads (newest first)")
+    p_dl_list.add_argument("--dir", dest="downloads_dir", default=None,
+                           help="Downloads directory (default: $GENEALOGY_DOWNLOADS_DIR, T3 browser downloads, or ~/Downloads)")
+    p_dl_list.add_argument("--pattern", default=None, help="Filename glob filter (e.g. '*.jpg')")
+    p_dl_list.add_argument("--since", type=float, default=None, help="Only files modified within the last N seconds")
+    p_dl_list.add_argument("-n", "--limit", type=int, default=20, help="Max files to list (default 20)")
+    p_dl_list.add_argument("--all-files", action="store_true", help="Include non-image/PDF files")
+    p_dl_list.add_argument("--json", dest="as_json", action="store_true")
+    p_dl_ing = dl_sub.add_parser("ingest", help="Copy or move recent downloaded scans into a target file or folder")
+    p_dl_ing.add_argument("dest", help="Target file path (single scan) or folder")
+    p_dl_ing.add_argument("--dir", dest="downloads_dir", default=None,
+                          help="Downloads directory (default: $GENEALOGY_DOWNLOADS_DIR, T3 browser downloads, or ~/Downloads)")
+    p_dl_ing.add_argument("--count", type=int, default=None, help="Number of most recent matching files to ingest")
+    p_dl_ing.add_argument("--pattern", default=None, help="Filename glob filter")
+    p_dl_ing.add_argument("--since", type=float, default=None, help="Only files modified within the last N seconds")
+    p_dl_ing.add_argument("--prefix", default=None, help="Rename ingested files as <prefix>-01.<ext>, <prefix>-02.<ext>, ...")
+    p_dl_ing.add_argument("--all-files", action="store_true", help="Include non-image/PDF files")
+    p_dl_ing.add_argument("--move", action="store_true", help="Move files instead of copying")
+    p_dl_ing.add_argument("--overwrite", action="store_true", help="Overwrite existing destination files")
+    p_dl_ing.add_argument("--dry-run", action="store_true", help="Show what would be ingested without writing")
 
     # fs-local bridge
     p_fs = sub.add_parser("fs-local", help="FamilySearch canonical local view and duplicate FS ID check")
@@ -938,9 +968,59 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "person":
+        if args.person_cmd == "show":
+            try:
+                if not args.no_sync:
+                    sync_db(root, db_path=db_path)
+                con = connect_db(db_path, read_only=True)
+                try:
+                    result = reports.person_summary(con, args.query)
+                finally:
+                    con.close()
+                locale = CanonicalStore(root).load_project().get("locale") or "cs"
+                print(
+                    json.dumps(result, ensure_ascii=False, indent=2)
+                    if args.as_json
+                    else reports.format_report(result, locale=locale)
+                )
+                return 0
+            except (sqlite3.Error, ValueError, OSError) as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
         try:
             if args.person_cmd == "fs-id":
-                res = set_fs_id(root, args.id, args.fs_id, db_path=db_path)
+                if args.batch is not None:
+                    if args.items:
+                        raise ValueError("Pass either --batch or positional arguments, not both")
+                    raw_batch = json.load(sys.stdin) if args.batch == "-" else read_json(args.batch)
+                    if isinstance(raw_batch, dict):
+                        pairs = list(raw_batch.items())
+                    elif isinstance(raw_batch, list):
+                        pairs = []
+                        for item in raw_batch:
+                            if isinstance(item, dict) and "id" in item:
+                                pairs.append((item["id"], item.get("fs_id")))
+                            elif isinstance(item, (list, tuple)) and len(item) == 2:
+                                pairs.append((item[0], item[1]))
+                            else:
+                                raise ValueError("Each --batch list item must be {id, fs_id} or [id, fs_id]")
+                    else:
+                        raise ValueError("--batch JSON must be an object {person_id: fs_id} or a list of pairs")
+                    res = set_fs_ids(root, pairs, db_path=db_path)
+                elif any("=" in tok for tok in args.items):
+                    if not all("=" in tok for tok in args.items):
+                        raise ValueError("Cannot mix <id>=<fs_id> pairs with bare positional arguments")
+                    pairs = []
+                    for tok in args.items:
+                        pid, _, fid = tok.partition("=")
+                        if not pid:
+                            raise ValueError(f"Missing person_id in '{tok}'")
+                        pairs.append((pid, fid or None))
+                    res = set_fs_ids(root, pairs, db_path=db_path)
+                elif len(args.items) in (1, 2):
+                    res = set_fs_id(root, args.items[0], args.items[1] if len(args.items) == 2 else None, db_path=db_path)
+                else:
+                    raise ValueError("Expected `<id> [fs_id]`, one or more `<id>=<fs_id>` pairs, or `--batch <file.json>`")
             elif args.person_cmd == "link-record":
                 res = link_person_record(root, args.id, args.record_id, db_path=db_path)
             elif args.person_cmd == "unlink-record":
@@ -1133,6 +1213,37 @@ def _main(argv: Optional[List[str]] = None) -> int:
         except DeployError as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return 1
+
+    if args.cmd == "downloads":
+        from .adapters.common.downloads import format_downloads_list, ingest_downloads, list_downloads
+        try:
+            if args.dl_cmd == "list":
+                items = list_downloads(
+                    args.downloads_dir,
+                    pattern=args.pattern,
+                    since_seconds=args.since,
+                    limit=args.limit,
+                    all_files=args.all_files,
+                )
+                print(json.dumps(items, ensure_ascii=False, indent=2) if args.as_json else format_downloads_list(items))
+            else:
+                res = ingest_downloads(
+                    args.dest,
+                    downloads_dir=args.downloads_dir,
+                    count=args.count,
+                    pattern=args.pattern,
+                    since_seconds=args.since,
+                    prefix=args.prefix,
+                    all_files=args.all_files,
+                    move=args.move,
+                    overwrite=args.overwrite,
+                    dry_run=args.dry_run,
+                )
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        return 0
 
     if args.cmd == "fs-local":
         sync_db(root, db_path=db_path)

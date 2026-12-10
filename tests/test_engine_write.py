@@ -203,3 +203,44 @@ def test_registry_reports_sync_failure_after_write(tmp_path, monkeypatch):
     result = edits.upsert_registry(store.root, "places", "p", {"name": "Horní Lhota"})
     assert "database locked" in result["sync_error"]
     assert read_json(store.places_path())["p"]["name"] == "Horní Lhota"
+
+
+def test_bulk_person_fs_id_pairs_and_batch_syncs_once(tmp_path, monkeypatch, capsys):
+    store = _store(tmp_path)
+    for pid in ("P1", "P2", "P3"):
+        path = store.person_shard_path(pid)
+        people = read_json(path, {})
+        people[pid] = {"id": pid, "full_name": f"Person {pid}", "external_ids": {}}
+        write_json_atomic(path, people)
+
+    sync_calls = []
+    real_sync = edits.sync_db
+
+    def counting_sync(*args, **kwargs):
+        sync_calls.append(1)
+        return real_sync(*args, **kwargs)
+
+    monkeypatch.setattr(edits, "sync_db", counting_sync)
+
+    rc = cli.main(["--root", store.root, "person", "fs-id", "P1=ABCD-123", "P2=EFGH-456"])
+    assert rc == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["count"] == 2
+    assert len(sync_calls) == 1
+    assert read_json(store.person_shard_path("P1"))["P1"]["external_ids"]["familysearch"] == "ABCD-123"
+    assert read_json(store.person_shard_path("P2"))["P2"]["external_ids"]["familysearch"] == "EFGH-456"
+
+    batch_file = tmp_path / "fs_batch.json"
+    batch_file.write_text(json.dumps({"P1": None, "P3": "ABCD-123"}), encoding="utf-8")
+    rc2 = cli.main(["--root", store.root, "person", "fs-id", "--batch", str(batch_file)])
+    assert rc2 == 0
+    res2 = json.loads(capsys.readouterr().out)
+    assert res2["count"] == 2
+    assert len(sync_calls) == 2
+    assert "familysearch" not in read_json(store.person_shard_path("P1"))["P1"]["external_ids"]
+    assert read_json(store.person_shard_path("P3"))["P3"]["external_ids"]["familysearch"] == "ABCD-123"
+
+    # Rejects duplicate within batch without partial writes
+    with pytest.raises(ValueError, match="Duplicate FamilySearch ID"):
+        edits.set_fs_ids(store.root, [("P1", "WXYZ-999"), ("P2", "WXYZ-999")])
+    assert "familysearch" not in read_json(store.person_shard_path("P1"))["P1"]["external_ids"]

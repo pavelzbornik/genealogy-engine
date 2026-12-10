@@ -326,3 +326,127 @@ def test_record_apply_self_id_slug_still_checks_collisions(tmp_path):
     with pytest.raises(ValidationError) as exc:
         apply_record_bundle(root, _baptism("rec_2", {"id": "P2", "full_name": "Marie", "sex": "F", "slug": "P2"}))
     assert "duplicate_slug" in [e["code"] for e in exc.value.errors]
+
+
+def test_record_apply_normalizes_string_transcription(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _baptism(
+        "rec_str_tr",
+        {"id": "P_str_tr", "full_name": "Jan Novak", "sex": "M"},
+        transcription="Anno 1772 die 2 Martii baptizatus est Joannes",
+    )
+    res = apply_record_bundle(root, bundle)
+    assert res["record_id"] == "rec_str_tr"
+    store = CanonicalStore(root)
+    stored_rec = read_json(store.record_shard_path("vol_x"), {})["rec_str_tr"]
+    assert stored_rec["transcription"] == {"orig": "Anno 1772 die 2 Martii baptizatus est Joannes"}
+    con = sqlite3.connect(default_db_path(root))
+    try:
+        row = con.execute("SELECT orig_text, translation_text FROM records WHERE id=?", ("rec_str_tr",)).fetchone()
+    finally:
+        con.close()
+    assert row == ("Anno 1772 die 2 Martii baptizatus est Joannes", "")
+
+
+def test_record_apply_rejects_invalid_transcription_before_writing(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _baptism(
+        "rec_bad_tr",
+        {"id": "P_bad_tr", "full_name": "Petr Kral", "sex": "M"},
+        transcription=["line 1", "line 2"],
+    )
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, bundle)
+    assert "invalid_transcription" in [e["code"] for e in exc.value.errors]
+    assert _person(root, "P_bad_tr") is None
+    store = CanonicalStore(root)
+    assert "rec_bad_tr" not in read_json(store.record_shard_path("vol_x"), {})
+
+
+def test_db_sync_handles_string_transcription_defensively(tmp_path):
+    from engine.core.db import sync_db
+
+    root = _workspace(tmp_path)
+    store = CanonicalStore(root)
+    store.upsert_sharded_dict(
+        store.record_shard_path("vol_x"),
+        {
+            "rec_legacy_str": {
+                "id": "rec_legacy_str",
+                "volume_id": "vol_x",
+                "kind": "baptism",
+                "title": "Legacy string transcription",
+                "transcription": "Raw string text",
+            }
+        },
+    )
+    sync_db(root)
+    con = sqlite3.connect(default_db_path(root))
+    try:
+        row = con.execute("SELECT orig_text FROM records WHERE id=?", ("rec_legacy_str",)).fetchone()
+    finally:
+        con.close()
+    assert row == ("Raw string text",)
+
+
+def test_record_apply_rejects_unknown_top_level_bundle_keys_with_hint(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _baptism("rec_bad_key", {"id": "P_bk", "full_name": "Anna Novak", "sex": "F"})
+    bundle["persons"] = bundle.pop("new_persons")
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, bundle)
+    errs = [e for e in exc.value.errors if e["code"] == "unknown_bundle_key"]
+    assert errs, exc.value.errors
+    assert "persons" in errs[0]["message"]
+    assert "new_persons" in errs[0]["message"]
+
+
+def test_record_apply_hints_on_unknown_event_kind_and_invalid_role(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _baptism("rec_bad_kind", {"id": "P_kind", "full_name": "Jan Kral", "sex": "M"})
+    bundle["events"][0]["kind"] = "christening"
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, bundle)
+    kind_errs = [e for e in exc.value.errors if e["code"] == "unknown_event_kind"]
+    assert kind_errs
+    assert "baptism" in kind_errs[0]["message"]
+    assert "Allowed kinds:" in kind_errs[0]["message"]
+
+    bundle2 = _baptism("rec_bad_role", {"id": "P_role", "full_name": "Jan Kral", "sex": "M"})
+    bundle2["events"][0]["participants"][0]["role"] = "child"
+    with pytest.raises(ValidationError) as exc2:
+        apply_record_bundle(root, bundle2)
+    role_errs = [e for e in exc2.value.errors if e["code"] == "invalid_role"]
+    assert role_errs
+    assert "principal" in role_errs[0]["message"]
+    assert "Allowed roles:" in role_errs[0]["message"]
+
+
+def test_record_apply_preserves_and_validates_new_person_external_ids(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _baptism(
+        "rec_ext_ok",
+        {"id": "P_ext1", "full_name": "Jan Dvorak", "sex": "M", "external_ids": {"familysearch": "ABCD-123"}},
+    )
+    apply_record_bundle(root, bundle)
+    assert _person(root, "P_ext1")["external_ids"] == {"familysearch": "ABCD-123"}
+
+    # Duplicate familysearch ID against existing person is rejected before writing
+    bundle_dup = _baptism(
+        "rec_ext_dup",
+        {"id": "P_ext2", "full_name": "Petr Dvorak", "sex": "M", "external_ids": {"familysearch": "ABCD-123"}},
+    )
+    with pytest.raises(ValidationError) as exc_dup:
+        apply_record_bundle(root, bundle_dup)
+    assert "duplicate_fs_id" in [e["code"] for e in exc_dup.value.errors]
+    assert _person(root, "P_ext2") is None
+
+    # Invalid familysearch ID format is rejected
+    bundle_bad = _baptism(
+        "rec_ext_bad",
+        {"id": "P_ext3", "full_name": "Josef Dvorak", "sex": "M", "external_ids": {"familysearch": "not-valid"}},
+    )
+    with pytest.raises(ValidationError) as exc_bad:
+        apply_record_bundle(root, bundle_bad)
+    assert "invalid_fs_id" in [e["code"] for e in exc_bad.value.errors]
+    assert _person(root, "P_ext3") is None

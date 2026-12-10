@@ -1,0 +1,122 @@
+"""Tests for browser-downloaded archive scan inspection and ingest helper."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.__main__ import main
+from engine.adapters.common.downloads import (
+    ingest_downloads,
+    list_downloads,
+    resolve_downloads_dir,
+)
+
+
+def _touch(path: Path, data: bytes, mtime: float) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+def test_resolve_downloads_dir_prefers_explicit_then_env(tmp_path, monkeypatch):
+    explicit = tmp_path / "explicit"
+    env_dir = tmp_path / "from_env"
+    explicit.mkdir()
+    env_dir.mkdir()
+    monkeypatch.setenv("GENEALOGY_DOWNLOADS_DIR", str(env_dir))
+
+    assert resolve_downloads_dir(str(explicit)) == explicit.resolve()
+    assert resolve_downloads_dir(None) == env_dir.resolve()
+
+
+def test_list_downloads_walks_nested_dirs_and_filters_incomplete(tmp_path):
+    now = time.time()
+    _touch(tmp_path / "sess1" / "uuid-a" / "scan1.jpg", b"\xff\xd8\xff\xe0one", now - 30)
+    _touch(tmp_path / "sess2" / "uuid-b" / "scan2.png", b"\x89PNGtwo", now - 10)
+    _touch(tmp_path / "sess2" / "uuid-c" / "partial.jpg.crdownload", b"partial", now - 5)
+    _touch(tmp_path / "sess2" / "uuid-d" / "empty.jpg", b"", now - 4)
+    _touch(tmp_path / "sess2" / "uuid-e" / "notes.txt", b"hello", now - 3)
+    _touch(tmp_path / "sess2" / ".hidden.jpg", b"hidden", now - 2)
+
+    items = list_downloads(tmp_path)
+    assert [item["name"] for item in items] == ["scan2.png", "scan1.jpg"]
+
+    all_items = list_downloads(tmp_path, all_files=True)
+    assert [item["name"] for item in all_items] == ["notes.txt", "scan2.png", "scan1.jpg"]
+
+    recent = list_downloads(tmp_path, since_seconds=15, now=now)
+    assert [item["name"] for item in recent] == ["scan2.png"]
+
+    matched = list_downloads(tmp_path, pattern="*scan1*")
+    assert [item["name"] for item in matched] == ["scan1.jpg"]
+
+
+def test_ingest_single_latest_scan_to_target_file(tmp_path):
+    dl_dir = tmp_path / "downloads"
+    now = time.time()
+    older = _touch(dl_dir / "s1" / "a.jpg", b"older-bytes", now - 20)
+    newer = _touch(dl_dir / "s2" / "b.jpg", b"newer-bytes", now - 5)
+
+    target_file = tmp_path / "work" / "trebon_sn042.jpg"
+    res = ingest_downloads(target_file, downloads_dir=dl_dir, move=True)
+    assert res["count"] == 1
+    assert target_file.read_bytes() == b"newer-bytes"
+    assert not newer.exists()
+    assert older.exists()
+
+
+def test_ingest_batch_with_prefix_preserves_chronological_order(tmp_path):
+    dl_dir = tmp_path / "downloads"
+    now = time.time()
+    _touch(dl_dir / "a" / "first.jpg", b"111", now - 30)
+    _touch(dl_dir / "b" / "second.jpg", b"222", now - 20)
+    _touch(dl_dir / "c" / "third.png", b"333", now - 10)
+
+    dest_dir = tmp_path / "work" / "scans"
+    res = ingest_downloads(dest_dir, downloads_dir=dl_dir, count=2, prefix="praha")
+    assert res["count"] == 2
+    assert [Path(item["dest"]).name for item in res["ingested"]] == ["praha-01.jpg", "praha-02.png"]
+    assert (dest_dir / "praha-01.jpg").read_bytes() == b"222"
+    assert (dest_dir / "praha-02.png").read_bytes() == b"333"
+
+
+def test_ingest_dry_run_writes_nothing(tmp_path):
+    dl_dir = tmp_path / "downloads"
+    now = time.time()
+    src = _touch(dl_dir / "a" / "scan.jpg", b"abc", now - 5)
+    dest_dir = tmp_path / "work" / "out"
+
+    res = ingest_downloads(dest_dir, downloads_dir=dl_dir, count=1, move=True, dry_run=True)
+    assert res["dry_run"] is True
+    assert res["count"] == 1
+    assert src.exists()
+    assert not dest_dir.exists()
+
+
+def test_cli_downloads_list_and_ingest(tmp_path, capsys):
+    dl_dir = tmp_path / "downloads"
+    now = time.time()
+    _touch(dl_dir / "sub" / "page_10.jpg", b"scan-data", now - 5)
+
+    rc = main(["downloads", "list", "--dir", str(dl_dir), "--json"])
+    assert rc == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert len(listed) == 1
+    assert listed[0]["name"] == "page_10.jpg"
+
+    dest = tmp_path / "work" / "renamed.jpg"
+    rc = main(["downloads", "ingest", str(dest), "--dir", str(dl_dir)])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["count"] == 1
+    assert dest.read_bytes() == b"scan-data"

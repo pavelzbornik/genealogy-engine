@@ -50,13 +50,51 @@ def find_persons(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
     return [p for p in people if _fold(q) in _fold(p['full_name'] + ' ' + p['name_variants_json'])]
 
 
+def person_summary(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
+    """Concise person lookup exposing identifiers, vital years, notes, and parsed external_ids."""
+    people = find_persons(con, query)
+    out: List[Dict[str, Any]] = []
+    for p in people:
+        pid = p['id']
+        legacy_ids = [
+            r['legacy_id']
+            for r in _rows(con, 'SELECT legacy_id FROM person_legacy_ids WHERE person_id=? ORDER BY legacy_id', (pid,))
+        ]
+        out.append({
+            'id': pid,
+            'slug': p.get('slug'),
+            'full_name': p.get('full_name') or '',
+            'given_name': p.get('given_name') or '',
+            'surname': p.get('surname') or '',
+            'maiden_surname': p.get('maiden_surname'),
+            'sex': p.get('sex') or 'U',
+            'birth_year': p.get('birth_year'),
+            'death_year': p.get('death_year'),
+            'primary_kekule': p.get('primary_kekule'),
+            'familysearch_id': p.get('familysearch_id'),
+            'external_ids': _json(p.get('external_ids_json') or '{}', {}),
+            'legacy_ids': legacy_ids,
+            'name_variants': _json(p.get('name_variants_json') or '[]', []),
+            'notes': p.get('notes') or '',
+            'profile_url': p.get('profile_url'),
+        })
+    return out
+
+
 def person_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
     people = find_persons(con, query)
     if len(people) > 12:
-        return [{k: p[k] for k in ('id', 'full_name', 'birth_year', 'death_year', 'primary_kekule')} for p in people]
+        return [
+            {
+                **{k: p[k] for k in ('id', 'full_name', 'birth_year', 'death_year', 'primary_kekule', 'familysearch_id')},
+                'external_ids': _json(p['external_ids_json'], {}),
+            }
+            for p in people
+        ]
     conflicts = date_conflicts_report(con)
     for p in people:
         pid = p['id']
+        p['external_ids'] = _json(p['external_ids_json'], {})
         p['legacy_ids'] = [r['legacy_id'] for r in _rows(con, 'SELECT legacy_id FROM person_legacy_ids WHERE person_id=? ORDER BY legacy_id', (pid,))]
         p['side_notes'] = _json(p['extra_json'], {}).get('side_notes', [])
         p['parents'] = _rows(con, "SELECT p.*, r.role FROM relationships r JOIN persons p ON p.id=r.from_person_id WHERE r.kind='parent_child' AND r.status='accepted' AND r.to_person_id=?", (pid,))
@@ -416,7 +454,7 @@ def run_readonly_sql(db_path: str, sql: str) -> Dict[str, Any]:
 _LABELS_EN = {
     'id': 'ID', 'full_name': 'Name', 'primary_kekule': 'Kekulé', 'birth_year': 'Birth year',
     'death_year': 'Death year', 'derived_status': 'Evidence status', 'in_main_component': 'Main family',
-    'familysearch_id': 'FamilySearch', 'profile_url': 'Profile', 'legacy_ids': 'Older ids',
+    'familysearch_id': 'FamilySearch', 'external_ids': 'External IDs', 'profile_url': 'Profile', 'legacy_ids': 'Older ids',
     'parents': 'Parents', 'families': 'Families', 'spouse': 'Spouse', 'marriages': 'Marriages',
     'children': 'Children', 'events': 'Events', 'evidence': 'Sources', 'records': 'Records',
     'history': 'Research history', 'confirmed': 'Confirmed mentions',
@@ -441,7 +479,7 @@ def format_report(report: Any, locale: str = 'cs') -> str:
     czech = (locale or 'cs').lower().startswith('cs')
     labels = {'id': 'ID', 'full_name': 'Jméno', 'primary_kekule': 'Kekulé', 'birth_year': 'Rok narození',
               'death_year': 'Rok úmrtí', 'derived_status': 'Stav doložení', 'in_main_component': 'Velká rodina',
-              'familysearch_id': 'FamilySearch', 'profile_url': 'Profil', 'legacy_ids': 'Starší identifikátory',
+              'familysearch_id': 'FamilySearch', 'external_ids': 'Externí identifikátory', 'profile_url': 'Profil', 'legacy_ids': 'Starší identifikátory',
               'parents': 'Rodiče', 'families': 'Rodiny', 'spouse': 'Partner', 'marriages': 'Sňatky',
               'children': 'Děti', 'events': 'Události', 'evidence': 'Prameny', 'records': 'Zápisy',
               'history': 'Historie bádání', 'confirmed': 'Potvrzené zmínky',
