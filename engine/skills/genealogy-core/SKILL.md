@@ -31,5 +31,5 @@ Canonical data lives in sharded JSON/JSONL under `data/` and `project.json`; SQL
 When you repeat a helper, learn an archive portal's rules, or hit a misleading engine error:
 1. Check existing PRs/branches on the engine repo (`git -C vendor/engine remote get-url origin`).
 2. Work in a separate worktree from `origin/main` (never edit `vendor/engine` in place).
-3. Write a failing test first; route all network calls through `brake.py` (or `cli.py brake book` before browser batches) and record browser-only portals instead of bypassing blocks.
+3. Write a failing test first; route scripted network calls through `brake.py` (configured in `sources.py`), browser downloads and FamilySearch viewing through `engine access take` / `access done` (`access status` shows who holds what), and credentials through `.env` (`op://` references only, checked with `engine access check-env`, run under `op run --env-file .env`). Record browser-only portals instead of bypassing blocks.
 4. Run full `pytest`, commit with Conventional Commits, push, and open a PR.

@@ -38,10 +38,11 @@ Rules (per site, shared by all processes and projects on the machine, since they
     images included.
 localhost, your own site (Netlify, Cloudflare), GitHub and npm are not braked. The brake cannot see a browser
 (Playwright, Claude in Chrome, an agent's preview tab); there, wait at least 5-10 s between pages, send no concurrent
-requests and do not loop over whole volumes (archives-cz SKILL.md, "Polite traffic limits"). Before downloading views
-in a browser tab, book them with "book": every session on the machine draws on one budget per portal (BROWSER_LIMITS,
-default 120 views per hour), so parallel sessions cannot add up to a block. A stop recorded under a single host name
-(<host>.json, from before the site had a LIMITS entry) stops the whole site group too.
+requests and do not loop over whole volumes (archives-cz SKILL.md, "Polite traffic limits"). Browser sources with a
+declared policy in sources.py coordinate through the FIFO ticket queue in access.py (`python -I -X utf8 -m engine access take/done/status`),
+which shares its hourly budget with "brake.py book" (BROWSER_LIMITS, default 120 views per hour) so parallel sessions
+cannot add up to a block. A stop recorded under a single host name (<host>.json, from before the site had a LIMITS
+entry) stops the whole site group too.
 State lives in ~/.cache/genealogy_brake/ (Windows %LOCALAPPDATA%\\genealogy_brake), small JSON files only; GENEALOGY_BRAKE_STATE
 sets another folder. A machine that still has the older ~/.cache/rodokmen_slusne/ keeps using it (and SLUSNE_STAV still
 works), and a stop recorded in either folder stops every process.
