@@ -205,7 +205,7 @@ def _take_once(
         _check_stopped(group_name, st, t)
         queue, last_end = _housekeep(st, t)
         _, own_items, own_busy = _read_state_budget(st, t)
-        other_last, other_items, other_busy, other_has_granted, _ = _other_folders_budget(
+        other_last, other_items, other_busy, other_has_granted, other_queue = _other_folders_budget(
             group_name, t, policy.batch_pause
         )
         eff_last = max(last_end, other_last)
@@ -253,12 +253,16 @@ def _take_once(
                 kind=policy.kind,
             )
 
-        # Can the head of the queue be granted right now?
+        # Can the head of the combined FIFO queue be granted right now?
         has_granted = other_has_granted or any(e.get("granted") is not None for e in queue)
+        combined_waiting = sorted(
+            [e for e in (queue + other_queue) if e.get("granted") is None],
+            key=lambda e: (float(e.get("enqueued", 0.0)), str(e["ticket"])),
+        )
+        is_head = bool(combined_waiting and combined_waiting[0]["ticket"] == entry["ticket"])
         if (
             not has_granted
-            and queue
-            and queue[0] is entry
+            and is_head
             and t >= max(eff_last + policy.batch_pause, eff_busy)
             and len(all_items) + int(entry["count"]) <= policy.per_hour
         ):
@@ -269,7 +273,7 @@ def _take_once(
             entry["next_item"] = 0.0
             own_items = own_items + [t] * int(entry["count"])
             st["queue"] = queue
-            _write_budget(st, src, own_items, last_end, busy_until=float(entry["expires"]))
+            _write_budget(st, src, own_items, last_end, busy_until=float(entry["expires"]) + policy.batch_pause)
             brake._save(path, st)
             return Grant(
                 ticket=entry["ticket"],
@@ -281,9 +285,9 @@ def _take_once(
                 kind=policy.kind,
             )
 
-        waiting_list = [e for e in queue if e.get("granted") is None]
-        pos = waiting_list.index(entry) + 1
-        est = _estimate_start(queue, entry, policy, all_items, eff_last, eff_busy, t)
+        pos = next(i + 1 for i, e in enumerate(combined_waiting) if e["ticket"] == entry["ticket"])
+        combined_queue = [e for e in (queue + other_queue) if e.get("granted") is not None] + combined_waiting
+        est = _estimate_start(combined_queue, entry, policy, all_items, eff_last, eff_busy, t)
         st["queue"] = queue
         _write_budget(st, src, own_items, last_end)
         brake._save(path, st)

@@ -283,3 +283,38 @@ def test_granted_ticket_in_other_state_folder_blocks_overlap_and_appears_in_stat
     st = access.status("ad38", now=now + 10)[0]
     tickets = {e["ticket"] for e in st["queue"]}
     assert g_other.ticket in tickets and w_own.ticket in tickets
+
+
+def test_cross_folder_fifo_head_prevents_starvation(tmp_path, monkeypatch):
+    from engine.adapters.common import access, brake
+
+    f1, f2 = tmp_path / "f1", tmp_path / "f2"
+    f1.mkdir(), f2.mkdir()
+    t = 1_000_000.0
+
+    # f1 grants a FamilySearch ticket, then enqueues a waiter w1
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(f1))
+    monkeypatch.setattr(brake, "_other_state_dirs", lambda: [str(f2)])
+    g1 = access.take("familysearch", count=5, owner="a", now=t)
+    w1 = access.take("familysearch", count=5, owner="b", now=t + 10)
+    assert isinstance(g1, access.Grant) and isinstance(w1, access.Waiting)
+    access.done(g1.ticket, now=t + 20)
+
+    # After the 120s pause, a newcomer in f2 must wait behind w1 (position 2)
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(f2))
+    monkeypatch.setattr(brake, "_other_state_dirs", lambda: [str(f1)])
+    w2 = access.take("familysearch", count=5, owner="c", now=t + 150)
+    assert isinstance(w2, access.Waiting)
+    assert w2.position == 2
+
+
+def test_legacy_book_views_honors_post_expiry_pause_without_done(isolated_brake):
+    from engine.adapters.common import access, brake
+
+    t = 1_000_000.0
+    g = access.take("ad38", count=10, owner="a", now=t)
+    assert isinstance(g, access.Grant)
+    # Lease expires at t+900 without done(); post-batch pause runs until t+1500
+    with pytest.raises(brake.BookingRefused, match="pause"):
+        brake.book_views("archives-isere.fr", 10, now=t + 900)
+    brake.book_views("archives-isere.fr", 10, now=t + 1500)
