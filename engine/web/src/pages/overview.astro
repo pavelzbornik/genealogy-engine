@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import { getProjectConfig, getStats } from '../lib/db.ts';
 import { getGenerationCoverage } from '../lib/views.ts';
+import { getOverviewInsights } from '../lib/insights.ts';
 import { generationLabel, getDictionary, getRoutes, localeTag, tpl } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
@@ -9,7 +10,31 @@ const t = getDictionary(cfg.locale);
 const routes = getRoutes(cfg.locale);
 const stats = getStats();
 const coverage = getGenerationCoverage();
+const insights = getOverviewInsights();
+const { demographics: demo, givenNames, implex, calendar } = insights;
 const fmtNum = (n: number) => n.toLocaleString(localeTag(t.locale));
+const maxOcc = Math.max(1, ...(demo.topOccupations.map((o) => o.count)));
+const maxName = Math.max(1, ...(givenNames.map((n) => n.count)));
+const isCs = t.locale === 'cs';
+const isFr = t.locale === 'fr';
+const L = {
+  statsH: isCs ? 'Statistiky rodokmenu' : isFr ? 'Statistiques familiales' : 'Family Statistics',
+  occH: isCs ? 'Nejčastější povolání' : isFr ? 'Professions les plus fréquentes' : 'Top Occupations',
+  namesH: isCs ? 'Děděná křestní jména' : isFr ? 'Prénoms transmis' : 'Inherited Given Names',
+  implexH: isCs ? 'Dvakrát ve stromě (implex)' : isFr ? 'Implexe (ancêtres communs)' : 'Twice in the Tree (Implex)',
+  calH: isCs ? 'Kalendář událostí' : isFr ? 'Calendrier des ancêtres' : 'Ancestor Calendar',
+  calLink: isCs ? 'Otevřít celý kalendář →' : isFr ? 'Ouvrir le calendrier complet →' : 'Open full calendar →',
+  medLife: isCs ? 'Medián dožití' : isFr ? 'Durée de vie médiane' : 'Median lifespan',
+  groomAge: isCs ? 'Průměrný věk ženicha' : isFr ? 'Âge moyen époux' : 'Avg. groom age',
+  brideAge: isCs ? 'Průměrný věk nevěsty' : isFr ? 'Âge moyen épouse' : 'Avg. bride age',
+  yr: isCs ? 'let' : isFr ? 'ans' : 'y',
+  paths: isCs ? 'cest' : isFr ? 'lignées' : 'paths',
+  calSub: isCs
+    ? `${calendar.total} historických událostí (bez žijících osob).`
+    : isFr
+      ? `${calendar.total} événements historiques (hors personnes vivantes).`
+      : `${calendar.total} historical events (living persons excluded).`,
+};
 ---
 <Base title={t.overview.title}>
   <h1>{t.overview.heading}</h1>
@@ -54,4 +79,104 @@ const fmtNum = (n: number) => n.toLocaleString(localeTag(t.locale));
       {t.overview.inWiderTreePrefix}<a href={routes.familyTree}>{t.home.statsMainFamily}</a>{tpl(t.overview.inWiderTreeSuffix, { count: fmtNum(stats.mainFamily) })}
     </p>
   </div>
+
+  {(demo.lifespanCount > 0 || demo.topOccupations.length > 0 || givenNames.length > 0) && (
+    <section>
+      <h2>{L.statsH}</h2>
+      {(demo.medianLifespan != null || demo.avgGroomAge != null || demo.avgBrideAge != null) && (
+        <div class="stats-grid" style="margin-bottom:1rem">
+          {demo.medianLifespan != null && (
+            <div class="stat">
+              <div class="num">{demo.medianLifespan} {L.yr}</div>
+              <div class="lbl">{L.medLife} (n={demo.lifespanCount})</div>
+            </div>
+          )}
+          {demo.avgGroomAge != null && (
+            <div class="stat">
+              <div class="num">{demo.avgGroomAge} {L.yr}</div>
+              <div class="lbl">{L.groomAge} (n={demo.groomMarriageCount})</div>
+            </div>
+          )}
+          {demo.avgBrideAge != null && (
+            <div class="stat">
+              <div class="num">{demo.avgBrideAge} {L.yr}</div>
+              <div class="lbl">{L.brideAge} (n={demo.brideMarriageCount})</div>
+            </div>
+          )}
+        </div>
+      )}
+      <div class="grid2">
+        {demo.topOccupations.length > 0 && (
+          <div class="card">
+            <h3 style="margin-top:0">{L.occH}</h3>
+            {demo.topOccupations.map((o) => (
+              <div style="display:grid;grid-template-columns:120px 1fr 34px;align-items:center;gap:0.5rem;margin:0.35rem 0;font-size:0.9rem">
+                <span>{o.name}</span>
+                <div style="background:#efe9de;height:9px;border-radius:999px;overflow:hidden">
+                  <div style={`height:100%;border-radius:999px;background:var(--accent);width:${Math.round((o.count / maxOcc) * 100)}%`}></div>
+                </div>
+                <span class="small muted" style="text-align:right">{o.count}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {givenNames.length > 0 && (
+          <div class="card">
+            <h3 style="margin-top:0">{L.namesH}</h3>
+            {givenNames.slice(0, 10).map((g) => (
+              <details style="margin:0.3rem 0">
+                <summary style="display:grid;grid-template-columns:110px 1fr 34px;align-items:center;gap:0.5rem;cursor:pointer;font-size:0.9rem;list-style:none">
+                  <span>{g.name}</span>
+                  <div style="background:#efe9de;height:9px;border-radius:999px;overflow:hidden">
+                    <div style={`height:100%;border-radius:999px;background:var(--doc);width:${Math.round((g.count / maxName) * 100)}%`}></div>
+                  </div>
+                  <span class="small muted" style="text-align:right">{g.count}</span>
+                </summary>
+                {g.byLine.length > 0 && (
+                  <div class="small muted" style="margin:0.25rem 0 0.35rem 0.5rem">
+                    {g.byLine.map((b) => `${b.line} (${b.count})`).join(' · ')}
+                  </div>
+                )}
+              </details>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  )}
+
+  {(implex.length > 0 || calendar.total > 0) && (
+    <section>
+      <div class="grid2" style="margin-top:1.5rem">
+        {implex.length > 0 && (
+          <div class="card">
+            <h3 style="margin-top:0">{L.implexH}</h3>
+            <ul style="margin:0;padding-left:1.1rem">
+              {implex.slice(0, 12).map((imp) => (
+                <li style="margin:0.35rem 0">
+                  <a href={imp.profile_url}>{imp.full_name}</a>
+                  {(imp.birth_year || imp.death_year) && (
+                    <span class="small muted"> ({imp.birth_year ?? '?'}–{imp.death_year ?? '?'})</span>
+                  )}{' '}
+                  <span class="chip" style="background:#fae7e2;color:#a4452c;font-size:0.78rem">
+                    {imp.paths} {L.paths} (#{imp.kekules.join(', #')})
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p class="small" style="margin:0.7rem 0 0">
+              <a href={routes.familyTree}>{t.home.statsMainFamily} →</a>
+            </p>
+          </div>
+        )}
+        {calendar.total > 0 && (
+          <div class="card">
+            <h3 style="margin-top:0">{L.calH}</h3>
+            <p class="small muted" style="margin:0 0 0.7rem">{L.calSub}</p>
+            <p style="margin:0"><a class="btn btn-ghost" href="/calendar/">{L.calLink}</a></p>
+          </div>
+        )}
+      </div>
+    </section>
+  )}
 </Base>

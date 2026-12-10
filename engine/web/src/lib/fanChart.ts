@@ -18,6 +18,9 @@ const RINGS: Array<[number, number]> = [
   [1870, 2010],
   [2010, 2130],
   [2130, 2240],
+  [2240, 2320],
+  [2320, 2390],
+  [2390, 2450],
 ];
 
 const DEFAULT_BASE: Record<number, string> = {
@@ -40,13 +43,16 @@ const LIGHT: Record<number, number> = {
   8: 0.64,
   9: 0.72,
   10: 0.78,
+  11: 0.82,
+  12: 0.85,
+  13: 0.88,
 };
 
 const SIDE_COL: Record<number, string> = { 0: '#E9DFCF', 1: '#D6E2EC' };
 const EMPTY = '#ECE8E0';
 const FONT = 'Helvetica Neue, Helvetica, Arial, sans-serif';
-const MINF: Record<number, number> = { 5: 15, 6: 13, 7: 11, 8: 9.5, 9: 8.5, 10: 7.5 };
-const MAXF: Record<number, number> = { 5: 26, 6: 22, 7: 18, 8: 14, 9: 11, 10: 9 };
+const MINF: Record<number, number> = { 5: 15, 6: 13, 7: 11, 8: 9.5, 9: 8.5, 10: 7.5, 11: 6.5, 12: 5.5, 13: 5 };
+const MAXF: Record<number, number> = { 5: 26, 6: 22, 7: 18, 8: 14, 9: 11, 10: 9, 11: 7.5, 12: 6.5, 13: 6 };
 
 function esc(s: string): string {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({
@@ -138,9 +144,11 @@ interface FanPerson {
   years: string;
   st: string;
   href: string;
+  slug: string;
+  origK: number;
 }
 
-export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: string) {
+export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: string, fromSlug?: string) {
   const cfg = getProjectConfig(dbPath);
   const ancPrefix = cfg.url_policy?.ancestor_prefix || '/osoba/';
 
@@ -205,7 +213,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
         const g = genOf(k);
         if (g > mg) mg = g;
         if (g < RINGS.length) {
-          map.set(k, { name, years: yrs, st, href });
+          map.set(k, { name, years: yrs, st, href, slug: token, origK: k });
         }
       }
     }
@@ -221,11 +229,43 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     };
   }, dbPath);
 
+  let activeByK = byK;
+  let activeMaxGen = maxGen;
+  let rootLabel = '';
+  if (fromSlug) {
+    let baseEntry: [number, FanPerson] | null = null;
+    for (const entry of byK.entries()) {
+      if (entry[1].slug === fromSlug && (!baseEntry || entry[0] < baseEntry[0])) {
+        baseEntry = entry;
+      }
+    }
+    if (baseEntry) {
+      const [baseK, basePerson] = baseEntry;
+      rootLabel = basePerson.years ? `${basePerson.name} (${basePerson.years})` : basePerson.name;
+      const rerooted = new Map<number, FanPerson>();
+      let rMaxGen = 0;
+      const visit = (origK: number, relK: number) => {
+        const p = byK.get(origK);
+        if (!p) return;
+        const g = genOf(relK);
+        if (g >= RINGS.length) return;
+        if (g > rMaxGen) rMaxGen = g;
+        rerooted.set(relK, p);
+        visit(origK * 2, relK * 2);
+        visit(origK * 2 + 1, relK * 2 + 1);
+      };
+      visit(baseK, 1);
+      activeByK = rerooted;
+      activeMaxGen = rMaxGen;
+    }
+  }
+
   const isWeb = mode === 'web';
-  const W = isWeb ? 4520 : 4600;
-  const H = isWeb ? 4520 : 5650;
-  const CX = isWeb ? 2260 : W / 2;
-  const CY = isWeb ? 2260 : 2760;
+  const outerR = RINGS[Math.min(RINGS.length - 1, Math.max(10, activeMaxGen))][1];
+  const W = isWeb ? outerR * 2 + 40 : 4600;
+  const H = isWeb ? outerR * 2 + 40 : 5650;
+  const CX = isWeb ? outerR + 20 : W / 2;
+  const CY = isWeb ? outerR + 20 : 2760;
 
   const pt = (r: number, a: number): [number, number] => {
     const t = (a * Math.PI) / 180;
@@ -281,12 +321,12 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     } else {
       paths.push(`<path d="${sector(r0, r1, a0, a1)}" fill="${fillOf(k)}" stroke="#FBF8F2" stroke-width="${g < 6 ? 3 : 1.6}"/>`);
     }
-    const p = byK.get(k);
+    const p = activeByK.get(k);
     if (!p) continue;
 
     if (isWeb && p.href) {
       const shape = g === 0 ? `<circle cx="${CX}" cy="${CY}" r="${r1}"/>` : `<path d="${sector(r0, r1, a0, a1)}"/>`;
-      links.push(`<a href="${esc(p.href)}"><title>${esc(p.name)}${p.years ? ' ' + esc(p.years) : ''}</title>${shape}</a>`);
+      links.push(`<a href="${esc(p.href)}" data-slug="${esc(p.slug)}" data-name="${esc(p.name)}" data-years="${esc(p.years)}" aria-label="${esc(p.name)}${p.years ? ' ' + esc(p.years) : ''}">${shape}</a>`);
     }
 
     const unknown = p.st === 'unk';
@@ -379,7 +419,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" font-family="${FONT}" class="fan">` +
       `<defs>${defs.join('')}</defs>${paths.join('')}${texts.join('')}` +
       `<g class="fan-links">${links.join('')}</g></svg>`;
-    return { svg, names, count: knownCount };
+    return { svg, names, count: knownCount, rootLabel };
   }
 
   // Poster mode (full title, legend, footer)

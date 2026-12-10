@@ -1,0 +1,66 @@
+---
+import Base from '../layouts/Base.astro';
+import { getProjectConfig } from '../lib/db.ts';
+import { getOverviewInsights } from '../lib/insights.ts';
+import { getDictionary, getRoutes } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
+const { calendar } = getOverviewInsights();
+const isCs = t.locale === 'cs';
+const isFr = t.locale === 'fr';
+const title = isCs ? 'Kalendář předků' : isFr ? 'Calendrier des ancêtres' : 'Ancestor Calendar';
+const lead = isCs
+  ? 'Kdo z předků se v který den narodil, oženil nebo zemřel (bez žijících osob).'
+  : isFr
+    ? 'Naissances, mariages et décès des ancêtres par jour de l’année (hors personnes vivantes).'
+    : 'Ancestor births, marriages, and deaths by day of the year (living persons excluded).';
+const months = isCs
+  ? ['Leden', 'Únor', 'Březen', 'Duben', 'Květen', 'Červen', 'Červenec', 'Srpen', 'Září', 'Říjen', 'Listopad', 'Prosinec']
+  : isFr
+    ? ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre']
+    : ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const daysInMonth = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const kindGlyph = (k: string) =>
+  k === 'birth' || k === 'baptism' ? '*' : k === 'marriage' ? '×' : '†';
+---
+<Base title={title}>
+  <div class="crumbs"><a href={routes.overview}>{t.nav.overview}</a> <span>·</span> <span>{title}</span></div>
+  <h1>{title}</h1>
+  <p class="lead">{lead}</p>
+
+  <div style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-bottom:1.2rem">
+    {months.map((m, idx) => (
+      <a class="chip" href={`#m-${idx + 1}`} style="text-decoration:none">{m}</a>
+    ))}
+  </div>
+
+  {months.map((monthName, idx) => {
+    const mNum = idx + 1;
+    const daysMap = calendar.byMonth[mNum] || {};
+    const totalInMonth = Object.values(daysMap).reduce((s, arr) => s + arr.length, 0);
+    return (
+      <section id={`m-${mNum}`} style="margin-bottom:1.8rem">
+        <h2>{monthName} <span class="small muted">({totalInMonth})</span></h2>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:0.45rem">
+          {Array.from({ length: daysInMonth[idx] }, (_, i) => i + 1).map((day) => {
+            const items = daysMap[day] || [];
+            if (items.length === 0) return null;
+            return (
+              <div class="card" style="padding:0.55rem 0.7rem;background:#fffdf8">
+                <div class="small" style="font-weight:700;color:var(--accent);margin-bottom:0.25rem">{day}. {monthName}</div>
+                {items.map((ev) => (
+                  <div class="small" style="margin:0.15rem 0;line-height:1.3">
+                    <span>{kindGlyph(ev.kind)} {ev.year}</span>{' '}
+                    <a href={ev.profile_url}>{ev.full_name}</a>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    );
+  })}
+</Base>

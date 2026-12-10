@@ -92,10 +92,17 @@ const hasVr = !compact && data.vr.length > 0;
           .map((s) => `<a href="${esc(names[s][2])}">${esc(names[s][0])}</a>${names[s][1] ? ` <span class="y">${esc(names[s][1])}</span>` : ''}`)
           .join('<br>');
         const head = line.slug ? `<a href="${esc(i18n.linePrefix)}${esc(line.slug)}/">${esc(line.name)}</a>` : esc(line.name);
+        const mapLinks = (line.slug && Array.isArray(pl.maps) && pl.maps.length > 0)
+          ? '<br>' + pl.maps
+              .slice(0, 2)
+              .map((m) => `<a href="${esc(i18n.linePrefix)}${esc(line.slug)}/#${esc(m.anchor)}">🗺 ${esc(m.popis || m.img)} →</a>`)
+              .join('<br>')
+          : '';
         marker.bindPopup(
           `<strong>${esc(pl.name)}</strong>${pl.years ? ` <span class="y">${pl.years[0]}–${pl.years[1]}</span>` : ''}<br>` +
             `<span class="pl" style="--c:${esc(line.color)}">${head}</span><br>` +
-            (pl.hypothesis ? esc(i18n.hypothesis) : who),
+            (pl.hypothesis ? esc(i18n.hypothesis) : who) +
+            mapLinks,
           { maxHeight: 260 }
         );
         marker.bindTooltip(`${esc(pl.name)} · ${esc(line.name)}${count ? ` (${count})` : ''}`);
