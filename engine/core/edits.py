@@ -880,8 +880,7 @@ def set_cause_of_death(
                 text = f"Cleared cause_of_death on record {record_id}."
             else:
                 rec["cause_of_death"] = payload
-                summary = payload.get("original") or payload["status"]
-                text = f"Set cause_of_death on record {record_id}: {summary}."
+                text = f"Set cause_of_death on record {record_id} (status={payload['status']})."
             write_json_atomic(path, records)
             now = datetime.datetime.now(datetime.timezone.utc)
             row = {

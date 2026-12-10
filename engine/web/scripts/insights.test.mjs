@@ -1,11 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   computeDemographics,
   computeGivenNames,
   computeImplexEntries,
   computeCalendarEvents,
+  getOverviewInsights,
 } from '../src/lib/insights.ts';
+import { getMetroTimeline, getLineageHistoricalMaps } from '../src/lib/metroTimeline.ts';
+import { renderFanChartSvg } from '../src/lib/fanChart.ts';
 
 test('computeDemographics calculates median lifespan, marriage ages, and top occupations', () => {
   const persons = [
@@ -68,4 +75,71 @@ test('computeCalendarEvents excludes living persons and marriages with a living 
   assert.equal(cal.total, 2);
   assert.equal(cal.byMonth[5][3].length, 2);
   assert.equal(cal.byMonth[5][6], undefined);
+});
+
+test('SQLite integration: URLs use ancestor_prefix, cfg.lineages populates names/metro/maps, and re-rooted fan builds active slots', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-insights-'));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE persons (id TEXT PRIMARY KEY, given_name TEXT, full_name TEXT, slug TEXT, sex TEXT, extra_json TEXT DEFAULT '{}');
+    CREATE TABLE person_computed (
+      person_id TEXT PRIMARY KEY, is_direct_ancestor INTEGER, is_living INTEGER,
+      primary_kekule INTEGER, all_kekules_json TEXT, derived_status TEXT,
+      birth_year INTEGER, death_year INTEGER
+    );
+    CREATE TABLE events (id TEXT PRIMARY KEY, kind TEXT, status TEXT, date_iso TEXT, year INTEGER, place_id TEXT);
+    CREATE TABLE event_participants (event_id TEXT, person_id TEXT, role TEXT, occupation TEXT);
+    CREATE TABLE records (id TEXT PRIMARY KEY);
+    CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, maps_json TEXT);
+  `);
+
+  const proj = {
+    id: 'test', name: 'Test', locale: 'cs',
+    url_policy: { ancestor_prefix: '/osoba/', relative_prefix: '/pribuzny/', lineage_prefix: '/rod/', record_prefix: '/zdroj/' },
+    lineages: [{ slug: 'novak', name: 'Novák', legacy_k: 8, color: '#8a5a2b' }],
+  };
+  db.prepare('INSERT INTO _meta VALUES (?, ?)').run('project_json', JSON.stringify(proj));
+  db.prepare('INSERT INTO places VALUES (?, ?, ?)').run('pl_1', 'Holice', JSON.stringify([{ img: 'holice_1841', popis: 'Skica 1841' }]));
+
+  const insP = db.prepare('INSERT INTO persons VALUES (?,?,?,?,?,?)');
+  const insPC = db.prepare('INSERT INTO person_computed VALUES (?,?,?,?,?,?,?,?)');
+  // Sparse tree {1, 3, 6, 12} plus k=8 ancestor with implex [8, 16]
+  insP.run('p1', 'Petr', 'Petr Root', 'petr-root', 'M', '{}');
+  insPC.run('p1', 1, 0, 1, '[1]', 'doc', 1920, 1995);
+  insP.run('p3', 'Anna', 'Anna Mother', 'anna-mother', 'F', '{}');
+  insPC.run('p3', 1, 0, 3, '[3]', 'doc', 1895, 1970);
+  insP.run('p6', 'Josef', 'Josef Grandpa', 'josef-grandpa', 'M', '{}');
+  insPC.run('p6', 1, 0, 6, '[6]', 'doc', 1865, 1940);
+  insP.run('p12', 'Václav', 'Václav Great', 'vaclav-great', 'M', '{}');
+  insPC.run('p12', 1, 0, 12, '[12]', 'doc', 1835, 1905);
+  insP.run('p8', 'Jan', 'Jan Novák', 'jan-novak', 'M', '{}');
+  insPC.run('p8', 1, 0, 8, '[8,16]', 'doc', 1824, 1896);
+
+  db.prepare('INSERT INTO events VALUES (?,?,?,?,?,?)').run('e1', 'birth', 'accepted', '1824-05-03', 1824, 'pl_1');
+  db.prepare('INSERT INTO event_participants VALUES (?,?,?,?)').run('e1', 'p8', 'principal', 'sedlák');
+  db.close();
+
+  try {
+    const ins = getOverviewInsights(dbPath);
+    assert.equal(ins.implex[0].profile_url, '/osoba/jan-novak/');
+    assert.equal(ins.calendar.byMonth[5][3][0].profile_url, '/osoba/jan-novak/');
+    assert.deepEqual(ins.givenNames.find((g) => g.name === 'Jan')?.byLine, [{ line: 'Novák', count: 1 }]);
+
+    const metro = getMetroTimeline(dbPath);
+    assert.equal(metro.tracks[0].name, 'Novák');
+    assert.equal(metro.tracks[0].color, '#8a5a2b');
+
+    const maps = getLineageHistoricalMaps(8, dbPath);
+    assert.equal(maps.length, 1);
+    assert.equal(maps[0].img, 'holice_1841');
+
+    // I5: re-rooting sparse tree {1,3,6,12} at p3 maps 12 -> relative key 4 (absent from original byK)
+    const fan = renderFanChartSvg('web', dbPath, 'anna-mother');
+    assert.ok(fan.svg.includes('Václav Great'), 're-rooted fan must include relative key 4 ancestor');
+    assert.equal(fan.rootLabel, 'Anna Mother (1895–1970)');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

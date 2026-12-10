@@ -26,7 +26,7 @@ const spouseP = l.spouseSlug ? l.peopleMap[l.spouseSlug] : null;
 const childP = l.childSlug ? l.peopleMap[l.childSlug] : null;
 const statusText = (st: string) => (t.status as Record<string, string>)[st] ?? st;
 const rootRel = rootP ? (rootP.k ? kekuleRelation(rootP.k, t.locale, rootP.sex) : rootP.rel) : '';
-const oldMaps = getLineageHistoricalMaps(l.k ?? null);
+const oldMaps = getLineageHistoricalMaps(l.legacy_k ?? null);
 const oldMapsHeading = t.locale === 'cs' ? 'Dobové mapy' : t.locale === 'fr' ? 'Cartes anciennes' : 'Historical Maps';
 ---
 <Base title={`${t.lineages.linePrefix} ${l.name}`} description={l.desc}>

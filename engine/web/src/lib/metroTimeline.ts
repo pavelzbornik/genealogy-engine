@@ -145,9 +145,19 @@ export function getMetroTimeline(dbPath?: string): MetroTimelineModel {
   return withDb((db) => {
     const cfg = getProjectConfig(dbPath);
     const lineMeta: Record<number, { name: string; slug: string; color?: string }> = {};
+    for (const l of cfg.lineages ?? []) {
+      const k = l.legacy_k ? Number(l.legacy_k) : 0;
+      if (k >= 8 && k <= 15) {
+        lineMeta[k] = {
+          name: String(l.name || `Line #${k}`),
+          slug: String(l.slug || `line-${k}`),
+          color: l.color ? String(l.color) : undefined,
+        };
+      }
+    }
     for (const [kStr, val] of Object.entries(cfg.site?.lines || {})) {
       const k = Number(kStr);
-      if (k >= 8 && k <= 15 && val && typeof val === 'object') {
+      if (k >= 8 && k <= 15 && !lineMeta[k] && val && typeof val === 'object') {
         const v = val as Record<string, any>;
         lineMeta[k] = {
           name: String(v.name || `Line #${k}`),

@@ -89,6 +89,8 @@ def test_smoke_test_evaluate_classifies_all_five_statuses():
     assert st.evaluate(4, "", "needs consent", "|", False)[0] == "SKIPPED"
     assert st.evaluate(1, "", "HTTP Error 503", "count", False)[0] == "UNAVAILABLE"
     assert st.evaluate(0, "unexpected html", "", "count", False)[0] == "ERROR"
+    cint_cmd = dict((name, cmd) for name, cmd, *_ in st.TESTS)["cintoriny"]
+    assert "--surname" in cint_cmd and "--pages" in cint_cmd and "--max" not in cint_cmd
 
 
 def test_arolsen_date_and_search_parsing(monkeypatch, capsys):

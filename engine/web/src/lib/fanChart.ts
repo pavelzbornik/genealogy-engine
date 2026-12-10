@@ -289,17 +289,19 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
 
   const fillOf = (k: number): string => {
     const g = genOf(k);
-    const p = byK.get(k);
+    const p = activeByK.get(k);
     if (!p || p.st === 'unk') return EMPTY;
     if (g === 0) return '#5B4A3A';
-    if (g <= 2) return SIDE_COL[(k >> (g - 1)) & 1] || EMPTY;
-    const anc3 = k >> (g - 3);
+    const colorK = p.origK >= 8 ? p.origK : k;
+    const colorG = genOf(colorK);
+    if (colorG <= 2) return SIDE_COL[(colorK >> (colorG - 1)) & 1] || EMPTY;
+    const anc3 = colorK >> (colorG - 3);
     const c = mix(baseColors[anc3] || '#EFB45F', LIGHT[g] ?? 0.78);
     return p.st === 'prob' || p.st === 'mh' ? mix(c, 0.45) : c;
   };
 
   const slotSet = new Set<number>();
-  for (const k of byK.keys()) {
+  for (const k of activeByK.keys()) {
     if (genOf(k) < RINGS.length) slotSet.add(k);
     for (const c of [2 * k, 2 * k + 1]) {
       if (genOf(c) < RINGS.length) slotSet.add(c);

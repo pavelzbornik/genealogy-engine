@@ -227,9 +227,13 @@ export function getOverviewInsights(dbPath?: string) {
   return withDb((db) => {
     const cfg = getProjectConfig(dbPath);
     const lineNames: Record<number, string> = {};
+    for (const l of cfg.lineages ?? []) {
+      const k = l.legacy_k ? Number(l.legacy_k) : 0;
+      if (k >= 8 && k <= 15 && l.name) lineNames[k] = String(l.name);
+    }
     for (const [kStr, val] of Object.entries(cfg.site?.lines || {})) {
       const k = Number(kStr);
-      if (k >= 8 && k <= 15 && val && typeof val === 'object' && (val as any).name) {
+      if (k >= 8 && k <= 15 && !lineNames[k] && val && typeof val === 'object' && (val as any).name) {
         lineNames[k] = String((val as any).name);
       }
     }
@@ -299,7 +303,7 @@ export function getOverviewInsights(dbPath?: string) {
           all_kekules: allK,
           birth_year: p.birth_year != null ? Number(p.birth_year) : null,
           death_year: p.death_year != null ? Number(p.death_year) : null,
-          profile_url: `${cfg.url_policy.person_prefix}${p.slug || p.id}/`,
+          profile_url: `${cfg.url_policy.ancestor_prefix}${p.slug || p.id}/`,
         };
       }),
     );
@@ -311,7 +315,7 @@ export function getOverviewInsights(dbPath?: string) {
         full_name: String(r.full_name || r.person_id),
         is_living: Number(r.is_living || 0),
         any_living: Number(r.any_living || 0),
-        profile_url: `${cfg.url_policy.person_prefix}${r.slug || r.person_id}/`,
+        profile_url: `${cfg.url_policy.ancestor_prefix}${r.slug || r.person_id}/`,
       })),
     );
 

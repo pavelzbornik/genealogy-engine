@@ -39,7 +39,6 @@ def _death_bundle(rec_id: str, cause: dict | None = None) -> dict:
     if cause is not None:
         rec["cause_of_death"] = cause
     return {
-        "volume": {"id": "vol_z", "title": "Z Horní Lhota", "portal": "ARON"},
         "record": rec,
         "new_persons": [
             {"id": "p_jan", "given_name": "Jan", "surname": "Novák", "full_name": "Jan Novák", "sex": "M"},
@@ -102,6 +101,10 @@ def test_set_cause_of_death_and_clear_via_cli(tmp_path: Path):
         note="Faded ink",
     )
     assert res["cause_of_death"] == {"status": "illegible", "original": "Wass[…]", "note": "Faded ink"}
+    # I1: sensitive cause wording must never leak into public research log files
+    log_texts = "\n".join(p.read_text(encoding="utf-8") for p in (Path(ws) / "data" / "log").glob("*.jsonl"))
+    assert "Wass[…]" not in log_texts
+    assert "status=illegible" in log_texts
 
     cli = subprocess.run(
         [

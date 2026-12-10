@@ -19,7 +19,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.8"
+SCHEMA_VERSION = "1.3.9"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """

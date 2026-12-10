@@ -30,7 +30,7 @@ TESTS = [
     ("portafontium", ["portafontium.py", "parish", "Dolní Bělá"], "dolni-bela", False),
     ("kramerius", ["kramerius.py", 'text_ocr:"Jan Novák" AND datum_begin:[1900 TO 1905]', "3"], "found", False),
     ("anno", ["anno.py", '"Johann Nowak"', "1880", "1890", "1"], "", True),
-    ("cintoriny", ["cintoriny.py", "search", "Novák", "--max", "3"], "|", False),
+    ("cintoriny", ["cintoriny.py", "search", "--surname", "Novák", "--pages", "1"], "|", False),
     ("brno", ["brno_encyklopedie.py", "search", "Bakala dirigent"], "Bakala", False),
     ("mauthausen", ["mauthausen.py", "search", "Novak", "--pages", "1"], "Novak", False),
     ("holocaust", ["holocaust.py", "search", "--surname", "Neumannová", "--given", "Anna", "--pages", "1"], "Neumann", False),
