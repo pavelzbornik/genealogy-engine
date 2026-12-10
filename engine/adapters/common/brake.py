@@ -38,10 +38,11 @@ Rules (per site, shared by all processes and projects on the machine, since they
     images included.
 localhost, your own site (Netlify, Cloudflare), GitHub and npm are not braked. The brake cannot see a browser
 (Playwright, Claude in Chrome, an agent's preview tab); there, wait at least 5-10 s between pages, send no concurrent
-requests and do not loop over whole volumes (archives-cz SKILL.md, "Polite traffic limits"). Before downloading views
-in a browser tab, book them with "book": every session on the machine draws on one budget per portal (BROWSER_LIMITS,
-default 120 views per hour), so parallel sessions cannot add up to a block. A stop recorded under a single host name
-(<host>.json, from before the site had a LIMITS entry) stops the whole site group too.
+requests and do not loop over whole volumes (archives-cz SKILL.md, "Polite traffic limits"). Browser sources with a
+declared policy in sources.py coordinate through the FIFO ticket queue in access.py (`python -I -X utf8 -m engine access take/done/status`),
+which shares its hourly budget with "brake.py book" (BROWSER_LIMITS, default 120 views per hour) so parallel sessions
+cannot add up to a block. A stop recorded under a single host name (<host>.json, from before the site had a LIMITS
+entry) stops the whole site group too.
 State lives in ~/.cache/genealogy_brake/ (Windows %LOCALAPPDATA%\\genealogy_brake), small JSON files only; GENEALOGY_BRAKE_STATE
 sets another folder. A machine that still has the older ~/.cache/rodokmen_slusne/ keeps using it (and SLUSNE_STAV still
 works), and a stop recorded in either folder stops every process.
@@ -66,91 +67,22 @@ def _old_kwargs(**renamed):
         return inner
     return wrap
 
+try:
+    from . import sources as _sources
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import sources as _sources
+    finally:
+        sys.path.pop(0)
+
 REQUEST_GAP, IMAGE_GAP = 2.0, 0.1            # default spacing in seconds
-LIMITS = {                           # end of the host name: (request, image)
-    "archives.cz": (4.0, 0.3),       # ZA Opava (digi.archives.cz, images.archives.cz): blocks for 30 min, images 403 after ~6 scans
-    "nominatim.openstreetmap.org": (1.1, 1.1),   # Nominatim policy: at most 1 request per s
-    "mza.cz": (4.0, 4.0),            # MZA Brno: scripts may only search for books (BANNED below); fast catalogue requests also get blocked
-    "digi.nacr.cz": (4.0, 4.0),      # National Archives (police registrations): throttles by IP after a few fast cards
-    "aron.vychodoceskearchivy.cz": (2.0, 2.0),   # ARON: a whole scan (2-4 MB) in one request; imgx.... tiles stay at 0.1 s
-    "portafontium.eu": (10.0, 10.0), # SOA Plzeň: robots.txt "Crawl-delay: 10" (an IIIF scan is one request)
-    "kramerius.cbvk.cz": (10.0, 10.0),   # regional Kramerius instances of JVK and SVK Plzeň
-    "kramerius.svkpk.cz": (10.0, 10.0),
-    "archivinazionali.cultura.gov.it": (3.0, 3.0),   # Portale Archivi Nazionali: SIAS catalogue (JSON), robots.txt allows everything
-    "dam-antenati.cultura.gov.it": (3.0, 3.0),       # Antenati: IIIF manifests (robots.txt: use=reference)
-    "iiif-antenati.cultura.gov.it": (3.0, 1.0),      # Antenati: IIIF scans, at most 1 per s
-    "archiviodistatotorino.beniculturali.it": (3.0, 3.0),   # AS Torino: rubriche PDFs of the Ivrea district (it rubrica)
-    "archiviodistatotorino.cultura.gov.it": (3.0, 3.0),     # AS Torino: guides, the Distretto di Torino ruoli database;
-                                                             # the beniculturali.it host may redirect here
-    "archives.rhone.fr": (3.0, 3.0),   # AD69 Rhône: registres matricules via the visualizer and classification plan APIs
-    "archives-isere.fr": (6.0, 6.0),   # AD38 Isère (Arkothèque): firewall "Attack detected" after ~150 scans in 20 min;
-                                       # scans only through the browser (fr arko), budget in BROWSER_LIMITS
-    "caids.geneabank.org": (10.0, 10.0),  # CGD Dauphiné indexes on GeneaBank: robots.txt Crawl-delay: 10
-    "memoiredeshommes.defense.gouv.fr": (3.0, 3.0),   # Mémoire des hommes: CSV downloads of the name databases (fr mdh)
-    "familysearch.org": (4.0, 4.0),   # FamilySearch: browser only (BANNED below); one group so every host shares the
-                                      # budget in BROWSER_LIMITS (fr fsfilm, brake book)
-}
+LIMITS = _sources.brake_limits()             # end of the host name: (request, image)
 # Downloads in a browser tab (agent preview browser, Playwright) do not pass through this module, so every session books
-# them first with book_views() / "brake.py book": one budget per portal for all sessions on the machine (one IP address).
+# them first with book_views() / "brake.py book" (or `engine access take`): one budget per portal for all sessions.
 BROWSER_PER_HOUR, BROWSER_BATCH_PAUSE = 120, 0   # default: views per rolling hour, seconds between batches
-BROWSER_LIMITS = {   # end of the host name, also listed in LIMITS so subdomains share one group: (views/hour, pause s)
-    "archives-isere.fr": (30, 600),   # AD38: blocked after ~150 views in 20 min (5 Dec 2026) from two sessions at once,
-                                      # and the block still held over 8 h later
-    "familysearch.org": (120, 0),     # no block seen yet; stay well below what a reader could page through. fr fsfilm
-                                      # holds the next batch until its own one could have finished (batch_seconds)
-}
-BANNED = {                            # end of the host name: (paths allowed to scripts, message for the rest)
-    suffix: (re.compile(r"/actapublica/matrika/hledani"),
-             "Since 2 Nov 2026 MZA does not allow downloads by script. A script may only search for books "
-             "(https://www.mza.cz/actapublica/matrika/hledani?typ=obec&search_by_obec=<obec>&page=<n>); book details "
-             "and scans only in the Acta Publica viewer: zoom in on the record and save a screenshot (reference/portaly.md, "
-             "MZA Brno). Do not work around this (another address, tool or headers).")
-    for suffix in ("mza.cz",)
-}
-BANNED["actapublica.eu"] = (         # third-party domain with MZA content (MZA on 3 Nov 2026: "not managed by us")
-    re.compile(r"(?!)"),
-    "actapublica.eu is not an MZA site (MZA does not manage the domain), so do not use it. The MZA registers are at "
-    "https://www.mza.cz/actapublica (scripts may only search for books, scans in the browser; reference/portaly.md, MZA Brno).")
-BANNED["digi.ceskearchivy.cz"] = (   # SOA Třeboň: since 2 Nov 2026 returns 403 to the tool (User-Agent "rodokmen")
-    re.compile(r"(?!)"),             # nothing for scripts
-    "Since 2 Nov 2026 SOA Třeboň refuses the rodokmen tool (HTTP 403), so use neither trebon.py nor your own scripts. "
-    "Read the registers in the digi.ceskearchivy.cz viewer: zoom in on the record and save a screenshot (reference/portaly.md, "
-    "SOA Třeboň). Do not work around this (another User-Agent, tool or headers).")
-BANNED["soapraha.cz"] = (            # SOA Praha (eBadatelna): since 2 Nov 2026 robots.txt "User-agent: rodokmen / Disallow: /", 403
-    re.compile(r"(?!)"),             # nothing for scripts
-    "Since 2 Nov 2026 SOA Praha (eBadatelna) bans the rodokmen tool (robots.txt, HTTP 403), so use neither ebadatelna.py "
-    "nor your own scripts. Read the registers in the eBadatelna viewer: crop the record from the scan the viewer loaded, "
-    "and take a screenshot (reference/portaly.md, SOA Praha). Do not work around this (another User-Agent, tool or headers).")
-BANNED["archives.cz"] = (            # ZA Opava: robots.txt "Disallow: /", since 11/2026 images 403/404 to scripts, browser only
-    re.compile(r"(?!)"),             # nothing for scripts
-    "Since November 2026 ZA Opava (digi.archives.cz, images.archives.cz) refuses tools (robots.txt, images "
-    "HTTP 403/404), so use neither soal_zoomify.py nor your own scripts. Read in Claude in Chrome: a screenshot of the "
-    "zoomed record, the whole scan from the browser cache (cache.py from-chrome); see reference/portaly.md, ZA Opava. "
-    "Do not work around this (another User-Agent, tool or headers).")
-for _h in ("digi.ahmp.cz", "digi-images.ahmp.cz"):   # AHMP, new Archive Catalogue: robots.txt "Disallow: /", bot protection
-    BANNED[_h] = (
-        re.compile(r"(?!)"),
-        "The new AHMP Archive Catalogue (digi.ahmp.cz) refuses tools (robots.txt, bot protection, a ban on "
-        "automation on the home page). Read in Claude in Chrome: a screenshot of the zoomed record, the whole scan "
-        "from the browser cache (cache.py from-chrome); see reference/portaly.md, AHMP. Do not work around this (another "
-        "User-Agent, tool or headers).")
-BANNED["antenati.cultura.gov.it"] = (   # Antenati portal: 403 to tools even for robots.txt (bot protection, 12/2026)
-    re.compile(r"(?!)"),
-    "The Antenati portal (antenati.cultura.gov.it) refuses tools (HTTP 403 even for robots.txt). Search and browse "
-    "volumes in the browser only; `it iiif` then downloads the manifest address (dam-antenati.cultura.gov.it/.../manifest) "
-    "taken from the browser (archives-it SKILL.md). Do not work around this (another User-Agent, tool or headers).")
-BANNED["beweb.chiesacattolica.it"] = (  # BeWeb (CEI): 403 to tools even for robots.txt
-    re.compile(r"(?!)"),
-    "BeWeb refuses tools (HTTP 403 even for robots.txt); search for church archives and parishes in the browser. "
-    "Do not work around this (another User-Agent, tool or headers).")
-BANNED["familysearch.org"] = (          # FamilySearch: catalogue and records 403 to scripts; sign-in only in the browser
-    re.compile(r"(?!)"),                # nothing for scripts: a 403 on robots.txt would stop the shared browser budget
-    "FamilySearch refuses scripts (HTTP 403) and records need a sign-in, so the catalogue and scans are browser only; "
-    "save a scan with cache.py save (genealogy-fs, archives-it), or French microfilm frames with fr fsfilm (archives-fr). Do not work around this (another User-Agent, tool or headers).")
-BANNED["archiviodistatotorino.cultura.gov.it"] = (   # AS Torino: /fondi fonds pages 403 to scripts, the rest of the site is open
-    re.compile(r"(?!/fondi)"),
-    "Archivio di Stato di Torino returns HTTP 403 to tools for the /fondi inventories, so open the inventory in the browser. "
-    "Other pages (guides, the ruoli matricolari database) work by script. Do not work around this.")
+BROWSER_LIMITS = _sources.brake_browser_limits()  # end of the host name, also in LIMITS: (views/hour, pause s)
+BANNED = _sources.brake_banned()             # end of the host name: (paths allowed to scripts, message for the rest)
 UNBRAKED = ("localhost", "127.0.0.1", "::1", "0.0.0.0", "netlify.app", "netlify.com", "workers.dev", "cloudflare.com", "github.com",
          "githubusercontent.com", "npmjs.org", "pypi.org", "pythonhosted.org")
 # How brake.py curl and the tools identify themselves. It stays "rodokmen" on purpose: SOA Praha's robots.txt bans
@@ -158,8 +90,7 @@ UNBRAKED = ("localhost", "127.0.0.1", "::1", "0.0.0.0", "netlify.app", "netlify.
 UA = "Mozilla/5.0 (rodokmen)"
 STOP_DURATIONS = (30 * 60, 2 * 3600, 8 * 3600)   # stop after the 1st, 2nd and 3rd (and every later) refusal from a site within REFUSAL_WINDOW
 REFUSAL_WINDOW = 24 * 3600
-BAN_TEXT = {"archives.cz": re.compile(rb"zablokov[a\xc3\xa1]n|byl[a ]+zablokov|blocked", re.I),
-            "archives-isere.fr": re.compile(rb"Attack detected|Your request has been blocked", re.I)}
+BAN_TEXT = _sources.brake_ban_text()
 IMAGE_RE = re.compile(r"\.(jpe?g|png|gif|webp|tiff?|jp2|bmp)(\?|$)|_files/|/tilegroup|/ximage/|zoomify|iipsrv|"
                         r"isrv8\.cgi|/iiif/|/tile|/image/|/thumb|//img\.|/referencedfiles/", re.I)   # ARON: whole scan
 

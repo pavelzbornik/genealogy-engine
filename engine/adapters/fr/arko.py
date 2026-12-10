@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Union
 from urllib.parse import urlsplit
@@ -111,31 +112,42 @@ def arko_status_js() -> str:
 
 
 def reserve_batch(host: str, count: int, now: Optional[float] = None) -> None:
-    """Book `count` views for a new batch in the machine-wide brake state, or raise ValueError.
+    """Deprecated compatibility wrapper over `access.take` for older scripts.
 
     Raises brake.Stopped (exit 3) while the portal is stopped, and ValueError within the
     portal's pause after the previous batch or when the batch would pass its hourly budget.
     """
-    from ..common import brake
+    import warnings
+    from ..common import access, brake, sources
 
+    warnings.warn("arko.reserve_batch is deprecated; use engine.adapters.common.access.take/done", DeprecationWarning, stacklevel=2)
     group, _ = brake._site_group(host)
     if not group:
         return
-    if not brake.has_browser_limits(host):
+    src = sources.source_for(host)
+    if src is None or src.browser is None:
         per_hour, pause = brake.BROWSER_LIMITS["archives-isere.fr"]
-        raise ValueError(f"{group}: add this Arkothèque portal to LIMITS and BROWSER_LIMITS in brake.py ({per_hour} views "
+        raise ValueError(f"{group}: add this Arkothèque portal to sources.py / BROWSER_LIMITS ({per_hour} views "
                          f"per hour, {pause} s between batches, like AD38) before downloading from it")
-    try:   # the budget in brake.BROWSER_LIMITS, shared with "brake book"; a stopped portal raises Stopped (exit 3)
-        brake.book_views(host, count, now=now)
-    except brake.BookingRefused as e:
-        raise ValueError(str(e)) from None
+    res = access.take(src.name, count=count, owner="arko", wait=0, now=now)
+    if isinstance(res, access.Grant):
+        access.done(res.ticket, used=count, now=now)
+        return
+    access.done(res.ticket, now=now)
+    st = access.status(src.name, now=now)[0]
+    t_now = time.time() if now is None else now
+    if st["last_batch_end"] and t_now < st["last_batch_end"] + src.browser.batch_pause:
+        raise ValueError(f"{group}: pause between batches; next batch about {brake._fmt_time(res.estimated_at)}")
+    if st["items_last_hour"] + count > src.browser.per_hour:
+        raise ValueError(f"{group}: at most {src.browser.per_hour} views per hour; next batch about {brake._fmt_time(res.estimated_at)}")
+    raise ValueError(f"{group}: pause between batches; next batch about {brake._fmt_time(res.estimated_at)}")
 
 
 def stop_portal(host: str, reason: str) -> None:
     """Record a brake stop for the portal, so every process on the machine halts (raises SystemExit 3)."""
-    from ..common import brake
+    from ..common import access
 
-    brake.stop_site(host, reason)
+    access.block(host, reason)
 
 
 def parse_status_sizes(status: str) -> Dict[int, int]:

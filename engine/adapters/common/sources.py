@@ -1,0 +1,345 @@
+"""Registry of external archive and genealogy sources.
+
+Single source of truth for per-host request gaps, browser policies, script bans,
+block-page signatures, and declared credential slots. `brake` derives its
+`LIMITS`, `BROWSER_LIMITS`, `BANNED`, and `BAN_TEXT` tables from `SOURCES`.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Dict, Optional, Tuple
+from urllib.parse import urlsplit
+
+
+@dataclass(frozen=True)
+class BrowserPolicy:
+    kind: str            # "download" (page script saves files) or "view" (agent reads frames in the viewer)
+    batch_max: int       # items per ticket
+    per_hour: int        # items per rolling hour, all threads together
+    batch_pause: float   # seconds after a batch ends before the next ticket is granted
+    item_gap: float      # minimum seconds between items inside a batch
+    lease: float         # seconds a granted ticket lives without `done`
+
+
+@dataclass(frozen=True)
+class Source:
+    name: str
+    hosts: Tuple[str, ...]
+    request_gap: Optional[float] = None
+    image_gap: Optional[float] = None
+    script_paths: Optional[re.Pattern[str]] = None
+    ban_message: Optional[str] = None
+    block_text: Optional[re.Pattern[bytes]] = None
+    block_sizes: Tuple[int, ...] = ()
+    browser: Optional[BrowserPolicy] = None
+    credentials: Tuple[str, ...] = ()
+    note: str = ""
+
+
+_NO_SCRIPTS = re.compile(r"(?!)")
+
+
+_SOURCE_LIST: Tuple[Source, ...] = (
+    Source(
+        name="za-opava",
+        hosts=("archives.cz",),
+        request_gap=4.0,
+        image_gap=0.3,
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "Since November 2026 ZA Opava (digi.archives.cz, images.archives.cz) refuses tools (robots.txt, images "
+            "HTTP 403/404), so use neither soal_zoomify.py nor your own scripts. Read in Claude in Chrome: a screenshot of the "
+            "zoomed record, the whole scan from the browser cache (cache.py from-chrome); see reference/portaly.md, ZA Opava. "
+            "Do not work around this (another User-Agent, tool or headers)."
+        ),
+        block_text=re.compile(rb"zablokov[a\xc3\xa1]n|byl[a ]+zablokov|blocked", re.I),
+        note="ZA Opava (digi.archives.cz, images.archives.cz): robots.txt Disallow: /, blocks for 30 min, images 403/404 to scripts.",
+    ),
+    Source(
+        name="nominatim",
+        hosts=("nominatim.openstreetmap.org",),
+        request_gap=1.1,
+        image_gap=1.1,
+        note="Nominatim policy: at most 1 request per s.",
+    ),
+    Source(
+        name="mza",
+        hosts=("mza.cz",),
+        request_gap=4.0,
+        image_gap=4.0,
+        script_paths=re.compile(r"/actapublica/matrika/hledani"),
+        ban_message=(
+            "Since 2 Nov 2026 MZA does not allow downloads by script. A script may only search for books "
+            "(https://www.mza.cz/actapublica/matrika/hledani?typ=obec&search_by_obec=<obec>&page=<n>); book details "
+            "and scans only in the Acta Publica viewer: zoom in on the record and save a screenshot (reference/portaly.md, "
+            "MZA Brno). Do not work around this (another address, tool or headers)."
+        ),
+        note="MZA Brno: scripts may only search for books; fast catalogue requests also get blocked.",
+    ),
+    Source(
+        name="actapublica-eu",
+        hosts=("actapublica.eu",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "actapublica.eu is not an MZA site (MZA does not manage the domain), so do not use it. The MZA registers are at "
+            "https://www.mza.cz/actapublica (scripts may only search for books, scans in the browser; reference/portaly.md, MZA Brno)."
+        ),
+        note="Third-party domain with MZA content (MZA on 3 Nov 2026: not managed by us).",
+    ),
+    Source(
+        name="soa-trebon",
+        hosts=("digi.ceskearchivy.cz",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "Since 2 Nov 2026 SOA Třeboň refuses the rodokmen tool (HTTP 403), so use neither trebon.py nor your own scripts. "
+            "Read the registers in the digi.ceskearchivy.cz viewer: zoom in on the record and save a screenshot (reference/portaly.md, "
+            "SOA Třeboň). Do not work around this (another User-Agent, tool or headers)."
+        ),
+        note="SOA Trebon: since 2 Nov 2026 returns 403 to the tool (User-Agent rodokmen).",
+    ),
+    Source(
+        name="soa-praha",
+        hosts=("soapraha.cz",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "Since 2 Nov 2026 SOA Praha (eBadatelna) bans the rodokmen tool (robots.txt, HTTP 403), so use neither ebadatelna.py "
+            "nor your own scripts. Read the registers in the eBadatelna viewer: crop the record from the scan the viewer loaded, "
+            "and take a screenshot (reference/portaly.md, SOA Praha). Do not work around this (another User-Agent, tool or headers)."
+        ),
+        note="SOA Praha (eBadatelna): since 2 Nov 2026 robots.txt User-agent: rodokmen / Disallow: /, 403.",
+    ),
+    Source(
+        name="ahmp",
+        hosts=("digi.ahmp.cz", "digi-images.ahmp.cz"),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "The new AHMP Archive Catalogue (digi.ahmp.cz) refuses tools (robots.txt, bot protection, a ban on "
+            "automation on the home page). Read in Claude in Chrome: a screenshot of the zoomed record, the whole scan "
+            "from the browser cache (cache.py from-chrome); see reference/portaly.md, AHMP. Do not work around this (another "
+            "User-Agent, tool or headers)."
+        ),
+        note="AHMP new Archive Catalogue: robots.txt Disallow: /, bot protection.",
+    ),
+    Source(
+        name="nacr",
+        hosts=("digi.nacr.cz",),
+        request_gap=4.0,
+        image_gap=4.0,
+        note="National Archives (police registrations): throttles by IP after a few fast cards.",
+    ),
+    Source(
+        name="aron",
+        hosts=("aron.vychodoceskearchivy.cz",),
+        request_gap=2.0,
+        image_gap=2.0,
+        note="ARON: a whole scan (2-4 MB) in one request; imgx.... tiles stay at 0.1 s.",
+    ),
+    Source(
+        name="portafontium",
+        hosts=("portafontium.eu",),
+        request_gap=10.0,
+        image_gap=10.0,
+        note="SOA Plzen: robots.txt Crawl-delay: 10 (an IIIF scan is one request).",
+    ),
+    Source(
+        name="kramerius-cbvk",
+        hosts=("kramerius.cbvk.cz",),
+        request_gap=10.0,
+        image_gap=10.0,
+        note="Regional Kramerius instance of JVK.",
+    ),
+    Source(
+        name="kramerius-svkpk",
+        hosts=("kramerius.svkpk.cz",),
+        request_gap=10.0,
+        image_gap=10.0,
+        note="Regional Kramerius instance of SVK Plzen.",
+    ),
+    Source(
+        name="archivinazionali",
+        hosts=("archivinazionali.cultura.gov.it",),
+        request_gap=3.0,
+        image_gap=3.0,
+        note="Portale Archivi Nazionali: SIAS catalogue (JSON), robots.txt allows everything.",
+    ),
+    Source(
+        name="antenati-portal",
+        hosts=("antenati.cultura.gov.it",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "The Antenati portal (antenati.cultura.gov.it) refuses tools (HTTP 403 even for robots.txt). Search and browse "
+            "volumes in the browser only; `it iiif` then downloads the manifest address (dam-antenati.cultura.gov.it/.../manifest) "
+            "taken from the browser (archives-it SKILL.md). Do not work around this (another User-Agent, tool or headers)."
+        ),
+        note="Antenati portal: 403 to tools even for robots.txt (bot protection, 12/2026).",
+    ),
+    Source(
+        name="antenati-dam",
+        hosts=("dam-antenati.cultura.gov.it",),
+        request_gap=3.0,
+        image_gap=3.0,
+        note="Antenati: IIIF manifests (robots.txt: use=reference).",
+    ),
+    Source(
+        name="antenati-iiif",
+        hosts=("iiif-antenati.cultura.gov.it",),
+        request_gap=3.0,
+        image_gap=1.0,
+        note="Antenati: IIIF scans, at most 1 per s.",
+    ),
+    Source(
+        name="beweb",
+        hosts=("beweb.chiesacattolica.it",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "BeWeb refuses tools (HTTP 403 even for robots.txt); search for church archives and parishes in the browser. "
+            "Do not work around this (another User-Agent, tool or headers)."
+        ),
+        note="BeWeb (CEI): 403 to tools even for robots.txt.",
+    ),
+    Source(
+        name="as-torino-rubriche",
+        hosts=("archiviodistatotorino.beniculturali.it",),
+        request_gap=3.0,
+        image_gap=3.0,
+        note="AS Torino: rubriche PDFs of the Ivrea district (it rubrica).",
+    ),
+    Source(
+        name="as-torino",
+        hosts=("archiviodistatotorino.cultura.gov.it",),
+        request_gap=3.0,
+        image_gap=3.0,
+        script_paths=re.compile(r"(?!/fondi)"),
+        ban_message=(
+            "Archivio di Stato di Torino returns HTTP 403 to tools for the /fondi inventories, so open the inventory in the browser. "
+            "Other pages (guides, the ruoli matricolari database) work by script. Do not work around this."
+        ),
+        note="AS Torino: guides and Distretto di Torino ruoli database; /fondi inventories are browser-only.",
+    ),
+    Source(
+        name="ad69",
+        hosts=("archives.rhone.fr",),
+        request_gap=3.0,
+        image_gap=3.0,
+        note="AD69 Rhone: registres matricules via the visualizer and classification plan APIs.",
+    ),
+    Source(
+        name="ad38",
+        hosts=("archives-isere.fr",),
+        request_gap=6.0,
+        image_gap=6.0,
+        block_text=re.compile(rb"Attack detected|Your request has been blocked", re.I),
+        block_sizes=(654,),
+        browser=BrowserPolicy(
+            kind="download",
+            batch_max=20,
+            per_hour=30,
+            batch_pause=600,
+            item_gap=3,
+            lease=900,
+        ),
+        note="AD38 Isere (Arkotheque): firewall blocked IP after ~150 views in 20 min (5 Dec 2026); scans through browser (fr arko).",
+    ),
+    Source(
+        name="cgd",
+        hosts=("caids.geneabank.org",),
+        request_gap=10.0,
+        image_gap=10.0,
+        note="CGD Dauphine indexes on GeneaBank: robots.txt Crawl-delay: 10.",
+    ),
+    Source(
+        name="mdh",
+        hosts=("memoiredeshommes.defense.gouv.fr",),
+        request_gap=3.0,
+        image_gap=3.0,
+        note="Memoire des hommes: CSV downloads of the name databases (fr mdh).",
+    ),
+    Source(
+        name="familysearch",
+        hosts=("familysearch.org",),
+        request_gap=4.0,
+        image_gap=4.0,
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "FamilySearch refuses scripts (HTTP 403) and records need a sign-in, so the catalogue and scans are browser only; "
+            "save a scan with cache.py save (genealogy-fs, archives-it), or read French microfilm frames under an access viewing lease (archives-fr). "
+            "Do not work around this (another User-Agent, tool or headers)."
+        ),
+        browser=BrowserPolicy(
+            kind="view",
+            batch_max=10,
+            per_hour=60,
+            batch_pause=120,
+            item_gap=20,
+            lease=1800,
+        ),
+        note="FamilySearch: browser only (terms of use prohibit bulk downloading/scraping); view-only lease.",
+    ),
+)
+
+SOURCES: Dict[str, Source] = {src.name: src for src in _SOURCE_LIST}
+
+
+def _extract_host(value: str) -> str:
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    if "://" in raw:
+        return (urlsplit(raw).hostname or "").lower().rstrip(".")
+    return raw.split("/", 1)[0].split(":", 1)[0].lower().rstrip(".")
+
+
+def source_for(name_or_host_or_url: str) -> Optional[Source]:
+    """Resolve a source by registry name, host suffix, subdomain, or URL."""
+    raw = (name_or_host_or_url or "").strip()
+    if not raw:
+        return None
+    by_name = SOURCES.get(raw.lower())
+    if by_name is not None:
+        return by_name
+    host = _extract_host(raw)
+    if not host:
+        return None
+    best: Optional[Tuple[int, Source]] = None
+    for src in SOURCES.values():
+        for suffix in src.hosts:
+            if host == suffix or host.endswith("." + suffix):
+                if best is None or len(suffix) > best[0]:
+                    best = (len(suffix), src)
+    return best[1] if best is not None else None
+
+
+def brake_limits() -> Dict[str, Tuple[float, float]]:
+    out: Dict[str, Tuple[float, float]] = {}
+    for src in SOURCES.values():
+        if src.request_gap is not None and src.image_gap is not None:
+            for h in src.hosts:
+                out[h] = (src.request_gap, src.image_gap)
+    return out
+
+
+def brake_browser_limits() -> Dict[str, Tuple[int, int]]:
+    out: Dict[str, Tuple[int, int]] = {}
+    for src in SOURCES.values():
+        if src.browser is not None:
+            out[src.hosts[0]] = (src.browser.per_hour, int(src.browser.batch_pause))
+    return out
+
+
+def brake_banned() -> Dict[str, Tuple[re.Pattern[str], str]]:
+    out: Dict[str, Tuple[re.Pattern[str], str]] = {}
+    for src in SOURCES.values():
+        if src.ban_message is not None:
+            pat = src.script_paths if src.script_paths is not None else _NO_SCRIPTS
+            for h in src.hosts:
+                out[h] = (pat, src.ban_message)
+    return out
+
+
+def brake_ban_text() -> Dict[str, re.Pattern[bytes]]:
+    out: Dict[str, re.Pattern[bytes]] = {}
+    for src in SOURCES.values():
+        if src.block_text is not None:
+            out[src.hosts[0]] = src.block_text
+    return out

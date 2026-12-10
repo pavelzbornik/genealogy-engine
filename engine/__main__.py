@@ -376,6 +376,29 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_brake.add_argument("brake_args", nargs=argparse.REMAINDER,
                          help="status | book <site|url> <views> | stop <site|url> [reason] | unblock [site]")
 
+    p_access = sub.add_parser("access", help="Shared FIFO ticket queue and status for external sources")
+    access_sub = p_access.add_subparsers(dest="access_cmd", required=True)
+    p_acc_status = access_sub.add_parser("status", help="Show limits, stops, hourly budget, and queue per source")
+    p_acc_status.add_argument("source", nargs="?", default=None, help="Source name, host, or URL (default: all)")
+    p_acc_status.add_argument("--json", dest="as_json", action="store_true")
+    p_acc_take = access_sub.add_parser("take", help="Request or poll a browser-access ticket")
+    p_acc_take.add_argument("source", help="Source name, host, or URL (e.g. ad38, familysearch)")
+    p_acc_take.add_argument("--count", type=int, required=True, help="Number of items for this batch")
+    p_acc_take.add_argument("--owner", default=None, help="Caller label (default: workspace folder name)")
+    p_acc_take.add_argument("--ticket", default=None, help="Existing ticket id to poll")
+    p_acc_take.add_argument("--wait", type=float, default=0.0, help="Seconds to poll before returning wait (capped at 540)")
+    p_acc_take.add_argument("--json", dest="as_json", action="store_true")
+    p_acc_next = access_sub.add_parser("next", help="Advance a granted viewing ticket by one item")
+    p_acc_next.add_argument("ticket", help="Granted ticket id")
+    p_acc_done = access_sub.add_parser("done", help="Release a ticket and return unused items to the hourly budget")
+    p_acc_done.add_argument("ticket", help="Ticket id")
+    p_acc_done.add_argument("--used", type=int, default=None, help="Items actually used (default: full ticket count)")
+    p_acc_block = access_sub.add_parser("block", help="Release any ticket and record a brake stop (exit 3)")
+    p_acc_block.add_argument("target", help="Source name, host, URL, or ticket id")
+    p_acc_block.add_argument("reason", help="Reason for the stop")
+    p_acc_env = access_sub.add_parser("check-env", help="Verify .env holds only op:// references or empty values")
+    p_acc_env.add_argument("path", nargs="?", default=None, help="Path to .env file (default: <root>/.env)")
+
     p_dl = sub.add_parser("downloads", help="Inspect and ingest browser-downloaded archive scans")
     dl_sub = p_dl.add_subparsers(dest="dl_cmd", required=True)
     p_dl_list = dl_sub.add_parser("list", help="List recent completed scan downloads (newest first)")
@@ -482,6 +505,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_arko_js.add_argument("--views", required=True, help="1-based views, e.g. 97-124,130")
     p_arko_js.add_argument("--prefix", required=True, help="Download file name prefix (<prefix>-vue-N.jpg)")
     p_arko_js.add_argument("--delay", type=float, default=6.0, help="Seconds between views (minimum 3)")
+    p_arko_js.add_argument("--ticket", default=None, help="Existing granted access ticket id")
     arko_sub.add_parser("status-js", help="Print a script that reports the in-page downloader's progress")
     p_arko_stop = arko_sub.add_parser("stop", help="Record a portal block in brake so every process stops (exit 3)")
     p_arko_stop.add_argument("viewer_url", help="Viewer URL or host name of the portal")
@@ -492,24 +516,20 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_arko_col.add_argument("--prefix", required=True)
     p_arko_col.add_argument("--views", required=True, help="The views of the batch, e.g. 97-116")
     p_arko_col.add_argument("--status", default=None, help="Status line from status-js; each file must match the size the server sent")
-    p_fr_fs = fr_sub.add_parser("fsfilm", help="Browser-side reading of FamilySearch microfilm frames (fallback when a portal is blocked)")
+    p_arko_col.add_argument("--ticket", default=None, help="Access ticket id to release after collecting")
+    p_fr_fs = fr_sub.add_parser("fsfilm", help="FamilySearch microfilm helpers (view-only: frame lookup and filing)")
     fs_sub = p_fr_fs.add_subparsers(dest="fsfilm_cmd", required=True)
     p_fs_list = fs_sub.add_parser("list-js", help="Print a script for a www.familysearch.org tab; it returns the image ids of frames")
     p_fs_list.add_argument("dgs", help="DGS film number from the catalog, e.g. 008728734")
     p_fs_list.add_argument("--frames", required=True, help="Frames, e.g. 1200-1210,1300")
-    p_fs_js = fs_sub.add_parser("js", help="Print a script for a tab showing one dist.jpg; it downloads full-size frames")
-    p_fs_js.add_argument("frames_json", help="Output of list-js saved as JSON ({dgs, frames: {frame: id}})")
-    p_fs_js.add_argument("--frames", required=True, help="Frames of this batch (at most 20)")
-    p_fs_js.add_argument("--prefix", required=True, help="Download file name prefix (<prefix>-fN.jpg)")
-    p_fs_js.add_argument("--delay", type=float, default=5.0, help="Seconds between frames (minimum 4)")
-    fs_sub.add_parser("status-js", help="Print a script that reports the in-page downloader's progress")
     p_fs_stop = fs_sub.add_parser("stop", help="Record a FamilySearch refusal in brake so every process stops (exit 3)")
     p_fs_stop.add_argument("reason", nargs="?", default="refusal in the browser")
-    p_fs_col = fs_sub.add_parser("collect", help="File downloaded frames as film<F>-frame<NNNNN>.jpg by their JPEG COM marker")
+    p_fs_col = fs_sub.add_parser("collect", help="File manually saved frames as film<F>-frame<NNNNN>.jpg by their JPEG COM marker")
     p_fs_col.add_argument("downloads", help="Browser download list as JSON ([{fileName, path}, ...] or {downloads: [...]}), - for stdin, or a folder")
     p_fs_col.add_argument("dest")
     p_fs_col.add_argument("--film", default=None, help="Keep only this film (DGS or film number)")
     p_fs_col.add_argument("--frames", default=None, help="Frames you expect, e.g. 1200-1210; missing ones exit 1")
+    p_fs_col.add_argument("--ticket", default=None, help="FamilySearch access ticket id to release after collecting")
     p_fr_mdh = fr_sub.add_parser("mdh", help="Offline search of the Memoire des hommes name databases (CSV downloaded once)")
     mdh_sub = p_fr_mdh.add_subparsers(dest="mdh_cmd", required=True)
     p_mdh_list = mdh_sub.add_parser("list", help="List the name databases and which ones are in the cache")
@@ -1338,6 +1358,78 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print("brake: give status, book <site|url> <views>, stop <site|url> [reason] or unblock [site]", file=sys.stderr)
             return 2
         return brake_mod.main(args.brake_args) or 0
+    if args.cmd == "access":
+        from pathlib import Path as _Path
+        from .adapters.common import access as access_mod, brake as brake_mod
+        try:
+            if args.access_cmd == "status":
+                items = access_mod.status(args.source)
+                if args.as_json:
+                    print(json.dumps(items, ensure_ascii=False, indent=2))
+                else:
+                    for row in items:
+                        parts = [row["source"]]
+                        if row["script_gaps"]:
+                            parts.append(f"script {row['script_gaps'][0]:g}/{row['script_gaps'][1]:g}s")
+                        if row["browser"]:
+                            b = row["browser"]
+                            parts.append(f"browser:{b['kind']} {row['items_last_hour']}/{b['per_hour']}/h (max {b['batch_max']})")
+                        if row["stopped"]:
+                            parts.append(f"STOPPED until {brake_mod._fmt_time(row['stopped']['until'])}: {row['stopped']['reason']}")
+                        if row["queue"]:
+                            q_str = ", ".join(f"{e['ticket']}({e['owner']},{e['count']},{e['state']})" for e in row["queue"])
+                            parts.append(f"queue=[{q_str}]")
+                        print("  ".join(parts))
+                return 0
+            if args.access_cmd == "take":
+                owner = args.owner or _Path(args.root).resolve().name
+                res = access_mod.take(args.source, count=args.count, owner=owner, ticket=args.ticket, wait=args.wait)
+                if isinstance(res, access_mod.Grant):
+                    if args.as_json:
+                        print(json.dumps(res.to_dict(), ensure_ascii=False))
+                    else:
+                        print(f"go {res.ticket} until {brake_mod._fmt_time(res.expires_at)}")
+                    return 0
+                if args.as_json:
+                    print(json.dumps(res.to_dict(), ensure_ascii=False))
+                else:
+                    print(f"wait {res.ticket} position {res.position}, about {brake_mod._fmt_time(res.estimated_at)}")
+                return 2
+            if args.access_cmd == "next":
+                print(access_mod.next_item(args.ticket))
+                return 0
+            if args.access_cmd == "done":
+                access_mod.done(args.ticket, used=args.used)
+                return 0
+            if args.access_cmd == "block":
+                access_mod.block(args.target, args.reason)
+            if args.access_cmd == "check-env":
+                from .adapters.common import credentials as cred_mod
+                env_path = _Path(args.path) if args.path else (_Path(args.root) / ".env")
+                if not env_path.exists():
+                    if args.path:
+                        print(f"File not found: {env_path}", file=sys.stderr)
+                        return 2
+                    print("ok")
+                    return 0
+                bad = cred_mod.check_env(env_path)
+                if bad:
+                    for key in bad:
+                        print(key)
+                    return 2
+                print("ok")
+                return 0
+        except brake_mod.Stopped as exc:
+            return int(exc.code) if isinstance(exc.code, int) else 3
+        except SystemExit as exc:
+            return int(exc.code) if isinstance(exc.code, int) else 3
+        except access_mod.TicketError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        return 0
     if args.cmd == "fr":
         from .adapters import fr as fr_mod
         if args.fr_cmd == "td":
@@ -1409,13 +1501,29 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.fr_cmd == "arko":
             from pathlib import Path as _Path
             from urllib.parse import urlsplit
+            from .adapters.common import access as access_mod, brake as brake_mod, sources as sources_mod
             from .adapters.fr import arko
             try:
                 if args.arko_cmd == "js":
                     views = arko.parse_view_ranges(args.views)
                     js = arko.arko_downloader_js(args.viewer_url, views, args.prefix, delay_sec=args.delay)
                     host = urlsplit(str(arko.parse_arko_viewer_url(args.viewer_url)["origin"])).hostname or ""
-                    arko.reserve_batch(host, len(views))
+                    src = sources_mod.source_for(host)
+                    if src is None or src.browser is None:
+                        per_hour, pause = brake_mod.BROWSER_LIMITS["archives-isere.fr"]
+                        raise ValueError(f"{host}: add this Arkothèque portal to sources.py / BROWSER_LIMITS ({per_hour} views "
+                                         f"per hour, {pause} s between batches, like AD38) before downloading from it")
+                    if args.ticket:
+                        grant = access_mod.require_granted(args.ticket, src.name, count=len(views))
+                    else:
+                        owner = _Path(args.root).resolve().name
+                        res_take = access_mod.take(src.name, count=len(views), owner=owner, wait=0)
+                        if isinstance(res_take, access_mod.Waiting):
+                            print(f"wait {res_take.ticket} position {res_take.position}, about {brake_mod._fmt_time(res_take.estimated_at)}",
+                                  file=sys.stderr)
+                            return 2
+                        grant = res_take
+                    print(f"ticket: {grant.ticket} (until {brake_mod._fmt_time(grant.expires_at)})", file=sys.stderr)
                     print(js)
                 elif args.arko_cmd == "stop":
                     target = args.viewer_url
@@ -1434,33 +1542,28 @@ def _main(argv: Optional[List[str]] = None) -> int:
                             raise ValueError("--status holds no view:size pairs; paste the status line from status-js")
                     res = arko.collect_arko_downloads(listing, args.dest, args.prefix, arko.parse_view_ranges(args.views),
                                                       expected_sizes=sizes)
+                    if args.ticket:
+                        access_mod.done(args.ticket, used=len(res["copied"]))
                     print(json.dumps(res))
                     if res["missing"] or res.get("size_mismatch"):
                         return 1
+            except brake_mod.Stopped as exc:
+                return int(exc.code) if isinstance(exc.code, int) else 3
+            except SystemExit as exc:
+                return int(exc.code) if isinstance(exc.code, int) else 3
             except ValueError as exc:
                 print(str(exc), file=sys.stderr)
                 return 2
             return 0
         if args.fr_cmd == "fsfilm":
             from pathlib import Path as _Path
+            from .adapters.common import access as access_mod, brake as brake_mod
             from .adapters.fr import arko, fsfilm
             try:
                 if args.fsfilm_cmd == "list-js":
                     js = fsfilm.film_list_js(args.dgs, arko.parse_view_ranges(args.frames))
                     fsfilm.check_not_stopped()
                     print(js)
-                elif args.fsfilm_cmd == "js":
-                    listing = json.loads(_Path(args.frames_json).read_text(encoding="utf-8"))
-                    if not isinstance(listing, dict) or not isinstance(listing.get("frames"), dict):
-                        raise ValueError(f"{args.frames_json} is not list-js output ({{dgs, frames: {{frame: id}}}})")
-                    frames = arko.parse_view_ranges(args.frames)
-                    js = fsfilm.downloader_js(listing["frames"], frames, args.prefix, delay_sec=args.delay)
-                    first = {int(k): v for k, v in listing["frames"].items()}[frames[0]]
-                    fsfilm.reserve_batch(len(frames), delay_sec=args.delay)
-                    print(f"Open this in the tab first: {fsfilm.image_url(first)}", file=sys.stderr)
-                    print(js)
-                elif args.fsfilm_cmd == "status-js":
-                    print(fsfilm.status_js())
                 elif args.fsfilm_cmd == "stop":
                     fsfilm.stop(args.reason)
                 else:
@@ -1473,9 +1576,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
                             listing = listing.get("downloads", [])
                     wanted = arko.parse_view_ranges(args.frames) if args.frames else None
                     res = fsfilm.collect_frames(listing, args.dest, film=args.film, frames=wanted)
+                    if args.ticket:
+                        access_mod.done(args.ticket, used=len(res["copied"]))
                     print(json.dumps(res))
                     if res["missing"] or res["truncated"] or not res["copied"]:
                         return 1
+            except brake_mod.Stopped as exc:
+                return int(exc.code) if isinstance(exc.code, int) else 3
+            except SystemExit as exc:
+                return int(exc.code) if isinstance(exc.code, int) else 3
             except ValueError as exc:
                 print(str(exc), file=sys.stderr)
                 return 2

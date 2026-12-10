@@ -187,9 +187,14 @@ def init_workspace(
     gitignore = root / ".gitignore"
     if overwrite or not gitignore.exists():
         gitignore.write_text(
-            "work/\n__pycache__/\n*.pyc\n.DS_Store\nThumbs.db\n",
+            "work/\n.env\n__pycache__/\n*.pyc\n.DS_Store\nThumbs.db\n",
             encoding="utf-8",
         )
+
+    env_example = root / ".env.example"
+    if overwrite or not env_example.exists():
+        from ..adapters.common.credentials import render_env_example
+        env_example.write_text(render_env_example(), encoding="utf-8")
 
     gitattributes = root / ".gitattributes"
     if overwrite or not gitattributes.exists():

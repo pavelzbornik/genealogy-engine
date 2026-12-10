@@ -363,3 +363,66 @@ def test_brake_spaces_requests_to_ad69():
     sys.path.insert(0, str(ROOT / "engine" / "adapters" / "common"))
     import brake
     assert brake._site_group("archives.rhone.fr")[1] == (3.0, 3.0)
+
+
+def test_fr_arko_cli_ticket_flow(tmp_path: Path, monkeypatch, capsys):
+    from engine.__main__ import main
+    from engine.adapters.common import access, brake
+
+    clock = [1_000_000.0]
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(brake, "_other_state_dirs", lambda: [])
+    monkeypatch.setattr(access.time, "time", lambda: clock[0])
+    monkeypatch.setattr(brake.time, "time", lambda: clock[0])
+
+    url = "https://archivesenligne1.archives-isere.fr/mdr/index.php/docnumViewer/calculHierarchieDocNum/1/2/3#/_recherche-api/visionneuse-infos/m/f/field/image/1"
+
+    # First call -> go, prints ticket on stderr and JS on stdout
+    rc = main(["fr", "arko", "js", url, "--views", "1-2", "--prefix", "b1"])
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "window.__arkoDl" in captured.out
+    assert "ticket: ad38-" in captured.err
+    ticket = captured.err.split("ticket: ", 1)[1].split()[0]
+
+    # Second call while first holds lease -> wait (exit 2) with position
+    rc2 = main(["fr", "arko", "js", url, "--views", "3-4", "--prefix", "b2"])
+    assert rc2 == 2
+    err2 = capsys.readouterr().err
+    assert "wait ad38-" in err2 and "position 1" in err2
+
+    # Unlisted Arkotheque portal -> refused (exit 2)
+    other_url = "https://archives.example-dept.fr/mdr/#/_recherche-api/visionneuse-infos/m/f/field/image/1"
+    assert main(["fr", "arko", "js", other_url, "--views", "1", "--prefix", "b3"]) == 2
+    capsys.readouterr()
+
+    # Collect with --ticket releases the ticket and returns unused items
+    dl_file = tmp_path / "dl1.jpg"
+    dl_file.write_bytes(b"img")
+    dl_json = tmp_path / "dl.json"
+    dl_json.write_text(json.dumps([{"fileName": "b1-vue-1.jpg", "path": str(dl_file)}]))
+    rc_col = main(["fr", "arko", "collect", str(dl_json), str(tmp_path / "out"), "--prefix", "b1", "--views", "1", "--ticket", ticket])
+    assert rc_col == 0
+    capsys.readouterr()
+    st = access.status("ad38", now=clock[0])[0]
+    assert all(e["ticket"] != ticket for e in st["queue"])
+    assert st["items_last_hour"] == 1
+
+    # Stop -> exit 3, and subsequent js -> exit 3
+    assert main(["fr", "arko", "stop", url, "Attack detected"]) == 3
+    capsys.readouterr()
+    assert main(["fr", "arko", "js", url, "--views", "5", "--prefix", "b4"]) == 3
+
+
+def test_arko_reserve_batch_default_clock_wait_raises_value_error(tmp_path: Path, monkeypatch):
+    import pytest
+    from engine.adapters.common import brake
+    from engine.adapters.fr import arko
+
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(brake, "_other_state_dirs", lambda: [])
+    host = "archivesenligne1.archives-isere.fr"
+    arko.reserve_batch(host, 5)
+    with pytest.raises(ValueError, match="pause"):
+        arko.reserve_batch(host, 5)
+
