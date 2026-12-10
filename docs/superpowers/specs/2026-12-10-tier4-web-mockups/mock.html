@@ -1,0 +1,565 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Tier 4 Web Mockups — genealogy-engine</title>
+<style>
+  :root {
+    --arch-bg: #fbf8f2;
+    --arch-paper: #ffffff;
+    --arch-ink: #2b2620;
+    --arch-muted: #6e6153;
+    --arch-line: #e4ddd1;
+    --arch-accent: #8a5a2b;
+    --arch-accent-soft: #f3e6d4;
+    --arch-walnut: #3b2e22;
+    --arch-amber: #e0952f;
+    --arch-doc: #3f7d4a;
+    --arch-prob: #b07a1e;
+    --arch-implex: #a4452c;
+    --arch-serif: Georgia, 'Times New Roman', serif;
+    --arch-sans: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 var(--arch-sans); }
+
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .tab-btn {
+    border: 1px solid var(--border, #d8cfc1);
+    background: var(--card, #fff);
+    color: var(--foreground, #2b2620);
+    padding: 6px 11px;
+    border-radius: 999px;
+    font: 600 12px/1.2 var(--arch-sans);
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .tab-btn:hover { border-color: var(--arch-accent); }
+  .tab-btn[aria-selected="true"] {
+    background: var(--arch-walnut);
+    border-color: var(--arch-walnut);
+    color: #fbf3e6;
+  }
+
+  .app-shell {
+    background: var(--arch-bg);
+    color: var(--arch-ink);
+    border: 1px solid var(--arch-line);
+    border-radius: var(--radius, 10px);
+    overflow: hidden;
+  }
+  .app-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 14px;
+    background: var(--arch-walnut);
+    border-top: 3px solid var(--arch-amber);
+    color: #fbf3e6;
+  }
+  .app-brand { font: 15px var(--arch-serif); letter-spacing: 0.01em; }
+  .app-nav { display: flex; gap: 10px; font-size: 12px; color: #e8dccb; flex-wrap: wrap; }
+  .app-nav span.active { color: #fff; border-bottom: 2px solid #efb45f; padding-bottom: 1px; }
+  .app-body { padding: 16px; }
+
+  .view { display: none; }
+  .view.active { display: block; }
+
+  .eyebrow {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--arch-muted);
+    margin: 0 0 2px;
+  }
+  h2.title {
+    font: 400 20px/1.2 var(--arch-serif);
+    color: var(--arch-walnut);
+    margin: 0 0 4px;
+  }
+  .sub {
+    color: var(--arch-muted);
+    font-size: 12.5px;
+    margin: 0 0 12px;
+  }
+  .card {
+    background: var(--arch-paper);
+    border: 1px solid var(--arch-line);
+    border-radius: 8px;
+    padding: 12px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+    gap: 12px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 10px;
+  }
+  .chip {
+    display: inline-block;
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--arch-accent-soft);
+    color: var(--arch-walnut);
+    font-weight: 600;
+  }
+  .chip.doc { background: #e6f2e8; color: #265930; }
+  .chip.prob { background: #fdf1d6; color: #80550c; }
+  .chip.implex { background: #fae7e2; color: var(--arch-implex); }
+
+  /* Metro timeline */
+  .metro-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 8px; font-size: 11.5px; }
+  .metro-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  .metro-tip {
+    margin-top: 8px;
+    font-size: 12px;
+    padding: 8px 10px;
+    background: #fff4dc;
+    border: 1px solid #efd9a8;
+    border-radius: 6px;
+    color: var(--arch-walnut);
+  }
+
+  /* Fan chart */
+  .fan-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .fan-controls { display: flex; gap: 6px; align-items: center; }
+  .mini-btn {
+    background: var(--arch-paper);
+    border: 1px solid #cdbfa9;
+    color: var(--arch-ink);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font: 600 11.5px var(--arch-sans);
+    cursor: pointer;
+  }
+  .mini-btn:hover { background: var(--arch-accent-soft); }
+  .fan-stage {
+    position: relative;
+    background: var(--arch-paper);
+    border: 1px solid var(--arch-line);
+    border-radius: 8px;
+    padding: 8px;
+    overflow: hidden;
+  }
+  .fan-popover {
+    position: absolute;
+    right: 14px;
+    top: 14px;
+    width: 210px;
+    background: var(--arch-paper);
+    border: 1px solid #cdbfa9;
+    border-left: 3px solid var(--arch-accent);
+    border-radius: 8px;
+    padding: 9px 10px;
+    box-shadow: 0 6px 18px rgba(43, 38, 32, 0.14);
+    font-size: 12px;
+  }
+  .fan-popover strong { display: block; font-family: var(--arch-serif); color: var(--arch-walnut); }
+  .fan-popover .pop-actions { display: flex; flex-direction: column; gap: 4px; margin-top: 7px; }
+  .fan-popover a {
+    display: block;
+    text-decoration: none;
+    color: var(--arch-accent);
+    font-weight: 600;
+    font-size: 11.5px;
+    padding: 3px 6px;
+    border-radius: 5px;
+    background: var(--arch-bg);
+  }
+  .fan-popover a:hover { background: var(--arch-accent-soft); }
+
+  /* Stats bars */
+  .bar-row { display: grid; grid-template-columns: 112px 1fr 34px; align-items: center; gap: 8px; margin: 5px 0; font-size: 12px; }
+  .bar-track { background: #efe9de; height: 10px; border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: var(--arch-accent); }
+  .kpi-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+  .kpi { background: var(--arch-paper); border: 1px solid var(--arch-line); border-radius: 8px; padding: 8px 10px; }
+  .kpi .num { font: 400 20px/1.1 var(--arch-serif); color: var(--arch-walnut); }
+  .kpi .lbl { font-size: 11px; color: var(--arch-muted); }
+
+  /* Calendar */
+  .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 8px; }
+  .cal-cell {
+    background: var(--arch-bg);
+    border: 1px solid var(--arch-line);
+    border-radius: 6px;
+    padding: 5px;
+    min-height: 52px;
+    font-size: 10.5px;
+  }
+  .cal-cell.hit { background: #fff9ed; border-color: #e4c68e; }
+  .cal-day { font-weight: 700; color: var(--arch-muted); font-size: 10px; }
+  .cal-ev { margin-top: 2px; line-height: 1.25; color: var(--arch-ink); }
+
+  /* Signatures & Maps */
+  .sig-box {
+    background: #f5eedf;
+    border: 1px dashed #cbbba0;
+    border-radius: 6px;
+    height: 62px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 6px;
+  }
+  .map-frame {
+    background: linear-gradient(135deg, #ede5cf 0%, #e4d8bc 100%);
+    border: 1px solid #cbbba0;
+    border-radius: 6px;
+    height: 150px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* Place timeline */
+  .life-row { display: grid; grid-template-columns: 124px 1fr; gap: 8px; align-items: center; margin: 6px 0; font-size: 11.5px; }
+  .life-track { position: relative; height: 14px; background: #f2ece1; border-radius: 4px; }
+  .life-bar { position: absolute; top: 2px; height: 10px; border-radius: 3px; }
+
+  @media (max-width: 560px) {
+    .kpi-strip { grid-template-columns: repeat(2, 1fr); }
+    .fan-popover { position: static; width: auto; margin-top: 8px; }
+  }
+</style>
+</head>
+<body>
+  <div class="tabs" role="tablist" aria-label="Tier 4 web feature mockups">
+    <button class="tab-btn" role="tab" aria-selected="true" data-tab="metro">1. Metro Timeline (#269)</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-tab="fan">2. Fan Chart (#55/#118/#256)</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-tab="stats">3. Statistics (#243)</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-tab="cal">4. Calendar &amp; Names (#238/#237)</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-tab="sig">5. Signatures &amp; Maps (#239/#228)</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-tab="implex">6. Implex &amp; Place (#240/#73)</button>
+  </div>
+
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="app-brand">Rodokmen Novák · genealogy-engine</div>
+      <nav class="app-nav" id="mockNav">
+        <span>Ancestors</span>
+        <span>Fan</span>
+        <span class="active">Timeline</span>
+        <span>Stats</span>
+        <span>Calendar</span>
+        <span>Places</span>
+      </nav>
+    </header>
+
+    <div class="app-body">
+      <!-- TAB 1: METRO TIMELINE (#269) -->
+      <section class="view active" id="view-metro">
+        <p class="eyebrow">PR #269 · /timeline/</p>
+        <h2 class="title">Lineages as Metro Lines</h2>
+        <p class="sub">Compact overview for 100+ ancestors: lineage tracks merge at marriages (8×9→4, 4×5→2, 2×3→1) over historical eras.</p>
+        <div class="metro-legend">
+          <span><i class="metro-dot" style="background:#8a5a2b"></i>Novák (Holice)</span>
+          <span><i class="metro-dot" style="background:#3f7d4a"></i>Dvořák (Litomyšl)</span>
+          <span><i class="metro-dot" style="background:#3c6e9c"></i>Svoboda (Chrudim)</span>
+          <span><i class="metro-dot" style="background:#a4452c"></i>Král (Pardubice)</span>
+        </div>
+        <div class="card" style="padding:10px">
+          <svg viewBox="0 0 660 225" width="100%" height="225" aria-label="Metro timeline diagram">
+            <!-- Era bands -->
+            <rect x="42" y="18" width="115" height="184" fill="#f7f1e5" />
+            <rect x="265" y="18" width="120" height="184" fill="#f7f1e5" />
+            <rect x="495" y="18" width="115" height="184" fill="#f7f1e5" />
+            <g fill="#7c6d5d" font-size="10" font-family="Georgia,serif">
+              <text x="50" y="32">1700–1770</text>
+              <text x="50" y="44" font-size="9" font-family="system-ui">Cadastre 1770</text>
+              <text x="165" y="32">1770–1848</text>
+              <text x="272" y="32">1848–1914</text>
+              <text x="272" y="44" font-size="9" font-family="system-ui">End of serfdom</text>
+              <text x="395" y="32">1914–1918</text>
+              <text x="395" y="44" font-size="9" font-family="system-ui">WWI</text>
+              <text x="502" y="32">1918–1960</text>
+              <text x="502" y="44" font-size="9" font-family="system-ui">Republic</text>
+            </g>
+            <!-- Metro tracks merging toward root -->
+            <path d="M 55 72 L 260 72 C 300 72, 300 94, 340 94 L 490 94 C 525 94, 525 122, 560 122 L 625 122" fill="none" stroke="#8a5a2b" stroke-width="4" stroke-linecap="round"/>
+            <path d="M 85 112 L 260 112 C 300 112, 300 94, 340 94" fill="none" stroke="#3f7d4a" stroke-width="4" stroke-linecap="round"/>
+            <path d="M 70 152 L 320 152 C 360 152, 360 168, 400 168 L 490 168 C 525 168, 525 122, 560 122" fill="none" stroke="#3c6e9c" stroke-width="4" stroke-linecap="round"/>
+            <path d="M 110 186 L 320 186 C 360 186, 360 168, 400 168" fill="none" stroke="#a4452c" stroke-width="4" stroke-linecap="round"/>
+
+            <!-- Stations -->
+            <g class="metro-stops" style="cursor:pointer">
+              <circle cx="95" cy="72" r="5.5" fill="#fff" stroke="#8a5a2b" stroke-width="2.5" data-info="1724 · Václav Novák (*Holice čp. 14), cottager"/>
+              <circle cx="195" cy="72" r="5.5" fill="#fff" stroke="#8a5a2b" stroke-width="2.5" data-info="1781 · Josef Novák × Kateřina (Holice)"/>
+              <circle cx="340" cy="94" r="6.5" fill="#e0952f" stroke="#3b2e22" stroke-width="2" data-info="1854 · Marriage 8×9 → Jan Novák &amp; Anna Dvořáková"/>
+              <circle cx="400" cy="168" r="6.5" fill="#e0952f" stroke="#3b2e22" stroke-width="2" data-info="1879 · Marriage 12×13 → Karel Svoboda &amp; Marie Králová"/>
+              <circle cx="560" cy="122" r="7" fill="#3b2e22" stroke="#e0952f" stroke-width="2.5" data-info="1921 · Marriage 2×3 → František Novák &amp; Božena Svobodová"/>
+              <circle cx="620" cy="122" r="5.5" fill="#fff" stroke="#8a5a2b" stroke-width="2.5" data-info="1924 · Root ancestor generation"/>
+            </g>
+            <!-- Labels -->
+            <g font-size="10" fill="#2b2620" font-family="system-ui">
+              <text x="65" y="61">Václav Novák (1724)</text>
+              <text x="292" y="84" font-weight="600">× 1854 Novák–Dvořák</text>
+              <text x="348" y="196" font-weight="600">× 1879 Svoboda–Král</text>
+              <text x="518" y="108" font-weight="600">× 1921</text>
+            </g>
+          </svg>
+        </div>
+        <div class="metro-tip" id="metroTip">Click any station dot above — e.g. <strong>1854 · Marriage 8×9 → Jan Novák &amp; Anna Dvořáková</strong> (Holice → Litomyšl).</div>
+      </section>
+
+      <!-- TAB 2: FAN CHART (#55 + #118 + #256) -->
+      <section class="view" id="view-fan">
+        <p class="eyebrow">PR #55 + #118 + #256 · /fan/?from=jan-novak-1854</p>
+        <h2 class="title">Smooth GPU Fan + Re-root from Any Person + Gen 11–13</h2>
+        <p class="sub">Hover/tap any wedge for quick actions; thin outer rings accommodate generations 10–13 without crowding.</p>
+        <div class="fan-toolbar">
+          <div class="fan-controls">
+            <button class="mini-btn" type="button" id="fanZoomIn">+ Zoom</button>
+            <button class="mini-btn" type="button" id="fanZoomOut">− Zoom</button>
+            <button class="mini-btn" type="button" id="fanReset">Reset (Centered)</button>
+          </div>
+          <span class="chip">Viewing from: Jan Novák (1854) · ← Back to full tree</span>
+        </div>
+        <div class="fan-stage">
+          <svg id="fanSvg" viewBox="0 0 540 285" width="100%" height="285" style="transition:transform 0.2s ease;transform-origin:center 90%">
+            <!-- Semi-circle concentric rings (gen 1..11 visual) -->
+            <g transform="translate(230,262)">
+              <path d="M -230 0 A 230 230 0 0 1 230 0 Z" fill="#f7f2e8" stroke="#dcd2c0" />
+              <!-- Gen 10-11 thin outer rings -->
+              <path d="M -226 0 A 226 226 0 0 1 -160 -160 L -150 -150 A 212 212 0 0 0 -212 0 Z" fill="#e6d3bd" stroke="#fff" stroke-width="0.8"/>
+              <path d="M -160 -160 A 226 226 0 0 1 -65 -216 L -61 -203 A 212 212 0 0 0 -150 -150 Z" fill="#d9e7dc" stroke="#fff" stroke-width="0.8"/>
+              <path d="M 65 -216 A 226 226 0 0 1 160 -160 L 150 -150 A 212 212 0 0 0 61 -203 Z" fill="#d6e2ef" stroke="#fff" stroke-width="0.8"/>
+              <!-- Gen 4 -->
+              <path d="M -195 0 A 195 195 0 0 1 -138 -138 L -99 -99 A 140 140 0 0 0 -140 0 Z" fill="#eddac2" stroke="#fff" stroke-width="1.2"/>
+              <path d="M -138 -138 A 195 195 0 0 1 0 -195 L 0 -140 A 140 140 0 0 0 -99 -99 Z" fill="#dcead9" stroke="#fff" stroke-width="1.2"/>
+              <path d="M 0 -195 A 195 195 0 0 1 138 -138 L 99 -99 A 140 140 0 0 0 0 -140 Z" fill="#dae6f2" stroke="#fff" stroke-width="1.2"/>
+              <path d="M 138 -138 A 195 195 0 0 1 195 0 L 140 0 A 140 140 0 0 0 99 -99 Z" fill="#f3ddd6" stroke="#fff" stroke-width="1.2"/>
+              <!-- Gen 3 (highlighted wedge) -->
+              <path d="M -140 0 A 140 140 0 0 1 0 -140 L 0 -86 A 86 86 0 0 0 -86 0 Z" fill="#e5c8a4" stroke="#8a5a2b" stroke-width="2"/>
+              <path d="M 0 -140 A 140 140 0 0 1 140 0 L 86 0 A 86 86 0 0 0 0 -86 Z" fill="#d2e2f0" stroke="#fff" stroke-width="1.2"/>
+              <!-- Gen 2 -->
+              <path d="M -86 0 A 86 86 0 0 1 86 0 L 42 0 A 42 42 0 0 0 -42 0 Z" fill="#f6efe2" stroke="#fff" stroke-width="1.2"/>
+              <!-- Center -->
+              <path d="M -42 0 A 42 42 0 0 1 42 0 Z" fill="#3b2e22" />
+              <text x="0" y="-13" text-anchor="middle" fill="#fbf3e6" font-size="10" font-family="Georgia,serif">Jan</text>
+              <text x="-72" y="-58" text-anchor="middle" fill="#3b2e22" font-size="10.5" font-weight="600">Josef Novák</text>
+              <text x="-72" y="-45" text-anchor="middle" fill="#6e6153" font-size="9">1824–1896</text>
+              <text x="72" y="-58" text-anchor="middle" fill="#3b2e22" font-size="10.5" font-weight="600">Anna Dvořáková</text>
+              <text x="72" y="-45" text-anchor="middle" fill="#6e6153" font-size="9">1828–1901</text>
+              <text x="-152" y="-52" text-anchor="middle" fill="#5b4328" font-size="9">Václav *1792</text>
+              <text x="-60" y="-160" text-anchor="middle" fill="#2d5a35" font-size="9">Kateřina *1796</text>
+              <text x="64" y="-160" text-anchor="middle" fill="#284c6e" font-size="9">Matěj *1798</text>
+              <text x="155" y="-52" text-anchor="middle" fill="#823421" font-size="9">Marie *1801</text>
+              <text x="-190" y="-110" text-anchor="middle" fill="#6e6153" font-size="8">Gen 10–11</text>
+            </g>
+          </svg>
+          <div class="fan-popover">
+            <strong>Josef Novák (1824–1896)</strong>
+            <span style="color:var(--arch-muted);font-size:11px">Kekulé #2 · Holice čp. 14 · sedlák</span>
+            <div class="pop-actions">
+              <a href="#person">Person page →</a>
+              <a href="#reroot">Fan from this person ↻</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: STATISTICS (#243 / #19) -->
+      <section class="view" id="view-stats">
+        <p class="eyebrow">PR #243 &amp; #19 · /statistics/</p>
+        <h2 class="title">Family Statistics</h2>
+        <p class="sub">Computed directly from `engine.sqlite` accepted events (excluding living persons where required).</p>
+        <div class="kpi-strip">
+          <div class="kpi"><div class="num">64.2 y</div><div class="lbl">Median lifespan (n=142)</div></div>
+          <div class="kpi"><div class="num">24.8 y</div><div class="lbl">Avg. groom marriage age</div></div>
+          <div class="kpi"><div class="num">21.9 y</div><div class="lbl">Avg. bride marriage age</div></div>
+          <div class="kpi"><div class="num">87%</div><div class="lbl">Gen 1–6 completeness</div></div>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <strong style="font-family:var(--arch-serif);color:var(--arch-walnut)">Top Occupations</strong>
+            <div class="bar-row"><span>Sedlák (farmer)</span><div class="bar-track"><div class="bar-fill" style="width:88%"></div></div><span>38</span></div>
+            <div class="bar-row"><span>Chalupník</span><div class="bar-track"><div class="bar-fill" style="width:65%"></div></div><span>28</span></div>
+            <div class="bar-row"><span>Podruh (lodger)</span><div class="bar-track"><div class="bar-fill" style="width:44%"></div></div><span>19</span></div>
+            <div class="bar-row"><span>Mlynář (miller)</span><div class="bar-track"><div class="bar-fill" style="width:26%"></div></div><span>11</span></div>
+            <div class="bar-row"><span>Kovář (smith)</span><div class="bar-track"><div class="bar-fill" style="width:18%"></div></div><span>8</span></div>
+          </div>
+          <div class="card">
+            <strong style="font-family:var(--arch-serif);color:var(--arch-walnut)">Ancestor Completeness</strong>
+            <div class="bar-row"><span>Gen 1–4 (15)</span><div class="bar-track"><div class="bar-fill" style="width:100%;background:#3f7d4a"></div></div><span>100%</span></div>
+            <div class="bar-row"><span>Gen 5 (16)</span><div class="bar-track"><div class="bar-fill" style="width:94%;background:#3f7d4a"></div></div><span>94%</span></div>
+            <div class="bar-row"><span>Gen 6 (32)</span><div class="bar-track"><div class="bar-fill" style="width:78%;background:#8a5a2b"></div></div><span>78%</span></div>
+            <div class="bar-row"><span>Gen 7 (64)</span><div class="bar-track"><div class="bar-fill" style="width:52%;background:#b07a1e"></div></div><span>52%</span></div>
+            <div class="bar-row"><span>Gen 8 (128)</span><div class="bar-track"><div class="bar-fill" style="width:23%;background:#b07a1e"></div></div><span>23%</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: CALENDAR & NAMES (#238 / #237) -->
+      <section class="view" id="view-cal">
+        <p class="eyebrow">PR #238 &amp; #237 · /calendar/ &amp; /names/</p>
+        <h2 class="title">On This Day Calendar &amp; Inherited Given Names</h2>
+        <p class="sub">Day-by-day events (living ancestors &amp; marriages with living spouses excluded) + top inherited names by lineage.</p>
+        <div class="grid-2">
+          <div class="card">
+            <strong style="font-family:var(--arch-serif);color:var(--arch-walnut)">May — Ancestor Calendar</strong>
+            <div class="cal-grid">
+              <div class="cal-cell"><div class="cal-day">1</div></div>
+              <div class="cal-cell hit"><div class="cal-day">2</div><div class="cal-ev">* 1814 Jan Novák</div></div>
+              <div class="cal-cell hit"><div class="cal-day">3</div><div class="cal-ev">† 1880 Jan Novák</div></div>
+              <div class="cal-cell"><div class="cal-day">4</div></div>
+              <div class="cal-cell"><div class="cal-day">5</div></div>
+              <div class="cal-cell hit"><div class="cal-day">6</div><div class="cal-ev">× 1854 Novák–Dvořák</div></div>
+              <div class="cal-cell"><div class="cal-day">7</div></div>
+              <div class="cal-cell"><div class="cal-day">8</div></div>
+              <div class="cal-cell"><div class="cal-day">9</div></div>
+              <div class="cal-cell hit"><div class="cal-day">10</div><div class="cal-ev">* 1796 Kateřina</div></div>
+              <div class="cal-cell"><div class="cal-day">11</div></div>
+              <div class="cal-cell"><div class="cal-day">12</div></div>
+              <div class="cal-cell"><div class="cal-day">13</div></div>
+              <div class="cal-cell hit"><div class="cal-day">14</div><div class="cal-ev">† 1901 Anna D.</div></div>
+            </div>
+          </div>
+          <div class="card">
+            <strong style="font-family:var(--arch-serif);color:var(--arch-walnut)">Inherited Given Names</strong>
+            <div class="bar-row"><span>Jan / Johann</span><div class="bar-track"><div class="bar-fill" style="width:92%"></div></div><span>24</span></div>
+            <div class="bar-row"><span>Marie / Maria</span><div class="bar-track"><div class="bar-fill" style="width:81%;background:#3f7d4a"></div></div><span>21</span></div>
+            <div class="bar-row"><span>Václav / Wenzel</span><div class="bar-track"><div class="bar-fill" style="width:62%"></div></div><span>16</span></div>
+            <div class="bar-row"><span>Kateřina</span><div class="bar-track"><div class="bar-fill" style="width:54%;background:#3f7d4a"></div></div><span>14</span></div>
+            <div class="bar-row"><span>Josef</span><div class="bar-track"><div class="bar-fill" style="width:46%"></div></div><span>12</span></div>
+            <p style="font-size:11px;color:var(--arch-muted);margin:8px 0 0">Click a name to expand lineage breakdown (Novák 11 · Dvořák 7 · Svoboda 6).</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: SIGNATURES & HISTORICAL MAPS (#239 / #228) -->
+      <section class="view" id="view-sig">
+        <p class="eyebrow">PR #239 &amp; #228 · /signatures/ &amp; Lineage Historical Maps</p>
+        <h2 class="title">Handwritten Signatures &amp; Stable Cadastre Crops</h2>
+        <p class="sub">Cropped signatures/crosses from registers alongside 1840s *indikační skici* linked directly from the map popup.</p>
+        <div class="grid-2">
+          <div class="card">
+            <strong style="font-family:var(--arch-serif);color:var(--arch-walnut)">Signatures &amp; Crosses</strong>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+              <div>
+                <div class="sig-box">
+                  <svg viewBox="0 0 130 44" width="120" height="40">
+                    <path d="M 10 30 Q 22 6 30 28 T 52 24 Q 65 14 75 28 T 118 22" fill="none" stroke="#3b2e22" stroke-width="1.8" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <div style="font-size:11.5px"><strong>Jan Novák</strong> · 1854</div>
+                <div style="font-size:10.5px;color:var(--arch-muted)">Groom · signed himself</div>
+              </div>
+              <div>
+                <div class="sig-box">
+                  <svg viewBox="0 0 130 44" width="120" height="40">
+                    <path d="M 28 14 L 40 30 M 40 14 L 28 30 M 58 14 L 70 30 M 70 14 L 58 30 M 88 14 L 100 30 M 100 14 L 88 30" stroke="#3b2e22" stroke-width="2" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <div style="font-size:11.5px"><strong>Matěj Dvořák</strong> · 1824</div>
+                <div style="font-size:10.5px;color:var(--arch-muted)">Witness · three crosses (+++)</div>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <strong style="font-family:var(--arch-serif);color:var(--arch-walnut)">Historical Map — Holice čp. 14 (1841)</strong>
+            <div class="map-frame" style="margin-top:8px">
+              <svg viewBox="0 0 300 140" width="100%" height="140">
+                <path d="M 0 92 Q 110 72 300 104" fill="none" stroke="#bfa980" stroke-width="14"/>
+                <path d="M 0 92 Q 110 72 300 104" fill="none" stroke="#f7eed8" stroke-width="8"/>
+                <rect x="64" y="42" width="44" height="28" fill="#d97b66" stroke="#7c3828" stroke-width="1.5" rx="2"/>
+                <rect x="132" y="34" width="52" height="32" fill="#e5c88f" stroke="#8a6c37" stroke-width="1.2" rx="2"/>
+                <rect x="206" y="48" width="42" height="26" fill="#e5c88f" stroke="#8a6c37" stroke-width="1.2" rx="2"/>
+                <circle cx="86" cy="56" r="19" fill="none" stroke="#a4452c" stroke-width="2.5" stroke-dasharray="4 3"/>
+                <text x="112" y="25" font-size="11" fill="#3b2e22" font-family="Georgia,serif" font-weight="700">čp. 14 (Novák)</text>
+              </svg>
+            </div>
+            <div style="font-size:11px;color:var(--arch-muted);margin-top:6px">ČÚZK Stable Cadastre 1841 · Linked from Holice pin on /map/</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: IMPLEX & PLACE TIMELINE (#240 / #73) -->
+      <section class="view" id="view-implex">
+        <p class="eyebrow">PR #240 &amp; #73 · /implex/ &amp; /place/holice/</p>
+        <h2 class="title">Twice in the Tree (Implex) &amp; Village Lifespan Timeline</h2>
+        <p class="sub">Verbal spouse relationship with shared-ancestor mini diagram + who lived in Holice at the same time.</p>
+        <div class="grid-2">
+          <div class="card">
+            <span class="chip implex">Pedigree collapse · 2 paths</span>
+            <strong style="display:block;margin-top:6px;font-family:var(--arch-serif);color:var(--arch-walnut)">Jan Novák &amp; Anna Dvořáková</strong>
+            <p style="font-size:12px;margin:4px 0 8px">Spouses were <strong>2nd cousins</strong> via common ancestors <strong>Václav &amp; Kateřina (Holice čp. 14)</strong>.</p>
+            <svg viewBox="0 0 260 95" width="100%" height="95">
+              <rect x="75" y="4" width="110" height="22" rx="5" fill="#fae7e2" stroke="#a4452c"/>
+              <text x="130" y="18" text-anchor="middle" font-size="10" fill="#7a2c18" font-weight="600">Václav &amp; Kateřina</text>
+              <path d="M 110 26 L 62 46 M 150 26 L 198 46 M 62 66 L 112 80 M 198 66 L 148 80" stroke="#8a5a2b" stroke-width="1.5" fill="none"/>
+              <rect x="14" y="46" width="96" height="20" rx="4" fill="#fff" stroke="#d8cfc1"/>
+              <text x="62" y="59" text-anchor="middle" font-size="9.5" fill="#2b2620">Josef (#4) · čp. 14</text>
+              <rect x="150" y="46" width="96" height="20" rx="4" fill="#fff" stroke="#d8cfc1"/>
+              <text x="198" y="59" text-anchor="middle" font-size="9.5" fill="#2b2620">Matěj (#6) · čp. 9</text>
+              <text x="130" y="90" text-anchor="middle" font-size="10" fill="#3b2e22" font-weight="600">× 1854 Jan &amp; Anna</text>
+            </svg>
+          </div>
+          <div class="card">
+            <strong style="font-family:var(--arch-serif);color:var(--arch-walnut)">Holice — Who Lived Here (1750–1930)</strong>
+            <div style="margin-top:8px">
+              <div class="life-row"><span>Václav Novák</span><div class="life-track"><div class="life-bar" style="left:6%;width:38%;background:#8a5a2b"></div></div></div>
+              <div class="life-row"><span>Kateřina N.</span><div class="life-track"><div class="life-bar" style="left:12%;width:34%;background:linear-gradient(90deg,#8a5a2b 75%,rgba(138,90,43,0.25))"></div></div></div>
+              <div class="life-row"><span>Josef Novák</span><div class="life-track"><div class="life-bar" style="left:36%;width:40%;background:#3f7d4a"></div></div></div>
+              <div class="life-row"><span>Anna Dvořáková</span><div class="life-track"><div class="life-bar" style="left:41%;width:42%;background:#3c6e9c"></div></div></div>
+              <div class="life-row"><span>Jan Novák</span><div class="life-track"><div class="life-bar" style="left:58%;width:36%;background:#8a5a2b"></div></div></div>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--arch-muted);margin-left:132px;margin-top:4px">
+              <span>1750</span><span>1800</span><span>1850</span><span>1900</span><span>1930</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+<script>
+  const tabs = document.querySelectorAll('.tab-btn');
+  const views = document.querySelectorAll('.view');
+  tabs.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      tabs.forEach((b) => b.setAttribute('aria-selected', String(b === btn)));
+      views.forEach((v) => v.classList.toggle('active', v.id === 'view-' + btn.dataset.tab));
+    });
+  });
+
+  document.querySelectorAll('.metro-stops circle').forEach((c) => {
+    c.addEventListener('click', () => {
+      document.getElementById('metroTip').innerHTML = 'Selected station: <strong>' + c.dataset.info + '</strong>';
+    });
+  });
+
+  let scale = 1;
+  const fanSvg = document.getElementById('fanSvg');
+  document.getElementById('fanZoomIn').addEventListener('click', () => {
+    scale = Math.min(2.2, scale + 0.25);
+    fanSvg.style.transform = 'scale(' + scale + ')';
+  });
+  document.getElementById('fanZoomOut').addEventListener('click', () => {
+    scale = Math.max(0.85, scale - 0.25);
+    fanSvg.style.transform = 'scale(' + scale + ')';
+  });
+  document.getElementById('fanReset').addEventListener('click', () => {
+    scale = 1;
+    fanSvg.style.transform = 'scale(1)';
+  });
+</script>
+</body>
+</html>
