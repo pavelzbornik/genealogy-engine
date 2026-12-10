@@ -503,6 +503,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_arko_js.add_argument("--views", required=True, help="1-based views, e.g. 97-124,130")
     p_arko_js.add_argument("--prefix", required=True, help="Download file name prefix (<prefix>-vue-N.jpg)")
     p_arko_js.add_argument("--delay", type=float, default=6.0, help="Seconds between views (minimum 3)")
+    p_arko_js.add_argument("--ticket", default=None, help="Existing granted access ticket id")
     arko_sub.add_parser("status-js", help="Print a script that reports the in-page downloader's progress")
     p_arko_stop = arko_sub.add_parser("stop", help="Record a portal block in brake so every process stops (exit 3)")
     p_arko_stop.add_argument("viewer_url", help="Viewer URL or host name of the portal")
@@ -513,6 +514,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_arko_col.add_argument("--prefix", required=True)
     p_arko_col.add_argument("--views", required=True, help="The views of the batch, e.g. 97-116")
     p_arko_col.add_argument("--status", default=None, help="Status line from status-js; each file must match the size the server sent")
+    p_arko_col.add_argument("--ticket", default=None, help="Access ticket id to release after collecting")
     p_fr_fs = fr_sub.add_parser("fsfilm", help="Browser-side reading of FamilySearch microfilm frames (fallback when a portal is blocked)")
     fs_sub = p_fr_fs.add_subparsers(dest="fsfilm_cmd", required=True)
     p_fs_list = fs_sub.add_parser("list-js", help="Print a script for a www.familysearch.org tab; it returns the image ids of frames")
@@ -1486,13 +1488,29 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.fr_cmd == "arko":
             from pathlib import Path as _Path
             from urllib.parse import urlsplit
+            from .adapters.common import access as access_mod, brake as brake_mod, sources as sources_mod
             from .adapters.fr import arko
             try:
                 if args.arko_cmd == "js":
                     views = arko.parse_view_ranges(args.views)
                     js = arko.arko_downloader_js(args.viewer_url, views, args.prefix, delay_sec=args.delay)
                     host = urlsplit(str(arko.parse_arko_viewer_url(args.viewer_url)["origin"])).hostname or ""
-                    arko.reserve_batch(host, len(views))
+                    src = sources_mod.source_for(host)
+                    if src is None or src.browser is None:
+                        per_hour, pause = brake_mod.BROWSER_LIMITS["archives-isere.fr"]
+                        raise ValueError(f"{host}: add this Arkothèque portal to sources.py / BROWSER_LIMITS ({per_hour} views "
+                                         f"per hour, {pause} s between batches, like AD38) before downloading from it")
+                    if args.ticket:
+                        grant = access_mod.require_granted(args.ticket, src.name, count=len(views))
+                    else:
+                        owner = _Path(args.root).resolve().name
+                        res_take = access_mod.take(src.name, count=len(views), owner=owner, wait=0)
+                        if isinstance(res_take, access_mod.Waiting):
+                            print(f"wait {res_take.ticket} position {res_take.position}, about {brake_mod._fmt_time(res_take.estimated_at)}",
+                                  file=sys.stderr)
+                            return 2
+                        grant = res_take
+                    print(f"ticket: {grant.ticket} (until {brake_mod._fmt_time(grant.expires_at)})", file=sys.stderr)
                     print(js)
                 elif args.arko_cmd == "stop":
                     target = args.viewer_url
@@ -1511,9 +1529,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
                             raise ValueError("--status holds no view:size pairs; paste the status line from status-js")
                     res = arko.collect_arko_downloads(listing, args.dest, args.prefix, arko.parse_view_ranges(args.views),
                                                       expected_sizes=sizes)
+                    if args.ticket:
+                        access_mod.done(args.ticket, used=len(res["copied"]))
                     print(json.dumps(res))
                     if res["missing"] or res.get("size_mismatch"):
                         return 1
+            except brake_mod.Stopped as exc:
+                return int(exc.code) if isinstance(exc.code, int) else 3
+            except SystemExit as exc:
+                return int(exc.code) if isinstance(exc.code, int) else 3
             except ValueError as exc:
                 print(str(exc), file=sys.stderr)
                 return 2
