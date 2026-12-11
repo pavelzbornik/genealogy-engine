@@ -47,12 +47,14 @@ FROZEN_BANNED_PATTERNS = {
     "antenati.cultura.gov.it": r"(?!)",
     "beweb.chiesacattolica.it": r"(?!)",
     "familysearch.org": r"(?!)",
+    "geneanet.org": r"(?!)",
     "archiviodistatotorino.cultura.gov.it": r"(?!/fondi)",
 }
 
 FROZEN_BAN_TEXT_PATTERNS = {
     "archives.cz": (rb"zablokov[a\xc3\xa1]n|byl[a ]+zablokov|blocked", re.I),
     "archives-isere.fr": (rb"Attack detected|Your request has been blocked", re.I),
+    "geneanet.org": (rb"Just a moment|Verifying you are human|cf-browser-verification|challenges\.cloudflare\.com", re.I),
 }
 
 
@@ -88,6 +90,11 @@ def test_source_for():
     assert fs is not None and fs.name == "familysearch"
     assert sources.source_for("www.familysearch.org") == fs
     assert sources.source_for("https://sg30p0.familysearch.org/service/records/dist.jpg") == fs
+
+    gn = sources.source_for("geneanet")
+    assert gn is not None and gn.name == "geneanet"
+    assert sources.source_for("en.geneanet.org") == gn
+    assert sources.source_for("https://gw.geneanet.org/hackbuschdrw?lang=en&m=N&v=Wopelka") == gn
 
     assert sources.source_for("mza") is not None
     assert sources.source_for("https://www.mza.cz/actapublica/matrika/hledani") == sources.SOURCES["mza"]

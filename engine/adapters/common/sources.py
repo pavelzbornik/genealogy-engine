@@ -276,6 +276,22 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         ),
         note="FamilySearch: browser only (terms of use prohibit bulk downloading/scraping); view-only lease.",
     ),
+    Source(
+        name="geneanet",
+        hosts=("geneanet.org",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "Geneanet Terms of Service prohibit scraping and automated requests, and Cloudflare Turnstile blocks "
+            "scripts and automated browsers on geneanet.org and gw.geneanet.org. Have the user search in a normal "
+            "browser, or batch gw.geneanet.org/<user>?lang=en&m=N&v=<Surname> tabs for user confirmation; for a "
+            "local GEDCOM export, run `engine fr geneanet-diff`. Do not work around this (another User-Agent, tool or headers)."
+        ),
+        block_text=re.compile(
+            rb"Just a moment|Verifying you are human|cf-browser-verification|challenges\.cloudflare\.com",
+            re.I,
+        ),
+        note="Geneanet: browser only (ToS prohibit scraping; Cloudflare Turnstile triggers per query/page in automated browsers).",
+    ),
 )
 
 SOURCES: Dict[str, Source] = {src.name: src for src in _SOURCE_LIST}

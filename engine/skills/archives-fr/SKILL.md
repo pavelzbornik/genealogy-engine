@@ -150,7 +150,8 @@ python -I -X utf8 -m engine fr geocode
 ```
 
 ## 7. Safe Offline Geneanet Comparison (Zero Scraping)
-Never scrape Geneanet web pages. Instead, ask the user to export a `.ged` file and run the safe read-only diff (protects `doc`-verified local facts):
+Never scrape Geneanet web pages (`geneanet.org` and `gw.geneanet.org` are script-banned in `sources.py`). When the user can export a `.ged` file (their own tree or a shared export), run the safe read-only diff (protects `doc`-verified local facts):
 ```bash
 python -I -X utf8 -m engine fr geneanet-diff work/geneanet_export.ged --surname Dupont
 ```
+Other users' trees grant `Visitor` access only and cannot be exported as GEDCOM. Automated browsers trigger Cloudflare Turnstile on nearly every Geneanet search query and every `gw.geneanet.org` page, even through the in-page "Edit search" form. For broad searches, ask the user to search in a normal browser and share the hits; when checking a known GeneWeb tree for a few surnames, open all `https://gw.geneanet.org/<user>?lang=en&m=N&v=<Surname>` tabs together so the user can confirm Cloudflare in one pass. Treat hits from other users' trees as unverified leads until confirmed on primary archive scans (`doc`).
