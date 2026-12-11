@@ -20,7 +20,12 @@ description: "FamilySearch synchronization. Use when linking FamilySearch IDs, c
    python -I -X utf8 -m engine person fs-id <person_id> <FS-ID>
    ```
 3. Before writing to FamilySearch, ensure the underlying archival record is already transcribed and linked in canonical `data/records/` and `data/events/` with `confidence: "doc"`.
-4. Always confirm external write operations with the user when outside an approved sync batch.
+4. During an active user-requested FamilySearch sync session (once signed in), create/update verified (`doc`) deceased persons, relationships, and sources directly without stopping to confirm each entry. Still confirm destructive edits (merges, deletions) or writes outside a requested sync.
+
+## Browser Helper
+- If the workspace provides `fs_prohlizec.js`, inject it once into an authenticated FamilySearch browser tab (`window.fs`) and use its guarded methods (`await fs.syncCti('/platform/...')`, `fs.syncSnapshotNaPozadi(config)`, `fs.syncApplyNaPozadi(plan)`, `fs.syncStav()`, plus `fs.zdroje`, `fs.film`, `fs.stahni`, `fs.snimek`).
+- **Never** write ad-hoc `fetch()` loops or `document.cookie` session extraction: they bypass the helper's shared pacing, Web Worker timer, and automatic 403/429 stop brake.
+- To collect browser-downloaded scans cleanly (including extensionless files), use `python -I -X utf8 -m engine downloads list` / `engine downloads ingest <dest>` instead of ad-hoc size-matching scripts.
 
 ## Reading register images
 FamilySearch microfilm frames can stand in for an archive portal that is blocked or offline. They are for reading only and never lead to tree edits on FamilySearch. For French registers, the steps, pacing and citation rules are in archives-fr (`fr fsfilm`).
