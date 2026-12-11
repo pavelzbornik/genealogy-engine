@@ -5,7 +5,7 @@ description: "Core genealogy-engine workflow. Use for syncing SQLite, searching 
 
 # Genealogy Engine — Core Workflow
 
-Canonical data lives in sharded JSON/JSONL under `data/` and `project.json`; SQLite (`work/engine.sqlite`, or `pracovni/engine.sqlite` before `engine migrate`) is a derived cache rebuilt via `python -I -X utf8 -m engine sync`. Inspect any command's exact schema and flags via `python -I -X utf8 -m engine <cmd> --help`.
+Canonical data lives in sharded JSON/JSONL under `data/` and `project.json`; SQLite (`work/engine.sqlite`, legacy `pracovni/engine.sqlite`) is a derived cache rebuilt via `python -I -X utf8 -m engine sync`. Check flags with `engine <cmd> --help`.
 
 ## 1. Session Lifecycle & Git Hygiene
 - Leave the workspace's main checkout on its default branch (local SSR preview reads from it); work on other branches in a worktree.
