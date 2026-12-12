@@ -38,6 +38,21 @@ def _configure_stdio() -> None:
             s.reconfigure(encoding="utf-8", errors="replace")
 
 
+def _json_arg(value: str):
+    """Read a JSON argument given inline (starts with { or [) or as a path to a JSON file."""
+    if value.lstrip().startswith(("{", "[")):
+        try:
+            return json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"The inline JSON argument is not valid JSON ({exc})") from exc
+    if not os.path.isfile(value):
+        raise ValueError(f"File not found: {value} (give a path to a JSON file, or the JSON object inline)")
+    try:
+        return read_json(value)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{value} is not valid JSON ({exc})") from exc
+
+
 def _main(argv: Optional[List[str]] = None) -> int:
     _configure_stdio()
     parser = argparse.ArgumentParser(prog="python -m engine", description="genealogy-engine CLI")
@@ -323,17 +338,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_event = person_sub.add_parser("correct-event", help="Change date, place_id, status, conflict_note or detail of one event")
     p_person_event.add_argument("id")
     p_person_event.add_argument("event_id")
-    p_person_event.add_argument("entry", help="JSON object with any of date, place_id, status (accepted|disputed|superseded), conflict_note, detail (null removes a note or the date)")
+    p_person_event.add_argument("entry", help="Path to a JSON file, or an inline JSON object, with any of date, place_id, status (accepted|disputed|superseded), conflict_note, detail (null removes a note or the date)")
     p_person_event.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_person_add_ev = person_sub.add_parser("add-evidence", help="Cite one record on an existing event")
     p_person_add_ev.add_argument("id")
     p_person_add_ev.add_argument("event_id")
-    p_person_add_ev.add_argument("entry", help='JSON object {"record_id", "confidence": "doc|prob|fam|mh", "note"}; '
+    p_person_add_ev.add_argument("entry", help='Path to a JSON file, or an inline JSON object, '
+                                               '{"record_id", "confidence": "doc|prob|fam|mh", "note"}; '
                                                'add "replace": true to change an existing citation')
     p_person_add_ev.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_person_add_part = person_sub.add_parser("add-participant", help="Add one participant to an existing event")
     p_person_add_part.add_argument("event_id")
-    p_person_add_part.add_argument("entry", help='JSON object {"person_id", "role", "occupation", "age_text"}; '
+    p_person_add_part.add_argument("entry", help='Path to a JSON file, or an inline JSON object, '
+                                                 '{"person_id", "role", "occupation", "age_text"}; '
                                                  'give "new_person": {"id", "full_name", "sex"} to create the person')
     p_person_add_part.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_person_rm_ev = person_sub.add_parser("remove-evidence", help="Drop one record's citation from an existing event")
@@ -1193,16 +1210,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
             elif args.person_cmd == "rename-id":
                 res = rename_person(root, args.old_id, args.new_id, args.reason, args.dry_run, db_path=db_path)
             elif args.person_cmd == "add-evidence":
-                res = add_event_evidence(root, args.id, args.event_id, read_json(args.entry), db_path=db_path,
+                res = add_event_evidence(root, args.id, args.event_id, _json_arg(args.entry), db_path=db_path,
                                          allow_soft=args.allow_soft)
             elif args.person_cmd == "add-participant":
-                res = add_event_participant(root, args.event_id, read_json(args.entry), db_path=db_path,
+                res = add_event_participant(root, args.event_id, _json_arg(args.entry), db_path=db_path,
                                             allow_soft=args.allow_soft)
             elif args.person_cmd == "remove-evidence":
                 res = remove_event_evidence(root, args.id, args.event_id, args.record_id, db_path=db_path,
                                             allow_soft=args.allow_soft)
             else:
-                res = correct_person_event(root, args.id, args.event_id, read_json(args.entry), db_path=db_path,
+                res = correct_person_event(root, args.id, args.event_id, _json_arg(args.entry), db_path=db_path,
                                            allow_soft=args.allow_soft)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)

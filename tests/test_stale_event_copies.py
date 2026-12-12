@@ -186,3 +186,37 @@ def _event(root, event_id):
             if event_id in data:
                 return data[event_id]
     return None
+
+
+def test_correct_event_accepts_inline_json(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    _write_unlinked(root, _bio_event())
+    assert main(["--root", root, "person", "correct-event", "I1", "ev_bio_1",
+                 '{"detail": "Wohnhaft Wies 738"}']) == 0
+    assert _event(root, "ev_bio_1")["detail"] == "Wohnhaft Wies 738"
+
+
+def test_add_evidence_accepts_inline_json_and_file(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    _write_unlinked(root, _bio_event())
+    assert main(["--root", root, "person", "add-evidence", "I1", "ev_bio_1",
+                 '{"record_id": "rec_d", "confidence": "doc"}']) == 0
+    assert "rec_d" in [e["record_id"] for e in _event(root, "ev_bio_1")["evidence"]]
+    entry = Path(root) / "work" / "fix.json"
+    entry.write_text(json.dumps({"detail": "Wohnhaft Wies 738"}), encoding="utf-8")
+    assert main(["--root", root, "person", "correct-event", "I1", "ev_bio_1", str(entry)]) == 0
+    assert _event(root, "ev_bio_1")["detail"] == "Wohnhaft Wies 738"
+
+
+def test_missing_entry_file_says_so(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    _write_unlinked(root, _bio_event())
+    assert main(["--root", root, "person", "correct-event", "I1", "ev_bio_1", "work/missing.json"]) == 2
+    err = capsys.readouterr().err
+    assert "work/missing.json" in err and "Expected an object" not in err
+
+
+def test_invalid_inline_json_says_so(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    assert main(["--root", root, "person", "correct-event", "I1", "ev_bio_1", '{"detail": }']) == 2
+    assert "not valid JSON" in capsys.readouterr().err
