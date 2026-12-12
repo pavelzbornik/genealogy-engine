@@ -22,5 +22,5 @@
     "before": ["\\b(?:monsieur|messieurs|mr|sieurs?|sr|maitre|me|mre|messire|maire|cure|hon+es?tes?|demoiselle|damoiselle|dlle|(?<!notre )(?<!notre-)dame|departement|commune|paroisse|canton|par moi)\\.?[ \\t]+(?:(?:de la|de|du|des|le|la|les)[ \\t]+|[dl]'?)?"],
     "after": ["[ \\t()]*departement\\b", ",?[ \\t]+maire\\b"]
   },
-  "jurisdiction_kinds": ["commune", "parish", "departement", "canton"]
+  "jurisdiction_kinds": ["commune", "parish", "civil_registry", "departement", "canton", "enregistrement", "cadastre"]
 }

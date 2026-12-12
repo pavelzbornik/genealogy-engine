@@ -19,7 +19,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.10"
+SCHEMA_VERSION = "1.3.11"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS events (
     occupation TEXT,
     detail TEXT NOT NULL DEFAULT '',
     conflict_note TEXT NOT NULL DEFAULT '',
+    extra_json TEXT NOT NULL DEFAULT '{}',
     source_file TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ev_kind ON events(kind, status);
@@ -614,18 +615,27 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
         data = read_json(abs_path, {})
         for eid, ev in data.items():
             d = ev.get("date") or {}
+            ev_extra = {
+                k: val for k, val in ev.items()
+                if k not in (
+                    "id", "kind", "status", "date", "place_id", "address_id",
+                    "address_unresolved", "occupation", "detail", "conflict_note",
+                    "participants", "evidence",
+                )
+            }
             con.execute(
                 """INSERT OR REPLACE INTO events(
                     id, kind, status, date_iso, year, year_end, month, day, precision,
                     orig_calendar, orig_date, place_id, address_id, address_unresolved, occupation, detail,
-                    conflict_note, source_file
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    conflict_note, extra_json, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     eid, ev.get("kind", "other"), ev.get("status", "accepted"),
                     d.get("iso"), d.get("year"), d.get("year_end"), d.get("month"), d.get("day"),
                     d.get("precision", "unknown"), d.get("orig_calendar", "gregorian"),
                     d.get("orig_text") or "", ev.get("place_id"), ev.get("address_id"),
-                    ev.get("address_unresolved") or "", ev.get("occupation"), ev.get("detail") or "", ev.get("conflict_note") or "", rel_path,
+                    ev.get("address_unresolved") or "", ev.get("occupation"), ev.get("detail") or "",
+                    ev.get("conflict_note") or "", json.dumps(ev_extra, ensure_ascii=False), rel_path,
                 ),
             )
             for part in ev.get("participants") or []:

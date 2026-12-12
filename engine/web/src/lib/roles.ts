@@ -11,7 +11,7 @@
 
 export const OWN_ROLES: ReadonlySet<string> = new Set(['principal', 'groom', 'bride', 'household_head', 'resident']);
 export const MARRIAGE_ROLES: ReadonlySet<string> = new Set(['principal', 'groom', 'bride']);
-export const PRESENT_ROLES: ReadonlySet<string> = new Set(['godparent', 'witness', 'midwife', 'officiant']);
+export const PRESENT_ROLES: ReadonlySet<string> = new Set(['godparent', 'witness', 'midwife', 'officiant', 'heir']);
 
 export const isOwnRole = (role: unknown): boolean => OWN_ROLES.has(String(role || ''));
 export const placesPerson = (role: unknown): boolean =>

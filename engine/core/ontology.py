@@ -23,6 +23,8 @@ class Ontology:
         self.confidence_order: List[str] = list(core.get("confidence_order", ["doc", "prob", "fam", "mh", "unk"]))
         self.confidence_rank: Dict[str, int] = {c: i for i, c in enumerate(self.confidence_order)}
         self.event_kinds: Dict[str, Dict[str, Any]] = dict(core.get("event_kinds", {}))
+        self.volume_kinds: List[str] = list(core.get("volume_kinds", []))
+        self.record_kinds: List[str] = list(core.get("record_kinds", []))
         self.participant_roles: Dict[str, Dict[str, Any]] = dict(core.get("participant_roles", {}))
         self.relationship_kinds: Dict[str, Dict[str, Any]] = dict(core.get("relationship_kinds", {}))
         self.constraints: Dict[str, Any] = dict(core.get("constraints", {}))
@@ -149,6 +151,7 @@ class Ontology:
             "sets_life_bound": ev.get("sets_life_bound"),
             "required_roles": ev.get("required_roles", []),
             "roles": role_details,
+            "structured_fields": ev.get("structured_fields", []),
             "lifespan_constraints": self.constraints.get("lifespan", {}),
             "enabled_adapters": sorted(self.adapters.keys()),
         }

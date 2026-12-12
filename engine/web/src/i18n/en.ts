@@ -69,6 +69,8 @@ export const en: Dictionary = {
     legitimation: 'Legitimation',
     property: 'Property / land record',
     cadastre: 'Cadastre',
+    succession: 'Succession / probate',
+    fiscal: 'Fiscal record',
     other: 'Other record',
   },
   roles: {
@@ -85,6 +87,7 @@ export const en: Dictionary = {
     officiant: 'officiant',
     household_head: 'head of household',
     resident: 'resident',
+    heir: 'heir',
     mentioned: 'mentioned',
   },
   person: {

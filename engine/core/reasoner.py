@@ -359,7 +359,8 @@ def run_reasoner(
 
         # Participant alive & age at non-vital/marriage events
         for ev, role in ev_list:
-            if ev["kind"] in ("birth", "baptism", "death", "burial") and role == "principal":
+            ev_spec = ont.event_kinds.get(ev["kind"], {})
+            if (ev["kind"] in ("birth", "baptism", "death", "burial") or ev_spec.get("sets_life_bound") == "post_death") and role == "principal":
                 continue
             ey = ev["year"]
             if ey is None or ev["precision"] not in ("exact", "month", "year"):
@@ -494,12 +495,12 @@ def run_reasoner(
                 elif prec == "approx":
                     tighten_min(d_min, d_min_why, pid, y - 10, f"death~{y} ({ev['id']})")
                     tighten_max(d_max, d_max_why, pid, y + 10, f"death~{y} ({ev['id']})")
-            elif role == "principal" and k == "burial" and prec in ("exact", "month", "year"):
-                tighten_max(d_max, d_max_why, pid, y, f"burial={y} ({ev['id']})")
-            elif role == "principal" and k == "burial" and prec in ("before", "range", "approx"):
+            elif role == "principal" and (k == "burial" or ont.event_kinds.get(k, {}).get("sets_life_bound") == "post_death") and prec in ("exact", "month", "year"):
+                tighten_max(d_max, d_max_why, pid, y, f"{k}={y} ({ev['id']})")
+            elif role == "principal" and (k == "burial" or ont.event_kinds.get(k, {}).get("sets_life_bound") == "post_death") and prec in ("before", "range", "approx"):
                 y_hi = (int(ev["year_end"]) if prec == "range" and ev.get("year_end")
                         else y + 10 if prec == "approx" else y)
-                tighten_max(d_max, d_max_why, pid, y_hi, f"burial<={y_hi} ({ev['id']})")
+                tighten_max(d_max, d_max_why, pid, y_hi, f"{k}<={y_hi} ({ev['id']})")
             elif prec in ("exact", "month", "year"):
                 r_spec = ont.participant_roles.get(role, {})
                 if r_spec.get("must_be_alive"):
@@ -599,13 +600,23 @@ def run_reasoner(
         jurisdictions[d["place_id"]].append(d)
 
     # Family testimony isn't kept by a parish or registry, so it has no jurisdiction to match.
-    rec_volume: Dict[str, Tuple[str, str]] = {}
+    # Fiscal, cadastral, military, and census volumes are likewise not parish/civil-registry series.
+    non_registry_kinds = frozenset({
+        "cadastre", "succession", "fiscal", "military", "census",
+        "database", "external_tree", "family_document", "family_tree", "interview", "gravestone",
+    })
+    rec_volume: Dict[str, Tuple[str, str, str, str]] = {}
     for row in con.execute("""
-        SELECT r.id, r.volume_id, COALESCE(v.title, '') AS vol_title
+        SELECT r.id, r.volume_id, COALESCE(r.kind, '') AS rec_kind,
+               COALESCE(v.title, '') AS vol_title, COALESCE(v.extra_json, '{}') AS vol_extra
         FROM records r LEFT JOIN volumes v ON v.id = r.volume_id
         WHERE COALESCE(v.portal, '') <> 'family'
     """):
-        rec_volume[row["id"]] = (row["volume_id"], row["vol_title"])
+        try:
+            v_kind = str(json.loads(row["vol_extra"] or "{}").get("kind") or "").lower()
+        except Exception:
+            v_kind = ""
+        rec_volume[row["id"]] = (row["volume_id"], row["vol_title"], v_kind, str(row["rec_kind"]).lower())
 
     ev_recs: Dict[str, List[str]] = defaultdict(list)
     for row in con.execute("SELECT event_id, record_id FROM event_evidence WHERE record_id IS NOT NULL"):
@@ -619,7 +630,7 @@ def run_reasoner(
         if pl_id and yr and pl_id in jurisdictions and ev["kind"] in ("birth", "baptism", "marriage", "banns", "death", "burial"):
             matching_jurs = [
                 j for j in jurisdictions[pl_id]
-                if j["kind"] in ("parish", "civil_registry", "commune")
+                if j["kind"] in ("parish", "civil_registry", "commune", "enregistrement", "cadastre")
                 and (j["from_year"] is None or yr >= j["from_year"])
                 and (j["to_year"] is None or yr <= j["to_year"])
             ]
@@ -627,7 +638,9 @@ def run_reasoner(
                 all_vids = set().union(*(j["volume_ids"] for j in matching_jurs))
                 all_names = [fold_ascii(j["name"]) for j in matching_jurs if j["name"]]
                 for rid in ev_recs.get(eid, []):
-                    vid, vtitle = rec_volume.get(rid, ("", ""))
+                    vid, vtitle, vkind, rkind = rec_volume.get(rid, ("", "", "", ""))
+                    if vkind in non_registry_kinds or rkind in non_registry_kinds:
+                        continue
                     if vid and all_vids and vid not in all_vids:
                         ftitle = fold_ascii(vtitle)
                         if not any(nm and nm in ftitle for nm in all_names):

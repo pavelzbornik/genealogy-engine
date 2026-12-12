@@ -126,17 +126,17 @@ def _main(argv: Optional[List[str]] = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Bundle JSON shape:\n"
-            '  {"record": {"id": "<ascii_id>", "volume_id": "<vol>", "kind": "baptism|marriage|death|census|...",\n'
+            '  {"record": {"id": "<ascii_id>", "volume_id": "<vol>", "kind": "baptism|marriage|death|census|cadastre|succession|fiscal|...",\n'
             '              "date": "YYYY-MM-DD", "title": "...", "summary": "...", "url": "https://...",\n'
             '              "extraction_state": "complete|partial", "transcription": {"orig": "...", "translation": "..."}},\n'
             '   "new_persons": [{"id": "<ascii_id>", "full_name": "...", "sex": "M|F|U"}],\n'
             '   "events": [{"id": "<ascii_id>", "kind": "baptism", "date": {"raw": "...", "year": 1850, "precision": "exact"},\n'
             '               "place_id": "pl_...", "address_id": "addr_...", "detail": "...",\n'
-            '               "participants": [{"person_id": "...", "role": "principal|father|mother|godparent|witness|...",\n'
+            '               "participants": [{"person_id": "...", "role": "principal|father|mother|godparent|witness|heir|...",\n'
             '                                 "occupation": "...", "age_text": "30"}],\n'
             '               "evidence": [{"record_id": "<rec>", "confidence": "doc|prob|fam|mh"}]}],\n'
-            '   "relationships": [{"id": "<ascii_id>", "kind": "parent_child|spouse", "from_id": "...", "to_id": "...",\n'
-            '                      "role": "father|mother", "evidence": [{"record_id": "<rec>", "confidence": "doc"}]}]}\n'
+            '   "relationships": [{"id": "<ascii_id>", "kind": "parent_child|couple", "from_person_id": "...", "to_person_id": "...",\n'
+            '                      "role": "father|mother|marriage", "evidence": [{"record_id": "<rec>", "confidence": "doc"}]}]}\n'
             "Run `record coverage <bundle.json>` before applying to verify all ages/occupations/names are extracted."
         ),
     )
@@ -609,6 +609,26 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fr_iiif.add_argument("--start", type=int, default=1)
     p_fr_iiif.add_argument("--end", type=int, default=None)
     p_fr_iiif.add_argument("--delay", type=float, default=3.0)
+    p_fr_ligeo = fr_sub.add_parser("ligeo", help="Search, inspect, and politely download views from Ligéo portals (AD69, AD73, etc.)")
+    ligeo_sub = p_fr_ligeo.add_subparsers(dest="ligeo_cmd", required=True)
+    p_lig_search = ligeo_sub.add_parser("search", help="Build or fetch a Ligéo search URL through the shared brake")
+    p_lig_search.add_argument("portal", help="Portal key (ad69, ad73), host, or URL")
+    p_lig_search.add_argument("query", help="Search query")
+    p_lig_search.add_argument("--fetch", action="store_true", help="Fetch the search page through brake")
+    p_lig_rec = ligeo_sub.add_parser("record", help="Fetch /record/<naan>/<ark>/content metadata through brake")
+    p_lig_rec.add_argument("target", help="Ligéo ark/record URL or bare arkName")
+    p_lig_rec.add_argument("--host", default=None, help="Portal key (ad69, ad73) or host (required for bare arkName)")
+    p_lig_rec.add_argument("--naan", default=None, help="ARK NAAN (inferred from URL or known portal)")
+    p_lig_views = ligeo_sub.add_parser("views", help="Fetch /visualizer/api views (0-based) or download images through brake")
+    p_lig_views.add_argument("target", help="Ligéo ark/record/visualizer URL or bare arkName")
+    p_lig_views.add_argument("--host", default=None, help="Portal key (ad69, ad73) or host (required for bare arkName)")
+    p_lig_views.add_argument("--start", type=int, default=0, help="First 0-based view index (default 0)")
+    p_lig_views.add_argument("--end", type=int, default=None, help="Last 0-based view index inclusive (default = start)")
+    p_lig_views.add_argument("--group", type=int, default=0, help="Visualizer group index (default 0)")
+    p_lig_views.add_argument("--out", default=None, help="Download view images into this directory")
+    p_lig_views.add_argument("--prefix", default="vue", help="Downloaded file prefix (default vue)")
+    p_lig_views.add_argument("--volume-id", default=None, help="Emit canonical volumes.json entry for this volume ID")
+    p_lig_views.add_argument("--kind", default="cadastre", help="Volume kind for --volume-id (default cadastre)")
     p_fr_arko = fr_sub.add_parser("arko", help="Browser-side downloads from Arkothèque viewers (e.g. AD38 Isère)")
     arko_sub = p_fr_arko.add_subparsers(dest="arko_cmd", required=True)
     p_arko_js = arko_sub.add_parser("js", help="Print a script to run in the open viewer tab; it downloads full-size views")
@@ -1707,6 +1727,75 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 out_obj["downloaded"] = fr_mod.download_canvases(
                     manifest, args.out, start=args.start, end=args.end, delay_sec=args.delay
                 )
+            print(json.dumps(out_obj, ensure_ascii=False, indent=2))
+            return 0
+        if args.fr_cmd == "ligeo":
+            from .adapters.fr import ligeo as ligeo_mod
+            try:
+                if args.ligeo_cmd == "search":
+                    if args.fetch:
+                        out_obj = ligeo_mod.fetch_search(args.portal, args.query)
+                    else:
+                        out_obj = {
+                            "host": ligeo_mod.resolve_host(args.portal),
+                            "url": ligeo_mod.search_url(args.portal, args.query),
+                        }
+                elif args.ligeo_cmd == "record":
+                    parsed = ligeo_mod.parse_ark_url(args.target, host=args.host, naan=args.naan)
+                    out_obj = ligeo_mod.fetch_record_content(parsed["host"], parsed["naan"], parsed["ark"])
+                else:
+                    parsed = ligeo_mod.parse_ark_url(args.target, host=args.host)
+                    end_idx = args.end if args.end is not None else args.start
+                    if args.out:
+                        downloaded = ligeo_mod.download_views(
+                            parsed["host"],
+                            parsed["ark"],
+                            args.out,
+                            start=args.start,
+                            end=end_idx,
+                            group=args.group,
+                            prefix=args.prefix,
+                        )
+                        out_obj = {
+                            "host": parsed["host"],
+                            "ark": parsed["ark"],
+                            "downloaded": downloaded,
+                        }
+                    else:
+                        views = ligeo_mod.fetch_visualizer_views(
+                            parsed["host"],
+                            parsed["ark"],
+                            start=args.start,
+                            end=end_idx,
+                            group=args.group,
+                        )
+                        out_obj = {
+                            "host": parsed["host"],
+                            "ark": parsed["ark"],
+                            "views": [
+                                {
+                                    "index": v.index,
+                                    "view_number": v.index + 1,
+                                    "uuid": v.uuid,
+                                    "label": v.label,
+                                    "image_url": v.image_url,
+                                    "width": v.width,
+                                    "height": v.height,
+                                }
+                                for v in views
+                            ],
+                        }
+                    if args.volume_id:
+                        out_obj["volume_entry"] = ligeo_mod.volume_entry(
+                            parsed["host"],
+                            parsed["ark"],
+                            args.volume_id,
+                            naan=parsed["naan"],
+                            kind=args.kind,
+                        )
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
             print(json.dumps(out_obj, ensure_ascii=False, indent=2))
             return 0
         if args.fr_cmd == "arko":

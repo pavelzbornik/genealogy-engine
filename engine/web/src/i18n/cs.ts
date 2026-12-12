@@ -69,6 +69,8 @@ export const cs: Dictionary = {
     legitimation: 'Legitimace',
     property: 'Majetek / grunt',
     cadastre: 'Katastr',
+    succession: 'Dědictví / pozůstalost',
+    fiscal: 'Daňový / fiskální záznam',
     other: 'Jiný údaj',
   },
   roles: {
@@ -85,6 +87,7 @@ export const cs: Dictionary = {
     officiant: 'oddávající / křtitel',
     household_head: 'hlava domácnosti',
     resident: 'obyvatel',
+    heir: 'dědic',
     mentioned: 'zmíněn/a',
   },
   person: {
