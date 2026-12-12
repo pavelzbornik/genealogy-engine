@@ -3,9 +3,11 @@
   "countries": ["CZ", "AT"],
   "languages": ["cs", "de", "la"],
   "name_folding": {
-    "_note": "Cross-record name comparison: spelling pairs on folded lowercase text, then surname endings stripped (feminine -ová, plural -ové, possessive -in).",
-    "replace": [["w", "v"], ["ie", "i"], ["y", "i"]],
-    "surname_endings": ["ova", "ove", "ovi", "ina", "in"]
+    "_note": "Cross-record comparison: spelling pairs on folded lowercase text (old orthography: w for v, g for j), then one case ending stripped per kind of word, leaving at least 3 letters: surnames (feminine -ová, plural -ové, dative -ovi and old -owj, possessive -in), given names (dative -ovi and -owj, instrumental -ou, accusative -u), places (locative -ích/-ech/-ách, adjectival -ém/-ím, instrumental -ou).",
+    "replace": [["w", "v"], ["ie", "i"], ["y", "i"], ["g", "j"]],
+    "surname_endings": ["ova", "ove", "ovi", "ovj", "ina", "in"],
+    "given_endings": ["ovi", "ovj", "ou", "u"],
+    "place_endings": ["ich", "ech", "ach", "em", "im", "ou"]
   },
   "historical_rules": {
     "civil_marriage_earliest_year": 1870,

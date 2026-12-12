@@ -226,8 +226,11 @@ def test_origin_by_place_id_and_text(tmp_path):
     assert not [c for c in _conflicts(root) if c.rule_id == "cross_record_origin"]  # two against one
     _apply(root, "c3", "baptism", "1845-05-01", [{"person_id": "P_b", "role": "mother",
                                                    "recorded": {"origin": "Kingsbury"}}])
+    assert not [c for c in _conflicts(root) if c.rule_id == "cross_record_origin"]  # she moved twice
+    _apply(root, "c4", "baptism", "1847-05-01", [{"person_id": "P_b", "role": "mother",
+                                                   "recorded": {"origin": "Lower Ashby"}}])
     found = [c for c in _conflicts(root) if c.rule_id == "cross_record_origin"]
-    assert found and {f["record_id"] for f in found[0].forms} >= {"m1", "c1", "c2", "c3"}
+    assert found and {f["record_id"] for f in found[0].forms} >= {"m1", "c1", "c2", "c3", "c4"}
 
 
 def test_house_compared_within_one_place(tmp_path):
@@ -237,6 +240,10 @@ def test_house_compared_within_one_place(tmp_path):
          "recorded": {"origin_place_id": "pl_lower", "house": "6"}}])
     _apply(root, "c1", "baptism", "1841-05-01", [{"person_id": "P_h", "role": "mother",
                                                    "recorded": {"origin_place_id": "pl_lower", "house": "9"}}])
+    for rec, year, place, house in (("c2", 1843, "pl_lower", "12"), ("c3", 1845, "pl_upper", "9"),
+                                    ("c4", 1847, "pl_lower", "6")):
+        _apply(root, rec, "baptism", f"{year}-05-01", [{"person_id": "P_h", "role": "mother",
+                                                        "recorded": {"origin_place_id": place, "house": house}}])
     found = [c for c in _conflicts(root) if c.rule_id == "cross_record_origin"]
     assert found and found[0].part == "house"
 
@@ -657,3 +664,127 @@ def test_value_in_text_keeps_the_words_of_one_bracket_reading_together():
     assert not value_in_text("origin", "Lower Ashby", text)
     assert value_in_text("origin", "Upper Ashby", text)
     assert value_in_text("origin", "Farley", text)
+
+
+# --- Quieter check: case forms, abbreviations, moves, full names in the given field ---------------
+
+
+@pytest.mark.parametrize("a, b", [
+    ("Anna", "Annou"), ("Kateřina", "Kateřiny"), ("Matěj", "Matiegi"), ("Matěj", "Matiege"), ("Jan", "Janowi"),
+])
+def test_given_name_case_forms_share_a_group(a, b):
+    assert len(name_groups(_forms(a, b), "given", ONT)) == 1
+
+
+def test_given_name_endings_keep_a_short_stem():
+    # "Evou" would fold to a two-letter stem; it stays apart rather than joining every short name
+    assert name_stems("Evou", "given", ONT) == name_stems("Evou", "given", ONT)
+    assert not name_stems("Evou", "given", ONT) & name_stems("Ema", "given", ONT)
+
+
+def test_dative_surname_shares_a_group():
+    assert len(name_groups(_forms("Novák", "Novákowi"), "surname", ONT)) == 1
+
+
+@pytest.mark.parametrize("a, b", [
+    ("M. Anna", "Maria Anna"), ("Joh.", "Johann"), ("A. M.", "Anna Maria"), ("Jan Nepom:", "Jan Nepomuk"),
+])
+def test_abbreviated_words_match_by_prefix(a, b):
+    assert len(name_groups(_forms(a, b), "given", ONT)) == 1
+
+
+def test_abbreviation_does_not_join_two_different_names():
+    # "A." fits both readings, so it supports neither: Anna against Antonia is still flagged
+    groups = name_groups(_forms("Anna", "Antonia", "A."), "given", ONT)
+    assert [[f["value"] for f in g] for g in groups] == [["Anna"], ["Antonia"]] and inconsistent(groups)
+    groups = name_groups(_forms("Anna", "Bertha", "A."), "given", ONT)
+    assert [[f["value"] for f in g] for g in groups] == [["Anna", "A."], ["Bertha"]]
+    assert len(name_groups(_forms("A. M.", "Anna"), "given", ONT)) == 2
+
+
+def test_abbreviation_joining_a_group_keeps_the_digest():
+    from engine.core.consistency import _conflict, _name_signature
+    def digest(*values):
+        return _conflict("P", "surname", name_groups(_forms(*values), "surname", ONT), _name_signature).digest
+    assert digest("Bramwell", "Brunner", "Kessler") == digest("Bramwell", "Brunner", "Kessler", "K.")
+
+
+def test_origin_readings_of_one_year_do_not_count_as_coming_back():
+    from engine.core.consistency import returns
+    def g(*years):
+        return [{"year": y} for y in years]
+    assert not returns([g(1840, 1845), g(1840), g(1845)])
+    assert not returns([g(1840, None, 1845), g(None)])
+    assert returns([g(1840, 1846), g(1843)])
+
+
+def _origin(root, rec, year, place, house=None, new=False):
+    recorded = {"origin": place} | ({"house": house} if house else {})
+    part = {"person_id": "P_o", "role": "bride" if new else "mother", "recorded": recorded}
+    if new:
+        part["new"] = {"id": "P_o", "full_name": "Agnes Bramwell", "sex": "F"}
+    _apply(root, rec, "marriage" if new else "baptism", f"{year}-05-01", [part])
+
+
+def _origin_findings(root):
+    return [c for c in _conflicts(root) if c.rule_id == "cross_record_origin"]
+
+
+def test_origin_moves_over_time_are_not_flagged(tmp_path):
+    root = _person_ws(tmp_path)
+    _origin(root, "m1", 1840, "Ashby", new=True)
+    _origin(root, "c1", 1843, "Kingsbury")
+    _origin(root, "c2", 1846, "Milton")
+    assert not _origin_findings(root)
+    _origin(root, "c3", 1849, "Kingsbury")  # back to a place she had left: the records disagree
+    found = _origin_findings(root)
+    assert found and {f["record_id"] for f in found[0].forms} == {"m1", "c1", "c2", "c3"}
+
+
+def test_origin_locative_case_shares_a_group(tmp_path):
+    root = _person_ws(tmp_path)
+    _origin(root, "m1", 1840, "Lhota", new=True)
+    _origin(root, "c1", 1843, "v Lhotách")
+    _origin(root, "c2", 1846, "Milton")
+    _origin(root, "c3", 1849, "Lhotě")
+    assert not _origin_findings(root)
+
+
+def test_house_renumbered_over_time_is_not_flagged(tmp_path):
+    root = _person_ws(tmp_path)
+    _origin(root, "m1", 1840, "Ashby", "6", new=True)
+    _origin(root, "c1", 1843, "Ashby", "9")
+    _origin(root, "c2", 1846, "Ashby", "12")
+    assert not _origin_findings(root)
+    _origin(root, "c3", 1849, "Ashby", "6")
+    found = _origin_findings(root)
+    assert found and found[0].part == "house"
+
+
+def test_profile_given_name_holding_the_surname(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_g", "full_name": "Jan Bramwell", "given_name": "Jan Bramwell", "surname": "Bramwell",
+                 "sex": "M"}, "person_id": "P_g", "role": "principal", "recorded": {"given": "Jan"}}])
+    assert not [c for c in _conflicts(root) if c.person_id == "P_g"]
+    _apply(root, "b2", "baptism", "1822-05-01", [
+        {"new": {"id": "P_g2", "full_name": "Karel Bramwell", "given_name": "Karel", "surname": "Bramwell",
+                 "sex": "M"}, "person_id": "P_g2", "role": "principal", "recorded": {"given": "Bramwell"}}])
+    assert [c.part for c in _conflicts(root) if c.person_id == "P_g2"] == ["given"]  # one word is never dropped
+
+
+def test_profile_given_name_drops_notes_and_a_surname_known_only_from_records(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_n", "full_name": "Jan Bramwell", "given_name": "Jan Bramwell (?)", "surname": "(?)",
+                 "sex": "M"}, "person_id": "P_n", "role": "principal",
+         "recorded": {"given": "Jan", "surname": "Bramwell"}}])
+    _apply(root, "b2", "baptism", "1822-05-01", [
+        {"new": {"id": "P_p", "full_name": "Andreas Kessler", "given_name": "Andreas (Ondřej)", "surname": "Kessler",
+                 "sex": "M"}, "person_id": "P_p", "role": "principal", "recorded": {"given": "Andreas"}}])
+    assert not [c for c in _conflicts(root) if c.part == "given"]
+
+
+@pytest.mark.parametrize("a, b", [("Tomáš", "Tomassowj"), ("Matěj", "Matiegowj")])
+def test_old_orthography_dative_shares_a_group(a, b):
+    assert len(name_groups(_forms(a, b), "given", ONT)) == 1
