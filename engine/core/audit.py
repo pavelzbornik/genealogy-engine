@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .calendars import fold_ascii
+from .edits import _NAME_PLACEHOLDERS, _is_placeholder_name_part
 from .ideas import in_lineage
 from .reasoner import _haversine_km
 from .layout import find_media, folder_name, media_heads
@@ -1240,6 +1241,107 @@ def check_links(con, root: Any) -> List[AuditFinding]:
     return findings
 
 
+_NON_SURNAME_TOKENS = frozenset({
+    "ml", "st", "jr", "sr", "starsi", "mladsi", "elder", "younger", "aine", "cadet", "jeune",
+    "roz", "geb", "nee", "vd", "vdova", "veuve", "witwe",
+    "receny", "recena", "dit", "dite", "dict", "dictus", "alias", "vulgo", "genannt", "gen", "zw",
+    "i", "ii", "iii", "iv", "v",
+})
+
+
+def _name_tokens(text: str) -> List[str]:
+    clean = re.sub(r"\([^)]*\)", " ", text or "")
+    return re.findall(r"[a-z]+", fold_ascii(clean).lower())
+
+
+def _variant_names(raw_json: Any) -> List[str]:
+    try:
+        items = json.loads(raw_json or "[]")
+    except ValueError:
+        return []
+    if not isinstance(items, list):
+        return []
+    out: List[str] = []
+    for item in items:
+        if isinstance(item, dict):
+            name = str(item.get("name") or "").strip()
+        elif isinstance(item, str):
+            name = item.strip()
+        else:
+            continue
+        if name:
+            out.append(name)
+    return out
+
+
+def check_incomplete_names(con, main_only: bool = False) -> List[AuditFinding]:
+    """Flag persons whose primary given_name/surname looks incomplete or split while name_variants holds a fuller name."""
+    findings: List[AuditFinding] = []
+    allowed = _main_person_set(con) if main_only else None
+    for pid, given, surname, full_name, variants_json in con.execute(
+        "SELECT id, given_name, surname, full_name, name_variants_json FROM persons ORDER BY id"
+    ):
+        pid_s = str(pid)
+        if allowed is not None and pid_s not in allowed:
+            continue
+        variants = _variant_names(variants_json)
+        if not variants:
+            continue
+
+        g = (given or "").strip()
+        s = (surname or "").strip()
+        g_missing = _is_placeholder_name_part(g)
+        s_missing = _is_placeholder_name_part(s)
+        duplicated = (not g_missing and not s_missing and fold_ascii(g).lower() == fold_ascii(s).lower())
+
+        fuller: List[str] = []
+        reason = ""
+        if g_missing or s_missing or duplicated:
+            if g_missing and s_missing:
+                reason = "missing primary name"
+            elif g_missing:
+                reason = f"empty/placeholder given_name with surname '{s}'"
+            elif s_missing:
+                reason = f"empty/placeholder surname with given_name '{g}'"
+            else:
+                reason = f"repeated given_name/surname '{g} {s}'"
+            for v in variants:
+                toks = [t for t in _name_tokens(v) if t not in _NAME_PLACEHOLDERS and t not in _NON_SURNAME_TOKENS]
+                if len(toks) >= 2 and len(set(toks)) >= 2:
+                    fuller.append(v)
+        else:
+            g_toks = _name_tokens(g)
+            s_toks = _name_tokens(s)
+            if len(g_toks) == 1 and len(s_toks) == 1:
+                pair = {g_toks[0], s_toks[0]}
+                for v in variants:
+                    v_toks = _name_tokens(v)
+                    if (
+                        len(v_toks) >= 3
+                        and {v_toks[0], v_toks[1]} == pair
+                        and v_toks[2] not in _NON_SURNAME_TOKENS
+                        and v_toks[2] not in _NAME_PLACEHOLDERS
+                        and v_toks[2] not in pair
+                    ):
+                        fuller.append(v)
+                if fuller:
+                    reason = f"compound given name split as given_name='{g}', surname='{s}'"
+
+        if fuller:
+            sample = ", ".join(f"'{v}'" for v in fuller[:3])
+            findings.append(
+                AuditFinding(
+                    "content",
+                    "warning",
+                    "incomplete_primary_name",
+                    f"Person {pid_s} has {reason}, while name_variants has fuller name {sample}. "
+                    f"Update with `engine person set-name {pid_s} --given ... --surname ...`.",
+                    [pid_s],
+                )
+            )
+    return findings
+
+
 def run_audit(
     con,
     root: Any,
@@ -1281,6 +1383,8 @@ def run_audit(
                 include_content="content" in selected,
             )
         )
+    if "content" in selected:
+        findings.extend(check_incomplete_names(con, main_only=main_only))
     if "links" in selected:
         findings.extend(check_links(con, root))
 

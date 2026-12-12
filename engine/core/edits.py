@@ -5,10 +5,11 @@ import os
 import re
 import subprocess
 
+from .calendars import fold_ascii
 from .db import sync_db
 from .layout import media_heads
 from .ontology import load_ontology
-from .writer import _normalize_date_field
+from .writer import _normalize_date_field, _normalize_person_names, _principal_birth_years, person_slug, slug_error
 from .write_checks import check_changes, refresh_reasoner
 from .storage import CanonicalStore, append_jsonl, read_json, workspace_lock, write_json_atomic
 
@@ -244,6 +245,246 @@ def set_person_note(root, person_id, text, append=False, db_path=None):
             write_json_atomic(path, persons)
         result = _sync_result(root, db_path)
     return dict({"id": person_id, "notes": new, "previous": old}, **result)
+
+
+_NAME_PLACEHOLDERS = frozenset({
+    "nn", "n n", "neznamy", "neznama", "nezname",
+    "unknown", "inconnu", "inconnue", "unbekannt", "ignoto", "ignota",
+})
+
+
+def _is_placeholder_name_part(value):
+    text = (value or "").strip()
+    if not text:
+        return True
+    folded = fold_ascii(text).lower().strip(" .?-\u2013\u2014")
+    if not folded:
+        return True
+    norm = " ".join(re.findall(r"[a-z0-9]+", folded))
+    return not norm or norm in _NAME_PLACEHOLDERS
+
+
+def _should_keep_old_name_variant(old_given, old_surname, old_full, new_full):
+    if not old_full or old_full == new_full:
+        return False
+    if _is_placeholder_name_part(old_given) or _is_placeholder_name_part(old_surname):
+        return False
+    if fold_ascii(old_given).lower() == fold_ascii(old_surname).lower():
+        return False
+    old_words = set(re.findall(r"[a-z0-9]+", fold_ascii(old_full).lower()))
+    new_words = set(re.findall(r"[a-z0-9]+", fold_ascii(new_full).lower()))
+    if old_words and old_words <= new_words:
+        return False
+    return True
+
+
+def set_person_name(
+    root,
+    person_id,
+    given_name=None,
+    surname=None,
+    full_name=None,
+    maiden_surname=None,
+    keep_variant=None,
+    slug=None,
+    refresh_slug=False,
+    db_path=None,
+):
+    """Update a person's primary given_name, surname, full_name, maiden_surname and optionally slug.
+
+    Preserves the previous primary name in `name_variants` when `keep_variant=True`, or by default
+    (`keep_variant=None`) when the previous name was a complete, non-placeholder name distinct from
+    the new one. When the slug changes, keeps the old slug in `legacy_ids` so existing links keep
+    resolving and warns about stories or notes that still reference it.
+    """
+    if (given_name is None and surname is None and full_name is None
+            and maiden_surname is None and slug is None and not refresh_slug):
+        raise ValueError(
+            "Specify at least one of given_name, surname, full_name, maiden_surname, slug, or refresh_slug"
+        )
+    if slug is not None and refresh_slug:
+        raise ValueError("Pass either slug or refresh_slug, not both")
+    for field_name, value in (("given_name", given_name), ("surname", surname),
+                              ("full_name", full_name), ("maiden_surname", maiden_surname)):
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"{field_name} must be text")
+    if keep_variant is not None and not isinstance(keep_variant, bool):
+        raise ValueError("keep_variant must be true or false")
+
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        person_paths = sorted(glob.glob(os.path.join(store.data_dir, "persons", "*.json")))
+        shards = {p: read_json(p, {}) for p in person_paths}
+        path = store.person_shard_path(person_id)
+        if path not in shards:
+            shards[path] = read_json(path, {})
+        persons = shards[path]
+        if person_id not in persons:
+            raise ValueError("Unknown person: " + person_id)
+
+        person = persons[person_id]
+        old_given = (person.get("given_name") or "").strip()
+        old_surname = (person.get("surname") or "").strip()
+        old_full = (person.get("full_name") or f"{old_given} {old_surname}".strip()).strip()
+        old_maiden = person.get("maiden_surname")
+        old_slug = person.get("slug")
+
+        if given_name is None and surname is None and full_name is not None:
+            new_full = full_name.strip()
+            split = _normalize_person_names({"full_name": new_full})
+            if split.get("given_name") or split.get("surname"):
+                new_given = (split.get("given_name") or "").strip()
+                new_surname = (split.get("surname") or "").strip()
+            else:
+                new_given = old_given
+                new_surname = old_surname
+        else:
+            new_given = given_name.strip() if given_name is not None else old_given
+            new_surname = surname.strip() if surname is not None else old_surname
+            if full_name is not None:
+                new_full = full_name.strip()
+            elif given_name is not None or surname is not None:
+                new_full = f"{new_given} {new_surname}".strip()
+            else:
+                new_full = old_full
+
+        if not (new_given or new_surname or new_full):
+            raise ValueError("Person name cannot be empty")
+        if not new_full:
+            new_full = f"{new_given} {new_surname}".strip()
+
+        new_slug = old_slug
+        if slug is not None or refresh_slug:
+            taken = set()
+            for shard_data in shards.values():
+                for other_id, other in shard_data.items():
+                    if other_id == person_id:
+                        continue
+                    taken.add(other_id)
+                    if other.get("slug"):
+                        taken.add(other["slug"])
+                    for leg in other.get("legacy_ids") or []:
+                        taken.add(str(leg))
+            if slug is not None:
+                msg = slug_error(person_id, slug, taken)
+                if msg:
+                    raise ValueError(msg)
+                new_slug = slug
+            else:
+                all_events = [
+                    ev
+                    for ep in sorted(glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")))
+                    for ev in (read_json(ep, {}) or {}).values()
+                    if (ev.get("status") or "accepted") == "accepted"
+                ]
+                birth_year = _principal_birth_years(all_events).get(person_id)
+                candidate = {"given_name": new_given, "surname": new_surname, "full_name": new_full}
+                computed = person_slug(candidate, birth_year, taken)
+                if computed:
+                    new_slug = computed
+
+        changed = False
+        if (person.get("given_name") or "") != new_given:
+            person["given_name"] = new_given
+            changed = True
+        if (person.get("surname") or "") != new_surname:
+            person["surname"] = new_surname
+            changed = True
+        if (person.get("full_name") or "") != new_full:
+            person["full_name"] = new_full
+            changed = True
+        if maiden_surname is not None:
+            clean_maiden = maiden_surname.strip()
+            if clean_maiden:
+                if person.get("maiden_surname") != clean_maiden:
+                    person["maiden_surname"] = clean_maiden
+                    changed = True
+            elif "maiden_surname" in person:
+                person.pop("maiden_surname", None)
+                changed = True
+
+        added_variant = None
+        should_keep = (
+            bool(old_full and old_full != new_full)
+            if keep_variant is True
+            else False
+            if keep_variant is False
+            else _should_keep_old_name_variant(old_given, old_surname, old_full, new_full)
+        )
+        if should_keep:
+            variants = person.get("name_variants")
+            if not isinstance(variants, list):
+                variants = []
+            already = any(
+                (v.get("name") == old_full) if isinstance(v, dict) else (v == old_full)
+                for v in variants
+            )
+            if not already:
+                variants.append({"name": old_full})
+                person["name_variants"] = variants
+                added_variant = old_full
+                changed = True
+
+        warnings = []
+        if new_slug != old_slug:
+            person["slug"] = new_slug
+            legacy = list(person.get("legacy_ids") or [])
+            if old_slug and old_slug != person_id and old_slug not in legacy:
+                legacy.append(old_slug)
+            if new_slug in legacy:
+                legacy = [x for x in legacy if x != new_slug]
+            if legacy or "legacy_ids" in person:
+                person["legacy_ids"] = legacy
+            changed = True
+
+            if old_slug:
+                url_pol = store.load_project().get("url_policy") or {}
+                prefixes = {"osoba", "person", "personne", "pribuzny", "relative", "parent"}
+                for key in ("ancestor_prefix", "relative_prefix"):
+                    val = str(url_pol.get(key) or "").strip("/")
+                    if val:
+                        prefixes.add(val)
+                pref_pat = "|".join(re.escape(p) for p in sorted(prefixes))
+                link_re = re.compile(rf"/(?:{pref_pat})/{re.escape(old_slug)}(?:/|(?![\w.-]))")
+                for rel, abs_path, kind in store.iter_canonical_files():
+                    if kind == "story":
+                        with open(abs_path, encoding="utf-8-sig") as f:
+                            if link_re.search(f.read()):
+                                warnings.append(
+                                    f"{rel} links to old slug '{old_slug}' "
+                                    f"(preserved in legacy_ids; update to '{new_slug}' when convenient)"
+                                )
+                for shard_data in shards.values():
+                    for pid in sorted(shard_data):
+                        if link_re.search(str(shard_data[pid].get("notes") or "")):
+                            warnings.append(
+                                f"notes of person {pid} link to old slug '{old_slug}' "
+                                f"(preserved in legacy_ids; update to '{new_slug}' when convenient)"
+                            )
+
+        if changed:
+            write_json_atomic(path, persons)
+        result = _sync_result(root, db_path)
+
+    out = {
+        "id": person_id,
+        "given_name": new_given,
+        "surname": new_surname,
+        "full_name": new_full,
+        "slug": person.get("slug"),
+        "previous": {
+            "given_name": old_given,
+            "surname": old_surname,
+            "full_name": old_full,
+            "slug": old_slug,
+        },
+        "added_variant": added_variant,
+        "warnings": warnings,
+    }
+    if maiden_surname is not None or old_maiden is not None:
+        out["maiden_surname"] = person.get("maiden_surname")
+        out["previous"]["maiden_surname"] = old_maiden
+    return dict(out, **result)
 
 
 def set_person_sex(root, person_id, sex, db_path=None):

@@ -13,7 +13,8 @@ from .core.coverage import build_coverage, diff_coverage, filter_coverage_queue,
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (add_event_evidence, add_event_participant, add_name_variant, correct_person_event,
                          link_person_record, remove_event_evidence, remove_record, remove_volume, set_boxes, set_fs_id,
-                         set_fs_ids, set_person_note, set_person_sex, unlink_person_record, upsert_registry)
+                         set_fs_ids, set_person_name, set_person_note, set_person_sex, unlink_person_record,
+                         upsert_registry)
 from .core.merge import merge_person, rename_person
 from .core.research import add_item, write_event, status as research_status
 from .core.export_gedcom import export_gedcom
@@ -168,7 +169,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             '    {"op": "research event", "entry": "work/event.json"}\n'
             "  ]}\n"
             "Other ops: person correct-event, person add-evidence, person remove-evidence,\n"
-            "person add-participant, person unlink-record, person note, person sex, registry upsert."
+            "person add-participant, person unlink-record, person set-name, person note, person sex, registry upsert."
         ),
     )
     p_batch.add_argument("manifest", help="Path to the manifest JSON (see engine/core/batch.py)")
@@ -296,6 +297,21 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_nv.add_argument("id")
     p_person_nv.add_argument("name")
     p_person_nv.add_argument("--record", dest="record_id", default=None)
+    p_person_sn = person_sub.add_parser("set-name", help="Update a person's primary given_name, surname, full_name and optional slug")
+    p_person_sn.add_argument("id")
+    p_person_sn.add_argument("--given", dest="given_name", default=None, help="New primary given name")
+    p_person_sn.add_argument("--surname", default=None, help="New primary surname")
+    p_person_sn.add_argument("--full-name", dest="full_name", default=None, help="Explicit display full_name (default: derived from given + surname)")
+    p_person_sn.add_argument("--maiden-surname", dest="maiden_surname", default=None, help="Maiden/birth surname (empty string clears)")
+    keep_grp = p_person_sn.add_mutually_exclusive_group()
+    keep_grp.add_argument("--keep-variant", dest="keep_variant", action="store_true", default=None,
+                          help="Always preserve the previous primary name in name_variants")
+    keep_grp.add_argument("--no-keep-variant", dest="keep_variant", action="store_false",
+                          help="Do not add the previous primary name to name_variants")
+    slug_grp = p_person_sn.add_mutually_exclusive_group()
+    slug_grp.add_argument("--slug", default=None, help="Set a new ASCII URL slug (old slug is kept in legacy_ids)")
+    slug_grp.add_argument("--refresh-slug", dest="refresh_slug", action="store_true",
+                          help="Regenerate slug from the updated name and birth year (old slug is kept in legacy_ids)")
     p_person_note = person_sub.add_parser("note", help="Replace, append to or clear a person's notes")
     p_person_note.add_argument("id")
     p_person_note.add_argument("text", nargs="?", default=None, help="New note text")
@@ -1142,6 +1158,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = unlink_person_record(root, args.id, args.record_id, db_path=db_path)
             elif args.person_cmd == "name-variant":
                 res = add_name_variant(root, args.id, args.name, record_id=args.record_id, db_path=db_path)
+            elif args.person_cmd == "set-name":
+                res = set_person_name(
+                    root,
+                    args.id,
+                    given_name=args.given_name,
+                    surname=args.surname,
+                    full_name=args.full_name,
+                    maiden_surname=args.maiden_surname,
+                    keep_variant=args.keep_variant,
+                    slug=args.slug,
+                    refresh_slug=args.refresh_slug,
+                    db_path=db_path,
+                )
             elif args.person_cmd == "note":
                 if args.clear == (args.text is not None):
                     raise ValueError("Give the note text, or --clear to remove the notes")
@@ -1170,6 +1199,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
+        if isinstance(res, dict):
+            for warning in res.get("warnings") or []:
+                print("warning: " + warning, file=sys.stderr)
         return 0
 
     if args.cmd == "ontology" and args.ont_cmd == "describe":

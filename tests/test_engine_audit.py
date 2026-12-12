@@ -516,3 +516,52 @@ def test_audit_flags_technical_jargon_in_public_news(tmp_path):
     finally:
         con.close()
     assert not any(f["code"] == "news_technical_jargon" for f in res2["findings"])
+
+
+def test_audit_flags_incomplete_primary_name_when_variant_is_fuller(tmp_path):
+    from engine.core.audit import check_incomplete_names, run_audit
+
+    con = _memory_db()
+    rows = [
+        # True positives (observed patterns from rodokmen)
+        ("I976884", "Maria", "Anna", "Maria Anna", [{"name": "Anna Maria Krause"}], 1),
+        ("I977013", "", "Georg", "Georg", [{"name": "Georg Krause"}], 1),
+        ("K397", "Katharina", "Katharina", "Katharina Katharina", [{"name": "Katharina Korbel"}], 1),
+        ("P_NOSUR", "František", "", "František", [{"name": "František Valenta"}], 1),
+        ("I977177", "", "Alžběta", "Alžběta", [{"name": "Alžběta Kalcová"}], 1),
+        ("P_QMARK", "Jan", "?", "Jan ?", [{"name": "Jan Novák"}], 1),
+        ("P_SPLIT_ORD", "Jean", "Baptiste", "Jean Baptiste", ["Jean Baptiste Dupont"], 0),
+        # True negatives (must NOT be flagged)
+        ("OK_SIMPLE", "Jan", "Novák", "Jan Novák", [{"name": "Johann Novak"}], 1),
+        ("OK_MIDDLE", "Jan", "Novák", "Jan Novák", [{"name": "Jan Nepomuk Novák"}], 1),
+        ("OK_SUFFIX", "Jan", "Novák", "Jan Novák", [{"name": "Jan Novák ml."}], 1),
+        ("OK_MAIDEN", "Marie", "Nováková", "Marie Nováková", [{"name": "Marie Nováková roz. Malá"}], 1),
+        ("OK_ALIAS", "Jan", "Novák", "Jan Novák", [{"name": "Jan Novák řečený Veselý"}], 1),
+        ("OK_PAREN", "Jan", "Novák", "Jan Novák", [{"name": "Jan Novák (1750)"}], 1),
+        ("OK_ONLY_GIVEN_VAR", "František", "", "František", [{"name": "František"}, {"name": "Franta"}], 1),
+        ("OK_DUP_VAR", "Katharina", "Katharina", "Katharina Katharina", [{"name": "Katharina Katharina"}], 1),
+        ("OK_NO_VARS", "Anna", "", "Anna", [], 1),
+    ]
+    for pid, given, surname, full, variants, in_main in rows:
+        con.execute(
+            "INSERT INTO persons (id, given_name, surname, full_name, name_variants_json, source_file) "
+            "VALUES (?, ?, ?, ?, ?, '')",
+            (pid, given, surname, full, json.dumps(variants, ensure_ascii=False)),
+        )
+        con.execute("INSERT INTO person_computed (person_id, in_main_component) VALUES (?, ?)", (pid, in_main))
+
+    findings = check_incomplete_names(con)
+    flagged = {f.entity_ids[0] for f in findings}
+    assert flagged == {"I976884", "I977013", "K397", "P_NOSUR", "I977177", "P_QMARK", "P_SPLIT_ORD"}
+    assert all(f.category == "content" and f.severity == "warning" and f.code == "incomplete_primary_name" for f in findings)
+    assert all("person set-name" in f.message for f in findings)
+
+    # main_only=True excludes P_SPLIT_ORD (in_main_component=0)
+    main_flagged = {f.entity_ids[0] for f in check_incomplete_names(con, main_only=True)}
+    assert "P_SPLIT_ORD" not in main_flagged
+    assert "I976884" in main_flagged
+
+    # Wired into run_audit under "content" section
+    res = run_audit(con, str(tmp_path), sections=("content",), main_only=True)
+    res_ids = {f["entity_ids"][0] for f in res["findings"] if f["code"] == "incomplete_primary_name"}
+    assert res_ids == main_flagged
