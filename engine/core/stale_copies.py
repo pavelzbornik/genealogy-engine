@@ -1,6 +1,6 @@
 """Events that copy a record's reading into their text but cite no record.
 
-Events migrated from older biographies (`ev_bio_*`, `ev_leg_*`) often hold a copy of a record's reading in `detail`
+Events migrated from older notes or biographies often hold a copy of a record's reading in `detail`
 or `conflict_note` and cite no record (every `evidence.record_id` is null). A corrected reading of that record never
 reaches them, so the profile keeps showing the old text. These helpers find such events for the people of a record,
 so `record apply` and `record reading` can name them and the commands that fix them.
