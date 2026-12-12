@@ -148,6 +148,23 @@ def test_marriage_with_the_brides_parents_as_couple_is_fixed_step_by_step(tmp_pa
                                             ("P_mo", "mother")]
 
 
+@pytest.mark.parametrize("change", [
+    lambda root: set_participant_role(root, "ev_b", "P_ag", "mother"),
+    lambda root: remove_event_participant(root, "ev_b", "P_ned", reason="stray"),
+])
+def test_a_reasoner_refusal_writes_nothing(tmp_path, monkeypatch, change):
+    root = _baptism_ws(tmp_path)
+    before, rows = _event(root, "ev_b"), len(_log_rows(root))
+
+    def refuse(*args, **kwargs):
+        raise ValueError("New hard violations: test")
+
+    monkeypatch.setattr("engine.core.edits.check_changes", refuse)
+    with pytest.raises(ValueError, match="New hard violations"):
+        change(root)
+    assert _event(root, "ev_b") == before and len(_log_rows(root)) == rows
+
+
 # --- remove-participant ------------------------------------------------------------------------------
 
 

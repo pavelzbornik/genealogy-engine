@@ -806,7 +806,7 @@ def _missing_role_warnings(ev, event_id, kind):
             for r in kind.get("required_roles", []) if r not in roles]
 
 
-def _participant_log(store, event_id, ev, person_ids, text):
+def _participant_log(store, ev, person_ids, text):
     """Write a research log row for a participant correction, citing the event's records."""
     now = datetime.datetime.now(datetime.timezone.utc)
     record_ids = [e["record_id"] for e in ev.get("evidence") or [] if isinstance(e, dict) and e.get("record_id")]
@@ -863,7 +863,7 @@ def _finish_participant_change(root, store, path, events, event_id, ev, person_i
     reopened = _reopen_accepted(root, store, affected, db_path)
     if reopened:
         text += " Reopened accepted conflict(s): " + ", ".join(reopened) + "."
-    log_id = _participant_log(store, event_id, ev, [person_id], text)
+    log_id = _participant_log(store, ev, [person_id], text)
     return {"reopened": reopened, "log_id": log_id}
 
 
