@@ -31,11 +31,12 @@ box shows nothing, because neither event carries an age.
   `--role` picks one. It runs the same reasoner check as the other `person` edits and takes
   `--allow-soft`. `engine batch` accepts it as `person set-age`.
 - New command `engine backfill-ages [--apply] [--kind marriage|death|burial]`. It is a dry run by
-  default and prints JSON with `filled` and `skipped` lists. Each `skipped` entry has the event,
-  person, record and a reason code. `--apply` writes the `filled` rows through the same code path
-  as `person set-age`, then runs the reasoner once.
+  default and prints JSON with `filled` and `skipped` lists and `counts` per reason. Each
+  `skipped` entry has the event, person, record and a reason code. `--apply` writes each changed
+  event shard once, refuses the run on a new hard reasoner violation, and refreshes the reasoner
+  once. Soft and info findings do not block it, since showing age conflicts is the point.
 - The backfill reads ages from `transcription.orig` with the extraction-coverage age patterns
-  (`_text_ages`, made public as `text_ages`). Ages that sit next to each other with only spaces,
+  (`_text_ages`, renamed to the public `text_ages`). Ages that sit next to each other with only spaces,
   punctuation or a joining word between them form one phrase: "81 ans 10 mois" and
   "20 a 3 měsíce" are one phrase each.
 - The backfill fills a row only when every condition holds:
@@ -54,7 +55,9 @@ box shows nothing, because neither event carries an age.
   names months keeps only its years in `age_text`.
 - Skip reasons are `no_doc_record`, `several_doc_records`, `shared_record`, `no_transcription`,
   `no_age`, `ages_ambiguous` (count of phrases does not fit the rule), `infant_age` and
-  `has_age`. The skipped list is the agent's worklist. The `genealogy-core` skill gets one line
+  `has_age`. `skipped` lists only the cases an agent can settle by reading the act
+  (`ages_ambiguous`, `infant_age`, `shared_record`, `several_doc_records`). The other reasons
+  appear in `counts` only. The skipped list is the agent's worklist. The `genealogy-core` skill gets one line
   that says to work through it with `person set-age` after reading the act.
 - The backfill does not read `detail`. It holds an age in few rows and has no structure that says
   whose age it is.
@@ -77,7 +80,7 @@ box shows nothing, because neither event carries an age.
   stating two, and a death act stating three prints the first two under `filled` and the third
   under `skipped` with `ages_ambiguous`. The shards stay unchanged.
 - `engine backfill-ages --apply` on the same workspace writes `age_text` for the two filled rows.
-  A second run reports them as `has_age` and writes nothing.
+  A second run counts them under `has_age` and writes nothing.
 - A test person who is 23 at an 1803 marriage and 80 at an 1848 death, both acts transcribed
   without `age_text`, has both ages after `backfill-ages --apply`, and
   `consistency.age_birth_range` gives birth ranges 12 years apart.
@@ -90,7 +93,7 @@ Test first and commit after each task, as the repo's rules say.
 1. **`person set-age`.** Files: `engine/core/edits.py` (`set_participant_age`),
    `engine/__main__.py`, `engine/core/batch.py`, `tests/test_set_age.py`. Depends on: none.
 2. **`backfill-ages`.** Files: new `engine/core/backfill_ages.py`,
-   `engine/core/extraction_coverage.py` (`text_ages` made public, old name kept as an alias),
+   `engine/core/extraction_coverage.py` (`text_ages` made public),
    `engine/__main__.py`, `tests/test_backfill_ages.py`. Depends on: 1.
 3. **Skill and docs.** Files: `engine/skills/genealogy-core/SKILL.md`, and the README command
    list if it lists `person` commands. Depends on: 1, 2.
