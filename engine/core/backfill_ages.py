@@ -46,9 +46,12 @@ Pair = Tuple[int, str]
 _KIN = re.compile(r"(?:fils|fille|pere|mere|veuve?|epou|syn|syna|dcer|otec|otce|matk|vdov|manzel|sohn|tochter|vater"
                   r"|mutter|witwe|ehefrau|figli|padre|madre|vedov|moglie|filius|filia|pater|mater|vidu|uxor|son"
                   r"|daughter|father|mother|widow|wife)\w*")
-# A death register's age column ("[Věk] 85", "stáří 80 let") states the deceased's age, whoever the row names
-# before it. Prose such as "âgé de 40 ans" or "age 40" is no column: it may be a declarant's age.
-_AGE_COLUMN = re.compile(r"\s*(?:\[\s*(?:vek|stari|alter|age|eta|aetas)\s*\]|(?:vek|stari)\b)")
+# A death register's age column ("[Věk] 85", or "stáří 80 let" right after a column break "|") states the
+# deceased's age, whoever the row names before it. Prose such as "âgé de 40 ans", "age 40" or "otec Jan ve
+# stáří 30 let" is no column: it may be someone else's age.
+_AGE_LABEL = re.compile(r"\s*\[\s*(?:vek|stari)\s*\]")
+_AGE_BARE = re.compile(r"\s*stari\b")
+_COLUMN_BREAK = re.compile(r"(?:^|[|\n])\s*$")
 
 
 def age_phrases(text: str, ont: Ontology) -> List[Tuple[str, List[Pair]]]:
@@ -241,7 +244,10 @@ def backfill_ages(root: str, db_path: Optional[str] = None, dry_run: bool = True
                         # The participant's name must come between the previous age and this one, so a
                         # parent's or witness's age is never placed on the couple or the deceased.
                         before = text[phrases[i - 1][1] if i else 0:start]
-                        column = ev["kind"] != "marriage" and _AGE_COLUMN.match(_fold(phrase))
+                        folded = _fold(phrase)
+                        column = ev["kind"] != "marriage" and bool(
+                            _AGE_LABEL.match(folded)
+                            or (_AGE_BARE.match(folded) and _COLUMN_BREAK.search(text[:start])))
                         if not column and not _named_last(before, part.get("person_id"), named[rec_id]):
                             why = "name_not_before_age"
                         elif _years(pairs) is None:

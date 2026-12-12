@@ -50,7 +50,7 @@ box shows nothing, because neither event carries an age.
   5. In the text before the age (after the previous age, for the bride), the last given name of any
      participant of the act's events is the target's, the target's surname appears there, and no
      kinship word ("fils", "syn", "Witwe" ...) stands between that name and the age. A death or
-     burial whose age has a register column label ("[Věk] 85", "stáří 80 let"; not prose such as "âgé de 40 ans") skips this check, since
+     burial whose age has a register column label ("[Věk] 85", or "stáří 80 let" right after a "|" column break; not prose such as "âgé de 40 ans") skips this check, since
      that column holds the deceased's age. Added after review: without it, "Jean Dupont, fils de
      Pierre Dupont âgé de 60 ans, et Marie Roux âgée de 20 ans" gave the groom his father's age.
   6. The target participant has no `age_text` yet. The backfill never overwrites one.

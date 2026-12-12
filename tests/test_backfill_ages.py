@@ -211,6 +211,9 @@ def _marriage(tmp_path, orig, extra_parts=(), extra_people=()):
     ("Jean Dupont, majeur, fils de Jean Dupont âgé de 60 ans, et Marie Roux âgée de 20 ans", [], []),
     ("Jean Dupont, majeur, et Jean Dupont son père âgé de 60 ans, et Marie Roux âgée de 20 ans",
      [{"person_id": "P_dad", "role": "father"}], [{"id": "P_dad", "full_name": "Jean Dupont", "sex": "M"}]),
+    # A namesake witness: no kinship word, but the last given name is not the groom's alone.
+    ("Jean Dupont, majeur, et Jean Dupont, témoin, âgé de 60 ans, et Marie Roux âgée de 20 ans",
+     [{"person_id": "P_wit", "role": "witness"}], [{"id": "P_wit", "full_name": "Jean Dupont", "sex": "M"}]),
 ])
 def test_a_relatives_age_is_never_placed_on_the_couple(tmp_path, orig, extra_parts, extra_people):
     root = _marriage(tmp_path, orig, extra_parts, extra_people)
@@ -229,12 +232,16 @@ def test_marriage_without_a_bride_is_participants_unclear(tmp_path):
     assert _by_event(backfill_ages(root)["skipped"])[("ev_m", "I1")]["reason"] == "participants_unclear"
 
 
-def test_a_death_register_age_column_needs_no_name(tmp_path):
+@pytest.mark.parametrize("orig, age", [
+    ("č. 12 | syn Václava, sedláka | katol. | muž. | [Věk] 80 let", "80"),
+    ("č. 12 | syn Václava, sedláka | katol. | muž. | stáří 80 let", "80"),
+    ("dítě, otec Václav Kos ve stáří 30 let", None),
+])
+def test_only_a_death_register_age_column_needs_no_name(tmp_path, orig, age):
     root = _workspace(tmp_path, locale="cs")
-    _act(root, "rec_d", "death", "1848-05-01", "č. 12 | syn Václava, sedláka | katol. | muž. | [Věk] 80 let",
-         [_death("ev_d", "I1", "1848-05-01")])
+    _act(root, "rec_d", "death", "1848-05-01", orig, [_death("ev_d", "I1", "1848-05-01")])
     backfill_ages(root, dry_run=False)
-    assert _age(root, "ev_d", "I1") == "80"
+    assert _age(root, "ev_d", "I1") == age
 
 
 @pytest.mark.parametrize("orig", [
