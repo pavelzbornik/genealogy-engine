@@ -732,6 +732,51 @@ def set_participant_recorded(root, event_id, person_id, recorded, db_path=None):
                     **_sync_result(root, db_path, reasoner=True))
 
 
+CONFLICT_KINDS = ("name", "birth_surname", "birth_year", "origin")
+
+
+def accept_conflict(root, person_id, kind, reason=None, remove=False, db_path=None):
+    """Accept a person's current cross-record conflict of `kind` (an exception per conflicting part), or with
+    `remove` drop the accepted ones. The exception names the current reading groups, so a new group lapses it."""
+    from .consistency import person_conflicts
+
+    if kind not in CONFLICT_KINDS:
+        raise ValueError(f"Unknown conflict kind {kind!r}; use one of: {', '.join(CONFLICT_KINDS)}")
+    if not remove and not (reason or "").strip():
+        raise ValueError("--reason is required: say what the scans showed")
+    rule_id = "cross_record_" + kind
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        if person_id not in read_json(store.person_shard_path(person_id), {}):
+            raise ValueError("Unknown person: " + person_id)
+        exc_path = store.exceptions_path()
+        stored = read_json(exc_path, [])
+        items = list(stored.values()) if isinstance(stored, dict) else list(stored)
+        kept = [ex for ex in items if not (isinstance(ex, dict) and ex.get("rule_id") == rule_id
+                                           and person_id in (ex.get("entity_ids") or []))]
+        added = []
+        if not remove:
+            sync_db(root, db_path=db_path)
+            con = connect_db(db_path or default_db_path(root), read_only=True)
+            try:
+                proj = store.load_project()
+                ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
+                conflicts = [c for c in person_conflicts(con, ont, [person_id]) if c.rule_id == rule_id]
+            finally:
+                con.close()
+            if not conflicts:
+                raise ValueError(f"{person_id} has no {kind} conflict to accept")
+            today = datetime.date.today().isoformat()
+            added = [{"id": f"exc_xrec_{person_id}_{kind}_{c.digest}", "rule_id": rule_id,
+                      "entity_ids": sorted([person_id, "forms:" + c.digest]), "reason": reason.strip(),
+                      "approved_at": today} for c in conflicts]
+        elif len(kept) == len(items):
+            raise ValueError(f"{person_id} has no accepted {kind} conflict")
+        write_json_atomic(exc_path, kept + added)
+        return dict({"person_id": person_id, "rule_id": rule_id, "accepted": [a["id"] for a in added],
+                     "removed": len(items) - len(kept)}, **_sync_result(root, db_path, reasoner=True))
+
+
 def remove_event_evidence(root, person_id, event_id, record_id, db_path=None, allow_soft=False, defer_reasoner=False):
     """Drop one record's citation from an existing event. The last citation stays: an event needs a source."""
     store = CanonicalStore(root)

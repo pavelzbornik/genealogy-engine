@@ -397,3 +397,37 @@ def test_person_show_lists_recorded_forms(tmp_path, capsys):
     assert main(["--root", root, "person", "show", "P_a"]) == 0
     out = capsys.readouterr().out
     assert "Brunnerová" in out and "c1" in out
+
+
+# --- Task 6: accept-conflict ------------------------------------------------------------------------
+
+
+def _xrec_exceptions(root):
+    return [e for e in read_json(os.path.join(root, "data", "exceptions.json"), [])
+            if e["rule_id"].startswith("cross_record_")]
+
+
+def test_accept_conflict_writes_replaces_and_removes(tmp_path, capsys):
+    root = _person_ws(tmp_path)
+    _three_readings(root)
+    assert main(["--root", root, "person", "accept-conflict", "P_a", "birth_surname",
+                 "--reason", "stepfather's name in c2"]) == 0
+    exc = _xrec_exceptions(root)
+    assert len(exc) == 1 and exc[0]["rule_id"] == "cross_record_birth_surname"
+    assert "P_a" in exc[0]["entity_ids"] and exc[0]["reason"] == "stepfather's name in c2"
+    assert not [f for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_birth_surname"]
+    assert main(["--root", root, "person", "accept-conflict", "P_a", "birth_surname", "--reason", "new reason"]) == 0
+    assert [e["reason"] for e in _xrec_exceptions(root)] == ["new reason"]
+    assert main(["--root", root, "person", "accept-conflict", "P_a", "birth_surname", "--remove"]) == 0
+    assert _xrec_exceptions(root) == []
+    assert [f for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_birth_surname"]
+
+
+def test_accept_conflict_refuses_without_a_conflict_or_reason(tmp_path, capsys):
+    root = _person_ws(tmp_path)
+    _three_readings(root)
+    assert main(["--root", root, "person", "accept-conflict", "P_a", "origin", "--reason", "x"]) != 0
+    assert main(["--root", root, "person", "accept-conflict", "P_a", "birth_surname"]) != 0
+    with pytest.raises(SystemExit):
+        main(["--root", root, "person", "accept-conflict", "P_a", "bogus", "--reason", "x"])
+    assert _xrec_exceptions(root) == []
