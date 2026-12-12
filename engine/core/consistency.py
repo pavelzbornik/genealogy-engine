@@ -105,12 +105,20 @@ def _folding(ont: Ontology) -> Dict[str, Any]:
     return cached
 
 
-def _alternatives(value: str, ont: Ontology) -> List[str]:
-    """Every reading of a form that gives alternatives: `A recte B` or `A neb B` (the adapters' words), `A/B`
-    outside brackets and `A (B)` are two readings; each then gives its bracket readings (`expand_readings`)."""
+def _alternatives(value: str, ont: Ontology, names: bool = True) -> List[str]:
+    """Every reading of a form that gives alternatives: `A recte B` or `A neb B` (the adapters' words) and `A/B`
+    outside brackets are two readings; each then gives its bracket readings (`expand_readings`). In a name, `A (B)`
+    is two readings when B is a capitalised name (`Andreas (Ondřej)`), and B is a note that drops out otherwise
+    (`Anna (vdova)`); a place keeps its parentheses, which name a district (`Nová Ves (Kolín)`)."""
     text = re.sub(r"\(\s*\?\s*\)", "", value or "")
-    pieces = [m for m in re.findall(r"\(([^()]*)\)", text) if m.strip()]
-    text = re.sub(r"\([^()]*\)", " ", text)
+    pieces: List[str] = []
+    if names:
+        titles = ont.title_words()
+        for note in re.findall(r"\(([^()]*)\)", text):
+            note = note.strip()
+            if note[:1].isupper() and not any(_fold(w) in titles for w in _WORD.findall(note)):
+                pieces.append(note)
+        text = re.sub(r"\([^()]*\)", " ", text)
     depth, cur = 0, ""
     for ch in text:
         depth += (ch == "[") - (ch == "]" and depth > 0)
@@ -155,15 +163,10 @@ def _spelled(word: str, ont: Ontology) -> str:
 def _word_key(word: str, kind: str, ont: Ontology) -> str:
     folding = _folding(ont)
     w = _spelled(word, ont)
-    endings = folding["endings"].get(kind if kind in _ENDING_KINDS else "surname", [])
-    stripped = True
-    while stripped:  # "Hlubinová" loses -ová, then -in, as "Hlubiny" loses -iny
-        stripped = False
-        for end in endings:
-            if w.endswith(end) and len(w) - len(end) >= MIN_STEM:
-                w = w[: -len(end)]
-                stripped = True
-                break
+    for end in folding["endings"].get(kind if kind in _ENDING_KINDS else "surname", []):
+        if w.endswith(end) and len(w) - len(end) >= MIN_STEM:
+            w = w[: -len(end)]
+            break
     key = name_key(w)
     for rx, rep, kinds in folding["key_patterns"]:
         if kind in kinds or (kind not in _ENDING_KINDS and "surname" in kinds):
@@ -188,7 +191,8 @@ def _tokens(reading: str, ont: Ontology) -> List[Tuple[str, str]]:
     out = []
     for w in _WORD.findall(reading):
         bare = w.strip(_PARTIAL_MARKS)
-        if bare and _fold(bare) not in fillers:
+        # a word known only by its last letter or two (`…a`) would fit almost any name
+        if bare and _fold(bare) not in fillers and not (w[0] in _PARTIAL_MARKS and len(bare) < 3):
             out.append((w, bare))
     return out
 
@@ -425,7 +429,7 @@ def _name_signature(group: List[Dict[str, Any]]) -> str:
 def _place_text_keys(text: str, ont: Ontology) -> Set[str]:
     before = [re.compile(p) for p in ont.place_before()]
     keys: Set[str] = set()
-    for reading in _alternatives(text, ont):
+    for reading in _alternatives(text, ont, names=False):
         words = _bare_words(reading, ont)
         while len(words) > 1 and any(rx.fullmatch(_fold(words[0])) for rx in before):
             words = words[1:]
@@ -532,8 +536,8 @@ def _person_groups(pid, person, mine, persons, parts, spouses, places, ont):
     found: List[Tuple[str, List[List[Dict[str, Any]]], Any]] = []
     profile = {"record_id": None, "year": None}
 
-    # A profile surname that is a given name and that none of the person's records gives as a surname is a given
-    # name in the wrong field: it is not compared as a surname, and stands in for an empty given name.
+    # A profile with no given name whose surname is a given name that none of the person's records gives as a
+    # surname has the given name in the wrong field. A maiden name that is a given name is no maiden name either.
     gmap = _given_map(ont)
     recorded_surnames = [p["recorded"][k] for p in mine for k in ("surname", "birth_surname") if p["recorded"].get(k)]
 
@@ -543,8 +547,8 @@ def _person_groups(pid, person, mine, persons, parts, spouses, places, ont):
                 and not any(_similar(name_stems(v, "surname", ont), name_stems(value, "surname", ont))
                             for v in recorded_surnames))
 
-    if misplaced_given(person["surname"]):
-        person = dict(person, given=person["given"] or person["surname"], surname="")
+    if not person["given"] and misplaced_given(person["surname"]):
+        person = dict(person, given=person["surname"], surname="")
     if misplaced_given(person["maiden"]):
         person = dict(person, maiden="")
 

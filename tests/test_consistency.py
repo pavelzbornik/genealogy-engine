@@ -880,3 +880,28 @@ def test_a_qualifier_alone_is_no_surname():
 
 def test_a_hyphen_before_a_capital_keeps_two_names():
     assert name_stems("Bramwell-Kessler", "surname", ONT) != name_stems("Bramwellkessler", "surname", ONT)
+
+
+def test_a_note_or_district_in_parentheses_is_no_second_reading():
+    from engine.core.consistency import _place_text_keys, _similar
+    assert not _similar(_place_text_keys("Hrabova (Kolov)", ONT), _place_text_keys("Kolov", ONT))
+    assert len(name_groups(_forms("Anna (vdova)", "Marie (vdova)"), "given", ONT)) == 2
+    assert len(name_groups(_forms("Bramwellová (vdova)", "Kesslerová (vdova)"), "surname", ONT)) == 2
+
+
+@pytest.mark.parametrize("a, b", [("Malinová", "Malá"), ("Mladinová", "Mladá"), ("Kalinová", "Kalová")])
+def test_ina_surnames_stay_apart_from_short_ones(a, b):
+    assert len(name_groups(_forms(a, b), "surname", ONT)) == 2
+
+
+def test_a_profile_surname_that_is_also_a_given_name_stays_when_the_profile_has_a_given_name(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_m", "full_name": "Josef Martin", "given_name": "Josef", "surname": "Martin", "sex": "M"},
+         "person_id": "P_m", "role": "principal", "recorded": {"given": "Josef", "surname": "Kessler"}}])
+    assert [c.part for c in _conflicts(root) if c.person_id == "P_m"] == ["surname"]
+
+
+def test_a_one_letter_suffix_is_too_short_to_match():
+    assert len(name_groups(_forms("Bramwellová", "Kessler", "…a"), "surname", ONT)) == 2
+    assert not name_stems("…a", "surname", ONT)
