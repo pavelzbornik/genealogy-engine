@@ -523,7 +523,7 @@ export const en: Dictionary = {
     fatherMissingDetail: 'The mother is in the tree, the father is not.',
     motherMissingDetail: 'The father is in the tree, the mother is not.',
     marriageTitle: 'Marriage record',
-    marriageDetail: 'The tree has a partner or children, but no documented marriage.',
+    marriageDetail: 'Partners in the tree: {partners}, children: {children}. No documented marriage.',
     oldestChild: 'Oldest child born {year}.',
     deathTitle: 'Death or burial record',
     deathLastSeen: 'Last seen in {year}.',

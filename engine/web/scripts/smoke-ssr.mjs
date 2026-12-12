@@ -136,6 +136,9 @@ try {
       if (!gapPages.some((g) => g.kind === 'living') && prof?.person.is_living) gapPages.push({ kind: 'living', route: `${pref}${slug}/` });
     }
   }
+  for (const kind of ['gaps', 'living']) {
+    if (!gapPages.some((g) => g.kind === kind)) console.log(`SKIP gaps box check: no ${kind === 'gaps' ? 'profile with gaps' : 'living person'} in the first 300 profiles`);
+  }
   for (const { kind, route } of gapPages) {
     const html = await (await fetch(`${base}${route}`)).text();
     const box = html.match(/<section class="gaps"[\s\S]*?<\/section>/)?.[0];

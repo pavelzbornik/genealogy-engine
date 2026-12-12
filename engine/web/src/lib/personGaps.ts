@@ -1,3 +1,5 @@
+import { placesPerson } from './roles.ts';
+
 /**
  * What a person's records still lack: the "What we're missing" box on the profile.
  * Pure function over data getPersonProfile already loads; it returns data, the component words it.
@@ -80,8 +82,8 @@ export function personGaps(input: GapInput): Gap[] {
 
   const bornBy = input.birthYear ?? input.estBirthMax;
   if (bornBy != null && input.currentYear - bornBy > DEATH_AFTER_YEARS && !documented(['death', 'burial'], ['principal'])) {
-    // A record that only mentions the person may name them as already dead.
-    const years = accepted.filter((ev) => ev.role !== 'mentioned').map(eventYear).filter((y): y is number => y != null);
+    // Only records the person took part in alive; a father or a mention may be the late one.
+    const years = accepted.filter((ev) => placesPerson(ev.role)).map(eventYear).filter((y): y is number => y != null);
     gaps.push({ kind: 'death', data: { lastSeen: years.length ? Math.max(...years) : null } });
   }
 

@@ -30,7 +30,7 @@ least one evidence row.
 | `birth` | No documented birth or baptism with the person as `principal` | The search window `est_birth_min`–`est_birth_max` when both are set, otherwise no window |
 | `parents` | The person has no accepted father, no accepted mother, or neither | Which parent is missing ("Father and mother", "Father", "Mother") |
 | `marriage` | The person has a partner or a child, and no documented marriage with role `groom`, `bride` or `principal` | Partner and child counts, and the oldest child's birth year when known |
-| `death` | No documented death or burial with role `principal`, the person is not living, and the birth year (or `est_birth_max`) is more than 100 years before the current year | The last year the person appears in an accepted event, leaving out records that only mention them |
+| `death` | No documented death or burial with role `principal`, the person is not living, and the birth year (or `est_birth_max`) is more than 100 years before the current year | The last year of an accepted event the person took part in alive (an own role or godparent, witness, midwife, officiant); a father, spouse or mention may be the late one |
 | `age` | Accepted events with role `principal`, `groom` or `bride` have a parseable `age_text`, and either the birth years they imply differ by more than 5, or one implied year falls outside the birth window | Each event's date, stated age and implied birth year |
 
 `age_text` parsing takes the first whole number as years. Text that names months, weeks or days

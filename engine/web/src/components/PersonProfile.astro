@@ -95,7 +95,7 @@ const gapRows = (data.gaps ?? []).map((g: any) => {
       return {
         mismatch: false,
         title: t.gaps.marriageTitle,
-        details: [[t.gaps.marriageDetail, d.oldestChildYear ? fill(t.gaps.oldestChild, { year: d.oldestChildYear }) : ''].filter(Boolean).join(' ')],
+        details: [[fill(t.gaps.marriageDetail, d), d.oldestChildYear ? fill(t.gaps.oldestChild, { year: d.oldestChildYear }) : ''].filter(Boolean).join(' ')],
       };
     case 'death':
       return { mismatch: false, title: t.gaps.deathTitle, details: [d.lastSeen ? fill(t.gaps.deathLastSeen, { year: d.lastSeen }) : t.gaps.deathNoYear] };

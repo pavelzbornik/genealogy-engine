@@ -523,7 +523,7 @@ export const cs: Dictionary = {
     fatherMissingDetail: 'Matka je ve stromu, otec zatím ne.',
     motherMissingDetail: 'Otec je ve stromu, matka zatím ne.',
     marriageTitle: 'Záznam o sňatku',
-    marriageDetail: 'Strom má partnera nebo děti, ale sňatek není doložen.',
+    marriageDetail: 'Partnerů ve stromu: {partners}, dětí: {children}. Sňatek není doložen.',
     oldestChild: 'Nejstarší dítě * {year}.',
     deathTitle: 'Záznam o úmrtí nebo pohřbu',
     deathLastSeen: 'Poslední záznam z roku {year}.',
