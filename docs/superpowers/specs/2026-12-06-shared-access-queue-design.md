@@ -141,7 +141,7 @@ def status(source: str | None = None) -> list[dict]
 
 - A daemon, a socket API or pushed wake-ups.
 - Tickets for scripted bulk jobs.
-- Automated sign-in to any portal, and any CAPTCHA or anti-bot workaround.
+- Automated sign-in to any portal, automated CAPTCHA solving, and anti-bot evasion. A user may complete a visible challenge manually and return the same browser tab for ordinary browsing.
 
 ## Done when
 

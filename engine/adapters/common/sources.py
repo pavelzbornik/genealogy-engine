@@ -281,16 +281,18 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         hosts=("geneanet.org",),
         script_paths=_NO_SCRIPTS,
         ban_message=(
-            "Geneanet Terms of Service prohibit scraping and automated requests, and Cloudflare Turnstile blocks "
-            "scripts and automated browsers on geneanet.org and gw.geneanet.org. Have the user search in a normal "
-            "browser, or batch gw.geneanet.org/<user>?lang=en&m=N&v=<Surname> tabs for user confirmation; for a "
-            "local GEDCOM export, run `engine fr geneanet-diff`. Do not work around this (another User-Agent, tool or headers)."
+            "Geneanet prohibits scraping and scripted requests. For an individual user-requested search, use a "
+            "visible shared browser (T3 preview when available) and the site's own form. Let automatic Cloudflare "
+            "verification finish; if an interactive check appears or the challenge persists, ask the user to complete "
+            "it in that tab and resume only after normal content loads. Never use CAPTCHA solvers or change "
+            "User-Agent, headers, proxies, or tools to evade verification, and never export browser cookies for "
+            "scripts. For a local GEDCOM export, run `engine fr geneanet-diff`."
         ),
         block_text=re.compile(
             rb"Just a moment|Verifying you are human|cf-browser-verification|challenges\.cloudflare\.com",
             re.I,
         ),
-        note="Geneanet: browser only (ToS prohibit scraping; Cloudflare Turnstile triggers per query/page in automated browsers).",
+        note="Geneanet: visible browser for individual searches; user completes Cloudflare checks; no scripts, cookie reuse, or anti-bot evasion.",
     ),
 )
 

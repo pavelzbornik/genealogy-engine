@@ -149,9 +149,9 @@ Populate latitude/longitude for French places in `data/places.json` from officia
 python -I -X utf8 -m engine fr geocode
 ```
 
-## 7. Safe Offline Geneanet Comparison (Zero Scraping)
-Never scrape Geneanet web pages (`geneanet.org` and `gw.geneanet.org` are script-banned in `sources.py`). When the user can export a `.ged` file (their own tree or a shared export), run the safe read-only diff (protects `doc`-verified local facts):
+## 7. Geneanet browser access and offline comparison
+Never scrape Geneanet or send scripted requests to `geneanet.org` or `gw.geneanet.org`; both are script-banned in `sources.py`. When the user can export a `.ged` file (their own tree or a shared export), run the safe read-only diff (protects `doc`-verified local facts):
 ```bash
 python -I -X utf8 -m engine fr geneanet-diff work/geneanet_export.ged --surname Dupont
 ```
-Other users' trees grant `Visitor` access only and cannot be exported as GEDCOM. Automated browsers trigger Cloudflare Turnstile on nearly every Geneanet search query and every `gw.geneanet.org` page, even through the in-page "Edit search" form. For broad searches, ask the user to search in a normal browser and share the hits; when checking a known GeneWeb tree for a few surnames, open all `https://gw.geneanet.org/<user>?lang=en&m=N&v=<Surname>` tabs together so the user can confirm Cloudflare in one pass. Treat hits from other users' trees as unverified leads until confirmed on primary archive scans (`doc`).
+Other users' trees grant `Visitor` access only and cannot be exported as GEDCOM. For an individual user-requested search, use one visible T3 preview tab and the site's own form. Let automatic Cloudflare verification finish. If an interactive check appears or the challenge persists, ask the user to complete it in that tab, and resume only after normal content loads. Never solve the challenge with automation, use a resolver, change User-Agent, headers, proxies, or tools to evade it, or export cookies for scripts. If Cloudflare returns, pause and hand the tab back to the user. Treat hits from other users' trees as unverified leads until confirmed on primary archive scans (`doc`).
