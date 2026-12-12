@@ -88,7 +88,7 @@ def test_the_guard_accepts_both_brake_spellings():
         assert guard.judge("Bash", f"python3 -I tools/{name} curl https://www.mza.cz/x", ".") is None
 
 
-# --- a workspace forwarder that runs the adapter's code in its own globals (rodokmen's tools/_adapter_shim.py) -----
+# --- a workspace forwarder that runs the adapter's code in its own globals (a workspace's tools/_adapter_shim.py) -----
 FORWARDER = '''import os, sys
 
 
@@ -178,7 +178,7 @@ def test_a_forwarded_shim_that_cannot_find_its_module_says_so(tmp_path):
 
 
 def test_children_of_a_forwarded_adapter_run_through_the_workspace_forwarder(forwarding_workspace):
-    # rodokmen's case: a forwarded adapter imports the brake, which reruns child Python scripts through the brake file.
+    # A workspace's case: a forwarded adapter imports the brake, which reruns child Python scripts through the brake file.
     # That file must be the workspace's tools/slusne.py, so the child can still import the tools' own helpers.
     ws = forwarding_workspace
     (ws / "tools" / "ebadatelna.py").write_text(TOOL.format(group="cz", filename="ebadatelna.py"), encoding="utf-8")

@@ -161,8 +161,8 @@ def test_missing_address_reads_the_original_text(tmp_path):
     # French acts keep the text in `orig` with no translation, so the hamlet is only there.
     root = _workspace(tmp_path)
     for i, orig in enumerate(["fille de jean grisolet habitans de Ruche hameau de cette paroisse",
-                              "Jean Bataillon, propriétaire domicilié au lieu de la Loire à Chambost",
-                              "Michel Bataillon, tisserand, résidant au bourg de Chambost",
+                              "Jean Exemple, propriétaire domicilié au lieu de la Loire à Saint-Exemple",
+                              "Michel Exemple, tisserand, résidant au bourg de Saint-Exemple",
                               "cultivateur au lieu dit les Granges",
                               "domicilié au\nlieu de la Loire", "née au lieu du Chirat",
                               "décédé au lieu des Granges", "demeurant au lieu de la Loire",
@@ -217,8 +217,8 @@ def test_record_apply_cross_place_shared_house_number_does_not_false_warn(tmp_pa
     upsert_registry(root, "addresses", "addr_y_81", {"place_id": "pl_y", "kind": "house", "label": "čp. 81"})
     bundle = _baptism(
         "rec_shared_81",
-        {"id": "P1", "full_name": "Růžena Zborníková", "sex": "F"},
-        transcription={"lang": "cs", "orig": "Putim čp. 81; poznámka: sňatek v Písku"},
+        {"id": "P1", "full_name": "Růžena Vzorová", "sex": "F"},
+        transcription={"lang": "cs", "orig": "Lhota čp. 81; poznámka: sňatek v Písku"},
     )
     bundle["new_persons"].append({"id": "P2", "full_name": "Josef Král", "sex": "M"})
     bundle["events"][0]["address_id"] = "addr_x_81"
@@ -238,7 +238,7 @@ def test_record_apply_cross_place_shared_house_number_does_not_false_warn(tmp_pa
     # Writer auto-populates given_name/surname for unambiguous two-word names and normalizes transcription.lang -> orig_lang.
     saved_person = _person(root, "P1")
     assert saved_person["given_name"] == "Růžena"
-    assert saved_person["surname"] == "Zborníková"
+    assert saved_person["surname"] == "Vzorová"
     store = CanonicalStore(root)
     saved_rec = read_json(store.record_shard_path("vol_x"))["rec_shared_81"]
     assert saved_rec["transcription"]["orig_lang"] == "cs"
