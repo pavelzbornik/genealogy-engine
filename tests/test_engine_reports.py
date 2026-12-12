@@ -223,3 +223,16 @@ def test_external_ids_exposed_in_sqlite_report_search_and_person_show(tmp_path, 
     assert len(shown) == 1
     assert shown[0]["id"] == "P_ext"
     assert shown[0]["external_ids"] == {"familysearch": "ABCD-123", "myheritage": "MH-42"}
+
+
+def test_person_report_parses_parent_external_ids(sample):
+    con, _ = sample
+    con.execute(
+        "UPDATE persons SET familysearch_id='ABCD-123', external_ids_json=? WHERE id='P1'",
+        (json.dumps({"familysearch": "ABCD-123", "myheritage": "MH-42"}),),
+    )
+    con.commit()
+    child = person_report(con, "P3")[0]
+    by_id = {p["id"]: p for p in child["parents"]}
+    assert by_id["P1"]["external_ids"] == {"familysearch": "ABCD-123", "myheritage": "MH-42"}
+    assert by_id["P2"]["external_ids"] == {}

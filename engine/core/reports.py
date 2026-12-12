@@ -98,6 +98,8 @@ def person_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
         p['legacy_ids'] = [r['legacy_id'] for r in _rows(con, 'SELECT legacy_id FROM person_legacy_ids WHERE person_id=? ORDER BY legacy_id', (pid,))]
         p['side_notes'] = _json(p['extra_json'], {}).get('side_notes', [])
         p['parents'] = _rows(con, "SELECT p.*, r.role FROM relationships r JOIN persons p ON p.id=r.from_person_id WHERE r.kind='parent_child' AND r.status='accepted' AND r.to_person_id=?", (pid,))
+        for parent in p['parents']:
+            parent['external_ids'] = _json(parent.get('external_ids_json') or '{}', {})
         p['relationships'] = _rows(con, "SELECT * FROM relationships WHERE status='accepted' AND (from_person_id=? OR to_person_id=?)", (pid, pid))
         p['families'] = []
         for rel in p['relationships']:

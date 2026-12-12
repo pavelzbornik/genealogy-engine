@@ -497,6 +497,8 @@ def validate_record_bundle(
         if msg:
             code = "duplicate_slug" if "already used" in msg else "invalid_slug"
             errors.append({"severity": "hard", "code": code, "message": msg})
+    from .edits import FS_ID_RE
+
     seen_new_fs: Dict[str, str] = {}
     for pid, np in new_persons.items():
         ext = np.get("external_ids")
@@ -512,7 +514,7 @@ def validate_record_bundle(
         fs_id = ext.get("familysearch")
         if fs_id is None:
             continue
-        if not isinstance(fs_id, str) or not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{2,4}", fs_id):
+        if not isinstance(fs_id, str) or not FS_ID_RE.fullmatch(fs_id):
             errors.append({
                 "severity": "hard",
                 "code": "invalid_fs_id",

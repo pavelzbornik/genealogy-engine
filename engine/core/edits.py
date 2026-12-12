@@ -86,6 +86,8 @@ def set_fs_ids(root, assignments, db_path=None):
     normalized = []
     seen_pids = {}
     for person_id, raw_fs in assignments:
+        if not isinstance(person_id, str) or not person_id.strip():
+            raise ValueError(f"Invalid person_id {person_id!r} (expected non-empty string)")
         fs_id = None if raw_fs in (None, "") else raw_fs
         _validate_fs_id(fs_id)
         if person_id in seen_pids and seen_pids[person_id] != fs_id:
