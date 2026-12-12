@@ -51,6 +51,7 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "record media": (("src", "record_id"), ("crop", "contrast")),
     "record boxes": (("record_id",), ("boxes", "note", "entry")),
     "person name-variant": (("person_id", "name"), ("record_id",)),
+    "person set-name": (("person_id",), ("given_name", "surname", "full_name", "maiden_surname", "keep_variant", "slug", "refresh_slug")),
     "person note": (("person_id", "text"), ("append",)),
     "person sex": (("person_id", "sex"), ()),
     "person unlink-record": (("person_id", "record_id"), ()),
@@ -155,8 +156,8 @@ def _deferred_reasoner(enabled: bool) -> Iterator[None]:
 
 def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
     from .edits import (add_event_evidence, add_event_participant, add_name_variant, correct_person_event,
-                        remove_event_evidence, set_boxes, set_person_note, set_person_sex, unlink_person_record,
-                        upsert_registry)
+                        remove_event_evidence, set_boxes, set_person_name, set_person_note, set_person_sex,
+                        unlink_person_record, upsert_registry)
     from .research import write_event
     from .writer import append_search_log, apply_record_bundle
 
@@ -176,6 +177,19 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
                          step.get("note", data.get("note", "")), db_path=db_path)
     if op == "person name-variant":
         return add_name_variant(root, step["person_id"], step["name"], record_id=step.get("record_id"), db_path=db_path)
+    if op == "person set-name":
+        return set_person_name(
+            root,
+            step["person_id"],
+            given_name=step.get("given_name"),
+            surname=step.get("surname"),
+            full_name=step.get("full_name"),
+            maiden_surname=step.get("maiden_surname"),
+            keep_variant=step.get("keep_variant"),
+            slug=step.get("slug"),
+            refresh_slug=bool(step.get("refresh_slug")),
+            db_path=db_path,
+        )
     if op == "person note":
         return set_person_note(root, step["person_id"], step["text"], append=bool(step.get("append")), db_path=db_path)
     if op == "person sex":
