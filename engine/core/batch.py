@@ -19,7 +19,7 @@ Manifest:
     ]}
 
 The other ops are `person correct-event`, `person add-evidence`, `person remove-evidence`,
-`person add-participant` and `registry upsert`.
+`person add-participant`, `person set-age` and `registry upsert`.
 
 Paths are relative to the workspace root. `bundle`, `entry` and `changes` take a path or an inline object.
 
@@ -59,6 +59,7 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "person add-evidence": (("person_id", "event_id", "entry"), ("allow_soft",)),
     "person remove-evidence": (("person_id", "event_id", "record_id"), ("allow_soft",)),
     "person add-participant": (("event_id", "entry"), ("allow_soft",)),
+    "person set-age": (("event_id", "person_id", "age_text"), ("role", "allow_soft")),
     "log add": (("entry",), ("persons", "outcome", "same_attempt")),
     "research event": (("entry",), ()),
     "registry upsert": (("kind", "id", "entry"), ()),
@@ -156,8 +157,8 @@ def _deferred_reasoner(enabled: bool) -> Iterator[None]:
 
 def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
     from .edits import (add_event_evidence, add_event_participant, add_name_variant, correct_person_event,
-                        remove_event_evidence, set_boxes, set_person_name, set_person_note, set_person_sex,
-                        unlink_person_record, upsert_registry)
+                        remove_event_evidence, set_boxes, set_participant_age, set_person_name, set_person_note,
+                        set_person_sex, unlink_person_record, upsert_registry)
     from .research import write_event
     from .writer import append_search_log, apply_record_bundle
 
@@ -205,6 +206,10 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
     if op == "person add-participant":
         return add_event_participant(root, step["event_id"], step["entry"], db_path=db_path,
                                      allow_soft=bool(step.get("allow_soft")), defer_reasoner=defer_reasoner)
+    if op == "person set-age":
+        return set_participant_age(root, step["event_id"], step["person_id"], step["age_text"], role=step.get("role"),
+                                   db_path=db_path, allow_soft=bool(step.get("allow_soft")),
+                                   defer_reasoner=defer_reasoner)
     if op == "person remove-evidence":
         return remove_event_evidence(root, step["person_id"], step["event_id"], step["record_id"], db_path=db_path,
                                      allow_soft=bool(step.get("allow_soft")), defer_reasoner=defer_reasoner)
@@ -232,6 +237,7 @@ _DEFERRED_OPS = frozenset({
     "person correct-event",
     "person add-evidence",
     "person add-participant",
+    "person set-age",
     "person remove-evidence",
 })
 

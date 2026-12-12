@@ -743,6 +743,43 @@ def set_participant_recorded(root, event_id, person_id, recorded, db_path=None):
                     **_sync_result(root, db_path, reasoner=True))
 
 
+def set_participant_age(root, event_id, person_id, age_text, role=None, db_path=None, allow_soft=False,
+                        defer_reasoner=False):
+    """Set or replace one participant's stated age (`age_text`, as the record gives it); None removes it.
+    A person who takes part twice in the event needs `role` to say which participation."""
+    if age_text is not None and (not isinstance(age_text, str) or not age_text.strip()):
+        raise ValueError("age_text must be non-empty text; use --clear to remove it")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        found = None
+        for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
+            events = read_json(path, {})
+            if event_id in events:
+                found = path, events, events[event_id]
+                break
+        if found is None:
+            raise ValueError("Unknown event: " + event_id)
+        path, events, ev = found
+        parts = [p for p in ev.get("participants") or []
+                 if p.get("person_id") == person_id and (role is None or p.get("role") == role)]
+        if not parts:
+            raise ValueError(f"{person_id} is not a participant of event {event_id}"
+                             + (f" with role {role}" if role else ""))
+        if len(parts) > 1:
+            raise ValueError(f"{person_id} takes part in event {event_id} as "
+                             + ", ".join(p.get("role", "?") for p in parts) + "; give --role to pick one")
+        if age_text is None:
+            parts[0].pop("age_text", None)
+        else:
+            parts[0]["age_text"] = age_text.strip()
+        if not defer_reasoner:
+            check_changes(root, {path: events}, db_path=db_path, allow_soft=allow_soft)
+        write_json_atomic(path, events)
+        return dict({"id": event_id, "person_id": person_id, "role": parts[0].get("role"),
+                     "age_text": parts[0].get("age_text")},
+                    **_sync_result(root, db_path, reasoner=not defer_reasoner))
+
+
 CONFLICT_KINDS = ("name", "birth_surname", "birth_year", "origin")
 
 

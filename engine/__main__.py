@@ -13,7 +13,8 @@ from .core.coverage import build_coverage, diff_coverage, filter_coverage_queue,
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
                          correct_person_event, import_recorded, link_person_record, remove_event_evidence,
-                         remove_record, remove_volume, set_boxes, set_fs_id, set_fs_ids, set_participant_recorded,
+                         remove_record, remove_volume, set_boxes, set_fs_id, set_fs_ids, set_participant_age,
+                         set_participant_recorded,
                          set_person_name, set_person_note, set_person_sex, unlink_person_record, upsert_registry)
 from .core.consistency import export_records
 from .core.merge import merge_person, rename_person
@@ -384,6 +385,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_set_rec.add_argument("recorded", help='Path to a JSON file, or an inline JSON object with any of '
                                                    'given, surname, birth_surname, origin, origin_place_id, house, '
                                                    'copied as written in the record; {} removes it')
+    p_person_set_age = person_sub.add_parser(
+        "set-age", help="Set, replace or clear one participant's stated age (age_text) on an existing event")
+    p_person_set_age.add_argument("event_id")
+    p_person_set_age.add_argument("id")
+    p_person_set_age.add_argument("age_text", nargs="?", help='The age as the record states it, e.g. "23" or "81 10/12"')
+    p_person_set_age.add_argument("--clear", action="store_true", help="Remove the stated age")
+    p_person_set_age.add_argument("--role", help="The participant's role, when the person takes part twice")
+    p_person_set_age.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_person_rm_ev = person_sub.add_parser("remove-evidence", help="Drop one record's citation from an existing event")
     p_person_rm_ev.add_argument("id")
     p_person_rm_ev.add_argument("event_id")
@@ -738,6 +747,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_bf.add_argument("--limit", type=int, default=None, help="Limit number of records processed")
     p_bf.add_argument("--kind", action="append", default=None, help="Filter by record kind (baptism, marriage, death, census, other)")
     p_bf.add_argument("--no-reasoner", action="store_true", help="Skip post-apply reasoner rollback check")
+
+    p_bfa = sub.add_parser("backfill-ages", help="Fill participants' stated ages from act transcriptions where "
+                                                 "only one reading fits (default: dry-run)")
+    p_bfa.add_argument("--apply", action="store_true", help="Write the filled ages (default: dry-run)")
+    p_bfa.add_argument("--kind", action="append", choices=("marriage", "death", "burial"), default=None,
+                       help="Only events of this kind (repeatable)")
 
     # skills (list / sync portable engine skills into workspace)
     p_sk = sub.add_parser("skills", help="List or sync portable genealogy-engine skills into a workspace")
@@ -1293,6 +1308,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = accept_conflict(root, args.id, args.kind, args.reason, args.remove, db_path=db_path)
             elif args.person_cmd == "set-recorded":
                 res = set_participant_recorded(root, args.event_id, args.id, _json_arg(args.recorded), db_path=db_path)
+            elif args.person_cmd == "set-age":
+                if args.clear and args.age_text is not None:
+                    raise ValueError("Give an age_text or --clear, not both")
+                if not args.clear and args.age_text is None:
+                    raise ValueError("Give an age_text, or --clear to remove the stated age")
+                res = set_participant_age(root, args.event_id, args.id, None if args.clear else args.age_text,
+                                          role=args.role, db_path=db_path, allow_soft=args.allow_soft)
             elif args.person_cmd == "remove-evidence":
                 res = remove_event_evidence(root, args.id, args.event_id, args.record_id, db_path=db_path,
                                             allow_soft=args.allow_soft)
@@ -2041,6 +2063,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
             kinds=args.kind,
             verify_reasoner=not args.no_reasoner,
         )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "backfill-ages":
+        from .core.backfill_ages import backfill_ages
+        res = backfill_ages(root, db_path=db_path, dry_run=not args.apply, kinds=args.kind)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 

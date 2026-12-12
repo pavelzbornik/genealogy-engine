@@ -81,7 +81,7 @@ def _bundle_ages(participants: Sequence[Participant], units: Dict[str, str]) -> 
     return {age for p in participants for age in parse_ages(p.age_text or "", units)}
 
 
-def _text_ages(text: str, field_name: str, ont: Ontology) -> List[Tuple[Tuple[int, str], int, int]]:
+def text_ages(text: str, field_name: str, ont: Ontology) -> List[Tuple[Tuple[int, str], int, int]]:
     folded, index = fold_map(text)
     found: List[Tuple[Tuple[int, str], int, int]] = []
     for rx, units in ont.age_patterns():
@@ -361,7 +361,7 @@ def coverage_findings(orig: str, translation: str, participants: Sequence[Partic
         have = _bundle_ages(participants, ont.age_units())
         seen_ages: Set[Tuple[int, str]] = set()
         for text, field_name in sources:
-            for age, start, end in _text_ages(text, field_name, ont):
+            for age, start, end in text_ages(text, field_name, ont):
                 if age in have or age in seen_ages:
                     continue
                 seen_ages.add(age)
