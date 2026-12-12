@@ -460,6 +460,45 @@ def _seed_events(store, events):
     })
 
 
+def test_sync_keeps_inferred_birth_windows(tmp_path):
+    store = _make_workspace(tmp_path)
+    db_path = str(tmp_path / "engine.sqlite")
+    store.upsert_sharded_dict(store.person_shard_path("P1"), {
+        "P1": {"id": "P1", "full_name": "Test Person", "sex": "M"},
+    })
+    _seed_events(store, {"e_death": ("death", "1800", "P1", "principal")})
+
+    def window():
+        con = connect_db(db_path)
+        try:
+            row = con.execute(
+                "SELECT est_birth_min, est_birth_max FROM person_computed WHERE person_id='P1'").fetchone()
+            return tuple(row)
+        finally:
+            con.close()
+
+    sync_db(store.root, db_path=db_path)
+    assert window() == (1685, 1800)
+
+    # A later sync that rebuilds person_computed must not drop the window again
+    store.upsert_sharded_dict(store.person_shard_path("P2"), {
+        "P2": {"id": "P2", "full_name": "Other Person", "sex": "F"},
+    })
+    assert sync_db(store.root, db_path=db_path)["changed_files"] > 0
+    assert window() == (1685, 1800)
+
+    # A full rebuild starts from an empty database and gets the window and findings back too
+    _seed_events(store, {"e_birth2": ("birth", "1900", "P2", "principal"),
+                         "e_death2": ("death", "1850", "P2", "principal")})
+    sync_db(store.root, db_path=db_path, force=True)
+    assert window() == (1685, 1800)
+    con = connect_db(db_path)
+    try:
+        assert con.execute("SELECT COUNT(*) FROM reasoner_findings").fetchone()[0] > 0
+    finally:
+        con.close()
+
+
 @pytest.mark.parametrize("kind", ["birth", "baptism", "death", "burial"])
 def test_disputed_vital_event_is_not_projected_into_person_summary(tmp_path, kind):
     store = _make_workspace(tmp_path)
