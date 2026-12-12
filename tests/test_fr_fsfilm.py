@@ -176,3 +176,30 @@ def test_a_script_never_reaches_familysearch_so_it_cannot_stop_the_browser_budge
     assert exc.value.code == 3
     assert not list(tmp_path.glob("*.json"))
     brake.book_views("familysearch.org", 1)
+
+
+def test_fsfilm_collect_clamps_used_when_copied_exceeds_ticket_count(tmp_path: Path, monkeypatch, capsys):
+    from engine.__main__ import main
+    from engine.adapters.common import access, brake
+
+    clock = [1_000_000.0]
+    (tmp_path / "state").mkdir()
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path / "state"))
+    monkeypatch.setattr(brake, "_other_state_dirs", lambda: [])
+    monkeypatch.setattr(access.time, "time", lambda: clock[0])
+    monkeypatch.setattr(brake.time, "time", lambda: clock[0])
+
+    assert main(["access", "take", "familysearch", "--count", "1", "--json"]) == 0
+    ticket = json.loads(capsys.readouterr().out)["ticket"]
+
+    dl = tmp_path / "dl"
+    dl.mkdir()
+    (dl / "u1").write_bytes(_jpeg(b"film 8728734, frame 01200"))
+    (dl / "u2").write_bytes(_jpeg(b"film 8728734, frame 01201"))
+    dest = tmp_path / "out"
+    assert main(["fr", "fsfilm", "collect", str(dl), str(dest), "--film", "8728734", "--ticket", ticket]) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["copied"] == [1200, 1201]
+    st = access.status("familysearch", now=clock[0])[0]
+    assert st["queue"] == []
+    assert st["items_last_hour"] == 1

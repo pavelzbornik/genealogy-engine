@@ -1649,7 +1649,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                             print(f"wait {res_take.ticket} position {res_take.position}, about {brake_mod._fmt_time(res_take.estimated_at)}",
                                   file=sys.stderr)
                             return 2
-                        grant = res_take
+                        grant = access_mod.require_granted(res_take.ticket, src.name, count=len(views))
                     print(f"ticket: {grant.ticket} (until {brake_mod._fmt_time(grant.expires_at)})", file=sys.stderr)
                     print(js)
                 elif args.arko_cmd == "stop":
@@ -1670,7 +1670,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     res = arko.collect_arko_downloads(listing, args.dest, args.prefix, arko.parse_view_ranges(args.views),
                                                       expected_sizes=sizes)
                     if args.ticket:
-                        access_mod.done(args.ticket, used=len(res["copied"]))
+                        access_mod.done(args.ticket, used=len(res["copied"]), clamp=True)
                     print(json.dumps(res))
                     if res["missing"] or res.get("size_mismatch"):
                         return 1
@@ -1704,7 +1704,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     wanted = arko.parse_view_ranges(args.frames) if args.frames else None
                     res = fsfilm.collect_frames(listing, args.dest, film=args.film, frames=wanted)
                     if args.ticket:
-                        access_mod.done(args.ticket, used=len(res["copied"]))
+                        access_mod.done(args.ticket, used=len(res["copied"]), clamp=True)
                     print(json.dumps(res))
                     if res["missing"] or res["truncated"] or not res["copied"]:
                         return 1
