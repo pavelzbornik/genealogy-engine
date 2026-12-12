@@ -315,3 +315,104 @@ def test_household_sheet_keeps_its_house_number_under_the_catalogue_name():
               "I2": person(name="Jan", gid="I2", by=1860, records=["x_scitani_1900_1"])}
     row = next(r for r in stav(people, records, SNAPSHOT, {}, places=catalogue()) if r["id"] == "I1")
     assert [1900, "Upper Hill čp. 13 (domácnost Jan)"] in [list(x) for x in row["scitani_chybi"]]
+
+
+# ---- review round 1 ----
+
+DISAMBIGUATED = [
+    {"id": "pl_a", "name": "Marsh (District A)", "aliases": ["Marsh, Northland"]},
+    {"id": "pl_b", "name": "Marsh (District B)", "aliases": []},
+    {"id": "pl_c1", "name": "Port 1", "aliases": []},
+]
+
+
+@pytest.mark.parametrize("text, pid", [("Marsh (District A)", "pl_a"), ("Marsh, Northland", "pl_a"),
+                                       ("Marsh (District B)", "pl_b"), ("Port 1", "pl_c1")])
+def test_full_catalogue_names_with_parens_commas_and_digits_resolve(text, pid):
+    assert PlaceCatalogue(DISAMBIGUATED).resolve(text) == pid
+
+
+def test_disambiguated_place_shows_its_full_name_and_not_a_doubled_number():
+    cat = PlaceCatalogue(DISAMBIGUATED)
+    row = stav({"I1": person(by=1895, birth=["1895", "Port 1"])}, [], SNAPSHOT, {}, places=cat)[0]
+    assert [1900, "Port 1 (rodiště)"] in [list(x) for x in row["scitani_chybi"]]
+
+
+def test_search_in_a_namesake_village_does_not_count():
+    cat = PlaceCatalogue(DISAMBIGUATED)
+    p = person(by=1895, birth=["1895", "Marsh (District A)"])
+    searches = {"I1": [{"year": 1900, "place_id": "pl_b", "place": "Marsh (District B)", "log_id": "L1"}]}
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=cat, searches=searches)[0]
+    assert row["census_searched"] == [] and 1900 in [y for y, _ in row["scitani_chybi"]]
+
+
+def test_search_with_place_id_does_not_match_unresolved_text_of_the_same_stem():
+    cat = PlaceCatalogue(DISAMBIGUATED)
+    p = person(by=1895, birth=["1895", "Marsh"])
+    searches = {"I1": [{"year": 1900, "place_id": "pl_b", "place": "Marsh (District B)", "log_id": "L1"}]}
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=cat, searches=searches)[0]
+    assert row["census_searched"] == []
+
+
+def test_ambiguous_exact_name_does_not_fall_through_to_a_declension_pattern():
+    cat = PlaceCatalogue([{"id": "pl_1", "name": "Twin", "declension_re": "Twin[sy]?"},
+                          {"id": "pl_2", "name": "Twin"}])
+    assert cat.resolve("Twin") is None
+    assert cat.resolve("Twins") == "pl_1"
+
+
+def test_slash_text_naming_two_places_stays_unresolved():
+    assert catalogue().resolve("Upper Hill / Lower Brook") is None
+
+
+def test_logged_search_wins_over_not_online():
+    rows = [dict(CATALOGUE_ROWS[0], census_not_online=[1900]), CATALOGUE_ROWS[1]]
+    p = person(by=1895, birth=["1895", "Oberberg"])
+    searches = {"I1": [{"year": 1900, "place_id": "pl_upper", "place": "Upper Hill", "log_id": "L1"}]}
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(rows), searches=searches)[0]
+    assert [y for y, _, _ in row["census_searched"]] == [1900] and row["census_not_online"] == []
+
+
+def test_census_volume_marked_offline_reports_not_online(tmp_path):
+    root, db_path = _seed_family(tmp_path)
+    store = CanonicalStore(root)
+    volumes = read_json(store.volumes_path(), {})
+    volumes["v_off"] = {"archive": "Example Archive", "title": "Census 1900", "kind": "census", "year": 1900,
+                        "place_id": "pl_lhota", "online": False}
+    write_json_atomic(store.volumes_path(), volumes)
+    sync_db(root, db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        assert PlaceCatalogue.from_db(con).not_online("pl_lhota", 1900)
+    finally:
+        con.close()
+
+
+def test_searched_census_without_a_place_hint_shows_the_catalogue_name():
+    p = person(by=1885)
+    searches = {"I1": [{"year": 1900, "place_id": "pl_upper", "place": "Upper Hill čp. 3", "log_id": "L1"}]}
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
+    assert [1900, "Upper Hill čp. 3", "L1"] in [list(x) for x in row["census_searched"]]
+
+
+def test_census_of_canonicalises_the_place_text():
+    from engine.core.coverage import census_of
+    got = census_of({"year": 1900, "place": "Oberberg čp. 3", "place_id": "pl_upper"}, None, catalogue())
+    assert got["place"] == "Upper Hill čp. 3"
+
+
+@pytest.mark.parametrize("census", [{"year": 1900, "place": 123}, {"year": 1900, "place_id": ["pl_lhota"]}])
+def test_non_string_census_place_is_a_value_error(tmp_path, census):
+    root, db_path = _seed_family(tmp_path)
+    with pytest.raises(ValueError, match="must be a string"):
+        writer.append_search_log(root, {"text": "census", "persons": SEARCHED, "outcome": "not_found",
+                                        "census": census}, db_path=db_path)
+
+
+def test_found_elsewhere_counts_as_searched(tmp_path):
+    root, db_path = _seed_family(tmp_path)
+    writer.append_search_log(root, {"id": "log_fe", "text": "census", "persons": SEARCHED,
+                                    "outcome": "found_elsewhere", "census": {"year": 1900, "place_id": "pl_lhota"}},
+                             db_path=db_path)
+    row = _jan(root, db_path)
+    assert [y for y, _, _ in row["census_searched"]] == [1900]

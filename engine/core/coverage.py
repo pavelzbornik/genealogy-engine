@@ -70,6 +70,7 @@ class PlaceCatalogue:
             if row.get("census_not_online"):
                 self._not_online[pid] = row["census_not_online"]
         self._exact = {key: next(iter(ids)) for key, ids in exact.items() if len(ids) == 1}
+        self._ambiguous = {key for key, ids in exact.items() if len(ids) > 1}
 
     @classmethod
     def from_db(cls, con):
@@ -93,20 +94,32 @@ class PlaceCatalogue:
         if current is not True:
             self._not_online[pid] = sorted(set(current or []) | {year})
 
-    def resolve(self, text):
-        base = _obec(text)
-        if not base:
+    def exact(self, text):
+        """Place ID whose name, alias or historical name is exactly `text` (folded), or None."""
+        return self._exact.get(_fold(text).strip())
+
+    def _match(self, part):
+        key = _fold(part).strip()
+        if not key or key in self._ambiguous:
             return None
-        parts = [base] + ([s.strip() for s in base.split("/")] if "/" in base else [])
-        for part in parts:
-            pid = self._exact.get(_fold(part).strip())
-            if pid:
-                return pid
-        for part in parts:
-            ids = {pid for pid, pat in self._patterns for cand in (part, _fold(part)) if cand and pat.fullmatch(cand)}
-            if len(ids) == 1:
-                return ids.pop()
-        return None
+        if key in self._exact:
+            return self._exact[key]
+        ids = {pid for pid, pat in self._patterns for cand in (part, key) if pat.fullmatch(cand)}
+        return ids.pop() if len(ids) == 1 else None
+
+    def resolve(self, text):
+        text = text or ""
+        if _fold(text).strip() in self._ambiguous:
+            return None
+        pid = self.exact(text)            # a full catalogue name such as "Name (District)" or "Name 1"
+        if pid:
+            return pid
+        base = _obec(text)
+        pid = self._match(base)
+        if pid or "/" not in base:
+            return pid
+        ids = {self._match(part.strip()) for part in base.split("/")} - {None}
+        return ids.pop() if len(ids) == 1 else None
 
     def name(self, pid):
         return self._names.get(pid, pid)
@@ -131,6 +144,8 @@ def _canon(text, places):
     pid = places.resolve(text)
     if not pid:
         return text, None
+    if places.exact(text):
+        return places.name(pid), pid
     # _obec(text) is a prefix of the first name-like run; whatever follows it (" čp. 13") stays.
     start = re.match(r"^\s*", text).end()
     return places.name(pid) + text[start + len(_obec(text)):].rstrip(), pid
@@ -169,12 +184,12 @@ def load_parishes(root):
 
 
 def _same_place(search, pid, text):
-    """Whether a logged census search covers the place coverage suggests for that year (unknown on either side
-    counts as the same place)."""
+    """Whether a logged census search covers the place coverage suggests for that year. No place on either side
+    counts as the same place; a catalogue place on only one side does not."""
     if not text or not (search.get("place_id") or search.get("place")):
         return True
-    if search.get("place_id") and pid:
-        return search["place_id"] == pid
+    if search.get("place_id") or pid:
+        return search.get("place_id") == pid
     return _fold(_obec(search.get("place") or "")) == _fold(_obec(text))
 
 
@@ -189,9 +204,8 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
     searches = searches or {}
 
     def place_of(text):
-        base = _obec(text)
-        pid = places.resolve(base) if places and base else None
-        return (places.name(pid) if pid else base), pid
+        pid = places.resolve(text) if places else None
+        return (places.name(pid) if pid else _obec(text)), pid
 
     nazvy = {z["klic"]: z.get("nazev", "") for z in zaznamy}
     scitani = {z["klic"]: int(KLIC_SCITANI.search(z["klic"]).group(1)) for z in zaznamy
@@ -250,12 +264,12 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
             if not kde and dy and _obec(p.get("death", ["", ""])[1]) and dy - y <= 10:
                 place_text, pid = place_of(p["death"][1])
                 kde = f"{place_text} (místo úmrtí)"
-            if pid and places and places.not_online(pid, y):
-                offline.append((y, kde))
-                continue
             hit = next((s for s in searches.get(i, ()) if s.get("year") == y and _same_place(s, pid, place_text)), None)
             if hit:
                 searched_census.append((y, kde or hit.get("place") or "obec neznámá", hit.get("log_id")))
+                continue
+            if pid and places and places.not_online(pid, y):
+                offline.append((y, kde))
                 continue
             chybi.append((y, kde or "obec neznámá"))
         znama = [(y, kde) for y, kde in chybi if kde != "obec neznámá"]
@@ -685,8 +699,9 @@ def census_of(census, volume, places=None):
     place_id = census.get("place_id") or (places.resolve(place) if places and place else None)
     if not place_id and not place:
         place_id = volume.get("place_id")
-    if place_id and not place and places:
-        place = places.name(place_id)
+    if place_id and places:
+        canon, canon_id = _canon(place, places)
+        place = canon if place and canon_id == place_id else (place or places.name(place_id))
     return {"year": year, "place_id": place_id, "place": place}
 
 
@@ -703,6 +718,9 @@ def check_census(con, entry):
     if unknown:
         raise ValueError("unknown census field: " + ", ".join(sorted(unknown))
                          + " (use " + ", ".join(CENSUS_FIELDS) + ")")
+    for key in ("place_id", "place"):
+        if census.get(key) is not None and not isinstance(census[key], str):
+            raise ValueError(f"census.{key} must be a string")
     volume = None
     if entry.get("volume_id"):
         row = con.execute("SELECT extra_json FROM volumes WHERE id=?", (entry["volume_id"],)).fetchone()
