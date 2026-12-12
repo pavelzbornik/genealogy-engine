@@ -12,7 +12,7 @@
     "tesar", "truhlar", "reznik", "pekar", "vozak", "hajny", "myslivec", "ucitel", "statkar", "kramar",
     "hospodar", "delnik", "pastyr", "ovcak", "kocar", "kolar", "bednar", "hrncir", "sklar",
     "sladek", "sladovnik", "pivovarnik", "lazebnik", "ranhojic", "lekar", "kupec", "mestan",
-    "pulsedlnik", "ctvrtlanik", "zahradnik", "familiant", "pocestny", "vojak", "cetnik", "strazmistr",
+    "pulsedlnik", "ctvrtlanik", "celolanik", "pololanik", "baracnik", "zahradnik", "familiant", "pocestny", "vojak", "cetnik", "strazmistr",
     "zeleznicar", "strojvedouci", "dozorce", "urednik", "porybny", "safar", "drabant",
     "rychtar", "starosta", "konsel", "uhlir", "dratenik", "podomni", "kominik"
   ],
@@ -33,7 +33,8 @@
     "podpisy", "rozena", "rozeny", "syn", "dcera",
     "matky", "matce", "otce", "otze", "otcze", "manzelka", "manzelky", "manzelce", "manzelstvi", "manzelstva", "manzelstwa", "panstwj", "panstvj", "panst", "mistr", "chramu", "chram", "poctivy", "poctiwy", "poctivou", "oddaval", "oddavajici", "krtici", "dite", "ditie", "mladenec", "mladenecz", "dczera", "dcery", "zjeveni", "nedele", "nedeli", "svedkuv", "kmotrove", "misto", "okraj", "zaopatril", "mesice", "nro",
     "narozena", "narozeny", "kmotry", "kmotrem", "kmotrou", "staw", "swateho", "svateho", "manzelstwy", "manzelstvy", "poctiva", "poctiwa", "panna", "panny", "pannou", "manzel", "manzela", "vdovy", "wdowa", "wdowy", "otcem", "matkou", "dcerou", "synem",
-    "statek", "statku", "statkem", "velkostatek", "velkostatku", "dvur", "dvora", "dvore", "katho"
+    "statek", "statku", "statkem", "velkostatek", "velkostatku", "dvur", "dvora", "dvore", "katho",
+    "fase", "rustikal", "rustikalni", "dominikal", "dominikalni", "katastr", "grunt", "usedlost", "usedly", "kraj", "osadnik"
   ],
   "place_before": ["\\bz", "\\bze", "\\bv", "\\bve", "\\bdo", "\\bna", "\\bu", "\\bfara", "\\bobec", "\\bpanstvi",
                    "\\bfarnost", "\\bokres", "\\bkraj",

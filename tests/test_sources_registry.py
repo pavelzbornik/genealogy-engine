@@ -44,6 +44,7 @@ FROZEN_BANNED_PATTERNS = {
     "archives.cz": r"(?!)",
     "digi.ahmp.cz": r"(?!)",
     "digi-images.ahmp.cz": r"(?!)",
+    "digitalnibadatelna.nacr.cz": r"(?!)",
     "antenati.cultura.gov.it": r"(?!)",
     "beweb.chiesacattolica.it": r"(?!)",
     "familysearch.org": r"(?!)",
@@ -98,6 +99,9 @@ def test_source_for():
 
     assert sources.source_for("mza") is not None
     assert sources.source_for("https://www.mza.cz/actapublica/matrika/hledani") == sources.SOURCES["mza"]
+    nacr_bad = sources.source_for("nacr-badatelna")
+    assert nacr_bad is not None and nacr_bad.name == "nacr-badatelna"
+    assert sources.source_for("https://digitalnibadatelna.nacr.cz/permalink/abc") == nacr_bad
     assert sources.source_for("unknown-archive.example.org") is None
     assert sources.source_for("") is None
 

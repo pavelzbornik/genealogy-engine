@@ -92,6 +92,9 @@ _EVENT_KIND_HINTS = {
     "pohreb": "burial",
     "umrti": "death",
     "scitani": "census",
+    "cadastre": "property",
+    "katastr": "property",
+    "grunt": "property",
 }
 _ROLE_HINTS = {
     "child": "principal",

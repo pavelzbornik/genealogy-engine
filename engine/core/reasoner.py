@@ -658,6 +658,12 @@ def run_reasoner(
                     if yr < earliest:
                         add_finding("historical_regime_mismatch", [eid, pl_id],
                                     f"Civil marriage in CZ before {earliest}: event {eid} ({yr})")
+                if ctry == "CZ" and ("tereziansky katastr" in detail_f or "theresian cadastre" in detail_f):
+                    tk_years = cz_hist.get("theresian_cadastre_rustical_fase_years") or [1713, 1715]
+                    earliest_tk = int(tk_years[0])
+                    if yr < earliest_tk:
+                        add_finding("historical_regime_mismatch", [eid, pl_id],
+                                    f"Theresian Cadastre cited before {earliest_tk}: event {eid} ({yr})")
                 if ctry == "FR" and "etat civil" in detail_f and yr < 1792:
                     add_finding("historical_regime_mismatch", [eid, pl_id],
                                 f"French état civil cited before 1792: event {eid} ({yr})")

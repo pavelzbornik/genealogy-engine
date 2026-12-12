@@ -68,6 +68,7 @@ export const cs: Dictionary = {
     migration: 'Stěhování',
     legitimation: 'Legitimace',
     property: 'Majetek / grunt',
+    cadastre: 'Katastr',
     other: 'Jiný údaj',
   },
   roles: {
