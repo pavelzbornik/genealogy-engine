@@ -6,6 +6,7 @@ import re
 import subprocess
 
 from .calendars import fold_ascii
+from .consistency import recorded_error
 from .db import connect_db, default_db_path, sync_db
 from .layout import media_heads
 from .ontology import load_ontology
@@ -628,7 +629,7 @@ def add_event_participant(root, event_id, entry, db_path=None, allow_soft=False,
     """Add one participant to an existing event, optionally creating the person. The rest of the event stays."""
     from .writer import id_error, person_slug, slug_error
 
-    keys = ("person_id", "role", "occupation", "age_text", "new_person")
+    keys = ("person_id", "role", "occupation", "age_text", "recorded", "new_person")
     if not isinstance(entry, dict):
         raise ValueError("Expected an object with person_id (or new_person), role, and optional occupation, age_text")
     extra = sorted(set(entry) - set(keys))
@@ -651,6 +652,8 @@ def add_event_participant(root, event_id, entry, db_path=None, allow_soft=False,
     for key in ("occupation", "age_text"):
         if entry.get(key) is not None and not isinstance(entry[key], str):
             raise ValueError(f"{key} must be text")
+    if "recorded" in entry and recorded_error(entry["recorded"]):
+        raise ValueError(recorded_error(entry["recorded"]))
     store = CanonicalStore(root)
     with workspace_lock(root):
         found = None
@@ -699,7 +702,7 @@ def add_event_participant(root, event_id, entry, db_path=None, allow_soft=False,
             shard = store.person_shard_path(person_id)
             changes[shard] = dict(read_json(shard, {}), **{person_id: person})
         part = {"person_id": person_id, "role": role}
-        part.update({k: entry[k] for k in ("occupation", "age_text") if entry.get(k)})
+        part.update({k: entry[k] for k in ("occupation", "age_text", "recorded") if entry.get(k)})
         ev["participants"] = parts + [part]
         changes[path] = events
         if not defer_reasoner:
@@ -707,6 +710,26 @@ def add_event_participant(root, event_id, entry, db_path=None, allow_soft=False,
         for change_path, data in changes.items():
             write_json_atomic(change_path, data)
         return dict({"id": event_id, "participant": part}, **_sync_result(root, db_path, reasoner=not defer_reasoner))
+
+
+def set_participant_recorded(root, event_id, person_id, recorded, db_path=None):
+    """Replace what one record says about a participant (`recorded`); an empty object removes it."""
+    err = recorded_error(recorded) if recorded != {} else None
+    if err:
+        raise ValueError(err)
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path, events, ev = _find_person_event(root, store, person_id, event_id)
+        for part in ev.get("participants", []):
+            if part.get("person_id") != person_id:
+                continue
+            if recorded:
+                part["recorded"] = dict(recorded)
+            else:
+                part.pop("recorded", None)
+        write_json_atomic(path, events)
+        return dict({"id": event_id, "person_id": person_id, "recorded": recorded or None},
+                    **_sync_result(root, db_path, reasoner=True))
 
 
 def remove_event_evidence(root, person_id, event_id, record_id, db_path=None, allow_soft=False, defer_reasoner=False):

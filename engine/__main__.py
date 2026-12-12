@@ -13,8 +13,8 @@ from .core.coverage import build_coverage, diff_coverage, filter_coverage_queue,
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (add_event_evidence, add_event_participant, add_name_variant, correct_person_event,
                          link_person_record, remove_event_evidence, remove_record, remove_volume, set_boxes, set_fs_id,
-                         set_fs_ids, set_person_name, set_person_note, set_person_sex, unlink_person_record,
-                         upsert_registry)
+                         set_fs_ids, set_participant_recorded, set_person_name, set_person_note, set_person_sex,
+                         unlink_person_record, upsert_registry)
 from .core.merge import merge_person, rename_person
 from .core.research import add_item, write_event, status as research_status
 from .core.export_gedcom import export_gedcom
@@ -350,9 +350,18 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_add_part = person_sub.add_parser("add-participant", help="Add one participant to an existing event")
     p_person_add_part.add_argument("event_id")
     p_person_add_part.add_argument("entry", help='Path to a JSON file, or an inline JSON object, '
-                                                 '{"person_id", "role", "occupation", "age_text"}; '
-                                                 'give "new_person": {"id", "full_name", "sex"} to create the person')
+                                                 '{"person_id", "role", "occupation", "age_text", "recorded"}; '
+                                                 'give "new_person": {"id", "full_name", "sex"} to create the person; '
+                                                 '"recorded" is what the record itself says about the person '
+                                                 '(given, surname, birth_surname, origin, origin_place_id, house)')
     p_person_add_part.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
+    p_person_set_rec = person_sub.add_parser(
+        "set-recorded", help="Set what one record says about a participant (name, birth surname, origin, house)")
+    p_person_set_rec.add_argument("event_id")
+    p_person_set_rec.add_argument("id")
+    p_person_set_rec.add_argument("recorded", help='Path to a JSON file, or an inline JSON object with any of '
+                                                   'given, surname, birth_surname, origin, origin_place_id, house, '
+                                                   'copied as written in the record; {} removes it')
     p_person_rm_ev = person_sub.add_parser("remove-evidence", help="Drop one record's citation from an existing event")
     p_person_rm_ev.add_argument("id")
     p_person_rm_ev.add_argument("event_id")
@@ -1215,6 +1224,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             elif args.person_cmd == "add-participant":
                 res = add_event_participant(root, args.event_id, _json_arg(args.entry), db_path=db_path,
                                             allow_soft=args.allow_soft)
+            elif args.person_cmd == "set-recorded":
+                res = set_participant_recorded(root, args.event_id, args.id, _json_arg(args.recorded), db_path=db_path)
             elif args.person_cmd == "remove-evidence":
                 res = remove_event_evidence(root, args.id, args.event_id, args.record_id, db_path=db_path,
                                             allow_soft=args.allow_soft)

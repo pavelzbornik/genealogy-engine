@@ -19,7 +19,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.9"
+SCHEMA_VERSION = "1.3.10"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS event_participants (
     role TEXT NOT NULL,
     occupation TEXT,
     age_text TEXT,
+    recorded_json TEXT,
     source_file TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_evp_person ON event_participants(person_id);
@@ -630,10 +631,12 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
             for part in ev.get("participants") or []:
                 con.execute(
                     """INSERT INTO event_participants(
-                        event_id, person_id, role, occupation, age_text, source_file
-                    ) VALUES (?,?,?,?,?,?)""",
+                        event_id, person_id, role, occupation, age_text, recorded_json, source_file
+                    ) VALUES (?,?,?,?,?,?,?)""",
                     (eid, part["person_id"], part.get("role", "principal"),
-                     part.get("occupation"), part.get("age_text"), rel_path),
+                     part.get("occupation"), part.get("age_text"),
+                     json.dumps(part["recorded"], ensure_ascii=False) if isinstance(part.get("recorded"), dict)
+                     and part["recorded"] else None, rel_path),
                 )
             for src in ev.get("evidence") or []:
                 con.execute(
