@@ -25,6 +25,19 @@ def test_audit_privacy_reports_a_planted_leak(tmp_path):
     assert audit_privacy(str(pkg), patterns=[r"\bothername"]) == []
 
 
+def test_audit_privacy_reads_patterns_from_a_private_file(tmp_path, monkeypatch):
+    # The real blocklist names family places, so it lives outside the public repo.
+    pkg = tmp_path / "engine"
+    pkg.mkdir()
+    (pkg / "leak.py").write_text("PLACE = 'Secretville'\n", encoding="utf-8")
+    patterns = tmp_path / "private-patterns.txt"
+    patterns.write_text("# family places\n\n\\bsecretville\n", encoding="utf-8")
+    monkeypatch.setenv("GENEALOGY_PRIVATE_PATTERNS", str(patterns))
+    assert [f["pattern"] for f in audit_privacy(str(pkg))] == [r"\bsecretville"]
+    monkeypatch.setenv("GENEALOGY_PRIVATE_PATTERNS", str(tmp_path / "missing.txt"))
+    assert audit_privacy(str(pkg)) == []
+
+
 def test_extract_standalone_engine_repo_is_self_contained(tmp_path: Path):
     pkg_dir = tmp_path / "genealogy-engine"
     res = extract_engine_repo(str(ROOT), str(pkg_dir), overwrite=True)

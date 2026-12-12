@@ -10,21 +10,28 @@ from typing import Any, Dict, List, Optional, Sequence
 SKIP_DIRS = {"node_modules", "dist", "dist-static", ".astro", "__pycache__", ".git", ".pytest_cache"}
 TEXT_EXTS = {".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".astro", ".json", ".md", ".toml", ".css", ".html", ".txt"}
 
-# Patterns that must never leak into the public genealogy-engine repository
-DEFAULT_PRIVATE_PATTERNS = [
-    r"\bzborn[ií]k",
-    r"\bopelk",
-    r"\bputim",
-    r"\brap[sš]ach",
-    r"\bdunovsk",
-    r"\bros[uů]l",
-    r"\btail5d5ae9\b",
-    r"\bser8\b",
-]
+# Patterns that must never leak into the public genealogy-engine repository. They name family places
+# and hosts, so they live in a private file outside the repo: the path in GENEALOGY_PRIVATE_PATTERNS,
+# or ~/.config/genealogy-engine/private-patterns.txt. One regex per line; blank lines and # comments
+# are skipped. Without the file the scan finds nothing.
+PRIVATE_PATTERNS_ENV = "GENEALOGY_PRIVATE_PATTERNS"
+DEFAULT_PRIVATE_PATTERNS_FILE = Path.home() / ".config" / "genealogy-engine" / "private-patterns.txt"
 
-# Allowed exceptions (e.g. GitHub owner username in package URLs)
+
+def private_patterns() -> List[str]:
+    """The blocklist regexes from the private patterns file, or none when it does not exist."""
+    path = Path(os.environ.get(PRIVATE_PATTERNS_ENV) or DEFAULT_PRIVATE_PATTERNS_FILE)
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
+
+
+# Allowed exceptions: the public owner name in package URLs and the license
 ALLOWED_LINE_PATTERNS = [
     r"github\.com/pavelzbornik/genealogy-engine",
+    r"^\s*Copyright \(c\) \d{4} Pavel Zborn[ií]k\s*$",
 ]
 
 STANDALONE_TEST_FILES = [
@@ -154,7 +161,7 @@ def audit_privacy(
 ) -> List[Dict[str, Any]]:
     """Scan all source files in target_dir and report any accidental private family leaks."""
     root = Path(target_dir).resolve()
-    pats = [re.compile(p, re.I) for p in (patterns if patterns is not None else DEFAULT_PRIVATE_PATTERNS)]
+    pats = [re.compile(p, re.I) for p in (patterns if patterns is not None else private_patterns())]
     allow = [re.compile(p, re.I) for p in ALLOWED_LINE_PATTERNS]
     findings: List[Dict[str, Any]] = []
 
@@ -163,9 +170,6 @@ def audit_privacy(
         for fn in sorted(filenames):
             fp = Path(dirpath) / fn
             if fp.suffix.lower() not in TEXT_EXTS:
-                continue
-            # Ignore this extractor file itself (contains the default blocklist regexes)
-            if fp.name == "extract.py" and fp.parent.name == "engine":
                 continue
             try:
                 lines = fp.read_text(encoding="utf-8", errors="ignore").splitlines()
