@@ -628,23 +628,27 @@ def run_reasoner(
     for eid, ev in events_by_id.items():
         pl_id, yr = ev.get("place_id"), ev.get("year")
         if pl_id and yr and pl_id in jurisdictions and ev["kind"] in ("birth", "baptism", "marriage", "banns", "death", "burial"):
-            matching_jurs = [
+            reg_jurs = [
                 j for j in jurisdictions[pl_id]
-                if j["kind"] in ("parish", "civil_registry", "commune", "enregistrement", "cadastre")
+                if j["kind"] in ("parish", "civil_registry", "commune")
                 and (j["from_year"] is None or yr >= j["from_year"])
                 and (j["to_year"] is None or yr <= j["to_year"])
             ]
-            if matching_jurs:
-                all_vids = set().union(*(j["volume_ids"] for j in matching_jurs))
-                all_names = [
-                    fold_ascii(j["name"]) for j in matching_jurs
-                    if j["kind"] in ("parish", "civil_registry", "commune") and j["name"]
-                ]
+            reg_vids = set().union(*(j["volume_ids"] for j in reg_jurs)) if reg_jurs else set()
+            if reg_vids:
+                fiscal_vids = set().union(*(
+                    j["volume_ids"] for j in jurisdictions[pl_id]
+                    if j["kind"] in ("enregistrement", "cadastre")
+                    and (j["from_year"] is None or yr >= j["from_year"])
+                    and (j["to_year"] is None or yr <= j["to_year"])
+                )) if jurisdictions[pl_id] else set()
+                all_vids = reg_vids | fiscal_vids
+                all_names = [fold_ascii(j["name"]) for j in reg_jurs if j["name"]]
                 for rid in ev_recs.get(eid, []):
                     vid, vtitle, vkind, rkind = rec_volume.get(rid, ("", "", "", ""))
                     if vkind in non_registry_kinds or rkind in non_registry_kinds:
                         continue
-                    if vid and all_vids and vid not in all_vids:
+                    if vid and vid not in all_vids:
                         ftitle = fold_ascii(vtitle)
                         if not any(nm and nm in ftitle for nm in all_names):
                             add_finding(

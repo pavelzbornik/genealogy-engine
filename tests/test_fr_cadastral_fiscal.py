@@ -232,6 +232,54 @@ def test_reasoner_no_jurisdiction_mismatch_for_fiscal_volume_or_enregistrement_j
         apply_record_bundle(str(ws), bundle_seat_ec)
     assert any(e["code"] == "jurisdiction_mismatch" for e in exc_seat.value.errors)
 
+    # 5. Place with ONLY an `enregistrement` jurisdiction must NOT block its own civil-registry volumes
+    upsert_registry(
+        str(ws),
+        "places",
+        "pl_fiscal_only",
+        {
+            "name": "Bourgneuf",
+            "country": "FR",
+            "jurisdictions": [
+                {
+                    "kind": "enregistrement",
+                    "name": "Saint-Clair",
+                    "from_year": 1791,
+                    "to_year": 1968,
+                    "volume_ids": ["v_tsa_untyped"],
+                }
+            ],
+        },
+    )
+    upsert_registry(
+        str(ws),
+        "volumes",
+        "v_ec_bourgneuf",
+        {"archive": "AD Test", "portal": "ad69", "title": "Bourgneuf - Etat civil 1850-1860", "kind": "civil_registry"},
+    )
+    bundle_fiscal_only = {
+        "record": {
+            "id": "r_ec_bourgneuf",
+            "volume_id": "v_ec_bourgneuf",
+            "kind": "death",
+            "date": "1859-06-01",
+            "title": "Bourgneuf - Anne Moreau",
+            "summary": "Civil registry death in commune with only enregistrement registered.",
+        },
+        "new_persons": [{"id": "p_anne_bg", "full_name": "Anne Moreau", "sex": "F"}],
+        "events": [
+            {
+                "id": "ev_death_anne_bg",
+                "kind": "death",
+                "date": {"iso": "1859-06-01", "year": 1859, "month": 6, "day": 1, "precision": "exact"},
+                "place_id": "pl_fiscal_only",
+                "participants": [{"person_id": "p_anne_bg", "role": "principal"}],
+                "evidence": [{"record_id": "r_ec_bourgneuf", "confidence": "doc"}],
+            }
+        ],
+    }
+    assert apply_record_bundle(str(ws), bundle_fiscal_only)["record_id"] == "r_ec_bourgneuf"
+
 
 def test_succession_event_allows_post_mortem_principal_and_living_heir(tmp_path: Path):
     ws, root_pid = _make_fr_workspace(tmp_path)

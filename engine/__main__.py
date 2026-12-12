@@ -1798,12 +1798,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
                             naan=parsed["naan"],
                             kind=args.kind,
                         )
-            except ValueError as exc:
-                print(str(exc), file=sys.stderr)
-                return 2
             except (urllib.error.URLError, json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
                 print(f"ligeo request failed: {exc}", file=sys.stderr)
                 return 1
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
             print(json.dumps(out_obj, ensure_ascii=False, indent=2))
             return 0
         if args.fr_cmd == "arko":

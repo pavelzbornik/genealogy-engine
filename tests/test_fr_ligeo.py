@@ -182,3 +182,12 @@ def test_ligeo_cli_subcommands(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     rc4 = main(["fr", "ligeo", "views", "https://archives.savoie.fr/ark:/47248/ark123"])
     assert rc4 == 1
     assert "ligeo request failed" in capsys.readouterr().err
+
+    monkeypatch.setattr(
+        ligeo,
+        "fetch_visualizer_views",
+        lambda *a, **kw: (_ for _ in ()).throw(json.JSONDecodeError("Expecting value", "", 0)),
+    )
+    rc5 = main(["fr", "ligeo", "views", "https://archives.savoie.fr/ark:/47248/ark123"])
+    assert rc5 == 1
+    assert "ligeo request failed" in capsys.readouterr().err
