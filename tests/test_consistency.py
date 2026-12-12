@@ -347,3 +347,53 @@ def test_apply_warns_on_a_reading_that_matches_nothing_and_still_writes(tmp_path
             {"person_id": "P_a", "role": "mother", "recorded": {"birth_surname": "Bramwelová"}}]}],
     })
     assert not [w for w in res["warnings"] if "matches none" in w]
+
+
+# --- Task 5: audit section and person show ----------------------------------------------------------
+
+
+def test_audit_consistency_lists_the_fixture_with_all_record_ids_kekule_first(tmp_path, capsys):
+    root = _person_ws(tmp_path)
+    _apply(root, "f1", "baptism", "1820-05-01", [
+        {"new": {"id": "A_z", "full_name": "Ann Bramwell", "sex": "F"}, "person_id": "A_z", "role": "principal",
+         "recorded": {"surname": "Bramwellová"}}])
+    _apply(root, "f2", "baptism", "1841-05-01", [
+        {"person_id": "A_z", "role": "mother", "recorded": {"birth_surname": "Bramwelová"}}])
+    _apply(root, "f3", "baptism", "1843-05-01", [
+        {"person_id": "A_z", "role": "mother", "recorded": {"birth_surname": "Brunnerová"}}])
+    _apply(root, "f4", "baptism", "1845-05-01", [
+        {"person_id": "A_z", "role": "mother", "recorded": {"birth_surname": "Kesslerová"}}])
+    for rec, given in (("k1", "Johannes"), ("k2", "Petrus")):
+        _apply(root, rec, "burial", "1900-05-01", [{"person_id": "I1", "role": "mentioned", "recorded": {"given": given}}])
+    assert main(["--root", root, "audit", "--section", "consistency", "--json"]) == 0
+    found = json.loads(capsys.readouterr().out)["findings"]
+    assert [f["entity_ids"][0] for f in found] == ["I1", "A_z"]
+    assert all(r in found[1]["message"] for r in ("f1", "f2", "f3", "f4"))
+    assert found[1]["category"] == "consistency" and found[1]["severity"] == "info"
+
+
+def test_audit_accepted_lists_only_accepted(tmp_path, capsys):
+    root = _person_ws(tmp_path)
+    _three_readings(root)
+    eids = next(f["entity_ids"] for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_birth_surname")
+    with open(os.path.join(root, "data", "exceptions.json"), "w", encoding="utf-8") as f:
+        json.dump([{"id": "exc_a", "rule_id": "cross_record_birth_surname", "entity_ids": eids,
+                    "reason": "checked", "approved_at": "2026-12-13"}], f)
+    assert main(["--root", root, "audit", "--section", "consistency", "--json"]) == 0
+    assert not json.loads(capsys.readouterr().out)["findings"]
+    assert main(["--root", root, "audit", "--section", "consistency", "--accepted", "--json"]) == 0
+    found = json.loads(capsys.readouterr().out)["findings"]
+    assert len(found) == 1 and "checked" in found[0]["message"]
+
+
+def test_person_show_lists_recorded_forms(tmp_path, capsys):
+    root = _person_ws(tmp_path)
+    _three_readings(root)
+    assert main(["--root", root, "person", "show", "P_a", "--json"]) == 0
+    forms = json.loads(capsys.readouterr().out)[0]["recorded_forms"]
+    assert [(f["record_id"], f["recorded"]) for f in forms] == [
+        ("b1", {"given": "Agnes", "surname": "Bramwellová"}), ("c1", {"birth_surname": "Brunnerová"}),
+        ("c2", {"birth_surname": "Kesslerová"})]
+    assert main(["--root", root, "person", "show", "P_a"]) == 0
+    out = capsys.readouterr().out
+    assert "Brunnerová" in out and "c1" in out

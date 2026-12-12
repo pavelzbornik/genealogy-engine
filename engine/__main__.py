@@ -84,6 +84,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_audit.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON report")
     p_audit.add_argument("--strict", action="store_true", help="Return exit code 1 if any error-severity finding exists")
     p_audit.add_argument("--no-sync", action="store_true", help="Inspect existing SQLite database without syncing")
+    p_audit.add_argument("--accepted", action="store_true",
+                         help="With --section consistency: list the conflicts accepted by person accept-conflict")
 
     # web-check
     p_wchk = sub.add_parser("web-check", help="Crawl a live web server to detect broken internal URLs (and optionally compare against legacy)")
@@ -869,7 +871,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 sync_db(root, db_path=db_path)
             con = connect_db(db_path, read_only=True)
             try:
-                res = audit_mod.run_audit(con, root, sections=args.section, main_only=args.main_only)
+                res = audit_mod.run_audit(con, root, sections=args.section, main_only=args.main_only,
+                                          accepted=args.accepted)
             finally:
                 con.close()
         except (sqlite3.Error, ValueError, OSError) as exc:

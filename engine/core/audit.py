@@ -20,7 +20,7 @@ from .layout import find_media, folder_name, media_heads
 ADDRESS_MAX_KM_FROM_PLACE = 10.0
 
 AUDIT_SECTIONS = ("graph", "duplicates", "godparents", "references", "media", "research", "content", "links",
-                  "extraction")
+                  "extraction", "consistency")
 
 _STATIC_WEB_ROUTES = {
     "/",
@@ -1404,11 +1404,43 @@ def check_unlinked_uncertain_readings(con) -> List[AuditFinding]:
     return findings
 
 
+def check_consistency(con, main_only: bool = False, accepted: bool = False) -> List[AuditFinding]:
+    """Persons whose records read their name, birth year or origin in conflicting ways, family first by Kekulé
+    number. With `accepted`, only the conflicts an exception accepts, with its reason."""
+    from .consistency import person_conflicts
+    from .ontology import load_ontology
+
+    proj_row = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
+    proj = json.loads(proj_row[0]) if proj_row else {}
+    ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
+    scope = _main_person_set(con) if main_only else None
+    exceptions = {(rule, tuple(sorted(json.loads(eids or "[]")))): (exc_id, reason)
+                  for exc_id, rule, eids, reason in con.execute(
+                      "SELECT id, rule_id, entity_ids_json, reason FROM exceptions WHERE rule_id LIKE 'cross_record_%'")}
+    kekule = {pid: k for pid, k in con.execute(
+        "SELECT person_id, primary_kekule FROM person_computed WHERE primary_kekule IS NOT NULL")}
+    names = {pid: name for pid, name in con.execute("SELECT id, full_name FROM persons")}
+    out: List[Tuple[Tuple[int, int, str], AuditFinding]] = []
+    for c in person_conflicts(con, ont, scope):
+        exc = exceptions.get((c.rule_id, tuple(sorted([c.person_id, "forms:" + c.digest]))))
+        if bool(exc) != accepted:
+            continue
+        message = f"{names.get(c.person_id) or c.person_id} — {c.message}"
+        if exc:
+            message += f" Accepted ({exc[0]}): {exc[1]}"
+        records = sorted({f["record_id"] for f in c.forms if f.get("record_id")})
+        k = kekule.get(c.person_id)
+        out.append(((0 if k else 1, k or 0, c.person_id),
+                    AuditFinding("consistency", "info", c.rule_id, message, [c.person_id, *records])))
+    return [f for _, f in sorted(out, key=lambda item: item[0])]
+
+
 def run_audit(
     con,
     root: Any,
     sections: Optional[Iterable[str]] = None,
     main_only: bool = False,
+    accepted: bool = False,
 ) -> Dict[str, Any]:
     """Run selected audit sections (default: all) and return structured summary + findings."""
     selected = set(sections or AUDIT_SECTIONS)
@@ -1450,6 +1482,8 @@ def run_audit(
         findings.extend(check_incomplete_names(con, main_only=main_only))
     if "links" in selected:
         findings.extend(check_links(con, root))
+    if "consistency" in selected:
+        findings.extend(check_consistency(con, main_only=main_only, accepted=accepted))
 
     by_severity = {"error": 0, "warning": 0, "info": 0}
     by_category: Dict[str, int] = defaultdict(int)

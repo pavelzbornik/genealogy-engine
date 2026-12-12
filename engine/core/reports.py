@@ -77,8 +77,20 @@ def person_summary(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
             'name_variants': _json(p.get('name_variants_json') or '[]', []),
             'notes': p.get('notes') or '',
             'profile_url': p.get('profile_url'),
+            'recorded_forms': recorded_forms(con, pid),
         })
     return out
+
+
+def recorded_forms(con: sqlite3.Connection, person_id: str) -> List[Dict[str, Any]]:
+    """What each record says about the person (`recorded` on their participations), oldest first."""
+    rows = _rows(con, """SELECT e.id AS event_id, e.year, ep.role, ep.recorded_json,
+                              (SELECT MIN(ev.record_id) FROM event_evidence ev WHERE ev.event_id = e.id) AS record_id
+                       FROM event_participants ep JOIN events e ON e.id = ep.event_id
+                       WHERE ep.person_id = ? AND ep.recorded_json IS NOT NULL
+                       ORDER BY e.year, e.date_iso, e.id""", (person_id,))
+    return [{'record_id': r['record_id'] or r['event_id'], 'event_id': r['event_id'], 'year': r['year'],
+             'role': r['role'], 'recorded': _json(r['recorded_json'], {})} for r in rows]
 
 
 def person_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
@@ -486,7 +498,7 @@ def format_report(report: Any, locale: str = 'cs') -> str:
               'children': 'Děti', 'events': 'Události', 'evidence': 'Prameny', 'records': 'Zápisy',
               'history': 'Historie bádání', 'confirmed': 'Potvrzené zmínky',
               'possible': 'Možné zmínky (neověřená stopa)', 'side_notes': 'Poznámky SIDE',
-              'date_conflicts': 'Rozpory v datech', 'title': 'Název', 'summary': 'Shrnutí',
+              'date_conflicts': 'Rozpory v datech', 'recorded_forms': 'Jak ho píší zápisy', 'title': 'Název', 'summary': 'Shrnutí',
               'orig_text': 'Původní přepis', 'translation_text': 'Překlad', 'volume_id': 'Svazek',
               'volume_title': 'Název svazku', 'volume_archive': 'Archiv', 'scan': 'Snímek',
               'text': 'Text', 'date_iso': 'Datum', 'kind': 'Druh', 'url': 'Odkaz',
