@@ -648,3 +648,12 @@ def test_value_in_text_needs_the_words_in_order():
     assert not value_in_text("origin", "Lower Ashby", text)
     assert value_in_text("origin", "Upper Ashby", text)
     assert value_in_text("surname", "Br[a/u]mwell", "filius Joannis Br[u/a]mwell")
+
+
+def test_value_in_text_keeps_the_words_of_one_bracket_reading_together():
+    from engine.core.consistency import value_in_text
+
+    text = "natus in [Lower Farley/Upper Ashby] No 7"
+    assert not value_in_text("origin", "Lower Ashby", text)
+    assert value_in_text("origin", "Upper Ashby", text)
+    assert value_in_text("origin", "Farley", text)

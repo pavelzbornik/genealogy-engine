@@ -481,19 +481,28 @@ def _words(text: str) -> List[str]:
 
 def value_in_text(key: str, value: str, text: str) -> bool:
     """Whether a recorded value occurs in the record's text: the words of some reading of it run in order as whole
-    words through the text, each matching some reading of the text's word, folded (case, diacritics); for `house`
-    every number in it."""
+    words through some reading of the text, folded (case, diacritics); for `house` every number in it. Each text
+    token keeps its bracket readings whole, so words of two alternatives never combine."""
     if key == "house":
         numbers = re.findall(r"\d+", value)
         found = set(re.findall(r"\d+", text or ""))
         return bool(numbers) and all(n in found for n in numbers)
-    slots: List[Set[str]] = []  # per word position of the text, its readings
-    for token in re.findall(r"(?:\[[^\]]*\]|\S)+", text or ""):
-        readings = [_words(r) for r in expand_readings(token)]
-        for i in range(max(map(len, readings), default=0)):
-            slots.append({ws[i] for ws in readings if i < len(ws)})
-    for words in map(_words, expand_readings(value)):
-        n = len(words)
-        if n and any(all(words[k] in slots[s + k] for k in range(n)) for s in range(len(slots) - n + 1)):
+    tokens = [[_words(r) for r in expand_readings(t)] or [[]]
+              for t in re.findall(r"(?:\[[^\]]*\]|\S)+", text or "")]
+
+    def rest_from(t: int, words: List[str]) -> bool:  # `words` continue at the start of token t
+        if not words:
             return True
+        if t == len(tokens):
+            return False
+        return any(r[:len(words)] == words[:len(r)] and rest_from(t + 1, words[len(r):]) for r in tokens[t])
+
+    for words in map(_words, expand_readings(value)):
+        for t, readings in enumerate(tokens):
+            for r in readings:
+                for j in range(len(r)):
+                    tail = r[j:]
+                    if tail[:len(words)] == words[:len(tail)] and rest_from(t + 1, words[len(tail):]):
+                        if words:
+                            return True
     return False
