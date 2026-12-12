@@ -52,8 +52,9 @@ The adapter lists case endings per kind of word (`surname_endings`, `given_endin
 (cz: given -ovi/-ou/-u, places -ích/-ech/-ách/-ém/-ím/-ou; old orthography: g for j, -owj for
 -ovi). A word written with a trailing `.` or `:` is an abbreviation and matches any word it
 begins (`M. Anna` = `Maria Anna`, `Jan Nepom:` = `Jan Nepomuk`). A form with an abbreviation
-joins the largest group it fits and never links two groups, so `A.` cannot make Anna and Antonia
-one reading. The profile's given name is read without notes in parentheses and without a last
+joins the one group it fits and never links two groups. One that fits several (`A.` with Anna
+and Antonia) counts for none, so it cannot make a majority. It does not change a conflict's
+digest either. The profile's given name is read without notes in parentheses and without a last
 word that is one of the person's surnames (profile or recorded), since some workspaces store
 the full name there.
 

@@ -218,8 +218,8 @@ def _abbreviation_matches(short: Dict[str, Any], full: Dict[str, Any]) -> bool:
 
 def name_groups(forms: Sequence[Dict[str, Any]], kind: str, ont: Ontology) -> List[List[Dict[str, Any]]]:
     """Group written forms (`{"value", ...}`) whose stems are equal or similar; largest group first. A form with an
-    abbreviated word joins the largest group it fits and never joins two groups, so `A.` cannot make Anna and
-    Antonia one reading."""
+    abbreviated word joins the one group it fits and never joins two groups; when it fits several (`A.` with Anna
+    and Antonia) it supports none of them and is left out."""
     keyed = [dict(f, _stems=name_stems(f["value"], kind, ont), _words=_reading_words(f["value"], kind, ont))
              for f in forms]
     keyed = [f for f in keyed if f["_stems"]]
@@ -227,12 +227,12 @@ def name_groups(forms: Sequence[Dict[str, Any]], kind: str, ont: Ontology) -> Li
     groups = _union_groups([f for f in keyed if f not in short], lambda a, b: _similar(a["_stems"], b["_stems"]))
     rest = []
     for f in short:
-        home = next((g for g in groups if any(_similar(f["_stems"], m["_stems"]) or _abbreviation_matches(f, m)
-                                              for m in g)), None)
-        if home is None:
+        homes = [g for g in groups if any(_similar(f["_stems"], m["_stems"]) or _abbreviation_matches(f, m)
+                                          for m in g)]
+        if not homes:
             rest.append(f)
-        else:
-            home.append(f)
+        elif len(homes) == 1:
+            homes[0].append(f)
     groups += _union_groups(rest, lambda a, b: _similar(a["_stems"], b["_stems"]))
     return sorted(groups, key=len, reverse=True)
 
@@ -302,7 +302,9 @@ def _conflict(person_id: str, part: str, groups: List[List[Dict[str, Any]]], sig
 
 
 def _name_signature(group: List[Dict[str, Any]]) -> str:
-    return min(min(f["_stems"]) for f in group)
+    """The group's smallest stem; an abbreviation that joined the group does not change it."""
+    full = [f for f in group if not any(w[3] for r in f.get("_words", ()) for w in r)]
+    return min(min(f["_stems"]) for f in full or group)
 
 
 def _place_text_keys(text: str, ont: Ontology) -> Set[str]:

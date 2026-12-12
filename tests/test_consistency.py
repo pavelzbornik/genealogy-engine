@@ -694,9 +694,28 @@ def test_abbreviated_words_match_by_prefix(a, b):
 
 
 def test_abbreviation_does_not_join_two_different_names():
+    # "A." fits both readings, so it supports neither: Anna against Antonia is still flagged
     groups = name_groups(_forms("Anna", "Antonia", "A."), "given", ONT)
-    assert [[f["value"] for f in g] for g in groups] == [["Anna", "A."], ["Antonia"]]
+    assert [[f["value"] for f in g] for g in groups] == [["Anna"], ["Antonia"]] and inconsistent(groups)
+    groups = name_groups(_forms("Anna", "Bertha", "A."), "given", ONT)
+    assert [[f["value"] for f in g] for g in groups] == [["Anna", "A."], ["Bertha"]]
     assert len(name_groups(_forms("A. M.", "Anna"), "given", ONT)) == 2
+
+
+def test_abbreviation_joining_a_group_keeps_the_digest():
+    from engine.core.consistency import _conflict, _name_signature
+    def digest(*values):
+        return _conflict("P", "surname", name_groups(_forms(*values), "surname", ONT), _name_signature).digest
+    assert digest("Bramwell", "Brunner", "Kessler") == digest("Bramwell", "Brunner", "Kessler", "K.")
+
+
+def test_origin_readings_of_one_year_do_not_count_as_coming_back():
+    from engine.core.consistency import returns
+    def g(*years):
+        return [{"year": y} for y in years]
+    assert not returns([g(1840, 1845), g(1840), g(1845)])
+    assert not returns([g(1840, None, 1845), g(None)])
+    assert returns([g(1840, 1846), g(1843)])
 
 
 def _origin(root, rec, year, place, house=None, new=False):
