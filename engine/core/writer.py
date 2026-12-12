@@ -70,6 +70,52 @@ def validate_cause_of_death(cause: Any) -> Optional[str]:
     return None
 
 
+def validate_cadastral_metadata(val: Any) -> Optional[str]:
+    """Return an error string if a `cadastral` metadata block is malformed, else None."""
+    if val is None:
+        return None
+    if not isinstance(val, dict):
+        return f"cadastral must be an object (got {type(val).__name__})"
+    if "section" in val and val["section"] is not None and not isinstance(val["section"], str):
+        return "cadastral.section must be a string"
+    if "parcels" in val and val["parcels"] is not None:
+        if not isinstance(val["parcels"], list) or any(
+            isinstance(p, bool) or not isinstance(p, (str, int)) or not str(p).strip()
+            for p in val["parcels"]
+        ):
+            return "cadastral.parcels must be a list of non-empty parcel numbers"
+    if "land_use" in val and val["land_use"] is not None:
+        lu = val["land_use"]
+        if not isinstance(lu, str) and not (isinstance(lu, list) and all(isinstance(x, str) for x in lu)):
+            return "cadastral.land_use must be a string or list of strings"
+    if "area" in val and val["area"] is not None and not isinstance(val["area"], (dict, str)):
+        return "cadastral.area must be an object (e.g. {'journaux': 2, 'tables': 15}) or string"
+    if "tax_assessment" in val and val["tax_assessment"] is not None:
+        if isinstance(val["tax_assessment"], bool) or not isinstance(val["tax_assessment"], (dict, str, int, float)):
+            return "cadastral.tax_assessment must be an object, string, or number"
+    if "indivision" in val and val["indivision"] is not None and not isinstance(val["indivision"], (bool, dict)):
+        return "cadastral.indivision must be a boolean or object"
+    return None
+
+
+def validate_estate_metadata(val: Any) -> Optional[str]:
+    """Return an error string if an `estate` metadata block is malformed, else None."""
+    if val is None:
+        return None
+    if not isinstance(val, dict):
+        return f"estate must be an object (got {type(val).__name__})"
+    for money_key in ("movables", "real_estate", "total", "debts", "net", "duty", "tax_paid"):
+        if money_key in val and val[money_key] is not None:
+            v = val[money_key]
+            if isinstance(v, bool) or not isinstance(v, (int, float, str, dict)):
+                return f"estate.{money_key} must be a number, string, or object"
+    if "currency" in val and val["currency"] is not None and not isinstance(val["currency"], str):
+        return "estate.currency must be a string"
+    if "indivision" in val and val["indivision"] is not None and not isinstance(val["indivision"], (bool, dict)):
+        return "estate.indivision must be a boolean or object"
+    return None
+
+
 ALLOWED_BUNDLE_KEYS = frozenset({"record", "new_persons", "events", "relationships", "exceptions"})
 
 _BUNDLE_KEY_HINTS = {
@@ -96,6 +142,10 @@ _EVENT_KIND_HINTS = {
     "cadastre": "property",
     "katastr": "property",
     "grunt": "property",
+    "probate": "succession",
+    "estate": "succession",
+    "inheritance": "succession",
+    "tsa": "succession",
 }
 _ROLE_HINTS = {
     "child": "principal",
@@ -112,6 +162,10 @@ _ROLE_HINTS = {
     "priest": "officiant",
     "minister": "officiant",
     "clergyman": "officiant",
+    "heritier": "heir",
+    "heritiere": "heir",
+    "beneficiary": "heir",
+    "legatee": "heir",
 }
 
 
@@ -632,6 +686,26 @@ def validate_record_bundle(
             elif pl_id and addresses[addr_id].get("place_id") != pl_id:
                 errors.append({"severity": "hard", "code": "address_place_mismatch",
                                "message": f"Address '{addr_id}' belongs to '{addresses[addr_id].get('place_id')}', not '{pl_id}'"})
+
+        allowed_structured = set(ev_spec.get("structured_fields") or [])
+        if "cadastral" in ev and ev["cadastral"] is not None:
+            if "cadastral" not in allowed_structured:
+                errors.append({"severity": "hard", "code": "invalid_cadastral",
+                               "message": f"Event '{eid}' ({ekind}) does not support structured field 'cadastral'"})
+            else:
+                cad_err = validate_cadastral_metadata(ev["cadastral"])
+                if cad_err:
+                    errors.append({"severity": "hard", "code": "invalid_cadastral",
+                                   "message": f"Event '{eid}': {cad_err}"})
+        if "estate" in ev and ev["estate"] is not None:
+            if "estate" not in allowed_structured:
+                errors.append({"severity": "hard", "code": "invalid_estate",
+                               "message": f"Event '{eid}' ({ekind}) does not support structured field 'estate'"})
+            else:
+                est_err = validate_estate_metadata(ev["estate"])
+                if est_err:
+                    errors.append({"severity": "hard", "code": "invalid_estate",
+                                   "message": f"Event '{eid}': {est_err}"})
 
         # Check event date vs record date on primary vital event
         ev_date = _normalize_date_field(ev.get("date"))

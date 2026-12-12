@@ -234,7 +234,37 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         hosts=("archives.rhone.fr",),
         request_gap=3.0,
         image_gap=3.0,
-        note="AD69 Rhone: registres matricules via the visualizer and classification plan APIs.",
+        note="AD69 Rhone (Ligeo): visualizer, record content, and classification plan APIs (fr ligeo).",
+    ),
+    Source(
+        name="ad73",
+        hosts=("archives.savoie.fr",),
+        request_gap=3.0,
+        image_gap=3.0,
+        note="AD73 Savoie (Ligeo): search, record content, and visualizer APIs (fr ligeo).",
+    ),
+    Source(
+        name="ad01",
+        hosts=("archives.ain.fr",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "AD01 Ain (www.archives.ain.fr) serves a JavaScript anti-bot challenge (\"Making sure you're not a bot!\") "
+            "to scripted HTTP clients. Browse and read scans in the browser only. Do not work around this."
+        ),
+        block_text=re.compile(rb"Making sure you're not a bot!", re.I),
+        note="AD01 Ain: JS anti-bot challenge to scripts; browser only.",
+    ),
+    Source(
+        name="ad31",
+        hosts=("archives.haute-garonne.fr",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "AD31 Haute-Garonne (archives.haute-garonne.fr) serves a JavaScript anti-bot challenge "
+            "(\"Making sure you're not a bot!\") to scripted HTTP clients. Browse and read scans in the browser only. "
+            "Do not work around this."
+        ),
+        block_text=re.compile(rb"Making sure you're not a bot!", re.I),
+        note="AD31 Haute-Garonne: JS anti-bot challenge to scripts; browser only.",
     ),
     Source(
         name="ad38",

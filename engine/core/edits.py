@@ -10,7 +10,14 @@ from .consistency import recorded_error
 from .db import connect_db, default_db_path, sync_db
 from .layout import media_heads
 from .ontology import load_ontology
-from .writer import _normalize_date_field, _normalize_person_names, _principal_birth_years, person_slug, slug_error
+from .writer import (
+    _normalize_date_field,
+    _normalize_person_names,
+    _principal_birth_years,
+    person_slug,
+    slug_error,
+    validate_cadastral_metadata,
+)
 from .write_checks import check_changes, refresh_reasoner
 from .storage import CanonicalStore, append_jsonl, read_json, workspace_lock, write_json_atomic
 
@@ -34,6 +41,10 @@ def upsert_registry(root, kind, entity_id, fields, db_path=None):
     path = getattr(store, kind + "_path")()
     with workspace_lock(root):
         if kind == "addresses":
+            if "cadastral" in fields:
+                cad_err = validate_cadastral_metadata(fields["cadastral"])
+                if cad_err:
+                    raise ValueError(cad_err)
             place_id = fields.get("place_id")
             if place_id and place_id not in read_json(store.places_path(), {}):
                 raise ValueError("Unknown place: " + str(place_id))

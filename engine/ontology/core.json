@@ -2,6 +2,15 @@
   "version": "1.0.0",
   "confidence_order": ["doc", "prob", "fam", "mh", "unk"],
   "event_statuses": ["accepted", "disputed", "superseded"],
+  "volume_kinds": [
+    "parish", "civil_registry", "census", "military", "cadastre", "succession", "fiscal",
+    "index", "other", "database", "external_tree", "family_document", "family_tree", "interview", "gravestone"
+  ],
+  "record_kinds": [
+    "birth", "baptism", "marriage", "banns", "divorce", "death", "burial",
+    "residence", "census", "occupation", "military", "migration", "legitimation",
+    "property", "cadastre", "succession", "fiscal", "index", "other"
+  ],
   "relationship_kinds": {
     "parent_child": {
       "roles": {
@@ -38,6 +47,7 @@
     "officiant": {"must_be_alive": true, "min_age_hard": 20, "min_age_soft": 24},
     "household_head": {"must_be_alive": true, "min_age_hard": 14, "min_age_soft": 18},
     "resident": {"must_be_alive": true, "min_age_hard": 0},
+    "heir": {"must_be_alive": true, "min_age_hard": 0},
     "mentioned": {"must_be_alive": false}
   },
   "event_kinds": {
@@ -145,14 +155,26 @@
       "required_roles": ["principal"],
       "allowed_roles": ["principal", "household_head", "spouse", "child", "father", "mother", "witness", "mentioned"],
       "requires_place": true,
-      "sets_life_bound": "alive"
+      "sets_life_bound": "alive",
+      "structured_fields": ["cadastral", "estate"]
+    },
+    "succession": {
+      "category": "life",
+      "required_roles": ["principal"],
+      "allowed_roles": ["principal", "heir", "spouse", "child", "father", "mother", "witness", "officiant", "mentioned"],
+      "role_cardinality": {"principal": [1, 1]},
+      "requires_place": false,
+      "after_event": "death",
+      "sets_life_bound": "post_death",
+      "structured_fields": ["estate", "cadastral"]
     },
     "other": {
       "category": "other",
       "required_roles": [],
-      "allowed_roles": ["principal", "groom", "bride", "father", "mother", "spouse", "child", "godparent", "witness", "midwife", "officiant", "household_head", "resident", "mentioned"],
+      "allowed_roles": ["principal", "groom", "bride", "father", "mother", "spouse", "child", "godparent", "witness", "midwife", "officiant", "household_head", "resident", "heir", "mentioned"],
       "requires_place": false,
-      "sets_life_bound": "none"
+      "sets_life_bound": "none",
+      "structured_fields": ["cadastral", "estate"]
     }
   },
   "constraints": {
