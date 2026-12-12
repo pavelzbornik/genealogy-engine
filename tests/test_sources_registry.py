@@ -25,6 +25,7 @@ FROZEN_LIMITS = {
     "archiviodistatotorino.beniculturali.it": (3.0, 3.0),
     "archiviodistatotorino.cultura.gov.it": (3.0, 3.0),
     "archives.rhone.fr": (3.0, 3.0),
+    "archives.savoie.fr": (3.0, 3.0),
     "archives-isere.fr": (6.0, 6.0),
     "caids.geneabank.org": (10.0, 10.0),
     "memoiredeshommes.defense.gouv.fr": (3.0, 3.0),
@@ -50,12 +51,16 @@ FROZEN_BANNED_PATTERNS = {
     "familysearch.org": r"(?!)",
     "geneanet.org": r"(?!)",
     "archiviodistatotorino.cultura.gov.it": r"(?!/fondi)",
+    "archives.ain.fr": r"(?!)",
+    "archives.haute-garonne.fr": r"(?!)",
 }
 
 FROZEN_BAN_TEXT_PATTERNS = {
     "archives.cz": (rb"zablokov[a\xc3\xa1]n|byl[a ]+zablokov|blocked", re.I),
     "archives-isere.fr": (rb"Attack detected|Your request has been blocked", re.I),
     "geneanet.org": (rb"Just a moment|Verifying you are human|cf-browser-verification|challenges\.cloudflare\.com", re.I),
+    "archives.ain.fr": (rb"Making sure you're not a bot!", re.I),
+    "archives.haute-garonne.fr": (rb"Making sure you're not a bot!", re.I),
 }
 
 
@@ -102,6 +107,15 @@ def test_source_for():
     nacr_bad = sources.source_for("nacr-badatelna")
     assert nacr_bad is not None and nacr_bad.name == "nacr-badatelna"
     assert sources.source_for("https://digitalnibadatelna.nacr.cz/permalink/abc") == nacr_bad
+    ad73 = sources.source_for("ad73")
+    assert ad73 is not None and ad73.name == "ad73"
+    assert sources.source_for("https://archives.savoie.fr/visualizer/api?arkName=abc") == ad73
+    ad01 = sources.source_for("ad01")
+    assert ad01 is not None and ad01.name == "ad01"
+    assert sources.source_for("https://www.archives.ain.fr/search/results?q=test") == ad01
+    ad31 = sources.source_for("ad31")
+    assert ad31 is not None and ad31.name == "ad31"
+    assert sources.source_for("https://archives.haute-garonne.fr/ark:/44805/abc") == ad31
     assert sources.source_for("unknown-archive.example.org") is None
     assert sources.source_for("") is None
 

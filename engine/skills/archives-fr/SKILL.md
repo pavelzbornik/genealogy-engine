@@ -127,8 +127,16 @@ python -I -X utf8 -m engine fr classe --age 30 --on 1941-06-09 --country it
 ### Registres matricules
 A man's *registre matricule* is filed under his class (birth year + 20) and the recruiting bureau of the département where he lived at 20, not where he was born. Find his number (*numéro matricule*) in the alphabetical *répertoire* of the class and bureau first, then open the register volume that holds that number. Mémoire des hommes's `registres-matricules` base (`fr mdh`) indexes some registers too.
 
-#### AD69 Rhône (série 1RP)
-The Archives du Rhône portal (archives.rhone.fr) answers scripts. Send every request through the brake (`python3 -I -X utf8 vendor/engine/cli.py brake curl ...`), which holds the site to 1 request per 3 s, and fetch only the views you need.
+#### Ligéo portals: AD69 Rhône (série 1RP, 3 P, 3 Q) & AD73 Savoie
+Both Archives du Rhône (`archives.rhone.fr`, `ad69`) and Archives de la Savoie (`archives.savoie.fr`, `ad73`) run the Ligéo platform and answer scripts. Use `fr ligeo`, which routes every request through the shared `brake` at 1 request per 3 s and handles the `/visualizer/api` quirk (JSON `list` when `start == 0`, string-keyed `dict` when `start > 0`):
+```bash
+python -I -X utf8 -m engine fr ligeo search ad73 "cadastre"
+python -I -X utf8 -m engine fr ligeo record https://archives.rhone.fr/ark:/28729/<ark>
+python -I -X utf8 -m engine fr ligeo views https://archives.savoie.fr/ark:/<naan>/<ark> --start 90 --end 95 --out work/scans/<dir>
+```
+AD01 Ain (`www.archives.ain.fr`) and AD31 Haute-Garonne (`archives.haute-garonne.fr`) serve a JavaScript anti-bot challenge (*"Making sure you're not a bot!"*) and are script-banned in `sources.py`; browse those in a browser only.
+
+For AD69 *registres matricules* (série 1RP):
 1. The inventory PDF `https://archives.rhone.fr/media/e4429d7c-b3d8-4a56-a15c-94c0af9eee61.pdf` maps class, bureau (Lyon Nord, Lyon Sud, Lyon Central ...) and number range to the cote (for example `1RP3011`).
 2. The classification plan API lists the volumes in cote order: `https://archives.rhone.fr/api/classificationPlan/v1/children/<id>` with `Accept: application/json`. The répertoires are under `de2cbec9-55c7-4da3-8144-4fa41080b96b_45d937ef-d6cf-4749-9bc5-d6d980bdd201`, the registers under `0fc83133-7d4a-4076-9d70-ec30d8fe8069_45d937ef-d6cf-4749-9bc5-d6d980bdd201`. Each child carries an ark.
 3. `https://archives.rhone.fr/record/28729/<ark>/content` shows a volume's cote and dates; check the cote before you read.
