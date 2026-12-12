@@ -1,0 +1,317 @@
+"""Census states in the coverage worklist (read, searched with no result, not online, missing) and places
+normalised through the workspace place catalogue (aliases, declension patterns, house numbers)."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from engine.core import writer
+from engine.core.calendars import parse_date
+from engine.core.coverage import (PlaceCatalogue, build_coverage, diff_coverage, filter_coverage_queue,
+                                  format_coverage_markdown, stav)
+from engine.core.db import connect_db, sync_db
+from engine.core.storage import CanonicalStore, read_json, write_json_atomic
+
+from test_engine_bridges import _seed_family
+
+SNAPSHOT = {"sources": {"FS-1": []}}
+
+CATALOGUE_ROWS = [
+    {"id": "pl_upper", "name": "Upper Hill", "aliases": ["Oberberg"], "historical_names": [{"name": "Hillam"}],
+     "declension_re": "Upper Hill[su]?|Ober-?berg(?:e|s)?"},
+    {"id": "pl_lower", "name": "Lower Brook", "aliases": [], "historical_names": []},
+]
+
+
+def person(**values):
+    result = {"name": "Anna", "gid": "I1", "fs": "FS-1", "birth": ["", ""], "death": ["", ""],
+              "resi": ["", ""], "parents": [], "children": [], "spouses": [], "records": []}
+    result.update(values)
+    return result
+
+
+def catalogue(rows=CATALOGUE_ROWS):
+    return PlaceCatalogue(rows)
+
+
+# ---- place catalogue ----
+
+@pytest.mark.parametrize("text", ["Upper Hill", "upper hill", "Oberberg", "Hillam", "Upper Hill čp. 12",
+                                  "Upper Hill 48, Some District", "Upper Hill/ Oberberg", "Oberberge", "Ober-berg"])
+def test_catalogue_resolves_names_aliases_and_house_numbers(text):
+    assert catalogue().resolve(text) == "pl_upper"
+
+
+def test_catalogue_leaves_unknown_and_ambiguous_text_unresolved():
+    rows = CATALOGUE_ROWS + [{"id": "pl_dup", "name": "Twin", "aliases": []},
+                             {"id": "pl_dup2", "name": "Twin", "aliases": []}]
+    cat = catalogue(rows)
+    assert cat.resolve("Nowhere") is None
+    assert cat.resolve("Twin") is None
+    assert cat.resolve("") is None
+
+
+def test_catalogue_query_names_cover_every_alias():
+    names = catalogue().query_names("Oberberg")
+    assert {"upper hill", "oberberg", "hillam"} <= names
+
+
+# ---- stav: places ----
+
+def test_missing_census_uses_canonical_place_name():
+    p = person(by=1895, birth=["1895", "Oberberg 12"])
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue())[0]
+    assert [1900, "Upper Hill (rodiště)"] in [list(x) for x in row["scitani_chybi"]]
+    assert any(k == 3 and "Upper Hill" in text and "Oberberg" not in text for k, text in row["kroky"])
+
+
+def test_unresolved_place_text_stays_as_it_is():
+    p = person(by=1895, birth=["1895", "Nowhere 3"])
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue())[0]
+    assert [1900, "Nowhere (rodiště)"] in [list(x) for x in row["scitani_chybi"]]
+
+
+# ---- stav: census states ----
+
+def test_searched_census_leaves_the_missing_list_and_step_three():
+    p = person(by=1895, birth=["1895", "Oberberg"])
+    searches = {"I1": [{"year": 1900, "place_id": "pl_upper", "place": "Upper Hill", "log_id": "L1"}]}
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
+    assert [list(x) for x in row["census_searched"]] == [[1900, "Upper Hill (rodiště)", "L1"]]
+    assert 1900 not in [y for y, _ in row["scitani_chybi"]]
+    assert all(k != 3 for k, _ in row["kroky"])
+
+
+def test_search_in_another_place_does_not_count():
+    p = person(by=1895, birth=["1895", "Oberberg"])
+    searches = {"I1": [{"year": 1900, "place_id": "pl_lower", "place": "Lower Brook", "log_id": "L1"}]}
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
+    assert row["census_searched"] == []
+    assert 1900 in [y for y, _ in row["scitani_chybi"]]
+
+
+def test_search_without_place_counts_for_that_year():
+    p = person(by=1895, birth=["1895", "Oberberg"])
+    searches = {"I1": [{"year": 1900, "place_id": None, "place": "", "log_id": "L1"}]}
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
+    assert [y for y, _, _ in row["census_searched"]] == [1900]
+
+
+def test_read_census_wins_over_a_search():
+    records = [{"klic": "x_scitani_1900_1", "nazev": "Census 1900: Upper Hill 4", "druh": "S"}]
+    p = person(by=1895, birth=["1895", "Oberberg"], records=["x_scitani_1900_1"])
+    searches = {"I1": [{"year": 1900, "place_id": "pl_upper", "place": "Upper Hill", "log_id": "L1"}]}
+    row = stav({"I1": p}, records, SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
+    assert row["scitani_ctena"] == [1900] and row["census_searched"] == []
+
+
+def test_census_not_online_is_reported_separately():
+    rows = [dict(CATALOGUE_ROWS[0], census_not_online=[1900]), CATALOGUE_ROWS[1]]
+    p = person(by=1895, birth=["1895", "Oberberg"])
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(rows))[0]
+    assert [list(x) for x in row["census_not_online"]] == [[1900, "Upper Hill (rodiště)"]]
+    assert 1900 not in [y for y, _ in row["scitani_chybi"]]
+
+
+def test_census_not_online_true_covers_every_year():
+    rows = [dict(CATALOGUE_ROWS[0], census_not_online=True), CATALOGUE_ROWS[1]]
+    p = person(by=1885, birth=["1885", "Oberberg"])
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(rows))[0]
+    assert [y for y, _ in row["census_not_online"]] == [1890]
+
+
+def test_stav_without_catalogue_or_searches_keeps_old_shape():
+    p = person(by=1895, birth=["1895", "Horní Lhota 4"])
+    row = stav({"I1": p}, [], SNAPSHOT, {})[0]
+    assert [list(x) for x in row["scitani_chybi"]][0] == [1900, "Horní Lhota (rodiště)"]
+    assert row["census_searched"] == [] and row["census_not_online"] == []
+
+
+# ---- filter, markdown, diff ----
+
+def _rows():
+    p = person(by=1895, birth=["1895", "Oberberg"])
+    q = person(name="Bob", gid="I2", by=1895, birth=["1895", "Lower Brook"])
+    searches = {"I2": [{"year": 1900, "place_id": "pl_lower", "place": "Lower Brook", "log_id": "L7"}]}
+    return stav({"I1": p, "I2": q}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)
+
+
+@pytest.mark.parametrize("query", ["Oberberg", "Upper Hill", "Hillam", "Oberberge"])
+def test_place_filter_matches_any_alias(query):
+    rows = filter_coverage_queue(_rows(), place=query, places=catalogue())
+    assert [r["name"] for r in rows] == ["Anna"]
+
+
+def test_place_filter_matches_searched_census_places():
+    rows = filter_coverage_queue(_rows(), place="Lower Brook", places=catalogue())
+    assert [r["name"] for r in rows] == ["Bob"]
+
+
+def test_place_filter_without_catalogue_is_a_substring_match():
+    assert [r["name"] for r in filter_coverage_queue(_rows(), place="upper")] == ["Anna"]
+
+
+def test_markdown_shows_census_states():
+    text = format_coverage_markdown({"summary": {}, "queue": _rows()})
+    assert "Census" in text
+    assert "missing 1900" in text
+    assert "searched 1900 (L7)" in text
+
+
+def test_diff_with_old_snapshot_without_new_keys():
+    before = [{"id": "I1", "gid": "I1", "name": "Anna", "zaznamy": 0, "zapisy": [], "fs": "FS-1",
+               "kroky": [[3, "census"]], "scitani_chybi": [[1900, "Upper Hill"], [1910, "Upper Hill"]]}]
+    after = {"queue": [{"id": "I1", "gid": "I1", "name": "Anna", "zaznamy": 0, "zapisy": [], "fs": "FS-1",
+                        "kroky": [[3, "census"]], "scitani_chybi": [[1910, "Upper Hill"]],
+                        "census_searched": [[1900, "Upper Hill", "L1"]], "census_not_online": []}]}
+    result = diff_coverage(before, after)
+    assert "Anna: sčítání 1900" in result["splnene_kroky"]
+    assert diff_coverage({"queue": after["queue"]}, before)["nove_fs"] == []
+
+
+# ---- end to end: log add with a census, then coverage ----
+
+SEARCHED = [{"id": "I2", "role": "searched", "how": "id"}]
+
+
+def _jan(root, db_path):
+    con = connect_db(db_path, read_only=False)
+    try:
+        con.execute("UPDATE person_computed SET birth_year=1890 WHERE person_id='I2'")
+        return next(r for r in build_coverage(con, root=root, snapshots="missing-*")["queue"]
+                    if r["person_id"] == "I2")
+    finally:
+        con.close()
+
+
+def _add_places(root, db_path, **extra):
+    store = CanonicalStore(root)
+    places = read_json(store.places_path(), {})
+    places["pl_lhota"].update(extra)
+    places["pl_brook"] = {"name": "Lower Brook", "country": "CZ"}
+    write_json_atomic(store.places_path(), places)
+    sync_db(root, db_path=db_path)
+
+
+def test_logged_census_search_marks_year_searched(tmp_path):
+    root, db_path = _seed_family(tmp_path)
+    writer.append_search_log(root, {"id": "log_c1900", "text": "census", "persons": SEARCHED,
+                                    "outcome": "not_found", "census": {"year": 1900, "place_id": "pl_lhota"}},
+                             db_path=db_path)
+    row = _jan(root, db_path)
+    assert [y for y, _, log in row["census_searched"] if log == "log_c1900"] == [1900]
+    years = [y for y, _ in row["scitani_chybi"]]
+    assert 1900 not in years and 1890 in years
+
+
+def test_limited_census_search_still_counts_as_missing(tmp_path):
+    root, db_path = _seed_family(tmp_path)
+    writer.append_search_log(root, {"id": "log_l", "text": "census", "persons": SEARCHED,
+                                    "outcome": "limited", "census": {"year": 1900, "place_id": "pl_lhota"}},
+                             db_path=db_path)
+    row = _jan(root, db_path)
+    assert row["census_searched"] == [] and 1900 in [y for y, _ in row["scitani_chybi"]]
+
+
+def test_census_year_and_place_come_from_the_volume(tmp_path):
+    root, db_path = _seed_family(tmp_path)
+    store = CanonicalStore(root)
+    volumes = read_json(store.volumes_path(), {})
+    volumes["v_census"] = {"archive": "Example Archive", "title": "Census 1890 Horní Lhota", "kind": "census",
+                           "year": 1890, "place_id": "pl_lhota"}
+    write_json_atomic(store.volumes_path(), volumes)
+    writer.append_search_log(root, {"id": "log_v", "text": "census", "persons": SEARCHED, "volume_id": "v_census",
+                                    "outcome": "not_found"}, db_path=db_path)
+    row = _jan(root, db_path)
+    assert [(y, log) for y, _, log in row["census_searched"]] == [(1890, "log_v")]
+
+
+def test_census_place_text_resolves_to_place_id_on_write(tmp_path):
+    root, db_path = _seed_family(tmp_path)
+    _add_places(root, db_path, aliases=["Oberdorf"])
+    writer.append_search_log(root, {"id": "log_t", "text": "census", "persons": SEARCHED, "outcome": "not_found",
+                                    "census": {"year": 1900, "place": "Oberdorf čp. 3"}}, db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        census = json.loads(con.execute("SELECT census_json FROM search_log WHERE id='log_t'").fetchone()[0])
+    finally:
+        con.close()
+    assert census == {"year": 1900, "place": "Oberdorf čp. 3", "place_id": "pl_lhota"}
+
+
+@pytest.mark.parametrize("census, message", [
+    ({"place_id": "pl_lhota"}, "census year"),
+    ({"year": "1900"}, "census year"),
+    ({"year": 1900, "place_id": "pl_nowhere"}, "unknown census place_id"),
+    ({"year": 1900, "where": "x"}, "unknown census field"),
+    ("1900", "census must be an object"),
+])
+def test_bad_census_is_rejected(tmp_path, census, message):
+    root, db_path = _seed_family(tmp_path)
+    with pytest.raises(ValueError, match=message):
+        writer.append_search_log(root, {"text": "census", "persons": SEARCHED, "outcome": "not_found",
+                                        "census": census}, db_path=db_path)
+
+
+def test_coverage_place_aliases_are_folded(tmp_path):
+    root, db_path = _seed_family(tmp_path)
+    _add_places(root, db_path, aliases=["Oberdorf"], census_not_online=[1890])
+    folder = tmp_path / "data" / "research"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "coverage-legacy-vitals.json").write_text(
+        json.dumps({"I2": {"birth": ["1890", "Oberdorf čp. 7"]}}), encoding="utf-8")
+    con = connect_db(db_path, read_only=False)
+    try:
+        con.execute("UPDATE person_computed SET birth_year=1890, birth_place_id=NULL WHERE person_id='I2'")
+        row = next(r for r in build_coverage(con, root=root, snapshots="missing-*")["queue"]
+                   if r["person_id"] == "I2")
+    finally:
+        con.close()
+    assert [1900, "Horní Lhota (rodiště)"] in [list(x) for x in row["scitani_chybi"]]
+    assert [list(x) for x in row["census_not_online"]] == [[1890, "Horní Lhota (rodiště)"]]
+
+
+def test_help_documents_census_format(capsys):
+    from engine.__main__ import main
+    for argv in (["coverage", "--help"], ["log", "add", "--help"]):
+        with pytest.raises(SystemExit):
+            main(argv)
+    out = capsys.readouterr().out
+    assert "census_searched" in out and "census_not_online" in out
+    assert '"census": {"year": 1900' in out
+
+
+def test_cli_place_filter_matches_alias(tmp_path, capsys):
+    from engine.__main__ import main
+    root, db_path = _seed_family(tmp_path)
+    store = CanonicalStore(root)
+    events_path = os.path.join(store.data_dir, "events", "by-volume", "v1.json")
+    events = read_json(events_path, {})
+    events["ev_jan_b"]["date"] = parse_date("1895-09-07")
+    write_json_atomic(events_path, events)
+    folder = tmp_path / "data" / "research"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "coverage-legacy-vitals.json").write_text(
+        json.dumps({"I2": {"birth": ["1895", "Horní Lhota 7"]}}), encoding="utf-8")
+    _add_places(root, db_path, aliases=["Oberdorf"])
+    args = ["--root", root, "--db", db_path, "coverage", "--json", "--snapshots", "missing-*"]
+    assert main(args + ["--place", "Horní Lhota"]) == 0
+    canonical = [r["person_id"] for r in json.loads(capsys.readouterr().out)["queue"]]
+    assert "I2" in canonical
+    assert main(args + ["--place", "Oberdorf"]) == 0
+    assert [r["person_id"] for r in json.loads(capsys.readouterr().out)["queue"]] == canonical
+
+
+def test_household_sheet_keeps_its_house_number_under_the_catalogue_name():
+    records = [{"klic": "x_scitani_1900_1", "nazev": "Census 1900: Oberberg čp. 13", "druh": "S"}]
+    people = {"I1": person(by=1895, parents=["I2"]),
+              "I2": person(name="Jan", gid="I2", by=1860, records=["x_scitani_1900_1"])}
+    row = next(r for r in stav(people, records, SNAPSHOT, {}, places=catalogue()) if r["id"] == "I1")
+    assert [1900, "Upper Hill čp. 13 (domácnost Jan)"] in [list(x) for x in row["scitani_chybi"]]

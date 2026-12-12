@@ -19,7 +19,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.11"
+SCHEMA_VERSION = "1.3.12"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -314,6 +314,7 @@ CREATE TABLE IF NOT EXISTS search_log (
     same_attempt TEXT,
     persons_json TEXT NOT NULL DEFAULT '[]',
     matches_complete INTEGER NOT NULL DEFAULT 0,
+    census_json TEXT NOT NULL DEFAULT '{}',
     source_file TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_slog_vol ON search_log(volume_id);
@@ -846,8 +847,8 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
             con.execute(
                 """INSERT OR REPLACE INTO search_log(
                     id, log_date, volume_id, scans, result, person_ids_json, record_ids_json, text,
-                    outcome, same_attempt, persons_json, matches_complete, source_file
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    outcome, same_attempt, persons_json, matches_complete, census_json, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     lid, row.get("date") or "", row.get("volume_id"),
                     row.get("scans") or "", row.get("result") or "",
@@ -855,7 +856,8 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                     json.dumps(row.get("record_ids") or [], ensure_ascii=False),
                     text, row.get("outcome") or "", row.get("same_attempt"),
                     json.dumps(row.get("persons") or [], ensure_ascii=False),
-                    int(bool(row.get("matches_complete"))), rel_path,
+                    int(bool(row.get("matches_complete"))),
+                    json.dumps(row.get("census") or {}, ensure_ascii=False), rel_path,
                 ),
             )
             con.execute(

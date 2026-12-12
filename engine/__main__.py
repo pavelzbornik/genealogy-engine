@@ -9,7 +9,8 @@ import sys
 from typing import List, Optional
 
 from .core.calendars import parse_date
-from .core.coverage import build_coverage, diff_coverage, filter_coverage_queue, format_coverage_markdown
+from .core.coverage import (PlaceCatalogue, build_coverage, diff_coverage, filter_coverage_queue,
+                            format_coverage_markdown)
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
                          correct_person_event, import_recorded, link_person_record, remove_event_evidence,
@@ -174,7 +175,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
             '  {"date": "YYYY-MM-DD", "title": "...", "text": "...",\n'
             '   "coverage": [{"repository": "...", "collection": "...", "ref": "...", "years": "1850-1890",\n'
             '                 "checked": "catalog|index|register", "access": "script|browser|on_request|blocked", "url": "..."}]}\n'
-            "Use --outcome limited when only part of the source was checked; not_found requires index or register coverage."
+            "Use --outcome limited when only part of the source was checked; not_found requires index or register coverage.\n"
+            "\n"
+            "A census attempt adds a census object, with the census volume when there is one:\n"
+            '  {"text": "...", "volume_id": "<volume>", "census": {"year": 1900, "place_id": "<place>", "place": "..."}}\n'
+            "year is required unless volume_id names a volume with \"kind\": \"census\" and \"year\" (its \"place_id\"\n"
+            "fills in the place too). A place text that matches the place catalogue gets its place_id on write.\n"
+            "With --person <ID>:searched and --outcome not_found or found_elsewhere, `coverage` lists that year under\n"
+            "census_searched for the person instead of scitani_chybi; limited stays missing."
         ),
     )
     p_log_add.add_argument("entry", help="Path to JSON log entry file")
@@ -454,14 +462,24 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_imp_ged.add_argument("--merge", action="store_true", help="Do not clear existing persons/relationships first")
 
     # coverage (pokryti)
-    p_cov = sub.add_parser("coverage", help="Prioritized research worklist over connected family")
+    p_cov = sub.add_parser(
+        "coverage", help="Prioritized research worklist over connected family",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Census years per person: scitani_ctena (read), census_searched ([year, place, log_id], logged with\n"
+            "outcome not_found or found_elsewhere, see `log add --help`), census_not_online ([year, place], the\n"
+            "place has \"census_not_online\": true or a list of years, or a census volume for it has\n"
+            "\"online\": false), and scitani_chybi ([year, place], still missing). Only scitani_chybi counts toward\n"
+            "step 3. Places are shown under their place catalogue name; --place also matches any alias."
+        ),
+    )
     p_cov.add_argument("-n", "--limit", type=int, default=30, help="Max queue rows to return")
     p_cov.add_argument("--out", default=None, help="Write full JSON snapshot to file")
     p_cov.add_argument("--json", action="store_true", help="Print the complete JSON snapshot")
     p_cov.add_argument("--markdown", "--md", dest="markdown", action="store_true", help="Render filtered worklist as Markdown")
     p_cov.add_argument("--surname", "--prijmeni", dest="surname", default=None, help="Filter by surname substring")
     p_cov.add_argument("--step", "--krok", dest="step", type=int, choices=(1, 2, 3, 4, 5), default=None, help="Filter by step number (1..5)")
-    p_cov.add_argument("--place", "--obec", dest="place", default=None, help="Filter by place substring")
+    p_cov.add_argument("--place", "--obec", dest="place", default=None, help="Filter by place substring; a catalogue place matches under any of its names")
     p_cov.add_argument("--diff", dest="diff_snapshot", default=None, help="Compare against a previous JSON snapshot (alias for `rozdil <file>`)")
     p_cov.add_argument("--snapshots", default=None, help="Glob for FamilySearch snapshots (relative to workspace root)")
     p_cov.add_argument("operation", nargs="?", choices=["rozdil"], help="Compare against a previous snapshot")
@@ -1411,6 +1429,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             run_reasoner(con, write_results=True, only_main_component=True)
             full_cov = build_coverage(con, limit=None, root=root, snapshots=args.snapshots,
                                       legacy_before=base_cov if isinstance(base_cov, list) else None)
+            catalogue = PlaceCatalogue.from_db(con)
         finally:
             con.close()
         if args.out:
@@ -1421,7 +1440,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(diff_coverage(base_cov, full_cov), ensure_ascii=False, indent=2))
         else:
             filtered = filter_coverage_queue(
-                full_cov["queue"], surname=args.surname, step=args.step, place=args.place
+                full_cov["queue"], surname=args.surname, step=args.step, place=args.place, places=catalogue
             )
             shown = dict(full_cov)
             shown["queue_total"] = len(filtered)

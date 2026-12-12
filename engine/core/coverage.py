@@ -37,6 +37,105 @@ def _obec(misto):
     return re.sub(r"\s+(?:čp|č|No)\.?$", "", m.group(1).strip()) if m else ""
 
 
+class PlaceCatalogue:
+    """Map raw place text to a place of the workspace catalogue (data/places.json, `places` table).
+
+    A text resolves when, after house numbers and anything after a comma are dropped, it or one part of a
+    "Name/ OtherName" spelling equals the folded name, an alias or a historical name of exactly one place, or
+    fully matches exactly one place's `declension_re`. Anything else stays unresolved.
+    """
+
+    def __init__(self, rows):
+        self._names: Dict[str, str] = {}
+        self._folded: Dict[str, Set[str]] = defaultdict(set)
+        self._patterns: List[tuple] = []
+        self._not_online: Dict[str, Any] = {}
+        exact: Dict[str, Set[str]] = defaultdict(set)
+        for row in rows:
+            pid = row["id"]
+            self._names[pid] = row.get("name") or pid
+            names = [row.get("name") or pid] + list(row.get("aliases") or [])
+            for hist in row.get("historical_names") or []:
+                names.append(hist.get("name") if isinstance(hist, dict) else hist)
+            for name in names:
+                key = _fold(str(name or "")).strip()
+                if key:
+                    exact[key].add(pid)
+                    self._folded[pid].add(key)
+            if row.get("declension_re"):
+                try:
+                    self._patterns.append((pid, re.compile(row["declension_re"], re.I)))
+                except re.error:
+                    pass
+            if row.get("census_not_online"):
+                self._not_online[pid] = row["census_not_online"]
+        self._exact = {key: next(iter(ids)) for key, ids in exact.items() if len(ids) == 1}
+
+    @classmethod
+    def from_db(cls, con):
+        rows = []
+        for r in con.execute("SELECT id, name, aliases_json, historical_names_json, extra_json FROM places"):
+            extra = json.loads(r["extra_json"] or "{}")
+            rows.append(dict(id=r["id"], name=r["name"], aliases=json.loads(r["aliases_json"] or "[]"),
+                             historical_names=json.loads(r["historical_names_json"] or "[]"),
+                             declension_re=extra.get("declension_re") or extra.get("re"),
+                             census_not_online=extra.get("census_not_online")))
+        catalogue = cls(rows)
+        for r in con.execute("SELECT extra_json FROM volumes"):
+            vol = json.loads(r["extra_json"] or "{}")
+            if vol.get("kind") == "census" and vol.get("online") is False and vol.get("place_id") \
+                    and isinstance(vol.get("year"), int):
+                catalogue.mark_not_online(vol["place_id"], vol["year"])
+        return catalogue
+
+    def mark_not_online(self, pid, year):
+        current = self._not_online.get(pid)
+        if current is not True:
+            self._not_online[pid] = sorted(set(current or []) | {year})
+
+    def resolve(self, text):
+        base = _obec(text)
+        if not base:
+            return None
+        parts = [base] + ([s.strip() for s in base.split("/")] if "/" in base else [])
+        for part in parts:
+            pid = self._exact.get(_fold(part).strip())
+            if pid:
+                return pid
+        for part in parts:
+            ids = {pid for pid, pat in self._patterns for cand in (part, _fold(part)) if cand and pat.fullmatch(cand)}
+            if len(ids) == 1:
+                return ids.pop()
+        return None
+
+    def name(self, pid):
+        return self._names.get(pid, pid)
+
+    def has(self, pid):
+        return pid in self._names
+
+    def not_online(self, pid, year):
+        marker = self._not_online.get(pid)
+        return marker is True or (isinstance(marker, list) and year in marker)
+
+    def query_names(self, query):
+        """Folded names to look for when filtering by `query`: the query itself plus every name of its place."""
+        pid = self.resolve(query)
+        return {_fold(query)} | (self._folded[pid] if pid else set())
+
+
+def _canon(text, places):
+    """Place text with its leading place name replaced by the catalogue name, and the place ID (or None)."""
+    if not places or not text:
+        return text, None
+    pid = places.resolve(text)
+    if not pid:
+        return text, None
+    # _obec(text) is a prefix of the first name-like run; whatever follows it (" čp. 13") stays.
+    start = re.match(r"^\s*", text).end()
+    return places.name(pid) + text[start + len(_obec(text)):].rstrip(), pid
+
+
 def _arch(klic, nazvy):
     """Popis archu sčítání z názvu zápisu („Sčítání 1900: Křepice čp. 13“ → „Křepice čp. 13“)."""
     return (nazvy.get(klic, "").split(":", 1)[-1].strip()) or klic
@@ -69,9 +168,31 @@ def load_parishes(root):
     return {village: {("parish" if k == "fara" else k): v for k, v in rec.items()} for village, rec in data.items()}
 
 
-def stav(people, zaznamy, snapshot, fary, census_years_override=None):
-    """Řádek na zemřelou osobu Velké rodiny se stavem a kroky, seřazeno: předci, pokrevní, přiženění (podle vzdálenosti)."""
+def _same_place(search, pid, text):
+    """Whether a logged census search covers the place coverage suggests for that year (unknown on either side
+    counts as the same place)."""
+    if not text or not (search.get("place_id") or search.get("place")):
+        return True
+    if search.get("place_id") and pid:
+        return search["place_id"] == pid
+    return _fold(_obec(search.get("place") or "")) == _fold(_obec(text))
+
+
+def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=None, searches=None):
+    """Řádek na zemřelou osobu Velké rodiny se stavem a kroky, seřazeno: předci, pokrevní, přiženění (podle vzdálenosti).
+
+    `places` (a PlaceCatalogue) turns place text into catalogue names. `searches` maps a person ID to logged census
+    searches without a result ({year, place_id, place, log_id}); such a year goes to `census_searched` instead of
+    `scitani_chybi`, and a year whose place has no census online goes to `census_not_online`.
+    """
     census_list = tuple(census_years_override) if census_years_override is not None else SCITANI
+    searches = searches or {}
+
+    def place_of(text):
+        base = _obec(text)
+        pid = places.resolve(base) if places and base else None
+        return (places.name(pid) if pid else base), pid
+
     nazvy = {z["klic"]: z.get("nazev", "") for z in zaznamy}
     scitani = {z["klic"]: int(KLIC_SCITANI.search(z["klic"]).group(1)) for z in zaznamy
                if z.get("druh") == "S" and KLIC_SCITANI.search(z["klic"])}
@@ -98,11 +219,11 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None):
                 if zapnuto and p["fs"] not in snapshot.get(klic, {})]
             if necteno:
                 kroky.append((2, "přečíst na FS: " + ", ".join(necteno) + " (sloučené snapshoty je nemají)"))
-        chybi = []
+        chybi, searched_census, offline = [], [], []
         for y in census_list if by else ():
             if not (by <= y and (dy or by + 90) >= y) or y in ctene.get(i, {}):
                 continue
-            kde = ""
+            kde, place_text, pid = "", "", None
             # manžel jen po sňatku (bez data sňatku od 25 let), rodiče jen do sňatku
             manzele = [s["id"] for s in p.get("spouses", [])
                        if (_rok(s.get("marr")) or 0) and _rok(s["marr"]) <= y or not _rok(s.get("marr")) and y - by >= 25]
@@ -110,20 +231,32 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None):
             domacnost = manzele + ([] if vdana else p.get("parents", []))
             for j in domacnost:
                 if y in ctene.get(j, {}):
-                    kde = f"{_arch(ctene[j][y], nazvy)} (domácnost {people[j]['name']})"
+                    place_text, pid = _canon(_arch(ctene[j][y], nazvy), places)
+                    kde = f"{place_text} (domácnost {people[j]['name']})"
                     break
             if not kde:                                  # dítě narozené kolem roku sčítání ukazuje, kde rodina žila
                 for c in sorted(p.get("children", []), key=lambda c: abs((people.get(c, {}).get("by") or 0) - y)):
                     d = people.get(c, {})
                     if d.get("by") and y - 3 <= d["by"] <= y + 1 and _obec((d.get("birth") or ["", ""])[1]):
-                        kde = f"{_obec(d['birth'][1])} (rodiště dítěte {d['name']})"
+                        place_text, pid = place_of(d["birth"][1])
+                        kde = f"{place_text} (rodiště dítěte {d['name']})"
                         break
             if not kde and _obec(p.get("resi", ["", ""])[1]) and abs((_rok(p["resi"][0]) or -99) - y) <= 10:
-                kde = f"{_obec(p['resi'][1])} (bydliště)"
+                place_text, pid = place_of(p["resi"][1])
+                kde = f"{place_text} (bydliště)"
             if not kde and _obec(p.get("birth", ["", ""])[1]) and y - by <= 10:
-                kde = f"{_obec(p['birth'][1])} (rodiště)"
+                place_text, pid = place_of(p["birth"][1])
+                kde = f"{place_text} (rodiště)"
             if not kde and dy and _obec(p.get("death", ["", ""])[1]) and dy - y <= 10:
-                kde = f"{_obec(p['death'][1])} (místo úmrtí)"
+                place_text, pid = place_of(p["death"][1])
+                kde = f"{place_text} (místo úmrtí)"
+            if pid and places and places.not_online(pid, y):
+                offline.append((y, kde))
+                continue
+            hit = next((s for s in searches.get(i, ()) if s.get("year") == y and _same_place(s, pid, place_text)), None)
+            if hit:
+                searched_census.append((y, kde or hit.get("place") or "obec neznámá", hit.get("log_id")))
+                continue
             chybi.append((y, kde or "obec neznámá"))
         znama = [(y, kde) for y, kde in chybi if kde != "obec neznámá"]
         if znama:
@@ -138,6 +271,7 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None):
         rows.append(dict(id=i, gid=p.get("gid") or i, name=p["name"], by=by, k=p.get("k"), blood=bool(p.get("blood")),
                          fs=p.get("fs"), zaznamy=len(p.get("records", [])), zapisy=list(p.get("records", [])),
                          scitani_ctena=sorted(ctene.get(i, {})), scitani_chybi=chybi,
+                         census_searched=searched_census, census_not_online=offline,
                          kroky=kroky, krok=kroky[0][0], popis=kroky[0][1],
                          _poradi=(skupina, p.get("k") or 0, dist.get(i, 99), by or 9999, p["name"])))
         if p.get("historie_badani"):
@@ -309,10 +443,14 @@ def filter_coverage_queue(
     surname: Optional[str] = None,
     step: Optional[int] = None,
     place: Optional[str] = None,
+    places: Optional[PlaceCatalogue] = None,
 ) -> List[Dict[str, Any]]:
-    """Filter coverage queue rows by surname, step number (1..5), and/or place substring."""
+    """Filter coverage queue rows by surname, step number (1..5), and/or place substring.
+
+    With a place catalogue, a place that resolves also matches rows naming it under any of its catalogue names.
+    """
     s_fold = _fold(surname) if surname else ""
-    p_fold = _fold(place) if place else ""
+    p_names = (places.query_names(place) if places else {_fold(place)}) if place else set()
     out: List[Dict[str, Any]] = []
     for row in items:
         if step is not None:
@@ -321,18 +459,34 @@ def filter_coverage_queue(
                 continue
         if s_fold and s_fold not in _fold(row.get("name") or row.get("full_name") or ""):
             continue
-        if p_fold:
+        if p_names:
             hay = _fold(
                 " ".join(
                     [row.get("popis") or ""]
                     + [txt for _, txt in (row.get("kroky") or [])]
-                    + [pl for _, pl in (row.get("scitani_chybi") or [])]
+                    + [entry[1] for key in ("scitani_chybi", "census_searched", "census_not_online")
+                       for entry in (row.get(key) or [])]
                 )
             )
-            if p_fold not in hay:
+            if not any(name in hay for name in p_names):
                 continue
         out.append(row)
     return out
+
+
+def _census_cell(row):
+    """Census years still missing, searched without a result (with the log ID) and not online, for one row."""
+    parts = []
+    missing = [str(e[0]) for e in row.get("scitani_chybi") or []]
+    if missing:
+        parts.append("missing " + ", ".join(missing))
+    searched = [f"{e[0]} ({e[2]})" for e in row.get("census_searched") or []]
+    if searched:
+        parts.append("searched " + ", ".join(searched))
+    offline = [str(e[0]) for e in row.get("census_not_online") or []]
+    if offline:
+        parts.append("not online " + ", ".join(offline))
+    return "; ".join(parts).replace("|", "\\|")
 
 
 def format_coverage_markdown(cov: Dict[str, Any], limit: Optional[int] = 30) -> str:
@@ -345,8 +499,8 @@ def format_coverage_markdown(cov: Dict[str, Any], limit: Optional[int] = 30) -> 
         "Počty podle prvního kroku: "
         + ", ".join(f"krok {k}: **{by_step.get(str(k), 0)}**" for k in (1, 2, 3, 4, 5)),
         "",
-        "| # | Osoba | Rok | Krok | Další krok |",
-        "|---:|---|---:|---:|---|",
+        "| # | Osoba | Rok | Krok | Další krok | Census |",
+        "|---:|---|---:|---:|---|---|",
     ]
     rows = cov.get("queue") or []
     shown = rows[:limit] if limit else rows
@@ -355,7 +509,7 @@ def format_coverage_markdown(cov: Dict[str, Any], limit: Optional[int] = 30) -> 
         yr = r.get("by") or r.get("birth_year") or ""
         krok = r.get("krok") or ""
         desc = (r.get("popis") or r.get("next_step") or "").replace("|", "\\|")
-        lines.append(f"| {idx} | {nm} | {yr} | {krok} | {desc} |")
+        lines.append(f"| {idx} | {nm} | {yr} | {krok} | {desc} | {_census_cell(r)} |")
     if limit and len(rows) > limit:
         lines.append("")
         lines.append(f"*Zobrazeno {limit} z {len(rows)} položek.*")
@@ -510,7 +664,76 @@ def coverage_rows(con, root=None, snapshots=None, legacy_before=None):
                 census_override = FR_CENSUS_YEARS
         except Exception:
             pass
-    return stav(people, records, snapshot, fary, census_years_override=census_override)
+    catalogue = PlaceCatalogue.from_db(con)
+    return stav(people, records, snapshot, fary, census_years_override=census_override,
+                places=catalogue, searches=census_searches(con, catalogue))
+
+
+# A census search counts as done only when nothing was found there; `limited` (partly checked) stays missing.
+CENSUS_NO_RESULT = ("not_found", "found_elsewhere")
+
+
+def census_of(census, volume, places=None):
+    """Census year, place ID and place text of a log entry: its `census` object first, then its census volume
+    (a volume with `kind: "census"`, `year` and `place_id`). Returns None when no year is known."""
+    census = census if isinstance(census, dict) else {}
+    volume = volume if isinstance(volume, dict) and volume.get("kind") == "census" else {}
+    year = census.get("year") if "year" in census else volume.get("year")
+    if not isinstance(year, int) or isinstance(year, bool):
+        return None
+    place = census.get("place") or ""
+    place_id = census.get("place_id") or (places.resolve(place) if places and place else None)
+    if not place_id and not place:
+        place_id = volume.get("place_id")
+    if place_id and not place and places:
+        place = places.name(place_id)
+    return {"year": year, "place_id": place_id, "place": place}
+
+
+CENSUS_FIELDS = ("year", "place_id", "place")
+
+
+def check_census(con, entry):
+    """Validate a log entry's `census` object and return it with `place_id` filled in when its place text
+    resolves through the place catalogue. Raises ValueError."""
+    census = entry.get("census")
+    if not isinstance(census, dict):
+        raise ValueError('census must be an object: {"year": 1900, "place_id": "...", "place": "..."}')
+    unknown = set(census) - set(CENSUS_FIELDS)
+    if unknown:
+        raise ValueError("unknown census field: " + ", ".join(sorted(unknown))
+                         + " (use " + ", ".join(CENSUS_FIELDS) + ")")
+    volume = None
+    if entry.get("volume_id"):
+        row = con.execute("SELECT extra_json FROM volumes WHERE id=?", (entry["volume_id"],)).fetchone()
+        volume = json.loads(row["extra_json"] or "{}") if row else None
+    places = PlaceCatalogue.from_db(con)
+    if census.get("place_id") and not places.has(census["place_id"]):
+        raise ValueError("unknown census place_id: " + str(census["place_id"]))
+    if not census_of(census, volume, places):
+        raise ValueError("census needs a census year as a whole number, in census.year or on a census volume "
+                         '(volume_id of a volume with "kind": "census" and "year")')
+    census = dict(census)
+    if census.get("place") and not census.get("place_id"):
+        pid = places.resolve(census["place"])
+        if pid:
+            census["place_id"] = pid
+    return census
+
+
+def census_searches(con, places=None):
+    """Person ID -> census searches without a result ({year, place_id, place, log_id}) from the search log."""
+    volumes = {r["id"]: json.loads(r["extra_json"] or "{}") for r in con.execute("SELECT id, extra_json FROM volumes")}
+    result = defaultdict(list)
+    ph = ",".join("?" for _ in CENSUS_NO_RESULT)
+    for r in con.execute(f"""SELECT l.id, l.volume_id, l.census_json, p.person_id
+                             FROM search_log l JOIN search_log_persons p ON p.log_id=l.id
+                             WHERE p.role='searched' AND l.outcome IN ({ph})
+                             ORDER BY l.log_date, l.id""", CENSUS_NO_RESULT):
+        census = census_of(json.loads(r["census_json"] or "{}"), volumes.get(r["volume_id"]), places)
+        if census:
+            result[r["person_id"]].append(dict(census, log_id=r["id"]))
+    return dict(result)
 
 
 def coverage_history(con):

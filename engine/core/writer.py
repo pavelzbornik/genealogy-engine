@@ -1134,6 +1134,9 @@ def append_search_log(root: str, entry: Dict[str, Any], db_path: Optional[str] =
             if outcome and outcome not in OUTCOMES:
                 raise ValueError('unknown research outcome')
             validate_coverage(row)
+            if 'census' in row:
+                from .coverage import check_census
+                row['census'] = check_census(con, row)
             for person in persons:
                 if person.get('role') not in ('searched', 'mentioned') or person.get('how') not in ('id', 'name'):
                     raise ValueError(f"person {person.get('id')!r} has role {person.get('role')!r} and how "
