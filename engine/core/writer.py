@@ -21,6 +21,7 @@ from .calendars import fold_ascii, parse_date, to_ordinal_date
 from .db import connect_db, default_db_path, sync_db
 from .ontology import Ontology, load_ontology
 from .reasoner import run_reasoner
+from .stale_copies import record_person_ids, stale_copy_warnings
 from .history import OUTCOMES, validate_coverage
 from .storage import (
     CanonicalStore,
@@ -867,7 +868,10 @@ def apply_record_bundle(
         # A new extraction is no longer the one checked by hand, so a re-apply drops the verified mark and says so.
         # Relocation keeps the record unchanged, so it keeps the mark.
         # The mark never comes from the bundle: only record verify sets it.
-        was_verified = (read_json(store.record_shard_path(vol_id), {}).get(rec_id) or {}).get("extraction_verified")
+        old_rec = read_json(store.record_shard_path(vol_id), {}).get(rec_id)
+        was_verified = (old_rec or {}).get("extraction_verified")
+        old_text = _record_text(old_rec) if old_rec else None
+        new_text = _record_text(rec)
         rec.pop("extraction_verified", None)
         verified_cleared = bool(was_verified and not relocate_events)
         if was_verified and relocate_events:
@@ -979,6 +983,8 @@ def apply_record_bundle(
             proj = store.load_project()
             ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
             run_reasoner(con, ont=ont, write_results=True)
+            stale_warnings = (stale_copy_warnings(con, rec_id, record_person_ids(con, rec_id), old_text, new_text)
+                              if old_text is not None and old_text != new_text else [])
             # Collect affected URLs
             touched_pids: Set[str] = {np["id"] for np in (bundle.get("new_persons") or [])}
             for ev in bundle.get("events") or []:
@@ -1009,6 +1015,7 @@ def apply_record_bundle(
         warnings += [f"Replaced existing event {r['id']}{' in ' + r['file'] if r.get('file') else ''}; changed: {', '.join(r['changed'])}. Check that the bundle "
                     "kept what the stored event had (to change one event, use person correct-event or "
                     "person add-participant)." for r in replaced]
+        warnings += stale_warnings
         return {
             "record_id": rec_id,
             "written_files": sorted(written_files),

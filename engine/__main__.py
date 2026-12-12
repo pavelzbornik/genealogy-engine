@@ -943,6 +943,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
+        for warning in res.get("warnings") or []:
+            print("warning: " + warning, file=sys.stderr)
         return 0
 
     if args.cmd == "record" and args.rec_cmd == "cause":

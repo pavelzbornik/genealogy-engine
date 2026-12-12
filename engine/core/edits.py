@@ -6,7 +6,7 @@ import re
 import subprocess
 
 from .calendars import fold_ascii
-from .db import sync_db
+from .db import connect_db, default_db_path, sync_db
 from .layout import media_heads
 from .ontology import load_ontology
 from .writer import _normalize_date_field, _normalize_person_names, _principal_birth_years, person_slug, slug_error
@@ -999,6 +999,17 @@ def set_verified(root, record_id, clear=False, db_path=None):
     raise ValueError("Unknown record: " + record_id)
 
 
+def _reading_stale_warnings(root, db_path, record_id):
+    """Unlinked events of the record's people that still hold an uncertain reading "(?)"."""
+    from .stale_copies import record_person_ids, stale_copy_warnings
+
+    con = connect_db(db_path or default_db_path(root), read_only=True)
+    try:
+        return stale_copy_warnings(con, record_id, record_person_ids(con, record_id))
+    finally:
+        con.close()
+
+
 def set_reading_status(
     root,
     record_id,
@@ -1065,6 +1076,7 @@ def set_reading_status(
             }
             append_jsonl(store.log_month_path(row["date"][:7]), row)
             result = _sync_result(root, db_path)
+            warnings = [] if clear or "sync_error" in result else _reading_stale_warnings(root, db_path, record_id)
             return dict(
                 {
                     "id": record_id,
@@ -1073,6 +1085,7 @@ def set_reading_status(
                     "reading_note": rec.get("reading_note") or "",
                     "read_by": rec.get("read_by") or "",
                     "log_id": row["id"],
+                    "warnings": warnings,
                 },
                 **result,
             )
