@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profile gaps mock</title>
+<style>
+:root{--bg:#fbf8f2;--paper:#fff;--ink:#2b2620;--muted:#6e6153;--line:#e4ddd1;--accent:#8a5a2b;--accent-soft:#f3e6d4;--unk:#8a8278;--radius:10px;--serif:Georgia,"Times New Roman",serif;--sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans)}
+header{background:#3a2f25;color:#fff;padding:1rem 16px;font-family:var(--serif);font-size:1.2rem;border-top:4px solid #e09a3a}
+main{max-width:860px;margin:0 auto;padding:1rem 16px 2rem}
+h1{font-family:var(--serif);font-weight:400;font-size:2rem;margin:.4rem 0 .6rem}
+h2{font-family:var(--serif);font-weight:400;font-size:1.35rem;border-bottom:1px solid var(--line);padding-bottom:.3rem;margin:1.6rem 0 .8rem}
+a{color:var(--accent)}
+.crumbs{font-size:.88rem;color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;gap:.4rem}
+.chip{background:var(--accent-soft);color:#5a4632;border-radius:999px;align-items:center;gap:.35rem;padding:.15rem .6rem;font-size:.82rem;text-decoration:none;display:inline-flex}
+.st-doc{background:#e3f1e5;color:#3f7d4a}
+.st-unk{color:var(--unk);background:#eeeae3}
+.st-soft{color:#8c5a00;background:#fff3d6}
+.muted{color:var(--muted)}.small{font-size:.88rem}
+.gaps{background:var(--paper);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:var(--radius);margin:1rem 0;padding:.8rem 1rem}
+.gaps h2{margin:0 0 .5rem;font-size:1.1rem}
+.gaps ul{list-style:none;margin:0;padding:0;display:grid;gap:.55rem}
+.gaps li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.6rem;align-items:baseline}
+.gaps li .chip{justify-content:center;min-width:6.2rem}
+.gaps .gap-more{margin:.7rem 0 0}
+.mock-label{font:600 .78rem var(--sans);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:2.5rem 0 .3rem}
+.timeline{color:var(--muted)}
+</style></head>
+<body><header>Example Family Tree</header><main>
+<div class="crumbs">You → Mary * 1880 → Joseph 1830–1901 → Johann 1806–1859 → Johann Example</div>
+<h1>Johann Example</h1>
+<div class="chips"><span class="chip">† 1848</span><span class="chip">ancestor, 8th generation</span><span class="chip st-doc">documented</span><span class="chip">Gardener</span></div>
+<section class="gaps" aria-labelledby="gaps-h"><h2 id="gaps-h">What we're missing</h2><ul>
+<li><span class="chip st-unk">missing</span><div><b>Birth or baptism record</b><div class="small muted">Search baptisms from 1736 to 1791 (window inferred from the tree).</div></div></li>
+<li><span class="chip st-unk">missing</span><div><b>Father and mother</b><div class="small muted">Neither parent is in the tree yet.</div></div></li>
+<li><span class="chip st-soft">doesn't match</span><div><b>Stated ages disagree</b><div class="small muted">Marriage 21 Feb 1803: age 23, born about 1780. Death 27 Nov 1848: age 80, born about 1768. Both fall inside 1736–1791 but differ by 12 years.</div></div></li>
+</ul><p class="gap-more small"><a href="#">Everything we're looking for →</a></p></section>
+<h2>Events and biography</h2>
+<p class="timeline small">(existing profile content continues unchanged)</p>
+<div class="mock-label">Mock: other states (other people)</div>
+<section class="gaps"><h2>What we're missing</h2><ul>
+<li><span class="chip st-unk">missing</span><div><b>Marriage record</b><div class="small muted">Has a husband and 4 children, but no documented marriage. Oldest child born 1832.</div></div></li>
+<li><span class="chip st-unk">missing</span><div><b>Death or burial record</b><div class="small muted">Last seen in 1856.</div></div></li>
+<li><span class="chip st-unk">missing</span><div><b>Mother</b><div class="small muted">The father is in the tree, the mother is not.</div></div></li>
+</ul><p class="gap-more small"><a href="#">Everything we're looking for →</a></p></section>
+<div class="mock-label">Mock: person with no gaps: no box at all</div>
+<p class="muted small">(no empty state; living people never get the box)</p>
+</main></body></html>
