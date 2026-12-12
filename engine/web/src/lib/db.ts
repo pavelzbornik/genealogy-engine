@@ -228,6 +228,66 @@ function parseJson<T>(raw: unknown, fallback: T): T {
   }
 }
 
+interface ProfileEventAccount {
+  event_id: string;
+  occupation: string | null;
+  age_text: string | null;
+  detail: string;
+  evidence: Array<{ record_id: string | null; confidence: string; title: string | null }>;
+}
+
+/**
+ * Several sources often record the same fact as separate events: a death certificate, a margin
+ * note on the birth entry, a probate table and a family memoir all give the same day. A profile
+ * shows those as one event with every source under it. Events merge when they share kind, status
+ * and an exact day (precision `exact`), and neither place nor address contradicts the other.
+ * Superseded events stay apart, and a disputed event never merges with an accepted one.
+ */
+function mergeSameDayEvents<E extends {
+  id: string; kind: string; status: string; precision: string; date_iso: string | null; place_id: string | null; address_id: string | null;
+  occupation: string | null; age_text: string | null; detail: string;
+  evidence: ProfileEventAccount['evidence'];
+}>(events: E[]): Array<E & { accounts: ProfileEventAccount[] }> {
+  const fits = (a: string | null, b: string | null) => !a || !b || a === b;
+  const groups: Array<{ head: E; members: E[] }> = [];
+  for (const ev of events) {
+    const exactDay = ev.status !== 'superseded' && ev.precision === 'exact' && /^\d{4}-\d{2}-\d{2}$/.test(ev.date_iso || '');
+    const group = exactDay
+      ? groups.find(({ head, members }) =>
+          head.kind === ev.kind && head.status === ev.status && head.date_iso === ev.date_iso
+          && members.every((m) => fits(m.place_id, ev.place_id) && fits(m.address_id, ev.address_id)))
+      : undefined;
+    if (group) group.members.push(ev);
+    else groups.push({ head: ev, members: [ev] });
+  }
+  return groups.map(({ head, members }) => {
+    const accounts = members.map((m) => ({
+      event_id: m.id, occupation: m.occupation, age_text: m.age_text, detail: m.detail, evidence: m.evidence,
+    }));
+    // Sources with their own wording first, then the ones that only confirm the date
+    const said = (a: ProfileEventAccount) => Boolean(a.occupation || a.age_text || a.detail);
+    accounts.sort((a, b) => Number(said(b)) - Number(said(a)));
+    const withPlace = members.find((m) => m.place_id) ?? head;
+    const withAddress = members.find((m) => m.address_id);
+    const evidence = accounts.flatMap((a) => a.evidence)
+      .filter((s, i, all) => !s.record_id || all.findIndex((x) => x.record_id === s.record_id) === i);
+    return {
+      ...head,
+      ...pick(withPlace, ['place_id', 'place_name', 'place_url', 'place_lat', 'place_lon']),
+      ...(withAddress ? pick(withAddress, ['address_id', 'address_label', 'address_url']) : {}),
+      occupation: accounts.find((a) => a.occupation)?.occupation ?? null,
+      age_text: accounts.find((a) => a.age_text)?.age_text ?? null,
+      detail: accounts.find((a) => a.detail)?.detail ?? '',
+      evidence,
+      accounts,
+    };
+  });
+}
+
+function pick<T extends object>(obj: T, keys: string[]): Partial<T> {
+  return Object.fromEntries(keys.filter((k) => k in obj).map((k) => [k, (obj as any)[k]])) as Partial<T>;
+}
+
 function placeSlug(id: string, extra?: Record<string, any> | null): string {
   if (extra?.slug) return String(extra.slug);
   return id.replace(/^pl_/, '');
@@ -435,7 +495,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       principals: principalsMap.get(String(e.id)) ?? [],
     }));
     // Own events make up the person's life; linked events are other people's records naming them
-    const events = allEvents.filter((e) => isOwnRole(e.role));
+    const events = mergeSameDayEvents(allEvents.filter((e) => isOwnRole(e.role)));
     const linkedEvents = allEvents.filter((e) => !isOwnRole(e.role));
 
     // Deduplicated occupations across both explicit `occupation` events and participant roles
