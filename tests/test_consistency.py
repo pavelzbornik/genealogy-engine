@@ -103,3 +103,160 @@ def test_person_set_recorded_replaces_and_clears(tmp_path, capsys):
     assert "recorded" not in _event(root, "ev_a")["participants"][0]
     assert main(["--root", root, "person", "set-recorded", "ev_a", "I1", '{"bogus": "x"}']) != 0
     assert main(["--root", root, "person", "set-recorded", "ev_a", "P_none", '{"given": "x"}']) != 0
+
+
+# --- Task 2: comparison ---------------------------------------------------------------------------
+
+from engine.core.consistency import (age_birth_range, expand_readings, inconsistent, name_groups, name_stems,
+                                     person_conflicts)
+from engine.core.db import connect_db, sync_db
+from engine.core.ontology import load_ontology
+
+ONT = load_ontology(("cz", "fr"))
+
+
+def test_expand_readings_gives_each_bracket_reading():
+    assert sorted(expand_readings("Br[u/a]mwell")) == ["Bramwell", "Brumwell"]
+    assert expand_readings("[L]andowa (?)") == ["Landowa"]
+
+
+@pytest.mark.parametrize("a, b", [
+    ("Bramwellová", "Bramwell"), ("Bramwelowá", "Bramwellova"), ("Bramwellowé", "Bramwell"),
+    ("Wondrák", "Vondrák"), ("Bramwell", "Br[a/u]mwell"),
+])
+def test_surname_forms_normalise_to_one_stem(a, b):
+    assert name_stems(a, "surname", ONT) & name_stems(b, "surname", ONT)
+
+
+@pytest.mark.parametrize("a, b", [("Joannes", "Jan"), ("Joannis", "Johann"), ("Josephus", "Josef")])
+def test_given_name_equivalents_and_latin_endings(a, b):
+    assert name_stems(a, "given", ONT) & name_stems(b, "given", ONT)
+
+
+def _forms(*values):
+    return [{"value": v, "record_id": f"r{i}", "year": 1800 + i} for i, v in enumerate(values)]
+
+
+def test_three_groups_flagged():
+    groups = name_groups(_forms("Bramwellová", "Brunnerová", "Kesslerová"), "surname", ONT)
+    assert len(groups) == 3 and inconsistent(groups)
+
+
+def test_two_single_groups_flagged_but_majority_not():
+    assert inconsistent(name_groups(_forms("Bramwell", "Kessler"), "surname", ONT))
+    groups = name_groups(_forms("Bramwellová", "Bramwelová", "Bramwell", "Brunnerová"), "surname", ONT)
+    assert len(groups) == 2 and not inconsistent(groups)
+
+
+def test_similar_long_stems_share_a_group():
+    assert len(name_groups(_forms("Brennerová", "Bremnerová"), "surname", ONT)) == 1
+
+
+@pytest.mark.parametrize("age, year, expected", [
+    ("30", 1850, (1819, 1820)), ("30 let", 1850, (1819, 1820)), ("3 týdny", 1850, (1849, 1850)),
+    ("", 1850, None), ("30", None, None),
+])
+def test_age_birth_range(age, year, expected):
+    got = age_birth_range(age, year, ONT)
+    assert (got[:2] if got else None) == expected
+
+
+def _person_ws(tmp_path):
+    root = _workspace(tmp_path)
+    upsert_registry(root, "places", "pl_lower", {"name": "Lower Ashby", "country": "FR", "jurisdictions": []})
+    upsert_registry(root, "places", "pl_upper", {"name": "Upper Ashby", "country": "FR", "jurisdictions": []})
+    return root
+
+
+def _apply(root, rec_id, kind, date, parts, orig="text"):
+    """Apply one record; a missing principal (or groom) is a made-up stranger, so tests list only who matters."""
+    roles = {p["role"] for p in parts}
+    need = "groom" if kind == "marriage" else "principal"
+    if need not in roles:
+        parts = parts + [{"new": {"id": "X_" + rec_id, "full_name": "Ned Stranger" + rec_id.upper(), "sex": "M"},
+                          "person_id": "X_" + rec_id, "role": need}]
+    apply_record_bundle(root, {
+        "record": {"id": rec_id, "volume_id": "vol_x", "kind": kind, "date": date, "title": "R",
+                   "summary": "R.", "transcription": {"orig": orig}},
+        "new_persons": [p.pop("new") for p in parts if "new" in p],
+        "events": [{"id": "ev_" + rec_id, "kind": kind, "date": date, "place_id": "pl_x", "participants": parts}],
+    })
+
+
+def _conflicts(root):
+    sync_db(root)
+    con = connect_db(default_db_path(root))
+    try:
+        return person_conflicts(con, ONT)
+    finally:
+        con.close()
+
+
+def test_person_conflicts_birth_year_tolerance(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_kid", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_kid", "role": "principal"}])
+    _apply(root, "d1", "burial", "1850-05-01", [{"person_id": "P_kid", "role": "principal", "age_text": "32"}])
+    assert not [c for c in _conflicts(root) if c.rule_id == "cross_record_birth_year"]
+    _apply(root, "d2", "burial", "1851-05-01", [{"person_id": "P_kid", "role": "mentioned", "age_text": "40"}])
+    found = [c for c in _conflicts(root) if c.rule_id == "cross_record_birth_year"]
+    assert found and found[0].person_id == "P_kid" and {f["record_id"] for f in found[0].forms} >= {"b1", "d2"}
+
+
+def test_old_ages_get_five_years(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1780-05-01", [
+        {"new": {"id": "P_old", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_old", "role": "principal"}])
+    _apply(root, "d1", "burial", "1850-05-01", [{"person_id": "P_old", "role": "principal", "age_text": "74"}])
+    assert not [c for c in _conflicts(root) if c.rule_id == "cross_record_birth_year"]
+
+
+def test_origin_by_place_id_and_text(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "m1", "marriage", "1840-05-01", [
+        {"new": {"id": "P_b", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_b", "role": "bride",
+         "recorded": {"origin": "Lower Ashby", "origin_place_id": "pl_lower", "house": "6"}}])
+    _apply(root, "c1", "baptism", "1841-05-01", [{"person_id": "P_b", "role": "mother",
+                                                   "recorded": {"origin": "z Lower Ashby", "house": "6"}}])
+    assert not [c for c in _conflicts(root) if c.rule_id == "cross_record_origin"]
+    _apply(root, "c2", "baptism", "1843-05-01", [{"person_id": "P_b", "role": "mother",
+                                                   "recorded": {"origin_place_id": "pl_upper"}}])
+    assert not [c for c in _conflicts(root) if c.rule_id == "cross_record_origin"]  # two against one
+    _apply(root, "c3", "baptism", "1845-05-01", [{"person_id": "P_b", "role": "mother",
+                                                   "recorded": {"origin": "Kingsbury"}}])
+    found = [c for c in _conflicts(root) if c.rule_id == "cross_record_origin"]
+    assert found and {f["record_id"] for f in found[0].forms} >= {"m1", "c1", "c2", "c3"}
+
+
+def test_house_compared_within_one_place(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "m1", "marriage", "1840-05-01", [
+        {"new": {"id": "P_h", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_h", "role": "bride",
+         "recorded": {"origin_place_id": "pl_lower", "house": "6"}}])
+    _apply(root, "c1", "baptism", "1841-05-01", [{"person_id": "P_h", "role": "mother",
+                                                   "recorded": {"origin_place_id": "pl_lower", "house": "9"}}])
+    found = [c for c in _conflicts(root) if c.rule_id == "cross_record_origin"]
+    assert found and found[0].part == "house"
+
+
+def test_married_woman_surname_matching_husband_is_not_a_conflict(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_w", "full_name": "Agnes Kessler", "sex": "F"}, "person_id": "P_w", "role": "principal",
+         "recorded": {"given": "Agnes", "surname": "Kessler"}}])
+    _apply(root, "m1", "marriage", "1840-05-01", [
+        {"new": {"id": "P_m", "full_name": "Thomas Bramwell", "sex": "M"}, "person_id": "P_m", "role": "groom"},
+        {"person_id": "P_w", "role": "bride", "recorded": {"given": "Agnes", "surname": "Kesslerová"}}])
+    _apply(root, "c1", "baptism", "1841-05-01", [
+        {"person_id": "P_w", "role": "mother", "recorded": {"surname": "Bramwellová", "birth_surname": "Kesslerová"}}])
+    assert not [c for c in _conflicts(root) if c.person_id == "P_w"]
+    _apply(root, "c2", "baptism", "1843-05-01", [
+        {"person_id": "P_w", "role": "mother", "recorded": {"surname": "Bramwellová", "birth_surname": "Brunnerová"}}])
+    assert not [c for c in _conflicts(root) if c.person_id == "P_w"]  # four records against one: a majority
+    _apply(root, "c3", "baptism", "1845-05-01", [
+        {"person_id": "P_w", "role": "mother", "recorded": {"birth_surname": "Wagnerová"}}])
+    _apply(root, "c4", "baptism", "1847-05-01", [
+        {"person_id": "P_w", "role": "mother", "recorded": {"birth_surname": "Wagnerová"}}])
+    found = [c for c in _conflicts(root) if c.person_id == "P_w"]
+    assert [c.rule_id for c in found] == ["cross_record_birth_surname"]
+    assert found[0].digest
