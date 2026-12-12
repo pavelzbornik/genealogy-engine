@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import sqlite3
 import sys
 
 import pytest
@@ -458,6 +459,75 @@ def _seed_events(store, events):
               "participants": [{"person_id": pid, "role": role}], "evidence": [{"confidence": "doc"}]}
         for eid, (kind, date, pid, role) in events.items()
     })
+
+
+def test_sync_keeps_inferred_birth_windows(tmp_path):
+    store = _make_workspace(tmp_path)
+    db_path = str(tmp_path / "engine.sqlite")
+    store.upsert_sharded_dict(store.person_shard_path("P1"), {
+        "P1": {"id": "P1", "full_name": "Test Person", "sex": "M"},
+    })
+    _seed_events(store, {"e_death": ("death", "1800", "P1", "principal")})
+
+    def window():
+        con = connect_db(db_path)
+        try:
+            row = con.execute(
+                "SELECT est_birth_min, est_birth_max FROM person_computed WHERE person_id='P1'").fetchone()
+            return tuple(row)
+        finally:
+            con.close()
+
+    sync_db(store.root, db_path=db_path)
+    assert window() == (1685, 1800)
+
+    # A later sync that rebuilds person_computed must not drop the window again
+    store.upsert_sharded_dict(store.person_shard_path("P2"), {
+        "P2": {"id": "P2", "full_name": "Other Person", "sex": "F"},
+    })
+    assert sync_db(store.root, db_path=db_path)["changed_files"] > 0
+    assert window() == (1685, 1800)
+
+    # A full rebuild starts from an empty database and gets the window and findings back too
+    _seed_events(store, {"e_birth2": ("birth", "1900", "P2", "principal"),
+                         "e_death2": ("death", "1850", "P2", "principal")})
+    sync_db(store.root, db_path=db_path, force=True)
+    assert window() == (1685, 1800)
+    con = connect_db(db_path)
+    try:
+        assert con.execute("SELECT COUNT(*) FROM reasoner_findings").fetchone()[0] > 0
+    finally:
+        con.close()
+
+
+def test_sync_retries_when_the_reasoner_fails(tmp_path, monkeypatch):
+    import engine.core.reasoner as reasoner_mod
+
+    store = _make_workspace(tmp_path)
+    db_path = str(tmp_path / "engine.sqlite")
+    sync_db(store.root, db_path=db_path)
+    store.upsert_sharded_dict(store.person_shard_path("P1"), {
+        "P1": {"id": "P1", "full_name": "Test Person", "sex": "M"},
+    })
+    _seed_events(store, {"e_death": ("death", "1800", "P1", "principal")})
+
+    def broken(*args, **kwargs):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    with monkeypatch.context() as m:
+        m.setattr(reasoner_mod, "run_reasoner", broken)
+        with pytest.raises(sqlite3.OperationalError):
+            sync_db(store.root, db_path=db_path)
+
+    # The failed sync left nothing recorded, so the next one loads the files and infers the window
+    assert sync_db(store.root, db_path=db_path)["changed_files"] > 0
+    con = connect_db(db_path)
+    try:
+        row = con.execute(
+            "SELECT est_birth_min, est_birth_max FROM person_computed WHERE person_id='P1'").fetchone()
+        assert tuple(row) == (1685, 1800)
+    finally:
+        con.close()
 
 
 @pytest.mark.parametrize("kind", ["birth", "baptism", "death", "burial"])
