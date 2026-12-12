@@ -46,9 +46,9 @@ Pair = Tuple[int, str]
 _KIN = re.compile(r"(?:fils|fille|pere|mere|veuve?|epou|syn|syna|dcer|otec|otce|matk|vdov|manzel|sohn|tochter|vater"
                   r"|mutter|witwe|ehefrau|figli|padre|madre|vedov|moglie|filius|filia|pater|mater|vidu|uxor|son"
                   r"|daughter|father|mother|widow|wife)\w*")
-# A death register's age column ("[Věk] 85", "Alter 70 Jahre") states the deceased's age, whoever the row names
-# before it.
-_AGE_COLUMN = re.compile(r"\W*(?:vek|stari|alter|age|eta|aetas)\b")
+# A death register's age column ("[Věk] 85", "stáří 80 let") states the deceased's age, whoever the row names
+# before it. Prose such as "âgé de 40 ans" or "age 40" is no column: it may be a declarant's age.
+_AGE_COLUMN = re.compile(r"\s*(?:\[\s*(?:vek|stari|alter|age|eta|aetas)\s*\]|(?:vek|stari)\b)")
 
 
 def age_phrases(text: str, ont: Ontology) -> List[Tuple[str, List[Pair]]]:
@@ -115,18 +115,22 @@ def _name_stems(person: Dict[str, Any], part: Dict[str, Any]) -> Tuple[List[str]
 
 
 def _named_last(text: str, target: str, names: Dict[str, Tuple[List[str], List[str]]]) -> bool:
-    """Whether the last given name of the act's participants (`names`) in `text` is `target`'s, and `target`'s
-    surname appears in `text` too. A father or witness named after the target, before the age, fails it."""
+    """Whether the last given name of the act's participants (`names`) in `text` is only `target`'s, `target`'s
+    surname appears in `text` too, and no kinship word follows `target`'s first given name. A father or witness
+    named before the age fails it, a namesake father ("Jean Dupont, fils de Jean Dupont") included."""
     given, surname = names.get(target, ([], []))
     words = re.findall(r"\w+", _fold(text))
     if surname and not any(w.startswith(st) for st in surname for w in words):
         return False
     if not given:
         return bool(surname)
-    for i in range(len(words) - 1, -1, -1):
-        hits = {pid for pid, (g, _s) in names.items() if any(words[i].startswith(st) for st in g)}
+    own = [i for i, w in enumerate(words) if any(w.startswith(st) for st in given)]
+    if not own or any(_KIN.fullmatch(w) for w in words[own[0] + 1:]):
+        return False
+    for word in reversed(words):
+        hits = {pid for pid, (g, _s) in names.items() if any(word.startswith(st) for st in g)}
         if hits:
-            return target in hits and not any(_KIN.fullmatch(w) for w in words[i + 1:])
+            return hits == {target}
     return False
 
 

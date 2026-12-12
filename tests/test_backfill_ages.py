@@ -207,6 +207,10 @@ def _marriage(tmp_path, orig, extra_parts=(), extra_people=()):
      [{"person_id": "P_dad", "role": "father"}], [{"id": "P_dad", "full_name": "Pierre Dupont", "sex": "M"}]),
     # The father is not a participant: a kinship word sits between the groom's name and the age.
     ("Jean Dupont, majeur, fils de Pierre Dupont âgé de 60 ans, et Marie Roux âgée de 20 ans", [], []),
+    # A namesake father, as a participant or not.
+    ("Jean Dupont, majeur, fils de Jean Dupont âgé de 60 ans, et Marie Roux âgée de 20 ans", [], []),
+    ("Jean Dupont, majeur, et Jean Dupont son père âgé de 60 ans, et Marie Roux âgée de 20 ans",
+     [{"person_id": "P_dad", "role": "father"}], [{"id": "P_dad", "full_name": "Jean Dupont", "sex": "M"}]),
 ])
 def test_a_relatives_age_is_never_placed_on_the_couple(tmp_path, orig, extra_parts, extra_people):
     root = _marriage(tmp_path, orig, extra_parts, extra_people)
@@ -229,5 +233,17 @@ def test_a_death_register_age_column_needs_no_name(tmp_path):
     root = _workspace(tmp_path, locale="cs")
     _act(root, "rec_d", "death", "1848-05-01", "č. 12 | syn Václava, sedláka | katol. | muž. | [Věk] 80 let",
          [_death("ev_d", "I1", "1848-05-01")])
-    res = backfill_ages(root, dry_run=False)
+    backfill_ages(root, dry_run=False)
     assert _age(root, "ev_d", "I1") == "80"
+
+
+@pytest.mark.parametrize("orig", [
+    "Paul Martin, âgé de 40 ans, cultivateur, a déclaré que Jean Dupont est décédé ce jour",
+    "Witness Paul Martin, age 40, declared that Jean Dupont died this day",
+])
+def test_a_declarants_prose_age_is_not_a_register_column(tmp_path, orig):
+    root = _workspace(tmp_path)
+    _act(root, "rec_d", "death", "1848-05-01", orig, [_death("ev_d", "I1", "1848-05-01")])
+    res = backfill_ages(root, dry_run=False)
+    assert _by_event(res["skipped"])[("ev_d", "I1")]["reason"] == "name_not_before_age"
+    assert _age(root, "ev_d", "I1") is None
