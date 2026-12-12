@@ -4,9 +4,9 @@
 
 A person profile lists research only when someone has written a research item for that person.
 An ancestor with no such item gets a page that says nothing about what is still missing, even
-when the engine knows it. In the case that prompted this, an eighth-generation ancestor had no
-birth or baptism record and no parents in the tree, and his records gave two ages that disagree
-(23 at his marriage in 1803, 80 at his death in 1848). `engine/core/coverage.py` computes some of
+when the engine knows it. In the case that prompted this, a distant ancestor had no birth or
+baptism record and no parents in the tree, and the ages in his marriage and death records
+disagreed by more than ten years. `engine/core/coverage.py` computes some of
 these gaps for the CLI worklist, but the web never shows them.
 
 ## Decisions
