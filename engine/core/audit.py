@@ -1376,6 +1376,34 @@ def check_incomplete_names(con, main_only: bool = False) -> List[AuditFinding]:
     return findings
 
 
+def check_unlinked_uncertain_readings(con) -> List[AuditFinding]:
+    """Events citing no record whose text has "(?)", for a person with a reviewed record of the same year."""
+    from .stale_copies import UNCERTAIN_MARK, fix_hint, unlinked_events
+
+    reviewed: Dict[Tuple[str, int], List[str]] = defaultdict(list)
+    for pid, rid, year in con.execute(
+        "SELECT DISTINCT pr.person_id, r.id, r.year FROM person_records pr JOIN records r ON r.id = pr.record_id "
+        "WHERE r.reading_review = 'reviewed' AND r.year IS NOT NULL ORDER BY r.id"
+    ):
+        reviewed[(str(pid), int(year))].append(str(rid))
+    people = sorted({pid for pid, _ in reviewed})
+    findings: List[AuditFinding] = []
+    for ev in unlinked_events(con, people):
+        if UNCERTAIN_MARK not in ev["text"] or ev["year"] is None:
+            continue
+        records = reviewed.get((ev["person_id"], int(ev["year"])))
+        if not records:
+            continue
+        findings.append(AuditFinding(
+            "extraction", "warning", "unlinked_event_uncertain_reading",
+            f"Event {ev['event_id']} of {ev['person_id']} cites no record and its text has an uncertain reading "
+            f"{UNCERTAIN_MARK}, but the reading of {', '.join(records)} from {ev['year']} has been reviewed. "
+            "Check the event against that reading. " + fix_hint(ev["person_id"], ev["event_id"], records[0]),
+            [ev["event_id"], ev["person_id"], *records],
+        ))
+    return findings
+
+
 def run_audit(
     con,
     root: Any,
@@ -1395,6 +1423,7 @@ def run_audit(
         findings.extend(check_cardinality_and_conflicts(con, main_only=main_only))
     if "extraction" in selected:
         findings.extend(check_extraction(con))
+        findings.extend(check_unlinked_uncertain_readings(con))
     if "duplicates" in selected:
         findings.extend(check_duplicates(con, main_only=main_only))
     if "godparents" in selected:
