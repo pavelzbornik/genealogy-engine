@@ -102,7 +102,7 @@ Downloaded canvases in `work/scans/` are a local working cache only (not served 
 ```bash
 python -I -X utf8 -m engine record media work/scans/<dir>/<scan.jpg> <record_id> [x0,y0,x1,y1]
 ```
-A CAPTCHA or anti-bot check may be solved through the `trawl` MCP server within the limits in `genealogy-core/trawl.md`; otherwise ask the user. Never get past a block page ("Attack detected") another way.
+A CAPTCHA or anti-bot check may be solved through the `trawl` MCP server within the limits in `genealogy-core/trawl.md`; otherwise ask the user. A block page ("Attack detected", "Your request has been blocked") is a refusal, not a check: stop and record it as above, and never retry it by any route, `trawl` included.
 
 ## 4. Military Records (*Registres matricules* & *Mémoire des hommes*)
 Calculate the conscription class (*classe de recrutement* = `birth_year + 20`, with WWI early-mobilization notes) and get direct *Mémoire des hommes* + *FranceArchives* links:
@@ -134,7 +134,7 @@ python -I -X utf8 -m engine fr ligeo search ad73 "cadastre"
 python -I -X utf8 -m engine fr ligeo record https://archives.rhone.fr/ark:/28729/<ark>
 python -I -X utf8 -m engine fr ligeo views https://archives.savoie.fr/ark:/<naan>/<ark> --start 90 --end 95 --out work/scans/<dir>
 ```
-AD01 Ain (`www.archives.ain.fr`) and AD31 Haute-Garonne (`archives.haute-garonne.fr`) serve a JavaScript anti-bot challenge (*"Making sure you're not a bot!"*) and are script-banned in `sources.py`; browse those in a browser only.
+AD01 Ain (`www.archives.ain.fr`) and AD31 Haute-Garonne (`archives.haute-garonne.fr`) serve a JavaScript anti-bot challenge (*"Making sure you're not a bot!"*) and are script-banned in `sources.py`; browse those in a browser. The `trawl` MCP server may read a single page behind that challenge (`genealogy-core/trawl.md`); scans stay in the browser.
 
 For AD69 *registres matricules* (série 1RP):
 1. The inventory PDF `https://archives.rhone.fr/media/e4429d7c-b3d8-4a56-a15c-94c0af9eee61.pdf` maps class, bureau (Lyon Nord, Lyon Sud, Lyon Central ...) and number range to the cote (for example `1RP3011`).
@@ -162,4 +162,4 @@ Never scrape Geneanet web pages (`geneanet.org` and `gw.geneanet.org` are script
 ```bash
 python -I -X utf8 -m engine fr geneanet-diff work/geneanet_export.ged --surname Dupont
 ```
-Other users' trees grant `Visitor` access only and cannot be exported as GEDCOM. Automated browsers trigger Cloudflare Turnstile on nearly every Geneanet search query and every `gw.geneanet.org` page, even through the in-page "Edit search" form. For broad searches, ask the user to search in a normal browser and share the hits; when checking a known GeneWeb tree for a few surnames, open all `https://gw.geneanet.org/<user>?lang=en&m=N&v=<Surname>` tabs together so the user can confirm Cloudflare in one pass. Treat hits from other users' trees as unverified leads until confirmed on primary archive scans (`doc`).
+Other users' trees grant `Visitor` access only and cannot be exported as GEDCOM. Automated browsers trigger Cloudflare Turnstile on nearly every Geneanet search query and every `gw.geneanet.org` page, even through the in-page "Edit search" form. For broad searches, ask the user to search in a normal browser and share the hits; when checking a known GeneWeb tree for a few surnames, open all `https://gw.geneanet.org/<user>?lang=en&m=N&v=<Surname>` tabs together so the user can confirm Cloudflare in one pass. The `trawl` MCP server may read single Geneanet pages within the limits in `genealogy-core/trawl.md`, never search sweeps. Treat hits from other users' trees as unverified leads until confirmed on primary archive scans (`doc`).
