@@ -531,12 +531,18 @@ def test_audit_flags_incomplete_primary_name_when_variant_is_fuller(tmp_path):
         ("I977177", "", "Alžběta", "Alžběta", [{"name": "Alžběta Kalcová"}], 1),
         ("P_QMARK", "Jan", "?", "Jan ?", [{"name": "Jan Novák"}], 1),
         ("P_SPLIT_ORD", "Jean", "Baptiste", "Jean Baptiste", ["Jean Baptiste Dupont"], 0),
+        ("P_SPLIT_SAME", "Maria", "Anna", "Maria Anna", [{"name": "Maria Anna Wachtelová"}], 1),
         # True negatives (must NOT be flagged)
         ("OK_SIMPLE", "Jan", "Novák", "Jan Novák", [{"name": "Johann Novak"}], 1),
         ("OK_MIDDLE", "Jan", "Novák", "Jan Novák", [{"name": "Jan Nepomuk Novák"}], 1),
         ("OK_SUFFIX", "Jan", "Novák", "Jan Novák", [{"name": "Jan Novák ml."}], 1),
         ("OK_MAIDEN", "Marie", "Nováková", "Marie Nováková", [{"name": "Marie Nováková roz. Malá"}], 1),
         ("OK_ALIAS", "Jan", "Novák", "Jan Novák", [{"name": "Jan Novák řečený Veselý"}], 1),
+        ("OK_ALIAS_ZVANY", "Jan", "Frolík", "Jan Frolík", [{"name": "Jan Frolík zvaný Strobl"}], 1),
+        ("OK_ALIAS_ZVANA", "Anna", "Frolíková", "Anna Frolíková", [{"name": "Anna Frolíková zvaná Strobl"}], 1),
+        ("OK_ALIAS_RECTE", "Josef", "Frolík", "Josef Frolík", [{"name": "Josef Frolík recte Strobl"}], 1),
+        ("OK_DOUBLE_SURNAME", "Pavel", "Novotný", "Pavel Novotný", [{"name": "Pavel Novotný Hrubý"}], 1),
+        ("OK_MULTI_SURNAME_NO_GIVEN", "", "Bonaymé dit Vallet", "Bonaymé dit Vallet", [{"name": "Boneymez Valet"}], 1),
         ("OK_PAREN", "Jan", "Novák", "Jan Novák", [{"name": "Jan Novák (1750)"}], 1),
         ("OK_ONLY_GIVEN_VAR", "František", "", "František", [{"name": "František"}, {"name": "Franta"}], 1),
         ("OK_DUP_VAR", "Katharina", "Katharina", "Katharina Katharina", [{"name": "Katharina Katharina"}], 1),
@@ -552,7 +558,7 @@ def test_audit_flags_incomplete_primary_name_when_variant_is_fuller(tmp_path):
 
     findings = check_incomplete_names(con)
     flagged = {f.entity_ids[0] for f in findings}
-    assert flagged == {"I976884", "I977013", "K397", "P_NOSUR", "I977177", "P_QMARK", "P_SPLIT_ORD"}
+    assert flagged == {"I976884", "I977013", "K397", "P_NOSUR", "I977177", "P_QMARK", "P_SPLIT_ORD", "P_SPLIT_SAME"}
     assert all(f.category == "content" and f.severity == "warning" and f.code == "incomplete_primary_name" for f in findings)
     assert all("person set-name" in f.message for f in findings)
 
