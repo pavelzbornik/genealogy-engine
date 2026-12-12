@@ -5,7 +5,10 @@
     "(?:\\[vek\\]|\\bve\\s+veku|\\bstari)\\s*:?\\s*(?P<n>\\d{1,3})\\b"
   ],
   "units": {"let": "year", "rok": "year", "roku": "year", "roky": "year", "mesic": "month", "mesice": "month",
-            "mesicu": "month", "tyden": "week", "tydny": "week", "tydnu": "week", "den": "day", "dni": "day", "dny": "day", "dnu": "day"},
+            "mesicu": "month", "tyden": "week", "tydny": "week", "tydnu": "week", "den": "day", "dni": "day", "dny": "day", "dnu": "day",
+            "mes": "month", "mesjc": "month", "mesjce": "month", "mesjcu": "month", "tydne": "week", "hodina": "hour",
+            "hodiny": "hour", "hodin": "hour", "hod": "hour", "minuta": "minute", "minuty": "minute",
+            "minut": "minute", "min": "minute"},
   "occupations": [
     "sedlak", "chalupnik", "domkar", "podruh", "nadenik", "tkadlec", "svec", "krejci", "kovar", "mlynar",
     "hostinsky", "obchodnik", "sluzebna", "sluzka", "sluha", "pacholek", "devecka", "vymenkar", "rolnik", "zednik",

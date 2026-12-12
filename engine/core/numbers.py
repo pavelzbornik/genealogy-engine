@@ -115,7 +115,8 @@ def parse_number(text: str) -> Optional[int]:
 
 def parse_age(text: str, units: Dict[str, str]) -> Optional[Tuple[int, str]]:
     """The first (number, unit) of an age such as "81 ans 10 mois" or "environ 70"; the unit is the word
-    right after the number looked up in `units` (folded word -> year, month, week or day), year by default."""
+    right after the number looked up in `units` (folded word -> year, month, week, day, hour or minute), year by
+    default."""
     ages = parse_ages(text, units)
     return ages[0] if ages else None
 

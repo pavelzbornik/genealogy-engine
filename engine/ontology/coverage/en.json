@@ -10,7 +10,9 @@
   "units": {"year": "year", "years": "year", "yr": "year", "yrs": "year", "ys": "year", "y": "year",
             "month": "month", "months": "month", "mo": "month", "mos": "month", "ms": "month", "m": "month",
             "week": "week", "weeks": "week", "wk": "week", "wks": "week",
-            "day": "day", "days": "day", "d": "day", "ds": "day"},
+            "day": "day", "days": "day", "d": "day", "ds": "day",
+            "hour": "hour", "hours": "hour", "hr": "hour", "hrs": "hour", "minute": "minute", "minutes": "minute",
+            "min": "minute", "mins": "minute"},
   "occupations": [
     "farmer", "farmhand", "laborer", "labourer", "housewife", "housekeeper", "homemaker", "carpenter",
     "blacksmith", "painter", "dressmaker", "seamstress", "tailor", "shoemaker", "baker", "butcher", "miner",

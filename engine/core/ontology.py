@@ -91,7 +91,7 @@ class Ontology:
         return cached
 
     def age_units(self) -> Dict[str, str]:
-        """Unit words of every enabled language: folded word -> year, month, week or day."""
+        """Unit words of every enabled language: folded word -> year, month, week, day, hour or minute."""
         units: Dict[str, str] = {}
         for data in self._coverage_files():
             units.update(data.get("units") or {})

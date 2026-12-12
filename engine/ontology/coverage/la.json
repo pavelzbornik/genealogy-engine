@@ -5,7 +5,9 @@
     "\\b(?:annorum|annos|aetatis(?:\\s+suae)?(?:\\s+annorum)?)\\s+(?:circiter\\s+|fere\\s+|circa\\s+)?(?P<n>\\d{1,3}|[a-z]+(?:\\s+(?:et\\s+)?[a-z]+)?)\\b"
   ],
   "units": {"annorum": "year", "annos": "year", "annis": "year", "mensium": "month", "menses": "month",
-            "hebdomadarum": "week", "hebdomadas": "week", "dierum": "day", "dies": "day"},
+            "hebdomadarum": "week", "hebdomadas": "week", "dierum": "day", "dies": "day",
+            "hebdomada": "week", "hebdomadae": "week", "hebdomadis": "week", "horarum": "hour", "horas": "hour",
+            "horis": "hour", "minutorum": "minute"},
   "occupations": [
     "agricola", "colonus", "rusticus", "inquilinus", "hortulanus", "faber", "molitor", "sutor", "sartor", "textor",
     "lanio", "pistor", "caupo", "mercator", "famulus", "ancilla", "opifex", "ludimagister", "ludirector",
