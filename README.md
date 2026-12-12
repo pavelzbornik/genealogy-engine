@@ -50,6 +50,18 @@ python -I -X utf8 -m engine --root ./my-family-tree record coverage work/bundle.
 python -I -X utf8 -m engine --root ./my-family-tree record verify <record_id>
 python -I -X utf8 -m engine --root ./my-family-tree extraction eval
 
+# Look up a person by ID, slug, FamilySearch ID, Kekulé number, or name
+python -I -X utf8 -m engine --root ./my-family-tree person show <query> --json
+
+# Set or clear FamilySearch IDs (single person, PERSON_ID=FS_ID pairs, or --batch JSON)
+python -I -X utf8 -m engine --root ./my-family-tree person fs-id <person_id> <FS-ID>
+python -I -X utf8 -m engine --root ./my-family-tree person fs-id <id1>=<FS-ID1> <id2>=<FS-ID2>
+python -I -X utf8 -m engine --root ./my-family-tree person fs-id --batch fs_ids.json
+
+# List and ingest browser-downloaded archive scans
+python -I -X utf8 -m engine --root ./my-family-tree downloads list --json
+python -I -X utf8 -m engine --root ./my-family-tree downloads ingest work/scans --count 3 --prefix scan
+
 # Export GEDCOM 5.5.1 (with living-person redaction)
 python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 ```

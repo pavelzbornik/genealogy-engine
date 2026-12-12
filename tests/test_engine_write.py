@@ -252,3 +252,28 @@ def test_bulk_person_fs_id_pairs_and_batch_syncs_once(tmp_path, monkeypatch, cap
     assert rc_bad == 2
     assert "fs_id" in capsys.readouterr().err
     assert read_json(store.person_shard_path("P2"))["P2"]["external_ids"]["familysearch"] == "EFGH-456"
+
+
+def test_person_fs_id_batch_missing_file_and_invalid_person_id(tmp_path, capsys):
+    store = _store(tmp_path)
+    write_json_atomic(store.person_shard_path("P1"), {"P1": {"id": "P1", "external_ids": {}}})
+
+    missing = tmp_path / "does_not_exist.json"
+    rc_missing = cli.main(["--root", store.root, "person", "fs-id", "--batch", str(missing)])
+    assert rc_missing == 2
+    err_missing = capsys.readouterr().err
+    assert "not found" in err_missing.lower()
+    assert "must be an object" not in err_missing
+
+    with pytest.raises(ValueError, match="person_id"):
+        edits.set_fs_ids(store.root, [(1, "ABCD-123")])
+    with pytest.raises(ValueError, match="person_id"):
+        edits.set_fs_ids(store.root, [("", "ABCD-123")])
+
+    bad_pid_batch = tmp_path / "bad_pid.json"
+    bad_pid_batch.write_text(json.dumps([[1, "ABCD-123"]]), encoding="utf-8")
+    rc_bad_pid = cli.main(["--root", store.root, "person", "fs-id", "--batch", str(bad_pid_batch)])
+    assert rc_bad_pid == 2
+    err_bad_pid = capsys.readouterr().err
+    assert "person_id" in err_bad_pid
+    assert "Traceback" not in err_bad_pid
