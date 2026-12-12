@@ -220,3 +220,15 @@ def test_invalid_inline_json_says_so(tmp_path, capsys):
     root = _workspace(tmp_path)
     assert main(["--root", root, "person", "correct-event", "I1", "ev_bio_1", '{"detail": }']) == 2
     assert "not valid JSON" in capsys.readouterr().err
+
+
+def test_unlinked_events_handles_more_people_than_sqlite_variables(tmp_path):
+    from engine.core.stale_copies import unlinked_events
+    root = _workspace(tmp_path)
+    _write_unlinked(root, _bio_event())
+    con = connect_db(default_db_path(root), read_only=True)
+    try:
+        many = [f"P{i}" for i in range(40000)] + ["I1"]
+        assert [e["event_id"] for e in unlinked_events(con, many)] == ["ev_bio_1"]
+    finally:
+        con.close()

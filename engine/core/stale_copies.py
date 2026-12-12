@@ -18,10 +18,6 @@ def _words(text: str) -> Set[str]:
     return {w.casefold() for w in _WORD_RE.findall(text or "")}
 
 
-def record_reading_text(summary: Any, orig: Any, translation: Any) -> str:
-    return f"{summary or ''}\n{orig or ''}\n{translation or ''}"
-
-
 def record_person_ids(con, record_id: str) -> Set[str]:
     """People who take part in an event citing the record."""
     return {str(r[0]) for r in con.execute(
@@ -31,18 +27,18 @@ def record_person_ids(con, record_id: str) -> Set[str]:
 
 def unlinked_events(con, person_ids: Iterable[str]) -> List[Dict[str, Any]]:
     """Events of these people that cite no record and have text in detail or conflict_note."""
-    ids = sorted(set(person_ids))
+    ids = set(person_ids)
     if not ids:
         return []
+    # Filter people in Python: an IN list of every person would pass SQLite's limit on bound variables.
     rows = con.execute(
-        f"SELECT DISTINCT e.id, ep.person_id, e.year, e.detail, e.conflict_note FROM events e "
-        f"JOIN event_participants ep ON ep.event_id = e.id "
-        f"WHERE ep.person_id IN ({','.join('?' * len(ids))}) "
-        f"AND (COALESCE(e.detail, '') <> '' OR COALESCE(e.conflict_note, '') <> '') "
-        f"AND NOT EXISTS (SELECT 1 FROM event_evidence ee WHERE ee.event_id = e.id "
-        f"AND COALESCE(ee.record_id, '') <> '') ORDER BY e.id, ep.person_id", ids)
+        "SELECT DISTINCT e.id, ep.person_id, e.year, e.detail, e.conflict_note FROM events e "
+        "JOIN event_participants ep ON ep.event_id = e.id "
+        "WHERE (COALESCE(e.detail, '') <> '' OR COALESCE(e.conflict_note, '') <> '') "
+        "AND NOT EXISTS (SELECT 1 FROM event_evidence ee WHERE ee.event_id = e.id "
+        "AND COALESCE(ee.record_id, '') <> '') ORDER BY e.id, ep.person_id")
     return [{"event_id": str(r[0]), "person_id": str(r[1]), "year": r[2],
-             "text": f"{r[3] or ''}\n{r[4] or ''}"} for r in rows]
+             "text": f"{r[3] or ''}\n{r[4] or ''}"} for r in rows if str(r[1]) in ids]
 
 
 def fix_hint(person_id: str, event_id: str, record_id: str) -> str:
