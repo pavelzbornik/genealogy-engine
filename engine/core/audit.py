@@ -1244,8 +1244,18 @@ def check_links(con, root: Any) -> List[AuditFinding]:
 _NON_SURNAME_TOKENS = frozenset({
     "ml", "st", "jr", "sr", "starsi", "mladsi", "elder", "younger", "aine", "cadet", "jeune",
     "roz", "geb", "nee", "vd", "vdova", "veuve", "witwe",
-    "receny", "recena", "dit", "dite", "dict", "dictus", "alias", "vulgo", "genannt", "gen", "zw",
+    "receny", "recena", "zvany", "zvana", "zv", "dit", "dite", "dict", "dictus", "dicta",
+    "alias", "vulgo", "vulg", "genannt", "gen", "zw", "recte", "rect", "vel", "seu", "sive",
+    "po", "chalupa", "chalupy",
     "i", "ii", "iii", "iv", "v",
+})
+
+_COMMON_COMPOUND_GIVEN_NAMES = frozenset({
+    "anna", "anne", "maria", "marie", "josef", "joseph", "johann", "jan", "franz", "frantisek",
+    "baptiste", "karel", "karl", "anton", "antonin", "elisabeth", "alzbeta", "katharina", "katerina",
+    "catherine", "theresia", "terezie", "barbara", "barbora", "magdalena", "madeleine", "rosalia",
+    "johanna", "jeanne", "franciska", "frantiska", "francois", "francoise", "louis", "louise",
+    "pierre", "jean", "claude", "marguerite", "krtitel", "nepomuk", "evangelista",
 })
 
 
@@ -1278,9 +1288,22 @@ def check_incomplete_names(con, main_only: bool = False) -> List[AuditFinding]:
     """Flag persons whose primary given_name/surname looks incomplete or split while name_variants holds a fuller name."""
     findings: List[AuditFinding] = []
     allowed = _main_person_set(con) if main_only else None
-    for pid, given, surname, full_name, variants_json in con.execute(
-        "SELECT id, given_name, surname, full_name, name_variants_json FROM persons ORDER BY id"
-    ):
+    rows = list(
+        con.execute(
+            "SELECT id, given_name, surname, full_name, name_variants_json FROM persons ORDER BY id"
+        )
+    )
+    db_given_tokens: Set[str] = set()
+    db_surname_counts: Dict[str, int] = defaultdict(int)
+    for _, given, surname, _, _ in rows:
+        for tok in _name_tokens(given or ""):
+            if tok not in _NAME_PLACEHOLDERS:
+                db_given_tokens.add(tok)
+        s_toks = _name_tokens(surname or "")
+        if len(s_toks) == 1 and s_toks[0] not in _NAME_PLACEHOLDERS:
+            db_surname_counts[s_toks[0]] += 1
+
+    for pid, given, surname, full_name, variants_json in rows:
         pid_s = str(pid)
         if allowed is not None and pid_s not in allowed:
             continue
@@ -1305,15 +1328,25 @@ def check_incomplete_names(con, main_only: bool = False) -> List[AuditFinding]:
                 reason = f"empty/placeholder surname with given_name '{g}'"
             else:
                 reason = f"repeated given_name/surname '{g} {s}'"
+            existing_part = "" if (g_missing and s_missing) else (s if g_missing else g if s_missing else "")
+            min_tokens = max(
+                2,
+                len([t for t in _name_tokens(existing_part) if t not in _NAME_PLACEHOLDERS and t not in _NON_SURNAME_TOKENS]) + 1,
+            )
             for v in variants:
                 toks = [t for t in _name_tokens(v) if t not in _NAME_PLACEHOLDERS and t not in _NON_SURNAME_TOKENS]
-                if len(toks) >= 2 and len(set(toks)) >= 2:
+                if len(toks) >= min_tokens and len(set(toks)) >= 2:
                     fuller.append(v)
         else:
             g_toks = _name_tokens(g)
             s_toks = _name_tokens(s)
             if len(g_toks) == 1 and len(s_toks) == 1:
-                pair = {g_toks[0], s_toks[0]}
+                g_tok, s_tok = g_toks[0], s_toks[0]
+                pair = {g_tok, s_tok}
+                s_is_given = (
+                    s_tok in _COMMON_COMPOUND_GIVEN_NAMES
+                    or (s_tok in db_given_tokens and db_surname_counts.get(s_tok, 0) <= 1)
+                )
                 for v in variants:
                     v_toks = _name_tokens(v)
                     if (
@@ -1322,6 +1355,7 @@ def check_incomplete_names(con, main_only: bool = False) -> List[AuditFinding]:
                         and v_toks[2] not in _NON_SURNAME_TOKENS
                         and v_toks[2] not in _NAME_PLACEHOLDERS
                         and v_toks[2] not in pair
+                        and (s_is_given or (v_toks[0] == s_tok and v_toks[1] == g_tok))
                     ):
                         fuller.append(v)
                 if fuller:
