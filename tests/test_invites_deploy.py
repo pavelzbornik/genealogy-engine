@@ -331,3 +331,47 @@ def test_env_inline_comment_is_dropped(tmp_path):
     (tmp_path / ".env").write_text("NETLIFY_SITE_ID=abc # site of the second account\nQ='a # b'\nR=\"r\" # note\n",
                                    encoding="utf-8")
     assert deploy.read_env(tmp_path) == {"NETLIFY_SITE_ID": "abc", "Q": "a # b", "R": "r"}
+
+
+def test_deploy_uses_resolved_env_when_dotenv_has_op_references(tmp_path, monkeypatch):
+    monkeypatch.setenv("NETLIFY_AUTH_TOKEN", "resolved-tok")
+    monkeypatch.setenv("NETLIFY_SITE_ID", "resolved-site")
+    ws, web = _gated(
+        tmp_path,
+        env="NETLIFY_AUTH_TOKEN=op://Vault/Netlify/token\nNETLIFY_SITE_ID=op://Vault/Netlify/site_id\n",
+    )
+    run, publish = _Runner(), _Publish()
+    assert deploy.deploy_netlify(ws, web, prod=True, runner=run, probe=_Probe(), publish=publish) == 0
+    (cmd, _, env), = run.calls
+    assert env["NETLIFY_AUTH_TOKEN"] == "resolved-tok"
+    assert env["NETLIFY_SITE_ID"] == "resolved-site"
+    assert cmd[cmd.index("--site") + 1] == "resolved-site"
+    assert publish.calls == [("resolved-site", "abc", "resolved-tok")]
+
+
+def test_deploy_refuses_unresolved_op_reference_without_leaking_ref(tmp_path, monkeypatch):
+    monkeypatch.delenv("NETLIFY_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv("NETLIFY_SITE_ID", "site-1")
+    secret_ref = "op://PrivateVault/SecretNetlifyItem/credential"
+    ws, web = _gated(
+        tmp_path,
+        env=f"NETLIFY_AUTH_TOKEN={secret_ref}\nNETLIFY_SITE_ID=site-1\n",
+    )
+    with pytest.raises(deploy.DeployError) as exc:
+        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe(), publish=_Publish())
+    msg = str(exc.value)
+    assert "NETLIFY_AUTH_TOKEN" in msg
+    assert "op run" in msg
+    assert secret_ref not in msg
+
+
+def test_deploy_refuses_unresolved_op_reference_in_shell_without_dotenv(tmp_path, monkeypatch):
+    secret_ref = "op://PrivateVault/SecretNetlifyItem/credential"
+    monkeypatch.setenv("NETLIFY_AUTH_TOKEN", secret_ref)
+    monkeypatch.setenv("NETLIFY_SITE_ID", "site-1")
+    ws, web = _gated(tmp_path, env=None)
+    with pytest.raises(deploy.DeployError) as exc:
+        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe(), publish=_Publish())
+    msg = str(exc.value)
+    assert "NETLIFY_AUTH_TOKEN" in msg
+    assert secret_ref not in msg

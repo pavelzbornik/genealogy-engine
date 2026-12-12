@@ -1,9 +1,9 @@
 """Deploy the static build (engine/web/dist-static) to Netlify with the workspace's own account.
 
 Credentials come from the workspace's .env (NETLIFY_AUTH_TOKEN, NETLIFY_SITE_ID). When that file exists both keys must
-be in it, and no NETLIFY_* variable from the shell reaches the CLI, so two workspaces on one machine deploy to two
-Netlify accounts without `netlify login` or `netlify switch`. The token goes to the CLI through the environment, never
-on the command line.
+be in it (plain values or `op://` references resolved by `op run --env-file .env`), and no other NETLIFY_* variable from
+the shell reaches the CLI, so two workspaces on one machine deploy to two Netlify accounts without `netlify login` or
+`netlify switch`. The token goes to the CLI through the environment, never on the command line.
 
 build-static.mjs leaves a stamp (engine/web/.static-build.json) naming the workspace it built and the invite list its
 gate holds. The deploy refuses a build of another workspace or a gate older than the invite list. It always uploads a
@@ -74,13 +74,32 @@ def _env_would_be_committed(root) -> bool:
 
 def _credentials(root) -> Dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("NETLIFY_")}
-    source = read_env(root) if os.path.exists(os.path.join(str(root), ".env")) else dict(os.environ)
+    env_path = os.path.join(str(root), ".env")
+    has_env_file = os.path.exists(env_path)
+    source = read_env(root) if has_env_file else dict(os.environ)
     missing = [k for k in REQUIRED if not source.get(k)]
     if missing:
-        raise DeployError(f"missing {', '.join(missing)} in {os.path.join(str(root), '.env')} "
+        raise DeployError(f"missing {', '.join(missing)} in {env_path} "
                           "(token: Netlify > User settings > Applications > Personal access tokens; "
                           "site id: Project configuration > General).")
-    env.update({k: source[k] for k in REQUIRED})
+    resolved: Dict[str, str] = {}
+    unresolved: List[str] = []
+    for k in REQUIRED:
+        val = source[k]
+        if val.strip().startswith("op://"):
+            env_val = os.environ.get(k, "") if has_env_file else ""
+            if env_val and not env_val.strip().startswith("op://"):
+                resolved[k] = env_val
+            else:
+                unresolved.append(k)
+        else:
+            resolved[k] = val
+    if unresolved:
+        raise DeployError(
+            f"unresolved 1Password reference for {', '.join(unresolved)}; "
+            "run the command under `op run --env-file .env -- ...`."
+        )
+    env.update(resolved)
     return env
 
 
