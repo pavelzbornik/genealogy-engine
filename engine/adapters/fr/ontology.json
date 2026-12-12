@@ -2,6 +2,11 @@
   "adapter": "fr",
   "countries": ["FR", "BE"],
   "languages": ["fr", "la"],
+  "name_folding": {
+    "_note": "Cross-record comparison of one folded lowercase word: cq reads as q (Jaques, Jacques), and in given names eau as o (Isabeau, Izabeo) and a z between vowels as s (Roze, Rose); surnames keep eau, which would part a surname from its eu variant. A surname's leading particles join the word after them (de la Haye, Delahaye; d'Orly, Dorly).",
+    "replace_patterns": [["eau", "o", ["given"]], ["cq", "q"], ["(?<=[aeiou])z(?=[aeiou])", "s", ["given"]]],
+    "particles": ["de", "du", "des", "la", "le", "les", "d", "l"]
+  },
   "historical_rules": {
     "civil_registry_start": "1792-09-20",
     "republican_calendar_start": "1792-09-22",

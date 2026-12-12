@@ -35,7 +35,7 @@ Version 1 covers French, Czech, Latin, German and Italian, and a follow-up added
 - `place_before`: regexes for the words right before a place name ("domicilié à", "z", "w", "von").
 - `surname_before`: regexes for the words right before a maiden surname ("rozená", "roz.", "geb.", "née").
 - `title_words`: folded titles before a person's name ("Me", "Sieur", "Herr", "pan", "Dominus").
-- `given_name_groups` (optional): the folded forms of one given name across languages, one string per name ("vaclav wenzel wenzl wenceslaus waczlaw"). `cs.json` holds the Czech, German and Latin forms.
+- `given_name_groups` (optional): the folded forms of one given name across languages, one string per name ("vaclav wenzel wenzl wenceslaus waczlaw"). `cs.json` holds the Czech, German and Latin forms, `fr.json` the French forms with their Latin case forms and old spellings.
 - `role_cues`: added to the adapter role cues.
 
 Number words live in `engine/core/numbers.py`, which parses ages written out in each of the first five languages, up to 120: "quatre-vingt-un", "soixante et dix", "septante", "dvacet pět", "fünfundvierzig", "sexaginta", "venticinque". English age patterns take digits only.

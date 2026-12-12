@@ -120,7 +120,11 @@ class Ontology:
 
     def given_name_groups(self) -> List[List[str]]:
         """Folded forms of one given name across languages ("vaclav wenzel wenceslaus"), one list per name."""
-        return [g.split() for data in self._coverage_files() for g in data.get("given_name_groups") or []]
+        return [g for groups in self.given_name_groups_by_language() for g in groups]
+
+    def given_name_groups_by_language(self) -> List[List[List[str]]]:
+        """`given_name_groups`, one list per enabled language, in the order of `languages()`."""
+        return [[g.split() for g in data.get("given_name_groups") or []] for data in self._coverage_files()]
 
     def role_cues(self) -> Dict[str, List[str]]:
         """Regexes per participant role (core, enabled adapters and their languages) for words that name one in
