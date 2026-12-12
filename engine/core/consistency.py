@@ -105,18 +105,20 @@ def _folding(ont: Ontology) -> Dict[str, Any]:
     return cached
 
 
-def _alternatives(value: str, ont: Ontology, names: bool = True) -> List[str]:
+def _alternatives(value: str, ont: Ontology, kind: str) -> List[str]:
     """Every reading of a form that gives alternatives: `A recte B` or `A neb B` (the adapters' words) and `A/B`
-    outside brackets are two readings; each then gives its bracket readings (`expand_readings`). In a name, `A (B)`
-    is two readings when B is a capitalised name (`Andreas (Ondřej)`), and B is a note that drops out otherwise
-    (`Anna (vdova)`); a place keeps its parentheses, which name a district (`Nová Ves (Kolín)`)."""
+    outside brackets are two readings; each then gives its bracket readings (`expand_readings`). Text in
+    parentheses is a second reading of a given name when each of its words is a known given name (`Andreas
+    (Ondřej)`); in any other name it is a note and drops out (`Anna (Witwe)`, `Bramwell (Inwohner)`), since a note
+    shared by two forms says nothing about the name. A place keeps its parentheses, which name a district."""
     text = re.sub(r"\(\s*\?\s*\)", "", value or "")
     pieces: List[str] = []
-    if names:
-        titles = ont.title_words()
+    if kind != "place":
+        gmap = _given_map(ont)
         for note in re.findall(r"\(([^()]*)\)", text):
-            note = note.strip()
-            if note[:1].isupper() and not any(_fold(w) in titles for w in _WORD.findall(note)):
+            words = [w for r in expand_readings(note) for w in _bare_words(r, ont)]
+            if kind == "given" and words and all(gmap.get(_fold(w)) or gmap.get(_word_key(w, "given", ont))
+                                                 for w in words):
                 pieces.append(note)
         text = re.sub(r"\([^()]*\)", " ", text)
     depth, cur = 0, ""
@@ -217,7 +219,7 @@ def name_stems(value: str, kind: str, ont: Ontology) -> Set[str]:
     for Joannes, Johann and Jan) and their words in any order (`Maria Anna` is `Anna Maria`)."""
     stems: Set[str] = set()
     gmap = _given_map(ont) if kind == "given" else {}
-    for reading in _alternatives(value, ont):
+    for reading in _alternatives(value, ont, kind):
         words = _bare_words(reading, ont)
         if not words:
             continue
@@ -279,7 +281,7 @@ def _reading_words(value: str, kind: str, ont: Ontology) -> List[List[Tuple[str,
     it ends in `.`, `:` or `…` (`Joh.`, `Brun…`), `suffix` when it starts with `…` (`…wellová`)."""
     gmap = _given_map(ont) if kind == "given" else {}
     out = []
-    for reading in _alternatives(value, ont):
+    for reading in _alternatives(value, ont, kind):
         words = []
         for w, bare in _tokens(reading, ont):
             key = _word_key(bare, kind, ont)
@@ -429,7 +431,7 @@ def _name_signature(group: List[Dict[str, Any]]) -> str:
 def _place_text_keys(text: str, ont: Ontology) -> Set[str]:
     before = [re.compile(p) for p in ont.place_before()]
     keys: Set[str] = set()
-    for reading in _alternatives(text, ont, names=False):
+    for reading in _alternatives(text, ont, "place"):
         words = _bare_words(reading, ont)
         while len(words) > 1 and any(rx.fullmatch(_fold(words[0])) for rx in before):
             words = words[1:]

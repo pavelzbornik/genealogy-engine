@@ -797,7 +797,7 @@ def test_old_orthography_dative_shares_a_group(a, b):
     ("surname", "Zlobeš", "Zlobesch"), ("surname", "Trnič", "Trnitz"),
     ("surname", "Hrubeš", "Hrubesch"), ("given", "Jiří", "Gjřj"), ("given", "Jiří", "Girzj"),
     ("given", "Jiří", "Jiřj"), ("given", "Jiří", "Jiržiho"), ("surname", "Jelková", "Gelkowau"),
-    ("surname", "Klod", "Klodt"), ("surname", "Lobyna", "Lobyny"), ("surname", "Vozel", "Vozla"),
+    ("surname", "Klod", "Klodt"), ("surname", "Vozel", "Vozla"), ("surname", "Kubina", "Kubová"),
     ("surname", "Pušek", "Pušková"), ("given", "Vojtěch", "Woytiech"), ("given", "Jiří", "Georgii"),
     ("given", "Ambrož", "Ambrosij"),
 ])
@@ -905,3 +905,14 @@ def test_a_profile_surname_that_is_also_a_given_name_stays_when_the_profile_has_
 def test_a_one_letter_suffix_is_too_short_to_match():
     assert len(name_groups(_forms("Bramwellová", "Kessler", "…a"), "surname", ONT)) == 2
     assert not name_stems("…a", "surname", ONT)
+
+
+def test_a_capitalised_note_shared_by_two_surnames_does_not_join_them():
+    groups = name_groups(_forms("Bramwell (Inwohner)", "Kessler (Inwohner)", "Brunner"), "surname", ONT)
+    assert len(groups) == 3 and inconsistent(groups)
+    assert len(name_groups(_forms("Bramwellová (Vdova)", "Kesslerová (Vdova)"), "surname", ONT)) == 2
+
+
+def test_a_given_name_in_parentheses_is_a_second_reading_even_with_brackets():
+    assert name_stems("Anna ([M]arie)", "given", ONT) & name_stems("Marie", "given", ONT)
+    assert not name_stems("Anna (Witwe)", "given", ONT) & name_stems("Witwe", "given", ONT)

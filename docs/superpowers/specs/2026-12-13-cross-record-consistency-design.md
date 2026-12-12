@@ -52,13 +52,14 @@ The adapter's `name_folding` works on one folded word at a time. `replace_patter
 consonant, j for í away from vowels, rz for ř, au for ou, cz for č, -ij for -i) and German
 spellings of Czech names (sch, tsch, tz). Then the case endings per kind of word
 (`surname_endings`, `given_endings`, `place_endings`): one is stripped when at least 3 letters
-remain, so short names stay apart. A cz surname in -ina keeps it (`Hlubinová`, `Hlubiny` and
-`Hlubina` meet, `Malinová` stays apart from `Malá`).
+remain, so short names stay apart (`Malinová` stays apart from `Malá`).
 `key_patterns` work on the finished key, for the kinds of word they name: in cz a mobile e drops
 from names (`Vozel`/`Vozla`, `Pušek`/`Pušková`) and a final d sounds t (`Klod`/`Klodt`).
 `alternative_words` (`recte`, `neb`, `vel`) split one form into two readings, as `A/B` outside
-brackets does. In a name, `A (B)` is two readings when B is capitalised (`Andreas (Ondřej)`); a
-lowercase note drops out (`Anna (vdova)`). A place keeps its parentheses, which name a district. `filler_words` (`snad` "perhaps", `st.` "senior") are no part of a name.
+brackets does. In a given name, `A (B)` is two readings when every word of B is a known given
+name (`Andreas (Ondřej)`); any other text in parentheses in a name is a note and drops out
+(`Anna (Witwe)`, `Bramwell (Inwohner)`), since a note two forms share says nothing about the
+name. A place keeps its parentheses, which name a district. `filler_words` (`snad` "perhaps", `st.` "senior") are no part of a name.
 A word broken by a hyphen before a small letter (`Bram-wellová`) is joined, and a word repeated in
 one form (`Bramwell Bramwel`) counts once.
 
