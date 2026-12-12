@@ -19,11 +19,13 @@ DEFAULT_PRIVATE_PATTERNS_FILE = Path.home() / ".config" / "genealogy-engine" / "
 
 
 def private_patterns() -> List[str]:
-    """The blocklist regexes from the private patterns file, or none when it does not exist."""
+    """The blocklist regexes from the private patterns file, or none when it does not exist.
+
+    Any other read error propagates, so a misconfigured path never passes as a clean scan."""
     path = Path(os.environ.get(PRIVATE_PATTERNS_ENV) or DEFAULT_PRIVATE_PATTERNS_FILE)
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except FileNotFoundError:
         return []
     return [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
 
