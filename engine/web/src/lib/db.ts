@@ -11,6 +11,7 @@ import path from 'node:path';
 import { getDictionary } from '../i18n/index.ts';
 import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 import { mediaRecordId } from './media.ts';
+import { personGaps } from './personGaps.ts';
 
 export interface ProjectConfig {
   schema_version: number;
@@ -829,6 +830,22 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       }
     }
 
+    // What the person's records still lack, for people in the connected family who are not living
+    const num = (v: unknown) => (v != null ? Number(v) : null);
+    const gaps = Number(pRow.in_main_component) === 1
+      ? personGaps({
+        isLiving: Boolean(pRow.is_living),
+        birthYear: num(pRow.birth_year),
+        estBirthMin: num(pRow.est_birth_min),
+        estBirthMax: num(pRow.est_birth_max),
+        currentYear: new Date().getFullYear(),
+        events: allEvents.map((e) => ({ ...e, documented: e.evidence.length > 0 })),
+        parentRoles: parents.map((par) => par.role),
+        partnerCount: partners.length,
+        childBirthYears: children.map((c) => c.birth_year ?? null),
+      })
+      : [];
+
     // Linked research items
     const resRows = db.prepare(`
       SELECT ri.id, ri.title, ri.public_title, ri.status, ri.reason, ri.next_step, ri.public_flag, ri.extra_json
@@ -981,6 +998,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       records,
       godparents,
       researchItems,
+      gaps,
       openQuestions,
       findings: findingRows.map((f) => ({
         severity: String(f.severity),

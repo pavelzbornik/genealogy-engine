@@ -75,6 +75,49 @@ const openQuestions: Array<any> = data.openQuestions ?? [];
 const sideText: Array<any> = data.sideText ?? [];
 const groupNotes = { siblings: data.groupNotes?.siblings ?? [], children: data.groupNotes?.children ?? [] };
 
+// "What we're missing": one row per gap, worded here from the data personGaps returns
+const fill = (tpl: string, vals: Record<string, unknown>) => tpl.replace(/\{(\w+)\}/g, (_, k) => String(vals[k] ?? ''));
+const gapRows = (data.gaps ?? []).map((g: any) => {
+  const d = g.data ?? {};
+  switch (g.kind) {
+    case 'birth':
+      return { mismatch: false, title: t.gaps.birthTitle, details: [d.min != null ? fill(t.gaps.birthWindow, d) : t.gaps.birthNoWindow] };
+    case 'parents': {
+      const both = d.missing.length > 1;
+      const father = d.missing.includes('father');
+      return {
+        mismatch: false,
+        title: both ? t.gaps.parentsBoth : father ? t.gaps.parentsFather : t.gaps.parentsMother,
+        details: [both ? t.gaps.parentsBothDetail : father ? t.gaps.fatherMissingDetail : t.gaps.motherMissingDetail],
+      };
+    }
+    case 'marriage':
+      return {
+        mismatch: false,
+        title: t.gaps.marriageTitle,
+        details: [[fill(t.gaps.marriageDetail, d), d.oldestChildYear ? fill(t.gaps.oldestChild, { year: d.oldestChildYear }) : ''].filter(Boolean).join(' ')],
+      };
+    case 'death':
+      return { mismatch: false, title: t.gaps.deathTitle, details: [d.lastSeen ? fill(t.gaps.deathLastSeen, { year: d.lastSeen }) : t.gaps.deathNoYear] };
+    case 'age': {
+      const borns = d.entries.map((e: any) => e.born);
+      const spread = Math.max(...borns) - Math.min(...borns);
+      const lines = d.entries.map((e: any) => fill(t.gaps.ageEntry, {
+        event: (t.eventKinds as Record<string, string>)[e.kind] ?? e.kind,
+        date: formatIsoDate(e.date_iso, t.locale) || e.year,
+        age: e.age,
+        born: e.born,
+      }));
+      if (spread > 5) lines.push(fill(t.gaps.ageSpread, { spread }));
+      else if (p.est_birth_min != null && p.est_birth_max != null) lines.push(fill(t.gaps.ageOutside, { min: p.est_birth_min, max: p.est_birth_max }));
+      return { mismatch: true, title: t.gaps.ageTitle, details: [lines.join(' ')] };
+    }
+    default:
+      return null;
+  }
+}).filter(Boolean);
+const hasBirthGap = (data.gaps ?? []).some((g: any) => g.kind === 'birth');
+
 // Build horizontal LifeLine events from the person's own accepted events, place pins from mapPoints
 const lifeSym: Record<string, string> = { birth: '*', baptism: '*', marriage: '×', death: '†', burial: '†' };
 const lifeEvents: Array<{ sym: string; label: string; place?: string; detail?: string }> = [];
@@ -211,8 +254,26 @@ function fmtAge(ageText: string | null | undefined): string {
     <p class="note">{t.person.unverifiedBanner}</p>
   )}
 
-  {!p.birth_year && p.est_birth_min && p.est_birth_max && (
+  {!hasBirthGap && !p.birth_year && p.est_birth_min && p.est_birth_max && (
     <p class="note">{t.person.inferredWindow}: <b>{p.est_birth_min}–{p.est_birth_max}</b></p>
+  )}
+
+  {gapRows.length > 0 && (
+    <section class="gaps" aria-labelledby="gaps-h">
+      <h2 id="gaps-h">{t.gaps.heading}</h2>
+      <ul>
+        {gapRows.map((row: any) => (
+          <li>
+            <span class={`chip ${row.mismatch ? 'st-soft' : 'st-unk'}`}>{row.mismatch ? t.gaps.chipMismatch : t.gaps.chipMissing}</span>
+            <div>
+              <b>{row.title}</b>
+              {row.details.map((line: string) => <div class="small muted">{line}</div>)}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p class="gap-more small"><a href={routes.research}>{t.gaps.more}</a></p>
+    </section>
   )}
 
   {data.findings.length > 0 && (

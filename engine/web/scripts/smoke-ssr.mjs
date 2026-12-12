@@ -126,6 +126,31 @@ try {
     checks.push([`${placePref}${slugs.places[0]}/`, '<h1']);
   }
 
+  // The "What we're missing" box: a profile with gaps shows it with the research link, a living person never does.
+  const gapPages = [];
+  for (const [pref, list] of [[ancPref, slugs.ancestors], [relPref, slugs.relatives]]) {
+    for (const slug of list.slice(0, 300)) {
+      if (gapPages.length === 2) break;
+      const prof = getPersonProfile(slug, dbPath);
+      if (!gapPages.some((g) => g.kind === 'gaps') && prof?.gaps.length > 0) gapPages.push({ kind: 'gaps', route: `${pref}${slug}/` });
+      if (!gapPages.some((g) => g.kind === 'living') && prof?.person.is_living) gapPages.push({ kind: 'living', route: `${pref}${slug}/` });
+    }
+  }
+  for (const kind of ['gaps', 'living']) {
+    if (!gapPages.some((g) => g.kind === kind)) console.log(`SKIP gaps box check: no ${kind === 'gaps' ? 'profile with gaps' : 'living person'} in the first 300 profiles`);
+  }
+  for (const { kind, route } of gapPages) {
+    const html = await (await fetch(`${base}${route}`)).text();
+    const box = html.match(/<section class="gaps"[\s\S]*?<\/section>/)?.[0];
+    if (kind === 'gaps') {
+      assert.ok(box, `${route} has gaps but no gaps box`);
+      assert.ok(box.includes(`href="${r.research}"`), `${route} gaps box lacks the research link`);
+    } else {
+      assert.ok(!box, `${route} is a living person but shows a gaps box`);
+    }
+    console.log(`OK ${route} (${kind === 'gaps' ? 'gaps box' : 'living, no gaps box'})`);
+  }
+
   for (const [route, expected] of checks) {
     const t0 = Date.now();
     const res = await fetch(`${base}${route}`);
