@@ -317,3 +317,33 @@ def test_exception_hides_conflict_until_a_new_group_appears(tmp_path):
     _apply(root, "c4", "baptism", "1847-05-01", [  # a fourth reading: checked again
         {"person_id": "P_a", "role": "mother", "recorded": {"birth_surname": "Wagnerová"}}])
     assert [f for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_birth_surname"]
+
+
+# --- Task 4: write-time warning ----------------------------------------------------------------------
+
+
+def test_apply_warns_on_a_reading_that_matches_nothing_and_still_writes(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_a", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_a", "role": "principal",
+         "recorded": {"surname": "Bramwellová"}}])
+    res = apply_record_bundle(root, {
+        "record": {"id": "c1", "volume_id": "vol_x", "kind": "baptism", "date": "1841-05-01", "title": "R",
+                   "summary": "R.", "transcription": {"orig": "mater Agnes Brunner"}},
+        "new_persons": [{"id": "X_c1", "full_name": "Ned Kid", "sex": "M"}],
+        "events": [{"id": "ev_c1", "kind": "baptism", "date": "1841-05-01", "place_id": "pl_x", "participants": [
+            {"person_id": "X_c1", "role": "principal"},
+            {"person_id": "P_a", "role": "mother", "recorded": {"birth_surname": "Brunnerová"}}]}],
+    })
+    hits = [w for w in res["warnings"] if "P_a" in w and "Brunnerová" in w]
+    assert hits and "Bramwellová (b1)" in hits[0]
+    assert _event(root, "ev_c1")["participants"][1]["recorded"] == {"birth_surname": "Brunnerová"}
+    res = apply_record_bundle(root, {  # a reading that agrees with the others gives no warning
+        "record": {"id": "c2", "volume_id": "vol_x", "kind": "baptism", "date": "1843-05-01", "title": "R",
+                   "summary": "R.", "transcription": {"orig": "mater Agnes Bramwell"}},
+        "new_persons": [{"id": "X_c2", "full_name": "Ned Kidtwo", "sex": "M"}],
+        "events": [{"id": "ev_c2", "kind": "baptism", "date": "1843-05-01", "place_id": "pl_x", "participants": [
+            {"person_id": "X_c2", "role": "principal"},
+            {"person_id": "P_a", "role": "mother", "recorded": {"birth_surname": "Bramwelová"}}]}],
+    })
+    assert not [w for w in res["warnings"] if "matches none" in w]

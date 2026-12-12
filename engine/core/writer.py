@@ -18,7 +18,7 @@ import unicodedata
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from .calendars import fold_ascii, parse_date, to_ordinal_date
-from .consistency import recorded_error
+from .consistency import new_form_warnings, recorded_error
 from .db import connect_db, default_db_path, sync_db
 from .ontology import Ontology, load_ontology
 from .reasoner import run_reasoner
@@ -997,6 +997,7 @@ def apply_record_bundle(
             for ev in bundle.get("events") or []:
                 for part in ev.get("participants") or []:
                     touched_pids.add(part["person_id"])
+            form_warnings = new_form_warnings(con, ont, rec_id, touched_pids)
             urls: List[str] = []
             url_pol = proj.get("url_policy") or {}
             urls.append(f"{url_pol.get('record_prefix', '/zapis/')}{rec_id}/")
@@ -1023,6 +1024,7 @@ def apply_record_bundle(
                     "kept what the stored event had (to change one event, use person correct-event or "
                     "person add-participant)." for r in replaced]
         warnings += stale_warnings
+        warnings += form_warnings
         return {
             "record_id": rec_id,
             "written_files": sorted(written_files),

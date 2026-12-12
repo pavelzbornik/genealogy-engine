@@ -236,9 +236,8 @@ def _house_keys(text: str) -> Set[str]:
     return keys
 
 
-def person_conflicts(con: sqlite3.Connection, ont: Ontology,
-                     person_ids: Optional[Iterable[str]] = None) -> List[Conflict]:
-    """Every cross-record conflict of the workspace (or of `person_ids`), ordered by person and part."""
+def _all_groups(con: sqlite3.Connection, ont: Ontology, person_ids: Optional[Iterable[str]] = None):
+    """Per person id: (part, groups, signature) for every compared part with forms."""
     wanted = set(person_ids) if person_ids is not None else None
     persons: Dict[str, Dict[str, Any]] = {}
     for pid, given, surname, maiden, sex in con.execute(
@@ -270,26 +269,54 @@ def person_conflicts(con: sqlite3.Connection, ont: Ontology,
         spouses.setdefault(a, set()).add(b)
         spouses.setdefault(b, set()).add(a)
 
-    out: List[Conflict] = []
+    out: Dict[str, List[Tuple[str, List[List[Dict[str, Any]]], Any]]] = {}
     for pid in sorted(parts if wanted is None else wanted & set(parts)):
         person = persons.get(pid)
-        if person is None:
-            continue
-        out.extend(_person_conflicts(pid, person, parts[pid], persons, parts, spouses, places, ont))
+        if person is not None:
+            out[pid] = _person_groups(pid, person, parts[pid], persons, parts, spouses, places, ont)
     return out
 
 
-def _person_conflicts(pid, person, mine, persons, parts, spouses, places, ont) -> List[Conflict]:
-    found: List[Conflict] = []
+def _flagged(part: str, groups: Sequence[Sequence[Any]]) -> bool:
+    return len(groups) >= 2 if part == "birth_year" else inconsistent(groups)
+
+
+def person_conflicts(con: sqlite3.Connection, ont: Ontology,
+                     person_ids: Optional[Iterable[str]] = None) -> List[Conflict]:
+    """Every cross-record conflict of the workspace (or of `person_ids`), ordered by person and part."""
+    return [_conflict(pid, part, groups, signature)
+            for pid, found in _all_groups(con, ont, person_ids).items()
+            for part, groups, signature in found if _flagged(part, groups)]
+
+
+def new_form_warnings(con: sqlite3.Connection, ont: Ontology, record_id: str,
+                      person_ids: Iterable[str]) -> List[str]:
+    """Warn when `record_id` gives a person a form that matches none of the forms of their other records."""
+    warnings: List[str] = []
+    for pid, found in _all_groups(con, ont, person_ids).items():
+        for part, groups, _ in found:
+            if len(groups) < 2:
+                continue
+            for group in groups:
+                if all(f.get("record_id") == record_id for f in group):
+                    others = "; ".join(f"{f['value']} ({f.get('record_id') or 'profile'})"
+                                       for g in groups if g is not group for f in g)
+                    new = ", ".join(sorted({str(f["value"]) for f in group}))
+                    warnings.append(f"Record {record_id} gives {pid} the {part.replace('_', ' ')} {new}, which "
+                                    f"matches none of their other records: {others}. Check the scans; the write "
+                                    "went through.")
+    return warnings
+
+
+def _person_groups(pid, person, mine, persons, parts, spouses, places, ont):
+    found: List[Tuple[str, List[List[Dict[str, Any]]], Any]] = []
     profile = {"record_id": None, "year": None}
 
     # Given names.
     given = [dict(profile, value=person["given"])] if person["given"] else []
     given += [{"value": p["recorded"]["given"], "record_id": p["record_id"], "year": p["year"]}
               for p in mine if p["recorded"].get("given")]
-    groups = name_groups(given, "given", ont)
-    if inconsistent(groups):
-        found.append(_conflict(pid, "given", groups, _name_signature))
+    found.append(("given", name_groups(given, "given", ont), _name_signature))
 
     # Surnames: a woman's surname that matches a husband's is her married name; the rest is her birth surname.
     female = person["sex"] == "F"
@@ -322,9 +349,7 @@ def _person_conflicts(pid, person, mine, persons, parts, spouses, places, ont) -
             elif not (spouse_stems and _similar(name_stems(sn, "surname", ont), spouse_stems)):
                 births.append(form)
     for part, forms in (("surname", surnames), ("birth_surname", births)):
-        groups = name_groups(forms, "surname", ont)
-        if inconsistent(groups):
-            found.append(_conflict(pid, part, groups, _name_signature))
+        found.append((part, name_groups(forms, "surname", ont), _name_signature))
 
     # Birth year: the person's own birth or baptism, and every age given at an event.
     years: List[Dict[str, Any]] = []
@@ -343,9 +368,7 @@ def _person_conflicts(pid, person, mine, persons, parts, spouses, places, ont) -
         tol = OLD_YEAR_TOLERANCE if max(a["_age"], b["_age"]) > OLD_AGE else YEAR_TOLERANCE
         return gap <= tol
 
-    groups = _union_groups(years, year_compatible)
-    if len(groups) >= 2:
-        found.append(_conflict(pid, "birth_year", groups, lambda g: str(min(f["_lo"] for f in g) // 5)))
+    found.append(("birth_year", _union_groups(years, year_compatible), lambda g: str(min(f["_lo"] for f in g) // 5)))
 
     # Origin, then house numbers within one origin.
     origins: List[Dict[str, Any]] = []
@@ -368,12 +391,9 @@ def _person_conflicts(pid, person, mine, persons, parts, spouses, places, ont) -
         return _similar(a["_keys"], b["_keys"])
 
     groups = _union_groups(origins, same_origin)
-    if inconsistent(groups):
-        found.append(_conflict(pid, "origin", groups,
-                               lambda g: min(f["_id"] or min(f["_keys"] or {""}) for f in g)))
+    found.append(("origin", groups, lambda g: min(f["_id"] or min(f["_keys"] or {""}) for f in g)))
     for group in groups:
         houses = [dict(f, value=f["_house"], _hk=_house_keys(f["_house"])) for f in group if f["_house"]]
-        hgroups = _union_groups(houses, lambda a, b: bool(a["_hk"] & b["_hk"]))
-        if inconsistent(hgroups):
-            found.append(_conflict(pid, "house", hgroups, lambda g: min(min(f["_hk"]) for f in g)))
-    return found
+        found.append(("house", _union_groups(houses, lambda a, b: bool(a["_hk"] & b["_hk"])),
+                      lambda g: min(min(f["_hk"]) for f in g)))
+    return [(part, groups, sig) for part, groups, sig in found if groups]
