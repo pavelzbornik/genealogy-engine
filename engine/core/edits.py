@@ -375,6 +375,7 @@ def set_person_name(
                     ev
                     for ep in sorted(glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")))
                     for ev in (read_json(ep, {}) or {}).values()
+                    if (ev.get("status") or "accepted") == "accepted"
                 ]
                 birth_year = _principal_birth_years(all_events).get(person_id)
                 candidate = {"given_name": new_given, "surname": new_surname, "full_name": new_full}

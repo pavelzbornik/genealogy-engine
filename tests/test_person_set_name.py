@@ -221,3 +221,31 @@ def test_cli_and_batch(tmp_path: Path, capsys):
     p5 = _person(root, "I5")
     assert p5["full_name"] == "František Valenta"
     assert p5["slug"] == "frantisek-valenta"
+
+
+def test_refresh_slug_ignores_superseded_birth_events(tmp_path: Path):
+    root = _workspace(tmp_path)
+    # Add a superseded birth event with an earlier year (1800) alongside the accepted 1820 baptism for I2
+    apply_record_bundle(root, {
+        "record": {
+            "id": "rec_old",
+            "volume_id": "vol_x",
+            "kind": "birth",
+            "date": "1800-01-01",
+            "title": "Old",
+            "summary": "Superseded birth.",
+            "transcription": {"orig": "Anna"},
+        },
+        "events": [
+            {
+                "id": "ev_b2_old",
+                "kind": "birth",
+                "status": "superseded",
+                "date": "1800-01-01",
+                "place_id": "pl_x",
+                "participants": [{"person_id": "I2", "role": "principal"}],
+            },
+        ],
+    })
+    res = set_person_name(root, "I2", given_name="Anna Maria", surname="Krause", refresh_slug=True)
+    assert res["slug"] == "anna-maria-krause-1820"
