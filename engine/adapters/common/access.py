@@ -338,7 +338,11 @@ def require_granted(
     *,
     now: Optional[float] = None,
 ) -> Grant:
-    """Verify that `ticket` is currently granted for `source` (and covers `count`)."""
+    """Verify that `ticket` is currently granted for `source` (and covers `count`).
+
+    For `kind == "download"` policies, records dispatch under the lock so a single
+    download ticket cannot be reused for a second batch.
+    """
     src = _require_browser_source(source)
     policy = src.browser
     assert policy is not None
@@ -351,15 +355,32 @@ def require_granted(
         queue, last_end = _housekeep(st, t)
         _, own_items, _ = _read_state_budget(st, t)
         entry = next((e for e in queue if e["ticket"] == ticket), None)
+        if entry is None:
+            st["queue"] = queue
+            _write_budget(st, src, own_items, last_end)
+            brake._save(path, st)
+            raise TicketError(f"Unknown or expired ticket: {ticket}")
+        if entry.get("granted") is None:
+            st["queue"] = queue
+            _write_budget(st, src, own_items, last_end)
+            brake._save(path, st)
+            raise TicketError(f"Ticket {ticket} is still waiting in the queue")
+        if count is not None and count > int(entry["count"]):
+            st["queue"] = queue
+            _write_budget(st, src, own_items, last_end)
+            brake._save(path, st)
+            raise ValueError(f"Ticket {ticket} covers {entry['count']} item(s), not {count}")
+        if policy.kind == "download":
+            if entry.get("dispatched"):
+                st["queue"] = queue
+                _write_budget(st, src, own_items, last_end)
+                brake._save(path, st)
+                raise TicketError(f"Ticket {ticket} was already dispatched for a download batch")
+            entry["dispatched"] = t
+            entry["seen"] = t
         st["queue"] = queue
         _write_budget(st, src, own_items, last_end)
         brake._save(path, st)
-        if entry is None:
-            raise TicketError(f"Unknown or expired ticket: {ticket}")
-        if entry.get("granted") is None:
-            raise TicketError(f"Ticket {ticket} is still waiting in the queue")
-        if count is not None and count > int(entry["count"]):
-            raise ValueError(f"Ticket {ticket} covers {entry['count']} item(s), not {count}")
         return Grant(
             ticket=entry["ticket"],
             source=src.name,
@@ -434,7 +455,13 @@ def _return_unused(items: List[float], granted_at: float, to_remove: int) -> Lis
     return remaining
 
 
-def done(ticket: str, used: Optional[int] = None, *, now: Optional[float] = None) -> None:
+def done(
+    ticket: str,
+    used: Optional[int] = None,
+    *,
+    now: Optional[float] = None,
+    clamp: bool = False,
+) -> None:
     """Release a ticket (granted or waiting); unused items return to the hourly budget."""
     src = _source_from_ticket(ticket)
     if src is None or src.browser is None:
@@ -457,7 +484,12 @@ def done(ticket: str, used: Optional[int] = None, *, now: Optional[float] = None
         busy_reset: Optional[float] = None
         if entry.get("granted") is not None:
             count = int(entry["count"])
-            actual = count if used is None else int(used)
+            if used is None:
+                actual = int(entry.get("used", 0)) if src.browser.kind == "view" else count
+            else:
+                actual = int(used)
+                if clamp and actual > count:
+                    actual = count
             if actual < 0 or actual > count:
                 raise ValueError(f"used must be between 0 and {count}")
             own_items = _return_unused(own_items, float(entry["granted"]), count - actual)
@@ -476,10 +508,12 @@ def block(source_or_ticket: str, reason: str, *, now: Optional[float] = None) ->
             done(source_or_ticket, now=now)
         except TicketError:
             pass
-        brake.stop_site(src.hosts[0], reason)
-    resolved = sources.source_for(source_or_ticket)
-    host = resolved.hosts[0] if resolved is not None else source_or_ticket
+        host = src.hosts[0]
+    else:
+        resolved = sources.source_for(source_or_ticket)
+        host = resolved.hosts[0] if resolved is not None else sources.extract_host(source_or_ticket)
     brake.stop_site(host, reason)
+    raise ValueError(f"{source_or_ticket!r} is not a braked host and cannot be stopped")
 
 
 def status(source: Optional[str] = None, *, now: Optional[float] = None) -> List[Dict[str, Any]]:

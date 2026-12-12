@@ -426,3 +426,48 @@ def test_arko_reserve_batch_default_clock_wait_raises_value_error(tmp_path: Path
     with pytest.raises(ValueError, match="pause"):
         arko.reserve_batch(host, 5)
 
+
+def test_fr_arko_js_refuses_ticket_reuse_and_collect_clamps_used(tmp_path: Path, monkeypatch, capsys):
+    from engine.__main__ import main
+    from engine.adapters.common import access, brake
+
+    clock = [1_000_000.0]
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(brake, "_other_state_dirs", lambda: [])
+    monkeypatch.setattr(access.time, "time", lambda: clock[0])
+    monkeypatch.setattr(brake.time, "time", lambda: clock[0])
+
+    url = "https://archivesenligne1.archives-isere.fr/mdr/index.php/docnumViewer/calculHierarchieDocNum/1/2/3#/_recherche-api/visionneuse-infos/m/f/field/image/1"
+
+    # Take ticket via access take, dispatch once with fr arko js --ticket -> ok
+    assert main(["access", "take", "ad38", "--count", "2", "--json"]) == 0
+    ticket = json.loads(capsys.readouterr().out)["ticket"]
+
+    assert main(["fr", "arko", "js", url, "--views", "1-2", "--prefix", "b1", "--ticket", ticket]) == 0
+    capsys.readouterr()
+
+    # Second fr arko js --ticket with same ticket -> refused (exit 2)
+    assert main(["fr", "arko", "js", url, "--views", "3-4", "--prefix", "b2", "--ticket", ticket]) == 2
+    assert "already" in capsys.readouterr().err
+
+    # Collect with more copied files than ticket count (3 > 2) clamps used and releases lease
+    dl_entries = []
+    for i in (1, 2, 3):
+        p = tmp_path / f"dl{i}.jpg"
+        p.write_bytes(b"img")
+        dl_entries.append({"fileName": f"b1-vue-{i}.jpg", "path": str(p)})
+    dl_json = tmp_path / "dl.json"
+    dl_json.write_text(json.dumps(dl_entries))
+    assert main(["fr", "arko", "collect", str(dl_json), str(tmp_path / "out"), "--prefix", "b1", "--views", "1-3", "--ticket", ticket]) == 0
+    capsys.readouterr()
+    st = access.status("ad38", now=clock[0])[0]
+    assert st["queue"] == []
+    assert st["items_last_hour"] == 2
+
+    # Ticket acquired directly by fr arko js (without --ticket) also cannot be reused
+    clock[0] += 600
+    assert main(["fr", "arko", "js", url, "--views", "5", "--prefix", "b3"]) == 0
+    ticket2 = capsys.readouterr().err.split("ticket: ", 1)[1].split()[0]
+    assert main(["fr", "arko", "js", url, "--views", "6", "--prefix", "b4", "--ticket", ticket2]) == 2
+    assert "already" in capsys.readouterr().err
+

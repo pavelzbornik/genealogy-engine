@@ -318,3 +318,64 @@ def test_legacy_book_views_honors_post_expiry_pause_without_done(isolated_brake)
     with pytest.raises(brake.BookingRefused, match="pause"):
         brake.book_views("archives-isere.fr", 10, now=t + 900)
     brake.book_views("archives-isere.fr", 10, now=t + 1500)
+
+
+def test_require_granted_refuses_second_dispatch_on_download_ticket(isolated_brake):
+    from engine.adapters.common import access
+
+    t = 1_000_000.0
+    g = access.take("ad38", count=10, owner="a", now=t)
+    assert isinstance(g, access.Grant)
+
+    g1 = access.require_granted(g.ticket, "ad38", count=5, now=t + 1)
+    assert g1.ticket == g.ticket
+
+    with pytest.raises(access.TicketError, match="already"):
+        access.require_granted(g.ticket, "ad38", count=5, now=t + 2)
+
+    # Ticket is still releasable via done()
+    access.done(g.ticket, used=5, now=t + 10)
+
+
+def test_done_clamp_releases_when_used_exceeds_count(isolated_brake):
+    from engine.adapters.common import access
+
+    t = 1_000_000.0
+    g = access.take("ad38", count=3, owner="a", now=t)
+    assert isinstance(g, access.Grant)
+
+    # Without clamp, used > count still raises ValueError and keeps the lease
+    with pytest.raises(ValueError, match="between 0 and 3"):
+        access.done(g.ticket, used=5, now=t + 10)
+    assert len(access.status("ad38", now=t + 10)[0]["queue"]) == 1
+
+    # With clamp=True, used is clamped to count and the lease is released
+    access.done(g.ticket, used=5, now=t + 10, clamp=True)
+    st = access.status("ad38", now=t + 10)[0]
+    assert st["queue"] == []
+    assert st["items_last_hour"] == 3
+
+
+def test_done_without_used_on_view_ticket_returns_unused_frames(isolated_brake):
+    from engine.adapters.common import access
+
+    t = 1_000_000.0
+    g = access.take("familysearch", count=10, owner="fs-reader", now=t)
+    assert isinstance(g, access.Grant)
+    assert access.next_item(g.ticket, now=t, sleep=lambda _: None) == 1
+    assert access.next_item(g.ticket, now=t + 20, sleep=lambda _: None) == 2
+
+    # Done without explicit used defaults to tracked entry["used"] == 2
+    access.done(g.ticket, now=t + 30)
+    st = access.status("familysearch", now=t + 30)[0]
+    assert st["queue"] == []
+    assert st["items_last_hour"] == 2
+
+
+def test_block_unbraked_host_raises_value_error(isolated_brake):
+    from engine.adapters.common import access
+
+    with pytest.raises(ValueError, match="not a braked host"):
+        access.block("localhost", "test", now=1_000_000.0)
+    with pytest.raises(ValueError, match="not a braked host"):
+        access.block("http://127.0.0.1:8080/test", "test", now=1_000_000.0)

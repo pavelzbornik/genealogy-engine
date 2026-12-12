@@ -53,7 +53,7 @@ python -I -X utf8 -m engine fr iiif "<manifest_url>" --out work/scans/ad69_lyon_
    python -I -X utf8 -m engine fr arko js "<viewer_url>" --views 97-116 --prefix lt1-b3 --ticket <ticket>
    python -I -X utf8 -m engine fr arko status-js   # run its output in the tab to see progress: "done 97:1079897 98:…"
    ```
-   Without `--ticket`, `fr arko js` calls `access take` with no wait, prints the ticket on stderr on `go`, and exits 2 with your queue position on `wait` (exit 3 if stopped).
+   Without `--ticket`, `fr arko js` calls `access take` with no wait, prints the ticket on stderr on `go`, and exits 2 with your queue position on `wait` (exit 3 if stopped). Each download ticket serves a single `fr arko js` call; if you need to re-print the script, release it with `access done <ticket> --used 0` and take a new ticket.
 3. When the status says `done`, save the `downloads` list from `preview_status` (each entry has `fileName` and `path`) to a JSON file and copy the batch into the scan folder, passing `--ticket` to release the lease and return any unused views to the hourly budget. Files are matched by name; when a name was downloaded twice, the latest one wins. Nothing is deleted:
    ```bash
    python -I -X utf8 -m engine fr arko collect work/arko-downloads.json work/scans/<volume> --prefix lt1-b3 --views 97-116 --status "done 97:1079897 98:…" --ticket <ticket>

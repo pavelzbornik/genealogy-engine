@@ -111,3 +111,5 @@ def test_access_usage_errors_exit_1(isolated_cli, capsys):
     assert main(["access", "take", "ad38", "--count", "99"]) == 1
     assert main(["access", "take", "nominatim", "--count", "1"]) == 1
     assert main(["access", "status", "nonexistent-source"]) == 1
+    assert main(["access", "block", "localhost", "nope"]) == 1
+    assert "not a braked host" in capsys.readouterr().err
