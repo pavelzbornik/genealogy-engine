@@ -9,7 +9,9 @@ marriage, death or burial cites, finds its age phrases with the extraction-cover
 
 Before each age, the last given name of the act's participants must be the target's, with the target's surname
 in the text and no kinship word between that name and the age. A death register's labelled age column needs
-no name.
+no name. On a marriage, a "son" or "daughter" word before a mention of the target's given name skips it
+(`named_as_parent`): the act may be the couple's child's marriage, cited as evidence for the parents' marriage,
+and the age the child's.
 
 It writes the years as digits ("23"), never overwrites an `age_text`, and lists every case it skips with a
 reason, so an agent can place the rest with `person set-age` after reading the act.
@@ -30,10 +32,10 @@ from .write_checks import check_changes, refresh_reasoner
 
 KIND_ROLES = {"death": ("principal",), "burial": ("principal",), "marriage": ("groom", "bride")}
 # Reasons an agent can act on by reading the act; the others are only counted.
-LISTED_REASONS = ("ages_ambiguous", "name_not_before_age", "infant_age", "shared_record", "several_doc_records",
-                  "participants_unclear")
+LISTED_REASONS = ("ages_ambiguous", "name_not_before_age", "named_as_parent", "infant_age", "shared_record",
+                  "several_doc_records", "participants_unclear")
 
-_UNIT_RANK = {"year": 0, "month": 1, "week": 2, "day": 3}
+_UNIT_RANK = {"year": 0, "month": 1, "week": 2, "day": 3, "hour": 4, "minute": 5}
 _AND = r",?\s*(?:a|et|und|e|and)\s+"
 _JOINER = r"(?:" + _AND + r"|\s+)"
 # A number before a smaller unit joins only through a joining word: "20 a 3 měsíce", not "č. 5 3 měsíce".
@@ -46,6 +48,10 @@ Pair = Tuple[int, str]
 _KIN = re.compile(r"(?:fils|fille|pere|mere|veuve?|epou|syn|syna|dcer|otec|otce|matk|vdov|manzel|sohn|tochter|vater"
                   r"|mutter|witwe|ehefrau|figli|padre|madre|vedov|moglie|filius|filia|pater|mater|vidu|uxor|son"
                   r"|daughter|father|mother|widow|wife)\w*")
+# Folded "son of" / "daughter of" words: a participant named after one in the couple's part of a marriage act is
+# a parent ("Marie Roux, fille de Pierre Roux et de Anne Morel, âgée de 20 ans").
+_CHILD = re.compile(r"(?:fils|filles?|syn|syna|synem|dcer\w*|sohn|sohnes|tochter|figli[ao]?|filius|filii|filiae?|sons?"
+                    r"|daughters?)")
 # A death register's age column ("[Věk] 85", or "stáří 80 let" right after a column break "|") states the
 # deceased's age, whoever the row names before it. Prose such as "âgé de 40 ans", "age 40" or "otec Jan ve
 # stáří 30 let" is no column: it may be someone else's age.
@@ -135,6 +141,15 @@ def _named_last(text: str, target: str, names: Dict[str, Tuple[List[str], List[s
         if hits:
             return hits == {target}
     return False
+
+
+def _named_as_parent(text: str, target: str, names: Dict[str, Tuple[List[str], List[str]]]) -> bool:
+    """Whether a "son" or "daughter" word comes before a mention of `target`'s given name (their surname when no
+    given name is known) in `text`. A bride who shares her mother's name is skipped too."""
+    given, surname = names.get(target, ([], []))
+    words = re.findall(r"\w+", _fold(text))
+    own = [i for i, w in enumerate(words) if any(w.startswith(st) for st in given or surname)]
+    return bool(own) and any(_CHILD.fullmatch(w) for w in words[:own[-1]])
 
 
 def _persons(store: CanonicalStore) -> Dict[str, Dict[str, Any]]:
@@ -250,6 +265,9 @@ def backfill_ages(root: str, db_path: Optional[str] = None, dry_run: bool = True
                             or (_AGE_BARE.match(folded) and _COLUMN_BREAK.search(text[:start])))
                         if not column and not _named_last(before, part.get("person_id"), named[rec_id]):
                             why = "name_not_before_age"
+                        elif ev["kind"] == "marriage" and _named_as_parent(before, part.get("person_id"),
+                                                                           named[rec_id]):
+                            why = "named_as_parent"
                         elif _years(pairs) is None:
                             why = "infant_age"
                     years = _years(pairs)
