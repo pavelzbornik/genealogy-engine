@@ -119,11 +119,9 @@ def _alternatives(value: str, ont: Ontology, kind: str) -> List[str]:
     text = re.sub(r"\(\s*\?\s*\)", "", value or "")
     pieces: List[str] = []
     if kind != "place" and re.sub(r"\([^()]*\)", "", text).strip():
-        gmap = _given_map(ont)
         for note in re.findall(r"\(([^()]*)\)", text):
-            words = [w for r in expand_readings(note) for w in _bare_words(r, ont)]
-            if kind == "given" and words and all(gmap.get(_fold(w)) or gmap.get(_word_key(w, "given", ont))
-                                                 for w in words):
+            words = [w for r in expand_readings(note) for w in _bare_words(r, ont, kind)]
+            if kind == "given" and words and all(_is_given(w, ont) for w in words):
                 pieces.append(note)
         text = re.sub(r"\([^()]*\)", " ", text)
     depth, cur = 0, ""
@@ -145,31 +143,36 @@ def _alternatives(value: str, ont: Ontology, kind: str) -> List[str]:
     return out[:_MAX_READINGS]
 
 
-def _given_map(ont: Ontology) -> Dict[str, str]:
-    """Given-name class (`#3`) by folded form, name key and adapter key. A group that shares a form with a group of
-    an earlier language joins its class (French Jean and Latin Joannes join Czech Jan); a form two groups of one
-    language share (Czech `jana`, of Jan and of Jana) links nothing and keeps its first class."""
+def _given_map(ont: Ontology) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """Given-name class (`#3`) by form (folded, and spelled by the adapters' patterns) and by name key or adapter
+    key. A key two classes share has no class: Johannes and Johanna both give `johan`, Louis and Louise `lou`, so
+    an unlisted `Johannam` or `Louize` must not take the masculine class."""
     cached = getattr(ont, "_given_map_cache", None)
     if cached is None:
-        cached = {}
-        forms: Dict[str, Tuple[str, int]] = {}
-        count = 0
-        for lang, groups in enumerate(ont.given_name_groups_by_language()):
-            for group in groups:
-                earlier = [forms[w][0] for w in group if w in forms and forms[w][1] < lang]
-                cls = earlier[0] if earlier else f"#{count}"
-                count += 1
-                for word in group:
-                    forms.setdefault(word, (cls, lang))
-                    for key in (word, name_key(word), _word_key(word, "given", ont)):
-                        cached.setdefault(key, cls)
+        forms: Dict[str, str] = {}
+        keys: Dict[str, Set[str]] = {}
+        classes = ont.given_name_classes()
+        for i, group in enumerate(classes):
+            for word in group:
+                forms.setdefault(word, f"#{i}")
+        for i, group in enumerate(classes):
+            for word in group:
+                forms.setdefault(_spelled(word, ont, "given"), f"#{i}")
+                for key in (name_key(word), _word_key(word, "given", ont)):
+                    keys.setdefault(key, set()).add(f"#{i}")
+        cached = (forms, {k: next(iter(c)) for k, c in keys.items() if len(c) == 1})
         ont._given_map_cache = cached  # type: ignore[attr-defined]
     return cached
 
 
+def _given_class(word: str, ont: Ontology, key: Optional[str] = None) -> Optional[str]:
+    forms, keys = _given_map(ont)
+    return (forms.get(_fold(word)) or forms.get(_spelled(word, ont, "given"))
+            or keys.get(key if key is not None else _word_key(word, "given", ont)))
+
+
 def _is_given(word: str, ont: Ontology) -> bool:
-    gmap = _given_map(ont)
-    return bool(gmap.get(_fold(word)) or gmap.get(_word_key(word, "given", ont)))
+    return _given_class(word, ont) is not None
 
 
 def _applies(kind: Optional[str], kinds: Optional[Tuple[str, ...]]) -> bool:
@@ -252,7 +255,7 @@ def name_stems(value: str, kind: str, ont: Ontology) -> Set[str]:
     for Joannes, Johann and Jan) and their words in any order (`Maria Anna` is `Anna Maria`); a surname that starts
     with the adapters' particles also gives them joined to the next word (`de la Haye` is `Delahaye`)."""
     stems: Set[str] = set()
-    gmap = _given_map(ont) if kind == "given" else {}
+    gmap = kind == "given" and bool(_given_map(ont)[0])
     particles = _folding(ont)["particles"] if kind == "surname" else set()
     for reading in _alternatives(value, ont, kind):
         words = _bare_words(reading, ont, kind)
@@ -261,11 +264,9 @@ def name_stems(value: str, kind: str, ont: Ontology) -> Set[str]:
         keys = [_word_key(w, kind, ont) for w in words]
         words, keys = _once(words, keys), _once(keys, keys)
         stems.add(" ".join(keys))
-        if kind == "given":
-            stems.add(" ".join(sorted(keys)))
         if gmap:
-            mapped = [gmap.get(_fold(w)) or gmap.get(k) or k for w, k in zip(words, keys)]
-            stems.update((" ".join(mapped), " ".join(sorted(mapped))))
+            mapped = [_given_class(w, ont, k) or k for w, k in zip(words, keys)]
+            stems.update((" ".join(mapped), " ".join(sorted(keys)), " ".join(sorted(mapped))))
         lead = 0
         while lead < len(words) - 1 and _fold(words[lead]) in particles:
             lead += 1
@@ -321,14 +322,13 @@ def _clique_groups(items: Sequence[Dict[str, Any]], same) -> List[List[Dict[str,
 def _reading_words(value: str, kind: str, ont: Ontology) -> List[List[Tuple[str, str, Optional[str], Optional[str]]]]:
     """Per reading, its words as (plain spelling, key, given-name class, partial). A partial word is `prefix` when
     it ends in `.`, `:` or `…` (`Joh.`, `Brun…`), `suffix` when it starts with `…` (`…wellová`)."""
-    gmap = _given_map(ont) if kind == "given" else {}
     out = []
     for reading in _alternatives(value, ont, kind):
         words = []
         for w, bare in _tokens(reading, ont, kind):
             key = _word_key(bare, kind, ont)
             partial = "suffix" if w[0] in _PARTIAL_MARKS else ("prefix" if w != bare else None)
-            words.append((_plain(bare, ont, kind), key, gmap.get(_fold(bare)) or gmap.get(key), partial))
+            words.append((_plain(bare, ont, kind), key, _given_class(bare, ont, key) if kind == "given" else None, partial))
         words = _once(words, [w[1] + (w[3] or "") for w in words])
         if words:
             out.append(words)
@@ -582,12 +582,11 @@ def _person_groups(pid, person, mine, persons, parts, spouses, places, ont):
 
     # A profile with no given name whose surname is a given name that none of the person's records gives as a
     # surname has the given name in the wrong field.
-    gmap = _given_map(ont)
     recorded_surnames = [p["recorded"][k] for p in mine for k in ("surname", "birth_surname") if p["recorded"].get(k)]
 
     def misplaced_given(value: str) -> bool:
         words = _bare_words(value or "", ont)
-        return (len(words) == 1 and bool(gmap.get(_fold(words[0])) or gmap.get(_word_key(words[0], "given", ont)))
+        return (len(words) == 1 and _is_given(words[0], ont)
                 and not any(_similar(name_stems(v, "surname", ont), name_stems(value, "surname", ont))
                             for v in recorded_surnames))
 

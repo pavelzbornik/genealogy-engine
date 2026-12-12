@@ -126,6 +126,31 @@ class Ontology:
         """`given_name_groups`, one list per enabled language, in the order of `languages()`."""
         return [[g.split() for g in data.get("given_name_groups") or []] for data in self._coverage_files()]
 
+    def given_name_classes(self) -> List[List[str]]:
+        """`given_name_groups` with each group that shares a form with a group of an earlier language merged into
+        that group (French Jean and Latin Joannes into Czech Jan). A form two groups of one language share (Czech
+        `jana`, of Jan and of Jana) links no group of a later language."""
+        classes: List[List[str]] = []
+        owner: Dict[str, Tuple[int, int]] = {}
+        ambiguous: Set[str] = set()
+        for lang, groups in enumerate(self.given_name_groups_by_language()):
+            counts: Dict[str, int] = {}
+            for group in groups:
+                for word in set(group):
+                    counts[word] = counts.get(word, 0) + 1
+            for group in groups:
+                earlier = [owner[w][0] for w in group if w in owner and owner[w][1] < lang and w not in ambiguous]
+                if earlier:
+                    index = earlier[0]
+                    classes[index].extend(w for w in group if w not in classes[index])
+                else:
+                    index = len(classes)
+                    classes.append(list(group))
+                for word in group:
+                    owner.setdefault(word, (index, lang))
+            ambiguous |= {w for w, n in counts.items() if n > 1}
+        return classes
+
     def role_cues(self) -> Dict[str, List[str]]:
         """Regexes per participant role (core, enabled adapters and their languages) for words that name one in
         record text."""

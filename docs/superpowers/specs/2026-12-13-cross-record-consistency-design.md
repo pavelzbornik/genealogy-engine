@@ -51,7 +51,9 @@ Names (given, surname, birth surname) are compared after normalisation:
    language share (Czech `jana`, of Jan and of Jana) links nothing. `fr.json` holds French given
    names with their Latin case forms and old spellings (Jehan, Estienne, Isabeau); a masculine and
    a feminine Latin form sit in separate groups (Franciscus with François, Franciscam with
-   Françoise), so a Latin form never joins the other sex's French name.
+   Françoise), so a Latin form never joins the other sex's French name. A word not listed in a
+   group finds its class by its spelling, or by a name key that only one class has: Johannes and
+   Johanna share `johan`, so an unlisted `Johannam` gets no class rather than the masculine one.
 
 The adapter's `name_folding` works on one folded word at a time. `replace_patterns` (regexes) and
 `replace` pairs fold spellings: in cz the old orthography (g for j, w for v, y for j before a

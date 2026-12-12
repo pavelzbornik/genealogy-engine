@@ -190,6 +190,29 @@ def test_surname_keeps_eau_close_to_its_eu_variant(ont, a, b):
     assert _one_group(a, b, "surname", ont)
 
 
+@BOTH
+@pytest.mark.parametrize("a, b", [
+    ("Ludovica", "Louize"), ("Francisca", "Françoize"), ("Jeanne", "Johannam"), ("Jacqueline", "Jacobam"),
+    ("Antoinette", "Antoniam"),
+])
+def test_feminine_latin_forms_and_old_spellings(ont, a, b):
+    assert _one_group(a, b, "given", ont)
+
+
+@BOTH
+def test_lowercase_compound_given_name_in_parentheses_is_a_second_reading(ont):
+    assert name_stems("Jeanne (marie-anne)", "given", ont) & name_stems("Marie-Anne", "given", ont)
+
+
+def test_a_form_two_groups_of_one_language_share_links_no_later_language():
+    from engine.core.ontology import Ontology
+    ont = Ontology(ONT.core, {})
+    ont._coverage_cache = [{"given_name_groups": ["jan jana", "johana jana"]},
+                           {"given_name_groups": ["jana janka", "johann jan"]}]
+    classes = ont.given_name_classes()
+    assert ["jan", "jana", "johann"] == classes[0] and ["jana", "janka"] in classes
+
+
 def test_french_names_join_the_czech_and_german_groups():
     assert _one_group("Jean", "Johann", "given", ONT) and _one_group("Joannis", "Jan", "given", ONT)
 
@@ -199,6 +222,8 @@ def test_french_names_join_the_czech_and_german_groups():
     # a masculine and a feminine form are two people, whichever language each is written in
     ("Franciscus", "Françoise"), ("Franciscam", "François"), ("Joannis", "Jeanne"), ("Ludovicus", "Louise"),
     ("Rose", "Rosalie"), ("Isabelle", "Élisabeth"),
+    # an unlisted feminine form must not take the masculine class through a key the two share
+    ("Ludovicus", "Louize"), ("Franciscus", "Françoize"), ("Jean", "Johannam"), ("Jacques", "Jacobam"),
     ("du Bec", "Dupry"), ("de la Haye", "Delattre"),
 ])
 def test_distinct_names_stay_apart(ont, a, b):

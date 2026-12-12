@@ -257,7 +257,7 @@ def _group_ids(ont: Ontology) -> Tuple[Dict[str, Set[int]], Dict[str, int]]:
     if cached is None:
         forms: Dict[str, Set[int]] = {}
         keys: Dict[str, Set[int]] = {}
-        for gid, group in enumerate(ont.given_name_groups()):
+        for gid, group in enumerate(ont.given_name_classes()):
             for form in group:
                 forms.setdefault(form, set()).add(gid)
                 keys.setdefault(name_key(form), set()).add(gid)
