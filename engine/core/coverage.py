@@ -180,7 +180,11 @@ def build_coverage(con: sqlite3.Connection, limit: Optional[int] = None, root: O
         doc_kinds[r["person_id"]].add(r["kind"])
 
     # Places & jurisdictions for actionable parish hints
-    places = {r["id"]: r["name"] for r in con.execute("SELECT id, name FROM places")}
+    places: Dict[str, str] = {}
+    place_countries: Dict[str, str] = {}
+    for r in con.execute("SELECT id, name, country FROM places"):
+        places[r["id"]] = r["name"]
+        place_countries[r["id"]] = (r["country"] or "").upper()
     jurs: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for r in con.execute("SELECT place_id, kind, name, from_year, to_year FROM place_jurisdictions"):
         jurs[r["place_id"]].append(dict(r))
@@ -247,7 +251,25 @@ def build_coverage(con: sqlite3.Connection, limit: Optional[int] = None, root: O
             priority = 30 if p["is_direct_ancestor"] else 50
 
         if next_step:
-            items.append({
+            source_hints: List[str] = []
+            pl_id = p.get("birth_place_id")
+            ctry = place_countries.get(pl_id, "") if pl_id else ""
+            b_lo = p["birth_year"] if p["birth_year"] is not None else p["est_birth_min"]
+            b_hi = p["birth_year"] if p["birth_year"] is not None else p["est_birth_max"]
+            if (
+                not has_birth_doc
+                and not p["is_living"]
+                and ctry == "CZ"
+                and b_lo is not None
+                and b_hi is not None
+                and b_lo <= 1735
+                and b_hi >= 1640
+            ):
+                source_hints.append(
+                    "Tereziánský katastr český (1713–1757, landed householders only; "
+                    "Národní archiv digitalnibadatelna.nacr.cz)"
+                )
+            item = {
                 "priority": priority,
                 "person_id": pid,
                 "full_name": p["full_name"],
@@ -257,7 +279,10 @@ def build_coverage(con: sqlite3.Connection, limit: Optional[int] = None, root: O
                 "est_birth_window": [p["est_birth_min"], p["est_birth_max"]] if p["est_birth_min"] and p["est_birth_max"] else None,
                 "next_step": next_step,
                 "profile_url": p["profile_url"],
-            })
+            }
+            if source_hints:
+                item["source_hints"] = source_hints
+            items.append(item)
 
     items.sort(key=lambda x: (x["priority"], x["kekule"] or 999999, x["birth_year"] or 9999, x["person_id"]))
     prior = {item["person_id"]: item for item in items}

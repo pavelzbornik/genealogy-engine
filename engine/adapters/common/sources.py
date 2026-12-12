@@ -129,6 +129,18 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         note="National Archives (police registrations): throttles by IP after a few fast cards.",
     ),
     Source(
+        name="nacr-badatelna",
+        hosts=("digitalnibadatelna.nacr.cz",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "The National Archives Digital Reading Room (digitalnibadatelna.nacr.cz, including Tereziánský katastr český) "
+            "disallows automated scripts (robots.txt Disallow: /). Browse and read scans in the browser with polite "
+            "spacing (~10 s between pages), save scans with cache.py or downloads ingest, and use theresian_cadastre.py "
+            "for URL normalization, citations, and volumes.json entries. Do not work around this."
+        ),
+        note="National Archives Digital Reading Room (digitalnibadatelna.nacr.cz): robots.txt Disallow: /; browser only.",
+    ),
+    Source(
         name="aron",
         hosts=("aron.vychodoceskearchivy.cz",),
         request_gap=2.0,

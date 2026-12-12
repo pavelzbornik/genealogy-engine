@@ -1067,6 +1067,8 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
       census: (tDict.eventKinds.census || 'census').toLowerCase(),
       residence: (tDict.eventKinds.residence || 'residence').toLowerCase(),
       occupation: (tDict.eventKinds.occupation || 'occupation').toLowerCase(),
+      property: (tDict.eventKinds.property || 'property').toLowerCase(),
+      cadastre: (tDict.eventKinds.cadastre || 'cadastre').toLowerCase(),
     };
 
     const eventsMap = new Map<string, any>();

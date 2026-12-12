@@ -68,6 +68,7 @@ export const fr: Dictionary = {
     migration: 'Migration',
     legitimation: 'Légitimation',
     property: 'Propriété / acte notarié',
+    cadastre: 'Cadastre',
     other: 'Autre mention',
   },
   roles: {

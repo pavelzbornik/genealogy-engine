@@ -6,7 +6,24 @@
     "civil_marriage_earliest_year": 1870,
     "parish_registers_mandatory_from": 1784,
     "house_numbering_introduced": 1770,
-    "gregorian_adopted_bohemia": "1584-01-17"
+    "gregorian_adopted_bohemia": "1584-01-17",
+    "berni_rula_year": 1654,
+    "theresian_cadastre_rustical_fase_years": [1713, 1715],
+    "theresian_cadastre_promulgated_year": 1748,
+    "theresian_cadastre_revised_year": 1757
+  },
+  "historical_sources": {
+    "theresian_cadastre": {
+      "name": "Tereziánský katastr český",
+      "archive": "Národní archiv, Praha",
+      "portal": "nacr-badatelna",
+      "url": "https://digitalnibadatelna.nacr.cz/",
+      "years": [1713, 1757],
+      "rustical_fase_years": [1713, 1715],
+      "landed_householders_only": true,
+      "bridges": ["Berní rula (1654)", "18th-century parish registers", "pre-1770 house-name continuity"],
+      "caveat": "Lists landed householders (usedlí: sedláci, chalupníci, zahradníci, baráčníci) only; excludes landless lodgers and day laborers (podruzi, nádeníci)."
+    }
   },
   "role_cues": {
     "godparent": ["\\bkmot"],
