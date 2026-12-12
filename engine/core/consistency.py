@@ -35,6 +35,8 @@ _BRACKET = re.compile(r"\[([^\[\]]*)\]")
 _FRACTION = re.compile(r"(\d+)\s*/\s*(\d+)")
 _MAX_READINGS = 16
 PRIVATE_FORM = "(private record)"
+# An event's primary source: the record its participants' `recorded` forms are read from (needs alias `e`).
+PRIMARY_RECORD_SQL = "SELECT MIN(ev.record_id) FROM event_evidence ev WHERE ev.event_id = e.id"
 
 
 def recorded_error(value: Any) -> Optional[str]:
@@ -152,6 +154,20 @@ def _union_groups(items: Sequence[Dict[str, Any]], same) -> List[List[Dict[str, 
     return sorted(groups.values(), key=len, reverse=True)
 
 
+def _clique_groups(items: Sequence[Dict[str, Any]], same) -> List[List[Dict[str, Any]]]:
+    """Groups in which every member agrees with every other, so a chain of close neighbours cannot join two
+    estimates that contradict each other. Items are taken in order of their earliest year."""
+    groups: List[List[Dict[str, Any]]] = []
+    for item in sorted(items, key=lambda f: (f["_lo"], f["_hi"])):
+        for group in groups:
+            if all(same(item, other) for other in group):
+                group.append(item)
+                break
+        else:
+            groups.append([item])
+    return sorted(groups, key=len, reverse=True)
+
+
 def name_groups(forms: Sequence[Dict[str, Any]], kind: str, ont: Ontology) -> List[List[Dict[str, Any]]]:
     """Group written forms (`{"value", ...}`) whose stems are equal or similar; largest group first."""
     keyed = [dict(f, _stems=name_stems(f["value"], kind, ont)) for f in forms]
@@ -259,7 +275,7 @@ def _all_groups(con: sqlite3.Connection, ont: Ontology, person_ids: Optional[Ite
     places = {pid: name for pid, name in con.execute("SELECT id, name FROM places")}
     rows = con.execute(
         """SELECT ep.person_id, ep.role, ep.age_text, ep.recorded_json, e.id, e.kind, e.year,
-                  (SELECT MIN(ev.record_id) FROM event_evidence ev WHERE ev.event_id = e.id)
+                  (""" + PRIMARY_RECORD_SQL + """)
            FROM event_participants ep JOIN events e ON e.id = ep.event_id
            WHERE e.status != 'superseded'""").fetchall()
     parts: Dict[str, List[Dict[str, Any]]] = {}
@@ -340,12 +356,15 @@ def _person_groups(pid, person, mine, persons, parts, spouses, places, ont):
         for v in values:
             if v:
                 spouse_stems |= name_stems(v, "surname", ont)
+    def married(value: str) -> bool:
+        return bool(spouse_stems) and _similar(name_stems(value, "surname", ont), spouse_stems)
+
     surnames: List[Dict[str, Any]] = []
     births: List[Dict[str, Any]] = []
     if female:
         if person["maiden"]:
             births.append(dict(profile, value=person["maiden"]))
-        elif person["surname"]:
+        elif person["surname"] and not married(person["surname"]):
             births.append(dict(profile, value=person["surname"]))
     elif person["surname"]:
         surnames.append(dict(profile, value=person["surname"]))
@@ -359,7 +378,7 @@ def _person_groups(pid, person, mine, persons, parts, spouses, places, ont):
             form = {"value": sn, "record_id": p["record_id"], "year": p["year"]}
             if not female:
                 surnames.append(form)
-            elif not (spouse_stems and _similar(name_stems(sn, "surname", ont), spouse_stems)):
+            elif not married(sn):
                 births.append(form)
     for part, forms in (("surname", surnames), ("birth_surname", births)):
         found.append((part, name_groups(forms, "surname", ont), _name_signature))
@@ -381,7 +400,7 @@ def _person_groups(pid, person, mine, persons, parts, spouses, places, ont):
         tol = OLD_YEAR_TOLERANCE if max(a["_age"], b["_age"]) > OLD_AGE else YEAR_TOLERANCE
         return gap <= tol
 
-    found.append(("birth_year", _union_groups(years, year_compatible), lambda g: str(min(f["_lo"] for f in g) // 5)))
+    found.append(("birth_year", _clique_groups(years, year_compatible),lambda g: str(min(f["_lo"] for f in g) // 5)))
 
     # Origin, then house numbers within one origin.
     origins: List[Dict[str, Any]] = []
@@ -415,8 +434,10 @@ def _person_groups(pid, person, mine, persons, parts, spouses, places, ont):
 # ---------------------------------------------------------------- backfill
 
 def export_records(con: sqlite3.Connection, persons: str = "kekule") -> List[Dict[str, Any]]:
-    """One entry per record with text: its transcription and the participants of the events it cites, for a text
-    model to fill `recorded`. `persons="kekule"` keeps records that cite an event of a direct-line person."""
+    """One entry per record with text: its transcription and the participants of the events it is the primary
+    source of, for a text model to fill `recorded`. An event's primary source is its lowest cited record id, the
+    record its recorded forms are compared under. `persons="kekule"` keeps records that cite an event of a
+    direct-line person."""
     if persons not in ("kekule", "all"):
         raise ValueError("--persons must be kekule or all")
     rows = con.execute(
@@ -425,7 +446,8 @@ def export_records(con: sqlite3.Connection, persons: str = "kekule") -> List[Dic
         "FROM event_evidence ee JOIN events e ON e.id = ee.event_id "
         "JOIN event_participants ep ON ep.event_id = ee.event_id "
         "LEFT JOIN persons p ON p.id = ep.person_id LEFT JOIN person_computed pc ON pc.person_id = ep.person_id "
-        "WHERE ee.record_id IS NOT NULL AND e.status != 'superseded' "
+        "WHERE e.status != 'superseded' AND ee.record_id = "
+        f"({PRIMARY_RECORD_SQL}) "
         "ORDER BY ee.record_id, ep.event_id, ep.person_id, ep.role").fetchall()
     by_record: Dict[str, Dict[str, Any]] = {}
     for rec_id, ev_id, pid, role, name, on_line in rows:
@@ -453,16 +475,19 @@ def record_text(con: sqlite3.Connection, record_id: str) -> Tuple[Optional[int],
     return tuple(row) if row else (None, "", "", "")  # type: ignore[return-value]
 
 
-def _flat(text: str) -> str:
-    return re.sub(r"\s+", " ", _fold(text or "")).strip()
+def _words(text: str) -> List[str]:
+    return re.findall(r"\w+", _fold(text or ""))
 
 
 def value_in_text(key: str, value: str, text: str) -> bool:
-    """Whether a recorded value occurs in the record's text: some reading of it, folded (case, diacritics), or
-    for `house` every number in it."""
+    """Whether a recorded value occurs in the record's text: every word of some reading of it is a whole word of
+    some reading of the text, folded (case, diacritics); for `house` every number in it."""
     if key == "house":
         numbers = re.findall(r"\d+", value)
         found = set(re.findall(r"\d+", text or ""))
         return bool(numbers) and all(n in found for n in numbers)
-    flat = _flat(text)
-    return any(_flat(reading) and _flat(reading) in flat for reading in expand_readings(value))
+    text_words: Set[str] = set()
+    for token in re.findall(r"(?:\[[^\]]*\]|\S)+", text or ""):
+        for reading in expand_readings(token):
+            text_words.update(_words(reading))
+    return any(words and set(words) <= text_words for words in map(_words, expand_readings(value)))

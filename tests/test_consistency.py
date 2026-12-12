@@ -526,3 +526,100 @@ def test_import_refuses_unknown_targets_and_bad_values(tmp_path, capsys):
     assert out["participants_filled"] == 0 and out["values_written"] == 0
     assert {r["key"] for r in out["refused"]} == {"*", "nickname", "house", "origin_place_id"}
     assert "recorded" not in _event(root, "ev_a")["participants"][0]
+
+
+# --- Review fixes ---------------------------------------------------------------------------------
+
+
+def test_birth_year_chain_of_close_estimates_keeps_the_contradiction(tmp_path):
+    """1820, then 1817–18, then 1814–15: each neighbour is within 2 years, the ends are not."""
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_c", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_c", "role": "principal"}])
+    _apply(root, "m1", "marriage", "1843-05-01", [{"person_id": "P_c", "role": "bride", "age_text": "25"}])
+    _apply(root, "d1", "burial", "1850-05-01", [{"person_id": "P_c", "role": "principal", "age_text": "35"}])
+    assert [c for c in _conflicts(root) if c.rule_id == "cross_record_birth_year" and c.person_id == "P_c"]
+
+
+def test_married_profile_surname_is_not_a_birth_surname(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "m1", "marriage", "1840-05-01", [
+        {"new": {"id": "P_m", "full_name": "Thomas Bramwell", "sex": "M"}, "person_id": "P_m", "role": "groom"},
+        {"new": {"id": "P_w", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_w", "role": "bride",
+         "recorded": {"birth_surname": "Kesslerová"}}])
+    assert not [c for c in _conflicts(root) if c.person_id == "P_w"]
+
+
+def _two_citing_records(root):
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwell ex Ashby No 7"))
+    _apply(root, "rec_b", "baptism", "1891-01-01", [], orig="Joannes Bramwel")
+    assert main(["--root", root, "person", "add-evidence", "I1", "ev_a",
+                 json.dumps({"record_id": "rec_b", "confidence": "doc"})]) == 0
+
+
+def test_export_lists_a_participant_only_under_the_record_its_forms_belong_to(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    _two_citing_records(root)
+    lines = {line["record_id"]: line for line in _export(root, tmp_path, "--persons", "all")}
+    assert [p["event_id"] for p in lines["rec_a"]["participants"]] == ["ev_a"]
+    assert "ev_a" not in [p["event_id"] for p in lines["rec_b"]["participants"]]
+
+
+def test_import_refuses_a_second_source_and_conflicting_duplicates(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    _two_citing_records(root)
+    capsys.readouterr()
+    lines = [
+        {"record_id": "rec_b", "participants": [{"event_id": "ev_a", "person_id": "I1",
+                                                 "recorded": {"surname": "Bramwel"}}]},
+        {"record_id": "rec_a", "participants": [{"event_id": "ev_a", "person_id": "I1",
+                                                 "recorded": {"surname": "Bramwell"}}]},
+        {"record_id": "rec_a", "participants": [{"event_id": "ev_a", "person_id": "I1",
+                                                 "recorded": {"surname": "Joannes"}}]},
+    ]
+    assert _import(root, tmp_path, lines) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [(r["record_id"], r["key"]) for r in out["refused"]] == [("rec_b", "*"), ("rec_a", "surname")]
+    assert _event(root, "ev_a")["participants"][0]["recorded"] == {"surname": "Bramwell"}
+
+
+def test_import_place_id_needs_the_place_in_the_text(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    upsert_registry(root, "places", "pl_far", {"name": "Farley", "country": "FR", "jurisdictions": []})
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwell ex Ashby No 7"))
+    capsys.readouterr()
+    line = {"record_id": "rec_a", "participants": [{"event_id": "ev_a", "person_id": "I1",
+                                                    "recorded": {"origin_place_id": "pl_far"}}]}
+    assert _import(root, tmp_path, [line], "--dry-run") == 0
+    assert [r["key"] for r in json.loads(capsys.readouterr().out)["refused"]] == ["origin_place_id"]
+
+
+def test_import_matches_whole_words_and_uncertain_source_letters(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Br[a/u]mwell, ex Ashby"))
+    capsys.readouterr()
+    line = {"record_id": "rec_a", "participants": [{"event_id": "ev_a", "person_id": "I1",
+                                                    "recorded": {"surname": "Br[a/u]mwell", "given": "Ann"}}]}
+    assert _import(root, tmp_path, [line], "--dry-run") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["values_written"] == 1 and [r["value"] for r in out["refused"]] == ["Ann"]
+
+
+def test_import_validates_and_writes_under_the_workspace_lock(tmp_path, capsys, monkeypatch):
+    import engine.core.edits as edits_mod
+    from engine.core.layout import folder
+
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwell"))
+    lock = os.path.join(folder(root, "work"), "engine.lock")
+    seen = []
+    real = edits_mod.sync_db
+
+    def spy(*args, **kwargs):
+        seen.append(os.path.exists(lock))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(edits_mod, "sync_db", spy)
+    edits_mod.import_recorded(root, [{"record_id": "rec_a", "participants": [
+        {"event_id": "ev_a", "person_id": "I1", "recorded": {"given": "Joannes"}}]}])
+    assert seen and seen[0] is True
