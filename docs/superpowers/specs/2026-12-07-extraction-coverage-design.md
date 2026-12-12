@@ -66,7 +66,7 @@ Names stay out of `record apply` and the audit for now. They show only in `recor
 
 `record apply` prints `age_not_extracted` and `occupation_not_extracted` next to the existing `extraction_incomplete`, under the same condition: the record has `extraction_state: complete` and at least one event of an act kind (`ACT_KINDS`). They are warnings. The bundle is still written.
 
-`audit --section extraction` reports the same two rules for every complete record outside family volumes, as it already does for `extraction_incomplete`. Old records will raise many of these on rodokmen, where 14,027 principals carry 4 occupations. That is the backlog the audit is there to show.
+`audit --section extraction` reports the same two rules for every complete record outside family volumes, as it already does for `extraction_incomplete`. Old records will raise many of these on the Czech workspace, where 14,027 principals carry 4 occupations. That is the backlog the audit is there to show.
 
 A false positive is dismissed with an exception in the bundle's `exceptions` list, the way `address_not_linked` works: `{"rule_id": "age_not_extracted", "entity_ids": ["<record_id>", "62 year"], "reason": "..."}` or `{"rule_id": "occupation_not_extracted", "entity_ids": ["<record_id>", "cultivateur"], "reason": "..."}`. `record apply` and the audit skip a dismissed pair.
 
