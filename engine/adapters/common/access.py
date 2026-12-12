@@ -511,7 +511,7 @@ def block(source_or_ticket: str, reason: str, *, now: Optional[float] = None) ->
         host = src.hosts[0]
     else:
         resolved = sources.source_for(source_or_ticket)
-        host = resolved.hosts[0] if resolved is not None else sources._extract_host(source_or_ticket)
+        host = resolved.hosts[0] if resolved is not None else sources.extract_host(source_or_ticket)
     brake.stop_site(host, reason)
     raise ValueError(f"{source_or_ticket!r} is not a braked host and cannot be stopped")
 

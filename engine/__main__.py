@@ -450,7 +450,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_acc_next.add_argument("ticket", help="Granted ticket id")
     p_acc_done = access_sub.add_parser("done", help="Release a ticket and return unused items to the hourly budget")
     p_acc_done.add_argument("ticket", help="Ticket id")
-    p_acc_done.add_argument("--used", type=int, default=None, help="Items actually used (default: full ticket count)")
+    p_acc_done.add_argument(
+        "--used",
+        type=int,
+        default=None,
+        help="Items actually used (default: tracked items for view tickets, full ticket count for download tickets)",
+    )
     p_acc_block = access_sub.add_parser("block", help="Release any ticket and record a brake stop (exit 3)")
     p_acc_block.add_argument("target", help="Source name, host, URL, or ticket id")
     p_acc_block.add_argument("reason", help="Reason for the stop")

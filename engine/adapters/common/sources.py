@@ -297,13 +297,16 @@ _SOURCE_LIST: Tuple[Source, ...] = (
 SOURCES: Dict[str, Source] = {src.name: src for src in _SOURCE_LIST}
 
 
-def _extract_host(value: str) -> str:
+def extract_host(value: str) -> str:
     raw = (value or "").strip()
     if not raw:
         return ""
     if "://" in raw:
         return (urlsplit(raw).hostname or "").lower().rstrip(".")
     return raw.split("/", 1)[0].split(":", 1)[0].lower().rstrip(".")
+
+
+_extract_host = extract_host
 
 
 def source_for(name_or_host_or_url: str) -> Optional[Source]:

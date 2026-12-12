@@ -1,9 +1,11 @@
 """Deploy the static build (engine/web/dist-static) to Netlify with the workspace's own account.
 
 Credentials come from the workspace's .env (NETLIFY_AUTH_TOKEN, NETLIFY_SITE_ID). When that file exists both keys must
-be in it (plain values or `op://` references resolved by `op run --env-file .env`), and no other NETLIFY_* variable from
-the shell reaches the CLI, so two workspaces on one machine deploy to two Netlify accounts without `netlify login` or
-`netlify switch`. The token goes to the CLI through the environment, never on the command line.
+be in it (plain values or `op://` references resolved via `op run --env-file .env`), and no other NETLIFY_* variable
+from the shell reaches the CLI, so two workspaces on one machine deploy to two Netlify accounts without `netlify login`
+or `netlify switch`. When `.env` uses `op://` references, resolved values are read from `os.environ`, so do not export
+`NETLIFY_AUTH_TOKEN` or `NETLIFY_SITE_ID` in the parent shell. The token goes to the CLI through the environment, never
+on the command line.
 
 build-static.mjs leaves a stamp (engine/web/.static-build.json) naming the workspace it built and the invite list its
 gate holds. The deploy refuses a build of another workspace or a gate older than the invite list. It always uploads a

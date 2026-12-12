@@ -83,7 +83,7 @@ New keys are English. To stay compatible with `brake.book_views` (`brake book`) 
 ```python
 def take(source: str, count: int, owner: str, ticket: str | None = None, wait: float = 0) -> Grant | Waiting
 def next_item(ticket: str) -> int            # view sources: sleeps until item_gap has passed, returns the item number (1-based)
-def done(ticket: str, used: int | None = None) -> None   # ends the batch; unused items go back to the hourly budget
+def done(ticket: str, used: int | None = None) -> None   # ends the batch; unused items go back to the hourly budget (view tickets default to tracked used)
 def block(source_or_ticket: str, reason: str) -> NoReturn   # releases the ticket, then brake.stop_site (SystemExit 3)
 def status(source: str | None = None) -> list[dict]
 ```
