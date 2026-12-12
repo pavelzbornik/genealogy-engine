@@ -780,6 +780,157 @@ def set_participant_age(root, event_id, person_id, age_text, role=None, db_path=
                     **_sync_result(root, db_path, reasoner=not defer_reasoner))
 
 
+def _find_event(store, event_id):
+    for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
+        events = read_json(path, {})
+        if event_id in events:
+            return path, events, events[event_id]
+    raise ValueError("Unknown event: " + event_id)
+
+
+def _one_participation(ev, event_id, person_id, role, flag):
+    """The index of `person_id`'s participation (with `role`, when given); raise when there is none or several."""
+    at = [i for i, p in enumerate(ev.get("participants") or [])
+          if p.get("person_id") == person_id and (role is None or p.get("role") == role)]
+    if not at:
+        raise ValueError(f"{person_id} is not a participant of event {event_id}" + (f" with role {role}" if role else ""))
+    if len(at) > 1:
+        raise ValueError(f"{person_id} takes part in event {event_id} as "
+                         + ", ".join(ev["participants"][i].get("role", "?") for i in at) + f"; give {flag} to pick one")
+    return at[0]
+
+
+def _missing_role_warnings(ev, event_id, kind):
+    roles = {p.get("role") for p in ev.get("participants") or []}
+    return [f"Event {event_id} now has no {r}; add one with `person add-participant` or `person set-role`"
+            for r in kind.get("required_roles", []) if r not in roles]
+
+
+def _participant_log(store, event_id, ev, person_ids, text):
+    """Write a research log row for a participant correction, citing the event's records."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    record_ids = [e["record_id"] for e in ev.get("evidence") or [] if isinstance(e, dict) and e.get("record_id")]
+    row = {"id": f"log_{now.strftime('%Y%m%dT%H%M%S%f')}", "date": datetime.date.today().isoformat(),
+           "kind": "participant_correction", "persons": [{"id": p, "role": "mentioned", "how": "id"} for p in person_ids],
+           "outcome": "unspecified", "volume_id": "", "record_ids": record_ids, "text": text}
+    append_jsonl(store.log_month_path(row["date"][:7]), row)
+    return row["id"]
+
+
+def _reopen_accepted(root, store, person_ids, db_path):
+    """Drop the accepted cross-record conflicts of `person_ids` whose reading groups no longer match a current
+    conflict, so a change to the evidence puts the conflict back in front of a reader. Returns the dropped ids."""
+    from .consistency import person_conflicts
+
+    exc_path = store.exceptions_path()
+    stored = read_json(exc_path, [])
+    items = list(stored.values()) if isinstance(stored, dict) else list(stored)
+    person_ids = set(person_ids)
+
+    def accepted(ex):
+        return (isinstance(ex, dict) and str(ex.get("rule_id", "")).startswith("cross_record_")
+                and person_ids & set(ex.get("entity_ids") or [])
+                and any(str(e).startswith("forms:") for e in ex.get("entity_ids") or []))
+
+    if not any(accepted(ex) for ex in items):
+        return []
+    sync_db(root, db_path=db_path)
+    con = connect_db(db_path or default_db_path(root), read_only=True)
+    try:
+        ont = load_ontology(store.load_project().get("adapters") or ("cz", "fr"))
+        current = {(c.rule_id, c.person_id, "forms:" + c.digest) for c in person_conflicts(con, ont, person_ids)}
+    finally:
+        con.close()
+    dropped = []
+    for ex in items:
+        if accepted(ex):
+            ids = ex.get("entity_ids") or []
+            forms = next(e for e in ids if str(e).startswith("forms:"))
+            if not any((ex["rule_id"], pid, forms) in current for pid in ids if pid in person_ids):
+                dropped.append(ex)
+    if dropped:
+        write_json_atomic(exc_path, [ex for ex in items if ex not in dropped])
+    return [ex.get("id") for ex in dropped]
+
+
+def _finish_participant_change(root, store, path, events, event_id, ev, person_id, affected, text, db_path,
+                               allow_soft, defer_reasoner):
+    """Check and write the event, reopen accepted conflicts of `affected` (everyone on the event before the
+    change, since a spouse's role changes how a woman's surname is read) and log the change."""
+    if not defer_reasoner:
+        check_changes(root, {path: events}, db_path=db_path, allow_soft=allow_soft)
+    write_json_atomic(path, events)
+    reopened = _reopen_accepted(root, store, affected, db_path)
+    if reopened:
+        text += " Reopened accepted conflict(s): " + ", ".join(reopened) + "."
+    log_id = _participant_log(store, event_id, ev, [person_id], text)
+    return {"reopened": reopened, "log_id": log_id}
+
+
+def set_participant_role(root, event_id, person_id, role, from_role=None, reason=None, db_path=None,
+                         allow_soft=False, defer_reasoner=False):
+    """Change one participant's role on an existing event; age, occupation and `recorded` stay. A person who
+    takes part twice needs `from_role`. The change goes to the research log."""
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path, events, ev = _find_event(store, event_id)
+        at = _one_participation(ev, event_id, person_id, from_role, "--from-role")
+        parts = ev["participants"]
+        old = parts[at].get("role")
+        kind = load_ontology(store.load_project().get("adapters") or ("cz", "fr")).event_kinds.get(ev.get("kind"), {})
+        if role not in kind.get("allowed_roles", []):
+            raise ValueError(f"Role {role!r} is not allowed on a {ev.get('kind')} event; use one of: "
+                             + ", ".join(kind.get("allowed_roles", [])))
+        if any(p.get("person_id") == person_id and p.get("role") == role for p in parts):
+            raise ValueError(f"{person_id} is already a {role} on event {event_id}")
+        bounds = (kind.get("role_cardinality") or {}).get(role)
+        if bounds and sum(p.get("role") == role for p in parts) >= bounds[1]:
+            holders = ", ".join(p.get("person_id", "?") for p in parts if p.get("role") == role)
+            raise ValueError(f"Event {event_id} already has {bounds[1]} {role} participant(s) ({holders}); "
+                             "change or remove that participant first")
+        parts[at]["role"] = role
+        reason = (reason or "").strip()
+        text = (f"Changed the role of {person_id} on event {event_id} from {old} to {role}."
+                + (f" {reason}" if reason else ""))
+        affected = {p.get("person_id") for p in parts if p.get("person_id")}
+        done = _finish_participant_change(root, store, path, events, event_id, ev, person_id, affected, text,
+                                          db_path, allow_soft, defer_reasoner)
+        return dict({"id": event_id, "person_id": person_id, "role": role, "previous": old,
+                     "warnings": _missing_role_warnings(ev, event_id, kind)}, **done,
+                    **_sync_result(root, db_path, reasoner=not defer_reasoner))
+
+
+def remove_event_participant(root, event_id, person_id, reason, role=None, db_path=None, allow_soft=False,
+                             defer_reasoner=False):
+    """Remove one participant attached to an event by mistake; the person stays. `reason` goes to the research
+    log. A person who takes part twice needs `role`. The last participant stays: supersede the event instead."""
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("--reason is required: say why the person does not belong to the event")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path, events, ev = _find_event(store, event_id)
+        at = _one_participation(ev, event_id, person_id, role, "--role")
+        parts = ev["participants"]
+        if len(parts) == 1:
+            raise ValueError(f"{person_id} is the only participant of event {event_id}. Mark the event with "
+                             "`person correct-event` and {\"status\": \"superseded\"} instead")
+        affected = {p.get("person_id") for p in parts if p.get("person_id")}
+        removed = parts.pop(at)
+        kind = load_ontology(store.load_project().get("adapters") or ("cz", "fr")).event_kinds.get(ev.get("kind"), {})
+        text = f"Removed {person_id} ({removed.get('role')}) from event {event_id}. {reason}"
+        done = _finish_participant_change(root, store, path, events, event_id, ev, person_id, affected, text,
+                                          db_path, allow_soft, defer_reasoner)
+        warnings = _missing_role_warnings(ev, event_id, kind)
+        if not any(p.get("person_id") == person_id
+                   for evp in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json"))
+                   for e in read_json(evp, {}).values() for p in e.get("participants") or []):
+            warnings.append(f"{person_id} takes part in no other event; merge or remove the person if they were "
+                            "created by mistake")
+        return dict({"id": event_id, "removed": {"person_id": person_id, "role": removed.get("role")},
+                     "warnings": warnings}, **done, **_sync_result(root, db_path, reasoner=not defer_reasoner))
+
+
 CONFLICT_KINDS = ("name", "birth_surname", "birth_year", "origin")
 
 
