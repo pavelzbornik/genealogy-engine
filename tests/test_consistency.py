@@ -155,6 +155,8 @@ def test_similar_long_stems_share_a_group():
 @pytest.mark.parametrize("age, year, expected", [
     ("30", 1850, (1819, 1820)), ("30 let", 1850, (1819, 1820)), ("3 týdny", 1850, (1849, 1850)),
     ("", 1850, None), ("30", None, None),
+    # a fraction is part of a year, not two more ages; "dny" is days
+    ("21 10/12", 1891, (1868, 1869)), ("23 1/2", 1878, (1854, 1855)), ("4 dny", 1846, (1845, 1846)),
 ])
 def test_age_birth_range(age, year, expected):
     got = age_birth_range(age, year, ONT)

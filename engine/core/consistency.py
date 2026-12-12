@@ -32,6 +32,7 @@ YEAR_TOLERANCE = 2
 OLD_AGE = 60
 OLD_YEAR_TOLERANCE = 5
 _BRACKET = re.compile(r"\[([^\[\]]*)\]")
+_FRACTION = re.compile(r"(\d+)\s*/\s*(\d+)")
 _MAX_READINGS = 16
 
 
@@ -167,12 +168,14 @@ def age_birth_range(age_text: Optional[str], event_year: Optional[int],
     """(earliest, latest birth year, age in years) implied by an age at an event of `event_year`."""
     if not age_text or not event_year:
         return None
-    ages = parse_ages(age_text, ont.age_units())
+    # "21 10/12" is 21 years and 10/12 of a year, not three ages
+    fractions = [int(n) / int(d) for n, d in _FRACTION.findall(age_text) if 0 < int(n) < int(d)]
+    ages = parse_ages(_FRACTION.sub(" ", age_text), ont.age_units())
     if not ages:
         return None
     per_year = {"year": 1.0, "month": 1 / 12, "week": 7 / 365.25, "day": 1 / 365.25}
-    years = sum(n * per_year.get(unit, 1.0) for n, unit in ages)
-    if all(unit == "year" for _, unit in ages):
+    years = sum(n * per_year.get(unit, 1.0) for n, unit in ages) + sum(fractions)
+    if not fractions and all(unit == "year" for _, unit in ages):
         whole = int(years)
         return event_year - whole - 1, event_year - whole, years
     born = event_year - years
