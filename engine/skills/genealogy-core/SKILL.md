@@ -17,18 +17,18 @@ Canonical data lives in sharded JSON/JSONL under `data/` and `project.json`; SQL
 ## 2. Querying & Canonical Mutations
 - Query via `engine report person|volume|backlog|handoff|missing|uncertain`, `engine search`, `engine ontology describe <kind>`, or read-only `engine sql` — never grep raw shards. `birth_place_derived`/`death_place_derived` = 1 (`person_computed`): place from a secondary event; verify before citing.
 - Never hand-edit `data/persons/`, `data/events/`, `data/records/`, or `data/relationships/`. Use `record apply` (after `record coverage`), `batch`, `person correct-event|add-evidence|remove-evidence|add-participant|set-age|set-name|name-variant|note|sex|merge|rename-id`, `registry upsert|remove`, `record media|boxes|reading|remove`, and `log add`.
-- When a previously unknown surname or given name is found for an existing person, update their primary name with `person set-name` (plus `--refresh-slug`/`--slug` if stale) not only a `name-variant`.
+- When a new surname or given name is found for an existing person, update their primary name with `person set-name` (plus `--refresh-slug`/`--slug` if stale) not only a `name-variant`.
 - Run `record remove` / `registry remove` with `--dry-run` first and commit before removing.
 
 ## 3. Epistemic & Extraction Standards
 - Confidence hierarchy: `doc` (read directly on a scan) > `prob` (strong inference) > `fam` (family testimony) > `mh` (unverified external tree).
-- Extract every named participant (principal, parents, spouses, godparents, witnesses, midwife, officiant, mentioned), their occupation and age, house/hamlet `address_id` (register via `registry upsert addresses`), marginal notes (with `date_mismatch_note`), and approximate `prob` births for newly discovered people with a stated age. Store unknown witnesses/non-kin outside the main component so scans aren't re-read.
-- Hard-to-read scans (~20%+ gaps): never guess from a full-page thumbnail. Check `magick identify`, crop 3–4 line strips (`-colorspace Gray -contrast-stretch 2%x30% -resize 125%`) and 200–300% word crops, compare letters written by the same hand, and flag unresolved readings with `record reading <id> --confidence uncertain|illegible --review needs_review|council --note "..."`.
-- Uncertain readings (`engine report uncertain`): before asking the user, re-read the whole entry on a stronger vision model at 200–400%, re-read contradictions first, and clear uncertainty only with a second witness.
+- Extract every named participant (principal, parents, spouses, godparents, witnesses, midwife, officiant, mentioned), occupation and age, house/hamlet `address_id` (register via `registry upsert addresses`), marginal notes (with `date_mismatch_note`), and approximate `prob` births for new people with a stated age. Store unknown witnesses/non-kin outside the main component so scans aren't re-read.
+- Hard-to-read scans (~20%+ gaps): never guess from a full-page thumbnail. Check `magick identify`, crop 3–4 line strips (`-colorspace Gray -contrast-stretch 2%x30% -resize 125%`) and 200–300% word crops, compare letters by the same hand, and flag unresolved readings with `record reading <id> --confidence uncertain|illegible --review needs_review|council --note "..."`.
+- Uncertain readings (`engine report uncertain`): before asking the user, re-read the entry on a stronger vision model at 200–400%, re-read contradictions first, and clear uncertainty only with a second witness.
 - Fill each participant's `recorded` (as written) and age; old events: `backfill-ages`, then `set-age`. README: cross-record consistency.
 - Death records: capture `cause_of_death` (`status`: `stated|illegible|blank|no_column`, `original`, `translation`, `confidence`, `note`); never guess modern diagnoses.
 - Publish every transcribed scan with `engine record media` (full scan + web crop) and highlight `boxes` on multi-entry pages.
-- Log negative searches (`log add --person <ID>:searched --outcome limited|not_found` with `coverage`).
+- Log negative searches (`log add --person <ID>:searched --outcome limited|not_found` with `coverage`). For a census, add `census` (`log add --help`).
 - Family sources (`portal: "family"`): record interviews, certificates, and gravestone photos in a family volume; their text and media stay hidden on the web and in GEDCOM unless `"extra": {"public": true}` is set with user consent.
 
 ## 4. Improving the Engine
