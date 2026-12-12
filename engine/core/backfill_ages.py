@@ -7,6 +7,10 @@ marriage, death or burial cites, finds its age phrases with the extraction-cover
 - death or burial: the `principal`, when the act states exactly one age;
 - marriage: the `groom` and the `bride`, when the act states exactly two ages, in that order.
 
+Before each age, the last given name of the act's participants must be the target's, with the target's surname
+in the text and no kinship word between that name and the age. A death register's labelled age column needs
+no name.
+
 It writes the years as digits ("23"), never overwrites an `age_text`, and lists every case it skips with a
 reason, so an agent can place the rest with `person set-age` after reading the act.
 """
@@ -26,7 +30,8 @@ from .write_checks import check_changes, refresh_reasoner
 
 KIND_ROLES = {"death": ("principal",), "burial": ("principal",), "marriage": ("groom", "bride")}
 # Reasons an agent can act on by reading the act; the others are only counted.
-LISTED_REASONS = ("ages_ambiguous", "infant_age", "shared_record", "several_doc_records")
+LISTED_REASONS = ("ages_ambiguous", "name_not_before_age", "infant_age", "shared_record", "several_doc_records",
+                  "participants_unclear")
 
 _UNIT_RANK = {"year": 0, "month": 1, "week": 2, "day": 3}
 _AND = r",?\s*(?:a|et|und|e|and)\s+"
@@ -36,10 +41,23 @@ _BEFORE = re.compile(r"(\w+)\s*" + _AND + r"$")
 _AFTER = re.compile(r"^" + _JOINER + r"(\w+)\s+(\w+)")
 
 Pair = Tuple[int, str]
+# Folded kinship words: one between a participant's name and an age means the age may be a relative's
+# ("Jean Dupont, fils de Pierre Dupont, âgé de 60 ans").
+_KIN = re.compile(r"(?:fils|fille|pere|mere|veuve?|epou|syn|syna|dcer|otec|otce|matk|vdov|manzel|sohn|tochter|vater"
+                  r"|mutter|witwe|ehefrau|figli|padre|madre|vedov|moglie|filius|filia|pater|mater|vidu|uxor|son"
+                  r"|daughter|father|mother|widow|wife)\w*")
+# A death register's age column ("[Věk] 85", "Alter 70 Jahre") states the deceased's age, whoever the row names
+# before it.
+_AGE_COLUMN = re.compile(r"\W*(?:vek|stari|alter|age|eta|aetas)\b")
 
 
 def age_phrases(text: str, ont: Ontology) -> List[Tuple[str, List[Pair]]]:
-    """The age phrases of `text` in order, each as (text as written, [(number, unit), ...]).
+    """The age phrases of `text` in order, each as (text as written, [(number, unit), ...])."""
+    return [(text[start:end], pairs) for start, end, pairs in _age_spans(text, ont)]
+
+
+def _age_spans(text: str, ont: Ontology) -> List[Tuple[int, int, List[Pair]]]:
+    """Each age phrase of `text` as (start, end, pairs).
 
     Matches that overlap or sit next to each other in falling units ("81 ans 10 mois") form one phrase, and a
     bare number joined to a smaller unit ("20 a 3 měsíce") joins the phrase it precedes."""
@@ -53,7 +71,7 @@ def age_phrases(text: str, ont: Ontology) -> List[Tuple[str, List[Pair]]]:
                 last[1] = max(last[1], end)
                 continue
         spans.append([start, end])
-    phrases: List[Tuple[str, List[Pair]]] = []
+    phrases: List[Tuple[int, int, List[Pair]]] = []
     for start, end in spans:
         pairs = parse_ages(text[start:end], units)
         if pairs and pairs[0][1] != "year":
@@ -66,7 +84,7 @@ def age_phrases(text: str, ont: Ontology) -> List[Tuple[str, List[Pair]]]:
                 end += m.end()
         pairs = parse_ages(text[start:end], units)
         if pairs:
-            phrases.append((text[start:end], pairs))
+            phrases.append((start, end, pairs))
     return phrases
 
 
@@ -81,6 +99,42 @@ def _falls(first: str, second: str, units: Dict[str, str]) -> bool:
 
 def _years(pairs: List[Pair]) -> Optional[int]:
     return next((n for n, unit in pairs if unit == "year"), None)
+
+
+def _stems(*names: Any) -> List[str]:
+    """Folded stems (first five letters) of the words of `names`: "Nováková" and "Novák" share one."""
+    words = {w for n in names if isinstance(n, str) for w in re.findall(r"\w+", _fold(n)) if len(w) >= 3}
+    return sorted({w[:5] for w in words})
+
+
+def _name_stems(person: Dict[str, Any], part: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+    """(given-name stems, surname stems) a record may write for a participant."""
+    rec = part.get("recorded") if isinstance(part.get("recorded"), dict) else {}
+    return (_stems(person.get("given_name"), rec.get("given")),
+            _stems(person.get("surname"), rec.get("surname"), rec.get("birth_surname")))
+
+
+def _named_last(text: str, target: str, names: Dict[str, Tuple[List[str], List[str]]]) -> bool:
+    """Whether the last given name of the act's participants (`names`) in `text` is `target`'s, and `target`'s
+    surname appears in `text` too. A father or witness named after the target, before the age, fails it."""
+    given, surname = names.get(target, ([], []))
+    words = re.findall(r"\w+", _fold(text))
+    if surname and not any(w.startswith(st) for st in surname for w in words):
+        return False
+    if not given:
+        return bool(surname)
+    for i in range(len(words) - 1, -1, -1):
+        hits = {pid for pid, (g, _s) in names.items() if any(words[i].startswith(st) for st in g)}
+        if hits:
+            return target in hits and not any(_KIN.fullmatch(w) for w in words[i + 1:])
+    return False
+
+
+def _persons(store: CanonicalStore) -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    for path in glob.glob(os.path.join(store.data_dir, "persons", "*.json")):
+        out.update({pid: p for pid, p in (read_json(path, {}) or {}).items() if isinstance(p, dict)})
+    return out
 
 
 def _records(store: CanonicalStore) -> Dict[str, Dict[str, Any]]:
@@ -114,7 +168,21 @@ def backfill_ages(root: str, db_path: Optional[str] = None, dry_run: bool = True
     counts: Counter = Counter()
     with workspace_lock(root):
         records = _records(store)
+        persons = _persons(store)
         shards = {path: read_json(path, {}) for path in sorted(glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")))}
+        # Every participant of every event that cites a record, to tell the target from a parent or witness.
+        named: Dict[str, Dict[str, Tuple[List[str], List[str]]]] = defaultdict(dict)
+        for events in shards.values():
+            for ev in events.values():
+                if not isinstance(ev, dict):
+                    continue
+                for src in ev.get("evidence") or []:
+                    rid = src.get("record_id") if isinstance(src, dict) else None
+                    for part in ev.get("participants") or [] if rid else []:
+                        pid = part.get("person_id")
+                        given, surname = _name_stems(persons.get(pid) or {}, part)
+                        old = named[rid].get(pid, ([], []))
+                        named[rid][pid] = (sorted(set(old[0]) | set(given)), sorted(set(old[1]) | set(surname)))
         # Records that more than one accepted marriage, death or burial cites as `doc`.
         citing: Dict[str, int] = defaultdict(int)
         for events in shards.values():
@@ -135,7 +203,8 @@ def backfill_ages(root: str, db_path: Optional[str] = None, dry_run: bool = True
                 docs = _doc_records(ev)
                 rec_id = docs[0] if len(docs) == 1 else None
                 reason = None
-                phrases: List[Tuple[str, List[Pair]]] = []
+                phrases: List[Tuple[int, int, List[Pair]]] = []
+                text = ""
                 if not docs:
                     reason = "no_doc_record"
                 elif len(docs) > 1:
@@ -145,10 +214,13 @@ def backfill_ages(root: str, db_path: Optional[str] = None, dry_run: bool = True
                 elif not _orig(records.get(rec_id) or {}).strip():
                     reason = "no_transcription"
                 else:
-                    phrases = age_phrases(_orig(records[rec_id]), ont)
-                    if not phrases:
+                    text = _orig(records[rec_id])
+                    phrases = _age_spans(text, ont)
+                    if any(sum(p.get("role") == r for p in targets) != 1 for r in roles):
+                        reason = "participants_unclear"
+                    elif not phrases:
                         reason = "no_age"
-                    elif len(phrases) != len(roles) or any(sum(p.get("role") == r for p in targets) != 1 for r in roles):
+                    elif len(phrases) != len(roles):
                         reason = "ages_ambiguous"
                 for part in targets:
                     row = {"event_id": ev_id, "person_id": part.get("person_id"), "role": part.get("role"),
@@ -157,10 +229,20 @@ def backfill_ages(root: str, db_path: Optional[str] = None, dry_run: bool = True
                         counts["has_age"] += 1
                         continue
                     why = reason
-                    phrase, pairs = phrases[roles.index(part["role"])] if not why else ("", [])
-                    years = _years(pairs) if not why else None
-                    if not why and years is None:
-                        why = "infant_age"
+                    phrase, pairs = "", []
+                    if not why:
+                        i = roles.index(part["role"])
+                        start, end, pairs = phrases[i]
+                        phrase = text[start:end]
+                        # The participant's name must come between the previous age and this one, so a
+                        # parent's or witness's age is never placed on the couple or the deceased.
+                        before = text[phrases[i - 1][1] if i else 0:start]
+                        column = ev["kind"] != "marriage" and _AGE_COLUMN.match(_fold(phrase))
+                        if not column and not _named_last(before, part.get("person_id"), named[rec_id]):
+                            why = "name_not_before_age"
+                        elif _years(pairs) is None:
+                            why = "infant_age"
+                    years = _years(pairs)
                     if why:
                         counts[why] += 1
                         if why in LISTED_REASONS:

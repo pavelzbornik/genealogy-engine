@@ -1309,8 +1309,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
             elif args.person_cmd == "set-recorded":
                 res = set_participant_recorded(root, args.event_id, args.id, _json_arg(args.recorded), db_path=db_path)
             elif args.person_cmd == "set-age":
-                if args.clear == (args.age_text is not None):
+                if args.clear and args.age_text is not None:
                     raise ValueError("Give an age_text or --clear, not both")
+                if not args.clear and args.age_text is None:
+                    raise ValueError("Give an age_text, or --clear to remove the stated age")
                 res = set_participant_age(root, args.event_id, args.id, None if args.clear else args.age_text,
                                           role=args.role, db_path=db_path, allow_soft=args.allow_soft)
             elif args.person_cmd == "remove-evidence":

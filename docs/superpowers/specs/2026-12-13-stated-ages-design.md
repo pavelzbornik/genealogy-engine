@@ -21,7 +21,7 @@ box shows nothing, because neither event carries an age.
 - The ages are in the record's `transcription.orig`, not in the event's `detail`. In one
   workspace's doc-cited marriage, death and burial events, 120 of 1954 principal, groom or bride
   rows have an age. The transcription states an age in 691 of the rest, and `detail` holds an age
-  phrase in only 54. Of those 691, a strict rule (below) can place about 400.
+  phrase in only 54. Of those, the rules below place 287 and list 273 for an agent.
 
 ## Decisions
 
@@ -47,16 +47,24 @@ box shows nothing, because neither event carries an age.
   4. Death or burial: the text holds exactly one age phrase, and it goes to the `principal`.
      Marriage: the text holds exactly two age phrases. The first goes to the `groom`, the second
      to the `bride`.
-  5. The target participant has no `age_text` yet. The backfill never overwrites one.
-  6. The phrase has a year part. An infant's age ("3 měsíce", "trois jours") is skipped with
+  5. In the text before the age (after the previous age, for the bride), the last given name of any
+     participant of the act's events is the target's, the target's surname appears there, and no
+     kinship word ("fils", "syn", "Witwe" ...) stands between that name and the age. A death or
+     burial whose age has a register column label ("[Věk] 85", "Alter 70") skips this check, since
+     that column holds the deceased's age. Added after review: without it, "Jean Dupont, fils de
+     Pierre Dupont âgé de 60 ans, et Marie Roux âgée de 20 ans" gave the groom his father's age.
+  6. The target participant has no `age_text` yet. The backfill never overwrites one.
+  7. The phrase has a year part. An infant's age ("3 měsíce", "trois jours") is skipped with
      reason `infant_age`.
 - The backfill writes the year part as digits ("23", "81"). The web check (`personGaps.ts`)
   reads only digits, and `consistency.age_birth_range` reads digits too. A phrase that also
   names months keeps only its years in `age_text`.
 - Skip reasons are `no_doc_record`, `several_doc_records`, `shared_record`, `no_transcription`,
-  `no_age`, `ages_ambiguous` (count of phrases does not fit the rule), `infant_age` and
-  `has_age`. `skipped` lists only the cases an agent can settle by reading the act
-  (`ages_ambiguous`, `infant_age`, `shared_record`, `several_doc_records`). The other reasons
+  `no_age`, `ages_ambiguous` (count of phrases does not fit the rule), `name_not_before_age`,
+  `participants_unclear` (the event lacks its principal, groom or bride, or has two),
+  `infant_age` and `has_age`. `skipped` lists only the cases an agent can settle by reading the act
+  (`ages_ambiguous`, `name_not_before_age`, `infant_age`, `shared_record`, `several_doc_records`,
+  `participants_unclear`). The other reasons
   appear in `counts` only. The skipped list is the agent's worklist. The `genealogy-core` skill gets one line
   that says to work through it with `person set-age` after reading the act.
 - The backfill does not read `detail`. It holds an age in few rows and has no structure that says

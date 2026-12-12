@@ -42,9 +42,9 @@ def test_age_phrases(text, expected):
     assert [pairs for _, pairs in _phrases(text)] == expected
 
 
-def _workspace(tmp_path):
+def _workspace(tmp_path, locale="fr"):
     ws = tmp_path / "ws"
-    init_workspace(str(ws), project_id="ws", name="WS", locale="fr", root_name="Jean Dupont",
+    init_workspace(str(ws), project_id="ws", name="WS", locale=locale, root_name="Jean Dupont",
                    root_sex="M", root_birth_year=1780)
     root = str(ws)
     upsert_registry(root, "volumes", "vol_x", {"archive": "AD38", "portal": "iiif", "title": "X", "url": ""})
@@ -101,7 +101,8 @@ def root(tmp_path):
          [{"id": "ev_m", "kind": "marriage", "date": "1803-02-01", "place_id": "pl_x",
            "participants": [{"person_id": "I1", "role": "groom"}, {"person_id": "P_bride", "role": "bride"}]}],
          new_persons=people)
-    _act(root, "rec_d1", "death", "1848-05-01", "décédé âgé de quatre-vingts ans", [_death("ev_d1", "I1", "1848-05-01")])
+    _act(root, "rec_d1", "death", "1848-05-01", "est décédé Jean Dupont, âgé de quatre-vingts ans",
+         [_death("ev_d1", "I1", "1848-05-01")])
     _act(root, "rec_d2", "death", "1850-05-01",
          "Anne Morel âgée de 60 ans, déclarants Paul âgé de 40 ans et Luc âgé de 35 ans",
          [_death("ev_d2", "P_a", "1850-05-01")])
@@ -164,7 +165,7 @@ def test_kind_filter_and_existing_age_is_kept(root):
 
 def test_several_doc_records_and_non_doc_evidence(tmp_path):
     root = _workspace(tmp_path)
-    _act(root, "rec_a", "death", "1850-05-01", "décédé âgé de 70 ans", [_death("ev_x", "I1", "1850-05-01")])
+    _act(root, "rec_a", "death", "1850-05-01", "Jean Dupont décédé âgé de 70 ans", [_death("ev_x", "I1", "1850-05-01")])
     _act(root, "rec_b", "burial", "1850-05-03", "inhumé âgé de 70 ans",
          [{"id": "ev_res", "kind": "residence", "date": "1850-05-03", "place_id": "pl_x",
            "participants": [{"person_id": "I1", "role": "principal"}]}])
@@ -188,3 +189,45 @@ def test_cli(root, capsys):
     out = json.loads(capsys.readouterr().out)
     assert len(out["filled"]) == 2
     assert _age(root, "ev_m", "I1") == "23" and _age(root, "ev_d1", "I1") is None
+
+
+def _marriage(tmp_path, orig, extra_parts=(), extra_people=()):
+    root = _workspace(tmp_path)
+    _act(root, "rec_m", "marriage", "1803-02-01", orig,
+         [{"id": "ev_m", "kind": "marriage", "date": "1803-02-01", "place_id": "pl_x",
+           "participants": [{"person_id": "I1", "role": "groom"}, {"person_id": "P_bride", "role": "bride"}]
+           + list(extra_parts)}],
+         new_persons=[{"id": "P_bride", "full_name": "Marie Roux", "sex": "F"}] + list(extra_people))
+    return root
+
+
+@pytest.mark.parametrize("orig, extra_parts, extra_people", [
+    # The father is a participant: his given name comes last before the first age.
+    ("Jean Dupont, majeur, et Pierre Dupont son père âgé de 60 ans, et Marie Roux âgée de 20 ans",
+     [{"person_id": "P_dad", "role": "father"}], [{"id": "P_dad", "full_name": "Pierre Dupont", "sex": "M"}]),
+    # The father is not a participant: a kinship word sits between the groom's name and the age.
+    ("Jean Dupont, majeur, fils de Pierre Dupont âgé de 60 ans, et Marie Roux âgée de 20 ans", [], []),
+])
+def test_a_relatives_age_is_never_placed_on_the_couple(tmp_path, orig, extra_parts, extra_people):
+    root = _marriage(tmp_path, orig, extra_parts, extra_people)
+    res = backfill_ages(root, dry_run=False)
+    assert ("ev_m", "I1") not in _by_event(res["filled"])
+    assert _by_event(res["skipped"])[("ev_m", "I1")]["reason"] == "name_not_before_age"
+    assert _age(root, "ev_m", "I1") is None
+
+
+def test_marriage_without_a_bride_is_participants_unclear(tmp_path):
+    root = _marriage(tmp_path, "Jean Dupont âgé de 23 ans et Marie Roux âgée de 20 ans")
+    shard = next(p for p in _shards(root) if "ev_m" in read_json(p, {}))
+    data = read_json(shard, {})
+    data["ev_m"]["participants"] = [p for p in data["ev_m"]["participants"] if p["role"] != "bride"]
+    Path(shard).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert _by_event(backfill_ages(root)["skipped"])[("ev_m", "I1")]["reason"] == "participants_unclear"
+
+
+def test_a_death_register_age_column_needs_no_name(tmp_path):
+    root = _workspace(tmp_path, locale="cs")
+    _act(root, "rec_d", "death", "1848-05-01", "č. 12 | syn Václava, sedláka | katol. | muž. | [Věk] 80 let",
+         [_death("ev_d", "I1", "1848-05-01")])
+    res = backfill_ages(root, dry_run=False)
+    assert _age(root, "ev_d", "I1") == "80"

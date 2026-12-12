@@ -102,7 +102,14 @@ def test_set_age_cli_and_batch(tmp_path, capsys):
     assert main(["--root", root, "person", "set-age", "ev_m", "P_nobody", "23"]) == 2
     assert "not a participant" in capsys.readouterr().err
     assert main(["--root", root, "person", "set-age", "ev_m", "I1"]) == 2
+    assert "Give an age_text, or --clear" in capsys.readouterr().err
+    assert main(["--root", root, "person", "set-age", "ev_m", "I1", "23", "--clear"]) == 2
+    assert "not both" in capsys.readouterr().err
     res = run_manifest(root, {"steps": [{"op": "person set-age", "event_id": "ev_m", "person_id": "P_bride",
                                           "age_text": "20"}]})
     assert res["ok"], res
     assert _part(root, "P_bride")["age_text"] == "20"
+    res = run_manifest(root, {"steps": [{"op": "person set-age", "event_id": "ev_m", "person_id": "P_bride",
+                                          "age_text": None}]})
+    assert res["ok"], res
+    assert "age_text" not in _part(root, "P_bride")
