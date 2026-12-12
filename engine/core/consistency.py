@@ -34,6 +34,7 @@ OLD_YEAR_TOLERANCE = 5
 _BRACKET = re.compile(r"\[([^\[\]]*)\]")
 _FRACTION = re.compile(r"(\d+)\s*/\s*(\d+)")
 _MAX_READINGS = 16
+PRIVATE_FORM = "(private record)"
 
 
 def recorded_error(value: Any) -> Optional[str]:
@@ -196,8 +197,17 @@ class Conflict:
 
     @property
     def message(self) -> str:
+        return self.describe()
+
+    def visible_forms(self, hidden: Iterable[str] = ()) -> List[Dict[str, Any]]:
+        """The forms, with the value and record id of a form from a `hidden` (private) record replaced."""
+        hidden = set(hidden)
+        return [dict(f, value=PRIVATE_FORM, record_id=PRIVATE_FORM) if f.get("record_id") in hidden else f
+                for f in self.forms]
+
+    def describe(self, hidden: Iterable[str] = ()) -> str:
         shown = "; ".join(f"{f['value']} ({f.get('record_id') or 'profile'}"
-                          f"{', ' + str(f['year']) if f.get('year') else ''})" for f in self.forms)
+                          f"{', ' + str(f['year']) if f.get('year') else ''})" for f in self.visible_forms(hidden))
         return f"{self.person_id}: {self.groups} different {self.part.replace('_', ' ')} readings across records: {shown}"
 
 

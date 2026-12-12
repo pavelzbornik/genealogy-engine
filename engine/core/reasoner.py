@@ -697,9 +697,13 @@ def run_reasoner(
                 )
 
     # Cross-record consistency: one person's names, birth year and origin as each record gives them.
+    # Stored findings reach the website, so readings of private family records are left out of them.
+    private_records = {row[0] for row in con.execute("SELECT id FROM records WHERE private = 1")}
     for conflict in person_conflicts(con, ont, scope_ids if only_main_component else None):
-        add_finding(conflict.rule_id, [conflict.person_id, "forms:" + conflict.digest], conflict.message,
-                    [f"{f['value']} — {f.get('record_id') or 'profile'} (group {f['group']})" for f in conflict.forms])
+        add_finding(conflict.rule_id, [conflict.person_id, "forms:" + conflict.digest],
+                    conflict.describe(private_records),
+                    [f"{f['value']} — {f.get('record_id') or 'profile'} (group {f['group']})"
+                     for f in conflict.visible_forms(private_records)])
 
     if write_results:
         with con:

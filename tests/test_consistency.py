@@ -321,6 +321,31 @@ def test_exception_hides_conflict_until_a_new_group_appears(tmp_path):
     assert [f for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_birth_surname"]
 
 
+def _stored_messages(root, rule_id):
+    con = sqlite3.connect(default_db_path(root))
+    try:
+        return [m + " " + c for m, c in con.execute(
+            "SELECT message, explanation_chain_json FROM reasoner_findings WHERE rule_id=?", (rule_id,))]
+    finally:
+        con.close()
+
+
+def test_stored_findings_hide_readings_of_private_records(tmp_path, capsys):
+    """The website shows stored reasoner findings: a reading from a private family volume stays out of them."""
+    root = _person_ws(tmp_path)
+    _three_readings(root)
+    upsert_registry(root, "volumes", "vol_x", {"portal": "family"})
+    _reasoner(root)
+    stored = _stored_messages(root, "cross_record_birth_surname")
+    assert stored and not any("Kessler" in m or "Brunner" in m for m in stored)
+    assert all("private record" in m for m in stored)
+    assert main(["--root", root, "audit", "--section", "consistency"]) == 0
+    assert "Kesslerová" in capsys.readouterr().out  # the local audit keeps the readings
+    upsert_registry(root, "volumes", "vol_x", {"portal": "family", "extra": {"public": True}})
+    _reasoner(root)
+    assert any("Kesslerová" in m for m in _stored_messages(root, "cross_record_birth_surname"))
+
+
 # --- Task 4: write-time warning ----------------------------------------------------------------------
 
 
