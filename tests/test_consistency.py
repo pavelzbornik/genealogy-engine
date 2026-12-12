@@ -282,7 +282,7 @@ def test_age_birth_range_compound_ages(age, year, years, expected):
 
 @pytest.mark.parametrize("age", [
     "30 min.", "30 minut", "45 Minuten", "5 hodin", "3 hod.", "12 Stunden", "4 Std.", "10 hours",
-    "6 dní", "3 Tage", "3 týdnů", "6 Wochen", "2 Hebdomada", "5 měsíce", "8 Monate", "11 měs.",
+    "6 dní", "3 Tage", "3 týdnů", "6 Wochen", "2 Hebdomada", "5 měsíce", "8 Monate", "11 měs.", "15 minutis",
 ])
 def test_age_birth_range_units_under_a_year(age):
     got = age_birth_range(age, 1925, ALL_LANGS)

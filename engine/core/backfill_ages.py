@@ -9,8 +9,8 @@ marriage, death or burial cites, finds its age phrases with the extraction-cover
 
 Before each age, the last given name of the act's participants must be the target's, with the target's surname
 in the text and no kinship word between that name and the age. A death register's labelled age column needs
-no name. On a marriage, a "son" or "daughter" word before a mention of the target's given name skips it
-(`named_as_parent`): the act may be the couple's child's marriage, cited as evidence for the parents' marriage,
+no name. On a marriage, a "son" or "daughter" word followed by both the groom's and the bride's names skips them
+(`named_as_parent`): the act is then the couple's child's marriage, cited as evidence for the parents' marriage,
 and the age the child's.
 
 It writes the years as digits ("23"), never overwrites an `age_text`, and lists every case it skips with a
@@ -50,8 +50,8 @@ _KIN = re.compile(r"(?:fils|fille|pere|mere|veuve?|epou|syn|syna|dcer|otec|otce|
                   r"|daughter|father|mother|widow|wife)\w*")
 # Folded "son of" / "daughter of" words: a participant named after one in the couple's part of a marriage act is
 # a parent ("Marie Roux, fille de Pierre Roux et de Anne Morel, âgée de 20 ans").
-_CHILD = re.compile(r"(?:fils|filles?|syn|syna|synem|dcer\w*|sohn|sohnes|tochter|figli[ao]?|filius|filii|filiae?|sons?"
-                    r"|daughters?)")
+_CHILD = re.compile(r"(?:fils|filles?|syn|syna|synem|dcz?er\w*|sohns?|sohnes|tochter|figli[ao]?"
+                    r"|fili(?:us|um|i|o|a|ae|am)|sons?|daughters?)")
 # A death register's age column ("[Věk] 85", or "stáří 80 let" right after a column break "|") states the
 # deceased's age, whoever the row names before it. Prose such as "âgé de 40 ans", "age 40" or "otec Jan ve
 # stáří 30 let" is no column: it may be someone else's age.
@@ -143,13 +143,19 @@ def _named_last(text: str, target: str, names: Dict[str, Tuple[List[str], List[s
     return False
 
 
-def _named_as_parent(text: str, target: str, names: Dict[str, Tuple[List[str], List[str]]]) -> bool:
-    """Whether a "son" or "daughter" word comes before a mention of `target`'s given name (their surname when no
-    given name is known) in `text`. A bride who shares her mother's name is skipped too."""
-    given, surname = names.get(target, ([], []))
+def _named_as_parent(text: str, target: str, spouse: Optional[str],
+                     names: Dict[str, Tuple[List[str], List[str]]]) -> bool:
+    """Whether `text` names both `target` and `spouse` after a "son" or "daughter" word, as the parents of a
+    child, by given name (surname when no given name is known). A bride who shares her mother's name is skipped
+    too; the groom's parents named after his age ("fils de Paul et de Louise, et Marie") are not the couple."""
     words = re.findall(r"\w+", _fold(text))
-    own = [i for i, w in enumerate(words) if any(w.startswith(st) for st in given or surname)]
-    return bool(own) and any(_CHILD.fullmatch(w) for w in words[:own[-1]])
+
+    def mentions(pid: Optional[str]) -> List[int]:
+        given, surname = names.get(pid, ([], [])) if pid else ([], [])
+        return [i for i, w in enumerate(words) if any(w.startswith(st) for st in given or surname)]
+
+    own, other = mentions(target), mentions(spouse)
+    return bool(own and other) and any(_CHILD.fullmatch(w) for w in words[:min(own[-1], other[-1])])
 
 
 def _persons(store: CanonicalStore) -> Dict[str, Dict[str, Any]]:
@@ -265,8 +271,9 @@ def backfill_ages(root: str, db_path: Optional[str] = None, dry_run: bool = True
                             or (_AGE_BARE.match(folded) and _COLUMN_BREAK.search(text[:start])))
                         if not column and not _named_last(before, part.get("person_id"), named[rec_id]):
                             why = "name_not_before_age"
-                        elif ev["kind"] == "marriage" and _named_as_parent(before, part.get("person_id"),
-                                                                           named[rec_id]):
+                        elif ev["kind"] == "marriage" and _named_as_parent(
+                                before, part.get("person_id"),
+                                next(p.get("person_id") for p in targets if p is not part), named[rec_id]):
                             why = "named_as_parent"
                         elif _years(pairs) is None:
                             why = "infant_age"

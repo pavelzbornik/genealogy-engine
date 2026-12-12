@@ -333,3 +333,12 @@ def test_english_certificate_reports_the_unextracted_mother_only():
     act = ACTS["en_death_certificate"]
     parts = [p for p in act["participants"] if p["role"] != "mother"]
     assert [(f.check, f.text) for f in _run(act, parts)] == [("name", "Rosa Kessler")]
+
+
+@pytest.mark.parametrize("orig, age_text", [
+    ("John Doe, age 30 min., birthplace Elm Creek", "30 min."),
+    ("John Doe, age 5 hours, birthplace Elm Creek", "5 hours"),
+])
+def test_an_extracted_age_in_minutes_or_hours_is_found_in_the_text(orig, age_text):
+    parts = [Participant(names=["John Doe"], age_text=age_text, role="principal")]
+    assert coverage_findings(orig, "", parts, load_ontology(["global"]), checks=("age",)) == []

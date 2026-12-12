@@ -262,11 +262,15 @@ def test_a_declarants_prose_age_is_not_a_register_column(tmp_path, orig):
     ("cs", "[Bräutigam] Jean Dupont, ein Sohn des Paul Dupont, 23 Jahre [Braut] Marie Roux, eine Tochter des "
            "Pierre Roux und der Anne geb. Morel, 20 Jahre", {"full_name": "Anne Morel"}),
     # a mother whose only name is stored as her surname
-    ("cs", "Jan Kos, syn Josefa Kose, 25 let | Marie, dcera Petra Roux a manželky Rosalie, 20 let",
+    ("cs", "Jan Kos, syn Josefa Kose, 25 let | Marie, dcera Pierra Roux a manželky Rosalie, 20 let",
      {"full_name": "Rosalie", "given_name": "", "surname": "Rosalie"}),
     # ... and shares it with her daughter, the bride
-    ("cs", "Jan Kos, syn Josefa Kose, 25 let | Rosalie, dcera Petra Roux a manželky Rosalie, 20 let",
+    ("cs", "Jan Kos, syn Josefa Kose, 25 let | Rosalie, dcera Pierra Roux a manželky Rosalie, 20 let",
      {"full_name": "Rosalie", "given_name": "", "surname": "Rosalie"}),
+    ("cs", "Jan Kos, syn Josefa Kose, 25 let | Marie, dczera Pierra Roux a manželky Rosalie, 20 let",
+     {"full_name": "Rosalie", "given_name": "", "surname": "Rosalie"}),
+    ("fr", "Copulavit Joannem Dupont, filium Pauli, 25 annorum, cum Maria, filiam Pierre Roux et Anne Morel, "
+           "20 annorum", {"full_name": "Anne Morel"}),
 ])
 def test_the_couples_ages_are_never_placed_on_a_couple_named_as_parents(tmp_path, locale, orig, mum):
     # The child's marriage act is evidence for the parents' marriage: the parents are its groom and bride.
@@ -280,3 +284,18 @@ def test_the_couples_ages_are_never_placed_on_a_couple_named_as_parents(tmp_path
     assert not res["filled"]
     assert _by_event(res["skipped"])[("ev_m", "P_mum")]["reason"] == "named_as_parent"
     assert _age(root, "ev_m", "P_mum") is None
+
+
+@pytest.mark.parametrize("locale, orig", [
+    ("fr", "Jean Dupont, âgé de 23 ans, fils de Paul Dupont et de Louise Blanc, et Marie Roux, âgée de 20 ans, "
+           "fille de Pierre Roux et de Anne Morel"),
+    ("cs", "Jean Dupont, 23 let, syn Pavla Duponta, a Marie Roux, 20 let, dcera Petra Roux"),
+])
+def test_the_grooms_parents_named_after_his_age_do_not_skip_the_bride(tmp_path, locale, orig):
+    root = _workspace(tmp_path, locale=locale)
+    _act(root, "rec_m", "marriage", "1803-02-01", orig,
+         [{"id": "ev_m", "kind": "marriage", "date": "1803-02-01", "place_id": "pl_x",
+           "participants": [{"person_id": "I1", "role": "groom"}, {"person_id": "P_bride", "role": "bride"}]}],
+         new_persons=[{"id": "P_bride", "full_name": "Marie Roux", "sex": "F"}])
+    backfill_ages(root, dry_run=False)
+    assert (_age(root, "ev_m", "I1"), _age(root, "ev_m", "P_bride")) == ("23", "20")

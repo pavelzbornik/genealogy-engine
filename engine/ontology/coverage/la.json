@@ -7,7 +7,8 @@
   "units": {"annorum": "year", "annos": "year", "annis": "year", "mensium": "month", "menses": "month",
             "hebdomadarum": "week", "hebdomadas": "week", "dierum": "day", "dies": "day",
             "hebdomada": "week", "hebdomadae": "week", "hebdomadis": "week", "horarum": "hour", "horas": "hour",
-            "horis": "hour", "minutorum": "minute"},
+            "horis": "hour", "hora": "hour", "horam": "hour", "minutorum": "minute",
+            "minutis": "minute", "minutas": "minute"},
   "occupations": [
     "agricola", "colonus", "rusticus", "inquilinus", "hortulanus", "faber", "molitor", "sutor", "sartor", "textor",
     "lanio", "pistor", "caupo", "mercator", "famulus", "ancilla", "opifex", "ludimagister", "ludirector",

@@ -4,7 +4,7 @@
     "\\ba+gee?s?\\s+(?:de\\s+|d')(?:environ\\s+|pres\\s+de\\s+)?(?P<n>\\d{1,3}|[a-z]+(?:[ -][a-z]+){0,4}?)\\s+(?P<unit>ans?|mois|jours?|semaines?)\\b"
   ],
   "units": {"an": "year", "ans": "year", "mois": "month", "jour": "day", "jours": "day", "semaine": "week", "semaines": "week",
-            "heure": "hour", "heures": "hour", "minute": "minute", "minutes": "minute"},
+            "heure": "hour", "heures": "hour", "minute": "minute", "minutes": "minute", "min": "minute"},
   "occupations": [
     "cultivateur", "laboureur", "journalier", "menager", "proprietaire", "granger", "fermier", "metayer", "grangier",
     "vigneron", "berger", "meunier", "tisserand", "tisseur", "charpentier", "macon", "cordonnier", "tailleur",
