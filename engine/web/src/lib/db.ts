@@ -1068,7 +1068,6 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
       residence: (tDict.eventKinds.residence || 'residence').toLowerCase(),
       occupation: (tDict.eventKinds.occupation || 'occupation').toLowerCase(),
       property: (tDict.eventKinds.property || 'property').toLowerCase(),
-      cadastre: (tDict.eventKinds.cadastre || 'cadastre').toLowerCase(),
     };
 
     const eventsMap = new Map<string, any>();

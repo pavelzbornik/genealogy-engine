@@ -135,7 +135,7 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         ban_message=(
             "The National Archives Digital Reading Room (digitalnibadatelna.nacr.cz, including Tereziánský katastr český) "
             "disallows automated scripts (robots.txt Disallow: /). Browse and read scans in the browser with polite "
-            "spacing (~10 s between pages), save scans with cache.py or downloads ingest, and use theresian_cadastre.py "
+            "spacing (~10 s between pages), collect saved scans with `engine downloads ingest`, and use theresian_cadastre.py "
             "for URL normalization, citations, and volumes.json entries. Do not work around this."
         ),
         note="National Archives Digital Reading Room (digitalnibadatelna.nacr.cz): robots.txt Disallow: /; browser only.",

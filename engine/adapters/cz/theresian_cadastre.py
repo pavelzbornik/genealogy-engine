@@ -38,13 +38,9 @@ FOND_NAME = "Tereziánský katastr český"
 DEFAULT_ARCHIVE = "Národní archiv, Praha"
 PORTAL_NAME = "nacr-badatelna"
 
-# Transient UI/session parameters dropped when normalizing digitalnibadatelna.nacr.cz URLs.
+# Transient session/tracking parameters dropped when normalizing URLs.
 _DROP_QUERY_KEYS = frozenset({
-    "lang", "locale", "page", "pagesize", "sort", "tab", "sessionid", "jsessionid",
-    "cid", "sid", "token", "timestamp", "_", "fbclid", "gclid",
-})
-_KEEP_QUERY_KEYS = frozenset({
-    "xid", "id", "uuid", "permalink", "scan", "entity", "entityref", "view", "folio", "image",
+    "lang", "locale", "sessionid", "jsessionid", "fbclid", "gclid", "_",
 })
 
 _PRINTED_EDITIONS: Tuple[Dict[str, Any], ...] = (
@@ -55,7 +51,7 @@ _PRINTED_EDITIONS: Tuple[Dict[str, Any], ...] = (
         "year": 1964,
         "publisher": "Archivní správa ministerstva vnitra, Praha",
         "scope": "rustikal",
-        "regions": "A–CH (Bechyňsko, Boleslavsko, Čáslavsko, Chrudimsko)",
+        "regions": "A–CH (Bechyňsko, Boleslavsko, Čáslavsko, Hradecko, Chrudimsko)",
         "uuid": "uuid:3112a300-328d-11e4-8e0d-005056827e51",
         "url": f"{CDK_BASE}/uuid/uuid:3112a300-328d-11e4-8e0d-005056827e51",
         "access": "dnnto",
@@ -68,7 +64,7 @@ _PRINTED_EDITIONS: Tuple[Dict[str, Any], ...] = (
         "year": 1966,
         "publisher": "Archivní správa ministerstva vnitra, Praha",
         "scope": "rustikal",
-        "regions": "K–Ž (Hradecko, Kouřimsko, Litoměřicko, Loketsko, Plzeňsko, Podbrdsko, Prácheňsko, Rakovnicko, Slánsko, Vltavsko, Žatecko)",
+        "regions": "K–Ž (Kouřimsko, Litoměřicko, Loketsko, Plzeňsko, Podbrdsko, Prácheňsko, Rakovnicko, Slánsko, Vltavsko, Žatecko)",
         "uuid": "uuid:93a5fc70-29d1-11e4-8f64-005056827e52",
         "url": f"{CDK_BASE}/uuid/uuid:93a5fc70-29d1-11e4-8f64-005056827e52",
         "access": "dnnto",
@@ -89,9 +85,7 @@ _PRINTED_EDITIONS: Tuple[Dict[str, Any], ...] = (
     },
 )
 
-# Regions covered in Sv. 1 (A–CH in Czech alphabetical order, where Ch follows H;
-# Hradecko appears in Sv. 1/2 depending on historical circle, specifically A–CH is
-# Bechyňsko, Boleslavsko, Čáslavsko, Hradecko, Chrudimsko in Sv. 1; K–Ž in Sv. 2).
+# Bohemian circles in Sv. 1 (Czech alphabetical A–CH, where H precedes Ch).
 _VOL1_PREFIXES = ("bechyn", "boleslav", "caslav", "hradec", "chrudim")
 
 
@@ -114,10 +108,12 @@ def printed_edition_for_region(region: str = "", *, dominikal: bool = False) -> 
     if dominikal or "dominik" in _fold(region):
         return dict(_PRINTED_EDITIONS[2])
     folded = _fold(region)
+    if not folded:
+        raise ValueError("Specify a Bohemian region (kraj) or dominikal=True to select a printed volume.")
     if any(folded.startswith(prefix) for prefix in _VOL1_PREFIXES):
         return dict(_PRINTED_EDITIONS[0])
     # Fallback by Czech alphabetical split A–CH vs K–Ž
-    if folded and (folded[0] < "k" or folded.startswith("ch")):
+    if folded[0] < "k" or folded.startswith("ch"):
         return dict(_PRINTED_EDITIONS[0])
     return dict(_PRINTED_EDITIONS[1])
 
@@ -140,18 +136,20 @@ def normalize_url(raw: str) -> str:
     path = re.sub(r";jsessionid=[^/?#]*", "", parsed.path, flags=re.I)
 
     if host.endswith("ceskadigitalniknihovna.cz") or "kramerius" in host:
-        return urlunsplit(("https", host, path.rstrip("/") or "/", "", ""))
+        kept = [
+            (k, v)
+            for k, v in parse_qsl(parsed.query, keep_blank_values=False)
+            if k.lower() == "page"
+        ]
+        return urlunsplit(("https", host, path.rstrip("/") or "/", urlencode(kept, safe=":"), ""))
 
     if host == NACR_HOST or host.endswith("." + NACR_HOST):
-        kept: List[Tuple[str, str]] = []
-        for k, v in parse_qsl(parsed.query, keep_blank_values=False):
-            kl = k.lower()
-            if kl.startswith("utm_") or kl in _DROP_QUERY_KEYS:
-                continue
-            if kl in _KEEP_QUERY_KEYS or not kl.startswith("ui_"):
-                kept.append((k, v))
-        query = urlencode(kept)
-        return urlunsplit(("https", host, path, query, ""))
+        kept = [
+            (k, v)
+            for k, v in parse_qsl(parsed.query, keep_blank_values=False)
+            if not k.lower().startswith("utm_") and k.lower() not in _DROP_QUERY_KEYS
+        ]
+        return urlunsplit(("https", host, path, urlencode(kept), ""))
 
     return urlunsplit(("https", host, path, parsed.query, ""))
 
@@ -191,11 +189,13 @@ def format_citation(
             parts.append(norm_url)
         return ", ".join(parts)
 
+    effective_series = "dominikální fase" if dominikal and series == "rustikální fase" else series
+
     if src == "estate":
         parts = [archive or "SOA/SOkA"]
         if estate:
             parts.append(f"Velkostatek {estate}")
-        parts.append(f"opis {FOND_NAME}" + (f" ({series})" if series else ""))
+        parts.append(f"opis {FOND_NAME}" + (f" ({effective_series})" if effective_series else ""))
         if village:
             parts.append(village)
         if year:
@@ -209,8 +209,8 @@ def format_citation(
         return ", ".join(parts)
 
     parts = [archive or DEFAULT_ARCHIVE, f"fond {FOND_NAME}"]
-    if series:
-        parts.append(series)
+    if effective_series:
+        parts.append(effective_series)
     if region:
         parts.append(f"kraj {region}")
     if estate:
@@ -287,21 +287,14 @@ def _find_engine() -> None:
 
 
 def write_volume(root: str, vid: str, entry: Dict[str, Any], *, print_only: bool = False) -> str:
-    """Merge `entry` into `<root>/data/volumes.json` without overwriting unrelated keys."""
+    """Merge `entry` into `<root>/data/volumes.json` and sync SQLite via `ref_data.upsert_volume_engine`."""
     if print_only:
         print(json.dumps({vid: entry}, ensure_ascii=False, indent=2))
         return vid
     _find_engine()
-    from engine.core.storage import CanonicalStore, read_json, workspace_lock, write_json_atomic
+    from engine.core.ref_data import upsert_volume_engine
 
-    store = CanonicalStore(root)
-    path = store.volumes_path()
-    with workspace_lock(root):
-        volumes = read_json(path, {})
-        existing = dict(volumes.get(vid) or {})
-        existing.update(entry)
-        volumes[vid] = existing
-        write_json_atomic(path, volumes)
+    upsert_volume_engine(root, vid, entry)
     return vid
 
 

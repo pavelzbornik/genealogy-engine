@@ -31,14 +31,14 @@ def test_normalize_url_digitalnibadatelna_and_kramerius():
 
     assert tk.normalize_url(
         "https://digitalnibadatelna.nacr.cz/proarchiv_vade/permalink?xid=abc-123&page=2&sessionId=999"
-    ) == "https://digitalnibadatelna.nacr.cz/proarchiv_vade/permalink?xid=abc-123"
+    ) == "https://digitalnibadatelna.nacr.cz/proarchiv_vade/permalink?xid=abc-123&page=2"
 
     assert tk.normalize_url("uuid:3112a300-328d-11e4-8e0d-005056827e51") == (
         "https://ceskadigitalniknihovna.cz/uuid/uuid:3112a300-328d-11e4-8e0d-005056827e51"
     )
     assert tk.normalize_url(
-        "http://ceskadigitalniknihovna.cz/uuid/uuid:93a5fc70-29d1-11e4-8f64-005056827e52?foo=bar"
-    ) == "https://ceskadigitalniknihovna.cz/uuid/uuid:93a5fc70-29d1-11e4-8f64-005056827e52"
+        "http://ceskadigitalniknihovna.cz/view/uuid:93a5fc70-29d1-11e4-8f64-005056827e52?page=uuid:11111111-2222-3333-4444-555555555555&foo=bar"
+    ) == "https://ceskadigitalniknihovna.cz/view/uuid:93a5fc70-29d1-11e4-8f64-005056827e52?page=uuid:11111111-2222-3333-4444-555555555555"
 
     with pytest.raises(ValueError):
         tk.normalize_url("ftp://digitalnibadatelna.nacr.cz/file")
@@ -59,10 +59,19 @@ def test_printed_editions_and_region_lookup():
     assert editions[2]["uuid"] == "uuid:ad54db60-328b-11e4-8f64-005056827e52"
 
     assert tk.printed_edition_for_region("Bechyňsko")["volume"] == 1
+    assert tk.printed_edition_for_region("Hradecko")["volume"] == 1
     assert tk.printed_edition_for_region("Chrudimsko")["volume"] == 1
     assert tk.printed_edition_for_region("Kouřimsko")["volume"] == 2
     assert tk.printed_edition_for_region("Žatecko")["volume"] == 2
     assert tk.printed_edition_for_region("Kouřimsko", dominikal=True)["volume"] == 3
+    with pytest.raises(ValueError):
+        tk.printed_edition_for_region("")
+
+    # Every region listed in Sv. 1 / Sv. 2 metadata must agree with printed_edition_for_region.
+    for ed in editions[:2]:
+        listed = ed["regions"].split("(", 1)[1].rstrip(")").split(",")
+        for reg in listed:
+            assert tk.printed_edition_for_region(reg.strip())["volume"] == ed["volume"], reg
 
 
 def test_format_citation_original_printed_and_estate():
@@ -107,6 +116,11 @@ def test_format_citation_original_printed_and_estate():
     )
     assert "SOA Plzeň" in c_estate
     assert "Velkostatek Nové Dvory" in c_estate
+
+    c_dom = tk.format_citation(region="Bechyňsko", dominikal=True)
+    assert "dominikální fase" in c_dom
+    with pytest.raises(ValueError):
+        tk.format_citation(source="printed")
 
 
 def test_volume_entry_and_write_volume(tmp_path: Path):

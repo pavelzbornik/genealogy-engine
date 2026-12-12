@@ -94,11 +94,7 @@ _EVENT_KIND_HINTS = {
     "scitani": "census",
     "cadastre": "property",
     "katastr": "property",
-    "tereziansky katastr": "property",
-    "berni rula": "property",
     "grunt": "property",
-    "land": "property",
-    "tax": "property",
 }
 _ROLE_HINTS = {
     "child": "principal",

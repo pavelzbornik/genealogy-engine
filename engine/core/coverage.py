@@ -266,7 +266,7 @@ def build_coverage(con: sqlite3.Connection, limit: Optional[int] = None, root: O
                 and b_hi >= 1640
             ):
                 source_hints.append(
-                    "Tereziánský katastr český (1713–1757, landed householders only; "
+                    "Tereziánský katastr český (1713–1757, Bohemia only, landed householders only; "
                     "Národní archiv digitalnibadatelna.nacr.cz)"
                 )
             item = {
