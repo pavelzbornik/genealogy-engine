@@ -47,16 +47,33 @@ Names (given, surname, birth surname) are compared after normalisation:
    Latin and German case endings of given names, e.g. -um, -i, -is, -en);
 3. given names also go through the adapter's equivalence list (Joannes = Johann = Jan).
 
-The adapter lists case endings per kind of word (`surname_endings`, `given_endings`,
-`place_endings`); one is stripped when at least 3 letters remain, so short names stay apart
-(cz: given -ovi/-ou/-u, places -ích/-ech/-ách/-ém/-ím/-ou; old orthography: g for j, -owj for
--ovi). A word written with a trailing `.` or `:` is an abbreviation and matches any word it
-begins (`M. Anna` = `Maria Anna`, `Jan Nepom:` = `Jan Nepomuk`). A form with an abbreviation
-joins the one group it fits and never links two groups. One that fits several (`A.` with Anna
-and Antonia) counts for none, so it cannot make a majority. It does not change a conflict's
-digest either. The profile's given name is read without notes in parentheses and without a last
-word that is one of the person's surnames (profile or recorded), since some workspaces store
-the full name there.
+The adapter's `name_folding` works on one folded word at a time. `replace_patterns` (regexes) and
+`replace` pairs fold spellings: in cz the old orthography (g for j, w for v, y for j before a
+consonant, j for í away from vowels, rz for ř, au for ou, cz for č, -ij for -i) and German
+spellings of Czech names (sch, tsch, tz). Then the case endings per kind of word
+(`surname_endings`, `given_endings`, `place_endings`) are stripped while at least 3 letters
+remain, so short names stay apart and `Hlubinová` loses -ová and -in as `Hlubiny` loses -iny.
+`key_patterns` work on the finished key, for the kinds of word they name: in cz a mobile e drops
+from names (`Vozel`/`Vozla`, `Pušek`/`Pušková`) and a final d sounds t (`Klod`/`Klodt`).
+`alternative_words` (`recte`, `neb`, `vel`) split one form into two readings, as `A/B` outside
+brackets and `A (B)` do. `filler_words` (`snad` "perhaps", `st.` "senior") are no part of a name.
+A word broken by a hyphen before a small letter (`Bram-wellová`) is joined, and a word repeated in
+one form (`Bramwell Bramwel`) counts once.
+
+A word written with a trailing `.`, `:` or `…` is partial and matches any word it begins (`M.
+Anna` = `Maria Anna`, `Jan Nepom:` = `Jan Nepomuk`, `Brun[…]` = `Brunner`); one with a leading
+`…` matches any word it ends. A form with a partial word joins the one group it fits and never
+links two groups. One that fits several (`A.` with Anna and Antonia) counts for none, so it cannot
+make a majority. Given names compare their words in any order (`Maria Anna` = `Anna Maria`), and
+a group whose names all fit inside the names of one other group joins it (`Anna` and `Johann`
+join `Anna Maria` and `Johann Nep.`); a group that fits inside several stays apart. Neither a
+partial form nor a joined group changes a conflict's digest.
+
+The profile's given name is read without notes in parentheses and without a last word that is
+one of the person's surnames (profile or recorded), since some workspaces store the full name
+there. A profile surname or maiden name that is a known given name, and that none of the
+person's records gives as a surname, is a given name in the wrong field: it is not compared as a
+surname, and stands in for an empty given name.
 
 Two forms belong to one **group** when their normalised stems are equal, or their similarity
 ratio is ≥ 0.8 for stems of 5 letters or more. A person's name is **inconsistent** when the

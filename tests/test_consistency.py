@@ -743,10 +743,10 @@ def test_origin_moves_over_time_are_not_flagged(tmp_path):
 
 def test_origin_locative_case_shares_a_group(tmp_path):
     root = _person_ws(tmp_path)
-    _origin(root, "m1", 1840, "Lhota", new=True)
-    _origin(root, "c1", 1843, "v Lhotách")
+    _origin(root, "m1", 1840, "Hrabota", new=True)
+    _origin(root, "c1", 1843, "v Hrabotách")
     _origin(root, "c2", 1846, "Milton")
-    _origin(root, "c3", 1849, "Lhotě")
+    _origin(root, "c3", 1849, "Hrabotě")
     assert not _origin_findings(root)
 
 
@@ -785,6 +785,98 @@ def test_profile_given_name_drops_notes_and_a_surname_known_only_from_records(tm
     assert not [c for c in _conflicts(root) if c.part == "given"]
 
 
-@pytest.mark.parametrize("a, b", [("Tomáš", "Tomassowj"), ("Matěj", "Matiegowj")])
+@pytest.mark.parametrize("a, b", [("Lukáš", "Lukassowj"), ("Matěj", "Matiegowj")])
 def test_old_orthography_dative_shares_a_group(a, b):
     assert len(name_groups(_forms(a, b), "given", ONT)) == 1
+
+
+# --- Quieter check, part 2: spellings, middle names, alternatives, profile fields --------------------
+
+
+@pytest.mark.parametrize("kind, a, b", [
+    ("surname", "Zlobeš", "Zlobesch"), ("surname", "Trnič", "Trnitz"),
+    ("surname", "Hrubeš", "Hrubesch"), ("given", "Jiří", "Gjřj"), ("given", "Jiří", "Girzj"),
+    ("given", "Jiří", "Jiřj"), ("given", "Jiří", "Jiržiho"), ("surname", "Jelková", "Gelkowau"),
+    ("surname", "Klod", "Klodt"), ("surname", "Lobyna", "Lobyny"), ("surname", "Vozel", "Vozla"),
+    ("surname", "Pušek", "Pušková"), ("given", "Vojtěch", "Woytiech"), ("given", "Jiří", "Georgii"),
+    ("given", "Ambrož", "Ambrosij"),
+])
+def test_old_and_german_spellings_share_a_group(kind, a, b):
+    assert len(name_groups(_forms(a, b), kind, ONT)) == 1
+
+
+def test_spelling_folds_keep_different_names_apart():
+    for a, b in (("Matěj", "Martin"), ("Vozel", "Vorlíček"), ("Jan", "Josef Bramwell")):
+        assert len(name_groups(_forms(a, b), "given", ONT)) == 2
+
+
+@pytest.mark.parametrize("a, b", [("Maria Anna", "Anna Maria"), ("Anna", "Anna Maria"),
+                                  ("M. Anna", "Anna Maria"), ("Joh.", "Johann Nepomuk")])
+def test_middle_names_in_any_order_or_left_out(a, b):
+    assert len(name_groups(_forms(a, b, b), "given", ONT)) == 1
+
+
+def test_a_name_inside_two_readings_supports_neither():
+    groups = name_groups(_forms("Anna Maria", "Anna Theresia", "Anna"), "given", ONT)
+    assert len(groups) == 3 and inconsistent(groups)
+
+
+def test_a_middle_name_merge_keeps_the_digest():
+    from engine.core.consistency import _conflict, _name_signature
+    def digest(*values):
+        return _conflict("P", "given", name_groups(_forms(*values), "given", ONT), _name_signature).digest
+    assert digest("Anna Maria", "Bertha", "Cecilia") == digest("Anna Maria", "Bertha", "Cecilia", "Anna")
+
+
+@pytest.mark.parametrize("value", ["Bramwell recte Kessler", "Kessler neb Bramwell", "Bramwell/Kessler"])
+def test_alternatives_in_one_form_are_two_readings(value):
+    assert name_stems(value, "surname", ONT) >= name_stems("Kessler", "surname", ONT)
+    assert name_stems(value, "surname", ONT) >= name_stems("Bramwell", "surname", ONT)
+
+
+@pytest.mark.parametrize("a, b", [("Brunner", "Brun[…]"), ("Bramwellová", "[…]wellová")])
+def test_a_partial_reading_matches_what_it_has(a, b):
+    assert len(name_groups(_forms(a, b), "surname", ONT)) == 1
+
+
+def test_profile_surname_holding_a_given_name(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_s", "full_name": "Agnes", "given_name": "", "surname": "Agnes", "sex": "F"},
+         "person_id": "P_s", "role": "principal", "recorded": {"given": "Agnes", "surname": "Kessler"}}])
+    assert not [c for c in _conflicts(root) if c.person_id == "P_s"]
+    # a surname that is also a given name stays a surname when the records say so
+    _apply(root, "b2", "baptism", "1822-05-01", [
+        {"new": {"id": "P_t", "full_name": "Jan Martin", "given_name": "Jan", "surname": "Martin", "sex": "M"},
+         "person_id": "P_t", "role": "principal", "recorded": {"surname": "Martin"}}])
+    for rec, year, surname in (("d2", 1880, "Kessler"), ("d3", 1881, "Brunner")):
+        _apply(root, rec, "burial", f"{year}-05-01", [{"person_id": "P_t", "role": "mentioned",
+                                                       "recorded": {"surname": surname}}])
+    found = [c for c in _conflicts(root) if c.person_id == "P_t"]
+    assert [c.part for c in found] == ["surname"]
+    assert any(f["record_id"] is None and f["value"] == "Martin" for f in found[0].forms)
+
+
+def test_place_case_forms_and_final_d_share_a_group(tmp_path):
+    from engine.core.consistency import _place_text_keys, _similar
+    for a, b in (("Klod", "v Klodech"), ("Klod", "Kloda"), ("Rattenbach", "Rottenbach")):
+        assert _similar(_place_text_keys(a, ONT), _place_text_keys(b, ONT)), (a, b)
+
+
+@pytest.mark.parametrize("kind, a, b", [
+    ("given", "Johann", "Johann Nep."), ("given", "Anton", "Joan: Antonius:"), ("given", "Agnes", "Agnes Bram[…]"),
+    ("surname", "Lučerová", "Lučzerowa"), ("surname", "Brunner", "[snad Brunner]"), ("surname", "Bramwell", "Bramwell Bramwel"),
+    ("surname", "Hlubinová", "Hlubiny"), ("surname", "Bramwellová", "Bram-wellowý"), ("given", "Elisabeth", "Elizabeth"),
+    ("given", "Georg", "Görg"),
+])
+def test_more_written_forms_share_a_group(kind, a, b):
+    assert len(name_groups(_forms(a, b), kind, ONT)) == 1
+
+
+def test_a_qualifier_alone_is_no_surname():
+    assert not name_stems("st.", "surname", ONT)
+    assert name_stems("Bramwell st.", "surname", ONT) == name_stems("Bramwell", "surname", ONT)
+
+
+def test_a_hyphen_before_a_capital_keeps_two_names():
+    assert name_stems("Bramwell-Kessler", "surname", ONT) != name_stems("Bramwellkessler", "surname", ONT)

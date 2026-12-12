@@ -35,7 +35,8 @@ OLD_AGE = 60
 OLD_YEAR_TOLERANCE = 5
 MIN_STEM = 3  # letters an adapter ending must leave, so short names don't fold together
 _ENDING_KINDS = {"surname": "surname_endings", "given": "given_endings", "place": "place_endings"}
-_WORD = re.compile(r"[^\W\d_]+[.:]?")
+_WORD = re.compile(r"(?:…|\.\.\.)?[^\W\d_]+(?:[.:]|…|\.\.\.)?")
+_PARTIAL_MARKS = ".:…"
 _BRACKET = re.compile(r"\[([^\[\]]*)\]")
 _FRACTION = re.compile(r"(\d+)\s*/\s*(\d+)")
 _MAX_READINGS = 16
@@ -73,21 +74,60 @@ def expand_readings(text: str) -> List[str]:
     return out
 
 
-def _folding(ont: Ontology) -> Tuple[List[Tuple[str, str]], Dict[str, List[str]]]:
-    """The adapters' spelling pairs, and their case endings per kind of word (surname, given, place), longest
-    first."""
+def _folding(ont: Ontology) -> Dict[str, Any]:
+    """The adapters' `name_folding`: spelling patterns (regexes on one folded word) and pairs, case endings per kind
+    of word (longest first), patterns on the finished key (for the kinds of word listed third, or all), the
+    words that join two alternative readings, and words that are no part of a name (`snad` "perhaps", `st.`)."""
     cached = getattr(ont, "_name_folding_cache", None)
     if cached is None:
         pairs: List[Tuple[str, str]] = []
+        patterns: List[Tuple[Any, str]] = []
+        key_patterns: List[Tuple[Any, str, Tuple[str, ...]]] = []
+        alternatives: Set[str] = set()
+        fillers: Set[str] = set()
         endings: Dict[str, Set[str]] = {kind: set() for kind in _ENDING_KINDS}
         for ad in ont.adapters.values():
             nf = ad.get("name_folding") or {}
             pairs.extend((a, b) for a, b in nf.get("replace") or [])
+            patterns.extend((re.compile(p), r) for p, r in nf.get("replace_patterns") or [])
+            key_patterns.extend((re.compile(p[0]), p[1], tuple(p[2]) if len(p) > 2 else tuple(_ENDING_KINDS))
+                                for p in nf.get("key_patterns") or [])
+            alternatives.update(nf.get("alternative_words") or [])
+            fillers.update(nf.get("filler_words") or [])
             for kind, key in _ENDING_KINDS.items():
                 endings[kind].update(nf.get(key) or [])
-        cached = (pairs, {kind: sorted(e, key=len, reverse=True) for kind, e in endings.items()})
+        alt = (re.compile(r"\s+(?:" + "|".join(sorted(map(re.escape, alternatives))) + r")\s+", re.IGNORECASE)
+               if alternatives else None)
+        cached = {"pairs": pairs, "patterns": patterns, "key_patterns": key_patterns, "alternatives": alt,
+                  "fillers": fillers,
+                  "endings": {kind: sorted(e, key=len, reverse=True) for kind, e in endings.items()}}
         ont._name_folding_cache = cached  # type: ignore[attr-defined]
     return cached
+
+
+def _alternatives(value: str, ont: Ontology) -> List[str]:
+    """Every reading of a form that gives alternatives: `A recte B` or `A neb B` (the adapters' words), `A/B`
+    outside brackets and `A (B)` are two readings; each then gives its bracket readings (`expand_readings`)."""
+    text = re.sub(r"\(\s*\?\s*\)", "", value or "")
+    pieces = [m for m in re.findall(r"\(([^()]*)\)", text) if m.strip()]
+    text = re.sub(r"\([^()]*\)", " ", text)
+    depth, cur = 0, ""
+    for ch in text:
+        depth += (ch == "[") - (ch == "]" and depth > 0)
+        if ch == "/" and depth == 0:
+            pieces.insert(0, cur)
+            cur = ""
+        else:
+            cur += ch
+    pieces.insert(0, cur)
+    alt = _folding(ont)["alternatives"]
+    out: List[str] = []
+    for piece in pieces:
+        for part in alt.split(piece) if alt else [piece]:
+            for reading in expand_readings(part):
+                if reading not in out:
+                    out.append(reading)
+    return out[:_MAX_READINGS]
 
 
 def _given_map(ont: Ontology) -> Dict[str, str]:
@@ -96,27 +136,39 @@ def _given_map(ont: Ontology) -> Dict[str, str]:
         cached = {}
         for i, group in enumerate(ont.given_name_groups()):
             for word in group:
-                cached.setdefault(word, f"#{i}")
-                cached.setdefault(name_key(word), f"#{i}")
+                for key in (word, name_key(word), _word_key(word, "given", ont)):
+                    cached.setdefault(key, f"#{i}")
         ont._given_map_cache = cached  # type: ignore[attr-defined]
     return cached
 
 
 def _spelled(word: str, ont: Ontology) -> str:
-    pairs, _ = _folding(ont)
-    w = _fold(word.rstrip(".:"))
-    for a, b in pairs:
+    folding = _folding(ont)
+    w = _fold(word.strip(_PARTIAL_MARKS))
+    for rx, rep in folding["patterns"]:
+        w = rx.sub(rep, w)
+    for a, b in folding["pairs"]:
         w = w.replace(a, b)
     return w
 
 
 def _word_key(word: str, kind: str, ont: Ontology) -> str:
+    folding = _folding(ont)
     w = _spelled(word, ont)
-    for end in _folding(ont)[1].get(kind if kind in _ENDING_KINDS else "surname", []):
-        if w.endswith(end) and len(w) - len(end) >= MIN_STEM:
-            w = w[: -len(end)]
-            break
-    return name_key(w)
+    endings = folding["endings"].get(kind if kind in _ENDING_KINDS else "surname", [])
+    stripped = True
+    while stripped:  # "Hlubinová" loses -ová, then -in, as "Hlubiny" loses -iny
+        stripped = False
+        for end in endings:
+            if w.endswith(end) and len(w) - len(end) >= MIN_STEM:
+                w = w[: -len(end)]
+                stripped = True
+                break
+    key = name_key(w)
+    for rx, rep, kinds in folding["key_patterns"]:
+        if kind in kinds or (kind not in _ENDING_KINDS and "surname" in kinds):
+            key = rx.sub(rep, key)
+    return key
 
 
 def _plain(word: str, ont: Ontology) -> str:
@@ -127,20 +179,50 @@ def _plain(word: str, ont: Ontology) -> str:
     return re.sub(r"(.)\1+", r"\1", w)
 
 
+def _tokens(reading: str, ont: Ontology) -> List[Tuple[str, str]]:
+    """The words of one reading as (written, bare): a word broken by a hyphen before a small letter is joined
+    (`Bram-wellowá`), and the adapters' filler words (`snad`, `st.`) drop out."""
+    reading = re.sub(r"([^\W\d_])-\s*([^\W\d_])",
+                     lambda m: m.group(0) if m.group(2).isupper() else m.group(1) + m.group(2), reading)
+    fillers = _folding(ont)["fillers"]
+    out = []
+    for w in _WORD.findall(reading):
+        bare = w.strip(_PARTIAL_MARKS)
+        if bare and _fold(bare) not in fillers:
+            out.append((w, bare))
+    return out
+
+
+def _bare_words(reading: str, ont: Ontology) -> List[str]:
+    return [bare for _, bare in _tokens(reading, ont)]
+
+
+def _once(items: List[Any], keys: List[str]) -> List[Any]:
+    """`items` without those whose key repeats an earlier one (`Bramwell Bramwel` is one surname)."""
+    seen: Set[str] = set()
+    out = []
+    for item, key in zip(items, keys):
+        if key not in seen:
+            seen.add(key)
+            out.append(item)
+    return out
+
+
 def name_stems(value: str, kind: str, ont: Ontology) -> Set[str]:
-    """Normalised stems of one written form, one per bracket reading; given names also give their
-    equivalence class (`#3` for Joannes, Johann and Jan)."""
+    """Normalised stems of one written form, one per reading; given names also give their equivalence class (`#3`
+    for Joannes, Johann and Jan) and their words in any order (`Maria Anna` is `Anna Maria`)."""
     stems: Set[str] = set()
     gmap = _given_map(ont) if kind == "given" else {}
-    for reading in expand_readings(value):
-        words = [w.rstrip(".:") for w in _WORD.findall(reading)]
+    for reading in _alternatives(value, ont):
+        words = _bare_words(reading, ont)
         if not words:
             continue
         keys = [_word_key(w, kind, ont) for w in words]
+        words, keys = _once(words, keys), _once(keys, keys)
         stems.add(" ".join(keys))
         if gmap:
             mapped = [gmap.get(_fold(w)) or gmap.get(k) or k for w, k in zip(words, keys)]
-            stems.add(" ".join(mapped))
+            stems.update((" ".join(mapped), " ".join(sorted(keys)), " ".join(sorted(mapped))))
     stems.discard("")
     return stems
 
@@ -188,50 +270,83 @@ def _clique_groups(items: Sequence[Dict[str, Any]], same) -> List[List[Dict[str,
     return sorted(groups, key=len, reverse=True)
 
 
-def _reading_words(value: str, kind: str, ont: Ontology) -> List[List[Tuple[str, str, Optional[str], bool]]]:
-    """Per reading, its words as (plain spelling, key, given-name class, abbreviated)."""
+def _reading_words(value: str, kind: str, ont: Ontology) -> List[List[Tuple[str, str, Optional[str], Optional[str]]]]:
+    """Per reading, its words as (plain spelling, key, given-name class, partial). A partial word is `prefix` when
+    it ends in `.`, `:` or `…` (`Joh.`, `Brun…`), `suffix` when it starts with `…` (`…wellová`)."""
     gmap = _given_map(ont) if kind == "given" else {}
     out = []
-    for reading in expand_readings(value):
+    for reading in _alternatives(value, ont):
         words = []
-        for w in _WORD.findall(reading):
-            bare = w.rstrip(".:")
+        for w, bare in _tokens(reading, ont):
             key = _word_key(bare, kind, ont)
-            words.append((_plain(bare, ont), key, gmap.get(_fold(bare)) or gmap.get(key), w != bare))
+            partial = "suffix" if w[0] in _PARTIAL_MARKS else ("prefix" if w != bare else None)
+            words.append((_plain(bare, ont), key, gmap.get(_fold(bare)) or gmap.get(key), partial))
+        words = _once(words, [w[1] + (w[3] or "") for w in words])
         if words:
             out.append(words)
     return out
 
 
-def _abbreviation_matches(short: Dict[str, Any], full: Dict[str, Any]) -> bool:
-    """Whether some reading of `short` (with abbreviated words) fits some reading of `full` word by word: an
-    abbreviated word begins the other word, any other word has its key or given-name class."""
-    def fits(a, b) -> bool:
-        if a[3]:
-            return b[0].startswith(a[0])
-        return a[1] == b[1] or (a[2] is not None and a[2] == b[2])
+def _word_fits(a, b) -> bool:
+    if a[3] == "prefix":
+        return b[0].startswith(a[0])
+    if a[3] == "suffix":
+        return b[0].endswith(a[0])
+    return a[1] == b[1] or (a[2] is not None and a[2] == b[2])
 
-    return any(len(r) == len(f) and all(fits(a, b) for a, b in zip(r, f))
-               for r in short["_words"] if any(w[3] for w in r)
-               for f in full["_words"])
+
+def _fits(short: Dict[str, Any], full: Dict[str, Any], fewer: bool = False) -> bool:
+    """Whether some reading of `short` fits inside some reading of `full`: each of its words matches a different
+    word of `full`, in any order (a partial word by its letters, any other by key or given-name class). With
+    `fewer`, `short` must also leave words of `full` over (`Anna` inside `Anna Maria`)."""
+    def place(r, f, i: int, used: frozenset) -> bool:
+        return i == len(r) or any(j not in used and _word_fits(r[i], f[j]) and place(r, f, i + 1, used | {j})
+                                  for j in range(len(f)))
+
+    return any((len(r) < len(f) if fewer else len(r) <= len(f)) and place(r, f, 0, frozenset())
+               for r in short["_words"] for f in full["_words"])
+
+
+def _merge_contained(groups: List[List[Dict[str, Any]]]) -> List[List[Dict[str, Any]]]:
+    """Join a group of given names to the one group whose names hold all of its words (`Anna` to `Anna Maria`);
+    one that fits inside several (`Anna` with `Anna Maria` and `Anna Theresia`) stays apart."""
+    merged = True
+    while merged:
+        merged = False
+        for g in sorted(groups, key=len):
+            homes = [h for h in groups if h is not g
+                     and all(any(not m.get("_part") and _fits(x, m, fewer=True) for m in h) for x in g)]
+            if len(homes) == 1:
+                for x in g:
+                    x["_part"] = True
+                homes[0].extend(g)
+                groups.remove(g)
+                merged = True
+                break
+    return groups
 
 
 def name_groups(forms: Sequence[Dict[str, Any]], kind: str, ont: Ontology) -> List[List[Dict[str, Any]]]:
-    """Group written forms (`{"value", ...}`) whose stems are equal or similar; largest group first. A form with an
-    abbreviated word joins the one group it fits and never joins two groups; when it fits several (`A.` with Anna
+    """Group written forms (`{"value", ...}`) whose stems are equal or similar; largest group first. Given names
+    that are part of a longer reading join it when it is the only one they fit. A form with a partial word
+    (`Joh.`, `Brun[…]`) joins the one group it fits and never joins two groups; when it fits several (`A.` with Anna
     and Antonia) it supports none of them and is left out."""
     keyed = [dict(f, _stems=name_stems(f["value"], kind, ont), _words=_reading_words(f["value"], kind, ont))
              for f in forms]
     keyed = [f for f in keyed if f["_stems"]]
     short = [f for f in keyed if any(w[3] for r in f["_words"] for w in r)]
     groups = _union_groups([f for f in keyed if f not in short], lambda a, b: _similar(a["_stems"], b["_stems"]))
+    if kind == "given":
+        groups = _merge_contained(groups)
     rest = []
     for f in short:
-        homes = [g for g in groups if any(_similar(f["_stems"], m["_stems"]) or _abbreviation_matches(f, m)
+        homes = [g for g in groups if any(not m.get("_part") and (_similar(f["_stems"], m["_stems"]) or _fits(f, m)
+                                                                  or (kind == "given" and _fits(m, f, fewer=True)))
                                           for m in g)]
         if not homes:
             rest.append(f)
         elif len(homes) == 1:
+            f["_part"] = True
             homes[0].append(f)
     groups += _union_groups(rest, lambda a, b: _similar(a["_stems"], b["_stems"]))
     return sorted(groups, key=len, reverse=True)
@@ -302,16 +417,16 @@ def _conflict(person_id: str, part: str, groups: List[List[Dict[str, Any]]], sig
 
 
 def _name_signature(group: List[Dict[str, Any]]) -> str:
-    """The group's smallest stem; an abbreviation that joined the group does not change it."""
-    full = [f for f in group if not any(w[3] for r in f.get("_words", ()) for w in r)]
+    """The group's smallest stem; a partial form or a shorter name that joined the group does not change it."""
+    full = [f for f in group if not f.get("_part") and not any(w[3] for r in f.get("_words", ()) for w in r)]
     return min(min(f["_stems"]) for f in full or group)
 
 
 def _place_text_keys(text: str, ont: Ontology) -> Set[str]:
     before = [re.compile(p) for p in ont.place_before()]
     keys: Set[str] = set()
-    for reading in expand_readings(text):
-        words = re.findall(r"[^\W\d_]+", reading)
+    for reading in _alternatives(text, ont):
+        words = _bare_words(reading, ont)
         while len(words) > 1 and any(rx.fullmatch(_fold(words[0])) for rx in before):
             words = words[1:]
         key = " ".join(_word_key(w, "place", ont) for w in words)
@@ -416,6 +531,22 @@ def new_form_warnings(con: sqlite3.Connection, ont: Ontology, record_id: str,
 def _person_groups(pid, person, mine, persons, parts, spouses, places, ont):
     found: List[Tuple[str, List[List[Dict[str, Any]]], Any]] = []
     profile = {"record_id": None, "year": None}
+
+    # A profile surname that is a given name and that none of the person's records gives as a surname is a given
+    # name in the wrong field: it is not compared as a surname, and stands in for an empty given name.
+    gmap = _given_map(ont)
+    recorded_surnames = [p["recorded"][k] for p in mine for k in ("surname", "birth_surname") if p["recorded"].get(k)]
+
+    def misplaced_given(value: str) -> bool:
+        words = _bare_words(value or "", ont)
+        return (len(words) == 1 and bool(gmap.get(_fold(words[0])) or gmap.get(_word_key(words[0], "given", ont)))
+                and not any(_similar(name_stems(v, "surname", ont), name_stems(value, "surname", ont))
+                            for v in recorded_surnames))
+
+    if misplaced_given(person["surname"]):
+        person = dict(person, given=person["given"] or person["surname"], surname="")
+    if misplaced_given(person["maiden"]):
+        person = dict(person, maiden="")
 
     # Given names. A profile given name is read without notes in parentheses and without a last word that is
     # one of the person's surnames, from the profile or their records ("Jan Novák (?)" is Jan).
