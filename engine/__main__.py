@@ -748,6 +748,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_bf.add_argument("--kind", action="append", default=None, help="Filter by record kind (baptism, marriage, death, census, other)")
     p_bf.add_argument("--no-reasoner", action="store_true", help="Skip post-apply reasoner rollback check")
 
+    p_bfa = sub.add_parser("backfill-ages", help="Fill participants' stated ages from act transcriptions where "
+                                                 "only one reading fits (default: dry-run)")
+    p_bfa.add_argument("--apply", action="store_true", help="Write the filled ages (default: dry-run)")
+    p_bfa.add_argument("--kind", action="append", choices=("marriage", "death", "burial"), default=None,
+                       help="Only events of this kind (repeatable)")
+
     # skills (list / sync portable engine skills into workspace)
     p_sk = sub.add_parser("skills", help="List or sync portable genealogy-engine skills into a workspace")
     sk_sub = p_sk.add_subparsers(dest="sk_cmd", required=True)
@@ -2055,6 +2061,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
             kinds=args.kind,
             verify_reasoner=not args.no_reasoner,
         )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "backfill-ages":
+        from .core.backfill_ages import backfill_ages
+        res = backfill_ages(root, db_path=db_path, dry_run=not args.apply, kinds=args.kind)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
