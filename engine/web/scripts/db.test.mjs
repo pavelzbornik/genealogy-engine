@@ -622,3 +622,70 @@ test('a person profile carries the gaps in that person\'s records', (t) => {
   assert.deepEqual(getPersonProfile('lisa', dbPath).gaps, []);
   assert.deepEqual(getPersonProfile('xavier', dbPath).gaps, []);
 });
+
+test('a profile shows one event per day and kind, with every source that records it', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-sameday-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"fr","root_person_id":"P","url_policy":{"ancestor_prefix":"/a/","relative_prefix":"/r/"}}');
+      INSERT INTO persons (id, slug, given_name, surname, full_name, sex, source_file) VALUES
+        ('P', 'jules', 'Jules', 'Ferrand', 'Jules Ferrand', 'M', 'x');
+      INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, derived_status, birth_year, death_year) VALUES
+        ('P', 1, 1, 'doc', 1880, 1931);
+      INSERT INTO places (id, name, lat, lon, source_file) VALUES
+        ('valbourg', 'Valbourg', 45.5, 4.9, 'x'), ('montclar', 'Montclar', 45.9, 5.3, 'x');
+      INSERT INTO addresses (id, place_id, label, source_file) VALUES ('tilleuls', 'valbourg', '12 rue des Tilleuls', 'x');
+      INSERT INTO records (id, title, source_file) VALUES
+        ('succ', 'Table des successions', 'x'), ('birth', 'Naissance', 'x'),
+        ('dc', 'Décès', 'x'), ('souv', 'Souvenirs', 'x'), ('r1', 'Recensement A', 'x'), ('r2', 'Recensement B', 'x');
+      INSERT INTO events (id, kind, status, date_iso, year, precision, place_id, address_id, detail, source_file) VALUES
+        ('d1', 'death', 'accepted', '1931-03-14', 1931, 'exact', 'valbourg', 'tilleuls', 'Tonnelier, 51 ans.', 'x'),
+        ('d2', 'death', 'accepted', '1931-03-14', 1931, 'exact', 'valbourg', NULL, '', 'x'),
+        ('d3', 'death', 'accepted', '1931-03-14', 1931, 'exact', 'valbourg', 'tilleuls', 'Mort à son domicile.', 'x'),
+        ('d4', 'death', 'accepted', '1931-03-14', 1931, 'exact', NULL, NULL, 'Lieu non précisé.', 'x'),
+        ('d5', 'death', 'disputed', '1931-03-14', 1931, 'exact', 'montclar', NULL, '', 'x'),
+        ('d6', 'death', 'accepted', '1931-03-14', 1931, 'before', 'valbourg', NULL, '', 'x'),
+        ('h1', 'residence', 'accepted', '1926-03-01', 1926, 'exact', 'valbourg', NULL, '', 'x'),
+        ('h2', 'residence', 'accepted', '1926-03-01', 1926, 'exact', 'montclar', NULL, '', 'x');
+      INSERT INTO event_participants (event_id, person_id, role, occupation, age_text, source_file) VALUES
+        ('d1', 'P', 'principal', 'tonnelier', '51', 'x'), ('d2', 'P', 'principal', NULL, NULL, 'x'),
+        ('d3', 'P', 'principal', 'maître-tonnelier', NULL, 'x'), ('d4', 'P', 'principal', NULL, NULL, 'x'),
+        ('d5', 'P', 'principal', NULL, NULL, 'x'), ('d6', 'P', 'principal', NULL, NULL, 'x'),
+        ('h1', 'P', 'resident', NULL, NULL, 'x'), ('h2', 'P', 'resident', NULL, NULL, 'x');
+      INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES
+        ('d1', 'succ', 'doc', 'x'), ('d2', 'birth', 'doc', 'x'), ('d3', 'dc', 'doc', 'x'), ('d4', 'souv', 'fam', 'x'),
+        ('d5', 'souv', 'fam', 'x'), ('h1', 'r1', 'doc', 'x'), ('h2', 'r2', 'doc', 'x');
+    `);
+  } finally {
+    db.close();
+  }
+
+  const prof = getPersonProfile('jules', dbPath);
+  // Four accepted death entries agree on the day and do not contradict each other on place: one event.
+  // A disputed death, a death dated "before" that day and two residences in different towns stay apart.
+  assert.deepEqual(
+    prof.events.map((e) => [e.kind, e.status, e.precision, e.place_name]),
+    [
+      ['residence', 'accepted', 'exact', 'Valbourg'], ['residence', 'accepted', 'exact', 'Montclar'],
+      ['death', 'accepted', 'exact', 'Valbourg'], ['death', 'disputed', 'exact', 'Montclar'], ['death', 'accepted', 'before', 'Valbourg'],
+    ],
+  );
+  const death = prof.events[2];
+  assert.equal(death.address_label, '12 rue des Tilleuls');
+  // Each source keeps its own wording; sources that add no wording come last.
+  assert.deepEqual(
+    death.accounts.map((a) => [a.occupation, a.age_text, a.detail, a.evidence.map((s) => s.record_id)]),
+    [
+      ['tonnelier', '51', 'Tonnelier, 51 ans.', ['succ']],
+      ['maître-tonnelier', null, 'Mort à son domicile.', ['dc']],
+      [null, null, 'Lieu non précisé.', ['souv']],
+      [null, null, '', ['birth']],
+    ],
+  );
+  assert.deepEqual(death.evidence.map((s) => s.record_id), ['succ', 'dc', 'souv', 'birth']);
+  assert.deepEqual(prof.mapPoints.map((p) => [p.name, p.years]), [['Valbourg', [1926, 1931]], ['Montclar', [1926]]]);
+});
