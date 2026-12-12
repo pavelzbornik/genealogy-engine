@@ -15,9 +15,11 @@ description: "FamilySearch synchronization. Use when linking FamilySearch IDs, c
    python -I -X utf8 -m engine fs-local
    python -I -X utf8 -m engine fs-local --duplicates-only
    ```
-2. Record or clear a verified FamilySearch ID on a deceased canonical person:
+2. Record or clear verified FamilySearch IDs on deceased canonical persons (single, `PERSON_ID=FS_ID` pairs, or `--batch` JSON file / `-` for stdin; omit or pass empty/null value to clear):
    ```bash
    python -I -X utf8 -m engine person fs-id <person_id> <FS-ID>
+   python -I -X utf8 -m engine person fs-id <id1>=<FS-ID1> <id2>=<FS-ID2>
+   python -I -X utf8 -m engine person fs-id --batch fs_ids.json
    ```
 3. Before writing to FamilySearch, ensure the underlying archival record is already transcribed and linked in canonical `data/records/` and `data/events/` with `confidence: "doc"`.
 4. During an active user-requested FamilySearch sync session (once signed in), create/update verified (`doc`) deceased persons, relationships, and sources directly without stopping to confirm each entry. Still confirm destructive edits (merges, deletions) or writes outside a requested sync.

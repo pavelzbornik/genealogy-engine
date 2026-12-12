@@ -1123,6 +1123,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 if args.batch is not None:
                     if args.items:
                         raise ValueError("Pass either --batch or positional arguments, not both")
+                    if args.batch != "-" and not os.path.isfile(args.batch):
+                        raise ValueError(f"--batch file not found: {args.batch}")
                     raw_batch = json.load(sys.stdin) if args.batch == "-" else read_json(args.batch)
                     if isinstance(raw_batch, dict):
                         pairs = list(raw_batch.items())
