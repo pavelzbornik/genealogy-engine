@@ -431,3 +431,71 @@ def test_accept_conflict_refuses_without_a_conflict_or_reason(tmp_path, capsys):
     with pytest.raises(SystemExit):
         main(["--root", root, "person", "accept-conflict", "P_a", "bogus", "--reason", "x"])
     assert _xrec_exceptions(root) == []
+
+
+# --- Task 7: backfill ---------------------------------------------------------------------------
+
+
+def _export(root, tmp_path, *extra):
+    out = tmp_path / "out.jsonl"
+    assert main(["--root", root, "consistency", "export", str(out), *extra]) == 0
+    return [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+
+
+def test_export_writes_one_line_per_record_with_text_and_participants(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwell ex Ashby No 7"))
+    _apply(root, "rec_s", "baptism", "1891-01-01", [], orig="Petrus Roux")
+    lines = _export(root, tmp_path, "--persons", "all")
+    assert sorted(line["record_id"] for line in lines) == ["rec_a", "rec_s"]
+    rec_a = next(line for line in lines if line["record_id"] == "rec_a")
+    assert rec_a["orig"] == "Joannes Bramwell ex Ashby No 7"
+    assert rec_a["participants"] == [{"event_id": "ev_a", "person_id": "I1", "role": "principal",
+                                      "name": "Jean Dupont"}]
+    # kekule (the default) keeps only records of the root's direct line
+    assert [line["record_id"] for line in _export(root, tmp_path)] == ["rec_a"]
+
+
+def _import(root, tmp_path, lines, *extra):
+    path = tmp_path / "in.jsonl"
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    return main(["--root", root, "consistency", "import", str(path), *extra])
+
+
+def test_import_writes_values_found_in_the_text_and_refuses_invented_ones(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwéll ex Ashby No 7"))
+    capsys.readouterr()
+    line = {"record_id": "rec_a", "participants": [{"event_id": "ev_a", "person_id": "I1", "recorded": {
+        "given": "Joannes", "surname": "Bram[w/v]ell", "origin": "Ashby", "house": "7",
+        "birth_surname": "Kessler", "origin_place_id": "pl_x"}}]}
+    assert _import(root, tmp_path, [line], "--dry-run") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["dry_run"] is True and out["participants_filled"] == 1 and out["values_written"] == 5
+    assert [(r["key"], r["value"]) for r in out["refused"]] == [("birth_surname", "Kessler")]
+    assert "recorded" not in _event(root, "ev_a")["participants"][0]
+    assert _import(root, tmp_path, [line]) == 0
+    assert _event(root, "ev_a")["participants"][0]["recorded"] == {
+        "given": "Joannes", "surname": "Bram[w/v]ell", "origin": "Ashby", "house": "7", "origin_place_id": "pl_x"}
+    assert _db_recorded(root, "ev_a", "I1")["surname"] == "Bram[w/v]ell"
+
+
+def test_import_refuses_unknown_targets_and_bad_values(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwell ex Ashby No 7"))
+    _apply(root, "rec_b", "baptism", "1891-01-01", [], orig="Petrus Roux")
+    capsys.readouterr()
+    lines = [
+        {"record_id": "rec_b", "participants": [{"event_id": "ev_a", "person_id": "I1",
+                                                 "recorded": {"given": "Petrus"}}]},  # event not cited by rec_b
+        {"record_id": "rec_a", "participants": [{"event_id": "ev_a", "person_id": "NOBODY",
+                                                 "recorded": {"given": "Joannes"}}]},
+        {"record_id": "rec_a", "participants": [{"event_id": "ev_a", "person_id": "I1",
+                                                 "recorded": {"nickname": "Jo", "house": "9",
+                                                              "origin_place_id": "pl_nowhere"}}]},
+    ]
+    assert _import(root, tmp_path, lines) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["participants_filled"] == 0 and out["values_written"] == 0
+    assert {r["key"] for r in out["refused"]} == {"*", "nickname", "house", "origin_place_id"}
+    assert "recorded" not in _event(root, "ev_a")["participants"][0]

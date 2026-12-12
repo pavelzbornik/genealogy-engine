@@ -12,9 +12,10 @@ from .core.calendars import parse_date
 from .core.coverage import build_coverage, diff_coverage, filter_coverage_queue, format_coverage_markdown
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
-                         correct_person_event, link_person_record, remove_event_evidence, remove_record,
-                         remove_volume, set_boxes, set_fs_id, set_fs_ids, set_participant_recorded, set_person_name,
-                         set_person_note, set_person_sex, unlink_person_record, upsert_registry)
+                         correct_person_event, import_recorded, link_person_record, remove_event_evidence,
+                         remove_record, remove_volume, set_boxes, set_fs_id, set_fs_ids, set_participant_recorded,
+                         set_person_name, set_person_note, set_person_sex, unlink_person_record, upsert_registry)
+from .core.consistency import export_records
 from .core.merge import merge_person, rename_person
 from .core.research import add_item, write_event, status as research_status
 from .core.export_gedcom import export_gedcom
@@ -86,6 +87,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_audit.add_argument("--no-sync", action="store_true", help="Inspect existing SQLite database without syncing")
     p_audit.add_argument("--accepted", action="store_true",
                          help="With --section consistency: list the conflicts accepted by person accept-conflict")
+
+    # consistency (backfill of what each record says about a participant)
+    p_cons = sub.add_parser("consistency", help="Backfill `recorded` (names as each record writes them)")
+    cons_sub = p_cons.add_subparsers(dest="cons_cmd", required=True)
+    p_cons_exp = cons_sub.add_parser(
+        "export", help="Write one JSON line per record: its transcription and participants, for a text model")
+    p_cons_exp.add_argument("out", help="Output JSONL file")
+    p_cons_exp.add_argument("--persons", choices=("kekule", "all"), default="kekule",
+                            help="kekule (default): only records citing a direct-line person's event")
+    p_cons_imp = cons_sub.add_parser(
+        "import", help="Write filled `recorded` objects back; values not found in the record's text are refused")
+    p_cons_imp.add_argument("input", help="JSONL lines {record_id, participants: [{event_id, person_id, recorded}]}")
+    p_cons_imp.add_argument("--dry-run", action="store_true", help="Report what would be written and refused")
 
     # web-check
     p_wchk = sub.add_parser("web-check", help="Crawl a live web server to detect broken internal URLs (and optionally compare against legacy)")
@@ -891,6 +905,28 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.strict:
             return 1 if (res["summary"]["error"] > 0 or res["summary"]["warning"] > 0) else 0
         return 1 if res["summary"]["error"] > 0 else 0
+
+    if args.cmd == "consistency":
+        try:
+            if args.cons_cmd == "export":
+                sync_db(root, db_path=db_path)
+                con = connect_db(db_path, read_only=True)
+                try:
+                    lines = export_records(con, args.persons)
+                finally:
+                    con.close()
+                with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.writelines(json.dumps(line, ensure_ascii=False) + "\n" for line in lines)
+                res = {"out": args.out, "records": len(lines)}
+            else:
+                with open(args.input, encoding="utf-8") as fh:
+                    lines = [json.loads(line) for line in fh if line.strip()]
+                res = import_recorded(root, lines, dry_run=args.dry_run, db_path=db_path)
+        except (sqlite3.Error, ValueError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
 
     if args.cmd == "web-check":
         if args.legacy_url:

@@ -1228,3 +1228,62 @@ def set_cause_of_death(
                 **result,
             )
     raise ValueError("Unknown record: " + record_id)
+
+
+def import_recorded(root, lines, dry_run=False, db_path=None):
+    """Backfill `recorded` from `consistency export` lines a text model filled. Each value must occur in its
+    record's text (see `value_in_text`) and each target must be a participant of an event the record cites;
+    anything else is refused and listed. Values merge into what the participant already has."""
+    from .consistency import RECORDED_KEYS, record_text, value_in_text
+
+    sync_db(root, db_path=db_path)
+    con = connect_db(db_path or default_db_path(root), read_only=True)
+    refused, accepted = [], {}
+    try:
+        places = {row[0] for row in con.execute("SELECT id FROM places")}
+        for line in lines:
+            rec_id = line.get("record_id") if isinstance(line, dict) else None
+            _year, _kind, orig, translation = record_text(con, rec_id) if isinstance(rec_id, str) else (None, "", "", "")
+            text = orig + "\n" + translation
+            for part in (line.get("participants") or []) if isinstance(line, dict) else []:
+                ev_id, pid = part.get("event_id"), part.get("person_id")
+                where = {"record_id": rec_id, "event_id": ev_id, "person_id": pid}
+                cited = con.execute(
+                    "SELECT 1 FROM event_evidence ee JOIN event_participants ep ON ep.event_id = ee.event_id "
+                    "WHERE ee.record_id=? AND ee.event_id=? AND ep.person_id=?", (rec_id, ev_id, pid)).fetchone()
+                recorded = part.get("recorded")
+                if not cited or not isinstance(recorded, dict):
+                    refused.append(dict(where, key="*", value=None,
+                                        reason="not a participant of an event this record cites"))
+                    continue
+                for key, value in recorded.items():
+                    if key not in RECORDED_KEYS or not isinstance(value, str) or not value.strip():
+                        reason = "unknown key" if key not in RECORDED_KEYS else "not a non-empty string"
+                    elif key == "origin_place_id":
+                        reason = None if value in places else "unknown place"
+                    else:
+                        reason = None if value_in_text(key, value, text) else "not found in the record's text"
+                    if reason:
+                        refused.append(dict(where, key=key, value=value, reason=reason))
+                    else:
+                        accepted.setdefault((ev_id, pid), {})[key] = value.strip()
+    finally:
+        con.close()
+    res = {"dry_run": bool(dry_run), "participants_filled": len(accepted),
+           "values_written": sum(len(v) for v in accepted.values()), "refused": refused}
+    if dry_run or not accepted:
+        return res
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        files = {}
+        for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
+            events = read_json(path, {})
+            if any(ev_id in events for ev_id, _ in accepted):
+                files[path] = events
+        for path, events in files.items():
+            for (ev_id, pid), values in accepted.items():
+                for part in events.get(ev_id, {}).get("participants", []):
+                    if part.get("person_id") == pid:
+                        part["recorded"] = dict(part.get("recorded") or {}, **values)
+            write_json_atomic(path, events)
+    return dict(res, **_sync_result(root, db_path, reasoner=True))

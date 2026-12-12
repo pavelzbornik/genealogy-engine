@@ -397,3 +397,59 @@ def _person_groups(pid, person, mine, persons, parts, spouses, places, ont):
         found.append(("house", _union_groups(houses, lambda a, b: bool(a["_hk"] & b["_hk"])),
                       lambda g: min(min(f["_hk"]) for f in g)))
     return [(part, groups, sig) for part, groups, sig in found if groups]
+
+
+# ---------------------------------------------------------------- backfill
+
+def export_records(con: sqlite3.Connection, persons: str = "kekule") -> List[Dict[str, Any]]:
+    """One entry per record with text: its transcription and the participants of the events it cites, for a text
+    model to fill `recorded`. `persons="kekule"` keeps records that cite an event of a direct-line person."""
+    if persons not in ("kekule", "all"):
+        raise ValueError("--persons must be kekule or all")
+    rows = con.execute(
+        "SELECT DISTINCT ee.record_id, ep.event_id, ep.person_id, ep.role, p.full_name, "
+        "pc.primary_kekule IS NOT NULL "
+        "FROM event_evidence ee JOIN events e ON e.id = ee.event_id "
+        "JOIN event_participants ep ON ep.event_id = ee.event_id "
+        "LEFT JOIN persons p ON p.id = ep.person_id LEFT JOIN person_computed pc ON pc.person_id = ep.person_id "
+        "WHERE ee.record_id IS NOT NULL AND e.status != 'superseded' "
+        "ORDER BY ee.record_id, ep.event_id, ep.person_id, ep.role").fetchall()
+    by_record: Dict[str, Dict[str, Any]] = {}
+    for rec_id, ev_id, pid, role, name, on_line in rows:
+        entry = by_record.setdefault(rec_id, {"participants": [], "line": False})
+        entry["participants"].append({"event_id": ev_id, "person_id": pid, "role": role, "name": name or ""})
+        entry["line"] = entry["line"] or bool(on_line)
+    out = []
+    for rec_id, entry in by_record.items():
+        if persons == "kekule" and not entry["line"]:
+            continue
+        year, kind, orig, translation = record_text(con, rec_id)
+        if orig or translation:
+            out.append({"record_id": rec_id, "kind": kind, "year": year, "orig": orig, "translation": translation,
+                        "participants": entry["participants"]})
+    return out
+
+
+def record_text(con: sqlite3.Connection, record_id: str) -> Tuple[Optional[int], str, str, str]:
+    """(year, kind, orig, translation) of a record, private family volumes included; empty when unknown."""
+    row = con.execute(
+        "SELECT r.year, r.kind, COALESCE(NULLIF(r.orig_text, ''), p.orig_text, ''), "
+        "COALESCE(NULLIF(r.translation_text, ''), p.translation_text, '') "
+        "FROM records r LEFT JOIN private_record_texts p ON p.record_id = r.id WHERE r.id = ?",
+        (record_id,)).fetchone()
+    return tuple(row) if row else (None, "", "", "")  # type: ignore[return-value]
+
+
+def _flat(text: str) -> str:
+    return re.sub(r"\s+", " ", _fold(text or "")).strip()
+
+
+def value_in_text(key: str, value: str, text: str) -> bool:
+    """Whether a recorded value occurs in the record's text: some reading of it, folded (case, diacritics), or
+    for `house` every number in it."""
+    if key == "house":
+        numbers = re.findall(r"\d+", value)
+        found = set(re.findall(r"\d+", text or ""))
+        return bool(numbers) and all(n in found for n in numbers)
+    flat = _flat(text)
+    return any(_flat(reading) and _flat(reading) in flat for reading in expand_readings(value))
