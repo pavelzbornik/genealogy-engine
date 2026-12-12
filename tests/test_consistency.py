@@ -260,3 +260,60 @@ def test_married_woman_surname_matching_husband_is_not_a_conflict(tmp_path):
     found = [c for c in _conflicts(root) if c.person_id == "P_w"]
     assert [c.rule_id for c in found] == ["cross_record_birth_surname"]
     assert found[0].digest
+
+
+# --- Task 3: reasoner ------------------------------------------------------------------------------
+
+from engine.core.reasoner import run_reasoner
+
+
+def _three_readings(root):
+    """Agnes Bramwell: her baptism agrees with the profile; two children's baptisms read her name otherwise."""
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_a", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_a", "role": "principal",
+         "recorded": {"given": "Agnes", "surname": "Bramwellová"}}])
+    _apply(root, "c1", "baptism", "1841-05-01", [
+        {"person_id": "P_a", "role": "mother", "recorded": {"birth_surname": "Brunnerová"}}])
+    _apply(root, "c2", "baptism", "1843-05-01", [
+        {"person_id": "P_a", "role": "mother", "recorded": {"birth_surname": "Kesslerová"}}])
+
+
+def _reasoner(root):
+    sync_db(root)
+    con = connect_db(default_db_path(root))
+    try:
+        return run_reasoner(con)
+    finally:
+        con.close()
+
+
+def test_reasoner_lists_conflict_as_info(tmp_path):
+    root = _person_ws(tmp_path)
+    _three_readings(root)  # every write went through: info never blocks
+    res = _reasoner(root)
+    found = [f for f in res["info"] if f["rule_id"] == "cross_record_birth_surname"]
+    assert len(found) == 1
+    assert "P_a" in found[0]["entity_ids"] and any(e.startswith("forms:") for e in found[0]["entity_ids"])
+    assert all(r in found[0]["message"] for r in ("b1", "c1", "c2"))
+    assert not [f for f in res["hard"] + res["soft"] if f["rule_id"].startswith("cross_record")]
+
+
+def test_exception_hides_conflict_until_a_new_group_appears(tmp_path):
+    root = _person_ws(tmp_path)
+    _three_readings(root)
+    eids = next(f["entity_ids"] for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_birth_surname")
+    path = os.path.join(root, "data", "exceptions.json")
+    exc = read_json(path, [])
+    exc.append({"id": "exc_a", "rule_id": "cross_record_birth_surname", "entity_ids": eids,
+                "reason": "checked on the scans", "approved_at": "2026-12-13"})
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(exc, f)
+    res = _reasoner(root)
+    assert not [f for f in res["info"] if f["rule_id"] == "cross_record_birth_surname"]
+    assert [f for f in res["suppressed_info"] if f["exception_id"] == "exc_a"]
+    _apply(root, "c3", "baptism", "1845-05-01", [  # one more reading of an existing group: still accepted
+        {"person_id": "P_a", "role": "mother", "recorded": {"birth_surname": "Kesslerová"}}])
+    assert not [f for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_birth_surname"]
+    _apply(root, "c4", "baptism", "1847-05-01", [  # a fourth reading: checked again
+        {"person_id": "P_a", "role": "mother", "recorded": {"birth_surname": "Wagnerová"}}])
+    assert [f for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_birth_surname"]
