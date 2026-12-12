@@ -1308,11 +1308,12 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Di
                     _refresh_log_persons(con, only_files=None)
                 elif changed_log_files:
                     _refresh_log_persons(con, only_files=changed_log_files)
-            if needs_derived:
-                # Rebuilding person_computed clears the inferred search windows, and a full
-                # rebuild also clears the findings, so run the reasoner to restore both.
-                from .reasoner import run_reasoner
-                run_reasoner(con, ont=ont, write_results=True)
+                if needs_derived:
+                    # Rebuilding person_computed clears the inferred search windows, and a full
+                    # rebuild also clears the findings, so run the reasoner to restore both. It runs
+                    # in this transaction, so if it fails the manifest rolls back and the next sync retries.
+                    from .reasoner import run_reasoner
+                    run_reasoner(con, ont=ont, write_results=True)
 
         return {
             "db_path": target,
