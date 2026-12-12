@@ -81,8 +81,8 @@ applies. A gap disappears when the record it asks for enters the data.
 4. The cs, en and fr dictionaries all have the new keys, and `types.ts` declares them, so the
    type check passes.
 5. Rendered against a real workspace database, the ancestor from the problem statement shows
-   the box with the `birth` and `parents` rows. A screenshot is saved as
-   `2026-12-12-profile-gaps/built.png`.
+   the box with the `birth` and `parents` rows. The screenshot shows private family data, so it
+   goes to the maintainer and stays out of this public repo.
 
 ## Build
 

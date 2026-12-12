@@ -462,6 +462,32 @@ export interface Dictionary {
     summaryStories: string;
     summaryAncestors: string;
   };
+  /** The "What we're missing" box on a person profile; {name} marks a value to fill in. */
+  gaps: {
+    heading: string;
+    chipMissing: string;
+    chipMismatch: string;
+    birthTitle: string;
+    birthWindow: string;
+    birthNoWindow: string;
+    parentsBoth: string;
+    parentsFather: string;
+    parentsMother: string;
+    parentsBothDetail: string;
+    fatherMissingDetail: string;
+    motherMissingDetail: string;
+    marriageTitle: string;
+    marriageDetail: string;
+    oldestChild: string;
+    deathTitle: string;
+    deathLastSeen: string;
+    deathNoYear: string;
+    ageTitle: string;
+    ageEntry: string;
+    ageSpread: string;
+    ageOutside: string;
+    more: string;
+  };
   researchPage: {
     title: string;
     heading: string;
