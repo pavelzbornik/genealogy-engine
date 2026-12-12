@@ -80,7 +80,8 @@ export function personGaps(input: GapInput): Gap[] {
 
   const bornBy = input.birthYear ?? input.estBirthMax;
   if (bornBy != null && input.currentYear - bornBy > DEATH_AFTER_YEARS && !documented(['death', 'burial'], ['principal'])) {
-    const years = accepted.map(eventYear).filter((y): y is number => y != null);
+    // A record that only mentions the person may name them as already dead.
+    const years = accepted.filter((ev) => ev.role !== 'mentioned').map(eventYear).filter((y): y is number => y != null);
     gaps.push({ kind: 'death', data: { lastSeen: years.length ? Math.max(...years) : null } });
   }
 

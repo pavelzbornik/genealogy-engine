@@ -527,6 +527,9 @@ test('personGaps asks for a death record only for people born over 100 years ago
   assert.deepEqual(personGaps({ ...base, birthYear: 1920, events: [ev('birth', 'principal', 1920), ev('residence', 'principal', 1960)] }), [
     { kind: 'death', data: { lastSeen: 1960 } },
   ]);
+  // A record that only mentions the person, often as the late father, does not count as seen alive.
+  const mentioned = personGaps({ ...base, birthYear: 1920, events: [ev('birth', 'principal', 1920), ev('residence', 'principal', 1960), ev('marriage', 'mentioned', 1975)] });
+  assert.deepEqual(mentioned, [{ kind: 'death', data: { lastSeen: 1960 } }]);
   // An unknown birth year falls back to the end of the inferred window.
   assert.deepEqual(personGaps({ ...base, estBirthMax: 1910 }).map((g) => g.kind), ['death']);
 });
