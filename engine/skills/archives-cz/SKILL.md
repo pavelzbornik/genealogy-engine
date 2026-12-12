@@ -25,7 +25,7 @@ description: "Czech archive research. Use for regional parish registers, civil r
 
 ## Principles
 1. **Polite traffic limits:** At most ONE downloading worker per archive portal at a time. Space page-by-page browsing by ~10 seconds. Stop immediately on HTTP `403`, `429`, `503`, or rate-limit notices.
-2. **Never bypass anti-bot protection:** If an archive or cadastre shows a CAPTCHA, open it visibly for the user to solve and resume only after confirmation.
+2. **Never bypass anti-bot protection:** If an archive or cadastre shows a CAPTCHA, open it visibly for the user to solve and resume only after confirmation. The `trawl` MCP server is not a way around it (`genealogy-core/trawl.md`).
 3. **Check volume history first:** Before opening a parish book, run:
    ```bash
    python -I -X utf8 -m engine report volume <volume_id>

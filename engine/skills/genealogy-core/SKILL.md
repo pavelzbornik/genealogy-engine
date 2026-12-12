@@ -5,7 +5,7 @@ description: "Core genealogy-engine workflow. Use for syncing SQLite, searching 
 
 # Genealogy Engine — Core Workflow
 
-Canonical data lives in sharded JSON/JSONL under `data/` and `project.json`; SQLite (`work/engine.sqlite`, legacy `pracovni/engine.sqlite`) is a derived cache rebuilt via `python -I -X utf8 -m engine sync`. Check flags with `engine <cmd> --help`.
+Canonical data lives in sharded JSON/JSONL under `data/` and `project.json`; SQLite (`work/engine.sqlite`, legacy `pracovni/engine.sqlite`) is a derived cache rebuilt by `engine sync`. Check flags with `engine <cmd> --help`.
 
 ## 1. Session Lifecycle & Git Hygiene
 - Keep the main checkout on its default branch (local SSR preview reads it); use a worktree for other branches.
@@ -35,5 +35,5 @@ Canonical data lives in sharded JSON/JSONL under `data/` and `project.json`; SQL
 When you repeat a helper, learn an archive portal's rules, or hit a misleading engine error:
 1. Check existing PRs/branches on the engine repo (`git -C vendor/engine remote get-url origin`).
 2. Work in a separate worktree from `origin/main` (never edit `vendor/engine` in place).
-3. Write a failing test first; route scripted network calls via `brake.py` (`sources.py`), browser downloads and FS viewing via `engine access take` / `access done` (`access status`), and credentials via `.env` (`op://` only, `engine access check-env`, `op run --env-file .env`). Record browser-only portals instead of bypassing blocks.
+3. Write a failing test first; route scripted network calls via `brake.py` (`sources.py`), browser downloads and FS viewing via `engine access take` / `access done` (`access status`), and credentials via `.env` (`op://` only, `engine access check-env`, `op run --env-file .env`). Record browser-only portals; never bypass blocks, `trawl` included (`trawl.md`).
 4. Run full `pytest`, commit with Conventional Commits, push, and open a PR.

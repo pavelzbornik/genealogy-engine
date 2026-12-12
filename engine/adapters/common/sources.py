@@ -3,6 +3,8 @@
 Single source of truth for per-host request gaps, browser policies, script bans,
 block-page signatures, and declared credential slots. `brake` derives its
 `LIMITS`, `BROWSER_LIMITS`, `BANNED`, and `BAN_TEXT` tables from `SOURCES`.
+Agents must not reach a script-banned host through the `trawl` MCP server either
+(genealogy-core skill, trawl.md).
 """
 from __future__ import annotations
 

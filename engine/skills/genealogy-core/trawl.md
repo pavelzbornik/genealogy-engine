@@ -1,0 +1,6 @@
+# Pages behind a bot check (`trawl`)
+When the session has the `trawl` MCP server, its `read` tool may open a public reference page (documentation, an article, a library catalogue or gazetteer) that shows a generic Cloudflare-style browser check ("Just a moment...", often served as HTTP 403 or 503). `trawl` renders the page in a real browser and solves that check, so these archive rules take precedence:
+- Never point it at a host that `sources.py` script-bans or says refuses tools (SOA Třeboň, SOA Praha, ZA Opava, AHMP, Antenati, BeWeb, FamilySearch, AS Torino `/fondi`, Geneanet, AD01, AD31 and the others listed there), at a path the site's `robots.txt` disallows, or at a CAPTCHA an archive or genealogy portal shows. Those pages stay in the browser: open them visibly for the user and ask.
+- On an archive or genealogy source, treat HTTP `403`, `429` or `503`, a rate-limit notice, or a "blocked" / "Attack detected" page as a refusal. Stop as the archive skill says and record it in `brake`; never retry through `trawl`.
+- Never download register scans or archive images through it, and never use it to raise volume. `brake` pacing and `engine access` tickets still apply.
+Without the `trawl` tools, ask the user to open such a page.
