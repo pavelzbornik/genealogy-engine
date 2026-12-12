@@ -10,8 +10,7 @@ Run `uvx --from pytest pytest -q` before you push. There is no CI. If `/tmp` run
 
 Every PR gets a cross-family review through the `cross-review` skill, with a merge-risk verdict on its final head. The agent merges by squash, titled "<title> (#N)", once the review loop ends approved, the branch is rebased on `main` and the gate passes. What happens next depends on the verdict:
 
-- Low, with no ⚠️ on rollback cost: merge, then roll the change out to the workspaces that use the engine without asking, as the maintainer's private agent notes describe.
-- Medium: merge, and list the rollout as a follow-up in the PR.
+- Low or medium, with no ⚠️ on rollback cost: merge, then run `git pull --ff-only` in a local checkout on `main`. The maintainer's local post-merge hook rolls every new `main` out to the workspaces that use the engine, as their private agent notes describe. Check the rollout log before you report the merge as done.
 - High, or ⚠️ on rollback cost: do not merge. Report the verdict to the maintainer.
 
 After each merge, rebase the remaining open PR branches onto `main` and run the gate on them again.
