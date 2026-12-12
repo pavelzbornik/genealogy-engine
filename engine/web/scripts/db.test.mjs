@@ -569,3 +569,51 @@ test('personGaps flags one stated age that falls outside the birth window', () =
 test('personGaps gives living people no gaps', () => {
   assert.deepEqual(personGaps({ ...gapBase, isLiving: true }), []);
 });
+
+test('a person profile carries the gaps in that person\'s records', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-gaps-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"en","root_person_id":"C","url_policy":{"ancestor_prefix":"/a/","relative_prefix":"/r/"}}');
+      INSERT INTO persons (id, slug, given_name, surname, full_name, sex, source_file) VALUES
+        ('F', 'frank', 'Frank', 'Moor', 'Frank Moor', 'M', 'x'),
+        ('A', 'ann', 'Ann', 'Moor', 'Ann Moor', 'F', 'x'),
+        ('C', 'carl', 'Carl', 'Moor', 'Carl Moor', 'M', 'x'),
+        ('L', 'lisa', 'Lisa', 'Moor', 'Lisa Moor', 'F', 'x'),
+        ('X', 'xavier', 'Xavier', 'Stray', 'Xavier Stray', 'M', 'x');
+      INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, is_living, derived_status, birth_year, death_year, est_birth_min, est_birth_max) VALUES
+        ('F', 1, 1, 0, 'doc', NULL, 1840, 1730, 1785),
+        ('A', 1, 1, 0, 'doc', NULL, NULL, NULL, NULL),
+        ('C', 1, 1, 0, 'doc', 1800, 1860, 1800, 1800),
+        ('L', 1, 0, 1, 'fam', 1990, NULL, 1990, 1990),
+        ('X', 0, 0, 0, 'unk', NULL, NULL, NULL, NULL);
+      INSERT INTO relationships (id, kind, from_person_id, to_person_id, role, source_file) VALUES
+        ('r1', 'parent_child', 'F', 'C', 'father', 'x'), ('r2', 'parent_child', 'A', 'C', 'mother', 'x');
+      INSERT INTO events (id, kind, status, date_iso, year, precision, source_file) VALUES
+        ('fd', 'death', 'accepted', '1840-03-03', 1840, 'exact', 'x'),
+        ('cb', 'baptism', 'accepted', '1800-02-02', 1800, 'exact', 'x'),
+        ('cd', 'death', 'accepted', '1860-07-07', 1860, 'exact', 'x');
+      INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
+        ('fd', 'F', 'principal', 'x'), ('cb', 'C', 'principal', 'x'), ('cb', 'F', 'father', 'x'), ('cd', 'C', 'principal', 'x');
+      INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES
+        ('fd', NULL, 'doc', 'x'), ('cb', NULL, 'doc', 'x'), ('cd', NULL, 'doc', 'x');
+    `);
+  } finally {
+    db.close();
+  }
+
+  // Frank's death is documented; his son's baptism, where he is the father, is not his own birth record.
+  assert.deepEqual(getPersonProfile('frank', dbPath).gaps.map((g) => [g.kind, g.data]), [
+    ['birth', { min: 1730, max: 1785 }],
+    ['parents', { missing: ['father', 'mother'] }],
+    ['marriage', { partners: 0, children: 1, oldestChildYear: 1800 }],
+  ]);
+  assert.deepEqual(getPersonProfile('carl', dbPath).gaps, []);
+  // Living people and people outside the connected family get no gaps.
+  assert.deepEqual(getPersonProfile('lisa', dbPath).gaps, []);
+  assert.deepEqual(getPersonProfile('xavier', dbPath).gaps, []);
+});
