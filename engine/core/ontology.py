@@ -138,6 +138,7 @@ class Ontology:
             for group in groups:
                 for word in set(group):
                     counts[word] = counts.get(word, 0) + 1
+            ambiguous |= {w for w, n in counts.items() if n > 1}
             for group in groups:
                 earlier = [owner[w][0] for w in group if w in owner and owner[w][1] < lang and w not in ambiguous]
                 if earlier:
@@ -148,7 +149,6 @@ class Ontology:
                     classes.append(list(group))
                 for word in group:
                     owner.setdefault(word, (index, lang))
-            ambiguous |= {w for w, n in counts.items() if n > 1}
         return classes
 
     def role_cues(self) -> Dict[str, List[str]]:
