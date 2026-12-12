@@ -146,10 +146,10 @@ def test_lowercase_surname_of_a_participant_is_not_an_occupation():
 
 # Czech workspace: registers that mix Czech, Latin and German in tabular entries.
 
-def _cz(orig, names=(), checks=("age", "occupation", "name"), age_text="", given_names=()):
+def _cz(orig, names=(), checks=("age", "occupation", "name"), age_text="", given_names=(), adapters=("cz",)):
     parts = [Participant(names=[n], age_text=age_text if i == 0 else "", role="principal" if i == 0 else "mentioned")
              for i, n in enumerate(names)]
-    return [(f.check, f.value) for f in coverage_findings(orig, "", parts, load_ontology(["cz"]), checks=checks,
+    return [(f.check, f.value) for f in coverage_findings(orig, "", parts, load_ontology(list(adapters)), checks=checks,
                                                           given_names=given_names)]
 
 
@@ -213,6 +213,14 @@ def test_surname_after_an_abbreviated_given_name_is_not_an_occupation():
 ])
 def test_latin_and_german_given_names_match_czech_ones(orig, names):
     assert _cz(orig, names=names, checks=("name",)) == []
+
+
+@pytest.mark.parametrize("orig, names", [
+    ("Baptizavi Georgio Novak", ["Jiří Novák"]), ("Patrinus Nicolao Beneš", ["Mikuláš Beneš"]),
+])
+def test_latin_given_names_match_czech_ones_with_the_french_groups_loaded(orig, names):
+    # French groups that share a form with a Czech group are one name, so their case-form keys stay usable
+    assert _cz(orig, names=names, checks=("name",), adapters=("cz", "fr")) == []
 
 
 @pytest.mark.parametrize("orig", [

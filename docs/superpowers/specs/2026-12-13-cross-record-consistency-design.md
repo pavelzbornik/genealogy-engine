@@ -45,12 +45,24 @@ Names (given, surname, birth surname) are compared after normalisation:
 2. the adapter folds known spelling pairs (cz: w→v, y→i, ü→i/u, ie→i, ph→f, th→t, doubled
    letters single) and strips grammatical endings (cz: -ová/-owá/-ové/-owy, -á/-ý, -in/-ina;
    Latin and German case endings of given names, e.g. -um, -i, -is, -en);
-3. given names also go through the adapter's equivalence list (Joannes = Johann = Jan).
+3. given names also go through the languages' `given_name_groups` (Joannes = Johann = Jan). A
+   group that shares a form with a group of an earlier language joins its class, so French Jean
+   and Latin Joannis join Czech Jan when both languages are enabled. A form two groups of one
+   language share (Czech `jana`, of Jan and of Jana) links nothing. `fr.json` holds French given
+   names with their Latin case forms and old spellings (Jehan, Estienne, Isabeau); a masculine and
+   a feminine Latin form sit in separate groups (Franciscus with François, Franciscam with
+   Françoise), so a Latin form never joins the other sex's French name. A word not listed in a
+   group finds its class by its spelling, or by a name key that only one class has: Johannes and
+   Johanna share `johan`, so an unlisted `Johannam` gets no class rather than the masculine one.
 
 The adapter's `name_folding` works on one folded word at a time. `replace_patterns` (regexes) and
 `replace` pairs fold spellings: in cz the old orthography (g for j, w for v, y for j before a
 consonant, j for í away from vowels, rz for ř, au for ou, cz for č, -ij for -i) and German
-spellings of Czech names (sch, tsch, tz). Then the case endings per kind of word
+spellings of Czech names (sch, tsch, tz); in fr cq for q (Jaques, Jacques) and, in given names
+only, o for eau (Isabeau, Izabeo) and s for a z between vowels (Roze, Rose). Surnames keep eau: a
+surname written with eau and its variant with eu (`Marteaume`, `Marteume`) meet only by similarity,
+which the fold would break. A pattern may name the kinds of word it applies to, as `key_patterns`
+do. Then the case endings per kind of word
 (`surname_endings`, `given_endings`, `place_endings`): one is stripped when at least 3 letters
 remain, so short names stay apart (`Malinová` stays apart from `Malá`).
 `key_patterns` work on the finished key, for the kinds of word they name: in cz a mobile e drops
@@ -61,7 +73,10 @@ name (`Andreas (Ondřej)`); any other text in parentheses in a name is a note an
 (`Anna (Witwe)`, `Bramwell (Inwohner)`), since a note two forms share says nothing about the
 name. A name written only in parentheses is read as it stands. A place keeps its parentheses,
 which name a district. `filler_words` (`snad` "perhaps", `st.` "senior") are no part of a name.
-A word broken by a hyphen before a small letter (`Bram-wellová`) is joined, and a word repeated in
+`particles` (fr: de, du, des, la, le, les, d', l') that start a surname also give a reading joined
+to the next word (`de la Haye` = `Delahaye`, `d'Orly` = `Dorly`).
+A word broken by a hyphen before a small letter (`Bram-wellová`) is joined, unless both halves of a
+given name are known given names (`marie-anne` in a lowercase transcription), and a word repeated in
 one form (`Bramwell Bramwel`) counts once.
 
 A word written with a trailing `.`, `:` or `…` is partial and matches any word it begins (`M.

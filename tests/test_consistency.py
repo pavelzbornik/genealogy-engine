@@ -137,6 +137,103 @@ def _forms(*values):
     return [{"value": v, "record_id": f"r{i}", "year": 1800 + i} for i, v in enumerate(values)]
 
 
+# A French workspace enables only the fr adapter (French and Latin registers); ONT adds the Czech one.
+FR = load_ontology(("fr",))
+BOTH = pytest.mark.parametrize("ont", [FR, ONT], ids=["fr", "cz+fr"])
+
+
+def _one_group(a, b, kind, ont):
+    return len(name_groups(_forms(a, b), kind, ont)) == 1
+
+
+@BOTH
+@pytest.mark.parametrize("a, b", [
+    ("Franciscus", "François"), ("Francisci", "François"), ("Franciscam", "Françoise"), ("Joannis", "Jean"),
+    ("Philippi", "Philippe"), ("Ludovicum", "Louis"), ("Petri", "Pierre"), ("Mariae", "Marie"),
+    ("Johannem", "Jean"), ("Francisco", "François"), ("Jacobo", "Jacques"), ("Ludovico", "Louis"),
+])
+def test_latin_case_forms_of_french_given_names(ont, a, b):
+    assert _one_group(a, b, "given", ont)
+
+
+@BOTH
+@pytest.mark.parametrize("a, b", [
+    ("Jehan", "Jean"), ("Jaques", "Jacques"), ("Jaque", "Jacques"), ("Roze", "Rose"), ("Louize", "Louise"),
+    ("Isabeau", "Isabelle"), ("Izabeo", "Isabelle"), ("Estienne", "Étienne"),
+])
+def test_old_french_spellings_of_given_names(ont, a, b):
+    assert _one_group(a, b, "given", ont)
+
+
+@BOTH
+def test_french_given_names_in_another_order(ont):
+    assert _one_group("Pierre Louis Michel", "Louis Michel Pierre", "given", ont)
+
+
+@BOTH
+@pytest.mark.parametrize("a, b", [("marie-anne", "Marie-Anne"), ("jaques", "Jacques"), ("JEAN", "Jean")])
+def test_lowercase_transcriptions_of_given_names(ont, a, b):
+    assert _one_group(a, b, "given", ont)
+
+
+@BOTH
+@pytest.mark.parametrize("a, b", [
+    ("de la Haye", "Delahaye"), ("du Bec", "Dubec"), ("d'Orly", "Dorly"), ("Le Morvaz", "Lemorvaz"),
+    ("Des Prés", "Desprès"),
+])
+def test_surname_particles_joined_or_split(ont, a, b):
+    assert _one_group(a, b, "surname", ont)
+
+
+@BOTH
+@pytest.mark.parametrize("a, b", [("Marteaume", "Marteume"), ("Corbeau", "Corbeu")])
+def test_surname_keeps_eau_close_to_its_eu_variant(ont, a, b):
+    assert _one_group(a, b, "surname", ont)
+
+
+@BOTH
+@pytest.mark.parametrize("a, b", [
+    ("Ludovica", "Louize"), ("Francisca", "Françoize"), ("Jeanne", "Johannam"), ("Jacqueline", "Jacobam"),
+    ("Antoinette", "Antoniam"),
+])
+def test_feminine_latin_forms_and_old_spellings(ont, a, b):
+    assert _one_group(a, b, "given", ont)
+
+
+@BOTH
+def test_lowercase_compound_given_name_in_parentheses_is_a_second_reading(ont):
+    assert name_stems("Jeanne (marie-anne)", "given", ont) & name_stems("Marie-Anne", "given", ont)
+
+
+def test_a_form_two_groups_of_one_language_share_links_no_later_language():
+    from engine.core.ontology import Ontology
+    ont = Ontology(ONT.core, {})
+    ont._coverage_cache = [{"given_name_groups": ["jan jana", "johana jana"]},
+                           {"given_name_groups": ["jana janka", "johann jan"]}]
+    classes = ont.given_name_classes()
+    assert ["jan", "jana", "johann"] == classes[0] and ["jana", "janka"] in classes
+    ont._coverage_cache = [{"given_name_groups": ["jana janka"]}, {"given_name_groups": ["jan jana", "johana jana"]}]
+    assert ont.given_name_classes() == [["jana", "janka"], ["jan", "jana"], ["johana", "jana"]]
+
+
+def test_french_names_join_the_czech_and_german_groups():
+    assert _one_group("Jean", "Johann", "given", ONT) and _one_group("Joannis", "Jan", "given", ONT)
+
+
+@BOTH
+@pytest.mark.parametrize("a, b", [
+    # a masculine and a feminine form are two people, whichever language each is written in
+    ("Franciscus", "Françoise"), ("Franciscam", "François"), ("Joannis", "Jeanne"), ("Ludovicus", "Louise"),
+    ("Rose", "Rosalie"), ("Isabelle", "Élisabeth"),
+    # an unlisted feminine form must not take the masculine class through a key the two share
+    ("Ludovicus", "Louize"), ("Franciscus", "Françoize"), ("Jean", "Johannam"), ("Jacques", "Jacobam"),
+    ("du Bec", "Dupry"), ("de la Haye", "Delattre"),
+])
+def test_distinct_names_stay_apart(ont, a, b):
+    kind = "surname" if a[0].islower() else "given"
+    assert not _one_group(a, b, kind, ont)
+
+
 def test_three_groups_flagged():
     groups = name_groups(_forms("Bramwellová", "Brunnerová", "Kesslerová"), "surname", ONT)
     assert len(groups) == 3 and inconsistent(groups)
@@ -397,7 +494,7 @@ def test_audit_consistency_lists_the_fixture_with_all_record_ids_kekule_first(tm
         {"person_id": "A_z", "role": "mother", "recorded": {"birth_surname": "Brunnerová"}}])
     _apply(root, "f4", "baptism", "1845-05-01", [
         {"person_id": "A_z", "role": "mother", "recorded": {"birth_surname": "Kesslerová"}}])
-    for rec, given in (("k1", "Johannes"), ("k2", "Petrus")):
+    for rec, given in (("k1", "Bartholomaeus"), ("k2", "Petrus")):
         _apply(root, rec, "burial", "1900-05-01", [{"person_id": "I1", "role": "mentioned", "recorded": {"given": given}}])
     assert main(["--root", root, "audit", "--section", "consistency", "--json"]) == 0
     found = json.loads(capsys.readouterr().out)["findings"]
