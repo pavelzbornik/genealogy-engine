@@ -30,7 +30,7 @@ def test_normalize_url_digitalnibadatelna_and_kramerius():
     ) == "https://digitalnibadatelna.nacr.cz/permalink/xyz123?scan=4"
 
     assert tk.normalize_url(
-        "https://digitalnibadatelna.nacr.cz/proarchiv_vade/permalink?xid=abc-123&page=2&sessionId=999"
+        "https://digitalnibadatelna.nacr.cz/proarchiv_vade/permalink?xid=abc-123&page=2&sessionId=999&token=secret&sid=7"
     ) == "https://digitalnibadatelna.nacr.cz/proarchiv_vade/permalink?xid=abc-123&page=2"
 
     assert tk.normalize_url("uuid:3112a300-328d-11e4-8e0d-005056827e51") == (
@@ -158,6 +158,14 @@ def test_cli_editions_and_normalize_url(capsys):
 
     assert tk.main(["normalize-url", "http://digitalnibadatelna.nacr.cz/permalink/abc?lang=cs"]) == 0
     assert capsys.readouterr().out.strip() == "https://digitalnibadatelna.nacr.cz/permalink/abc"
+
+    with pytest.raises(SystemExit) as exc:
+        tk.main(["cite", "--source", "printed"])
+    assert exc.value.code == 2
+
+    assert tk.main(["volume", "--region", "Bechyňsko", "--dominikal", "--print"]) == 0
+    vol_out = json.loads(capsys.readouterr().out)
+    assert next(iter(vol_out.values()))["series"] == "dominikální fase"
 
 
 # ---- ontology, writer, reasoner, coverage ----

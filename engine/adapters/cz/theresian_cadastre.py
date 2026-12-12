@@ -40,7 +40,7 @@ PORTAL_NAME = "nacr-badatelna"
 
 # Transient session/tracking parameters dropped when normalizing URLs.
 _DROP_QUERY_KEYS = frozenset({
-    "lang", "locale", "sessionid", "jsessionid", "fbclid", "gclid", "_",
+    "lang", "locale", "sessionid", "jsessionid", "token", "sid", "timestamp", "fbclid", "gclid", "_",
 })
 
 _PRINTED_EDITIONS: Tuple[Dict[str, Any], ...] = (
@@ -332,43 +332,48 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_vol.add_argument("--estate", default="")
     p_vol.add_argument("--years", default="1713-1715")
     p_vol.add_argument("--series", default="rustikální fase")
+    p_vol.add_argument("--dominikal", action="store_true")
     p_vol.add_argument("--url", default="")
     p_vol.add_argument("--id", dest="volume_id", default=None)
     p_vol.add_argument("--engine-root", default=".")
     p_vol.add_argument("--print", dest="print_only", action="store_true")
 
     args = parser.parse_args(argv)
-    if args.cmd == "editions":
-        items = [printed_edition_for_region(args.region, dominikal=args.dominikal)] if (args.region or args.dominikal) else printed_editions()
-        if args.as_json:
-            print(json.dumps(items, ensure_ascii=False, indent=2))
-        else:
-            for it in items:
-                print(f"Sv. {it['volume']} ({it['year']}) | {it['title']} | {it['uuid']} | {it['access']}")
-                print(f"  {it['url']}")
-        return 0
+    try:
+        if args.cmd == "editions":
+            items = [printed_edition_for_region(args.region, dominikal=args.dominikal)] if (args.region or args.dominikal) else printed_editions()
+            if args.as_json:
+                print(json.dumps(items, ensure_ascii=False, indent=2))
+            else:
+                for it in items:
+                    print(f"Sv. {it['volume']} ({it['year']}) | {it['title']} | {it['uuid']} | {it['access']}")
+                    print(f"  {it['url']}")
+            return 0
 
-    if args.cmd == "normalize-url":
-        print(normalize_url(args.url))
-        return 0
+        if args.cmd == "normalize-url":
+            print(normalize_url(args.url))
+            return 0
 
-    if args.cmd == "cite":
-        print(format_citation(
-            source=args.source, region=args.region, estate=args.estate, village=args.village,
-            year=args.year, series=args.series, folio=args.folio, scan=args.scan,
-            page=args.page, archive=args.archive, url=args.url, dominikal=args.dominikal,
-        ))
-        return 0
+        if args.cmd == "cite":
+            print(format_citation(
+                source=args.source, region=args.region, estate=args.estate, village=args.village,
+                year=args.year, series=args.series, folio=args.folio, scan=args.scan,
+                page=args.page, archive=args.archive, url=args.url, dominikal=args.dominikal,
+            ))
+            return 0
 
-    if args.cmd == "volume":
-        vid, entry = volume_entry(
-            region=args.region, estate=args.estate, years=args.years,
-            series=args.series, url=args.url, volume_id=args.volume_id,
-        )
-        write_volume(args.engine_root, vid, entry, print_only=args.print_only)
-        if not args.print_only:
-            print(f"Saved volume {vid} to {os.path.join(args.engine_root, 'data', 'volumes.json')}")
-        return 0
+        if args.cmd == "volume":
+            series = "dominikální fase" if args.dominikal and args.series == "rustikální fase" else args.series
+            vid, entry = volume_entry(
+                region=args.region, estate=args.estate, years=args.years,
+                series=series, url=args.url, volume_id=args.volume_id,
+            )
+            write_volume(args.engine_root, vid, entry, print_only=args.print_only)
+            if not args.print_only:
+                print(f"Saved volume {vid} to {os.path.join(args.engine_root, 'data', 'volumes.json')}")
+            return 0
+    except ValueError as exc:
+        parser.error(str(exc))
 
     return 2
 
