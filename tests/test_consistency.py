@@ -260,6 +260,35 @@ def test_age_birth_range(age, year, expected):
     assert (got[:2] if got else None) == expected
 
 
+ALL_LANGS = load_ontology(["global"])
+
+
+@pytest.mark.parametrize("age, year, years, expected", [
+    # the months of a compound age are part of a year, also when abbreviated or misspelled
+    ("39 let 4 měs. 6 dní", 1948, 39 + 4 / 12 + 6 / 365.25, (1908, 1909)),
+    ("73 let 11 měs. 5 dní", 1936, 73 + 11 / 12 + 5 / 365.25, (1861, 1862)),
+    ("62 let 6 měsjců", 1859, 62.5, (1796, 1797)),
+    ("76 Jahre, 6 Monate", 1900, 76.5, (1823, 1824)),
+    ("19 years 1 month 23 days", 1900, 19 + 1 / 12 + 23 / 365.25, (1880, 1881)),
+    ("57 years, 11 months, 0 days", 1900, 57 + 11 / 12, (1841, 1842)),
+    ("32 10/12", 1900, 32 + 10 / 12, (1866, 1867)),
+    ("24½ roku", 1900, 24.5, (1875, 1876)),
+    ("1 ½ Jahr", 1900, 1.5, (1898, 1899)),
+])
+def test_age_birth_range_compound_ages(age, year, years, expected):
+    got = age_birth_range(age, year, ALL_LANGS)
+    assert got[:2] == expected and got[2] == pytest.approx(years)
+
+
+@pytest.mark.parametrize("age", [
+    "30 min.", "30 minut", "45 Minuten", "5 hodin", "3 hod.", "12 Stunden", "4 Std.", "10 hours",
+    "6 dní", "3 Tage", "3 týdnů", "6 Wochen", "2 Hebdomada", "5 měsíce", "8 Monate", "11 měs.", "15 minutis",
+])
+def test_age_birth_range_units_under_a_year(age):
+    got = age_birth_range(age, 1925, ALL_LANGS)
+    assert got[2] < 1 and got[0] >= 1923 and got[1] >= 1924
+
+
 def _person_ws(tmp_path):
     root = _workspace(tmp_path)
     upsert_registry(root, "places", "pl_lower", {"name": "Lower Ashby", "country": "FR", "jurisdictions": []})

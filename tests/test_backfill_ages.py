@@ -254,3 +254,80 @@ def test_a_declarants_prose_age_is_not_a_register_column(tmp_path, orig):
     res = backfill_ages(root, dry_run=False)
     assert _by_event(res["skipped"])[("ev_d", "I1")]["reason"] == "name_not_before_age"
     assert _age(root, "ev_d", "I1") is None
+
+
+@pytest.mark.parametrize("locale, orig, mum", [
+    ("fr", "Jean Dupont, fils de Paul Dupont, âgé de 23 ans, et Marie Roux, fille de Pierre Roux et de Anne Morel, "
+           "âgée de 20 ans", {"full_name": "Anne Morel"}),
+    ("cs", "[Bräutigam] Jean Dupont, ein Sohn des Paul Dupont, 23 Jahre [Braut] Marie Roux, eine Tochter des "
+           "Pierre Roux und der Anne geb. Morel, 20 Jahre", {"full_name": "Anne Morel"}),
+    # a mother whose only name is stored as her surname
+    ("cs", "Jan Kos, syn Josefa Kose, 25 let | Marie, dcera Petra Roux a manželky Rosalie, 20 let",
+     {"full_name": "Rosalie", "given_name": "", "surname": "Rosalie"}),
+    # ... and shares it with her daughter, the bride
+    ("cs", "Jan Kos, syn Josefa Kose, 25 let | Rosalie, dcera Petra Roux a manželky Rosalie, 20 let",
+     {"full_name": "Rosalie", "given_name": "", "surname": "Rosalie"}),
+    ("cs", "Jan Kos, syn Josefa Kose, 25 let | Marie, dczera Petra Roux a manželky Rosalie, 20 let",
+     {"full_name": "Rosalie", "given_name": "", "surname": "Rosalie"}),
+    ("fr", "Copulavit Joannem Dupont, filium Pauli, 25 annorum, cum Maria, filiam Pierre Roux et Anne Morel, "
+           "20 annorum", {"full_name": "Anne Morel"}),
+])
+def test_the_couples_ages_are_never_placed_on_a_couple_named_as_parents(tmp_path, locale, orig, mum):
+    # The child's marriage act is evidence for the parents' marriage: the parents are its groom and bride.
+    root = _workspace(tmp_path, locale=locale)
+    _act(root, "rec_m", "marriage", "1803-02-01", orig,
+         [{"id": "ev_m", "kind": "marriage", "date": "1803-02-01", "place_id": "pl_x",
+           "participants": [{"person_id": "P_dad", "role": "groom"}, {"person_id": "P_mum", "role": "bride"}]}],
+         new_persons=[{"id": "P_dad", "full_name": "Pierre Roux", "sex": "M"},
+                      dict(mum, id="P_mum", sex="F")])
+    res = backfill_ages(root, dry_run=False)
+    assert not res["filled"]
+    assert _by_event(res["skipped"])[("ev_m", "P_mum")]["reason"] == "named_as_parent"
+    assert _age(root, "ev_m", "P_mum") is None
+
+
+@pytest.mark.parametrize("locale, orig", [
+    ("fr", "Jean Dupont, âgé de 23 ans, fils de Paul Dupont et de Louise Blanc, et Marie Roux, âgée de 20 ans, "
+           "fille de Pierre Roux et de Anne Morel"),
+    ("cs", "Jean Dupont, 23 let, syn Pavla Duponta, a Marie Roux, 20 let, dcera Petra Roux"),
+])
+def test_the_grooms_parents_named_after_his_age_do_not_skip_the_bride(tmp_path, locale, orig):
+    root = _workspace(tmp_path, locale=locale)
+    _act(root, "rec_m", "marriage", "1803-02-01", orig,
+         [{"id": "ev_m", "kind": "marriage", "date": "1803-02-01", "place_id": "pl_x",
+           "participants": [{"person_id": "I1", "role": "groom"}, {"person_id": "P_bride", "role": "bride"}]}],
+         new_persons=[{"id": "P_bride", "full_name": "Marie Roux", "sex": "F"}])
+    backfill_ages(root, dry_run=False)
+    assert (_age(root, "ev_m", "I1"), _age(root, "ev_m", "P_bride")) == ("23", "20")
+
+
+@pytest.mark.parametrize("locale, orig, dad, mum, wrong", [
+    # only the father is named in the groom's part, which holds the son's age
+    ("fr", "Jean Dupont, fils de Paul Dupont, âgé de 23 ans, et Marie Roux, âgée de 20 ans",
+     "Paul Dupont", "Louise Blanc", "P_dad"),
+    # the father's name is inflected: "Pavla" for Pavel
+    ("cs", "Jan Kos, syn Josefa Kose, 25 let | Marie, dcera Pavla Roux a manželky Barbory Roux, 20 let",
+     "Pavel Roux", "Barbora Roux", "P_mum"),
+    # the groom's parents after his age, cited for their own marriage
+    ("fr", "Jean Dupont, âgé de 23 ans, fils de Paul Dupont et de Louise Blanc, et Marie Roux, âgée de 20 ans",
+     "Paul Dupont", "Louise Blanc", "P_mum"),
+])
+def test_a_childs_age_is_never_placed_on_one_parent(tmp_path, locale, orig, dad, mum, wrong):
+    root = _workspace(tmp_path, locale=locale)
+    _act(root, "rec_m", "marriage", "1803-02-01", orig,
+         [{"id": "ev_m", "kind": "marriage", "date": "1803-02-01", "place_id": "pl_x",
+           "participants": [{"person_id": "P_dad", "role": "groom"}, {"person_id": "P_mum", "role": "bride"}]}],
+         new_persons=[{"id": "P_dad", "full_name": dad, "sex": "M"}, {"id": "P_mum", "full_name": mum, "sex": "F"}])
+    res = backfill_ages(root, dry_run=False)
+    assert not res["filled"]
+    assert _by_event(res["skipped"])[("ev_m", wrong)]["reason"] == "named_as_parent"
+
+
+def test_a_groom_named_after_his_father_skips_the_bride_when_his_parents_follow_his_age(tmp_path):
+    # "fils de Jean ..., et Marie" reads like the groom's parents cited for their own marriage: a skip, never a
+    # wrong age.
+    root = _marriage(tmp_path, "Jean Dupont, âgé de 23 ans, fils de Jean Dupont et de Louise Blanc, et Marie Roux, "
+                               "âgée de 20 ans")
+    res = backfill_ages(root, dry_run=False)
+    assert _age(root, "ev_m", "I1") == "23"
+    assert _by_event(res["skipped"])[("ev_m", "P_bride")]["reason"] == "named_as_parent"

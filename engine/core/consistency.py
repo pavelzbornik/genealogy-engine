@@ -16,11 +16,12 @@ import json
 import math
 import re
 import sqlite3
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .extraction_coverage import _fold, name_key
-from .numbers import parse_ages
+from .numbers import FRACTIONS_RE, parse_ages
 from .ontology import Ontology
 
 RECORDED_KEYS = ("given", "surname", "birth_surname", "origin", "origin_place_id", "house")
@@ -410,12 +411,14 @@ def age_birth_range(age_text: Optional[str], event_year: Optional[int],
     """(earliest, latest birth year, age in years) implied by an age at an event of `event_year`."""
     if not age_text or not event_year:
         return None
-    # "21 10/12" is 21 years and 10/12 of a year, not three ages
+    # "21 10/12" is 21 years and 10/12 of a year, not three ages; "24½" is 24 and a half
     fractions = [int(n) / int(d) for n, d in _FRACTION.findall(age_text) if 0 < int(n) < int(d)]
+    fractions += [unicodedata.numeric(ch) for ch in FRACTIONS_RE.findall(age_text)]
     ages = parse_ages(_FRACTION.sub(" ", age_text), ont.age_units())
     if not ages:
         return None
-    per_year = {"year": 1.0, "month": 1 / 12, "week": 7 / 365.25, "day": 1 / 365.25}
+    per_year = {"year": 1.0, "month": 1 / 12, "week": 7 / 365.25, "day": 1 / 365.25, "hour": 1 / 8766,
+                "minute": 1 / 525960}
     years = sum(n * per_year.get(unit, 1.0) for n, unit in ages) + sum(fractions)
     if not fractions and all(unit == "year" for _, unit in ages):
         whole = int(years)

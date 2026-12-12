@@ -5,7 +5,8 @@
     "\\b(?:di|d'|dell'eta\\s+di)\\s*anni\\s+(?P<n>\\d{1,3}|[a-z]+)\\b"
   ],
   "units": {"anni": "year", "anno": "year", "mesi": "month", "mese": "month", "giorni": "day", "giorno": "day",
-            "settimane": "week"},
+            "settimane": "week",
+            "ora": "hour", "ore": "hour", "minuto": "minute", "minuti": "minute"},
   "occupations": [
     "contadino", "bracciante", "possidente", "agricoltore", "colono", "mezzadro", "fittavolo", "massaro",
     "pastore", "muratore", "falegname", "fabbro", "calzolaio", "sarto", "mugnaio", "negoziante",
