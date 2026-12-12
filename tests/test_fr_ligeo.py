@@ -163,3 +163,22 @@ def test_ligeo_cli_subcommands(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     assert out2["host"] == "archives.savoie.fr"
     assert out2["views"][0]["index"] == 90
     assert out2["views"][0]["uuid"] == "u-90"
+
+    # Unknown volume --kind exits 2 cleanly
+    rc3 = main([
+        "fr", "ligeo", "views", "https://archives.savoie.fr/ark:/47248/ark123",
+        "--volume-id", "v_bad", "--kind", "not_a_kind",
+    ])
+    assert rc3 == 2
+    assert "Unknown volume kind" in capsys.readouterr().err
+
+    # Network/JSON error exits 1 cleanly instead of raising a traceback
+    import urllib.error
+    monkeypatch.setattr(
+        ligeo,
+        "fetch_visualizer_views",
+        lambda *a, **kw: (_ for _ in ()).throw(urllib.error.URLError("connection refused")),
+    )
+    rc4 = main(["fr", "ligeo", "views", "https://archives.savoie.fr/ark:/47248/ark123"])
+    assert rc4 == 1
+    assert "ligeo request failed" in capsys.readouterr().err

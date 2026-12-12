@@ -1730,6 +1730,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(out_obj, ensure_ascii=False, indent=2))
             return 0
         if args.fr_cmd == "ligeo":
+            import urllib.error
             from .adapters.fr import ligeo as ligeo_mod
             try:
                 if args.ligeo_cmd == "search":
@@ -1744,6 +1745,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     parsed = ligeo_mod.parse_ark_url(args.target, host=args.host, naan=args.naan)
                     out_obj = ligeo_mod.fetch_record_content(parsed["host"], parsed["naan"], parsed["ark"])
                 else:
+                    if args.volume_id:
+                        valid_kinds = load_ontology(["fr"]).volume_kinds
+                        if valid_kinds and args.kind not in valid_kinds:
+                            raise ValueError(f"Unknown volume kind {args.kind!r}; expected one of {', '.join(valid_kinds)}")
                     parsed = ligeo_mod.parse_ark_url(args.target, host=args.host)
                     end_idx = args.end if args.end is not None else args.start
                     if args.out:
@@ -1796,6 +1801,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             except ValueError as exc:
                 print(str(exc), file=sys.stderr)
                 return 2
+            except (urllib.error.URLError, json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+                print(f"ligeo request failed: {exc}", file=sys.stderr)
+                return 1
             print(json.dumps(out_obj, ensure_ascii=False, indent=2))
             return 0
         if args.fr_cmd == "arko":

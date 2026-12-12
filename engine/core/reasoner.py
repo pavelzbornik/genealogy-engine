@@ -636,7 +636,10 @@ def run_reasoner(
             ]
             if matching_jurs:
                 all_vids = set().union(*(j["volume_ids"] for j in matching_jurs))
-                all_names = [fold_ascii(j["name"]) for j in matching_jurs if j["name"]]
+                all_names = [
+                    fold_ascii(j["name"]) for j in matching_jurs
+                    if j["kind"] in ("parish", "civil_registry", "commune") and j["name"]
+                ]
                 for rid in ev_recs.get(eid, []):
                     vid, vtitle, vkind, rkind = rec_volume.get(rid, ("", "", "", ""))
                     if vkind in non_registry_kinds or rkind in non_registry_kinds:

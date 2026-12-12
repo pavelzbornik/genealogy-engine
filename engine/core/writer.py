@@ -687,16 +687,25 @@ def validate_record_bundle(
                 errors.append({"severity": "hard", "code": "address_place_mismatch",
                                "message": f"Address '{addr_id}' belongs to '{addresses[addr_id].get('place_id')}', not '{pl_id}'"})
 
-        if "cadastral" in ev:
-            cad_err = validate_cadastral_metadata(ev["cadastral"])
-            if cad_err:
+        allowed_structured = set(ev_spec.get("structured_fields") or [])
+        if "cadastral" in ev and ev["cadastral"] is not None:
+            if "cadastral" not in allowed_structured:
                 errors.append({"severity": "hard", "code": "invalid_cadastral",
-                               "message": f"Event '{eid}': {cad_err}"})
-        if "estate" in ev:
-            est_err = validate_estate_metadata(ev["estate"])
-            if est_err:
+                               "message": f"Event '{eid}' ({ekind}) does not support structured field 'cadastral'"})
+            else:
+                cad_err = validate_cadastral_metadata(ev["cadastral"])
+                if cad_err:
+                    errors.append({"severity": "hard", "code": "invalid_cadastral",
+                                   "message": f"Event '{eid}': {cad_err}"})
+        if "estate" in ev and ev["estate"] is not None:
+            if "estate" not in allowed_structured:
                 errors.append({"severity": "hard", "code": "invalid_estate",
-                               "message": f"Event '{eid}': {est_err}"})
+                               "message": f"Event '{eid}' ({ekind}) does not support structured field 'estate'"})
+            else:
+                est_err = validate_estate_metadata(ev["estate"])
+                if est_err:
+                    errors.append({"severity": "hard", "code": "invalid_estate",
+                                   "message": f"Event '{eid}': {est_err}"})
 
         # Check event date vs record date on primary vital event
         ev_date = _normalize_date_field(ev.get("date"))

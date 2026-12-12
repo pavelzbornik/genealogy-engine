@@ -200,6 +200,38 @@ def test_reasoner_no_jurisdiction_mismatch_for_fiscal_volume_or_enregistrement_j
         apply_record_bundle(str(ws), bundle_wrong)
     assert any(e["code"] == "jurisdiction_mismatch" for e in exc_info.value.errors)
 
+    # 4. Civil-registry volume titled after the canton seat ("Saint-Clair") must STILL trigger jurisdiction_mismatch
+    upsert_registry(
+        str(ws),
+        "volumes",
+        "v_ec_saint_clair",
+        {"archive": "AD Test", "portal": "ad69", "title": "Saint-Clair - Etat civil 1850-1860", "kind": "civil_registry"},
+    )
+    bundle_seat_ec = {
+        "record": {
+            "id": "r_seat_ec",
+            "volume_id": "v_ec_saint_clair",
+            "kind": "death",
+            "date": "1859-04-20",
+            "title": "Saint-Clair - Paul Moreau",
+            "summary": "Canton seat civil registry should not match Valmont.",
+        },
+        "new_persons": [{"id": "p_paul_seat", "full_name": "Paul Moreau", "sex": "M"}],
+        "events": [
+            {
+                "id": "ev_death_paul_seat",
+                "kind": "death",
+                "date": {"iso": "1859-04-20", "year": 1859, "month": 4, "day": 20, "precision": "exact"},
+                "place_id": "pl_valmont",
+                "participants": [{"person_id": "p_paul_seat", "role": "principal"}],
+                "evidence": [{"record_id": "r_seat_ec", "confidence": "doc"}],
+            }
+        ],
+    }
+    with pytest.raises(ValidationError) as exc_seat:
+        apply_record_bundle(str(ws), bundle_seat_ec)
+    assert any(e["code"] == "jurisdiction_mismatch" for e in exc_seat.value.errors)
+
 
 def test_succession_event_allows_post_mortem_principal_and_living_heir(tmp_path: Path):
     ws, root_pid = _make_fr_workspace(tmp_path)
@@ -453,6 +485,33 @@ def test_cadastral_metadata_on_property_event_and_address_and_validation(tmp_pat
     with pytest.raises(ValidationError) as exc_info2:
         apply_record_bundle(str(ws), bad_estate_bundle)
     assert any(e["code"] == "invalid_estate" for e in exc_info2.value.errors)
+
+    # Structured fields are rejected on event kinds that do not declare them
+    bad_bap_bundle = {
+        "record": {
+            "id": "r_bap_est_bad",
+            "volume_id": "v_ec_valmont",
+            "kind": "baptism",
+            "date": "1835-04-15",
+            "title": "Baptism with estate",
+            "summary": "Estate is not allowed on baptism.",
+        },
+        "new_persons": [{"id": "p_luc", "full_name": "Luc Moreau", "sex": "M"}],
+        "events": [
+            {
+                "id": "ev_bap_luc",
+                "kind": "baptism",
+                "date": {"iso": "1835-04-15", "year": 1835, "precision": "exact"},
+                "place_id": "pl_valmont",
+                "participants": [{"person_id": "p_luc", "role": "principal"}],
+                "estate": {"movables": 100},
+                "evidence": [{"record_id": "r_bap_est_bad", "confidence": "doc"}],
+            }
+        ],
+    }
+    with pytest.raises(ValidationError) as exc_info3:
+        apply_record_bundle(str(ws), bad_bap_bundle)
+    assert any(e["code"] == "invalid_estate" for e in exc_info3.value.errors)
 
     with pytest.raises(ValueError, match="cadastral"):
         upsert_registry(
