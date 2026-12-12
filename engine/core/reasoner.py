@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .calendars import fold_ascii
-from .consistency import person_conflicts
+from .consistency import PRIMARY_RECORD_SQL, person_conflicts
 from .ontology import Ontology, load_ontology
 
 _US_DETAIL_RE = re.compile(
@@ -697,8 +697,12 @@ def run_reasoner(
                 )
 
     # Cross-record consistency: one person's names, birth year and origin as each record gives them.
-    # Stored findings reach the website, so readings of private family records are left out of them.
-    private_records = {row[0] for row in con.execute("SELECT id FROM records WHERE private = 1")}
+    # Stored findings reach the website, so readings of private family records are left out of them. A form is
+    # filed under its event's primary record, so an event citing any private record hides that record too.
+    private_records = {row[0] for row in con.execute(
+        "SELECT id FROM records WHERE private = 1 UNION "
+        f"SELECT ({PRIMARY_RECORD_SQL}) FROM events e JOIN event_evidence x ON x.event_id = e.id "
+        "JOIN records r ON r.id = x.record_id WHERE r.private = 1")}
     for conflict in person_conflicts(con, ont, scope_ids if only_main_component else None):
         add_finding(conflict.rule_id, [conflict.person_id, "forms:" + conflict.digest],
                     conflict.describe(private_records),

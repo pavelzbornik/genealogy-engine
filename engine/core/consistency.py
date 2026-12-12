@@ -480,14 +480,20 @@ def _words(text: str) -> List[str]:
 
 
 def value_in_text(key: str, value: str, text: str) -> bool:
-    """Whether a recorded value occurs in the record's text: every word of some reading of it is a whole word of
-    some reading of the text, folded (case, diacritics); for `house` every number in it."""
+    """Whether a recorded value occurs in the record's text: the words of some reading of it run in order as whole
+    words through the text, each matching some reading of the text's word, folded (case, diacritics); for `house`
+    every number in it."""
     if key == "house":
         numbers = re.findall(r"\d+", value)
         found = set(re.findall(r"\d+", text or ""))
         return bool(numbers) and all(n in found for n in numbers)
-    text_words: Set[str] = set()
+    slots: List[Set[str]] = []  # per word position of the text, its readings
     for token in re.findall(r"(?:\[[^\]]*\]|\S)+", text or ""):
-        for reading in expand_readings(token):
-            text_words.update(_words(reading))
-    return any(words and set(words) <= text_words for words in map(_words, expand_readings(value)))
+        readings = [_words(r) for r in expand_readings(token)]
+        for i in range(max(map(len, readings), default=0)):
+            slots.append({ws[i] for ws in readings if i < len(ws)})
+    for words in map(_words, expand_readings(value)):
+        n = len(words)
+        if n and any(all(words[k] in slots[s + k] for k in range(n)) for s in range(len(slots) - n + 1)):
+            return True
+    return False

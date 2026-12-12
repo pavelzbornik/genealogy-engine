@@ -623,3 +623,28 @@ def test_import_validates_and_writes_under_the_workspace_lock(tmp_path, capsys, 
     edits_mod.import_recorded(root, [{"record_id": "rec_a", "participants": [
         {"event_id": "ev_a", "person_id": "I1", "recorded": {"given": "Joannes"}}]}])
     assert seen and seen[0] is True
+
+
+def test_stored_findings_hide_a_private_reading_after_a_public_record_is_cited_too(tmp_path):
+    """The private record's reading now sits under the public record's id; it still stays out."""
+    root = _person_ws(tmp_path)
+    _three_readings(root)
+    upsert_registry(root, "volumes", "vol_pub", {"archive": "AD38", "portal": "iiif", "title": "P", "url": ""})
+    bundle = _bundle("a0", "ev_a0", "Ned Stranger")
+    bundle["record"]["volume_id"] = "vol_pub"
+    apply_record_bundle(root, bundle)
+    upsert_registry(root, "volumes", "vol_x", {"portal": "family"})
+    assert main(["--root", root, "person", "add-evidence", "P_a", "ev_c2",
+                 json.dumps({"record_id": "a0", "confidence": "doc"})]) == 0
+    _reasoner(root)
+    stored = _stored_messages(root, "cross_record_birth_surname")
+    assert stored and not any("Kessler" in m or "Brunner" in m for m in stored)
+
+
+def test_value_in_text_needs_the_words_in_order():
+    from engine.core.consistency import value_in_text
+
+    text = "born in Lower Farley; married in Upper Ashby"
+    assert not value_in_text("origin", "Lower Ashby", text)
+    assert value_in_text("origin", "Upper Ashby", text)
+    assert value_in_text("surname", "Br[a/u]mwell", "filius Joannis Br[u/a]mwell")
