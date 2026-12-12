@@ -6,6 +6,7 @@ import re
 import subprocess
 
 from .calendars import fold_ascii
+from .consistency import recorded_error
 from .db import connect_db, default_db_path, sync_db
 from .layout import media_heads
 from .ontology import load_ontology
@@ -628,7 +629,7 @@ def add_event_participant(root, event_id, entry, db_path=None, allow_soft=False,
     """Add one participant to an existing event, optionally creating the person. The rest of the event stays."""
     from .writer import id_error, person_slug, slug_error
 
-    keys = ("person_id", "role", "occupation", "age_text", "new_person")
+    keys = ("person_id", "role", "occupation", "age_text", "recorded", "new_person")
     if not isinstance(entry, dict):
         raise ValueError("Expected an object with person_id (or new_person), role, and optional occupation, age_text")
     extra = sorted(set(entry) - set(keys))
@@ -651,6 +652,8 @@ def add_event_participant(root, event_id, entry, db_path=None, allow_soft=False,
     for key in ("occupation", "age_text"):
         if entry.get(key) is not None and not isinstance(entry[key], str):
             raise ValueError(f"{key} must be text")
+    if "recorded" in entry and recorded_error(entry["recorded"]):
+        raise ValueError(recorded_error(entry["recorded"]))
     store = CanonicalStore(root)
     with workspace_lock(root):
         found = None
@@ -699,7 +702,7 @@ def add_event_participant(root, event_id, entry, db_path=None, allow_soft=False,
             shard = store.person_shard_path(person_id)
             changes[shard] = dict(read_json(shard, {}), **{person_id: person})
         part = {"person_id": person_id, "role": role}
-        part.update({k: entry[k] for k in ("occupation", "age_text") if entry.get(k)})
+        part.update({k: entry[k] for k in ("occupation", "age_text", "recorded") if entry.get(k)})
         ev["participants"] = parts + [part]
         changes[path] = events
         if not defer_reasoner:
@@ -707,6 +710,71 @@ def add_event_participant(root, event_id, entry, db_path=None, allow_soft=False,
         for change_path, data in changes.items():
             write_json_atomic(change_path, data)
         return dict({"id": event_id, "participant": part}, **_sync_result(root, db_path, reasoner=not defer_reasoner))
+
+
+def set_participant_recorded(root, event_id, person_id, recorded, db_path=None):
+    """Replace what one record says about a participant (`recorded`); an empty object removes it."""
+    err = recorded_error(recorded) if recorded != {} else None
+    if err:
+        raise ValueError(err)
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path, events, ev = _find_person_event(root, store, person_id, event_id)
+        for part in ev.get("participants", []):
+            if part.get("person_id") != person_id:
+                continue
+            if recorded:
+                part["recorded"] = dict(recorded)
+            else:
+                part.pop("recorded", None)
+        write_json_atomic(path, events)
+        return dict({"id": event_id, "person_id": person_id, "recorded": recorded or None},
+                    **_sync_result(root, db_path, reasoner=True))
+
+
+CONFLICT_KINDS = ("name", "birth_surname", "birth_year", "origin")
+
+
+def accept_conflict(root, person_id, kind, reason=None, remove=False, db_path=None):
+    """Accept a person's current cross-record conflict of `kind` (an exception per conflicting part), or with
+    `remove` drop the accepted ones. The exception names the current reading groups, so a new group lapses it."""
+    from .consistency import person_conflicts
+
+    if kind not in CONFLICT_KINDS:
+        raise ValueError(f"Unknown conflict kind {kind!r}; use one of: {', '.join(CONFLICT_KINDS)}")
+    if not remove and not (reason or "").strip():
+        raise ValueError("--reason is required: say what the scans showed")
+    rule_id = "cross_record_" + kind
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        if person_id not in read_json(store.person_shard_path(person_id), {}):
+            raise ValueError("Unknown person: " + person_id)
+        exc_path = store.exceptions_path()
+        stored = read_json(exc_path, [])
+        items = list(stored.values()) if isinstance(stored, dict) else list(stored)
+        kept = [ex for ex in items if not (isinstance(ex, dict) and ex.get("rule_id") == rule_id
+                                           and person_id in (ex.get("entity_ids") or []))]
+        added = []
+        if not remove:
+            sync_db(root, db_path=db_path)
+            con = connect_db(db_path or default_db_path(root), read_only=True)
+            try:
+                proj = store.load_project()
+                ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
+                conflicts = [c for c in person_conflicts(con, ont, [person_id]) if c.rule_id == rule_id]
+            finally:
+                con.close()
+            if not conflicts:
+                raise ValueError(f"{person_id} has no {kind} conflict to accept")
+            today = datetime.date.today().isoformat()
+            added = [{"id": f"exc_xrec_{person_id}_{kind}_{c.digest}", "rule_id": rule_id,
+                      "entity_ids": sorted([person_id, "forms:" + c.digest]), "reason": reason.strip(),
+                      "approved_at": today} for c in conflicts]
+        elif len(kept) == len(items):
+            raise ValueError(f"{person_id} has no accepted {kind} conflict")
+        write_json_atomic(exc_path, kept + added)
+        return dict({"person_id": person_id, "rule_id": rule_id, "accepted": [a["id"] for a in added],
+                     "removed": len(items) - len(kept)}, **_sync_result(root, db_path, reasoner=True))
 
 
 def remove_event_evidence(root, person_id, event_id, record_id, db_path=None, allow_soft=False, defer_reasoner=False):
@@ -1160,3 +1228,73 @@ def set_cause_of_death(
                 **result,
             )
     raise ValueError("Unknown record: " + record_id)
+
+
+def import_recorded(root, lines, dry_run=False, db_path=None):
+    """Backfill `recorded` from `consistency export` lines a text model filled. Each value must occur in its
+    record's text (see `value_in_text`) and each target must be a participant of an event the record is the
+    primary source of (the record `consistency export` lists it under); anything else, and a value that differs
+    from one an earlier line gave, is refused and listed. Values merge into what the participant already has.
+    Checks and writes run under the workspace lock, so the files written are the ones validated."""
+    from .consistency import PRIMARY_RECORD_SQL, RECORDED_KEYS, record_text, value_in_text
+
+    store = CanonicalStore(root)
+    refused, accepted = [], {}
+    with workspace_lock(root):
+        sync_db(root, db_path=db_path)
+        con = connect_db(db_path or default_db_path(root), read_only=True)
+        try:
+            places = dict(con.execute("SELECT id, name FROM places").fetchall())
+            for line in lines:
+                rec_id = line.get("record_id") if isinstance(line, dict) else None
+                _year, _kind, orig, translation = (record_text(con, rec_id) if isinstance(rec_id, str)
+                                                   else (None, "", "", ""))
+                text = orig + "\n" + translation
+                for part in (line.get("participants") or []) if isinstance(line, dict) else []:
+                    ev_id, pid = part.get("event_id"), part.get("person_id")
+                    where = {"record_id": rec_id, "event_id": ev_id, "person_id": pid}
+                    cited = con.execute(
+                        "SELECT 1 FROM events e JOIN event_participants ep ON ep.event_id = e.id "
+                        f"WHERE e.id=? AND ep.person_id=? AND ({PRIMARY_RECORD_SQL})=?",
+                        (ev_id, pid, rec_id)).fetchone()
+                    recorded = part.get("recorded")
+                    if not cited or not isinstance(recorded, dict):
+                        refused.append(dict(where, key="*", value=None,
+                                            reason="not a participant of an event this record is the primary "
+                                                   "source of"))
+                        continue
+                    for key, value in recorded.items():
+                        if key not in RECORDED_KEYS or not isinstance(value, str) or not value.strip():
+                            reason = "unknown key" if key not in RECORDED_KEYS else "not a non-empty string"
+                        elif key == "origin_place_id":
+                            reason = ("unknown place" if value not in places else
+                                      None if value_in_text("origin", places[value] or "", text)
+                                      else "place name not found in the record's text")
+                        else:
+                            reason = None if value_in_text(key, value, text) else "not found in the record's text"
+                        earlier = accepted.get((ev_id, pid), {}).get(key)
+                        if not reason and earlier is not None and earlier != value.strip():
+                            reason = "conflicts with an earlier line"
+                        if reason:
+                            refused.append(dict(where, key=key, value=value, reason=reason))
+                        else:
+                            accepted.setdefault((ev_id, pid), {})[key] = value.strip()
+        finally:
+            con.close()
+        if not dry_run and accepted:
+            files = {}
+            for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
+                events = read_json(path, {})
+                if any(ev_id in events for ev_id, _ in accepted):
+                    files[path] = events
+            for path, events in files.items():
+                for (ev_id, pid), values in accepted.items():
+                    for part in events.get(ev_id, {}).get("participants", []):
+                        if part.get("person_id") == pid:
+                            part["recorded"] = dict(part.get("recorded") or {}, **values)
+                write_json_atomic(path, events)
+    res = {"dry_run": bool(dry_run), "participants_filled": len(accepted),
+           "values_written": sum(len(v) for v in accepted.values()), "refused": refused}
+    if dry_run or not accepted:
+        return res
+    return dict(res, **_sync_result(root, db_path, reasoner=True))

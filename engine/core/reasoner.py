@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .calendars import fold_ascii
+from .consistency import PRIMARY_RECORD_SQL, person_conflicts
 from .ontology import Ontology, load_ontology
 
 _US_DETAIL_RE = re.compile(
@@ -156,7 +157,7 @@ def run_reasoner(
     def add_finding(rule_id: str, entity_ids: List[str], message: str, chain: Optional[List[str]] = None) -> None:
         sev = ont.rule_severity(rule_id)
         key = (rule_id, tuple(sorted(set(entity_ids))))
-        exc_id = exceptions.get(key) if sev == "soft" else None
+        exc_id = exceptions.get(key) if sev in ("soft", "info") else None
         findings.append(Finding(sev, rule_id, sorted(set(entity_ids)), message, chain or [], exc_id))
 
     # Load persons & scope
@@ -701,6 +702,19 @@ def run_reasoner(
                     f"{persons[pid]['full_name']} ({pid}): {km:.0f} km jump in {days}d ({a[3]} {a[0]} -> {b[3]} {b[0]})",
                 )
 
+    # Cross-record consistency: one person's names, birth year and origin as each record gives them.
+    # Stored findings reach the website, so readings of private family records are left out of them. A form is
+    # filed under its event's primary record, so an event citing any private record hides that record too.
+    private_records = {row[0] for row in con.execute(
+        "SELECT id FROM records WHERE private = 1 UNION "
+        f"SELECT ({PRIMARY_RECORD_SQL}) FROM events e JOIN event_evidence x ON x.event_id = e.id "
+        "JOIN records r ON r.id = x.record_id WHERE r.private = 1")}
+    for conflict in person_conflicts(con, ont, scope_ids if only_main_component else None):
+        add_finding(conflict.rule_id, [conflict.person_id, "forms:" + conflict.digest],
+                    conflict.describe(private_records),
+                    [f"{f['value']} — {f.get('record_id') or 'profile'} (group {f['group']})"
+                     for f in conflict.visible_forms(private_records)])
+
     if write_results:
         with con:
             con.executemany(
@@ -724,7 +738,8 @@ def run_reasoner(
     active_hard = [f for f in findings if f.severity == "hard"]
     active_soft = [f for f in findings if f.severity == "soft" and not f.exception_id]
     suppressed_soft = [f for f in findings if f.severity == "soft" and f.exception_id]
-    info_list = [f for f in findings if f.severity == "info"]
+    info_list = [f for f in findings if f.severity == "info" and not f.exception_id]
+    suppressed_info = [f for f in findings if f.severity == "info" and f.exception_id]
     return {
         "hard_count": len(active_hard),
         "soft_count": len(active_soft),
@@ -734,4 +749,6 @@ def run_reasoner(
         "soft": [f.to_dict() for f in active_soft],
         "suppressed_soft": [f.to_dict() for f in suppressed_soft],
         "info": [f.to_dict() for f in info_list],
+        "suppressed_info_count": len(suppressed_info),
+        "suppressed_info": [f.to_dict() for f in suppressed_info],
     }

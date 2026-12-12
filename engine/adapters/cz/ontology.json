@@ -2,6 +2,11 @@
   "adapter": "cz",
   "countries": ["CZ", "AT"],
   "languages": ["cs", "de", "la"],
+  "name_folding": {
+    "_note": "Cross-record name comparison: spelling pairs on folded lowercase text, then surname endings stripped (feminine -ová, plural -ové, possessive -in).",
+    "replace": [["w", "v"], ["ie", "i"], ["y", "i"]],
+    "surname_endings": ["ova", "ove", "ovi", "ina", "in"]
+  },
   "historical_rules": {
     "civil_marriage_earliest_year": 1870,
     "parish_registers_mandatory_from": 1784,

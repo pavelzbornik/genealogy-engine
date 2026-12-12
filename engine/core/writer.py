@@ -18,6 +18,7 @@ import unicodedata
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from .calendars import fold_ascii, parse_date, to_ordinal_date
+from .consistency import new_form_warnings, recorded_error
 from .db import connect_db, default_db_path, sync_db
 from .ontology import Ontology, load_ontology
 from .reasoner import run_reasoner
@@ -600,6 +601,11 @@ def validate_record_bundle(
                                f"Allowed roles: {', '.join(allowed_roles)}.",
                 })
             roles_present[role] = roles_present.get(role, 0) + 1
+            if "recorded" in part:
+                rec_err = recorded_error(part["recorded"])
+                if rec_err:
+                    errors.append({"severity": "hard", "code": "invalid_recorded",
+                                   "message": f"Event '{eid}' participant '{pid}': {rec_err}"})
 
         for req_role in ev_spec.get("required_roles", []):
             if roles_present.get(req_role, 0) < 1:
@@ -728,8 +734,9 @@ def validate_record_bundle(
                     con.execute("DELETE FROM event_evidence WHERE event_id=?", (ev["id"],))
                     for part in ev.get("participants") or []:
                         con.execute(
-                            "INSERT INTO event_participants(event_id, person_id, role, occupation, age_text, source_file) VALUES (?,?,?,?,?,?)",
-                            (ev["id"], part["person_id"], part["role"], part.get("occupation"), part.get("age_text"), "__bundle__"),
+                            "INSERT INTO event_participants(event_id, person_id, role, occupation, age_text, recorded_json, source_file) VALUES (?,?,?,?,?,?,?)",
+                            (ev["id"], part["person_id"], part["role"], part.get("occupation"), part.get("age_text"),
+                             json.dumps(part["recorded"], ensure_ascii=False) if part.get("recorded") else None, "__bundle__"),
                         )
                     ev_srcs = ev.get("evidence") or [{"record_id": rec_id, "confidence": "doc"}]
                     for src in ev_srcs:
@@ -993,6 +1000,7 @@ def apply_record_bundle(
             for ev in bundle.get("events") or []:
                 for part in ev.get("participants") or []:
                     touched_pids.add(part["person_id"])
+            form_warnings = new_form_warnings(con, ont, rec_id, touched_pids)
             urls: List[str] = []
             url_pol = proj.get("url_policy") or {}
             urls.append(f"{url_pol.get('record_prefix', '/zapis/')}{rec_id}/")
@@ -1019,6 +1027,7 @@ def apply_record_bundle(
                     "kept what the stored event had (to change one event, use person correct-event or "
                     "person add-participant)." for r in replaced]
         warnings += stale_warnings
+        warnings += form_warnings
         return {
             "record_id": rec_id,
             "written_files": sorted(written_files),

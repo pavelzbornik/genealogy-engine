@@ -1,0 +1,659 @@
+"""Cross-record consistency: names and facts recorded per participant, compared across one person's records."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.__main__ import main
+from engine.core.db import default_db_path
+from engine.core.edits import add_event_participant, upsert_registry
+from engine.core.scaffold import init_workspace
+from engine.core.storage import read_json
+from engine.core.writer import ValidationError, apply_record_bundle
+
+
+def _workspace(tmp_path):
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="ws", name="WS", locale="fr", root_name="Jean Dupont",
+                   root_sex="M", root_birth_year=1890)
+    root = str(ws)
+    upsert_registry(root, "volumes", "vol_x", {"archive": "AD38", "portal": "iiif", "title": "X", "url": ""})
+    upsert_registry(root, "places", "pl_x", {"name": "Ashby", "country": "FR", "jurisdictions": []})
+    return root
+
+
+def _bundle(rec_id, ev_id, orig, recorded=None, person="I1", kind="baptism", date="1890-03-02"):
+    part = {"person_id": person, "role": "principal"}
+    if recorded is not None:
+        part["recorded"] = recorded
+    return {
+        "record": {"id": rec_id, "volume_id": "vol_x", "kind": kind, "date": date,
+                   "title": "Record", "summary": "A record.", "transcription": {"orig": orig}},
+        "events": [{"id": ev_id, "kind": kind, "date": date, "place_id": "pl_x", "participants": [part]}],
+    }
+
+
+def _event(root, event_id):
+    for dirpath, _, files in os.walk(os.path.join(root, "data", "events")):
+        for name in files:
+            data = read_json(os.path.join(dirpath, name), {})
+            if event_id in data:
+                return data[event_id]
+    return None
+
+
+def _db_recorded(root, event_id, person_id):
+    con = sqlite3.connect(default_db_path(root))
+    try:
+        row = con.execute("SELECT recorded_json FROM event_participants WHERE event_id=? AND person_id=?",
+                          (event_id, person_id)).fetchone()
+    finally:
+        con.close()
+    return json.loads(row[0]) if row and row[0] else None
+
+
+# --- Task 1: data model -------------------------------------------------------------------------
+
+
+def test_bundle_participant_keeps_recorded_and_db_loads_it(tmp_path):
+    root = _workspace(tmp_path)
+    rec = {"given": "Joannes", "surname": "Bramwell", "origin": "Ashby", "house": "7"}
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwell ex Ashby No 7", rec))
+    assert _event(root, "ev_a")["participants"][0]["recorded"] == rec
+    assert _db_recorded(root, "ev_a", "I1") == rec
+
+
+@pytest.mark.parametrize("recorded", [{"nickname": "Jo"}, {"given": 3}, "Joannes"])
+def test_bundle_rejects_bad_recorded(tmp_path, recorded):
+    root = _workspace(tmp_path)
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes", recorded))
+    assert any(e["code"] == "invalid_recorded" for e in exc.value.errors)
+
+
+def test_add_participant_accepts_recorded(tmp_path):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwell, patrinus Petrus Roux"))
+    res = add_event_participant(root, "ev_a", {
+        "new_person": {"id": "P_gp", "full_name": "Pierre Roux", "sex": "M"}, "role": "godparent",
+        "recorded": {"given": "Petrus", "surname": "Roux"}})
+    assert res["participant"]["recorded"] == {"given": "Petrus", "surname": "Roux"}
+    assert _db_recorded(root, "ev_a", "P_gp") == {"given": "Petrus", "surname": "Roux"}
+    with pytest.raises(ValueError, match="recorded"):
+        add_event_participant(root, "ev_a", {"person_id": "I1", "role": "godparent", "recorded": {"x": "y"}})
+
+
+def test_person_set_recorded_replaces_and_clears(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwell", {"given": "Joannes"}))
+    assert main(["--root", root, "person", "set-recorded", "ev_a", "I1",
+                 json.dumps({"surname": "Bramwell"})]) == 0
+    assert _event(root, "ev_a")["participants"][0]["recorded"] == {"surname": "Bramwell"}
+    assert _db_recorded(root, "ev_a", "I1") == {"surname": "Bramwell"}
+    assert main(["--root", root, "person", "set-recorded", "ev_a", "I1", "{}"]) == 0
+    assert "recorded" not in _event(root, "ev_a")["participants"][0]
+    assert main(["--root", root, "person", "set-recorded", "ev_a", "I1", '{"bogus": "x"}']) != 0
+    assert main(["--root", root, "person", "set-recorded", "ev_a", "P_none", '{"given": "x"}']) != 0
+
+
+# --- Task 2: comparison ---------------------------------------------------------------------------
+
+from engine.core.consistency import (age_birth_range, expand_readings, inconsistent, name_groups, name_stems,
+                                     person_conflicts)
+from engine.core.db import connect_db, sync_db
+from engine.core.ontology import load_ontology
+
+ONT = load_ontology(("cz", "fr"))
+
+
+def test_expand_readings_gives_each_bracket_reading():
+    assert sorted(expand_readings("Br[u/a]mwell")) == ["Bramwell", "Brumwell"]
+    assert expand_readings("[L]andowa (?)") == ["Landowa"]
+
+
+@pytest.mark.parametrize("a, b", [
+    ("Bramwellová", "Bramwell"), ("Bramwelowá", "Bramwellova"), ("Bramwellowé", "Bramwell"),
+    ("Wondrák", "Vondrák"), ("Bramwell", "Br[a/u]mwell"),
+])
+def test_surname_forms_normalise_to_one_stem(a, b):
+    assert name_stems(a, "surname", ONT) & name_stems(b, "surname", ONT)
+
+
+@pytest.mark.parametrize("a, b", [("Joannes", "Jan"), ("Joannis", "Johann"), ("Josephus", "Josef")])
+def test_given_name_equivalents_and_latin_endings(a, b):
+    assert name_stems(a, "given", ONT) & name_stems(b, "given", ONT)
+
+
+def _forms(*values):
+    return [{"value": v, "record_id": f"r{i}", "year": 1800 + i} for i, v in enumerate(values)]
+
+
+def test_three_groups_flagged():
+    groups = name_groups(_forms("Bramwellová", "Brunnerová", "Kesslerová"), "surname", ONT)
+    assert len(groups) == 3 and inconsistent(groups)
+
+
+def test_two_single_groups_flagged_but_majority_not():
+    assert inconsistent(name_groups(_forms("Bramwell", "Kessler"), "surname", ONT))
+    groups = name_groups(_forms("Bramwellová", "Bramwelová", "Bramwell", "Brunnerová"), "surname", ONT)
+    assert len(groups) == 2 and not inconsistent(groups)
+
+
+def test_similar_long_stems_share_a_group():
+    assert len(name_groups(_forms("Brennerová", "Bremnerová"), "surname", ONT)) == 1
+
+
+@pytest.mark.parametrize("age, year, expected", [
+    ("30", 1850, (1819, 1820)), ("30 let", 1850, (1819, 1820)), ("3 týdny", 1850, (1849, 1850)),
+    ("", 1850, None), ("30", None, None),
+    # a fraction is part of a year, not two more ages; "dny" is days
+    ("21 10/12", 1891, (1868, 1869)), ("23 1/2", 1878, (1854, 1855)), ("4 dny", 1846, (1845, 1846)),
+])
+def test_age_birth_range(age, year, expected):
+    got = age_birth_range(age, year, ONT)
+    assert (got[:2] if got else None) == expected
+
+
+def _person_ws(tmp_path):
+    root = _workspace(tmp_path)
+    upsert_registry(root, "places", "pl_lower", {"name": "Lower Ashby", "country": "FR", "jurisdictions": []})
+    upsert_registry(root, "places", "pl_upper", {"name": "Upper Ashby", "country": "FR", "jurisdictions": []})
+    return root
+
+
+def _apply(root, rec_id, kind, date, parts, orig="text"):
+    """Apply one record; a missing principal (or groom) is a made-up stranger, so tests list only who matters."""
+    roles = {p["role"] for p in parts}
+    need = "groom" if kind == "marriage" else "principal"
+    if need not in roles:
+        parts = parts + [{"new": {"id": "X_" + rec_id, "full_name": "Ned Stranger" + rec_id.upper(), "sex": "M"},
+                          "person_id": "X_" + rec_id, "role": need}]
+    apply_record_bundle(root, {
+        "record": {"id": rec_id, "volume_id": "vol_x", "kind": kind, "date": date, "title": "R",
+                   "summary": "R.", "transcription": {"orig": orig}},
+        "new_persons": [p.pop("new") for p in parts if "new" in p],
+        "events": [{"id": "ev_" + rec_id, "kind": kind, "date": date, "place_id": "pl_x", "participants": parts}],
+    })
+
+
+def _conflicts(root):
+    sync_db(root)
+    con = connect_db(default_db_path(root))
+    try:
+        return person_conflicts(con, ONT)
+    finally:
+        con.close()
+
+
+def test_person_conflicts_birth_year_tolerance(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_kid", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_kid", "role": "principal"}])
+    _apply(root, "d1", "burial", "1850-05-01", [{"person_id": "P_kid", "role": "principal", "age_text": "32"}])
+    assert not [c for c in _conflicts(root) if c.rule_id == "cross_record_birth_year"]
+    _apply(root, "d2", "burial", "1851-05-01", [{"person_id": "P_kid", "role": "mentioned", "age_text": "40"}])
+    found = [c for c in _conflicts(root) if c.rule_id == "cross_record_birth_year"]
+    assert found and found[0].person_id == "P_kid" and {f["record_id"] for f in found[0].forms} >= {"b1", "d2"}
+
+
+def test_old_ages_get_five_years(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1780-05-01", [
+        {"new": {"id": "P_old", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_old", "role": "principal"}])
+    _apply(root, "d1", "burial", "1850-05-01", [{"person_id": "P_old", "role": "principal", "age_text": "74"}])
+    assert not [c for c in _conflicts(root) if c.rule_id == "cross_record_birth_year"]
+
+
+def test_origin_by_place_id_and_text(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "m1", "marriage", "1840-05-01", [
+        {"new": {"id": "P_b", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_b", "role": "bride",
+         "recorded": {"origin": "Lower Ashby", "origin_place_id": "pl_lower", "house": "6"}}])
+    _apply(root, "c1", "baptism", "1841-05-01", [{"person_id": "P_b", "role": "mother",
+                                                   "recorded": {"origin": "z Lower Ashby", "house": "6"}}])
+    assert not [c for c in _conflicts(root) if c.rule_id == "cross_record_origin"]
+    _apply(root, "c2", "baptism", "1843-05-01", [{"person_id": "P_b", "role": "mother",
+                                                   "recorded": {"origin_place_id": "pl_upper"}}])
+    assert not [c for c in _conflicts(root) if c.rule_id == "cross_record_origin"]  # two against one
+    _apply(root, "c3", "baptism", "1845-05-01", [{"person_id": "P_b", "role": "mother",
+                                                   "recorded": {"origin": "Kingsbury"}}])
+    found = [c for c in _conflicts(root) if c.rule_id == "cross_record_origin"]
+    assert found and {f["record_id"] for f in found[0].forms} >= {"m1", "c1", "c2", "c3"}
+
+
+def test_house_compared_within_one_place(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "m1", "marriage", "1840-05-01", [
+        {"new": {"id": "P_h", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_h", "role": "bride",
+         "recorded": {"origin_place_id": "pl_lower", "house": "6"}}])
+    _apply(root, "c1", "baptism", "1841-05-01", [{"person_id": "P_h", "role": "mother",
+                                                   "recorded": {"origin_place_id": "pl_lower", "house": "9"}}])
+    found = [c for c in _conflicts(root) if c.rule_id == "cross_record_origin"]
+    assert found and found[0].part == "house"
+
+
+def test_married_woman_surname_matching_husband_is_not_a_conflict(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_w", "full_name": "Agnes Kessler", "sex": "F"}, "person_id": "P_w", "role": "principal",
+         "recorded": {"given": "Agnes", "surname": "Kessler"}}])
+    _apply(root, "m1", "marriage", "1840-05-01", [
+        {"new": {"id": "P_m", "full_name": "Thomas Bramwell", "sex": "M"}, "person_id": "P_m", "role": "groom"},
+        {"person_id": "P_w", "role": "bride", "recorded": {"given": "Agnes", "surname": "Kesslerová"}}])
+    _apply(root, "c1", "baptism", "1841-05-01", [
+        {"person_id": "P_w", "role": "mother", "recorded": {"surname": "Bramwellová", "birth_surname": "Kesslerová"}}])
+    assert not [c for c in _conflicts(root) if c.person_id == "P_w"]
+    _apply(root, "c2", "baptism", "1843-05-01", [
+        {"person_id": "P_w", "role": "mother", "recorded": {"surname": "Bramwellová", "birth_surname": "Brunnerová"}}])
+    assert not [c for c in _conflicts(root) if c.person_id == "P_w"]  # four records against one: a majority
+    _apply(root, "c3", "baptism", "1845-05-01", [
+        {"person_id": "P_w", "role": "mother", "recorded": {"birth_surname": "Wagnerová"}}])
+    _apply(root, "c4", "baptism", "1847-05-01", [
+        {"person_id": "P_w", "role": "mother", "recorded": {"birth_surname": "Wagnerová"}}])
+    found = [c for c in _conflicts(root) if c.person_id == "P_w"]
+    assert [c.rule_id for c in found] == ["cross_record_birth_surname"]
+    assert found[0].digest
+
+
+# --- Task 3: reasoner ------------------------------------------------------------------------------
+
+from engine.core.reasoner import run_reasoner
+
+
+def _three_readings(root):
+    """Agnes Bramwell: her baptism agrees with the profile; two children's baptisms read her name otherwise."""
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_a", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_a", "role": "principal",
+         "recorded": {"given": "Agnes", "surname": "Bramwellová"}}])
+    _apply(root, "c1", "baptism", "1841-05-01", [
+        {"person_id": "P_a", "role": "mother", "recorded": {"birth_surname": "Brunnerová"}}])
+    _apply(root, "c2", "baptism", "1843-05-01", [
+        {"person_id": "P_a", "role": "mother", "recorded": {"birth_surname": "Kesslerová"}}])
+
+
+def _reasoner(root):
+    sync_db(root)
+    con = connect_db(default_db_path(root))
+    try:
+        return run_reasoner(con)
+    finally:
+        con.close()
+
+
+def test_reasoner_lists_conflict_as_info(tmp_path):
+    root = _person_ws(tmp_path)
+    _three_readings(root)  # every write went through: info never blocks
+    res = _reasoner(root)
+    found = [f for f in res["info"] if f["rule_id"] == "cross_record_birth_surname"]
+    assert len(found) == 1
+    assert "P_a" in found[0]["entity_ids"] and any(e.startswith("forms:") for e in found[0]["entity_ids"])
+    assert all(r in found[0]["message"] for r in ("b1", "c1", "c2"))
+    assert not [f for f in res["hard"] + res["soft"] if f["rule_id"].startswith("cross_record")]
+
+
+def test_exception_hides_conflict_until_a_new_group_appears(tmp_path):
+    root = _person_ws(tmp_path)
+    _three_readings(root)
+    eids = next(f["entity_ids"] for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_birth_surname")
+    path = os.path.join(root, "data", "exceptions.json")
+    exc = read_json(path, [])
+    exc.append({"id": "exc_a", "rule_id": "cross_record_birth_surname", "entity_ids": eids,
+                "reason": "checked on the scans", "approved_at": "2026-12-13"})
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(exc, f)
+    res = _reasoner(root)
+    assert not [f for f in res["info"] if f["rule_id"] == "cross_record_birth_surname"]
+    assert [f for f in res["suppressed_info"] if f["exception_id"] == "exc_a"]
+    _apply(root, "c3", "baptism", "1845-05-01", [  # one more reading of an existing group: still accepted
+        {"person_id": "P_a", "role": "mother", "recorded": {"birth_surname": "Kesslerová"}}])
+    assert not [f for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_birth_surname"]
+    _apply(root, "c4", "baptism", "1847-05-01", [  # a fourth reading: checked again
+        {"person_id": "P_a", "role": "mother", "recorded": {"birth_surname": "Wagnerová"}}])
+    assert [f for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_birth_surname"]
+
+
+def _stored_messages(root, rule_id):
+    con = sqlite3.connect(default_db_path(root))
+    try:
+        return [m + " " + c for m, c in con.execute(
+            "SELECT message, explanation_chain_json FROM reasoner_findings WHERE rule_id=?", (rule_id,))]
+    finally:
+        con.close()
+
+
+def test_stored_findings_hide_readings_of_private_records(tmp_path, capsys):
+    """The website shows stored reasoner findings: a reading from a private family volume stays out of them."""
+    root = _person_ws(tmp_path)
+    _three_readings(root)
+    upsert_registry(root, "volumes", "vol_x", {"portal": "family"})
+    _reasoner(root)
+    stored = _stored_messages(root, "cross_record_birth_surname")
+    assert stored and not any("Kessler" in m or "Brunner" in m for m in stored)
+    assert all("private record" in m for m in stored)
+    assert main(["--root", root, "audit", "--section", "consistency"]) == 0
+    assert "Kesslerová" in capsys.readouterr().out  # the local audit keeps the readings
+    upsert_registry(root, "volumes", "vol_x", {"portal": "family", "extra": {"public": True}})
+    _reasoner(root)
+    assert any("Kesslerová" in m for m in _stored_messages(root, "cross_record_birth_surname"))
+
+
+# --- Task 4: write-time warning ----------------------------------------------------------------------
+
+
+def test_apply_warns_on_a_reading_that_matches_nothing_and_still_writes(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_a", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_a", "role": "principal",
+         "recorded": {"surname": "Bramwellová"}}])
+    res = apply_record_bundle(root, {
+        "record": {"id": "c1", "volume_id": "vol_x", "kind": "baptism", "date": "1841-05-01", "title": "R",
+                   "summary": "R.", "transcription": {"orig": "mater Agnes Brunner"}},
+        "new_persons": [{"id": "X_c1", "full_name": "Ned Kid", "sex": "M"}],
+        "events": [{"id": "ev_c1", "kind": "baptism", "date": "1841-05-01", "place_id": "pl_x", "participants": [
+            {"person_id": "X_c1", "role": "principal"},
+            {"person_id": "P_a", "role": "mother", "recorded": {"birth_surname": "Brunnerová"}}]}],
+    })
+    hits = [w for w in res["warnings"] if "P_a" in w and "Brunnerová" in w]
+    assert hits and "Bramwellová (b1)" in hits[0]
+    assert _event(root, "ev_c1")["participants"][1]["recorded"] == {"birth_surname": "Brunnerová"}
+    res = apply_record_bundle(root, {  # a reading that agrees with the others gives no warning
+        "record": {"id": "c2", "volume_id": "vol_x", "kind": "baptism", "date": "1843-05-01", "title": "R",
+                   "summary": "R.", "transcription": {"orig": "mater Agnes Bramwell"}},
+        "new_persons": [{"id": "X_c2", "full_name": "Ned Kidtwo", "sex": "M"}],
+        "events": [{"id": "ev_c2", "kind": "baptism", "date": "1843-05-01", "place_id": "pl_x", "participants": [
+            {"person_id": "X_c2", "role": "principal"},
+            {"person_id": "P_a", "role": "mother", "recorded": {"birth_surname": "Bramwelová"}}]}],
+    })
+    assert not [w for w in res["warnings"] if "matches none" in w]
+
+
+# --- Task 5: audit section and person show ----------------------------------------------------------
+
+
+def test_audit_consistency_lists_the_fixture_with_all_record_ids_kekule_first(tmp_path, capsys):
+    root = _person_ws(tmp_path)
+    _apply(root, "f1", "baptism", "1820-05-01", [
+        {"new": {"id": "A_z", "full_name": "Ann Bramwell", "sex": "F"}, "person_id": "A_z", "role": "principal",
+         "recorded": {"surname": "Bramwellová"}}])
+    _apply(root, "f2", "baptism", "1841-05-01", [
+        {"person_id": "A_z", "role": "mother", "recorded": {"birth_surname": "Bramwelová"}}])
+    _apply(root, "f3", "baptism", "1843-05-01", [
+        {"person_id": "A_z", "role": "mother", "recorded": {"birth_surname": "Brunnerová"}}])
+    _apply(root, "f4", "baptism", "1845-05-01", [
+        {"person_id": "A_z", "role": "mother", "recorded": {"birth_surname": "Kesslerová"}}])
+    for rec, given in (("k1", "Johannes"), ("k2", "Petrus")):
+        _apply(root, rec, "burial", "1900-05-01", [{"person_id": "I1", "role": "mentioned", "recorded": {"given": given}}])
+    assert main(["--root", root, "audit", "--section", "consistency", "--json"]) == 0
+    found = json.loads(capsys.readouterr().out)["findings"]
+    assert [f["entity_ids"][0] for f in found] == ["I1", "A_z"]
+    assert all(r in found[1]["message"] for r in ("f1", "f2", "f3", "f4"))
+    assert found[1]["category"] == "consistency" and found[1]["severity"] == "info"
+
+
+def test_audit_accepted_lists_only_accepted(tmp_path, capsys):
+    root = _person_ws(tmp_path)
+    _three_readings(root)
+    eids = next(f["entity_ids"] for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_birth_surname")
+    with open(os.path.join(root, "data", "exceptions.json"), "w", encoding="utf-8") as f:
+        json.dump([{"id": "exc_a", "rule_id": "cross_record_birth_surname", "entity_ids": eids,
+                    "reason": "checked", "approved_at": "2026-12-13"}], f)
+    assert main(["--root", root, "audit", "--section", "consistency", "--json"]) == 0
+    assert not json.loads(capsys.readouterr().out)["findings"]
+    assert main(["--root", root, "audit", "--section", "consistency", "--accepted", "--json"]) == 0
+    found = json.loads(capsys.readouterr().out)["findings"]
+    assert len(found) == 1 and "checked" in found[0]["message"]
+
+
+def test_person_show_lists_recorded_forms(tmp_path, capsys):
+    root = _person_ws(tmp_path)
+    _three_readings(root)
+    assert main(["--root", root, "person", "show", "P_a", "--json"]) == 0
+    forms = json.loads(capsys.readouterr().out)[0]["recorded_forms"]
+    assert [(f["record_id"], f["recorded"]) for f in forms] == [
+        ("b1", {"given": "Agnes", "surname": "Bramwellová"}), ("c1", {"birth_surname": "Brunnerová"}),
+        ("c2", {"birth_surname": "Kesslerová"})]
+    assert main(["--root", root, "person", "show", "P_a"]) == 0
+    out = capsys.readouterr().out
+    assert "Brunnerová" in out and "c1" in out
+
+
+# --- Task 6: accept-conflict ------------------------------------------------------------------------
+
+
+def _xrec_exceptions(root):
+    return [e for e in read_json(os.path.join(root, "data", "exceptions.json"), [])
+            if e["rule_id"].startswith("cross_record_")]
+
+
+def test_accept_conflict_writes_replaces_and_removes(tmp_path, capsys):
+    root = _person_ws(tmp_path)
+    _three_readings(root)
+    assert main(["--root", root, "person", "accept-conflict", "P_a", "birth_surname",
+                 "--reason", "stepfather's name in c2"]) == 0
+    exc = _xrec_exceptions(root)
+    assert len(exc) == 1 and exc[0]["rule_id"] == "cross_record_birth_surname"
+    assert "P_a" in exc[0]["entity_ids"] and exc[0]["reason"] == "stepfather's name in c2"
+    assert not [f for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_birth_surname"]
+    assert main(["--root", root, "person", "accept-conflict", "P_a", "birth_surname", "--reason", "new reason"]) == 0
+    assert [e["reason"] for e in _xrec_exceptions(root)] == ["new reason"]
+    assert main(["--root", root, "person", "accept-conflict", "P_a", "birth_surname", "--remove"]) == 0
+    assert _xrec_exceptions(root) == []
+    assert [f for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_birth_surname"]
+
+
+def test_accept_conflict_refuses_without_a_conflict_or_reason(tmp_path, capsys):
+    root = _person_ws(tmp_path)
+    _three_readings(root)
+    assert main(["--root", root, "person", "accept-conflict", "P_a", "origin", "--reason", "x"]) != 0
+    assert main(["--root", root, "person", "accept-conflict", "P_a", "birth_surname"]) != 0
+    with pytest.raises(SystemExit):
+        main(["--root", root, "person", "accept-conflict", "P_a", "bogus", "--reason", "x"])
+    assert _xrec_exceptions(root) == []
+
+
+# --- Task 7: backfill ---------------------------------------------------------------------------
+
+
+def _export(root, tmp_path, *extra):
+    out = tmp_path / "out.jsonl"
+    assert main(["--root", root, "consistency", "export", str(out), *extra]) == 0
+    return [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+
+
+def test_export_writes_one_line_per_record_with_text_and_participants(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwell ex Ashby No 7"))
+    _apply(root, "rec_s", "baptism", "1891-01-01", [], orig="Petrus Roux")
+    lines = _export(root, tmp_path, "--persons", "all")
+    assert sorted(line["record_id"] for line in lines) == ["rec_a", "rec_s"]
+    rec_a = next(line for line in lines if line["record_id"] == "rec_a")
+    assert rec_a["orig"] == "Joannes Bramwell ex Ashby No 7"
+    assert rec_a["participants"] == [{"event_id": "ev_a", "person_id": "I1", "role": "principal",
+                                      "name": "Jean Dupont"}]
+    # kekule (the default) keeps only records of the root's direct line
+    assert [line["record_id"] for line in _export(root, tmp_path)] == ["rec_a"]
+
+
+def _import(root, tmp_path, lines, *extra):
+    path = tmp_path / "in.jsonl"
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    return main(["--root", root, "consistency", "import", str(path), *extra])
+
+
+def test_import_writes_values_found_in_the_text_and_refuses_invented_ones(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwéll ex Ashby No 7"))
+    capsys.readouterr()
+    line = {"record_id": "rec_a", "participants": [{"event_id": "ev_a", "person_id": "I1", "recorded": {
+        "given": "Joannes", "surname": "Bram[w/v]ell", "origin": "Ashby", "house": "7",
+        "birth_surname": "Kessler", "origin_place_id": "pl_x"}}]}
+    assert _import(root, tmp_path, [line], "--dry-run") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["dry_run"] is True and out["participants_filled"] == 1 and out["values_written"] == 5
+    assert [(r["key"], r["value"]) for r in out["refused"]] == [("birth_surname", "Kessler")]
+    assert "recorded" not in _event(root, "ev_a")["participants"][0]
+    assert _import(root, tmp_path, [line]) == 0
+    assert _event(root, "ev_a")["participants"][0]["recorded"] == {
+        "given": "Joannes", "surname": "Bram[w/v]ell", "origin": "Ashby", "house": "7", "origin_place_id": "pl_x"}
+    assert _db_recorded(root, "ev_a", "I1")["surname"] == "Bram[w/v]ell"
+
+
+def test_import_refuses_unknown_targets_and_bad_values(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwell ex Ashby No 7"))
+    _apply(root, "rec_b", "baptism", "1891-01-01", [], orig="Petrus Roux")
+    capsys.readouterr()
+    lines = [
+        {"record_id": "rec_b", "participants": [{"event_id": "ev_a", "person_id": "I1",
+                                                 "recorded": {"given": "Petrus"}}]},  # event not cited by rec_b
+        {"record_id": "rec_a", "participants": [{"event_id": "ev_a", "person_id": "NOBODY",
+                                                 "recorded": {"given": "Joannes"}}]},
+        {"record_id": "rec_a", "participants": [{"event_id": "ev_a", "person_id": "I1",
+                                                 "recorded": {"nickname": "Jo", "house": "9",
+                                                              "origin_place_id": "pl_nowhere"}}]},
+    ]
+    assert _import(root, tmp_path, lines) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["participants_filled"] == 0 and out["values_written"] == 0
+    assert {r["key"] for r in out["refused"]} == {"*", "nickname", "house", "origin_place_id"}
+    assert "recorded" not in _event(root, "ev_a")["participants"][0]
+
+
+# --- Review fixes ---------------------------------------------------------------------------------
+
+
+def test_birth_year_chain_of_close_estimates_keeps_the_contradiction(tmp_path):
+    """1820, then 1817–18, then 1814–15: each neighbour is within 2 years, the ends are not."""
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_c", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_c", "role": "principal"}])
+    _apply(root, "m1", "marriage", "1843-05-01", [{"person_id": "P_c", "role": "bride", "age_text": "25"}])
+    _apply(root, "d1", "burial", "1850-05-01", [{"person_id": "P_c", "role": "principal", "age_text": "35"}])
+    assert [c for c in _conflicts(root) if c.rule_id == "cross_record_birth_year" and c.person_id == "P_c"]
+
+
+def test_married_profile_surname_is_not_a_birth_surname(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "m1", "marriage", "1840-05-01", [
+        {"new": {"id": "P_m", "full_name": "Thomas Bramwell", "sex": "M"}, "person_id": "P_m", "role": "groom"},
+        {"new": {"id": "P_w", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_w", "role": "bride",
+         "recorded": {"birth_surname": "Kesslerová"}}])
+    assert not [c for c in _conflicts(root) if c.person_id == "P_w"]
+
+
+def _two_citing_records(root):
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwell ex Ashby No 7"))
+    _apply(root, "rec_b", "baptism", "1891-01-01", [], orig="Joannes Bramwel")
+    assert main(["--root", root, "person", "add-evidence", "I1", "ev_a",
+                 json.dumps({"record_id": "rec_b", "confidence": "doc"})]) == 0
+
+
+def test_export_lists_a_participant_only_under_the_record_its_forms_belong_to(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    _two_citing_records(root)
+    lines = {line["record_id"]: line for line in _export(root, tmp_path, "--persons", "all")}
+    assert [p["event_id"] for p in lines["rec_a"]["participants"]] == ["ev_a"]
+    assert "ev_a" not in [p["event_id"] for p in lines["rec_b"]["participants"]]
+
+
+def test_import_refuses_a_second_source_and_conflicting_duplicates(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    _two_citing_records(root)
+    capsys.readouterr()
+    lines = [
+        {"record_id": "rec_b", "participants": [{"event_id": "ev_a", "person_id": "I1",
+                                                 "recorded": {"surname": "Bramwel"}}]},
+        {"record_id": "rec_a", "participants": [{"event_id": "ev_a", "person_id": "I1",
+                                                 "recorded": {"surname": "Bramwell"}}]},
+        {"record_id": "rec_a", "participants": [{"event_id": "ev_a", "person_id": "I1",
+                                                 "recorded": {"surname": "Joannes"}}]},
+    ]
+    assert _import(root, tmp_path, lines) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [(r["record_id"], r["key"]) for r in out["refused"]] == [("rec_b", "*"), ("rec_a", "surname")]
+    assert _event(root, "ev_a")["participants"][0]["recorded"] == {"surname": "Bramwell"}
+
+
+def test_import_place_id_needs_the_place_in_the_text(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    upsert_registry(root, "places", "pl_far", {"name": "Farley", "country": "FR", "jurisdictions": []})
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwell ex Ashby No 7"))
+    capsys.readouterr()
+    line = {"record_id": "rec_a", "participants": [{"event_id": "ev_a", "person_id": "I1",
+                                                    "recorded": {"origin_place_id": "pl_far"}}]}
+    assert _import(root, tmp_path, [line], "--dry-run") == 0
+    assert [r["key"] for r in json.loads(capsys.readouterr().out)["refused"]] == ["origin_place_id"]
+
+
+def test_import_matches_whole_words_and_uncertain_source_letters(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Br[a/u]mwell, ex Ashby"))
+    capsys.readouterr()
+    line = {"record_id": "rec_a", "participants": [{"event_id": "ev_a", "person_id": "I1",
+                                                    "recorded": {"surname": "Br[a/u]mwell", "given": "Ann"}}]}
+    assert _import(root, tmp_path, [line], "--dry-run") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["values_written"] == 1 and [r["value"] for r in out["refused"]] == ["Ann"]
+
+
+def test_import_validates_and_writes_under_the_workspace_lock(tmp_path, capsys, monkeypatch):
+    import engine.core.edits as edits_mod
+    from engine.core.layout import folder
+
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle("rec_a", "ev_a", "Joannes Bramwell"))
+    lock = os.path.join(folder(root, "work"), "engine.lock")
+    seen = []
+    real = edits_mod.sync_db
+
+    def spy(*args, **kwargs):
+        seen.append(os.path.exists(lock))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(edits_mod, "sync_db", spy)
+    edits_mod.import_recorded(root, [{"record_id": "rec_a", "participants": [
+        {"event_id": "ev_a", "person_id": "I1", "recorded": {"given": "Joannes"}}]}])
+    assert seen and seen[0] is True
+
+
+def test_stored_findings_hide_a_private_reading_after_a_public_record_is_cited_too(tmp_path):
+    """The private record's reading now sits under the public record's id; it still stays out."""
+    root = _person_ws(tmp_path)
+    _three_readings(root)
+    upsert_registry(root, "volumes", "vol_pub", {"archive": "AD38", "portal": "iiif", "title": "P", "url": ""})
+    bundle = _bundle("a0", "ev_a0", "Ned Stranger")
+    bundle["record"]["volume_id"] = "vol_pub"
+    apply_record_bundle(root, bundle)
+    upsert_registry(root, "volumes", "vol_x", {"portal": "family"})
+    assert main(["--root", root, "person", "add-evidence", "P_a", "ev_c2",
+                 json.dumps({"record_id": "a0", "confidence": "doc"})]) == 0
+    _reasoner(root)
+    stored = _stored_messages(root, "cross_record_birth_surname")
+    assert stored and not any("Kessler" in m or "Brunner" in m for m in stored)
+
+
+def test_value_in_text_needs_the_words_in_order():
+    from engine.core.consistency import value_in_text
+
+    text = "born in Lower Farley; married in Upper Ashby"
+    assert not value_in_text("origin", "Lower Ashby", text)
+    assert value_in_text("origin", "Upper Ashby", text)
+    assert value_in_text("surname", "Br[a/u]mwell", "filius Joannis Br[u/a]mwell")
+
+
+def test_value_in_text_keeps_the_words_of_one_bracket_reading_together():
+    from engine.core.consistency import value_in_text
+
+    text = "natus in [Lower Farley/Upper Ashby] No 7"
+    assert not value_in_text("origin", "Lower Ashby", text)
+    assert value_in_text("origin", "Upper Ashby", text)
+    assert value_in_text("origin", "Farley", text)
