@@ -35,7 +35,9 @@ least one evidence row.
 
 `age_text` parsing takes the first whole number as years. Text that names months, weeks or days
 (`Monat`, `Woch`, `Tag`, `měs`, `týd`, `dn`, `mois`, `jour`, `semaine`) does not parse, because
-it records an infant's age. The implied birth year is the event year minus the age.
+it records an infant's age. The implied birth year is the event year minus the age. A stated age
+also fits the year before, when the birthday had not come yet, so an implied year counts as
+outside the window only when neither year falls inside it.
 
 The existing "Inferred birth search window" note moves into the `birth` row. When the person has
 a birth gap, the note no longer shows separately. A person without a birth gap does not have an

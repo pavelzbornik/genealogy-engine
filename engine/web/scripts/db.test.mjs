@@ -27,6 +27,7 @@ import { exportGedcom551, getFamilyPage, getMainStory, getRecordsByIds, getStruc
 import { buildFullFamilyGraph } from '../src/lib/familyTreeGraph.ts';
 import { getFamilyMapPayload } from '../src/lib/familyMapData.ts';
 import { getLineagePageData } from '../src/lib/lineages.ts';
+import { personGaps } from '../src/lib/personGaps.ts';
 import { spawnSync } from 'node:child_process';
 
 const LIVE_DB = process.env.GENEALOGY_ENGINE_DB
@@ -473,4 +474,98 @@ test('listAllDocuments links the full scan when the sources folder has it', (t) 
     ['doc_card', '/img/doc_card.jpg'],
     ['doc_letter', '/sources/doc_letter.jpg'],
   ]);
+});
+
+const gapBase = {
+  isLiving: false, birthYear: null, estBirthMin: null, estBirthMax: null, currentYear: 2026,
+  events: [], parentRoles: [], partnerCount: 0, childBirthYears: [],
+};
+const ev = (kind, role, year, extra = {}) => ({
+  kind, role, year, date_iso: `${year}-05-01`, status: 'accepted', age_text: null, documented: true, ...extra,
+});
+
+test('personGaps lists missing birth record with the window and missing parents', () => {
+  const gaps = personGaps({ ...gapBase, estBirthMin: 1730, estBirthMax: 1785, events: [ev('death', 'principal', 1840)] });
+  assert.deepEqual(gaps, [
+    { kind: 'birth', data: { min: 1730, max: 1785 } },
+    { kind: 'parents', data: { missing: ['father', 'mother'] } },
+  ]);
+});
+
+test('personGaps ignores undocumented, disputed and linked birth records', () => {
+  const gaps = personGaps({
+    ...gapBase,
+    parentRoles: ['father', 'mother'],
+    events: [
+      ev('baptism', 'principal', 1790, { documented: false }),
+      ev('birth', 'principal', 1790, { status: 'disputed' }),
+      ev('birth', 'father', 1820),
+      ev('burial', 'principal', 1850),
+    ],
+  });
+  assert.deepEqual(gaps, [{ kind: 'birth', data: {} }]);
+});
+
+test('personGaps names the one missing parent', () => {
+  const gaps = personGaps({ ...gapBase, parentRoles: ['father'], events: [ev('baptism', 'principal', 1790), ev('death', 'principal', 1850)] });
+  assert.deepEqual(gaps, [{ kind: 'parents', data: { missing: ['mother'] } }]);
+});
+
+test('personGaps asks for a marriage only when there is a partner or a child', () => {
+  const full = { ...gapBase, parentRoles: ['father', 'mother'], events: [ev('birth', 'principal', 1790), ev('death', 'principal', 1850)] };
+  assert.deepEqual(personGaps(full), []);
+  assert.deepEqual(personGaps({ ...full, partnerCount: 1, childBirthYears: [1822, null, 1818] }), [
+    { kind: 'marriage', data: { partners: 1, children: 3, oldestChildYear: 1818 } },
+  ]);
+  const married = { ...full, partnerCount: 1, events: [...full.events, ev('marriage', 'bride', 1815)] };
+  assert.deepEqual(personGaps(married), []);
+});
+
+test('personGaps asks for a death record only for people born over 100 years ago', () => {
+  const base = { ...gapBase, parentRoles: ['father', 'mother'], events: [ev('birth', 'principal', 1930), ev('residence', 'principal', 1960)] };
+  assert.deepEqual(personGaps({ ...base, birthYear: 1930 }), []);
+  assert.deepEqual(personGaps({ ...base, birthYear: 1920, events: [ev('birth', 'principal', 1920), ev('residence', 'principal', 1960)] }), [
+    { kind: 'death', data: { lastSeen: 1960 } },
+  ]);
+  // An unknown birth year falls back to the end of the inferred window.
+  assert.deepEqual(personGaps({ ...base, estBirthMax: 1910 }).map((g) => g.kind), ['death']);
+});
+
+test('personGaps flags stated ages that disagree, and skips infant ages', () => {
+  const base = { ...gapBase, parentRoles: ['father', 'mother'], estBirthMin: 1730, estBirthMax: 1785 };
+  const gaps = personGaps({
+    ...base,
+    events: [ev('marriage', 'groom', 1791, { age_text: '24 J.' }), ev('death', 'principal', 1840, { age_text: '81 let' })],
+  });
+  assert.deepEqual(gaps.map((g) => g.kind), ['birth', 'age']);
+  assert.deepEqual(gaps[1].data, {
+    entries: [
+      { kind: 'marriage', date_iso: '1791-05-01', year: 1791, age: 24, born: 1767 },
+      { kind: 'death', date_iso: '1840-05-01', year: 1840, age: 81, born: 1759 },
+    ],
+  });
+  // Ages within a year or two of each other are normal and raise nothing.
+  const close = personGaps({ ...base, events: [ev('marriage', 'groom', 1791, { age_text: '24' }), ev('death', 'principal', 1840, { age_text: '72' })] });
+  assert.deepEqual(close.map((g) => g.kind), ['birth']);
+  // "3 Wochen" is an infant's age, not three years.
+  const infant = personGaps({ ...base, events: [ev('death', 'principal', 1791, { age_text: '3 Wochen' }), ev('marriage', 'groom', 1790, { age_text: '30' })] });
+  assert.deepEqual(infant.map((g) => g.kind), ['birth']);
+});
+
+test('personGaps flags one stated age that falls outside the birth window', () => {
+  const gaps = personGaps({
+    ...gapBase, parentRoles: ['father', 'mother'], birthYear: 1790, estBirthMin: 1790, estBirthMax: 1790,
+    events: [ev('birth', 'principal', 1790), ev('death', 'principal', 1850, { age_text: '50' })],
+  });
+  assert.deepEqual(gaps.map((g) => g.kind), ['age']);
+  // Age 59 at a death in 1850 fits a birth in 1790 when the birthday had not come yet.
+  const ok = personGaps({
+    ...gapBase, parentRoles: ['father', 'mother'], birthYear: 1790, estBirthMin: 1790, estBirthMax: 1790,
+    events: [ev('birth', 'principal', 1790), ev('death', 'principal', 1850, { age_text: '59' })],
+  });
+  assert.deepEqual(ok, []);
+});
+
+test('personGaps gives living people no gaps', () => {
+  assert.deepEqual(personGaps({ ...gapBase, isLiving: true }), []);
 });
