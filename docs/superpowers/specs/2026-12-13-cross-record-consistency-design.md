@@ -47,6 +47,16 @@ Names (given, surname, birth surname) are compared after normalisation:
    Latin and German case endings of given names, e.g. -um, -i, -is, -en);
 3. given names also go through the adapter's equivalence list (Joannes = Johann = Jan).
 
+The adapter lists case endings per kind of word (`surname_endings`, `given_endings`,
+`place_endings`); one is stripped when at least 3 letters remain, so short names stay apart
+(cz: given -ovi/-ou/-u, places -ích/-ech/-ách/-ém/-ím/-ou; old orthography: g for j, -owj for
+-ovi). A word written with a trailing `.` or `:` is an abbreviation and matches any word it
+begins (`M. Anna` = `Maria Anna`, `Jan Nepom:` = `Jan Nepomuk`). A form with an abbreviation
+joins the largest group it fits and never links two groups, so `A.` cannot make Anna and Antonia
+one reading. The profile's given name is read without notes in parentheses and without a last
+word that is one of the person's surnames (profile or recorded), since some workspaces store
+the full name there.
+
 Two forms belong to one **group** when their normalised stems are equal, or their similarity
 ratio is ≥ 0.8 for stems of 5 letters or more. A person's name is **inconsistent** when the
 recorded forms make 3 or more groups, or 2 groups with one record each (no majority). The
@@ -60,7 +70,12 @@ since old ages were often guessed).
 
 Origin: compared by `origin_place_id` when both forms have one, otherwise by normalised
 `origin` text. House numbers are compared only within the same place. Origin and house are
-inconsistent under the same group rule as names. A person's residence moving over time is not a
+inconsistent under the same group rule as names, and only when a reading comes back: some
+group has a record dated strictly between the first and last record of another group (A, B, A).
+A person born in one village who later lives in another, or whose house was renumbered, has
+readings that change once and stay; that is a life history, not records that disagree. A
+window of N years was the other option, but it flags exactly the records around a move, which
+is the noise this rule removes. A person's residence moving over time is not a
 conflict: only `origin` (where they came from or were born) is compared, not the event address.
 
 Parents' names need no extra field: a parent appearing in a child's record is a participant there
