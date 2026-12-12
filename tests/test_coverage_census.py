@@ -336,6 +336,13 @@ def test_disambiguated_place_shows_its_full_name_and_not_a_doubled_number():
     cat = PlaceCatalogue(DISAMBIGUATED)
     row = stav({"I1": person(by=1895, birth=["1895", "Port 1"])}, [], SNAPSHOT, {}, places=cat)[0]
     assert [1900, "Port 1 (rodiště)"] in [list(x) for x in row["scitani_chybi"]]
+    from engine.core.coverage import census_of
+    assert census_of({"year": 1900, "place": "Port 1"}, None, cat)["place"] == "Port 1"
+    records = [{"klic": "x_scitani_1900_1", "nazev": "Census 1900: Port 1", "druh": "S"}]
+    people = {"I1": person(by=1895, parents=["I2"]),
+              "I2": person(name="Jan", gid="I2", by=1860, records=["x_scitani_1900_1"])}
+    row = next(r for r in stav(people, records, SNAPSHOT, {}, places=cat) if r["id"] == "I1")
+    assert [1900, "Port 1 (domácnost Jan)"] in [list(x) for x in row["scitani_chybi"]]
 
 
 def test_search_in_a_namesake_village_does_not_count():
