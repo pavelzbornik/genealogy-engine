@@ -110,10 +110,11 @@ def _alternatives(value: str, ont: Ontology, kind: str) -> List[str]:
     outside brackets are two readings; each then gives its bracket readings (`expand_readings`). Text in
     parentheses is a second reading of a given name when each of its words is a known given name (`Andreas
     (Ondřej)`); in any other name it is a note and drops out (`Anna (Witwe)`, `Bramwell (Inwohner)`), since a note
-    shared by two forms says nothing about the name. A place keeps its parentheses, which name a district."""
+    shared by two forms says nothing about the name. A name written only in parentheses (`(Kessler)`) is read as
+    it stands, and a place keeps its parentheses, which name a district."""
     text = re.sub(r"\(\s*\?\s*\)", "", value or "")
     pieces: List[str] = []
-    if kind != "place":
+    if kind != "place" and re.sub(r"\([^()]*\)", "", text).strip():
         gmap = _given_map(ont)
         for note in re.findall(r"\(([^()]*)\)", text):
             words = [w for r in expand_readings(note) for w in _bare_words(r, ont)]
@@ -539,7 +540,7 @@ def _person_groups(pid, person, mine, persons, parts, spouses, places, ont):
     profile = {"record_id": None, "year": None}
 
     # A profile with no given name whose surname is a given name that none of the person's records gives as a
-    # surname has the given name in the wrong field. A maiden name that is a given name is no maiden name either.
+    # surname has the given name in the wrong field.
     gmap = _given_map(ont)
     recorded_surnames = [p["recorded"][k] for p in mine for k in ("surname", "birth_surname") if p["recorded"].get(k)]
 
@@ -551,8 +552,6 @@ def _person_groups(pid, person, mine, persons, parts, spouses, places, ont):
 
     if not person["given"] and misplaced_given(person["surname"]):
         person = dict(person, given=person["surname"], surname="")
-    if misplaced_given(person["maiden"]):
-        person = dict(person, maiden="")
 
     # Given names. A profile given name is read without notes in parentheses and without a last word that is
     # one of the person's surnames, from the profile or their records ("Jan Novák (?)" is Jan).

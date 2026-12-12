@@ -59,7 +59,8 @@ from names (`Vozel`/`Vozla`, `Pušek`/`Pušková`) and a final d sounds t (`Klod
 brackets does. In a given name, `A (B)` is two readings when every word of B is a known given
 name (`Andreas (Ondřej)`); any other text in parentheses in a name is a note and drops out
 (`Anna (Witwe)`, `Bramwell (Inwohner)`), since a note two forms share says nothing about the
-name. A place keeps its parentheses, which name a district. `filler_words` (`snad` "perhaps", `st.` "senior") are no part of a name.
+name. A name written only in parentheses is read as it stands. A place keeps its parentheses,
+which name a district. `filler_words` (`snad` "perhaps", `st.` "senior") are no part of a name.
 A word broken by a hyphen before a small letter (`Bram-wellová`) is joined, and a word repeated in
 one form (`Bramwell Bramwel`) counts once.
 
@@ -76,8 +77,7 @@ The profile's given name is read without notes in parentheses and without a last
 one of the person's surnames (profile or recorded), since some workspaces store the full name
 there. When the profile has no given name and its surname is a known given name that none of
 the person's records gives as a surname, the given name is in the wrong field: it is not
-compared as a surname and stands in as the given name. A maiden name that is a known given name
-and no recorded surname is not compared either. A filled profile given name keeps the surname,
+compared as a surname and stands in as the given name. A filled profile given name keeps the surname,
 so `Josef Martin` against a recorded `Martinec` is still flagged.
 
 Two forms belong to one **group** when their normalised stems are equal, or their similarity

@@ -916,3 +916,16 @@ def test_a_capitalised_note_shared_by_two_surnames_does_not_join_them():
 def test_a_given_name_in_parentheses_is_a_second_reading_even_with_brackets():
     assert name_stems("Anna ([M]arie)", "given", ONT) & name_stems("Marie", "given", ONT)
     assert not name_stems("Anna (Witwe)", "given", ONT) & name_stems("Witwe", "given", ONT)
+
+
+def test_a_surname_written_only_in_parentheses_still_counts():
+    assert len(name_groups(_forms("Bramwell", "(Kessler)"), "surname", ONT)) == 2
+
+
+def test_a_maiden_name_that_is_a_given_name_is_still_compared(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "baptism", "1820-05-01", [
+        {"new": {"id": "P_d", "full_name": "Agnes Pavel", "given_name": "Agnes", "surname": "Pavel",
+                 "maiden_surname": "Pavel", "sex": "F"}, "person_id": "P_d", "role": "principal",
+         "recorded": {"birth_surname": "Kessler"}}])
+    assert [c.part for c in _conflicts(root) if c.person_id == "P_d"] == ["birth_surname"]
