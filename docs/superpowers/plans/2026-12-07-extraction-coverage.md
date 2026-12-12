@@ -49,6 +49,6 @@ Verify writes the field and a log row (`kind: "verification"`), `--clear` remove
 
 ### 7. Docs and the real-data check
 Files: `engine/skills/genealogy-core/SKILL.md`, `README.md`. Depends on: 4, 5, 6.
-Run the spec's famille-bataillon checks on a copy in `/tmp` and keep the numbers for the PR.
+Run the spec's French-workspace checks on a copy in `/tmp` and keep the numbers for the PR.
 
 Execution: in this session, task by task (7 tasks, the waves are too narrow for parallel worktrees).

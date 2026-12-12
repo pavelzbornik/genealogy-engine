@@ -354,7 +354,7 @@ def test_extraction_audit_flags_address_mentions_left_unlinked():
         # Linked.
         ("r3", "baptism", "complete", "habitans de Ruche hameau de cette paroisse"),
         # Unlinked, with a reason, and no registered hamlet named.
-        ("r4", "death", "complete", "domicilié au bourg de Chambost"),
+        ("r4", "death", "complete", "domicilié au bourg de Saint-Exemple"),
         # Not marked complete.
         ("r5", "baptism", "partial", "domicilié au lieu de la Loire"),
     ]
@@ -390,12 +390,12 @@ def test_named_addresses_prefer_the_longest_name_and_count_linked_addresses():
     assert named_addresses(text, addrs, linked={"a_haute"}) == []
     # Elsewhere in the text, the shorter name still counts.
     assert named_addresses(text + "; parrain de la Frette", addrs, linked={"a_haute"}) == [("a_frette", "la Frette")]
-    # Two places sharing a house number (e.g. Putim čp. 81 and Písek čp. 81) must not warn once one is linked.
-    shared = [("addr_putim_81", "čp. 81", []), ("addr_pisek_81", "čp. 81", [])]
-    assert named_addresses("Putim čp. 81, civilní sňatek v Písku", shared, linked={"addr_putim_81"}) == []
+    # Two places sharing a house number (e.g. Lhota čp. 81 and Písek čp. 81) must not warn once one is linked.
+    shared = [("addr_lhota_81", "čp. 81", []), ("addr_pisek_81", "čp. 81", [])]
+    assert named_addresses("Lhota čp. 81, civilní sňatek v Písku", shared, linked={"addr_lhota_81"}) == []
     # A different unlinked house number elsewhere in the text still warns.
     shared_plus = shared + [("addr_pisek_12", "čp. 12", [])]
-    assert named_addresses("Putim čp. 81, Písek čp. 12", shared_plus, linked={"addr_putim_81"}) == [
+    assert named_addresses("Lhota čp. 81, Písek čp. 12", shared_plus, linked={"addr_lhota_81"}) == [
         ("addr_pisek_12", "čp. 12")
     ]
 
@@ -506,7 +506,7 @@ def test_audit_flags_technical_jargon_in_public_news(tmp_path):
 
     # Clean news (jargon only inside HTML comment) -> no warning
     (tmp_path / "data" / "novinky.md").write_text(
-        "## 9. prosince 2026\n\n<!-- data/records/x.json -->\nNašli jsme křest Jana Nováka v Putimi roku 1842.\n",
+        "## 9. prosince 2026\n\n<!-- data/records/x.json -->\nNašli jsme křest Jana Nováka v Lhotě roku 1842.\n",
         encoding="utf-8",
     )
     sync_db(str(tmp_path))
@@ -523,7 +523,7 @@ def test_audit_flags_incomplete_primary_name_when_variant_is_fuller(tmp_path):
 
     con = _memory_db()
     rows = [
-        # True positives (observed patterns from rodokmen)
+        # True positives (patterns seen in real workspaces)
         ("I976884", "Maria", "Anna", "Maria Anna", [{"name": "Anna Maria Krause"}], 1),
         ("I977013", "", "Georg", "Georg", [{"name": "Georg Krause"}], 1),
         ("K397", "Katharina", "Katharina", "Katharina Katharina", [{"name": "Katharina Korbel"}], 1),

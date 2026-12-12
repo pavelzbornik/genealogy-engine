@@ -81,4 +81,4 @@ Test first, commit after each task.
 
 1. **Layout** (`engine/web/src/lib/familyTreeLayout.ts`, `engine/web/scripts/familyTreeLayout.test.mjs`, `engine/web/package.json`). Add `layout(P, root, mode, gens, { repeat })` dedupe, stubs, view-relative Sosa, path counts, the merge pass and the stub and badge drawing in `svg()`. Cards gain `stub`, `via` (parent id or Sosa number) and `paths`. Make `npm test` run every `scripts/*.test.mjs`. Depends on: none.
 2. **Explorer** (`engine/web/src/pages/family-tree.astro`, `engine/web/src/i18n/{fr,en,cs}.ts`). Add the checkbox, the hover and focus highlight, and the stub click, Enter and Space handling that pans and flashes. Put the labels in the i18n dictionaries. Depends on: 1.
-3. **Real data and screenshot.** Add the workspace check from Done when 2, run it against `famille-bataillon/pracovni/engine.sqlite`, and save `built.png` from the SSR site. Depends on: 1, 2.
+3. **Real data and screenshot.** Add the workspace check from Done when 2, run it against a real workspace's `pracovni/engine.sqlite`, and save `built.png` from the SSR site. Depends on: 1, 2.

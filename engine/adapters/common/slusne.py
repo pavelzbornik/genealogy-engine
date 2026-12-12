@@ -1,7 +1,7 @@
 """Old name of brake.py, kept until every known workspace uses brake.py (issue #17).
 
 Imported, it is the brake module itself, so `import slusne` and monkeypatching keep working. Run as a script, or run by a
-workspace forwarder that executes this file's code in its own globals (rodokmen's tools/_adapter_shim.py, which keeps
+workspace forwarder that executes this file's code in its own globals (a workspace's tools/_adapter_shim.py, which keeps
 the tool's __file__ so ROOT is the workspace), it runs brake.py's code the same way. Loading this file with
 importlib.util.spec_from_file_location gives an empty module; import it by name instead.
 

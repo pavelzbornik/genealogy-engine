@@ -61,7 +61,7 @@ def source_for(name_or_host_or_url: str) -> Source | None
 The queue state sits in brake's existing per-group JSON (`<group>.json`) and is changed only under that file's lock:
 
 ```json
-{"queue": [{"ticket": "ad38-7f3a", "owner": "famille-bataillon", "count": 20,
+{"queue": [{"ticket": "ad38-7f3a", "owner": "famille-exemple", "count": 20,
             "enqueued": 1765000000.0, "seen": 1765000030.0,
             "granted": null, "expires": null, "used": 0, "next_item": 0}],
  "browser_items": [1765000100.0, "..."], "last_batch_end": 1765000500.0}

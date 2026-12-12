@@ -13,7 +13,7 @@ The original rodokmen skill keeps three free-text notes per workspace. The engin
 ### Data model
 Family testimony uses the existing record model. Nothing new is added to the canonical format.
 
-- A **family volume** is a volume with `"portal": "family"`. Its `title` names the informant or the collection, for example `"Pavel Zbornik (family testimony)"` or `"Gravestone photos"`. Its `archive` is `"Family"`. Register it with `engine registry upsert volumes`.
+- A **family volume** is a volume with `"portal": "family"`. Its `title` names the informant or the collection, for example `"Jan Novák (family testimony)"` or `"Gravestone photos"`. Its `archive` is `"Family"`. Register it with `engine registry upsert volumes`.
 - Each interview, certificate copy, gravestone photo or relative's tree is one **record** in that volume, applied with `engine record apply`. Use these record kinds: `interview`, `family_document`, `gravestone`, `family_tree`. `date` is the day the family gave it, `orig_text` holds what was said or the document's text, and `summary` is a one-line description. Photos and scans are saved with `engine record media` (`zdroje/<id>.jpg`, `vyrezy/<id>.jpg`), and the web leaves them out (see Privacy).
 - Events cite the record like any other record. Use confidence `fam` for what someone remembers or a relative's tree says, and `doc` for an official document copy read directly (for example a birth certificate).
 

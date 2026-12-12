@@ -95,7 +95,7 @@ def test_source_for():
     gn = sources.source_for("geneanet")
     assert gn is not None and gn.name == "geneanet"
     assert sources.source_for("en.geneanet.org") == gn
-    assert sources.source_for("https://gw.geneanet.org/hackbuschdrw?lang=en&m=N&v=Wopelka") == gn
+    assert sources.source_for("https://gw.geneanet.org/hackbuschdrw?lang=en&m=N&v=Wmuster") == gn
 
     assert sources.source_for("mza") is not None
     assert sources.source_for("https://www.mza.cz/actapublica/matrika/hledani") == sources.SOURCES["mza"]
