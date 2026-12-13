@@ -529,6 +529,26 @@ def set_person_sex(root, person_id, sex, db_path=None):
     return dict({"id": person_id, "sex": sex, "previous": old}, **result)
 
 
+def set_person_living(root, person_id, living, db_path=None):
+    """Set living_override to True or False, or None to go back to the computed rule.
+
+    Use it for a person known from family testimony without dates, whom the date rule would count as dead."""
+    if living not in (True, False, None):
+        raise ValueError("living must be true, false or null")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path = store.person_shard_path(person_id)
+        persons = read_json(path, {})
+        if person_id not in persons:
+            raise ValueError("Unknown person: " + person_id)
+        old = persons[person_id].get("living_override")
+        if living != old:
+            persons[person_id]["living_override"] = living
+            write_json_atomic(path, persons)
+        result = _sync_result(root, db_path)
+    return dict({"id": person_id, "living_override": living, "previous": old}, **result)
+
+
 def correct_person_event(root, person_id, event_id, changes, db_path=None, allow_soft=False, defer_reasoner=False):
     allowed = ("date", "place_id", "status", "conflict_note", "detail")
     if not isinstance(changes, dict) or not changes or set(changes) - set(allowed):

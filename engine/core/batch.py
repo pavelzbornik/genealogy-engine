@@ -55,6 +55,7 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "person set-name": (("person_id",), ("given_name", "surname", "full_name", "maiden_surname", "keep_variant", "slug", "refresh_slug")),
     "person note": (("person_id", "text"), ("append",)),
     "person sex": (("person_id", "sex"), ()),
+    "person living": (("person_id", "living"), ()),
     "person unlink-record": (("person_id", "record_id"), ()),
     "person correct-event": (("person_id", "event_id", "changes"), ("allow_soft",)),
     "person add-evidence": (("person_id", "event_id", "entry"), ("allow_soft",)),
@@ -164,7 +165,7 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
     from .edits import (add_event_evidence, add_event_participant, add_name_variant, correct_person_event,
                         remove_event_evidence, remove_event_participant, remove_relationship,
                         retarget_relationship, set_boxes, set_participant_age,
-                        set_participant_role, set_person_name, set_person_note, set_person_sex,
+                        set_participant_role, set_person_living, set_person_name, set_person_note, set_person_sex,
                         unlink_person_record, upsert_registry)
     from .research import write_event
     from .writer import append_search_log, apply_record_bundle
@@ -202,6 +203,8 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
         return set_person_note(root, step["person_id"], step["text"], append=bool(step.get("append")), db_path=db_path)
     if op == "person sex":
         return set_person_sex(root, step["person_id"], step["sex"], db_path=db_path)
+    if op == "person living":
+        return set_person_living(root, step["person_id"], step["living"], db_path=db_path)
     if op == "person unlink-record":
         return unlink_person_record(root, step["person_id"], step["record_id"], db_path=db_path)
     if op == "person correct-event":
