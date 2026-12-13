@@ -78,6 +78,10 @@ def test_rejects_unknown_person_and_bad_value(tmp_path):
         set_person_living(root, "NOBODY", True)
     with pytest.raises(ValueError, match="true, false or null"):
         set_person_living(root, "I2", "yes")
+    for number in (0, 1, 1.0):
+        with pytest.raises(ValueError, match="true, false or null"):
+            set_person_living(root, "I2", number)
+    assert _override(root, "I2") is None
 
 
 def test_cli_and_batch(tmp_path, capsys):
