@@ -104,7 +104,7 @@ class PlaceCatalogue:
             return None
         if key in self._exact:
             return self._exact[key]
-        ids = {pid for pid, pat in self._patterns for cand in (part, key) if pat.fullmatch(cand)}
+        ids = {pid for pid, pat in self._patterns for cand in (part, key) if _stem_match(pat, cand)}
         return ids.pop() if len(ids) == 1 else None
 
     def resolve(self, text):
@@ -135,6 +135,15 @@ class PlaceCatalogue:
         """Folded names to look for when filtering by `query`: the query itself plus every name of its place."""
         pid = self.resolve(query)
         return {_fold(query)} | (self._folded[pid] if pid else set())
+
+
+def _stem_match(pat, text):
+    """A place's declension_re matches the whole text, or its start followed by a short ending of up to three
+    letters: workspace patterns are often stems ("Name Ostrov" for "Name Ostrovci")."""
+    if pat.fullmatch(text):
+        return True
+    m = pat.match(text)
+    return bool(m and m.end() and re.fullmatch(r"[^\W\d_]{0,3}", text[m.end():]))
 
 
 def _canon(text, places):

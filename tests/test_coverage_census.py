@@ -495,3 +495,20 @@ def test_bad_house_checks_are_rejected(tmp_path, census, message):
     with pytest.raises(ValueError, match=message):
         writer.append_search_log(root, {"text": "census", "persons": SEARCHED, "outcome": "not_found",
                                         "census": census}, db_path=db_path)
+
+
+# ---- declension stems ----
+
+STEMS = [{"id": "pl_low", "name": "Low Marsh", "declension_re": "Low Mars|Lowmars"},
+         {"id": "pl_heath", "name": "Heath", "declension_re": "Heat"}]
+
+
+@pytest.mark.parametrize("text, pid", [("Low Marshe", "pl_low"), ("Low Marsích", "pl_low"), ("Lowmarsu", "pl_low"),
+                                       ("Heathu", "pl_heath")])
+def test_declension_stem_with_a_short_ending_resolves(text, pid):
+    assert PlaceCatalogue(STEMS).resolve(text) == pid
+
+
+@pytest.mark.parametrize("text", ["New Heath", "Low Marshland", "Heatherfield"])
+def test_declension_stem_does_not_match_inside_or_with_a_long_tail(text):
+    assert PlaceCatalogue(STEMS).resolve(text) is None
