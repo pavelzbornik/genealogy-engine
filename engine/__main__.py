@@ -14,7 +14,8 @@ from .core.coverage import (PlaceCatalogue, build_coverage, diff_coverage, filte
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
                          correct_person_event, import_recorded, link_person_record, remove_event_evidence,
-                         remove_event_participant, remove_record, remove_volume, set_boxes, set_fs_id, set_fs_ids,
+                         remove_event_participant, remove_record, remove_relationship, remove_volume,
+                         retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
                          set_participant_age, set_participant_recorded, set_participant_role,
                          set_person_name, set_person_note, set_person_sex, unlink_person_record, upsert_registry)
 from .core.consistency import export_records
@@ -210,7 +211,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             "  ]}\n"
             "Other ops: person correct-event, person add-evidence, person remove-evidence,\n"
             "person add-participant, person set-age, person set-role, person remove-participant,\n"
-            "person unlink-record, person set-name, person note, person sex, registry upsert."
+            "person unlink-record, person set-name, person note, person sex, relationship retarget,\n"
+            "relationship remove, registry upsert."
         ),
     )
     p_batch.add_argument("manifest", help="Path to the manifest JSON (see engine/core/batch.py)")
@@ -271,6 +273,23 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fix.add_argument("event_id")
     p_fix.add_argument("entry", help="Path to JSON changes")
     research_sub.add_parser("status").add_argument("--today", help="Reference date YYYY-MM-DD")
+
+    p_relationship = sub.add_parser("relationship", help="Retarget or remove a parent_child or couple relationship")
+    relationship_sub = p_relationship.add_subparsers(dest="relationship_cmd", required=True)
+    p_rel_re = relationship_sub.add_parser(
+        "retarget", help="Point a relationship at another person (kind, role and id stay)")
+    p_rel_re.add_argument("id")
+    p_rel_re.add_argument("--from", dest="from_person", help="The new parent (or first partner)")
+    p_rel_re.add_argument("--to", dest="to_person", help="The new child (or second partner)")
+    p_rel_re.add_argument("--evidence", help="Record that shows the new link; replaces the old citations")
+    p_rel_re.add_argument("--confidence", help="Confidence of --evidence: doc, prob, fam or mh")
+    p_rel_re.add_argument("--note", help="Note on --evidence")
+    p_rel_re.add_argument("--reason", help="What the sources show; required, written to the research log")
+    p_rel_re.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
+    p_rel_rm = relationship_sub.add_parser("remove", help="Delete a relationship that should not exist (people stay)")
+    p_rel_rm.add_argument("id")
+    p_rel_rm.add_argument("--reason", help="Why the relationship is wrong; required, written to the research log")
+    p_rel_rm.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
 
     p_registry = sub.add_parser("registry", help="Edit volumes, places, addresses and documents")
     registry_sub = p_registry.add_subparsers(dest="registry_cmd", required=True)
@@ -1215,6 +1234,26 @@ def _main(argv: Optional[List[str]] = None) -> int:
             else:
                 res = write_event(root, read_json(args.entry),
                                   target=args.event_id if args.research_cmd == "fix" else None, db_path=db_path)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "relationship":
+        try:
+            if args.relationship_cmd == "retarget":
+                if (args.confidence or args.note) and not args.evidence:
+                    raise ValueError("--confidence and --note describe --evidence; give --evidence too")
+                if args.evidence and not args.confidence:
+                    raise ValueError("--evidence needs --confidence (doc, prob, fam or mh)")
+                evidence = ({"record_id": args.evidence, "confidence": args.confidence, "note": args.note or ""}
+                            if args.evidence else None)
+                res = retarget_relationship(root, args.id, from_person=args.from_person, to_person=args.to_person,
+                                            reason=args.reason, evidence=evidence, db_path=db_path,
+                                            allow_soft=args.allow_soft)
+            else:
+                res = remove_relationship(root, args.id, args.reason, db_path=db_path, allow_soft=args.allow_soft)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2

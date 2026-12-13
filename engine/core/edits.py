@@ -1,6 +1,7 @@
 """Locked edits to canonical registries and existing records."""
 import datetime
 import glob
+import json
 import os
 import re
 import subprocess
@@ -929,6 +930,118 @@ def remove_event_participant(root, event_id, person_id, reason, role=None, db_pa
                             "created by mistake")
         return dict({"id": event_id, "removed": {"person_id": person_id, "role": removed.get("role")},
                      "warnings": warnings}, **done, **_sync_result(root, db_path, reasoner=not defer_reasoner))
+
+
+def _find_relationship(store, rel_id):
+    for path in glob.glob(os.path.join(store.data_dir, "relationships", "*.json")):
+        rels = read_json(path, {})
+        if rel_id in rels:
+            return path, rels, rels[rel_id]
+    raise ValueError("Unknown relationship: " + rel_id)
+
+
+def _relationship_log(store, person_ids, record_ids, text):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    row = {"id": f"log_{now.strftime('%Y%m%dT%H%M%S%f')}", "date": datetime.date.today().isoformat(),
+           "kind": "relationship_correction",
+           "persons": [{"id": p, "role": "mentioned", "how": "id"} for p in sorted(person_ids)],
+           "outcome": "unspecified", "volume_id": "", "record_ids": record_ids, "text": text}
+    append_jsonl(store.log_month_path(row["date"][:7]), row)
+    return row["id"]
+
+
+def _evidence_text(evidence):
+    return ", ".join(f"{e.get('record_id') or 'no record'} ({e.get('confidence') or '?'})"
+                     for e in evidence or [] if isinstance(e, dict)) or "none"
+
+
+def retarget_relationship(root, rel_id, from_person=None, to_person=None, reason=None, evidence=None, db_path=None,
+                          allow_soft=False, defer_reasoner=False):
+    """Point a relationship at another person: `from_person` is the parent (or first partner), `to_person` the
+    child (or second partner). Kind, role and id stay. `evidence` ({record_id, confidence, note}) replaces the
+    old citations, which supported the old claim. The change goes to the research log."""
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("--reason is required: say what the sources show")
+    if not from_person and not to_person:
+        raise ValueError("Give --from or --to: the person the relationship should name instead")
+    citation = None
+    if evidence is not None:
+        if not isinstance(evidence, dict) or set(evidence) - {"record_id", "confidence", "note"}:
+            raise ValueError("evidence must be an object with record_id, confidence and optional note")
+        levels = [c for c in load_ontology().core["confidence_order"] if c != "unk"]
+        if evidence.get("confidence") not in levels:
+            raise ValueError(f"confidence must be one of: {', '.join(levels)}")
+        citation = {"record_id": evidence.get("record_id"), "confidence": evidence["confidence"],
+                    "note": evidence.get("note") or ""}
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path, rels, rel = _find_relationship(store, rel_id)
+        old = {"from_person_id": rel.get("from_person_id"), "to_person_id": rel.get("to_person_id")}
+        new = {"from_person_id": from_person or old["from_person_id"], "to_person_id": to_person or old["to_person_id"]}
+        for pid in {from_person, to_person} - {None}:
+            if pid not in read_json(store.person_shard_path(pid), {}):
+                raise ValueError("Unknown person: " + pid)
+        if new == old:
+            raise ValueError(f"Relationship {rel_id} already links {old['from_person_id']} and {old['to_person_id']}")
+        if new["from_person_id"] == new["to_person_id"]:
+            raise ValueError(f"Relationship {rel_id} cannot link {new['from_person_id']} to itself")
+        pair = {new["from_person_id"], new["to_person_id"]}
+        for other_path in glob.glob(os.path.join(store.data_dir, "relationships", "*.json")):
+            for other_id, other in read_json(other_path, {}).items():
+                if (other_id != rel_id and other.get("kind") == rel.get("kind")
+                        and {other.get("from_person_id"), other.get("to_person_id")} == pair):
+                    raise ValueError(f"Relationship {other_id} already links {' and '.join(sorted(pair))}; "
+                                     "remove one of them with `relationship remove`")
+        if citation and citation["record_id"] and not any(
+                citation["record_id"] in read_json(p, {})
+                for p in glob.glob(os.path.join(store.data_dir, "records", "*.json"))):
+            raise ValueError("Unknown record: " + citation["record_id"])
+        old_evidence = rel.get("evidence") or []
+        rel.update(new)
+        if citation:
+            rel["evidence"] = [citation]
+        if not defer_reasoner:
+            check_changes(root, {path: rels}, db_path=db_path, allow_soft=allow_soft)
+        write_json_atomic(path, rels)
+        people = set(old.values()) | set(new.values())
+        reopened = _reopen_accepted(root, store, people, db_path)
+        moved = "; ".join(f"{k.split('_')[0]} {old[k]} -> {new[k]}" for k in old if old[k] != new[k])
+        text = (f"Retargeted relationship {rel_id} ({rel.get('kind')}, {rel.get('role')}): {moved}. {reason} "
+                f"Old evidence: {_evidence_text(old_evidence)}."
+                + (f" New evidence: {_evidence_text(rel['evidence'])}." if citation else "")
+                + (f" Reopened accepted conflict(s): {', '.join(reopened)}." if reopened else ""))
+        record_ids = [e["record_id"] for e in rel.get("evidence") or [] if isinstance(e, dict) and e.get("record_id")]
+        log_id = _relationship_log(store, people, record_ids, text)
+        warnings = [] if citation else [f"Relationship {rel_id} keeps its old evidence ({_evidence_text(old_evidence)}), "
+                                        "which supported the old claim; give --evidence to cite the record that "
+                                        "shows the new one"]
+        return dict({"id": rel_id, "previous": old, "from_person_id": new["from_person_id"],
+                     "to_person_id": new["to_person_id"], "evidence": rel.get("evidence"), "reopened": reopened,
+                     "log_id": log_id, "warnings": warnings}, **_sync_result(root, db_path, reasoner=not defer_reasoner))
+
+
+def remove_relationship(root, rel_id, reason, db_path=None, allow_soft=False, defer_reasoner=False):
+    """Delete a relationship that should not exist; both people stay. `reason` goes to the research log with the
+    relationship as it was, so it can be restored by hand."""
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("--reason is required: say why the relationship is wrong")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path, rels, rel = _find_relationship(store, rel_id)
+        del rels[rel_id]
+        if not defer_reasoner:
+            check_changes(root, {path: rels}, db_path=db_path, allow_soft=allow_soft)
+        _write_changes(store, {path: rels})
+        people = {rel.get("from_person_id"), rel.get("to_person_id")} - {None}
+        reopened = _reopen_accepted(root, store, people, db_path)
+        text = (f"Removed relationship {rel_id}: {json.dumps(rel, ensure_ascii=False, sort_keys=True)}. {reason}"
+                + (f" Reopened accepted conflict(s): {', '.join(reopened)}." if reopened else ""))
+        record_ids = [e["record_id"] for e in rel.get("evidence") or [] if isinstance(e, dict) and e.get("record_id")]
+        log_id = _relationship_log(store, people, record_ids, text)
+        return dict({"id": rel_id, "removed": rel, "reopened": reopened, "log_id": log_id},
+                    **_sync_result(root, db_path, reasoner=not defer_reasoner))
 
 
 CONFLICT_KINDS = ("name", "birth_surname", "birth_year", "origin")
