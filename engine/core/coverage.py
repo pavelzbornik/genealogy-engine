@@ -193,15 +193,17 @@ def _same_place(search, pid, text):
     return _fold(_obec(search.get("place") or "")) == _fold(_obec(text))
 
 
-def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=None, searches=None):
+def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=None, searches=None, houses=None):
     """Řádek na zemřelou osobu Velké rodiny se stavem a kroky, seřazeno: předci, pokrevní, přiženění (podle vzdálenosti).
 
     `places` (a PlaceCatalogue) turns place text into catalogue names. `searches` maps a person ID to logged census
     searches without a result ({year, place_id, place, log_id}); such a year goes to `census_searched` instead of
-    `scitani_chybi`, and a year whose place has no census online goes to `census_not_online`.
+    `scitani_chybi`, and a year whose place has no census online goes to `census_not_online`. `houses` maps
+    (place ID, year) to house numbers already read; a missing year in that place lists them in `census_houses_read`.
     """
     census_list = tuple(census_years_override) if census_years_override is not None else SCITANI
     searches = searches or {}
+    houses = houses or {}
 
     def place_of(text):
         pid = places.resolve(text) if places else None
@@ -233,7 +235,7 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
                 if zapnuto and p["fs"] not in snapshot.get(klic, {})]
             if necteno:
                 kroky.append((2, "přečíst na FS: " + ", ".join(necteno) + " (sloučené snapshoty je nemají)"))
-        chybi, searched_census, offline = [], [], []
+        chybi, searched_census, offline, houses_read = [], [], [], []
         for y in census_list if by else ():
             if not (by <= y and (dy or by + 90) >= y) or y in ctene.get(i, {}):
                 continue
@@ -264,7 +266,8 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
             if not kde and dy and _obec(p.get("death", ["", ""])[1]) and dy - y <= 10:
                 place_text, pid = place_of(p["death"][1])
                 kde = f"{place_text} (místo úmrtí)"
-            hit = next((s for s in searches.get(i, ()) if s.get("year") == y and _same_place(s, pid, place_text)), None)
+            hit = next((s for s in searches.get(i, ()) if s.get("year") == y and not s.get("houses")
+                        and _same_place(s, pid, place_text)), None)
             if hit:
                 searched_census.append((y, kde or hit.get("place") or "obec neznámá", hit.get("log_id")))
                 continue
@@ -272,6 +275,8 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
                 offline.append((y, kde))
                 continue
             chybi.append((y, kde or "obec neznámá"))
+            if pid and (pid, y) in houses:
+                houses_read.append((y, kde, houses[(pid, y)]))
         znama = [(y, kde) for y, kde in chybi if kde != "obec neznámá"]
         if znama:
             kroky.append((3, "; ".join(f"sčítání {y}, {kde}" for y, kde in znama)))
@@ -286,6 +291,7 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
                          fs=p.get("fs"), zaznamy=len(p.get("records", [])), zapisy=list(p.get("records", [])),
                          scitani_ctena=sorted(ctene.get(i, {})), scitani_chybi=chybi,
                          census_searched=searched_census, census_not_online=offline,
+                         census_houses_read=houses_read,
                          kroky=kroky, krok=kroky[0][0], popis=kroky[0][1],
                          _poradi=(skupina, p.get("k") or 0, dist.get(i, 99), by or 9999, p["name"])))
         if p.get("historie_badani"):
@@ -500,6 +506,7 @@ def _census_cell(row):
     offline = [str(e[0]) for e in row.get("census_not_online") or []]
     if offline:
         parts.append("not online " + ", ".join(offline))
+    parts.extend(f"houses read {e[0]}: " + ", ".join(e[2]) for e in row.get("census_houses_read") or [])
     return "; ".join(parts).replace("|", "\\|")
 
 
@@ -680,7 +687,8 @@ def coverage_rows(con, root=None, snapshots=None, legacy_before=None):
             pass
     catalogue = PlaceCatalogue.from_db(con)
     return stav(people, records, snapshot, fary, census_years_override=census_override,
-                places=catalogue, searches=census_searches(con, catalogue))
+                places=catalogue, searches=census_searches(con, catalogue),
+                houses=census_houses_read(con, catalogue))
 
 
 # A census search counts as done only when nothing was found there; `limited` (partly checked) stays missing.
@@ -702,10 +710,19 @@ def census_of(census, volume, places=None):
     if place_id and places:
         canon, canon_id = _canon(place, places)
         place = canon if place and canon_id == place_id else (place or places.name(place_id))
-    return {"year": year, "place_id": place_id, "place": place}
+    houses = [h for h in census.get("houses") or [] if isinstance(h, str) and h.strip()]
+    return {"year": year, "place_id": place_id, "place": place, "houses": houses}
 
 
-CENSUS_FIELDS = ("year", "place_id", "place")
+CENSUS_FIELDS = ("year", "place_id", "place", "houses")
+# A house number in a place text ("Name čp. 7", "Street No. 5"): such a search covers only some houses.
+_HOUSE_IN_PLACE = re.compile(r"(?:^|[\s,])(?:čp|č\.\s*p|No|Nr|č)\.?\s*\d", re.I)
+_HOUSE_NUMBER = re.compile(r"(?:čp|č\.\s*p|No|Nr)\.?\s*(\d+[a-z]?)", re.I)
+
+
+def _house_key(house):
+    m = re.match(r"\d+", house)
+    return (int(m.group(0)) if m else 10 ** 9, house)
 
 
 def check_census(con, entry):
@@ -721,6 +738,16 @@ def check_census(con, entry):
     for key in ("place_id", "place"):
         if census.get(key) is not None and not isinstance(census[key], str):
             raise ValueError(f"census.{key} must be a string")
+    houses = census.get("houses")
+    if houses is not None and (not isinstance(houses, list)
+                               or not all(isinstance(h, str) and h.strip() for h in houses)):
+        raise ValueError('census.houses must be a list of house numbers as strings, for example ["14", "194"]')
+    if houses and not (census.get("place_id") or census.get("place")):
+        raise ValueError("census houses need a place: add census.place_id or census.place")
+    if not houses and census.get("place") and _HOUSE_IN_PLACE.search(census["place"]):
+        raise ValueError("census.place names a house number; a search of some houses goes in census.houses "
+                         '(for example {"place": "<village>", "houses": ["7"]}), so it does not mark the whole '
+                         "place searched")
     volume = None
     if entry.get("volume_id"):
         row = con.execute("SELECT extra_json FROM volumes WHERE id=?", (entry["volume_id"],)).fetchone()
@@ -749,9 +776,27 @@ def census_searches(con, places=None):
                              WHERE p.role='searched' AND l.outcome IN ({ph})
                              ORDER BY l.log_date, l.id""", CENSUS_NO_RESULT):
         census = census_of(json.loads(r["census_json"] or "{}"), volumes.get(r["volume_id"]), places)
-        if census:
+        if census and not census["houses"]:      # a search of some houses does not cover the whole place
             result[r["person_id"]].append(dict(census, log_id=r["id"]))
     return dict(result)
+
+
+def census_houses_read(con, places):
+    """(place ID, census year) -> house numbers already read: census records whose title names a house
+    ("Sčítání 1900: Name čp. 13"), and logged census searches with `houses`."""
+    found = defaultdict(set)
+    for r in con.execute("SELECT id, title FROM records WHERE kind='census'"):
+        m = KLIC_SCITANI.search(r["id"])
+        text = (r["title"] or "").split(":", 1)[-1]
+        house = _HOUSE_NUMBER.search(text)
+        pid = places.resolve(text) if m and house else None
+        if pid:
+            found[(pid, int(m.group(1)))].add(house.group(1))
+    for r in con.execute("SELECT census_json FROM search_log WHERE census_json NOT IN ('', '{}')"):
+        census = census_of(json.loads(r["census_json"]), None, places)
+        if census and census["houses"] and census["place_id"]:
+            found[(census["place_id"], census["year"])].update(h.strip() for h in census["houses"])
+    return {key: sorted(houses, key=_house_key) for key, houses in found.items()}
 
 
 def coverage_history(con):

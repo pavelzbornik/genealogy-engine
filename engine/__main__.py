@@ -183,7 +183,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
             "year is required unless volume_id names a volume with \"kind\": \"census\" and \"year\" (its \"place_id\"\n"
             "fills in the place too). A place text that matches the place catalogue gets its place_id on write.\n"
             "With --person <ID>:searched and --outcome not_found or found_elsewhere, `coverage` lists that year under\n"
-            "census_searched for the person instead of scitani_chybi; limited stays missing."
+            "census_searched for the person instead of scitani_chybi; limited stays missing.\n"
+            "A search of some houses only lists them: {\"place_id\": \"<place>\", \"houses\": [\"14\", \"194\"]}. It leaves the year\n"
+            "missing and shows the houses as already read; a place text with a house number needs houses. A house check\n"
+            "that looked for a family rather than a person can go without --person and --outcome."
         ),
     )
     p_log_add.add_argument("entry", help="Path to JSON log entry file")
@@ -505,7 +508,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             "outcome not_found or found_elsewhere, see `log add --help`), census_not_online ([year, place], the\n"
             "place has \"census_not_online\": true or a list of years, or a census volume for it has\n"
             "\"online\": false), and scitani_chybi ([year, place], still missing). Only scitani_chybi counts toward\n"
-            "step 3. Places are shown under their place catalogue name; --place also matches any alias."
+            "step 3. census_houses_read ([year, place, [houses]]) lists houses already read for a missing year, from census\n"
+            "records whose title names a house and from logged house checks. Places are shown under their place catalogue\n"
+            "name; --place also matches any alias."
         ),
     )
     p_cov.add_argument("-n", "--limit", type=int, default=30, help="Max queue rows to return")

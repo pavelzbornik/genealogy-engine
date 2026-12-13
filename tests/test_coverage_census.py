@@ -237,13 +237,13 @@ def test_census_place_text_resolves_to_place_id_on_write(tmp_path):
     root, db_path = _seed_family(tmp_path)
     _add_places(root, db_path, aliases=["Oberdorf"])
     writer.append_search_log(root, {"id": "log_t", "text": "census", "persons": SEARCHED, "outcome": "not_found",
-                                    "census": {"year": 1900, "place": "Oberdorf čp. 3"}}, db_path=db_path)
+                                    "census": {"year": 1900, "place": "Oberdorf"}}, db_path=db_path)
     con = connect_db(db_path, read_only=True)
     try:
         census = json.loads(con.execute("SELECT census_json FROM search_log WHERE id='log_t'").fetchone()[0])
     finally:
         con.close()
-    assert census == {"year": 1900, "place": "Oberdorf čp. 3", "place_id": "pl_lhota"}
+    assert census == {"year": 1900, "place": "Oberdorf", "place_id": "pl_lhota"}
 
 
 @pytest.mark.parametrize("census, message", [
@@ -423,3 +423,75 @@ def test_found_elsewhere_counts_as_searched(tmp_path):
                              db_path=db_path)
     row = _jan(root, db_path)
     assert [y for y, _, _ in row["census_searched"]] == [1900]
+
+
+# ---- house checks ----
+
+def test_house_check_does_not_mark_the_whole_place_searched():
+    p = person(by=1895, birth=["1895", "Oberberg"])
+    searches = {"I1": [{"year": 1900, "place_id": "pl_upper", "place": "Upper Hill", "log_id": "L1",
+                        "houses": ["14", "194"]}]}
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
+    assert row["census_searched"] == []
+    assert 1900 in [y for y, _ in row["scitani_chybi"]]
+
+
+def test_houses_read_are_shown_next_to_a_missing_year():
+    p = person(by=1895, birth=["1895", "Oberberg"])
+    houses = {("pl_upper", 1900): ["14", "194"]}
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), houses=houses)[0]
+    assert [list(x) for x in row["census_houses_read"]] == [[1900, "Upper Hill (rodiště)", ["14", "194"]]]
+
+
+def test_houses_read_are_not_shown_for_an_unknown_place_or_another_year():
+    p = person(by=1895, birth=["1895", "Nowhere"])
+    houses = {("pl_upper", 1900): ["14"], ("pl_upper", 1910): ["2"]}
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), houses=houses)[0]
+    assert row["census_houses_read"] == []
+
+
+def test_markdown_lists_houses_read():
+    p = person(by=1895, birth=["1895", "Oberberg"])
+    rows = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), houses={("pl_upper", 1900): ["14", "194"]})
+    assert "houses read 1900: 14, 194" in format_coverage_markdown({"summary": {}, "queue": rows})
+
+
+def test_house_numbers_come_from_census_records_and_house_checks(tmp_path):
+    from engine.core.coverage import census_houses_read
+    root, db_path = _seed_family(tmp_path)
+    store = CanonicalStore(root)
+    write_json_atomic(store.record_shard_path("v1"), dict(read_json(store.record_shard_path("v1"), {}), **{
+        "lhota_scitani_1900_cp13": {"id": "lhota_scitani_1900_cp13", "volume_id": "v1", "kind": "census",
+                                    "title": "Sčítání 1900: Horní Lhota čp. 13"}}))
+    sync_db(root, db_path=db_path)
+    writer.append_search_log(root, {"id": "log_h", "text": "houses checked",
+                                    "census": {"year": 1900, "place_id": "pl_lhota", "houses": ["2", "40"]}},
+                             db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        got = census_houses_read(con, PlaceCatalogue.from_db(con))
+    finally:
+        con.close()
+    assert got[("pl_lhota", 1900)] == ["2", "13", "40"]
+
+
+def test_logged_house_check_with_a_person_stays_missing_end_to_end(tmp_path):
+    root, db_path = _seed_family(tmp_path)
+    writer.append_search_log(root, {"id": "log_hc", "text": "census", "persons": SEARCHED, "outcome": "not_found",
+                                    "census": {"year": 1900, "place_id": "pl_lhota", "houses": ["7"]}},
+                             db_path=db_path)
+    row = _jan(root, db_path)
+    assert row["census_searched"] == [] and 1900 in [y for y, _ in row["scitani_chybi"]]
+
+
+@pytest.mark.parametrize("census, message", [
+    ({"year": 1900, "place": "Horní Lhota čp. 7"}, "houses"),
+    ({"year": 1900, "place_id": "pl_lhota", "houses": "7"}, "houses must be a list"),
+    ({"year": 1900, "place_id": "pl_lhota", "houses": ["7", ""]}, "houses must be a list"),
+    ({"year": 1900, "houses": ["7"]}, "houses need a place"),
+])
+def test_bad_house_checks_are_rejected(tmp_path, census, message):
+    root, db_path = _seed_family(tmp_path)
+    with pytest.raises(ValueError, match=message):
+        writer.append_search_log(root, {"text": "census", "persons": SEARCHED, "outcome": "not_found",
+                                        "census": census}, db_path=db_path)
