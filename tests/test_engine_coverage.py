@@ -106,3 +106,11 @@ def test_record_without_a_census_year_in_its_key_is_not_read():
     records = [{"klic": "town_registration_1912", "nazev": "Registration", "druh": "S"}]
     p = person(fs="FS-1", by=1880, records=["town_registration_1912"])
     assert stav({"I1": p}, records, {"sources": {"FS-1": []}}, {})[0]["scitani_ctena"] == []
+
+
+@pytest.mark.parametrize("key, year", [("town_scitani_1900_person_1880", 1900),
+                                       ("town_scitani_house_1850_owner_1910", 1910),
+                                       ("town_scitani_family_1900", 1900)])
+def test_census_year_prefers_the_part_after_scitani_then_the_last_year(key, year):
+    from engine.core.coverage import census_year
+    assert census_year(key) == year

@@ -19,9 +19,17 @@ import unicodedata
 from collections import deque
 
 SCITANI = (1869, 1880, 1890, 1900, 1910, 1921)
-# The census year is a key part after "_scitani_", usually the first ("x_scitani_1900_cp13"), sometimes later
-# ("x_scitani_family_1900").
-KLIC_SCITANI = re.compile(r"_scitani_(?:.*?_)?(1[89]\d\d)(?:_|$)")
+KLIC_SCITANI = re.compile(r"_scitani_(\d{4})(?:_|$)")
+
+
+def census_year(key):
+    """Census year of a record key: the part right after "_scitani_" ("x_scitani_1900_cp13"), else the last year
+    part after it ("x_scitani_family_1900", "x_scitani_house_1850_owner_1910"). None without "_scitani_"."""
+    m = KLIC_SCITANI.search(key or "")
+    if m:
+        return int(m.group(1))
+    later = re.findall(r"(?<=_)(1[89]\d\d)(?=_|$)", (key or "").partition("_scitani_")[2])
+    return int(later[-1]) if "_scitani_" in (key or "") and later else None
 
 
 def _fold(t):
@@ -222,8 +230,7 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
         return (places.name(pid) if pid else _obec(text)), pid
 
     nazvy = {z["klic"]: z.get("nazev", "") for z in zaznamy}
-    scitani = {z["klic"]: int(KLIC_SCITANI.search(z["klic"]).group(1)) for z in zaznamy
-               if z.get("druh") == "S" and KLIC_SCITANI.search(z["klic"])}
+    scitani = {z["klic"]: census_year(z["klic"]) for z in zaznamy if z.get("druh") == "S" and census_year(z["klic"])}
     ctene = {i: {scitani[r]: r for r in p.get("records", []) if r in scitani} for i, p in people.items()}
     dist = _vzdalenost(people)
     rows = []
@@ -815,11 +822,11 @@ def census_houses_read(con, places):
     ("Sčítání 1900: Name čp. 13"), and logged census searches with `houses`."""
     found = defaultdict(set)
     for r in con.execute("SELECT id, title FROM records WHERE kind='census'"):
-        m = KLIC_SCITANI.search(r["id"])
+        year = census_year(r["id"])
         place, houses = _split_houses((r["title"] or "").split(":", 1)[-1].strip(), places)
-        pid = places.resolve(place) if m and houses else None
+        pid = places.resolve(place) if year and houses else None
         if pid:
-            found[(pid, int(m.group(1)))].update(houses)
+            found[(pid, year)].update(houses)
     volumes = {r["id"]: json.loads(r["extra_json"] or "{}") for r in con.execute("SELECT id, extra_json FROM volumes")}
     for r in con.execute("SELECT volume_id, census_json FROM search_log WHERE census_json NOT IN ('', '{}')"):
         census = census_of(json.loads(r["census_json"]), volumes.get(r["volume_id"]), places)
