@@ -1,0 +1,6 @@
+# Pages behind a bot check (`trawl`)
+When the session has the `trawl` MCP server, its `read` and `extract` tools render a public page in a real browser and solve Cloudflare-style checks, Turnstile and similar CAPTCHAs. It sends no cookies and cannot sign in.
+- Use it when a page shows such a challenge ("Just a moment...", "Making sure you're not a bot!", a CAPTCHA), on reference sites and on archive or genealogy portals alike, including hosts that `sources.py` script-bans (Geneanet, AD01, AD31, Antenati, BeWeb and others). Open one page at a time for reading. If `trawl` cannot get past the challenge, open the page visibly for the user and ask.
+- Never use it on a path the site's `robots.txt` disallows (for example ZA Opava, SOA Praha eBadatelna, AHMP, Národní archiv Digitální badatelna). Those stay in the browser.
+- A plain HTTP `403`, `429` or `503` without a challenge, a rate-limit notice, or a "blocked" / "Attack detected" page is a refusal, not a challenge. Stop as the archive skill says and record it in `brake`; never retry through `trawl`.
+- Never download register scans or archive images through it, never run searches in bulk, and never use it to raise volume. `brake` stops and pacing, `engine access` tickets and each site's terms (Geneanet and FamilySearch forbid scraping) still apply.
