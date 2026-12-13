@@ -405,7 +405,7 @@ def test_searched_census_without_a_place_hint_shows_the_catalogue_name():
 def test_census_of_canonicalises_the_place_text():
     from engine.core.coverage import census_of
     got = census_of({"year": 1900, "place": "Oberberg čp. 3", "place_id": "pl_upper"}, None, catalogue())
-    assert got["place"] == "Upper Hill čp. 3"
+    assert got["place"] == "Upper Hill" and got["houses"] == ["3"]
 
 
 @pytest.mark.parametrize("census", [{"year": 1900, "place": 123}, {"year": 1900, "place_id": ["pl_lhota"]}])
@@ -512,3 +512,71 @@ def test_declension_stem_with_a_short_ending_resolves(text, pid):
 @pytest.mark.parametrize("text", ["New Heath", "Low Marshland", "Heatherfield"])
 def test_declension_stem_does_not_match_inside_or_with_a_long_tail(text):
     assert PlaceCatalogue(STEMS).resolve(text) is None
+
+
+# ---- review round 1 of the house checks ----
+
+def test_bare_house_number_in_place_is_rejected_but_a_numbered_catalogue_name_is_not(tmp_path):
+    root, db_path = _seed_family(tmp_path)
+    store = CanonicalStore(root)
+    places = read_json(store.places_path(), {})
+    places["pl_district"] = {"name": "Port 1", "country": "CZ"}
+    write_json_atomic(store.places_path(), places)
+    sync_db(root, db_path=db_path)
+    with pytest.raises(ValueError, match="houses"):
+        writer.append_search_log(root, {"text": "c", "persons": SEARCHED, "outcome": "not_found",
+                                        "census": {"year": 1900, "place": "Horní Lhota 7"}}, db_path=db_path)
+    writer.append_search_log(root, {"text": "c", "persons": SEARCHED, "outcome": "not_found",
+                                    "census": {"year": 1900, "place": "Port 1"}}, db_path=db_path)
+
+
+@pytest.mark.parametrize("place, houses", [("Upper Hill čp. 7", ["7"]), ("Upper Hill 7", ["7"]),
+                                           ("Upper Hill č. 92 a 93", ["92", "93"]), ("Upper Hill", [])])
+def test_census_of_takes_houses_from_old_place_text(place, houses):
+    from engine.core.coverage import census_of
+    assert census_of({"year": 1900, "place": place}, None, catalogue())["houses"] == houses
+
+
+def test_census_of_keeps_a_numbered_catalogue_name_whole():
+    from engine.core.coverage import census_of
+    got = census_of({"year": 1900, "place": "Port 1"}, None, PlaceCatalogue(DISAMBIGUATED))
+    assert got["houses"] == [] and got["place_id"] == "pl_c1"
+
+
+def test_house_check_on_a_census_volume(tmp_path):
+    from engine.core.coverage import census_houses_read
+    root, db_path = _seed_family(tmp_path)
+    store = CanonicalStore(root)
+    volumes = read_json(store.volumes_path(), {})
+    volumes["v_cen"] = {"archive": "Example Archive", "title": "Census", "kind": "census", "year": 1890,
+                        "place_id": "pl_lhota"}
+    write_json_atomic(store.volumes_path(), volumes)
+    sync_db(root, db_path=db_path)
+    writer.append_search_log(root, {"id": "log_vh", "text": "c", "volume_id": "v_cen", "census": {"houses": ["5"]}},
+                             db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        assert census_houses_read(con, PlaceCatalogue.from_db(con))[("pl_lhota", 1890)] == ["5"]
+    finally:
+        con.close()
+
+
+def test_record_title_needs_a_house_marker_boundary(tmp_path):
+    from engine.core.coverage import census_houses_read
+    root, db_path = _seed_family(tmp_path)
+    store = CanonicalStore(root)
+    places = read_json(store.places_path(), {})
+    places["pl_brno"] = {"name": "Brno 1", "country": "CZ"}
+    write_json_atomic(store.places_path(), places)
+    write_json_atomic(store.record_shard_path("v1"), dict(read_json(store.record_shard_path("v1"), {}), **{
+        "brno_scitani_1900_a": {"id": "brno_scitani_1900_a", "volume_id": "v1", "kind": "census",
+                                "title": "Census 1900: Brno 1"},
+        "lhota_scitani_1900_b": {"id": "lhota_scitani_1900_b", "volume_id": "v1", "kind": "census",
+                                 "title": "Census 1900: Horní Lhota č. 7"}}))
+    sync_db(root, db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        got = census_houses_read(con, PlaceCatalogue.from_db(con))
+    finally:
+        con.close()
+    assert ("pl_brno", 1900) not in got and got[("pl_lhota", 1900)] == ["7"]

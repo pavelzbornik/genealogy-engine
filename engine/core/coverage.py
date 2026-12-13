@@ -719,14 +719,28 @@ def census_of(census, volume, places=None):
     if place_id and places:
         canon, canon_id = _canon(place, places)
         place = canon if place and canon_id == place_id else (place or places.name(place_id))
-    houses = [h for h in census.get("houses") or [] if isinstance(h, str) and h.strip()]
+    houses = [h.strip() for h in census.get("houses") or [] if isinstance(h, str) and h.strip()]
+    if not houses and place:             # entries written before `houses`: "Name čp. 7" checked one house
+        place, houses = _split_houses(place, places)
     return {"year": year, "place_id": place_id, "place": place, "houses": houses}
 
 
 CENSUS_FIELDS = ("year", "place_id", "place", "houses")
-# A house number in a place text ("Name čp. 7", "Street No. 5"): such a search covers only some houses.
-_HOUSE_IN_PLACE = re.compile(r"(?:^|[\s,])(?:čp|č\.\s*p|No|Nr|č)\.?\s*\d", re.I)
-_HOUSE_NUMBER = re.compile(r"(?:čp|č\.\s*p|No|Nr)\.?\s*(\d+[a-z]?)", re.I)
+_HOUSE_MARKER = re.compile(r"(?:^|[\s,])(?:čp|č\.\s*p|No|Nr|č)\.?\s*(?=\d)", re.I)
+_BARE_NUMBER = re.compile(r"(?<=[^\W\d_])\s+(?=\d)")
+
+
+def _split_houses(place, places=None):
+    """("Name čp. 92 a 93" or "Name 7") -> ("Name", ["92", "93"] or ["7"]). A text that is a full catalogue name
+    ("Name 1") or has no house number comes back whole with no houses."""
+    if not place or (places and places.exact(place)):
+        return place, []
+    m = _HOUSE_MARKER.search(place) or _BARE_NUMBER.search(place)
+    if not m:
+        return place, []
+    tail = place[m.end():].split(",")[0].split("(")[0]
+    houses = [re.sub(r"\s+", "", h) for h in re.findall(r"\d+[a-z]?(?:\s*[–-]\s*\d+)?", tail)]
+    return (place[:m.start()].strip(" ,"), houses) if houses else (place, [])
 
 
 def _house_key(house):
@@ -751,12 +765,6 @@ def check_census(con, entry):
     if houses is not None and (not isinstance(houses, list)
                                or not all(isinstance(h, str) and h.strip() for h in houses)):
         raise ValueError('census.houses must be a list of house numbers as strings, for example ["14", "194"]')
-    if houses and not (census.get("place_id") or census.get("place")):
-        raise ValueError("census houses need a place: add census.place_id or census.place")
-    if not houses and census.get("place") and _HOUSE_IN_PLACE.search(census["place"]):
-        raise ValueError("census.place names a house number; a search of some houses goes in census.houses "
-                         '(for example {"place": "<village>", "houses": ["7"]}), so it does not mark the whole '
-                         "place searched")
     volume = None
     if entry.get("volume_id"):
         row = con.execute("SELECT extra_json FROM volumes WHERE id=?", (entry["volume_id"],)).fetchone()
@@ -764,9 +772,17 @@ def check_census(con, entry):
     places = PlaceCatalogue.from_db(con)
     if census.get("place_id") and not places.has(census["place_id"]):
         raise ValueError("unknown census place_id: " + str(census["place_id"]))
-    if not census_of(census, volume, places):
+    if not houses and census.get("place") and _split_houses(census["place"], places)[1]:
+        raise ValueError("census.place names a house number; a search of some houses goes in census.houses "
+                         '(for example {"place": "<village>", "houses": ["7"]}), so it does not mark the whole '
+                         "place searched")
+    info = census_of(census, volume, places)
+    if not info:
         raise ValueError("census needs a census year as a whole number, in census.year or on a census volume "
                          '(volume_id of a volume with "kind": "census" and "year")')
+    if houses and not (info["place_id"] or info["place"]):
+        raise ValueError("census houses need a place: add census.place_id or census.place, or a census volume "
+                         "with place_id")
     census = dict(census)
     if census.get("place") and not census.get("place_id"):
         pid = places.resolve(census["place"])
@@ -796,13 +812,13 @@ def census_houses_read(con, places):
     found = defaultdict(set)
     for r in con.execute("SELECT id, title FROM records WHERE kind='census'"):
         m = KLIC_SCITANI.search(r["id"])
-        text = (r["title"] or "").split(":", 1)[-1]
-        house = _HOUSE_NUMBER.search(text)
-        pid = places.resolve(text) if m and house else None
+        place, houses = _split_houses((r["title"] or "").split(":", 1)[-1].strip(), places)
+        pid = places.resolve(place) if m and houses else None
         if pid:
-            found[(pid, int(m.group(1)))].add(house.group(1))
-    for r in con.execute("SELECT census_json FROM search_log WHERE census_json NOT IN ('', '{}')"):
-        census = census_of(json.loads(r["census_json"]), None, places)
+            found[(pid, int(m.group(1)))].update(houses)
+    volumes = {r["id"]: json.loads(r["extra_json"] or "{}") for r in con.execute("SELECT id, extra_json FROM volumes")}
+    for r in con.execute("SELECT volume_id, census_json FROM search_log WHERE census_json NOT IN ('', '{}')"):
+        census = census_of(json.loads(r["census_json"]), volumes.get(r["volume_id"]), places)
         if census and census["houses"] and census["place_id"]:
             found[(census["place_id"], census["year"])].update(h.strip() for h in census["houses"])
     return {key: sorted(houses, key=_house_key) for key, houses in found.items()}
