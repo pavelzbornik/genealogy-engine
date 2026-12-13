@@ -182,6 +182,14 @@ def test_german_date_after_a_folio_is_not_an_age():
     assert _cz("Matrika uvádí věk 1 den.", checks=("age",)) == [("age", "1 day")]
 
 
+@pytest.mark.parametrize("orig, ages", [
+    ("Anna, dcera, zemřela stára 5 dnj", ["5 day"]),
+    ("Jan, syn, zemřel stár 7 měsjců", ["7 month"]),
+])
+def test_old_czech_spellings_of_age_units(orig, ages):
+    assert [v for c, v in _cz(orig, checks=("age",))] == ages
+
+
 @pytest.mark.parametrize("orig", [
     "a jeho manželky Ludmily rozené Kolář z Lhoty",
     "a matky Doroty roz. Švec z Lhoty",

@@ -268,6 +268,7 @@ ALL_LANGS = load_ontology(["global"])
     ("39 let 4 měs. 6 dní", 1948, 39 + 4 / 12 + 6 / 365.25, (1908, 1909)),
     ("73 let 11 měs. 5 dní", 1936, 73 + 11 / 12 + 5 / 365.25, (1861, 1862)),
     ("62 let 6 měsjců", 1859, 62.5, (1796, 1797)),
+    ("2 měsjců 5 dnj", 1800, 2 / 12 + 5 / 365.25, (1799, 1800)),
     ("76 Jahre, 6 Monate", 1900, 76.5, (1823, 1824)),
     ("19 years 1 month 23 days", 1900, 19 + 1 / 12 + 23 / 365.25, (1880, 1881)),
     ("57 years, 11 months, 0 days", 1900, 57 + 11 / 12, (1841, 1842)),
@@ -283,6 +284,7 @@ def test_age_birth_range_compound_ages(age, year, years, expected):
 @pytest.mark.parametrize("age", [
     "30 min.", "30 minut", "45 Minuten", "5 hodin", "3 hod.", "12 Stunden", "4 Std.", "10 hours",
     "6 dní", "3 Tage", "3 týdnů", "6 Wochen", "2 Hebdomada", "5 měsíce", "8 Monate", "11 měs.", "15 minutis",
+    "5 dnj", "3 minuty", "30 min", "30 minutes",
 ])
 def test_age_birth_range_units_under_a_year(age):
     got = age_birth_range(age, 1925, ALL_LANGS)

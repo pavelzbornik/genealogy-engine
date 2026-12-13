@@ -14,8 +14,9 @@ from .core.coverage import (PlaceCatalogue, build_coverage, diff_coverage, filte
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
                          correct_person_event, import_recorded, link_person_record, remove_event_evidence,
-                         remove_record, remove_volume, set_boxes, set_fs_id, set_fs_ids, set_participant_age,
-                         set_participant_recorded,
+                         remove_event_participant, remove_record, remove_relationship, remove_volume,
+                         retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
+                         set_participant_age, set_participant_recorded, set_participant_role,
                          set_person_name, set_person_note, set_person_sex, unlink_person_record, upsert_registry)
 from .core.consistency import export_records
 from .core.merge import merge_person, rename_person
@@ -209,7 +210,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             '    {"op": "research event", "entry": "work/event.json"}\n'
             "  ]}\n"
             "Other ops: person correct-event, person add-evidence, person remove-evidence,\n"
-            "person add-participant, person unlink-record, person set-name, person note, person sex, registry upsert."
+            "person add-participant, person set-age, person set-role, person remove-participant,\n"
+            "person unlink-record, person set-name, person note, person sex, relationship retarget,\n"
+            "relationship remove, registry upsert."
         ),
     )
     p_batch.add_argument("manifest", help="Path to the manifest JSON (see engine/core/batch.py)")
@@ -270,6 +273,23 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fix.add_argument("event_id")
     p_fix.add_argument("entry", help="Path to JSON changes")
     research_sub.add_parser("status").add_argument("--today", help="Reference date YYYY-MM-DD")
+
+    p_relationship = sub.add_parser("relationship", help="Retarget or remove a parent_child or couple relationship")
+    relationship_sub = p_relationship.add_subparsers(dest="relationship_cmd", required=True)
+    p_rel_re = relationship_sub.add_parser(
+        "retarget", help="Point a relationship at another person (kind, role and id stay)")
+    p_rel_re.add_argument("id")
+    p_rel_re.add_argument("--from", dest="from_person", help="The new parent (or first partner)")
+    p_rel_re.add_argument("--to", dest="to_person", help="The new child (or second partner)")
+    p_rel_re.add_argument("--evidence", help="Record that shows the new link; replaces the old citations")
+    p_rel_re.add_argument("--confidence", help="Confidence of --evidence: doc, prob, fam or mh")
+    p_rel_re.add_argument("--note", help="Note on --evidence")
+    p_rel_re.add_argument("--reason", help="What the sources show; required, written to the research log")
+    p_rel_re.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
+    p_rel_rm = relationship_sub.add_parser("remove", help="Delete a relationship that should not exist (people stay)")
+    p_rel_rm.add_argument("id")
+    p_rel_rm.add_argument("--reason", help="Why the relationship is wrong; required, written to the research log")
+    p_rel_rm.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
 
     p_registry = sub.add_parser("registry", help="Edit volumes, places, addresses and documents")
     registry_sub = p_registry.add_subparsers(dest="registry_cmd", required=True)
@@ -401,6 +421,21 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_set_age.add_argument("--clear", action="store_true", help="Remove the stated age")
     p_person_set_age.add_argument("--role", help="The participant's role, when the person takes part twice")
     p_person_set_age.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
+    p_person_set_role = person_sub.add_parser(
+        "set-role", help="Change one participant's role on an existing event (age, occupation and recorded stay)")
+    p_person_set_role.add_argument("event_id")
+    p_person_set_role.add_argument("id")
+    p_person_set_role.add_argument("role", help="The new role, one the event kind allows")
+    p_person_set_role.add_argument("--from-role", help="The participant's current role, when the person takes part twice")
+    p_person_set_role.add_argument("--reason", help="What the record shows; goes to the research log")
+    p_person_set_role.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
+    p_person_rm_part = person_sub.add_parser(
+        "remove-participant", help="Remove a participant attached to an event by mistake (the person stays)")
+    p_person_rm_part.add_argument("event_id")
+    p_person_rm_part.add_argument("id")
+    p_person_rm_part.add_argument("--reason", help="Why the person does not belong to the event; required")
+    p_person_rm_part.add_argument("--role", help="The participant's role, when the person takes part twice")
+    p_person_rm_part.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_person_rm_ev = person_sub.add_parser("remove-evidence", help="Drop one record's citation from an existing event")
     p_person_rm_ev.add_argument("id")
     p_person_rm_ev.add_argument("event_id")
@@ -1205,6 +1240,26 @@ def _main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
+    if args.cmd == "relationship":
+        try:
+            if args.relationship_cmd == "retarget":
+                if (args.confidence or args.note) and not args.evidence:
+                    raise ValueError("--confidence and --note describe --evidence; give --evidence too")
+                if args.evidence and not args.confidence:
+                    raise ValueError("--evidence needs --confidence (doc, prob, fam or mh)")
+                evidence = ({"record_id": args.evidence, "confidence": args.confidence, "note": args.note or ""}
+                            if args.evidence else None)
+                res = retarget_relationship(root, args.id, from_person=args.from_person, to_person=args.to_person,
+                                            reason=args.reason, evidence=evidence, db_path=db_path,
+                                            allow_soft=args.allow_soft)
+            else:
+                res = remove_relationship(root, args.id, args.reason, db_path=db_path, allow_soft=args.allow_soft)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
     if args.cmd == "registry" and args.registry_cmd == "remove":
         try:
             res = remove_volume(root, args.id, reason=args.reason, dry_run=args.dry_run, db_path=db_path)
@@ -1333,6 +1388,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     raise ValueError("Give an age_text, or --clear to remove the stated age")
                 res = set_participant_age(root, args.event_id, args.id, None if args.clear else args.age_text,
                                           role=args.role, db_path=db_path, allow_soft=args.allow_soft)
+            elif args.person_cmd == "set-role":
+                res = set_participant_role(root, args.event_id, args.id, args.role, from_role=args.from_role,
+                                           reason=args.reason, db_path=db_path, allow_soft=args.allow_soft)
+            elif args.person_cmd == "remove-participant":
+                res = remove_event_participant(root, args.event_id, args.id, args.reason, role=args.role,
+                                               db_path=db_path, allow_soft=args.allow_soft)
             elif args.person_cmd == "remove-evidence":
                 res = remove_event_evidence(root, args.id, args.event_id, args.record_id, db_path=db_path,
                                             allow_soft=args.allow_soft)
