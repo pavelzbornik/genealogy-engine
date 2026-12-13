@@ -86,6 +86,8 @@ def test_retarget_moves_the_parent_and_replaces_the_evidence(tmp_path):
     assert row["kind"] == "relationship_correction" and row["record_ids"] == ["rec_bap"]
     assert {p["id"] for p in row["persons"]} == {"P_mar", "P_ruth", "P_kid"}
     assert all(s in row["text"] for s in ("rel_mar_kid", "P_mar", "P_ruth", "the baptism names Ruth", "fam"))
+    # the replaced citation goes to the log whole, note included, so its provenance is not lost
+    assert '"note": "migrated"' in row["text"]
     assert res["log_id"] == row["id"] and res["warnings"] == []
 
 
@@ -112,7 +114,9 @@ def test_retarget_the_child(tmp_path):
      "Unknown record"),
     ({"from_person": "P_ruth", "reason": "x", "evidence": {"record_id": "rec_bap", "confidence": "sure"}},
      "confidence"),
-    ({"from_person": "P_tom", "reason": "x"}, "sex"),  # a man as mother: the reasoner refuses it
+    ({"from_person": "P_tom", "reason": "x"}, "sex"),
+    ({"from_person": "P_ruth", "reason": "x", "evidence": {"confidence": "doc"}}, "record_id"),
+    ({"from_person": "P_ruth", "reason": "x", "evidence": {"record_id": " ", "confidence": "doc"}}, "record_id"),  # a man as mother: the reasoner refuses it
 ])
 def test_retarget_rejects_bad_requests(tmp_path, kwargs, needle):
     root = _workspace(tmp_path)

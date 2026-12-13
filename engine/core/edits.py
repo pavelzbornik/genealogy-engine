@@ -969,10 +969,12 @@ def retarget_relationship(root, rel_id, from_person=None, to_person=None, reason
     if evidence is not None:
         if not isinstance(evidence, dict) or set(evidence) - {"record_id", "confidence", "note"}:
             raise ValueError("evidence must be an object with record_id, confidence and optional note")
+        if not isinstance(evidence.get("record_id"), str) or not evidence["record_id"].strip():
+            raise ValueError("evidence needs a record_id: the record that shows the new link")
         levels = [c for c in load_ontology().core["confidence_order"] if c != "unk"]
         if evidence.get("confidence") not in levels:
             raise ValueError(f"confidence must be one of: {', '.join(levels)}")
-        citation = {"record_id": evidence.get("record_id"), "confidence": evidence["confidence"],
+        citation = {"record_id": evidence["record_id"].strip(), "confidence": evidence["confidence"],
                     "note": evidence.get("note") or ""}
     store = CanonicalStore(root)
     with workspace_lock(root):
@@ -993,7 +995,7 @@ def retarget_relationship(root, rel_id, from_person=None, to_person=None, reason
                         and {other.get("from_person_id"), other.get("to_person_id")} == pair):
                     raise ValueError(f"Relationship {other_id} already links {' and '.join(sorted(pair))}; "
                                      "remove one of them with `relationship remove`")
-        if citation and citation["record_id"] and not any(
+        if citation and not any(
                 citation["record_id"] in read_json(p, {})
                 for p in glob.glob(os.path.join(store.data_dir, "records", "*.json"))):
             raise ValueError("Unknown record: " + citation["record_id"])
@@ -1008,7 +1010,7 @@ def retarget_relationship(root, rel_id, from_person=None, to_person=None, reason
         reopened = _reopen_accepted(root, store, people, db_path)
         moved = "; ".join(f"{k.split('_')[0]} {old[k]} -> {new[k]}" for k in old if old[k] != new[k])
         text = (f"Retargeted relationship {rel_id} ({rel.get('kind')}, {rel.get('role')}): {moved}. {reason} "
-                f"Old evidence: {_evidence_text(old_evidence)}."
+                f"Old evidence: {json.dumps(old_evidence, ensure_ascii=False, sort_keys=True)}."
                 + (f" New evidence: {_evidence_text(rel['evidence'])}." if citation else "")
                 + (f" Reopened accepted conflict(s): {', '.join(reopened)}." if reopened else ""))
         record_ids = [e["record_id"] for e in rel.get("evidence") or [] if isinstance(e, dict) and e.get("record_id")]
