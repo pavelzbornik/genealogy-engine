@@ -17,7 +17,8 @@ from .core.edits import (accept_conflict, add_event_evidence, add_event_particip
                          remove_event_participant, remove_record, remove_relationship, remove_volume,
                          retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
                          set_participant_age, set_participant_recorded, set_participant_role,
-                         set_person_name, set_person_note, set_person_sex, unlink_person_record, upsert_registry)
+                         set_person_living, set_person_name, set_person_note, set_person_sex, unlink_person_record,
+                         upsert_registry)
 from .core.consistency import export_records
 from .core.merge import merge_person, rename_person
 from .core.research import add_item, write_event, status as research_status
@@ -383,6 +384,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_sex = person_sub.add_parser("sex", help="Correct a person's recorded sex (M, F or U)")
     p_person_sex.add_argument("id")
     p_person_sex.add_argument("sex", choices=("M", "F", "U"))
+    p_person_living = person_sub.add_parser(
+        "living", help="Mark a person living (true) or dead (false), or clear the override (auto) "
+                       "so birth and death dates decide")
+    p_person_living.add_argument("id")
+    p_person_living.add_argument("living", choices=("true", "false", "auto"))
     p_person_event = person_sub.add_parser("correct-event", help="Change date, place_id, status, conflict_note or detail of one event")
     p_person_event.add_argument("id")
     p_person_event.add_argument("event_id")
@@ -1371,6 +1377,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
                                       db_path=db_path)
             elif args.person_cmd == "sex":
                 res = set_person_sex(root, args.id, args.sex, db_path=db_path)
+            elif args.person_cmd == "living":
+                res = set_person_living(root, args.id, {"true": True, "false": False, "auto": None}[args.living],
+                                        db_path=db_path)
             elif args.person_cmd == "merge":
                 res = merge_person(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path,
                                    allow_soft=args.allow_soft)
