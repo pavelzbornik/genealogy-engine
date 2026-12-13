@@ -140,10 +140,11 @@ class PlaceCatalogue:
 def _stem_match(pat, text):
     """A place's declension_re matches the whole text, or its start followed by a short ending of up to three
     letters: workspace patterns are often stems ("Name Ostrov" for "Name Ostrovci")."""
-    if pat.fullmatch(text):
-        return True
-    m = pat.match(text)
-    return bool(m and m.end() and re.fullmatch(r"[^\W\d_]{0,3}", text[m.end():]))
+    for cut in range(4):                  # try each ending so the pattern's alternatives can backtrack
+        stem, ending = (text[:-cut], text[-cut:]) if cut else (text, "")
+        if stem and re.fullmatch(r"[^\W\d_]*", ending) and pat.fullmatch(stem):
+            return True
+    return False
 
 
 def _canon(text, places):
@@ -738,8 +739,9 @@ def _split_houses(place, places=None):
     m = _HOUSE_MARKER.search(place) or _BARE_NUMBER.search(place)
     if not m:
         return place, []
-    tail = place[m.end():].split(",")[0].split("(")[0]
-    houses = [re.sub(r"\s+", "", h) for h in re.findall(r"\d+[a-z]?(?:\s*[–-]\s*\d+)?", tail)]
+    one = r"\d+[a-z]?(?:\s*[–-]\s*\d+)?"
+    run = re.match(rf"{one}(?:\s*(?:,|a|and|und|&)\s*{one})*", place[m.end():])   # stops at descriptive text
+    houses = [re.sub(r"\s+", "", h) for h in re.findall(one, run.group(0))] if run else []
     return (place[:m.start()].strip(" ,"), houses) if houses else (place, [])
 
 

@@ -580,3 +580,19 @@ def test_record_title_needs_a_house_marker_boundary(tmp_path):
     finally:
         con.close()
     assert ("pl_brno", 1900) not in got and got[("pl_lhota", 1900)] == ["7"]
+
+
+# ---- review round 2 of the house checks (minor) ----
+
+def test_stem_with_alternatives_backtracks_to_the_longer_one():
+    assert PlaceCatalogue([{"id": "pl_h", "name": "Heath", "declension_re": "Heat|Heather"}]).resolve("Heatheru") == "pl_h"
+
+
+@pytest.mark.parametrize("place, houses", [("Upper Hill čp. 7: 2 households", ["7"]),
+                                           ("Upper Hill čp. 13 (2. arch)", ["13"]),
+                                           ("Upper Hill čp. 2, byt 1", ["2"]),
+                                           ("Upper Hill čp. 92 a 93", ["92", "93"]),
+                                           ("Upper Hill čp. 1–9", ["1–9"])])
+def test_house_list_stops_where_the_description_starts(place, houses):
+    from engine.core.coverage import _split_houses
+    assert _split_houses(place)[1] == houses
