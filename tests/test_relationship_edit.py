@@ -114,9 +114,9 @@ def test_retarget_the_child(tmp_path):
      "Unknown record"),
     ({"from_person": "P_ruth", "reason": "x", "evidence": {"record_id": "rec_bap", "confidence": "sure"}},
      "confidence"),
-    ({"from_person": "P_tom", "reason": "x"}, "sex"),
+    ({"from_person": "P_tom", "reason": "x"}, "sex"),  # a man as mother: the reasoner refuses it
     ({"from_person": "P_ruth", "reason": "x", "evidence": {"confidence": "doc"}}, "record_id"),
-    ({"from_person": "P_ruth", "reason": "x", "evidence": {"record_id": " ", "confidence": "doc"}}, "record_id"),  # a man as mother: the reasoner refuses it
+    ({"from_person": "P_ruth", "reason": "x", "evidence": {"record_id": " ", "confidence": "doc"}}, "record_id"),
 ])
 def test_retarget_rejects_bad_requests(tmp_path, kwargs, needle):
     root = _workspace(tmp_path)
