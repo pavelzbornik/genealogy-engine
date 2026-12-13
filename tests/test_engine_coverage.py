@@ -91,3 +91,18 @@ def test_engine_snapshot_diff_reports_person_changes():
     result = diff_coverage({"queue": [row]}, {"queue": [changed]})
     assert result["nove_fs"] == ["Anna"]
     assert result["splnene_kroky"] == ["Anna: krok 1 (FS)"]
+
+
+def test_census_year_later_in_the_record_key_counts_as_read():
+    records = [{"klic": "town_scitani_family_1900", "nazev": "Census 1900: family", "druh": "S"},
+               {"klic": "town_scitani_house_39_owner_1910", "nazev": "Census 1910", "druh": "S"}]
+    p = person(fs="FS-1", by=1880, birth=["1880", "Horní Lhota"],
+               records=["town_scitani_family_1900", "town_scitani_house_39_owner_1910"])
+    row = stav({"I1": p}, records, {"sources": {"FS-1": []}}, {})[0]
+    assert row["scitani_ctena"] == [1900, 1910]
+
+
+def test_record_without_a_census_year_in_its_key_is_not_read():
+    records = [{"klic": "town_registration_1912", "nazev": "Registration", "druh": "S"}]
+    p = person(fs="FS-1", by=1880, records=["town_registration_1912"])
+    assert stav({"I1": p}, records, {"sources": {"FS-1": []}}, {})[0]["scitani_ctena"] == []

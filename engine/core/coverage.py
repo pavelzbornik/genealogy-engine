@@ -19,7 +19,9 @@ import unicodedata
 from collections import deque
 
 SCITANI = (1869, 1880, 1890, 1900, 1910, 1921)
-KLIC_SCITANI = re.compile(r"_scitani_(\d{4})(?:_|$)")
+# The census year is a key part after "_scitani_", usually the first ("x_scitani_1900_cp13"), sometimes later
+# ("x_scitani_family_1900").
+KLIC_SCITANI = re.compile(r"_scitani_(?:.*?_)?(1[89]\d\d)(?:_|$)")
 
 
 def _fold(t):
