@@ -7,7 +7,7 @@ description: "FamilySearch synchronization. Use when linking FamilySearch IDs, c
 
 ## Strict Privacy Rule
 - **NEVER upload, create, or modify living persons on FamilySearch.**
-- Living status is computed uniformly in `person_computed.is_living` (`project.json → living_policy`). `engine fs-local` automatically excludes living persons.
+- Living status is computed uniformly in `person_computed.is_living` (`project.json → living_policy`). `engine fs-local` automatically excludes living persons. A living relative known only from family testimony has no dates and counts as dead: mark them with `engine person living <id> true` (`auto` clears it).
 
 ## Core Commands
 1. Inspect canonical local view & check duplicate FS IDs:
