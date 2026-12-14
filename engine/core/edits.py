@@ -1166,7 +1166,7 @@ def _date_meaning(date):
         return date or None
     if not date.get("iso") and not date.get("year"):
         return None
-    return (date.get("iso"), date.get("precision"), date.get("year_end"))
+    return (date.get("iso"), date.get("year"), date.get("precision"), date.get("year_end"))
 
 
 def _find_relationship(store, rel_id):
