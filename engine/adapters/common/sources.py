@@ -363,30 +363,30 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         hosts=("billiongraves.com",),
         script_paths=_NO_SCRIPTS,
         ban_message=(
-            "BillionGraves sits behind a Cloudflare check and its API refuses scripts. Read single search or grave "
-            "pages through the trawl MCP server (genealogy-core, trawl.md and graves-and-notices.md), one at a time, "
-            "never in bulk, and do not download its photos. Do not work around this (another User-Agent, tool or headers)."
+            "BillionGraves' robots.txt disallows AI agents by name (Claude-User, ChatGPT-User and others), so neither "
+            "scripts, trawl nor an automated browser may read it. Have the user search in a normal browser and paste "
+            "the hits (genealogy-core, graves-and-notices.md). Do not work around this (another User-Agent, tool or headers)."
         ),
         block_text=re.compile(
             rb"Just a moment|Verifying you are human|cf-browser-verification|challenges\.cloudflare\.com",
             re.I,
         ),
-        note="BillionGraves: grave photos and transcriptions; trawl single pages only (robots.txt: use=reference, ai-train=no).",
+        note="BillionGraves: grave photos and transcriptions; user's browser only (robots.txt names AI agents).",
     ),
     Source(
         name="findagrave",
         hosts=("findagrave.com",),
         script_paths=_NO_SCRIPTS,
         ban_message=(
-            "Find a Grave sits behind a Cloudflare check. Read single search or memorial pages through the trawl MCP "
-            "server (genealogy-core, trawl.md and graves-and-notices.md), one at a time, never in bulk, and do not "
-            "download its photos. Do not work around this (another User-Agent, tool or headers)."
+            "Find a Grave's robots.txt disallows AI agents by name (Claude-User, ChatGPT-User and others), so neither "
+            "scripts, trawl nor an automated browser may read it. Have the user search in a normal browser and paste "
+            "the hits (genealogy-core, graves-and-notices.md). Do not work around this (another User-Agent, tool or headers)."
         ),
         block_text=re.compile(
             rb"Just a moment|Verifying you are human|cf-browser-verification|challenges\.cloudflare\.com",
             re.I,
         ),
-        note="Find a Grave: memorials and grave photos; trawl single pages only (robots.txt: use=reference, ai-train=no).",
+        note="Find a Grave: memorials and grave photos; user's browser only (robots.txt names AI agents).",
     ),
 )
 
