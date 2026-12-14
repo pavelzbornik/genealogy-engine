@@ -271,11 +271,32 @@ def test_ligeo_http_400_past_volume_end_is_end_of_volume(tmp_path: Path):
     downloaded = ligeo.download_views("ad69", "arkX", str(tmp_path), start=10, end=14, fetch_bytes=fake_fetch)
     assert [d["index"] for d in downloaded] == [10, 11]
 
+    # A far overshoot finds the end by binary search, not one request per index.
+    api_calls: List[str] = []
+
+    def counting(url: str, **kw: Any) -> bytes:
+        if "/visualizer/api" in url:
+            api_calls.append(url)
+        return fake_fetch(url, **kw)
+
+    downloaded = ligeo.download_views("ad69", "arkX", str(tmp_path), start=0, end=500, fetch_bytes=counting)
+    assert [d["index"] for d in downloaded] == list(range(12))
+    assert len(api_calls) <= 12
+
     assert ligeo.download_views("ad69", "arkX", str(tmp_path), start=20, end=20, fetch_bytes=fake_fetch) == []
 
     def bad_ark(url: str, **kw: Any) -> bytes:
         raise _http_400(url)
 
+    import io
     import urllib.error
     with pytest.raises(urllib.error.HTTPError):
         ligeo.download_views("ad69", "arkX", str(tmp_path), start=0, end=0, fetch_bytes=bad_ark)
+    with pytest.raises(urllib.error.HTTPError):
+        ligeo.download_views("ad69", "arkX", str(tmp_path), start=0, end=5, fetch_bytes=bad_ark)
+
+    def server_error(url: str, **kw: Any) -> bytes:
+        raise urllib.error.HTTPError(url, 500, "Server Error", {}, io.BytesIO(b""))
+
+    with pytest.raises(urllib.error.HTTPError):
+        ligeo.download_views("ad69", "arkX", str(tmp_path), start=10, end=14, fetch_bytes=server_error)

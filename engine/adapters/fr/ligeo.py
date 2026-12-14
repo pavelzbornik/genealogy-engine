@@ -342,10 +342,6 @@ def fetch_visualizer_views(
 _JPEG_MAGIC = b"\xff\xd8\xff"
 
 
-def _is_http_400(exc: BaseException) -> bool:
-    return isinstance(exc, urllib.error.HTTPError) and exc.code == 400
-
-
 def _fetch_views_to_volume_end(
     host_or_portal: str,
     ark: str,
@@ -358,30 +354,39 @@ def _fetch_views_to_volume_end(
 ) -> List[LigeoView]:
     """Fetch views `[start, end]`, stopping at the volume's end when the portal answers HTTP 400.
 
-    A 400 for the whole range falls back to one request per index, stopping at the first 400.
-    A 400 at index 0 means a bad ark rather than an empty volume, so it is raised.
+    When the whole range gets a 400, single-index probes find the last view by binary search
+    (about log2(n) requests), then one request fetches `[start, last]`. A 400 at index 0 means
+    a bad ark rather than an empty volume, so it is raised.
     """
     def one(a: int, b: int) -> List[LigeoView]:
         return fetch_visualizer_views(
             host_or_portal, ark, start=a, end=b, group=group, timeout=timeout, fetch_bytes=fetch_bytes
         )
 
+    def exists(idx: int) -> bool:
+        try:
+            one(idx, idx)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 400 or idx == 0:
+                raise
+            return False
+        return True
+
     try:
         return one(start, end)
     except urllib.error.HTTPError as exc:
-        if not _is_http_400(exc) or start == 0 and end == 0:
+        if exc.code != 400 or start == 0 and end == 0:
             raise
-        if start == end:
-            return []
-    views: List[LigeoView] = []
-    for idx in range(start, end + 1):
-        try:
-            views.extend(one(idx, idx))
-        except urllib.error.HTTPError as exc:
-            if not _is_http_400(exc) or idx == 0:
-                raise
-            break
-    return views
+    if not exists(start):
+        return []
+    lo, hi = start, end  # view `lo` exists; the range up to `hi` failed
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if exists(mid):
+            lo = mid
+        else:
+            hi = mid
+    return one(start, lo)
 
 
 def download_views(
