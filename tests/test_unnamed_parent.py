@@ -114,3 +114,22 @@ def test_cli(tmp_path, capsys):
     assert main(["--root", root, "person", "unnamed-parent", "I2", "father", "--clear"]) == 0
     assert "unnamed_parents" not in _person(root, "I2")
     assert main(["--root", root, "person", "unnamed-parent", "I2", "father"]) != 0
+
+
+def test_record_removal_is_blocked_by_a_mark_and_cascade_clears_it(tmp_path):
+    from engine.core.edits import remove_record
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, {
+        "record": {"id": "rec_n", "volume_id": "vol_x", "kind": "baptism", "date": "1871-04-02",
+                   "title": "Copy", "summary": "Second copy of the baptism.", "transcription": {"orig": "Mary Hill"}},
+        "events": [{"id": "ev_n", "kind": "baptism", "date": "1871-04-02", "place_id": "pl_x",
+                    "participants": [{"person_id": "I2", "role": "principal"}]}],
+    })
+    set_unnamed_parent(root, "I2", "father", record_id="rec_n")
+    with pytest.raises(ValueError, match="unnamed father of I2 cites it"):
+        remove_record(root, "rec_n")
+    assert _person(root, "I2")["unnamed_parents"]["father"]["record_id"] == "rec_n"
+
+    res = remove_record(root, "rec_n", cascade=True)
+    assert res["cleared_unnamed_parents"] == ["I2"]
+    assert "unnamed_parents" not in _person(root, "I2")

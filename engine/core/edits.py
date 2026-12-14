@@ -1294,7 +1294,8 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
         blockers = []
         res = {"id": record_id, "volume_id": volume_id, "removed_events": [], "detached_events": [],
                "removed_relationships": [], "detached_relationships": [], "removed_links": [],
-               "cleared_name_variants": [], "removed_exceptions": [], "detached_branches": []}
+               "cleared_name_variants": [], "cleared_unnamed_parents": [], "removed_exceptions": [],
+               "detached_branches": []}
 
         events = shards("events/*/*.json")
         relationships = shards("relationships/*.json")
@@ -1326,6 +1327,17 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
                 if hits:
                     res["cleared_name_variants"].append(pid)
                     blockers.append(f"name variant of {pid} cites it")
+                    changes[path] = items
+                # A mark that a parent is not named rests on this record alone, so it goes with it.
+                marks = items[pid].get("unnamed_parents")
+                cited = [r for r, m in marks.items() if _cites(m, record_id)] if isinstance(marks, dict) else []
+                for role in cited:
+                    del marks[role]
+                    blockers.append(f"unnamed {role} of {pid} cites it")
+                if cited:
+                    if not marks:
+                        del items[pid]["unnamed_parents"]
+                    res["cleared_unnamed_parents"].append(pid)
                     changes[path] = items
 
         exc_path = store.exceptions_path()
