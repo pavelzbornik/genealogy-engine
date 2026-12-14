@@ -287,7 +287,8 @@ def test_backfill_baptism_ignores_pairs_that_are_not_birth_and_baptism_days(orig
 
 
 @pytest.mark.parametrize("orig", ["[1857] Februarii 6. / 7.", "[Narození / křest] 6. / 7.", "[Datum] 6. / 7.",
-                                  "[6. / 7. února 1857] Jan", "1857 | 6./7. Febr. | N. 24"])
+                                  "[6. / 7. února 1857] Jan", "1857 | 6./7. Febr. | N. 24",
+                                  "Jänner 6. / 7. | Jan"])
 def test_backfill_baptism_reads_pairs_next_to_a_month_or_a_label(orig):
     date = _baptism({"iso": "1857-02-06", "year": 1857, "month": 2, "day": 6, "precision": "exact",
                      "orig_text": "6. 2. 1857"}, orig)

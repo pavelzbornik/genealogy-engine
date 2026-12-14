@@ -290,7 +290,9 @@ _PAIR_CONTEXT_RE = re.compile(
     r"januar|februar|febr|martii|marz|marec|march|april|aprilis|maj|mai\b|juni|juli|august|septem|octob|oktob|"
     r"novem|decem|dezem|[789x]bris|10bris|leden|ledna|unor|unora|brez|duben|dubna|kveten|kvetna|"
     r"c[z]?er[vw]en|c[z]?er[vw]na|c[z]?er[vw]ence|srpen|srpna|zari|rijen|rijna|listopad|prosin|"
-    r"naroz|krest|krtu|krten|pokrt|datum|nat\.|bapt|geburt|taufe"
+    r"naroz|krest|krtu|krten|pokrt|datum|nat\.|bapt|geburt|taufe|"
+    # Full month names the date parser knows ("Jänner", "avril"); three-letter ones would match "Jan".
+    + r"\b(?:" + "|".join(sorted((m for m in MONTH_NAMES if len(m) > 3), key=len, reverse=True)) + r")"
 )
 _PAIR_NOT_AFTER_RE = re.compile(r"(?:\bc\.|\bn\.|\bno\.?|\bnro\.?|\bcis\.?|\bstr\.|\bfol\.|\d)\s*$")
 
