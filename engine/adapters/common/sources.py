@@ -336,6 +336,58 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         ),
         note="Geneanet: browser only (ToS prohibit scraping; Cloudflare Turnstile triggers per query/page in automated browsers).",
     ),
+    Source(
+        name="insee-deces",
+        hosts=("deces.matchid.io",),
+        request_gap=2.0,
+        image_gap=2.0,
+        note=(
+            "INSEE death file (deaths since 1970) through the matchID search API; open data. "
+            "See the genealogy-core skill's graves-and-notices.md."
+        ),
+    ),
+    Source(
+        name="libramemoria",
+        hosts=("libramemoria.com",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "Libra Memoria's robots.txt disallows AI agents by name (anthropic-ai, Claude-Web, ChatGPT-User) and "
+            "paged listings, so neither scripts, trawl nor an automated browser may read it. Have the user open the "
+            "notice in a normal browser and paste or screenshot it (genealogy-core, graves-and-notices.md). "
+            "Do not work around this (another User-Agent, tool or headers)."
+        ),
+        note="Libra Memoria (French press death notices): user's browser only (robots.txt names AI agents).",
+    ),
+    Source(
+        name="billiongraves",
+        hosts=("billiongraves.com",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "BillionGraves sits behind a Cloudflare check and its API refuses scripts. Read single search or grave "
+            "pages through the trawl MCP server (genealogy-core, trawl.md and graves-and-notices.md), one at a time, "
+            "never in bulk, and do not download its photos. Do not work around this (another User-Agent, tool or headers)."
+        ),
+        block_text=re.compile(
+            rb"Just a moment|Verifying you are human|cf-browser-verification|challenges\.cloudflare\.com",
+            re.I,
+        ),
+        note="BillionGraves: grave photos and transcriptions; trawl single pages only (robots.txt: use=reference, ai-train=no).",
+    ),
+    Source(
+        name="findagrave",
+        hosts=("findagrave.com",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "Find a Grave sits behind a Cloudflare check. Read single search or memorial pages through the trawl MCP "
+            "server (genealogy-core, trawl.md and graves-and-notices.md), one at a time, never in bulk, and do not "
+            "download its photos. Do not work around this (another User-Agent, tool or headers)."
+        ),
+        block_text=re.compile(
+            rb"Just a moment|Verifying you are human|cf-browser-verification|challenges\.cloudflare\.com",
+            re.I,
+        ),
+        note="Find a Grave: memorials and grave photos; trawl single pages only (robots.txt: use=reference, ai-train=no).",
+    ),
 )
 
 SOURCES: Dict[str, Source] = {src.name: src for src in _SOURCE_LIST}
