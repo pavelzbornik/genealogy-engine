@@ -580,6 +580,53 @@ def set_person_living(root, person_id, living, db_path=None):
     return dict({"id": person_id, "living_override": living, "previous": old}, **result)
 
 
+def set_unnamed_parent(root, person_id, role, record_id=None, note=None, public=False, clear=False, db_path=None):
+    """Mark that the records never name a person's father or mother (an illegitimate child never
+    legitimized, a foundling), citing the record that leaves the parent out, or clear the mark.
+
+    Refuses while an accepted parent_child relationship already gives that parent."""
+    if role not in ("father", "mother"):
+        raise ValueError("Role must be father or mother")
+    if not clear and not record_id:
+        raise ValueError("Give the record that leaves the parent out (--record), or --clear")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path = store.person_shard_path(person_id)
+        persons = read_json(path, {})
+        if person_id not in persons:
+            raise ValueError("Unknown person: " + person_id)
+        person = persons[person_id]
+        marks = dict(person.get("unnamed_parents") or {})
+        previous = marks.get(role)
+        if clear:
+            marks.pop(role, None)
+            value = None
+        else:
+            if not any(record_id in read_json(p, {}) for p in
+                       glob.glob(os.path.join(store.data_dir, "records", "*.json"))):
+                raise ValueError("Unknown record: " + record_id)
+            for rel_path in glob.glob(os.path.join(store.data_dir, "relationships", "*.json")):
+                for rel in read_json(rel_path, {}).values():
+                    if (rel.get("kind") == "parent_child" and rel.get("to_person_id") == person_id
+                            and rel.get("role") == role and (rel.get("status") or "accepted") == "accepted"):
+                        raise ValueError(f"{person_id} has a {role} in relationship {rel.get('id')}; "
+                                         f"remove that relationship before marking the {role} as not named")
+            value = {"record_id": record_id}
+            if note:
+                value["note"] = note
+            if public:
+                value["public"] = True
+            marks[role] = value
+        if marks:
+            person["unnamed_parents"] = marks
+        else:
+            person.pop("unnamed_parents", None)
+        if value != previous:
+            write_json_atomic(path, persons)
+        result = _sync_result(root, db_path)
+    return dict({"id": person_id, "role": role, "unnamed_parent": value, "previous": previous}, **result)
+
+
 def correct_person_event(root, person_id, event_id, changes, db_path=None, allow_soft=False, defer_reasoner=False):
     allowed = ("date", "place_id", "status", "conflict_note", "detail")
     if not isinstance(changes, dict) or not changes or set(changes) - set(allowed):

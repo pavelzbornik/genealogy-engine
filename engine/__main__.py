@@ -17,7 +17,8 @@ from .core.edits import (accept_conflict, add_event_evidence, add_event_particip
                          remove_event_participant, remove_name_variant, remove_record, remove_relationship,
                          remove_volume, retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
                          set_participant_age, set_participant_recorded, set_participant_role,
-                         set_person_living, set_person_name, set_person_note, set_person_sex, unlink_person_record,
+                         set_person_living, set_person_name, set_person_note, set_person_sex,
+                         set_unnamed_parent, unlink_person_record,
                          upsert_registry)
 from .core.consistency import export_records
 from .core.merge import merge_person, rename_person
@@ -394,6 +395,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
                        "so birth and death dates decide")
     p_person_living.add_argument("id")
     p_person_living.add_argument("living", choices=("true", "false", "auto"))
+    p_person_unp = person_sub.add_parser(
+        "unnamed-parent", help="Mark a father or mother the records never name (the fan chart shows the line as ended)")
+    p_person_unp.add_argument("id")
+    p_person_unp.add_argument("role", choices=("father", "mother"))
+    p_person_unp.add_argument("--record", help="Record that leaves the parent out, normally the baptism")
+    p_person_unp.add_argument("--note", help="Short explanation")
+    p_person_unp.add_argument("--public", action="store_true",
+                              help="The family agrees to show it for a child born within the last 100 years")
+    p_person_unp.add_argument("--clear", action="store_true", help="Remove the mark")
     p_person_event = person_sub.add_parser("correct-event", help="Change date, place_id, status, conflict_note or detail of one event")
     p_person_event.add_argument("id")
     p_person_event.add_argument("event_id")
@@ -1386,6 +1396,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             elif args.person_cmd == "living":
                 res = set_person_living(root, args.id, {"true": True, "false": False, "auto": None}[args.living],
                                         db_path=db_path)
+            elif args.person_cmd == "unnamed-parent":
+                res = set_unnamed_parent(root, args.id, args.role, record_id=args.record, note=args.note,
+                                         public=args.public, clear=args.clear, db_path=db_path)
             elif args.person_cmd == "merge":
                 res = merge_person(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path,
                                    allow_soft=args.allow_soft)
