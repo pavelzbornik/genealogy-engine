@@ -61,7 +61,7 @@ def build_links(draft, web=()):
     link = {"kind": "mailto", "url": url, "length": len(url)}
     if len(url) > MAILTO_LIMIT:
         link["warning"] = ("The mailto link has %d characters; some mail programs cut links longer than %d. "
-                           "Use --gmail or --outlook, or copy the text from the draft." % (len(url), MAILTO_LIMIT))
+                           "On a computer, use --gmail or --outlook; on a phone, copy the text from the draft." % (len(url), MAILTO_LIMIT))
     links = [link]
     for kind in web:
         base, fixed, subject_key = WEB[kind]

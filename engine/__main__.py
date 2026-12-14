@@ -296,8 +296,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_mailto = research_sub.add_parser("mailto", help="Turn a request draft into links that open a filled-in email")
     p_mailto.add_argument("draft", help="Draft file: To:, Cc:, Subject: lines, a blank line, then the letter")
     p_mailto.add_argument("--request", help="Take the recipient from this request's email channel")
-    p_mailto.add_argument("--gmail", action="store_true", help="Also give a Gmail compose link")
-    p_mailto.add_argument("--outlook", action="store_true", help="Also give an Outlook on the web compose link")
+    p_mailto.add_argument("--gmail", action="store_true",
+                          help="Also give a Gmail compose link (for desktop browsers; on a phone use the mailto: link)")
+    p_mailto.add_argument("--outlook", action="store_true",
+                          help="Also give an Outlook on the web compose link (for desktop browsers)")
 
     p_relationship = sub.add_parser("relationship", help="Retarget or remove a parent_child or couple relationship")
     relationship_sub = p_relationship.add_subparsers(dest="relationship_cmd", required=True)

@@ -38,7 +38,7 @@ python -I -X utf8 -m engine --root ./my-family-tree report handoff
 
 # Plan a request to an archive or office (channel, and the requests whose reply it waits for), then turn its draft into email links
 python -I -X utf8 -m engine --root ./my-family-tree research request set <request_id> work/request.json
-python -I -X utf8 -m engine --root ./my-family-tree research mailto work/requests/<draft>.md --request <request_id> --gmail
+python -I -X utf8 -m engine --root ./my-family-tree research mailto work/requests/<draft>.md --request <request_id>
 
 # Suggest highlights (fun facts) from the direct line, to check in the records and write up for the website
 python -I -X utf8 -m engine --root ./my-family-tree ideas
