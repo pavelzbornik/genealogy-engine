@@ -18,7 +18,40 @@ import re
 import unicodedata
 from collections import deque
 
-SCITANI = (1869, 1880, 1890, 1900, 1910, 1921)
+CENSUS_YEARS_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ontology",
+                                 "census_years.json")
+_CALENDAR: Dict[str, Any] = {}
+
+
+def census_calendar():
+    """Census years per country code (engine/ontology/census_years.json): {country: {years, lost, regions}}."""
+    if not _CALENDAR:
+        with open(CENSUS_YEARS_PATH, encoding="utf-8") as f:
+            _CALENDAR.update(json.load(f)["countries"])
+    return _CALENDAR
+
+
+def census_rule(country, admin_code, departement, year):
+    """(census years, lost years) that apply to a place of `country` in `year`, or None when the country has no
+    calendar. A region entry (by admin_code prefix or departement) replaces the country's years up to its `until`."""
+    entry = census_calendar().get((country or "").upper())
+    if not entry:
+        return None
+    for region in entry.get("regions") or ():
+        if year <= region.get("until", 9999) and (
+                any(str(admin_code or "").startswith(p) for p in region.get("admin_code_prefix") or ())
+                or (departement and departement in (region.get("departement") or ()))):
+            return set(region["years"]), set(region.get("lost") or ())
+    return set(entry["years"]), set(entry.get("lost") or ())
+
+
+def census_candidate_years():
+    """Every census year any calendar knows, for trying each one against the person's place in that year."""
+    cal = census_calendar()
+    return {y for e in cal.values() for part in [e] + list(e.get("regions") or ()) for y in part["years"]}
+
+
+SCITANI = tuple(census_calendar()["CZ"]["years"])
 KLIC_SCITANI = re.compile(r"_scitani_(\d{4})(?:_|$)")
 
 
@@ -76,10 +109,12 @@ class PlaceCatalogue:
         self._folded: Dict[str, Set[str]] = defaultdict(set)
         self._patterns: List[tuple] = []
         self._not_online: Dict[str, Any] = {}
+        self._region: Dict[str, tuple] = {}
         exact: Dict[str, Set[str]] = defaultdict(set)
         for row in rows:
             pid = row["id"]
             self._names[pid] = row.get("name") or pid
+            self._region[pid] = (row.get("country"), row.get("admin_code"), row.get("departement"))
             names = [row.get("name") or pid] + list(row.get("aliases") or [])
             for hist in row.get("historical_names") or []:
                 names.append(hist.get("name") if isinstance(hist, dict) else hist)
@@ -101,9 +136,11 @@ class PlaceCatalogue:
     @classmethod
     def from_db(cls, con):
         rows = []
-        for r in con.execute("SELECT id, name, aliases_json, historical_names_json, extra_json FROM places"):
+        for r in con.execute("SELECT id, name, country, admin_code, aliases_json, historical_names_json, extra_json "
+                             "FROM places"):
             extra = json.loads(r["extra_json"] or "{}")
-            rows.append(dict(id=r["id"], name=r["name"], aliases=json.loads(r["aliases_json"] or "[]"),
+            rows.append(dict(id=r["id"], name=r["name"], country=r["country"], admin_code=r["admin_code"],
+                             departement=extra.get("departement"), aliases=json.loads(r["aliases_json"] or "[]"),
                              historical_names=json.loads(r["historical_names_json"] or "[]"),
                              declension_re=extra.get("declension_re") or extra.get("re"),
                              census_not_online=extra.get("census_not_online")))
@@ -152,6 +189,10 @@ class PlaceCatalogue:
 
     def has(self, pid):
         return pid in self._names
+
+    def census_rule(self, pid, year):
+        """(census years, lost years) for this place in `year` from its country, or None (no calendar)."""
+        return census_rule(*self._region[pid], year) if pid in self._region else None
 
     def not_online(self, pid, year):
         marker = self._not_online.get(pid)
@@ -238,6 +279,9 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
     (place ID, year) to house numbers already read; a missing year in that place lists them in `census_houses_read`.
     """
     census_list = tuple(census_years_override) if census_years_override is not None else SCITANI
+    # a year counts when the person's place that year held a census (census_years.json); with no known place or
+    # no calendar for its country, the workspace list decides
+    candidates = sorted(set(census_list) | census_candidate_years()) if places else census_list
     searches = searches or {}
     houses = houses or {}
 
@@ -273,7 +317,7 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
             if necteno:
                 kroky.append((2, "přečíst na FS: " + ", ".join(necteno) + " (sloučené snapshoty je nemají)"))
         chybi, searched_census, offline, houses_read = [], [], [], []
-        for y in census_list if by else ():
+        for y in candidates if by else ():
             if not (by <= y and (dy or by + 90) >= y) or y in ctene.get(i, {}):
                 continue
             kde, place_text, pid = "", "", None
@@ -306,12 +350,15 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
             if not kde and dy and _obec(p.get("death", ["", ""])[1]) and dy - y <= 10:
                 place_text, pid = place_of(p["death"][1])
                 kde = f"{place_text} (místo úmrtí)"
+            rule = places.census_rule(pid, y) if pid and places else None
+            if (y not in rule[0]) if rule else (y not in census_list):
+                continue                                 # no census in that place's country that year
             hit = next((s for s in searches.get(i, ()) if s.get("year") == y and not s.get("houses")
                         and _same_place(s, pid, place_text)), None)
             if hit:
                 searched_census.append((y, kde or hit.get("place") or "obec neznámá", hit.get("log_id")))
                 continue
-            if pid and places and places.not_online(pid, y):
+            if rule and y in rule[1] or pid and places and places.not_online(pid, y):   # lost name lists too
                 offline.append((y, kde))
                 continue
             chybi.append((y, kde or "obec neznámá"))
