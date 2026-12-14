@@ -1,0 +1,32 @@
+{
+  "_note": "Census years with name lists, per country of the place catalogue (`country`, ISO 3166 code). Coverage takes a person's place for each census year and keeps the year only when that place's country (or region) held a census then. `lost` lists census years whose name lists do not survive; coverage files them under census_not_online. A `regions` entry overrides its country for places whose `admin_code` starts with one of `admin_code_prefix` or whose `departement` is listed, for census years up to `until`. Countries not listed here, and years with no known place, use the workspace's own list.",
+  "countries": {
+    "CZ": {
+      "_note": "Austrian censuses 1869-1910 and the Czechoslovak census of 1921. The 1930 name lists were mostly destroyed.",
+      "years": [1869, 1880, 1890, 1900, 1910, 1921]
+    },
+    "AT": {
+      "_note": "Austrian censuses 1869-1910. Name lists of later Austrian censuses are mostly not kept.",
+      "years": [1869, 1880, 1890, 1900, 1910]
+    },
+    "US": {
+      "_note": "Federal censuses that name every person (1850 on). The 1890 schedules burned in 1921.",
+      "years": [1850, 1860, 1870, 1880, 1890, 1900, 1910, 1920, 1930, 1940, 1950],
+      "lost": [1890]
+    },
+    "FR": {
+      "_note": "Five-year nominative censuses (listes nominatives). 1871 was held in 1872; 1916 and 1941 were not held.",
+      "years": [1836, 1841, 1846, 1851, 1856, 1861, 1866, 1872, 1876, 1881, 1886, 1891, 1896, 1901,
+                1906, 1911, 1921, 1926, 1931, 1936, 1946],
+      "regions": [
+        {
+          "_note": "Savoy belonged to the Kingdom of Sardinia until 1860; its first French census was in 1861.",
+          "admin_code_prefix": ["73", "74"],
+          "departement": ["Savoie", "Haute-Savoie"],
+          "until": 1860,
+          "years": [1838, 1848, 1858]
+        }
+      ]
+    }
+  }
+}
