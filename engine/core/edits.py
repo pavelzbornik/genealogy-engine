@@ -1,4 +1,5 @@
 """Locked edits to canonical registries and existing records."""
+import contextlib
 import datetime
 import glob
 import json
@@ -1028,6 +1029,144 @@ def remove_event_participant(root, event_id, person_id, reason, role=None, db_pa
                             "created by mistake")
         return dict({"id": event_id, "removed": {"person_id": person_id, "role": removed.get("role")},
                      "warnings": warnings}, **done, **_sync_result(root, db_path, reasoner=not defer_reasoner))
+
+
+# Event fields two records of one event must agree on; any other field the kept event lacks is filled in.
+_MERGE_MUST_AGREE = ("kind", "date", "place_id", "address_id", "status")
+# Participant fields that must agree; another differing field keeps the kept event's value with a warning.
+_MERGE_PART_MUST_AGREE = ("age_text", "age")
+
+
+def merge_events(root, keep_id, drop_id, reason, dry_run=False, db_path=None, allow_soft=False,
+                 defer_reasoner=False):
+    """Fold `drop_id` into `keep_id` when two records describe one event (two reports of one wedding). The kept
+    event gains the other's citations, its participants and any field it lacks; `drop_id` is deleted and the
+    exceptions that named it name `keep_id`. Events that disagree on kind, date, place, address, status or a
+    participant's age are refused. `reason` goes to the research log."""
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("--reason is required: say why the two events are one")
+    if keep_id == drop_id:
+        raise ValueError(f"Cannot merge event {keep_id} into itself")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        keep_path, keep_events, keep = _find_event(store, keep_id)
+        drop_path, drop_events, drop = _find_event(store, drop_id)
+        if keep_path == drop_path:
+            drop_events = keep_events
+            drop = keep_events[drop_id]
+        for field in _MERGE_MUST_AGREE:
+            a, b = keep.get(field), drop.get(field)
+            if field == "date":
+                a, b = _date_meaning(a), _date_meaning(b)
+            if a and b and a != b:
+                raise ValueError(f"Events {keep_id} and {drop_id} differ in {field} ({a!r} vs {b!r}); correct one "
+                                 "with `person correct-event` first if they are the same event")
+        merged = json.loads(json.dumps(keep))
+        warnings = []
+        for field, value in drop.items():
+            if field in ("id", "participants", "evidence"):
+                continue
+            if field == "date":
+                if not _date_meaning(merged.get("date")) and _date_meaning(value):
+                    merged["date"] = value
+                continue
+            if merged.get(field) in (None, "", [], {}):
+                if value not in (None, "", [], {}):
+                    merged[field] = value
+            elif value not in (None, "", [], {}) and value != merged[field]:
+                warnings.append(f"{field}: kept {merged[field]!r}, dropped {value!r} from {drop_id}")
+
+        evidence = list(merged.get("evidence") or [])
+        cited = {e.get("record_id") for e in evidence if isinstance(e, dict)}
+        for e in drop.get("evidence") or []:
+            if isinstance(e, dict) and e.get("record_id") not in cited:
+                evidence.append(e)
+                cited.add(e.get("record_id"))
+        merged["evidence"] = evidence
+
+        kind = load_ontology(store.load_project().get("adapters") or ("cz", "fr")).event_kinds.get(merged.get("kind"), {})
+        parts = merged.setdefault("participants", [])
+        added = []
+        for p in drop.get("participants") or []:
+            same = next((q for q in parts if q.get("person_id") == p.get("person_id")
+                         and q.get("role") == p.get("role")), None)
+            who = f"{p.get('person_id')} ({p.get('role')})"
+            if same is None:
+                bounds = (kind.get("role_cardinality") or {}).get(p.get("role"))
+                if bounds and sum(q.get("role") == p.get("role") for q in parts) >= bounds[1]:
+                    holders = ", ".join(q.get("person_id", "?") for q in parts if q.get("role") == p.get("role"))
+                    raise ValueError(f"Event {keep_id} already has {bounds[1]} {p.get('role')} ({holders}) and "
+                                     f"{drop_id} names {p.get('person_id')}; merge the people or fix the role first")
+                parts.append(dict(p))
+                added.append({"person_id": p.get("person_id"), "role": p.get("role")})
+                continue
+            for field, value in p.items():
+                if value in (None, "", [], {}):
+                    continue
+                if same.get(field) in (None, "", [], {}):
+                    same[field] = value
+                elif same[field] != value:
+                    if field in _MERGE_PART_MUST_AGREE:
+                        raise ValueError(f"{who} has {field} {same[field]!r} on {keep_id} but {value!r} on "
+                                         f"{drop_id}; fix it with `person set-age` first")
+                    warnings.append(f"{who} {field}: kept {same[field]!r}, dropped {value!r} from {drop_id}")
+
+        result = {"id": keep_id, "merged": drop_id, "added_participants": added, "warnings": warnings}
+        new_keep = dict(keep_events, **{keep_id: merged})
+        new_drop = new_keep if keep_path == drop_path else dict(drop_events)
+        del new_drop[drop_id]
+        changes = {keep_path: new_keep, drop_path: new_drop}
+        exc_path = store.exceptions_path()
+        exc_existed = os.path.isfile(exc_path)
+        stored = read_json(exc_path, [])
+        exc_items = json.loads(json.dumps(list(stored.values()) if isinstance(stored, dict) else list(stored)))
+        repointed = []
+        for ex in exc_items:
+            ids = ex.get("entity_ids") if isinstance(ex, dict) else None
+            if ids and drop_id in ids:
+                ex["entity_ids"] = list(dict.fromkeys(keep_id if i == drop_id else i for i in ids))
+                repointed.append(ex.get("id"))
+        if repointed:
+            changes[exc_path] = exc_items
+        if not defer_reasoner:
+            check_changes(root, changes, db_path=db_path, allow_soft=allow_soft)
+        if dry_run:
+            return dict(result, dry_run=True, event=merged, repointed_exceptions=repointed)
+
+        record_ids = [e["record_id"] for e in evidence if isinstance(e, dict) and e.get("record_id")]
+        people = sorted({p.get("person_id") for p in parts if p.get("person_id")})
+        now = datetime.datetime.now(datetime.timezone.utc)
+        text = (f"Merged event {drop_id} into {keep_id}: {json.dumps(drop, ensure_ascii=False, sort_keys=True)}. "
+                f"{reason}" + (" Kept on conflict: " + "; ".join(warnings) + "." if warnings else ""))
+        row = {"id": f"log_{now.strftime('%Y%m%dT%H%M%S%f')}", "date": datetime.date.today().isoformat(),
+               "kind": "event_merge", "persons": [{"id": p, "role": "mentioned", "how": "id"} for p in people],
+               "outcome": "unspecified", "volume_id": "", "record_ids": record_ids, "text": text}
+        originals = {keep_path: keep_events, drop_path: drop_events, exc_path: stored}
+        try:
+            _write_changes(store, changes)
+            append_jsonl(store.log_month_path(row["date"][:7]), row)
+        except BaseException:
+            # Put every file back as it was, so a failed merge loses neither event.
+            for path in changes:
+                if path == exc_path and not exc_existed:
+                    with contextlib.suppress(OSError):
+                        os.remove(path)
+                else:
+                    write_json_atomic(path, originals[path])
+            raise
+        result["warnings"] = warnings + _missing_role_warnings(merged, keep_id, kind)
+        return dict(result, repointed_exceptions=repointed, log_id=row["id"],
+                    **_sync_result(root, db_path, reasoner=not defer_reasoner))
+
+
+def _date_meaning(date):
+    """What a date says, apart from how a record spelled it; None when it names no time at all."""
+    if not isinstance(date, dict):
+        return date or None
+    if not date.get("iso") and not date.get("year"):
+        return None
+    return (date.get("iso"), date.get("year"), date.get("precision"), date.get("year_end"))
 
 
 def _find_relationship(store, rel_id):
