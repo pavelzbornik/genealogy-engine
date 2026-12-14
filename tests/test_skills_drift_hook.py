@@ -141,12 +141,14 @@ def test_broken_project_json_does_not_crash_the_drift_check(tmp_path):
 
 def test_other_submodule_bump_only_warns(tmp_path):
     root = _init_ws(tmp_path)
-    (root / ".agents" / "skills" / "genealogy-web" / "SKILL.md").unlink()
+    _git(root, "rm", "-q", ".agents/skills/genealogy-web/SKILL.md")
+    _git(root, "commit", "-q", "-m", "drop a skill file")
     sha = _git(root, "rev-parse", "HEAD").stdout.strip()
     _git(root, "update-index", "--add", "--cacheinfo", f"160000,{sha},vendor/other")
     res = check_staged(str(root), engine_path="vendor/engine")
     assert res["ok"] is True
     assert any("SKILLS DRIFT" in w for w in res["warnings"])
+    assert check_staged(str(root), engine_path="vendor/other")["ok"] is False
 
 
 def test_hook_check_cli_prints_warnings(tmp_path):
