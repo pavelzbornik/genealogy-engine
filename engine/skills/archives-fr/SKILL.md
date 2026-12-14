@@ -146,6 +146,8 @@ For AD69 *registres matricules* (série 1RP):
 The ids above were read on 7 December 2026. If one returns 404, open the 1RP series from the portal's search page in a browser and read the new id from its address.
 
 ## 5. Drafting *Mairie* Civil Registry Requests
+For a death after 1970, find the act number in the INSEE death file first, and look for a press notice and a grave (`genealogy-core/graves-and-notices.md`).
+
 Generate a polite French request letter/email with automatic legal basis and Republican date conversion (always confirm with the user before sending!):
 ```bash
 python -I -X utf8 -m engine fr mairie --commune "Lyon" --departement "Rhone (69)" --kind birth --name "Jean Dupont" --date "14 Nivose An VII"

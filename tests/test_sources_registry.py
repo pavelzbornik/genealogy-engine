@@ -30,6 +30,7 @@ FROZEN_LIMITS = {
     "caids.geneabank.org": (10.0, 10.0),
     "memoiredeshommes.defense.gouv.fr": (3.0, 3.0),
     "familysearch.org": (4.0, 4.0),
+    "deces.matchid.io": (2.0, 2.0),
 }
 
 FROZEN_BROWSER_LIMITS = {
@@ -53,6 +54,9 @@ FROZEN_BANNED_PATTERNS = {
     "archiviodistatotorino.cultura.gov.it": r"(?!/fondi)",
     "archives.ain.fr": r"(?!)",
     "archives.haute-garonne.fr": r"(?!)",
+    "libramemoria.com": r"(?!)",
+    "billiongraves.com": r"(?!)",
+    "findagrave.com": r"(?!)",
 }
 
 FROZEN_BAN_TEXT_PATTERNS = {
@@ -61,6 +65,8 @@ FROZEN_BAN_TEXT_PATTERNS = {
     "geneanet.org": (rb"Just a moment|Verifying you are human|cf-browser-verification|challenges\.cloudflare\.com", re.I),
     "archives.ain.fr": (rb"Making sure you're not a bot!", re.I),
     "archives.haute-garonne.fr": (rb"Making sure you're not a bot!", re.I),
+    "billiongraves.com": (rb"Just a moment|Verifying you are human|cf-browser-verification|challenges\.cloudflare\.com", re.I),
+    "findagrave.com": (rb"Just a moment|Verifying you are human|cf-browser-verification|challenges\.cloudflare\.com", re.I),
 }
 
 
@@ -116,6 +122,18 @@ def test_source_for():
     ad31 = sources.source_for("ad31")
     assert ad31 is not None and ad31.name == "ad31"
     assert sources.source_for("https://archives.haute-garonne.fr/ark:/44805/abc") == ad31
+    insee = sources.source_for("insee-deces")
+    assert insee is not None and insee.name == "insee-deces"
+    assert sources.source_for("https://deces.matchid.io/deces/api/v1/search?q=Jean+Muster") == insee
+    lm = sources.source_for("libramemoria")
+    assert lm is not None and lm.name == "libramemoria"
+    assert sources.source_for("https://www.libramemoria.com/avis/nom-muster") == lm
+    bg = sources.source_for("billiongraves")
+    assert bg is not None and bg.name == "billiongraves"
+    assert sources.source_for("https://billiongraves.com/grave/Jean-Muster/1") == bg
+    fg = sources.source_for("findagrave")
+    assert fg is not None and fg.name == "findagrave"
+    assert sources.source_for("https://www.findagrave.com/memorial/1/jean-muster") == fg
     assert sources.source_for("unknown-archive.example.org") is None
     assert sources.source_for("") is None
 
