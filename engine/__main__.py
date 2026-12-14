@@ -13,8 +13,9 @@ from .core.coverage import (PlaceCatalogue, build_coverage, diff_coverage, filte
                             format_coverage_markdown)
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
-                         correct_person_event, import_recorded, link_person_record, remove_event_evidence,
-                         remove_event_participant, remove_name_variant, remove_record, remove_relationship,
+                         correct_person_event, import_recorded, link_person_record, merge_events,
+                         remove_event_evidence, remove_event_participant, remove_name_variant, remove_record,
+                         remove_relationship,
                          remove_volume, retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
                          set_participant_age, set_participant_recorded, set_participant_role,
                          set_person_living, set_person_name, set_person_note, set_person_sex,
@@ -219,8 +220,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             "  ]}\n"
             "Other ops: person correct-event, person add-evidence, person remove-evidence,\n"
             "person add-participant, person set-age, person set-role, person remove-participant,\n"
-            "person unlink-record, person set-name, person note, person sex, relationship retarget,\n"
-            "relationship remove, registry upsert."
+            "person merge-events, person unlink-record, person set-name, person note, person sex,\n"
+            "relationship retarget, relationship remove, registry upsert."
         ),
     )
     p_batch.add_argument("manifest", help="Path to the manifest JSON (see engine/core/batch.py)")
@@ -481,6 +482,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_rm_part.add_argument("--reason", help="Why the person does not belong to the event; required")
     p_person_rm_part.add_argument("--role", help="The participant's role, when the person takes part twice")
     p_person_rm_part.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
+    p_person_merge_ev = person_sub.add_parser(
+        "merge-events", help="Fold an event recorded twice into one (citations and participants of both)")
+    p_person_merge_ev.add_argument("keep_event_id", help="The event that stays")
+    p_person_merge_ev.add_argument("drop_event_id", help="The event folded in and deleted")
+    p_person_merge_ev.add_argument("--reason", help="Why the two events are one; required")
+    p_person_merge_ev.add_argument("--dry-run", action="store_true", help="Show the merged event without writing")
+    p_person_merge_ev.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_person_rm_ev = person_sub.add_parser("remove-evidence", help="Drop one record's citation from an existing event")
     p_person_rm_ev.add_argument("id")
     p_person_rm_ev.add_argument("event_id")
@@ -1467,6 +1475,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             elif args.person_cmd == "remove-participant":
                 res = remove_event_participant(root, args.event_id, args.id, args.reason, role=args.role,
                                                db_path=db_path, allow_soft=args.allow_soft)
+            elif args.person_cmd == "merge-events":
+                res = merge_events(root, args.keep_event_id, args.drop_event_id, args.reason, dry_run=args.dry_run,
+                                   db_path=db_path, allow_soft=args.allow_soft)
             elif args.person_cmd == "remove-evidence":
                 res = remove_event_evidence(root, args.id, args.event_id, args.record_id, db_path=db_path,
                                             allow_soft=args.allow_soft)
