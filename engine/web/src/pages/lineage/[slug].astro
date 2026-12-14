@@ -38,8 +38,8 @@ const oldMapsHeading = t.locale === 'cs' ? 'Dobové mapy' : t.locale === 'fr' ? 
   {l.desc && <p class="lead">{l.desc}</p>}
   {l.story && <p><a class="btn" href={l.story}>{t.lineages.readStoryPrefix} {l.name} →</a></p>}
   {thematic.length > 0 && (
-    <>
-      <h3 id="stories">{t.lineages.moreStoriesHeading}</h3>
+    <section class="line-block">
+      <h2 id="stories">{t.lineages.moreStoriesHeading}</h2>
       <ul class="line-stories">
         {thematic.map((s) => (
           <li>
@@ -48,7 +48,7 @@ const oldMapsHeading = t.locale === 'cs' ? 'Dobové mapy' : t.locale === 'fr' ? 
           </li>
         ))}
       </ul>
-    </>
+    </section>
   )}
 
   {rootP && (

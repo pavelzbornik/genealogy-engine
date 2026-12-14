@@ -39,7 +39,7 @@ Mock approved, see "Intended UI".
 
 ### Lineage page (`pages/lineage/[slug].astro`)
 
-After the "Read story of <name> →" button, when the lineage has thematic stories: an `h3` "More stories of this lineage" with `id="stories"`, then a plain list. Each row is the story title as a serif link and its lead as a small muted line under it, rows split by a thin rule. The list shows even when the lineage has no main story. Branch stories are not listed here: they stay on their branch pages.
+After the "Read story of <name> →" button, when the lineage has thematic stories: a `line-block` section with an `h2` "More stories of this lineage" (`id="stories"`), styled like the page's other section headings, then a plain list. Each row is the story title as a serif link and its lead as a small muted line under it, rows split by a thin rule. The list shows even when the lineage has no main story. Branch stories are not listed here: they stay on their branch pages.
 
 ### Stories index (`pages/stories/index.astro`)
 
