@@ -1,17 +1,20 @@
 ---
 import Base from '../../layouts/Base.astro';
 import { getProjectConfig } from '../../lib/db.ts';
-import { MAIN_STORY_PATHS, getLineagesAndBranches, getMainStory, listAllDocuments, listStories } from '../../lib/views.ts';
+import { getLineageStoryGroups, getLineagesAndBranches, getMainStory, listAllDocuments } from '../../lib/views.ts';
 import { getDictionary } from '../../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
 const mainStory = getMainStory();
-const stories = listStories();
 const lineages = getLineagesAndBranches();
 const docs = listAllDocuments();
-const otherStories = stories.filter((s) => !MAIN_STORY_PATHS.includes(s.path));
-const lineBySlug = new Map(lineages.map((l) => [l.slug, l]));
+const { groups, other, mainStoryLineage } = getLineageStoryGroups();
+// The site's main story is this page, so its lineage group shows no card for it.
+const storyGroups = groups
+  .map((g) => ({ ...g, main: g.lineage.slug === mainStoryLineage ? null : g.main, mainAbove: g.lineage.slug === mainStoryLineage }))
+  .filter((g) => g.main || g.thematic.length || g.branch.length);
+const hasGroupedStories = storyGroups.length > 0 || other.length > 0;
 ---
 <Base title={mainStory?.title || t.stories.title}>
   {mainStory ? (
@@ -48,20 +51,61 @@ const lineBySlug = new Map(lineages.map((l) => [l.slug, l]));
     </section>
   )}
 
-  {otherStories.length > 0 && (
+  {hasGroupedStories && (
     <section style="margin-top:2.5rem">
-      <h2>{t.stories.moreStoriesHeading} ({otherStories.length})</h2>
-      <div class="grid2">
-        {otherStories.map((s) => {
-          const line = lineBySlug.get(s.slug.split('/')[0]);
-          return (
-            <a class={`card card-link${line ? ' line-card' : ''}`} style={line ? `--c:${line.color}` : undefined} href={s.url}>
-              <h3>{s.title}</h3>
-              {s.lead && <p class="small muted" style="margin:0">{s.lead}</p>}
-            </a>
-          );
-        })}
-      </div>
+      <h2>{t.stories.byLineageHeading}</h2>
+      {storyGroups.map((g) => (
+        <section class="story-group">
+          <h3><span class="dot" style={`background:${g.lineage.color}`}></span><a href={g.lineage.url}>{g.lineage.name}</a></h3>
+          {g.mainAbove && <p class="small muted above">{t.stories.mainStoryAbove}</p>}
+          <div class="grid2">
+            {g.main && (
+              <a class="card card-link line-card" style={`--c:${g.lineage.color}`} href={g.main.url}>
+                <span class="story-kind">{t.stories.lineageStoryLabel}</span>
+                <h4>{g.main.title}</h4>
+                {g.main.lead && <p class="small muted" style="margin:0">{g.main.lead}</p>}
+              </a>
+            )}
+            {g.thematic.map((s) => (
+              <a class="card card-link line-card" style={`--c:${g.lineage.color}`} href={s.url}>
+                <h4>{s.title}</h4>
+                {s.lead && <p class="small muted" style="margin:0">{s.lead}</p>}
+              </a>
+            ))}
+            {g.branch.map((s) => (
+              <a class="card card-link line-card" style={`--c:${g.lineage.color}`} href={s.url}>
+                <span class="story-kind">{t.stories.branchLabelPrefix} {s.branchName}</span>
+                <h4>{s.title}</h4>
+                {s.lead && <p class="small muted" style="margin:0">{s.lead}</p>}
+              </a>
+            ))}
+          </div>
+        </section>
+      ))}
+      {other.length > 0 && (
+        <section class="story-group">
+          <h3>{t.stories.otherStoriesHeading}</h3>
+          <div class="grid2">
+            {other.map((s) => (
+              <a class="card card-link" href={s.url}>
+                <h4>{s.title}</h4>
+                {s.lead && <p class="small muted" style="margin:0">{s.lead}</p>}
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
     </section>
   )}
 </Base>
+
+<style>
+  .story-group > h3 { display: flex; align-items: center; gap: 0.45rem; margin: 1.6rem 0 0.6rem; }
+  .story-group > h3 a { color: inherit; text-decoration: none; }
+  .story-group > h3 a:hover { color: var(--accent); }
+  .story-group .dot { width: 0.7rem; height: 0.7rem; border-radius: 50%; display: inline-block; }
+  .story-group .above { margin: -0.3rem 0 0.6rem; }
+  /* Story titles sit one level below their lineage heading but look like the site's card titles. */
+  .story-group .card h4 { font: 400 1.15rem/1.2 var(--serif); color: #3b2e22; margin: 0 0 0.5rem; padding-right: 1.4rem; }
+  .story-kind { display: inline-block; font-size: 0.75rem; color: var(--muted); margin-bottom: 0.25rem; }
+</style>

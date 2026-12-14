@@ -430,6 +430,97 @@ export function listStories(dbPath?: string) {
   }, dbPath);
 }
 
+export type StoryItem = ReturnType<typeof listStories>[number];
+
+// The story a lineages[].story or branch extra.stories URL points to, resolved like getStoryBySlug
+// (and the audit's _resolve_story_link): the bare stories route is the main story.
+function storyForUrl(url: unknown, route: string, byPath: Map<string, StoryItem>): StoryItem | null {
+  const u = String(url ?? '').trim().split('#')[0].split('?')[0];
+  const bare = (x: string) => x.replace(/\/+$/, '');
+  if ([route, '/stories/', '/pribehy/'].some((r) => bare(r) === bare(u))) {
+    for (const p of MAIN_STORY_PATHS) if (byPath.has(p)) return byPath.get(p)!;
+    return null;
+  }
+  if (!u.startsWith(route)) return null;
+  const slug = u.slice(route.length).replace(/^\/+|\/+$/g, '');
+  if (!slug) return null;
+  for (const c of [`data/pribehy/${slug}.md`, `data/stories/${slug}.md`, `data/${slug}.md`]) {
+    if (byPath.has(c)) return byPath.get(c)!;
+  }
+  return null;
+}
+
+/**
+ * Stories grouped by lineage, derived from the story folders: a lineage's main story (lineages[].story),
+ * its thematic stories (data/stories/<lineage>/<topic>.md that no branch claims, or a flat story named after
+ * the lineage that it does not link) and its branch stories. Every story lands in one place; the rest is `other`.
+ */
+export function getLineageStoryGroups(dbPath?: string) {
+  const cfg = getProjectConfig(dbPath);
+  const route = getRoutes(cfg.locale).stories;
+  const linePrefix = cfg.url_policy.line_prefix;
+  const stories = listStories(dbPath);
+  const byPath = new Map(stories.map((s) => [s.path, s]));
+  const lineages = (cfg.lineages ?? []).filter((l) => l && l.slug);
+  const lineageSlugs = new Set(lineages.map((l) => String(l.slug)));
+  const byTitle = (a: StoryItem, b: StoryItem) => a.title.localeCompare(b.title, cfg.locale || 'en');
+
+  // Branch stories: the branch's own story (<lineage>/<branch>) and the stories a branch lists in extra.stories.
+  const branchOf = new Map<string, string>();
+  withDb((db) => {
+    const rows = db.prepare('SELECT line_slug, slug, name, extra_json FROM branches ORDER BY line_slug, slug').all() as Array<Record<string, any>>;
+    for (const b of rows) {
+      const bslug = String(b.slug || '');
+      const key = bslug.includes('/') ? bslug : `${b.line_slug}/${bslug}`;
+      const name = String(b.name || bslug);
+      for (const pre of ['data/stories/', 'data/pribehy/']) {
+        const p = `${pre}${key}.md`;
+        if (byPath.has(p) && !branchOf.has(p)) branchOf.set(p, name);
+      }
+      const linked = parseJson<Record<string, any>>(b.extra_json, {}).stories;
+      for (const url of Array.isArray(linked) ? linked : []) {
+        const st = storyForUrl(url, route, byPath);
+        if (st && !branchOf.has(st.path)) branchOf.set(st.path, name);
+      }
+    }
+  }, dbPath);
+
+  const placed = new Set<string>();
+  const mainPath = MAIN_STORY_PATHS.find((p) => byPath.has(p)) ?? null;
+  let mainStoryLineage: string | null = null;
+  const groups = lineages.map((l) => {
+    const slug = String(l.slug);
+    let main = l.story ? storyForUrl(l.story, route, byPath) : null;
+    if (main && placed.has(main.path)) main = null;
+    if (main) {
+      placed.add(main.path);
+      if (main.path === mainPath && mainStoryLineage === null) mainStoryLineage = slug;
+    }
+    return {
+      lineage: { slug, name: String(l.name || slug), color: l.color || '#8a5a2b', url: `${linePrefix}${slug}/` },
+      main,
+      thematic: [] as StoryItem[],
+      branch: [] as Array<StoryItem & { branchName: string }>,
+    };
+  });
+  const groupBySlug = new Map(groups.map((g) => [g.lineage.slug, g]));
+  const other: StoryItem[] = [];
+  for (const s of stories) {
+    if (placed.has(s.path) || s.path === mainPath) continue;
+    const first = s.slug.split('/')[0];
+    const g = lineageSlugs.has(first) ? groupBySlug.get(first) : undefined;
+    if (!g) other.push(s);
+    else if (branchOf.has(s.path)) g.branch.push({ ...s, branchName: branchOf.get(s.path)! });
+    else g.thematic.push(s);
+  }
+  for (const g of groups) {
+    g.thematic.sort(byTitle);
+    g.branch.sort(byTitle);
+  }
+  other.sort(byTitle);
+  return { groups, other, mainStoryLineage };
+}
+
 export function getMainStory(dbPath?: string) {
   return withDb((db) => {
     for (const p of MAIN_STORY_PATHS) {

@@ -2,7 +2,7 @@
 import Base from '../layouts/Base.astro';
 import FamilyMap from '../components/FamilyMap.astro';
 import { getProjectConfig, getStats } from '../lib/db.ts';
-import { getGenerationCoverage, getLineagesAndBranches, getMainStory, getMapData, getStructuredNews, listStories } from '../lib/views.ts';
+import { getGenerationCoverage, getLineageStoryGroups, getLineagesAndBranches, getMainStory, getMapData, getStructuredNews, listStories } from '../lib/views.ts';
 import { renderFanChartSvg } from '../lib/fanChart.ts';
 import { generationLabel, getDictionary, getRoutes, tpl } from '../i18n/index.ts';
 
@@ -13,6 +13,7 @@ const stats = getStats();
 const lineages = getLineagesAndBranches();
 const storiesAll = listStories();
 const storyBySlug = new Map(storiesAll.map((s) => [s.slug, s]));
+const thematicByLine = new Map(getLineageStoryGroups().groups.map((g) => [g.lineage.slug, g.thematic]));
 const coverage = getGenerationCoverage().filter((r) => r.gen >= 2 && r.gen <= 7);
 const mapData = getMapData();
 const newsSummary = getStructuredNews();
@@ -33,6 +34,7 @@ const lineageStories = lineages
       href: l.story!,
       title: st?.title || `${t.home.storyOfLinePrefix} ${l.name}`,
       lead: st?.lead || l.desc || '',
+      thematic: thematicByLine.get(l.slug) ?? [],
     };
   });
 
@@ -76,10 +78,19 @@ const explore = [
       <h2>{t.home.storiesHeading}</h2>
       <div class="grid2">
         {lineageStories.map((s) => (
-          <a class="card line-card card-link" style={`--c:${s.line.color}`} href={s.href}>
-            <h3>{s.title}</h3>
+          <div class="card line-card card-link story-card" style={`--c:${s.line.color}`}>
+            <h3><a href={s.href}>{s.title}</a></h3>
             {s.lead && <p class="small muted" style="margin:0">{s.lead}</p>}
-          </a>
+            {s.thematic.length > 0 && (
+              <p class="more">
+                {t.home.alsoLabel}{' '}
+                {s.thematic.slice(0, 2).map((st, i) => (
+                  <>{i > 0 && ' · '}<a href={st.url}>{st.title}</a></>
+                ))}
+                {s.thematic.length > 2 && <> · <a href={`${s.line.url}#stories`}>{tpl(t.home.moreCount, { count: s.thematic.length - 2 })}</a></>}
+              </p>
+            )}
+          </div>
         ))}
       </div>
     </section>
@@ -168,3 +179,11 @@ const explore = [
     </p>
   </section>
 </Base>
+
+<style>
+  /* The title link stretches over the card, so the whole card still opens the story; the thematic links sit above it, and the rest of their line lets clicks through. */
+  .story-card h3 a { color: inherit; text-decoration: none; }
+  .story-card h3 a::before { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+  .story-card .more { position: relative; margin: 0.7rem 0 0; padding-top: 0.6rem; border-top: 1px dashed var(--line); font-size: 0.88rem; color: var(--muted); pointer-events: none; }
+  .story-card .more a { position: relative; z-index: 1; pointer-events: auto; }
+</style>

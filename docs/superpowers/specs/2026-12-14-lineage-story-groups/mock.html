@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Lineage story groups mock</title>
+<style>
+:root {
+  --bg: #fbf8f2; --paper: #ffffff; --ink: #2b2620; --muted: #6e6153; --line: #e4ddd1;
+  --accent: #8a5a2b; --accent-soft: #f3e6d4; --radius: 10px;
+  --serif: Georgia, 'Times New Roman', serif;
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); }
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+a:hover { color: #5f3b17; }
+h1, h2, h3 { font-family: var(--serif); font-weight: 400; line-height: 1.2; color: #3b2e22; }
+h1 { font-size: clamp(1.9rem, 4vw, 2.6rem); margin: 0.2em 0 0.3em; }
+h2 { font-size: 1.5rem; margin: 2rem 0 0.8rem; padding-bottom: 0.3rem; border-bottom: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 1.4rem 0 0.5rem; }
+.site-header { display: flex; align-items: center; gap: 1.5rem; padding: 0.8rem 1.25rem; background: #3b2e22; border-top: 4px solid #e0952f; }
+.site-header .brand { color: #fbf3e6; font: 1.25rem var(--serif); text-decoration: none; }
+.site-header nav a { color: #e8dccb; text-decoration: none; font-size: 0.95rem; margin-right: 0.9rem; }
+main { max-width: 1040px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+.lead { font-size: 1.1rem; color: var(--muted); max-width: 46rem; }
+.muted { color: var(--muted); } .small { font-size: 0.88rem; }
+.crumbs { font-size: 0.85rem; color: var(--muted); margin-bottom: 0.4rem; } .crumbs a { color: var(--muted); }
+.btn { display: inline-block; background: #3b2e22; color: #fbf3e6; text-decoration: none; padding: 0.5rem 1rem; border-radius: 8px; font-weight: 600; margin-top: 0.5rem; font-size: 0.95rem; }
+.chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.4rem 0 1rem; }
+.chip { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.82rem; padding: 0.15rem 0.6rem; border-radius: 999px; background: var(--accent-soft); color: #5a4632; text-decoration: none; }
+.chip .dot, .dot { width: 0.7rem; height: 0.7rem; border-radius: 50%; display: inline-block; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+.card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.1rem; }
+.card.line-card { border-top: 6px solid var(--c, var(--accent)); }
+.card h3 { margin-top: 0; }
+.card-link { display: flex; flex-direction: column; text-decoration: none; color: inherit; position: relative; transition: box-shadow 0.15s, transform 0.15s, border-color 0.15s; }
+.card-link:hover { color: inherit; border-color: #cdbfa8; box-shadow: 0 6px 18px rgba(59, 46, 34, 0.13); transform: translateY(-2px); }
+.card-link::after { content: '→'; position: absolute; top: 0.7rem; right: 0.9rem; font-size: 1.15rem; color: var(--accent); opacity: 0.55; }
+.card-link h3 { padding-right: 1.4rem; }
+.line-card.card-link:hover { border-top-color: var(--c, var(--accent)); }
+
+/* NEW: home story card with secondary links. The card stays one click target via a stretched
+   title link; the thematic links sit above it. */
+.story-card { position: relative; }
+.story-card h3 a { color: inherit; text-decoration: none; }
+.story-card h3 a::before { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.story-card .more { position: relative; margin: 0.7rem 0 0; padding-top: 0.6rem; border-top: 1px dashed var(--line); font-size: 0.88rem; color: var(--muted); }
+.story-card .more a { position: relative; z-index: 1; }
+
+/* NEW: thematic stories on the lineage page */
+.line-stories { list-style: none; margin: 0.4rem 0 1.2rem; padding: 0; max-width: 46rem; }
+.line-stories li { padding: 0.45rem 0; border-bottom: 1px solid var(--line); }
+.line-stories li:last-child { border-bottom: 0; }
+.line-stories a { font-family: var(--serif); font-size: 1.05rem; }
+.line-stories p { margin: 0.1rem 0 0; }
+
+/* NEW: grouped stories index */
+.story-group > h3 { display: flex; align-items: center; gap: 0.45rem; margin: 1.6rem 0 0.6rem; }
+.story-group > h3 a { color: inherit; text-decoration: none; }
+.story-group > h3 a:hover { color: var(--accent); }
+.story-kind { display: inline-block; font-size: 0.75rem; color: var(--muted); margin-bottom: 0.25rem; }
+
+/* mock frame */
+.frame { border: 1px solid #d8cfbf; border-radius: 12px; overflow: hidden; margin: 0 auto 2.5rem; max-width: 1080px; background: var(--bg); }
+.frame-label { font: 600 0.8rem var(--sans); letter-spacing: 0.02em; color: #fff; background: #6e6153; padding: 0.35rem 0.8rem; }
+body.mockpage { padding: 1.5rem 1rem; background: #ece6db; }
+</style>
+</head>
+<body class="mockpage">
+
+<!-- 1. HOME -->
+<div class="frame">
+  <div class="frame-label">Home page: lineage story cards</div>
+  <header class="site-header"><a class="brand" href="#">Harlow Family</a><nav><a>Home</a><a>News</a><a>Stories</a><a>Lineages</a></nav></header>
+  <main>
+    <h2>Family Stories</h2>
+    <div class="grid2">
+      <div class="card line-card card-link story-card" style="--c:#8a5a2b">
+        <h3><a href="#">The Harlows of Kettleby Mill</a></h3>
+        <p class="small muted" style="margin:0">Five generations of millers on the river Wend, from the first lease in 1712.</p>
+        <p class="more">Also: <a href="#">The mill flood of 1872</a> · <a href="#">Letters from the emigrants</a></p>
+      </div>
+      <div class="card line-card card-link story-card" style="--c:#3e6488">
+        <h3><a href="#">The Penrose schoolmasters</a></h3>
+        <p class="small muted" style="margin:0">A family that taught three villages to read.</p>
+        <p class="more">Also: <a href="#">The schoolhouse at Brindle Cross</a></p>
+      </div>
+      <div class="card line-card card-link story-card" style="--c:#3f7d4a">
+        <h3><a href="#">The Ashdown weavers</a></h3>
+        <p class="small muted" style="margin:0">Looms, a lost lawsuit and a move to town.</p>
+        <p class="more">Also: <a href="#">The 1840 lawsuit</a> · <a href="#">Ashdown Lane</a> · <a href="#">2 more</a></p>
+      </div>
+      <div class="card line-card card-link story-card" style="--c:#b07a1e">
+        <h3><a href="#">The Whitcombe line</a></h3>
+        <p class="small muted" style="margin:0">Carters and innkeepers on the old coach road.</p>
+      </div>
+    </div>
+    <p class="small muted" style="margin-top:1rem">Up to two thematic links per card; more becomes "N more", which opens the lineage page. A card with no thematic stories looks as it does today.</p>
+  </main>
+</div>
+
+<!-- 2. LINEAGE PAGE -->
+<div class="frame">
+  <div class="frame-label">Lineage page /lineage/harlow/</div>
+  <header class="site-header"><a class="brand" href="#">Harlow Family</a><nav><a>Home</a><a>News</a><a>Stories</a><a>Lineages</a></nav></header>
+  <main>
+    <p class="crumbs"><a href="#">Lineages</a></p>
+    <h1><span style="display:inline-block;width:.8em;height:.8em;border-radius:50%;background:#8a5a2b;margin-right:.3em"></span>Harlow</h1>
+    <p class="lead">Millers on the river Wend, from Kettleby to the county town.</p>
+    <p><a class="btn" href="#">Read story of Harlow →</a></p>
+    <h2 style="font-size:1.15rem;border-bottom:0;margin:1.6rem 0 0.5rem;padding-bottom:0">More stories of this lineage</h2>
+    <ul class="line-stories">
+      <li><a href="#">The mill flood of 1872</a><p class="small muted">The night the weir broke and the family lost the lower mill.</p></li>
+      <li><a href="#">Letters from the emigrants</a><p class="small muted">Two brothers write home from the other side of the ocean.</p></li>
+    </ul>
+    <p>This lineage starts with <a href="#">Thomas Harlow</a> <span class="muted small">1681–1749</span> (great-great-great-great-grandfather).</p>
+    <p class="small muted">… rest of the lineage page unchanged (branches, name forms, coverage, timeline, map) …</p>
+  </main>
+</div>
+
+<!-- 3. STORIES INDEX -->
+<div class="frame">
+  <div class="frame-label">Stories index /stories/: after the main story and documents</div>
+  <header class="site-header"><a class="brand" href="#">Harlow Family</a><nav><a>Home</a><a>News</a><a>Stories</a><a>Lineages</a></nav></header>
+  <main>
+    <p class="small muted">… main story (Harlow) and family documents above, unchanged …</p>
+    <h2>Stories by lineage</h2>
+
+    <section class="story-group">
+      <h3><span class="dot" style="background:#8a5a2b"></span><a href="#">Harlow</a></h3>
+      <p class="small muted" style="margin:-0.3rem 0 0.6rem">The main story of this lineage is above.</p>
+      <div class="grid2">
+        <a class="card card-link line-card" style="--c:#8a5a2b" href="#"><h3>The mill flood of 1872</h3><p class="small muted" style="margin:0">The night the weir broke and the family lost the lower mill.</p></a>
+        <a class="card card-link line-card" style="--c:#8a5a2b" href="#"><h3>Letters from the emigrants</h3><p class="small muted" style="margin:0">Two brothers write home from the other side of the ocean.</p></a>
+        <a class="card card-link line-card" style="--c:#8a5a2b" href="#"><span class="story-kind">Branch: Upper Mill</span><h3>The Upper Mill Harlows</h3><p class="small muted" style="margin:0">The younger son's family and the mill they built upstream.</p></a>
+      </div>
+    </section>
+
+    <section class="story-group">
+      <h3><span class="dot" style="background:#3e6488"></span><a href="#">Penrose</a></h3>
+      <div class="grid2">
+        <a class="card card-link line-card" style="--c:#3e6488" href="#"><span class="story-kind">Lineage story</span><h3>The Penrose schoolmasters</h3><p class="small muted" style="margin:0">A family that taught three villages to read.</p></a>
+        <a class="card card-link line-card" style="--c:#3e6488" href="#"><h3>The schoolhouse at Brindle Cross</h3><p class="small muted" style="margin:0">One room, forty children and a stove that never drew.</p></a>
+      </div>
+    </section>
+
+    <section class="story-group">
+      <h3><span class="dot" style="background:#b07a1e"></span><a href="#">Whitcombe</a></h3>
+      <div class="grid2">
+        <a class="card card-link line-card" style="--c:#b07a1e" href="#"><span class="story-kind">Lineage story</span><h3>The Whitcombe line</h3><p class="small muted" style="margin:0">Carters and innkeepers on the old coach road.</p></a>
+      </div>
+    </section>
+
+    <section class="story-group">
+      <h3>Other stories</h3>
+      <div class="grid2">
+        <a class="card card-link" href="#"><h3>How the family Bible was found</h3><p class="small muted" style="margin:0">A box in an attic, and the names written inside the cover.</p></a>
+      </div>
+    </section>
+  </main>
+</div>
+
+</body>
+</html>

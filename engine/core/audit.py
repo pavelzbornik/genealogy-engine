@@ -692,15 +692,9 @@ def check_research_and_content(
                     )
                 seen_names.add(nf)
 
-        # Branch keys as "<lineage>/<branch>", plus branches merged into another (branch_redirects).
-        branch_keys: Set[str] = set()
+        # Stories a branch links in extra.stories.
         if _table_exists(con, "branches"):
-            for bid, line_slug, bslug, extra_json in con.execute(
-                "SELECT id, line_slug, slug, extra_json FROM branches"
-            ):
-                branch_keys.add(str(bid))
-                bslug = str(bslug or "")
-                branch_keys.add(bslug if "/" in bslug else f"{line_slug}/{bslug}")
+            for (extra_json,) in con.execute("SELECT extra_json FROM branches"):
                 try:
                     extra = json.loads(extra_json or "{}")
                 except ValueError:
@@ -710,9 +704,6 @@ def check_research_and_content(
                     story_path = _resolve_story_link(url, stories_route, web_story_paths)
                     if story_path:
                         linked_story_paths.add(story_path)
-        # Without branches.json a nested story is a plain lineage sub-story, so the branch check is off.
-        if branch_keys:
-            branch_keys.update(((proj.get("branch_redirects") or {}).get("branches") or {}).keys())
 
         story_slugs: Set[str] = set()
         main_paths = {p for p in story_paths if p in _MAIN_STORY_PATHS}
@@ -743,8 +734,8 @@ def check_research_and_content(
             if rel in linked_story_paths or not lineage_slugs:
                 continue
             if "/" in stem:
-                # data/pribehy/<lineage>/<name>.md: a branch story, or a house or person story a
-                # branch lists in extra.stories (the web shows these on the branch page).
+                # data/pribehy/<lineage>/<name>.md: a branch story, a story a branch lists in
+                # extra.stories, or a thematic story of the lineage (views.ts getLineageStoryGroups).
                 rod_slug = stem.split("/", 1)[0]
                 if rod_slug not in lineage_slugs:
                     findings.append(
@@ -753,16 +744,6 @@ def check_research_and_content(
                             "warning",
                             "story_unknown_lineage",
                             f"Story folder is not a lineage: {rel}",
-                            [rel],
-                        )
-                    )
-                elif branch_keys and stem not in branch_keys:
-                    findings.append(
-                        AuditFinding(
-                            "content",
-                            "warning",
-                            "story_unknown_branch",
-                            f"Story matches no branch and no branch links it in extra.stories: {rel}",
                             [rel],
                         )
                     )
