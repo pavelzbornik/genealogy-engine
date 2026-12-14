@@ -38,6 +38,7 @@ from .db import (
 )
 from .ontology import load_ontology
 from .reasoner import run_reasoner
+from .skills_sync import skills_drift
 from .storage import CanonicalStore
 from .write_checks import _kind_for_rel
 from .writer import id_error
@@ -285,7 +286,51 @@ def _news_reminder(root: str, staged_paths: List[str]) -> List[str]:
     ]
 
 
+_SKILL_PREFIXES = (".agents/skills/", ".claude/skills/")
+
+
+def _skills_drift_findings(root: str) -> Tuple[List[str], List[str]]:
+    """Report workspace skills that differ from the engine's.
+
+    Blocks a commit that stages skills or moves a submodule (an engine bump),
+    and only warns otherwise, so unrelated commits are not held up.
+    """
+    drift = skills_drift(root)
+    if not drift:
+        return [], []
+    blocking = False
+    names = _git(root, "diff", "--cached", "--name-only", "-z")
+    if names.returncode == 0:
+        blocking = any(p.replace("\\", "/").startswith(_SKILL_PREFIXES) for p in names.stdout.split("\0") if p)
+    if not blocking:
+        raw = _git(root, "diff", "--cached", "--raw", "--no-renames")
+        if raw.returncode == 0:
+            for line in raw.stdout.splitlines():
+                modes = line.split(" ", 2)
+                if len(modes) >= 2 and "160000" in (modes[0].lstrip(":"), modes[1]):
+                    blocking = True
+                    break
+    shown = ", ".join(drift[:10]) + (f" and {len(drift) - 10} more" if len(drift) > 10 else "")
+    msg = (
+        f"[SKILLS DRIFT] {len(drift)} workspace skill file(s) differ from the engine: {shown}. "
+        "Run `python -I -X utf8 vendor/engine/cli.py skills sync` (or `engine skills sync`) and stage the result."
+    )
+    return ([msg], []) if blocking else ([], [msg])
+
+
 def check_staged(root: str, db_path: Optional[str] = None) -> Dict[str, Any]:
+    """Run all pre-commit checks on staged changes."""
+    res = _check_staged_data(root, db_path=db_path)
+    errors, warnings = _skills_drift_findings(os.path.abspath(root))
+    if errors or warnings:
+        res = dict(res)
+        res["errors"] = list(res.get("errors") or []) + errors
+        res["warnings"] = list(res.get("warnings") or []) + warnings
+        res["ok"] = not res["errors"]
+    return res
+
+
+def _check_staged_data(root: str, db_path: Optional[str] = None) -> Dict[str, Any]:
     """Run all pre-commit checks on staged canonical data changes."""
     root = os.path.abspath(root)
     t0 = time.monotonic()

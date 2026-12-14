@@ -137,3 +137,5 @@ python -m engine --root ./my-family-tree skills sync
 ```
 
 The full guides appear under `.agents/skills/` with pointers under `.claude/skills/`. Austria and Germany use these guides with the shared engine workflow. Archive-specific automated tools are available for the sources listed under the Czech, French and Italian adapters above.
+
+Run `skills sync` again after every engine update and commit the result with the new engine version. When the workspace has the pre-commit hook (`engine hook install`), a commit that bumps the engine or stages skills while they differ from the engine's is rejected; other commits get a warning.

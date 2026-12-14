@@ -174,3 +174,37 @@ def sync_skills(
         "unchanged": unchanged,
         "pruned": pruned,
     }
+
+
+def skills_drift(workspace_root: str) -> List[str]:
+    """Return workspace skill files that `sync_skills` would add or change.
+
+    Only workspaces that hold engine-managed skills (`.agents/skills/.engine_managed.json`)
+    are checked. Claude pointers are checked when `.claude/skills/` exists. Extra local
+    files are ignored, since a sync leaves them alone.
+    """
+    ws = Path(workspace_root).resolve()
+    agents_skills_dir = ws / ".agents" / "skills"
+    if not (agents_skills_dir / MANAGED_MARKER).is_file():
+        return []
+    claude_skills_dir = ws / ".claude" / "skills"
+    proj_cfg = read_json(str(ws / "project.json"), {}) or {}
+    raw_ad = proj_cfg.get("adapters")
+    adapters = [str(a).strip().lower() for a in (raw_ad if isinstance(raw_ad, list) else ["global"]) if str(a).strip()]
+
+    drift: List[str] = []
+    for skill in list_available_skills(adapters):
+        name = str(skill["name"])
+        src_dir = ENGINE_SKILLS_DIR / name
+        for src_file in sorted(p for p in src_dir.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+            rel = src_file.relative_to(src_dir)
+            dst_file = agents_skills_dir / name / rel
+            if not dst_file.is_file() or dst_file.read_bytes() != src_file.read_bytes():
+                drift.append(f".agents/skills/{name}/{rel.as_posix()}")
+        if claude_skills_dir.is_dir():
+            fm = _extract_frontmatter_block((src_dir / "SKILL.md").read_text(encoding="utf-8"))
+            pointer_text = f"---\n{fm}\n---\n\nRead `.agents/skills/{name}/SKILL.md` and follow it.\n"
+            pointer_path = claude_skills_dir / name / "SKILL.md"
+            if not pointer_path.is_file() or pointer_path.read_text(encoding="utf-8") != pointer_text:
+                drift.append(f".claude/skills/{name}/SKILL.md")
+    return sorted(drift)
