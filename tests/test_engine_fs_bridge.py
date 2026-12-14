@@ -12,6 +12,7 @@ if ROOT not in sys.path:
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 from engine.core import fs_bridge
+from engine.core.calendars import parse_date
 from engine.core.db import connect_db, sync_db
 from engine.core.storage import CanonicalStore, read_json, write_json_atomic
 from engine.core.writer import append_search_log
@@ -212,3 +213,35 @@ def test_result_errors_are_english(tmp_path):
     with pytest.raises(ValueError, match="item that is not in the plan"):
         fs_bridge.log_fs_result_to_engine(root, {"schema": "rodokmen.fs-result.v1", "plan_id": "p1",
                                                  "items": [{"id": "other"}]}, plan, ledger, db)
+
+
+def test_spouse_role_at_a_death_is_not_the_spouses_own_death(tmp_path):
+    """Issue #109: the husband named as `spouse` on his wife's death must not get her death as his own."""
+    root, db = _seed_family(tmp_path)
+    store = CanonicalStore(root)
+    records = read_json(store.record_shard_path("v1"))
+    records["rec_death_anna"] = {"id": "rec_death_anna", "volume_id": "v1", "scan": "77", "kind": "death",
+                                 "title": "Death of Anna", "url": "https://example.org/v1/77"}
+    records["rec_marr"] = {"id": "rec_marr", "volume_id": "v1", "scan": "12", "kind": "marriage",
+                           "title": "Marriage of Jan and Anna", "url": "https://example.org/v1/12"}
+    write_json_atomic(store.record_shard_path("v1"), records)
+    events_path = os.path.join(store.data_dir, "events", "by-volume", "v1.json")
+    events = read_json(events_path)
+    events["ev_anna_d"] = {
+        "id": "ev_anna_d", "kind": "death", "status": "accepted", "date": parse_date("1990-03-04"),
+        "participants": [{"person_id": "I3", "role": "principal"}, {"person_id": "I2", "role": "spouse"}],
+        "evidence": [{"record_id": "rec_death_anna", "confidence": "doc"}],
+    }
+    events["ev_wed"] = {
+        "id": "ev_wed", "kind": "marriage", "status": "accepted", "date": parse_date("1980-06-01"),
+        "participants": [{"person_id": "I2", "role": "spouse"}, {"person_id": "I3", "role": "spouse"}],
+        "evidence": [{"record_id": "rec_marr", "confidence": "doc"}],
+    }
+    write_json_atomic(events_path, events)
+    sync_db(root, db_path=db)
+    local = fs_bridge.load_local_from_engine(root, db)
+    jan = {(f["type"], f["date"]) for f in local["I2"]["facts"]}
+    anna = {(f["type"], f["date"]) for f in local["I3"]["facts"]}
+    assert ("Death", "+1990-03-04") in anna
+    assert ("Death", "+1990-03-04") not in jan
+    assert ("Marriage", "+1980-06-01") in jan and ("Marriage", "+1980-06-01") in anna

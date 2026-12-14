@@ -109,7 +109,9 @@ def collect_ideas(con, project: Dict[str, Any]) -> Dict[str, List[str]]:
                                         "precision": row[4], "address_id": row[5], "occupation": row[6],
                                         "people": {}})
         ev["people"][row[7]] = row[8]
-        if row[8] in OWN_ROLES and ev not in own[row[7]]:
+        # A spouse, groom or bride owns only the marriage; at a death they are the widow(er).
+        own_role = row[8] in OWN_ROLES and (row[1] == "marriage" or row[8] not in ("spouse", "groom", "bride"))
+        if own_role and ev not in own[row[7]]:
             own[row[7]].append(ev)
             if row[1] == "occupation" and row[6]:
                 occupations[row[7]].add(row[6].strip())
