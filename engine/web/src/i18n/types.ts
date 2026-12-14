@@ -179,6 +179,8 @@ export interface Dictionary {
     allNewsLink: string;
     storiesHeading: string;
     storyOfLinePrefix: string;
+    alsoLabel: string;
+    moreCount: string;
     exploreHeading: string;
     coverageHeading: string;
     fullOverviewLink: string;
@@ -273,6 +275,7 @@ export interface Dictionary {
     branchesUnit: string;
     linePrefix: string;
     readStoryPrefix: string;
+    moreStoriesHeading: string;
     startsAt: string;
     hisWife: string;
     herHusband: string;
@@ -440,7 +443,11 @@ export interface Dictionary {
   stories: {
     title: string;
     documentsHeading: string;
-    moreStoriesHeading: string;
+    byLineageHeading: string;
+    lineageStoryLabel: string;
+    branchLabelPrefix: string;
+    mainStoryAbove: string;
+    otherStoriesHeading: string;
   };
   curiosities: {
     title: string;

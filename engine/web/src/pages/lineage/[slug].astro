@@ -6,7 +6,7 @@ import LineMap from '../../components/LineMap.astro';
 import { getProjectConfig } from '../../lib/db.ts';
 import { getLineagePageData } from '../../lib/lineages.ts';
 import { getLineageHistoricalMaps } from '../../lib/metroTimeline.ts';
-import { listStaticBranchPaths } from '../../lib/views.ts';
+import { getLineageStoryGroups, listStaticBranchPaths } from '../../lib/views.ts';
 import { generationLabel, getDictionary, getRoutes, kekuleRelation } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
@@ -27,6 +27,7 @@ const childP = l.childSlug ? l.peopleMap[l.childSlug] : null;
 const statusText = (st: string) => (t.status as Record<string, string>)[st] ?? st;
 const rootRel = rootP ? (rootP.k ? kekuleRelation(rootP.k, t.locale, rootP.sex) : rootP.rel) : '';
 const oldMaps = getLineageHistoricalMaps(l.legacy_k ?? null);
+const thematic = getLineageStoryGroups().groups.find((g) => g.lineage.slug === l.slug)?.thematic ?? [];
 const oldMapsHeading = t.locale === 'cs' ? 'Dobové mapy' : t.locale === 'fr' ? 'Cartes anciennes' : 'Historical Maps';
 ---
 <Base title={`${t.lineages.linePrefix} ${l.name}`} description={l.desc}>
@@ -36,6 +37,19 @@ const oldMapsHeading = t.locale === 'cs' ? 'Dobové mapy' : t.locale === 'fr' ? 
   </h1>
   {l.desc && <p class="lead">{l.desc}</p>}
   {l.story && <p><a class="btn" href={l.story}>{t.lineages.readStoryPrefix} {l.name} →</a></p>}
+  {thematic.length > 0 && (
+    <>
+      <h3 id="stories">{t.lineages.moreStoriesHeading}</h3>
+      <ul class="line-stories">
+        {thematic.map((s) => (
+          <li>
+            <a href={s.url}>{s.title}</a>
+            {s.lead && <p class="small muted">{s.lead}</p>}
+          </li>
+        ))}
+      </ul>
+    </>
+  )}
 
   {rootP && (
     <p>
@@ -195,6 +209,11 @@ const oldMapsHeading = t.locale === 'cs' ? 'Dobové mapy' : t.locale === 'fr' ? 
 </Base>
 
 <style>
+  .line-stories { list-style: none; margin: 0.4rem 0 1.2rem; padding: 0; max-width: 46rem; }
+  .line-stories li { padding: 0.45rem 0; border-bottom: 1px solid var(--line); }
+  .line-stories li:last-child { border-bottom: 0; }
+  .line-stories a { font-family: var(--serif); font-size: 1.05rem; }
+  .line-stories p { margin: 0.1rem 0 0; }
   .line-block h2 { font-size: 1.15rem; border-bottom: 0; margin: 1.6rem 0 0.5rem; padding-bottom: 0; }
   .line-block > p { margin: 0 0 0.4rem; }
   .forms span:not(.forms-note) { display: inline-block; font: italic 0.95rem var(--serif); background: var(--paper); border: 1px solid var(--line);
