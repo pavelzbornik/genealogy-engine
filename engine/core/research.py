@@ -5,6 +5,7 @@ import re
 import uuid
 
 from .db import sync_db
+from .mailto import parse_addresses
 from .storage import CanonicalStore, append_jsonl, read_json, read_jsonl, workspace_lock, write_json_atomic
 
 KINDS = {"zalozeni", "koncept", "odeslani", "odpoved", "konec_zadosti", "pokus",
@@ -250,4 +251,143 @@ def status(root, today=None):
                         source["next_step"] = event.get("next_step")
     cutoff = datetime.date.fromisoformat(today) - datetime.timedelta(days=30)
     overdue = sorted(key for key, date in sent.items() if date and datetime.date.fromisoformat(date) < cutoff)
-    return {"items": result, "requests": request_view, "overdue_requests": overdue}
+    plan, warnings = _request_plan(request_view)
+    return {"items": result, "requests": request_view, "overdue_requests": overdue,
+            "request_plan": plan, "request_warnings": warnings}
+
+
+REQUEST_RESULTS = ("vyrizeno", "zamitnuto", "bez_odpovedi", "zruseno")
+REQUEST_FIELDS = {"id", "source_id", "item_ids", "channel", "waits_on", "title", "note"}
+CHANNEL_KINDS = ("email", "data_box", "post", "web_form", "in_person")
+
+
+def _request_plan(view):
+    """Sort requests by what to do next. A request waits until each request in its waits_on has a reply or ended."""
+    answered = {key for key, request in view.items() if request.get("status") in REQUEST_RESULTS + ("odpoved",)}
+    plan = {group: [] for group in ("send_now", "blocked", "sent", "replied", "closed", "unclear")}
+    for key in sorted(view):
+        request = view[key]
+        state = request.get("status") or ""
+        request["blocked_by"] = [other for other in request.get("waits_on") or [] if other not in answered]
+        if state in REQUEST_RESULTS:
+            group = "closed"
+        elif state == "odpoved":
+            group = "replied"
+        elif state == "odeslano":
+            group = "sent"
+        elif state in ("", "koncept"):
+            group = "blocked" if request["blocked_by"] else "send_now"
+        else:   # free text migrated from an older workspace
+            group = "unclear"
+        request["plan"] = group
+        plan[group].append(key)
+    warnings = []
+    open_by_source = {}
+    for key in sorted(view):
+        if view[key]["plan"] != "closed" and view[key].get("source_id"):
+            open_by_source.setdefault(view[key]["source_id"], []).append(key)
+    for source, keys in sorted(open_by_source.items()):
+        for n, first in enumerate(keys):
+            for second in keys[n + 1:]:
+                if first in (view[second].get("waits_on") or []) or second in (view[first].get("waits_on") or []):
+                    continue
+                warnings.append(f"{first} and {second} are both open at {source}: merge them if neither is sent, "
+                                f"otherwise set waits_on on the later one (one open request per source)")
+    return plan, warnings
+
+
+def _check_channel(channel):
+    if not isinstance(channel, dict) or channel.get("kind") not in CHANNEL_KINDS or set(channel) - {"kind", "address"}:
+        raise ValueError("channel must be {\"kind\": %s, \"address\": \"...\"}" % "|".join(CHANNEL_KINDS))
+    address = channel.get("address")
+    if address is None:
+        return
+    if not isinstance(address, str) or not address.strip():
+        raise ValueError("channel address must be text")
+    if channel["kind"] == "email":
+        parse_addresses(address)
+    if channel["kind"] == "data_box" and not re.fullmatch(r"[a-z0-9]{7}", address.strip(), re.IGNORECASE):
+        raise ValueError("A data box ID has 7 letters and digits: %s" % address)
+
+
+def set_request(root, request_id, fields, db_path=None):
+    """Create a request or change some of its fields. A field set to null is removed; status comes from events."""
+    if not isinstance(request_id, str) or not request_id.strip() or not isinstance(fields, dict) or not fields:
+        raise ValueError("Expected a request ID and an object with fields")
+    unknown = set(fields) - REQUEST_FIELDS
+    if unknown:
+        raise ValueError("Unknown request fields: %s (status comes from research events)" % ", ".join(sorted(unknown)))
+    if fields.get("id", request_id) != request_id:
+        raise ValueError("Request ID does not match key")
+    items_path, events_path, requests_path, sources_path = _paths(root)
+    with workspace_lock(root):
+        requests = _registry(requests_path)
+        request = dict(requests.get(request_id) or {}, id=request_id)
+        for key, value in fields.items():
+            if value is None:
+                if key in ("id", "source_id"):
+                    raise ValueError("%s cannot be removed" % key)
+                request.pop(key, None)
+            else:
+                request[key] = value
+        if not request.get("source_id") or request["source_id"] not in _registry(sources_path):
+            raise ValueError("Unknown source: %s" % request.get("source_id"))
+        items = _registry(items_path)
+        item_ids = request.get("item_ids", [])
+        if not isinstance(item_ids, list) or any(item not in items for item in item_ids):
+            raise ValueError("Unknown item in item_ids: %s" % item_ids)
+        if "item_ids" in request:
+            used = {item for event in latest_events(read_jsonl(events_path)) if event.get("request_id") == request_id
+                    for item in event.get("item_ids") or []}
+            if used - set(item_ids):
+                raise ValueError("Events of %s use items %s; keep them in item_ids"
+                                 % (request_id, ", ".join(sorted(used - set(item_ids)))))
+        if "channel" in request:
+            _check_channel(request["channel"])
+        waits_on = request.get("waits_on", [])
+        if not isinstance(waits_on, list) or any(not isinstance(other, str) for other in waits_on):
+            raise ValueError("waits_on must be a list of request IDs")
+        for other in waits_on:
+            if other == request_id or other not in requests:
+                raise ValueError("waits_on names an unknown request or the request itself: %s" % other)
+        requests[request_id] = request
+        seen, stack = set(), list(waits_on)
+        while stack:
+            other = stack.pop()
+            if other == request_id:
+                raise ValueError("waits_on makes a cycle through %s" % request_id)
+            if other not in seen:
+                seen.add(other)
+                stack.extend(requests.get(other, {}).get("waits_on") or [])
+        write_json_atomic(requests_path, requests)
+        sync_db(root, db_path=db_path)
+    return request
+
+
+def remove_request(root, request_id, db_path=None):
+    """Delete a request nothing refers to yet. One with events is ended with a konec_zadosti event instead."""
+    _, events_path, requests_path, _ = _paths(root)
+    with workspace_lock(root):
+        requests = _registry(requests_path)
+        if request_id not in requests:
+            raise ValueError("Unknown request: %s" % request_id)
+        dependants = sorted(key for key, request in requests.items() if request_id in (request.get("waits_on") or []))
+        if dependants:
+            raise ValueError("Requests %s wait on %s; change their waits_on first" % (", ".join(dependants), request_id))
+        if any(event.get("request_id") == request_id for event in latest_events(read_jsonl(events_path))):
+            raise ValueError("%s has events; end it with a konec_zadosti event (result zruseno) instead" % request_id)
+        removed = requests.pop(request_id)
+        write_json_atomic(requests_path, requests)
+        sync_db(root, db_path=db_path)
+    return {"removed": removed}
+
+
+def request_email(root, request_id):
+    """The email address on a request's channel, for `research mailto --request`."""
+    request = _registry(_paths(root)[2]).get(request_id)
+    if request is None:
+        raise ValueError("Unknown request: %s" % request_id)
+    channel = request.get("channel") or {}
+    if channel.get("kind") != "email" or not channel.get("address"):
+        raise ValueError("%s goes by %s, not by email with an address" % (request_id, channel.get("kind") or "no channel"))
+    return channel["address"]

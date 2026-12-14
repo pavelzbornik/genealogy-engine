@@ -303,7 +303,11 @@ def handoff_report(con: sqlite3.Connection, root: str, today: Optional[str] = No
                   for log in log_report(con, last=3)]
     findings = run_audit(con, root, sections=['content'])['findings']
     warnings = [{'code': f['code'], 'message': f['message']} for f in findings if f['severity'] in ('warning', 'error')]
-    return {'in_progress': in_progress, 'overdue_requests': overdue, 'recent_log': recent_log,
+    ready = [{'id': key, 'source_id': research['requests'][key].get('source_id'),
+              'item_ids': research['requests'][key].get('item_ids') or []}
+             for key in research['request_plan']['send_now']]
+    return {'in_progress': in_progress, 'overdue_requests': overdue, 'ready_requests': ready,
+            'request_warnings': research['request_warnings'], 'recent_log': recent_log,
             'content_warnings': warnings}
 
 
@@ -314,6 +318,12 @@ def format_handoff(report: Dict[str, Any]) -> str:
     out += ['', '## Overdue requests (sent more than 30 days ago, no reply)']
     out += [f"- {r['id']} to {r['source_id']}, sent {r['sent_date']} (items: {', '.join(r['item_ids'])})"
             for r in report['overdue_requests']] or ['- none']
+    out += ['', '## Requests ready to send (drafted or planned, nothing to wait for)']
+    out += [f"- {r['id']} to {r['source_id']} (items: {', '.join(r['item_ids'])})"
+            for r in report.get('ready_requests', [])] or ['- none']
+    if report.get('request_warnings'):
+        out += ['', '## Request warnings']
+        out += [f"- {w}" for w in report['request_warnings']]
     out += ['', '## Recent log']
     out += [f"- {log['date']} [{log['outcome']}] {log['text']}" for log in report['recent_log']] or ['- empty']
     out += ['', '## Content warnings']

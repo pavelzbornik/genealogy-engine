@@ -33,8 +33,12 @@ python -I -X utf8 -m engine --root ./my-family-tree sync
 python -I -X utf8 -m engine --root ./my-family-tree check --main-only
 python -I -X utf8 -m engine --root ./my-family-tree audit --section links --section content
 
-# What the next session needs: open research threads, overdue requests, recent log, content warnings
+# What the next session needs: open research threads, overdue requests, requests ready to send, recent log, content warnings
 python -I -X utf8 -m engine --root ./my-family-tree report handoff
+
+# Plan a request to an archive or office (channel, and the requests whose reply it waits for), then turn its draft into email links
+python -I -X utf8 -m engine --root ./my-family-tree research request set <request_id> work/request.json
+python -I -X utf8 -m engine --root ./my-family-tree research mailto work/requests/<draft>.md --request <request_id> --gmail
 
 # Suggest highlights (fun facts) from the direct line, to check in the records and write up for the website
 python -I -X utf8 -m engine --root ./my-family-tree ideas

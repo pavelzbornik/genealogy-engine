@@ -22,7 +22,9 @@ from .core.edits import (accept_conflict, add_event_evidence, add_event_particip
                          upsert_registry)
 from .core.consistency import export_records
 from .core.merge import merge_person, rename_person
-from .core.research import add_item, write_event, status as research_status
+from .core.mailto import build_links, parse_addresses, parse_draft
+from .core.research import (add_item, remove_request, request_email, set_request, write_event,
+                            status as research_status)
 from .core.export_gedcom import export_gedcom
 from .core.fs_bridge import export_fs_local_view, fs_id_duplicates
 from .core.ideas import collect_ideas, format_ideas
@@ -279,6 +281,23 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_fix.add_argument("event_id")
     p_fix.add_argument("entry", help="Path to JSON changes")
     research_sub.add_parser("status").add_argument("--today", help="Reference date YYYY-MM-DD")
+    p_req = research_sub.add_parser("request", help="Create, change or remove an outbound request")
+    req_sub = p_req.add_subparsers(dest="request_cmd", required=True)
+    p_req_set = req_sub.add_parser(
+        "set", help="Create a request or change some fields (null removes a field)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog='JSON shape: {"source_id": "<source>", "item_ids": ["<item>"], "title": "...", '
+               '"channel": {"kind": "email|data_box|post|web_form|in_person", "address": "<the institution\'s>"}, '
+               '"waits_on": ["<request>"], "note": "..."}',
+    )
+    p_req_set.add_argument("id")
+    p_req_set.add_argument("entry", help="Path to JSON object")
+    req_sub.add_parser("remove", help="Delete a request that has no events and nothing waiting on it").add_argument("id")
+    p_mailto = research_sub.add_parser("mailto", help="Turn a request draft into links that open a filled-in email")
+    p_mailto.add_argument("draft", help="Draft file: To:, Cc:, Subject: lines, a blank line, then the letter")
+    p_mailto.add_argument("--request", help="Take the recipient from this request's email channel")
+    p_mailto.add_argument("--gmail", action="store_true", help="Also give a Gmail compose link")
+    p_mailto.add_argument("--outlook", action="store_true", help="Also give an Outlook on the web compose link")
 
     p_relationship = sub.add_parser("relationship", help="Retarget or remove a parent_child or couple relationship")
     relationship_sub = p_relationship.add_subparsers(dest="relationship_cmd", required=True)
@@ -1260,6 +1279,22 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = research_status(root, args.today)
             elif args.research_cmd == "add":
                 res = add_item(root, read_json(args.entry), db_path=db_path)
+            elif args.research_cmd == "request":
+                if args.request_cmd == "set":
+                    res = set_request(root, args.id, read_json(args.entry), db_path=db_path)
+                else:
+                    res = remove_request(root, args.id, db_path=db_path)
+            elif args.research_cmd == "mailto":
+                try:
+                    with open(args.draft, encoding="utf-8-sig") as fh:
+                        draft = parse_draft(fh.read())
+                except OSError as exc:
+                    raise ValueError("Cannot read the draft: %s" % exc)
+                if args.request:
+                    if draft["to"]:
+                        raise ValueError("The draft has a To: line and --request names a recipient; keep one")
+                    draft["to"] = parse_addresses(request_email(root, args.request))
+                res = {"links": build_links(draft, web=[k for k in ("gmail", "outlook") if getattr(args, k)])}
             else:
                 res = write_event(root, read_json(args.entry),
                                   target=args.event_id if args.research_cmd == "fix" else None, db_path=db_path)
