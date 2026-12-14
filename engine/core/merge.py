@@ -37,6 +37,55 @@ def _unique(values):
     return result
 
 
+def _collapse_participants(participants, keep, drop, owner_id, conflicts):
+    """Fold the dropped person's entries into the kept person's entries on one event or record.
+
+    A same-role entry, or an unspecific entry (``mentioned`` or no role) next to a specific role,
+    becomes one entry that takes the other's missing fields; where both hold a value, the kept
+    person's value wins and the pair is reported in ``conflicts``. Entries with two different
+    specific roles stay apart.
+    """
+    kept = [p for p in participants if isinstance(p, dict) and p.get('person_id') == keep]
+    if not kept:
+        return participants
+
+    def unspecific(entry):
+        return entry.get('role') in (None, '', 'mentioned')
+
+    result = []
+    for item in participants:
+        if not isinstance(item, dict) or item.get('person_id') != drop:
+            result.append(item)
+            continue
+        role = item.get('role')
+        target = next((p for p in kept if p.get('role') == role), None)
+        if target is None and unspecific(item):
+            target = kept[0]
+        if target is None:
+            target = next((p for p in kept if unspecific(p)), None)
+            if target is not None:
+                target['role'] = role
+        if target is None:
+            result.append(item)
+            continue
+        _fill_fields(target, item, owner_id, target.get('role'), '', conflicts)
+    return result
+
+
+def _fill_fields(target, source, owner_id, role, prefix, conflicts):
+    """Copy fields the target lacks; nested dicts merge key by key, clashes go to ``conflicts``."""
+    for key, value in source.items():
+        if (not prefix and key in ('person_id', 'role')) or value in (None, '', [], {}):
+            continue
+        if target.get(key) in (None, '', [], {}):
+            target[key] = value
+        elif isinstance(target[key], dict) and isinstance(value, dict):
+            _fill_fields(target[key], value, owner_id, role, prefix + key + '.', conflicts)
+        elif target[key] != value:
+            conflicts.append({'id': owner_id, 'role': role, 'field': prefix + key,
+                              'kept': target[key], 'dropped': value})
+
+
 def _graph_errors(relationships):
     parents, graph = defaultdict(set), defaultdict(set)
     for rel in relationships:
@@ -155,6 +204,8 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rena
                     person[key].setdefault(subkey, subvalue)
         del files[dp][drop]
 
+        participant_conflicts = []
+
         def repoint(obj):
             if isinstance(obj, dict):
                 for key, val in obj.items():
@@ -177,6 +228,7 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rena
                                 redirects[k] = keep
                         repoint(val)
                     elif key == 'participants' and isinstance(val, list):
+                        val = _collapse_participants(val, keep, drop, obj.get('id'), participant_conflicts)
                         repoint(val)
                         obj[key] = _unique(val)
                     # SIDE cards: side_notes[].linked and .matches, side_text[].anchor_id
@@ -280,7 +332,8 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rena
         changed = {path: data for path, data in files.items() if data != original[path]}
         check_changes(root, changed, write_file=_write, person_aliases={drop: keep}, db_path=db_path, allow_soft=allow_soft)
         plan = {'keep_id': keep, 'drop_id': drop, 'reason': reason, **({'renamed': True} if _rename else {}),
-                'files': [os.path.relpath(path, root).replace('\\', '/') for path in sorted(changed)]}
+                'files': [os.path.relpath(path, root).replace('\\', '/') for path in sorted(changed)],
+                **({'participant_conflicts': participant_conflicts} if participant_conflicts else {})}
         if dry_run:
             return plan
         audit = dict(plan, timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),

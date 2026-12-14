@@ -328,6 +328,51 @@ def test_merge_deduplicates_roles_links_and_event_participants(tmp_path):
     assert len(read_json(store.legacy_record_links_path())) == 1
 
 
+def test_merge_collapses_participations_that_differ_only_in_fields(tmp_path):
+    store = make_workspace(tmp_path, {'keep': 'M', 'drop': 'M'})
+    event = {'id': 'e', 'participants': [
+        {'person_id': 'drop', 'role': 'principal', 'name_as_recorded': 'Jon Smyth', 'age_text': '30'},
+        {'person_id': 'keep', 'role': 'principal', 'age_text': '31'}]}
+    other = {'id': 'f', 'participants': [{'person_id': 'keep', 'role': 'mentioned'},
+                                         {'person_id': 'drop', 'role': 'witness', 'note': 'n'}]}
+    both = {'id': 'g', 'participants': [{'person_id': 'keep', 'role': 'father'},
+                                        {'person_id': 'drop', 'role': 'witness'}]}
+    for item in (event, other, both):
+        path = store.event_shard_path(item)
+        data = read_json(path, {})
+        data[item['id']] = item
+        write_json_atomic(path, data)
+    plan = merge_person(str(tmp_path), 'keep', 'drop', 'duplicate')
+    events = read_json(store.event_shard_path(event))
+    assert events['e']['participants'] == [
+        {'person_id': 'keep', 'role': 'principal', 'age_text': '31', 'name_as_recorded': 'Jon Smyth'}]
+    assert read_json(store.event_shard_path(other))['f']['participants'] == [
+        {'person_id': 'keep', 'role': 'witness', 'note': 'n'}]
+    assert read_json(store.event_shard_path(both))['g']['participants'] == [
+        {'person_id': 'keep', 'role': 'father'}, {'person_id': 'keep', 'role': 'witness'}]
+    assert plan['participant_conflicts'] == [
+        {'id': 'e', 'role': 'principal', 'field': 'age_text', 'kept': '31', 'dropped': '30'}]
+
+
+def test_merge_collapse_merges_recorded_subfields_and_skips_empty_values(tmp_path):
+    store = make_workspace(tmp_path, {'keep': 'M', 'drop': 'M'})
+    event = {'id': 'e', 'participants': [
+        {'person_id': 'keep', 'role': 'principal', 'recorded': {'given': 'Jon', 'surname': 'Smyth'}},
+        {'person_id': 'drop', 'role': 'principal', 'age_text': '', 'note': None,
+         'recorded': {'given': 'John', 'surname': 'Smyth', 'house': '12'}}]}
+    write_json_atomic(store.event_shard_path(event), {'e': event})
+    write_json_atomic(store.record_shard_path('v1'), {'r1': {'id': 'r1', 'participants': [
+        {'person_id': 'keep', 'role': 'mentioned'}, {'person_id': 'drop'}]}})
+    plan = merge_person(str(tmp_path), 'keep', 'drop', 'duplicate')
+    assert read_json(store.event_shard_path(event))['e']['participants'] == [
+        {'person_id': 'keep', 'role': 'principal',
+         'recorded': {'given': 'Jon', 'surname': 'Smyth', 'house': '12'}}]
+    assert read_json(store.record_shard_path('v1'))['r1']['participants'] == [
+        {'person_id': 'keep', 'role': 'mentioned'}]
+    assert plan['participant_conflicts'] == [
+        {'id': 'e', 'role': 'principal', 'field': 'recorded.given', 'kept': 'Jon', 'dropped': 'John'}]
+
+
 @pytest.mark.parametrize('persons,relationships', [
     ({'keep': 'M', 'drop': 'F'}, []),
     ({'keep': 'U', 'drop': 'U', 'a': 'M', 'b': 'M'}, [('parent_child', 'a', 'keep', 'father'), ('parent_child', 'b', 'drop', 'father')]),
