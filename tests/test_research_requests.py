@@ -131,6 +131,16 @@ def test_remove_refuses_a_request_with_events_or_dependants(ws):
     assert set(requests_file(ws)) == {"R1", "R2"}
 
 
+def test_a_cancelled_event_still_holds_its_request_and_items(ws):
+    """A cancelled event can be restored with `research fix`, so its request and items must stay."""
+    put(ws, "R1", source_id="ARCH", item_ids=["Q1", "Q2"])
+    event(ws, kind="koncept", item_ids=["Q2"], request_id="R1", date="2026-01-01")
+    rows = [json.loads(line) for line in open(os.path.join(ws.research_dir(), "events.jsonl"), encoding="utf-8")]
+    cli(ws, "fix", rows[0]["id"], entry(ws, {"cancel": True}, "cancel"))
+    cli(ws, "request", "remove", "R1", ok=False)
+    put(ws, "R1", ok=False, item_ids=["Q1"])
+
+
 def test_remove_unknown_request_fails(ws):
     cli(ws, "request", "remove", "NOPE", ok=False)
 

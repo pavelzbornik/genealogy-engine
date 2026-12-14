@@ -337,7 +337,7 @@ def set_request(root, request_id, fields, db_path=None):
         if not isinstance(item_ids, list) or any(item not in items for item in item_ids):
             raise ValueError("Unknown item in item_ids: %s" % item_ids)
         if "item_ids" in request:
-            used = {item for event in latest_events(read_jsonl(events_path)) if event.get("request_id") == request_id
+            used = {item for event in latest_events(read_jsonl(events_path), include_cancelled=True) if event.get("request_id") == request_id
                     for item in event.get("item_ids") or []}
             if used - set(item_ids):
                 raise ValueError("Events of %s use items %s; keep them in item_ids"
@@ -365,7 +365,7 @@ def set_request(root, request_id, fields, db_path=None):
 
 
 def remove_request(root, request_id, db_path=None):
-    """Delete a request nothing refers to yet. One with events is ended with a konec_zadosti event instead."""
+    """Delete a request no event refers to, cancelled ones included. One with events ends with konec_zadosti instead."""
     _, events_path, requests_path, _ = _paths(root)
     with workspace_lock(root):
         requests = _registry(requests_path)
@@ -374,7 +374,7 @@ def remove_request(root, request_id, db_path=None):
         dependants = sorted(key for key, request in requests.items() if request_id in (request.get("waits_on") or []))
         if dependants:
             raise ValueError("Requests %s wait on %s; change their waits_on first" % (", ".join(dependants), request_id))
-        if any(event.get("request_id") == request_id for event in latest_events(read_jsonl(events_path))):
+        if any(event.get("request_id") == request_id for event in latest_events(read_jsonl(events_path), include_cancelled=True)):
             raise ValueError("%s has events; end it with a konec_zadosti event (result zruseno) instead" % request_id)
         removed = requests.pop(request_id)
         write_json_atomic(requests_path, requests)
