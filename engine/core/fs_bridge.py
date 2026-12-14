@@ -114,7 +114,9 @@ def load_local_from_engine(root, db_path=None):
                                   FROM events e JOIN event_participants ep ON ep.event_id=e.id
                                   JOIN event_evidence ee ON ee.event_id=e.id AND ee.confidence='doc'
                                   JOIN records r ON r.id=ee.record_id
-                                  WHERE e.status='accepted' AND ep.role IN ('principal', 'spouse', 'groom', 'bride')"""):
+                                  WHERE e.status='accepted'
+                                    AND (ep.role='principal' OR (e.kind='marriage'
+                                         AND ep.role IN ('spouse', 'groom', 'bride')))"""):
             pid, kind, date, year, record, url, title, event_id = row
             if pid not in local or kind not in kinds or not url or not (date or year):
                 continue

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+
+import pytest
 import sys
 from pathlib import Path
 
@@ -233,3 +235,61 @@ def test_backfill_stillborn_and_missing_bride_emit_safe_mention_events():
     assert r3 is None and ev3 is not None
     assert ev3["kind"] == "death"
     assert ev3["participants"] == [{"person_id": "P_F", "role": "principal"}]
+
+
+def _baptism(date, orig=""):
+    persons = {"I1": {"id": "I1", "given_name": "Jan", "surname": "Novák", "sex": "M", "birth_year": date["year"]}}
+    record = {"id": f"lhota_krest_jan_novak_{date['year']}", "kind": "baptism", "title": "Křest Jana Nováka",
+              "date": date, "transcription": {"orig": orig, "translation": ""}}
+    event, reason = _extract_event_for_record(record, ["I1"], persons, {}, set(), [], {}, {"": "pl_lhota"})
+    assert reason is None
+    return event["date"]
+
+
+def test_backfill_baptism_takes_the_labelled_baptism_date():
+    """Issue #109: a record date "born, baptised" gives the baptism event the second date."""
+    date = _baptism({"iso": "1857-02-06", "year": 1857, "month": 2, "day": 6, "precision": "exact",
+                     "orig_text": "6. 2. 1857 (narozen), 7. 2. 1857 (pokřtěn)"})
+    assert (date["iso"], date["day"]) == ("1857-02-07", 7)
+    assert date["orig_text"] == "6. 2. 1857 (narozen), 7. 2. 1857 (pokřtěn)"
+
+
+def test_backfill_baptism_takes_the_second_day_of_a_day_pair():
+    date = _baptism({"iso": "1824-07-20", "year": 1824, "month": 7, "day": 20, "precision": "exact",
+                     "orig_text": "20. 7. 1824"}, "[1824, str. 3] 20/21. Julii | [č. d.] 42 | Jan [č. 1288/42]")
+    assert (date["iso"], date["day"]) == ("1824-07-21", 21)
+
+
+def test_backfill_baptism_day_pair_can_cross_a_month():
+    date = _baptism({"iso": "1850-01-31", "year": 1850, "month": 1, "day": 31, "precision": "exact",
+                     "orig_text": "31. 1. 1850"}, "Januarii 31. / 1.")
+    assert (date["iso"], date["month"], date["day"]) == ("1850-02-01", 2, 1)
+
+
+def test_backfill_baptism_keeps_its_date_without_a_pair():
+    date = _baptism({"iso": "1834-08-05", "year": 1834, "month": 8, "day": 5, "precision": "exact",
+                     "orig_text": "5. 8. 1834"}, "Augusti 5. | dům 12 | Jan [č. 1362/47]")
+    assert date["iso"] == "1834-08-05"
+
+
+@pytest.mark.parametrize("orig", [
+    "Februarii 6. | Jan, č. 6/7. | otec Josef",
+    "Februarii 6. | dům N. 6/7. | Jan",
+    "Februarii 6. | Jan | viz str. 6/7. | Josef",
+    "Februarii 6. | Jan | věk otce 30 6/7. | Josef",
+    "Februarii 6. | Jan | Oddán 6/7. 1880 s Marií",
+])
+def test_backfill_baptism_ignores_pairs_that_are_not_birth_and_baptism_days(orig):
+    """Review of #109: house numbers, page references, fractions and day/month dates are no day pair."""
+    date = _baptism({"iso": "1857-02-06", "year": 1857, "month": 2, "day": 6, "precision": "exact",
+                     "orig_text": "6. 2. 1857"}, orig)
+    assert date["iso"] == "1857-02-06"
+
+
+@pytest.mark.parametrize("orig", ["[1857] Februarii 6. / 7.", "[Narození / křest] 6. / 7.", "[Datum] 6. / 7.",
+                                  "[6. / 7. února 1857] Jan", "1857 | 6./7. Febr. | N. 24",
+                                  "Jänner 6. / 7. | Jan"])
+def test_backfill_baptism_reads_pairs_next_to_a_month_or_a_label(orig):
+    date = _baptism({"iso": "1857-02-06", "year": 1857, "month": 2, "day": 6, "precision": "exact",
+                     "orig_text": "6. 2. 1857"}, orig)
+    assert date["iso"] == "1857-02-07"

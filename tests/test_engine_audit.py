@@ -571,3 +571,38 @@ def test_audit_flags_incomplete_primary_name_when_variant_is_fuller(tmp_path):
     res = run_audit(con, str(tmp_path), sections=("content",), main_only=True)
     res_ids = {f["entity_ids"][0] for f in res["findings"] if f["code"] == "incomplete_primary_name"}
     assert res_ids == main_flagged
+
+
+def test_extraction_lists_baptisms_dated_with_the_birth_day():
+    """Issue #109: read-only list of baptism events that carry the birth day of a born/baptised pair."""
+    from engine.core.audit import check_baptism_birth_day
+
+    con = _memory_db()
+    con.execute("INSERT INTO records (id, kind, orig_text, source_file) VALUES "
+                "('r1', 'baptism', '[1857] Februarii 6. / 7.', ''), ('r2', 'baptism', '20/21. Julii', ''), "
+                "('r3', 'baptism', 'Augusti 5. | č. 1362/47', '')")
+    for eid, iso, orig, rec in (("e1", "1857-02-06", "6. 2. 1857 (narozen), 7. 2. 1857 (pokřtěn)", "r1"),
+                                ("e2", "1824-07-20", "20. 7. 1824", "r2"),
+                                ("e2ok", "1824-07-21", "21. 7. 1824", "r2"),
+                                ("e3", "1834-08-05", "5. 8. 1834", "r3")):
+        con.execute("INSERT INTO events (id, kind, status, date_iso, orig_date, source_file) "
+                    "VALUES (?, 'baptism', 'accepted', ?, ?, '')", (eid, iso, orig))
+        con.execute("INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES (?, ?, 'doc', '')", (eid, rec))
+    findings = check_baptism_birth_day(con)
+    assert [(f.code, f.entity_ids) for f in findings] == [
+        ("baptism_dated_birth_day", ["e1", "1857-02-07"]),
+        ("baptism_dated_birth_day", ["e2", "1824-07-21"]),
+    ]
+
+
+def test_baptism_check_reads_the_labelled_pair_in_the_record_date():
+    """Review of #109: the labelled pair may be only in the linked record's date text."""
+    from engine.core.audit import check_baptism_birth_day
+
+    con = _memory_db()
+    con.execute("INSERT INTO records (id, kind, date_text, orig_text, source_file) VALUES "
+                "('r1', 'baptism', '6. 2. 1857 (narozen), 7. 2. 1857 (pokřtěn)', 'Jan', '')")
+    con.execute("INSERT INTO events (id, kind, status, date_iso, orig_date, source_file) "
+                "VALUES ('e1', 'baptism', 'accepted', '1857-02-06', '6. 2. 1857', '')")
+    con.execute("INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES ('e1', 'r1', 'doc', '')")
+    assert [f.entity_ids for f in check_baptism_birth_day(con)] == [["e1", "1857-02-07"]]

@@ -157,6 +157,18 @@ def test_ideas_skip_imprecise_dates(tmp_path):
     assert "Child born before the wedding" not in ideas
 
 
+def test_ideas_do_not_take_a_wifes_death_as_the_husbands(tmp_path):
+    """Issue #109: a husband named as `spouse` on his wife's death keeps his own death date."""
+    store = _workspace(tmp_path, generations=(1, 2, 3))
+    _events(store, {
+        "e2b": ("birth", "1870-02-01", [("P2", "principal")], {}),
+        "e2d": ("death", "1960-01-10", [("P2", "principal")], {}),
+        "e3d": ("death", "1900-03-20", [("P3", "principal"), ("P2", "spouse")], {}),
+    })
+    ideas = _ideas(store)
+    assert ideas["Long life"] == ["Joseph Miller [P2] lived to 89 (1870-02-01 – 1960-01-10)"]
+
+
 def test_ideas_give_completed_ages(tmp_path):
     store = _workspace(tmp_path, generations=(1, 2, 3))
     _events(store, {
