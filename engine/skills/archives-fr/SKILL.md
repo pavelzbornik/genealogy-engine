@@ -45,7 +45,7 @@ python -I -X utf8 -m engine fr iiif "<manifest_url>" --volume-id ad69_lyon_n_185
 python -I -X utf8 -m engine fr iiif "<manifest_url>" --out work/scans/ad69_lyon_n_1850 --start 1 --end 5 --delay 3.0
 ```
 
-**Arkothèque viewers (AD38 Isère `archivesenligne1.archives-isere.fr`, AD04 Alpes-de-Haute-Provence `archives04.fr`, AD83 Var `archives.var.fr/arkotheque/`).** These portals answer `curl` and other scripts with a JavaScript cookie check, so don't fetch them from the shell and don't try to get past the check. Download through a browser tab instead (in T3, the preview browser). The archive allows downloads (`allowDownload: true`), and you get full-size views (about 3500 px wide), which read better than viewer screenshots.
+**Arkothèque viewers (AD38 Isère `archivesenligne1.archives-isere.fr`, AD04 Alpes-de-Haute-Provence `archives04.fr`, AD83 Var `archives.var.fr/arkotheque/`).** These portals answer `curl` and other scripts with a JavaScript cookie check, so don't fetch them from the shell and don't try to get past the check. Download through a browser tab instead (in T3, the preview browser). AD38 allows downloads (`allowDownload: true`) and gives full-size views (about 3500 px wide), which read better than viewer screenshots; AD04 and AD83 have not been checked for either yet.
 1. Open the volume's viewer URL (the `url` in `data/volumes.json`) in a browser tab.
 2. Take an access ticket (or let `fr arko js` take one) and print the downloader script, then run it in that tab (`preview_evaluate`). It returns at once and downloads one view at a time (default 6 s apart, never under 3 s) as `<prefix>-vue-N.jpg`. Use a prefix unique to the volume and batch (for example `lt1-b3`), so an old download of another volume can't be filed by mistake:
    ```bash

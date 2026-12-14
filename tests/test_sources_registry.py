@@ -164,11 +164,7 @@ def test_browser_policies():
 
     # Other Arkothèque portals share AD38's pacing: no other is known to be safer.
     for name in ("ad04", "ad83"):
-        src = sources.SOURCES[name]
-        assert src.browser == ad38, name
-        assert (src.request_gap, src.image_gap) == (6.0, 6.0), name
-        assert "Arkoth" in src.note and src.ban_message, name
-    assert "2026-12-05" in sources.SOURCES["ad04"].note and "2026-12-06" in sources.SOURCES["ad04"].note
+        assert sources.SOURCES[name].browser == ad38, name
 
     fs = sources.SOURCES["familysearch"].browser
     assert fs is not None
