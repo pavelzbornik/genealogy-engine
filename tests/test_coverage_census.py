@@ -601,7 +601,7 @@ def test_house_list_stops_where_the_description_starts(place, houses):
 # ---- census records keyed without "_scitani_" ----
 
 def _census_record(root, db_path, volume, record, place_id="pl_lhota"):
-    """Add census volume `v_rp` and record `rec_rp` (linked to Jan through a residence event) and re-sync."""
+    """Add census volume `v_rp` and record `ex_rp_hill_v2` (linked to Jan through a residence event) and re-sync."""
     store = CanonicalStore(root)
     volumes = read_json(store.volumes_path(), {})
     volumes["v_rp"] = dict({"archive": "Example Archive", "title": "Census register", "kind": "census",
