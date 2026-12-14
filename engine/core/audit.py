@@ -1438,6 +1438,36 @@ def check_consistency(con, main_only: bool = False, accepted: bool = False) -> L
     return [f for _, f in sorted(out, key=lambda item: item[0])]
 
 
+def check_baptism_birth_day(con) -> List[AuditFinding]:
+    """Baptism events dated with the birth day of a "born / baptised" pair in their date or record text."""
+    from .calendars import baptism_date_from_birth_pair
+
+    private = _table_exists(con, "private_record_texts")
+    text_sql = ("COALESCE(NULLIF(r.orig_text, ''), pt.orig_text, '')" if private else "COALESCE(r.orig_text, '')")
+    join_private = "LEFT JOIN private_record_texts pt ON pt.record_id = r.id " if private else ""
+    texts: Dict[str, List[str]] = defaultdict(list)
+    dates: Dict[str, Tuple[str, str]] = {}
+    for eid, iso, orig_date, text in con.execute(
+        f"SELECT e.id, e.date_iso, e.orig_date, {text_sql} FROM events e "
+        "LEFT JOIN event_evidence ee ON ee.event_id = e.id LEFT JOIN records r ON r.id = ee.record_id "
+        f"{join_private}WHERE e.kind = 'baptism' AND e.status = 'accepted' ORDER BY e.id"
+    ):
+        dates[str(eid)] = (iso or "", orig_date or "")
+        if text:
+            texts[str(eid)].append(text)
+    findings: List[AuditFinding] = []
+    for eid, (iso, orig_date) in dates.items():
+        baptised = baptism_date_from_birth_pair(iso, orig_date, "\n".join(texts.get(eid, [])))
+        if baptised:
+            findings.append(AuditFinding(
+                "extraction", "warning", "baptism_dated_birth_day",
+                f"Baptism event {eid} is dated {iso}, the birth day of a born/baptised pair in its date or "
+                f"record text; the baptism was probably {baptised}. Check the record and correct the event date.",
+                [eid, baptised],
+            ))
+    return findings
+
+
 def run_audit(
     con,
     root: Any,
@@ -1459,6 +1489,7 @@ def run_audit(
     if "extraction" in selected:
         findings.extend(check_extraction(con))
         findings.extend(check_unlinked_uncertain_readings(con))
+        findings.extend(check_baptism_birth_day(con))
     if "duplicates" in selected:
         findings.extend(check_duplicates(con, main_only=main_only))
     if "godparents" in selected:

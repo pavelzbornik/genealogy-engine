@@ -279,3 +279,43 @@ def to_ordinal_date(date_obj: Optional[Dict[str, Any]]) -> Optional[datetime.dat
         except ValueError:
             return None
     return None
+
+
+_BAPTISED_RE = re.compile(r"pokrt|krest|krt[eě]n|bapt|getauft|tauf|christen", re.I)
+# A "birth / baptism" day pair at the head of a register entry: "Februarii 6. / 7.", "20/21. Julii".
+_DAY_PAIR_RE = re.compile(r"(?<![\d/.])(\d{1,2})\.?\s*/\s*(\d{1,2})\.(?!\d)")
+
+
+def baptism_date_from_birth_pair(date_iso: Optional[str], date_text: str = "", transcription: str = "") -> Optional[str]:
+    """Return the baptism date when `date_iso` is the birth day of a born/baptised pair, else None.
+
+    Registers often give the birth and baptism days together. The pair shows up either in the
+    structured date text ("6. 2. 1857 (narozen), 7. 2. 1857 (pokřtěn)") or as a day pair in the
+    transcription ("Februarii 6. / 7.", "20/21. Julii"): the first day is the birth, the second the
+    baptism, at most a week later.
+    """
+    if not date_iso or len(str(date_iso)) != 10:
+        return None
+    try:
+        first = datetime.date.fromisoformat(str(date_iso))
+    except ValueError:
+        return None
+    for part in re.split(r"[;,]", fold_ascii(date_text or "")):
+        if _BAPTISED_RE.search(part):
+            parsed = parse_date(re.sub(r"\(.*?\)", "", part).strip())
+            iso = parsed.get("iso")
+            if parsed.get("precision") == "exact" and iso and iso != first.isoformat():
+                try:
+                    if 0 < (datetime.date.fromisoformat(iso) - first).days <= 7:
+                        return iso
+                except ValueError:
+                    pass
+            return None
+    for m in _DAY_PAIR_RE.finditer(transcription or ""):
+        if int(m.group(1)) != first.day:
+            continue
+        for days in range(1, 8):
+            later = first + datetime.timedelta(days=days)
+            if later.day == int(m.group(2)):
+                return later.isoformat()
+    return None

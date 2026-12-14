@@ -15,7 +15,7 @@ import re
 import sqlite3
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .calendars import fold_ascii
+from .calendars import baptism_date_from_birth_pair, fold_ascii
 from .db import connect_db, default_db_path, sync_db
 from .reasoner import run_reasoner
 from .storage import CanonicalStore, read_json, workspace_lock, write_json_atomic
@@ -212,6 +212,15 @@ def _extract_event_for_record(
     date_obj = rec.get("date") if isinstance(rec.get("date"), dict) else {}
     year = date_obj.get("year")
     iso = date_obj.get("iso")
+    month, day = date_obj.get("month"), date_obj.get("day")
+    if kind == "baptism":
+        # The record date is often the birth day of a "born / baptised" pair; the event takes the second day.
+        transcription = rec.get("transcription") if isinstance(rec.get("transcription"), dict) else {}
+        baptised = baptism_date_from_birth_pair(iso, str(date_obj.get("orig_text") or ""),
+                                                str(transcription.get("orig") or ""))
+        if baptised:
+            iso = baptised
+            year, month, day = (int(x) for x in baptised.split("-"))
 
     valid_pids = [pid for pid in dict.fromkeys(linked_pids) if pid in persons]
     if not valid_pids:
@@ -409,8 +418,8 @@ def _extract_event_for_record(
         "date": {
             "iso": iso,
             "year": year,
-            "month": date_obj.get("month"),
-            "day": date_obj.get("day"),
+            "month": month,
+            "day": day,
             "precision": date_obj.get("precision") or ("exact" if iso and len(str(iso)) == 10 else ("year" if year else "unknown")),
             "orig_calendar": date_obj.get("orig_calendar") or "gregorian",
             "orig_text": date_obj.get("orig_text") or (str(iso) if iso else ""),
