@@ -192,3 +192,53 @@ def test_cli_and_batch_run_the_merge(tmp_path, capsys):
     report = run_manifest(root2, {"steps": [
         {"op": "person merge-events", "keep_event_id": "ev_a", "drop_event_id": "ev_b", "reason": "same wedding"}]})
     assert _event(root2, "ev_b") is None, report
+
+
+def _set_date(root, event_id, text):
+    from engine.core.calendars import parse_date
+    path = next(p for p in glob.glob(os.path.join(root, "data", "events", "*", "*.json")) if event_id in read_json(p, {}))
+    data = read_json(path, {})
+    data[event_id]["date"] = parse_date(text)
+    write_json_atomic(path, data)
+
+
+def test_an_unknown_date_takes_the_other_events_date(tmp_path):
+    root = _two_reports(tmp_path)
+    _set_date(root, "ev_a", "")
+    merge_events(root, "ev_a", "ev_b", reason="x")
+    assert _event(root, "ev_a")["date"]["iso"] == "1918-02-10"
+
+
+def test_qualified_dates_with_the_same_year_but_another_meaning_differ(tmp_path):
+    root = _two_reports(tmp_path)
+    _set_date(root, "ev_a", "BEF 1918")
+    _set_date(root, "ev_b", "AFT 1918")
+    with pytest.raises(ValueError, match="date"):
+        merge_events(root, "ev_a", "ev_b", reason="x")
+
+
+def test_a_failed_log_write_restores_both_events(tmp_path, monkeypatch):
+    root = _two_reports(tmp_path)
+    keep, drop, files = _event(root, "ev_a"), _event(root, "ev_b"), _event_files(root)
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("engine.core.edits.append_jsonl", fail)
+    with pytest.raises(OSError):
+        merge_events(root, "ev_a", "ev_b", reason="x")
+    assert _event(root, "ev_a") == keep and _event(root, "ev_b") == drop and _event_files(root) == files
+
+
+def test_the_reasoner_check_sees_repointed_exceptions_and_runs_on_dry_run(tmp_path, monkeypatch):
+    root = _two_reports(tmp_path)
+    exc_path = os.path.join(root, "data", "exceptions.json")
+    items = read_json(exc_path, [])
+    items = list(items.values()) if isinstance(items, dict) else list(items)
+    items.append({"id": "exc_t", "rule_id": "some_rule", "entity_ids": ["ev_b"], "reason": "r"})
+    write_json_atomic(exc_path, items)
+    seen = []
+    monkeypatch.setattr("engine.core.edits.check_changes", lambda root, changes, **kw: seen.append(changes))
+    merge_events(root, "ev_a", "ev_b", reason="x", dry_run=True)
+    assert seen and any(e.get("entity_ids") == ["ev_a"] for e in seen[0][exc_path])
+    assert read_json(exc_path, [])[-1]["entity_ids"] == ["ev_b"]

@@ -1,4 +1,5 @@
 """Locked edits to canonical registries and existing records."""
+import contextlib
 import datetime
 import glob
 import json
@@ -1056,15 +1057,19 @@ def merge_events(root, keep_id, drop_id, reason, dry_run=False, db_path=None, al
             drop = keep_events[drop_id]
         for field in _MERGE_MUST_AGREE:
             a, b = keep.get(field), drop.get(field)
-            if field == "date":   # dates agree when they name the same day, however each record wrote it
-                a, b = (d.get("iso") if isinstance(d, dict) else d for d in (a, b))
+            if field == "date":
+                a, b = _date_meaning(a), _date_meaning(b)
             if a and b and a != b:
                 raise ValueError(f"Events {keep_id} and {drop_id} differ in {field} ({a!r} vs {b!r}); correct one "
                                  "with `person correct-event` first if they are the same event")
         merged = json.loads(json.dumps(keep))
         warnings = []
         for field, value in drop.items():
-            if field in ("id", "participants", "evidence") or (field == "date" and merged.get("date")):
+            if field in ("id", "participants", "evidence"):
+                continue
+            if field == "date":
+                if not _date_meaning(merged.get("date")) and _date_meaning(value):
+                    merged["date"] = value
                 continue
             if merged.get(field) in (None, "", [], {}):
                 if value not in (None, "", [], {}):
@@ -1108,19 +1113,14 @@ def merge_events(root, keep_id, drop_id, reason, dry_run=False, db_path=None, al
                     warnings.append(f"{who} {field}: kept {same[field]!r}, dropped {value!r} from {drop_id}")
 
         result = {"id": keep_id, "merged": drop_id, "added_participants": added, "warnings": warnings}
-        if dry_run:
-            return dict(result, dry_run=True, event=merged)
-
-        keep_events[keep_id] = merged
-        del drop_events[drop_id]
-        changes = {keep_path: keep_events, drop_path: drop_events}
-        if not defer_reasoner:
-            check_changes(root, changes, db_path=db_path, allow_soft=allow_soft)
-        _write_changes(store, changes)
-
+        new_keep = dict(keep_events, **{keep_id: merged})
+        new_drop = new_keep if keep_path == drop_path else dict(drop_events)
+        del new_drop[drop_id]
+        changes = {keep_path: new_keep, drop_path: new_drop}
         exc_path = store.exceptions_path()
+        exc_existed = os.path.isfile(exc_path)
         stored = read_json(exc_path, [])
-        exc_items = list(stored.values()) if isinstance(stored, dict) else list(stored)
+        exc_items = json.loads(json.dumps(list(stored.values()) if isinstance(stored, dict) else list(stored)))
         repointed = []
         for ex in exc_items:
             ids = ex.get("entity_ids") if isinstance(ex, dict) else None
@@ -1128,7 +1128,11 @@ def merge_events(root, keep_id, drop_id, reason, dry_run=False, db_path=None, al
                 ex["entity_ids"] = list(dict.fromkeys(keep_id if i == drop_id else i for i in ids))
                 repointed.append(ex.get("id"))
         if repointed:
-            write_json_atomic(exc_path, exc_items)
+            changes[exc_path] = exc_items
+        if not defer_reasoner:
+            check_changes(root, changes, db_path=db_path, allow_soft=allow_soft)
+        if dry_run:
+            return dict(result, dry_run=True, event=merged, repointed_exceptions=repointed)
 
         record_ids = [e["record_id"] for e in evidence if isinstance(e, dict) and e.get("record_id")]
         people = sorted({p.get("person_id") for p in parts if p.get("person_id")})
@@ -1138,10 +1142,31 @@ def merge_events(root, keep_id, drop_id, reason, dry_run=False, db_path=None, al
         row = {"id": f"log_{now.strftime('%Y%m%dT%H%M%S%f')}", "date": datetime.date.today().isoformat(),
                "kind": "event_merge", "persons": [{"id": p, "role": "mentioned", "how": "id"} for p in people],
                "outcome": "unspecified", "volume_id": "", "record_ids": record_ids, "text": text}
-        append_jsonl(store.log_month_path(row["date"][:7]), row)
+        originals = {keep_path: keep_events, drop_path: drop_events, exc_path: stored}
+        try:
+            _write_changes(store, changes)
+            append_jsonl(store.log_month_path(row["date"][:7]), row)
+        except BaseException:
+            # Put every file back as it was, so a failed merge loses neither event.
+            for path in changes:
+                if path == exc_path and not exc_existed:
+                    with contextlib.suppress(OSError):
+                        os.remove(path)
+                else:
+                    write_json_atomic(path, originals[path])
+            raise
         result["warnings"] = warnings + _missing_role_warnings(merged, keep_id, kind)
         return dict(result, repointed_exceptions=repointed, log_id=row["id"],
                     **_sync_result(root, db_path, reasoner=not defer_reasoner))
+
+
+def _date_meaning(date):
+    """What a date says, apart from how a record spelled it; None when it names no time at all."""
+    if not isinstance(date, dict):
+        return date or None
+    if not date.get("iso") and not date.get("year"):
+        return None
+    return (date.get("iso"), date.get("precision"), date.get("year_end"))
 
 
 def _find_relationship(store, rel_id):
