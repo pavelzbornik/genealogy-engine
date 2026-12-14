@@ -230,6 +230,52 @@ def test_a_failed_log_write_restores_both_events(tmp_path, monkeypatch):
     assert _event(root, "ev_a") == keep and _event(root, "ev_b") == drop and _event_files(root) == files
 
 
+def test_a_failed_rollback_still_loses_no_event(tmp_path, monkeypatch):
+    root = _two_reports(tmp_path)
+    drop = _event(root, "ev_b")
+    real_write, calls = write_json_atomic, []
+
+    def write_once(path, data):
+        calls.append(path)
+        if len(calls) > 1:
+            raise OSError("disk full")
+        return real_write(path, data)
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("engine.core.edits.write_json_atomic", write_once)
+    monkeypatch.setattr("engine.core.edits.append_jsonl", fail)
+    with pytest.raises(OSError):
+        merge_events(root, "ev_a", "ev_b", reason="x")
+    assert _event(root, "ev_b") == drop
+
+
+def test_a_failed_shard_write_tries_every_restore(tmp_path, monkeypatch):
+    root = _two_reports(tmp_path)
+    drop = _event(root, "ev_b")
+    real_write, real_remove = write_json_atomic, os.remove
+    keep_path = next(p for p in glob.glob(os.path.join(root, "data", "events", "*", "*.json")) if "vol_a" in p)
+    state = {"removed": False}
+
+    def write(path, data):
+        if state["removed"] and path == keep_path:
+            raise OSError("disk full")
+        return real_write(path, data)
+
+    def remove(path):
+        state["removed"] = True
+        real_remove(path)
+        raise OSError("disk full")
+
+    monkeypatch.setattr("engine.core.edits.write_json_atomic", write)
+    monkeypatch.setattr("engine.core.edits.os.remove", remove)
+    with pytest.raises(OSError):
+        merge_events(root, "ev_a", "ev_b", reason="x")
+    assert _event(root, "ev_b") == drop
+    assert json.dumps(drop, ensure_ascii=False, sort_keys=True) in _log_rows(root)[-1]["text"]
+
+
 def test_the_reasoner_check_sees_repointed_exceptions_and_runs_on_dry_run(tmp_path, monkeypatch):
     root = _two_reports(tmp_path)
     exc_path = os.path.join(root, "data", "exceptions.json")

@@ -1,5 +1,4 @@
 """Locked edits to canonical registries and existing records."""
-import contextlib
 import datetime
 import glob
 import json
@@ -1143,17 +1142,24 @@ def merge_events(root, keep_id, drop_id, reason, dry_run=False, db_path=None, al
                "kind": "event_merge", "persons": [{"id": p, "role": "mentioned", "how": "id"} for p in people],
                "outcome": "unspecified", "volume_id": "", "record_ids": record_ids, "text": text}
         originals = {keep_path: keep_events, drop_path: drop_events, exc_path: stored}
+        # The log row holds the dropped event in full, so it goes first: no event is deleted
+        # before a durable copy of it exists.
+        append_jsonl(store.log_month_path(row["date"][:7]), row)
         try:
             _write_changes(store, changes)
-            append_jsonl(store.log_month_path(row["date"][:7]), row)
-        except BaseException:
-            # Put every file back as it was, so a failed merge loses neither event.
+        except BaseException as error:
+            # Try to put every file back, even when one restore fails, so neither event is lost.
             for path in changes:
-                if path == exc_path and not exc_existed:
-                    with contextlib.suppress(OSError):
-                        os.remove(path)
-                else:
-                    write_json_atomic(path, originals[path])
+                try:
+                    if path == exc_path and not exc_existed:
+                        if os.path.isfile(path):
+                            os.remove(path)
+                    else:
+                        write_json_atomic(path, originals[path])
+                except OSError as restore_error:
+                    if hasattr(error, "add_note"):
+                        error.add_note(f"Could not restore {path}: {restore_error}; "
+                                       f"the dropped event is in log row {row['id']}")
             raise
         result["warnings"] = warnings + _missing_role_warnings(merged, keep_id, kind)
         return dict(result, repointed_exceptions=repointed, log_id=row["id"],
