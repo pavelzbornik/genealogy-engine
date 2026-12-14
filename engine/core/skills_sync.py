@@ -8,6 +8,7 @@ Never touches custom local family skills outside `.engine_managed.json`.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -174,3 +175,62 @@ def sync_skills(
         "unchanged": unchanged,
         "pruned": pruned,
     }
+
+
+def _expected_skill_files(ws: Path) -> Dict[str, bytes]:
+    """Map each workspace skill path a sync would write to its expected bytes; {} if not managed."""
+    agents_skills_dir = ws / ".agents" / "skills"
+    if not (agents_skills_dir / MANAGED_MARKER).is_file():
+        return {}
+    try:
+        proj_cfg = read_json(str(ws / "project.json"), {}) or {}
+    except (ValueError, UnicodeDecodeError):
+        return {}
+    raw_ad = proj_cfg.get("adapters") if isinstance(proj_cfg, dict) else None
+    adapters = [str(a).strip().lower() for a in (raw_ad if isinstance(raw_ad, list) else ["global"]) if str(a).strip()]
+    selected = [str(s["name"]) for s in list_available_skills(adapters)]
+    # Workspaces synced with --no-claude-pointers have none of the engine's pointers.
+    pointers = any((ws / ".claude" / "skills" / name / "SKILL.md").is_file() for name in selected)
+
+    expected: Dict[str, bytes] = {}
+    for name in selected:
+        src_dir = ENGINE_SKILLS_DIR / name
+        for src_file in sorted(p for p in src_dir.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+            expected[f".agents/skills/{name}/{src_file.relative_to(src_dir).as_posix()}"] = src_file.read_bytes()
+        if pointers:
+            fm = _extract_frontmatter_block((src_dir / "SKILL.md").read_text(encoding="utf-8"))
+            expected[f".claude/skills/{name}/SKILL.md"] = (
+                f"---\n{fm}\n---\n\nRead `.agents/skills/{name}/SKILL.md` and follow it.\n"
+            ).encode("utf-8")
+    return expected
+
+
+def _lf(data: bytes) -> bytes:
+    return data.replace(b"\r\n", b"\n")
+
+
+def _git_blob_sha(data: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def skills_drift(workspace_root: str, index_blobs: Optional[Dict[str, str]] = None) -> List[str]:
+    """Return workspace skill files that `sync_skills` would add or change.
+
+    Only workspaces that hold engine-managed skills (`.agents/skills/.engine_managed.json`)
+    are checked, and Claude pointers only when the workspace has them. Extra local files
+    are ignored, since a sync leaves them alone, and CRLF line endings count as equal.
+    With `index_blobs` (path -> blob SHA from `git ls-files -s`), the Git index is
+    compared instead of the working tree.
+    """
+    ws = Path(workspace_root).resolve()
+    drift: List[str] = []
+    for rel, want in _expected_skill_files(ws).items():
+        if index_blobs is not None:
+            have = index_blobs.get(rel)
+            ok = have is not None and have in (_git_blob_sha(want), _git_blob_sha(_lf(want)))
+        else:
+            dst = ws / rel
+            ok = dst.is_file() and _lf(dst.read_bytes()) == _lf(want)
+        if not ok:
+            drift.append(rel)
+    return sorted(drift)
