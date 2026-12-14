@@ -353,15 +353,12 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
             rule = places.census_rule(pid, y) if pid and places else None
             if (y not in rule[0]) if rule else (y not in census_list):
                 continue                                 # no census in that place's country that year
-            if rule and y in rule[1]:
-                offline.append((y, kde))                 # held, but the name lists are lost
-                continue
             hit = next((s for s in searches.get(i, ()) if s.get("year") == y and not s.get("houses")
                         and _same_place(s, pid, place_text)), None)
             if hit:
                 searched_census.append((y, kde or hit.get("place") or "obec neznámá", hit.get("log_id")))
                 continue
-            if pid and places and places.not_online(pid, y):
+            if rule and y in rule[1] or pid and places and places.not_online(pid, y):   # lost name lists too
                 offline.append((y, kde))
                 continue
             chybi.append((y, kde or "obec neznámá"))

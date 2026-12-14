@@ -92,3 +92,10 @@ def test_catalogue_from_db_reads_country_and_region(tmp_path):
     cat = PlaceCatalogue.from_db(con)
     assert cat.census_rule("pl_a", 1858) == ({1838, 1848, 1858}, set())
     assert 1861 in cat.census_rule("pl_a", 1861)[0]
+
+
+def test_logged_search_wins_over_a_lost_census_year():
+    p = person(by=1885, birth=["1885", "Prairie Town"], death=["1895", "Prairie Town"])
+    searches = {"I1": [{"year": 1890, "place_id": "pl_prairie", "place": "Prairie Town", "log_id": "L1"}]}
+    row = stav({"I1": p}, [], SNAPSHOT, {}, places=PlaceCatalogue(ROWS), searches=searches)[0]
+    assert [y for y, _, _ in row["census_searched"]] == [1890] and row["census_not_online"] == []
