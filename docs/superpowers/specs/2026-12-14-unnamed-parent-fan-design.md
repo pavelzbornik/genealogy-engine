@@ -41,6 +41,7 @@ engine person unnamed-parent <person_id> father|mother --clear
 - It refuses an unknown person or record.
 - It writes under `workspace_lock` and syncs like `person sex`. The output is JSON with the new value and the previous one.
 - `person show` prints the flag, because it is part of the person object.
+- `record remove` refuses while a mark cites the record. With `--cascade` it clears the mark, because the mark rests on that record alone, and lists the person under `cleared_unnamed_parents`.
 
 ## Audit
 
@@ -52,7 +53,7 @@ Mock B, approved. See "Intended UI".
 
 - A slot whose child has the flag for that slot's role (father for `2k`, mother for `2k+1`) is filled with a diagonal hatch pattern (`#EFE9DF` ground, `#A89B86` lines). It gets a dark round-capped end bar (`#8A8278`) along its outer edge and an italic label in `#6E6153`. The label is "otec neuveden" / "matka neuvedena" in Czech, "father not named" / "mother not named" in English, and "père non nommé" / "mère non nommée" in French.
 - A second, smaller line names the record by its event kind label and year ("křest 1902", "baptism 1902") when the slot is large enough for two lines, under the same fit rule as names and years today.
-- The whole wedge outward from that slot to the chart's outer ring gets a fainter hatch (`#F8F5EF` ground, `#D3C9B9` lines), with no text, so the line reads as closed when the chart is zoomed out.
+- The whole wedge outward from that slot to the outermost ring that holds slots gets a fainter hatch (`#F8F5EF` ground, `#D3C9B9` lines), with no text, so the line reads as closed when the chart is zoomed out.
 - Slots inside generations 1 to 4 use the same curved text paths as names. Generation 5 and above use the rotated two-line layout.
 - On the web, the slot gets a link to the child's page and the hover popover. The popover shows the label, "mother: <name>" (or "father: <name>"), and the record line. It shows "Person page →", pointing at the child, and hides "Fan from this person".
 - Re-rooting (`?from=`) keeps the flag, because it belongs to the child, wherever the child lands.
@@ -91,7 +92,7 @@ Shape brief:
 ## Done when
 
 - `uvx --from pytest pytest -q` passes, with new tests for set, replace, clear, refusal on an existing relationship, refusal on an unknown record, and the `unnamed_parent_conflict` audit finding.
-- `cd engine/web && npm test` passes, with a fan test on a made-up database. It checks that a flagged father slot renders with `url(#unnamed-hatch)` and the label, that the faint wedge reaches the outer ring, that an unflagged missing slot is still `#ECE8E0`, that a relationship-backed father hides the flag, and that a child born less than 100 years ago shows no hatch.
+- `cd engine/web && npm test` passes, with a fan test on a made-up database. It checks that a flagged father slot renders with `url(#unnamed-hatch)` and the label, that the faint wedge ends at the outermost ring that holds slots, that an unflagged missing slot is still `#ECE8E0`, that a relationship-backed father hides the flag, and that a child born less than 100 years ago shows no hatch.
 - The poster SVG contains the fourth legend entry in cs, en and fr.
 - `built.png` of the fan page on a made-up workspace shows the hatched wedge as in mock B.
 - README documents `person unnamed-parent`.

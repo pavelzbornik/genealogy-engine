@@ -6,11 +6,11 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { renderFanChartSvg } from '../src/lib/fanChart.ts';
 
-// Made-up tree: root (k1), father (k2, born 1945, mother marked unnamed but too recent),
-// mother (k3, born 1871, father marked unnamed), paternal grandfather (k4, born 1920, father
-// marked unnamed with consent), maternal grandmother (k7, father marked unnamed but a
+// Made-up tree. Shown marks: k6 (father of k3, born 1871), k9 (mother of k4, born 1960, with
+// consent), k35 (mother of k17, no birth year, generation 4). Hidden: k5 (mother of k2, born 1945,
+// no consent), k16 (father of k8, no birth year, generation 3), k14 (father of k7, but a
 // relationship gives one, so the mark is stale).
-function makeDb(locale = 'cs') {
+function makeDb(locale = 'cs', { consent = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-fan-'));
   const dbPath = path.join(dir, 'engine.sqlite');
   const db = new DatabaseSync(dbPath);
@@ -31,18 +31,18 @@ function makeDb(locale = 'cs') {
   const insP = db.prepare('INSERT INTO persons VALUES (?,?,?,?,?,?)');
   const insPC = db.prepare('INSERT INTO person_computed VALUES (?,?,?,?,?,?,?,?)');
   const mark = (role, extra = {}) => JSON.stringify({ unnamed_parents: { [role]: { record_id: 'rec_b', ...extra } } });
-  insP.run('p1', 'Eva', 'Eva Root', 'eva-root', 'F', '{}');
-  insPC.run('p1', 1, 1, 1, '[1]', 'doc', 1975, null);
-  insP.run('p2', 'Karel', 'Karel Father', 'karel-father', 'M', mark('mother'));
-  insPC.run('p2', 1, 0, 2, '[2]', 'doc', 1945, 2010);
-  insP.run('p3', 'Marie', 'Marie Mother', 'marie-mother', 'F', mark('father'));
-  insPC.run('p3', 1, 0, 3, '[3]', 'doc', 1871, 1940);
-  insP.run('p4', 'Josef', 'Josef Grandpa', 'josef-grandpa', 'M', mark('father', { public: true }));
-  insPC.run('p4', 1, 0, 4, '[4]', 'doc', 1920, 1990);
-  insP.run('p7', 'Anna', 'Anna Hillová', 'anna-hillova', 'F', mark('father'));
-  insPC.run('p7', 1, 0, 7, '[7]', 'doc', 1850, 1910);
-  insP.run('p15', 'Tomáš', 'Tomáš Reed', 'tomas-reed', 'M', '{}');
-  insPC.run('p15', 1, 0, 15, '[15]', 'doc', 1820, 1880);
+  const person = (id, k, slug, name, sex, extra, born) => {
+    insP.run(id, name.split(' ')[0], name, slug, sex, extra);
+    insPC.run(id, 1, 0, k, `[${k}]`, 'doc', born, null);
+  };
+  person('p1', 1, 'eva-root', 'Eva Root', 'F', '{}', 1975);
+  person('p2', 2, 'karel-father', 'Karel Father', 'M', mark('mother'), 1945);
+  person('p3', 3, 'marie-mother', 'Marie Mother', 'F', mark('father'), 1871);
+  person('p4', 4, 'josef-grandpa', 'Josef Grandpa', 'M', mark('mother', consent ? { public: true } : {}), 1960);
+  person('p7', 7, 'anna-hillova', 'Anna Hillová', 'F', mark('father'), 1850);
+  person('p8', 8, 'jan-great', 'Jan Great', 'M', mark('father'), null);
+  person('p15', 15, 'tomas-reed', 'Tomáš Reed', 'M', '{}', 1820);
+  person('p17', 17, 'rozalie-old', 'Rozálie Old', 'F', mark('mother'), null);
   db.prepare('INSERT INTO records VALUES (?,?,?)').run('rec_b', 'baptism', 1871);
   const insR = db.prepare('INSERT INTO relationships VALUES (?,?,?,?,?,?)');
   insR.run('r1', 'parent_child', 'p7', 'p3', 'mother', 'accepted');
@@ -53,34 +53,53 @@ function makeDb(locale = 'cs') {
 
 const count = (s, needle) => s.split(needle).length - 1;
 
-test('fan hatches an unnamed parent slot and closes its wedge to the rim', () => {
+test('fan hatches an unnamed parent slot and closes its wedge to the outermost ring', () => {
   const { dir, dbPath } = makeDb('cs');
   try {
     const { svg } = renderFanChartSvg('web', dbPath);
-    // Shown: k6 (father of k3, child born 1871) and k8 (father of k4, consent given).
-    // Hidden: k5 (child born 1945, no consent). Stale: k14 (relationship gives the father).
-    assert.equal(count(svg, 'fill="url(#unnamed-hatch)"'), 2);
+    assert.equal(count(svg, 'fill="url(#unnamed-hatch)"'), 3);
+    // k35 already sits in the outermost drawn ring, so only k6 and k9 have a wedge beyond them
     assert.equal(count(svg, 'fill="url(#unnamed-hatch-faint)"'), 2);
-    assert.equal(count(svg, 'otec neuveden'), 6, 'two slot labels, plus data-name and aria-label on each link');
-    assert.ok(!svg.includes('matka neuvedena'), 'a recent child keeps the plain empty slot');
-    assert.ok(svg.includes('Křest 1871'), 'second line names the record');
-    // the faint wedge runs from the slot's outer edge to the outer ring of the chart (ring 10 ends at 2240)
+    assert.equal(count(svg, 'data-unnamed="1"'), 3);
+    assert.ok(svg.includes('josef-grandpa/" data-slug="josef-grandpa" data-name="matka neuvedena"'), 'consent shows a recent mark');
+    assert.ok(svg.includes('rozalie-old/" data-slug="rozalie-old" data-name="matka neuvedena"'), 'generation 4 with no birth year');
+    assert.ok(!svg.includes('data-slug="jan-great" data-name="otec neuveden"'), 'generation 3 with no birth year stays hidden');
+    assert.ok(!svg.includes('data-slug="karel-father" data-name="matka neuvedena"'), 'recent child without consent');
+    assert.ok(!svg.includes('data-slug="anna-hillova" data-name="otec neuveden"'), 'a relationship gives the father');
+    assert.ok(svg.includes('křest 1871'), 'second line names the record, lowercased');
+    // deepest person is generation 4, so slots reach ring 5, which ends at 1380
     const wedges = svg.match(/<path d="[^"]+" fill="url\(#unnamed-hatch-faint\)"/g) ?? [];
-    assert.ok(wedges.every((w) => w.includes('A2240,2240')), wedges.join('\n'));
-    // the unflagged missing slots (k5, k12, k13 ...) stay the plain grey
+    assert.ok(wedges.every((w) => w.includes('A1380,1380')), wedges.join('\n'));
+    // the unflagged missing slots stay the plain grey
     assert.ok(svg.includes('fill="#ECE8E0"'));
     // popover data: link to the child's page, the other parent, no re-root
-    assert.match(svg, /<a href="\/osoba\/marie-mother\/" data-slug="marie-mother" data-name="otec neuveden" data-years="matka: Anna Hillová · Křest 1871" data-unnamed="1"/);
+    assert.match(svg, /<a href="\/osoba\/marie-mother\/" data-slug="marie-mother" data-name="otec neuveden" data-years="matka: Anna Hillová · křest 1871" data-unnamed="1"/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('re-rooting keeps the mark on the child', () => {
+test('without consent a recent mark stays hidden', () => {
+  const { dir, dbPath } = makeDb('cs', { consent: false });
+  try {
+    const { svg } = renderFanChartSvg('web', dbPath);
+    assert.equal(count(svg, 'data-unnamed="1"'), 2);
+    assert.ok(!svg.includes('data-slug="josef-grandpa" data-name="matka neuvedena"'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('re-rooting keeps the mark and judges age by the full-chart generation', () => {
   const { dir, dbPath } = makeDb('cs');
   try {
-    const { svg } = renderFanChartSvg('web', dbPath, 'marie-mother');
-    assert.equal(count(svg, 'fill="url(#unnamed-hatch)"'), 1);
+    let { svg } = renderFanChartSvg('web', dbPath, 'marie-mother');
+    assert.equal(count(svg, 'data-unnamed="1"'), 1);
+    // at karel-father, rozalie-old sits at relative generation 3 but is generation 4 on the full chart
+    ({ svg } = renderFanChartSvg('web', dbPath, 'karel-father'));
+    assert.ok(svg.includes('data-slug="rozalie-old" data-name="matka neuvedena"'));
+    assert.ok(svg.includes('data-slug="josef-grandpa" data-name="matka neuvedena"'));
+    assert.ok(!svg.includes('data-slug="jan-great" data-name="otec neuveden"'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

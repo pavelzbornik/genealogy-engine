@@ -207,7 +207,8 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     const recordLine = (id: string): string => {
       const rec = db.prepare('SELECT kind, year FROM records WHERE id = ?').get(id) as { kind?: string; year?: number } | undefined;
       if (!rec) return '';
-      const kind = rec.kind ? dict.eventKinds[rec.kind] ?? rec.kind : '';
+      // Lowercase so the line continues the label ("křest 1871") rather than reading as a heading.
+      const kind = rec.kind ? (dict.eventKinds[rec.kind] ?? rec.kind).toLocaleLowerCase(cfg.locale || 'cs') : '';
       return [kind, rec.year ?? ''].filter(Boolean).join(' ');
     };
     const map = new Map<number, FanPerson>();
@@ -346,6 +347,8 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     ? Math.min(RINGS.length - 1, Math.max(2, activeMaxGen + 1))
     : Math.min(RINGS.length - 1, Math.max(10, activeMaxGen));
   const outerR = RINGS[maxRingIdx][1];
+  // The closed wedge ends at the outermost ring that holds slots, not at the canvas edge.
+  const wedgeR = RINGS[Math.min(maxRingIdx, activeMaxGen + 1)][1];
   const W = isWeb ? outerR * 2 + 40 : 4600;
   const H = isWeb ? outerR * 2 + 40 : 5650;
   const CX = isWeb ? outerR + 20 : W / 2;
@@ -411,8 +414,8 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     const unnamed = unnamedSlots.get(k);
     if (unnamed) {
       // Fainter hatch from the slot out to the rim, then a bar on the slot's outer edge.
-      if (r1 < outerR) {
-        paths.push(`<path d="${sector(r1, outerR, a0, a1)}" fill="url(#unnamed-hatch-faint)" stroke="#FBF8F2" stroke-width="${g < 6 ? 3 : 1.6}"/>`);
+      if (r1 < wedgeR) {
+        paths.push(`<path d="${sector(r1, wedgeR, a0, a1)}" fill="url(#unnamed-hatch-faint)" stroke="#FBF8F2" stroke-width="${g < 6 ? 3 : 1.6}"/>`);
       }
       const pad = (a1 - a0) * 0.06;
       const rb = r1 - 5;
