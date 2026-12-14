@@ -596,3 +596,77 @@ def test_stem_with_alternatives_backtracks_to_the_longer_one():
 def test_house_list_stops_where_the_description_starts(place, houses):
     from engine.core.coverage import _split_houses
     assert _split_houses(place)[1] == houses
+
+
+# ---- census records keyed without "_scitani_" ----
+
+def _census_record(root, db_path, volume, record, place_id="pl_lhota"):
+    """Add census volume `v_rp` and record `rec_rp` (linked to Jan through a residence event) and re-sync."""
+    store = CanonicalStore(root)
+    volumes = read_json(store.volumes_path(), {})
+    volumes["v_rp"] = dict({"archive": "Example Archive", "title": "Census register", "kind": "census",
+                            "place_id": place_id}, **volume)
+    write_json_atomic(store.volumes_path(), volumes)
+    write_json_atomic(store.record_shard_path("v_rp"), {
+        "ex_rp_hill_v2": dict({"id": "ex_rp_hill_v2", "volume_id": "v_rp", "kind": "census",
+                               "title": "Census register, page 4"}, **record)})
+    write_json_atomic(os.path.join(store.data_dir, "events", "by-volume", "v_rp.json"), {
+        "ev_jan_rp": {"id": "ev_jan_rp", "kind": "residence", "status": "accepted",
+                      "participants": [{"person_id": "I2", "role": "principal"}],
+                      "evidence": [{"record_id": "ex_rp_hill_v2", "confidence": "doc"}]}})
+    sync_db(root, db_path=db_path)
+
+
+def test_census_record_year_comes_from_its_date(tmp_path):
+    root, db_path = _seed_family(tmp_path)
+    _census_record(root, db_path, {}, {"date": parse_date("1900-12-31")})
+    row = _jan(root, db_path)
+    assert row["scitani_ctena"] == [1900] and 1900 not in [y for y, _ in row["scitani_chybi"]]
+
+
+def test_census_record_year_comes_from_its_volume(tmp_path):
+    root, db_path = _seed_family(tmp_path)
+    _census_record(root, db_path, {"year": 1910}, {})
+    row = _jan(root, db_path)
+    assert row["scitani_ctena"] == [1910]
+
+
+def test_census_record_without_any_year_is_not_read(tmp_path):
+    root, db_path = _seed_family(tmp_path)
+    _census_record(root, db_path, {}, {})
+    assert _jan(root, db_path)["scitani_ctena"] == []
+
+
+def test_scitani_key_year_wins_over_a_record_date():
+    p = person(by=1885, records=["x_scitani_1900_cp1"])
+    rows = stav({"I1": p}, [{"klic": "x_scitani_1900_cp1", "druh": "S", "rok": 1901}], SNAPSHOT, {})
+    assert rows[0]["scitani_ctena"] == [1900]
+
+
+def test_household_census_place_falls_back_to_the_volume_place():
+    wife = person(name="Eva", by=1880, spouses=[{"id": "I1", "marr": "1899"}])
+    husband = person(by=1875, records=["ex_rp_1"], spouses=[{"id": "I2", "marr": "1899"}])
+    records = [{"klic": "ex_rp_1", "nazev": "Census register, page 4", "druh": "S", "rok": 1900,
+                "place_id": "pl_upper"}]
+    rows = stav({"I1": husband, "I2": wife}, records, SNAPSHOT, {}, places=catalogue())
+    missing = dict(next(r for r in rows if r["id"] == "I2")["scitani_chybi"])
+    assert missing[1900].startswith("Upper Hill (")
+
+
+def test_houses_read_use_the_census_year_of_a_volume_without_scitani_key(tmp_path):
+    from engine.core.coverage import census_houses_read
+    root, db_path = _seed_family(tmp_path)
+    _census_record(root, db_path, {"year": 1910}, {"title": "Census 1910: Horní Lhota čp. 5"})
+    con = connect_db(db_path, read_only=True)
+    try:
+        got = census_houses_read(con, PlaceCatalogue.from_db(con))
+    finally:
+        con.close()
+    assert got[("pl_lhota", 1910)] == ["5"]
+
+
+def test_census_volume_without_year_does_not_break_coverage(tmp_path):
+    root, db_path = _seed_family(tmp_path)
+    _census_record(root, db_path, {"online": False}, {"date": parse_date("1900-12-31")})
+    row = _jan(root, db_path)
+    assert row["scitani_ctena"] == [1900] and row["census_not_online"] == []

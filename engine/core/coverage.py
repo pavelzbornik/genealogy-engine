@@ -32,6 +32,22 @@ def census_year(key):
     return int(later[-1]) if "_scitani_" in (key or "") and later else None
 
 
+def record_census_year(key, year, volume):
+    """Census year of a census record: the "_scitani_" key rule first (unchanged for keys that have it), then the
+    record's date year, then its census volume's `year`. None when none of them gives a year."""
+    if census_year(key):
+        return census_year(key)
+    if isinstance(year, int) and not isinstance(year, bool):
+        return year
+    volume = volume if isinstance(volume, dict) else {}
+    vy = volume.get("year")
+    return vy if isinstance(vy, int) and not isinstance(vy, bool) else None
+
+
+def _census_volumes(con):
+    return {r["id"]: json.loads(r["extra_json"] or "{}") for r in con.execute("SELECT id, extra_json FROM volumes")}
+
+
 def _fold(t):
     return "".join(c for c in unicodedata.normalize("NFD", (t or "").lower()) if unicodedata.category(c) != "Mn")
 
@@ -230,7 +246,9 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
         return (places.name(pid) if pid else _obec(text)), pid
 
     nazvy = {z["klic"]: z.get("nazev", "") for z in zaznamy}
-    scitani = {z["klic"]: census_year(z["klic"]) for z in zaznamy if z.get("druh") == "S" and census_year(z["klic"])}
+    scitani = {z["klic"]: census_year(z["klic"]) or z.get("rok") for z in zaznamy
+               if z.get("druh") == "S" and (census_year(z["klic"]) or z.get("rok"))}
+    census_place = {z["klic"]: z["place_id"] for z in zaznamy if z.get("place_id")}
     ctene = {i: {scitani[r]: r for r in p.get("records", []) if r in scitani} for i, p in people.items()}
     dist = _vzdalenost(people)
     rows = []
@@ -267,6 +285,9 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
             for j in domacnost:
                 if y in ctene.get(j, {}):
                     place_text, pid = _canon(_arch(ctene[j][y], nazvy), places)
+                    if not pid and places and places.has(census_place.get(ctene[j][y])):
+                        pid = census_place[ctene[j][y]]          # the title does not name a place: use the volume
+                        place_text = places.name(pid)
                     kde = f"{place_text} (domácnost {people[j]['name']})"
                     break
             if not kde:                                  # dítě narozené kolem roku sčítání ukazuje, kde rodina žila
@@ -654,8 +675,17 @@ def coverage_rows(con, root=None, snapshots=None, legacy_before=None):
         if r["person_id"] in people and not people[r["person_id"]]["resi"][1]:
             place = places.get(r["place_id"], "") or (r["detail"] if r["is_gedcom"] else "")
             people[r["person_id"]]["resi"] = [r["date_iso"] or str(r["year"] or ""), place or ""]
-    records = [dict(klic=r["id"], nazev=r["title"], druh="S" if r["kind"] == "census" else "")
-               for r in con.execute("SELECT id, title, kind FROM records")]
+    volumes = _census_volumes(con)
+    records = []
+    for r in con.execute("SELECT id, title, kind, year, volume_id FROM records"):
+        rec = dict(klic=r["id"], nazev=r["title"], druh="S" if r["kind"] == "census" else "")
+        if r["kind"] == "census":
+            volume = volumes.get(r["volume_id"]) or {}
+            volume = volume if volume.get("kind") == "census" else {}
+            rec["rok"] = record_census_year(r["id"], r["year"], volume)
+            if volume.get("place_id"):
+                rec["place_id"] = volume["place_id"]
+        records.append(rec)
     valid_records = {r["klic"] for r in records}
     for r in con.execute("SELECT extra_json FROM persons"):
         extra = json.loads(r["extra_json"] or "{}")
@@ -821,13 +851,14 @@ def census_houses_read(con, places):
     """(place ID, census year) -> house numbers already read: census records whose title names a house
     ("Sčítání 1900: Name čp. 13"), and logged census searches with `houses`."""
     found = defaultdict(set)
-    for r in con.execute("SELECT id, title FROM records WHERE kind='census'"):
-        year = census_year(r["id"])
+    volumes = _census_volumes(con)
+    for r in con.execute("SELECT id, title, year, volume_id FROM records WHERE kind='census'"):
+        volume = volumes.get(r["volume_id"]) or {}
+        year = record_census_year(r["id"], r["year"], volume if volume.get("kind") == "census" else {})
         place, houses = _split_houses((r["title"] or "").split(":", 1)[-1].strip(), places)
         pid = places.resolve(place) if year and houses else None
         if pid:
             found[(pid, year)].update(houses)
-    volumes = {r["id"]: json.loads(r["extra_json"] or "{}") for r in con.execute("SELECT id, extra_json FROM volumes")}
     for r in con.execute("SELECT volume_id, census_json FROM search_log WHERE census_json NOT IN ('', '{}')"):
         census = census_of(json.loads(r["census_json"]), volumes.get(r["volume_id"]), places)
         if census and census["houses"] and census["place_id"]:
