@@ -56,6 +56,7 @@ All open research questions, archive inquiries, registry office letters, and for
    prints a `mailto:` link, plus Gmail and Outlook on the web compose links when asked, and warns when the `mailto:`
    link is longer than 1800 characters, because some mail programs cut it. Give the user the link and the text to
    check. The user sends it. For a data box or a letter, give the user the draft text to paste or print.
+   The Gmail and Outlook links work only in a desktop browser; on a phone give the `mailto:` link.
 7. **French civil registry requests (`mairies`):** Generate legally compliant letters (citing *Code du patrimoine* art. L213-2) via:
    ```bash
    python -I -X utf8 -m engine fr mairie --commune "<Commune>" --departement "<Dept>" --kind birth|marriage|death --name "<Full Name>" --date "<Date>"
