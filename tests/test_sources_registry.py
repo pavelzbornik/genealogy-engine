@@ -27,6 +27,8 @@ FROZEN_LIMITS = {
     "archives.rhone.fr": (3.0, 3.0),
     "archives.savoie.fr": (3.0, 3.0),
     "archives-isere.fr": (6.0, 6.0),
+    "archives04.fr": (6.0, 6.0),
+    "archives.var.fr": (6.0, 6.0),
     "caids.geneabank.org": (10.0, 10.0),
     "memoiredeshommes.defense.gouv.fr": (3.0, 3.0),
     "familysearch.org": (4.0, 4.0),
@@ -35,6 +37,8 @@ FROZEN_LIMITS = {
 
 FROZEN_BROWSER_LIMITS = {
     "archives-isere.fr": (30, 600),
+    "archives04.fr": (30, 600),
+    "archives.var.fr": (30, 600),
     "familysearch.org": (60, 120),
 }
 
@@ -54,6 +58,8 @@ FROZEN_BANNED_PATTERNS = {
     "archiviodistatotorino.cultura.gov.it": r"(?!/fondi)",
     "archives.ain.fr": r"(?!)",
     "archives.haute-garonne.fr": r"(?!)",
+    "archives04.fr": r"(?!)",
+    "archives.var.fr": r"(?!)",
     "libramemoria.com": r"(?!)",
     "billiongraves.com": r"(?!)",
     "findagrave.com": r"(?!)",
@@ -122,6 +128,12 @@ def test_source_for():
     ad31 = sources.source_for("ad31")
     assert ad31 is not None and ad31.name == "ad31"
     assert sources.source_for("https://archives.haute-garonne.fr/ark:/44805/abc") == ad31
+    ad04 = sources.source_for("ad04")
+    assert ad04 is not None and ad04.name == "ad04"
+    assert sources.source_for("https://www.archives04.fr/arkotheque/visionneuse/1") == ad04
+    ad83 = sources.source_for("ad83")
+    assert ad83 is not None and ad83.name == "ad83"
+    assert sources.source_for("https://archives.var.fr/arkotheque/visionneuse/1") == ad83
     insee = sources.source_for("insee-deces")
     assert insee is not None and insee.name == "insee-deces"
     assert sources.source_for("https://deces.matchid.io/deces/api/v1/search?q=Jean+Muster") == insee
@@ -149,6 +161,14 @@ def test_browser_policies():
     assert ad38.batch_pause == 600
     assert ad38.item_gap == 3
     assert ad38.lease == 900
+
+    # Other Arkothèque portals share AD38's pacing: no other is known to be safer.
+    for name in ("ad04", "ad83"):
+        src = sources.SOURCES[name]
+        assert src.browser == ad38, name
+        assert (src.request_gap, src.image_gap) == (6.0, 6.0), name
+        assert "Arkoth" in src.note and src.ban_message, name
+    assert "2026-12-05" in sources.SOURCES["ad04"].note and "2026-12-06" in sources.SOURCES["ad04"].note
 
     fs = sources.SOURCES["familysearch"].browser
     assert fs is not None
