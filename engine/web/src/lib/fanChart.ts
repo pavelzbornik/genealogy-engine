@@ -50,6 +50,15 @@ const LIGHT: Record<number, number> = {
 
 const SIDE_COL: Record<number, string> = { 0: '#E9DFCF', 1: '#D6E2EC' };
 const EMPTY = '#ECE8E0';
+// A parent the records never name: hatched slot, end bar, and a fainter hatch out to the rim.
+const UNNAMED_FILL = 'url(#unnamed-hatch)';
+const UNNAMED_DEFS =
+  '<pattern id="unnamed-hatch" patternUnits="userSpaceOnUse" width="14" height="14" patternTransform="rotate(45)">' +
+  '<rect width="14" height="14" fill="#EFE9DF"/><line x1="0" y1="0" x2="0" y2="14" stroke="#A89B86" stroke-width="4"/></pattern>' +
+  '<pattern id="unnamed-hatch-faint" patternUnits="userSpaceOnUse" width="14" height="14" patternTransform="rotate(45)">' +
+  '<rect width="14" height="14" fill="#F8F5EF"/><line x1="0" y1="0" x2="0" y2="14" stroke="#D3C9B9" stroke-width="2.5"/></pattern>';
+// Illegitimacy within the last 100 years is sensitive; older marks, or ones with consent, are shown.
+const UNNAMED_PRIVATE_YEARS = 100;
 const FONT = 'Helvetica Neue, Helvetica, Arial, sans-serif';
 const MINF: Record<number, number> = { 5: 15, 6: 13, 7: 11, 8: 9.5, 9: 8.5, 10: 7.5, 11: 6.5, 12: 5.5, 13: 5 };
 const MAXF: Record<number, number> = { 5: 26, 6: 22, 7: 18, 8: 14, 9: 11, 10: 9, 11: 7.5, 12: 6.5, 13: 6 };
@@ -139,6 +148,14 @@ function shortLineDesc(text: string, name: string): string {
   return t;
 }
 
+type ParentRole = 'father' | 'mother';
+
+interface UnnamedMark {
+  line: string;
+  other: string;
+  public: boolean;
+}
+
 interface FanPerson {
   name: string;
   years: string;
@@ -146,10 +163,14 @@ interface FanPerson {
   href: string;
   slug: string;
   origK: number;
+  birthYear?: number | null;
+  unnamed?: Partial<Record<ParentRole, UnnamedMark>>;
+  popYears?: string;
 }
 
 export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: string, fromSlug?: string) {
   const cfg = getProjectConfig(dbPath);
+  const dict = getDictionary(cfg.locale);
   const ancPrefix = cfg.url_policy?.ancestor_prefix || '/osoba/';
 
   const baseColors: Record<number, string> = { ...DEFAULT_BASE };
@@ -173,6 +194,22 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     `).all() as Array<Record<string, any>>;
 
     const recsRow = db.prepare('SELECT COUNT(*) AS c FROM records').get() as { c: number };
+    const parentOf = new Map<string, Partial<Record<ParentRole, string>>>();
+    for (const rel of db.prepare(`
+      SELECT r.to_person_id AS child, r.role, p.full_name
+      FROM relationships r LEFT JOIN persons p ON p.id = r.from_person_id
+      WHERE r.kind = 'parent_child' AND r.status = 'accepted' AND r.role IN ('father', 'mother')
+    `).all() as Array<Record<string, any>>) {
+      const m = parentOf.get(String(rel.child)) ?? {};
+      m[rel.role as ParentRole] = String(rel.full_name || '');
+      parentOf.set(String(rel.child), m);
+    }
+    const recordLine = (id: string): string => {
+      const rec = db.prepare('SELECT kind, year FROM records WHERE id = ?').get(id) as { kind?: string; year?: number } | undefined;
+      if (!rec) return '';
+      const kind = rec.kind ? dict.eventKinds[rec.kind] ?? rec.kind : '';
+      return [kind, rec.year ?? ''].filter(Boolean).join(' ');
+    };
     const map = new Map<number, FanPerson>();
     const uniqueNames = new Set<string>();
     let known = 0;
@@ -201,6 +238,22 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
       const token = r.slug ? String(r.slug) : String(r.id);
       const href = `${ancPrefix}${token}/`;
 
+      // A parent mark only counts while no accepted relationship gives that parent (audit flags the clash).
+      let unnamed: FanPerson['unnamed'];
+      const marks = extra.unnamed_parents && typeof extra.unnamed_parents === 'object' ? extra.unnamed_parents : {};
+      const linked = parentOf.get(String(r.id)) ?? {};
+      for (const role of ['father', 'mother'] as const) {
+        const m = marks[role];
+        if (!m || typeof m !== 'object' || role in linked) continue;
+        const otherRole: ParentRole = role === 'father' ? 'mother' : 'father';
+        unnamed = unnamed ?? {};
+        unnamed[role] = {
+          line: m.record_id ? recordLine(String(m.record_id)) : '',
+          other: linked[otherRole] ?? '',
+          public: m.public === true,
+        };
+      }
+
       const pk = Number(r.primary_kekule || ks[0] || 0);
       if (pk > 1 && !name.toLowerCase().startsWith('otec neuveden')) {
         known += 1;
@@ -213,7 +266,10 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
         const g = genOf(k);
         if (g > mg) mg = g;
         if (g < RINGS.length) {
-          map.set(k, { name, years: yrs, st, href, slug: token, origK: k });
+          map.set(k, {
+            name, years: yrs, st, href, slug: token, origK: k,
+            birthYear: r.birth_year != null ? Number(r.birth_year) : null, unnamed,
+          });
         }
       }
     }
@@ -260,6 +316,31 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     }
   }
 
+  // Slots of parents the records never name, keyed by slot. They carry the label as their name,
+  // link to the child, and close the line.
+  const buildYear = new Date().getFullYear();
+  const unnamedSlots = new Map<number, FanPerson>();
+  for (const [k, child] of activeByK) {
+    if (!child.unnamed) continue;
+    const old = child.birthYear != null
+      ? child.birthYear <= buildYear - UNNAMED_PRIVATE_YEARS
+      : genOf(child.origK) >= 4;
+    for (const [role, slot] of [['father', 2 * k], ['mother', 2 * k + 1]] as const) {
+      const mark = child.unnamed[role];
+      if (!mark || activeByK.has(slot) || genOf(slot) >= RINGS.length || !(old || mark.public)) continue;
+      const otherTpl = role === 'father' ? dict.fan.unnamedOtherMother : dict.fan.unnamedOtherFather;
+      unnamedSlots.set(slot, {
+        name: role === 'father' ? dict.fan.unnamedFather : dict.fan.unnamedMother,
+        years: mark.line,
+        st: 'unnamed',
+        href: child.href,
+        slug: child.slug,
+        origK: slot,
+        popYears: [mark.other ? tpl(otherTpl, { name: mark.other }) : '', mark.line].filter(Boolean).join(' · '),
+      });
+    }
+  }
+
   const isWeb = mode === 'web';
   const maxRingIdx = fromSlug
     ? Math.min(RINGS.length - 1, Math.max(2, activeMaxGen + 1))
@@ -292,6 +373,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
 
   const fillOf = (k: number): string => {
     const g = genOf(k);
+    if (unnamedSlots.has(k)) return UNNAMED_FILL;
     const p = activeByK.get(k);
     if (!p || p.st === 'unk') return EMPTY;
     if (g === 0) return '#5B4A3A';
@@ -313,7 +395,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
   const slots = Array.from(slotSet).sort((a, b) => a - b);
 
   const paths: string[] = [];
-  const defs: string[] = [];
+  const defs: string[] = [UNNAMED_DEFS];
   const texts: string[] = [];
   const links: string[] = [];
 
@@ -326,16 +408,31 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     } else {
       paths.push(`<path d="${sector(r0, r1, a0, a1)}" fill="${fillOf(k)}" stroke="#FBF8F2" stroke-width="${g < 6 ? 3 : 1.6}"/>`);
     }
-    const p = activeByK.get(k);
+    const unnamed = unnamedSlots.get(k);
+    if (unnamed) {
+      // Fainter hatch from the slot out to the rim, then a bar on the slot's outer edge.
+      if (r1 < outerR) {
+        paths.push(`<path d="${sector(r1, outerR, a0, a1)}" fill="url(#unnamed-hatch-faint)" stroke="#FBF8F2" stroke-width="${g < 6 ? 3 : 1.6}"/>`);
+      }
+      const pad = (a1 - a0) * 0.06;
+      const rb = r1 - 5;
+      const [xa, ya] = pt(rb, a0 + pad);
+      const [xb, yb] = pt(rb, a1 - pad);
+      paths.push(`<path d="M${xa.toFixed(1)},${ya.toFixed(1)} A${rb},${rb} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${xb.toFixed(1)},${yb.toFixed(1)}" fill="none" stroke="#8A8278" stroke-width="${g < 6 ? 5 : 3}" stroke-linecap="round"/>`);
+    }
+    const p = activeByK.get(k) ?? unnamed;
     if (!p) continue;
 
     if (isWeb && p.href) {
       const shape = g === 0 ? `<circle cx="${CX}" cy="${CY}" r="${r1}"/>` : `<path d="${sector(r0, r1, a0, a1)}"/>`;
-      links.push(`<a href="${esc(p.href)}" data-slug="${esc(p.slug)}" data-name="${esc(p.name)}" data-years="${esc(p.years)}" aria-label="${esc(p.name)}${p.years ? ' ' + esc(p.years) : ''}">${shape}</a>`);
+      const popYears = p.popYears ?? p.years;
+      links.push(`<a href="${esc(p.href)}" data-slug="${esc(p.slug)}" data-name="${esc(p.name)}" data-years="${esc(popYears)}"${unnamed ? ' data-unnamed="1"' : ''} aria-label="${esc(p.name)}${popYears ? ' ' + esc(popYears) : ''}">${shape}</a>`);
     }
 
     const unknown = p.st === 'unk';
-    const style = unknown
+    const style = unnamed
+      ? 'font-style="italic" fill="#6E6153"'
+      : unknown
       ? 'font-style="italic" fill="#8A8278"'
       : p.st === 'prob' || p.st === 'mh'
       ? 'font-style="italic" fill="#2B2620"'
@@ -353,7 +450,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     if (g <= 4) {
       const rm = (r0 + r1) / 2;
       const lines: Array<[string, number, string]> = [];
-      if (g === 3 && lineNames[k]) {
+      if (g === 3 && lineNames[k] && !unnamed) {
         lines.push([lineNames[k][0].toUpperCase(), 21, 'font-weight="700" letter-spacing="4" fill="#5A4632"']);
       }
       const nameSizes: Record<number, number> = { 1: 40, 2: 34, 3: 30, 4: 27 };
@@ -428,7 +525,6 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
   }
 
   // Poster mode (full title, legend, footer)
-  const dict = getDictionary(cfg.locale);
   const rootName = (byK.get(1)?.name || 'Root').split(' ')[0];
   const subText = tpl(dict.fan.posterSubtitle, {
     known: knownCount,
@@ -463,7 +559,9 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     `<text x="${lx + 584}" y="${sy}" font-size="36" font-style="italic" fill="#3B2E22">${esc(dict.fan.posterProb)}</text>` +
     `<rect x="${lx + 1000}" y="${sy - 34}" width="44" height="44" rx="6" fill="${EMPTY}"/>` +
     `<text x="${lx + 1064}" y="${sy}" font-size="36" fill="#3B2E22">${esc(dict.fan.posterUnk)}</text>` +
-    `<text x="${lx + 1500}" y="${sy}" font-size="36" fill="#5E5245">${esc(tpl(dict.fan.posterNote, { root: rootName }))}</text>`
+    `<rect x="${lx + 1500}" y="${sy - 34}" width="44" height="44" rx="6" fill="${UNNAMED_FILL}"/>` +
+    `<text x="${lx + 1564}" y="${sy}" font-size="36" font-style="italic" fill="#3B2E22">${esc(dict.fan.posterUnnamed)}</text>` +
+    `<text x="${lx}" y="${sy + 70}" font-size="36" fill="#5E5245">${esc(tpl(dict.fan.posterNote, { root: rootName }))}</text>`
   );
   const footer = `<text x="${W / 2}" y="${H - 50}" text-anchor="middle" font-size="36" fill="#7A6B5B">${esc(cfg.site?.footer_note || '')}</text>`;
 

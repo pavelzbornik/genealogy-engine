@@ -291,6 +291,11 @@ export const cs: Dictionary = {
     posterProb: 'pravděpodobné',
     posterUnk: 'zatím neznámé',
     posterNote: 'uprostřed {root}, každý prstenec = o generaci starší; vlevo otcova, vpravo matčina strana',
+    unnamedFather: 'otec neuveden',
+    unnamedMother: 'matka neuvedena',
+    unnamedOtherFather: 'otec: {name}',
+    unnamedOtherMother: 'matka: {name}',
+    posterUnnamed: 'neuveden v matrice, konec linie',
   },
   map: {
     title: 'Mapa',

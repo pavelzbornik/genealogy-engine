@@ -168,6 +168,8 @@ const fanL = {
       popPerson.href = a.getAttribute('href') || '#';
       const slug = a.dataset.slug || '';
       popReroot.href = slug ? `${location.pathname}?from=${encodeURIComponent(slug)}` : location.pathname;
+      // A parent the records never name links to the child's page; there is nobody to re-root on.
+      popReroot.hidden = a.dataset.unnamed === '1';
       pop.hidden = false;
       pop.style.left = `${Math.min(window.innerWidth - 260, Math.max(8, x + 12))}px`;
       pop.style.top = `${Math.min(window.innerHeight - 130, Math.max(8, y + 12))}px`;
