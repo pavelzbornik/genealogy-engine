@@ -25,6 +25,7 @@ import sys
 import tempfile
 import time
 from collections import defaultdict
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .audit import run_audit
@@ -38,7 +39,7 @@ from .db import (
 )
 from .ontology import load_ontology
 from .reasoner import run_reasoner
-from .skills_sync import skills_drift
+from .skills_sync import ENGINE_SKILLS_DIR, skills_drift
 from .storage import CanonicalStore
 from .write_checks import _kind_for_rel
 from .writer import id_error
@@ -289,39 +290,70 @@ def _news_reminder(root: str, staged_paths: List[str]) -> List[str]:
 _SKILL_PREFIXES = (".agents/skills/", ".claude/skills/")
 
 
-def _skills_drift_findings(root: str) -> Tuple[List[str], List[str]]:
+def _index_skill_blobs(root: str) -> Optional[Dict[str, str]]:
+    """Map staged skill paths to their blob SHA; None when Git cannot list the index."""
+    res = _git(root, "ls-files", "-s", "-z", "--", ".agents/skills", ".claude/skills")
+    if res.returncode != 0:
+        return None
+    blobs: Dict[str, str] = {}
+    for entry in res.stdout.split("\0"):
+        meta, sep, path = entry.partition("\t")
+        parts = meta.split()
+        if sep and len(parts) >= 2:
+            blobs[path.replace("\\", "/")] = parts[1]
+    return blobs
+
+
+def _default_engine_path(root: str) -> Optional[str]:
+    """Return the engine checkout's path relative to the workspace, or None if it lies outside."""
+    engine_dir = ENGINE_SKILLS_DIR.parents[1]
+    try:
+        return engine_dir.relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return None
+
+
+def _skills_drift_findings(root: str, engine_path: Optional[str] = None) -> Tuple[List[str], List[str]]:
     """Report workspace skills that differ from the engine's.
 
-    Blocks a commit that stages skills or moves a submodule (an engine bump),
-    and only warns otherwise, so unrelated commits are not held up.
+    Blocks a commit that stages skills or bumps the engine submodule while the
+    staged skills are stale, and only warns otherwise, so unrelated commits are
+    not held up.
     """
-    drift = skills_drift(root)
+    blobs = _index_skill_blobs(root)
+    staged_drift = skills_drift(root, index_blobs=blobs) if blobs is not None else []
+    drift = sorted(set(staged_drift) | set(skills_drift(root)))
     if not drift:
         return [], []
+    if engine_path is None:
+        engine_path = _default_engine_path(root)
     blocking = False
-    names = _git(root, "diff", "--cached", "--name-only", "-z")
-    if names.returncode == 0:
-        blocking = any(p.replace("\\", "/").startswith(_SKILL_PREFIXES) for p in names.stdout.split("\0") if p)
-    if not blocking:
-        raw = _git(root, "diff", "--cached", "--raw", "--no-renames")
-        if raw.returncode == 0:
-            for line in raw.stdout.splitlines():
-                modes = line.split(" ", 2)
-                if len(modes) >= 2 and "160000" in (modes[0].lstrip(":"), modes[1]):
-                    blocking = True
-                    break
-    shown = ", ".join(drift[:10]) + (f" and {len(drift) - 10} more" if len(drift) > 10 else "")
+    if staged_drift:
+        names = _git(root, "diff", "--cached", "--name-only", "-z")
+        if names.returncode == 0:
+            blocking = any(p.replace("\\", "/").startswith(_SKILL_PREFIXES) for p in names.stdout.split("\0") if p)
+        if not blocking:
+            raw = _git(root, "diff", "--cached", "--raw", "--no-renames", "-z")
+            if raw.returncode == 0:
+                fields = raw.stdout.split("\0")
+                for meta, path in zip(fields[::2], fields[1::2]):
+                    modes = meta.lstrip(":").split(" ")
+                    if "160000" in modes[:2] and (engine_path is None or path.replace("\\", "/") == engine_path):
+                        blocking = True
+                        break
+    shown_from = staged_drift if blocking else drift
+    shown = ", ".join(shown_from[:10]) + (f" and {len(shown_from) - 10} more" if len(shown_from) > 10 else "")
     msg = (
-        f"[SKILLS DRIFT] {len(drift)} workspace skill file(s) differ from the engine: {shown}. "
+        f"[SKILLS DRIFT] {len(shown_from)} workspace skill file(s) differ from the engine: {shown}. "
         "Run `python -I -X utf8 vendor/engine/cli.py skills sync` (or `engine skills sync`) and stage the result."
     )
     return ([msg], []) if blocking else ([], [msg])
 
 
-def check_staged(root: str, db_path: Optional[str] = None) -> Dict[str, Any]:
+def check_staged(root: str, db_path: Optional[str] = None, engine_path: Optional[str] = None) -> Dict[str, Any]:
     """Run all pre-commit checks on staged changes."""
     res = _check_staged_data(root, db_path=db_path)
-    errors, warnings = _skills_drift_findings(os.path.abspath(root))
+    errors, warnings = _skills_drift_findings(os.path.abspath(root), engine_path=engine_path)
     if errors or warnings:
         res = dict(res)
         res["errors"] = list(res.get("errors") or []) + errors

@@ -1764,7 +1764,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.as_json:
             print(json.dumps(res, ensure_ascii=False, indent=2))
         else:
-            if not res["ok"] or args.check_all:
+            if not res["ok"] or args.check_all or res.get("warnings"):
                 out_stream = sys.stdout if res["ok"] else sys.stderr
                 print(format_hook_result(res), file=out_stream)
         return 0 if res["ok"] else 1
