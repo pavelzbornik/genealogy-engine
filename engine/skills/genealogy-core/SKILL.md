@@ -16,8 +16,8 @@ Canonical data lives in sharded JSON/JSONL under `data/` and `project.json`; SQL
 
 ## 2. Querying & Canonical Mutations
 - Query via `engine report person|volume|backlog|handoff|missing|uncertain`, `engine search`, `engine ontology describe <kind>`, or read-only `engine sql` — never grep raw shards. `birth_place_derived`/`death_place_derived` = 1 (`person_computed`): place from a secondary event; verify before citing.
-- Never hand-edit `data/{persons,events,records,relationships}/`. Use `record apply` (after `record coverage`), `batch`, `person correct-event|add-evidence|remove-evidence|add-participant|set-role|remove-participant|set-age|set-name|name-variant|note|sex|living|merge|rename-id`, `relationship retarget|remove`, `registry upsert|remove`, `record media|boxes|reading|remove`, `log add`.
-- New surname or given name for an existing person: update the primary name with `person set-name` (`--refresh-slug`/`--slug` if stale), not only a `name-variant`.
+- Never hand-edit `data/{persons,events,records,relationships}/`. Use `record apply` (after `record coverage`), `batch`, `person correct-event|add-evidence|remove-evidence|add-participant|set-role|remove-participant|set-age|set-name|name-variant [--remove]|note|sex|living|merge|rename-id`, `relationship retarget|remove`, `registry upsert|remove`, `record media|boxes|reading|remove`, `log add`.
+- New given name or surname for a person: update the primary name with `person set-name` (`--refresh-slug`/`--slug` if stale), not only a `name-variant`.
 - Run `record remove`/`registry remove` with `--dry-run` first; commit before removing.
 
 ## 3. Epistemic & Extraction Standards
