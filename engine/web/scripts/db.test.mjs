@@ -397,11 +397,11 @@ test('stories are grouped by lineage: main, thematic and branch stories, then th
     db.exec(engineSchemaSql());
     db.prepare("INSERT INTO _meta VALUES ('project_json', ?)").run(JSON.stringify(project));
     db.prepare('INSERT INTO branches (id, line_slug, slug, name, extra_json, source_file) VALUES (?, ?, ?, ?, ?, ?)')
-      .run('harlow/upper-mill', 'harlow', 'upper-mill', 'Upper Mill', JSON.stringify({ stories: ['/stories/harlow/upper-mill/', '/stories/harlow/weir-cottage/'] }), 'x');
+      .run('harlow/upper-mill', 'harlow', 'upper-mill', 'Upper Mill', JSON.stringify({ stories: ['/stories/harlow/weir-cottage/'] }), 'x');
     story('data/story.md', 'The Harlows of Kettleby Mill');
     story('data/stories/harlow/the-flood.md', 'The mill flood of 1872');
     story('data/stories/harlow/emigrants.md', 'Letters from the emigrants');
-    story('data/stories/harlow/upper-mill.md', 'The Upper Mill Harlows');
+    story('data/stories/harlow/upper-mill.md', 'The Upper Mill Harlows');   // named after the branch
     story('data/stories/harlow/weir-cottage.md', 'Weir Cottage');
     story('data/stories/penrose-family.md', 'The Penrose schoolmasters');
     story('data/pribehy/penrose/schoolhouse.md', 'The schoolhouse at Brindle Cross');

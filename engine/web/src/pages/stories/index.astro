@@ -62,20 +62,20 @@ const hasGroupedStories = storyGroups.length > 0 || other.length > 0;
             {g.main && (
               <a class="card card-link line-card" style={`--c:${g.lineage.color}`} href={g.main.url}>
                 <span class="story-kind">{t.stories.lineageStoryLabel}</span>
-                <h3>{g.main.title}</h3>
+                <h4>{g.main.title}</h4>
                 {g.main.lead && <p class="small muted" style="margin:0">{g.main.lead}</p>}
               </a>
             )}
             {g.thematic.map((s) => (
               <a class="card card-link line-card" style={`--c:${g.lineage.color}`} href={s.url}>
-                <h3>{s.title}</h3>
+                <h4>{s.title}</h4>
                 {s.lead && <p class="small muted" style="margin:0">{s.lead}</p>}
               </a>
             ))}
             {g.branch.map((s) => (
               <a class="card card-link line-card" style={`--c:${g.lineage.color}`} href={s.url}>
                 <span class="story-kind">{t.stories.branchLabelPrefix} {s.branchName}</span>
-                <h3>{s.title}</h3>
+                <h4>{s.title}</h4>
                 {s.lead && <p class="small muted" style="margin:0">{s.lead}</p>}
               </a>
             ))}
@@ -88,7 +88,7 @@ const hasGroupedStories = storyGroups.length > 0 || other.length > 0;
           <div class="grid2">
             {other.map((s) => (
               <a class="card card-link" href={s.url}>
-                <h3>{s.title}</h3>
+                <h4>{s.title}</h4>
                 {s.lead && <p class="small muted" style="margin:0">{s.lead}</p>}
               </a>
             ))}
@@ -105,5 +105,7 @@ const hasGroupedStories = storyGroups.length > 0 || other.length > 0;
   .story-group > h3 a:hover { color: var(--accent); }
   .story-group .dot { width: 0.7rem; height: 0.7rem; border-radius: 50%; display: inline-block; }
   .story-group .above { margin: -0.3rem 0 0.6rem; }
+  /* Story titles sit one level below their lineage heading but look like the site's card titles. */
+  .story-group .card h4 { font: 400 1.15rem/1.2 var(--serif); color: #3b2e22; margin: 0 0 0.5rem; padding-right: 1.4rem; }
   .story-kind { display: inline-block; font-size: 0.75rem; color: var(--muted); margin-bottom: 0.25rem; }
 </style>
