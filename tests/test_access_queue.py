@@ -379,3 +379,13 @@ def test_block_unbraked_host_raises_value_error(isolated_brake):
         access.block("localhost", "test", now=1_000_000.0)
     with pytest.raises(ValueError, match="not a braked host"):
         access.block("http://127.0.0.1:8080/test", "test", now=1_000_000.0)
+
+
+def test_other_arkotheque_portals_have_their_own_ad38_style_queue(isolated_brake):
+    from engine.adapters.common import access
+
+    t = 1_800_000_000.0
+    for name in ("ad04", "ad83"):
+        g = access.take(name, count=20, owner="a", now=t)
+        assert isinstance(g, access.Grant) and g.source == name
+        assert isinstance(access.take(name, count=1, owner="b", now=t + 1), access.Waiting)

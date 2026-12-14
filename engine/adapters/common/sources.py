@@ -41,6 +41,17 @@ class Source:
 
 _NO_SCRIPTS = re.compile(r"(?!)")
 
+# AD38's firewall blocked after ~150 views in 20 min (Dec 2026). No other Arkotheque portal is
+# known to be safer, so every listed one shares this browser pacing, each with its own queue.
+_ARKOTHEQUE_BROWSER = BrowserPolicy(
+    kind="download",
+    batch_max=20,
+    per_hour=30,
+    batch_pause=600,
+    item_gap=3,
+    lease=900,
+)
+
 
 _SOURCE_LIST: Tuple[Source, ...] = (
     Source(
@@ -275,15 +286,39 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         image_gap=6.0,
         block_text=re.compile(rb"Attack detected|Your request has been blocked", re.I),
         block_sizes=(654,),
-        browser=BrowserPolicy(
-            kind="download",
-            batch_max=20,
-            per_hour=30,
-            batch_pause=600,
-            item_gap=3,
-            lease=900,
-        ),
+        browser=_ARKOTHEQUE_BROWSER,
         note="AD38 Isere (Arkotheque): firewall blocked IP after ~150 views in 20 min (5 Dec 2026); scans through browser (fr arko).",
+    ),
+    Source(
+        name="ad04",
+        hosts=("archives04.fr",),
+        request_gap=6.0,
+        image_gap=6.0,
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "AD04 Alpes-de-Haute-Provence (archives04.fr) is an Arkotheque portal that answers scripts with a "
+            "JavaScript cookie redirect. Read and download scans in a browser tab only, under an access ticket "
+            "(engine access take ad04). Do not work around this."
+        ),
+        browser=_ARKOTHEQUE_BROWSER,
+        note=(
+            "AD04 Alpes-de-Haute-Provence (Arkotheque): JS cookie redirect to scripts; firewall blocked access "
+            "on 2026-12-05 and reopened on 2026-12-06; browser only, AD38 pacing (fr arko)."
+        ),
+    ),
+    Source(
+        name="ad83",
+        hosts=("archives.var.fr",),
+        request_gap=6.0,
+        image_gap=6.0,
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "AD83 Var (archives.var.fr, Arkotheque under /arkotheque/) answers scripts with a JavaScript cookie "
+            "redirect. Read and download scans in a browser tab only, under an access ticket (engine access take ad83). "
+            "Do not work around this."
+        ),
+        browser=_ARKOTHEQUE_BROWSER,
+        note="AD83 Var (Arkotheque under /arkotheque/): JS cookie redirect to scripts; browser only, AD38 pacing (fr arko).",
     ),
     Source(
         name="cgd",
