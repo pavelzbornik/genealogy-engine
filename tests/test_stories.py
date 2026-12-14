@@ -327,7 +327,7 @@ def test_audit_flags_flat_story_for_unknown_lineage(tmp_path):
     assert _story_findings(store) == [("story_unknown_lineage", "data/pribehy/nobody.md")]
 
 
-def test_audit_checks_nested_stories_against_branches(tmp_path):
+def test_audit_accepts_thematic_stories_in_a_lineage_folder(tmp_path):
     store = _workspace(tmp_path, generations=(1, 2, 3))
     project = store.load_project()
     project["branch_redirects"] = {"branches": {"miller/mill-12": "miller/mill-81"}, "persons": {}}
@@ -339,10 +339,9 @@ def test_audit_checks_nested_stories_against_branches(tmp_path):
     _write_story(store, "pribehy/miller/mill-81.md")  # the branch itself
     _write_story(store, "pribehy/miller/cottage-5.md")  # a house story the branch links
     _write_story(store, "pribehy/miller/mill-12.md")  # a branch merged into another
-    _write_story(store, "pribehy/miller/orphan.md")  # nothing points here
+    _write_story(store, "pribehy/miller/flood.md")  # a thematic story of the lineage: no branch needed
     _write_story(store, "pribehy/nobody/house.md")  # folder is no lineage
     assert _story_findings(store) == [
-        ("story_unknown_branch", "data/pribehy/miller/orphan.md"),
         ("story_unknown_lineage", "data/pribehy/nobody/house.md"),
     ]
 

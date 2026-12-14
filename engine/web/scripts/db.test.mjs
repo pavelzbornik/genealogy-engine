@@ -23,7 +23,7 @@ import {
 } from '../src/lib/db.ts';
 import { copyMediaTree } from '../src/lib/media.ts';
 import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
-import { exportGedcom551, getFamilyPage, getMainStory, getRecordsByIds, getStructuredNews, listAllDocuments, listStories } from '../src/lib/views.ts';
+import { exportGedcom551, getFamilyPage, getLineageStoryGroups, getMainStory, getRecordsByIds, getStructuredNews, listAllDocuments, listStories } from '../src/lib/views.ts';
 import { buildFullFamilyGraph } from '../src/lib/familyTreeGraph.ts';
 import { getFamilyMapPayload } from '../src/lib/familyMapData.ts';
 import { getLineagePageData } from '../src/lib/lineages.ts';
@@ -375,6 +375,83 @@ test('the main story is data/story.md, with data/pribeh.md as the fallback', (t)
   const main = getMainStory(dbPath);
   assert.deepEqual([main.path, main.slug, main.title], ['data/story.md', 'story', 'Main story']);
   assert.deepEqual(listStories(dbPath).map((s) => s.slug), ['story', 'carter']);
+});
+
+test('stories are grouped by lineage: main, thematic and branch stories, then the rest', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-story-groups-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  const story = (p, title) => db.prepare('INSERT INTO stories (path, title, body, source_file) VALUES (?, ?, ?, ?)')
+    .run(p, title, `---\ntitle: ${title}\nlead: About ${title}.\n---\n\nText.\n`, p);
+  const project = {
+    locale: 'en', root_person_id: 'J', url_policy: { line_prefix: '/lineage/' },
+    lineages: [
+      { slug: 'harlow', name: 'Harlow', color: '#8a5a2b', story: '/stories/' },
+      { slug: 'penrose', name: 'Penrose', color: '#3e6488', story: '/stories/penrose-family/' },
+      { slug: 'ashdown', name: 'Ashdown', color: '#3f7d4a' },
+      { slug: 'whitcombe', name: 'Whitcombe' },
+    ],
+  };
+  try {
+    db.exec(engineSchemaSql());
+    db.prepare("INSERT INTO _meta VALUES ('project_json', ?)").run(JSON.stringify(project));
+    db.prepare('INSERT INTO branches (id, line_slug, slug, name, extra_json, source_file) VALUES (?, ?, ?, ?, ?, ?)')
+      .run('harlow/upper-mill', 'harlow', 'upper-mill', 'Upper Mill', JSON.stringify({ stories: ['/stories/harlow/upper-mill/', '/stories/harlow/weir-cottage/'] }), 'x');
+    story('data/story.md', 'The Harlows of Kettleby Mill');
+    story('data/stories/harlow/the-flood.md', 'The mill flood of 1872');
+    story('data/stories/harlow/emigrants.md', 'Letters from the emigrants');
+    story('data/stories/harlow/upper-mill.md', 'The Upper Mill Harlows');
+    story('data/stories/harlow/weir-cottage.md', 'Weir Cottage');
+    story('data/stories/penrose-family.md', 'The Penrose schoolmasters');
+    story('data/pribehy/penrose/schoolhouse.md', 'The schoolhouse at Brindle Cross');
+    story('data/stories/ashdown.md', 'The Ashdown weavers');
+    story('data/stories/family-bible.md', 'How the family Bible was found');
+    story('data/stories/attic-letters.md', 'Attic letters');
+    story('data/news.md', 'News');
+  } finally {
+    db.close();
+  }
+  const { groups, other, mainStoryLineage } = getLineageStoryGroups(dbPath);
+  const view = (g) => ({
+    slug: g.lineage.slug,
+    main: g.main?.path ?? null,
+    thematic: g.thematic.map((s) => s.title),
+    branch: g.branch.map((s) => [s.title, s.branchName]),
+  });
+  assert.deepEqual(groups.map(view), [
+    { slug: 'harlow', main: 'data/story.md', thematic: ['Letters from the emigrants', 'The mill flood of 1872'],
+      branch: [['The Upper Mill Harlows', 'Upper Mill'], ['Weir Cottage', 'Upper Mill']] },
+    { slug: 'penrose', main: 'data/stories/penrose-family.md', thematic: ['The schoolhouse at Brindle Cross'], branch: [] },
+    // A flat story named after a lineage the lineage does not link is thematic.
+    { slug: 'ashdown', main: null, thematic: ['The Ashdown weavers'], branch: [] },
+    { slug: 'whitcombe', main: null, thematic: [], branch: [] },
+  ]);
+  assert.equal(mainStoryLineage, 'harlow');
+  assert.deepEqual(groups[0].lineage, { slug: 'harlow', name: 'Harlow', color: '#8a5a2b', url: '/lineage/harlow/' });
+  assert.equal(groups[0].thematic[1].url, '/stories/harlow/the-flood/');
+  assert.equal(groups[0].thematic[1].lead, 'About The mill flood of 1872.');
+  assert.deepEqual(other.map((s) => s.title), ['Attic letters', 'How the family Bible was found']);
+});
+
+test('without lineages every story but the main one is in other', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-story-groups-none-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`INSERT INTO _meta VALUES ('project_json', '{"locale":"en","root_person_id":"J","url_policy":{}}');`);
+    for (const [p, title] of [['data/story.md', 'Main'], ['data/stories/miller/flood.md', 'Flood']]) {
+      db.prepare('INSERT INTO stories (path, title, body, source_file) VALUES (?, ?, ?, ?)').run(p, title, `# ${title}\n\nText.\n`, p);
+    }
+  } finally {
+    db.close();
+  }
+  const res = getLineageStoryGroups(dbPath);
+  assert.deepEqual(res.groups, []);
+  assert.equal(res.mainStoryLineage, null);
+  assert.deepEqual(res.other.map((s) => s.title), ['Flood']);
 });
 
 test('media is found in the English folders and in the older Czech ones', (t) => {
