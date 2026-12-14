@@ -191,3 +191,112 @@ def test_ligeo_cli_subcommands(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     rc5 = main(["fr", "ligeo", "views", "https://archives.savoie.fr/ark:/47248/ark123"])
     assert rc5 == 1
     assert "ligeo request failed" in capsys.readouterr().err
+
+
+def _ligeo_item(uid: str) -> Dict[str, Any]:
+    """A visualizer item shaped like the AD69 response: `url` is the HTML viewer, the scan is under location."""
+    return {
+        "uuid": uid,
+        "url": f"https://archives.rhone.fr/visualizer/view/{uid}",
+        "location": {"original": f"https://archives.rhone.fr/images/{uid}.jpg"},
+        "label": "Vue",
+    }
+
+
+def test_ligeo_view_prefers_location_original_over_viewer_url():
+    from engine.adapters.fr import ligeo
+
+    views = ligeo.parse_visualizer_response([_ligeo_item("u-0")], host="archives.rhone.fr", start=0)
+    assert views[0].image_url == "https://archives.rhone.fr/images/u-0.jpg"
+
+    rel = {"uuid": "u-1", "url": "/visualizer/view/u-1", "location": {"original": "/images/u-1.jpg"}}
+    views = ligeo.parse_visualizer_response([rel], host="archives.rhone.fr", start=0)
+    assert views[0].image_url == "https://archives.rhone.fr/images/u-1.jpg"
+
+
+def test_ligeo_download_fetches_original_jpeg(tmp_path: Path):
+    from engine.adapters.fr import ligeo
+
+    requested: List[str] = []
+
+    def fake_fetch(url: str, **kw: Any) -> bytes:
+        requested.append(url)
+        if "/visualizer/api" in url:
+            return json.dumps([_ligeo_item("u-0")]).encode("utf-8")
+        if url.endswith("/images/u-0.jpg"):
+            return b"\xff\xd8\xff\xe0REALJPEG"
+        return b"<!DOCTYPE html><html>viewer</html>"
+
+    downloaded = ligeo.download_views("ad69", "arkX", str(tmp_path), start=0, end=0, fetch_bytes=fake_fetch)
+    assert requested[1] == "https://archives.rhone.fr/images/u-0.jpg"
+    assert Path(downloaded[0]["path"]).read_bytes() == b"\xff\xd8\xff\xe0REALJPEG"
+
+
+def test_ligeo_download_refuses_non_jpeg(tmp_path: Path):
+    from engine.adapters.fr import ligeo
+
+    def fake_fetch(url: str, **kw: Any) -> bytes:
+        if "/visualizer/api" in url:
+            return json.dumps([{"uuid": "u-0", "url": "/visualizer/view/u-0"}]).encode("utf-8")
+        return b"<!DOCTYPE html><html>viewer</html>"
+
+    with pytest.raises(ValueError, match="not a JPEG"):
+        ligeo.download_views("ad69", "arkX", str(tmp_path), start=0, end=0, fetch_bytes=fake_fetch)
+    assert not list(tmp_path.iterdir())
+
+
+def _http_400(url: str) -> Exception:
+    import io
+    import urllib.error
+
+    return urllib.error.HTTPError(url, 400, "Bad Request", {}, io.BytesIO(b""))
+
+
+def test_ligeo_http_400_past_volume_end_is_end_of_volume(tmp_path: Path):
+    """AD69 answers HTTP 400 for an index past the last view; the downloader stops there instead of failing."""
+    from engine.adapters.fr import ligeo
+    import urllib.parse
+
+    last_index = 11
+
+    def fake_fetch(url: str, **kw: Any) -> bytes:
+        if "/visualizer/api" in url:
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            start, end = int(qs["start"][0]), int(qs["end"][0])
+            if end > last_index:
+                raise _http_400(url)
+            return json.dumps({str(i): _ligeo_item(f"u-{i}") for i in range(start, end + 1)}).encode("utf-8")
+        return b"\xff\xd8\xff\xe0JPEG"
+
+    downloaded = ligeo.download_views("ad69", "arkX", str(tmp_path), start=10, end=14, fetch_bytes=fake_fetch)
+    assert [d["index"] for d in downloaded] == [10, 11]
+
+    # A far overshoot finds the end by binary search, not one request per index.
+    api_calls: List[str] = []
+
+    def counting(url: str, **kw: Any) -> bytes:
+        if "/visualizer/api" in url:
+            api_calls.append(url)
+        return fake_fetch(url, **kw)
+
+    downloaded = ligeo.download_views("ad69", "arkX", str(tmp_path), start=0, end=500, fetch_bytes=counting)
+    assert [d["index"] for d in downloaded] == list(range(12))
+    assert len(api_calls) <= 12
+
+    assert ligeo.download_views("ad69", "arkX", str(tmp_path), start=20, end=20, fetch_bytes=fake_fetch) == []
+
+    def bad_ark(url: str, **kw: Any) -> bytes:
+        raise _http_400(url)
+
+    import io
+    import urllib.error
+    with pytest.raises(urllib.error.HTTPError):
+        ligeo.download_views("ad69", "arkX", str(tmp_path), start=0, end=0, fetch_bytes=bad_ark)
+    with pytest.raises(urllib.error.HTTPError):
+        ligeo.download_views("ad69", "arkX", str(tmp_path), start=0, end=5, fetch_bytes=bad_ark)
+
+    def server_error(url: str, **kw: Any) -> bytes:
+        raise urllib.error.HTTPError(url, 500, "Server Error", {}, io.BytesIO(b""))
+
+    with pytest.raises(urllib.error.HTTPError):
+        ligeo.download_views("ad69", "arkX", str(tmp_path), start=10, end=14, fetch_bytes=server_error)

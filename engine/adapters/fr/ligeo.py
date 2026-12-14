@@ -7,7 +7,11 @@ Ligéo portals share three HTTP endpoints:
 
 API quirk: `/visualizer/api` returns a JSON `list` when `start == 0`, but a
 string-keyed JSON `dict` (`{"90": {...}, ...}`) when `start > 0`. Views past the
-end of a volume carry no `uuid`.
+end of a volume carry no `uuid`, and a request that starts past the last view
+gets HTTP 400 (treated as end of volume, except at index 0).
+
+Each view item carries `url` (the HTML viewer page, not the scan) and
+`location.original` (the full-resolution JPEG); downloads use the latter.
 
 Every network request goes through `engine.adapters.common.brake` (which patches
 `http.client` and enforces the per-host request spacing in `sources.py`).
@@ -18,6 +22,7 @@ import html
 import json
 import os
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -169,7 +174,13 @@ def _resolve_media_url(raw_url: Optional[str], host: str) -> Optional[str]:
 
 
 def _extract_view_image_url(item: Dict[str, Any], host: str) -> Optional[str]:
-    for key in ("image_url", "url", "full_url", "mediaUrl", "src", "tileSource"):
+    location = item.get("location")
+    if isinstance(location, dict):
+        original = location.get("original")
+        if isinstance(original, str) and original.strip():
+            return _resolve_media_url(original, host)
+    # `url` is last: on Ligéo portals it is usually the HTML viewer page, not the image.
+    for key in ("image_url", "full_url", "mediaUrl", "src", "tileSource", "url"):
         val = item.get(key)
         if isinstance(val, str) and val.strip():
             return _resolve_media_url(val, host)
@@ -328,6 +339,56 @@ def fetch_visualizer_views(
     return parse_visualizer_response(payload, host=host, start=start)
 
 
+_JPEG_MAGIC = b"\xff\xd8\xff"
+
+
+def _fetch_views_to_volume_end(
+    host_or_portal: str,
+    ark: str,
+    *,
+    start: int,
+    end: int,
+    group: int,
+    timeout: int,
+    fetch_bytes: FetchFn,
+) -> List[LigeoView]:
+    """Fetch views `[start, end]`, stopping at the volume's end when the portal answers HTTP 400.
+
+    When the whole range gets a 400, single-index probes find the last view by binary search
+    (about log2(n) requests), then one request fetches `[start, last]`. A 400 at index 0 means
+    a bad ark rather than an empty volume, so it is raised.
+    """
+    def one(a: int, b: int) -> List[LigeoView]:
+        return fetch_visualizer_views(
+            host_or_portal, ark, start=a, end=b, group=group, timeout=timeout, fetch_bytes=fetch_bytes
+        )
+
+    def exists(idx: int) -> bool:
+        try:
+            one(idx, idx)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 400 or idx == 0:
+                raise
+            return False
+        return True
+
+    try:
+        return one(start, end)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 400 or start == 0 and end == 0:
+            raise
+    if not exists(start):
+        return []
+    lo, hi = start, end  # view `lo` exists; the range up to `hi` failed
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if exists(mid):
+            lo = mid
+        else:
+            hi = mid
+    return one(start, lo)
+
+
 def download_views(
     host_or_portal: str,
     ark: str,
@@ -342,7 +403,7 @@ def download_views(
 ) -> List[Dict[str, Any]]:
     """Fetch visualizer metadata and download each view image through the shared brake."""
     fn = fetch_bytes or _fetch_bytes
-    views = fetch_visualizer_views(
+    views = _fetch_views_to_volume_end(
         host_or_portal, ark, start=start, end=end, group=group, timeout=timeout, fetch_bytes=fn
     )
     out_path = Path(out_dir)
@@ -353,7 +414,12 @@ def download_views(
             continue
         dest = out_path / f"{prefix}_{vw.index + 1:04d}.jpg"
         if not dest.exists():
-            data = fn(vw.image_url, accept="image/*,*/*", timeout=timeout)
+            data = fn(vw.image_url, accept="image/jpeg,image/*", timeout=timeout)
+            if not data.startswith(_JPEG_MAGIC):
+                raise ValueError(
+                    f"View {vw.index + 1} at {vw.image_url} is not a JPEG "
+                    f"(starts with {data[:16]!r}); nothing written"
+                )
             tmp = dest.with_suffix(".jpg.tmp")
             tmp.write_bytes(data)
             os.replace(tmp, dest)
