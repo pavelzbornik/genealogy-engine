@@ -236,6 +236,37 @@ def add_name_variant(root, person_id, name, record_id=None, db_path=None):
     return dict({"id": person_id, "name": name, "record_id": record_id}, **result)
 
 
+def remove_name_variant(root, person_id, name, record_id=None, db_path=None):
+    """Delete the name variants equal to `name` (dict or string entries); `record_id` keeps only that record's."""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("Non-empty name variant is required")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path = store.person_shard_path(person_id)
+        persons = read_json(path, {})
+        if person_id not in persons:
+            raise ValueError("Unknown person: " + person_id)
+        variants = persons[person_id].get("name_variants")
+        if not isinstance(variants, list):
+            variants = []
+
+        def matches(v):
+            if isinstance(v, dict):
+                return v.get("name") == name and (not record_id or v.get("record_id") == record_id)
+            return v == name and not record_id
+
+        kept = [v for v in variants if not matches(v)]
+        removed = len(variants) - len(kept)
+        if removed == 0:
+            where = f" from record {record_id}" if record_id else ""
+            raise ValueError(f"No name variant {name!r}{where} on {person_id}")
+        persons[person_id]["name_variants"] = kept
+        write_json_atomic(path, persons)
+        result = _sync_result(root, db_path)
+    return dict({"id": person_id, "name": name, "record_id": record_id, "removed": removed}, **result)
+
+
 def set_person_note(root, person_id, text, append=False, db_path=None):
     """Replace a person's notes with `text`, add it as a new paragraph (`append`), or clear them (`text` None)."""
     if text is not None:

@@ -14,6 +14,7 @@ Manifest:
       {"op": "record media", "src": "work/scans/vue-25.jpg", "record_id": "rec_1", "crop": "0.1,0.2,0.9,0.6"},
       {"op": "record boxes", "record_id": "rec_1", "boxes": [[0.1, 0.2, 0.5, 0.4]], "note": ""},
       {"op": "person name-variant", "person_id": "I246", "name": "Izabeo", "record_id": "rec_1"},
+      {"op": "person name-variant", "person_id": "I246", "name": "Isabeau", "remove": true},
       {"op": "log add", "entry": "work/log.json", "persons": ["I246:searched"], "outcome": "found"},
       {"op": "research event", "entry": {...}}
     ]}
@@ -51,7 +52,7 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "record apply": (("bundle",), ("allow_homonym",)),
     "record media": (("src", "record_id"), ("crop", "contrast")),
     "record boxes": (("record_id",), ("boxes", "note", "entry")),
-    "person name-variant": (("person_id", "name"), ("record_id",)),
+    "person name-variant": (("person_id", "name"), ("record_id", "remove")),
     "person set-name": (("person_id",), ("given_name", "surname", "full_name", "maiden_surname", "keep_variant", "slug", "refresh_slug")),
     "person note": (("person_id", "text"), ("append",)),
     "person sex": (("person_id", "sex"), ()),
@@ -163,7 +164,7 @@ def _deferred_reasoner(enabled: bool) -> Iterator[None]:
 
 def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
     from .edits import (add_event_evidence, add_event_participant, add_name_variant, correct_person_event,
-                        remove_event_evidence, remove_event_participant, remove_relationship,
+                        remove_event_evidence, remove_event_participant, remove_name_variant, remove_relationship,
                         retarget_relationship, set_boxes, set_participant_age,
                         set_participant_role, set_person_living, set_person_name, set_person_note, set_person_sex,
                         unlink_person_record, upsert_registry)
@@ -185,7 +186,8 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
         return set_boxes(root, step["record_id"], step.get("boxes", data.get("boxes")),
                          step.get("note", data.get("note", "")), db_path=db_path)
     if op == "person name-variant":
-        return add_name_variant(root, step["person_id"], step["name"], record_id=step.get("record_id"), db_path=db_path)
+        edit = remove_name_variant if step.get("remove") else add_name_variant
+        return edit(root, step["person_id"], step["name"], record_id=step.get("record_id"), db_path=db_path)
     if op == "person set-name":
         return set_person_name(
             root,

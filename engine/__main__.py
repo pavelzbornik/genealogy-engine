@@ -14,8 +14,8 @@ from .core.coverage import (PlaceCatalogue, build_coverage, diff_coverage, filte
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
                          correct_person_event, import_recorded, link_person_record, remove_event_evidence,
-                         remove_event_participant, remove_record, remove_relationship, remove_volume,
-                         retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
+                         remove_event_participant, remove_name_variant, remove_record, remove_relationship,
+                         remove_volume, retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
                          set_participant_age, set_participant_recorded, set_participant_role,
                          set_person_living, set_person_name, set_person_note, set_person_sex, unlink_person_record,
                          upsert_registry)
@@ -210,6 +210,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             '    {"op": "record media", "src": "work/scan.jpg", "record_id": "<id>", "crop": "0.1,0.2,0.9,0.6"},\n'
             '    {"op": "record boxes", "record_id": "<id>", "boxes": [[0.1, 0.2, 0.5, 0.4]]},\n'
             '    {"op": "person name-variant", "person_id": "<id>", "name": "<variant>", "record_id": "<rec>"},\n'
+            '    {"op": "person name-variant", "person_id": "<id>", "name": "<variant>", "remove": true},\n'
             '    {"op": "log add", "entry": {"text": "..."}, "persons": ["<id>:searched"], "outcome": "found"},\n'
             '    {"op": "research event", "entry": "work/event.json"}\n'
             "  ]}\n"
@@ -357,10 +358,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_unlink = person_sub.add_parser("unlink-record", help="Remove a legacy person-record link from legacy_record_links.json")
     p_person_unlink.add_argument("id")
     p_person_unlink.add_argument("record_id")
-    p_person_nv = person_sub.add_parser("name-variant", help="Record an alternate spelling / name variant for a person")
+    p_person_nv = person_sub.add_parser(
+        "name-variant", help="Record an alternate spelling / name variant for a person, or remove one with --remove")
     p_person_nv.add_argument("id")
     p_person_nv.add_argument("name")
-    p_person_nv.add_argument("--record", dest="record_id", default=None)
+    p_person_nv.add_argument("--record", dest="record_id", default=None,
+                             help="Record the variant came from; with --remove, remove only that record's entry")
+    p_person_nv.add_argument("--remove", action="store_true",
+                             help="Delete the matching variant instead of adding it (error if none matches)")
     p_person_sn = person_sub.add_parser("set-name", help="Update a person's primary given_name, surname, full_name and optional slug")
     p_person_sn.add_argument("id")
     p_person_sn.add_argument("--given", dest="given_name", default=None, help="New primary given name")
@@ -1356,7 +1361,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             elif args.person_cmd == "unlink-record":
                 res = unlink_person_record(root, args.id, args.record_id, db_path=db_path)
             elif args.person_cmd == "name-variant":
-                res = add_name_variant(root, args.id, args.name, record_id=args.record_id, db_path=db_path)
+                edit = remove_name_variant if args.remove else add_name_variant
+                res = edit(root, args.id, args.name, record_id=args.record_id, db_path=db_path)
             elif args.person_cmd == "set-name":
                 res = set_person_name(
                     root,
