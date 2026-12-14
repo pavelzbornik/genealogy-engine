@@ -593,3 +593,16 @@ def test_extraction_lists_baptisms_dated_with_the_birth_day():
         ("baptism_dated_birth_day", ["e1", "1857-02-07"]),
         ("baptism_dated_birth_day", ["e2", "1824-07-21"]),
     ]
+
+
+def test_baptism_check_reads_the_labelled_pair_in_the_record_date():
+    """Review of #109: the labelled pair may be only in the linked record's date text."""
+    from engine.core.audit import check_baptism_birth_day
+
+    con = _memory_db()
+    con.execute("INSERT INTO records (id, kind, date_text, orig_text, source_file) VALUES "
+                "('r1', 'baptism', '6. 2. 1857 (narozen), 7. 2. 1857 (pokřtěn)', 'Jan', '')")
+    con.execute("INSERT INTO events (id, kind, status, date_iso, orig_date, source_file) "
+                "VALUES ('e1', 'baptism', 'accepted', '1857-02-06', '6. 2. 1857', '')")
+    con.execute("INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES ('e1', 'r1', 'doc', '')")
+    assert [f.entity_ids for f in check_baptism_birth_day(con)] == [["e1", "1857-02-07"]]

@@ -1446,18 +1446,23 @@ def check_baptism_birth_day(con) -> List[AuditFinding]:
     text_sql = ("COALESCE(NULLIF(r.orig_text, ''), pt.orig_text, '')" if private else "COALESCE(r.orig_text, '')")
     join_private = "LEFT JOIN private_record_texts pt ON pt.record_id = r.id " if private else ""
     texts: Dict[str, List[str]] = defaultdict(list)
-    dates: Dict[str, Tuple[str, str]] = {}
-    for eid, iso, orig_date, text in con.execute(
-        f"SELECT e.id, e.date_iso, e.orig_date, {text_sql} FROM events e "
+    date_texts: Dict[str, List[str]] = defaultdict(list)
+    isos: Dict[str, str] = {}
+    for eid, iso, orig_date, record_date, text in con.execute(
+        f"SELECT e.id, e.date_iso, e.orig_date, r.date_text, {text_sql} FROM events e "
         "LEFT JOIN event_evidence ee ON ee.event_id = e.id LEFT JOIN records r ON r.id = ee.record_id "
         f"{join_private}WHERE e.kind = 'baptism' AND e.status = 'accepted' ORDER BY e.id"
     ):
-        dates[str(eid)] = (iso or "", orig_date or "")
+        isos[str(eid)] = iso or ""
+        # The record's own date text can hold the labelled pair when the event's does not.
+        for date_text in (orig_date, record_date):
+            if date_text and date_text not in date_texts[str(eid)]:
+                date_texts[str(eid)].append(date_text)
         if text:
             texts[str(eid)].append(text)
     findings: List[AuditFinding] = []
-    for eid, (iso, orig_date) in dates.items():
-        baptised = baptism_date_from_birth_pair(iso, orig_date, "\n".join(texts.get(eid, [])))
+    for eid, iso in isos.items():
+        baptised = baptism_date_from_birth_pair(iso, "; ".join(date_texts[eid]), "\n".join(texts.get(eid, [])))
         if baptised:
             findings.append(AuditFinding(
                 "extraction", "warning", "baptism_dated_birth_day",

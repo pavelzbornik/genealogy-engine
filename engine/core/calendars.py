@@ -284,6 +284,15 @@ def to_ordinal_date(date_obj: Optional[Dict[str, Any]]) -> Optional[datetime.dat
 _BAPTISED_RE = re.compile(r"pokrt|krest|krt[eě]n|bapt|getauft|tauf|christen", re.I)
 # A "birth / baptism" day pair at the head of a register entry: "Februarii 6. / 7.", "20/21. Julii".
 _DAY_PAIR_RE = re.compile(r"(?<![\d/.])(\d{1,2})\.?\s*/\s*(\d{1,2})\.(?!\d)")
+# The pair counts only in a column that also names a month or a birth/baptism label, so a house
+# number ("č. 6/7."), a page reference or a fraction elsewhere in the entry is not read as one.
+_PAIR_CONTEXT_RE = re.compile(
+    r"januar|februar|febr|martii|marz|marec|march|april|aprilis|maj|mai\b|juni|juli|august|septem|octob|oktob|"
+    r"novem|decem|dezem|[789x]bris|10bris|leden|ledna|unor|unora|brez|duben|dubna|kveten|kvetna|"
+    r"c[z]?er[vw]en|c[z]?er[vw]na|c[z]?er[vw]ence|srpen|srpna|zari|rijen|rijna|listopad|prosin|"
+    r"naroz|krest|krtu|krten|pokrt|datum|nat\.|bapt|geburt|taufe"
+)
+_PAIR_NOT_AFTER_RE = re.compile(r"(?:\bc\.|\bn\.|\bno\.?|\bnro\.?|\bcis\.?|\bstr\.|\bfol\.|\d)\s*$")
 
 
 def baptism_date_from_birth_pair(date_iso: Optional[str], date_text: str = "", transcription: str = "") -> Optional[str]:
@@ -311,8 +320,15 @@ def baptism_date_from_birth_pair(date_iso: Optional[str], date_text: str = "", t
                 except ValueError:
                     pass
             return None
-    for m in _DAY_PAIR_RE.finditer(transcription or ""):
-        if int(m.group(1)) != first.day:
+    text = transcription or ""
+    for m in _DAY_PAIR_RE.finditer(text):
+        if int(m.group(1)) != first.day or re.match(r"\s*\d{4}\b", text[m.end():]):
+            continue  # "25/2. 1922" is a day and a month
+        start = max(text.rfind(sep, 0, m.start()) for sep in "|\n;") + 1
+        ends = [i for i in (text.find(sep, m.end()) for sep in "|\n;") if i >= 0]
+        cell = fold_ascii(text[start:min(ends) if ends else len(text)])
+        before = fold_ascii(text[start:m.start()])
+        if not _PAIR_CONTEXT_RE.search(cell) or _PAIR_NOT_AFTER_RE.search(before):
             continue
         for days in range(1, 8):
             later = first + datetime.timedelta(days=days)

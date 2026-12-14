@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+
+import pytest
 import sys
 from pathlib import Path
 
@@ -268,3 +270,25 @@ def test_backfill_baptism_keeps_its_date_without_a_pair():
     date = _baptism({"iso": "1834-08-05", "year": 1834, "month": 8, "day": 5, "precision": "exact",
                      "orig_text": "5. 8. 1834"}, "Augusti 5. | dům 12 | Jan [č. 1362/47]")
     assert date["iso"] == "1834-08-05"
+
+
+@pytest.mark.parametrize("orig", [
+    "Februarii 6. | Jan, č. 6/7. | otec Josef",
+    "Februarii 6. | dům N. 6/7. | Jan",
+    "Februarii 6. | Jan | viz str. 6/7. | Josef",
+    "Februarii 6. | Jan | věk otce 30 6/7. | Josef",
+    "Februarii 6. | Jan | Oddán 6/7. 1880 s Marií",
+])
+def test_backfill_baptism_ignores_pairs_that_are_not_birth_and_baptism_days(orig):
+    """Review of #109: house numbers, page references, fractions and day/month dates are no day pair."""
+    date = _baptism({"iso": "1857-02-06", "year": 1857, "month": 2, "day": 6, "precision": "exact",
+                     "orig_text": "6. 2. 1857"}, orig)
+    assert date["iso"] == "1857-02-06"
+
+
+@pytest.mark.parametrize("orig", ["[1857] Februarii 6. / 7.", "[Narození / křest] 6. / 7.", "[Datum] 6. / 7.",
+                                  "[6. / 7. února 1857] Jan", "1857 | 6./7. Febr. | N. 24"])
+def test_backfill_baptism_reads_pairs_next_to_a_month_or_a_label(orig):
+    date = _baptism({"iso": "1857-02-06", "year": 1857, "month": 2, "day": 6, "precision": "exact",
+                     "orig_text": "6. 2. 1857"}, orig)
+    assert date["iso"] == "1857-02-07"
