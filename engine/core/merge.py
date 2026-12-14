@@ -40,13 +40,18 @@ def _unique(values):
 def _collapse_participants(participants, keep, drop, owner_id, conflicts):
     """Fold the dropped person's entries into the kept person's entries on one event or record.
 
-    A same-role entry, or a ``mentioned`` entry next to a specific role, becomes one entry that
-    takes the other's missing fields; where both hold a value, the kept person's value wins and
-    the pair is reported in ``conflicts``. Entries with two different specific roles stay apart.
+    A same-role entry, or an unspecific entry (``mentioned`` or no role) next to a specific role,
+    becomes one entry that takes the other's missing fields; where both hold a value, the kept
+    person's value wins and the pair is reported in ``conflicts``. Entries with two different
+    specific roles stay apart.
     """
     kept = [p for p in participants if isinstance(p, dict) and p.get('person_id') == keep]
     if not kept:
         return participants
+
+    def unspecific(entry):
+        return entry.get('role') in (None, '', 'mentioned')
+
     result = []
     for item in participants:
         if not isinstance(item, dict) or item.get('person_id') != drop:
@@ -54,24 +59,31 @@ def _collapse_participants(participants, keep, drop, owner_id, conflicts):
             continue
         role = item.get('role')
         target = next((p for p in kept if p.get('role') == role), None)
-        if target is None and role == 'mentioned':
+        if target is None and unspecific(item):
             target = kept[0]
         if target is None:
-            target = next((p for p in kept if p.get('role') == 'mentioned'), None)
+            target = next((p for p in kept if unspecific(p)), None)
             if target is not None:
                 target['role'] = role
         if target is None:
             result.append(item)
             continue
-        for key, value in item.items():
-            if key in ('person_id', 'role'):
-                continue
-            if target.get(key) in (None, '', [], {}):
-                target[key] = value
-            elif value not in (None, '', [], {}) and target[key] != value:
-                conflicts.append({'event_id': owner_id, 'role': target.get('role'), 'field': key,
-                                  'kept': target[key], 'dropped': value})
+        _fill_fields(target, item, owner_id, target.get('role'), '', conflicts)
     return result
+
+
+def _fill_fields(target, source, owner_id, role, prefix, conflicts):
+    """Copy fields the target lacks; nested dicts merge key by key, clashes go to ``conflicts``."""
+    for key, value in source.items():
+        if (not prefix and key in ('person_id', 'role')) or value in (None, '', [], {}):
+            continue
+        if target.get(key) in (None, '', [], {}):
+            target[key] = value
+        elif isinstance(target[key], dict) and isinstance(value, dict):
+            _fill_fields(target[key], value, owner_id, role, prefix + key + '.', conflicts)
+        elif target[key] != value:
+            conflicts.append({'id': owner_id, 'role': role, 'field': prefix + key,
+                              'kept': target[key], 'dropped': value})
 
 
 def _graph_errors(relationships):
