@@ -244,6 +244,11 @@ export interface Dictionary {
     posterProb: string;
     posterUnk: string;
     posterNote: string;
+    unnamedFather: string;
+    unnamedMother: string;
+    unnamedOtherFather: string;
+    unnamedOtherMother: string;
+    posterUnnamed: string;
   };
   map: {
     title: string;

@@ -291,6 +291,11 @@ export const fr: Dictionary = {
     posterProb: 'probable',
     posterUnk: 'inconnu',
     posterNote: 'au centre {root}, chaque anneau = une génération de plus ; côté paternel à gauche, maternel à droite',
+    unnamedFather: 'père non nommé',
+    unnamedMother: 'mère non nommée',
+    unnamedOtherFather: 'père : {name}',
+    unnamedOtherMother: 'mère : {name}',
+    posterUnnamed: 'non nommé dans le registre, fin de lignée',
   },
   map: {
     title: 'Carte',

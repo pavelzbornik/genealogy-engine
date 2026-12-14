@@ -212,6 +212,28 @@ def check_cardinality_and_conflicts(con, main_only: bool = False) -> List[AuditF
                     [parent, child] + ids,
                 )
             )
+    roles = {(child, role): ident for ident, child, role in con.execute(
+        "SELECT id, to_person_id, role FROM relationships WHERE kind='parent_child' AND status='accepted' ORDER BY id"
+    )}
+    for person, extra in con.execute("SELECT id, extra_json FROM persons ORDER BY id"):
+        if allowed is not None and person not in allowed:
+            continue
+        try:
+            marks = json.loads(extra or "{}").get("unnamed_parents") or {}
+        except (ValueError, AttributeError):
+            continue
+        for role in ("father", "mother"):
+            if role in marks and (person, role) in roles:
+                findings.append(
+                    AuditFinding(
+                        "graph",
+                        "warning",
+                        "unnamed_parent_conflict",
+                        f"{person} is marked as having no named {role}, but relationship {roles[(person, role)]} "
+                        f"gives one; run: person unnamed-parent {person} {role} --clear",
+                        [person, roles[(person, role)]],
+                    )
+                )
     for person, positions in con.execute(
         "SELECT person_id, all_kekules_json FROM person_computed ORDER BY person_id"
     ):

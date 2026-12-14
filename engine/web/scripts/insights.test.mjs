@@ -92,7 +92,8 @@ test('SQLite integration: URLs use ancestor_prefix, cfg.lineages populates names
     );
     CREATE TABLE events (id TEXT PRIMARY KEY, kind TEXT, status TEXT, date_iso TEXT, year INTEGER, place_id TEXT);
     CREATE TABLE event_participants (event_id TEXT, person_id TEXT, role TEXT, occupation TEXT);
-    CREATE TABLE records (id TEXT PRIMARY KEY);
+    CREATE TABLE records (id TEXT PRIMARY KEY, kind TEXT, year INTEGER);
+    CREATE TABLE relationships (id TEXT PRIMARY KEY, kind TEXT, from_person_id TEXT, to_person_id TEXT, role TEXT, status TEXT);
     CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, maps_json TEXT);
   `);
 

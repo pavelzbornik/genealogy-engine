@@ -291,6 +291,11 @@ export const en: Dictionary = {
     posterProb: 'probable',
     posterUnk: 'unknown',
     posterNote: 'center: {root}, each ring = one generation back; paternal left, maternal right',
+    unnamedFather: 'father not named',
+    unnamedMother: 'mother not named',
+    unnamedOtherFather: 'father: {name}',
+    unnamedOtherMother: 'mother: {name}',
+    posterUnnamed: 'not named in the register, line ends',
   },
   map: {
     title: 'Map',
