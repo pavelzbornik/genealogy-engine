@@ -5,11 +5,12 @@ description: "Outbound genealogy inquiries. Use before drafting an archive/regis
 
 # Outbound Genealogy Inquiries & Research Tracking
 
-All open research questions, archive inquiries, registry office letters, and forum posts are tracked canonically in `data/research/` (`items.json`, `sources.json`, `requests.json`, append-only `events.jsonl`).
+Track questions and correspondence in `data/research/` (`items.json`, `sources.json`, `requests.json`, append-only `events.jsonl`).
 
 ## Rules
-1. Register offline blockers and open questions with `research add` as soon as they arise. Keep them out of notes files. Include the source for post-1902 civil registers, mairie and parish letters and archive inquiries. Track unresolved tree conflicts and unlinked namesakes here too.
-   - Use `research item list|show|update|archive|reopen|remove` and `research source list|show|set|remove`. Preview writes with `--dry-run`. Only unused entries can be removed. See the README for JSON examples.
+1. Run `research add` immediately for offline blockers, open questions, tree conflicts and unlinked namesakes. Keep them out of notes. Include sources for post-1902 civil registers, mairie and parish letters and archive inquiries.
+   - Use `research item list|show|update|archive|reopen|remove` and `research source list|show|set|remove`. Remove only unused entries.
+   - Same-name couples: `case show`, `case --help`. Preview edits with `--dry-run`. See README examples.
 2. **Always ask the user before sending anything external** (emails, postal letters, forum posts, paid archive orders, or account registrations).
 3. **Track every step via CLI** (never hand-edit `data/research/`):
    - Check status & overdue (>30 days without reply) requests:

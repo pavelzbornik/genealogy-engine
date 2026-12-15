@@ -194,6 +194,32 @@ Records applied before `recorded` existed get it through a backfill: `consistenc
 
 The SQLite `birth_date`, `death_date`, and corresponding place fields come from birth and death events. When the chosen birth or death event has no place, the place comes from another accepted event of the same kind whose date agrees (same full date, years at most one apart, or no date to compare). When those events name different places, the place stays empty. A derived place sets `birth_place_derived` or `death_place_derived` to 1. The `birth_year` and `death_year` fields prefer a year recorded for the vital event and can fall back to a baptism or burial year for chronology. Both GEDCOM exports keep baptisms (`CHR`) and burials (`BURI`) as separate events when privacy settings permit. Run `sync` to refresh an existing SQLite database after upgrading the engine.
 
+## Cases for couples with the same names
+
+Use `case list` to find a case and `case show` to see its notes, anchors, candidates, attached records and tasks, including completed outcomes. Run these examples from the engine checkout.
+
+```bash
+python -m engine --root ./my-family-tree case new mill --subject "Two couples at the mill"
+python -m engine --root ./my-family-tree case update mill '{"notes":"Compare witnesses"}'
+python -m engine --root ./my-family-tree case candidate mill west --label "West bank"
+python -m engine --root ./my-family-tree case record mill west r1 --house 7
+python -m engine --root ./my-family-tree case update-record mill west r1 '{"houses":["17"]}'
+python -m engine --root ./my-family-tree case task mill west --layer 1 --desc "Find marriage"
+python -m engine --root ./my-family-tree case update-task mill t1 '{"description":"Check marriage index"}'
+python -m engine --root ./my-family-tree case done mill t1 --outcome "Index missing"
+python -m engine --root ./my-family-tree case reopen-task mill t1
+python -m engine --root ./my-family-tree case show mill
+python -m engine --root ./my-family-tree case detach mill west r1 --dry-run
+```
+
+Updates take a JSON object or file. Omitted fields stay unchanged. Edit a case's `subject` and `notes`, an attachment's `summary`, `houses` and `people` (objects with `name` and optional `role`), or a task's `description`, `layer` (1 to 3), `candidate_id` and `outcome`. Use null to clear notes, attachment details or an outcome. Reopening a task keeps its outcome.
+
+Attach a record ID once per target (`anchor` or a candidate ID). For older duplicates, add `--occurrence 2` to `update-record` or `detach` for the second matching ID on that target in the current `show` order. Check the order again after detaching. Neither command changes the source record.
+
+Run `case candidate mill west --status excluded --reason "Different parents"` to retain evidence and skip that candidate's tasks. Use `--status open` to resume or `confirmed` for a match. `case archive mill` pauses the whole queue. After `case reopen mill`, `case status mill` shows the earliest unfinished layer for open candidates.
+
+Preview updates, archive, reopen, detach and removals with `--dry-run`. `case remove-task mill t1` deletes its outcome too. Task IDs stay fixed and new tasks get fresh IDs. `case remove-candidate mill west` requires no attached records or tasks, even completed ones. `case remove mill` deletes the case including its notes only when no anchors, candidates or tasks remain.
+
 ## Research items and sources
 
 Use the same workspace as in the quick start. Save `{"id":"Q1","title":"Find the mill register","extra":{"sources":[{"id":"S1"}]}}` in `work/item.json`. These commands create the archive and question, then preview a correction.
