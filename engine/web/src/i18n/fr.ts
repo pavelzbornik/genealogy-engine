@@ -339,7 +339,7 @@ export const fr: Dictionary = {
     surnameMapAltFr: 'Naissances {name} par département de naissance, {from}–{to}',
     surnameMapAltCz: 'Habitants nommés {name} par district ORP, {year}',
     surnameTotalFr: 'naissances en France, {from}–{to}',
-    surnameTotalCz: 'personnes en Tchéquie',
+    surnameTotalCz: ['personne en Tchéquie', 'personnes en Tchéquie', 'personnes en Tchéquie'],
     surnameMostIn: 'Surtout dans :',
     surnameChartFr: 'Naissances par décennie',
     surnameChartCz: 'Porteurs vivants par décennie de naissance',

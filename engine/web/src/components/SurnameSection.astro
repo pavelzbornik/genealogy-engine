@@ -4,6 +4,7 @@
  * surname counts, the top five regions and a decade chart. No client script.
  */
 import { renderInline } from '../lib/markdown.ts';
+import { pluralize } from '../i18n/index.ts';
 import { decadeBars, legendFills, mapRegions, type SurnameGeo, type SurnameView } from '../lib/surname.ts';
 
 interface Props {
@@ -77,7 +78,7 @@ const id = (k: string) => `sn-${k}`;
         </ul>
       </figure>
       <div>
-        <p class="sn-total"><strong>{num(s!.total)}</strong> {fill(isFr ? L.surnameTotalFr : L.surnameTotalCz, vars)}</p>
+        <p class="sn-total"><strong>{num(s!.total)}</strong> {isFr ? fill(L.surnameTotalFr, vars) : pluralize(s!.total, L.surnameTotalCz, t.locale)}</p>
         <p class="small muted sn-mostin">
           {s!.byName.length > 1 && <>{s!.byName.map((b) => `${b.name.charAt(0)}${b.name.slice(1).toLocaleLowerCase(locale)} ${num(b.count)}`).join(' · ')}. </>}
           {L.surnameMostIn}
@@ -88,8 +89,9 @@ const id = (k: string) => `sn-${k}`;
           ))}
         </ol>
         <h3>{isFr ? L.surnameChartFr : L.surnameChartCz}</h3>
-        <svg class="sn-bars" viewBox="0 0 440 190" role="img" aria-labelledby={id('bars-t')}>
+        <svg class="sn-bars" viewBox="0 0 440 190" role="img" aria-labelledby={id('bars-t')} aria-describedby={id('bars-d')}>
           <title id={id('bars-t')}>{fill(isFr ? L.surnameChartAltFr : L.surnameChartAltCz, vars)}</title>
+          <desc id={id('bars-d')}>{bars.map((b) => `${tick(b.start)}: ${num(b.count)}`).join('; ')}</desc>
           <line x1="0" x2="440" y1="160" y2="160" class="axis" />
           {bars.map((b) => (
             <>
@@ -134,5 +136,8 @@ const id = (k: string) => `sn-${k}`;
   @media (max-width: 720px) {
     .sn-figs { grid-template-columns: minmax(0, 1fr); padding: 0.9rem; }
     .sn-map { max-width: 100%; }
+    /* The chart shrinks to about two thirds: drop the bar values (they stay in the titles and the desc) and enlarge the ticks. */
+    .sn-bars .val { display: none; }
+    .sn-bars .tick { font-size: 17px; }
   }
 </style>

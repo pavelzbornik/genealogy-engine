@@ -85,3 +85,14 @@ test('decadeBars scales to the tallest decade and labels every other tick', () =
   assert.deepEqual(bars.map((b) => b.tick), [true, false, true]);
   assert.ok(bars[0].x < bars[1].x);
 });
+
+test('Czech total takes the plural form of its count', async () => {
+  const { getDictionary, pluralize } = await import('../src/i18n/index.ts');
+  const cs = getDictionary('cs').lineages.surnameTotalCz;
+  assert.equal(pluralize(1, cs, 'cs'), 'člověk v Česku');
+  assert.equal(pluralize(3, cs, 'cs'), 'lidé v Česku');
+  assert.equal(pluralize(407, cs, 'cs'), 'lidí v Česku');
+  const en = getDictionary('en').lineages.surnameTotalCz;
+  assert.equal(pluralize(1, en, 'en'), 'person in Czechia');
+  assert.equal(pluralize(2, en, 'en'), 'people in Czechia');
+});

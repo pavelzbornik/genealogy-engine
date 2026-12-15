@@ -292,7 +292,7 @@ export interface Dictionary {
     surnameMapAltFr: string;
     surnameMapAltCz: string;
     surnameTotalFr: string;
-    surnameTotalCz: string;
+    surnameTotalCz: [string, string, string];
     surnameMostIn: string;
     surnameChartFr: string;
     surnameChartCz: string;
