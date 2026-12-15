@@ -816,9 +816,8 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
 
     if kind == "documents":
         data = read_json(abs_path, [])
-        items = data.values() if isinstance(data, dict) else data
-        for doc in items:
-            did = doc["id"]
+        items = data.items() if isinstance(data, dict) else ((doc["id"], doc) for doc in data)
+        for did, doc in items:
             pids = doc.get("person_ids") or []
             con.execute(
                 "INSERT OR REPLACE INTO documents(id, caption, person_ids_json, source_file) VALUES (?,?,?,?)",

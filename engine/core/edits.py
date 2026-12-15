@@ -84,12 +84,15 @@ def _validate_registry_entry(store, kind, entries, key):
     row = entries[key]
     registries = {kind: entries}
 
-    targets = dict(REGISTRIES, persons="person")
+    targets = dict(REGISTRIES, persons="person", records="record")
 
     def check(target, value):
         target_name = targets[target]
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"Invalid {target_name} ID")
+        if target == "records":
+            _find_record(store, value)
+            return
         if target == "persons":
             data = read_json(store.person_shard_path(value), {})
         else:
@@ -101,16 +104,23 @@ def _validate_registry_entry(store, kind, entries, key):
             raise ValueError(f"Unknown {target_name}: {value}")
 
     def links(obj):
-        for target, target_name in targets.items():
-            field = target_name + "_id"
-            if obj.get(field) not in (None, ""):
-                check(target, obj[field])
-            values = obj.get(field + "s")
-            if values is not None:
-                if not isinstance(values, list):
-                    raise ValueError(f"{field}s must be a list")
-                for value in values:
-                    check(target, value)
+        if isinstance(obj, list):
+            for item in obj:
+                links(item)
+        elif isinstance(obj, dict):
+            for field, value in obj.items():
+                if value is None:
+                    continue
+                for target, name in targets.items():
+                    suffix = "_" + name + "_id"
+                    if ("_" + field).endswith(suffix) and value != "":
+                        check(target, value)
+                    elif ("_" + field).endswith(suffix + "s"):
+                        if not isinstance(value, list):
+                            raise ValueError(f"{field} must be a list")
+                        for item in value:
+                            check(target, item)
+                links(value)
 
     links(row)
     if kind == "places":
@@ -118,8 +128,6 @@ def _validate_registry_entry(store, kind, entries, key):
         if jurisdictions is not None:
             if not isinstance(jurisdictions, list) or not all(isinstance(j, dict) for j in jurisdictions):
                 raise ValueError("jurisdictions must be a list of objects")
-            for jurisdiction in jurisdictions:
-                links(jurisdiction)
         seen = {key}
         parent = row.get("parent_place_id")
         while parent not in (None, ""):

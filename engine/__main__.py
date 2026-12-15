@@ -1375,7 +1375,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             if args.registry_cmd == "merge":
                 merge = merge_address if args.kind == "addresses" else merge_place
                 res = merge(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path,
-                                  allow_soft=args.allow_soft)
+                            allow_soft=args.allow_soft)
             else:
                 res = remove_registry(root, args.kind, args.id, reason=args.reason, dry_run=args.dry_run,
                                       db_path=db_path)

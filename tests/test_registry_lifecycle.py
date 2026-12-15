@@ -169,3 +169,21 @@ def test_address_merge_refusals(tmp_path, capsys, conflict):
     for flags in ([], ["--dry-run"]):
         _run(store, capsys, "merge", "addresses", "addr_keep", "addr_dup_4", *flags, error=conflict)
     assert _snapshot(store.root) == before
+
+
+def test_keyed_documents_without_redundant_id(tmp_path, capsys):
+    store = _workspace(tmp_path)
+    write_json_atomic(store.documents_path(), {"photo": {"person_ids": ["P1"]}, "map": {"caption": "Map"}})
+    assert "sync" in _run(store, capsys, "upsert", "documents", "photo", '{"caption":"Portrait"}')
+    assert read_json(store.documents_path())["map"] == {"caption": "Map"}
+    with sqlite3.connect(default_db_path(store.root)) as con:
+        assert con.execute("SELECT id FROM documents ORDER BY id").fetchall() == [("map",), ("photo",)]
+
+
+def test_nested_document_reference(tmp_path, capsys):
+    store = _workspace(tmp_path)
+    before = _snapshot(store.root)
+    for link in ("document_id", "record_id", "residence_address_id"):
+        patch = json.dumps({"links": [{link: "missing"}]})
+        _run(store, capsys, "upsert", "documents", "photo", patch, error="missing")
+    assert _snapshot(store.root) == before
