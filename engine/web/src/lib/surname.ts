@@ -1,0 +1,148 @@
+/**
+ * Surname section of a lineage page: turns a `data/surnames.json` entry into the view the
+ * SurnameSection component renders (origin HTML, sorted regions and decades, map fills, bars).
+ * Pure functions, no database access.
+ */
+import { renderInline } from './markdown.ts';
+
+export type SurnameProvider = 'fr-insee' | 'cz-mvcr';
+
+export interface SurnameGeo {
+  viewBox: string;
+  attribution: string;
+  regions: Record<string, { name: string; d: string }>;
+}
+
+export interface SurnameStatsView {
+  provider: SurnameProvider;
+  unit: 'births' | 'residents';
+  edition: string;
+  period: [number, number];
+  total: number;
+  byName: Array<{ name: string; count: number }>;
+  regions: Array<{ code: string; name: string; count: number }>;
+  pooled: number;
+  decades: Array<{ start: number; count: number }>;
+}
+
+export interface SurnameView {
+  displayName: string;
+  origin: { html: string; sources: string[] } | null;
+  stats: SurnameStatsView | null;
+}
+
+const PAPER = '#fbf8f2';
+export const EMPTY_FILL = '#efe9de';
+
+const CLASSES: Record<SurnameProvider, { min: number[]; weight: number[] }> = {
+  'fr-insee': { min: [150, 100, 50, 30], weight: [1, 0.75, 0.5, 0.3] },
+  'cz-mvcr': { min: [25, 10, 5, 1], weight: [1, 0.7, 0.45, 0.25] },
+};
+
+// Overseas départements: counted in the total and the top five, but not drawn on the map.
+const FR_OVERSEAS: Record<string, string> = {
+  '9A': 'Guadeloupe',
+  '9B': 'Martinique',
+  '9C': 'Guyane',
+  '9D': 'La Réunion',
+};
+
+/** Class index for a region count: 0 is the darkest, 4 is the empty fill. */
+export function classFor(provider: SurnameProvider, count: number): number {
+  const i = CLASSES[provider].min.findIndex((m) => count >= m);
+  return i === -1 ? 4 : i;
+}
+
+/** The lineage colour mixed into the paper colour at weight `w` (1 = full colour). */
+export function mixColor(hex: string, w: number): string {
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const a = rgb(hex);
+  const b = rgb(PAPER);
+  return '#' + a.map((c, i) => Math.round(c * w + b[i] * (1 - w)).toString(16).padStart(2, '0')).join('');
+}
+
+/** Fills for the five legend classes, darkest first. */
+export function legendFills(provider: SurnameProvider, color: string): string[] {
+  return [...CLASSES[provider].weight.map((w) => mixColor(color, w)), EMPTY_FILL];
+}
+
+function titleCase(s: string): string {
+  return s.toLocaleLowerCase('cs').replace(/(^|[\s-])(\p{L})/gu, (_m, sep, ch) => sep + ch.toLocaleUpperCase('cs'));
+}
+
+export function surnameView(
+  entry: any,
+  line: { name: string; forms?: string[] },
+  geo: SurnameGeo | null,
+  locale: string,
+): SurnameView | null {
+  if (!entry) return null;
+  const origin = entry.origin?.text
+    ? {
+        html: renderInline(String(entry.origin.text)),
+        sources: (entry.origin.sources ?? []).map((s: string) => renderInline(String(s))),
+      }
+    : null;
+  const s = entry.stats;
+  const stats: SurnameStatsView | null = s
+    ? {
+        provider: s.provider,
+        unit: s.unit,
+        edition: String(s.edition ?? ''),
+        period: s.period,
+        total: Number(s.total) || 0,
+        byName: Object.entries(s.by_name ?? {}).map(([name, count]) => ({ name, count: Number(count) })),
+        regions: Object.entries(s.regions ?? {})
+          .map(([code, count]) => ({
+            code,
+            name: geo?.regions[code]?.name ?? (s.provider === 'fr-insee' ? FR_OVERSEAS[code] : undefined) ?? code,
+            count: Number(count),
+          }))
+          .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code)),
+        pooled: Number(s.pooled) || 0,
+        decades: Object.entries(s.decades ?? {})
+          .map(([start, count]) => ({ start: Number(start), count: Number(count) }))
+          .sort((a, b) => a.start - b.start),
+      }
+    : null;
+  if (!origin && !stats) return null;
+  // Czech lineage names are plurals ("Novákové"): show the first spelling or looked-up name instead.
+  const forms = line.forms ?? [];
+  const displayName =
+    locale === 'cs' ? forms[0] ?? (entry.names?.[0] ? titleCase(String(entry.names[0])) : line.name) : line.name;
+  return { displayName, origin, stats };
+}
+
+/** One path per outline in the geometry file, filled by class; title only where there is a count. */
+export function mapRegions(stats: SurnameStatsView, geo: SurnameGeo, color: string) {
+  const fills = legendFills(stats.provider, color);
+  const counts = new Map(stats.regions.map((r) => [r.code, r.count]));
+  return Object.entries(geo.regions).map(([code, r]) => {
+    const count = counts.get(code) ?? 0;
+    const label = stats.provider === 'fr-insee' ? `${r.name} (${code})` : r.name;
+    return { code, d: r.d, fill: fills[classFor(stats.provider, count)], title: count > 0 ? `${label}: ${count}` : null };
+  });
+}
+
+const BAR_W = 440;
+const BAR_BASE = 160;
+const BAR_MAX = 142;
+
+/** Bar geometry for the 440×190 decade chart; every other decade gets a tick label. */
+export function decadeBars(decades: Array<{ start: number; count: number }>) {
+  const max = Math.max(1, ...decades.map((d) => d.count));
+  const slot = BAR_W / Math.max(1, decades.length);
+  return decades.map((d, i) => {
+    const height = Math.round((d.count / max) * BAR_MAX * 10) / 10;
+    const cx = Math.round((i * slot + slot / 2) * 10) / 10;
+    return {
+      ...d,
+      x: Math.round((i * slot + slot * 0.18) * 10) / 10,
+      cx,
+      width: Math.round(slot * 0.64 * 10) / 10,
+      y: Math.round((BAR_BASE - height) * 10) / 10,
+      height,
+      tick: i % 2 === 0,
+    };
+  });
+}

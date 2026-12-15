@@ -3,6 +3,7 @@ import Base from '../../layouts/Base.astro';
 import BranchSection from '../../components/BranchSection.astro';
 import LineTimeline from '../../components/LineTimeline.astro';
 import LineMap from '../../components/LineMap.astro';
+import SurnameSection from '../../components/SurnameSection.astro';
 import { getProjectConfig } from '../../lib/db.ts';
 import { getLineagePageData } from '../../lib/lineages.ts';
 import { getLineageHistoricalMaps } from '../../lib/metroTimeline.ts';
@@ -78,6 +79,8 @@ const oldMapsHeading = t.locale === 'cs' ? 'Dobové mapy' : t.locale === 'fr' ? 
       </p>
     </section>
   )}
+
+  {l.surname && <SurnameSection surname={l.surname} geo={l.surnameGeo} color={l.color} t={t} locale={t.locale} />}
 
   {l.coverage.length > 0 && (
     <section class="line-block">

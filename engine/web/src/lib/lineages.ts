@@ -6,6 +6,9 @@ import { withDb, getProjectConfig } from './db.ts';
 import { getRecordsByIds } from './views.ts';
 import { getDictionary, kekuleRelation } from '../i18n/index.ts';
 import { isOwnRole, placesPerson } from './roles.ts';
+import { surnameView, type SurnameGeo } from './surname.ts';
+import frGeo from '../data/geo/fr-departements.json' with { type: 'json' };
+import czGeo from '../data/geo/cz-orp.json' with { type: 'json' };
 
 function parseJson<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== 'string' || !raw) return fallback;
@@ -400,6 +403,17 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
     const hypRecIds = hypotheses.flatMap((h) => h.records ?? []);
     const hypRecords = getRecordsByIds(hypRecIds, dbPath);
 
+    // Surname section: the entry from data/surnames.json (no table in a database built before it).
+    let surnameEntry: any = null;
+    try {
+      const row = db.prepare('SELECT data_json FROM surnames WHERE line_slug = ?').get(lineCfg.slug) as { data_json?: string } | undefined;
+      surnameEntry = parseJson<any>(row?.data_json, null);
+    } catch {
+      surnameEntry = null;
+    }
+    const surnameGeo = (surnameEntry?.stats?.provider === 'cz-mvcr' ? czGeo : frGeo) as SurnameGeo;
+    const surname = surnameView(surnameEntry, { name: lineCfg.name, forms: lineCfg.forms ?? [] }, surnameGeo, locale);
+
     return {
       slug: lineCfg.slug,
       name: lineCfg.name,
@@ -416,6 +430,8 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       surnameLine,
       branches: branchesForSection,
       forms: lineCfg.forms ?? [],
+      surname,
+      surnameGeo: surname?.stats ? surnameGeo : null,
       coverage,
       timeline,
       map: { points: mapPoints, km: Math.round(maxKm), summary: mapSummary },
