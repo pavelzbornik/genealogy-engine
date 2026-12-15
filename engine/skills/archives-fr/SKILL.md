@@ -201,6 +201,9 @@ Populate latitude/longitude for French places in `data/places.json` from officia
 python -I -X utf8 -m engine fr geocode
 ```
 
+### Surname counts (INSEE *Fichier des noms*)
+The lineage pages' surname maps use INSEE's births by surname and département, 1891–2000. Download `noms2008dep_txt.zip` and `noms2008nat_txt.zip` from https://www.insee.fr/fr/statistiques/3536630, unzip them, then run `python -I -X utf8 -m engine surname import fr-insee --dep noms2008dép_txt.txt --nat noms2008nat_txt.txt`.
+
 ## 7. Safe Offline Geneanet Comparison (Zero Scraping)
 Never scrape Geneanet web pages (`geneanet.org` and `gw.geneanet.org` are script-banned in `sources.py`). When the user can export a `.ged` file (their own tree or a shared export), run the safe read-only diff (protects `doc`-verified local facts):
 ```bash

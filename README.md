@@ -77,6 +77,11 @@ python -I -X utf8 -m engine --root ./my-family-tree person fs-id --batch fs_ids.
 python -I -X utf8 -m engine --root ./my-family-tree downloads list --json
 python -I -X utf8 -m engine --root ./my-family-tree downloads ingest work/scans --count 3 --prefix scan
 
+# Surname section of the lineage pages: names to look up, cited origin text, official counts
+python -I -X utf8 -m engine --root ./my-family-tree surname show
+python -I -X utf8 -m engine --root ./my-family-tree surname origin fontanel --text "A diminutive of *fontaine* …" --source "A. Dauzat, *Dictionnaire étymologique des noms de famille* (1951)"
+python -I -X utf8 -m engine --root ./my-family-tree surname import fr-insee --dep noms2008dep.txt --nat noms2008nat.txt --dry-run
+
 # Export GEDCOM 5.5.1 (with living-person redaction)
 python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 ```
