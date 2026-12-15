@@ -43,6 +43,10 @@ python -I -X utf8 -m engine --root ./my-family-tree research mailto work/request
 # Suggest highlights (fun facts) from the direct line, to check in the records and write up for the website
 python -I -X utf8 -m engine --root ./my-family-tree ideas
 
+# Inspect a record and preview a correction
+python -I -X utf8 -m engine --root ./my-family-tree record show rec_1
+python -I -X utf8 -m engine --root ./my-family-tree record update rec_1 '{"summary":"Baptism on March 2"}' --dry-run
+
 # Remove a record applied by mistake (refuses while events cite it unless --cascade), or an empty volume
 python -I -X utf8 -m engine --root ./my-family-tree record remove <record_id> --cascade --dry-run
 python -I -X utf8 -m engine --root ./my-family-tree registry remove volumes <volume_id>
@@ -69,6 +73,12 @@ python -I -X utf8 -m engine --root ./my-family-tree downloads ingest work/scans 
 # Export GEDCOM 5.5.1 (with living-person redaction)
 python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 ```
+
+`record show` prints the stored JSON, including private family text. Keep its output local. Pass `record update` an inline JSON object or a file such as `work/patch.json`. Remove `--dry-run` to save the listed changes. You can edit `title`, `summary`, `url`, `scan`, `kind`, `date` (a date string) and `transcription`. Use `null` to clear an optional field. The record ID and volume stay fixed. A volume change lists the files and events that would need to move.
+
+A transcription string edits only `orig`. An object such as `{"transcription":{"translation":null,"orig_lang":"fr"}}` removes the translation and sets the language. Omitted fields stay as they were. A changed transcription clears `extraction_verified`. Check the scan again before running `record verify`.
+
+Use `record apply` for a full extraction. It refuses a bundle that omits stored metadata, including review notes, causes of death and crop details. Copy those fields from `record show` or clear them explicitly. Re-extraction clears verification. Relocating events with an unchanged record keeps it.
 
 `record apply` and `audit --section extraction` warn with `age_not_extracted` or `occupation_not_extracted` when a complete act's text gives an age or an occupation that no participant holds. An exception with the record id and the value the warning names dismisses one.
 
