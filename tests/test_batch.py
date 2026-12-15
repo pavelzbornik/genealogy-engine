@@ -366,3 +366,14 @@ def test_batch_relationship_safeguards(tmp_path):
     result = run_manifest(root, steps)
     assert result["ok"], result
     assert show_relationship(root, "pair")["evidence"][0]["confidence"] == "doc"
+
+
+@pytest.mark.parametrize("step", [
+    {"op": "case new", "case_id": "C", "subject": ["bad"]},
+    {"op": "case candidate", "case_id": "C", "candidate_id": "c", "label": 3},
+    {"op": "case detach", "case_id": "C", "target": "anchor", "record_id": "r", "occurrence": True},
+    {"op": "person set-name", "person_id": "I1", "surname": "May", "keep_variant": "false"},
+])
+def test_manifest_matches_cli_scalar_types(tmp_path, step):
+    with pytest.raises(ManifestError):
+        run_manifest(_workspace(tmp_path), [step])

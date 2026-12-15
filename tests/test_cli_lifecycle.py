@@ -182,3 +182,28 @@ def test_write_options_reach_batch():
             if op == "record media" and action.dest in ("remove", "reason"):
                 continue  # Removing files needs the workspace Git index.
             assert aliases.get(op, {}).get(action.dest, action.dest) in fields, (op, action.dest)
+
+
+def test_lifecycle_flags():
+    routes = dict(leaves(cli.build_parser()))
+    for flag, commands in {
+        "--reason": ("relationship retarget", "relationship update", "relationship remove",
+                     "relationship add-evidence", "relationship remove-evidence", "person merge", "person remove",
+                     "person remove-participant", "event remove", "event supersede", "event merge", "log fix",
+                     "log cancel", "exception remove", "record remove", "registry remove", "record media"),
+        "--dry-run": ("record update", "record remove", "record boxes", "record media", "person remove",
+                      "registry upsert", "registry remove", "registry merge", "person merge", "event update",
+                      "event remove", "event supersede", "event merge", "exception update", "exception remove",
+                      "log fix", "log cancel", "case remove", "case detach", "case remove-task",
+                      "case remove-candidate", "research item remove", "research source remove", "batch"),
+        "--allow-soft": ("relationship add", "relationship update", "relationship retarget", "relationship remove",
+                         "relationship add-evidence", "relationship remove-evidence", "event update", "batch"),
+        "--role": ("person set-age", "person set-occupation", "person remove-participant"),
+        "--clear": ("person set-age", "person set-occupation"),
+        "--from-role": ("person set-role",),
+        "--keep-media": ("record remove",),
+        "--cascade": ("record remove",),
+        "--same-attempt": ("log add",),
+    }.items():
+        for command in commands:
+            assert flag in routes[command]._option_string_actions, (command, flag)

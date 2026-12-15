@@ -192,10 +192,17 @@ def check_manifest(root: str, manifest: Any) -> List[Dict[str, Any]]:
         for key in BOOL_KEYS.intersection(step):
             if type(step[key]) is not bool:
                 problems.append(f"step {n} ({op}): {key} must be a boolean")
-        for key in required:
-            if key.endswith("_id") or key == "id":
-                if not isinstance(step.get(key), str) or not step[key].strip():
+        for key, value in step.items():
+            if (key.endswith("_id") or key == "id") and key in required:
+                if not isinstance(value, str) or not value.strip():
                     problems.append(f"step {n} ({op}): expected a nonempty {key}")
+            elif key in ("layer", "occurrence") and type(value) is not int:
+                problems.append(f"step {n} ({op}): {key} must be an integer")
+            elif key == "keep_variant" and value is not None and type(value) is not bool:
+                problems.append(f"step {n} ({op}): keep_variant must be a boolean or null")
+            elif op.startswith("case ") and key not in ("layer", "occurrence", "people", "houses", "patch"):
+                if not isinstance(value, str):
+                    problems.append(f"step {n} ({op}): {key} must be text")
         if op == "record remove" and step.get("keep_media") is not True:
             problems.append(f"step {n} ({op}): keep_media must be true; deleting scans needs Git")
         if op == "record boxes":
