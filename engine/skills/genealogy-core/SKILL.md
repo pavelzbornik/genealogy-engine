@@ -5,7 +5,7 @@ description: "Genealogy workflow for SQLite sync, search, archival record bundle
 
 # Genealogy Engine — Core Workflow
 
-Canonical JSON/JSONL lives in `data/` and `project.json`; SQLite (`work/engine.sqlite`, legacy `pracovni/engine.sqlite`) is rebuilt by `engine sync`. See `engine <cmd> --help`.
+`engine sync` rebuilds SQLite from `data/` and `project.json`.
 
 ## 1. Session and Git
 - Keep the main checkout on its default branch (local SSR preview reads it); use a worktree for other branches.
@@ -16,9 +16,9 @@ Canonical JSON/JSONL lives in `data/` and `project.json`; SQLite (`work/engine.s
 
 ## 2. Queries and edits
 - Use `engine report person|volume|backlog|handoff|missing|uncertain`, `engine search`, `engine ontology describe <kind>`, read-only `engine sql`; never grep shards. `birth_place_derived`/`death_place_derived` = 1 (`person_computed`): place from a secondary event; verify before citing.
-- Edit only via `record apply` (after `record coverage`), `batch`, `person set-occupation|add-evidence|remove-evidence|add-participant|set-role|remove-participant|set-age|set-name|name-variant [--remove]|note|sex|living|merge|rename-id|remove`, `event show|update|supersede|merge|remove`, `exception list|show|update|remove`, `relationship add|show|update|retarget|add-evidence|remove-evidence|remove`, `registry list|show|upsert|merge|remove`, `record show|update|media [--remove]|boxes [--clear]|reading|remove`, `log add|show|fix|cancel`.
+- Edit only via `record apply` (after `record coverage`), `batch`, `person link-record|unlink-record|set-recorded|set-occupation|add-evidence|remove-evidence|add-participant|set-role|remove-participant|set-age|set-name|name-variant [--remove]|note|sex|living|merge|rename-id|remove`, `event show|update|supersede|merge|remove`, `exception list|show|update|remove`, `relationship add|show|update|retarget|add-evidence|remove-evidence|remove`, `registry list|show|upsert|merge|remove`, `record show|update|media [--remove]|boxes [--clear]|reading|remove`, `log add|show|fix|cancel`.
 - Set primary names with `person set-name` (`--refresh-slug`/`--slug` if stale).
-- Commit first. Preview edits with `--dry-run` where available.
+- Commit first. Preview with `--dry-run`. See `batch --help` for keys. Batch record removal requires `keep_media: true`.
 
 ## 3. Extraction
 - Confidence hierarchy: `doc` (read directly on a scan) > `prob` (strong inference) > `fam` (family testimony) > `mh` (unverified external tree).
