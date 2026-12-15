@@ -196,3 +196,45 @@ def test_detach_legacy_duplicate(tmp_path, capsys):
     run("remove", error="r1")
     assert run("show")["anchors"] == data["anchors"]
     assert source.read_bytes() == original
+
+
+def test_task_ids_after_removal(tmp_path, capsys):
+    ws = _ws(tmp_path)
+    run = _cli(ws, capsys)
+    run("new", "--subject", "Same names")
+    run("candidate", "west")
+    run("candidate", "east")
+    for layer in ("1", "2", "3"):
+        run("task", "west", "--layer", layer, "--desc", "Check sources")
+    run("remove-task", "t3", "--dry-run")
+    assert run("status")["total_tasks"] == 3
+    run("remove-task", "t3")
+    run("remove-task", "t1")
+    assert run("task", "east", "--layer", "3", "--desc", "Parents")["id"] == "t4"
+    assert [t["id"] for t in run("show")["tasks"]] == ["t2", "t4"]
+    run("update-task", "t2", '{"layer":true}', error="layer")
+    run("update-task", "t2", '{"candidate_id":"absent"}', error="candidate")
+    run("update-task", "t2", '{"layer":1,"description":"Find marriage","candidate_id":"east"}')
+    run("remove-candidate", "west")
+    run("done", "t2", "--outcome", "Found")
+    assert run("status")["current_layer"] == 3
+    run("remove-candidate", "east", error="t2")
+    run("reopen-task", "t2")
+    task = run("status")["next_tasks"][0]
+    assert task["id"] == "t2" and task["outcome"] == "Found" and task["description"] == "Find marriage"
+    run("archive")
+    assert run("status")["current_layer"] is None
+    run("reopen")
+    assert run("status")["current_layer"] == 1
+    run("done", "t2")
+    assert run("show")["tasks"][0]["outcome"] == "Found"
+    run("update-task", "t2", '{"outcome":null}')
+    assert "outcome" not in run("show")["tasks"][0]
+    path = Path(ws, "data/research/cases/pair.json")
+    data = run("show")
+    data["tasks"].append(data["tasks"][0])
+    path.write_text(json.dumps(data), encoding="utf-8")
+    before = path.read_bytes()
+    run("done", "t2", error="Ambiguous")
+    run("remove-task", "t2", error="Ambiguous")
+    assert path.read_bytes() == before

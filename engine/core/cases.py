@@ -79,6 +79,10 @@ def _patch(entry, patch, required, optional):
             raise ValueError(f"Unknown field: {key}")
         if value is None and key in optional:
             entry.pop(key, None)
+        elif key == "layer":
+            if type(value) is not int or value not in (1, 2, 3):
+                raise ValueError("Invalid BFS layer")
+            entry[key] = value
         elif key == "houses":
             if not isinstance(value, list) or not all(isinstance(h, str) for h in value):
                 raise ValueError("Invalid houses")
@@ -230,6 +234,11 @@ def add_record(
         return entry
 
 
+def _last_task_number(data):
+    numbers = [int(t["id"][1:]) for t in data["tasks"] if re.fullmatch(r"t[0-9]+", t["id"])]
+    return max([data.get("last_task_number", 0), *numbers])
+
+
 def add_task(
     root: str,
     case_id: str,
@@ -237,15 +246,14 @@ def add_task(
     layer: int,
     description: str,
 ) -> Dict[str, Any]:
-    if layer not in (1, 2, 3):
+    if type(layer) is not int or layer not in (1, 2, 3):
         raise ValueError("BFS task layer must be 1 (own), 2 (children/godparents/witnesses/siblings), or 3 (parents/in-laws)")
     path = _case_path(root, case_id)
     with workspace_lock(root):
         data = show_case(root, case_id)
-        if candidate_id not in data["candidates"]:
-            raise ValueError(f"Unknown candidate '{candidate_id}' in case '{case_id}'")
+        _candidate(data, candidate_id)
         task = {
-            "id": f"t{len(data['tasks']) + 1}",
+            "id": f"t{_last_task_number(data) + 1}",
             "candidate_id": candidate_id,
             "layer": int(layer),
             "description": description,
@@ -257,17 +265,45 @@ def add_task(
         return task
 
 
-def complete_task(root: str, case_id: str, task_id: str, outcome: str = "") -> Dict[str, Any]:
-    path = _case_path(root, case_id)
+def _task(data, task_id):
+    matches = [task for task in data["tasks"] if task["id"] == task_id]
+    if not matches:
+        raise ValueError(f"Unknown task '{task_id}' in case '{data['id']}'")
+    if len(matches) > 1:
+        raise ValueError(f"Ambiguous task '{task_id}'")
+    return matches[0]
+
+
+def complete_task(root: str, case_id: str, task_id: str, outcome: Optional[str] = None) -> Dict[str, Any]:
     with workspace_lock(root):
         data = show_case(root, case_id)
-        for task in data["tasks"]:
-            if task["id"] == task_id:
-                task["done"] = True
-                task["outcome"] = outcome
-                write_json_atomic(path, data)
-                return task
-        raise ValueError(f"Unknown task '{task_id}' in case '{case_id}'")
+        task = _task(data, task_id)
+        task["done"] = True
+        if outcome is not None:
+            task["outcome"] = outcome
+        write_json_atomic(_case_path(root, case_id), data)
+        return task
+
+
+def change_task(root, case_id, task_id, action, patch=None, dry_run=False):
+    with workspace_lock(root):
+        data = show_case(root, case_id)
+        task = _task(data, task_id)
+        if action == "remove-task":
+            # Remember the high-water mark even if the last remaining task goes away.
+            data["last_task_number"] = _last_task_number(data)
+            data["tasks"].remove(task)
+            fields = []
+        elif action == "reopen-task":
+            task["done"] = False
+            fields = ["done"]
+        elif action == "update-task":
+            _patch(task, patch, {"candidate_id", "layer", "description"}, {"outcome"})
+            _candidate(data, task["candidate_id"])
+            fields = sorted(patch)
+        else:
+            raise ValueError("Unknown task action")
+        return _finish(root, data, action, dry_run, task_id=task_id, fields=fields)
 
 
 def case_status(root: str, case_id: str) -> Dict[str, Any]:

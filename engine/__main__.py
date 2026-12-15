@@ -273,6 +273,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
         ("archive", "Pause the case queue"),
         ("reopen", "Resume the case queue"),
         ("remove", "Delete an empty case"),
+        ("update-task", "Patch task candidate_id, layer, description or outcome"),
+        ("reopen-task", "Return a task to the queue and keep its outcome"),
+        ("remove-task", "Remove a task and its outcome"),
         ("update-record", "Patch attachment summary, houses or people"),
         ("detach", "Remove one attachment and keep the source record"),
         ("remove-candidate", "Delete a candidate without records or tasks"),
@@ -285,7 +288,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             edit.add_argument("target", help="'anchor' or candidate_id")
             edit.add_argument("record_id")
             edit.add_argument("--occurrence", type=int, help="1-based match on this target in case show order")
-        if action in ("update", "update-record"):
+        if action in ("update-task", "reopen-task", "remove-task"):
+            edit.add_argument("task_id")
+        if action in ("update", "update-record", "update-task"):
             edit.add_argument("patch", help="JSON object or file")
         edit.add_argument("--dry-run", action="store_true")
     p_case_cand = case_sub.add_parser("candidate", help="Add or update a candidate couple")
@@ -309,7 +314,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_case_done = case_sub.add_parser("done", help="Mark a BFS task complete")
     p_case_done.add_argument("id")
     p_case_done.add_argument("task_id")
-    p_case_done.add_argument("--outcome", default="")
+    p_case_done.add_argument("--outcome")
     p_case_st = case_sub.add_parser("status", help="Show current BFS layer and next tasks")
     p_case_st.add_argument("id")
     p_case_ov = case_sub.add_parser("overlap", help="Score shared houses and people between candidates and anchors")
@@ -484,7 +489,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             edit.add_argument("target", help="'anchor' or candidate_id")
             edit.add_argument("record_id")
             edit.add_argument("--occurrence", type=int, help="1-based match on this target in case show order")
-        if action in ("update", "update-record"):
+        if action in ("update-task", "reopen-task", "remove-task"):
+            edit.add_argument("task_id")
+        if action in ("update", "update-record", "update-task"):
             edit.add_argument("patch", help="JSON file or object with reason or record_id")
         else:
             edit.add_argument("--reason", required=True)
@@ -1391,6 +1398,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 )
             elif args.case_cmd == "task":
                 res = cases_mod.add_task(root, args.id, args.candidate_id, layer=args.layer, description=args.desc)
+            elif args.case_cmd in ("update-task", "reopen-task", "remove-task"):
+                patch = _json_arg(args.patch) if args.case_cmd == "update-task" else None
+                res = cases_mod.change_task(root, args.id, args.task_id, args.case_cmd, patch, args.dry_run)
             elif args.case_cmd == "done":
                 res = cases_mod.complete_task(root, args.id, args.task_id, outcome=args.outcome)
             elif args.case_cmd == "status":
