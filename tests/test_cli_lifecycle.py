@@ -32,7 +32,7 @@ LIFECYCLE = {
     "Invite": ("invites add", "invites list", "invites rename,invites renew", "invites revoke"),
     "Request": ("research request set", "research status", "research request set", "research request remove"),
     "Research event": ("research event", "research status", "research fix", "research fix"),
-    "Legacy link": ("person link-record", "person show", "person unlink-record,person link-record", "person unlink-record"),
+    "Legacy link": ("person link-record", "report person --json", "person unlink-record,person link-record", "person unlink-record"),
     "Name variant": ("person name-variant", "person show", "person name-variant", "person name-variant --remove"),
 }
 for setter in ("reading", "cause", "verify"):
@@ -40,7 +40,8 @@ for setter in ("reading", "cause", "verify"):
     LIFECYCLE[route] = (route, "record show", route, route + " --clear")
 for setter in ("unnamed-parent", "note", "fs-id", "living"):
     route = "person " + setter
-    LIFECYCLE[route] = (route, "person show", route, route if setter in ("fs-id", "living") else route + " --clear")
+    view = "report person --json" if setter in ("living", "unnamed-parent") else "person show"
+    LIFECYCLE[route] = (route, view, route, route if setter in ("fs-id", "living") else route + " --clear")
 
 # These paths don't create an independently managed genealogy entry.
 OTHER = {
@@ -63,7 +64,7 @@ OTHER = {
         'consistency export',
         'fr coverage|sources|explain|emigration|property|succession',
         'fr insee status|search|match',
-        'report person|volume|place|line|missing|status|conflicts|missing-parents|uncertain|handoff|backlog',
+        'report volume|place|line|missing|status|conflicts|missing-parents|uncertain|handoff|backlog',
     ),
     "Workspace setup, bulk conversion and maintenance use their own file or Git workflows": (
         'sync',

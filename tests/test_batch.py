@@ -377,3 +377,22 @@ def test_batch_relationship_safeguards(tmp_path):
 def test_manifest_matches_cli_scalar_types(tmp_path, step):
     with pytest.raises(ManifestError):
         run_manifest(_workspace(tmp_path), [step])
+
+
+def test_person_report_after_batch(tmp_path, capsys):
+    from engine.__main__ import main
+
+    root = _workspace(tmp_path)
+    _write_bundle(root)
+    steps = _steps()[:3] + [
+        {"op": "person link-record", "person_id": "I1", "record_id": "rec_b_1890"},
+        {"op": "person living", "person_id": "I1", "living": False},
+        {"op": "person unnamed-parent", "person_id": "I1", "record_id": "rec_b_1890", "role": "mother"},
+    ]
+    assert run_manifest(root, steps)["ok"]
+    assert main(["--root", root, "report", "person", "I1", "--json"]) == 0
+    person = json.loads(capsys.readouterr().out)[0]
+    assert person["living_override"] == 0
+    assert json.loads(person["extra_json"])["unnamed_parents"]["mother"]["record_id"] == "rec_b_1890"
+    assert "rec_b_1890" in {r["id"] for r in person["records"]}
+    assert read_json(os.path.join(root, "data", "legacy_record_links.json"))[0]["person_id"] == "I1"
