@@ -1,0 +1,143 @@
+"""Contract for the public parser. Every new leaf needs a classification, regardless of its verb."""
+import argparse
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from engine import __main__ as cli
+
+
+# Create, inspect, correct, remove. Multiple routes in one cell are all required.
+LIFECYCLE = {
+    "Record": ("record apply", "record show,report record", "record update", "record remove"),
+    "Registry entry": ("registry upsert", "registry list,registry show", "registry upsert --unset,registry merge", "registry remove"),
+    "Person": ("record apply,person add-participant", "person show", "person set-name,person merge,person rename-id,person sex", "person remove"),
+    "Event": ("record apply", "event show", "event update,event supersede,event merge,person correct-event,person merge-events", "event remove"),
+    "Relationship": ("relationship add,record apply", "relationship show", "relationship update,relationship retarget", "relationship remove"),
+    "Relationship citation": ("relationship add-evidence", "relationship show", "relationship add-evidence", "relationship remove-evidence"),
+    "Search entry": ("log add", "log show,report log", "log fix", "log cancel"),
+    "Participant": ("person add-participant", "event show", "person set-role,person set-age,person set-recorded,person set-occupation", "person remove-participant"),
+    "Event citation": ("person add-evidence", "event show", "person add-evidence", "person remove-evidence"),
+    "Highlight": ("record boxes", "record show", "record boxes", "record boxes --clear"),
+    "Scan and preview": ("record media", "record show --media", "record media", "record media --remove"),
+    "Exception": ("record apply,person accept-conflict", "exception list,exception show", "exception update", "exception remove,person accept-conflict --remove"),
+    "Research item": ("research add", "research item list,research item show", "research item update,research item reopen", "research item archive,research item remove"),
+    "Research source": ("research source set", "research source list,research source show", "research source set", "research source remove"),
+    "Case": ("case new", "case list,case show,case status", "case update,case archive,case reopen", "case remove"),
+    "Candidate": ("case candidate", "case show", "case candidate --status", "case remove-candidate"),
+    "Attachment": ("case record", "case show", "case update-record --occurrence", "case detach --occurrence"),
+    "Task": ("case task", "case show,case status", "case update-task,case done,case reopen-task", "case remove-task"),
+    "Invite": ("invites add", "invites list", "invites rename,invites renew", "invites revoke"),
+    "Request": ("research request set", "research status", "research request set", "research request remove"),
+    "Research event": ("research event", "research status", "research fix", "research fix"),
+    "Legacy link": ("person link-record", "person show", "person unlink-record,person link-record", "person unlink-record"),
+    "Name variant": ("person name-variant", "person show", "person name-variant", "person name-variant --remove"),
+}
+for setter in ("reading", "cause", "verify"):
+    route = "record " + setter
+    LIFECYCLE[route] = (route, "record show", route, route + " --clear")
+for setter in ("unnamed-parent", "note", "fs-id", "living"):
+    route = "person " + setter
+    LIFECYCLE[route] = (route, "person show", route, route if setter in ("fs-id", "living") else route + " --clear")
+
+# These paths don't create an independently managed genealogy entry.
+OTHER = {
+    "Queries and generated reports": (
+        'audit',
+        'search',
+        'web-check',
+        'extraction eval',
+        'record coverage',
+        'log coverage',
+        'case overlap',
+        'research mailto',
+        'ontology describe',
+        'date',
+        'upstream check',
+        'coverage',
+        'ideas',
+        'fs-local',
+        'sql',
+        'consistency export',
+        'report person|volume|place|line|missing|status|conflicts|missing-parents|uncertain|handoff|backlog',
+    ),
+    "Workspace setup, bulk conversion and maintenance use their own file or Git workflows": (
+        'sync',
+        'check',
+        'batch',
+        'consistency import',
+        'export gedcom|engine-package',
+        'import gedcom',
+        'init',
+        'migrate',
+        'merge-driver install|json|jsonl|news',
+        'hook install|uninstall|check',
+        'backfill',
+        'backfill-ages',
+        'skills list|sync|check',
+    ),
+    "External services, downloads, caches and access leases depend on live state": (
+        'deploy netlify',
+        'brake',
+        'access status|take|next|done|block|check-env',
+        'downloads list|ingest',
+        'fr td|military|classe|mairie|iiif|geneanet-diff|geocode|cgd',
+        'fr ligeo search|record|views',
+        'fr arko js|status-js|stop|collect',
+        'fr fsfilm list-js|stop|collect',
+        'fr mdh list|fetch|search',
+        'it holdings|iiif|inventory|rubrica|window',
+    ),
+}
+
+
+def leaves(parser, prefix=""):
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for name, child in action.choices.items():
+                yield from leaves(child, (prefix + " " + name).strip())
+            return
+    yield prefix, parser
+
+
+def test_creation_paths_have_lifecycle():
+    routes = dict(leaves(cli.build_parser()))
+    spec = (ROOT / "docs/superpowers/specs/2026-12-15-cli-lifecycle-design.md").read_text(encoding="utf-8")
+    rows = {line.split("|")[1].strip() for line in spec.splitlines() if line.startswith("| ")}
+    assert rows - {"Thing"} <= LIFECYCLE.keys()
+    classified = set()
+    for thing, cells in LIFECYCLE.items():
+        assert len(cells) == 4 and all(cells), thing
+        for cell in cells:
+            for command in cell.split(","):
+                route, _, option = command.partition(" --")
+                classified.add(route)
+                assert route in routes, (thing, route)
+                if option:
+                    assert "--" + option in routes[route]._option_string_actions, command
+    for reason, commands in OTHER.items():
+        assert reason.strip()
+        for command in commands:
+            prefix, _, names = command.rpartition(" ")
+            classified.update((prefix + " " + name).strip() for name in names.split("|"))
+    assert routes.keys() == classified
+    assert "excluded" in routes["case candidate"]._option_string_actions["--status"].choices
+    for route in ("person add-evidence", "relationship add-evidence"):
+        assert "replace" in routes[route].format_help()
+
+
+def test_lifecycle_help():
+    parser = cli.build_parser()
+    routes = dict(leaves(parser))
+    for group, actions in {"person": ("link-record", "merge"), "research": ("fix", "status"),
+                           "registry": ("upsert",)}.items():
+        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices[group]
+        commands = next(a for a in sub._actions if isinstance(a, argparse._SubParsersAction))
+        described = {a.dest for a in commands._choices_actions if a.help}
+        assert set(actions) <= described
+    for route, leaf in routes.items():
+        if route.startswith("relationship "):
+            for flag, action in leaf._option_string_actions.items():
+                assert action.help, (route, flag)
