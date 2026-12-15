@@ -164,7 +164,7 @@ An event that cites no record (every `evidence.record_id` is null), such as one 
 
 ### Rehearse a batch
 
-Run `engine batch --help` for the supported operations and their required and optional keys.
+See `engine batch --help` for operations and keys.
 Save a manifest like this one as `work/steps.json` in the workspace.
 
 ```json
@@ -178,15 +178,16 @@ Save a manifest like this one as `work/steps.json` in the workspace.
 ]}
 ```
 
-Run `engine batch work/steps.json --dry-run` to rehearse every step on a temporary copy.
-Each step sees earlier writes. A failed rehearsal leaves the workspace unchanged.
-Omit `--dry-run` to rehearse again and then apply. If the workspace changes between passes,
-the real run can still fail partway through. Check the per-step report before retrying.
+`engine batch work/steps.json --dry-run` rehearses steps in order on a copy.
+Each sees earlier writes. Omit `--dry-run` to apply after a successful rehearsal.
+Changes between passes can cause partial writes. Check the report before retrying.
 Use stable IDs for dependencies. Get generated event IDs from the applied result before using
 `research fix` in a later manifest. Its `entry` can contain `{"cancel":true}` to preserve the original event and cancel it.
 
-The manifest uses CLI command names. Paths inside it start at the workspace root.
-Use inline objects or JSON file paths for `bundle`, `entry`, `changes`, `patch`, `recorded` and `assignments`.
+Use CLI command names and workspace-relative paths.
+Surname steps take one `line` and lists for `names` or `sources`. Imports take a nonempty `lines` list
+or default to all lineages. Keep both files unchanged across passes.
+Use objects or JSON paths for `bundle`, `entry`, `changes`, `patch`, `recorded` and `assignments`.
 Use a list of dotted paths for registry `unset`. To clear notes, stated age or occupation, set
 `text`, `age_text` or `occupation` to null. Use an empty object to clear `recorded`.
 For `person fs-id`, put all assignments in one map, such as `{"I1":"ABCD-123","I2":null}`.
@@ -200,7 +201,7 @@ Use `person merge` only for duplicates. Preview the retained ID and references b
 | `record media --remove` and `record remove` without `--keep-media` | Rehearsal has no Git index or original scans to verify. Set `"keep_media":true` for batch record removal. Cascade still requires `"cascade":true`. |
 | `invites add` and `invites renew` | Each invocation issues a different one-time key. Keep it out of batch reports. Rename and revoke work in a batch and take effect on the next site build and deploy. |
 | Queries, reports and nested batches | Read commands have no write to rehearse. Put dependent steps in one manifest so the whole sequence passes before any write. |
-| Setup, Git operations, bulk imports, backfills and maintenance | These manage whole workspaces, indexes or generated files, or allow partial results. The copy contains only project settings, canonical data and the SQLite cache. |
+| Setup, Git operations, GEDCOM imports, backfills and maintenance | These manage whole workspaces, indexes or generated files, or allow partial results. The copy contains only project settings, canonical data and the SQLite cache. |
 | Archive and download tools, access tickets and deployment | They use external files, credentials or live services that the copy cannot isolate. |
 
 ### Correct a search

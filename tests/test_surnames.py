@@ -390,3 +390,70 @@ def test_surname_edits_run_in_a_batch(tmp_path):
                          ({"line": ""}, "nonempty line")):
         with pytest.raises(ManifestError, match=message):
             check_manifest(root, [dict(bad, op="surname origin")])
+
+
+def test_surname_batch_matches_cli(tmp_path):
+    from engine.core.batch import run_manifest
+
+    root = _workspace(tmp_path)
+    other = _workspace(tmp_path / "interactive")
+    dep, nat = _insee_files(Path(root))
+    steps = [
+        {"op": "surname names", "line": "fontanel", "names": ["Fontanelle"]},
+        {"op": "surname origin", "line": "fontanel", "text": "A spring.", "sources": ["Book", "Index"]},
+        {"op": "surname import fr-insee", "dep": "dep.txt", "nat": "nat.txt", "lines": ["fontanel"]},
+    ]
+    preview = run_manifest(root, steps, dry_run=True)
+    assert preview["ok"] and preview["steps"][2]["result"]["summary"] == ["fontanel: FONTANELLE 44; total 44"]
+    assert not Path(root, sn.FILE).exists()
+    assert run_manifest(root, steps)["ok"]
+    assert _cli(other, "names", "fontanel", "Fontanelle") == 0
+    assert _cli(other, "origin", "fontanel", "--text", "A spring.", "--source", "Book", "--source", "Index") == 0
+    assert _cli(other, "import", "fr-insee", "--dep", dep, "--nat", nat, "--line", "fontanel") == 0
+    assert _file(root) == _file(other)
+    for action in ("names", "origin", "clear-stats"):
+        step = {"op": "surname " + action, "line": "fontanel"}
+        if action != "clear-stats":
+            step["clear"] = True
+        assert run_manifest(root, [step])["ok"]
+        flags = ["--clear"] if step.get("clear") else []
+        assert _cli(other, action, "fontanel", *flags) == 0
+        assert _file(root) == _file(other)
+    assert run_manifest(root, [steps[0], {"op": "surname remove", "line": "fontanel"}])["ok"]
+    assert _file(root) == {}
+
+
+def test_surname_batch_czech_import(tmp_path, monkeypatch):
+    from engine.adapters.cz import mvcr_names
+    from engine.core.batch import run_manifest
+
+    root = _workspace(tmp_path)
+
+    def provider(obec, dnar):
+        assert (obec, dnar) == (os.path.join(root, "o.xls"), os.path.join(root, "d.xls"))
+        return lambda names: mvcr_names.compute_cz(_obec_sheets(), _dnar_sheets(), names, ORP_MAP)
+
+    monkeypatch.setattr(mvcr_names, "provider", provider)
+    result = run_manifest(root, [
+        {"op": "surname names", "line": "fontanel", "names": ["Rybníček"]},
+        {"op": "surname import cz-mvcr", "obec": "o.xls", "dnar": "d.xls"},
+    ])
+    assert result["ok"], result
+    assert _file(root)["fontanel"]["stats"]["total"] == 13
+    assert _file(root)["brunet"]["stats"]["total"] == 0
+
+
+@pytest.mark.parametrize("bad, error", [
+    ({"op": "surname origin", "line": "fontanel", "text": "A spring."}, "source"),
+    ({"op": "surname clear-stats", "line": "fontanel"}, "No figures"),
+    ({"op": "surname import fr-insee", "dep": "missing.txt", "nat": "missing.txt"}, "missing.txt"),
+])
+def test_failed_surname_rehearsal_preserves_entry(tmp_path, bad, error):
+    from engine.core.batch import run_manifest
+
+    root = _workspace(tmp_path)
+    sn.set_names(root, "fontanel", ["Fontanel"])
+    before = Path(root, sn.FILE).read_bytes()
+    result = run_manifest(root, [{"op": "surname names", "line": "fontanel", "names": ["New"]}, bad])
+    assert not result["ok"] and error in result["steps"][1]["error"]
+    assert Path(root, sn.FILE).read_bytes() == before

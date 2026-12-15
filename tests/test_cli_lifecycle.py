@@ -11,6 +11,10 @@ from engine import __main__ as cli
 
 # Create, inspect, correct, remove. Multiple routes in one cell are all required.
 LIFECYCLE = {
+    "Surname names": ("surname names", "surname show", "surname names", "surname names --clear,surname remove"),
+    "Surname origin": ("surname origin", "surname show", "surname origin", "surname origin --clear,surname remove"),
+    "Surname figures": ("surname import fr-insee,surname import cz-mvcr", "surname show",
+                        "surname import fr-insee,surname import cz-mvcr", "surname clear-stats,surname remove"),
     "Record": ("record apply", "record show,report record", "record update", "record remove"),
     "Registry entry": ("registry upsert", "registry list,registry show", "registry upsert --unset,registry merge", "registry remove"),
     "Person": ("record apply,person add-participant", "person show", "person set-name,person merge,person rename-id,person sex", "person remove"),
@@ -34,9 +38,6 @@ LIFECYCLE = {
     "Research event": ("research event", "research status", "research fix", "research fix"),
     "Legacy link": ("person link-record", "report person --json", "person unlink-record,person link-record", "person unlink-record"),
     "Name variant": ("person name-variant", "person show", "person name-variant", "person name-variant --remove"),
-    "Surname entry": ("surname names,surname origin", "surname show", "surname names,surname origin", "surname remove,surname origin --clear"),
-    "Surname figures": ("surname import fr-insee,surname import cz-mvcr", "surname show",
-                        "surname import fr-insee,surname import cz-mvcr", "surname clear-stats"),
 }
 for setter in ("reading", "cause", "verify"):
     route = "record " + setter
@@ -145,7 +146,7 @@ def test_lifecycle_help():
         described = {a.dest for a in commands._choices_actions if a.help}
         assert set(actions) <= described
     for route, leaf in routes.items():
-        if route.startswith("relationship "):
+        if route.startswith(("relationship ", "surname ")):
             for flag, action in leaf._option_string_actions.items():
                 assert action.help, (route, flag)
 
@@ -169,6 +170,9 @@ def test_write_options_reach_batch():
     routes = dict(leaves(cli.build_parser()))
     # These options have a different manifest spelling or representation.
     aliases = {
+        "surname origin": {"source": "sources"},
+        "surname import fr-insee": {"line": "lines"},
+        "surname import cz-mvcr": {"line": "lines"},
         "person fs-id": {"batch": "assignments"},
         "person name-variant": {"record": "record_id"},
         "person unnamed-parent": {"record": "record_id"},
@@ -178,7 +182,6 @@ def test_write_options_reach_batch():
         "log add": {"person": "persons"},
         "case record": {"house": "houses"},
         "case task": {"desc": "description"},
-        "surname origin": {"source": "sources"},
         "relationship retarget": {"from_person": "from_person_id", "to_person": "to_person_id",
                                    "confidence": "evidence", "note": "evidence"},
     }
@@ -203,7 +206,16 @@ def test_lifecycle_flags():
                       "registry upsert", "registry remove", "registry merge", "person merge", "event update",
                       "event remove", "event supersede", "event merge", "exception update", "exception remove",
                       "log fix", "log cancel", "case remove", "case detach", "case remove-task",
-                      "case remove-candidate", "research item remove", "research source remove", "batch"),
+                      "case remove-candidate", "research item remove", "research source remove", "batch",
+                      "surname names", "surname origin", "surname import fr-insee", "surname import cz-mvcr",
+                      "surname clear-stats", "surname remove"),
+        "--source": ("surname origin",),
+        "--text": ("surname origin",),
+        "--line": ("surname import fr-insee", "surname import cz-mvcr"),
+        "--dep": ("surname import fr-insee",),
+        "--nat": ("surname import fr-insee",),
+        "--obec": ("surname import cz-mvcr",),
+        "--dnar": ("surname import cz-mvcr",),
         "--allow-soft": ("relationship add", "relationship update", "relationship retarget", "relationship remove",
                          "relationship add-evidence", "relationship remove-evidence", "event update", "batch"),
         "--role": ("person set-age", "person set-occupation", "person remove-participant"),
