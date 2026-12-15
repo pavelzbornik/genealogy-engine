@@ -127,6 +127,21 @@ Set, change or clear one participant's stated age with `person set-age <event_id
 
 An event that cites no record (every `evidence.record_id` is null), such as one migrated from an older biography, can hold a copy of a record's reading in `detail` or `conflict_note`. A corrected reading never reaches it. When `record apply` (alone or in `batch`) changes a record's summary, original text or translation, it warns about each such event of the record's people whose text has a word the old reading had and the new one lacks, or an uncertain reading `(?)`. `record reading` warns about the same events that have `(?)`. Each warning names the `person correct-event` and `person add-evidence` commands that fix the event. `audit --section extraction` reports `unlinked_event_uncertain_reading` for an event with `(?)` that cites no record when the same person has a record from the same year with `reading_review=reviewed`.
 
+### Correct a search
+
+Use the ID from `log add` or `report log`. If you checked only part of the index, change the outcome to `limited` so coverage lists the census year as missing again.
+
+```sh
+engine log show log_17
+engine log fix log_17 '{"outcome":"limited"}' --reason "Index ends at page 8" --dry-run
+engine log fix log_17 work/correction.json --reason "Index ends at page 8"
+engine log cancel log_19 --reason "Duplicate entry" --dry-run
+```
+
+Pass the same JSON inline or in a file. Omitted fields stay, including fields inside `census`. Arrays such as `persons` and `coverage` replace the whole list. Use JSON null to clear an optional field. Check the preview and omit `--dry-run` to append the change to this month's log.
+
+`log show` returns the original entry, its correction history and the current entry. After cancellation the current entry is null and the ID stays reserved. Reports, search and coverage use only current entries. Audit entries are read-only. Use `log add --same-attempt <id>` to group related searches for counting. Each entry keeps its own ID and outcome.
+
 ### Registry edits
 
 - Use `registry list <kind>` and `registry show <kind> <id>` for volumes, places, addresses and documents. Register linked entries first, including volumes named in jurisdictions and people named in documents.

@@ -16,7 +16,7 @@ Canonical JSON/JSONL lives in `data/` and `project.json`; SQLite (`work/engine.s
 
 ## 2. Querying & Canonical Mutations
 - Use `engine report person|volume|backlog|handoff|missing|uncertain`, `engine search`, `engine ontology describe <kind>`, read-only `engine sql`; never grep shards. `birth_place_derived`/`death_place_derived` = 1 (`person_computed`): place from a secondary event; verify before citing.
-- Never hand-edit shards. Use `record apply` (after `record coverage`), `batch`, `person correct-event|add-evidence|remove-evidence|add-participant|set-role|remove-participant|merge-events|set-age|set-name|name-variant [--remove]|note|sex|living|merge|rename-id|remove`, `event show|supersede|remove`, `relationship add|show|update|retarget|add-evidence|remove-evidence|remove`, `registry list|show|upsert|merge|remove`, `record show|media|boxes|reading|remove`, `log add`.
+- Edit shards only via `record apply` (after `record coverage`), `batch`, `person correct-event|add-evidence|remove-evidence|add-participant|set-role|remove-participant|merge-events|set-age|set-name|name-variant [--remove]|note|sex|living|merge|rename-id|remove`, `event show|supersede|remove`, `relationship add|show|update|retarget|add-evidence|remove-evidence|remove`, `registry list|show|upsert|merge|remove`, `record show|media|boxes|reading|remove`, `log add|show|fix|cancel`.
 - Set primary names with `person set-name` (`--refresh-slug`/`--slug` if stale).
 - Commit first. Use `--dry-run` for relationship writes, `record update`, `event supersede` and removals.
 
@@ -28,7 +28,7 @@ Canonical JSON/JSONL lives in `data/` and `project.json`; SQLite (`work/engine.s
 - Fill each participant's `recorded` (as written) and age; old events: `backfill-ages`, then `set-age`. README: cross-record consistency.
 - Death records: capture `cause_of_death` (`status`: `stated|illegible|blank|no_column`, `original`, `translation`, `confidence`, `note`); never guess modern diagnoses.
 - Publish every transcribed scan with `engine record media` (full scan + web crop) and highlight `boxes` on multi-entry pages.
-- Log negative searches (`log add --person <ID>:searched --outcome limited|not_found` with `coverage`). For a census, add `census` (`log add --help`).
+- Log misses (`log add --person <ID>:searched --outcome limited|not_found` with `coverage`). For censuses add `census` (`log add --help`).
 - Deaths after 1970, death notices, graves: `graves-and-notices.md`.
 - Family sources (`portal: "family"`): record interviews, certificates, and gravestone photos in a family volume; their text and media stay hidden on the web and in GEDCOM unless `"extra": {"public": true}` is set with user consent.
 
