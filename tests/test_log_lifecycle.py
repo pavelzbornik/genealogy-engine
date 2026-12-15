@@ -100,7 +100,7 @@ def test_log_refusals(tmp_path):
         writer.change_search_log(root, "item", None, reason="Duplicate", db_path=db)
 
 
-def test_nested_census_patch_and_cancellation(tmp_path):
+def test_nested_census_patch(tmp_path):
     root, db = _seed_family(tmp_path)
     writer.append_search_log(root, {"id": "houses", "census": {"place_id": "pl_lhota", "year": 1900,
                                                                 "houses": ["8"]}}, db)
@@ -136,3 +136,24 @@ def test_fix_legacy_entry_with_null_volume(tmp_path):
     append_jsonl(str(path), {"id": "rlog_1", "volume_id": None, "text": "old"})
     writer.change_search_log(root, "rlog_1", {"text": "corrected"}, reason="Typo", db_path=db)
     assert writer.show_search_log(root, "rlog_1")["current"]["text"] == "corrected"
+
+
+def test_inline_patch_and_cancel_negative_census(tmp_path):
+    from engine.core.coverage import census_searches
+
+    root, db = _seed_family(tmp_path)
+    writer.append_search_log(root, {"id": "future", "date": "2099-11-02", "outcome": "limited",
+                                    "persons": [{"id": "I2", "role": "searched", "how": "id"}],
+                                    "census": {"year": 1900}}, db)
+    cmd = ["--root", root, "--db", db, "log"]
+    assert main(cmd + ["fix", "future", '{"outcome":"not_found"}', "--reason", "Read index"]) == 0
+    for cancelled in (False, True):
+        if cancelled:
+            assert main(cmd + ["cancel", "future", "--reason", "Wrong village"]) == 0
+        for force in (False, True):
+            sync_db(root, db, force=force)
+            con = connect_db(db, read_only=True)
+            try:
+                assert ("I2" in census_searches(con)) != cancelled
+            finally:
+                con.close()

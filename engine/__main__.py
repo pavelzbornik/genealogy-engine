@@ -215,7 +215,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         command = log_sub.add_parser(action, help=help_text)
         command.add_argument("log_id")
         if action == "fix":
-            command.add_argument("patch", help="JSON file of changed fields, null clears an optional field")
+            command.add_argument("patch", help="JSON object or file of changed fields, null clears an optional field")
         if action != "show":
             command.add_argument("--reason", required=True, help="Why this entry needs correction")
             command.add_argument("--dry-run", action="store_true", help="Validate and preview without appending")
@@ -1362,7 +1362,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             else:
                 patch = None
                 if args.log_cmd == "fix":
-                    patch = read_json(args.patch)
+                    patch = _json_arg(args.patch)
                     if not isinstance(patch, dict):
                         raise ValueError("log fix needs a JSON object")
                 result = change_search_log(root, args.log_id, patch, reason=args.reason,

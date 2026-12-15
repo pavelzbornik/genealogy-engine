@@ -1209,22 +1209,11 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
     )
 
 
-def _refresh_log_persons(con: sqlite3.Connection, only_files: Optional[Set[str]] = None) -> None:
-    """Rebuild explicit and name-only log links (incrementally for `only_files` when persons are unchanged)."""
+def _refresh_log_persons(con: sqlite3.Connection) -> None:
+    """Rebuild explicit and name-only links from current entries."""
     index = name_index(con.execute("SELECT id, full_name FROM persons"))
-    if only_files is not None:
-        if not only_files:
-            return
-        files = sorted(only_files)
-        ph = ",".join("?" for _ in files)
-        con.execute(f"DELETE FROM search_log_persons WHERE source_file IN ({ph})", files)
-        rows = con.execute(
-            f"SELECT id, text, persons_json, matches_complete, source_file FROM search_log WHERE source_file IN ({ph})",
-            files,
-        ).fetchall()
-    else:
-        con.execute("DELETE FROM search_log_persons")
-        rows = con.execute("SELECT id, text, persons_json, matches_complete, source_file FROM search_log").fetchall()
+    con.execute("DELETE FROM search_log_persons")
+    rows = con.execute("SELECT id, text, persons_json, matches_complete, source_file FROM search_log")
     for row in rows:
         persons = json.loads(row['persons_json'] or '[]')
         links = {(p['id'], p.get('role', 'mentioned'), p.get('how', 'id'))
