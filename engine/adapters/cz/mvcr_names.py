@@ -68,7 +68,7 @@ def compute_cz(obec_sheets, dnar_sheets, names_by_line, orp_map):
             acc[decade] = acc.get(decade, 0) + n
     out = {}
     for line, names in names_by_line.items():
-        keys = [str(n).strip().upper() for n in names]
+        keys = list(dict.fromkeys(str(n).strip().upper() for n in names))
         regions, decades, pooled = {}, {}, 0
         for k in keys:
             pooled += per_name[k]["pooled"]

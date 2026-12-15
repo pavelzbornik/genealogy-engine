@@ -256,6 +256,25 @@ def test_fr_insee_rare_name_and_accents(tmp_path):
     assert compute_fr(dep, nat, ["Bruné"])["total"] == 5
 
 
+def test_fr_insee_repeated_name_counts_once(tmp_path):
+    from engine.adapters.fr.insee_noms import compute_fr
+    dep, nat = _insee_files(tmp_path)
+    stats = compute_fr(dep, nat, ["Fontanel", "FONTANEL"])
+    assert stats["by_name"] == {"Fontanel": 154} and stats["total"] == 154
+
+
+def test_fr_insee_provider_reads_each_file_once(tmp_path, monkeypatch):
+    from engine.adapters.fr import insee_noms
+    dep, nat = _insee_files(tmp_path)
+    expected_b = insee_noms.compute_fr(dep, nat, ["FONTANELLE", "FONTANEL"])
+    reads = []
+    real = insee_noms._rows
+    monkeypatch.setattr(insee_noms, "_rows", lambda path, wanted: (reads.append(path), real(path, wanted))[1])
+    out = insee_noms.provider(dep, nat)({"a": ["FONTANEL"], "b": ["FONTANELLE", "FONTANEL"], "c": ["ZZZ"]})
+    assert sorted(reads) == sorted([dep, nat])
+    assert out["a"]["total"] == 154 and out["b"]["total"] == 198 and out["c"]["total"] == 0
+    assert out["b"] == expected_b
+
 def test_cli_import_fr_insee(tmp_path, capsys):
     root = _workspace(tmp_path)
     dep, nat = _insee_files(tmp_path)
@@ -310,6 +329,7 @@ def test_cz_mvcr_sums_prague_pools_column_zero_and_folds_early_births():
 
 def test_cz_mvcr_without_xlrd_says_how_to_run(monkeypatch, tmp_path):
     import builtins
+
     from engine.adapters.cz import mvcr_names
     real_import = builtins.__import__
 
@@ -334,3 +354,9 @@ def test_import_stats_hands_every_lineage_to_the_provider_once(tmp_path):
     res = sn.import_stats(root, compute)
     assert calls == [{"fontanel": ["FONTANEL", "FONTANELLE"], "brunet": ["BRUNET"]}]
     assert res["summary"][0] == "fontanel: FONTANEL 1, FONTANELLE 1; total 40"
+
+
+def test_cz_mvcr_repeated_name_counts_once():
+    from engine.adapters.cz.mvcr_names import compute_cz
+    out = compute_cz(_obec_sheets(), _dnar_sheets(), {"rybnicek": ["Rybníček", "RYBNÍČEK"]}, ORP_MAP)
+    assert out["rybnicek"]["total"] == 13 and out["rybnicek"]["by_name"] == {"RYBNÍČEK": 13}

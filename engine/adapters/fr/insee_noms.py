@@ -27,25 +27,43 @@ def _rows(path, wanted):
                 yield header, cells
 
 
-def compute_fr(dep_path, nat_path, names):
-    keys = {_key(n): n for n in names}
-    by_name = {n: 0 for n in names}
-    decades = dict.fromkeys(DECADES, 0)
-    regions, pooled, dep_seen = {}, 0, set()
-    for _, cells in _rows(dep_path, keys):
-        counts = [int(c or 0) for c in cells[2:]]
-        dep_seen.add(_key(cells[0]))
-        if cells[1] == "XX":
-            pooled += sum(counts)
-        elif sum(counts):
-            regions[cells[1]] = regions.get(cells[1], 0) + sum(counts)
-    for _, cells in _rows(nat_path, keys):
-        key = _key(cells[0])
+def _unique(names):
+    """The names once each, by folded spelling, keeping the first spelling given."""
+    seen = {}
+    for n in names:
+        seen.setdefault(_key(n), n)
+    return seen
+
+
+def compute_fr_lines(dep_path, nat_path, names_by_line):
+    """Figures for each lineage, reading each file once."""
+    wanted = {k for names in names_by_line.values() for k in _unique(names)}
+    dep = {}  # key -> list of (département, births)
+    for _, cells in _rows(dep_path, wanted):
+        dep.setdefault(_key(cells[0]), []).append((cells[1], sum(int(c or 0) for c in cells[2:])))
+    nat = {}  # key -> births per decade
+    for _, cells in _rows(nat_path, wanted):
         counts = [int(c or 0) for c in cells[1:]]
-        by_name[keys[key]] += sum(counts)
+        prev = nat.get(_key(cells[0]), [0] * len(counts))
+        nat[_key(cells[0])] = [a + b for a, b in zip(prev, counts)]
+    return {line: _stats(_unique(names), dep, nat) for line, names in names_by_line.items()}
+
+
+def _stats(keys, dep, nat):
+    by_name = {n: 0 for n in keys.values()}
+    decades = dict.fromkeys(DECADES, 0)
+    regions, pooled = {}, 0
+    for key, name in keys.items():
+        for code, births in dep.get(key, []):
+            if code == "XX":
+                pooled += births
+            elif births:
+                regions[code] = regions.get(code, 0) + births
+        counts = nat.get(key, [])
+        by_name[name] += sum(counts)
         for d, c in zip(DECADES, counts):
             decades[d] += c
-        if key not in dep_seen:
+        if key not in dep:
             pooled += sum(counts)
     total = sum(decades.values())
     return {
@@ -56,8 +74,12 @@ def compute_fr(dep_path, nat_path, names):
     }
 
 
+def compute_fr(dep_path, nat_path, names):
+    return compute_fr_lines(dep_path, nat_path, {None: names})[None]
+
+
 def provider(dep_path, nat_path):
     for path in (dep_path, nat_path):
         with open(path, "rb"):
             pass  # fail early with the OS error if a path is wrong
-    return lambda names_by_line: {line: compute_fr(dep_path, nat_path, names) for line, names in names_by_line.items()}
+    return lambda names_by_line: compute_fr_lines(dep_path, nat_path, names_by_line)

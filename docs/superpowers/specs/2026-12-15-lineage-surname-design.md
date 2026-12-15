@@ -140,7 +140,7 @@ New `lineages.surname*` keys in `types.ts`, `en.ts`, `cs.ts` and `fr.ts`: headin
 | Thing | Create | View | Edit | Remove | Notes |
 |---|---|---|---|---|---|
 | Surname entry | `surname names`, `surname origin` or `surname import` | lineage page; `surname show` | the same commands again | `surname remove` | Nothing points at an entry, so removing it needs no check. A lineage removed from `project.json` leaves an orphan entry, which `audit` reports as `surname_unknown_lineage`. |
-| Origin text | `surname origin` | lineage page; `surname show` | `surname origin` again | `surname origin --clear` | Replaced as a whole. The history log keeps earlier versions. |
+| Origin text | `surname origin` | lineage page; `surname show` | `surname origin` again | `surname origin --clear` | Replaced as a whole. Git keeps the committed earlier versions. |
 | Imported figures | `surname import` | lineage page; `surname show` | re-import | `surname clear-stats` | Never edited by hand: the figures must match the official file. |
 
 ## Docs
