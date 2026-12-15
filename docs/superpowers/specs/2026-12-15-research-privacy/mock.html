@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research visible to visitors</title>
+<style>
+:root {
+  --bg: #fbf8f2;
+  --paper: #ffffff;
+  --ink: #2b2620;
+  --muted: #6e6153;
+  --line: #e4ddd1;
+  --accent: #8a5a2b;
+  --accent-soft: #f3e6d4;
+  --cream: #fff4dc;
+  --cream-line: #efd9a8;
+  --doc: #3f7d4a;
+  --prob: #b07a1e;
+  --unk: #8a8278;
+  --danger: #9e2a2b;
+  --danger-bg: #fdecec;
+  --radius: 10px;
+  --serif: Georgia, 'Times New Roman', serif;
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+h1, h2, h3 { font-family: var(--serif); font-weight: 400; line-height: 1.2; color: #3b2e22; overflow-wrap: break-word; }
+h1 { font-size: clamp(1.9rem, 4vw, 2.6rem); margin: 0.2em 0 0.3em; }
+h2 { font-size: 1.5rem; margin: 2rem 0 0.8rem; padding-bottom: 0.3rem; border-bottom: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 1.4rem 0 0.5rem; }
+.muted { color: var(--muted); }
+.small { font-size: 0.88rem; }
+.chip { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.82rem; padding: 0.15rem 0.6rem; border-radius: 999px; background: var(--accent-soft); color: #5a4632; text-decoration: none; }
+.st-doc { background: #e3f0e3; color: #2f6a3b; }
+.st-prob, .st-mh { background: #f8ecd2; color: #7a5410; }
+.st-fam { background: #e6eef6; color: #3e6488; }
+.recs { display: grid; gap: 1rem; }
+.rec { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.9rem 1rem; }
+.rec .meta { font-size: 0.82rem; color: var(--muted); }
+.bd-item { border-top: 1px solid var(--line); padding: 0.55rem 0; overflow-wrap: anywhere; scroll-margin-top: 5rem; }
+.bd-row { display: flex; justify-content: space-between; align-items: start; gap: 0.5rem; }
+.bd-row h3 { margin: 0; font-size: 1.08rem; font-weight: 400; }
+.bd-item > details > summary h3::before { content: '▸ '; color: var(--muted); font-size: 0.82rem; }
+.bd-item > details[open] > summary h3::before { content: '▾ '; }
+.bd-stav { white-space: nowrap; font-weight: 600; font-size: 0.78rem; }
+.bd-meta { margin: 0.15rem 0 0; }
+.bd-detail { margin: 0.5rem 0 0.1rem; padding: 0.6rem 0.75rem; background: var(--bg); border-radius: 8px; font-size: 0.92rem; }
+.bd-detail p { margin: 0.4rem 0 0; }
+*{box-sizing:border-box}
+body{margin:0}
+main{max-width:48rem;margin:auto}
+section{background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans);padding:1.2rem 1.4rem;margin-bottom:.75rem;border-radius:var(--radius)}
+h2{margin-top:.45rem}
+header{color:var(--muted);font-size:.77rem;letter-spacing:.08em;text-transform:uppercase;font-weight:600}
+p{margin:.5rem 0 0}
+summary{list-style:none;cursor:pointer}
+.bd-detail{background:var(--paper)}
+.bd-row{align-items:baseline;flex-wrap:wrap}
+</style>
+<main>
+<section id="profile">
+<header>Person profile · Mara Vale</header>
+<h2>Open Research</h2>
+<div class="recs">
+<div class="rec"><div class="meta"><span class="chip st-prob">In progress</span></div>
+<div><b>When did Mara move to Brookford?</b></div>
+<div class="small muted">Check the Brookford school register for 1891.</div></div>
+<div class="rec"><div class="meta"><span class="chip st-fam">Waiting</span></div>
+<div><b>Where was the family bakery?</b></div></div>
+</div>
+</section>
+<section>
+<header>Research page · After the question is archived</header>
+<h2>Open Research</h2>
+<article class="bd-item"><details open><summary>
+<div class="bd-row"><h3>When did Mara move to Brookford?</h3><span class="chip st-doc">Closed</span></div>
+<p class="bd-meta"><a href="#profile">Mara Vale</a></p>
+</summary><div class="bd-detail">The 1891 register lists Mara at Brookford School.</div></details></article>
+</section>
+<section>
+<header>Research page · No public items with a public title</header>
+<h2>Open Research</h2>
+<p>No open research items yet.</p>
+</section>
+</main></html>
