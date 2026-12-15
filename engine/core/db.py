@@ -17,7 +17,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from .calendars import fold_ascii
 from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
-from .history import name_index, name_mentions
+from .history import current_logs, name_index, name_mentions
 
 SCHEMA_VERSION = "1.3.12"
 MAX_KEKULE = 2 ** 18
@@ -533,6 +533,32 @@ def _split_private_records(con: sqlite3.Connection) -> None:
     con.executemany("UPDATE records SET private=0 WHERE volume_id=?", [(vid,) for vid in published_volumes])
 
 
+def _insert_log(con, rel_path, row):
+    lid = row["id"]
+    text = row.get("text") or ""
+    con.execute(
+        """INSERT OR REPLACE INTO search_log(
+            id, log_date, volume_id, scans, result, person_ids_json, record_ids_json, text,
+            outcome, same_attempt, persons_json, matches_complete, census_json, source_file
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            lid, row.get("date") or "", row.get("volume_id"),
+            row.get("scans") or "", row.get("result") or "",
+            json.dumps(row.get("person_ids") or [], ensure_ascii=False),
+            json.dumps(row.get("record_ids") or [], ensure_ascii=False),
+            text, row.get("outcome") or "", row.get("same_attempt"),
+            json.dumps(row.get("persons") or [], ensure_ascii=False),
+            int(bool(row.get("matches_complete"))),
+            json.dumps(row.get("census") or {}, ensure_ascii=False), rel_path,
+        ),
+    )
+    con.execute(
+        "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
+        ("log", lid, rel_path, fold_ascii(f"{row.get('date', '')} {row.get('volume_id') or ''}"),
+         fold_ascii(text)),
+    )
+
+
 def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, kind: str) -> None:
     if kind == "project":
         cfg = read_json(abs_path, {})
@@ -841,29 +867,8 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
 
     if kind == "log":
         for row in read_jsonl(abs_path):
-            lid = row["id"]
-            text = row.get("text") or ""
-            con.execute(
-                """INSERT OR REPLACE INTO search_log(
-                    id, log_date, volume_id, scans, result, person_ids_json, record_ids_json, text,
-                    outcome, same_attempt, persons_json, matches_complete, census_json, source_file
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    lid, row.get("date") or "", row.get("volume_id"),
-                    row.get("scans") or "", row.get("result") or "",
-                    json.dumps(row.get("person_ids") or [], ensure_ascii=False),
-                    json.dumps(row.get("record_ids") or [], ensure_ascii=False),
-                    text, row.get("outcome") or "", row.get("same_attempt"),
-                    json.dumps(row.get("persons") or [], ensure_ascii=False),
-                    int(bool(row.get("matches_complete"))),
-                    json.dumps(row.get("census") or {}, ensure_ascii=False), rel_path,
-                ),
-            )
-            con.execute(
-                "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
-                ("log", lid, rel_path, fold_ascii(f"{row.get('date', '')} {row.get('volume_id') or ''}"),
-                 fold_ascii(text)),
-            )
+            if "log_target" not in row:
+                _insert_log(con, rel_path, row)
         return
 
     if kind == "research":
@@ -1290,7 +1295,8 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Di
                     con.execute("DELETE FROM _file_manifest WHERE path = ?", (rel,))
                 for rel, abs_p, kind, mtime_ns, size, sha1 in changed:
                     _delete_for_file(con, rel, kind)
-                    _load_file_into_db(con, rel, abs_p, kind)
+                    if kind != "log":
+                        _load_file_into_db(con, rel, abs_p, kind)
                     con.execute(
                         "INSERT OR REPLACE INTO _file_manifest(path, kind, mtime_ns, size, sha1) VALUES (?,?,?,?,?)",
                         (rel, kind, mtime_ns, size, sha1),
@@ -1304,11 +1310,17 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Di
                 persons_changed = full_rebuild or any(
                     kind == "persons" for _, _, kind, _, _, _ in changed
                 ) or any(existing[rel][0] == "persons" for rel in deleted)
-                changed_log_files = {rel for rel, _, kind, _, _, _ in changed if kind == "log"}
-                if persons_changed:
-                    _refresh_log_persons(con, only_files=None)
-                elif changed_log_files:
-                    _refresh_log_persons(con, only_files=changed_log_files)
+                logs_changed = any(existing[rel][0] == "log" for rel in deleted) or any(
+                    kind == "log" for _, _, kind, *_ in changed
+                )
+                if logs_changed:
+                    # A correction in one month can replace or hide a row in any other shard.
+                    con.execute("DELETE FROM search_log")
+                    con.execute("DELETE FROM search_fts WHERE entity_type='log'")
+                    for rel, row in current_logs(root):
+                        _insert_log(con, rel, row)
+                if persons_changed or logs_changed:
+                    _refresh_log_persons(con)
                 if needs_derived:
                     # Rebuilding person_computed clears the inferred search windows, and a full
                     # rebuild also clears the findings, so run the reasoner to restore both. It runs

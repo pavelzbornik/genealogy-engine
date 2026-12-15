@@ -209,6 +209,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_log_add.add_argument("--person", action="append", default=[], help="Person ID with optional :searched or :mentioned")
     p_log_add.add_argument("--outcome", choices=sorted(OUTCOMES))
     p_log_add.add_argument("--same-attempt")
+    for action, help_text in (("show", "Show the original, corrections and current log entry as JSON"),
+                              ("fix", "Append a correction to a search or note"),
+                              ("cancel", "Exclude a mistaken search or note from current results")):
+        command = log_sub.add_parser(action, help=help_text)
+        command.add_argument("log_id")
+        if action == "fix":
+            command.add_argument("patch", help="JSON file of changed fields, null clears an optional field")
+        if action != "show":
+            command.add_argument("--reason", required=True, help="Why this entry needs correction")
+            command.add_argument("--dry-run", action="store_true", help="Validate and preview without appending")
     p_log_cov = log_sub.add_parser("coverage", help="List what logged searches covered (repository, years, how far, access)")
     p_log_cov.add_argument("--access", choices=("script", "browser", "on_request", "blocked"))
     p_log_cov.add_argument("--person", default=None, help="Only searches for this person ID")
@@ -1342,6 +1352,25 @@ def _main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         for warning in res.get("warnings") or []:
             print("warning: " + warning, file=sys.stderr)
+        return 0
+
+    if args.cmd == "log" and args.log_cmd in ("show", "fix", "cancel"):
+        from .core.writer import change_search_log, show_search_log
+        try:
+            if args.log_cmd == "show":
+                result = show_search_log(root, args.log_id)
+            else:
+                patch = None
+                if args.log_cmd == "fix":
+                    patch = read_json(args.patch)
+                    if not isinstance(patch, dict):
+                        raise ValueError("log fix needs a JSON object")
+                result = change_search_log(root, args.log_id, patch, reason=args.reason,
+                                           dry_run=args.dry_run, db_path=db_path)
+        except (ValueError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "log" and args.log_cmd == "add":

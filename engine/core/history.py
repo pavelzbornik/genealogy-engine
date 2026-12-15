@@ -1,7 +1,10 @@
 """Canonical research history fields and legacy migration helpers."""
+import os
 import re
 import unicodedata
 from collections import defaultdict
+
+from .storage import read_jsonl
 
 OUTCOME_MAP = {'bez_nalezu': 'not_found', 'nalezeno': 'found', 'nalezeno_jinde': 'found_elsewhere',
                'omezene': 'limited', 'smisene': 'mixed', 'neuvedeno': 'unspecified'}
@@ -93,22 +96,67 @@ def validate_coverage(entry):
                          'a catalog-only search is limited')
 
 
+def apply_log_patch(entry, patch):
+    updated = dict(entry)
+    for key, value in patch.items():
+        if value is None:
+            updated.pop(key, None)
+        elif key == 'census' and isinstance(value, dict):
+            updated[key] = apply_log_patch(updated.get(key) or {}, value)
+        else:
+            updated[key] = value
+    return updated
+
+
+def log_history(root):
+    """Fold revisions by sequence, independent of month order (including backdated and legacy entries)."""
+    directory = os.path.join(root, 'data', 'log')
+    entries = {}
+    changes = defaultdict(list)
+    ids = set()
+    for name in sorted(os.listdir(directory)) if os.path.isdir(directory) else ():
+        if not name.endswith('.jsonl') or name.startswith('.tmp_'):
+            continue
+        for row in read_jsonl(os.path.join(directory, name)):
+            lid = row['id']
+            if lid in ids:
+                raise ValueError(f'ambiguous log ID: {lid}')
+            ids.add(lid)
+            if 'log_target' in row:
+                changes[row['log_target']].append(row)
+            else:
+                entries[lid] = dict(id=lid, file='data/log/' + name, original=row, current=row, history=[])
+    for target, revisions in changes.items():
+        if target not in entries:
+            raise ValueError(f'unknown log target: {target}')
+        entry = entries[target]
+        for change in sorted(revisions, key=lambda r: r['revision']):
+            if change['revision'] != len(entry['history']) + 1 or entry['current'] is None:
+                raise ValueError(f'conflicting log revisions for {target}')
+            entry['history'].append(change)
+            entry['current'] = (None if change['kind'] == 'log_cancel'
+                                else apply_log_patch(entry['current'], change['patch']))
+    return entries, ids
+
+
+def current_logs(root):
+    entries, _ = log_history(root)
+    for entry in entries.values():
+        if entry['current'] is not None:
+            yield entry['file'], entry['current']
+
+
 def log_coverage(root, access=None, person_id=None):
     """Coverage items from data/log/*.jsonl, oldest first, each with its log ID, date, outcome and searched persons."""
-    import os
-    from .storage import read_jsonl
-    log_dir = os.path.join(root, 'data', 'log')
     rows = []
-    names = sorted(n for n in os.listdir(log_dir) if n.endswith('.jsonl')) if os.path.isdir(log_dir) else []
-    for name in names:
-        for entry in read_jsonl(os.path.join(log_dir, name)):
-            pids = [p.get('id') for p in entry.get('persons') or [] if p.get('role') == 'searched']
-            if person_id and person_id not in pids:
+    for _, entry in current_logs(root):
+        pids = [p.get('id') for p in entry.get('persons') or [] if p.get('role') == 'searched']
+        if person_id and person_id not in pids:
+            continue
+        for item in entry.get('coverage') or []:
+            if access and item.get('access') != access:
                 continue
-            for item in entry.get('coverage') or []:
-                if access and item.get('access') != access:
-                    continue
-                rows.append(dict(item, log_id=entry.get('id'), date=entry.get('date', ''),
-                                 outcome=entry.get('outcome', ''), person_ids=pids))
+            rows.append(dict(item, log_id=entry.get('id'), date=entry.get('date', ''),
+                             outcome=entry.get('outcome', ''), person_ids=pids))
     rows.sort(key=lambda r: (r['date'], r['log_id'] or ''))
     return rows

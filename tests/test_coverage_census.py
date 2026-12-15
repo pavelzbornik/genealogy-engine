@@ -670,3 +670,17 @@ def test_census_volume_without_year_does_not_break_coverage(tmp_path):
     _census_record(root, db_path, {"online": False}, {"date": parse_date("1900-12-31")})
     row = _jan(root, db_path)
     assert row["scitani_ctena"] == [1900] and row["census_not_online"] == []
+
+
+def test_log_fix_restores_missing_census(tmp_path):
+    root, db_path = _seed_family(tmp_path)
+    writer.append_search_log(root, {"id": "early", "date": "2001-01-03", "persons": SEARCHED,
+                                    "outcome": "not_found", "census": {"year": 1900, "place_id": "pl_lhota"}},
+                             db_path=db_path)
+    assert 1900 not in [y for y, _ in _jan(root, db_path)["scitani_chybi"]]
+    writer.change_search_log(root, "early", {"outcome": "limited"}, reason="Index incomplete", db_path=db_path)
+    for full in (False, True):
+        sync_db(root, db_path=db_path, force=full)
+        row = _jan(root, db_path)
+        assert row["census_searched"] == []
+        assert 1900 in [y for y, _ in row["scitani_chybi"]]
