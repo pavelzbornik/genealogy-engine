@@ -17,10 +17,7 @@ Canonical data lives in sharded JSON/JSONL under `data/` and `project.json`; SQL
 ## 2. Querying & Canonical Mutations
 - Use `engine report person|volume|backlog|handoff|missing|uncertain`, `engine search`, `engine ontology describe <kind>`, read-only `engine sql`; never grep shards. `birth_place_derived`/`death_place_derived` = 1 (`person_computed`): place from a secondary event; verify before citing.
 - Never hand-edit shards. Use `record apply` (after `record coverage`), `batch`, `person correct-event|add-evidence|remove-evidence|add-participant|set-role|remove-participant|merge-events|set-age|set-name|name-variant [--remove]|note|sex|living|merge|rename-id`, `relationship retarget|remove`, `registry list|show|upsert|merge|remove`, `record show|media|boxes|reading|remove`, `log add`.
-- New given name or surname: set the primary name with `person set-name` (`--refresh-slug`/`--slug` if stale), not only a `name-variant`.
-- Use `registry list <kind>` and `registry show <kind> <id>` for volumes, places, addresses and documents. Register linked entries first, including volumes named in jurisdictions and people named in documents.
-- Preview `registry upsert <kind> <id> patch.json --dry-run`. Objects merge recursively, arrays replace the old array and JSON null stays null. To delete fields, use `registry upsert <kind> <id> '{}' --unset extra.note --unset url`. Both document layouts keep their original shape.
-- Use `registry remove <kind> <id> --reason "Duplicate" --dry-run` to find references. Resolve them before removing the entry. Historical removal logs keep their old volume IDs.
+- Set primary names with `person set-name` (`--refresh-slug`/`--slug` if stale).
 - Run `record update <id> patch.json`, `record remove` and `registry remove` with `--dry-run` first; commit before removing.
 
 ## 3. Epistemic & Extraction Standards

@@ -103,6 +103,12 @@ Set, change or clear one participant's stated age with `person set-age <event_id
 
 An event that cites no record (every `evidence.record_id` is null), such as one migrated from an older biography, can hold a copy of a record's reading in `detail` or `conflict_note`. A corrected reading never reaches it. When `record apply` (alone or in `batch`) changes a record's summary, original text or translation, it warns about each such event of the record's people whose text has a word the old reading had and the new one lacks, or an uncertain reading `(?)`. `record reading` warns about the same events that have `(?)`. Each warning names the `person correct-event` and `person add-evidence` commands that fix the event. `audit --section extraction` reports `unlinked_event_uncertain_reading` for an event with `(?)` that cites no record when the same person has a record from the same year with `reading_review=reviewed`.
 
+### Registry edits
+
+- Use `registry list <kind>` and `registry show <kind> <id>` for volumes, places, addresses and documents. Register linked entries first, including volumes named in jurisdictions and people named in documents.
+- Preview `registry upsert <kind> <id> patch.json --dry-run`. Objects merge recursively, arrays replace the old array and JSON null stays null. To delete fields, use `registry upsert <kind> <id> '{}' --unset extra.note --unset url`. Both document layouts keep their original shape.
+- Use `registry remove <kind> <id> --reason "Duplicate" --dry-run` to find references. Resolve them before removing the entry. Historical removal logs keep their old volume IDs.
+
 ### Cross-record consistency
 
 Each participant can carry `recorded`: what that record itself writes about the person, as opposed to the canonical name. Keys are `given`, `surname`, `birth_surname`, `origin`, `origin_place_id` and `house`; brackets keep uncertain letters (`Br[u/a]mwell`). Give it in `record apply` bundles and `person add-participant`, or change it with `person set-recorded <event_id> <person_id> JSON` (`{}` removes it).
