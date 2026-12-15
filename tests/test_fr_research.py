@@ -38,7 +38,7 @@ def test_sources(tmp_path, capsys):
     assert sources("--holder", "municipal", "--place", "Paris", "--from", "1850")
     assert sources("--dept", "38", "--indexed", "yes", "--holder", "society")
     assert sources("--kind", "parish", "--place", "Mens")
-    assert not sources("--kind", "census", "--indexed", "yes")
+    assert not sources("--kind", "census", "--dept", "38", "--indexed", "yes")
     assert not sources("--kind", "succession", "--place", "Paris", "--to", "1700")
 
 
@@ -334,3 +334,110 @@ def test_append_to_previous_cache(tmp_path, capsys):
     result = cli(tmp_path, capsys, "insee", "import", str(g))
     assert result["count"] == 2
     assert result["skipped"][0]["source"] == g.name
+
+
+def test_savoie_census_evidence(tmp_path, capsys):
+    def lookup(place, *args):
+        return cli(tmp_path, capsys, "coverage", place, *args)
+
+    result = lookup("Hauteluce")
+    assert result["dept"] == "73"
+    assert result["online"] == [1876, 1881, 1886, 1891, 1896, 1901, 1906, 1911, 1921, 1926, 1931, 1936]
+    assert 1946 in result["unknown"] and 1946 in result["listed"]
+    assert result["offline"] == [1954, 1968, 1975]
+    assert 1866 not in result["unknown"] and 1866 in lookup("Chambéry")["online"]
+    assert any("Hauteluce" in url for url in result["sources"])
+    assert "--dept 38 or 73" in cli(tmp_path, capsys, "coverage", "Beaufort", error=True)
+    assert lookup("Beaufort", "--dept", "38")["online"] == [1896, 1906]
+    assert lookup("Beaufort-sur-Doron", "--from", "1946", "--to", "1946")["online"] == [1946]
+    other = lookup("Aiguebelle")
+    assert not other["online"] and 1901 in other["unknown"]
+    assert "Val-d" in other["sources"][0]
+
+
+def test_rhone_census_evidence(tmp_path, capsys):
+    result = cli(tmp_path, capsys, "coverage", "Haute Rivoire", "--dept", "69")
+    assert 1836 in result["online"] and 1936 in result["online"]
+    assert 1851 in result["unknown"] and 1946 in result["unknown"]
+    assert result["listed"] == [1851, 1954]
+    assert not result["prefecture_missing"] and not result["offline"]
+    assert any("HAUTE-RIVOIRE" in url for url in result["sources"])
+    assert all("rhone.fr" in url for url in result["sources"])
+    result = cli(tmp_path, capsys, "coverage", "Affoux", "--from", "1954", "--to", "1954")
+    assert result["listed"] == [1954] and result["unknown"] == [1954]
+    assert not cli(tmp_path, capsys, "coverage", "Hauteluce", "--dept", "69")["online"]
+
+
+@pytest.mark.parametrize("place,dept,year,office,cote,ark", [
+    ("Hauteluce", "73", "1873", "Beaufort", "3Q23 2", "ql9hsr3b56md"),
+    ("Haute-Rivoire", "69", "1850", "Saint-Laurent-de-Chamousset", "3Q45/650", "lr3840zb76cx"),
+])
+def test_local_succession(tmp_path, capsys, place, dept, year, office, cote, ark):
+    def guide(when):
+        return cli(tmp_path, capsys, "succession", "--place", place, "--surname", "Vallombre",
+                   "--from", when, "--to", when)
+    result = guide(year)
+    table, = [s for s in result["sources"] if s.get("reference") == cote]
+    assert table["dept"] == dept and table["url"].endswith(ark)
+    assert table["office"] == office and table["images"] == "yes" and table["indexed"] == "unknown"
+    assert office in result["terms"]
+    assert all(cote != row.get("reference") for row in guide("1900")["sources"])
+    assert not guide("1600")["sources"]
+
+
+def test_departmental_finding_aids(tmp_path, capsys):
+    def sources(*args):
+        return cli(tmp_path, capsys, "sources", *args)
+
+    for dept, place in [("69", "Haute-Rivoire"), ("73", "Hauteluce")]:
+        rows = sources("--dept", dept)
+        assert {"parish", "vital", "property", "succession", "census"} <= {r["kind"] for r in rows}
+        result = cli(tmp_path, capsys, "property", "--place", place, "--owner", "Vallombre")
+        assert any("cadastre" in s["name"].lower() for s in result["sources"])
+        assert any("hypothèques" in s["name"].lower() for s in result["sources"])
+        assert all(s["dept"] == dept for s in result["sources"])
+    assert all("archives-lyon.fr" in r["url"] for r in sources("--place", "Lyon", "--kind", "vital"))
+    assert sources("--place", "Lyon", "--kind", "vital")
+    assert not sources("--place", "Hauteluce", "--kind", "succession", "--from", "1820", "--to", "1830")
+    assert sources("--place", "Hauteluce", "--kind", "vital", "--from", "1930", "--images", "no")
+    assert sources("--dept", "69", "--kind", "census", "--indexed", "yes", "--images", "no")
+    assert not sources("--place", "Valfictif", "--kind", "property")
+
+
+def test_local_property_records(tmp_path, capsys):
+    for place, year, reference, images in [
+        ("Haute-Rivoire", "1827", "3P112/3", "unknown"),
+        ("Haute-Rivoire", "1826", "3P738", "yes"),
+        ("Hauteluce", "1732", "C 3000", "yes"),
+        ("Hauteluce", "1934", "3P 7442", "yes"),
+    ]:
+        result = cli(tmp_path, capsys, "property", "--place", place, "--owner", "Vallombre",
+                     "--from", year, "--to", year)
+        row, = [s for s in result["sources"] if s.get("reference") == reference]
+        assert row["images"] == images and "/ark:/" in row["url"]
+
+
+def test_source_scope_and_access(tmp_path, capsys):
+    def lookup(*args):
+        return cli(tmp_path, capsys, "sources", *args)
+
+    assert "--dept" in cli(tmp_path, capsys, "sources", "--place", "Montagny", error=True)
+    assert lookup("--place", "Lyon", "--kind", "parish", "--images", "yes")
+    assert not lookup("--place", "Hauteluce", "--dept", "69", "--kind", "property")
+    assert not any(s.get("reference") == "3Q45/650" for s in lookup("--place", "Affoux"))
+    assert any(s.get("office") == "Tarare" for s in lookup("--place", "Affoux", "--kind", "succession"))
+    assert not any(s.get("office") for s in lookup("--place", "Affoux", "--from", "1970"))
+    assert not lookup("--place", "Hauteluce", "--kind", "census", "--to", "1872")
+
+
+def test_office_period_warning(tmp_path, capsys):
+    def guide(*period):
+        return cli(tmp_path, capsys, "succession", "--place", "Haute-Rivoire", "--surname", "Vallombre",
+                   *period)
+
+    assert not guide("--from", "1960", "--to", "1969")["gaps"]
+    for period in [("--from", "1960", "--to", "1975"), ("--from", "1960"), ("--to", "1850")]:
+        result = guide(*period)
+        assert any("1969" in warning for warning in result["gaps"])
+        assert "Saint-Laurent-de-Chamousset" in result["terms"]
+    assert "Saint-Laurent-de-Chamousset" not in guide("--from", "1970")["terms"]

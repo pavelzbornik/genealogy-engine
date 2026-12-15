@@ -305,7 +305,7 @@ When both sides changed the same key, row or entry differently, the driver print
 
 ## French research from the CLI
 
-Run `genealogy-engine fr coverage Goncelin --kind census` to check the Isère inventory or `genealogy-engine fr sources --holder municipal` to find local collections. The directory covers selected French archives. It distinguishes scanned images from name indexes.
+Run `genealogy-engine fr coverage Goncelin --kind census` to check the Isère inventory or `genealogy-engine fr sources --holder municipal` to find local collections. For Savoie and Rhône, try `genealogy-engine fr coverage Hauteluce --dept 73` or `genealogy-engine fr succession --place Haute-Rivoire --dept 69 --surname Vallombre --from 1850 --to 1850`. The [catalogue notes](engine/adapters/fr/coverage.md) describe which years and registration offices have local evidence. The directory distinguishes scanned images from name indexes.
 
 The [French guide](engine/skills/archives-fr/SKILL.md) shows how to follow succession, property and emigration records, expand citation shorthand and compare heirs. To search official death files locally, run `genealogy-engine fr insee import work/deces-2001.txt` with a downloaded INSEE file. Then run `genealogy-engine sync` and `genealogy-engine fr insee match --tree`. Results are private research leads. Neither comparison edits the tree.
 

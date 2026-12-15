@@ -83,7 +83,10 @@ def guide(args, root, db_path):
     rows = list(sources(place, args.dept, args.start, args.end, kind=kind))
     gaps = [] if rows else ["No local collection listed for this search. Check the archive catalogue."]
     if kind == "succession":
-        gaps.append("Verify the responsible office for this residence and year.")
+        if not any(row.get("office_directory") and row.get("office") for row in rows):
+            gaps.append("Verify the responsible office for this residence and year.")
+        elif args.start is None or args.start < 1790 or args.end is None or args.end > 1969:
+            gaps.append("This office mapping covers 1790 to 1969 only. Check the directory for other years.")
     terms = [place, args.surname, *args.variant]
     if args.surname:
         terms.append(fold_ascii(args.surname).upper())
@@ -98,6 +101,7 @@ def guide(args, root, db_path):
             raise ValueError("Supply --owner or --parcel")
         terms.extend([args.parcel, "cadastre", "hypothèques"])
     else:
+        terms.extend(row.get("office") for row in rows)
         terms.extend(["tables de successions et absences", "mutations par décès"])
     terms = list(dict.fromkeys(t for t in terms if t))
     result = dict(sources=rows, steps=STEPS[kind], capture=CAPTURE[kind], gaps=gaps, terms=terms,
