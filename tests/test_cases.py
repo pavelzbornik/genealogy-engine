@@ -158,3 +158,41 @@ def test_case_lifecycle(tmp_path, capsys):
     run("remove-candidate", "east")
     run("remove")
     assert not path.exists()
+
+
+def test_detach_legacy_duplicate(tmp_path, capsys):
+    ws = _ws(tmp_path)
+    run = _cli(ws, capsys)
+    source = Path(ws, "data/records/book.json")
+    source.parent.mkdir(exist_ok=True)
+    original = b'{"r1":{"id":"r1","summary":"Source text"}}'
+    source.write_bytes(original)
+    run("new", "--subject", "Same names")
+    run("candidate", "west")
+    run("record", "anchor", "r1", "--summary", "Original")
+    run("record", "west", "r1", "--house", "7")
+    path = Path(ws, "data/research/cases/pair.json")
+    data = run("show")
+    records = data["candidates"]["west"]["records"]
+    records.append(dict(records[0], summary="Other"))
+    path.write_text(json.dumps(data), encoding="utf-8")
+    before = path.read_bytes()
+    run("record", "anchor", "r1", error="Duplicate")
+    run("record", "west", "r1", error="Duplicate")
+    run("remove-candidate", "west", error="r1")
+    run("detach", "west", "r1", error="occurrence")
+    run("update-record", "west", "r1", '{}', error="occurrence")
+    run("detach", "west", "r1", "--occurrence", "0", error="occurrence")
+    run("update-record", "anchor", "r1", '{"people":[{}]}', error="people")
+    assert path.read_bytes() == before
+    run("update-record", "west", "r1", '{"summary":"Corrected","houses":null}', "--occurrence", "2")
+    edited = run("show")["candidates"]["west"]["records"]
+    assert edited == [records[0], {"summary": "Corrected", "record_id": "r1", "people": []}]
+    assert run("detach", "west", "r1", "--occurrence", "1", "--dry-run")["record_id"] == "r1"
+    run("detach", "west", "r1", "--occurrence", "1")
+    assert run("show")["candidates"]["west"]["records"] == edited[1:]
+    run("detach", "west", "r1")
+    run("remove-candidate", "west")
+    run("remove", error="r1")
+    assert run("show")["anchors"] == data["anchors"]
+    assert source.read_bytes() == original

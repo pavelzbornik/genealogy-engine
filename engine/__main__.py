@@ -273,13 +273,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
         ("archive", "Pause the case queue"),
         ("reopen", "Resume the case queue"),
         ("remove", "Delete an empty case"),
+        ("update-record", "Patch attachment summary, houses or people"),
+        ("detach", "Remove one attachment and keep the source record"),
         ("remove-candidate", "Delete a candidate without records or tasks"),
     ):
         edit = case_sub.add_parser(action, help=help_text)
         edit.add_argument("id")
         if action == "remove-candidate":
             edit.add_argument("candidate_id")
-        if action == "update":
+        if action in ("update-record", "detach"):
+            edit.add_argument("target", help="'anchor' or candidate_id")
+            edit.add_argument("record_id")
+            edit.add_argument("--occurrence", type=int, help="1-based match on this target in case show order")
+        if action in ("update", "update-record"):
             edit.add_argument("patch", help="JSON object or file")
         edit.add_argument("--dry-run", action="store_true")
     p_case_cand = case_sub.add_parser("candidate", help="Add or update a candidate couple")
@@ -474,7 +480,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
     for action in ("update", "remove"):
         edit = exception_sub.add_parser(action, help=action.capitalize() + " a general exception")
         edit.add_argument("id")
-        if action == "update":
+        if action in ("update-record", "detach"):
+            edit.add_argument("target", help="'anchor' or candidate_id")
+            edit.add_argument("record_id")
+            edit.add_argument("--occurrence", type=int, help="1-based match on this target in case show order")
+        if action in ("update", "update-record"):
             edit.add_argument("patch", help="JSON file or object with reason or record_id")
         else:
             edit.add_argument("--reason", required=True)
@@ -1369,6 +1379,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = cases_mod.add_candidate(
                     root, args.id, args.candidate_id, label=args.label, status=args.status, reason=args.reason
                 )
+            elif args.case_cmd in ("update-record", "detach"):
+                patch = _json_arg(args.patch) if args.case_cmd == "update-record" else None
+                res = cases_mod.change_record(root, args.id, args.target, args.record_id, args.case_cmd,
+                                             args.occurrence, patch, args.dry_run)
             elif args.case_cmd == "record":
                 people = json.loads(args.people) if args.people else []
                 res = cases_mod.add_record(

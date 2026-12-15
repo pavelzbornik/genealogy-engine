@@ -79,6 +79,17 @@ def _patch(entry, patch, required, optional):
             raise ValueError(f"Unknown field: {key}")
         if value is None and key in optional:
             entry.pop(key, None)
+        elif key == "houses":
+            if not isinstance(value, list) or not all(isinstance(h, str) for h in value):
+                raise ValueError("Invalid houses")
+            entry[key] = value
+        elif key == "people":
+            if not isinstance(value, list) or not all(
+                isinstance(p, dict) and isinstance(p.get("name"), str)
+                and p["name"].strip() and isinstance(p.get("role", ""), str) for p in value
+            ):
+                raise ValueError("Invalid people")
+            entry[key] = value
         elif not isinstance(value, str) or (key in required and not value.strip()):
             raise ValueError(f"Invalid {key}")
         else:
@@ -164,6 +175,36 @@ def add_candidate(
         return cand
 
 
+def _records(data, target):
+    return data["anchors"] if target == "anchor" else _candidate(data, target)["records"]
+
+
+_RECORD_FIELDS = {"summary", "houses", "people"}
+
+
+def change_record(root, case_id, target, record_id, action, occurrence=None, patch=None, dry_run=False):
+    with workspace_lock(root):
+        data = show_case(root, case_id)
+        records = _records(data, target)
+        matches = [i for i, record in enumerate(records) if record["record_id"] == record_id]
+        if not matches:
+            raise ValueError(f"Unknown attachment {record_id} on {target}")
+        if occurrence is None and len(matches) > 1:
+            raise ValueError(f"Multiple attachments for {record_id}: select --occurrence 1..{len(matches)}")
+        number = 1 if occurrence is None else occurrence
+        if not 1 <= number <= len(matches):
+            raise ValueError("Invalid attachment occurrence")
+        index = matches[number - 1]
+        if action == "detach":
+            del records[index]
+        elif action == "update-record":
+            _patch(records[index], patch, set(), _RECORD_FIELDS)
+        else:
+            raise ValueError("Unknown attachment action")
+        return _finish(root, data, action, dry_run, target=target, record_id=record_id,
+                       occurrence=number, fields=sorted(patch or {}))
+
+
 def add_record(
     root: str,
     case_id: str,
@@ -176,18 +217,15 @@ def add_record(
     path = _case_path(root, case_id)
     with workspace_lock(root):
         data = show_case(root, case_id)
-        entry = {
-            "record_id": record_id,
-            "summary": summary,
-            "houses": list(houses or []),
-            "people": list(people or []),
-        }
-        if target == "anchor":
-            data["anchors"].append(entry)
-        else:
-            if target not in data["candidates"]:
-                raise ValueError(f"Unknown candidate '{target}' in case '{case_id}'")
-            data["candidates"][target]["records"].append(entry)
+        records = _records(data, target)
+        if not record_id.strip():
+            raise ValueError("Missing record id")
+        if any(record["record_id"] == record_id for record in records):
+            raise ValueError(f"Duplicate attachment {record_id} on {target}")
+        entry = {"record_id": record_id}
+        _patch(entry, {"summary": summary, "houses": houses or [],
+                       "people": [] if people is None else people}, set(), _RECORD_FIELDS)
+        records.append(entry)
         write_json_atomic(path, data)
         return entry
 
