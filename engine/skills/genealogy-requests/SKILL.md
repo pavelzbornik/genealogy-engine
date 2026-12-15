@@ -5,12 +5,12 @@ description: "Outbound genealogy inquiries. Use before drafting an archive/regis
 
 # Outbound Genealogy Inquiries & Research Tracking
 
-Track questions and correspondence in `data/research/` (`items.json`, `sources.json`, `requests.json`, append-only `events.jsonl`).
+Use `data/research/` (`items.json`, `sources.json`, `requests.json`, append-only `events.jsonl`).
 
 ## Rules
 1. Run `research add` immediately for offline blockers, open questions, tree conflicts and unlinked namesakes. Keep them out of notes. Include sources for post-1902 civil registers, mairie and parish letters and archive inquiries.
    - Use `research item list|show|update|archive|reopen|remove` and `research source list|show|set|remove`. Remove only unused entries.
-   - Same-name couples: `case show`, `case --help`. Preview edits with `--dry-run`. See README examples.
+   - See `case --help` and `case show`. Rehearse cases and requests with `batch FILE --dry-run`.
 2. **Always ask the user before sending anything external** (emails, postal letters, forum posts, paid archive orders, or account registrations).
 3. **Track every step via CLI** (never hand-edit `data/research/`):
    - Check status & overdue (>30 days without reply) requests:
@@ -25,7 +25,7 @@ Track questions and correspondence in `data/research/` (`items.json`, `sources.j
      ```bash
      python -I -X utf8 -m engine research event work/event.json
      ```
-   - Correct an existing event:
+   - Correct an event or cancel with `{"cancel":true}`:
      ```bash
      python -I -X utf8 -m engine research fix <event_id> work/patch.json
      ```

@@ -8,6 +8,7 @@ import sqlite3
 import sys
 from typing import List, Optional
 
+from .adapters.fr import research_cli
 from .core.calendars import parse_date
 from .core.coverage import (PlaceCatalogue, build_coverage, diff_coverage, filter_coverage_queue,
                             format_coverage_markdown)
@@ -72,8 +73,7 @@ class _RecordCommandParser(argparse.ArgumentParser):
         return super().parse_known_args(args, namespace)
 
 
-def _main(argv: Optional[List[str]] = None) -> int:
-    _configure_stdio()
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m engine", description="genealogy-engine CLI")
     parser.add_argument("--root", default=".", help="Workspace root directory containing project.json and data/")
     parser.add_argument("--db", default=None, help="Override SQLite database path")
@@ -235,6 +235,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_log_cov.add_argument("--person", default=None, help="Only searches for this person ID")
     p_log_cov.add_argument("--json", dest="as_json", action="store_true")
 
+    from .core.batch import manifest_help
     p_batch = sub.add_parser(
         "batch",
         help="Run a JSON manifest of write steps; rehearse all on a scratch copy before writing",
@@ -250,10 +251,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             '    {"op": "log add", "entry": {"text": "..."}, "persons": ["<id>:searched"], "outcome": "found"},\n'
             '    {"op": "research event", "entry": "work/event.json"}\n'
             "  ]}\n"
-            "Other ops: person correct-event, person add-evidence, person remove-evidence,\n"
-            "person add-participant, person set-age, person set-role, person remove-participant,\n"
-            "person merge-events, person unlink-record, person set-name, person note, person sex,\n"
-            "relationship retarget, relationship remove, registry upsert."
+            + manifest_help()
         ),
     )
     p_batch.add_argument("manifest", help="Path to the manifest JSON (see engine/core/batch.py)")
@@ -292,7 +290,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             edit.add_argument("task_id")
         if action in ("update", "update-record", "update-task"):
             edit.add_argument("patch", help="JSON object or file")
-        edit.add_argument("--dry-run", action="store_true")
+        edit.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
     p_case_cand = case_sub.add_parser("candidate", help="Add or update a candidate couple")
     p_case_cand.add_argument("id")
     p_case_cand.add_argument("candidate_id")
@@ -355,10 +353,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                + "Kinds: " + ", ".join(sorted(KINDS)),
     )
     p_res_ev.add_argument("entry", help="Path to JSON object")
-    p_fix = research_sub.add_parser("fix")
+    p_fix = research_sub.add_parser("fix", help='Append a correction to a research event or cancel it with {"cancel": true}')
     p_fix.add_argument("event_id")
-    p_fix.add_argument("entry", help="Path to JSON changes")
-    research_sub.add_parser("status").add_argument("--today", help="Reference date YYYY-MM-DD")
+    p_fix.add_argument("entry", help='Path to JSON changes or {"cancel": true} in a file')
+    research_sub.add_parser("status", help='Show research progress and pending requests').add_argument("--today", help="Reference date YYYY-MM-DD")
     p_req = research_sub.add_parser("request", help="Create, change or remove an outbound request")
     req_sub = p_req.add_subparsers(dest="request_cmd", required=True)
     p_req_set = req_sub.add_parser(
@@ -386,16 +384,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
                               ("update", "Patch kind, role, status, proof or notes"),
                               ("add-evidence", "Cite a record or correct one citation with replace=true"),
                               ("remove-evidence", "Detach one record while retaining at least one source")):
-        parser_rel = relationship_sub.add_parser(action, help=help_text)
+        parser_rel = relationship_sub.add_parser(action, help=help_text, description=help_text)
         if action != "add":
             parser_rel.add_argument("id")
-            parser_rel.add_argument("--reason", help="Why the claim changed")
+            parser_rel.add_argument("--reason", help="Required for updates, replacements and removals")
         if action == "remove-evidence":
             parser_rel.add_argument("record_id")
         else:
             parser_rel.add_argument("entry", help="JSON object or file")
-        parser_rel.add_argument("--dry-run", action="store_true")
-        parser_rel.add_argument("--allow-soft", action="store_true")
+        parser_rel.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
+        parser_rel.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_rel_re = relationship_sub.add_parser(
         "retarget", help="Point a relationship at another person (kind, role and id stay)")
     p_rel_re.add_argument("id")
@@ -412,7 +410,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_rel_rm.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
 
     for parser_rel in (p_rel_re, p_rel_rm):
-        parser_rel.add_argument("--dry-run", action="store_true")
+        parser_rel.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
 
     p_registry = sub.add_parser("registry", help="Edit volumes, places, addresses and documents")
     registry_sub = p_registry.add_subparsers(dest="registry_cmd", required=True)
@@ -434,7 +432,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_reg_merge.add_argument("--reason", default="", help="Why the entries are duplicates; written to the research log")
     p_reg_merge.add_argument("--dry-run", action="store_true", help="Show the plan without writing")
     p_reg_merge.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
-    p_upsert = registry_sub.add_parser("upsert")
+    p_upsert = registry_sub.add_parser("upsert", help='Create or patch a registry entry and optionally unset fields')
     p_upsert.add_argument("kind", choices=REGISTRIES)
     p_upsert.add_argument("id")
     p_upsert.add_argument("entry", help="JSON object or file with fields to add or change")
@@ -490,7 +488,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         else:
             edit.add_argument("--reason", required=True)
             edit.add_argument("--allow-soft", action="store_true", help="Allow a soft finding to reopen")
-        edit.add_argument("--dry-run", action="store_true")
+        edit.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
 
     p_person = sub.add_parser("person", help="Inspect or edit an existing person")
     person_sub = p_person.add_subparsers(dest="person_cmd", required=True)
@@ -503,15 +501,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
     event_update.add_argument("id")
     event_update.add_argument("entry", help="JSON file or object with kind, date, place_id, address_id, "
                                "address_unresolved, occupation, status, conflict_note or detail")
-    event_update.add_argument("--dry-run", action="store_true")
-    event_update.add_argument("--allow-soft", action="store_true")
+    event_update.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
+    event_update.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     occupation = person_sub.add_parser("set-occupation", help="Correct one participant's occupation")
     occupation.add_argument("event_id")
     occupation.add_argument("id")
     occupation.add_argument("occupation", nargs="?")
     occupation.add_argument("--role")
     occupation.add_argument("--clear", action="store_true")
-    occupation.add_argument("--dry-run", action="store_true")
+    occupation.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
     for group, action, description in (
         (person_sub, "remove", "Remove an unreferenced person"),
         (event_sub, "remove", "Remove an unreferenced event and keep its sources"),
@@ -533,9 +531,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
     )
     p_person_fs.add_argument("items", nargs="*", help="<id> [fs_id] or one or more <id>=<fs_id> pairs (empty value clears)")
     p_person_fs.add_argument("--batch", default=None, help="JSON file (or - for stdin) mapping person_id -> fs_id (or null)")
-    p_person_link = person_sub.add_parser("link-record")
+    p_person_link = person_sub.add_parser("link-record", help='Add a legacy person-record link without changing event evidence')
     p_person_link.add_argument("id")
-    p_person_link.add_argument("record_id")
+    p_person_link.add_argument("record_id", help="Existing record to link in legacy_record_links.json")
     p_person_unlink = person_sub.add_parser("unlink-record", help="Remove a legacy person-record link from legacy_record_links.json")
     p_person_unlink.add_argument("id")
     p_person_unlink.add_argument("record_id")
@@ -658,11 +656,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_rename.add_argument("new_id", help="Plain ASCII id; the old id is kept in legacy_ids")
     p_person_rename.add_argument("--reason", default="")
     p_person_rename.add_argument("--dry-run", action="store_true")
-    p_person_merge = person_sub.add_parser("merge")
-    p_person_merge.add_argument("keep_id")
-    p_person_merge.add_argument("drop_id")
-    p_person_merge.add_argument("--reason", default="")
-    p_person_merge.add_argument("--dry-run", action="store_true")
+    p_person_merge = person_sub.add_parser("merge", help='Fold a duplicate person into the retained person and move references')
+    p_person_merge.add_argument("keep_id", help="Person to retain")
+    p_person_merge.add_argument("drop_id", help="Duplicate to remove")
+    p_person_merge.add_argument("--reason", default="", help="Why these people are the same")
+    p_person_merge.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
     p_person_merge.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
 
     # ontology describe
@@ -856,7 +854,6 @@ def _main(argv: Optional[List[str]] = None) -> int:
     # fr (French genealogy adapters)
     p_fr = sub.add_parser("fr", help="French archive adapters (IIIF, tables decennales, CGD indexes, Memoire des hommes, mairies, Geneanet GEDCOM diff)")
     fr_sub = p_fr.add_subparsers(dest="fr_cmd", required=True)
-    from .adapters.fr import research_cli
     research_cli.register(fr_sub)
     p_fr_td = fr_sub.add_parser("td", help="List Tables decennales & 5-year census windows for a year range")
     p_fr_td.add_argument("year_min", type=int)
@@ -1076,6 +1073,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_sql.add_argument('--json', action='store_true')
     p_sql.add_argument('--no-sync', action='store_true')
 
+    return parser
+
+
+def _main(argv: Optional[List[str]] = None) -> int:
+    _configure_stdio()
+    parser = build_parser()
     args = parser.parse_args(argv)
     root = os.path.abspath(args.root)
     db_path = args.db or default_db_path(root)
@@ -1518,9 +1521,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 if args.action in ("list", "show"):
                     res = inspect_research(root, args.research_cmd, getattr(args, "id", None))
                 elif args.action in ("archive", "reopen"):
-                    fields = ({"kind": "uzavreni", "reason": "odlozeno"} if args.action == "archive"
-                              else {"kind": "znovuotevreni"})
-                    res = write_event(root, dict(fields, item_ids=[args.id]), dry_run=args.dry_run, db_path=db_path)
+                    from .core.research import change_item_status
+                    res = change_item_status(root, args.id, args.action, dry_run=args.dry_run, db_path=db_path)
                 else:
                     remove = args.action == "remove"
                     res = edit_research(root, args.research_cmd, args.id, None if remove else _json_arg(args.entry),

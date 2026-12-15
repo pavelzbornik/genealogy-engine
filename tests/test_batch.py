@@ -168,12 +168,6 @@ def test_research_event_and_correct_event_steps(tmp_path):
     assert "Read the 1890 register." in rows
 
 
-def test_removed_ops_are_rejected(tmp_path):
-    root = _workspace(tmp_path)
-    for op in ("person link-record", "research add", "research fix"):
-        with pytest.raises(ManifestError, match="unknown op"):
-            run_manifest(root, {"steps": [{"op": op}]})
-
 
 def test_unhashable_op_and_wrong_file_type_are_manifest_errors(tmp_path):
     root = _workspace(tmp_path)
@@ -251,3 +245,154 @@ def test_bare_system_exit_has_a_readable_error(tmp_path, monkeypatch):
     monkeypatch.setattr(batch, "_run_step", exits)
     res = run_manifest(root, {"steps": [{"op": "person name-variant", "person_id": "I1", "name": "X"}]})
     assert res["steps"][0]["error"] == "SystemExit"
+
+
+def test_batch_cli_parity(tmp_path, capsys):
+    from engine.__main__ import main
+    from engine.core.writer import show_search_log
+
+    root = _workspace(tmp_path)
+    _write_bundle(root)
+    steps = _steps()[:4] + [
+        {"op": "record update", "record_id": "rec_b_1890", "patch": {"summary": "New reading"}},
+        {"op": "record boxes", "record_id": "rec_b_1890", "clear": True},
+        {"op": "person link-record", "person_id": "I1", "record_id": "rec_b_1890"},
+        {"op": "event update", "event_id": "ev_b_1890", "entry": {"detail": "Index"}},
+        {"op": "person set-occupation", "event_id": "ev_b_1890", "person_id": "I1", "occupation": "Weaver"},
+        {"op": "log add", "entry": {"id": "search1", "text": "First"}},
+        {"op": "log fix", "log_id": "search1", "patch": {"text": "Second"}, "reason": "Correction"},
+        {"op": "case new", "case_id": "C", "subject": "Index"},
+        {"op": "case candidate", "case_id": "C", "candidate_id": "pair"},
+        {"op": "case task", "case_id": "C", "candidate_id": "pair", "layer": 1, "description": "Check"},
+        {"op": "case done", "case_id": "C", "task_id": "t1"},
+        {"op": "research source set", "id": "S", "entry": {"name": "Hall"}},
+        {"op": "research add", "entry": {"id": "Q", "title": "Index"}},
+        {"op": "research request set", "id": "R", "entry": {"source_id": "S", "item_ids": ["Q"]}},
+        {"op": "research item archive", "id": "Q"},
+        {"op": "research item reopen", "id": "Q"},
+    ]
+    before = _data_digest(root)
+    preview = run_manifest(root, steps, dry_run=True)
+    assert preview["ok"], preview["steps"][-1]
+    assert before == _data_digest(root)
+    result = run_manifest(root, steps)
+    assert result["ok"], result
+    assert "boxes" not in _records(root)["rec_b_1890"]
+    assert _records(root)["rec_b_1890"]["summary"] == "New reading"
+    assert show_search_log(root, "search1")["current"]["text"] == "Second"
+    assert main(["--root", root, "case", "show", "C"]) == 0
+    assert json.loads(capsys.readouterr().out)["tasks"][0]["done"]
+    assert main(["--root", root, "event", "show", "ev_b_1890"]) == 0
+    event = json.loads(capsys.readouterr().out)
+    assert event["detail"] == "Index" and event["participants"][0]["occupation"] == "Weaver"
+    target = result["steps"][-1]["result"]["id"]
+    fix = {"op": "research fix", "event_id": target, "entry": {"cancel": True}}
+    assert run_manifest(root, [fix])["steps"][0]["result"]["corrects"] == target
+
+
+@pytest.mark.parametrize("bad, error", [
+    ({"op": "person remove", "person_id": "I1", "reason": "Duplicate"}, "root"),
+    ({"op": "registry remove", "kind": "places", "id": "pl_x"}, "ev_b_1890"),
+    ({"op": "record update", "record_id": "rec_b_1890", "patch": {"unknown": 1}}, "record patch"),
+    ({"op": "research add", "entry": {"id": "Q", "title": "a@example.org", "public": True}}, "sensitive"),
+    ({"op": "case task", "case_id": "C", "candidate_id": "missing", "layer": 1, "description": "Check"}, "missing"),
+])
+def test_rejected_lifecycle_batch_preserves_workspace(tmp_path, bad, error):
+    root = _workspace(tmp_path)
+    _write_bundle(root)
+    before = _data_digest(root), (Path(root) / "project.json").read_bytes()
+    steps = _steps() + [{"op": "case new", "case_id": "C", "subject": "Index"}, bad]
+    report = run_manifest(root, steps)
+    assert not report["ok"] and error in report["steps"][-1]["error"].lower()
+    assert before == (_data_digest(root), (Path(root) / "project.json").read_bytes())
+
+
+@pytest.mark.parametrize("step", [
+    {"op": "invites add", "name": "A"}, {"op": "invites renew", "id": "p1"},
+    {"op": "record media", "record_id": "r", "remove": True},
+    {"op": "record remove", "record_id": "r", "keep_media": False},
+    {"op": "record remove", "record_id": "r", "keep_media": True, "cascade": "false"},
+    {"op": "record boxes", "record_id": "r", "clear": True, "boxes": []},
+    {"op": "log fix", "log_id": "l", "patch": None, "reason": "bad"},
+    {"op": "research fix", "event_id": "", "entry": {"kind": "zalozeni"}},
+    {"op": "registry upsert", "kind": "places", "id": "p", "entry": {}, "unset": "name"},
+])
+def test_unsafe_manifest_options(tmp_path, step):
+    with pytest.raises(ManifestError):
+        run_manifest(_workspace(tmp_path), [step])
+
+
+def test_rehearse_removals_and_invite_privacy(tmp_path):
+    from engine.core import invites
+    root = _workspace(tmp_path)
+    _write_bundle(root)
+    invite, _ = invites.add(root, "Mae", "2026-01-01")
+    scan = Path(root) / "sources" / "rec_b_1890.jpg"
+    scan.parent.mkdir(exist_ok=True)
+    scan.write_bytes(b"original")
+    steps = _steps()[:3] + [
+        {"op": "invites rename", "id": invite["id"], "name": "May"},
+        {"op": "invites revoke", "id": invite["id"]},
+        {"op": "record remove", "record_id": "rec_b_1890", "keep_media": True, "reason": "Duplicate"},
+    ]
+    before = _data_digest(root)
+    assert not run_manifest(root, steps)["ok"]
+    assert before == _data_digest(root)
+    steps[-1]["cascade"] = True
+    result = run_manifest(root, steps)
+    assert result["ok"], result
+    assert invite["hash"] not in json.dumps(result) and not invites.load(root)
+    assert scan.read_bytes() == b"original" and "rec_b_1890" not in _records(root)
+
+
+def test_batch_relationship_safeguards(tmp_path):
+    from engine.core.edits import show_relationship
+    root = _workspace(tmp_path)
+    bundle = dict(BUNDLE, new_persons=[{"id": "I2", "full_name": "Mary May", "sex": "F"}])
+    steps = _steps()[:2] + [
+        {"op": "record apply", "bundle": bundle},
+        {"op": "person fs-id", "assignments": {"I1": "ABCD-123", "I2": "ABCD-124"}},
+        {"op": "person fs-id", "assignments": {"I1": "ABCD-124", "I2": "ABCD-123"}},
+        {"op": "relationship add", "entry": {"id": "pair", "from_person_id": "I1", "to_person_id": "I2",
+         "kind": "couple", "role": "marriage", "evidence": [{"record_id": "rec_b_1890", "confidence": "prob"}]}},
+        {"op": "relationship add-evidence", "rel_id": "pair", "reason": "Checked original",
+         "entry": {"record_id": "rec_b_1890", "replace": True, "confidence": "doc"}},
+    ]
+    before = _data_digest(root)
+    report = run_manifest(root, steps + [{"op": "relationship remove-evidence", "rel_id": "pair",
+                                          "record_id": "rec_b_1890", "reason": "Duplicate"}])
+    assert report["steps"][-1]["status"] == "failed", report
+    assert _data_digest(root) == before
+    result = run_manifest(root, steps)
+    assert result["ok"], result
+    assert show_relationship(root, "pair")["evidence"][0]["confidence"] == "doc"
+
+
+@pytest.mark.parametrize("step", [
+    {"op": "case new", "case_id": "C", "subject": ["bad"]},
+    {"op": "case candidate", "case_id": "C", "candidate_id": "c", "label": 3},
+    {"op": "case detach", "case_id": "C", "target": "anchor", "record_id": "r", "occurrence": True},
+    {"op": "person set-name", "person_id": "I1", "surname": "May", "keep_variant": "false"},
+])
+def test_manifest_matches_cli_scalar_types(tmp_path, step):
+    with pytest.raises(ManifestError):
+        run_manifest(_workspace(tmp_path), [step])
+
+
+def test_person_report_after_batch(tmp_path, capsys):
+    from engine.__main__ import main
+
+    root = _workspace(tmp_path)
+    _write_bundle(root)
+    steps = _steps()[:3] + [
+        {"op": "person link-record", "person_id": "I1", "record_id": "rec_b_1890"},
+        {"op": "person living", "person_id": "I1", "living": False},
+        {"op": "person unnamed-parent", "person_id": "I1", "record_id": "rec_b_1890", "role": "mother"},
+    ]
+    assert run_manifest(root, steps)["ok"]
+    assert main(["--root", root, "report", "person", "I1", "--json"]) == 0
+    person = json.loads(capsys.readouterr().out)[0]
+    assert person["living_override"] == 0
+    assert json.loads(person["extra_json"])["unnamed_parents"]["mother"]["record_id"] == "rec_b_1890"
+    assert "rec_b_1890" in {r["id"] for r in person["records"]}
+    assert read_json(os.path.join(root, "data", "legacy_record_links.json"))[0]["person_id"] == "I1"

@@ -157,6 +157,47 @@ Set, change or clear one participant's stated age with `person set-age <event_id
 
 An event that cites no record (every `evidence.record_id` is null), such as one migrated from an older biography, can hold a copy of a record's reading in `detail` or `conflict_note`. A corrected reading never reaches it. When `record apply` (alone or in `batch`) changes a record's summary, original text or translation, it warns about each such event of the record's people whose text has a word the old reading had and the new one lacks, or an uncertain reading `(?)`. `record reading` warns about the same events that have `(?)`. Each warning names the `person correct-event` and `person add-evidence` commands that fix the event. `audit --section extraction` reports `unlinked_event_uncertain_reading` for an event with `(?)` that cites no record when the same person has a record from the same year with `reading_review=reviewed`.
 
+### Rehearse a batch
+
+Run `engine batch --help` for the supported operations and their required and optional keys.
+Save a manifest like this one as `work/steps.json` in the workspace.
+
+```json
+{"steps": [
+  {"op": "research source set", "id": "hall", "entry": {"name": "Town Hall"}},
+  {"op": "research add", "entry": {"id": "Q1", "title": "Check the register"}},
+  {"op": "research request set", "id": "R1", "entry": {"source_id": "hall", "item_ids": ["Q1"]}},
+  {"op": "case new", "case_id": "C1", "subject": "Two couples named Reed"},
+  {"op": "case candidate", "case_id": "C1", "candidate_id": "east"},
+  {"op": "case task", "case_id": "C1", "candidate_id": "east", "layer": 1, "description": "Check witnesses"}
+]}
+```
+
+Run `engine batch work/steps.json --dry-run` to rehearse every step on a temporary copy.
+Each step sees earlier writes. A failed rehearsal leaves the workspace unchanged.
+Omit `--dry-run` to rehearse again and then apply. If the workspace changes between passes,
+the real run can still fail partway through. Check the per-step report before retrying.
+Use stable IDs for dependencies. Get generated event IDs from the applied result before using
+`research fix` in a later manifest. Its `entry` can contain `{"cancel":true}` to preserve the original event and cancel it.
+
+The manifest uses CLI command names. Paths inside it start at the workspace root.
+Use inline objects or JSON file paths for `bundle`, `entry`, `changes`, `patch`, `recorded` and `assignments`.
+Use a list of dotted paths for registry `unset`. To clear notes, stated age or occupation, set
+`text`, `age_text` or `occupation` to null. Use an empty object to clear `recorded`.
+For `person fs-id`, put all assignments in one map, such as `{"I1":"ABCD-123","I2":null}`.
+Use `person link-record` and `unlink-record` for legacy links. For event citations, use
+`person add-evidence` with `"replace":true` in the entry to correct one citation.
+`relationship add-evidence` accepts the same flag with a reason on the step.
+Use `person merge` only for duplicates. Preview the retained ID and references before applying.
+
+| Run separately | Why |
+|---|---|
+| `record media --remove` and `record remove` without `--keep-media` | Rehearsal has no Git index or original scans to verify. Set `"keep_media":true` for batch record removal. Cascade still requires `"cascade":true`. |
+| `invites add` and `invites renew` | Each invocation issues a different one-time key. Keep it out of batch reports. Rename and revoke work in a batch and take effect on the next site build and deploy. |
+| Queries, reports and nested batches | Read commands have no write to rehearse. Put dependent steps in one manifest so the whole sequence passes before any write. |
+| Setup, Git operations, bulk imports, backfills and maintenance | These manage whole workspaces, indexes or generated files, or allow partial results. The copy contains only project settings, canonical data and the SQLite cache. |
+| Archive and download tools, access tickets and deployment | They use external files, credentials or live services that the copy cannot isolate. |
+
 ### Correct a search
 
 Use the ID from `log add` or `report log`. If you checked only part of the index, change the outcome to `limited` so coverage lists the census year as missing again.
