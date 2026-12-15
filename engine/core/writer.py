@@ -1007,6 +1007,7 @@ def apply_record_bundle(
                     stored_events.setdefault(eid, []).append((rel, old_ev))
         replaced: List[Dict[str, Any]] = []
         ev_by_shard: Dict[str, Dict[str, Any]] = {}
+        unlinked_copies: Dict[str, List[str]] = {}
         for raw_ev in bundle.get("events") or []:
             ev = dict(raw_ev)
             ev["date"] = _normalize_date_field(ev.get("date"))
@@ -1014,15 +1015,25 @@ def apply_record_bundle(
                 ev["evidence"] = [{"record_id": rec_id, "confidence": "doc", "note": ""}]
             ev.setdefault("status", "accepted")
             stored_copies = stored_events.get(ev["id"], [])
+            ep = store.event_shard_path(ev, {rec_id: vol_id})
+            ep_rel = os.path.relpath(ep, store.root).replace("\\", "/")
+            # A copy in unlinked/ is the event from before its record linked it to a volume: it moves, not stays.
+            moved = [(rel, old_ev) for rel, old_ev in stored_copies if rel in canonical_events and rel != ep_rel
+                     and rel.startswith("data/events/unlinked/")] if not relocate_events else []
             if relocate_events:
                 stored_copies = [(rel, old_ev) for rel, old_ev in stored_copies if rel in canonical_events]
-            for rel, old_ev in stored_copies if relocate_events else stored_copies[-1:]:
+            else:
+                stored_copies = [c for c in stored_copies if c not in moved][-1:]
+            for rel, old_ev in stored_copies + moved:
                 changed = sorted(k for k in set(old_ev) | set(ev) if old_ev.get(k) != ev.get(k))
                 if changed:
-                    replaced.append({"id": ev["id"], "changed": changed, **({"file": rel} if relocate_events else {})})
-            ep = store.event_shard_path(ev, {rec_id: vol_id})
+                    shown = relocate_events or (rel, old_ev) in moved
+                    replaced.append({"id": ev["id"], "changed": changed, **({"file": rel} if shown else {})})
+            for rel, _ in moved:
+                unlinked_copies.setdefault(rel, []).append(ev["id"])
             ev_by_shard.setdefault(ep, {})[ev["id"]] = ev
-        copies = _plan_event_relocation(store, rec, ev_by_shard) if relocate_events else []
+        copies = _plan_event_relocation(store, rec, ev_by_shard) if relocate_events else [
+            (rel, os.path.join(store.root, *rel.split("/")), ids) for rel, ids in sorted(unlinked_copies.items())]
 
         written_files: Set[str] = set()
 
