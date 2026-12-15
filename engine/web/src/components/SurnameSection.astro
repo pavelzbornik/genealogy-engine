@@ -1,0 +1,143 @@
+---
+/**
+ * Surname section of a lineage page: cited origin text, a static choropleth of the official
+ * surname counts, the top five regions and a decade chart. No client script.
+ */
+import { renderInline } from '../lib/markdown.ts';
+import { pluralize } from '../i18n/index.ts';
+import { decadeBars, legendFills, mapRegions, type SurnameGeo, type SurnameView } from '../lib/surname.ts';
+
+interface Props {
+  surname: SurnameView;
+  geo: SurnameGeo | null;
+  color: string;
+  t: any;
+  locale: string;
+}
+
+const { surname, geo, color, t, locale } = Astro.props;
+const L = t.lineages;
+const fill = (tpl: string, vars: Record<string, string | number>) =>
+  tpl.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+const num = (n: number) => n.toLocaleString(locale);
+
+const name = surname.displayName;
+const s = surname.stats;
+const isFr = s?.provider === 'fr-insee';
+const vars = s
+  ? { name, from: s.period[0], to: s.period[1], year: s.period[1], edition: s.edition, total: num(s.total), pooled: num(s.pooled) }
+  : { name };
+const showFigures = !!(s && s.total > 0 && geo);
+const paths = showFigures ? mapRegions(s!, geo!, color) : [];
+const fills = s ? legendFills(s.provider, color) : [];
+const legend = s
+  ? isFr
+    ? ['150+', '100–149', '50–99', '30–49', L.surnameLegendFewerFr]
+    : ['25+', '10–24', '5–9', '1–4', L.surnameLegendNoneCz]
+  : [];
+const bars = showFigures ? decadeBars(s!.decades) : [];
+const tick = (y: number) => (isFr ? String(y) : fill(L.surnameDecadeTickCz, { y }));
+const top = s ? s.regions.slice(0, 5) : [];
+const sourceHtml = s
+  ? [
+      fill(isFr ? L.surnameCountFr : L.surnameCountCz, vars),
+      s.pooled > 0 ? fill(isFr ? L.surnamePooledFr : L.surnamePooledCz, vars) : '',
+      fill(isFr ? L.surnameSourceFr : L.surnameSourceCz, vars),
+      geo ? `${L.surnameMapCredit} ${geo.attribution.replace(/^Outlines:\s*/, '')}.` : '',
+    ]
+      .filter(Boolean)
+      .map((p) => renderInline(p))
+      .join(' ')
+  : '';
+const id = (k: string) => `sn-${k}`;
+---
+
+<section class="line-block" id="surname">
+  <h2>{fill(L.surnameHeading, { name })}</h2>
+  {surname.origin && (
+    <>
+      <p class="sn-origin" set:html={surname.origin.html} />
+      <p class="small muted sn-cite" set:html={`${L.surnameCiteLead} ${surname.origin.sources.join('; ')}.`} />
+    </>
+  )}
+  {s && s.total === 0 && <p class="sn-rare">{fill(isFr ? L.surnameRareFr : L.surnameRareCz, vars)}</p>}
+  {showFigures && (
+    <div class="sn-figs">
+      <figure class="sn-fig">
+        <h3>{fill(isFr ? L.surnameMapTitleFr : L.surnameMapTitleCz, vars)}</h3>
+        <svg class:list={['sn-map', !isFr && 'sn-map-cz']} viewBox={geo!.viewBox} role="img" aria-labelledby={id('map-t')}>
+          <title id={id('map-t')}>{fill(isFr ? L.surnameMapAltFr : L.surnameMapAltCz, vars)}</title>
+          {paths.map((p) => (
+            <path d={p.d} fill={p.fill}>{p.title && <title>{p.title}</title>}</path>
+          ))}
+        </svg>
+        <ul class="sn-legend">
+          {legend.map((label, i) => (
+            <li><span class="sw" style={`background:${fills[i]}`}></span>{label}</li>
+          ))}
+        </ul>
+      </figure>
+      <div>
+        <p class="sn-total"><strong>{num(s!.total)}</strong> {isFr ? fill(L.surnameTotalFr, vars) : pluralize(s!.total, L.surnameTotalCz, t.locale)}</p>
+        <p class="small muted sn-mostin">
+          {s!.byName.length > 1 && <>{s!.byName.map((b) => `${b.name.charAt(0)}${b.name.slice(1).toLocaleLowerCase(locale)} ${num(b.count)}`).join(' · ')}. </>}
+          {L.surnameMostIn}
+        </p>
+        <ol class="sn-top">
+          {top.map((r) => (
+            <li><span>{r.name}{isFr && <> <span class="muted">({r.code})</span></>}</span><span class="num">{num(r.count)}</span></li>
+          ))}
+        </ol>
+        <h3>{isFr ? L.surnameChartFr : L.surnameChartCz}</h3>
+        <svg class="sn-bars" viewBox="0 0 440 190" role="img" aria-labelledby={id('bars-t')} aria-describedby={id('bars-d')}>
+          <title id={id('bars-t')}>{fill(isFr ? L.surnameChartAltFr : L.surnameChartAltCz, vars)}</title>
+          <desc id={id('bars-d')}>{bars.map((b) => `${tick(b.start)}: ${num(b.count)}`).join('; ')}</desc>
+          <line x1="0" x2="440" y1="160" y2="160" class="axis" />
+          {bars.map((b) => (
+            <>
+              <rect x={b.x} y={b.y} width={b.width} height={b.height} rx="2" fill={color}><title>{tick(b.start)}: {num(b.count)}</title></rect>
+              <text x={b.cx} y={b.y - 4} class="val">{num(b.count)}</text>
+              {b.tick && <text x={b.cx} y="176" class="tick">{tick(b.start)}</text>}
+            </>
+          ))}
+        </svg>
+      </div>
+      <p class="small muted sn-source" set:html={sourceHtml} />
+    </div>
+  )}
+</section>
+
+<style>
+  /* Same heading as the page's other line blocks (that rule is scoped to the page). */
+  .line-block h2 { font-size: 1.15rem; border-bottom: 0; margin: 1.6rem 0 0.5rem; padding-bottom: 0; }
+  .sn-origin { max-width: 46rem; font-family: var(--serif); font-size: 1.05rem; margin: 0 0 0.3rem; }
+  .sn-cite { max-width: 46rem; margin: 0 0 1rem; }
+  .sn-figs { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1.2rem 2rem; align-items: start; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.2rem 0.9rem; }
+  .sn-fig { margin: 0; }
+  .sn-figs h3 { font: 600 0.92rem var(--sans); color: var(--ink); margin: 0 0 0.5rem; }
+  .sn-map { width: 100%; height: auto; display: block; max-width: 420px; }
+  .sn-map-cz { max-width: 460px; }
+  .sn-map path { stroke: #fff; stroke-width: 0.8; stroke-linejoin: round; }
+  .sn-legend { list-style: none; padding: 0; margin: 0.5rem 0 0; display: flex; flex-wrap: wrap; gap: 0.2rem 0.9rem; font-size: 0.8rem; color: var(--muted); }
+  .sn-legend .sw { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 2px; margin-right: 0.3rem; vertical-align: -1px; border: 1px solid rgba(0, 0, 0, 0.06); }
+  .sn-total { font-family: var(--serif); font-size: 1.05rem; margin: 0 0 0.2rem; }
+  .sn-total strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .sn-mostin { margin: 0 0 0.4rem; }
+  .sn-top { list-style: none; padding: 0; margin: 0.2rem 0 1rem; font-size: 0.9rem; }
+  .sn-top li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.22rem 0; border-bottom: 1px solid var(--line); }
+  .sn-top li:last-child { border-bottom: 0; }
+  .sn-top .num { font-variant-numeric: tabular-nums; }
+  .sn-bars { width: 100%; height: auto; display: block; }
+  .sn-bars .axis { stroke: #cdbfa9; }
+  .sn-bars .val { font: 10px var(--sans); fill: var(--muted); text-anchor: middle; font-variant-numeric: tabular-nums; }
+  .sn-bars .tick { font: 11px var(--sans); fill: var(--muted); text-anchor: middle; }
+  .sn-source { grid-column: 1 / -1; margin: 0; padding-top: 0.6rem; border-top: 1px solid var(--line); }
+  .sn-rare { max-width: 46rem; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.7rem 1rem; margin: 0 0 0.8rem; font-size: 0.92rem; }
+  @media (max-width: 720px) {
+    .sn-figs { grid-template-columns: minmax(0, 1fr); padding: 0.9rem; }
+    .sn-map { max-width: 100%; }
+    /* The chart shrinks to about two thirds: drop the bar values (they stay in the titles and the desc) and enlarge the ticks. */
+    .sn-bars .val { display: none; }
+    .sn-bars .tick { font-size: 17px; }
+  }
+</style>

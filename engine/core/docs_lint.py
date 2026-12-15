@@ -53,6 +53,7 @@ _SKIP_EXACT = {
     "data/legacy_record_links.json",
     "data/branches.json",
     "data/documents.json",
+    "data/surnames.json",
     "data/places.json",
     "data/addresses.json",
     "data/volumes.json",

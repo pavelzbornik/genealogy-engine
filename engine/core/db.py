@@ -19,7 +19,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.12"
+SCHEMA_VERSION = "1.3.13"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -240,6 +240,12 @@ CREATE TABLE IF NOT EXISTS branches (
     relation_type TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT '',
     extra_json TEXT NOT NULL DEFAULT '{}',
+    source_file TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS surnames (
+    line_slug TEXT PRIMARY KEY,
+    data_json TEXT NOT NULL,
     source_file TEXT NOT NULL
 );
 
@@ -483,6 +489,7 @@ def _delete_for_file(con: sqlite3.Connection, rel_path: str, kind: str) -> None:
         "places": ("places", "place_jurisdictions"),
         "addresses": ("addresses",),
         "branches": ("branches",),
+        "surnames": ("surnames",),
         "exceptions": ("exceptions",),
         "documents": ("documents", "document_persons"),
         "record_links": ("legacy_record_links",),
@@ -820,6 +827,15 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                     b.get("relation_type") or "", b.get("description") or "",
                     json.dumps(b.get("extra") or {}, ensure_ascii=False), rel_path,
                 ),
+            )
+        return
+
+    if kind == "surnames":
+        data = read_json(abs_path, {})
+        for slug, entry in (data.items() if isinstance(data, dict) else ()):
+            con.execute(
+                "INSERT OR REPLACE INTO surnames(line_slug, data_json, source_file) VALUES (?,?,?)",
+                (slug, json.dumps(entry, ensure_ascii=False), rel_path),
             )
         return
 

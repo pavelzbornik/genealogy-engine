@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { classFor, mixColor, surnameView, mapRegions, decadeBars, legendFills } from '../src/lib/surname.ts';
+
+const geo = {
+  viewBox: '0 0 100 100',
+  attribution: 'Outlines: test',
+  regions: {
+    '69': { name: 'Rhône', d: 'M0,0L1,1Z' },
+    '42': { name: 'Loire', d: 'M1,1L2,2Z' },
+    '01': { name: 'Ain', d: 'M2,2L3,3Z' },
+  },
+};
+
+const entry = {
+  names: ['FONTANEL'],
+  origin: { text: 'A diminutive of *fontaine*.', sources: ['A. Dauzat, *Dictionnaire* (1951)'] },
+  stats: {
+    provider: 'fr-insee',
+    edition: '2018',
+    unit: 'births',
+    period: [1891, 2000],
+    total: 400,
+    by_name: { FONTANEL: 400 },
+    regions: { '42': 131, '69': 170, '9D': 35 },
+    pooled: 64,
+    decades: { '1901': 52, '1891': 41, '1911': 38 },
+  },
+};
+
+test('classFor uses the provider thresholds', () => {
+  assert.deepEqual([170, 150, 149, 100, 99, 50, 49, 30, 29, 0].map((n) => classFor('fr-insee', n)), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
+  assert.deepEqual([25, 24, 10, 9, 5, 4, 1, 0].map((n) => classFor('cz-mvcr', n)), [0, 1, 1, 2, 2, 3, 3, 4]);
+});
+
+test('mixColor mixes the lineage colour into the paper colour', () => {
+  assert.equal(mixColor('#6C8A9F', 1), '#6c8a9f');
+  assert.equal(mixColor('#6C8A9F', 0.75), '#90a6b4');
+  assert.equal(mixColor('#6C8A9F', 0.5), '#b4c1c9');
+  assert.equal(mixColor('#6C8A9F', 0.3), '#d0d7d9');
+  assert.equal(mixColor('#6C8A9F', 0), '#fbf8f2');
+});
+
+test('legendFills ends with the empty fill', () => {
+  assert.deepEqual(legendFills('fr-insee', '#6C8A9F'), ['#6c8a9f', '#90a6b4', '#b4c1c9', '#d0d7d9', '#efe9de']);
+  assert.equal(legendFills('cz-mvcr', '#9A6B4F').length, 5);
+});
+
+test('surnameView sorts regions and decades and renders the origin', () => {
+  const v = surnameView(entry, { name: 'Fontanel', forms: ['Fontanel'] }, geo, 'en');
+  assert.equal(v.displayName, 'Fontanel');
+  assert.equal(v.origin.html, 'A diminutive of <em>fontaine</em>.');
+  assert.deepEqual(v.origin.sources, ['A. Dauzat, <em>Dictionnaire</em> (1951)']);
+  assert.deepEqual(v.stats.regions.map((r) => [r.code, r.name, r.count]), [['69', 'Rhône', 170], ['42', 'Loire', 131], ['9D', 'La Réunion', 35]]);
+  assert.deepEqual(v.stats.decades, [{ start: 1891, count: 41 }, { start: 1901, count: 52 }, { start: 1911, count: 38 }]);
+  assert.deepEqual(v.stats.byName, [{ name: 'FONTANEL', count: 400 }]);
+});
+
+test('surnameView: Czech plural lineage names fall back to a form or the first name', () => {
+  const cz = { names: ['RYBNÍČEK', 'RYBNÍČKOVÁ'], origin: { text: 'From *rybník*.', sources: ['S'] }, stats: null };
+  assert.equal(surnameView(cz, { name: 'Rybníčkové', forms: [] }, geo, 'cs').displayName, 'Rybníček');
+  assert.equal(surnameView(cz, { name: 'Rybníčkové', forms: ['Rybnýček'] }, geo, 'cs').displayName, 'Rybnýček');
+  assert.equal(surnameView(null, { name: 'X', forms: [] }, geo, 'en'), null);
+  assert.equal(surnameView({ names: ['X'] }, { name: 'X', forms: [] }, geo, 'en'), null);
+});
+
+test('mapRegions fills every outline and titles the ones with counts', () => {
+  const v = surnameView(entry, { name: 'Fontanel', forms: [] }, geo, 'en');
+  const paths = mapRegions(v.stats, geo, '#6C8A9F');
+  assert.equal(paths.length, 3);
+  const byCode = Object.fromEntries(paths.map((p) => [p.code, p]));
+  assert.equal(byCode['69'].fill, '#6c8a9f');
+  assert.equal(byCode['42'].fill, '#90a6b4');
+  assert.equal(byCode['01'].fill, '#efe9de');
+  assert.equal(byCode['01'].title, null);
+  assert.equal(byCode['42'].title, 'Loire (42): 131');
+});
+
+test('decadeBars scales to the tallest decade and labels every other tick', () => {
+  const bars = decadeBars([{ start: 1891, count: 41 }, { start: 1901, count: 82 }, { start: 1911, count: 0 }]);
+  assert.equal(bars.length, 3);
+  assert.equal(bars[1].height, 142);
+  assert.equal(bars[0].height, 71);
+  assert.equal(bars[2].height, 0);
+  assert.deepEqual(bars.map((b) => b.tick), [true, false, true]);
+  assert.ok(bars[0].x < bars[1].x);
+});
+
+test('Czech total takes the plural form of its count', async () => {
+  const { getDictionary, pluralize } = await import('../src/i18n/index.ts');
+  const cs = getDictionary('cs').lineages.surnameTotalCz;
+  assert.equal(pluralize(1, cs, 'cs'), 'člověk v Česku');
+  assert.equal(pluralize(3, cs, 'cs'), 'lidé v Česku');
+  assert.equal(pluralize(407, cs, 'cs'), 'lidí v Česku');
+  const en = getDictionary('en').lineages.surnameTotalCz;
+  assert.equal(pluralize(1, en, 'en'), 'person in Czechia');
+  assert.equal(pluralize(2, en, 'en'), 'people in Czechia');
+});

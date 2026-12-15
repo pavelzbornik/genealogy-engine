@@ -48,6 +48,8 @@ def _kind_for_rel(rel_path: str) -> str:
         return "exceptions"
     if rel == "data/documents.json":
         return "documents"
+    if rel == "data/surnames.json":
+        return "surnames"
     if rel == "data/legacy_record_links.json":
         return "record_links"
     if rel.startswith("data/research/"):
