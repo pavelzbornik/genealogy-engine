@@ -8,6 +8,7 @@ import sqlite3
 import sys
 from typing import List, Optional
 
+from .adapters.fr import research_cli
 from .core.calendars import parse_date
 from .core.coverage import (PlaceCatalogue, build_coverage, diff_coverage, filter_coverage_queue,
                             format_coverage_markdown)
@@ -853,7 +854,6 @@ def build_parser() -> argparse.ArgumentParser:
     # fr (French genealogy adapters)
     p_fr = sub.add_parser("fr", help="French archive adapters (IIIF, tables decennales, CGD indexes, Memoire des hommes, mairies, Geneanet GEDCOM diff)")
     fr_sub = p_fr.add_subparsers(dest="fr_cmd", required=True)
-    from .adapters.fr import research_cli
     research_cli.register(fr_sub)
     p_fr_td = fr_sub.add_parser("td", help="List Tables decennales & 5-year census windows for a year range")
     p_fr_td.add_argument("year_min", type=int)
