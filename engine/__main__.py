@@ -340,11 +340,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_reg_rm.add_argument("--reason", default=None, help="Why the entry goes; written to the research log")
     p_reg_rm.add_argument("--dry-run", action="store_true", help="Check without writing")
     p_reg_merge = registry_sub.add_parser(
-        "merge", help="Fold a duplicate place into another: move its references, keep its names as aliases")
-    p_reg_merge.add_argument("kind", choices=("places",))
-    p_reg_merge.add_argument("keep_id", help="The place that stays")
+        "merge", help="Move references and merge a duplicate place or address")
+    p_reg_merge.add_argument("kind", choices=("places", "addresses"))
+    p_reg_merge.add_argument("keep_id", help="The entry that stays")
     p_reg_merge.add_argument("drop_id", help="The duplicate that is folded in and deleted")
-    p_reg_merge.add_argument("--reason", default="", help="Why the two are one place; written to the research log")
+    p_reg_merge.add_argument("--reason", default="", help="Why the entries are duplicates; written to the research log")
     p_reg_merge.add_argument("--dry-run", action="store_true", help="Show the plan without writing")
     p_reg_merge.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_upsert = registry_sub.add_parser("upsert")
@@ -1370,10 +1370,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "registry" and args.registry_cmd in ("remove", "merge"):
-        from .core.place_merge import merge_place
+        from .core.place_merge import merge_address, merge_place
         try:
             if args.registry_cmd == "merge":
-                res = merge_place(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path,
+                merge = merge_address if args.kind == "addresses" else merge_place
+                res = merge(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path,
                                   allow_soft=args.allow_soft)
             else:
                 res = remove_registry(root, args.kind, args.id, reason=args.reason, dry_run=args.dry_run,

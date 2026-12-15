@@ -121,3 +121,51 @@ def test_registry_removal_blocks_nested_and_event_links(tmp_path, capsys):
     _run(store, capsys, "remove", "addresses", "addr_dup_4", error="ev_birth")
     _run(store, capsys, "remove", "documents", "d1", error="document_id")
     assert _snapshot(store.root) == before
+
+
+def test_address_merge_retargets_events(tmp_path, capsys):
+    store = _workspace(tmp_path)
+    addresses = read_json(store.addresses_path())
+    addresses["addr_dup_4"]["cadastral"] = {"section": "A", "area": {"yards": 2}}
+    addresses["addr_keep"] = {"place_id": "pl_hilltown-dup", "cadastral": {"area": {"feet": 1}}}
+    addresses["untouched"] = {"label": "Garden"}
+    write_json_atomic(store.addresses_path(), addresses)
+    write_json_atomic(store.documents_path(), [{"id": "d", "address_ids": ["addr_dup_4", "addr_keep"]}])
+    cmd = ["merge", "addresses", "addr_keep", "addr_dup_4", "--reason", "Same house"]
+    before = _snapshot(store.root)
+    plan = _run(store, capsys, *cmd, "--dry-run")
+    assert plan["dry_run"] and "ev_birth" in plan["event_ids"]
+    assert "data/documents.json" in plan["files"] and _snapshot(store.root) == before
+    result = _run(store, capsys, *cmd)
+    assert result["log_id"] and "sync" in result
+    after = read_json(store.addresses_path())
+    assert set(after) == {"addr_keep", "untouched"} and after["untouched"] == addresses["untouched"]
+    assert after["addr_keep"]["cadastral"] == {"section": "A", "area": {"feet": 1, "yards": 2}}
+    assert after["addr_keep"]["legacy_ids"] == ["addr_dup_4"]
+    assert read_json(store.documents_path())[0]["address_ids"] == ["addr_keep"]
+    assert read_json(store.event_shard_path({"id": "ev_birth"}))["ev_birth"]["address_id"] == "addr_keep"
+    with sqlite3.connect(default_db_path(store.root)) as con:
+        assert con.execute("SELECT address_id FROM events WHERE id='ev_birth'").fetchone() == ("addr_keep",)
+        assert not con.execute("SELECT id FROM addresses WHERE id='addr_dup_4'").fetchall()
+    audit = read_json(next((Path(store.data_dir) / "merges").glob("*.json")))
+    assert audit["before"]["data/addresses.json"] == addresses
+
+
+@pytest.mark.parametrize("conflict", ["place_id", "label", "cadastral.section", "unknown_link", "log"])
+def test_address_merge_refusals(tmp_path, capsys, conflict):
+    store = _workspace(tmp_path)
+    addresses = read_json(store.addresses_path())
+    addresses["addr_dup_4"]["cadastral"] = {"section": "A"}
+    keep = addresses["addr_keep"] = {"place_id": "pl_hilltown-dup"}
+    if conflict == "log":
+        from engine.core.storage import append_jsonl
+        append_jsonl(store.log_month_path("1900-01"), {"address_id": "addr_dup_4"})
+    elif conflict == "cadastral.section":
+        keep["cadastral"] = {"section": "B"}
+    else:
+        keep[conflict] = {"place_id": "pl_county", "label": "No. 5", "unknown_link": "addr_dup_4"}[conflict]
+    write_json_atomic(store.addresses_path(), addresses)
+    before = _snapshot(store.root)
+    for flags in ([], ["--dry-run"]):
+        _run(store, capsys, "merge", "addresses", "addr_keep", "addr_dup_4", *flags, error=conflict)
+    assert _snapshot(store.root) == before
