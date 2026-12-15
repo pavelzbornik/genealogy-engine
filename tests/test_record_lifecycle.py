@@ -92,3 +92,26 @@ def test_transcription_correction_invalidates_verification(tmp_path, capsys):
     assert "extraction_verified" in json.loads(capsys.readouterr().out)["changed"]
     rec = read_json(path)["rec_1"]
     assert "extraction_verified" not in rec and "transcription" not in rec
+
+
+def test_summary_edit_with_secondary_citation(tmp_path):
+    root, path = _seed(tmp_path)
+    apply_record_bundle(root, _baptism("rec_2", {"id": "P2", "full_name": "Jean Roux", "sex": "M"}, year="1800"))
+    cmd = ["--root", root]
+    assert main(cmd + ["person", "add-evidence", "P2", "ev_rec_2", '{"record_id":"rec_1","confidence":"doc"}']) == 0
+    update = cmd + ["record", "update", "rec_1"]
+    assert main(update + ['{"summary":"Corrected"}']) == 0
+    assert read_json(path)["rec_1"]["summary"] == "Corrected"
+    assert main(update + ['{"date":"1800-03-02"}']) == 2
+
+
+def test_legacy_transcription_noop_and_clear(tmp_path):
+    root, path = _seed(tmp_path)
+    records = read_json(path)
+    records["rec_1"].update(transcription="Legacy", extraction_verified="2026-01-01")
+    write_json_atomic(path, records)
+    update = ["--root", root, "record", "update", "rec_1"]
+    assert main(update + ['{"transcription":"Legacy"}']) == 0
+    assert read_json(path) == records
+    assert main(update + ['{"transcription":{"orig":null}}']) == 0
+    assert "transcription" not in read_json(path)["rec_1"]

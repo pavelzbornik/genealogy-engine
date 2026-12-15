@@ -118,7 +118,11 @@ def update_record(root, record_id, patch, dry_run=False, db_path=None):
             if value is None and key not in ("kind", "volume_id"):
                 rec.pop(key, None)
             elif key == "transcription":
-                rec[key] = _patch_transcription(old.get(key), value)
+                updated = _patch_transcription(old.get(key), value)
+                if not updated:
+                    rec.pop(key, None)
+                elif updated != _normalize_transcription(old.get(key)):
+                    rec[key] = updated
             elif not isinstance(value, str):
                 raise ValueError(f"Expected text for {key}")
             elif key == "date":
@@ -135,7 +139,7 @@ def update_record(root, record_id, patch, dry_run=False, db_path=None):
 
         volumes = read_json(store.volumes_path(), {})
         volume = rec.get("volume_id")
-        if volume not in volumes:
+        if "volume_id" in patch and volume not in volumes:
             raise ValueError(f"Unknown volume for record {record_id}")
         events = []
         record_file = os.path.relpath(path, root).replace(os.sep, "/")
@@ -149,9 +153,15 @@ def update_record(root, record_id, patch, dry_run=False, db_path=None):
         if volume != old.get("volume_id"):
             raise ValueError(f"Cannot move record {record_id} to {volume}. Shards to relocate: " + ", ".join(blockers))
 
-        family = volumes[volume].get("portal") == "family"
-        errors = record_event_errors({"record": dict(rec, id=record_id), "events": events}, ont,
-                                     read_json(store.places_path(), {}), family)
+        family = volumes.get(volume, {}).get("portal") == "family"
+        places = read_json(store.places_path(), {})
+
+        def findings(record):
+            return record_event_errors({"record": dict(record, id=record_id), "events": events}, ont, places, family)
+
+        # Secondary citations can already disagree with the record date. Compare per event.
+        baseline = findings(old)
+        errors = [e for e in findings(rec) if e not in baseline]
         if errors:
             raise ValueError(f"Record {record_id}: " + ", ".join(e["code"] for e in errors))
         changed = sorted(k for k in patch if (k in old) != (k in rec) or old.get(k) != rec.get(k))

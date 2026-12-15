@@ -365,7 +365,6 @@ def test_family_record_skips_the_jurisdiction_check(tmp_path):
     assert not [f for f in found["hard"] + found["soft"] if f["rule_id"] == "jurisdiction_mismatch"]
 
 
-
 def test_update_keeps_family_transcription_private(tmp_path):
     from engine.core.edits import update_record
 
