@@ -179,6 +179,9 @@ class CanonicalStore:
     def documents_path(self) -> str:
         return os.path.join(self.data_dir, "documents.json")
 
+    def surnames_path(self) -> str:
+        return os.path.join(self.data_dir, "surnames.json")
+
     def legacy_record_links_path(self) -> str:
         return os.path.join(self.data_dir, "legacy_record_links.json")
 
@@ -218,6 +221,7 @@ class CanonicalStore:
             ("data/branches.json", self.branches_path(), "branches"),
             ("data/exceptions.json", self.exceptions_path(), "exceptions"),
             ("data/documents.json", self.documents_path(), "documents"),
+            ("data/surnames.json", self.surnames_path(), "surnames"),
             ("data/legacy_record_links.json", self.legacy_record_links_path(), "record_links"),
         )
         for rel, abs_p, kind in single_files:

@@ -441,6 +441,36 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_upsert.add_argument("--unset", action="append", default=[], help="Remove a dotted field path (repeatable)")
     p_upsert.add_argument("--dry-run", action="store_true", help="Preview changed fields without writing")
 
+    p_surname = sub.add_parser("surname", help="Surname section of lineage pages: names, origin text and figures")
+    surname_sub = p_surname.add_subparsers(dest="surname_cmd", required=True)
+    p_sn_show = surname_sub.add_parser("show", help="Print one entry, or every lineage with its names and figures")
+    p_sn_show.add_argument("line", nargs="?")
+    p_sn_names = surname_sub.add_parser("names", help="Set the names to look up (default: the lineage forms)")
+    p_sn_names.add_argument("line")
+    p_sn_names.add_argument("names", nargs="*")
+    p_sn_names.add_argument("--clear", action="store_true", help="Go back to the lineage forms")
+    p_sn_origin = surname_sub.add_parser("origin", help="Set the cited origin paragraph")
+    p_sn_origin.add_argument("line")
+    p_sn_origin.add_argument("--text", help="Origin paragraph; *word* is shown in italics")
+    p_sn_origin.add_argument("--source", action="append", default=[], help="Citation (repeatable, at least one)")
+    p_sn_origin.add_argument("--clear", action="store_true", help="Remove the origin text")
+    p_sn_import = surname_sub.add_parser("import", help="Fill the figures from an official name-frequency file")
+    sn_import_sub = p_sn_import.add_subparsers(dest="provider", required=True)
+    p_sn_fr = sn_import_sub.add_parser("fr-insee", help="INSEE Fichier des noms: births by département, 1891-2000")
+    p_sn_fr.add_argument("--dep", required=True, help="noms2008dep.txt (départemental file)")
+    p_sn_fr.add_argument("--nat", required=True, help="noms2008nat.txt (national file)")
+    p_sn_cz = sn_import_sub.add_parser("cz-mvcr", help="MV ČR surname frequency (2017): residents by ORP")
+    p_sn_cz.add_argument("--obec", required=True, help="četnost-příjmení-obec.xls")
+    p_sn_cz.add_argument("--dnar", required=True, help="četnost-příjmení-dnar.xls (by year of birth)")
+    for p_prov in (p_sn_fr, p_sn_cz):
+        p_prov.add_argument("--line", action="append", default=[], help="Only this lineage (repeatable)")
+    p_sn_clear = surname_sub.add_parser("clear-stats", help="Remove the figures, keep names and origin")
+    p_sn_clear.add_argument("line")
+    p_sn_rm = surname_sub.add_parser("remove", help="Remove the whole entry")
+    p_sn_rm.add_argument("line")
+    for p_sn in (p_sn_names, p_sn_origin, p_sn_fr, p_sn_cz, p_sn_clear, p_sn_rm):
+        p_sn.add_argument("--dry-run", action="store_true", help="Show the change without writing it")
+
     p_rec_cov = rec_sub.add_parser("coverage", help="List ages, occupations and names a record's text has and its "
                                    "participants lack (exit 1 when there are some)")
     p_rec_cov.add_argument("target", help="Path to an unapplied bundle JSON, or a stored record ID")
@@ -1573,6 +1603,35 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = remove_relationship(root, args.id, args.reason, db_path=db_path, allow_soft=args.allow_soft,
                                           dry_run=args.dry_run)
         except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "surname":
+        from .core import surnames
+        try:
+            if args.surname_cmd == "show":
+                res = surnames.show(root, args.line)
+            elif args.surname_cmd == "names":
+                res = surnames.set_names(root, args.line, args.names, clear=args.clear, dry_run=args.dry_run,
+                                         db_path=db_path)
+            elif args.surname_cmd == "origin":
+                res = surnames.set_origin(root, args.line, args.text, args.source, clear=args.clear,
+                                          dry_run=args.dry_run, db_path=db_path)
+            elif args.surname_cmd == "clear-stats":
+                res = surnames.clear_stats(root, args.line, dry_run=args.dry_run, db_path=db_path)
+            elif args.surname_cmd == "remove":
+                res = surnames.remove_entry(root, args.line, dry_run=args.dry_run, db_path=db_path)
+            else:
+                if args.provider == "fr-insee":
+                    from .adapters.fr.insee_noms import provider
+                    compute = provider(args.dep, args.nat)
+                else:
+                    from .adapters.cz.mvcr_names import provider
+                    compute = provider(args.obec, args.dnar)
+                res = surnames.import_stats(root, compute, args.line, dry_run=args.dry_run, db_path=db_path)
+        except (ValueError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))

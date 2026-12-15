@@ -1,0 +1,207 @@
+"""Surname section: data/surnames.json, the `surname` CLI, sync, audit and the two importers.
+
+Everything here is invented: the Fontanel and Rybníček families, their places and figures."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.__main__ import main as cli
+from engine.core import surnames as sn
+from engine.core.audit import run_audit
+from engine.core.db import connect_db, default_db_path, sync_db
+from engine.core.scaffold import init_workspace
+from engine.core.storage import read_json, write_json_atomic
+
+
+def _workspace(tmp_path, locale="fr"):
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="ws", name="WS", locale=locale, root_name="Jean Fontanel",
+                   root_sex="M", root_birth_year=1890)
+    proj_path = ws / "project.json"
+    proj = read_json(str(proj_path), {})
+    proj["lineages"] = [
+        {"slug": "fontanel", "name": "Fontanel", "forms": ["Fontanel", "Fontanelle"]},
+        {"slug": "brunet", "name": "Brunet"},
+    ]
+    write_json_atomic(str(proj_path), proj)
+    return str(ws)
+
+
+def _file(root):
+    return read_json(os.path.join(root, "data", "surnames.json"), {})
+
+
+STATS = {"provider": "fr-insee", "edition": "2018", "unit": "births", "period": [1891, 2000], "total": 40,
+         "by_name": {"FONTANEL": 40}, "regions": {"69": 30}, "pooled": 10, "decades": {"1891": 40}}
+
+
+# ---- names ----
+
+def test_lookup_names_default_to_upper_case_forms_then_name(tmp_path):
+    root = _workspace(tmp_path)
+    assert sn.lookup_names(root, "fontanel") == ["FONTANEL", "FONTANELLE"]
+    assert sn.lookup_names(root, "brunet") == ["BRUNET"]
+
+
+def test_set_names_stores_upper_case_and_clear_resets(tmp_path):
+    root = _workspace(tmp_path)
+    res = sn.set_names(root, "fontanel", ["Fontanel", "fontanell"])
+    assert res["changed"] == ["names"]
+    assert _file(root) == {"fontanel": {"names": ["FONTANEL", "FONTANELL"]}}
+    assert sn.lookup_names(root, "fontanel") == ["FONTANEL", "FONTANELL"]
+    sn.set_names(root, "fontanel", [], clear=True)
+    assert _file(root) == {}
+    assert sn.lookup_names(root, "fontanel") == ["FONTANEL", "FONTANELLE"]
+
+
+def test_unknown_lineage_is_refused(tmp_path):
+    root = _workspace(tmp_path)
+    with pytest.raises(ValueError, match="Unknown lineage: nope"):
+        sn.set_names(root, "nope", ["X"])
+
+
+def test_dry_run_writes_nothing(tmp_path):
+    root = _workspace(tmp_path)
+    res = sn.set_names(root, "fontanel", ["X"], dry_run=True)
+    assert res["dry_run"] is True
+    assert not os.path.exists(os.path.join(root, "data", "surnames.json"))
+
+
+# ---- origin ----
+
+def test_origin_needs_text_and_a_source(tmp_path):
+    root = _workspace(tmp_path)
+    with pytest.raises(ValueError, match="source"):
+        sn.set_origin(root, "fontanel", "A spring.", [])
+    sn.set_origin(root, "fontanel", "From *fontaine*, a spring.", ["A. Author, *Names* (1951)"])
+    assert _file(root)["fontanel"]["origin"] == {"text": "From *fontaine*, a spring.",
+                                                 "sources": ["A. Author, *Names* (1951)"]}
+    sn.set_origin(root, "fontanel", clear=True)
+    assert _file(root) == {}
+
+
+# ---- stats ----
+
+def test_write_stats_adds_date_and_checksum_and_clear_stats_keeps_the_rest(tmp_path):
+    root = _workspace(tmp_path)
+    sn.set_origin(root, "fontanel", "Text.", ["Src"])
+    sn.write_stats(root, {"fontanel": dict(STATS)})
+    stats = _file(root)["fontanel"]["stats"]
+    assert stats["imported_at"]
+    assert stats["checksum"] == sn.stats_checksum(stats)
+    sn.clear_stats(root, "fontanel")
+    assert _file(root) == {"fontanel": {"origin": {"text": "Text.", "sources": ["Src"]}}}
+
+
+def test_clear_stats_and_remove_need_an_entry(tmp_path):
+    root = _workspace(tmp_path)
+    with pytest.raises(ValueError, match="No surname entry"):
+        sn.clear_stats(root, "fontanel")
+    with pytest.raises(ValueError, match="No surname entry"):
+        sn.remove_entry(root, "fontanel")
+
+
+def test_remove_drops_an_orphan_entry(tmp_path):
+    root = _workspace(tmp_path)
+    write_json_atomic(os.path.join(root, "data", "surnames.json"), {"gone": {"names": ["GONE"]}})
+    sn.remove_entry(root, "gone")
+    assert _file(root) == {}
+
+
+def test_show_lists_every_lineage(tmp_path):
+    root = _workspace(tmp_path)
+    sn.write_stats(root, {"fontanel": dict(STATS)})
+    rows = sn.show(root)
+    assert rows == [
+        {"line": "fontanel", "names": ["FONTANEL", "FONTANELLE"], "provider": "fr-insee", "total": 40, "origin": False},
+        {"line": "brunet", "names": ["BRUNET"], "provider": None, "total": None, "origin": False},
+    ]
+    assert sn.show(root, "fontanel")["stats"]["total"] == 40
+
+
+# ---- sync and audit ----
+
+def test_sync_fills_the_surnames_table(tmp_path):
+    root = _workspace(tmp_path)
+    sn.set_origin(root, "fontanel", "Text.", ["Src"])
+    con = sqlite3.connect(default_db_path(root))
+    rows = con.execute("SELECT line_slug, data_json, source_file FROM surnames").fetchall()
+    con.close()
+    assert [(s, json.loads(d), f) for s, d, f in rows] == [
+        ("fontanel", {"origin": {"text": "Text.", "sources": ["Src"]}}, "data/surnames.json")]
+
+
+def _audit_codes(root, section):
+    sync_db(root)
+    con = connect_db(default_db_path(root))
+    try:
+        return {f["code"] for f in run_audit(con, root, sections=[section])["findings"]}
+    finally:
+        con.close()
+
+
+def test_audit_reports_unknown_lineage_and_hand_edited_stats(tmp_path):
+    root = _workspace(tmp_path)
+    sn.write_stats(root, {"fontanel": dict(STATS)})
+    assert "surname_stats_edited" not in _audit_codes(root, "references")
+    data = _file(root)
+    data["fontanel"]["stats"]["total"] = 41
+    data["gone"] = {"names": ["GONE"]}
+    write_json_atomic(os.path.join(root, "data", "surnames.json"), data)
+    assert "surname_stats_edited" in _audit_codes(root, "references")
+    assert "surname_unknown_lineage" in _audit_codes(root, "content")
+
+
+# ---- CLI ----
+
+def _cli(root, *args):
+    return cli(["--root", root, "surname", *args])
+
+
+def test_cli_commands(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    assert _cli(root, "names", "fontanel", "Fontanel", "--dry-run") == 0
+    assert not os.path.exists(os.path.join(root, "data", "surnames.json"))
+    assert _cli(root, "names", "fontanel", "Fontanel") == 0
+    assert _cli(root, "origin", "fontanel", "--text", "T.", "--source", "S1", "--source", "S2") == 0
+    assert _file(root)["fontanel"] == {"names": ["FONTANEL"], "origin": {"text": "T.", "sources": ["S1", "S2"]}}
+    assert _cli(root, "origin", "fontanel", "--clear") == 0
+    assert _cli(root, "names", "fontanel", "--clear") == 0
+    assert _file(root) == {}
+    sn.write_stats(root, {"fontanel": dict(STATS)})
+    assert _cli(root, "clear-stats", "fontanel", "--dry-run") == 0
+    assert "stats" in _file(root)["fontanel"]
+    assert _cli(root, "clear-stats", "fontanel") == 0
+    assert _file(root) == {}
+    sn.set_names(root, "fontanel", ["X"])
+    assert _cli(root, "remove", "fontanel") == 0
+    assert _file(root) == {}
+    capsys.readouterr()
+    assert _cli(root, "show") == 0
+    assert '"line": "brunet"' in capsys.readouterr().out
+    assert _cli(root, "remove", "fontanel") == 2
+    assert "No surname entry" in capsys.readouterr().err
+
+
+def test_cli_origin_without_text_or_clear_fails(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    assert _cli(root, "origin", "fontanel") == 2
+    assert "--text" in capsys.readouterr().err
+
+
+def test_cli_help_lists_the_commands(capsys):
+    with pytest.raises(SystemExit):
+        cli(["surname", "--help"])
+    out = capsys.readouterr().out
+    for command in ("show", "names", "origin", "import", "clear-stats", "remove"):
+        assert command in out

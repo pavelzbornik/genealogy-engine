@@ -1479,6 +1479,29 @@ def check_baptism_birth_day(con) -> List[AuditFinding]:
     return findings
 
 
+def check_surnames(con, *, include_content: bool, include_references: bool) -> List[AuditFinding]:
+    """Surname entries: each belongs to a lineage, and imported figures were not edited by hand."""
+    from .surnames import stats_checksum
+
+    if not _table_exists(con, "surnames"):
+        return []
+    findings: List[AuditFinding] = []
+    slugs = {str(l.get("slug")) for l in (_project_json(con).get("lineages") or []) if l.get("slug")}
+    for slug, data_json in con.execute("SELECT line_slug, data_json FROM surnames ORDER BY line_slug"):
+        if include_content and slug not in slugs:
+            findings.append(AuditFinding(
+                "content", "warning", "surname_unknown_lineage",
+                f"data/surnames.json has an entry for {slug}, which is not a lineage; "
+                f"remove it with `surname remove {slug}`", [slug]))
+        stats = (json.loads(data_json or "{}") or {}).get("stats")
+        if include_references and isinstance(stats, dict) and stats.get("checksum") != stats_checksum(stats):
+            findings.append(AuditFinding(
+                "references", "error", "surname_stats_edited",
+                f"The figures for {slug} in data/surnames.json no longer match their import; "
+                f"run `surname import` again or `surname clear-stats {slug}`", [slug]))
+    return findings
+
+
 def run_audit(
     con,
     root: Any,
@@ -1525,6 +1548,9 @@ def run_audit(
         )
     if "content" in selected:
         findings.extend(check_incomplete_names(con, main_only=main_only))
+    if "content" in selected or "references" in selected:
+        findings.extend(check_surnames(con, include_content="content" in selected,
+                                       include_references="references" in selected))
     if "links" in selected:
         findings.extend(check_links(con, root))
     if "consistency" in selected:
