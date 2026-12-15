@@ -245,7 +245,7 @@ def test_item_patch_and_unused_removal(workspace):
     item = run(workspace, "item", "show", "A")
     assert item["title"] == "New" and "public_title" not in item
     assert item["extra"] == {"side_cards": ["Old"], "public_remaining": "Find"}
-    for bad in ({"title": None}, {"status": "closed"}, {"id": "B"}, {"person_ids": ["missing"]},
+    for bad in ({"extra": None}, {"title": None}, {"status": "closed"}, {"id": "B"}, {"person_ids": ["missing"]},
                 {"extra": {"sources": [{"id": "missing"}]}}, {"extra": {"unknown": 1}},
                 {"public_title": "a@example.org"}, {"title": "a@example.org"}, {"public": "false"}):
         run(workspace, "item", "update", "A", entry(workspace, "bad", bad), ok=False)
@@ -309,3 +309,14 @@ def test_research_patch_guards(workspace):
     write_json_atomic(path, {"A": {"id": "B", "title": "Incorrect"}})
     assert "matching IDs" in run(workspace, "item", "remove", "A", ok=False)
     assert read_json(path)["A"]["id"] == "B"
+
+
+def test_migrated_private_notes_do_not_block_other_writes(workspace):
+    add_question(workspace)
+    path = os.path.join(workspace.research_dir(), "items.json")
+    write_json_atomic(path, dict(read_json(path), old={"id": "old", "public": True, "title": "Index",
+                                                     "next_step": "Pay 100 Kč", "reason": "Call 123456789"}))
+    run(workspace, "event", entry(workspace, "event", {"kind": "zalozeni", "item_ids": ["A"]}))
+    run(workspace, "source", "set", "X", '{"name":"Town Hall"}')
+    error = run(workspace, "source", "set", "X", '{"contacts":["Index"]}', ok=False)
+    assert "old" in error and "title" in error and "Index" not in error
