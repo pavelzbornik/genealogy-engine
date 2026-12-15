@@ -195,6 +195,39 @@ def test_address_patterns_scan_the_original_text_only_for_tuned_adapters():
     assert address_mention("", ont, orig="habitant au hameau de Ruche") == "hameau de Ruche"
 
 
+@pytest.mark.parametrize("text", [
+    "Petice č. 412345 u federálního soudu, naturalizace Jana Exempla",
+    "Osvědčení č. 4521 vydáno 1941",
+    "Zertifikat Nr. 88 ausgestellt",
+    "certificate No. 5512 issued at the port",
+    "Rok podle záhlaví na snímek č. 123",
+    "frame No. 45 of the film",
+    "image Nr. 12, scan č. 7",
+    "Zapsáno 10/IV 22 dle úmrtního listu",
+    "Zapsáno 10. dubna 1922 podle úmrtního listu",
+    "Rok podle záhlaví „Anno 1739“ na snímku 85",
+    "zapsáno dne Nr. 10/IV 1922",
+])
+def test_address_mention_skips_numbers_that_are_not_houses(text):
+    from engine.core.extraction import address_mention
+    from engine.core.ontology import load_ontology
+    assert address_mention(text, load_ontology(("cz", "fr"))) is None
+
+
+@pytest.mark.parametrize("text, mention", [
+    ("Narozen v č. 12", "č. 12"),
+    ("Narozen v čp. 81", "čp. 81"),
+    ("living at No. 5 Main Street", "No. 5 Main Street"),
+    ("wohnhaft Nr. 7", "Nr. 7"),
+    ("geboren im Haus 3", "Haus 3"),
+    ("Zemřel v čp. 47/8", "čp. 47/8"),
+])
+def test_address_mention_still_finds_house_numbers(text, mention):
+    from engine.core.extraction import address_mention
+    from engine.core.ontology import load_ontology
+    assert address_mention(text, load_ontology(("cz", "fr"))) == mention
+
+
 def test_record_apply_warns_when_the_text_names_a_registered_address_left_unlinked(tmp_path):
     root = _workspace(tmp_path)
     upsert_registry(root, "addresses", "addr_x_ruche", {"place_id": "pl_x", "kind": "hamlet", "label": "Ruche",

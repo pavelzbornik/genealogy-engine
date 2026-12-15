@@ -41,6 +41,10 @@
     "witness": ["\\bsvedek\\b", "\\bsvedci\\b", "\\bsvedkove\\b"],
     "officiant": ["\\bfarar", "\\bkaplan"]
   },
-  "address_patterns": ["čp\\.", "č\\.p\\.", "č\\.", "Nr\\.", "No\\s*\\d"],
+  "address_patterns": ["\\bčp\\.", "\\bč\\.p\\.", "\\bč\\.", "\\bNr\\.", "\\bNo\\.?\\s*(?=\\d)", "\\bHaus\\s+(?=\\d)"],
+  "address_mention_skip": {
+    "before": ["\\b(?:petic\\w*|petition|žádost\\w*|application|osvědčen\\w*|certifik\\w*|certificate|zertifikat\\w*|sním\\w*|frame|image|scan\\w*)\\s*"],
+    "after": ["\\s*\\d{1,2}\\s*/\\s*[IVX]+\\b"]
+  },
   "jurisdiction_kinds": ["parish", "civil_registry", "cadastre", "estate"]
 }
