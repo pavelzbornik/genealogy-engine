@@ -61,6 +61,8 @@ OTHER = {
         'fs-local',
         'sql',
         'consistency export',
+        'fr coverage|sources|explain|emigration|property|succession',
+        'fr insee status|search|match',
         'report person|volume|place|line|missing|status|conflicts|missing-parents|uncertain|handoff|backlog',
     ),
     "Workspace setup, bulk conversion and maintenance use their own file or Git workflows": (
@@ -78,6 +80,7 @@ OTHER = {
         'backfill-ages',
         'skills list|sync|check',
     ),
+    "The private INSEE index lives outside canonical data and rebuilds from local files": ("fr insee import|clear",),
     "External services, downloads, caches and access leases depend on live state": (
         'deploy netlify',
         'brake',
