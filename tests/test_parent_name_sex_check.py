@@ -16,9 +16,15 @@ from engine.core.scaffold import init_workspace  # noqa: E402
 from engine.core.storage import CanonicalStore, write_json_atomic  # noqa: E402
 
 
-def _setup_family(tmp_path: Path, father_name: str, mother_name: str, exceptions=None, subdir: str = "fam"):
+def _setup_family(
+    tmp_path: Path, father_name: str, mother_name: str, exceptions=None, subdir: str = "fam",
+    locale: str = "cs", adapters=None,
+):
     ws = tmp_path / subdir
-    init_workspace(str(ws), project_id="fam", name="Fam", locale="cs", root_name="Petr Novák", root_sex="M")
+    init_workspace(
+        str(ws), project_id="fam", name="Fam", locale=locale, root_name="Petr Novák", root_sex="M",
+        adapters=adapters,
+    )
     store = CanonicalStore(str(ws))
     persons_path = Path(store.data_dir) / "persons" / "p_test.json"
     persons = {
@@ -81,3 +87,38 @@ def test_swapped_parent_finding_is_suppressible_via_exceptions(tmp_path: Path):
     report = run_reasoner(ws)
     hits = [f for f in report["soft"] if f["rule_id"] == "parent_name_sex_mismatch"]
     assert hits == []
+
+
+def _name_sex_hits(report):
+    return [f for f in report["soft"] if f["rule_id"] in ("parent_name_sex_mismatch", "role_sex_mismatch")]
+
+
+def test_french_jean_is_a_male_name(tmp_path: Path):
+    for i, father in enumerate(("Jean", "Jean Pierre", "Jean-Baptiste")):
+        ws = _setup_family(tmp_path, father_name=father, mother_name="Marie", subdir=f"fr{i}",
+                           locale="fr", adapters=["fr"])
+        assert _name_sex_hits(run_reasoner(ws)) == [], father
+    # A mother named Jean is the swapped case in a French project.
+    ws = _setup_family(tmp_path, father_name="Pierre", mother_name="Jean", subdir="fr_swap",
+                       locale="fr", adapters=["fr"])
+    hits = [f for f in run_reasoner(ws)["soft"] if f["rule_id"] == "parent_name_sex_mismatch"]
+    assert [f["entity_ids"][0] for f in hits] == ["p_mother"]
+
+
+def test_jean_is_a_female_name_in_an_english_tree(tmp_path: Path):
+    # The tree's language decides: English and Scottish Jean is mostly a woman's name.
+    ws = _setup_family(tmp_path, father_name="Paul", mother_name="Jean", subdir="en_ok",
+                       locale="en", adapters=["global"])
+    assert _name_sex_hits(run_reasoner(ws)) == []
+    ws = _setup_family(tmp_path, father_name="Jean", mother_name="Mary", subdir="en_swap",
+                       locale="en", adapters=["global"])
+    hits = [f for f in run_reasoner(ws)["soft"] if f["rule_id"] == "parent_name_sex_mismatch"]
+    assert [f["entity_ids"][0] for f in hits] == ["p_father"]
+
+
+def test_name_of_a_language_the_tree_does_not_use_gets_no_guess(tmp_path: Path):
+    # A Czech tree without the Italian adapter does not use the Italian list (Dante: male), and the
+    # Czech suffix rule ("-te" reads as female) does not judge a name another language lists.
+    ws = _setup_family(tmp_path, father_name="Dante", mother_name="Marie", subdir="cs_it",
+                       adapters=["cz"])
+    assert _name_sex_hits(run_reasoner(ws)) == []
