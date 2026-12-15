@@ -256,6 +256,12 @@ A workspace made by `init` uses `work/`, `sources/`, `crops/`, `documents/` and 
 
 When both sides changed the same key, row or entry differently, the driver prints the keys involved, leaves conflict markers in the file, and Git stops the merge or rebase. It never picks a side on its own.
 
+## French research from the CLI
+
+Run `genealogy-engine fr coverage Goncelin --kind census` to check the Isère inventory or `genealogy-engine fr sources --holder municipal` to find local collections. The directory covers selected French archives. It distinguishes scanned images from name indexes.
+
+The [French guide](engine/skills/archives-fr/SKILL.md) shows how to follow succession, property and emigration records, expand citation shorthand and compare heirs. To search official death files locally, run `genealogy-engine fr insee import work/deces-2001.txt` with a downloaded INSEE file. Then run `genealogy-engine sync` and `genealogy-engine fr insee match --tree`. Results are private research leads. Neither comparison edits the tree.
+
 ## Archive research skills
 
 Each country guide links to archive websites and explains how to locate a register, verify an index entry, and cite the source in a family workspace.

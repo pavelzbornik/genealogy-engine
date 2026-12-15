@@ -161,3 +161,24 @@ def test_matching_names_and_places(tmp_path, capsys, tree):
     cli(tmp_path, capsys, "insee", "import", str(f))
     result = cli(tmp_path, capsys, "insee", "match", "--tree")
     assert [r["act"] for r in result[0]["candidates"]] == ["000124"]
+
+
+def test_cli(tmp_path, capsys):
+    assert "precedes" in cli(tmp_path, capsys, "sources", "--from", "1910", "--to", "1900", error=True)
+    assert "import" in cli(tmp_path, capsys, "insee", "search", "Vallombre", error=True)
+    assert "owner" in cli(tmp_path, capsys, "property", "--place", "Valfictif", error=True)
+    guide = (Path(__file__).resolve().parents[1] / "engine/skills/archives-fr/SKILL.md").read_text(encoding="utf8")
+    for command in ("coverage", "sources", "explain", "property", "emigration", "succession", "insee match"):
+        assert "fr " + command in guide
+
+
+def test_overlap_and_rebuild(tmp_path, capsys):
+    f = tmp_path / "deces-2001.txt"
+    g = tmp_path / "deces-2001-06.txt"
+    f.write_text(death())
+    g.write_text(death()+death("001234"))
+    (tmp_path / "pracovni").mkdir()
+    result = cli(tmp_path, capsys, "insee", "import", str(f), str(g))
+    assert result["count"] == 2 and len(result["files"]) == 2
+    assert (tmp_path / "pracovni/insee.sqlite").is_file()
+    assert cli(tmp_path, capsys, "insee", "import", str(f), "--replace")["count"] == 1

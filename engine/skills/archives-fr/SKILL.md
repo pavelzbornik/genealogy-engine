@@ -13,6 +13,48 @@ Identify the *commune*, its department, and the event year. Search the relevant 
 
 Open the relevant annual or ten-year index when available, then use its date or act number to read the full register entry. Cite the archive, commune, register reference, act number or page, and stable link. If the event is too recent for the online collection, check the holder's access and copy request instructions.
 
+## Offline finding aids and candidate comparisons
+
+These commands print JSON. Read the original record before accepting any lead. Use historical commune names. Supply a department code to narrow a common name. A departmental directory entry alone gives no guarantee of local holdings.
+
+```bash
+genealogy-engine fr coverage Goncelin --kind census --from 1836 --to 1921
+genealogy-engine fr sources --dept 38 --holder society --indexed yes
+genealogy-engine fr sources --place Paris --kind succession --images yes
+genealogy-engine fr explain "AD38 BMS ° x † RP"
+genealogy-engine fr succession --place Paris --from 1860 --to 1875 --surname Vallombre
+genealogy-engine fr property --place Grenoble --dept 38 --owner Vallombre --parcel F12
+genealogy-engine fr emigration --surname Vallombre --variant Valombre --port "Le Havre" --destination USA
+```
+
+The [AD38 inventory](https://archives.isere.fr/sites/isere-archives-fr/files/inline-files/Num_recensements_pop_internet_0.pdf) dated 31 January 2017 lists online returns by commune. Compare [departmental gaps and reading room instructions](https://archives.isere.fr/page/recensements-de-population). A missing prefecture copy can coexist with an online municipal copy. The separate prefecture list flags documented losses, including the named canton seats for the 1901 gap. Check other communes against the historical arrondissement. Review anomalous dates and unexpanded ranges in the PDF. An unlisted year remains unknown. The year grid follows the engine's national schedule through 1946.
+
+The directory starts with Isère, Paris, Savoie and Le Havre. Image access and name indexing have separate yes, no and unknown values. Search terms and links help locate the original. Check each portal's access rules. Confirm that a passenger list covers the right direction of travel.
+
+After `genealogy-engine sync`, add `--person PERSON_ID --transcription work/estate.json` to the succession command to compare against accepted parents, children and partners. Use this file structure.
+
+```json
+{"reference":"Q 12, page 7","property":["F12"],"heirs":[{"name":"Léane Vallombre","relationship":"child","residence":"Valfictif"}]}
+```
+
+Use child, parent or spouse for relationship checks. Other roles give name comparisons only. The report retains property and residence as evidence. Verify possible new relatives against the whole tree and original act. Omitted relatives may still be alive.
+
+### Local INSEE death files
+
+Download the official [fixed-width text files](https://www.data.gouv.fr/fr/datasets/fichier-des-personnes-decedees/). Keep these and reports private in the workspace scratch directory. Import several files together to avoid copying the cache repeatedly.
+
+```bash
+genealogy-engine fr insee import work/deces-2001.txt
+genealogy-engine fr insee status
+genealogy-engine fr insee search Vallombre --birth 1930
+genealogy-engine sync
+genealogy-engine fr insee match --tree
+```
+
+The registration period comes from the filename or an explicit `--period`. Search later files for delayed registrations. Zero components mean unknown dates. The same record can occur in overlapping files. The index retains the first source line. A malformed record stops the import and reports the line number. To correct the index, import the complete replacement set with `--replace`. To delete just the cache, run `genealogy-engine fr insee clear --confirm`.
+
+Matching reads the last synced projection. It uses surname or maiden surname, leading given names and birth year when known. It skips accepted deaths, births before 1840 and people without both a birth year and any given name. Check all candidates against the act, including strong matches. Foreign birth codes can identify an entire country. Keep INSEE data out of public exports. Anyone redistributing data must apply the official opposition file linked on the dataset page. For single lookups, the matchID instructions still apply.
+
 ## 1. Civil Registry & Historical Rules (`engine/adapters/fr/ontology.json`)
 - **Civil registry (*état civil*)** begins **20 September 1792** (*actes de naissance, mariage, décès* kept by *commune*, deposited at *Archives départementales* after 100 years / *mairies* for recent decades). Before Sept 1792, use parish registers (*registres paroissiaux BMS*).
 - **French Republican Calendar (22 Sept 1792 – 31 Dec 1805 / An I–XIV):**
