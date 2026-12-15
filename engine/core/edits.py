@@ -14,8 +14,10 @@ from .ontology import load_ontology
 from .writer import (
     _normalize_date_field,
     _normalize_person_names,
+    _normalize_transcription,
     _principal_birth_years,
     person_slug,
+    record_event_errors,
     slug_error,
     validate_cadastral_metadata,
 )
@@ -61,6 +63,117 @@ def upsert_registry(root, kind, entity_id, fields, db_path=None):
         write_json_atomic(path, data)
         result = _sync_result(root, db_path)
     return dict({"id": entity_id}, **result)
+
+
+def _find_record(store, record_id):
+    matches = []
+    for path in sorted(glob.glob(os.path.join(store.data_dir, "records", "*.json"))):
+        records = read_json(path, {})
+        if record_id in records:
+            matches.append((path, records))
+    if not matches:
+        raise ValueError("Unknown record: " + record_id)
+    if len(matches) > 1:
+        raise ValueError(f"Ambiguous record {record_id}: " + ", ".join(os.path.basename(p) for p, _ in matches))
+    path, records = matches[0]
+    if records[record_id].get("id", record_id) != record_id:
+        raise ValueError(f"Record ID does not match key: {record_id}")
+    return path, records
+
+
+def show_record(root, record_id):
+    with workspace_lock(root):
+        _, records = _find_record(CanonicalStore(root), record_id)
+        return records[record_id]
+
+
+def _patch_transcription(current, patch):
+    if isinstance(patch, str):
+        patch = {"orig": patch}
+    if not isinstance(patch, dict) or not patch or set(patch) - {"orig", "translation", "orig_lang"}:
+        raise ValueError("Expected transcription text or an object with orig, translation or orig_lang")
+    result = _normalize_transcription(current) or {}
+    for key, value in patch.items():
+        if value is None:
+            result.pop(key, None)
+        elif isinstance(value, str):
+            result[key] = value
+        else:
+            raise ValueError(f"Expected text or null for transcription.{key}")
+    return result
+
+
+def update_record(root, record_id, patch, dry_run=False, db_path=None):
+    """Patch one record under the workspace lock. Keep all graph shards untouched."""
+    fields = {"title", "summary", "url", "scan", "kind", "date", "transcription", "volume_id"}
+    if not isinstance(patch, dict) or not patch or set(patch) - fields:
+        raise ValueError("Expected a non-empty record patch with only: " + ", ".join(sorted(fields)))
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path, records = _find_record(store, record_id)
+        old = records[record_id]
+        rec = dict(old)
+        ont = load_ontology(store.load_project().get("adapters") or ("cz", "fr"))
+        for key, value in patch.items():
+            if value is None and key not in ("kind", "volume_id"):
+                rec.pop(key, None)
+            elif key == "transcription":
+                updated = _patch_transcription(old.get(key), value)
+                if not updated:
+                    rec.pop(key, None)
+                elif updated != _normalize_transcription(old.get(key)):
+                    rec[key] = updated
+            elif not isinstance(value, str):
+                raise ValueError(f"Expected text for {key}")
+            elif key == "date":
+                date = _normalize_date_field(value)
+                if date.get("year") is None:
+                    raise ValueError("Invalid record date")
+                datetime.date(date["year"], date["month"] if date.get("month") is not None else 1,
+                              date["day"] if date.get("day") is not None else 1)
+                rec[key] = date
+            elif key == "kind" and value not in ont.record_kinds:
+                raise ValueError("Unknown record kind")
+            else:
+                rec[key] = value
+
+        volumes = read_json(store.volumes_path(), {})
+        volume = rec.get("volume_id")
+        if "volume_id" in patch and volume not in volumes:
+            raise ValueError(f"Unknown volume for record {record_id}")
+        events = []
+        record_file = os.path.relpath(path, root).replace(os.sep, "/")
+        blockers = [record_file]
+        for rel, source, kind in store.iter_canonical_files():
+            if kind == "events":
+                for eid, event in read_json(source, {}).items():
+                    if any(_cites(e, record_id) for e in event.get("evidence") or []):
+                        events.append(event)
+                        blockers.append(f"{eid} ({rel})")
+        if volume != old.get("volume_id"):
+            raise ValueError(f"Cannot move record {record_id} to {volume}. Shards to relocate: " + ", ".join(blockers))
+
+        family = volumes.get(volume, {}).get("portal") == "family"
+        places = read_json(store.places_path(), {})
+
+        def findings(record):
+            errors = record_event_errors({"record": dict(record, id=record_id), "events": events}, ont, places, family)
+            # A date correction changes the message even for an existing secondary citation conflict.
+            return {(e["code"], e.get("event_id", e["message"])) for e in errors}
+
+        errors = findings(rec) - findings(old)
+        if errors:
+            raise ValueError(f"Record {record_id}: " + ", ".join(sorted({code for code, _ in errors})))
+        changed = sorted(k for k in patch if (k in old) != (k in rec) or old.get(k) != rec.get(k))
+        if "transcription" in changed and rec.pop("extraction_verified", None):
+            changed.append("extraction_verified")
+        result = {"id": record_id, "file": record_file, "changed": changed, "dry_run": dry_run}
+        records[record_id] = rec
+        check_changes(root, {path: records}, db_path=db_path)
+        if changed and not dry_run:
+            write_json_atomic(path, records)
+            result.update(_sync_result(root, db_path, reasoner=True))
+        return result
 
 
 def set_boxes(root, record_id, boxes, note="", db_path=None):

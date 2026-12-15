@@ -15,10 +15,10 @@ Canonical data lives in sharded JSON/JSONL under `data/` and `project.json`; SQL
 - End a round: `check --main-only`, `audit --no-sync --section links --section content --section extraction`, `coverage --diff ...`, update `data/news.md` (`data/novinky.md`) if primary records were added, `ideas`, and `research event` (`kind: "dalsi_krok"`) for unfinished threads.
 
 ## 2. Querying & Canonical Mutations
-- Query via `engine report person|volume|backlog|handoff|missing|uncertain`, `engine search`, `engine ontology describe <kind>`, read-only `engine sql`; never grep shards. `birth_place_derived`/`death_place_derived` = 1 (`person_computed`): place from a secondary event; verify before citing.
-- Never hand-edit `data/{persons,events,records,relationships}/`. Use `record apply` (after `record coverage`), `batch`, `person correct-event|add-evidence|remove-evidence|add-participant|set-role|remove-participant|merge-events|set-age|set-name|name-variant [--remove]|note|sex|living|merge|rename-id`, `relationship retarget|remove`, `registry upsert|remove`, `record media|boxes|reading|remove`, `log add`.
+- Use `engine report person|volume|backlog|handoff|missing|uncertain`, `engine search`, `engine ontology describe <kind>`, read-only `engine sql`; never grep shards. `birth_place_derived`/`death_place_derived` = 1 (`person_computed`): place from a secondary event; verify before citing.
+- Never hand-edit shards. Use `record apply` (after `record coverage`), `batch`, `person correct-event|add-evidence|remove-evidence|add-participant|set-role|remove-participant|merge-events|set-age|set-name|name-variant [--remove]|note|sex|living|merge|rename-id`, `relationship retarget|remove`, `registry upsert|remove`, `record show|media|boxes|reading|remove`, `log add`.
 - New given name or surname: set the primary name with `person set-name` (`--refresh-slug`/`--slug` if stale), not only a `name-variant`.
-- Run `record remove`/`registry remove` with `--dry-run` first; commit before removing.
+- Run `record update <id> patch.json`, `record remove` and `registry remove` with `--dry-run` first; commit before removing.
 
 ## 3. Epistemic & Extraction Standards
 - Confidence hierarchy: `doc` (read directly on a scan) > `prob` (strong inference) > `fam` (family testimony) > `mh` (unverified external tree).

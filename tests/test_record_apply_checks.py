@@ -498,3 +498,40 @@ def test_record_coverage_handles_string_transcription(tmp_path, capsys):
     bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
     assert main(["--root", root, "record", "coverage", str(bundle_path)]) == 0
     assert "rec_cov_str" in capsys.readouterr().out
+
+
+def test_reapply_protects_review_metadata(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _baptism("rec_1", {"id": "P1", "full_name": "Anne Bourne", "sex": "F"})
+    metadata = dict(reading_confidence="uncertain", reading_review="council", reading_note="Faint",
+                    read_by="AB", cause_of_death={"status": "blank"}, boxes=[[0, 0, 1, 1]],
+                    crop_status="ready", custom={"flag": False})
+    apply_record_bundle(root, dict(bundle, record={**bundle["record"], **metadata}))
+    bundle.pop("new_persons")
+    path = Path(CanonicalStore(root).record_shard_path("vol_x"))
+    before = path.read_bytes()
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, bundle)
+    assert all(field in str(exc.value) for field in metadata)
+    assert path.read_bytes() == before
+
+
+def test_reapply_refuses_duplicate_volume_or_partial_metadata(tmp_path):
+    root = _workspace(tmp_path)
+    upsert_registry(root, "volumes", "vol_y", {"title": "Y"})
+    bundle = _baptism("rec_1", {"id": "P1", "full_name": "Anne Bourne", "sex": "F"},
+                      custom={"flag": False, "source": "index"})
+    apply_record_bundle(root, bundle)
+    bundle.pop("new_persons")
+    with pytest.raises(ValidationError, match="vol_x.json"):
+        apply_record_bundle(root, dict(bundle, record=dict(bundle["record"], volume_id="vol_y")))
+    assert not Path(CanonicalStore(root).record_shard_path("vol_y")).exists()
+    with pytest.raises(ValidationError, match="custom.flag"):
+        apply_record_bundle(root, dict(bundle, record=dict(bundle["record"], custom={"source": "index"})))
+
+
+def test_reapply_accepts_omitted_default_date(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = {"record": {"id": "rec_1", "kind": "index", "volume_id": "vol_x"}}
+    apply_record_bundle(root, bundle)
+    assert apply_record_bundle(root, bundle)["record_id"] == "rec_1"

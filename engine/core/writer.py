@@ -33,8 +33,6 @@ from .storage import (
 )
 
 
-# Record fields a bundle may not silently erase when it re-applies an existing record.
-PROTECTED_RECORD_FIELDS = ("title", "summary", "transcription", "url", "scan")
 READING_CONFIDENCE_VALUES = ("clear", "uncertain", "illegible")
 READING_REVIEW_VALUES = ("none", "needs_review", "council", "reviewed")
 CAUSE_OF_DEATH_STATUSES = ("stated", "illegible", "blank", "no_column")
@@ -190,6 +188,17 @@ def _has_text(value: Any) -> bool:
     if isinstance(value, list):
         return any(_has_text(v) for v in value)
     return value is not None
+
+
+def _omitted_fields(stored, incoming, prefix=""):
+    """An explicit null clears a field. A supplied date replaces one whole parsed value."""
+    for key, value in stored.items():
+        name = prefix + key
+        if key not in incoming:
+            if _has_text(value):
+                yield name
+        elif name != "date" and isinstance(value, dict) and isinstance(incoming[key], dict):
+            yield from _omitted_fields(value, incoming[key], name + ".")
 
 
 # New ids end up in URLs and file names, so they stay plain ASCII.
@@ -410,6 +419,44 @@ def _detect_unresolved_address(bundle: Dict[str, Any], ont: Ontology, places: Di
     ]
 
 
+def record_event_errors(bundle, ont, places, family):
+    """Check record completeness and consistency with its linked events."""
+    rec = bundle["record"]
+    rec_id = rec["id"]
+    rec_kind = rec.get("kind", "other")
+    rec_ord = to_ordinal_date(_normalize_date_field(rec.get("date")))
+    errors = []
+    # Completeness: non-index records MUST have >= 1 structured event with >= 1 participant (family records may wait)
+    events = bundle.get("events") or []
+    if rec_kind != "index" and not events and not family:
+        errors.append({
+            "severity": "hard",
+            "code": "missing_events",
+            "message": f"Record '{rec_id}' (kind={rec_kind}) must declare at least one structured event in `events[]`.",
+        })
+
+    for msg in ([] if family and not events else _detect_unresolved_address(bundle, ont, places)):
+        errors.append({"severity": "hard", "code": "missing_address_id", "message": msg})
+
+    tol_days = int(ont.constraints.get("lifespan", {}).get("record_date_tolerance_days", 31))
+
+    for ev in events:
+        eid, ekind = ev.get("id"), ev.get("kind")
+        # Check event date vs record date on primary vital event
+        ev_date = _normalize_date_field(ev.get("date"))
+        ev_ord = to_ordinal_date(ev_date)
+        if not family and rec_ord and ev_ord and ekind in ("birth", "baptism", "marriage", "death", "burial"):
+            if abs((ev_ord - rec_ord).days) > tol_days and ev.get("status", "accepted") == "accepted":
+                if not ev.get("date_mismatch_note"):
+                    errors.append({
+                        "severity": "hard",
+                        "code": "record_date_mismatch", "event_id": eid,
+                        "message": f"Event '{eid}' date {ev_ord} differs from record '{rec_id}' date {rec_ord} by >{tol_days}d",
+                    })
+
+    return errors
+
+
 def validate_record_bundle(
     store: CanonicalStore,
     bundle: Dict[str, Any],
@@ -469,12 +516,22 @@ def validate_record_bundle(
     stored: Dict[str, Any] = {}
     shards = sorted(glob.glob(os.path.join(store.data_dir, "records", "*.json")))
     own = store.record_shard_path(vol_id) if vol_id else None
-    for path in ([own] if own in shards else []) + [p for p in shards if p != own]:
-        stored = (read_json(path, {}) or {}).get(rec_id) or {}
-        if stored:
-            break
-    # A field left out would be erased silently; an explicit null clears it on purpose.
-    dropped = [k for k in PROTECTED_RECORD_FIELDS if _has_text(stored.get(k)) and k not in rec]
+    for path in shards:
+        records = read_json(path, {}) or {}
+        if rec_id not in records:
+            continue
+        if path != own:
+            errors.append({"severity": "hard", "code": "record_shard_conflict",
+                           "message": f"Record {rec_id} already exists in {os.path.basename(path)}. "
+                                      "Applying to another volume would duplicate it."})
+        stored = records[rec_id]
+    # Apply supplies the default state and manages the verification mark itself.
+    incoming = dict(rec, extraction_verified=None)
+    if stored.get("extraction_state") == "complete":
+        incoming.setdefault("extraction_state", "complete")
+    if stored.get("date") == _normalize_date_field(None):
+        incoming.setdefault("date", stored["date"])
+    dropped = list(_omitted_fields(stored, incoming))
     if dropped:
         errors.append({"severity": "hard", "code": "record_fields_dropped",
                        "message": f"Record {rec_id} already exists and this bundle would erase its {', '.join(dropped)}. "
@@ -501,8 +558,6 @@ def validate_record_bundle(
     # A family record's date is when the family told us, and testimony needs no structured event to be kept.
     family = (volumes.get(vol_id) or {}).get("portal") == "family"
 
-    rec_date = _normalize_date_field(rec.get("date"))
-    rec_ord = to_ordinal_date(rec_date)
     rec_kind = rec.get("kind", "other")
 
     # Sync DB to know existing persons & validate graph in an isolated temp DB copy
@@ -596,20 +651,8 @@ def validate_record_bundle(
 
     known_persons = set(existing_persons.keys()) | set(new_persons.keys())
 
-    # Completeness: non-index records MUST have >= 1 structured event with >= 1 participant (family records may wait)
+    errors.extend(record_event_errors(bundle, ont, places, family))
     events = bundle.get("events") or []
-    if rec_kind != "index" and not events and not family:
-        errors.append({
-            "severity": "hard",
-            "code": "missing_events",
-            "message": f"Record '{rec_id}' (kind={rec_kind}) must declare at least one structured event in `events[]`.",
-        })
-
-    for msg in ([] if family and not events else _detect_unresolved_address(bundle, ont, places)):
-        errors.append({"severity": "hard", "code": "missing_address_id", "message": msg})
-
-    tol_days = int(ont.constraints.get("lifespan", {}).get("record_date_tolerance_days", 31))
-
     for ev in events:
         eid = ev.get("id")
         ekind = ev.get("kind")
@@ -706,18 +749,6 @@ def validate_record_bundle(
                 if est_err:
                     errors.append({"severity": "hard", "code": "invalid_estate",
                                    "message": f"Event '{eid}': {est_err}"})
-
-        # Check event date vs record date on primary vital event
-        ev_date = _normalize_date_field(ev.get("date"))
-        ev_ord = to_ordinal_date(ev_date)
-        if not family and rec_ord and ev_ord and ekind in ("birth", "baptism", "marriage", "death", "burial"):
-            if abs((ev_ord - rec_ord).days) > tol_days and ev.get("status", "accepted") == "accepted":
-                if not ev.get("date_mismatch_note"):
-                    errors.append({
-                        "severity": "hard",
-                        "code": "record_date_mismatch",
-                        "message": f"Event '{eid}' date {ev_ord} differs from record '{rec_id}' date {rec_ord} by >{tol_days}d",
-                    })
 
     # Validate relationships
     for rel in bundle.get("relationships") or []:

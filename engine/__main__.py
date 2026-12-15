@@ -19,7 +19,7 @@ from .core.edits import (accept_conflict, add_event_evidence, add_event_particip
                          remove_volume, retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
                          set_participant_age, set_participant_recorded, set_participant_role,
                          set_person_living, set_person_name, set_person_note, set_person_sex,
-                         set_unnamed_parent, unlink_person_record,
+                         set_unnamed_parent, show_record, unlink_person_record, update_record,
                          upsert_registry)
 from .core.consistency import export_records
 from .core.merge import merge_person, rename_person
@@ -155,6 +155,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help="Replace copies of the supplied event IDs in other shards with the complete bundle versions",
     )
+    p_show = rec_sub.add_parser("show", help="Print the canonical record as JSON, including private text")
+    p_show.add_argument("id", help="Canonical record ID")
+    p_update = rec_sub.add_parser("update", help="Patch a record without replacing its events")
+    p_update.add_argument("id", help="Canonical record ID")
+    p_update.add_argument("patch", help="JSON file or inline object with title, summary, url, scan, kind, date "
+                          "or transcription. Use null to clear optional fields.")
+    p_update.add_argument("--dry-run", action="store_true", help="Validate and list changes without writing")
+
     p_rec_rm = rec_sub.add_parser("remove", help="Remove a record; refuses while events, links or exceptions cite it")
     p_rec_rm.add_argument("id", help="Canonical record ID")
     p_rec_rm.add_argument("--cascade", action="store_true",
@@ -1242,6 +1250,18 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2) if args.as_json else format_eval(res))
+        return 0
+
+    if args.cmd == "record" and args.rec_cmd in ("show", "update"):
+        try:
+            if args.rec_cmd == "show":
+                res = show_record(root, args.id)
+            else:
+                res = update_record(root, args.id, _json_arg(args.patch), dry_run=args.dry_run, db_path=db_path)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "record" and args.rec_cmd == "remove":
