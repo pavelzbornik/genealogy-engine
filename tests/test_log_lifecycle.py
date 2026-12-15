@@ -123,11 +123,12 @@ def test_bad_patch_leaves_note_intact(tmp_path, patch):
     assert not writer.show_search_log(root, "note")["history"]
 
 
-def test_cannot_cancel_sync_audit(tmp_path):
+@pytest.mark.parametrize("audit_id", ["fs_sync_abc", "fs_profile_search_I3_0123456789abcdef01234567"])
+def test_cannot_cancel_sync_audit(tmp_path, audit_id):
     root, db = _seed_family(tmp_path)
-    writer.append_search_log(root, {"id": "fs_sync_abc", "text": "Sync complete"}, db)
+    writer.append_search_log(root, {"id": audit_id, "text": "Sync complete"}, db)
     with pytest.raises(ValueError, match="audit"):
-        writer.change_search_log(root, "fs_sync_abc", None, reason="Error", db_path=db)
+        writer.change_search_log(root, audit_id, None, reason="Error", db_path=db)
 
 
 def test_fix_legacy_entry_with_null_volume(tmp_path):
@@ -157,3 +158,22 @@ def test_inline_patch_and_cancel_negative_census(tmp_path):
                 assert ("I2" in census_searches(con)) != cancelled
             finally:
                 con.close()
+
+
+def test_unrelated_duplicate_does_not_block_sync(tmp_path):
+    root, db = _seed_family(tmp_path)
+    path = tmp_path / "data/log/legacy.jsonl"
+    append_jsonl(str(path), {"id": "old"})
+    append_jsonl(str(path), {"id": "old", "text": "later"})
+    sync_db(root, db)
+    with pytest.raises(ValueError, match="ambiguous"):
+        writer.show_search_log(root, "old")
+
+
+@pytest.mark.parametrize("change", [{}, {"revision": 1}, {"revision": 1, "kind": "log_fix"}])
+def test_malformed_log_revision(tmp_path, change):
+    root, db = _seed_family(tmp_path)
+    path = tmp_path / writer.append_search_log(root, {"id": "note"}, db)["file"]
+    append_jsonl(str(path), dict(change, id="change", log_target="note"))
+    with pytest.raises(ValueError, match="invalid log revision"):
+        sync_db(root, db)

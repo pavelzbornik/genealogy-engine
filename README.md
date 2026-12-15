@@ -138,9 +138,9 @@ engine log fix log_17 work/correction.json --reason "Index ends at page 8"
 engine log cancel log_19 --reason "Duplicate entry" --dry-run
 ```
 
-Pass the same JSON inline or in a file. Omitted fields stay, including fields inside `census`. Arrays such as `persons` and `coverage` replace the whole list. Use JSON null to clear an optional field. Check the preview and omit `--dry-run` to append the change to this month's log.
+Pass the same JSON inline or in a file. Omitted fields stay, including fields inside `census`. Arrays such as `persons` and `coverage` replace the whole list. Use JSON null to clear an optional field. The complete entry must pass validation. If a legacy reference is invalid, correct it in the same patch. Check the preview and omit `--dry-run` to append the change to this month's log.
 
-`log show` returns the original entry, its correction history and the current entry. After cancellation the current entry is null and the ID stays reserved. Reports, search and coverage use only current entries. Audit entries are read-only. Use `log add --same-attempt <id>` to group related searches for counting. Each entry keeps its own ID and outcome.
+`log show` returns the original entry, its correction history and the current entry. After cancellation the current entry is null and the ID stays reserved. Reports, search and coverage use only current entries. Audit entries and FamilySearch sync markers are read-only. Use `log add --same-attempt <id>` to group related searches for counting. Each entry keeps its own ID and outcome.
 
 ### Registry edits
 

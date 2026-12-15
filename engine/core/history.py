@@ -106,24 +106,32 @@ def apply_log_patch(entry, patch):
     return updated
 
 
-def log_history(root):
+def log_history(root, selected=None):
     """Fold revisions by sequence, independent of month order (including backdated and legacy entries)."""
     directory = os.path.join(root, 'data', 'log')
     entries = {}
     changes = defaultdict(list)
-    ids = set()
+    ids, duplicates = set(), set()
     for name in sorted(os.listdir(directory)) if os.path.isdir(directory) else ():
         if not name.endswith('.jsonl') or name.startswith('.tmp_'):
             continue
         for row in read_jsonl(os.path.join(directory, name)):
             lid = row['id']
             if lid in ids:
-                raise ValueError(f'ambiguous log ID: {lid}')
+                duplicates.add(lid)
             ids.add(lid)
             if 'log_target' in row:
+                if (not isinstance(row['log_target'], str) or type(row.get('revision')) is not int
+                        or row.get('kind') not in ('log_fix', 'log_cancel')
+                        or (row['kind'] == 'log_fix' and not isinstance(row.get('patch'), dict))):
+                    raise ValueError(f'invalid log revision: {lid}')
                 changes[row['log_target']].append(row)
             else:
                 entries[lid] = dict(id=lid, file='data/log/' + name, original=row, current=row, history=[])
+    # Preserve last-row wins for old imports, but never choose a correction target by file order.
+    for lid in duplicates:
+        if lid == selected or lid in changes:
+            raise ValueError(f'ambiguous log ID: {lid}')
     for target, revisions in changes.items():
         if target not in entries:
             raise ValueError(f'unknown log target: {target}')

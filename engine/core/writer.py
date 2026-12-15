@@ -1233,7 +1233,7 @@ def append_search_log(root: str, entry: Dict[str, Any], db_path: Optional[str] =
             _validate_search_log(con, row, entry.get('outcome'))
             if 'log_target' in row:
                 raise ValueError('log_target is reserved for log fix and cancel')
-            if row['id'] in log_history(root)[1]:
+            if row['id'] in log_history(root, row.get('same_attempt'))[1]:
                 raise ValueError('log ID already exists: ' + str(row['id']))
             if row.get('same_attempt'):
                 target = con.execute('SELECT id, same_attempt FROM search_log WHERE id=?',
@@ -1251,7 +1251,7 @@ def append_search_log(root: str, entry: Dict[str, Any], db_path: Optional[str] =
 
 
 def show_search_log(root, log_id):
-    entries, _ = log_history(root)
+    entries, _ = log_history(root, log_id)
     if log_id not in entries:
         raise ValueError(f"unknown log ID: {log_id}")
     return entries[log_id]
@@ -1305,7 +1305,8 @@ def change_search_log(root, log_id, patch, *, reason, dry_run=False, db_path=Non
         current = entry["current"]
         if current is None:
             raise ValueError(f"log {log_id} was already cancelled")
-        if current.get("kind") not in (None, "search", "note") or log_id.startswith("fs_sync_"):
+        if (current.get("kind") not in (None, "search", "note")
+                or log_id.startswith(("fs_sync_", "fs_profile_search_"))):
             raise ValueError(f"cannot change audit log {log_id}")
         today = datetime.date.today().isoformat()
         path = CanonicalStore(root).log_month_path(today[:7])
