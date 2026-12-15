@@ -271,21 +271,24 @@ def _exception_key(ex: Dict[str, Any]) -> Tuple[str, Tuple[str, ...]]:
 
 
 def address_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], addresses: Dict[str, Any],
-                     ont: Optional[Ontology] = None, exceptions: Iterable[Dict[str, Any]] = ()) -> List[str]:
-    """Warn when the text names a registered address of an event's place that no event links, unless an
-    `address_not_linked` exception names the record and the address."""
-    from .extraction import named_addresses
+                     ont: Optional[Ontology] = None, exceptions: Iterable[Dict[str, Any]] = (),
+                     places: Optional[Dict[str, Any]] = None) -> List[str]:
+    """Warn when the text names a registered address that no event links, unless an `address_not_linked`
+    exception names the record and the address. With `places`, a house counts for the place named next to it,
+    else for an event's place; without, only an event's place's addresses count."""
+    from .extraction import named_addresses, place_name_patterns
 
     events = bundle.get("events") or []
-    places = {e.get("place_id") for e in events if e.get("place_id")}
+    home = {e.get("place_id") for e in events if e.get("place_id")}
     linked = {e.get("address_id") for e in events if e.get("address_id")}
-    candidates = [(aid, a.get("label") or "", a.get("aliases") or []) for aid, a in addresses.items()
-                  if a.get("place_id") in places]
+    candidates = [(aid, a.get("label") or "", a.get("aliases") or [], a.get("place_id")) for aid, a in addresses.items()
+                  if places is not None or a.get("place_id") in home]
+    patterns = place_name_patterns(places) if places is not None else None
     dismissed = {_exception_key(ex) for ex in exceptions}
     return [f"Record {rec.get('id')} text names the registered address {aid} ('{name}'), but no event links it. "
             "Set its `address_id` on the event that took place there, or add an `address_not_linked` exception "
             "if the name means something else here."
-            for aid, name in named_addresses(_record_text(rec), candidates, linked, ont)
+            for aid, name in named_addresses(_record_text(rec), candidates, linked, ont, patterns, home)
             if ("address_not_linked", tuple(sorted((str(rec.get("id")), aid)))) not in dismissed]
 
 
@@ -1127,7 +1130,8 @@ def apply_record_bundle(
         warnings += coverage_warnings(bundle, rec, ont,
                                       lambda pid: read_json(store.person_shard_path(pid), {}).get(pid), all_exc)
         if (read_json(store.volumes_path(), {}).get(rec.get("volume_id")) or {}).get("portal") != "family":
-            warnings += address_warnings(bundle, rec, read_json(store.addresses_path(), {}), ont, all_exc)
+            warnings += address_warnings(bundle, rec, read_json(store.addresses_path(), {}), ont, all_exc,
+                                         read_json(store.places_path(), {}))
         warnings += [f"Replaced existing event {r['id']}{' in ' + r['file'] if r.get('file') else ''}; changed: {', '.join(r['changed'])}. Check that the bundle "
                     "kept what the stored event had (to change one event, use person correct-event or "
                     "person add-participant)." for r in replaced]

@@ -373,6 +373,38 @@ def test_extraction_audit_flags_address_mentions_left_unlinked():
     assert any("addr_ruche" in f.message for f in check_extraction(con) if f.code == "address_not_linked")
 
 
+def test_extraction_audit_links_houses_to_the_place_named_with_them():
+    from engine.core.audit import check_extraction
+    con = _memory_db()
+    con.execute("INSERT INTO _meta VALUES ('project_json', '{\"adapters\": [\"cz\"]}')")
+    con.execute("INSERT INTO volumes (id, portal, source_file) VALUES ('v', 'x', 't')")
+    con.execute("INSERT INTO places (id, name, source_file) VALUES ('pl_lhota', 'Lhota', 't'), "
+                "('pl_hlina', 'Velká Hlína', 't')")
+    con.execute("INSERT INTO addresses (id, place_id, kind, label, extra_json, source_file) VALUES "
+                "('addr_lhota_25', 'pl_lhota', 'house', 'čp. 25', '{}', 't'), "
+                "('addr_hlina_25', 'pl_hlina', 'house', 'čp. 25', '{}', 't')")
+    con.execute("INSERT INTO records (id, volume_id, kind, extraction_state, orig_text, source_file) "
+                "VALUES ('r1', 'v', 'baptism', 'complete', 'matka dcera chalupníka z Velké Hlíny čp. 25', 't')")
+    con.execute("INSERT INTO events (id, kind, place_id, address_unresolved, source_file) "
+                "VALUES ('e1', 'baptism', 'pl_lhota', 'nezapsáno', 't')")
+    con.execute("INSERT INTO event_evidence (event_id, record_id, source_file) VALUES ('e1', 'r1', 't')")
+    found = [f.entity_ids for f in check_extraction(con) if f.code == "address_not_linked"]
+    assert found == [["r1", "addr_hlina_25"]]
+
+
+def test_record_apply_address_warnings_use_the_place_named_with_the_house():
+    from engine.core.writer import address_warnings
+    addresses = {"addr_lhota_25": {"place_id": "pl_lhota", "label": "čp. 25"},
+                 "addr_hlina_25": {"place_id": "pl_hlina", "label": "čp. 25"}}
+    places = {"pl_lhota": {"name": "Lhota"}, "pl_hlina": {"name": "Velká Hlína"}}
+    bundle = {"events": [{"place_id": "pl_lhota"}]}
+    rec = {"id": "r1", "summary": "matka z Velké Hlíny čp. 25"}
+    warned = address_warnings(bundle, rec, addresses, places=places)
+    assert len(warned) == 1 and "addr_hlina_25" in warned[0]
+    # Without the place registry, only the event's place counts, as before.
+    assert "addr_lhota_25" in address_warnings(bundle, rec, addresses)[0]
+
+
 def test_named_addresses_match_whole_names_only():
     from engine.core.extraction import named_addresses
     addrs = [("a_villard", "le Villard", []), ("a_frette", "La Frette", []), ("a_mercier", "le Mercier", [])]
@@ -398,6 +430,44 @@ def test_named_addresses_prefer_the_longest_name_and_count_linked_addresses():
     assert named_addresses("Lhota čp. 81, Písek čp. 12", shared_plus, linked={"addr_lhota_81"}) == [
         ("addr_pisek_12", "čp. 12")
     ]
+
+
+def test_named_addresses_respect_number_boundaries():
+    from engine.core.extraction import named_addresses
+    addrs = [("a_1", "čp. 1", []), ("a_18", "čp. 18", [])]
+    assert named_addresses("Lhota čp. 18", addrs) == [("a_18", "čp. 18")]
+    assert named_addresses("Lhota čp. 1, kmotr z Lhoty", addrs) == [("a_1", "čp. 1")]
+    assert named_addresses("Lhota čp. 21", addrs) == []
+    # Without a registered čp. 18 to hide it, čp. 1 still must not match inside čp. 18 or 21.
+    assert named_addresses("Lhota čp. 18 a čp. 21", addrs[:1]) == []
+
+
+def test_named_addresses_use_the_place_named_next_to_the_number():
+    from engine.core.extraction import named_addresses, place_name_patterns
+    places = {"pl_lhota": {"name": "Lhota"}, "pl_hlina": {"name": "Velká Hlína"},
+              "pl_pisek": {"name": "Písek", "declension_re": "Pís(?:ek|ku|kem)"}}
+    addrs = [("a_lhota", "čp. 25", [], "pl_lhota"), ("a_hlina", "čp. 25", [], "pl_hlina"),
+             ("a_lhota_3", "čp. 3", [], "pl_lhota")]
+
+    def found(text, linked=()):
+        return named_addresses(text, addrs, linked, places=place_name_patterns(places), home={"pl_lhota"})
+
+    # A place written before the number, or after it with a preposition, picks that place's house.
+    assert found("dcera chalupníka z Velké Hlíny čp. 25") == [("a_hlina", "čp. 25")]
+    assert found("Velká Hlína čp. 25") == [("a_hlina", "čp. 25")]
+    assert found("chalupník čp. 25 ve Velké Hlíně") == [("a_hlina", "čp. 25")]
+    # A known place without that house matches nothing, not the event's own house.
+    assert found("z Písku čp. 25") == []
+    # No place named next to the number: the event's places, as before.
+    assert found("chalupník čp. 25") == [("a_lhota", "čp. 25")]
+    assert found("z Kocourkova čp. 25") == [("a_lhota", "čp. 25")]
+    assert found("Lhota čp. 25, matka z Velké Hlíny čp. 25", linked={"a_lhota"}) == [("a_hlina", "čp. 25")]
+    assert found("Lhota čp. 3, Písek čp. 3") == [("a_lhota_3", "čp. 3")]
+    # A qualified name written short, shared by two places: the event's own place wins.
+    places2 = {"pl_alb_v": {"name": "Albrechtice nad Vltavou"}, "pl_alb_b": {"name": "Albrechtice"}}
+    addrs2 = [("a_v18", "čp. 18", [], "pl_alb_v"), ("a_b18", "čp. 18", [], "pl_alb_b")]
+    assert named_addresses("dcera Josefa z Albrechtic čp. 18", addrs2, places=place_name_patterns(places2),
+                           home={"pl_alb_v"}) == [("a_v18", "čp. 18")]
 
 
 def test_named_addresses_skip_person_titles_and_departements():
