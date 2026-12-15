@@ -187,3 +187,59 @@ def test_media_hidden_git_change_and_log_failure(tmp_path, monkeypatch):
     monkeypatch.setattr("engine.core.edits.append_jsonl", fail)
     scan.write_bytes(b"original")
     assert main(cmd) == 2 and scan.read_bytes() == b"original"
+
+
+def test_exception_roundtrip(tmp_path, capsys):
+    root, _ = _seed(tmp_path)
+    path = CanonicalStore(root).exceptions_path()
+    entry = {"id": "exc_one", "rule_id": "age_not_extracted", "entity_ids": ["rec_1", "23"],
+             "record_id": "rec_1", "reason": "margin", "approved_at": "2020-03-01"}
+    conflict = {"id": "exc_two", "rule_id": "cross_record_name", "entity_ids": ["P1", "forms:abc"]}
+    write_json_atomic(path, {"exc_one": entry, "exc_two": conflict})
+    cmd = ["--root", root, "exception"]
+    assert main(cmd + ["list"]) == 0
+    assert {row["id"] for row in json.loads(capsys.readouterr().out)} == {"exc_one", "exc_two"}
+    assert main(cmd + ["show", "exc_one"]) == 0
+    assert json.loads(capsys.readouterr().out) == entry
+    before = _files(root)
+    update = cmd + ["update", "exc_one"]
+    for patch in ({"reason": ""}, {"record_id": "bad"}, {"entity_ids": ["P1"]},
+                  {"rule_id": "cross_record_name"}, {"id": "another"}, {"reason": None}):
+        assert main(update + [json.dumps(patch)]) == 2
+    assert main(cmd + ["update", "exc_two", '{"reason":"test"}']) == 2
+    assert main(cmd + ["remove", "exc_two", "--reason", "test"]) == 2
+    assert "accept-conflict" in capsys.readouterr().err
+    patch = '{"reason":"private correction","record_id":null}'
+    assert main(update + [patch, "--dry-run"]) == 0
+    assert "private correction" not in capsys.readouterr().out
+    assert _files(root) == before
+    assert main(update + [patch]) == 0
+    entry.pop("record_id")
+    assert read_json(path) == {"exc_one": dict(entry, reason="private correction"), "exc_two": conflict}
+    remove = cmd + ["remove", "exc_one", "--reason", "corrected"]
+    before = _files(root)
+    assert main(remove + ["--dry-run"]) == 0 and _files(root) == before
+    assert main(remove) == 0 and read_json(path) == {"exc_two": conflict}
+    write_json_atomic(path, [entry, entry])
+    before = _files(root)
+    assert main(remove) == 2 and _files(root) == before
+
+
+def test_exception_removal_rechecks_soft_rule(tmp_path):
+    from engine.core.calendars import parse_date
+
+    root, _ = _seed(tmp_path)
+    store = CanonicalStore(root)
+    path = next(p for p in Path(root, "data/events").glob("*/*.json") if "ev_rec_1" in read_json(p))
+    events = read_json(path)
+    events["ev_birth"] = dict(events["ev_rec_1"], id="ev_birth", kind="birth", date=parse_date("1772-03-03"))
+    write_json_atomic(str(path), events)
+    write_json_atomic(store.exceptions_path(), [{"id": "exc_birth", "rule_id": "baptism_before_birth",
+                                                 "entity_ids": ["P1", "ev_birth", "ev_rec_1"], "reason": "digits"}])
+    cmd = ["--root", root, "exception", "remove", "exc_birth", "--reason", "recheck"]
+    before = _files(root)
+    assert main(cmd) == 2 and _files(root) == before
+    assert main(cmd + ["--allow-soft"]) == 0 and read_json(store.exceptions_path()) == []
+    with sqlite3.connect(default_db_path(root)) as con:
+        assert con.execute("SELECT exception_id FROM reasoner_findings WHERE rule_id='baptism_before_birth'"
+                           ).fetchall() == [(None,)]

@@ -1882,6 +1882,85 @@ def remove_relationship(root, rel_id, reason, db_path=None, allow_soft=False, de
 CONFLICT_KINDS = ("name", "birth_surname", "birth_year", "origin")
 
 
+def _exception_index(stored):
+    """Keep the original list or mapping for writes, and reject ambiguous identities."""
+    index = {}
+    for key, entry in (stored.items() if isinstance(stored, dict) else enumerate(stored)):
+        eid = entry.get("id") if isinstance(entry, dict) else None
+        if not isinstance(eid, str) or not eid or eid in index or (isinstance(stored, dict) and key != eid):
+            raise ValueError(f"Missing, mismatched or ambiguous exception ID: {eid}")
+        index[eid] = key
+    return index
+
+
+def inspect_exception(root, exception_id=None):
+    with workspace_lock(root):
+        stored = read_json(CanonicalStore(root).exceptions_path(), [])
+        index = _exception_index(stored)
+        if exception_id is None:
+            return [stored[index[eid]] for eid in sorted(index)]
+        if exception_id not in index:
+            raise ValueError("Unknown exception: " + exception_id)
+        return stored[index[exception_id]]
+
+
+def edit_exception(root, exception_id, patch=None, remove=False, reason=None, dry_run=False,
+                   allow_soft=False, db_path=None):
+    """Correct an approval's explanation or citation without changing the finding it suppresses."""
+    from .place_merge import _log
+
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path = store.exceptions_path()
+        stored = read_json(path, [])
+        index = _exception_index(stored)
+        if exception_id not in index:
+            raise ValueError("Unknown exception: " + exception_id)
+        key = index[exception_id]
+        old = stored[key]
+        rule = old["rule_id"]
+        if rule.startswith("cross_record_"):
+            raise ValueError("Manage cross-record exceptions with person accept-conflict and its --remove flag")
+        updated = stored.copy()
+        result = {"id": exception_id, "rule_id": rule, "files": ["data/exceptions.json"], "dry_run": dry_run}
+        if remove:
+            if not (reason or "").strip():
+                raise ValueError("--reason is required to remove an exception")
+            del updated[key]
+            result["files"].append(f"data/log/{datetime.date.today().isoformat()[:7]}.jsonl")
+            result["removed"] = exception_id
+        else:
+            if not isinstance(patch, dict) or not patch or patch.keys() - {"reason", "record_id"}:
+                raise ValueError("Patch reason or record_id. Rule and entity IDs identify the finding and stay fixed")
+            entry = old.copy()
+            if "reason" in patch:
+                if not isinstance(patch["reason"], str) or not patch["reason"].strip():
+                    raise ValueError("Expected a non-empty reason")
+                entry["reason"] = patch["reason"].strip()
+            if "record_id" in patch:
+                record_id = patch["record_id"]
+                if record_id is None:
+                    entry.pop("record_id", None)
+                elif isinstance(record_id, str):
+                    _find_record(store, record_id)
+                    entry["record_id"] = record_id
+                else:
+                    raise ValueError("Expected a record ID or null")
+            updated[key] = entry
+            result["changed"] = sorted(k for k in patch if (k in old) != (k in entry) or old.get(k) != entry.get(k))
+        check_changes(root, {path: updated}, db_path=db_path, allow_soft=allow_soft)
+        if dry_run or updated == stored:
+            return result
+        write_json_atomic(path, updated)
+        if remove:
+            try:
+                result["log_id"] = _log(store, "removal", _removal_text("exception", exception_id, reason))
+            except BaseException:
+                write_json_atomic(path, stored)
+                raise
+        return dict(result, **_sync_result(root, db_path, reasoner=True))
+
+
 def accept_conflict(root, person_id, kind, reason=None, remove=False, db_path=None):
     """Accept a person's current cross-record conflict of `kind` (an exception per conflicting part), or with
     `remove` drop the accepted ones. The exception names the current reading groups, so a new group lapses it."""

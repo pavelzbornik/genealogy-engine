@@ -15,7 +15,7 @@ from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (REGISTRIES, clear_boxes, record_media, accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
                          correct_person_event, edit_graph_entry, import_recorded, inspect_registry, link_person_record, merge_events,
                          remove_event_evidence, remove_event_participant, remove_name_variant, remove_record,
-                         edit_relationship, remove_relationship, show_relationship,
+                         edit_relationship, remove_relationship, show_relationship, edit_exception, inspect_exception,
                          remove_registry, retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
                          set_participant_age, set_participant_occupation, update_event,
                          set_participant_recorded, set_participant_role,
@@ -423,6 +423,20 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_media.add_argument("id", help="Canonical record ID (files saved as sources/<id>.jpg and crops/<id>.jpg; zdroje/ and vyrezy/ in an unmigrated workspace)")
     p_media.add_argument("crop", nargs="?", default=None, help="Optional normalized crop x0,y0,x1,y1 in 0..1")
     p_media.add_argument("--contrast", "--kontrast", dest="contrast", action="store_true", help="Enhance contrast on faded scans")
+
+    exceptions = sub.add_parser("exception", help="Inspect and correct confirmed exceptions")
+    exception_sub = exceptions.add_subparsers(dest="exception_cmd", required=True)
+    exception_sub.add_parser("list", help="List all exceptions as JSON")
+    exception_sub.add_parser("show", help="Show one exception as JSON").add_argument("id")
+    for action in ("update", "remove"):
+        edit = exception_sub.add_parser(action, help=action.capitalize() + " a general exception")
+        edit.add_argument("id")
+        if action == "update":
+            edit.add_argument("patch", help="JSON file or object with reason or record_id")
+        else:
+            edit.add_argument("--reason", required=True)
+            edit.add_argument("--allow-soft", action="store_true", help="Allow a soft finding to reopen")
+        edit.add_argument("--dry-run", action="store_true")
 
     p_person = sub.add_parser("person", help="Inspect or edit an existing person")
     person_sub = p_person.add_subparsers(dest="person_cmd", required=True)
@@ -1519,6 +1533,21 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     raise ValueError("Expected an object with boxes")
                 res = set_boxes(root, args.id, data.get("boxes"), data.get("note", ""), db_path=db_path)
         except (ValueError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "exception":
+        try:
+            if args.exception_cmd in ("list", "show"):
+                res = inspect_exception(root, getattr(args, "id", None))
+            elif args.exception_cmd == "update":
+                res = edit_exception(root, args.id, _json_arg(args.patch), dry_run=args.dry_run, db_path=db_path)
+            else:
+                res = edit_exception(root, args.id, remove=True, reason=args.reason, dry_run=args.dry_run,
+                                     allow_soft=args.allow_soft, db_path=db_path)
+        except (ValueError, OSError, sqlite3.Error) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
