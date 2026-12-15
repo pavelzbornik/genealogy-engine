@@ -286,7 +286,9 @@ export interface Dictionary {
     nameFormsHeading: string;
     nameFormsNote: string;
     surnameHeading: string;
-    surnameCiteLead: string;
+    surnameOriginLabel: string;
+    surnameSources: [string, string];
+    surnameOnomasticNote: string;
     surnameMapTitleFr: string;
     surnameMapTitleCz: string;
     surnameMapAltFr: string;

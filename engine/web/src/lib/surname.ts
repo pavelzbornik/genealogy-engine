@@ -70,6 +70,28 @@ function titleCase(s: string): string {
   return s.toLocaleLowerCase('cs').replace(/(^|[\s-])(\p{L})/gu, (_m, sep, ch) => sep + ch.toLocaleUpperCase('cs'));
 }
 
+/** Render a citation; a bare URL in it becomes a short link named after its site. */
+export function sourceHtml(text: string): string {
+  // Existing Markdown links pass through; each bare URL becomes a placeholder, so its href never goes through
+  // the Markdown rules (parentheses, asterisks), and is put back as an escaped link after rendering.
+  const links: string[] = [];
+  const attr = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const md = text.replace(/\[[^\]]+\]\([^)]+\)|(https?:\/\/[^\s<>"\u0000]+)/g, (m, raw?: string) => {
+    if (!raw) return m;
+    let url = raw;
+    while (/[.,;:»]$/.test(url) || (url.endsWith(')') && !url.includes('('))) url = url.slice(0, -1);
+    let host: string;
+    try {
+      host = new URL(url).hostname.replace(/^www\./, '');
+    } catch {
+      return m;
+    }
+    links.push(`<a href="${attr(url)}" target="_blank" rel="noopener">${attr(host)} ↗</a>`);
+    return `\u0000${links.length - 1}\u0000${raw.slice(url.length)}`;
+  });
+  return renderInline(md).replace(/\u0000(\d+)\u0000/g, (_m, i) => links[Number(i)]);
+}
+
 export function surnameView(
   entry: any,
   line: { name: string; forms?: string[] },
@@ -80,7 +102,7 @@ export function surnameView(
   const origin = entry.origin?.text
     ? {
         html: renderInline(String(entry.origin.text)),
-        sources: (entry.origin.sources ?? []).map((s: string) => renderInline(String(s))),
+        sources: (entry.origin.sources ?? []).map((s: string) => sourceHtml(String(s))),
       }
     : null;
   const s = entry.stats;

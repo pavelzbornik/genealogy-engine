@@ -123,7 +123,7 @@ Mock approved, see "Intended UI".
 `engine/web/src/components/SurnameSection.astro`, placed in `pages/lineage/[slug].astro` after the "Name forms" block and before "How far we have got". It renders when `l.surname` is not null:
 
 - `h2` "The <name> surname" (`id="surname"`), in the page's `line-block` style.
-- When `origin` is set: the paragraph in the serif body size, then a small muted line: "Onomastic reading, not a family record. Sources: …".
+- When `origin` is set: a white card with the lineage section's accent rule on the left, a small "Origin of the name" label, the paragraph in the serif body size, then the sources under a hairline ("Source" or "Sources", one per line). A bare URL in a source becomes a short link named after its site (`example.org ↗`). A small muted note closes the card: "Onomastic reading, not a family record."
 - When `stats.total > 0`: a bordered paper panel with two columns (one below 720 px):
   - Left: an `h3` ("Where <name>s were born" / "Where <name>s lived in 2017"), the map, and the legend. Classes use the lineage colour mixed into the paper colour. `fr-insee`: 150+, 100–149, 50–99, 30–49, "fewer than 30". `cz-mvcr`: 25+, 10–24, 5–9, 1–4, "none".
   - Right: the total in serif ("742 births in France, 1891–2000" / "332 people in Czechia"). For Czech, a muted line with the count per name form. Then "Most often in:" and the top five regions with tabular numbers, and an `h3` "Births per decade" / "Living bearers by decade of birth" over a bar chart in the lineage colour, with value labels and every other decade labelled.
