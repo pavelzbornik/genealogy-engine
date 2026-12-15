@@ -267,6 +267,21 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_case_new.add_argument("id")
     p_case_new.add_argument("--subject", required=True)
     p_case_new.add_argument("--notes", default="")
+    case_sub.add_parser("show", help="Show the full case and all outcomes").add_argument("id")
+    for action, help_text in (
+        ("update", "Patch subject or notes"),
+        ("archive", "Pause the case queue"),
+        ("reopen", "Resume the case queue"),
+        ("remove", "Delete an empty case"),
+        ("remove-candidate", "Delete a candidate without records or tasks"),
+    ):
+        edit = case_sub.add_parser(action, help=help_text)
+        edit.add_argument("id")
+        if action == "remove-candidate":
+            edit.add_argument("candidate_id")
+        if action == "update":
+            edit.add_argument("patch", help="JSON object or file")
+        edit.add_argument("--dry-run", action="store_true")
     p_case_cand = case_sub.add_parser("candidate", help="Add or update a candidate couple")
     p_case_cand.add_argument("id")
     p_case_cand.add_argument("candidate_id")
@@ -1343,6 +1358,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = {"cases": cases_mod.list_cases(root)}
             elif args.case_cmd == "new":
                 res = cases_mod.create_case(root, args.id, subject=args.subject, notes=args.notes)
+            elif args.case_cmd == "show":
+                res = cases_mod.show_case(root, args.id)
+            elif args.case_cmd in ("update", "archive", "reopen", "remove"):
+                patch = _json_arg(args.patch) if args.case_cmd == "update" else None
+                res = cases_mod.change_case(root, args.id, args.case_cmd, patch, args.dry_run)
+            elif args.case_cmd == "remove-candidate":
+                res = cases_mod.remove_candidate(root, args.id, args.candidate_id, args.dry_run)
             elif args.case_cmd == "candidate":
                 res = cases_mod.add_candidate(
                     root, args.id, args.candidate_id, label=args.label, status=args.status, reason=args.reason

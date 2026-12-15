@@ -111,3 +111,50 @@ def test_case_cli_roundtrip(tmp_path: Path):
     assert len(st["next_tasks"]) == 1
     listed = run_cli("list")
     assert "case_01" in listed["cases"]
+
+
+def _cli(ws, capsys):
+    from engine.__main__ import main
+
+    def run(command, *args, error=None):
+        code = main(["--root", ws, "case", command, "pair", *args])
+        out, err = capsys.readouterr()
+        if error:
+            assert code == 2 and error in err, (code, out, err)
+        else:
+            assert code == 0, err
+            return json.loads(out)
+
+    return run
+
+
+def test_case_lifecycle(tmp_path, capsys):
+    ws = _ws(tmp_path)
+    run = _cli(ws, capsys)
+    run("new", "--subject", "Two couples", "--notes", "Check houses")
+    path = Path(ws, "data/research/cases/pair.json")
+    before = path.read_bytes()
+    run("update", '{"subject":" "}', error="subject")
+    run("update", '{"notes":null,"id":"other"}', error="id")
+    preview = run("remove", "--dry-run")
+    assert not preview["blockers"] and preview["file"].endswith("pair.json")
+    assert path.read_bytes() == before
+    run("update", '{"subject":"Same surname"}')
+    assert run("show")["notes"] == "Check houses"
+    run("update", '{"notes":null}')
+    assert "notes" not in run("show")
+    run("candidate", "east", "--label", "Mill")
+    run("candidate", "east", "--status", "excluded", "--reason", "Wrong house")
+    run("archive")
+    case = run("show")
+    assert case["archived"] and case["subject"] == "Same surname"
+    assert case["candidates"]["east"]["label"] == "Mill"
+    assert case["candidates"]["east"]["reason"] == "Wrong house"
+    assert "east" in str(run("remove", "--dry-run")["blockers"])
+    run("remove", error="east")
+    run("reopen")
+    assert not run("status")["archived"]
+    run("remove-candidate", "east", "--dry-run")
+    run("remove-candidate", "east")
+    run("remove")
+    assert not path.exists()
