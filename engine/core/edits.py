@@ -1329,8 +1329,8 @@ def remove_event_participant(root, event_id, person_id, reason, role=None, db_pa
         if not any(p.get("person_id") == person_id
                    for evp in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json"))
                    for e in read_json(evp, {}).values() for p in e.get("participants") or []):
-            warnings.append(f"{person_id} takes part in no other event; merge or remove the person if they were "
-                            "created by mistake")
+            warnings.append(f"{person_id} takes part in no other event. The correction log still refers to them. "
+                            "Use `person merge` if they are a duplicate.")
         return dict({"id": event_id, "removed": {"person_id": person_id, "role": removed.get("role")},
                      "warnings": warnings}, **done, **_sync_result(root, db_path, reasoner=not defer_reasoner))
 

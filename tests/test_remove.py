@@ -495,6 +495,10 @@ def test_event_show_and_supersede(tmp_path, capsys):
     assert _snapshot(store.root) == before
     result = _run(store, capsys, *args)
     assert _run(store, capsys, "event", "show", eid) == dict(event, status="superseded")
+    after = _snapshot(store.root)
+    assert main(["--root", store.root, *args]) == 2
+    assert "already superseded" in capsys.readouterr().err
+    assert _snapshot(store.root) == after
     assert any(row["id"] == result["log_id"] and "Better reading" in row["text"] for row in _log_rows(store))
     with connect_db(_db(store)) as con:
         assert con.execute("SELECT status FROM events WHERE id=?", (eid,)).fetchone()[0] == "superseded"
@@ -539,10 +543,14 @@ def test_event_remove_preserves_source(tmp_path, capsys):
     assert "exceptions.json" in capsys.readouterr().err
     assert _snapshot(store.root) == before
     write_json_atomic(store.exceptions_path(), read_json(store.exceptions_path())[:-1])
+    # P2 has no other event. Removing this one must leave both people intact.
+    event = _all_events(store)[eid]
+    event["participants"].append({"person_id": "P2", "role": "mother"})
+    store.upsert_sharded_dict(store.event_shard_path(event, {PARISH: "vol_parish"}), {eid: event})
     before = _snapshot(store.root)
     plan = _run(store, capsys, *args, "--dry-run")
     assert plan["id"] == eid and plan["record_ids"] == [PARISH, FAM]
-    assert plan["person_ids"] == ["P1"]
+    assert plan["person_ids"] == ["P1", "P2"]
     assert _snapshot(store.root) == before
     result = _run(store, capsys, *args)
     assert eid not in _all_events(store)

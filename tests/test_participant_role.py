@@ -274,8 +274,10 @@ def test_cli_and_batch(tmp_path, capsys):
     assert main(["--root", root, "person", "remove-participant", "ev_b", "P_ned"]) == 2
     assert "--reason" in capsys.readouterr().err
     assert main(["--root", root, "person", "remove-participant", "ev_b", "P_ned", "--reason", "stray"]) == 0
-    capsys.readouterr()
+    assert "person merge" in capsys.readouterr().err
     assert ("P_ned", "mentioned") not in _roles(root, "ev_b")
+    assert main(["--root", root, "person", "remove", "P_ned", "--reason", "stray"]) == 2
+    assert "data/log/" in capsys.readouterr().err
 
     root = _marriage_ws(tmp_path / "m")
     res = run_manifest(root, {"steps": [

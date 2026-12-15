@@ -93,13 +93,13 @@ Registers often give the birth and baptism days together (`Februarii 6. / 7.`, `
 
 Fix a participant attached with the wrong role with `person set-role <event_id> <person_id> <role> [--reason "..."]`. Age, occupation and `recorded` stay, and `--from-role` picks one participation when the person takes part twice. Remove a person who does not belong to an event with `person remove-participant <event_id> <person_id> --reason "..."`; the person stays, and `--role` picks one participation. Both check the role against the event kind and its cardinality (free the groom's place with `set-role` or `remove-participant` before you give it to someone else), run the reasoner check like the other edits, and write a `participant_correction` row to the research log with the event's records and the reason. They warn when the event is left without a required role (a marriage with no bride) or the removed person takes part in no other event, and they drop any `accept-conflict` exception of the event's people whose reading groups the change altered, so that conflict is shown again. An event's last participant cannot be removed; use `event supersede` to keep the claim in its history.
 
-Use `event show <id>` to read the full JSON for an accepted, disputed or superseded event, including its participants and evidence. Supersede a claim when a better reading replaces it. Remove an event entered by mistake only if nothing refers to it. Its people, source records and scans stay in place. Remove a person separately if the person was also entered by mistake.
+Use `event show <id>` to read the full JSON for an accepted, disputed or superseded event, including its participants and evidence. Supersede a claim when a better reading replaces it. Remove an event entered by mistake only if nothing refers to it. Its people, source records and scans stay in place. Use `person remove` only for an unreferenced person. After `person remove-participant`, the correction log still refers to that person and blocks removal. For a confirmed duplicate, use `person merge <keep_id> <drop_id> --dry-run` to preview the merge.
 
 ```sh
 engine event show ev_birth_1850 --json
 engine event supersede ev_birth_1850 --reason "The register gives a different date" --dry-run
 engine event remove ev_duplicate --reason "Entered the baptism twice" --dry-run
-engine person remove P42 --reason "Created a duplicate witness" --dry-run
+engine person remove P42 --reason "Entered an unused person by mistake" --dry-run
 ```
 
 Commit the workspace first. Check the IDs and files in the preview, then omit `--dry-run` to apply the change and log the reason. Removal lists blocking references, including project roots, relationships, participants on superseded events, research entries and exceptions. Resolve them before retrying. Keep the entry if removing it would mean rewriting history.
