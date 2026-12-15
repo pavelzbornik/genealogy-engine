@@ -12,27 +12,51 @@ KINDS = {"zalozeni", "koncept", "odeslani", "odpoved", "konec_zadosti", "pokus",
          "vycerpano_u_zdroje", "uzavreni", "znovuotevreni", "dalsi_krok"}
 
 
-def _check_public(text, sources):
+def _check_public(text, sources, field="public text", *, new_contacts=None):
     if not isinstance(text, str):
         return
     patterns = (r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+",
                 r"(?<!\d)(?:\+\d{3}\s?)?\d{3}[\s-]?\d{3}[\s-]?\d{3}(?!\d)",
                 r"\d\s*(?:,\s*[-–]+\s*)?(?:Kč|korun)")
-    contacts = [name for source in sources.values() for name in (source.get("contacts") or [])
+    contacts = new_contacts or [name for source in sources.values() for name in (source.get("contacts") or [])
                 if isinstance(name, str) and name.strip()]
-    if any(re.search(pattern, text, re.IGNORECASE) for pattern in patterns) or any(
+    if (new_contacts is None and any(re.search(p, text, re.IGNORECASE) for p in patterns)) or any(
         re.search(r"(?<!\w)" + re.escape(name.strip()) + r"(?!\w)", text, re.IGNORECASE)
         for name in contacts
     ):
-        raise ValueError("Sensitive information in public text")
+        raise ValueError(f"Sensitive information in {field}")
 
 
-def _check_public_item(item, sources):
-    _check_public(item.get("public_title"), sources)
-    _check_public((item.get("extra") or {}).get("public_remaining"), sources)
-    if item.get("public"):
-        for source in (item.get("extra") or {}).get("sources", []):
-            _check_public(sources.get(source.get("id"), {}).get("name"), sources)
+def _item_sources(item):
+    yield from item.get("source_ids") or []
+    if item.get("source_id"):
+        yield item["source_id"]
+    for link in (item.get("extra") or {}).get("sources") or []:
+        yield link["id"]
+
+
+def _check_public_item(item, sources, *, extended=True, new_contacts=None):
+    def check(field, value):
+        _check_public(value, sources, f"item {item['id']} {field}", new_contacts=new_contacts)
+
+    extra = item.get("extra") or {}
+    check("public_title", item.get("public_title"))
+    check("extra.public_remaining", extra.get("public_remaining"))
+    if not item.get("public"):
+        return
+    for key in _item_sources(item):
+        source = sources.get(key, {})
+        check(f"source {key} name", source.get("name"))
+        if extended:
+            check(f"source {key} kind", source.get("kind"))
+    if extended:
+        if not item.get("public_title"):
+            check("title", item.get("title"))
+        check("reason", item.get("reason"))
+        for link in extra.get("sources") or []:
+            check("extra.sources.status", link.get("status") or link.get("stav"))
+        for step in extra.get("public_steps") or []:
+            check("extra.public_steps.text", step.get("text"))
 
 
 def latest_events(rows, include_cancelled=False):
@@ -57,7 +81,13 @@ def _registry(path):
                 raise ValueError(f"{os.path.basename(path)}: id {row['id']} appears twice; merge the two rows first")
             out[row["id"]] = row
         return out
-    return data or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{os.path.basename(path)}: expected a registry")
+    for key, row in data.items():
+        if not isinstance(row, dict) or row.get("id", key) != key:
+            raise ValueError(f"{os.path.basename(path)}: expected matching IDs for {key}")
+        row.setdefault("id", key)
+    return data
 
 
 def _paths(root):
@@ -77,7 +107,7 @@ def _validate(event, items, requests, sources):
     if not event.get("cancel"):
         _check_public(event.get("public_text"), sources)
     for item in items.values():
-        _check_public_item(item, sources)
+        _check_public_item(item, sources, extended=False)
     kind = event.get("kind")
     if kind not in KINDS:
         raise ValueError("Unknown event kind: %s" % kind)
@@ -143,7 +173,156 @@ def add_item(root, item, db_path=None):
     return items[item["id"]]
 
 
-def write_event(root, fields, target=None, db_path=None):
+def inspect_research(root, group, key=None):
+    with workspace_lock(root):
+        entries = status(root)["items"] if group == "item" else _registry(_paths(root)[3])
+        if key is None:
+            return entries
+        if key not in entries:
+            raise ValueError(f"Unknown {group}: {key}")
+        return entries[key]
+
+
+def _blockers(group, key, items, requests, rows):
+    if group == "source":
+        for uid, item in items.items():
+            if key in _item_sources(item):
+                yield "items.json: " + uid
+
+    def refers(entry):
+        if group == "item":
+            return key in (entry.get("item_ids") or [])
+        return entry.get("source_id") == key
+
+    for uid, request in requests.items():
+        if refers(request):
+            yield "requests.json: " + uid
+    # Retain links in the original and every correction, even after cancellation.
+    for row in rows:
+        if refers(row["event"] if row.get("corrects") else row):
+            yield "events.jsonl: " + row["id"]
+
+
+def _patch(entry, fields):
+    result = dict(entry)
+    for key, value in fields.items():
+        if value is None:
+            result.pop(key, None)
+        elif isinstance(value, dict):
+            previous = result.get(key)
+            if previous is not None and not isinstance(previous, dict):
+                raise ValueError(f"Cannot merge object into {key}")
+            result[key] = _patch(previous or {}, value)
+        else:
+            result[key] = value
+    return result
+
+
+def _strings(values):
+    return isinstance(values, list) and all(isinstance(v, str) and v.strip() for v in values)
+
+
+def _validate_patch(root, group, entry, fields, sources):
+    if group == "source":
+        text = {"name", "kind", "url"}
+        allowed = text | {"contacts", "internal"}
+        if not _strings(entry.get("contacts", [])) or not isinstance(entry.get("internal", {}), dict):
+            raise ValueError("Expected a contacts list and an internal object")
+    else:
+        text = {"title", "public_title", "reason", "next_step"}
+        allowed = text | {"person_ids", "public", "source_ids", "extra"}
+        if not isinstance(entry.get("public", False), bool):
+            raise ValueError("Expected a boolean for public")
+        extra = entry.get("extra", {})
+        patch = fields.get("extra", {})
+        if not isinstance(extra, dict) or not isinstance(patch, dict) or set(patch) - {"sources", "public_remaining"}:
+            raise ValueError("Expected extra.sources or extra.public_remaining")
+        if extra.get("public_remaining") is not None and not isinstance(extra["public_remaining"], str):
+            raise ValueError("Expected text for public_remaining")
+        links = extra.get("sources", [])
+        if not isinstance(links, list) or not _strings(entry.get("source_ids", [])):
+            raise ValueError("Expected a list of sources")
+        for link in links:
+            if not isinstance(link, dict) or not isinstance(link.get("id"), str):
+                raise ValueError("Each source needs an id")
+            if "sources" in patch:
+                if set(link) - {"id", "next_step", "status"} or any(
+                        v is not None and not isinstance(v, str) for v in link.values()):
+                    raise ValueError("Invalid source fields")
+        for uid in _item_sources(entry):
+            if uid not in sources:
+                raise ValueError(f"Unknown research source: {uid}")
+        if "person_ids" in fields:
+            people = entry.get("person_ids", [])
+            store = CanonicalStore(root)
+            if not _strings(people) or any(pid not in read_json(store.person_shard_path(pid), {}) for pid in people):
+                raise ValueError("Unknown person in person_ids")
+    if set(fields) - allowed:
+        raise ValueError(f"Unknown {group} fields: " + ", ".join(sorted(set(fields) - allowed)))
+    required = "title" if group == "item" else "name"
+    if not isinstance(entry.get(required), str) or not entry[required].strip():
+        raise ValueError(f"Expected a nonempty {required}")
+    for name in text:
+        if entry.get(name) is not None and not isinstance(entry[name], str):
+            raise ValueError(f"Expected text for {name}")
+
+
+def _check_source_edit(key, old, sources, items, events_path, changed):
+    source = sources[key]
+    # Check a renamed source against contacts removed by the same patch too.
+    if any(item.get("public") and key in _item_sources(item) for item in items.values()):
+        contacts = (old.get("contacts") or []) + source.get("contacts", [])
+        checked = {**sources, key: dict(source, contacts=contacts)}
+        for field in {"name", "kind"}.intersection(changed):
+            _check_public(source.get(field), checked, f"source {key} {field}")
+
+    # Only newly added contacts can make unrelated public text unsafe.
+    added = set(source.get("contacts", [])) - set(old.get("contacts") or [])
+    if added:
+        for item in items.values():
+            _check_public_item(item, sources, new_contacts=added)
+        for event in latest_events(read_jsonl(events_path)):
+            _check_public(event.get("public_text"), sources, f"event {event['id']} public_text", new_contacts=added)
+
+
+def edit_research(root, group, key, fields=None, *, remove=False, dry_run=False, db_path=None):
+    items_path, events_path, requests_path, sources_path = _paths(root)
+    with workspace_lock(root):
+        items, sources = _registry(items_path), _registry(sources_path)
+        path, entries = (items_path, items) if group == "item" else (sources_path, sources)
+        if not key.strip() or (key not in entries and (remove or group == "item")):
+            raise ValueError(f"Unknown {group}: {key}")
+        result = {"id": key, "files": [os.path.relpath(path, root)], "dry_run": dry_run}
+        if remove:
+            blockers = list(_blockers(group, key, items, _registry(requests_path), read_jsonl(events_path)))
+            result["blockers"] = blockers
+            if blockers and not dry_run:
+                raise ValueError(f"Cannot remove {group} {key}: " + ", ".join(blockers))
+            del entries[key]
+        else:
+            if not isinstance(fields, dict) or not fields:
+                raise ValueError("Expected a nonempty JSON object")
+            old = entries.get(key, {"id": key})
+            updated = _patch(old, fields)
+            _validate_patch(root, group, updated, fields, sources)
+            entries[key] = updated
+            changed = sorted(k for k in fields if old.get(k) != updated.get(k) or (k in old) != (k in updated))
+            result["changed"] = changed
+            if group == "source":
+                _check_source_edit(key, old, sources, items, events_path, changed)
+            else:
+                _check_public_item(updated, sources)
+                if updated.get("public"):
+                    for event in latest_events(read_jsonl(events_path)):
+                        if key in (event.get("item_ids") or []):
+                            _check_public(event.get("public_text"), sources, f"event {event['id']} public_text")
+        if not dry_run:
+            write_json_atomic(path, entries)
+            sync_db(root, db_path=db_path)
+        return result
+
+
+def write_event(root, fields, target=None, db_path=None, *, dry_run=False):
     if not isinstance(fields, dict):
         raise ValueError("Expected an event object")
     items_path, events_path, requests_path, sources_path = _paths(root)
@@ -182,6 +361,9 @@ def write_event(root, fields, target=None, db_path=None):
         errors = _sequence_errors(latest_events(rows + [row])) - _sequence_errors(latest_events(rows))
         if errors:
             raise ValueError("Invalid sequence: " + "; ".join(message for _, message in sorted(errors)))
+        if dry_run:
+            return {"item_ids": event["item_ids"], "kind": event["kind"], "dry_run": True,
+                    "files": [os.path.relpath(events_path, root)]}
         append_jsonl(events_path, row)
         try:
             sync_db(root, db_path=db_path)

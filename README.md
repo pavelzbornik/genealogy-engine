@@ -194,6 +194,24 @@ Records applied before `recorded` existed get it through a backfill: `consistenc
 
 The SQLite `birth_date`, `death_date`, and corresponding place fields come from birth and death events. When the chosen birth or death event has no place, the place comes from another accepted event of the same kind whose date agrees (same full date, years at most one apart, or no date to compare). When those events name different places, the place stays empty. A derived place sets `birth_place_derived` or `death_place_derived` to 1. The `birth_year` and `death_year` fields prefer a year recorded for the vital event and can fall back to a baptism or burial year for chronology. Both GEDCOM exports keep baptisms (`CHR`) and burials (`BURI`) as separate events when privacy settings permit. Run `sync` to refresh an existing SQLite database after upgrading the engine.
 
+## Research items and sources
+
+Use the same workspace as in the quick start. Save `{"id":"Q1","title":"Find the mill register","extra":{"sources":[{"id":"S1"}]}}` in `work/item.json`. These commands create the archive and question, then preview a correction.
+
+```bash
+python -I -X utf8 -m engine --root ./my-family-tree research source set S1 '{"name":"Milltown Archive"}'
+python -I -X utf8 -m engine --root ./my-family-tree research add work/item.json
+python -I -X utf8 -m engine --root ./my-family-tree research item show Q1
+python -I -X utf8 -m engine --root ./my-family-tree research item update Q1 '{"title":"Find the 1890 mill register"}' --dry-run
+python -I -X utf8 -m engine --root ./my-family-tree research source remove S1 --dry-run
+```
+
+Both `research item` and `research source` support `list`, `show ID` and `remove ID`. The last preview names Q1 as a blocker. Only unused entries can be removed. Requests, item links and every event version count, including corrections and cancellations.
+
+Give `item update ID` or `source set ID` a JSON file or an inline object. Omitted fields stay, lists replace the whole list and null clears optional fields. Items require a title. You can edit `public`, `public_title`, `person_ids`, `next_step`, `reason`, `extra.public_remaining` and `extra.sources` (each with an ID and optional status and next step). Sources require a name and can include `kind`, `url`, `contacts` and `internal`. Check public wording before publishing. Without a public title the site uses the title. Source edits recheck public text against contact names.
+
+Use `research item archive Q1` to defer a question and `research item reopen Q1` to resume it. These append `uzavreni` with reason `odlozeno` and `znovuotevreni` respectively. Requests stay intact. Item inspection shows current status and steps derived from events. Use `research fix` to correct an event that overrides stored metadata. All writes under `item` and `source` accept `--dry-run`.
+
 ## Merging concurrent research branches
 
 Several research threads can push to the same workspace branch. `merge-driver install` adds merge attributes to the workspace's `.gitattributes` and registers three Git merge drivers in `.git/config`. `init` runs it for you, but every new clone needs it once because Git does not copy `.git/config`.
