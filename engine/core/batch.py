@@ -19,11 +19,8 @@ Manifest:
       {"op": "research event", "entry": {...}}
     ]}
 
-The other ops are `person correct-event`, `person add-evidence`, `person remove-evidence`,
-`person add-participant`, `person set-age`, `person set-role`, `person remove-participant`,
-`person merge-events`, `relationship retarget`, `relationship remove` and `registry upsert`.
-
-Paths are relative to the workspace root. `bundle`, `entry` and `changes` take a path or an inline object.
+See `batch --help` for operations and keys. Paths are relative to the workspace root.
+Object arguments take a path or an inline object.
 
 Another process can still write between the rehearsal and the real run; if a step then fails, the report says which
 steps were already written.
@@ -40,7 +37,8 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from .db import default_db_path
 from .storage import read_json
-from .writer import ValidationError
+from . import cases, edits, research
+from .merge import rename_person
 
 
 class ManifestError(ValueError):
@@ -49,9 +47,9 @@ class ManifestError(ValueError):
 
 # op: (required keys, optional keys)
 OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
-    "record apply": (("bundle",), ("allow_homonym",)),
+    "record apply": (("bundle",), ("allow_homonym", "relocate_events")),
     "record media": (("src", "record_id"), ("crop", "contrast")),
-    "record boxes": (("record_id",), ("boxes", "note", "entry")),
+    "record boxes": (("record_id",), ("boxes", "note", "entry", "clear", "reason")),
     "person name-variant": (("person_id", "name"), ("record_id", "remove")),
     "person set-name": (("person_id",), ("given_name", "surname", "full_name", "maiden_surname", "keep_variant", "slug", "refresh_slug")),
     "person note": (("person_id", "text"), ("append",)),
@@ -70,10 +68,81 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "relationship remove": (("rel_id", "reason"), ("allow_soft",)),
     "log add": (("entry",), ("persons", "outcome", "same_attempt")),
     "research event": (("entry",), ()),
-    "registry upsert": (("kind", "id", "entry"), ()),
+    "registry upsert": (("kind", "id", "entry"), ("unset",)),
+    "record update": (("record_id", "patch"), ()),
+    "record remove": (("record_id", "keep_media"), ("cascade", "reason")),
+    "record verify": (("record_id",), ("clear",)),
+    "record reading": (("record_id",), ("confidence", "review", "note", "read_by", "clear")),
+    "record cause": (("record_id",), ("status", "original", "translation", "confidence", "note", "clear")),
+    "person fs-id": (("assignments",), ()),
+    "person link-record": (("person_id", "record_id"), ()),
+    "person unnamed-parent": (("person_id", "role"), ("record_id", "note", "public", "clear")),
+    "person accept-conflict": (("person_id", "kind"), ("reason", "remove")),
+    "person set-recorded": (("event_id", "person_id", "recorded"), ()),
+    "person set-occupation": (("event_id", "person_id", "occupation"), ("role",)),
+    "person merge": (("keep_id", "drop_id"), ("reason", "allow_soft")),
+    "person rename-id": (("old_id", "new_id"), ("reason",)),
+    "person remove": (("person_id", "reason"), ("allow_soft",)),
+    "event update": (("event_id", "entry"), ("allow_soft",)),
+    "event remove": (("event_id", "reason"), ("allow_soft",)),
+    "event supersede": (("event_id", "reason"), ("allow_soft",)),
+    "relationship add": (("entry",), ("allow_soft",)),
+    "relationship update": (("rel_id", "entry", "reason"), ("allow_soft",)),
+    "relationship add-evidence": (("rel_id", "entry"), ("reason", "allow_soft")),
+    "relationship remove-evidence": (("rel_id", "record_id", "reason"), ("allow_soft",)),
+    "exception update": (("exception_id", "patch"), ()),
+    "exception remove": (("exception_id", "reason"), ("allow_soft",)),
+    "log fix": (("log_id", "patch", "reason"), ()),
+    "log cancel": (("log_id", "reason"), ()),
+    "registry remove": (("kind", "id"), ("reason",)),
+    "registry merge": (("kind", "keep_id", "drop_id"), ("reason", "allow_soft")),
+    "research add": (("entry",), ()),
+    "research fix": (("event_id", "entry"), ()),
+    "research item update": (("id", "entry"), ()),
+    "research item remove": (("id",), ()),
+    "research item archive": (("id",), ()),
+    "research item reopen": (("id",), ()),
+    "research source set": (("id", "entry"), ()),
+    "research source remove": (("id",), ()),
+    "research request set": (("id", "entry"), ()),
+    "research request remove": (("id",), ()),
+    "case new": (("case_id", "subject"), ("notes",)),
+    "case update": (("case_id", "patch"), ()),
+    "case archive": (("case_id",), ()),
+    "case reopen": (("case_id",), ()),
+    "case remove": (("case_id",), ()),
+    "case candidate": (("case_id", "candidate_id"), ("label", "status", "reason")),
+    "case remove-candidate": (("case_id", "candidate_id"), ()),
+    "case record": (("case_id", "target", "record_id"), ("summary", "houses", "people")),
+    "case update-record": (("case_id", "target", "record_id", "patch"), ("occurrence",)),
+    "case detach": (("case_id", "target", "record_id"), ("occurrence",)),
+    "case task": (("case_id", "candidate_id", "layer", "description"), ()),
+    "case update-task": (("case_id", "task_id", "patch"), ()),
+    "case done": (("case_id", "task_id"), ("outcome",)),
+    "case reopen-task": (("case_id", "task_id"), ()),
+    "case remove-task": (("case_id", "task_id"), ()),
+    "invites rename": (("id", "name"), ()),
+    "invites revoke": (("id",), ()),
 }
+OPS["event merge"] = OPS["person merge-events"]
+EXCLUSIONS = {
+    "invites add": "Issues a one-time key that must not enter a batch report.",
+    "invites renew": "Replaces a one-time key that cannot be replayed.",
+}
+BOOL_KEYS = {"allow_homonym", "relocate_events", "contrast", "remove", "append", "allow_soft",
+             "cascade", "keep_media", "clear", "public", "refresh_slug"}
 PATH_KEYS = ("src",)
-OBJECT_KEYS = ("bundle", "entry", "changes")
+OBJECT_KEYS = ("bundle", "entry", "changes", "patch", "recorded", "assignments")
+
+
+def manifest_help():
+    lines = ["Operations and keys (optional keys in brackets):"]
+    for op, (required, optional) in sorted(OPS.items()):
+        keys = " ".join(required) + "".join(f" [{key}]" for key in optional)
+        lines.append(f"  {op}: {keys}")
+    lines.append("Record removal requires keep_media=true. Media deletion needs Git and runs separately.")
+    lines.extend(f"  {op} excluded: {reason}" for op, reason in EXCLUSIONS.items())
+    return "\n".join(lines)
 
 
 def log_entry_with_persons(entry: Dict[str, Any], persons: List[str], outcome: Optional[str] = None,
@@ -120,8 +189,23 @@ def check_manifest(root: str, manifest: Any) -> List[Dict[str, Any]]:
             problems.append(f"step {n} ({op}): missing {', '.join(missing)}")
         if unknown:
             problems.append(f"step {n} ({op}): unknown key {', '.join(unknown)}; allowed: {', '.join(required + optional)}")
-        if op == "record boxes" and "boxes" not in step and "entry" not in step:
-            problems.append(f"step {n} ({op}): give boxes or entry")
+        for key in BOOL_KEYS.intersection(step):
+            if type(step[key]) is not bool:
+                problems.append(f"step {n} ({op}): {key} must be a boolean")
+        for key in required:
+            if key.endswith("_id") or key == "id":
+                if not isinstance(step.get(key), str) or not step[key].strip():
+                    problems.append(f"step {n} ({op}): expected a nonempty {key}")
+        if op == "record remove" and step.get("keep_media") is not True:
+            problems.append(f"step {n} ({op}): keep_media must be true; deleting scans needs Git")
+        if op == "record boxes":
+            if step.get("clear"):
+                if {"entry", "boxes", "note"}.intersection(step):
+                    problems.append(f"step {n} ({op}): give boxes or clear")
+            elif ("boxes" not in step and "entry" not in step) or "reason" in step:
+                problems.append(f"step {n} ({op}): give boxes or entry, or clear with an optional reason")
+        if "unset" in step and (not isinstance(step["unset"], list) or not all(isinstance(k, str) for k in step["unset"])):
+            problems.append(f"step {n} ({op}): unset must be a list of dotted field names")
         out = dict(step)
         for key in PATH_KEYS:
             if isinstance(out.get(key), str):
@@ -136,7 +220,7 @@ def check_manifest(root: str, manifest: Any) -> List[Dict[str, Any]]:
                     continue
                 if out[key] is None:
                     problems.append(f"step {n} ({op}): file not found: {step[key]}")
-            if key in out and out[key] is not None and not isinstance(out[key], dict):
+            if key in out and not isinstance(out[key], dict):
                 problems.append(f"step {n} ({op}): {key} must be a path to a JSON object, or an object")
         if "persons" in out and (not isinstance(out["persons"], list) or not all(isinstance(p, str) for p in out["persons"])):
             problems.append(f"step {n} ({op}): persons must be a list like [\"I12:searched\"]")
@@ -163,20 +247,53 @@ def _deferred_reasoner(enabled: bool) -> Iterator[None]:
         _DEFER_REASONER.reset(tok)
 
 
+_WRITERS = {
+    "record update": edits.update_record,
+    "record remove": edits.remove_record,
+    "record verify": edits.set_verified,
+    "record reading": edits.set_reading_status,
+    "record cause": edits.set_cause_of_death,
+    "person note": edits.set_person_note,
+    "person set-name": edits.set_person_name,
+    "person sex": edits.set_person_sex,
+    "person living": edits.set_person_living,
+    "person unlink-record": edits.unlink_person_record,
+    "person link-record": edits.link_person_record,
+    "person unnamed-parent": edits.set_unnamed_parent,
+    "person accept-conflict": edits.accept_conflict,
+    "person set-recorded": edits.set_participant_recorded,
+    "person set-occupation": edits.set_participant_occupation,
+    "person rename-id": rename_person,
+    "exception update": edits.edit_exception,
+}
+
+
+def _case_step(root, action, fields):
+    if action in ("update", "archive", "reopen", "remove"):
+        return cases.change_case(root, action=action, **fields)
+    if action in ("update-record", "detach"):
+        return cases.change_record(root, action=action, **fields)
+    if action in ("update-task", "reopen-task", "remove-task"):
+        return cases.change_task(root, action=action, **fields)
+    writer = {"new": cases.create_case, "candidate": cases.add_candidate, "remove-candidate": cases.remove_candidate,
+              "record": cases.add_record, "task": cases.add_task, "done": cases.complete_task}[action]
+    return writer(root, **fields)
+
+
 def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
     from .edits import (add_event_evidence, add_event_participant, add_name_variant, correct_person_event,
                         merge_events, remove_event_evidence, remove_event_participant, remove_name_variant,
                         remove_relationship,
                         retarget_relationship, set_boxes, set_participant_age,
-                        set_participant_role, set_person_living, set_person_name, set_person_note, set_person_sex,
-                        unlink_person_record, upsert_registry)
+                        set_participant_role, upsert_registry)
     from .research import write_event
-    from .writer import append_search_log, apply_record_bundle
+    from .writer import append_search_log, apply_record_bundle, change_search_log
 
     defer_reasoner = _DEFER_REASONER.get()
     op = step["op"]
     if op == "record apply":
-        return apply_record_bundle(root, step["bundle"], db_path=db_path, allow_homonym=bool(step.get("allow_homonym")))
+        return apply_record_bundle(root, step["bundle"], db_path=db_path, allow_homonym=bool(step.get("allow_homonym")),
+                                   relocate_events=step.get("relocate_events", False))
     if op == "record media":
         from ..adapters.common.crop import save_record_media
         if not _record_exists(root, step["record_id"]):
@@ -184,33 +301,16 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
         return save_record_media(root, step["src"], step["record_id"], crop=step.get("crop"),
                                  contrast=bool(step.get("contrast")))
     if op == "record boxes":
+        if step.get("clear"):
+            return edits.clear_boxes(root, step["record_id"], reason=step.get("reason"), db_path=db_path)
         data = step.get("entry") or {}
         return set_boxes(root, step["record_id"], step.get("boxes", data.get("boxes")),
                          step.get("note", data.get("note", "")), db_path=db_path)
     if op == "person name-variant":
         edit = remove_name_variant if step.get("remove") else add_name_variant
         return edit(root, step["person_id"], step["name"], record_id=step.get("record_id"), db_path=db_path)
-    if op == "person set-name":
-        return set_person_name(
-            root,
-            step["person_id"],
-            given_name=step.get("given_name"),
-            surname=step.get("surname"),
-            full_name=step.get("full_name"),
-            maiden_surname=step.get("maiden_surname"),
-            keep_variant=step.get("keep_variant"),
-            slug=step.get("slug"),
-            refresh_slug=bool(step.get("refresh_slug")),
-            db_path=db_path,
-        )
-    if op == "person note":
-        return set_person_note(root, step["person_id"], step["text"], append=bool(step.get("append")), db_path=db_path)
-    if op == "person sex":
-        return set_person_sex(root, step["person_id"], step["sex"], db_path=db_path)
-    if op == "person living":
-        return set_person_living(root, step["person_id"], step["living"], db_path=db_path)
-    if op == "person unlink-record":
-        return unlink_person_record(root, step["person_id"], step["record_id"], db_path=db_path)
+    if op == "person fs-id":
+        return edits.set_fs_ids(root, step["assignments"].items(), db_path=db_path)
     if op == "person correct-event":
         return correct_person_event(root, step["person_id"], step["event_id"], step["changes"], db_path=db_path,
                                     allow_soft=bool(step.get("allow_soft")), defer_reasoner=defer_reasoner)
@@ -232,7 +332,7 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
         return remove_event_participant(root, step["event_id"], step["person_id"], step["reason"],
                                         role=step.get("role"), db_path=db_path,
                                         allow_soft=bool(step.get("allow_soft")), defer_reasoner=defer_reasoner)
-    if op == "person merge-events":
+    if op in ("person merge-events", "event merge"):
         return merge_events(root, step["keep_event_id"], step["drop_event_id"], step["reason"], db_path=db_path,
                             allow_soft=bool(step.get("allow_soft")), defer_reasoner=defer_reasoner)
     if op == "relationship retarget":
@@ -253,7 +353,65 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
     if op == "research event":
         return write_event(root, step["entry"], db_path=db_path)
     if op == "registry upsert":
-        return upsert_registry(root, step["kind"], step["id"], step["entry"], db_path=db_path)
+        return upsert_registry(root, step["kind"], step["id"], step["entry"], db_path=db_path,
+                               unset=step.get("unset", ()))
+    fields = dict(step)
+    del fields["op"]
+    group, action = op.split(" ", 1)
+    if group == "case":
+        return _case_step(root, action, fields)
+    if group == "invites":
+        from . import invites
+        from .storage import workspace_lock
+        with workspace_lock(root):
+            if action == "rename":
+                invites.rename(root, step["id"], step["name"])
+            else:
+                invites.revoke(root, step["id"])
+        return {"id": step["id"]}
+
+    fields["db_path"] = db_path
+    if op in _WRITERS:
+        return _WRITERS[op](root, **fields)
+    if op == "person merge":
+        from .merge import merge_person
+        return merge_person(root, fields.pop("keep_id"), fields.pop("drop_id"), **fields)
+    if op == "exception remove":
+        return edits.edit_exception(root, remove=True, **fields)
+    if op in ("person remove", "event remove", "event supersede"):
+        return edits.edit_graph_entry(root, group, fields.pop(group + "_id"), action, **fields)
+    if op == "event update":
+        return edits.update_event(root, fields.pop("event_id"), fields.pop("entry"),
+                                  defer_reasoner=defer_reasoner, **fields)
+    if op in ("relationship add", "relationship update", "relationship add-evidence", "relationship remove-evidence"):
+        entry = {"record_id": step["record_id"]} if action == "remove-evidence" else step["entry"]
+        return edits.edit_relationship(root, action, step.get("rel_id"), entry, step.get("reason"),
+                                       db_path=db_path, allow_soft=step.get("allow_soft", False),
+                                       defer_reasoner=defer_reasoner)
+    if op in ("log fix", "log cancel"):
+        return change_search_log(root, step["log_id"], step.get("patch"), reason=step["reason"], db_path=db_path)
+    if op == "registry remove":
+        return edits.remove_registry(root, fields.pop("kind"), fields.pop("id"), **fields)
+    if op == "registry merge":
+        from .place_merge import merge_address, merge_place
+        merge = {"addresses": merge_address, "places": merge_place}.get(fields.pop("kind"))
+        if not merge:
+            raise ValueError("Merge only places or addresses")
+        return merge(root, fields.pop("keep_id"), fields.pop("drop_id"), **fields)
+    if op == "research add":
+        return research.add_item(root, step["entry"], db_path=db_path)
+    if op == "research fix":
+        return write_event(root, step["entry"], target=step["event_id"], db_path=db_path)
+    if op == "research request set":
+        return research.set_request(root, step["id"], step["entry"], db_path=db_path)
+    if op == "research request remove":
+        return research.remove_request(root, step["id"], db_path=db_path)
+    if op in ("research item archive", "research item reopen"):
+        return research.change_item_status(root, step["id"], action.split()[1], db_path=db_path)
+    if group == "research":
+        entity, operation = action.split()
+        return research.edit_research(root, entity, step["id"], step.get("entry"),
+                                      remove=operation == "remove", db_path=db_path)
     raise ValueError("unknown op " + op)
 
 
@@ -267,6 +425,12 @@ def _error_text(exc: BaseException) -> str:
 
 
 _DEFERRED_OPS = frozenset({
+    "event update",
+    "event merge",
+    "relationship add",
+    "relationship update",
+    "relationship add-evidence",
+    "relationship remove-evidence",
     "person correct-event",
     "person add-evidence",
     "person add-participant",

@@ -234,6 +234,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_log_cov.add_argument("--person", default=None, help="Only searches for this person ID")
     p_log_cov.add_argument("--json", dest="as_json", action="store_true")
 
+    from .core.batch import manifest_help
     p_batch = sub.add_parser(
         "batch",
         help="Run a JSON manifest of write steps; rehearse all on a scratch copy before writing",
@@ -249,10 +250,7 @@ def build_parser() -> argparse.ArgumentParser:
             '    {"op": "log add", "entry": {"text": "..."}, "persons": ["<id>:searched"], "outcome": "found"},\n'
             '    {"op": "research event", "entry": "work/event.json"}\n'
             "  ]}\n"
-            "Other ops: person correct-event, person add-evidence, person remove-evidence,\n"
-            "person add-participant, person set-age, person set-role, person remove-participant,\n"
-            "person merge-events, person unlink-record, person set-name, person note, person sex,\n"
-            "relationship retarget, relationship remove, registry upsert."
+            + manifest_help()
         ),
     )
     p_batch.add_argument("manifest", help="Path to the manifest JSON (see engine/core/batch.py)")
@@ -1523,9 +1521,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 if args.action in ("list", "show"):
                     res = inspect_research(root, args.research_cmd, getattr(args, "id", None))
                 elif args.action in ("archive", "reopen"):
-                    fields = ({"kind": "uzavreni", "reason": "odlozeno"} if args.action == "archive"
-                              else {"kind": "znovuotevreni"})
-                    res = write_event(root, dict(fields, item_ids=[args.id]), dry_run=args.dry_run, db_path=db_path)
+                    from .core.research import change_item_status
+                    res = change_item_status(root, args.id, args.action, dry_run=args.dry_run, db_path=db_path)
                 else:
                     remove = args.action == "remove"
                     res = edit_research(root, args.research_cmd, args.id, None if remove else _json_arg(args.entry),

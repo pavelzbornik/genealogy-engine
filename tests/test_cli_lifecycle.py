@@ -141,3 +141,44 @@ def test_lifecycle_help():
         if route.startswith("relationship "):
             for flag, action in leaf._option_string_actions.items():
                 assert action.help, (route, flag)
+
+
+def test_batch_write_coverage():
+    from engine.core.batch import OPS, EXCLUSIONS
+
+    writes = {command.split(" --")[0] for create, _, edit, remove in LIFECYCLE.values()
+              for cell in (create, edit, remove) for command in cell.split(",")}
+    assert writes == set(OPS) | set(EXCLUSIONS)
+    assert set(OPS).isdisjoint(EXCLUSIONS)
+    assert all(reason.strip() for reason in EXCLUSIONS.values())
+    help_text = dict(leaves(cli.build_parser()))["batch"].format_help()
+    for op in OPS:
+        assert op in help_text
+
+
+def test_write_options_reach_batch():
+    from engine.core.batch import OPS
+
+    routes = dict(leaves(cli.build_parser()))
+    # These options have a different manifest spelling or representation.
+    aliases = {
+        "person fs-id": {"batch": "assignments"},
+        "person name-variant": {"record": "record_id"},
+        "person unnamed-parent": {"record": "record_id"},
+        "person note": {"clear": "text"},
+        "person set-age": {"clear": "age_text"},
+        "person set-occupation": {"clear": "occupation"},
+        "log add": {"person": "persons"},
+        "case record": {"house": "houses"},
+        "case task": {"desc": "description"},
+        "relationship retarget": {"from_person": "from_person_id", "to_person": "to_person_id",
+                                   "confidence": "evidence", "note": "evidence"},
+    }
+    for op, (required, optional) in OPS.items():
+        fields = set(required + optional)
+        for action in routes[op]._actions:
+            if not action.option_strings or action.dest in ("help", "dry_run"):
+                continue
+            if op == "record media" and action.dest in ("remove", "reason"):
+                continue  # Removing files needs the workspace Git index.
+            assert aliases.get(op, {}).get(action.dest, action.dest) in fields, (op, action.dest)

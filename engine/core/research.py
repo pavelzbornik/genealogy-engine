@@ -322,6 +322,11 @@ def edit_research(root, group, key, fields=None, *, remove=False, dry_run=False,
         return result
 
 
+def change_item_status(root, item_id, action, *, dry_run=False, db_path=None):
+    fields = {"archive": {"kind": "uzavreni", "reason": "odlozeno"}, "reopen": {"kind": "znovuotevreni"}}
+    return write_event(root, dict(fields[action], item_ids=[item_id]), dry_run=dry_run, db_path=db_path)
+
+
 def write_event(root, fields, target=None, db_path=None, *, dry_run=False):
     if not isinstance(fields, dict):
         raise ValueError("Expected an event object")
