@@ -23,6 +23,9 @@ description: "FamilySearch synchronization. Use when linking FamilySearch IDs, c
    ```
 3. Before writing to FamilySearch, ensure the underlying archival record is already transcribed and linked in canonical `data/records/` and `data/events/` with `confidence: "doc"`.
 4. During an active user-requested FamilySearch sync session (once signed in), create/update verified (`doc`) deceased persons, relationships, and sources directly without stopping to confirm each entry. Still confirm destructive edits (merges, deletions) or writes outside a requested sync.
+5. Signing in: only the user signs in to FamilySearch. Before you ask them to, open a visible browser preview tab yourself on the FS page you need (T3 Code: `preview_open` with `open: true` and `reuseExistingTab: false`; check it with `preview_status`) and ask them to sign in there. A tab opened with `open: false` stays hidden and the user cannot find it in the panel. After sign-in, open a fresh tab of your own in the same profile, since the user now drives the first one; the login carries over.
+   - The sign-in holds only for the preview tabs of the one T3 thread that opened it and the helper agents that thread starts. Another thread sees a signed-out tab and needs its own sign-in, or hands its FS work to the signed-in thread.
+   - Verify the sign-in with `await fs.syncCti('/platform/users/current')` from the browser helper below, which sends the `Authorization: Bearer` header. Without Bearer, even a signed-in tab gets 401. Never check it with your own `fetch()` or by reading cookies.
 
 ## Browser Helper
 - If the workspace provides `fs_prohlizec.js`, inject it once into an authenticated FamilySearch browser tab (`window.fs`) and use its guarded methods (`await fs.syncCti('/platform/...')`, `fs.syncSnapshotNaPozadi(config)`, `fs.syncApplyNaPozadi(plan)`, `fs.syncStav()`, plus `fs.zdroje`, `fs.film`, `fs.stahni`, `fs.snimek`).
