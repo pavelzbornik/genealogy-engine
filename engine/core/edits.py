@@ -1566,6 +1566,18 @@ def _edit_citation(store, rel, action, entry):
     return remove or replace
 
 
+def _patch_proof(old, patch):
+    result = dict(old) if isinstance(old, dict) else {}
+    for key, value in patch.items():
+        if value is None:
+            result.pop(key, None)
+        elif isinstance(value, dict):
+            result[key] = _patch_proof(result.get(key), value)
+        else:
+            result[key] = value
+    return result
+
+
 def edit_relationship(root, action, rel_id, entry, reason=None, dry_run=False, db_path=None,
                       allow_soft=False, defer_reasoner=False):
     if not isinstance(entry, dict) or not entry:
@@ -1596,6 +1608,8 @@ def edit_relationship(root, action, rel_id, entry, reason=None, dry_run=False, d
             for key, value in entry.items():
                 if value is None and key in ("notes", "proof"):
                     rel.pop(key, None)
+                elif key == "proof" and isinstance(value, dict):
+                    rel[key] = _patch_proof(old.get(key), value)
                 else:
                     rel[key] = value
             rel.setdefault("status", "accepted")

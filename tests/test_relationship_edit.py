@@ -4,6 +4,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -15,6 +16,7 @@ if str(ROOT) not in sys.path:
 
 from engine.__main__ import main
 from engine.core.batch import run_manifest
+from engine.core.db import default_db_path
 from engine.core.edits import remove_relationship, retarget_relationship, upsert_registry
 from engine.core.scaffold import init_workspace
 from engine.core.storage import read_json
@@ -277,6 +279,10 @@ def test_relationship_citation_isolation(tmp_path, capsys):
         if entry["note"] is None:
             del entry["note"]
         assert _rels(root)[rel_id]["evidence"] == [first, entry]
+        with sqlite3.connect(default_db_path(root)) as con:
+            row = con.execute("SELECT confidence, note FROM relationship_evidence WHERE relationship_id=? "
+                              "AND record_id=?", (rel_id, "rec_bap")).fetchone()
+            assert row == (entry["confidence"], entry.get("note", ""))
     args = ["remove-evidence", rel_id, "rec_bap", "--reason", "wrong family"]
     before = _data(root)
     preview = _relationship(root, capsys, *args, "--dry-run")
@@ -318,4 +324,18 @@ def test_relationship_destructive_previews(tmp_path, capsys):
     before = _data(root)
     for flags in ([], ["--dry-run"]):
         _relationship(root, capsys, "remove", "rel_mar_kid", "--reason", "x", *flags, error="exceptions.json")
+    assert _data(root) == before
+
+
+def test_relationship_proof_and_cycle(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    entry = dict(_couple(), kind="parent_child", role="mother")
+    _relationship(root, capsys, "add", json.dumps(entry))
+    _relationship(root, capsys, "update", "rel_pair", '{"proof":{"detail":"new"}}', "--reason", "more evidence")
+    assert _rels(root)["rel_pair"]["proof"] == {"summary": "private text", "detail": "new"}
+    link = dict(entry, id="rel_tom", from_person_id="P_tom", to_person_id="P_hen", role="father")
+    _relationship(root, capsys, "add", json.dumps(link))
+    before = _data(root)
+    cycle = dict(link, id="rel_cycle", from_person_id="P_hen", to_person_id="P_mar")
+    _relationship(root, capsys, "add", json.dumps(cycle), "--allow-soft", error="cycle")
     assert _data(root) == before
