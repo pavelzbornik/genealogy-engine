@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classFor, mixColor, surnameView, mapRegions, decadeBars, legendFills } from '../src/lib/surname.ts';
+import { classFor, mixColor, surnameView, mapRegions, decadeBars, legendFills, sourceHtml } from '../src/lib/surname.ts';
 
 const geo = {
   viewBox: '0 0 100 100',
@@ -95,4 +95,14 @@ test('Czech total takes the plural form of its count', async () => {
   const en = getDictionary('en').lineages.surnameTotalCz;
   assert.equal(pluralize(1, en, 'en'), 'person in Czechia');
   assert.equal(pluralize(2, en, 'en'), 'people in Czechia');
+});
+
+test('sourceHtml turns a bare URL into a short link to its site', () => {
+  assert.equal(
+    sourceHtml('J. Roux, *Noms*, « Fontanel », https://www.example.org/noms/f.html.'),
+    'J. Roux, <em>Noms</em>, « Fontanel », <a href="https://www.example.org/noms/f.html" target="_blank" rel="noopener">example.org ↗</a>.',
+  );
+  assert.equal(sourceHtml('A. Dauzat, *Dictionnaire* (1951)'), 'A. Dauzat, <em>Dictionnaire</em> (1951)');
+  assert.equal(sourceHtml('[Roux](https://example.org/r)'), '<a href="https://example.org/r" target="_blank" rel="noopener">Roux</a>');
+  assert.equal(sourceHtml('see (https://example.org/a_b)'), 'see (<a href="https://example.org/a_b" target="_blank" rel="noopener">example.org ↗</a>)');
 });

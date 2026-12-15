@@ -70,6 +70,22 @@ function titleCase(s: string): string {
   return s.toLocaleLowerCase('cs').replace(/(^|[\s-])(\p{L})/gu, (_m, sep, ch) => sep + ch.toLocaleUpperCase('cs'));
 }
 
+/** Render a citation; a bare URL in it becomes a short link named after its site. */
+export function sourceHtml(text: string): string {
+  const md = text.replace(/(?<!\]\()https?:\/\/[^\s<>"]+/g, (raw) => {
+    let url = raw;
+    while (/[.,;:»]$/.test(url) || (url.endsWith(')') && !url.includes('('))) url = url.slice(0, -1);
+    let host = url;
+    try {
+      host = new URL(url).hostname.replace(/^www\./, '');
+    } catch {
+      return raw;
+    }
+    return `[${host} ↗](${url})${raw.slice(url.length)}`;
+  });
+  return renderInline(md);
+}
+
 export function surnameView(
   entry: any,
   line: { name: string; forms?: string[] },
@@ -80,7 +96,7 @@ export function surnameView(
   const origin = entry.origin?.text
     ? {
         html: renderInline(String(entry.origin.text)),
-        sources: (entry.origin.sources ?? []).map((s: string) => renderInline(String(s))),
+        sources: (entry.origin.sources ?? []).map((s: string) => sourceHtml(String(s))),
       }
     : null;
   const s = entry.stats;

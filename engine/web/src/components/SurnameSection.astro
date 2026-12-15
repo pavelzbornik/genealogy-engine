@@ -55,10 +55,17 @@ const id = (k: string) => `sn-${k}`;
 <section class="line-block" id="surname">
   <h2>{fill(L.surnameHeading, { name })}</h2>
   {surname.origin && (
-    <>
+    <section class="sn-origin-card" aria-labelledby={id('origin-t')}>
+      <p class="sn-origin-t" id={id('origin-t')}>{L.surnameOriginLabel}</p>
       <p class="sn-origin" set:html={surname.origin.html} />
-      <p class="small muted sn-cite" set:html={`${L.surnameCiteLead} ${surname.origin.sources.join('; ')}.`} />
-    </>
+      {surname.origin.sources.length > 0 && (
+        <div class="sn-cite">
+          <span class="sn-cite-t">{L.surnameSources[surname.origin.sources.length > 1 ? 1 : 0]}</span>
+          <ul>{surname.origin.sources.map((src) => <li set:html={src} />)}</ul>
+        </div>
+      )}
+      <p class="sn-note">{L.surnameOnomasticNote}</p>
+    </section>
   )}
   {s && s.total === 0 && <p class="sn-rare">{fill(isFr ? L.surnameRareFr : L.surnameRareCz, vars)}</p>}
   {showFigures && (
@@ -110,8 +117,14 @@ const id = (k: string) => `sn-${k}`;
 <style>
   /* Same heading as the page's other line blocks (that rule is scoped to the page). */
   .line-block h2 { font-size: 1.15rem; border-bottom: 0; margin: 1.6rem 0 0.5rem; padding-bottom: 0; }
-  .sn-origin { max-width: 46rem; font-family: var(--serif); font-size: 1.05rem; margin: 0 0 0.3rem; }
-  .sn-cite { max-width: 46rem; margin: 0 0 1rem; }
+  .sn-origin-card { max-width: 46rem; background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--radius); padding: 0.9rem 1.25rem 0.8rem; margin: 0 0 1.2rem; }
+  .sn-origin-t { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 0.35rem; }
+  .sn-origin { font-family: var(--serif); font-size: 1.05rem; margin: 0 0 0.75rem; }
+  .sn-cite { display: flex; gap: 0.6rem; align-items: baseline; padding-top: 0.6rem; border-top: 1px solid var(--line); font-size: 0.86rem; color: var(--muted); }
+  .sn-cite-t { font-weight: 600; color: var(--ink); }
+  .sn-cite ul { list-style: none; margin: 0; padding: 0; }
+  .sn-cite :global(a) { color: var(--accent); text-underline-offset: 2px; white-space: nowrap; }
+  .sn-note { font-size: 0.8rem; color: var(--muted); margin: 0.35rem 0 0; }
   .sn-figs { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1.2rem 2rem; align-items: start; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.2rem 0.9rem; }
   .sn-fig { margin: 0; }
   .sn-figs h3 { font: 600 0.92rem var(--sans); color: var(--ink); margin: 0 0 0.5rem; }
@@ -134,6 +147,8 @@ const id = (k: string) => `sn-${k}`;
   .sn-source { grid-column: 1 / -1; margin: 0; padding-top: 0.6rem; border-top: 1px solid var(--line); }
   .sn-rare { max-width: 46rem; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.7rem 1rem; margin: 0 0 0.8rem; font-size: 0.92rem; }
   @media (max-width: 720px) {
+    .sn-origin-card { padding: 0.8rem 0.9rem 0.7rem; }
+    .sn-cite { flex-direction: column; gap: 0.2rem; }
     .sn-figs { grid-template-columns: minmax(0, 1fr); padding: 0.9rem; }
     .sn-map { max-width: 100%; }
     /* The chart shrinks to about two thirds: drop the bar values (they stay in the titles and the desc) and enlarge the ticks. */
