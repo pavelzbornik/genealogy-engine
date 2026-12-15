@@ -364,3 +364,18 @@ def test_family_record_skips_the_jurisdiction_check(tmp_path):
         con.close()
     assert not [f for f in found["hard"] + found["soft"] if f["rule_id"] == "jurisdiction_mismatch"]
 
+
+
+def test_update_keeps_family_transcription_private(tmp_path):
+    from engine.core.edits import update_record
+
+    store = _workspace(tmp_path)
+    db_path = _apply_interview(store)
+    result = update_record(store.root, "fam_paul_2026_10_29", {"transcription": "Private correction"}, db_path=db_path)
+    assert "Private correction" not in str(result)
+    assert _record_row(db_path)["orig_text"] == ""
+    con = connect_db(db_path, read_only=True)
+    try:
+        assert con.execute("SELECT orig_text FROM private_record_texts").fetchone()[0] == "Private correction"
+    finally:
+        con.close()
