@@ -213,3 +213,79 @@ def test_national_sources(tmp_path, capsys):
     for option in ("--place", "--dept"):
         rows = cli(tmp_path, capsys, "sources", option, "Valfictif" if option == "--place" else "38")
         assert any(row["holder"] == "national" for row in rows)
+
+
+def test_legacy_suffix_and_invalid_leap_day(tmp_path, capsys):
+    def index(*args, **kw):
+        return cli(tmp_path, capsys, "insee", *args, **kw)
+
+    f = tmp_path / "deces-1994.txt"
+    suffix = "N" + " " * 13 + "00000000"
+    f.write_text(death().rstrip("\n") + suffix + "\n" +
+                 death(birth="19310229").rstrip("\n") + suffix + "\n" + death("000124"))
+    result = index("import", str(f))
+    assert result == index("status") == index("import", str(f))
+    assert result["count"] == 2 and result["files"][0]["rows"] == 3
+    assert result["skipped"] == [{"source": f.name, "line": 2, "field": "birth",
+                                  "reason": "invalid leap day"}]
+    assert [r["act"] for r in index("search", "Vallombre")] == ["000123", "000124"]
+    for bad in [death().rstrip("\n") + "X" + suffix[1:] + "\n", death(birth="19310230"),
+                death(birth="19310229").replace("20010508", "2001abcd")]:
+        f.write_text(death() + bad)
+        assert "line 2" in index("import", str(f), "--replace", error=True)
+        assert index("status") == result
+
+
+@pytest.mark.parametrize("kind,role,precision,year,end,status,expected", [
+    ("baptism", "principal", "year", 1839, None, "accepted", []),
+    ("marriage", "groom", "year", 1929, None, "accepted", ["1920"]),
+    ("census", "resident", "range", 1919, 1922, "accepted", ["1920"]),
+    ("residence", "principal", "year", 2002, None, "accepted", []),
+    ("marriage", "father", "year", 2002, None, "accepted", ["1920", "1930"]),
+    ("marriage", "bride", "year", 1919, None, "disputed", ["1920", "1930"]),
+    ("baptism", "principal", "after", 1919, None, "accepted", ["1920", "1930"]),
+    ("birth", "principal", "approx", 1925, None, "accepted", ["1920", "1930"]),
+    ("birth", "principal", "range", 1918, 1921, "accepted", ["1920"]),
+])
+def test_match_life_bounds(tmp_path, capsys, tree, kind, role, precision, year, end, status, expected):
+    f = tmp_path / "deces-2001.txt"
+    f.write_text(death(birth="19200000") + death())
+    cli(tmp_path, capsys, "insee", "import", str(f))
+    tree.execute("""INSERT INTO events(id,kind,precision,year,year_end,status,source_file)
+                    VALUES ('e',?,?,?,?,?,'t')""", (kind, precision, year, end, status))
+    tree.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES ('e','b',?,'t')",
+                 (role,))
+    tree.commit()
+    result = cli(tmp_path, capsys, "insee", "match", "--tree")
+    assert [r["birth"][:4] for p in result if p["person"] == "b" for r in p["candidates"]] == expected
+
+
+def test_match_uncertain_alternative_and_exact_life_date(tmp_path, capsys, tree):
+    f = tmp_path / "deces-2001.txt"
+    f.write_text(death(birth="19300400") + death() + death(birth="19200000"))
+    cli(tmp_path, capsys, "insee", "import", str(f))
+    for eid, kind, iso, precision in [
+        ("life", "baptism", "1930-05-01", "exact"),
+        ("one", "birth", "1920", "year"),
+        ("two", "birth", "1928", "after"),
+    ]:
+        tree.execute("""INSERT INTO events(id,kind,date_iso,year,precision,source_file)
+                        VALUES (?,?,?,?,?,'t')""", (eid, kind, iso, int(iso[:4]), precision))
+        tree.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES (?,'b','principal','t')",
+                     (eid,))
+    tree.commit()
+    result = cli(tmp_path, capsys, "insee", "match", "--tree")[0]
+    assert result["ambiguous"]
+    assert [r["birth"] for r in result["candidates"]] == ["19200000", "19300400"]
+
+
+def test_match_partial_date_overlaps_birth_bound(tmp_path, capsys, tree):
+    f = tmp_path / "deces-2001.txt"
+    f.write_text(death(birth="19300500") + death(birth="19300400"))
+    cli(tmp_path, capsys, "insee", "import", str(f))
+    tree.execute("""INSERT INTO events(id,kind,date_iso,year,precision,source_file)
+                    VALUES ('e','birth','1930-05-01',1930,'after','t')""")
+    tree.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES ('e','b','principal','t')")
+    tree.commit()
+    result = cli(tmp_path, capsys, "insee", "match", "--tree")
+    assert [r["birth"] for p in result if p["person"] == "b" for r in p["candidates"]] == ["19300500"]

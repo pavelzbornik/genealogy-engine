@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections import defaultdict
 from itertools import groupby
 import re
 import sqlite3
@@ -13,6 +14,7 @@ from pathlib import Path
 from ...core.calendars import fold_ascii
 from ...core.db import connect_db
 from ...core.layout import folder
+from ...core.ontology import load_ontology
 from ...core.storage import workspace_lock
 from .catalogue import key
 
@@ -27,20 +29,32 @@ CREATE TABLE deaths (
 """
 
 
+class InvalidLeapDay(ValueError):
+    pass
+
+
 def parse(line):
-    # Monthly releases can pad the 176 data columns to 198 with spaces.
-    if len(line) < 176 or line[176:].strip(" ") or line[80] not in "12":
+    # The 1994 release adds a marker, 13 spaces and eight zeros. Monthly files pad with spaces.
+    if len(line) < 176 or line[80] not in "12" or not re.fullmatch(" *|[NDAM ] {13}00000000", line[176:]):
         raise ValueError("expected a 176-character INSEE record and sex 1 or 2")
     surname, sep, given = line[:80].strip().partition("*")
     if not sep or not key(surname):
         raise ValueError("missing surname or separator")
     birth, death = line[81:89], line[154:162]
-    for stamp in (birth, death):
+    invalid = []
+    for field, stamp in (("birth", birth), ("death", death)):
         if not re.fullmatch("[0-9]{8}", stamp):
             raise ValueError("invalid date")
-        date(int(stamp[:4]) or 2000, int(stamp[4:6]) or 1, int(stamp[6:]) or 1)
+        try:
+            date(int(stamp[:4]) or 2000, int(stamp[4:6]) or 1, int(stamp[6:]) or 1)
+        except ValueError:
+            if stamp[4:] != "0229":
+                raise ValueError("invalid date") from None
+            invalid.append(field)
+    if invalid:
+        raise InvalidLeapDay(*invalid)
     return (key(surname), surname.strip(), given.rstrip("/ "), line[80], birth, line[89:94].strip(),
-            line[94:124].strip(), line[124:154].strip(), death, line[162:167].strip(), line[167:].strip())
+            line[94:124].strip(), line[124:154].strip(), death, line[162:167].strip(), line[167:176].strip())
 
 
 def ingest(db, path, period):
@@ -65,6 +79,10 @@ def ingest(db, path, period):
                 except UnicodeDecodeError:
                     line = raw.decode("latin1")
                 values = parse(line)
+            except InvalidLeapDay as exc:
+                db.executemany("INSERT INTO skipped VALUES (?,?,?)",
+                               [(fingerprint, count, field) for field in exc.args])
+                continue
             except ValueError as exc:
                 raise ValueError(f"{path.name} line {count}: {exc}") from exc
             db.execute("INSERT OR IGNORE INTO deaths VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -88,11 +106,64 @@ def search(db, surname, year=None):
         yield dict(row)
 
 
+UNCERTAIN = {"before", "after", "range", "approx"}
+
+
+def upper_bound(stamp):
+    """Sort unknown components last for interval comparisons only."""
+    if stamp[:4] == "0000":
+        return "99991231"
+    if stamp[4:6] == "00":
+        return stamp[:4] + "1231"
+    if stamp[6:] == "00":
+        return stamp[:6] + "31"
+    return stamp
+
+
+def event_interval(event):
+    precision = event["precision"]
+    stamp = (event["date_iso"] or f"{event['year']:04}").replace("-", "")
+    if len(stamp) not in (4, 6, 8) or not stamp.isdigit():
+        stamp = f"{event['year']:04}"
+    start = stamp.ljust(8, "0")
+    end = upper_bound(start)
+    if precision == "range":
+        end = f"{event['year_end']:04}1231" if event["year_end"] else "99991231"
+    if precision in ("before", "approx"):
+        start = "00000000"
+    if precision in ("after", "approx"):
+        end = "99991231"
+    return start, end
+
+
+def life_bounds(tree):
+    """Return latest possible birth and earliest possible death from accepted participation."""
+    ont = load_ontology()
+    bounds = defaultdict(lambda: ("99991231", "00000000"))
+    for event in tree.execute("""
+        SELECT ep.person_id, ep.role, e.kind, e.year, e.year_end, e.date_iso, e.precision
+        FROM event_participants ep JOIN events e ON e.id=ep.event_id
+        WHERE e.status='accepted' AND e.year IS NOT NULL AND e.precision <> 'approx'
+    """):
+        role, kind = event["role"], event["kind"]
+        if role == "principal":
+            if ont.event_kinds.get(kind, {}).get("sets_life_bound") not in ("alive", "alive_or_birth"):
+                continue
+        elif not (ont.participant_roles.get(role, {}).get("must_be_alive")
+                  or (kind == "marriage" and role == "spouse")):
+            continue
+        pid = event["person_id"]
+        latest, earliest = bounds[pid]
+        start, end = event_interval(event)
+        bounds[pid] = min(latest, end), max(earliest, start)
+    return bounds
+
+
 def assess(person, row):
     birth = (person["date_iso"] or "").replace("-", "")
     code = person["admin_code"]
     checks = {}
-    if len(birth) == 8 and birth.isdigit():
+    if person["precision"] not in UNCERTAIN and len(birth) == 8 and birth.isdigit():
         for field, a, b in (("year", 0, 4), ("month", 4, 6), ("day", 6, 8)):
             if int(birth[a:b]) and int(row["birth"][a:b]):
                 checks[field] = birth[a:b] == row["birth"][a:b]
@@ -116,9 +187,10 @@ def tokens(name):
 
 
 def match(db, tree):
+    bounds = life_bounds(tree)
     people = tree.execute("""
         SELECT p.id, p.surname, p.maiden_surname, p.given_name, p.sex,
-               e.id AS event_id, e.year, e.date_iso, pl.admin_code, pl.name AS place
+               e.id AS event_id, e.year, e.year_end, e.precision, e.date_iso, pl.admin_code, pl.name AS place
         FROM persons p LEFT JOIN (
             SELECT ep.person_id, ev.* FROM event_participants ep JOIN events ev ON ev.id=ep.event_id
             WHERE ep.role='principal' AND ev.kind='birth' AND ev.status='accepted'
@@ -132,8 +204,16 @@ def match(db, tree):
     for person_id, events in groupby(people, lambda p: p["id"]):
         births = list(events)
         person = births[0]
-        years = {b["year"] for b in births if b["year"]}
+        latest, earliest = bounds[person_id]
+        if latest < "18400000":
+            continue
         given = tokens(person["given_name"])
+        years = {b["year"] for b in births if b["year"] and b["precision"] not in UNCERTAIN}
+        # Search the union of alternative birth accounts, including open-ended dates.
+        windows = [event_interval(b) for b in births if b["year"] and b["precision"] in UNCERTAIN]
+        if windows and given:
+            windows.extend((f"{y:04}0000", f"{y:04}1231") for y in years)
+            years.clear()
         if not years and not given:
             continue
         candidates = []
@@ -143,6 +223,11 @@ def match(db, tree):
         for year in search_years:
             for surname in sorted(surnames):
                 for row in search(db, surname, year):
+                    if row["birth"] > latest or upper_bound(row["death"]) < earliest:
+                        continue
+                    if not year and windows and not any(
+                            start <= upper_bound(row["birth"]) and row["birth"] <= end for start, end in windows):
+                        continue
                     if given and tokens(row["given"])[:len(given)] != given:
                         continue
                     if not year and len(candidates) >= 100:
@@ -172,7 +257,13 @@ def validate(path):
 
 
 def status(db):
-    return dict(exists=True, count=db.execute("SELECT count(*) FROM deaths").fetchone()[0],
+    skipped = []
+    # Older caches have no skipped rows. Upgrade only the temporary copy on import.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='skipped'").fetchone():
+        skipped = [dict(row) for row in db.execute("""
+            SELECT name AS source, line, field, 'invalid leap day' AS reason
+            FROM skipped JOIN files USING(digest) ORDER BY name, line, field""")]
+    return dict(exists=True, skipped=skipped, count=db.execute("SELECT count(*) FROM deaths").fetchone()[0],
                 files=[dict(row) for row in db.execute("SELECT * FROM files ORDER BY name")])
 
 
@@ -209,6 +300,7 @@ def handle(args, root, db_path):
                 else:
                     db.executescript(SCHEMA)
                     db.execute(f"PRAGMA application_id={APPLICATION_ID}")
+                db.execute("CREATE TABLE IF NOT EXISTS skipped (digest TEXT, line INTEGER, field TEXT)")
                 for name in args.files:
                     ingest(db, Path(name), args.period)
                 db.commit()
