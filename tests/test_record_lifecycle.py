@@ -102,6 +102,7 @@ def test_summary_edit_with_secondary_citation(tmp_path):
     update = cmd + ["record", "update", "rec_1"]
     assert main(update + ['{"summary":"Corrected"}']) == 0
     assert read_json(path)["rec_1"]["summary"] == "Corrected"
+    assert main(update + ['{"date":"1772-03-03"}']) == 0
     assert main(update + ['{"date":"1800-03-02"}']) == 2
 
 

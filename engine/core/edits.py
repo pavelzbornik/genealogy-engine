@@ -157,13 +157,13 @@ def update_record(root, record_id, patch, dry_run=False, db_path=None):
         places = read_json(store.places_path(), {})
 
         def findings(record):
-            return record_event_errors({"record": dict(record, id=record_id), "events": events}, ont, places, family)
+            errors = record_event_errors({"record": dict(record, id=record_id), "events": events}, ont, places, family)
+            # A date correction changes the message even for an existing secondary citation conflict.
+            return {(e["code"], e.get("event_id", e["message"])) for e in errors}
 
-        # Secondary citations can already disagree with the record date. Compare per event.
-        baseline = findings(old)
-        errors = [e for e in findings(rec) if e not in baseline]
+        errors = findings(rec) - findings(old)
         if errors:
-            raise ValueError(f"Record {record_id}: " + ", ".join(e["code"] for e in errors))
+            raise ValueError(f"Record {record_id}: " + ", ".join(sorted({code for code, _ in errors})))
         changed = sorted(k for k in patch if (k in old) != (k in rec) or old.get(k) != rec.get(k))
         if "transcription" in changed and rec.pop("extraction_verified", None):
             changed.append("extraction_verified")

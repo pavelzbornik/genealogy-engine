@@ -450,7 +450,7 @@ def record_event_errors(bundle, ont, places, family):
                 if not ev.get("date_mismatch_note"):
                     errors.append({
                         "severity": "hard",
-                        "code": "record_date_mismatch",
+                        "code": "record_date_mismatch", "event_id": eid,
                         "message": f"Event '{eid}' date {ev_ord} differs from record '{rec_id}' date {rec_ord} by >{tol_days}d",
                     })
 
