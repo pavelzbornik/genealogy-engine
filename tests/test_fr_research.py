@@ -182,3 +182,34 @@ def test_overlap_and_rebuild(tmp_path, capsys):
     assert result["count"] == 2 and len(result["files"]) == 2
     assert (tmp_path / "pracovni/insee.sqlite").is_file()
     assert cli(tmp_path, capsys, "insee", "import", str(f), "--replace")["count"] == 1
+
+
+def test_padded_monthly_file(tmp_path, capsys):
+    f = tmp_path / "deces-2026-m11.txt"
+    f.write_text(death().rstrip("\n") + " " * 22 + "\n")
+    result = cli(tmp_path, capsys, "insee", "import", str(f))
+    assert result["files"][0]["registration"] == "2026-11"
+    assert cli(tmp_path, capsys, "insee", "search", "Vallombre")[0]["act"] == "000123"
+    f.write_text(death().rstrip("\n") + "unexpected\n")
+    assert "line 1" in cli(tmp_path, capsys, "insee", "import", str(f), error=True)
+
+
+def test_multiple_births_and_undated_limit(tmp_path, capsys, tree):
+    f = tmp_path / "deces-2001.txt"
+    f.write_text("".join(death(str(n)) for n in range(110)))
+    cli(tmp_path, capsys, "insee", "import", str(f))
+    for event in ("first", "second"):
+        tree.execute("INSERT INTO events(id,kind,year,source_file) VALUES (?,'birth',1930,'t')", (event,))
+        tree.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES (?,'b','principal','t')",
+                     (event,))
+    tree.commit()
+    result = cli(tmp_path, capsys, "insee", "match", "--tree")
+    assert [r["person"] for r in result] == ["b", "c"]
+    assert len(result[0]["candidates"]) == 110
+    assert len(result[1]["candidates"]) == 100 and result[1]["truncated"]
+
+
+def test_national_sources(tmp_path, capsys):
+    for option in ("--place", "--dept"):
+        rows = cli(tmp_path, capsys, "sources", option, "Valfictif" if option == "--place" else "38")
+        assert any(row["holder"] == "national" for row in rows)

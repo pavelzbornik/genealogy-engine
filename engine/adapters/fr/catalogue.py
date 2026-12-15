@@ -93,11 +93,11 @@ def sources(place=None, dept=None, start=None, end=None, **filters):
     for row in SOURCES:
         if any(value and row[field] != value for field, value in filters.items()):
             continue
-        if dept and dept != row["dept"]:
+        if dept and row["dept"] and dept != row["dept"]:
             continue
         if (start or 0) > (row["end"] or 9999) or (end or 9999) < (row["start"] or 0):
             continue
-        if place:
+        if place and row["holder"] != "national":
             if row["places"]:
                 if key(place) not in map(key, row["places"]):
                     continue

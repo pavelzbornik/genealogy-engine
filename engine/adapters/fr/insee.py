@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from itertools import groupby
 import re
 import sqlite3
 import tempfile
@@ -27,7 +28,8 @@ CREATE TABLE deaths (
 
 
 def parse(line):
-    if len(line) != 176 or line[80] not in "12":
+    # Monthly releases can pad the 176 data columns to 198 with spaces.
+    if len(line) < 176 or line[176:].strip(" ") or line[80] not in "12":
         raise ValueError("expected a 176-character INSEE record and sex 1 or 2")
     surname, sep, given = line[:80].strip().partition("*")
     if not sep or not key(surname):
@@ -69,9 +71,9 @@ def ingest(db, path, period):
                        (*values, fingerprint, count))
     if not count or check.digest() != digest.digest():
         raise ValueError("Empty file or file changed during import")
-    match = re.search(r"(?:19|20)\d{2}(?:-?\d{2})?", path.stem)
+    match = re.search(r"(?:19|20)\d{2}(?:-?m?\d{2})?", path.stem)
     db.execute("INSERT INTO files VALUES (?,?,?,?)", (fingerprint, path.name,
-               period or (match.group() if match else None), count))
+               period or (match.group().replace("-m", "-") if match else None), count))
 
 
 def search(db, surname, year=None):
@@ -82,7 +84,8 @@ def search(db, surname, year=None):
     if year:
         query += " AND birth BETWEEN ? AND ?"
         params.extend([f"{year:04}0000", f"{year:04}1231"])
-    return [dict(row) for row in db.execute(query+" ORDER BY birth, death, act", params)]
+    for row in db.execute(query+" ORDER BY birth, death, act", params):
+        yield dict(row)
 
 
 def assess(person, row):
@@ -115,7 +118,7 @@ def tokens(name):
 def match(db, tree):
     people = tree.execute("""
         SELECT p.id, p.surname, p.maiden_surname, p.given_name, p.sex,
-               e.year, e.date_iso, pl.admin_code, pl.name AS place
+               e.id AS event_id, e.year, e.date_iso, pl.admin_code, pl.name AS place
         FROM persons p LEFT JOIN (
             SELECT ep.person_id, ev.* FROM event_participants ep JOIN events ev ON ev.id=ep.event_id
             WHERE ep.role='principal' AND ev.kind='birth' AND ev.status='accepted'
@@ -126,22 +129,36 @@ def match(db, tree):
         ORDER BY p.id, e.id
     """)
     results = []
-    for person in people:
-        year = person["year"]
-        if year and year < 1840:
-            continue
+    for person_id, events in groupby(people, lambda p: p["id"]):
+        births = list(events)
+        person = births[0]
+        years = {b["year"] for b in births if b["year"]}
         given = tokens(person["given_name"])
-        if not year and not given:
+        if not years and not given:
             continue
         candidates = []
+        truncated = False
         surnames = {key(s) for s in (person["surname"], person["maiden_surname"]) if s}
-        for surname in sorted(surnames):
-            for row in search(db, surname, year):
-                if given and tokens(row["given"])[:len(given)] != given:
-                    continue
-                candidates.append(assess(person, row))
+        search_years = sorted(y for y in years if y >= 1840) if years else [None]
+        for year in search_years:
+            for surname in sorted(surnames):
+                for row in search(db, surname, year):
+                    if given and tokens(row["given"])[:len(given)] != given:
+                        continue
+                    if not year and len(candidates) >= 100:
+                        truncated = True
+                        break
+                    if len(births) == 1:
+                        candidate = assess(person, row)
+                    else:
+                        candidate = dict(row, assessment="multiple_births", checks_by_event={
+                            b["event_id"]: assess(b, row)["checks"] for b in births})
+                    candidates.append(candidate)
+                if truncated:
+                    break
         if candidates:
-            results.append(dict(person=person["id"], candidates=candidates, ambiguous=len(candidates) > 1))
+            results.append(dict(person=person_id, candidates=candidates, truncated=truncated,
+                                ambiguous=len(candidates) > 1 or len(births) > 1))
     return results
 
 
@@ -212,6 +229,6 @@ def handle(args, root, db_path):
         if action == "status":
             return status(db)
         if action == "search":
-            return search(db, args.surname, args.birth)
+            return list(search(db, args.surname, args.birth))
         with closing(connect_db(db_path, read_only=True)) as tree:
             return match(db, tree)
