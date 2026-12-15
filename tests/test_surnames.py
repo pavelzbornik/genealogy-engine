@@ -360,3 +360,33 @@ def test_cz_mvcr_repeated_name_counts_once():
     from engine.adapters.cz.mvcr_names import compute_cz
     out = compute_cz(_obec_sheets(), _dnar_sheets(), {"rybnicek": ["Rybníček", "RYBNÍČEK"]}, ORP_MAP)
     assert out["rybnicek"]["total"] == 13 and out["rybnicek"]["by_name"] == {"RYBNÍČEK": 13}
+
+
+# ---- batch ----
+
+def test_surname_edits_run_in_a_batch(tmp_path):
+    from engine.core.batch import check_manifest, run_manifest
+    root = _workspace(tmp_path)
+    sn.write_stats(root, {"brunet": dict(STATS, by_name={"BRUNET": 40})})
+    steps = [
+        {"op": "surname names", "line": "fontanel", "names": ["Fontanel", "Fontanell"]},
+        {"op": "surname origin", "line": "fontanel", "text": "From *fontana*.", "sources": ["Dauzat 1951"]},
+        {"op": "surname clear-stats", "line": "brunet"},
+    ]
+    result = run_manifest(root, steps)
+    assert result["ok"], result
+    assert _file(root) == {"fontanel": {"names": ["FONTANEL", "FONTANELL"],
+                                        "origin": {"text": "From *fontana*.", "sources": ["Dauzat 1951"]}}}
+    result = run_manifest(root, [{"op": "surname origin", "line": "fontanel", "clear": True},
+                                 {"op": "surname names", "line": "fontanel", "clear": True}])
+    assert result["ok"], result
+    assert _file(root) == {}
+    sn.set_names(root, "brunet", ["Brunet"])
+    assert run_manifest(root, [{"op": "surname remove", "line": "brunet"}])["ok"]
+    assert _file(root) == {}
+    from engine.core.batch import ManifestError
+    for bad, message in (({"line": "brunet", "clear": "yes"}, "clear must be a boolean"),
+                         ({"line": "brunet", "text": "x", "sources": "Dauzat"}, "sources must be a list"),
+                         ({"line": ""}, "nonempty line")):
+        with pytest.raises(ManifestError, match=message):
+            check_manifest(root, [dict(bad, op="surname origin")])

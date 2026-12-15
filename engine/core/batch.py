@@ -123,11 +123,17 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "case remove-task": (("case_id", "task_id"), ()),
     "invites rename": (("id", "name"), ()),
     "invites revoke": (("id",), ()),
+    "surname names": (("line",), ("names", "clear")),
+    "surname origin": (("line",), ("text", "sources", "clear")),
+    "surname clear-stats": (("line",), ()),
+    "surname remove": (("line",), ()),
 }
 OPS["event merge"] = OPS["person merge-events"]
 EXCLUSIONS = {
     "invites add": "Issues a one-time key that must not enter a batch report.",
     "invites renew": "Replaces a one-time key that cannot be replayed.",
+    "surname import fr-insee": "Reads large official files outside the workspace; check the printed counts first.",
+    "surname import cz-mvcr": "Reads large official files outside the workspace; check the printed counts first.",
 }
 BOOL_KEYS = {"allow_homonym", "relocate_events", "contrast", "remove", "append", "allow_soft",
              "cascade", "keep_media", "clear", "public", "refresh_slug"}
@@ -231,6 +237,11 @@ def check_manifest(root: str, manifest: Any) -> List[Dict[str, Any]]:
                 problems.append(f"step {n} ({op}): {key} must be a path to a JSON object, or an object")
         if "persons" in out and (not isinstance(out["persons"], list) or not all(isinstance(p, str) for p in out["persons"])):
             problems.append(f"step {n} ({op}): persons must be a list like [\"I12:searched\"]")
+        for key in ("names", "sources"):
+            if key in out and (not isinstance(out[key], list) or not all(isinstance(v, str) for v in out[key])):
+                problems.append(f"step {n} ({op}): {key} must be a list of strings")
+        if op.startswith("surname ") and (not isinstance(step.get("line"), str) or not step["line"].strip()):
+            problems.append(f"step {n} ({op}): expected a nonempty line")
         resolved.append(out)
     if problems:
         raise ManifestError("Manifest not run:\n  " + "\n  ".join(problems))
@@ -376,6 +387,19 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
             else:
                 invites.revoke(root, step["id"])
         return {"id": step["id"]}
+
+    if group == "surname":
+        from . import surnames
+        line = step["line"]
+        if action == "names":
+            return surnames.set_names(root, line, step.get("names") or [], clear=step.get("clear", False),
+                                      db_path=db_path)
+        if action == "origin":
+            return surnames.set_origin(root, line, step.get("text"), step.get("sources") or (),
+                                       clear=step.get("clear", False), db_path=db_path)
+        if action == "clear-stats":
+            return surnames.clear_stats(root, line, db_path=db_path)
+        return surnames.remove_entry(root, line, db_path=db_path)
 
     fields["db_path"] = db_path
     if op in _WRITERS:

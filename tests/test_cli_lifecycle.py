@@ -34,6 +34,9 @@ LIFECYCLE = {
     "Research event": ("research event", "research status", "research fix", "research fix"),
     "Legacy link": ("person link-record", "report person --json", "person unlink-record,person link-record", "person unlink-record"),
     "Name variant": ("person name-variant", "person show", "person name-variant", "person name-variant --remove"),
+    "Surname entry": ("surname names,surname origin", "surname show", "surname names,surname origin", "surname remove,surname origin --clear"),
+    "Surname figures": ("surname import fr-insee,surname import cz-mvcr", "surname show",
+                        "surname import fr-insee,surname import cz-mvcr", "surname clear-stats"),
 }
 for setter in ("reading", "cause", "verify"):
     route = "record " + setter
@@ -175,6 +178,7 @@ def test_write_options_reach_batch():
         "log add": {"person": "persons"},
         "case record": {"house": "houses"},
         "case task": {"desc": "description"},
+        "surname origin": {"source": "sources"},
         "relationship retarget": {"from_person": "from_person_id", "to_person": "to_person_id",
                                    "confidence": "evidence", "note": "evidence"},
     }
