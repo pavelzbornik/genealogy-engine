@@ -82,8 +82,11 @@ def guide(args, root, db_path):
     place = args.port if kind == "emigration" else args.place
     rows = list(sources(place, args.dept, args.start, args.end, kind=kind))
     gaps = [] if rows else ["No local collection listed for this search. Check the archive catalogue."]
-    if kind == "succession" and not any(row.get("office_directory") and row.get("office") for row in rows):
-        gaps.append("Verify the responsible office for this residence and year.")
+    if kind == "succession":
+        if not any(row.get("office_directory") and row.get("office") for row in rows):
+            gaps.append("Verify the responsible office for this residence and year.")
+        elif args.start is None or args.start < 1790 or args.end is None or args.end > 1969:
+            gaps.append("This office mapping covers 1790 to 1969 only. Check the directory for other years.")
     terms = [place, args.surname, *args.variant]
     if args.surname:
         terms.append(fold_ascii(args.surname).upper())

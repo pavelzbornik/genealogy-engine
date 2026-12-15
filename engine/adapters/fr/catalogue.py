@@ -96,13 +96,15 @@ def _local_coverage(place, dept, start, end):
                      if entry else "No commune match. Check historical names in the departmental form.")
 
 
-def coverage(place, dept=None, start=None, end=None):
-    departments = _departments(place)
+def _department_for(place, dept):
+    departments = _departments(place) if place else []
     if not dept and len(departments) > 1:
-        return dict(place=place, dept=None, departments=departments, online=[], offline=[], unknown=[],
-                    sources=[], note="Multiple communes match. Specify --dept.")
-    if not dept and departments:
-        dept = departments[0]
+        raise ValueError("Multiple communes match. Specify --dept " + " or ".join(departments))
+    return dept or (departments[0] if departments else None), departments
+
+
+def coverage(place, dept=None, start=None, end=None):
+    dept, _ = _department_for(place, dept)
     if dept in CENSUS_FORMS:
         return _local_coverage(place, dept, start, end)
     entry = communes().get(key(place)) if dept == "38" else None
@@ -240,11 +242,7 @@ SOURCES = [
 
 
 def sources(place=None, dept=None, start=None, end=None, **filters):
-    departments = _departments(place) if place else []
-    if not dept and len(departments) > 1:
-        raise ValueError("Multiple communes match. Specify --dept " + " or ".join(departments))
-    if not dept and departments:
-        dept = departments[0]
+    dept, departments = _department_for(place, dept)
     local = _holdings().get(key(place), {}).get(dept) if place else None
     office = local["office_1790_1969"] if local else "-"
     for row in SOURCES:

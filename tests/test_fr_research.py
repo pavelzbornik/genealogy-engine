@@ -347,7 +347,7 @@ def test_savoie_census_evidence(tmp_path, capsys):
     assert result["offline"] == [1954, 1968, 1975]
     assert 1866 not in result["unknown"] and 1866 in lookup("Chambéry")["online"]
     assert any("Hauteluce" in url for url in result["sources"])
-    assert lookup("Beaufort")["departments"] == ["38", "73"]
+    assert "--dept 38 or 73" in cli(tmp_path, capsys, "coverage", "Beaufort", error=True)
     assert lookup("Beaufort", "--dept", "38")["online"] == [1896, 1906]
     assert lookup("Beaufort-sur-Doron", "--from", "1946", "--to", "1946")["online"] == [1946]
     other = lookup("Aiguebelle")
@@ -428,3 +428,16 @@ def test_source_scope_and_access(tmp_path, capsys):
     assert any(s.get("office") == "Tarare" for s in lookup("--place", "Affoux", "--kind", "succession"))
     assert not any(s.get("office") for s in lookup("--place", "Affoux", "--from", "1970"))
     assert not lookup("--place", "Hauteluce", "--kind", "census", "--to", "1872")
+
+
+def test_office_period_warning(tmp_path, capsys):
+    def guide(*period):
+        return cli(tmp_path, capsys, "succession", "--place", "Haute-Rivoire", "--surname", "Vallombre",
+                   *period)
+
+    assert not guide("--from", "1960", "--to", "1969")["gaps"]
+    for period in [("--from", "1960", "--to", "1975"), ("--from", "1960"), ("--to", "1850")]:
+        result = guide(*period)
+        assert any("1969" in warning for warning in result["gaps"])
+        assert "Saint-Laurent-de-Chamousset" in result["terms"]
+    assert "Saint-Laurent-de-Chamousset" not in guide("--from", "1970")["terms"]
