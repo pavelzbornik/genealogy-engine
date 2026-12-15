@@ -514,3 +514,24 @@ def test_reapply_protects_review_metadata(tmp_path):
         apply_record_bundle(root, bundle)
     assert all(field in str(exc.value) for field in metadata)
     assert path.read_bytes() == before
+
+
+def test_reapply_refuses_duplicate_volume_or_partial_metadata(tmp_path):
+    root = _workspace(tmp_path)
+    upsert_registry(root, "volumes", "vol_y", {"title": "Y"})
+    bundle = _baptism("rec_1", {"id": "P1", "full_name": "Anne Bourne", "sex": "F"},
+                      custom={"flag": False, "source": "index"})
+    apply_record_bundle(root, bundle)
+    bundle.pop("new_persons")
+    with pytest.raises(ValidationError, match="vol_x.json"):
+        apply_record_bundle(root, dict(bundle, record=dict(bundle["record"], volume_id="vol_y")))
+    assert not Path(CanonicalStore(root).record_shard_path("vol_y")).exists()
+    with pytest.raises(ValidationError, match="custom.flag"):
+        apply_record_bundle(root, dict(bundle, record=dict(bundle["record"], custom={"source": "index"})))
+
+
+def test_reapply_accepts_omitted_default_date(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = {"record": {"id": "rec_1", "kind": "index", "volume_id": "vol_x"}}
+    apply_record_bundle(root, bundle)
+    assert apply_record_bundle(root, bundle)["record_id"] == "rec_1"
