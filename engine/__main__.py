@@ -17,7 +17,8 @@ from .core.edits import (REGISTRIES, accept_conflict, add_event_evidence, add_ev
                          remove_event_evidence, remove_event_participant, remove_name_variant, remove_record,
                          edit_relationship, remove_relationship, show_relationship,
                          remove_registry, retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
-                         set_participant_age, set_participant_recorded, set_participant_role,
+                         set_participant_age, set_participant_occupation, update_event,
+                         set_participant_recorded, set_participant_role,
                          set_person_living, set_person_name, set_person_note, set_person_sex,
                          set_unnamed_parent, show_record, unlink_person_record, update_record,
                          upsert_registry)
@@ -419,11 +420,24 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     p_person = sub.add_parser("person", help="Inspect or edit an existing person")
     person_sub = p_person.add_subparsers(dest="person_cmd", required=True)
-    p_event = sub.add_parser("event", help="Inspect, supersede or remove a canonical event")
+    p_event = sub.add_parser("event", help="Inspect, update, merge, supersede or remove a canonical event")
     event_sub = p_event.add_subparsers(dest="event_cmd", required=True)
     event_show = event_sub.add_parser("show", help="Show the full event as JSON, including superseded claims")
     event_show.add_argument("id")
     event_show.add_argument("--json", action="store_true", help="Output JSON (default)")
+    event_update = event_sub.add_parser("update", help="Patch one event without changing its evidence or participants")
+    event_update.add_argument("id")
+    event_update.add_argument("entry", help="JSON file or object with kind, date, place_id, address_id, "
+                               "address_unresolved, occupation, status, conflict_note or detail")
+    event_update.add_argument("--dry-run", action="store_true")
+    event_update.add_argument("--allow-soft", action="store_true")
+    occupation = person_sub.add_parser("set-occupation", help="Correct one participant's occupation")
+    occupation.add_argument("event_id")
+    occupation.add_argument("id")
+    occupation.add_argument("occupation", nargs="?")
+    occupation.add_argument("--role")
+    occupation.add_argument("--clear", action="store_true")
+    occupation.add_argument("--dry-run", action="store_true")
     for group, action, description in (
         (person_sub, "remove", "Remove an unreferenced person"),
         (event_sub, "remove", "Remove an unreferenced event and keep its sources"),
@@ -552,13 +566,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_person_rm_part.add_argument("--reason", help="Why the person does not belong to the event; required")
     p_person_rm_part.add_argument("--role", help="The participant's role, when the person takes part twice")
     p_person_rm_part.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
-    p_person_merge_ev = person_sub.add_parser(
-        "merge-events", help="Fold an event recorded twice into one (citations and participants of both)")
-    p_person_merge_ev.add_argument("keep_event_id", help="The event that stays")
-    p_person_merge_ev.add_argument("drop_event_id", help="The event folded in and deleted")
-    p_person_merge_ev.add_argument("--reason", help="Why the two events are one; required")
-    p_person_merge_ev.add_argument("--dry-run", action="store_true", help="Show the merged event without writing")
-    p_person_merge_ev.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
+    for group, command in ((person_sub, "merge-events"), (event_sub, "merge")):
+        p_person_merge_ev = group.add_parser(
+            command, help="Fold an event recorded twice into one (citations and participants of both)")
+        p_person_merge_ev.add_argument("keep_event_id", help="The event that stays")
+        p_person_merge_ev.add_argument("drop_event_id", help="The event folded in and deleted")
+        p_person_merge_ev.add_argument("--reason", help="Why the two events are one; required")
+        p_person_merge_ev.add_argument("--dry-run", action="store_true", help="Show the merged event without writing")
+        p_person_merge_ev.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_person_rm_ev = person_sub.add_parser("remove-evidence", help="Drop one record's citation from an existing event")
     p_person_rm_ev.add_argument("id")
     p_person_rm_ev.add_argument("event_id")
@@ -1495,6 +1510,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
         try:
             if action == "show":
                 res = reports.show_event(root, args.id)
+            elif action == "update":
+                res = update_event(root, args.id, _json_arg(args.entry), dry_run=args.dry_run,
+                                   db_path=db_path, allow_soft=args.allow_soft)
+            elif action == "merge":
+                res = merge_events(root, args.keep_event_id, args.drop_event_id, args.reason, dry_run=args.dry_run,
+                                   db_path=db_path, allow_soft=args.allow_soft)
             else:
                 res = edit_graph_entry(root, args.cmd, args.id, action, args.reason, dry_run=args.dry_run,
                                        db_path=db_path, allow_soft=args.allow_soft)
@@ -1608,6 +1629,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = accept_conflict(root, args.id, args.kind, args.reason, args.remove, db_path=db_path)
             elif args.person_cmd == "set-recorded":
                 res = set_participant_recorded(root, args.event_id, args.id, _json_arg(args.recorded), db_path=db_path)
+            elif args.person_cmd == "set-occupation":
+                if args.clear == (args.occupation is not None):
+                    raise ValueError("Give either an occupation or --clear")
+                res = set_participant_occupation(root, args.event_id, args.id, args.occupation, role=args.role,
+                                                 dry_run=args.dry_run, db_path=db_path)
             elif args.person_cmd == "set-age":
                 if args.clear and args.age_text is not None:
                     raise ValueError("Give an age_text or --clear, not both")

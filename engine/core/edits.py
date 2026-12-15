@@ -867,52 +867,104 @@ def set_unnamed_parent(root, person_id, role, record_id=None, note=None, public=
 
 
 def correct_person_event(root, person_id, event_id, changes, db_path=None, allow_soft=False, defer_reasoner=False):
-    allowed = ("date", "place_id", "status", "conflict_note", "detail")
+    return update_event(root, event_id, changes, db_path=db_path, allow_soft=allow_soft,
+                        person_id=person_id, defer_reasoner=defer_reasoner)
+
+
+def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_soft=False,
+                 person_id=None, defer_reasoner=False):
+    allowed = ("date", "place_id", "status", "conflict_note", "detail", "kind", "address_id",
+               "address_unresolved", "occupation")
     if not isinstance(changes, dict) or not changes or set(changes) - set(allowed):
         extra = sorted(set(changes) - set(allowed)) if isinstance(changes, dict) else []
         raise ValueError("Expected an object with " + ", ".join(allowed)
                          + (f"; cannot change {', '.join(extra)} here. Cite or drop a record with "
                             "`person add-evidence` and `person remove-evidence`; use `record apply` with the full "
                             "record bundle for participants or other fields." if extra else ""))
-    statuses = load_ontology().core["event_statuses"]
-    if "status" in changes and changes["status"] not in statuses:
-        raise ValueError(f"Unknown status {changes['status']!r}; use one of: {', '.join(statuses)}")
-    for key in ("conflict_note", "detail"):
-        if key in changes and changes[key] is not None and not isinstance(changes[key], str):
-            raise ValueError(f"{key} must be text, or null to remove it")
     store = CanonicalStore(root)
     with workspace_lock(root):
-        if person_id not in read_json(store.person_shard_path(person_id), {}):
-            raise ValueError("Unknown person: " + person_id)
-        place = changes.get("place_id")
-        if place is not None and place not in read_json(store.places_path(), {}):
-            raise ValueError("Unknown place: " + str(place))
-        for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
-            events = read_json(path, {})
-            ev = events.get(event_id)
-            if ev and any(p.get("person_id") == person_id for p in ev.get("participants", [])):
-                if "date" in changes and changes["date"] is None:
-                    ev.pop("date", None)   # null clears a date that was wrong
-                elif "date" in changes:
-                    date = _normalize_date_field(changes["date"])
-                    if date.get("precision") == "unknown":
-                        raise ValueError("Unrecognized date; send null to clear the date")
-                    ev["date"] = date
-                if "place_id" in changes:
-                    ev["place_id"] = place
-                if "status" in changes:
-                    ev["status"] = changes["status"]
-                for key in ("conflict_note", "detail"):
-                    if key in changes:
-                        if changes[key] is None:
-                            ev.pop(key, None)
-                        else:
-                            ev[key] = changes[key]
-                if not defer_reasoner:
-                    check_changes(root, {path: events}, db_path=db_path, allow_soft=allow_soft)
-                write_json_atomic(path, events)
-                return dict({"id": event_id}, **_sync_result(root, db_path, reasoner=not defer_reasoner))
-        raise ValueError("Unknown event for person: " + event_id)
+        path, events, old = _find_event(store, event_id)
+        if person_id is not None:
+            _graph_entry(store, "person", person_id)
+            if not any(p.get("person_id") == person_id for p in old.get("participants", [])):
+                raise ValueError("Unknown event for person: " + event_id)
+        ont = load_ontology(store.load_project().get("adapters") or ("cz", "fr"))
+        ev = dict(old)
+        for key, value in changes.items():
+            if value is None and key not in ("kind", "status"):
+                ev.pop(key, None)
+            elif key == "date":
+                if not isinstance(value, str) and not (person_id is not None and isinstance(value, dict)):
+                    raise ValueError("Expected a date string or null")
+                date = _normalize_date_field(value)
+                if date.get("precision") == "unknown" or date.get("year") is None:
+                    raise ValueError("Unrecognized date; send null to clear the date")
+                datetime.date(date["year"], date["month"] if date.get("month") is not None else 1,
+                              date["day"] if date.get("day") is not None else 1)
+                ev[key] = date
+            elif not isinstance(value, str) or (key not in ("detail", "conflict_note") and not value.strip()):
+                raise ValueError(f"{key} must be non-empty text")
+            elif key == "status" and value not in ont.core["event_statuses"]:
+                raise ValueError("Unknown status. Choose from " + ", ".join(ont.core["event_statuses"]))
+            else:
+                ev[key] = value
+
+        kind = ont.event_kinds.get(ev.get("kind"), {})
+        if "kind" in changes:
+            if not kind:
+                raise ValueError("Unknown event kind")
+            roles = [p.get("role") for p in ev.get("participants", [])]
+            if set(roles) - set(kind["allowed_roles"]) or set(kind.get("required_roles", [])) - set(roles):
+                raise ValueError("Participant roles do not match the proposed event kind")
+            for role, bounds in kind.get("role_cardinality", {}).items():
+                if roles.count(role) > bounds[1]:
+                    raise ValueError("Too many participants for role " + role)
+            if ev.get("cadastral") is not None and "cadastral" not in kind.get("structured_fields", []):
+                raise ValueError("The proposed event kind cannot hold cadastral data")
+        if changes.keys() & {"place_id", "address_id", "address_unresolved", "kind"}:
+            place, address = ev.get("place_id"), ev.get("address_id")
+            if not place and kind.get("requires_place"):
+                raise ValueError("This event requires a place")
+            if place and place not in read_json(store.places_path(), {}):
+                raise ValueError("Unknown place: " + place)
+            if address:
+                entry = read_json(store.addresses_path(), {}).get(address)
+                if entry is None or (place and entry.get("place_id") != place):
+                    raise ValueError("Unknown address or address belongs to another place")
+                if ev.get("address_unresolved"):
+                    raise ValueError("Clear address_unresolved or address_id with null")
+        events[event_id] = ev
+        changed = sorted(k for k in changes if (k in old) != (k in ev) or old.get(k) != ev.get(k))
+        result = {"id": event_id, "file": os.path.relpath(path, root).replace(os.sep, "/"),
+                  "changed": changed, "dry_run": dry_run}
+        if not defer_reasoner:
+            check_changes(root, {path: events}, db_path=db_path, allow_soft=allow_soft)
+        if changed and not dry_run:
+            write_json_atomic(path, events)
+            result.update(_sync_result(root, db_path, reasoner=not defer_reasoner))
+        return result
+
+
+def set_participant_occupation(root, event_id, person_id, occupation, role=None, dry_run=False, db_path=None):
+    if occupation is not None and (not isinstance(occupation, str) or not occupation.strip()):
+        raise ValueError("Expected a non-empty occupation or --clear")
+    with workspace_lock(root):
+        path, events, ev = _find_event(CanonicalStore(root), event_id)
+        at = _one_participation(ev, event_id, person_id, role, "--role")
+        part = ev["participants"][at]
+        previous = dict(part)
+        if occupation is None:
+            part.pop("occupation", None)
+        else:
+            part["occupation"] = occupation.strip()
+        result = {"id": event_id, "person_id": person_id, "role": part["role"], "dry_run": dry_run,
+                  "file": os.path.relpath(path, root).replace(os.sep, "/"),
+                  "changed": ["occupation"] if previous != part else []}
+        check_changes(root, {path: events}, db_path=db_path)
+        if previous != part and not dry_run:
+            write_json_atomic(path, events)
+            result.update(_sync_result(root, db_path, reasoner=True))
+        return result
 
 
 def _find_person_event(root, store, person_id, event_id):
@@ -1187,11 +1239,7 @@ def edit_graph_entry(root, kind, entity_id, action, reason, dry_run=False, db_pa
 
 
 def _find_event(store, event_id):
-    for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
-        events = read_json(path, {})
-        if event_id in events:
-            return path, events, events[event_id]
-    raise ValueError("Unknown event: " + event_id)
+    return _graph_entry(store, "event", event_id)
 
 
 def _one_participation(ev, event_id, person_id, role, flag):
@@ -1438,7 +1486,8 @@ def merge_events(root, keep_id, drop_id, reason, dry_run=False, db_path=None, al
         if not defer_reasoner:
             check_changes(root, changes, db_path=db_path, allow_soft=allow_soft)
         if dry_run:
-            return dict(result, dry_run=True, event=merged, repointed_exceptions=repointed)
+            return dict(result, dry_run=True, event=merged, repointed_exceptions=repointed,
+                        files=sorted(os.path.relpath(p, root).replace(os.sep, "/") for p in changes))
 
         record_ids = [e["record_id"] for e in evidence if isinstance(e, dict) and e.get("record_id")]
         people = sorted({p.get("person_id") for p in parts if p.get("person_id")})
