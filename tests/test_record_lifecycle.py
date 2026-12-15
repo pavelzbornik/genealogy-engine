@@ -116,3 +116,74 @@ def test_legacy_transcription_noop_and_clear(tmp_path):
     assert read_json(path) == records
     assert main(update + ['{"transcription":{"orig":null}}']) == 0
     assert "transcription" not in read_json(path)["rec_1"]
+
+
+def test_clear_boxes_and_remove_media(tmp_path, capsys):
+    from test_remove import _git_commit
+
+    root, path = _seed(tmp_path)
+    cmd = ["--root", root, "record"]
+    rec = read_json(path)["rec_1"]
+    boxes = cmd + ["boxes", "rec_1"]
+    assert main(boxes + ['{"boxes":[[0,0,1,1]],"note":"margin"}']) == 0
+    before = _files(root)
+    assert main(boxes + ["--clear", "--dry-run"]) == 0 and _files(root) == before
+    assert main(boxes + ["--clear", "{}"]) == 2 and _files(root) == before
+    assert main(boxes + ["--clear", "--reason", "wrong page"]) == 0
+    assert read_json(path)["rec_1"] == rec
+
+    scan, crop, other = [Path(root, rel) for rel in ("sources/rec_1.jpg", "vyrezy/rec_1.jpg", "sources/rec_10.jpg")]
+    for item in (scan, crop, other):
+        item.parent.mkdir(exist_ok=True)
+        item.write_bytes(b"scan")
+    _git_commit(root)
+    media = cmd + ["media", "rec_1"]
+    remove = media + ["--remove", "--reason", "wrong scan"]
+    capsys.readouterr()
+    assert main(cmd + ["show", "rec_1", "--media"]) == 0
+    assert sorted(json.loads(capsys.readouterr().out)["media"]) == ["sources/rec_1.jpg", "vyrezy/rec_1.jpg"]
+    before = _files(root)
+    scan.write_bytes(b"new")
+    assert main(remove + ["--dry-run"]) == 0
+    assert "sources/rec_1.jpg" in str(json.loads(capsys.readouterr().out)["blockers"])
+    assert main(remove) == 2
+    assert scan.read_bytes() == b"new" and crop.exists() and _files(root) == before
+    scan.write_bytes(b"scan")
+    assert main(remove + ["--dry-run"]) == 0 and scan.exists() and crop.exists() and _files(root) == before
+    assert main(remove) == 0
+    assert not scan.exists() and not crop.exists() and other.read_bytes() == b"scan"
+    assert read_json(path)["rec_1"] == rec
+
+
+def test_media_refuses_untracked_and_symlink(tmp_path):
+    root, _ = _seed(tmp_path)
+    scan = Path(root, "sources/rec_1.jpg")
+    scan.parent.mkdir(exist_ok=True)
+    scan.write_bytes(b"original")
+    cmd = ["--root", root, "record", "media", "--remove", "rec_1", "--reason", "mistake"]
+    assert main(cmd) == 2 and scan.read_bytes() == b"original"
+    other = scan.rename(tmp_path / "other.jpg")
+    scan.symlink_to(other)
+    assert main(cmd) == 2 and scan.is_symlink() and other.read_bytes() == b"original"
+
+
+def test_media_hidden_git_change_and_log_failure(tmp_path, monkeypatch):
+    import subprocess
+    from test_remove import _git_commit
+
+    root, _ = _seed(tmp_path)
+    scan = Path(root, "sources/rec_1.jpg")
+    scan.parent.mkdir(exist_ok=True)
+    scan.write_bytes(b"original")
+    _git_commit(root)
+    subprocess.run(["git", "-C", root, "update-index", "--assume-unchanged", "sources/rec_1.jpg"], check=True)
+    cmd = ["--root", root, "record", "media", "--remove", "rec_1"]
+    scan.write_bytes(b"modified")
+    assert main(cmd) == 2 and scan.read_bytes() == b"modified"
+
+    def fail(*args):
+        raise OSError("log unavailable")
+
+    monkeypatch.setattr("engine.core.edits.append_jsonl", fail)
+    scan.write_bytes(b"original")
+    assert main(cmd) == 2 and scan.read_bytes() == b"original"

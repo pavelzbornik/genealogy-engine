@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import tempfile
 
 from .calendars import fold_ascii
 from .consistency import recorded_error
@@ -314,15 +315,78 @@ def set_boxes(root, record_id, boxes, note="", db_path=None):
             raise ValueError("Invalid box after rounding")
     store = CanonicalStore(root)
     with workspace_lock(root):
-        for path in glob.glob(os.path.join(store.data_dir, "records", "*.json")):
-            records = read_json(path, {})
-            if record_id in records:
-                records[record_id].update(boxes=[[round(v, 3) for v in b] for b in boxes],
-                                          crop_status="ok", crop_note=note)
+        path, records = _find_record(store, record_id)
+        records[record_id].update(boxes=[[round(v, 3) for v in b] for b in boxes],
+                                  crop_status="ok", crop_note=note)
+        write_json_atomic(path, records)
+        return dict({"id": record_id}, **_sync_result(root, db_path))
+
+
+def clear_boxes(root, record_id, reason=None, dry_run=False, db_path=None):
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path, records = _find_record(store, record_id)
+        rec = records[record_id]
+        original = dict(rec)
+        changed = sorted({"boxes", "crop_note", "crop_status"} & rec.keys())
+        for field in changed:
+            del rec[field]
+        result = {"id": record_id, "file": os.path.relpath(path, root).replace(os.sep, "/"),
+                  "changed": changed, "dry_run": dry_run}
+        if changed and not dry_run:
+            write_json_atomic(path, records)
+            try:
+                result["log_id"] = _append_removal_log(store, _removal_text("highlights for", record_id, reason),
+                                                        rec.get("volume_id"), [record_id])
+            except BaseException:
+                records[record_id] = original
                 write_json_atomic(path, records)
-                result = _sync_result(root, db_path)
-                return dict({"id": record_id}, **result)
-        raise ValueError("Unknown record: " + record_id)
+                raise
+            result.update(_sync_result(root, db_path))
+        return result
+
+
+def record_media(root, record_id, remove=False, dry_run=False, reason=None, db_path=None):
+    """Inspect both layouts and refuse the entire removal if any file cannot be recovered."""
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        _, records = _find_record(store, record_id)
+        if id_error("record", record_id) or ":" in record_id:
+            raise ValueError("Unsafe media filename")
+        files, blockers = [], []
+        for kind in ("sources", "crops"):
+            for folder in media_heads(kind):
+                rel = f"{folder}/{record_id}.jpg"
+                path = os.path.join(store.root, rel)
+                if os.path.islink(os.path.dirname(path)) or os.path.islink(path):
+                    blockers.append(f"{rel}: symbolic link")
+                elif os.path.lexists(path):
+                    files.append(rel)
+                    if not os.path.isfile(path) or not _committed(store.root, rel):
+                        blockers.append(f"{rel}: no matching committed file")
+        result = {"id": record_id, "media": files, "blockers": blockers, "dry_run": dry_run}
+        if not remove or dry_run:
+            return result
+        if blockers:
+            raise ValueError("Cannot remove media: " + ", ".join(blockers))
+        if files:
+            # Keep each original until all renames and the log append have succeeded.
+            moved = {}
+            with tempfile.TemporaryDirectory(dir=store.root) as staging:
+                try:
+                    for rel in files:
+                        original = os.path.join(store.root, rel)
+                        backup = os.path.join(staging, str(len(moved)))
+                        os.replace(original, backup)
+                        moved[original] = backup
+                    result["log_id"] = _append_removal_log(store, _removal_text("media for", record_id, reason),
+                                                            records[record_id].get("volume_id"), [record_id])
+                except BaseException:
+                    for original, backup in moved.items():
+                        os.replace(backup, original)
+                    raise
+            result.update(_sync_result(root, db_path))
+        return result
 
 
 FS_ID_RE = re.compile(r"[A-Z0-9]{4}-[A-Z0-9]{2,4}")
@@ -1915,9 +1979,13 @@ def _committed(root, rel):
         for args in (["ls-files", "--error-unmatch", "--", rel], ["diff", "--quiet", "HEAD", "--", rel]):
             if subprocess.run(["git", "-C", root] + args, capture_output=True).returncode != 0:
                 return False
-    except OSError:
+        # A clean diff can hide assume-unchanged or skip-worktree files.
+        git = ["git", "-C", root]
+        head = subprocess.run(git + ["rev-parse", "--verify", "HEAD:./" + rel], capture_output=True, check=True)
+        actual = subprocess.run(git + ["hash-object", "--", rel], capture_output=True, check=True)
+        return actual.stdout == head.stdout
+    except (OSError, subprocess.CalledProcessError):
         return False
-    return True
 
 
 def _removal_text(kind, entity_id, reason):

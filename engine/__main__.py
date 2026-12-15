@@ -12,7 +12,7 @@ from .core.calendars import parse_date
 from .core.coverage import (PlaceCatalogue, build_coverage, diff_coverage, filter_coverage_queue,
                             format_coverage_markdown)
 from .core.db import connect_db, default_db_path, fts_search, sync_db
-from .core.edits import (REGISTRIES, accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
+from .core.edits import (REGISTRIES, clear_boxes, record_media, accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
                          correct_person_event, edit_graph_entry, import_recorded, inspect_registry, link_person_record, merge_events,
                          remove_event_evidence, remove_event_participant, remove_name_variant, remove_record,
                          edit_relationship, remove_relationship, show_relationship,
@@ -161,6 +161,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     )
     p_show = rec_sub.add_parser("show", help="Print the canonical record as JSON, including private text")
     p_show.add_argument("id", help="Canonical record ID")
+    p_show.add_argument("--media", action="store_true", help="List scan and preview paths and removal blockers")
     p_update = rec_sub.add_parser("update", help="Patch a record without replacing its events")
     p_update.add_argument("id", help="Canonical record ID")
     p_update.add_argument("patch", help="JSON file or inline object with title, summary, url, scan, kind, date "
@@ -410,10 +411,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_rec_cause.add_argument("--clear", action="store_true", help="Remove cause_of_death")
     p_boxes = rec_sub.add_parser("boxes", help="Set record highlight boxes")
     p_boxes.add_argument("id")
-    p_boxes.add_argument("entry", help="JSON object with boxes and optional note")
+    p_boxes.add_argument("entry", nargs="?", help="JSON file or object with boxes and optional note")
+    p_boxes.add_argument("--clear", action="store_true", help="Clear highlights, crop note and status")
 
     p_media = rec_sub.add_parser("media", help="Save full scan (sources/) and web preview (crops/) for a record")
-    p_media.add_argument("src", help="Path to downloaded source scan image")
+    p_media.add_argument("src", nargs="?", help="Downloaded source scan (omit to inspect or remove media)")
+    p_media.add_argument("--remove", action="store_true", help="Remove only committed scans and previews")
+    for removal_parser in (p_boxes, p_media):
+        removal_parser.add_argument("--dry-run", action="store_true", help="Preview removal")
+        removal_parser.add_argument("--reason", help="Reason for removal in the research log")
     p_media.add_argument("id", help="Canonical record ID (files saved as sources/<id>.jpg and crops/<id>.jpg; zdroje/ and vyrezy/ in an unmigrated workspace)")
     p_media.add_argument("crop", nargs="?", default=None, help="Optional normalized crop x0,y0,x1,y1 in 0..1")
     p_media.add_argument("--contrast", "--kontrast", dest="contrast", action="store_true", help="Enhance contrast on faded scans")
@@ -1210,8 +1216,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "record" and args.rec_cmd == "media":
         from .adapters.common.crop import save_record_media
         try:
-            res = save_record_media(root, args.src, args.id, crop=args.crop, contrast=args.contrast)
-        except ValueError as exc:
+            if args.src is None:
+                if args.contrast or (not args.remove and (args.dry_run or args.reason)):
+                    raise ValueError("Use --contrast with a source and --reason or --dry-run with --remove")
+                res = record_media(root, args.id, args.remove, args.dry_run, args.reason, db_path)
+            elif args.remove or args.reason or args.dry_run:
+                raise ValueError("For removal give only the record ID and --remove")
+            else:
+                res = save_record_media(root, args.src, args.id, crop=args.crop, contrast=args.contrast)
+        except (ValueError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -1335,7 +1348,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "record" and args.rec_cmd in ("show", "update"):
         try:
             if args.rec_cmd == "show":
-                res = show_record(root, args.id)
+                res = record_media(root, args.id) if args.media else show_record(root, args.id)
             else:
                 res = update_record(root, args.id, _json_arg(args.patch), dry_run=args.dry_run, db_path=db_path)
         except ValueError as exc:
@@ -1494,12 +1507,18 @@ def _main(argv: Optional[List[str]] = None) -> int:
                                           unset=args.unset, dry_run=args.dry_run)
                 else:
                     res = inspect_registry(root, args.kind, getattr(args, "id", None))
+            elif args.clear:
+                if args.entry is not None:
+                    raise ValueError("Give boxes or --clear")
+                res = clear_boxes(root, args.id, args.reason, args.dry_run, db_path)
             else:
-                data = read_json(args.entry)
+                if not args.entry or args.reason or args.dry_run:
+                    raise ValueError("Give boxes or use --clear with optional --reason and --dry-run")
+                data = _json_arg(args.entry)
                 if not isinstance(data, dict):
                     raise ValueError("Expected an object with boxes")
                 res = set_boxes(root, args.id, data.get("boxes"), data.get("note", ""), db_path=db_path)
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
