@@ -5,7 +5,7 @@ description: "Genealogy workflow for SQLite sync, search, archival record bundle
 
 # Genealogy Engine — Core Workflow
 
-Canonical data lives in sharded JSON/JSONL under `data/` and `project.json`; SQLite (`work/engine.sqlite`, legacy `pracovni/engine.sqlite`) is a derived cache rebuilt by `engine sync`. Check flags with `engine <cmd> --help`.
+Canonical JSON/JSONL lives in `data/` and `project.json`; SQLite (`work/engine.sqlite`, legacy `pracovni/engine.sqlite`) is rebuilt by `engine sync`. See `engine <cmd> --help`.
 
 ## 1. Session Lifecycle & Git Hygiene
 - Keep the main checkout on its default branch (local SSR preview reads it); use a worktree for other branches.
@@ -16,9 +16,9 @@ Canonical data lives in sharded JSON/JSONL under `data/` and `project.json`; SQL
 
 ## 2. Querying & Canonical Mutations
 - Use `engine report person|volume|backlog|handoff|missing|uncertain`, `engine search`, `engine ontology describe <kind>`, read-only `engine sql`; never grep shards. `birth_place_derived`/`death_place_derived` = 1 (`person_computed`): place from a secondary event; verify before citing.
-- Never hand-edit shards. Use `record apply` (after `record coverage`), `batch`, `person correct-event|add-evidence|remove-evidence|add-participant|set-role|remove-participant|merge-events|set-age|set-name|name-variant [--remove]|note|sex|living|merge|rename-id|remove`, `event show|supersede|remove`, `relationship retarget|remove`, `registry list|show|upsert|merge|remove`, `record show|media|boxes|reading|remove`, `log add`.
+- Never hand-edit shards. Use `record apply` (after `record coverage`), `batch`, `person correct-event|add-evidence|remove-evidence|add-participant|set-role|remove-participant|merge-events|set-age|set-name|name-variant [--remove]|note|sex|living|merge|rename-id|remove`, `event show|supersede|remove`, `relationship add|show|update|retarget|add-evidence|remove-evidence|remove`, `registry list|show|upsert|merge|remove`, `record show|media|boxes|reading|remove`, `log add`.
 - Set primary names with `person set-name` (`--refresh-slug`/`--slug` if stale).
-- Commit first. Preview `record update`, `event supersede` and all person, event, record and registry removals with `--dry-run`.
+- Commit first. Use `--dry-run` for relationship writes, `record update`, `event supersede` and removals.
 
 ## 3. Epistemic & Extraction Standards
 - Confidence hierarchy: `doc` (read directly on a scan) > `prob` (strong inference) > `fam` (family testimony) > `mh` (unverified external tree).
