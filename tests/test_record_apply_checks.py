@@ -498,3 +498,19 @@ def test_record_coverage_handles_string_transcription(tmp_path, capsys):
     bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
     assert main(["--root", root, "record", "coverage", str(bundle_path)]) == 0
     assert "rec_cov_str" in capsys.readouterr().out
+
+
+def test_reapply_protects_review_metadata(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _baptism("rec_1", {"id": "P1", "full_name": "Anne Bourne", "sex": "F"})
+    metadata = dict(reading_confidence="uncertain", reading_review="council", reading_note="Faint",
+                    read_by="AB", cause_of_death={"status": "blank"}, boxes=[[0, 0, 1, 1]],
+                    crop_status="ready", custom={"flag": False})
+    apply_record_bundle(root, dict(bundle, record={**bundle["record"], **metadata}))
+    bundle.pop("new_persons")
+    path = Path(CanonicalStore(root).record_shard_path("vol_x"))
+    before = path.read_bytes()
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, bundle)
+    assert all(field in str(exc.value) for field in metadata)
+    assert path.read_bytes() == before

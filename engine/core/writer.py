@@ -33,8 +33,6 @@ from .storage import (
 )
 
 
-# Record fields a bundle may not silently erase when it re-applies an existing record.
-PROTECTED_RECORD_FIELDS = ("title", "summary", "transcription", "url", "scan")
 READING_CONFIDENCE_VALUES = ("clear", "uncertain", "illegible")
 READING_REVIEW_VALUES = ("none", "needs_review", "council", "reviewed")
 CAUSE_OF_DEATH_STATUSES = ("stated", "illegible", "blank", "no_column")
@@ -474,7 +472,11 @@ def validate_record_bundle(
         if stored:
             break
     # A field left out would be erased silently; an explicit null clears it on purpose.
-    dropped = [k for k in PROTECTED_RECORD_FIELDS if _has_text(stored.get(k)) and k not in rec]
+    # Apply supplies the default state and manages the verification mark itself.
+    supplied = {"extraction_verified"}
+    if stored.get("extraction_state") == "complete":
+        supplied.add("extraction_state")
+    dropped = [k for k, v in stored.items() if k not in rec and k not in supplied and _has_text(v)]
     if dropped:
         errors.append({"severity": "hard", "code": "record_fields_dropped",
                        "message": f"Record {rec_id} already exists and this bundle would erase its {', '.join(dropped)}. "
