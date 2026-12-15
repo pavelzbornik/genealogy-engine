@@ -4,6 +4,7 @@ import glob
 import json
 import os
 import re
+import sqlite3
 import subprocess
 
 from .calendars import fold_ascii
@@ -33,36 +34,151 @@ def _sync_result(root, db_path, reasoner=False):
         return {'sync_error': str(exc)}
 
 
-def upsert_registry(root, kind, entity_id, fields, db_path=None):
-    if kind not in ("volumes", "places", "addresses", "documents"):
+REGISTRIES = {"volumes": "volume", "places": "place", "addresses": "address", "documents": "document"}
+
+
+def _registry_entries(kind, data):
+    if isinstance(data, list) and kind == "documents":
+        entries = {}
+        for row in data:
+            key = row.get("id") if isinstance(row, dict) else None
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError("Missing document ID")
+            if key in entries:
+                raise ValueError(f"Ambiguous document ID: {key}")
+            entries[key] = row
+        return entries
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected an object for {kind}")
+    for key, row in data.items():
+        if not isinstance(row, dict) or row.get("id", key) != key:
+            raise ValueError(f"{REGISTRIES[kind].capitalize()} ID does not match key: {key}")
+    return data
+
+
+def inspect_registry(root, kind, entity_id=None):
+    if kind not in REGISTRIES:
+        raise ValueError("Unknown registry")
+    with workspace_lock(root):
+        path = getattr(CanonicalStore(root), kind + "_path")()
+        entries = _registry_entries(kind, read_json(path, {}))
+        if entity_id is None:
+            return [dict(entries[key], id=key) for key in sorted(entries)]
+        if entity_id not in entries:
+            raise ValueError(f"Unknown {REGISTRIES[kind]}: {entity_id}")
+        return dict(entries[entity_id], id=entity_id)
+
+
+def _patch_fields(entry, fields, prefix=""):
+    changed = []
+    for key, value in fields.items():
+        if isinstance(value, dict) and isinstance(entry.get(key), dict):
+            changed.extend(_patch_fields(entry[key], value, prefix + key + "."))
+        elif key not in entry or type(value) is not type(entry[key]) or value != entry[key]:
+            entry[key] = value
+            changed.append(prefix + key)
+    return changed
+
+
+def _validate_registry_entry(store, kind, entries, key):
+    row = entries[key]
+    registries = {kind: entries}
+
+    targets = dict(REGISTRIES, persons="person")
+
+    def check(target, value):
+        target_name = targets[target]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Invalid {target_name} ID")
+        if target == "persons":
+            data = read_json(store.person_shard_path(value), {})
+        else:
+            if target not in registries:
+                path = getattr(store, target + "_path")()
+                registries[target] = _registry_entries(target, read_json(path, {}))
+            data = registries[target]
+        if value not in data:
+            raise ValueError(f"Unknown {target_name}: {value}")
+
+    def links(obj):
+        for target, target_name in targets.items():
+            field = target_name + "_id"
+            if obj.get(field) not in (None, ""):
+                check(target, obj[field])
+            values = obj.get(field + "s")
+            if values is not None:
+                if not isinstance(values, list):
+                    raise ValueError(f"{field}s must be a list")
+                for value in values:
+                    check(target, value)
+
+    links(row)
+    if kind == "places":
+        jurisdictions = row.get("jurisdictions")
+        if jurisdictions is not None:
+            if not isinstance(jurisdictions, list) or not all(isinstance(j, dict) for j in jurisdictions):
+                raise ValueError("jurisdictions must be a list of objects")
+            for jurisdiction in jurisdictions:
+                links(jurisdiction)
+        seen = {key}
+        parent = row.get("parent_place_id")
+        while parent not in (None, ""):
+            check("places", parent)
+            if parent in seen:
+                raise ValueError(f"Place parent cycle at {parent}")
+            seen.add(parent)
+            parent = entries[parent].get("parent_place_id")
+    if kind == "addresses":
+        error = validate_cadastral_metadata(row.get("cadastral"))
+        if error:
+            raise ValueError(error)
+        for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
+            for eid, event in read_json(path, {}).items():
+                if (event.get("address_id") == key and event.get("place_id")
+                        and event["place_id"] != row.get("place_id")):
+                    raise ValueError(f"Address {key} would disagree with the place of event {eid}")
+
+
+def upsert_registry(root, kind, entity_id, fields, db_path=None, *, unset=(), dry_run=False):
+    if kind not in REGISTRIES:
         raise ValueError("Unknown registry")
     if not isinstance(entity_id, str) or not entity_id.strip() or not isinstance(fields, dict):
         raise ValueError("Expected an ID and an object")
-    if kind in ("documents", "addresses") and fields.get("id", entity_id) != entity_id:
-        raise ValueError(f"{kind[:-1].capitalize()} ID does not match key")
+    if fields.get("id", entity_id) != entity_id:
+        raise ValueError(f"{REGISTRIES[kind].capitalize()} ID does not match key")
     store = CanonicalStore(root)
     path = getattr(store, kind + "_path")()
     with workspace_lock(root):
-        if kind == "addresses":
-            if "cadastral" in fields:
-                cad_err = validate_cadastral_metadata(fields["cadastral"])
-                if cad_err:
-                    raise ValueError(cad_err)
-            place_id = fields.get("place_id")
-            if place_id and place_id not in read_json(store.places_path(), {}):
-                raise ValueError("Unknown place: " + str(place_id))
         data = read_json(path, {})
-        was_list = isinstance(data, list) and kind == "documents"
-        if isinstance(data, list) and kind == "documents":
-            data = {item["id"]: item for item in data}
-        data[entity_id] = dict(data.get(entity_id, {}), **fields)
-        if kind in ("documents", "addresses", "places", "volumes"):
-            data[entity_id]["id"] = entity_id
-        if was_list:
-            data = list(data.values())
+        entries = _registry_entries(kind, data)
+        entry = entries.setdefault(entity_id, {})
+        changed = _patch_fields(entry, dict(fields, id=entity_id))
+        for field in unset:
+            if field == "id":
+                raise ValueError("Cannot unset the ID")
+            obj = entry
+            parts = field.split(".")
+            for part in parts[:-1]:
+                obj = obj.get(part) if isinstance(obj, dict) else None
+            if not isinstance(obj, dict) or parts[-1] not in obj or not all(parts):
+                raise ValueError(f"Unknown field: {field}")
+            if any(field == name or field.startswith(name + ".") or name.startswith(field + ".")
+                   for name in changed):
+                raise ValueError(f"Cannot set and unset {field}")
+            del obj[parts[-1]]
+            changed.append(field)
+        _validate_registry_entry(store, kind, entries, entity_id)
+        if isinstance(data, list):
+            data = list(entries.values())
+        try:
+            check_changes(root, {path: data}, db_path=db_path, allow_soft=True)
+        except (sqlite3.ProgrammingError, OverflowError) as exc:
+            raise ValueError(f"Invalid field type in {kind} entry {entity_id}") from exc
+        plan = {"id": entity_id, "file": f"data/{kind}.json", "changed": sorted(changed)}
+        if dry_run:
+            return dict(plan, dry_run=True)
         write_json_atomic(path, data)
-        result = _sync_result(root, db_path)
-    return dict({"id": entity_id}, **result)
+        return dict(plan, **_sync_result(root, db_path))
 
 
 def _find_record(store, record_id):
