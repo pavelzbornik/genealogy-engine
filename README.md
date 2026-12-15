@@ -47,6 +47,13 @@ python -I -X utf8 -m engine --root ./my-family-tree ideas
 python -I -X utf8 -m engine --root ./my-family-tree record show rec_1
 python -I -X utf8 -m engine --root ./my-family-tree record update rec_1 '{"summary":"Baptism on March 2"}' --dry-run
 
+# Inspect entries and preview registry changes. Omit --dry-run to apply.
+python -I -X utf8 -m engine --root ./my-family-tree registry list places
+python -I -X utf8 -m engine --root ./my-family-tree registry show addresses addr_4
+python -I -X utf8 -m engine --root ./my-family-tree registry upsert addresses addr_4 '{"cadastral":{"section":"A"}}' --unset note --dry-run
+python -I -X utf8 -m engine --root ./my-family-tree registry merge addresses addr_4 addr_dup --reason "Same house" --dry-run
+python -I -X utf8 -m engine --root ./my-family-tree registry remove documents doc_2 --reason "Duplicate" --dry-run
+
 # Remove a record applied by mistake (refuses while events cite it unless --cascade), or an empty volume
 python -I -X utf8 -m engine --root ./my-family-tree record remove <record_id> --cascade --dry-run
 python -I -X utf8 -m engine --root ./my-family-tree registry remove volumes <volume_id>
@@ -95,6 +102,12 @@ Mark a parent the records never name, such as the father of an illegitimate chil
 Set, change or clear one participant's stated age with `person set-age <event_id> <person_id> "23"` (`--clear` removes it, `--role` picks one participation when the person takes part twice). Events written before ages were extracted get them from `backfill-ages [--apply] [--kind marriage|death|burial]`, a dry run by default. It reads `transcription.orig` of the one `doc` record an accepted marriage, death or burial cites, and fills the `principal` of a death or burial when the act states exactly one age, or the `groom` and `bride` of a marriage when it states exactly two, in that order. Before each age, the last given name of the act's participants must be that person's, with their surname in the text and no kinship word (`fils`, `syn`, `Witwe` ...) between the name and the age, so a parent's or witness's age is never placed on them. On a marriage, a groom named after a son word (`fils`, `syn`, `Sohn`, `filium` ...), a bride named after a daughter word (`fille`, `dcera`, `Tochter`, `filiam` ...), or both named after either, is skipped as `named_as_parent`: the act is then their child's marriage, cited as evidence for theirs, and the ages are the child's and the child's spouse's. A bride whose groom shares his father's name and states his parents after his age is skipped too. A death register's labelled age column (`[Věk] 85`, or `stáří 80 let` right after a `|` column break) needs no name. It writes the years as digits, never overwrites an age, and skips a record that another such event also cites. The output lists what it filled, each with the phrase it read, and, under `skipped`, the cases an agent should place by hand after reading the act (`ages_ambiguous`, `name_not_before_age`, `named_as_parent`, `infant_age`, `shared_record`, `several_doc_records`, `participants_unclear`); `counts` holds every reason, including `has_age`, `no_age`, `no_transcription` and `no_doc_record`.
 
 An event that cites no record (every `evidence.record_id` is null), such as one migrated from an older biography, can hold a copy of a record's reading in `detail` or `conflict_note`. A corrected reading never reaches it. When `record apply` (alone or in `batch`) changes a record's summary, original text or translation, it warns about each such event of the record's people whose text has a word the old reading had and the new one lacks, or an uncertain reading `(?)`. `record reading` warns about the same events that have `(?)`. Each warning names the `person correct-event` and `person add-evidence` commands that fix the event. `audit --section extraction` reports `unlinked_event_uncertain_reading` for an event with `(?)` that cites no record when the same person has a record from the same year with `reading_review=reviewed`.
+
+### Registry edits
+
+- Use `registry list <kind>` and `registry show <kind> <id>` for volumes, places, addresses and documents. Register linked entries first, including volumes named in jurisdictions and people named in documents.
+- Preview `registry upsert <kind> <id> patch.json --dry-run`. Objects merge recursively, arrays replace the old array and JSON null stays null. To delete fields, use `registry upsert <kind> <id> '{}' --unset extra.note --unset url`. Both document layouts keep their original shape.
+- Use `registry remove <kind> <id> --reason "Duplicate" --dry-run` to find references. Resolve them before removing the entry. Historical removal logs keep their old volume IDs.
 
 ### Cross-record consistency
 

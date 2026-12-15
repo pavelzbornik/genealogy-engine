@@ -1,0 +1,189 @@
+"""Registry edits preserve the other entries and reject dangling references."""
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from test_place_merge import _snapshot, _workspace
+from engine.__main__ import main
+from engine.core.db import default_db_path
+from engine.core.storage import read_json, write_json_atomic
+
+
+def _run(store, capsys, *args, error=None):
+    code = main(["--root", store.root, "registry", *args])
+    output = capsys.readouterr()
+    if error:
+        assert code == 2 and error in output.err
+    else:
+        assert code == 0, output.err
+        return json.loads(output.out)
+
+
+@pytest.mark.parametrize("kind,fields", [
+    ("volumes", {"title": "Hilltown"}),
+    ("places", {"parent_place_id": "pl_county", "jurisdictions": [{"volume_ids": ["vol_parish"]}]}),
+    ("addresses", {"place_id": "pl_county"}),
+    ("documents", {"person_ids": ["P1"]}),
+    ("documents", {"caption": "Portrait"}),
+])
+def test_registry_roundtrip(tmp_path, capsys, kind, fields):
+    store = _workspace(tmp_path)
+    as_list = "caption" in fields
+    if kind == "documents":
+        other = {"id": "other", "caption": "Garden"}
+        write_json_atomic(store.documents_path(), [other] if as_list else {"other": other})
+    fields["extra"] = {"source": "private", "nested": {"keep": 1, "old": 2}}
+    cmd = ["upsert", kind, "entry"]
+    assert "sync" in _run(store, capsys, *cmd, json.dumps(fields))
+    before = _snapshot(store.root)
+    patch = ['{"extra":{"nested":{"new":null}}}', "--unset", "extra.nested.old"]
+    preview = _run(store, capsys, *cmd, *patch, "--dry-run")
+    assert preview["dry_run"] and preview["changed"] == ["extra.nested.new", "extra.nested.old"]
+    assert "private" not in str(preview) and _snapshot(store.root) == before
+    _run(store, capsys, *cmd, *patch)
+    fields["extra"]["nested"] = {"keep": 1, "new": None}
+    entry = dict(fields, id="entry")
+    assert _run(store, capsys, "show", kind, "entry") == entry
+    assert entry in _run(store, capsys, "list", kind)
+    before = _snapshot(store.root)
+    for args in (["{}", "--unset", "id"], ["{}", "--unset", "extra.missing"], ['{"id":"other"}']):
+        _run(store, capsys, *cmd, *args, error="ID" if "missing" not in str(args) else "missing")
+    assert _snapshot(store.root) == before
+    if kind == "documents":
+        assert read_json(store.documents_path()) == ([other, entry] if as_list else {"other": other, "entry": entry})
+
+
+@pytest.mark.parametrize("kind,entry,patch", [
+    ("places", "pl_county", {"parent_place_id": "missing"}),
+    ("places", "pl_hilltown-dup", {"parent_place_id": "pl_mill"}),
+    ("places", "pl_county", {"jurisdictions": [{"volume_ids": ["missing"]}]}),
+    ("addresses", "addr_dup_4", {"place_id": "pl_county"}),
+    ("addresses", "new", {"place_id": "missing"}),
+    ("documents", "new", {"person_ids": ["missing"]}),
+    ("volumes", "new", {"place_id": "missing"}),
+    ("documents", "new", {"address_id": "missing"}),
+    ("volumes", "new", {"title": ["invalid"]}),
+])
+def test_invalid_registry_links(tmp_path, capsys, kind, entry, patch):
+    store = _workspace(tmp_path)
+    before = _snapshot(store.root)
+    _run(store, capsys, "upsert", kind, entry, json.dumps(patch), error="missing" if "missing" in str(patch)
+         else {"places": "cycle", "addresses": "ev_birth", "volumes": "Invalid"}[kind])
+    assert _snapshot(store.root) == before
+
+
+def test_ambiguous_documents(tmp_path, capsys):
+    store = _workspace(tmp_path)
+    write_json_atomic(store.documents_path(), [{"id": "dup"}, {"id": "dup"}])
+    before = _snapshot(store.root)
+    for action in (["show", "documents", "dup"], ["upsert", "documents", "dup", "{}"]):
+        _run(store, capsys, *action, error="Ambiguous")
+    assert _snapshot(store.root) == before
+
+
+@pytest.mark.parametrize("kind,key,as_list", [
+    ("documents", "doc_old", False), ("documents", "doc_old", True),
+    ("addresses", "addr_old", False), ("places", "pl_county", False), ("volumes", "vol_old", False),
+])
+def test_registry_removal(tmp_path, capsys, kind, key, as_list):
+    store = _workspace(tmp_path)
+    path = getattr(store, kind + "_path")()
+    if as_list:
+        write_json_atomic(path, [{"id": "other"}])
+    original = read_json(path, {})
+    if kind != "places":
+        _run(store, capsys, "upsert", kind, key, "{}")
+    project = store.load_project()
+    store.save_project(dict(project, settings={"entity_ids": [key]}))
+    cmd = ["remove", kind, key]
+    before = _snapshot(store.root)
+    for flags in ([], ["--dry-run"]):
+        _run(store, capsys, *cmd, *flags, error="project.json")
+    assert _snapshot(store.root) == before
+    store.save_project(project)
+    before = _snapshot(store.root)
+    assert f"data/{kind}.json" in _run(store, capsys, *cmd, "--dry-run")["files"]
+    assert _snapshot(store.root) == before
+    result = _run(store, capsys, *cmd, "--reason", "Duplicate")
+    assert result["log_id"] and "sync" in result
+    if kind == "places":
+        del original[key]
+    assert read_json(path) == original
+    _run(store, capsys, "show", kind, key, error="Unknown")
+
+
+def test_registry_removal_blocks_nested_and_event_links(tmp_path, capsys):
+    store = _workspace(tmp_path)
+    write_json_atomic(store.documents_path(), [{"id": "d1"}, {"id": "d2", "links": [{"document_id": "d1"}]}])
+    before = _snapshot(store.root)
+    _run(store, capsys, "remove", "addresses", "addr_dup_4", error="ev_birth")
+    _run(store, capsys, "remove", "documents", "d1", error="document_id")
+    assert _snapshot(store.root) == before
+
+
+def test_address_merge_retargets_events(tmp_path, capsys):
+    store = _workspace(tmp_path)
+    addresses = read_json(store.addresses_path())
+    addresses["addr_dup_4"]["cadastral"] = {"section": "A", "area": {"yards": 2}}
+    addresses["addr_keep"] = {"place_id": "pl_hilltown-dup", "cadastral": {"area": {"feet": 1}}}
+    addresses["untouched"] = {"label": "Garden"}
+    write_json_atomic(store.addresses_path(), addresses)
+    write_json_atomic(store.documents_path(), [{"id": "d", "address_ids": ["addr_dup_4", "addr_keep"]}])
+    cmd = ["merge", "addresses", "addr_keep", "addr_dup_4", "--reason", "Same house"]
+    before = _snapshot(store.root)
+    plan = _run(store, capsys, *cmd, "--dry-run")
+    assert plan["dry_run"] and "ev_birth" in plan["event_ids"]
+    assert "data/documents.json" in plan["files"] and _snapshot(store.root) == before
+    result = _run(store, capsys, *cmd)
+    assert result["log_id"] and "sync" in result
+    after = read_json(store.addresses_path())
+    assert set(after) == {"addr_keep", "untouched"} and after["untouched"] == addresses["untouched"]
+    assert after["addr_keep"]["cadastral"] == {"section": "A", "area": {"feet": 1, "yards": 2}}
+    assert after["addr_keep"]["legacy_ids"] == ["addr_dup_4"]
+    assert read_json(store.documents_path())[0]["address_ids"] == ["addr_keep"]
+    assert read_json(store.event_shard_path({"id": "ev_birth"}))["ev_birth"]["address_id"] == "addr_keep"
+    with sqlite3.connect(default_db_path(store.root)) as con:
+        assert con.execute("SELECT address_id FROM events WHERE id='ev_birth'").fetchone() == ("addr_keep",)
+        assert not con.execute("SELECT id FROM addresses WHERE id='addr_dup_4'").fetchall()
+    audit = read_json(next((Path(store.data_dir) / "merges").glob("*.json")))
+    assert audit["before"]["data/addresses.json"] == addresses
+
+
+@pytest.mark.parametrize("conflict", ["place_id", "label", "cadastral.section", "unknown_link", "log"])
+def test_address_merge_refusals(tmp_path, capsys, conflict):
+    store = _workspace(tmp_path)
+    addresses = read_json(store.addresses_path())
+    addresses["addr_dup_4"]["cadastral"] = {"section": "A"}
+    keep = addresses["addr_keep"] = {"place_id": "pl_hilltown-dup"}
+    if conflict == "log":
+        from engine.core.storage import append_jsonl
+        append_jsonl(store.log_month_path("1900-01"), {"address_id": "addr_dup_4"})
+    elif conflict == "cadastral.section":
+        keep["cadastral"] = {"section": "B"}
+    else:
+        keep[conflict] = {"place_id": "pl_county", "label": "No. 5", "unknown_link": "addr_dup_4"}[conflict]
+    write_json_atomic(store.addresses_path(), addresses)
+    before = _snapshot(store.root)
+    for flags in ([], ["--dry-run"]):
+        _run(store, capsys, "merge", "addresses", "addr_keep", "addr_dup_4", *flags, error=conflict)
+    assert _snapshot(store.root) == before
+
+
+def test_keyed_documents_without_redundant_id(tmp_path, capsys):
+    store = _workspace(tmp_path)
+    write_json_atomic(store.documents_path(), {"photo": {"person_ids": ["P1"]}, "map": {"caption": "Map"}})
+    assert "sync" in _run(store, capsys, "upsert", "documents", "photo", '{"caption":"Portrait"}')
+    assert read_json(store.documents_path())["map"] == {"caption": "Map"}
+    with sqlite3.connect(default_db_path(store.root)) as con:
+        assert con.execute("SELECT id FROM documents ORDER BY id").fetchall() == [("map",), ("photo",)]
+
+
+def test_nested_document_reference(tmp_path, capsys):
+    store = _workspace(tmp_path)
+    before = _snapshot(store.root)
+    for link in ("document_id", "record_id", "residence_address_id"):
+        patch = json.dumps({"links": [{link: "missing"}]})
+        _run(store, capsys, "upsert", "documents", "photo", patch, error="missing")
+    assert _snapshot(store.root) == before

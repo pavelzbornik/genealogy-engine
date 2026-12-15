@@ -371,7 +371,7 @@ def test_remove_volume_dry_run_and_unknown(tmp_path):
     store = _base(tmp_path)
     before = _snapshot(store.root)
     res = remove_volume(store.root, "vol_family_paul", dry_run=True, db_path=_db(store))
-    assert res == {"id": "vol_family_paul", "dry_run": True, "log_id": None}
+    assert res == {"id": "vol_family_paul", "files": ["data/volumes.json"], "dry_run": True, "log_id": None}
     assert _snapshot(store.root) == before
     with pytest.raises(ValueError, match="Unknown volume: nope"):
         remove_volume(store.root, "nope", db_path=_db(store))

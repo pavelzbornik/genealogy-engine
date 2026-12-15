@@ -35,6 +35,12 @@ def _make_fr_workspace(tmp_path: Path) -> tuple[Path, str]:
     root_pid = info["root_person_id"]
     upsert_registry(
         str(ws),
+        "volumes",
+        "v_ec_valmont",
+        {"archive": "AD Test", "portal": "ad69", "title": "Valmont - Etat civil 1850-1860", "kind": "civil_registry"},
+    )
+    upsert_registry(
+        str(ws),
         "places",
         "pl_valmont",
         {
@@ -50,12 +56,6 @@ def _make_fr_workspace(tmp_path: Path) -> tuple[Path, str]:
                 }
             ],
         },
-    )
-    upsert_registry(
-        str(ws),
-        "volumes",
-        "v_ec_valmont",
-        {"archive": "AD Test", "portal": "ad69", "title": "Valmont - Etat civil 1850-1860", "kind": "civil_registry"},
     )
     upsert_registry(
         str(ws),

@@ -12,11 +12,11 @@ from .core.calendars import parse_date
 from .core.coverage import (PlaceCatalogue, build_coverage, diff_coverage, filter_coverage_queue,
                             format_coverage_markdown)
 from .core.db import connect_db, default_db_path, fts_search, sync_db
-from .core.edits import (accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
-                         correct_person_event, import_recorded, link_person_record, merge_events,
+from .core.edits import (REGISTRIES, accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
+                         correct_person_event, import_recorded, inspect_registry, link_person_record, merge_events,
                          remove_event_evidence, remove_event_participant, remove_name_variant, remove_record,
                          remove_relationship,
-                         remove_volume, retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
+                         remove_registry, retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
                          set_participant_age, set_participant_recorded, set_participant_role,
                          set_person_living, set_person_name, set_person_note, set_person_sex,
                          set_unnamed_parent, show_record, unlink_person_record, update_record,
@@ -329,24 +329,30 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     p_registry = sub.add_parser("registry", help="Edit volumes, places, addresses and documents")
     registry_sub = p_registry.add_subparsers(dest="registry_cmd", required=True)
-    p_reg_rm = registry_sub.add_parser("remove", help="Remove an entry; a volume must have no records, events or "
-                                       "jurisdictions, a place no references")
-    p_reg_rm.add_argument("kind", choices=("volumes", "places"))
+    for action in ("list", "show"):
+        inspect = registry_sub.add_parser(action, help=f"{action.capitalize()} canonical entries as JSON")
+        inspect.add_argument("kind", choices=REGISTRIES)
+        if action == "show":
+            inspect.add_argument("id")
+    p_reg_rm = registry_sub.add_parser("remove", help="Remove an unreferenced registry entry")
+    p_reg_rm.add_argument("kind", choices=REGISTRIES)
     p_reg_rm.add_argument("id")
     p_reg_rm.add_argument("--reason", default=None, help="Why the entry goes; written to the research log")
     p_reg_rm.add_argument("--dry-run", action="store_true", help="Check without writing")
     p_reg_merge = registry_sub.add_parser(
-        "merge", help="Fold a duplicate place into another: move its references, keep its names as aliases")
-    p_reg_merge.add_argument("kind", choices=("places",))
-    p_reg_merge.add_argument("keep_id", help="The place that stays")
+        "merge", help="Move references and merge a duplicate place or address")
+    p_reg_merge.add_argument("kind", choices=("places", "addresses"))
+    p_reg_merge.add_argument("keep_id", help="The entry that stays")
     p_reg_merge.add_argument("drop_id", help="The duplicate that is folded in and deleted")
-    p_reg_merge.add_argument("--reason", default="", help="Why the two are one place; written to the research log")
+    p_reg_merge.add_argument("--reason", default="", help="Why the entries are duplicates; written to the research log")
     p_reg_merge.add_argument("--dry-run", action="store_true", help="Show the plan without writing")
     p_reg_merge.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_upsert = registry_sub.add_parser("upsert")
-    p_upsert.add_argument("kind", choices=("volumes", "places", "addresses", "documents"))
+    p_upsert.add_argument("kind", choices=REGISTRIES)
     p_upsert.add_argument("id")
-    p_upsert.add_argument("entry", help="JSON object with fields to add or change")
+    p_upsert.add_argument("entry", help="JSON object or file with fields to add or change")
+    p_upsert.add_argument("--unset", action="append", default=[], help="Remove a dotted field path (repeatable)")
+    p_upsert.add_argument("--dry-run", action="store_true", help="Preview changed fields without writing")
 
     p_rec_cov = rec_sub.add_parser("coverage", help="List ages, occupations and names a record's text has and its "
                                    "participants lack (exit 1 when there are some)")
@@ -1364,15 +1370,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "registry" and args.registry_cmd in ("remove", "merge"):
-        from .core.place_merge import merge_place, remove_place
+        from .core.place_merge import merge_address, merge_place
         try:
             if args.registry_cmd == "merge":
-                res = merge_place(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path,
-                                  allow_soft=args.allow_soft)
-            elif args.kind == "places":
-                res = remove_place(root, args.id, reason=args.reason, dry_run=args.dry_run, db_path=db_path)
+                merge = merge_address if args.kind == "addresses" else merge_place
+                res = merge(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path,
+                            allow_soft=args.allow_soft)
             else:
-                res = remove_volume(root, args.id, reason=args.reason, dry_run=args.dry_run, db_path=db_path)
+                res = remove_registry(root, args.kind, args.id, reason=args.reason, dry_run=args.dry_run,
+                                      db_path=db_path)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2
@@ -1381,10 +1387,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "registry" or (args.cmd == "record" and args.rec_cmd == "boxes"):
         try:
-            data = read_json(args.entry)
             if args.cmd == "registry":
-                res = upsert_registry(root, args.kind, args.id, data, db_path=db_path)
+                if args.registry_cmd == "upsert":
+                    res = upsert_registry(root, args.kind, args.id, _json_arg(args.entry), db_path=db_path,
+                                          unset=args.unset, dry_run=args.dry_run)
+                else:
+                    res = inspect_registry(root, args.kind, getattr(args, "id", None))
             else:
+                data = read_json(args.entry)
                 if not isinstance(data, dict):
                     raise ValueError("Expected an object with boxes")
                 res = set_boxes(root, args.id, data.get("boxes"), data.get("note", ""), db_path=db_path)

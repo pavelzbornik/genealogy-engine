@@ -1,4 +1,4 @@
-"""Merge a duplicate place into another one, or remove a place nothing refers to."""
+"""Merge duplicate places and addresses with reference checks and an audit trail."""
 import contextlib
 import copy
 import datetime
@@ -18,7 +18,7 @@ _SPECIAL = ('id', 'name', 'aliases', 'legacy_ids', 'slug', 'parent_place_id')
 
 def _load(store):
     """Every canonical data file except the merge audit trail, by absolute path."""
-    files = {}
+    files = {store.project_path: store.load_project()}
     for path in sorted(glob.glob(os.path.join(store.data_dir, '**', '*.json*'), recursive=True)):
         rel = os.path.relpath(path, store.data_dir).replace('\\', '/')
         if rel.startswith('merges/') or not path.endswith(('.json', '.jsonl')):
@@ -27,26 +27,20 @@ def _load(store):
     return files
 
 
-def _is_place_key(key):
-    return key == 'place_id' or key.endswith('_place_id')
-
-
-def _is_place_list_key(key):
-    return key in ('place_ids', 'entity_ids') or key.endswith('_place_ids')
-
-
-def _repoint(obj, keep, drop):
+def _repoint(obj, keep, drop, kind='place'):
+    field = kind + '_id'
     if isinstance(obj, dict):
         for key, value in obj.items():
-            if _is_place_key(key) and value == drop:
+            if (key == field or key.endswith('_' + field)) and value == drop:
                 obj[key] = keep
-            elif _is_place_list_key(key) and isinstance(value, list) and drop in value:
+            elif (key in (field + 's', 'entity_ids') or key.endswith('_' + field + 's')) and (
+                    isinstance(value, list) and drop in value):
                 obj[key] = _unique([keep if item == drop else item for item in value])
             else:
-                _repoint(value, keep, drop)
+                _repoint(value, keep, drop, kind)
     elif isinstance(obj, list):
         for value in obj:
-            _repoint(value, keep, drop)
+            _repoint(value, keep, drop, kind)
 
 
 def _references(obj, place_id, location=''):
@@ -64,13 +58,11 @@ def _references(obj, place_id, location=''):
         yield location
 
 
-def _locations(root, files, place_id, skip_own_entry):
+def _locations(root, files, entity_id):
     out = []
     for path, data in files.items():
         rel = os.path.relpath(path, root).replace('\\', '/')
-        if skip_own_entry and rel == 'data/places.json' and isinstance(data, dict):
-            data = {k: v for k, v in data.items() if k != place_id}
-        out.extend(rel + loc for loc in _references(data, place_id))
+        out.extend(rel + loc for loc in _references(data, entity_id))
     return out
 
 
@@ -141,7 +133,7 @@ def merge_place(root, keep, drop, reason='', dry_run=False, db_path=None, allow_
     """
     store = CanonicalStore(root)
     places_path = store.places_path()
-    with (contextlib.nullcontext() if dry_run else workspace_lock(root)):
+    with workspace_lock(root):
         files = _load(store)
         places = files.get(places_path) or {}
         if keep == drop or keep not in places or drop not in places:
@@ -159,65 +151,104 @@ def merge_place(root, keep, drop, reason='', dry_run=False, db_path=None, allow_
                 raise ValueError(f'Merging would put {keep} in a parent cycle')
             seen.add(current)
             current = places[current].get('parent_place_id')
-        remaining = _locations(root, files, drop, skip_own_entry=False)
-        if remaining:
-            raise ValueError('Unresolved place references: ' + ', '.join(remaining))
-        changed = {path: data for path, data in files.items() if data != original[path]}
-        checked = {path: data for path, data in changed.items()
-                   if _kind_for_rel(os.path.relpath(path, root)) != 'story'}
-        check_changes(root, checked, write_file=_write, db_path=db_path, allow_soft=allow_soft)
-        plan = {'keep_id': keep, 'drop_id': drop, 'reason': reason,
-                'files': [os.path.relpath(path, root).replace('\\', '/') for path in sorted(changed)],
-                'field_conflicts': conflicts, 'duplicate_addresses': duplicates}
-        if dry_run:
-            return dict(plan, dry_run=True, log_id=None)
-        audit = dict(plan, kind='place', timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                     actor=os.environ.get('USERNAME') or os.environ.get('USER') or 'unknown',
-                     before={os.path.relpath(path, root).replace('\\', '/'): original[path] for path in changed})
-        audit_path = os.path.join(store.data_dir, 'merges', uuid.uuid4().hex + '.json')
-        write_json_atomic(audit_path, audit)
-        written = []
-        try:
-            # Referrers first, the registry last: an interrupted run leaves both places in place.
-            for path in sorted(changed, key=lambda p: (p == places_path, p)):
-                _write(path, changed[path])
-                written.append(path)
-        except Exception:
-            for path in reversed(written):
-                _write(path, original[path])
-            with contextlib.suppress(OSError):
-                os.unlink(audit_path)
-            raise
-        text = f'Merged place {drop} into {keep}.' + (f' {reason.strip()}' if (reason or '').strip() else '')
-        plan['log_id'] = _log(store, 'merge', text)
-        try:
-            plan['sync'] = refresh_reasoner(root, db_path=db_path)
-        except Exception as exc:
-            plan['sync_error'] = str(exc)
-        return plan
+        return _finish_merge(store, files, original, places_path, 'place', keep, drop, reason, dry_run, db_path,
+                             allow_soft, field_conflicts=conflicts, duplicate_addresses=duplicates)
+
+
+def _combine_address(kept, other, prefix=''):
+    for key, value in other.items():
+        field = prefix + key
+        if field == 'id':
+            continue
+        if key not in kept or kept[key] in (None, '', [], {}):
+            kept[key] = value
+        elif value in (None, '', [], {}):
+            continue
+        elif isinstance(kept[key], dict) and isinstance(value, dict):
+            _combine_address(kept[key], value, field + '.')
+        elif isinstance(kept[key], list) and isinstance(value, list):
+            kept[key] = _unique(kept[key] + value)
+        elif type(kept[key]) is not type(value) or kept[key] != value:
+            raise ValueError(f'Conflicting address field: {field}')
+
+
+def merge_address(root, keep, drop, reason='', dry_run=False, db_path=None, allow_soft=False):
+    from .edits import _registry_entries, _validate_registry_entry
+
+    store = CanonicalStore(root)
+    path = store.addresses_path()
+    with workspace_lock(root):
+        files = _load(store)
+        addresses = _registry_entries('addresses', files.get(path, {}))
+        if keep == drop or keep not in addresses or drop not in addresses:
+            raise ValueError('Two distinct existing addresses are required')
+        original = copy.deepcopy(files)
+        kept = addresses[keep]
+        _combine_address(kept, addresses.pop(drop))
+        kept['id'] = keep
+        legacy = kept.get('legacy_ids') or []
+        if not isinstance(legacy, list):
+            raise ValueError('Expected a list of legacy_ids')
+        kept['legacy_ids'] = _unique(legacy + [drop])
+        event_ids = []
+        for source, data in files.items():
+            if source.endswith('.jsonl'):
+                continue  # Historical references block the merge below.
+            _repoint(data, keep, drop, 'address')
+            if _kind_for_rel(os.path.relpath(source, root)) == 'events':
+                for eid, event in data.items():
+                    if event != original[source][eid]:
+                        event_ids.append(eid)
+                        if (event.get('address_id') == keep and event.get('place_id')
+                                and event['place_id'] != kept.get('place_id')):
+                            raise ValueError(f'Address {keep} would disagree with the place of event {eid}')
+        _validate_registry_entry(store, 'addresses', addresses, keep)
+        return _finish_merge(store, files, original, path, 'address', keep, drop, reason, dry_run, db_path,
+                             allow_soft, event_ids=sorted(event_ids))
+
+
+def _finish_merge(store, files, original, registry_path, kind, keep, drop, reason, dry_run, db_path,
+                  allow_soft, **details):
+    root = store.root
+    remaining = _locations(root, files, drop)
+    if remaining:
+        raise ValueError(f'Unresolved {kind} references: ' + ', '.join(remaining))
+    changed = {path: data for path, data in files.items() if data != original[path]}
+    checked = {path: data for path, data in changed.items()
+               if _kind_for_rel(os.path.relpath(path, root)) != 'story'}
+    check_changes(root, checked, write_file=_write, db_path=db_path, allow_soft=allow_soft)
+    plan = {'keep_id': keep, 'drop_id': drop, 'reason': reason,
+            'files': [os.path.relpath(path, root).replace('\\', '/') for path in sorted(changed)],
+            **details}
+    if dry_run:
+        return dict(plan, dry_run=True, log_id=None)
+    audit = dict(plan, kind=kind, timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                 actor=os.environ.get('USERNAME') or os.environ.get('USER') or 'unknown',
+                 before={os.path.relpath(path, root).replace('\\', '/'): original[path] for path in changed})
+    audit_path = os.path.join(store.data_dir, 'merges', uuid.uuid4().hex + '.json')
+    write_json_atomic(audit_path, audit)
+    written = []
+    try:
+        # Referrers first, the registry last: an interrupted run leaves both entries intact.
+        for path in sorted(changed, key=lambda p: (p == registry_path, p)):
+            _write(path, changed[path])
+            written.append(path)
+    except Exception:
+        for path in reversed(written):
+            _write(path, original[path])
+        with contextlib.suppress(OSError):
+            os.unlink(audit_path)
+        raise
+    text = f'Merged {kind} {drop} into {keep}.' + (f' {reason.strip()}' if (reason or '').strip() else '')
+    plan['log_id'] = _log(store, 'merge', text)
+    try:
+        plan['sync'] = refresh_reasoner(root, db_path=db_path)
+    except Exception as exc:
+        plan['sync_error'] = str(exc)
+    return plan
 
 
 def remove_place(root, place_id, reason=None, dry_run=False, db_path=None):
-    """Remove a place that nothing refers to. Free-text mentions do not count as references."""
-    store = CanonicalStore(root)
-    with (contextlib.nullcontext() if dry_run else workspace_lock(root)):
-        files = _load(store)
-        places = files.get(store.places_path()) or {}
-        if place_id not in places:
-            raise ValueError('Unknown place: ' + place_id)
-        in_use = _locations(root, files, place_id, skip_own_entry=True)
-        if in_use:
-            raise ValueError(f'Place {place_id} is still in use; move the references or use registry merge places:\n'
-                             + '\n'.join('  - ' + loc for loc in in_use))
-        if dry_run:
-            return {'id': place_id, 'dry_run': True, 'log_id': None}
-        del places[place_id]
-        write_json_atomic(store.places_path(), places)
-        text = f'Removed place {place_id}.' + (f' {reason.strip()}' if (reason or '').strip() else '')
-        log_id = _log(store, 'removal', text)
-        result = {'id': place_id, 'log_id': log_id}
-        try:
-            result['sync'] = refresh_reasoner(root, db_path=db_path)
-        except Exception as exc:
-            result['sync_error'] = str(exc)
-        return result
+    from .edits import remove_registry
+
+    return remove_registry(root, "places", place_id, reason, dry_run, db_path)
