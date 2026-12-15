@@ -3,7 +3,7 @@ import json
 import sqlite3
 import sys
 
-from . import catalogue, routes
+from . import catalogue, insee, routes
 
 
 def period(parser):
@@ -13,6 +13,20 @@ def period(parser):
 
 
 def register(sub):
+    p = sub.add_parser("insee", help="Manage and search a private offline INSEE death index")
+    p.set_defaults(research_handler=insee.handle)
+    actions = p.add_subparsers(dest="insee_cmd", required=True)
+    imp = actions.add_parser("import", help="Index local fixed-width death files")
+    imp.add_argument("files", nargs="+")
+    imp.add_argument("--period", help="Registration period, default from filename")
+    imp.add_argument("--replace", action="store_true", help="Rebuild from only the specified files")
+    actions.add_parser("status", help="List files and record count")
+    actions.add_parser("clear", help="Remove only the index").add_argument("--confirm", action="store_true")
+    search = actions.add_parser("search", help="Search by surname and optional birth year")
+    search.add_argument("surname")
+    search.add_argument("--birth", type=int)
+    actions.add_parser("match", help="Compare candidates with a synced tree").add_argument(
+        "--tree", action="store_true", required=True)
     for kind in routes.STEPS:
         p = sub.add_parser(kind, help="Find sources and steps for " + kind + " research")
         period(p)

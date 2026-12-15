@@ -87,3 +87,77 @@ def test_heirs(tmp_path, capsys, tree):
     assert [r["status"] for r in result["comparison"]] == ["agreement", "ambiguous", "possible_new", "conflict"]
     assert result["transcription"] == data
     assert tree.execute("SELECT COUNT(*) FROM persons").fetchone()[0] == 4
+
+
+def death(act="000123", birth="19300507", code="99001", given="MAEL"):
+    return (f"{'VALLOMBRE*'+given+'/':80}1{birth}{code}{'':30}{'FICTIVIE':30}"
+            f"2001050899999{act:9}\n")
+
+
+def test_index(tmp_path, capsys):
+    def index(*args, **kw):
+        return cli(tmp_path, capsys, "insee", *args, **kw)
+    f = tmp_path / "deces-2001.txt"
+    f.write_text(death()+death("000124", "19300000"))
+    assert index("import", str(f))["count"] == 2
+    assert index("import", str(f))["count"] == 2
+    rows = index("search", "Vallombre", "--birth", "1930")
+    assert len(rows) == 2 and rows[0]["country"] == "FICTIVIE"
+    assert {r["act"] for r in rows} == {"000123", "000124"}
+    bad = tmp_path / "bad.txt"
+    bad.write_text(death()+"broken\n")
+    assert "line 2" in index("import", str(bad), "--replace", error=True)
+    assert index("status")["count"] == 2
+    assert "confirm" in index("clear", error=True)
+    assert index("clear", "--confirm")["cleared"] and f.exists()
+    assert not index("status")["exists"]
+
+
+def test_match(tmp_path, capsys, tree):
+    f = tmp_path / "deces-2001.txt"
+    f.write_text(death()+death("000124")+death("000125", code="99111"))
+    cli(tmp_path, capsys, "insee", "import", str(f))
+    tree.execute("INSERT INTO places(id,name,admin_code,source_file) VALUES ('p','Valfictif','99001','t')")
+    for event, kind, person in [("b1", "birth", "b"), ("c1", "birth", "c"), ("c2", "death", "c")]:
+        tree.execute("""INSERT INTO events(id,kind,date_iso,year,place_id,source_file)
+                        VALUES (?,?,'1930-05-07',1930,'p','t')""", (event,kind))
+        tree.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES (?,?,'principal','t')",
+                     (event,person))
+    tree.commit()
+    result = cli(tmp_path, capsys, "insee", "match", "--tree")
+    assert [r["person"] for r in result] == ["b"]
+    assert [r["assessment"] for r in result[0]["candidates"]] == ["strong", "strong", "conflict"]
+    assert result[0]["ambiguous"]
+    assert tree.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 3
+
+
+def test_cache_safety(tmp_path, capsys):
+    work = tmp_path / "work"
+    work.mkdir()
+    other = work / "insee.sqlite"
+    other.write_bytes(b"unrelated file")
+    cli(tmp_path, capsys, "insee", "clear", "--confirm", error=True)
+    assert other.read_bytes() == b"unrelated file"
+
+
+def test_competing_clear(tmp_path, capsys, monkeypatch):
+    from engine.adapters.fr import insee
+    f = tmp_path / "deces-2001.txt"
+    f.write_text(death())
+    cli(tmp_path, capsys, "insee", "import", str(f))
+    ingest = insee.ingest
+
+    def clear_during_build(*args):
+        ingest(*args)
+        (tmp_path / "work" / "insee.sqlite").unlink()
+
+    monkeypatch.setattr(insee, "ingest", clear_during_build)
+    assert "changed" in cli(tmp_path, capsys, "insee", "import", str(f), error=True)
+
+
+def test_matching_names_and_places(tmp_path, capsys, tree):
+    f = tmp_path / "deces-2001.txt"
+    f.write_text(death(given="MAELLE")+death("000124", given="MAEL JEAN"))
+    cli(tmp_path, capsys, "insee", "import", str(f))
+    result = cli(tmp_path, capsys, "insee", "match", "--tree")
+    assert [r["act"] for r in result[0]["candidates"]] == ["000124"]
