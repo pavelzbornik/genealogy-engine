@@ -18,7 +18,7 @@ _SPECIAL = ('id', 'name', 'aliases', 'legacy_ids', 'slug', 'parent_place_id')
 
 def _load(store):
     """Every canonical data file except the merge audit trail, by absolute path."""
-    files = {}
+    files = {store.project_path: store.load_project()}
     for path in sorted(glob.glob(os.path.join(store.data_dir, '**', '*.json*'), recursive=True)):
         rel = os.path.relpath(path, store.data_dir).replace('\\', '/')
         if rel.startswith('merges/') or not path.endswith(('.json', '.jsonl')):
@@ -64,13 +64,11 @@ def _references(obj, place_id, location=''):
         yield location
 
 
-def _locations(root, files, place_id, skip_own_entry):
+def _locations(root, files, entity_id):
     out = []
     for path, data in files.items():
         rel = os.path.relpath(path, root).replace('\\', '/')
-        if skip_own_entry and rel == 'data/places.json' and isinstance(data, dict):
-            data = {k: v for k, v in data.items() if k != place_id}
-        out.extend(rel + loc for loc in _references(data, place_id))
+        out.extend(rel + loc for loc in _references(data, entity_id))
     return out
 
 
@@ -159,7 +157,7 @@ def merge_place(root, keep, drop, reason='', dry_run=False, db_path=None, allow_
                 raise ValueError(f'Merging would put {keep} in a parent cycle')
             seen.add(current)
             current = places[current].get('parent_place_id')
-        remaining = _locations(root, files, drop, skip_own_entry=False)
+        remaining = _locations(root, files, drop)
         if remaining:
             raise ValueError('Unresolved place references: ' + ', '.join(remaining))
         changed = {path: data for path, data in files.items() if data != original[path]}
@@ -198,26 +196,6 @@ def merge_place(root, keep, drop, reason='', dry_run=False, db_path=None, allow_
 
 
 def remove_place(root, place_id, reason=None, dry_run=False, db_path=None):
-    """Remove a place that nothing refers to. Free-text mentions do not count as references."""
-    store = CanonicalStore(root)
-    with (contextlib.nullcontext() if dry_run else workspace_lock(root)):
-        files = _load(store)
-        places = files.get(store.places_path()) or {}
-        if place_id not in places:
-            raise ValueError('Unknown place: ' + place_id)
-        in_use = _locations(root, files, place_id, skip_own_entry=True)
-        if in_use:
-            raise ValueError(f'Place {place_id} is still in use; move the references or use registry merge places:\n'
-                             + '\n'.join('  - ' + loc for loc in in_use))
-        if dry_run:
-            return {'id': place_id, 'dry_run': True, 'log_id': None}
-        del places[place_id]
-        write_json_atomic(store.places_path(), places)
-        text = f'Removed place {place_id}.' + (f' {reason.strip()}' if (reason or '').strip() else '')
-        log_id = _log(store, 'removal', text)
-        result = {'id': place_id, 'log_id': log_id}
-        try:
-            result['sync'] = refresh_reasoner(root, db_path=db_path)
-        except Exception as exc:
-            result['sync_error'] = str(exc)
-        return result
+    from .edits import remove_registry
+
+    return remove_registry(root, "places", place_id, reason, dry_run, db_path)

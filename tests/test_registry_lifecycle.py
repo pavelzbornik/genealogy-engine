@@ -81,3 +81,43 @@ def test_ambiguous_documents(tmp_path, capsys):
     for action in (["show", "documents", "dup"], ["upsert", "documents", "dup", "{}"]):
         _run(store, capsys, *action, error="Ambiguous")
     assert _snapshot(store.root) == before
+
+
+@pytest.mark.parametrize("kind,key,as_list", [
+    ("documents", "doc_old", False), ("documents", "doc_old", True),
+    ("addresses", "addr_old", False), ("places", "pl_county", False), ("volumes", "vol_old", False),
+])
+def test_registry_removal(tmp_path, capsys, kind, key, as_list):
+    store = _workspace(tmp_path)
+    path = getattr(store, kind + "_path")()
+    if as_list:
+        write_json_atomic(path, [{"id": "other"}])
+    original = read_json(path, {})
+    if kind != "places":
+        _run(store, capsys, "upsert", kind, key, "{}")
+    project = store.load_project()
+    store.save_project(dict(project, settings={"entity_ids": [key]}))
+    cmd = ["remove", kind, key]
+    before = _snapshot(store.root)
+    for flags in ([], ["--dry-run"]):
+        _run(store, capsys, *cmd, *flags, error="project.json")
+    assert _snapshot(store.root) == before
+    store.save_project(project)
+    before = _snapshot(store.root)
+    assert f"data/{kind}.json" in _run(store, capsys, *cmd, "--dry-run")["files"]
+    assert _snapshot(store.root) == before
+    result = _run(store, capsys, *cmd, "--reason", "Duplicate")
+    assert result["log_id"] and "sync" in result
+    if kind == "places":
+        del original[key]
+    assert read_json(path) == original
+    _run(store, capsys, "show", kind, key, error="Unknown")
+
+
+def test_registry_removal_blocks_nested_and_event_links(tmp_path, capsys):
+    store = _workspace(tmp_path)
+    write_json_atomic(store.documents_path(), [{"id": "d1"}, {"id": "d2", "links": [{"document_id": "d1"}]}])
+    before = _snapshot(store.root)
+    _run(store, capsys, "remove", "addresses", "addr_dup_4", error="ev_birth")
+    _run(store, capsys, "remove", "documents", "d1", error="document_id")
+    assert _snapshot(store.root) == before

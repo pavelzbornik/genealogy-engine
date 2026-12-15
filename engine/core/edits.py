@@ -1800,38 +1800,65 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
         return dict(res, **_sync_result(root, db_path, reasoner=True))
 
 
-def remove_volume(root, volume_id, reason=None, dry_run=False, db_path=None):
-    """Remove an empty volume. Records, events with its volume_id and place jurisdictions that list it block."""
+def remove_registry(root, kind, entity_id, reason=None, dry_run=False, db_path=None):
+    """Refuse removal while any canonical file still refers to this entry."""
+    from .place_merge import _load, _locations, _log
+
+    if kind not in REGISTRIES:
+        raise ValueError("Unknown registry")
+    singular = REGISTRIES[kind]
     store = CanonicalStore(root)
+    path = getattr(store, kind + "_path")()
     with workspace_lock(root):
-        volumes = read_json(store.volumes_path(), {})
-        if volume_id not in volumes:
-            raise ValueError("Unknown volume: " + volume_id)
-        records = sorted(rid for path in glob.glob(os.path.join(store.data_dir, "records", "*.json"))
-                         for rid, rec in read_json(path, {}).items()
-                         if rec.get("volume_id") == volume_id or path == store.record_shard_path(volume_id))
+        files = _load(store)
+        data = files.get(path, {})
+        entries = _registry_entries(kind, data)
+        if entity_id not in entries:
+            raise ValueError(f"Unknown {singular}: {entity_id}")
+        del entries[entity_id]
+        files[path] = list(entries.values()) if isinstance(data, list) else entries
+        affected = [f"data/{kind}.json"]
         blockers = []
-        if records:
-            shown = ", ".join(records[:10]) + (", ..." if len(records) > 10 else "")
-            blockers.append(f"{len(records)} record{'s' if len(records) != 1 else ''}: {shown}. "
-                            "Remove them first with record remove.")
-        for path in sorted(glob.glob(os.path.join(store.data_dir, "events", "*", "*.json"))):
-            blockers += [f"event {eid} has this volume_id" for eid, ev in sorted(read_json(path, {}).items())
-                         if ev.get("volume_id") == volume_id]
-        for pid, place in sorted(read_json(store.places_path(), {}).items()):
-            if any(volume_id in (jur.get("volume_ids") or []) for jur in place.get("jurisdictions") or []):
-                blockers.append(f"place {pid} lists it in a jurisdiction")
+        if kind == "volumes":
+            shard = store.record_shard_path(entity_id)
+            if shard in files:
+                affected.append(os.path.relpath(shard, root).replace("\\", "/"))
+            for source, rows in files.items():
+                rel = os.path.relpath(source, root).replace("\\", "/")
+                if rel.startswith("data/records/"):
+                    records = [rid for rid, rec in rows.items() if source == shard or rec.get("volume_id") == entity_id]
+                    if records:
+                        blockers.append(f"{len(records)} record(s): {', '.join(records)}. Remove with record remove.")
+                elif rel.startswith("data/events/"):
+                    blockers.extend(f"event {eid} has this volume_id" for eid, ev in rows.items()
+                                    if ev.get("volume_id") == entity_id)
+                elif rel == "data/places.json":
+                    blockers.extend(f"place {pid} lists it in a jurisdiction" for pid, place in rows.items()
+                                    if any(entity_id in (j.get("volume_ids") or [])
+                                           for j in place.get("jurisdictions") or []))
+                elif rel.startswith("data/log/"):
+                    # Removal history keeps the former volume ID even after its last record goes.
+                    files[source] = [row for row in rows if row.get("kind") != "removal"]
+        blockers.extend(_locations(root, files, entity_id))
         if blockers:
-            raise ValueError(f"Volume {volume_id} is still in use:\n" + "\n".join("  - " + b for b in blockers))
+            hint = f" or use registry merge {kind}" if kind in ("places", "addresses") else ""
+            raise ValueError(f"{singular.capitalize()} {entity_id} is still in use; move the references{hint}:\n"
+                             + "\n".join("  - " + loc for loc in blockers))
         if dry_run:
-            return {"id": volume_id, "dry_run": True, "log_id": None}
-        del volumes[volume_id]
-        write_json_atomic(store.volumes_path(), volumes)
-        shard = store.record_shard_path(volume_id)
-        if os.path.isfile(shard):
-            os.remove(shard)
-        log_id = _append_removal_log(store, _removal_text("volume", volume_id, reason), volume_id)
-        return dict({"id": volume_id, "log_id": log_id}, **_sync_result(root, db_path))
+            return {"id": entity_id, "files": affected, "dry_run": True, "log_id": None}
+        write_json_atomic(path, files[path])
+        text = _removal_text(singular, entity_id, reason)
+        if kind == "volumes":
+            if os.path.isfile(shard):
+                os.remove(shard)
+            log_id = _append_removal_log(store, text, entity_id)
+        else:
+            log_id = _log(store, "removal", text)
+        return dict({"id": entity_id, "log_id": log_id}, **_sync_result(root, db_path, reasoner=True))
+
+
+def remove_volume(root, volume_id, reason=None, dry_run=False, db_path=None):
+    return remove_registry(root, "volumes", volume_id, reason, dry_run, db_path)
 
 
 def set_verified(root, record_id, clear=False, db_path=None):
