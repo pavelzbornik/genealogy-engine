@@ -60,4 +60,4 @@ def provider(dep_path, nat_path):
     for path in (dep_path, nat_path):
         with open(path, "rb"):
             pass  # fail early with the OS error if a path is wrong
-    return lambda names: compute_fr(dep_path, nat_path, names)
+    return lambda names_by_line: {line: compute_fr(dep_path, nat_path, names) for line, names in names_by_line.items()}

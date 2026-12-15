@@ -268,3 +268,69 @@ def test_cli_import_fr_insee(tmp_path, capsys):
     assert data["fontanel"]["stats"]["total"] == 198
     assert data["brunet"]["stats"]["total"] == 0
     assert "surname_stats_edited" not in _audit_codes(root, "references")
+
+
+# ---- cz-mvcr ----
+
+ORP_MAP = {"3101": "19", "3122": "19", "3201": "27", "3202": "28"}
+
+
+def _obec_sheets():
+    header = ["PŘÍJMENÍ", 3101.0, 3122.0, 14.0, 3201.0, 3202.0, 0.0, 3000.0]
+    return [
+        [header, ["RYBNÍČEK", 2.0, 3.0, 5.0, 7.0, 0.0, 1.0, 13.0], ["NOVOTNÝ", 9.0, 9.0, 18.0, 9.0, 9.0, 0.0, 36.0]],
+        [header, ["RYBNÍČKOVÁ", 1.0, 0.0, 1.0, 4.0, 2.0, 0.0, 7.0]],
+    ]
+
+
+def _dnar_sheets():
+    header = ["PŘÍJMENÍ", 0.0, 1899.0, 1900.0, 1955.0, 2017.0, 3000.0]
+    return [
+        [header, ["RYBNÍČEK", 1.0, 1.0, 0.0, 10.0, 1.0, 13.0]],
+        [header, ["RYBNÍČKOVÁ", 0.0, 0.0, 2.0, 5.0, 0.0, 7.0]],
+    ]
+
+
+def test_cz_mvcr_sums_prague_pools_column_zero_and_folds_early_births():
+    from engine.adapters.cz.mvcr_names import compute_cz
+    out = compute_cz(_obec_sheets(), _dnar_sheets(),
+                     {"rybnicek": ["RYBNÍČEK", "Rybníčková"], "nobody": ["ZZZ"]}, ORP_MAP)
+    stats = out["rybnicek"]
+    assert stats["provider"] == "cz-mvcr" and stats["unit"] == "residents" and stats["period"] == [2017, 2017]
+    assert stats["by_name"] == {"RYBNÍČEK": 13, "RYBNÍČKOVÁ": 7}
+    assert stats["total"] == 20
+    assert stats["regions"] == {"27": 11, "19": 6, "28": 2}
+    assert stats["pooled"] == 1
+    assert stats["decades"] == {"1890": 2, "1900": 2, "1950": 15, "2010": 1} | {
+        str(d): 0 for d in range(1910, 2010, 10) if d != 1950}
+    assert list(stats["decades"]) == [str(d) for d in range(1890, 2020, 10)]
+    rare = out["nobody"]
+    assert rare["total"] == 0 and rare["regions"] == {} and rare["decades"] == {} and rare["by_name"] == {"ZZZ": 0}
+
+
+def test_cz_mvcr_without_xlrd_says_how_to_run(monkeypatch, tmp_path):
+    import builtins
+    from engine.adapters.cz import mvcr_names
+    real_import = builtins.__import__
+
+    def no_xlrd(name, *args, **kwargs):
+        if name == "xlrd":
+            raise ImportError("no xlrd")
+        return real_import(name, *args, **kwargs)
+    monkeypatch.setattr(builtins, "__import__", no_xlrd)
+    for p in ("o.xls", "d.xls"):
+        (tmp_path / p).write_bytes(b"")
+    with pytest.raises(ValueError, match="run with: uv run --with xlrd"):
+        mvcr_names.provider(str(tmp_path / "o.xls"), str(tmp_path / "d.xls"))
+
+
+def test_import_stats_hands_every_lineage_to_the_provider_once(tmp_path):
+    root = _workspace(tmp_path)
+    calls = []
+
+    def compute(names_by_line):
+        calls.append(names_by_line)
+        return {line: dict(STATS, by_name={n: 1 for n in names}) for line, names in names_by_line.items()}
+    res = sn.import_stats(root, compute)
+    assert calls == [{"fontanel": ["FONTANEL", "FONTANELLE"], "brunet": ["BRUNET"]}]
+    assert res["summary"][0] == "fontanel: FONTANEL 1, FONTANELLE 1; total 40"

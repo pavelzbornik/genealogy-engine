@@ -175,13 +175,14 @@ def show(root, line=None):
 def import_stats(root, compute, lines=None, *, dry_run=False, db_path=None):
     """Run a provider over the lineages (all, or the listed ones) and store the figures.
 
-    compute(names) -> stats without imported_at/checksum."""
+    compute({line: names}) -> {line: stats without imported_at/checksum}, in one call, so a provider
+    reads its source files once."""
     known = _lineages(root)
     targets = list(lines) if lines else list(known)
     for line in targets:
         if line not in known:
             raise ValueError(f"Unknown lineage: {line}")
-    stats = {line: compute(lookup_names(root, line)) for line in targets}
+    stats = compute({line: lookup_names(root, line) for line in targets})
     res = write_stats(root, stats, dry_run=dry_run, db_path=db_path)
     res["summary"] = [f"{line}: " + ", ".join(f"{n} {c}" for n, c in s["by_name"].items()) + f"; total {s['total']}"
                       for line, s in stats.items()]
