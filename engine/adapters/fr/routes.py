@@ -82,7 +82,7 @@ def guide(args, root, db_path):
     place = args.port if kind == "emigration" else args.place
     rows = list(sources(place, args.dept, args.start, args.end, kind=kind))
     gaps = [] if rows else ["No local collection listed for this search. Check the archive catalogue."]
-    if kind == "succession":
+    if kind == "succession" and not any(row.get("office_directory") and row.get("office") for row in rows):
         gaps.append("Verify the responsible office for this residence and year.")
     terms = [place, args.surname, *args.variant]
     if args.surname:
@@ -98,6 +98,7 @@ def guide(args, root, db_path):
             raise ValueError("Supply --owner or --parcel")
         terms.extend([args.parcel, "cadastre", "hypothèques"])
     else:
+        terms.extend(row.get("office") for row in rows)
         terms.extend(["tables de successions et absences", "mutations par décès"])
     terms = list(dict.fromkeys(t for t in terms if t))
     result = dict(sources=rows, steps=STEPS[kind], capture=CAPTURE[kind], gaps=gaps, terms=terms,

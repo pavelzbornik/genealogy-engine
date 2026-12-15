@@ -45,7 +45,7 @@ def register(sub):
             p.add_argument("--person")
             p.add_argument("--transcription", help="Local JSON file with an heirs array")
         p.set_defaults(research_handler=routes.guide)
-    p = sub.add_parser("coverage", help="Check AD38 census holdings for a historical commune")
+    p = sub.add_parser("coverage", help="Check census holdings in Isère (38), Rhône (69) and Savoie (73)")
     p.add_argument("place")
     p.add_argument("--kind", choices=["census"], default="census")
     period(p)

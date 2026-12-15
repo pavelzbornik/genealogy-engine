@@ -1,8 +1,11 @@
-"""Public finding aids and AD38's 31 January 2017 nominative census inventory."""
+"""French finding aids and evidence for departmental census holdings."""
 from __future__ import annotations
 
+import csv
 import re
+from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlencode
 
 from ...core.calendars import fold_ascii
 from .tables_decennales import FR_CENSUS_YEARS
@@ -22,6 +25,7 @@ def key(text):
     return re.sub("[^a-z0-9]", "", fold_ascii(text))
 
 
+@lru_cache(maxsize=1)
 def communes():
     result = {}
     for line in Path(__file__).with_name("ad38.tsv").read_text(encoding="utf8").splitlines():
@@ -31,8 +35,77 @@ def communes():
     return result
 
 
+RHONE = "https://archives.rhone.fr/"
+SAVOIE = "https://archives.savoie.fr/"
+CENSUS_PORTALS = {"69": RHONE, "73": SAVOIE}
+CENSUS_FORMS = {"69": "e47668b4-15f2-4292-9287-9741bdf15f04",
+                "73": "262dc5f5-3872-4313-bb85-edc4281ebb1b"}
+RHONE_LISTS = RHONE + "document/aide-a-la-recherche-recensement"
+OFFICES = RHONE + "document/nouvelle-version-liste-des-bureaux-de-l-enregistrement"
+SAVOIE_CENSUS = SAVOIE + "page/les-recensements-de-population-1866-1975-"
+
+
+@lru_cache(maxsize=1)
+def _holdings():
+    """Index the archive forms by historical name. Keep the original label for Ligéo."""
+    result = {}
+    with Path(__file__).with_name("ad69-73.tsv").open(encoding="utf8") as stream:
+        for row in csv.DictReader(stream, delimiter="\t"):
+            name = row["form_label"].split(" (")[0]
+            result.setdefault(key(name), {})[row["department"]] = row
+    result[key("Beaufort-sur-Doron")] = {"73": result[key("Beaufort")]["73"]}
+    return result
+
+
+def _departments(place):
+    name = key(place)
+    return sorted(set(_holdings().get(name, {})) | ({"38"} if name in communes() else set()))
+
+
+def _local_coverage(place, dept, start, end):
+    entry = _holdings().get(key(place), {}).get(dept)
+    form = CENSUS_FORMS[dept]
+    portal = CENSUS_PORTALS[dept]
+    urls = [portal + "search/form/" + form]
+    if entry:
+        query = urlencode({"formUuid": form, "0-controlledAccessGeographicName": entry["form_label"],
+                           "resultsPerPage": 80, "sort": "date_asc"})
+        urls.insert(0, portal + "search/results?" + query)
+    if dept == "73":
+        # AD73 dates the French lists from 1876, except Chambéry in 1866.
+        years = [y for y in FR_CENSUS_YEARS if y >= 1876] + [1954, 1962, 1968, 1975]
+        if key(place) == "chambery":
+            years.insert(0, 1866)
+        urls.append(SAVOIE_CENSUS)
+    else:
+        years = FR_CENSUS_YEARS + [1954, 1958, 1962]
+        urls.append(RHONE_LISTS)
+    years = [y for y in years if (start or 0) <= y <= (end or 9999)]
+
+    def verified(field):
+        values = entry[field].split() if entry else []
+        return [y for y in years if str(y) in values]
+
+    online, offline = verified("online"), verified("reading_room")
+    return dict(place=entry["form_label"].split(" (")[0] if entry else place, dept=dept,
+                online=online, offline=offline, listed=verified("listed_only"),
+                unknown=sorted(set(years)-set(online)-set(offline)), prefecture_missing=[],
+                check_original=[], ranges_to_check=[], indexed="unknown", sources=urls,
+                note="Listed years have a catalogue entry but unconfirmed scan access. "
+                     "Unknown years may survive. Check the commune search and the separate name index."
+                     if entry else "No commune match. Check historical names in the departmental form.")
+
+
 def coverage(place, dept=None, start=None, end=None):
-    entry = communes().get(key(place)) if dept in (None, "38") else None
+    departments = _departments(place)
+    if not dept and len(departments) > 1:
+        return dict(place=place, dept=None, departments=departments, online=[], offline=[], unknown=[],
+                    sources=[], note="Multiple communes match. Specify --dept.")
+    if not dept and departments:
+        dept = departments[0]
+    if dept in CENSUS_FORMS:
+        return _local_coverage(place, dept, start, end)
+    entry = communes().get(key(place)) if dept == "38" else None
     name, dates = entry or (place, [])
     years = [y for y in FR_CENSUS_YEARS if (start or 0) <= y <= (end or 9999)]
     listed = {int(d) for d in dates if d.isdigit()}
@@ -51,7 +124,7 @@ def coverage(place, dept=None, start=None, end=None):
                 sources=[INVENTORY, CENSUS] if entry else [],
                 note="Offline means series 123 M in the reading room. Confirm individual holdings. "
                      "Municipal copies can survive gaps in the prefecture collection." if entry
-                     else "No matching commune in the AD38 inventory. Check historical names.")
+                     else "No matching commune in the census inventories. Check historical names.")
 
 
 def source(kind, name, holder, dept, url, years=(None, None), places=(), images="unknown", indexed="unknown"):
@@ -59,7 +132,85 @@ def source(kind, name, holder, dept, url, years=(None, None), places=(), images=
                 end=years[1], places=places, images=images, indexed=indexed, checked="2026-12-15")
 
 
+VITAL69 = RHONE + "search/form/dde23a8f-cc71-4300-9805-bda67eec1ac0"
+CAD69 = RHONE + "search/form/d3d734fa-1bb7-4a4b-9e7a-7df32550f3f5"
+EN69 = RHONE + "search/form/13ebf113-b0f8-4522-b3cf-af00e0367822"
+VITAL73 = SAVOIE + "page/l-etat-civil-1501-1951-"
+CAD73 = SAVOIE + "page/cadastre-1728-1988-"
+EN73 = SAVOIE + "page/enregistrement-1795-1815-1860-1986-"
+HYP73 = SAVOIE + "page/hypotheques-1860-1955-"
+LYON = "https://recherches.archives-lyon.fr/page/registres-d-etat-civil"
+
+
+def _department(kind, dept, name, url, years, images, indexed="unknown", **details):
+    return dict(source(kind, "AD" + dept + " " + name, "departmental", dept, url, years,
+                       images=images, indexed=indexed), **details)
+
+
+REGIONAL = [
+    _department("census", "69", "6 M nominative lists by commune", RHONE + "search/form/" + CENSUS_FORMS["69"],
+                (1836, 1936), "yes", "partial"),
+    _department("census", "69", "Lists after 1936, check access by commune", RHONE_LISTS, (1946, 1962), "unknown"),
+    dict(source("census", "SOCFACE Rhône name index, search scans separately", "national", "69",
+                "https://francearchives.gouv.fr/basedenoms_recensement", (1836, 1936), images="no", indexed="yes"),
+         evidence=RHONE + "search/form/" + CENSUS_FORMS["69"]),
+    _department("census", "73", "French lists from 1876, gaps by commune", SAVOIE_CENSUS, (1876, 1946), "yes",
+                "partial", search_url=SAVOIE + "search/form/" + CENSUS_FORMS["73"]),
+    source("census", "AD73 Chambéry North and South", "departmental", "73", SAVOIE_CENSUS,
+           (1866, 1866), ("Chambéry",), "yes"),
+    _department("census", "73", "Reading room lists", SAVOIE_CENSUS, (1954, 1975), "no"),
+    _department("parish", "69", "Parish registers outside Lyon", VITAL69, (1527, 1792), "yes", "partial"),
+    _department("vital", "69", "Civil registers outside Lyon, births to 1925, marriages to 1950, deaths to 1953",
+                VITAL69, (1792, 1953), "yes", "partial"),
+    _department("vital", "69", "Ten-year tables outside Lyon", VITAL69, (1792, 1982), "yes"),
+    source("parish", "Lyon municipal parish registers", "municipal", "69", LYON,
+           (1532, 1792), ("Lyon",), "yes"),
+    source("vital", "Lyon municipal civil registers, dates vary by act", "municipal", "69", LYON,
+           (1792, 1999), ("Lyon",), "yes"),
+    _department("parish", "73", "Parish registers", VITAL73, (1501, 1921), "yes"),
+    _department("vital", "73", "Civil registers and ten-year tables, check 1925 access", VITAL73,
+                (1792, 1925), "yes"),
+    _department("vital", "73", "Civil registers in reading room, tables through 1942", VITAL73,
+                (1925, 1951), "no"),
+    _department("property", "69", "Cadastre parcel overview", RHONE + "ark:/28729/v49xmbc3fslg",
+                (1826, 1826), "yes", places=("Haute-Rivoire",), reference="3P738"),
+    _department("property", "69", "État de sections", RHONE + "ark:/28729/9zhtqrvgmkd4",
+                (1827, 1827), "yes", places=("Haute-Rivoire",), reference="3P112/1"),
+    _department("property", "69", "Owner accounts, folios 1-520", RHONE + "ark:/28729/1bwmn3gx6259",
+                (1827, 1914), "unknown", places=("Haute-Rivoire",), reference="3P112/2"),
+    _department("property", "69", "Owner accounts, folios 521-1040 and alphabetical table",
+                RHONE + "ark:/28729/9dj1t4mwv8hb", (1827, 1914), "unknown",
+                places=("Haute-Rivoire",), reference="3P112/3"),
+    _department("property", "73", "Sardinian mappe, copy", SAVOIE + "ark:/77293/lczp7h0gkbm6",
+                (1732, 1732), "yes", places=("Hauteluce",), reference="C 3000"),
+    _department("property", "73", "French and revised cadastre plans", SAVOIE + "ark:/77293/mt6hxp4clqfw",
+                (1934, 1934), "yes", places=("Hauteluce",), reference="3P 7442"),
+    _department("property", "69", "3 P Napoleonic cadastre plans", CAD69, (1808, 1838), "yes"),
+    _department("property", "69", "Cadastre matrices, selected volumes only", CAD69, (1808, None), "partial"),
+    _department("property", "69", "Revised cadastre plans", CAD69, (1931, 2004), "yes"),
+    _department("property", "69", "4 Q Hypothèques, tables and directories",
+                RHONE + "search/form/4ae27743-ccab-46d6-8643-b099e595c8e9", (1799, 1955), "yes"),
+    _department("property", "73", "Sardinian and French cadastre plans", CAD73, (1728, 1988), "yes"),
+    _department("property", "73", "Cadastre matrices in reading room", CAD73, (1728, 1988), "no"),
+    _department("property", "73", "Hypothèques, finding aids", HYP73, (1860, 1955), "yes"),
+    _department("property", "73", "Hypothèques, transcriptions in reading room", HYP73, (1860, 1955), "no"),
+    _department("succession", "69", "3 Q Enregistrement, alphabetical tables only", EN69, (1791, 1969),
+                "yes", office_directory=OFFICES),
+    _department("succession", "69", "3 Q declarations, request originals", EN69, (1791, 1969), "no"),
+    _department("succession", "73", "Enregistrement, revolutionary period", EN73, (1795, 1815), "unknown"),
+    _department("succession", "73", "3 Q succession tables, selected volumes", EN73, (1860, 1986), "partial"),
+    _department("succession", "73", "Declarations in reading room", EN73, (1860, 1986), "no"),
+    _department("succession", "69", "Succession table, May 1849 to September 1857",
+                RHONE + "ark:/28729/lr3840zb76cx", (1849, 1857), "yes", reference="3Q45/650",
+                office="Saint-Laurent-de-Chamousset"),
+    _department("succession", "73", "Succession table, October 1872 to December 1884",
+                SAVOIE + "ark:/77293/ql9hsr3b56md", (1872, 1884), "yes", reference="3Q23 2",
+                office="Beaufort", places=("Hauteluce", "Beaufort", "Beaufort-sur-Doron")),
+]
+
+
 SOURCES = [
+    *REGIONAL,
     source("census", "AD38 nominative lists by commune", "departmental", "38", INVENTORY,
            (1836, 1906), images="yes"),
     source("census", "AD38 reading room, 123 M", "departmental", "38", CENSUS, (1911, 1962)),
@@ -89,7 +240,13 @@ SOURCES = [
 
 
 def sources(place=None, dept=None, start=None, end=None, **filters):
-    known = communes()
+    departments = _departments(place) if place else []
+    if not dept and len(departments) > 1:
+        raise ValueError("Multiple communes match. Specify --dept " + " or ".join(departments))
+    if not dept and departments:
+        dept = departments[0]
+    local = _holdings().get(key(place), {}).get(dept) if place else None
+    office = local["office_1790_1969"] if local else "-"
     for row in SOURCES:
         if any(value and row[field] != value for field, value in filters.items()):
             continue
@@ -97,12 +254,19 @@ def sources(place=None, dept=None, start=None, end=None, **filters):
             continue
         if (start or 0) > (row["end"] or 9999) or (end or 9999) < (row["start"] or 0):
             continue
-        if place and row["holder"] != "national":
+        if place and row["dept"]:
             if row["places"]:
                 if key(place) not in map(key, row["places"]):
                     continue
-            elif not dept and not (row["dept"] == "38" and key(place) in known):
+            elif not dept or (departments and dept not in departments):
                 continue
+            if key(place) == "lyon" and row["url"] == VITAL69:
+                continue
+            if row["dept"] == "69" and row["kind"] == "succession":
+                if row.get("office") and row["office"] != office:
+                    continue
+                if office != "-":
+                    row = dict(row, office=office, office_directory=OFFICES)
         yield row
 
 
