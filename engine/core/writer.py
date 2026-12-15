@@ -222,6 +222,25 @@ def id_error(kind: str, value: Any) -> Optional[Dict[str, Any]]:
                        f"starting with a letter or digit.{hint}"}
 
 
+def validate_relationship_fields(rel):
+    """Check a standalone relationship against the ontology before staging graph changes."""
+    ont = load_ontology()
+    kind = rel.get("kind")
+    if not isinstance(kind, str) or kind not in ont.relationship_kinds:
+        raise ValueError("Invalid relationship kind")
+    role = rel.get("role")
+    roles = ont.relationship_kinds[kind]["roles"]
+    if not isinstance(role, str) or role not in roles:
+        raise ValueError(f"Invalid role for {kind}: expected {', '.join(roles)}")
+    if rel.get("status", "accepted") not in ont.core["event_statuses"]:
+        raise ValueError("Invalid relationship status")
+    if "notes" in rel and not isinstance(rel["notes"], str):
+        raise ValueError("notes must be text")
+    if "proof" in rel and not isinstance(rel["proof"], dict):
+        raise ValueError("proof must be an object")
+    return roles[role]
+
+
 def slug_error(person_id: str, slug: Any, taken: Set[str]) -> Optional[str]:
     """Why a given slug can't be used: bad characters, or a token that already opens another person."""
     if not isinstance(slug, str) or not _SLUG_RE.match(slug):

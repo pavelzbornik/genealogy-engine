@@ -4,6 +4,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -15,6 +16,7 @@ if str(ROOT) not in sys.path:
 
 from engine.__main__ import main
 from engine.core.batch import run_manifest
+from engine.core.db import default_db_path
 from engine.core.edits import remove_relationship, retarget_relationship, upsert_registry
 from engine.core.scaffold import init_workspace
 from engine.core.storage import read_json
@@ -192,3 +194,148 @@ def test_cli_and_batch(tmp_path, capsys):
     ]})
     assert res["ok"], res
     assert _rels(root)["rel_mar_kid"]["from_person_id"] == "P_ruth" and "rel_hen_kid" not in _rels(root)
+
+
+def _relationship(root, capsys, *args, error=None):
+    code = main(["--root", root, "relationship", *args])
+    output = capsys.readouterr()
+    if error:
+        assert code == 2 and error in output.err, output
+    else:
+        assert code == 0, output.err
+        return json.loads(output.out)
+
+
+def _data(root):
+    return {p: p.read_bytes() for p in (Path(root) / "data").rglob("*") if p.is_file()}
+
+
+def _couple():
+    return {"id": "rel_pair", "kind": "couple", "role": "marriage", "from_person_id": "P_mar",
+            "to_person_id": "P_tom", "notes": "private text", "proof": {"summary": "private text"},
+            "evidence": [{"record_id": "rec_old", "confidence": "prob"}]}
+
+
+def test_relationship_roundtrip(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    entry = _couple()
+    before = _data(root)
+    preview = _relationship(root, capsys, "add", json.dumps(entry), "--dry-run")
+    assert preview["id"] == "rel_pair" and _data(root) == before
+    _relationship(root, capsys, "add", json.dumps(entry))
+    assert _relationship(root, capsys, "show", "rel_pair") == dict(entry, status="accepted")
+    for status in ("disputed", "superseded"):
+        patch = {"status": status, "role": "unmarried", "notes": None}
+        args = ["update", "rel_pair", json.dumps(patch), "--reason", "new reading"]
+        before = _data(root)
+        preview = _relationship(root, capsys, *args, "--dry-run")
+        assert "status" in preview["changed"] and _data(root) == before
+        result = _relationship(root, capsys, *args)
+        assert "sync" in result
+        rel = _relationship(root, capsys, "show", "rel_pair")
+        assert rel == dict({k: v for k, v in entry.items() if k != "notes"}, role="unmarried", status=status)
+        assert "new reading" in _log_rows(root)[-1]["text"]
+        assert "private text" not in _log_rows(root)[-1]["text"]
+
+
+def test_relationship_refusals(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    before = _data(root)
+    for fields, error in [
+        ({"id": "rel_mar_kid"}, "already"), ({"id": "../"}, "ASCII"),
+        ({"to_person_id": "P_mar"}, "itself"), ({"to_person_id": "unknown"}, "Unknown person"),
+        ({"kind": "parent_child", "role": "father"}, "sex"),
+        ({"kind": "parent_child", "role": "mother", "to_person_id": "P_kid"}, "rel_mar_kid"),
+        ({"evidence": []}, "evidence"), ({"evidence": [{"record_id": "bad", "confidence": "doc"}]}, "Unknown record"),
+        ({"role": "father"}, "role"), ({"status": "ok"}, "status"), ({"extra": 1}, "Unknown"),
+    ]:
+        _relationship(root, capsys, "add", json.dumps(dict(_couple(), **fields)), error=error)
+    for patch, error in [({"from_person_id": "P_tom"}, "Unknown"), ({"evidence": []}, "Unknown"),
+                         ({"notes": 1}, "notes"), ({"role": None}, "role"), ({"role": "father"}, "sex")]:
+        _relationship(root, capsys, "update", "rel_mar_kid", json.dumps(patch), "--reason", "test", error=error)
+    _relationship(root, capsys, "update", "rel_mar_kid", '{"status":"disputed"}', error="--reason")
+    assert _data(root) == before
+    (Path(root) / "data/relationships/extra.json").write_text(json.dumps(_rels(root)), encoding="utf-8")
+    _relationship(root, capsys, "show", "rel_mar_kid", error="Ambiguous")
+    _relationship(root, capsys, "remove", "rel_mar_kid", "--reason", "mistake", error="Ambiguous")
+
+
+def test_relationship_citation_isolation(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    rel_id = "rel_hen_kid"
+    first = _rels(root)[rel_id]["evidence"][0]
+    entry = {"record_id": "rec_bap", "confidence": "prob", "note": "private text"}
+    _relationship(root, capsys, "add-evidence", rel_id, json.dumps(entry))
+    assert _rels(root)[rel_id]["evidence"] == [first, entry]
+    for patch in ({"confidence": "doc"}, {"note": "revision"}, {"note": None}):
+        args = ["add-evidence", rel_id, json.dumps(dict(patch, record_id="rec_bap", replace=True)),
+                "--reason", "checked scan"]
+        before = _data(root)
+        preview = _relationship(root, capsys, *args, "--dry-run")
+        assert "rec_bap" in preview["record_ids"] and before == _data(root)
+        result = _relationship(root, capsys, *args)
+        assert "sync" in result and "private text" not in _log_rows(root)[-1]["text"]
+        entry.update(patch)
+        if entry["note"] is None:
+            del entry["note"]
+        assert _rels(root)[rel_id]["evidence"] == [first, entry]
+        with sqlite3.connect(default_db_path(root)) as con:
+            row = con.execute("SELECT confidence, note FROM relationship_evidence WHERE relationship_id=? "
+                              "AND record_id=?", (rel_id, "rec_bap")).fetchone()
+            assert row == (entry["confidence"], entry.get("note", ""))
+    args = ["remove-evidence", rel_id, "rec_bap", "--reason", "wrong family"]
+    before = _data(root)
+    preview = _relationship(root, capsys, *args, "--dry-run")
+    assert "rec_bap" in preview["record_ids"] and before == _data(root)
+    _relationship(root, capsys, *args)
+    assert _rels(root)[rel_id]["evidence"] == [first]
+    assert all(value in _log_rows(root)[-1]["text"] for value in ("rec_bap", "wrong family"))
+
+
+def test_relationship_evidence_refusals(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    before = _data(root)
+    citation = {"record_id": "rec_old", "confidence": "doc"}
+    for patch, error in [({}, "already"), ({"record_id": "missing"}, "Unknown record"),
+                         ({"replace": "yes"}, "replace"), ({"replace": True, "confidence": "bad"}, "confidence"),
+                         ({"replace": True, "note": []}, "note"), ({"extra": 1}, "evidence"),
+                         ({"replace": True, "record_id": "rec_bap"}, "does not cite")]:
+        _relationship(root, capsys, "add-evidence", "rel_hen_kid", json.dumps(dict(citation, **patch)),
+                      "--reason", "test", error=error)
+    _relationship(root, capsys, "add-evidence", "rel_hen_kid", json.dumps(dict(citation, replace=True)),
+                  error="--reason")
+    for flags in ([], ["--dry-run"]):
+        _relationship(root, capsys, "remove-evidence", "rel_hen_kid", "rec_old", "--reason", "x", *flags,
+                      error="last")
+    _relationship(root, capsys, "remove-evidence", "rel_hen_kid", "rec_bap", "--reason", "x", error="does not cite")
+    assert _data(root) == before
+
+
+def test_relationship_destructive_previews(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    before = _data(root)
+    for args in (["retarget", "rel_mar_kid", "--from", "P_ruth"], ["remove", "rel_mar_kid"]):
+        preview = _relationship(root, capsys, *args, "--dry-run", "--reason", "mistake")
+        assert preview["dry_run"] and "P_mar" in preview["person_ids"]
+        assert any(p.startswith("data/relationships/") for p in preview["files"])
+        assert any(p.startswith("data/log/") for p in preview["files"])
+    assert _data(root) == before
+    (Path(root) / "data/exceptions.json").write_text('[{"entity_ids":["rel_mar_kid"]}]', encoding="utf-8")
+    before = _data(root)
+    for flags in ([], ["--dry-run"]):
+        _relationship(root, capsys, "remove", "rel_mar_kid", "--reason", "x", *flags, error="exceptions.json")
+    assert _data(root) == before
+
+
+def test_relationship_proof_and_cycle(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    entry = dict(_couple(), kind="parent_child", role="mother")
+    _relationship(root, capsys, "add", json.dumps(entry))
+    _relationship(root, capsys, "update", "rel_pair", '{"proof":{"detail":"new"}}', "--reason", "more evidence")
+    assert _rels(root)["rel_pair"]["proof"] == {"summary": "private text", "detail": "new"}
+    link = dict(entry, id="rel_tom", from_person_id="P_tom", to_person_id="P_hen", role="father")
+    _relationship(root, capsys, "add", json.dumps(link))
+    before = _data(root)
+    cycle = dict(link, id="rel_cycle", from_person_id="P_hen", to_person_id="P_mar")
+    _relationship(root, capsys, "add", json.dumps(cycle), "--allow-soft", error="cycle")
+    assert _data(root) == before
