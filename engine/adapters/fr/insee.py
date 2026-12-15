@@ -146,16 +146,18 @@ def life_bounds(tree):
         WHERE e.status='accepted' AND e.year IS NOT NULL AND e.precision <> 'approx'
     """):
         role, kind = event["role"], event["kind"]
+        parent = role in ("father", "mother") and kind in ("birth", "baptism", "marriage")
         if role == "principal":
             if ont.event_kinds.get(kind, {}).get("sets_life_bound") not in ("alive", "alive_or_birth"):
                 continue
-        elif not (ont.participant_roles.get(role, {}).get("must_be_alive")
+        elif not (parent or ont.participant_roles.get(role, {}).get("must_be_alive")
                   or (kind in ("marriage", "divorce") and role == "spouse")):
             continue
         pid = event["person_id"]
         latest, earliest = bounds[pid]
         start, end = event_interval(event)
-        bounds[pid] = min(latest, end), max(earliest, start)
+        # A parent can be named after death, but never before birth.
+        bounds[pid] = min(latest, end), earliest if parent else max(earliest, start)
     return bounds
 
 
