@@ -79,6 +79,7 @@ def place_name_patterns(places: Dict[str, Dict[str, Any]]) -> List[Tuple[str, "r
             # Strip accents only: lowercasing would turn escapes such as \B or \W into their opposites.
             alts.append(unicodedata.normalize("NFKD", str(decl)).encode("ascii", "ignore").decode("ascii"))
         if alts:
+            alts.sort(key=len, reverse=True)  # the regex takes the first alternative that matches
             try:
                 out.append((str(pid), re.compile(rf"(?<![a-z])(?:{'|'.join(alts)})(?![a-z])", re.I)))
             except re.error:
@@ -91,10 +92,19 @@ def _place_next_to(folded: str, start: int, end: int, patterns) -> Optional[Set[
     before = folded[max(0, start - 60):start].rstrip()
     after = folded[end:end + 60]
     after = re.sub(rf"^\s+{_PLACE_AFTER_WORDS}", "", after) if re.match(r"\s", after) else None
+    # On each side the longest name wins, so "Újezd nad Lesy" beats another place's short "Újezd".
     found = set()
-    for pid, pat in patterns:
-        if any(m.end() == len(before) for m in pat.finditer(before)) or (after is not None and pat.match(after)):
-            found.add(pid)
+    for side in ("before", "after"):
+        best: Dict[str, int] = {}
+        for pid, pat in patterns:
+            if side == "before":
+                size = max((len(before) - m.start() for m in pat.finditer(before) if m.end() == len(before)), default=0)
+            else:
+                m = pat.match(after) if after is not None else None
+                size = m.end() if m else 0
+            if size:
+                best[pid] = size
+        found |= {pid for pid, size in best.items() if size == max(best.values())}
     return found or None
 
 

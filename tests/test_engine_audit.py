@@ -468,6 +468,11 @@ def test_named_addresses_use_the_place_named_next_to_the_number():
     addrs2 = [("a_v18", "čp. 18", [], "pl_alb_v"), ("a_b18", "čp. 18", [], "pl_alb_b")]
     assert named_addresses("dcera Josefa z Albrechtic čp. 18", addrs2, places=place_name_patterns(places2),
                            home={"pl_alb_v"}) == [("a_v18", "čp. 18")]
+    # The full name of another place beats the event place's short form, on either side of the number.
+    places3 = {"pl_uj_b": {"name": "Újezd u Brna"}, "pl_uj_l": {"name": "Újezd nad Lesy"}}
+    addrs3 = [("a_b25", "čp. 25", [], "pl_uj_b"), ("a_l25", "čp. 25", [], "pl_uj_l")]
+    for text in ("syn Jana, čp. 25 v Újezdě nad Lesy", "syn Jana z Újezda nad Lesy čp. 25"):
+        assert named_addresses(text, addrs3, places=place_name_patterns(places3), home={"pl_uj_b"}) == [("a_l25", "čp. 25")]
 
 
 def test_named_addresses_skip_person_titles_and_departements():
