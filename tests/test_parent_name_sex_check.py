@@ -138,3 +138,7 @@ def test_french_unisex_names_get_no_guess(tmp_path: Path):
             names = {"father_name": "Pierre", "mother_name": "Marie", f"{parent}_name": name}
             ws = _setup_family(tmp_path, subdir=f"fr_{i}_{parent}", locale="fr", adapters=["fr"], **names)
             assert _name_sex_hits(run_reasoner(ws)) == [], (name, parent)
+    # A Czech tree doesn't use the French list, and the Czech suffix rule ("-le" reads as female)
+    # must not judge a name French lists as either.
+    ws = _setup_family(tmp_path, father_name="Camille", mother_name="Marie", subdir="cs_camille", adapters=["cz"])
+    assert _name_sex_hits(run_reasoner(ws)) == []
