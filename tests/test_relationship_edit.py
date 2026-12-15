@@ -192,3 +192,67 @@ def test_cli_and_batch(tmp_path, capsys):
     ]})
     assert res["ok"], res
     assert _rels(root)["rel_mar_kid"]["from_person_id"] == "P_ruth" and "rel_hen_kid" not in _rels(root)
+
+
+def _relationship(root, capsys, *args, error=None):
+    code = main(["--root", root, "relationship", *args])
+    output = capsys.readouterr()
+    if error:
+        assert code == 2 and error in output.err, output
+    else:
+        assert code == 0, output.err
+        return json.loads(output.out)
+
+
+def _data(root):
+    return {p: p.read_bytes() for p in (Path(root) / "data").rglob("*") if p.is_file()}
+
+
+def _couple():
+    return {"id": "rel_pair", "kind": "couple", "role": "marriage", "from_person_id": "P_mar",
+            "to_person_id": "P_tom", "notes": "private text", "proof": {"summary": "private text"},
+            "evidence": [{"record_id": "rec_old", "confidence": "prob"}]}
+
+
+def test_relationship_roundtrip(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    entry = _couple()
+    before = _data(root)
+    preview = _relationship(root, capsys, "add", json.dumps(entry), "--dry-run")
+    assert preview["id"] == "rel_pair" and _data(root) == before
+    _relationship(root, capsys, "add", json.dumps(entry))
+    assert _relationship(root, capsys, "show", "rel_pair") == dict(entry, status="accepted")
+    for status in ("disputed", "superseded"):
+        patch = {"status": status, "role": "unmarried", "notes": None}
+        args = ["update", "rel_pair", json.dumps(patch), "--reason", "new reading"]
+        before = _data(root)
+        preview = _relationship(root, capsys, *args, "--dry-run")
+        assert "status" in preview["changed"] and _data(root) == before
+        result = _relationship(root, capsys, *args)
+        assert "sync" in result
+        rel = _relationship(root, capsys, "show", "rel_pair")
+        assert rel == dict({k: v for k, v in entry.items() if k != "notes"}, role="unmarried", status=status)
+        assert "new reading" in _log_rows(root)[-1]["text"]
+        assert "private text" not in _log_rows(root)[-1]["text"]
+
+
+def test_relationship_refusals(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    before = _data(root)
+    for fields, error in [
+        ({"id": "rel_mar_kid"}, "already"), ({"id": "../"}, "ASCII"),
+        ({"to_person_id": "P_mar"}, "itself"), ({"to_person_id": "unknown"}, "Unknown person"),
+        ({"kind": "parent_child", "role": "father"}, "sex"),
+        ({"kind": "parent_child", "role": "mother", "to_person_id": "P_kid"}, "rel_mar_kid"),
+        ({"evidence": []}, "evidence"), ({"evidence": [{"record_id": "bad", "confidence": "doc"}]}, "Unknown record"),
+        ({"role": "father"}, "role"), ({"status": "ok"}, "status"), ({"extra": 1}, "Unknown"),
+    ]:
+        _relationship(root, capsys, "add", json.dumps(dict(_couple(), **fields)), error=error)
+    for patch, error in [({"from_person_id": "P_tom"}, "Unknown"), ({"evidence": []}, "Unknown"),
+                         ({"notes": 1}, "notes"), ({"role": None}, "role"), ({"role": "father"}, "sex")]:
+        _relationship(root, capsys, "update", "rel_mar_kid", json.dumps(patch), "--reason", "test", error=error)
+    _relationship(root, capsys, "update", "rel_mar_kid", '{"status":"disputed"}', error="--reason")
+    assert _data(root) == before
+    (Path(root) / "data/relationships/extra.json").write_text(json.dumps(_rels(root)), encoding="utf-8")
+    _relationship(root, capsys, "show", "rel_mar_kid", error="Ambiguous")
+    _relationship(root, capsys, "remove", "rel_mar_kid", "--reason", "mistake", error="Ambiguous")

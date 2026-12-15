@@ -17,6 +17,8 @@ from .writer import (
     _normalize_person_names,
     _normalize_transcription,
     _principal_birth_years,
+    id_error,
+    validate_relationship_fields,
     person_slug,
     record_event_errors,
     slug_error,
@@ -1116,7 +1118,7 @@ def set_participant_age(root, event_id, person_id, age_text, role=None, db_path=
                     **_sync_result(root, db_path, reasoner=not defer_reasoner))
 
 
-def _graph_entry(store, kind, entity_id):
+def _graph_entry(store, kind, entity_id, required=True):
     """Locate a single canonical row, including stale copies in other shards."""
     found = None
     for _, path, shard_kind in store.iter_canonical_files():
@@ -1130,7 +1132,7 @@ def _graph_entry(store, kind, entity_id):
             if not isinstance(row, dict) or row.get("id", entity_id) != entity_id:
                 raise ValueError(f"{kind.capitalize()} ID does not match key: {entity_id}")
             found = path, rows, row
-    if found is None:
+    if found is None and required:
         raise ValueError(f"Unknown {kind}: {entity_id}")
     return found
 
@@ -1480,12 +1482,118 @@ def _date_meaning(date):
     return (date.get("iso"), date.get("year"), date.get("precision"), date.get("year_end"))
 
 
-def _find_relationship(store, rel_id):
+def show_relationship(root, rel_id):
+    with workspace_lock(root):
+        return _graph_entry(CanonicalStore(root), "relationship", rel_id)[2]
+
+
+def _check_link(store, rel_id, rel, role):
+    a, b = rel.get("from_person_id"), rel.get("to_person_id")
+    if not all(isinstance(pid, str) and pid.strip() for pid in (a, b)):
+        raise ValueError("from_person_id and to_person_id are required")
+    if a == b:
+        raise ValueError(f"Relationship {rel_id} cannot link {a} to itself")
+    parent = _graph_entry(store, "person", a)[2]
+    _graph_entry(store, "person", b)
+    count = 0
     for path in glob.glob(os.path.join(store.data_dir, "relationships", "*.json")):
-        rels = read_json(path, {})
-        if rel_id in rels:
-            return path, rels, rels[rel_id]
-    raise ValueError("Unknown relationship: " + rel_id)
+        for other_id, other in read_json(path, {}).items():
+            if other_id == rel_id or other.get("kind") != rel["kind"]:
+                continue
+            if {other.get("from_person_id"), other.get("to_person_id")} == {a, b}:
+                raise ValueError(f"Relationship {other_id} already links {a} and {b}")
+            if (other.get("to_person_id") == b and other.get("role") == rel["role"]
+                    and other.get("status", "accepted") == "accepted"):
+                count += 1
+    if rel.get("status", "accepted") == "accepted" and "expected_sex" in role:
+        if parent.get("sex") in ("M", "F") and parent["sex"] != role["expected_sex"]:
+            raise ValueError(f"Person {a} has incompatible sex for role {rel['role']}")
+        if count >= role["max_per_child"]:
+            raise ValueError(f"Too many parents with role {rel['role']} for {b}")
+
+
+def _check_citation(store, citation):
+    if not isinstance(citation, dict) or set(citation) - {"record_id", "confidence", "note"}:
+        raise ValueError("Expected evidence with record_id, confidence and optional note")
+    rid = citation.get("record_id")
+    if not isinstance(rid, str) or not rid.strip():
+        raise ValueError("record_id is required")
+    if citation.get("confidence") not in [c for c in load_ontology().core["confidence_order"] if c != "unk"]:
+        raise ValueError("Invalid confidence")
+    if not isinstance(citation.get("note", ""), str):
+        raise ValueError("note must be text")
+    _graph_entry(store, "record", rid)
+    return rid
+
+
+def edit_relationship(root, action, rel_id, entry, reason=None, dry_run=False, db_path=None,
+                      allow_soft=False, defer_reasoner=False):
+    if not isinstance(entry, dict) or not entry:
+        raise ValueError("Expected a non-empty relationship object")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        fields = {"kind", "role", "status", "notes", "proof"}
+        if action == "add":
+            rel_id = entry.get("id")
+            err = id_error("Relationship", rel_id)
+            if err:
+                raise ValueError(err["message"])
+            if _graph_entry(store, "relationship", rel_id, required=False):
+                raise ValueError(f"Relationship {rel_id} already exists")
+            path = store.relationship_shard_path(rel_id)
+            rows = read_json(path, {})
+            old = {}
+            fields.update(("id", "from_person_id", "to_person_id", "evidence"))
+        else:
+            path, rows, old = _graph_entry(store, "relationship", rel_id)
+        rel = old.copy()
+        if action not in ("add", "update"):
+            raise ValueError("Unknown relationship action")
+        if set(entry) - fields:
+            raise ValueError("Unknown relationship fields: " + ", ".join(sorted(set(entry) - fields)))
+        for key, value in entry.items():
+            if value is None and key in ("notes", "proof"):
+                rel.pop(key, None)
+            else:
+                rel[key] = value
+        rel.setdefault("status", "accepted")
+        role = validate_relationship_fields(rel)
+        _check_link(store, rel_id, rel, role)
+        if action == "add":
+            evidence = rel.get("evidence")
+            if not isinstance(evidence, list) or not evidence:
+                raise ValueError("Provide at least one evidence citation")
+            if len({_check_citation(store, e) for e in evidence}) != len(evidence):
+                raise ValueError("Duplicate evidence record_id")
+        elif not (reason or "").strip():
+            raise ValueError("--reason is required")
+        changed = sorted(k for k in old.keys() | rel.keys() if old.get(k) != rel.get(k))
+        updated = dict(rows, **{rel_id: rel})
+        if not defer_reasoner:
+            check_changes(root, {path: updated}, db_path=db_path, allow_soft=allow_soft)
+        people = {rel["from_person_id"], rel["to_person_id"]}
+        records = [e["record_id"] for e in rel.get("evidence") or [] if e.get("record_id")]
+        result = _relationship_result(store, path, rel_id, people, records, action != "add")
+        result.update(action=action, changed=changed)
+        if dry_run or not changed:
+            return dict(result, dry_run=dry_run)
+        write_json_atomic(path, updated)
+        if action != "add":
+            text = f"Relationship {rel_id} {action} ({', '.join(changed)}). {reason}"
+            try:
+                result["log_id"] = _relationship_log(store, people, records, text)
+            except BaseException:
+                write_json_atomic(path, rows)
+                raise
+        result["reopened"] = _reopen_accepted(root, store, people, db_path)
+        return dict(result, **_sync_result(root, db_path, reasoner=not defer_reasoner))
+
+
+def _relationship_result(store, path, rel_id, people, records, logged=True):
+    files = [os.path.relpath(path, store.root).replace(os.sep, "/")]
+    if logged:
+        files.append(f"data/log/{datetime.date.today().isoformat()[:7]}.jsonl")
+    return {"id": rel_id, "person_ids": sorted(people), "record_ids": records, "files": files}
 
 
 def _relationship_log(store, person_ids, record_ids, text):
@@ -1526,7 +1634,7 @@ def retarget_relationship(root, rel_id, from_person=None, to_person=None, reason
                     "note": evidence.get("note") or ""}
     store = CanonicalStore(root)
     with workspace_lock(root):
-        path, rels, rel = _find_relationship(store, rel_id)
+        path, rels, rel = _graph_entry(store, "relationship", rel_id)
         old = {"from_person_id": rel.get("from_person_id"), "to_person_id": rel.get("to_person_id")}
         new = {"from_person_id": from_person or old["from_person_id"], "to_person_id": to_person or old["to_person_id"]}
         for pid in {from_person, to_person} - {None}:
@@ -1579,7 +1687,7 @@ def remove_relationship(root, rel_id, reason, db_path=None, allow_soft=False, de
         raise ValueError("--reason is required: say why the relationship is wrong")
     store = CanonicalStore(root)
     with workspace_lock(root):
-        path, rels, rel = _find_relationship(store, rel_id)
+        path, rels, rel = _graph_entry(store, "relationship", rel_id)
         del rels[rel_id]
         if not defer_reasoner:
             check_changes(root, {path: rels}, db_path=db_path, allow_soft=allow_soft)

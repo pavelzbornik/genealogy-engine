@@ -15,7 +15,7 @@ from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (REGISTRIES, accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
                          correct_person_event, edit_graph_entry, import_recorded, inspect_registry, link_person_record, merge_events,
                          remove_event_evidence, remove_event_participant, remove_name_variant, remove_record,
-                         remove_relationship,
+                         edit_relationship, remove_relationship, show_relationship,
                          remove_registry, retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
                          set_participant_age, set_participant_recorded, set_participant_role,
                          set_person_living, set_person_name, set_person_note, set_person_sex,
@@ -313,8 +313,18 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_mailto.add_argument("--outlook", action="store_true",
                           help="Also give an Outlook on the web compose link (for desktop browsers)")
 
-    p_relationship = sub.add_parser("relationship", help="Retarget or remove a parent_child or couple relationship")
+    p_relationship = sub.add_parser("relationship", help="Manage parent_child and couple relationships and citations")
     relationship_sub = p_relationship.add_subparsers(dest="relationship_cmd", required=True)
+    relationship_sub.add_parser("show", help="Print the canonical relationship and citations").add_argument("id")
+    for action, help_text in (("add", "Create a relationship with evidence"),
+                              ("update", "Patch kind, role, status, proof or notes")):
+        parser_rel = relationship_sub.add_parser(action, help=help_text)
+        if action != "add":
+            parser_rel.add_argument("id")
+            parser_rel.add_argument("--reason", help="Why the claim changed")
+        parser_rel.add_argument("entry", help="JSON object or file")
+        parser_rel.add_argument("--dry-run", action="store_true")
+        parser_rel.add_argument("--allow-soft", action="store_true")
     p_rel_re = relationship_sub.add_parser(
         "retarget", help="Point a relationship at another person (kind, role and id stay)")
     p_rel_re.add_argument("id")
@@ -1382,7 +1392,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "relationship":
         try:
-            if args.relationship_cmd == "retarget":
+            if args.relationship_cmd == "show":
+                res = show_relationship(root, args.id)
+            elif args.relationship_cmd in ("add", "update"):
+                res = edit_relationship(root, args.relationship_cmd, getattr(args, "id", None), _json_arg(args.entry),
+                                        getattr(args, "reason", None), args.dry_run, db_path, args.allow_soft)
+            elif args.relationship_cmd == "retarget":
                 if (args.confidence or args.note) and not args.evidence:
                     raise ValueError("--confidence and --note describe --evidence; give --evidence too")
                 if args.evidence and not args.confidence:
