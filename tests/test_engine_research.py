@@ -215,3 +215,83 @@ def test_draft_does_not_add_source(workspace):
     add_question(workspace)
     run(workspace, "event", entry(workspace, "concept", {"kind": "koncept", "request_id": "Z", "item_ids": ["A"]}))
     assert run(workspace, "status")["items"]["A"]["sources"] == {}
+
+
+def test_research_item_archive_reopen(workspace):
+    add_question(workspace, extra={"side_cards": ["Index"]})
+    run(workspace, "request", "set", "Z", entry(workspace, "request", {"item_ids": ["A"]}))
+    assert "Z" in run(workspace, "item", "remove", "A", ok=False)
+    preview = run(workspace, "item", "archive", "A", "--dry-run")
+    assert "events.jsonl" in str(preview["files"])
+    assert run(workspace, "item", "list")["A"]["events"] == []
+    run(workspace, "item", "archive", "A")
+    closed = run(workspace, "item", "show", "A")
+    assert closed["status"] == "uzavreno" and closed["reason"] == "odlozeno"
+    run(workspace, "item", "archive", "A", ok=False)
+    run(workspace, "item", "reopen", "A")
+    run(workspace, "item", "reopen", "A", ok=False)
+    view = run(workspace, "status")
+    assert view["requests"]["Z"]["item_ids"] == ["A"]
+    assert view["items"]["A"]["status"] == "probiha"
+    assert [e["kind"] for e in view["items"]["A"]["events"]] == ["uzavreni", "znovuotevreni"]
+
+
+def test_item_patch_and_unused_removal(workspace):
+    add_question(workspace, public=True, public_title="Index", extra={"side_cards": ["Old"]})
+    patch = entry(workspace, "changes", {"public_title": None, "title": "New", "extra": {"public_remaining": "Find"}})
+    assert "New" not in str(run(workspace, "item", "update", "A", patch, "--dry-run"))
+    assert run(workspace, "item", "show", "A")["public_title"] == "Index"
+    run(workspace, "item", "update", "A", patch)
+    item = run(workspace, "item", "show", "A")
+    assert item["title"] == "New" and "public_title" not in item
+    assert item["extra"] == {"side_cards": ["Old"], "public_remaining": "Find"}
+    for bad in ({"title": None}, {"status": "closed"}, {"id": "B"}, {"person_ids": ["missing"]},
+                {"extra": {"sources": [{"id": "missing"}]}}, {"extra": {"unknown": 1}},
+                {"public_title": "a@example.org"}, {"title": "a@example.org"}, {"public": "false"}):
+        run(workspace, "item", "update", "A", entry(workspace, "bad", bad), ok=False)
+    assert run(workspace, "item", "show", "A") == item
+    assert run(workspace, "item", "remove", "A", "--dry-run")["blockers"] == []
+    run(workspace, "item", "remove", "A")
+    assert run(workspace, "item", "list") == {}
+    with sqlite3.connect(default_db_path(workspace.root)) as con:
+        assert not con.execute("SELECT id FROM research_items").fetchall()
+
+
+def test_source_history_blocks_removal(workspace):
+    add_question(workspace)
+    add_question(workspace, id="B")
+    for key in ("Y", "W"):
+        run(workspace, "source", "set", key, entry(workspace, "src", {"name": "Office"}))
+    event = run(workspace, "event", entry(workspace, "attempt", {"kind": "pokus", "source_id": "W", "item_ids": ["A"]}))
+    fix = run(workspace, "fix", event["id"], entry(workspace, "fix", {"source_id": "Y", "item_ids": ["B"]}))
+    run(workspace, "fix", event["id"], entry(workspace, "fix", {"source_id": "X", "item_ids": ["A"]}))
+    run(workspace, "fix", event["id"], entry(workspace, "fix", {"cancel": True}))
+    for group, key, ref in [("source", "W", event), ("source", "Y", fix), ("item", "B", fix)]:
+        preview = run(workspace, group, "remove", key, "--dry-run")
+        assert ref["id"] in str(preview["blockers"])
+        assert ref["id"] in run(workspace, group, "remove", key, ok=False)
+        assert run(workspace, group, "show", key)["id"] == key
+
+
+def test_source_edits_and_references(workspace):
+    run(workspace, "source", "set", "Y", entry(workspace, "src", {"name": "Hall", "url": "old"}))
+    add_question(workspace, public=True, public_title="Index", extra={"sources": [{"id": "Y"}]})
+    run(workspace, "event", entry(workspace, "event", {"kind": "zalozeni", "item_ids": ["A"], "public_text": "Ledger"}))
+    for bad in ({"name": "a@example.org"}, {"contacts": ["Index"]}, {"contacts": ["Ledger"]},
+                {"contacts": ["Hall"]}, {"name": None}, {"unknown": True}):
+        run(workspace, "source", "set", "Y", entry(workspace, "bad", bad), ok=False)
+    assert run(workspace, "source", "list")["Y"] == {"id": "Y", "name": "Hall", "url": "old"}
+    assert "A" in run(workspace, "source", "remove", "Y", ok=False)
+    assert "Z" in run(workspace, "source", "remove", "X", ok=False)
+    run(workspace, "source", "set", "Y", entry(workspace, "src", {"url": None}))
+    assert run(workspace, "source", "show", "Y") == {"id": "Y", "name": "Hall"}
+    run(workspace, "item", "update", "A", entry(workspace, "patch", {"extra": {"sources": None}}))
+    run(workspace, "source", "remove", "Y", "--dry-run")
+    run(workspace, "source", "remove", "Y")
+    assert "Y" not in run(workspace, "source", "list")
+
+
+def test_research_event_help():
+    help_text = subprocess.check_output([sys.executable, CLI, "research", "event", "--help"], text=True)
+    assert all(kind in help_text for kind in research.KINDS)
+    assert "odeslano" not in help_text and "uzavreno" not in help_text

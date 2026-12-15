@@ -25,7 +25,7 @@ from .core.edits import (REGISTRIES, clear_boxes, record_media, accept_conflict,
 from .core.consistency import export_records
 from .core.merge import merge_person, rename_person
 from .core.mailto import build_links, parse_addresses, parse_draft
-from .core.research import (add_item, remove_request, request_email, set_request, write_event,
+from .core.research import (KINDS, add_item, edit_research, inspect_research, remove_request, request_email, set_request, write_event,
                             status as research_status)
 from .core.export_gedcom import export_gedcom
 from .core.fs_bridge import export_fs_local_view, fs_id_duplicates
@@ -300,14 +300,33 @@ def _main(argv: Optional[List[str]] = None) -> int:
         "add",
         help="Add a research item from JSON",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog='JSON shape: {"id": "<ascii_id>", "title": "...", "person_ids": ["..."], "source_ids": ["..."], "reason": "..."}',
+        epilog='JSON shape: {"id": "<ascii_id>", "title": "...", "person_ids": ["..."], "extra": {"sources": [{"id": "..."}]}, "reason": "..."}',
     )
     p_res_add.add_argument("entry", help="Path to JSON object")
+    for group, action in (("item", "update"), ("source", "set")):
+        registry = research_sub.add_parser(group, help=f"Inspect and maintain research {group}s")
+        commands = registry.add_subparsers(dest="action", required=True)
+        commands.add_parser("list", help=f"Show all {group}s as JSON")
+        commands.add_parser("show", help=f"Show a {group} by ID").add_argument("id")
+        edit = commands.add_parser(action, help="Patch metadata from JSON" if group == "item"
+                                   else "Create or patch a source from JSON")
+        edit.add_argument("id")
+        edit.add_argument("entry", metavar="PATCH", help="JSON file, null clears an optional field")
+        remove = commands.add_parser("remove", help=f"Delete an unused {group}")
+        writes = [remove]
+        if group == "item":
+            writes.append(commands.add_parser("archive", help="Close an item as deferred (odlozeno)"))
+            writes.append(commands.add_parser("reopen", help="Reopen a closed item"))
+        for command in writes:
+            command.add_argument("id")
+        for command in writes + [edit]:
+            command.add_argument("--dry-run", action="store_true", help="Preview without writing")
     p_res_ev = research_sub.add_parser(
         "event",
-        help="Append a research event (e.g. dalsi_krok, koncept, odeslano, odpoved, uzavreno)",
+        help="Append a research event (e.g. dalsi_krok, koncept, odeslani, odpoved, uzavreni)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog='JSON shape: {"kind": "dalsi_krok|koncept|odeslano|odpoved|uzavreno", "item_ids": ["<item>"], "next_step": "...", "text": "..."}',
+        epilog='Example: {"kind": "dalsi_krok", "item_ids": ["A"], "next_step": "Read the index"}\n'
+               + "Kinds: " + ", ".join(sorted(KINDS)),
     )
     p_res_ev.add_argument("entry", help="Path to JSON object")
     p_fix = research_sub.add_parser("fix")
@@ -1453,6 +1472,17 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = research_status(root, args.today)
             elif args.research_cmd == "add":
                 res = add_item(root, read_json(args.entry), db_path=db_path)
+            elif args.research_cmd in ("item", "source"):
+                if args.action in ("list", "show"):
+                    res = inspect_research(root, args.research_cmd, getattr(args, "id", None))
+                elif args.action in ("archive", "reopen"):
+                    fields = ({"kind": "uzavreni", "reason": "odlozeno"} if args.action == "archive"
+                              else {"kind": "znovuotevreni"})
+                    res = write_event(root, dict(fields, item_ids=[args.id]), dry_run=args.dry_run, db_path=db_path)
+                else:
+                    remove = args.action == "remove"
+                    res = edit_research(root, args.research_cmd, args.id, None if remove else read_json(args.entry),
+                                        remove=remove, dry_run=args.dry_run, db_path=db_path)
             elif args.research_cmd == "request":
                 if args.request_cmd == "set":
                     res = set_request(root, args.id, read_json(args.entry), db_path=db_path)
