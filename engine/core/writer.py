@@ -15,6 +15,7 @@ import shutil
 import sqlite3
 import tempfile
 import unicodedata
+import uuid
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from .calendars import fold_ascii, parse_date, to_ordinal_date
@@ -23,7 +24,7 @@ from .db import connect_db, default_db_path, sync_db
 from .ontology import Ontology, load_ontology
 from .reasoner import run_reasoner
 from .stale_copies import record_person_ids, stale_copy_warnings
-from .history import OUTCOMES, validate_coverage
+from .history import OUTCOMES, apply_log_patch, log_history, validate_coverage
 from .storage import (
     CanonicalStore,
     append_jsonl,
@@ -1177,6 +1178,43 @@ def apply_record_bundle(
         }
 
 
+def _validate_search_log(con, row, outcome):
+    persons = row.get('persons', [])
+    if not isinstance(persons, list) or any(not isinstance(p, dict) for p in persons):
+        raise ValueError('persons must be a list of objects')
+    if any(not isinstance(p.get('id'), str) for p in persons):
+        raise ValueError('each person needs a string ID')
+    if outcome and outcome not in OUTCOMES:
+        raise ValueError('unknown research outcome')
+    validate_coverage(row)
+    if 'census' in row:
+        from .coverage import check_census
+        row['census'] = check_census(con, row)
+    for person in persons:
+        if person.get('role') not in ('searched', 'mentioned') or person.get('how') not in ('id', 'name'):
+            raise ValueError(f"person {person.get('id')!r} has role {person.get('role')!r} and how "
+                             f"{person.get('how')!r}; role must be 'searched' or 'mentioned' and how "
+                             "'id' or 'name'")
+    searched = any(p.get('role') == 'searched' for p in persons)
+    if (outcome or searched or row.get('kind') == 'search') and (not outcome or not searched):
+        if not outcome:
+            raise ValueError("a search needs an outcome: add --outcome with one of "
+                             + ", ".join(sorted(OUTCOMES)) + ". A note that searched nobody needs neither.")
+        hint = str(persons[0].get('id')) if persons else '<person_id>'
+        listed = ", ".join(f"{p.get('id')} ({p.get('role')})" for p in persons)
+        raise ValueError(f"outcome {outcome!r} needs at least one person with role 'searched': add "
+                         f"--person {hint}:searched, or give that person \"role\": \"searched\" in persons."
+                         + (f" Listed now: {listed}." if listed else ""))
+    for person in persons:
+        if not con.execute('SELECT 1 FROM persons WHERE id=?', (person.get('id'),)).fetchone():
+            pid = str(person.get('id'))
+            base = pid.rsplit(":", 1)[0] if ":" in pid else ""
+            known = base and con.execute('SELECT 1 FROM persons WHERE id=?', (base,)).fetchone()
+            hint = (f" {base} is a person; the text after ':' must be ':searched' or ':mentioned'."
+                    if known else "")
+            raise ValueError('unknown person ID: ' + pid + hint)
+
+
 def append_search_log(root: str, entry: Dict[str, Any], db_path: Optional[str] = None) -> Dict[str, Any]:
     """Append a structured research log entry into data/log/YYYY-MM.jsonl and sync SQLite."""
     store = CanonicalStore(root)
@@ -1192,40 +1230,10 @@ def append_search_log(root: str, entry: Dict[str, Any], db_path: Optional[str] =
         sync_db(root, db_path=db_path)
         con = connect_db(db_path or default_db_path(root), read_only=True)
         try:
-            persons = row['persons']
-            if not isinstance(persons, list) or any(not isinstance(p, dict) for p in persons):
-                raise ValueError('persons must be a list of objects')
-            outcome = entry.get('outcome')
-            if outcome and outcome not in OUTCOMES:
-                raise ValueError('unknown research outcome')
-            validate_coverage(row)
-            if 'census' in row:
-                from .coverage import check_census
-                row['census'] = check_census(con, row)
-            for person in persons:
-                if person.get('role') not in ('searched', 'mentioned') or person.get('how') not in ('id', 'name'):
-                    raise ValueError(f"person {person.get('id')!r} has role {person.get('role')!r} and how "
-                                     f"{person.get('how')!r}; role must be 'searched' or 'mentioned' and how "
-                                     "'id' or 'name'")
-            searched = any(p.get('role') == 'searched' for p in persons)
-            if (outcome or searched or entry.get('kind') == 'search') and (not outcome or not searched):
-                if not outcome:
-                    raise ValueError("a search needs an outcome: add --outcome with one of "
-                                     + ", ".join(sorted(OUTCOMES)) + ". A note that searched nobody needs neither.")
-                hint = str(persons[0].get('id')) if persons else '<person_id>'
-                listed = ", ".join(f"{p.get('id')} ({p.get('role')})" for p in persons)
-                raise ValueError(f"outcome {outcome!r} needs at least one person with role 'searched': add "
-                                 f"--person {hint}:searched, or give that person \"role\": \"searched\" in persons."
-                                 + (f" Listed now: {listed}." if listed else ""))
-            for person in persons:
-                if not con.execute('SELECT 1 FROM persons WHERE id=?', (person.get('id'),)).fetchone():
-                    pid = str(person.get('id'))
-                    base = pid.rsplit(":", 1)[0] if ":" in pid else ""
-                    known = base and con.execute('SELECT 1 FROM persons WHERE id=?', (base,)).fetchone()
-                    hint = (f" {base} is a person; the text after ':' must be ':searched' or ':mentioned'."
-                            if known else "")
-                    raise ValueError('unknown person ID: ' + pid + hint)
-            if con.execute('SELECT 1 FROM search_log WHERE id=?', (row['id'],)).fetchone():
+            _validate_search_log(con, row, entry.get('outcome'))
+            if 'log_target' in row:
+                raise ValueError('log_target is reserved for log fix and cancel')
+            if row['id'] in log_history(root, row.get('same_attempt'))[1]:
                 raise ValueError('log ID already exists: ' + str(row['id']))
             if row.get('same_attempt'):
                 target = con.execute('SELECT id, same_attempt FROM search_log WHERE id=?',
@@ -1240,3 +1248,83 @@ def append_search_log(root: str, entry: Dict[str, Any], db_path: Optional[str] =
         append_jsonl(path, row)
         sync_res = sync_db(root, db_path=db_path)
     return {"id": row["id"], "file": os.path.relpath(path, store.root).replace("\\", "/"), "sync": sync_res}
+
+
+def show_search_log(root, log_id):
+    entries, _ = log_history(root, log_id)
+    if log_id not in entries:
+        raise ValueError(f"unknown log ID: {log_id}")
+    return entries[log_id]
+
+
+def _corrected_log(con, current, patch):
+    if not isinstance(patch, dict) or not patch:
+        raise ValueError("log fix needs a nonempty JSON object")
+    strings = {"date", "text", "title", "volume_id", "scans", "result", "outcome"}
+    unknown = set(patch) - strings - {"persons", "person_ids", "record_ids", "coverage", "census", "matches_complete"}
+    if unknown:
+        raise ValueError("unknown log field: " + ", ".join(sorted(unknown)))
+    if isinstance(patch.get("census"), dict):
+        from .coverage import CENSUS_FIELDS
+        if set(patch["census"]) - set(CENSUS_FIELDS):
+            raise ValueError("unknown census field")
+        # Save the resolved field so replay also preserves explicit removals.
+        patch = dict(patch, census=apply_log_patch(current.get("census") or {}, patch["census"]))
+    row = apply_log_patch(current, patch)
+    for key in strings & patch.keys() & row.keys():
+        if not isinstance(row[key], str):
+            raise ValueError(f"{key} must be a string")
+    if "date" in patch:
+        datetime.date.fromisoformat(row.get("date", ""))
+    if "matches_complete" in row and not isinstance(row["matches_complete"], bool):
+        raise ValueError("matches_complete must be boolean")
+    if row.get("volume_id") is not None and not con.execute("SELECT 1 FROM volumes WHERE id=?", (row["volume_id"],)).fetchone():
+        raise ValueError("unknown volume ID")
+    for key, table in (("person_ids", "persons"), ("record_ids", "records")):
+        ids = row.get(key, [])
+        if not isinstance(ids, list) or any(not isinstance(i, str) or not con.execute(
+                f"SELECT 1 FROM {table} WHERE id=?", (i,)).fetchone() for i in ids):
+            raise ValueError(f"invalid {key}")
+    persons = row.get("persons", [])
+    if not isinstance(persons, list) or any(not isinstance(p, dict) or set(p) - {"id", "role", "how"}
+                                            for p in persons):
+        raise ValueError("persons must list objects with id, role and how")
+    outcome = row.get("outcome")
+    if outcome == "unspecified" and not any(p.get("role") == "searched" for p in persons):
+        outcome = None  # log add stores this default on notes
+    _validate_search_log(con, row, outcome)
+    return row
+
+
+def change_search_log(root, log_id, patch, *, reason, dry_run=False, db_path=None):
+    """Append a correction, or cancel with patch=None. The original ID remains reserved."""
+    if not (reason or "").strip():
+        raise ValueError("a reason is required")
+    with workspace_lock(root):
+        entry = show_search_log(root, log_id)
+        current = entry["current"]
+        if current is None:
+            raise ValueError(f"log {log_id} was already cancelled")
+        if (current.get("kind") not in (None, "search", "note")
+                or log_id.startswith(("fs_sync_", "fs_profile_search_"))):
+            raise ValueError(f"cannot change audit log {log_id}")
+        today = datetime.date.today().isoformat()
+        path = CanonicalStore(root).log_month_path(today[:7])
+        change = {"id": "log_" + uuid.uuid4().hex, "log_target": log_id, "revision": len(entry["history"]) + 1,
+                  "kind": "log_cancel" if patch is None else "log_fix", "date": today, "reason": reason.strip()}
+        if patch is not None:
+            sync_db(root, db_path=db_path)
+            con = connect_db(db_path or default_db_path(root), read_only=True)
+            try:
+                updated = _corrected_log(con, current, patch)
+            finally:
+                con.close()
+            change["patch"] = {key: updated.get(key) for key in patch if current.get(key) != updated.get(key)}
+            if not change["patch"]:
+                raise ValueError("log fix would change nothing")
+        result = {"id": log_id, "action": change["kind"], "fields": sorted(change.get("patch", {})),
+                  "files": [f"data/log/{today[:7]}.jsonl"], "dry_run": dry_run}
+        if not dry_run:
+            append_jsonl(path, change)
+            result["sync"] = sync_db(root, db_path=db_path)
+        return result
