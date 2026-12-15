@@ -13,7 +13,7 @@ from .core.coverage import (PlaceCatalogue, build_coverage, diff_coverage, filte
                             format_coverage_markdown)
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (REGISTRIES, accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
-                         correct_person_event, import_recorded, inspect_registry, link_person_record, merge_events,
+                         correct_person_event, edit_graph_entry, import_recorded, inspect_registry, link_person_record, merge_events,
                          remove_event_evidence, remove_event_participant, remove_name_variant, remove_record,
                          remove_relationship,
                          remove_registry, retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
@@ -391,6 +391,22 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     p_person = sub.add_parser("person", help="Inspect or edit an existing person")
     person_sub = p_person.add_subparsers(dest="person_cmd", required=True)
+    p_event = sub.add_parser("event", help="Inspect, supersede or remove a canonical event")
+    event_sub = p_event.add_subparsers(dest="event_cmd", required=True)
+    event_show = event_sub.add_parser("show", help="Show the full event as JSON, including superseded claims")
+    event_show.add_argument("id")
+    event_show.add_argument("--json", action="store_true", help="Output JSON (default)")
+    for group, action, description in (
+        (person_sub, "remove", "Remove an unreferenced person"),
+        (event_sub, "remove", "Remove an unreferenced event and keep its sources"),
+        (event_sub, "supersede", "Retire a claim and keep its participants and evidence"),
+    ):
+        edit = group.add_parser(action, help=description)
+        edit.add_argument("id")
+        edit.add_argument("--reason", required=True, help="Reason to record in the research log")
+        edit.add_argument("--dry-run", action="store_true", help="Check references and preview affected files")
+        edit.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
+
     p_person_show = person_sub.add_parser("show", help="Look up a person by ID, slug, FamilySearch ID, Kekulé or name")
     p_person_show.add_argument("query", help="Person ID, slug, FamilySearch ID, Kekulé number or name substring")
     p_person_show.add_argument("--json", dest="as_json", action="store_true")
@@ -1414,6 +1430,20 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     raise ValueError("Expected an object with boxes")
                 res = set_boxes(root, args.id, data.get("boxes"), data.get("note", ""), db_path=db_path)
         except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "event" or (args.cmd == "person" and args.person_cmd == "remove"):
+        action = args.event_cmd if args.cmd == "event" else args.person_cmd
+        try:
+            if action == "show":
+                res = reports.show_event(root, args.id)
+            else:
+                res = edit_graph_entry(root, args.cmd, args.id, action, args.reason, dry_run=args.dry_run,
+                                       db_path=db_path, allow_soft=args.allow_soft)
+        except (ValueError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
