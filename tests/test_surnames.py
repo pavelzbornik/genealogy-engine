@@ -205,3 +205,66 @@ def test_cli_help_lists_the_commands(capsys):
     out = capsys.readouterr().out
     for command in ("show", "names", "origin", "import", "clear-stats", "remove"):
         assert command in out
+
+
+# ---- fr-insee ----
+
+_DECADES = "\t".join(f"_{y}_{y + 9}" for y in range(1891, 2000, 10))
+
+
+def _insee_files(tmp_path):
+    dep = tmp_path / "dep.txt"
+    nat = tmp_path / "nat.txt"
+    dep_rows = [
+        "NOM\tDEP\t" + _DECADES,
+        "FONTANEL\t69\t" + "\t".join(["10"] * 11),     # 110
+        "FONTANEL\t2A\t" + "\t".join(["3"] * 11),      # 33
+        "FONTANEL\tXX\t" + "\t".join(["1"] * 11),      # 11 pooled
+        "FONTANELLE\t42\t" + "\t".join(["4"] * 11),    # 44
+        "FONTANELLE\tXX\t" + "\t".join(["0"] * 11),
+    ]
+    nat_rows = [
+        "NOM\t" + _DECADES,
+        "FONTANEL\t" + "\t".join(["14"] * 11),          # 154
+        "FONTANELLE\t" + "\t".join(["4"] * 11),         # 44
+        "FONTANELLI\t" + "\t".join(["3"] * 11),         # 33, no départemental row: all pooled
+        "BRUNÉ\t" + "\t".join(["0"] * 10 + ["5"]),
+    ]
+    dep.write_bytes("\r\n".join(dep_rows).encode("latin-1") + b"\r\n")
+    nat.write_bytes("\n".join(nat_rows).encode("latin-1") + b"\n")
+    return str(dep), str(nat)
+
+
+def test_fr_insee_sums_names_pools_xx_and_national_only(tmp_path):
+    from engine.adapters.fr.insee_noms import compute_fr
+    dep, nat = _insee_files(tmp_path)
+    stats = compute_fr(dep, nat, ["FONTANEL", "FONTANELLE", "FONTANELLI", "FONTANELLU"])
+    assert stats["provider"] == "fr-insee" and stats["unit"] == "births" and stats["period"] == [1891, 2000]
+    assert stats["by_name"] == {"FONTANEL": 154, "FONTANELLE": 44, "FONTANELLI": 33, "FONTANELLU": 0}
+    assert stats["total"] == 231
+    assert stats["regions"] == {"69": 110, "42": 44, "2A": 33}
+    assert stats["pooled"] == 11 + 33
+    assert stats["decades"]["1891"] == 21 and stats["decades"]["1991"] == 21
+    assert list(stats["decades"]) == [str(y) for y in range(1891, 2000, 10)]
+
+
+def test_fr_insee_rare_name_and_accents(tmp_path):
+    from engine.adapters.fr.insee_noms import compute_fr
+    dep, nat = _insee_files(tmp_path)
+    rare = compute_fr(dep, nat, ["ZZZ"])
+    assert rare["total"] == 0 and rare["regions"] == {} and rare["decades"] == {} and rare["pooled"] == 0
+    assert compute_fr(dep, nat, ["Bruné"])["total"] == 5
+
+
+def test_cli_import_fr_insee(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    dep, nat = _insee_files(tmp_path)
+    assert _cli(root, "import", "fr-insee", "--dep", dep, "--nat", nat, "--line", "fontanel", "--dry-run") == 0
+    assert not os.path.exists(os.path.join(root, "data", "surnames.json"))
+    assert _cli(root, "import", "fr-insee", "--dep", dep, "--nat", nat) == 0
+    out = capsys.readouterr().out
+    assert "fontanel: FONTANEL 154, FONTANELLE 44; total 198" in out
+    data = _file(root)
+    assert data["fontanel"]["stats"]["total"] == 198
+    assert data["brunet"]["stats"]["total"] == 0
+    assert "surname_stats_edited" not in _audit_codes(root, "references")
