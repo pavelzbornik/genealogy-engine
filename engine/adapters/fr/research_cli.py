@@ -3,7 +3,7 @@ import json
 import sqlite3
 import sys
 
-from . import catalogue
+from . import catalogue, routes
 
 
 def period(parser):
@@ -13,6 +13,24 @@ def period(parser):
 
 
 def register(sub):
+    for kind in routes.STEPS:
+        p = sub.add_parser(kind, help="Find sources and steps for " + kind + " research")
+        period(p)
+        p.add_argument("--variant", action="append", default=[])
+        if kind == "emigration":
+            p.add_argument("--port")
+            p.add_argument("--destination")
+        else:
+            p.add_argument("--place", required=True)
+        if kind == "property":
+            p.add_argument("--owner", dest="surname")
+            p.add_argument("--parcel")
+        else:
+            p.add_argument("--surname", required=True)
+        if kind == "succession":
+            p.add_argument("--person")
+            p.add_argument("--transcription", help="Local JSON file with an heirs array")
+        p.set_defaults(research_handler=routes.guide)
     p = sub.add_parser("coverage", help="Check AD38 census holdings for a historical commune")
     p.add_argument("place")
     p.add_argument("--kind", choices=["census"], default="census")

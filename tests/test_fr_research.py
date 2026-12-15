@@ -48,3 +48,42 @@ def test_explain(tmp_path, capsys):
     assert result["original"] == text
     assert [r["token"] for r in result["terms"]] == ["AD38", "BMS", "°", "x", "†", "CM"]
     assert any(r["ambiguous"] for r in result["terms"])
+
+
+@pytest.mark.parametrize("kind,options", [
+    ("property", ["--place", "Paris", "--parcel", "F12"]),
+    ("succession", ["--place", "Paris", "--surname", "Vallombre"]),
+    ("emigration", ["--port", "Le Havre", "--surname", "Vallombre", "--destination", "USA"]),
+])
+def test_routes(tmp_path, capsys, kind, options):
+    result = cli(tmp_path, capsys, kind, *options, "--from", "1860")
+    assert result["sources"] and result["steps"] and result["capture"]
+    options[1] = "Valfictif"
+    assert cli(tmp_path, capsys, kind, *options)["gaps"]
+
+
+@pytest.fixture
+def tree(tmp_path):
+    from engine.core.db import connect_db, default_db_path, SCHEMA_SQL
+    con = connect_db(default_db_path(str(tmp_path)))
+    con.executescript(SCHEMA_SQL)
+    con.executemany("INSERT INTO persons(id,given_name,surname,source_file) VALUES (?,?,'Vallombre','test')",
+                    [("a", "Loé"), ("b", "Maël"), ("c", "Maël"), ("d", "Léane")])
+    con.executemany("""INSERT INTO relationships(id,kind,from_person_id,to_person_id,role,source_file)
+                       VALUES (?,'parent_child','a',?,'father','test')""", [(p,p) for p in "bcd"])
+    con.commit()
+    yield con
+    con.close()
+
+
+def test_heirs(tmp_path, capsys, tree):
+    path = tmp_path / "heirs.json"
+    data = {"reference": "Q 12", "property": ["F12"], "heirs": [
+        {"name": name + " Vallombre", "relationship": role, "residence": "Valfictif"}
+        for name, role in [("Leane", "child"), ("Mael", "child"), ("Lise", "child"), ("Leane", "parent")]]}
+    path.write_text(json.dumps(data))
+    result = cli(tmp_path, capsys, "succession", "--place", "Valfictif", "--surname", "Vallombre",
+                 "--person", "a", "--transcription", str(path))
+    assert [r["status"] for r in result["comparison"]] == ["agreement", "ambiguous", "possible_new", "conflict"]
+    assert result["transcription"] == data
+    assert tree.execute("SELECT COUNT(*) FROM persons").fetchone()[0] == 4
