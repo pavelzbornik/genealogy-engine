@@ -1,4 +1,4 @@
-"""Read-only reports over the engine's SQLite projection."""
+"""Read-only reports over canonical data and the SQLite projection."""
 from __future__ import annotations
 
 import json
@@ -27,6 +27,17 @@ def _json(value: str, default: Any) -> Any:
 
 def _fold(value: Any) -> str:
     return fold_ascii(str(value or '')).lower()
+
+
+def show_event(root, event_id):
+    """Return the full event even when its status excludes it from person reports."""
+    from .edits import _graph_entry
+    from .storage import CanonicalStore, workspace_lock
+
+    with workspace_lock(root):
+        _, _, event = _graph_entry(CanonicalStore(root), "event", event_id)
+        return dict(event, id=event_id, status=event.get("status", "accepted"),
+                    participants=event.get("participants", []), evidence=event.get("evidence", []))
 
 
 def find_persons(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:

@@ -1,6 +1,6 @@
 ---
 name: genealogy-core
-description: "Core genealogy-engine workflow. Use for syncing SQLite, searching data, applying transcribed archival record bundles, logging attempts, running ontological checks/audits, coverage worklists, and GEDCOM export."
+description: "Genealogy workflow for SQLite sync, search, archival record bundles, research logs, ontology checks, audits, coverage and GEDCOM export."
 ---
 
 # Genealogy Engine — Core Workflow
@@ -16,9 +16,9 @@ Canonical data lives in sharded JSON/JSONL under `data/` and `project.json`; SQL
 
 ## 2. Querying & Canonical Mutations
 - Use `engine report person|volume|backlog|handoff|missing|uncertain`, `engine search`, `engine ontology describe <kind>`, read-only `engine sql`; never grep shards. `birth_place_derived`/`death_place_derived` = 1 (`person_computed`): place from a secondary event; verify before citing.
-- Never hand-edit shards. Use `record apply` (after `record coverage`), `batch`, `person correct-event|add-evidence|remove-evidence|add-participant|set-role|remove-participant|merge-events|set-age|set-name|name-variant [--remove]|note|sex|living|merge|rename-id`, `relationship retarget|remove`, `registry list|show|upsert|merge|remove`, `record show|media|boxes|reading|remove`, `log add`.
+- Never hand-edit shards. Use `record apply` (after `record coverage`), `batch`, `person correct-event|add-evidence|remove-evidence|add-participant|set-role|remove-participant|merge-events|set-age|set-name|name-variant [--remove]|note|sex|living|merge|rename-id|remove`, `event show|supersede|remove`, `relationship retarget|remove`, `registry list|show|upsert|merge|remove`, `record show|media|boxes|reading|remove`, `log add`.
 - Set primary names with `person set-name` (`--refresh-slug`/`--slug` if stale).
-- Run `record update <id> patch.json`, `record remove` and `registry remove` with `--dry-run` first; commit before removing.
+- Commit first. Preview `record update`, `event supersede` and all person, event, record and registry removals with `--dry-run`.
 
 ## 3. Epistemic & Extraction Standards
 - Confidence hierarchy: `doc` (read directly on a scan) > `prob` (strong inference) > `fam` (family testimony) > `mh` (unverified external tree).

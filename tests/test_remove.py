@@ -1,6 +1,7 @@
-"""Removing records (`record remove`) and volumes (`registry remove volumes`)."""
+"""Removal safeguards for records, registry entries, people and events."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -468,3 +469,137 @@ def test_remove_deletes_media_under_the_english_folders_too(tmp_path):
     assert sorted(res["deleted_media"]) == ["crops/" + FAM + ".jpg", "sources/" + FAM + ".jpg", "zdroje/" + FAM + ".jpg"]
     for folder in ("sources", "crops", "zdroje"):
         assert not os.path.exists(os.path.join(store.root, folder, FAM + ".jpg"))
+
+
+def _run(store, capsys, *args):
+    assert main(["--root", store.root, *args]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert "sync_error" not in result
+    return result
+
+
+def test_event_show_and_supersede(tmp_path, capsys):
+    store = _cited_workspace(tmp_path)
+    eid = "ev_john_bapt"
+    event = _all_events(store)[eid]
+    assert _run(store, capsys, "event", "show", eid, "--json") == dict(event, status="accepted")
+    path = store.event_shard_path(event, {PARISH: "vol_parish"})
+    event["status"] = "disputed"
+    store.upsert_sharded_dict(path, {eid: event})
+    assert _run(store, capsys, "event", "show", eid) == event
+    before = _snapshot(store.root)
+    args = ["event", "supersede", eid, "--reason", "Better reading"]
+    plan = _run(store, capsys, *args, "--dry-run")
+    assert plan["id"] == eid and plan["status"] == "superseded"
+    assert "data/events/by-volume/vol_parish.json" in plan["files"]
+    assert _snapshot(store.root) == before
+    result = _run(store, capsys, *args)
+    assert _run(store, capsys, "event", "show", eid) == dict(event, status="superseded")
+    after = _snapshot(store.root)
+    assert main(["--root", store.root, *args]) == 2
+    assert "already superseded" in capsys.readouterr().err
+    assert _snapshot(store.root) == after
+    assert any(row["id"] == result["log_id"] and "Better reading" in row["text"] for row in _log_rows(store))
+    with connect_db(_db(store)) as con:
+        assert con.execute("SELECT status FROM events WHERE id=?", (eid,)).fetchone()[0] == "superseded"
+
+
+def test_person_remove_blocks_references(tmp_path, capsys):
+    store = _cited_workspace(tmp_path)
+    write_json_atomic(os.path.join(store.research_dir(), "items.json"), {"item": {"person_ids": ["P1"]}})
+    before = _snapshot(store.root)
+    for pid, refs in [("P1", ["project.json/root_person_id", "participants", "rel_p2_p1", "founder_ids",
+                              "research/items.json", "exceptions.json"]), ("P2", ["rel_p2_p1"])]:
+        for flags in ([], ["--dry-run"]):
+            assert main(["--root", store.root, "person", "remove", pid, "--reason", "duplicate", *flags]) == 2
+            err = capsys.readouterr().err
+            for ref in refs:
+                assert ref in err
+    assert _snapshot(store.root) == before
+
+
+def test_person_remove_orphan(tmp_path, capsys):
+    store = _base(tmp_path)
+    sync_db(store.root, db_path=_db(store))
+    before = _snapshot(store.root)
+    args = ["person", "remove", "P2", "--reason", "Entered twice"]
+    plan = _run(store, capsys, *args, "--dry-run")
+    assert plan["id"] == "P2" and any(f.startswith("data/persons/") for f in plan["files"])
+    assert _snapshot(store.root) == before
+    result = _run(store, capsys, *args)
+    assert "P2" not in read_json(store.person_shard_path("P2"), {})
+    assert "P1" in read_json(store.person_shard_path("P1"))
+    assert any(row["id"] == result["log_id"] and "Entered twice" in row["text"] for row in _log_rows(store))
+    with connect_db(_db(store)) as con:
+        assert [row[0] for row in con.execute("SELECT id FROM persons")] == ["P1"]
+
+
+def test_event_remove_preserves_source(tmp_path, capsys):
+    store = _cited_workspace(tmp_path)
+    eid = "ev_john_bapt"
+    args = ["event", "remove", eid, "--reason", "Mistaken attribution"]
+    before = _snapshot(store.root)
+    assert main(["--root", store.root, *args]) == 2
+    assert "exceptions.json" in capsys.readouterr().err
+    assert _snapshot(store.root) == before
+    write_json_atomic(store.exceptions_path(), read_json(store.exceptions_path())[:-1])
+    # P2 has no other event. Removing this one must leave both people intact.
+    event = _all_events(store)[eid]
+    event["participants"].append({"person_id": "P2", "role": "mother"})
+    store.upsert_sharded_dict(store.event_shard_path(event, {PARISH: "vol_parish"}), {eid: event})
+    before = _snapshot(store.root)
+    plan = _run(store, capsys, *args, "--dry-run")
+    assert plan["id"] == eid and plan["record_ids"] == [PARISH, FAM]
+    assert plan["person_ids"] == ["P1", "P2"]
+    assert _snapshot(store.root) == before
+    result = _run(store, capsys, *args)
+    assert eid not in _all_events(store)
+    assert any(row["id"] == result["log_id"] and "Mistaken attribution" in row["text"] for row in _log_rows(store))
+    after = _snapshot(store.root)
+    for path, data in before.items():
+        if path.replace(os.sep, "/") not in plan["files"]:
+            assert after[path] == data
+    with connect_db(_db(store)) as con:
+        assert not con.execute("SELECT id FROM events WHERE id=?", (eid,)).fetchone()
+        assert con.execute("SELECT id FROM records WHERE id=?", (PARISH,)).fetchone()
+
+
+@pytest.mark.parametrize("cmd", [["event", "show"], ["event", "supersede"], ["event", "remove"], ["person", "remove"]])
+def test_graph_edit_refusals(tmp_path, capsys, cmd):
+    store = _cited_workspace(tmp_path)
+    person = cmd[0] == "person"
+    eid = "P2" if person else "ev_john_bapt"
+    args = ["--root", store.root, *cmd]
+    flags = [] if cmd[1] == "show" else ["--reason", "duplicate"]
+    if flags:
+        assert main([*args, eid, "--reason", " "]) == 2
+        assert "--reason" in capsys.readouterr().err
+    assert main([*args, "missing", *flags]) == 2
+    assert "Unknown" in capsys.readouterr().err
+    folder = "persons" if person else "events/unlinked"
+    write_json_atomic(os.path.join(store.data_dir, folder, "duplicate.json"), {eid: {"id": eid}})
+    before = _snapshot(store.root)
+    assert main([*args, eid, *flags]) == 2
+    assert "Ambiguous" in capsys.readouterr().err
+    assert _snapshot(store.root) == before
+
+
+def test_person_remove_protects_unlinked_root(tmp_path, capsys):
+    store = _base(tmp_path)
+    before = _snapshot(store.root)
+    assert main(["--root", store.root, "person", "remove", "P1", "--reason", "duplicate"]) == 2
+    assert "project.json/root_person_id" in capsys.readouterr().err
+    assert _snapshot(store.root) == before
+
+
+def test_person_remove_restores_shard_on_log_failure(tmp_path, capsys, monkeypatch):
+    store = _base(tmp_path)
+    before = _snapshot(store.root)
+
+    def fail_log(*args):
+        raise OSError("Log unavailable")
+
+    monkeypatch.setattr("engine.core.place_merge.append_jsonl", fail_log)
+    assert main(["--root", store.root, "person", "remove", "P2", "--reason", "duplicate"]) == 2
+    assert "Log unavailable" in capsys.readouterr().err
+    assert _snapshot(store.root) == before

@@ -1116,6 +1116,74 @@ def set_participant_age(root, event_id, person_id, age_text, role=None, db_path=
                     **_sync_result(root, db_path, reasoner=not defer_reasoner))
 
 
+def _graph_entry(store, kind, entity_id):
+    """Locate a single canonical row, including stale copies in other shards."""
+    found = None
+    for _, path, shard_kind in store.iter_canonical_files():
+        if shard_kind != kind + "s":
+            continue
+        rows = read_json(path, {})
+        if entity_id in rows:
+            if found is not None:
+                raise ValueError(f"Ambiguous {kind} ID: {entity_id}")
+            row = rows[entity_id]
+            if not isinstance(row, dict) or row.get("id", entity_id) != entity_id:
+                raise ValueError(f"{kind.capitalize()} ID does not match key: {entity_id}")
+            found = path, rows, row
+    if found is None:
+        raise ValueError(f"Unknown {kind}: {entity_id}")
+    return found
+
+
+def edit_graph_entry(root, kind, entity_id, action, reason, dry_run=False, db_path=None, allow_soft=False):
+    """Remove an unreferenced person or event, or retire an event in place."""
+    from .place_merge import _load, _locations, _log
+
+    if (kind, action) not in (("person", "remove"), ("event", "remove"), ("event", "supersede")):
+        raise ValueError("Unknown graph edit")
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("--reason is required")
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path, rows, row = _graph_entry(store, kind, entity_id)
+        rel = os.path.relpath(path, store.root).replace(os.sep, "/")
+        month = datetime.date.today().isoformat()[:7]
+        result = {"id": entity_id, "action": action, "files": [rel, f"data/log/{month}.jsonl"]}
+        if kind == "event":
+            result["person_ids"] = [p["person_id"] for p in row.get("participants") or [] if p.get("person_id")]
+            result["record_ids"] = [e["record_id"] for e in row.get("evidence") or [] if e.get("record_id")]
+        updated = rows.copy()
+        if action == "remove":
+            del updated[entity_id]
+            files = _load(store)
+            files[path] = updated
+            blockers = _locations(store.root, files, entity_id)
+            if blockers:
+                raise ValueError(f"{kind.capitalize()} {entity_id} in {rel} is still referenced:\n"
+                                 + "\n".join("  - " + loc for loc in blockers))
+            text = _removal_text(kind, entity_id, reason)
+            log_kind = "removal"
+        else:
+            if row.get("status") == "superseded":
+                raise ValueError(f"Event {entity_id} is already superseded")
+            updated[entity_id] = dict(row, status="superseded")
+            result["status"] = "superseded"
+            text = f"Superseded event {entity_id}. {reason}"
+            log_kind = "event_supersede"
+        changes = {path: updated}
+        check_changes(root, changes, db_path=db_path, allow_soft=allow_soft)
+        if dry_run:
+            return dict(result, dry_run=True, log_id=None)
+        _write_changes(store, changes)
+        try:
+            result["log_id"] = _log(store, log_kind, text)
+        except BaseException:
+            write_json_atomic(path, rows)
+            raise
+        return dict(result, **_sync_result(root, db_path, reasoner=True))
+
+
 def _find_event(store, event_id):
     for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
         events = read_json(path, {})
@@ -1261,8 +1329,8 @@ def remove_event_participant(root, event_id, person_id, reason, role=None, db_pa
         if not any(p.get("person_id") == person_id
                    for evp in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json"))
                    for e in read_json(evp, {}).values() for p in e.get("participants") or []):
-            warnings.append(f"{person_id} takes part in no other event; merge or remove the person if they were "
-                            "created by mistake")
+            warnings.append(f"{person_id} takes part in no other event. The correction log still refers to them. "
+                            "Use `person merge` if they are a duplicate.")
         return dict({"id": event_id, "removed": {"person_id": person_id, "role": removed.get("role")},
                      "warnings": warnings}, **done, **_sync_result(root, db_path, reasoner=not defer_reasoner))
 
