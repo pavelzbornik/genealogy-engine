@@ -238,3 +238,13 @@ def test_merge_place_reports_a_different_parent(tmp_path):
     write_json_atomic(store.places_path(), places)
     res = merge_place(store.root, "pl_hilltown", "pl_hilltown-dup", db_path=_db(store))
     assert {"field": "parent_place_id", "kept": "pl_county", "dropped": "pl_mill"} in res["field_conflicts"]
+
+
+def test_merge_place_whose_duplicate_sits_under_it(tmp_path):
+    store = _workspace(tmp_path)
+    places = read_json(store.places_path())
+    places["pl_hilltown-dup"]["parent_place_id"] = "pl_hilltown"
+    write_json_atomic(store.places_path(), places)
+    res = merge_place(store.root, "pl_hilltown", "pl_hilltown-dup", db_path=_db(store))
+    assert "parent_place_id" not in read_json(store.places_path())["pl_hilltown"]
+    assert not [c for c in res["field_conflicts"] if c["field"] == "parent_place_id"]

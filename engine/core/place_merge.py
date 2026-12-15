@@ -103,8 +103,8 @@ def _merge_fields(kept, other, keep, drop):
     parent = other.get('parent_place_id')
     if not kept.get('parent_place_id') and parent and parent != keep:
         kept['parent_place_id'] = parent
-    elif parent and parent != kept.get('parent_place_id'):
-        conflicts.append({'field': 'parent_place_id', 'kept': kept['parent_place_id'], 'dropped': parent})
+    elif parent and parent not in (keep, kept.get('parent_place_id')):
+        conflicts.append({'field': 'parent_place_id', 'kept': kept.get('parent_place_id'), 'dropped': parent})
     names = [other.get('name')] + list(other.get('aliases') or [])
     aliases = _unique([a for a in list(kept.get('aliases') or []) + names if a and a != kept.get('name')])
     if aliases:
