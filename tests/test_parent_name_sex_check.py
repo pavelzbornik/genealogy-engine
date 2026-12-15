@@ -122,3 +122,10 @@ def test_name_of_a_language_the_tree_does_not_use_gets_no_guess(tmp_path: Path):
     ws = _setup_family(tmp_path, father_name="Dante", mother_name="Marie", subdir="cs_it",
                        adapters=["cz"])
     assert _name_sex_hits(run_reasoner(ws)) == []
+
+
+def test_adapter_language_judges_names_the_locale_does_not_list(tmp_path: Path):
+    # Gertrud is only in the German list. A Czech tree reads German registers through the cz adapter.
+    ws = _setup_family(tmp_path, father_name="Gertrud", mother_name="Marie", subdir="cs_de")
+    hits = [f for f in run_reasoner(ws)["soft"] if f["rule_id"] == "parent_name_sex_mismatch"]
+    assert [f["entity_ids"][0] for f in hits] == ["p_father"]
