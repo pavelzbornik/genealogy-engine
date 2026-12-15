@@ -47,6 +47,13 @@ python -I -X utf8 -m engine --root ./my-family-tree ideas
 python -I -X utf8 -m engine --root ./my-family-tree record show rec_1
 python -I -X utf8 -m engine --root ./my-family-tree record update rec_1 '{"summary":"Baptism on March 2"}' --dry-run
 
+# Inspect entries and preview registry changes. Omit --dry-run to apply.
+python -I -X utf8 -m engine --root ./my-family-tree registry list places
+python -I -X utf8 -m engine --root ./my-family-tree registry show addresses addr_4
+python -I -X utf8 -m engine --root ./my-family-tree registry upsert addresses addr_4 '{"cadastral":{"section":"A"}}' --unset note --dry-run
+python -I -X utf8 -m engine --root ./my-family-tree registry merge addresses addr_4 addr_dup --reason "Same house" --dry-run
+python -I -X utf8 -m engine --root ./my-family-tree registry remove documents doc_2 --reason "Duplicate" --dry-run
+
 # Remove a record applied by mistake (refuses while events cite it unless --cascade), or an empty volume
 python -I -X utf8 -m engine --root ./my-family-tree record remove <record_id> --cascade --dry-run
 python -I -X utf8 -m engine --root ./my-family-tree registry remove volumes <volume_id>
