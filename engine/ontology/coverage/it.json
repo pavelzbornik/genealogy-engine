@@ -34,6 +34,10 @@
                    "\\bresidente\\s+(?:a|in)", "\\bdomiciliat[oaie]\\s+(?:a|in)"],
   "surname_before": ["\\bnata"],
   "title_words": ["signor", "signore", "sig", "don", "donna", "messer"],
+  "given_name_sex": {
+    "male": ["andrea", "cesare", "dante", "emanuele", "gabriele", "giuseppe", "luca", "michele", "nicola", "raffaele", "salvatore"],
+    "female": ["carmen"]
+  },
   "role_cues": {
     "godparent": ["\\bpadrin[oi]\\b", "\\bmadrin[ae]\\b", "\\bcompare\\b", "\\bcomare\\b"],
     "midwife": ["\\blevatrice\\b", "\\bostetrica\\b", "\\bmammana\\b"]

@@ -53,6 +53,10 @@
                    "\\btownship\\s*:?", "\\btwp\\.?\\s*:?", "\\bcity\\s*:?"],
   "surname_before": ["\\bnee", "\\bmaiden\\s+name(?:\\s+of\\s+mother)?\\s*:?"],
   "title_words": ["mr", "mrs", "miss", "ms", "dr", "rev"],
+  "given_name_sex": {
+    "male": ["elijah", "ezra", "isaiah", "jeremiah", "joshua", "maurice", "theodore"],
+    "female": ["abigail", "agnes", "alice", "ann", "anne", "astrid", "beatrice", "beth", "betty", "carol", "carolyn", "claire", "doris", "dorothy", "edith", "elizabeth", "ellen", "emily", "esther", "evelyn", "florence", "grace", "hannah", "helen", "ingrid", "iris", "jane", "jean", "jenny", "joan", "joyce", "judith", "karen", "lillian", "louise", "lucy", "mabel", "margaret", "marilyn", "marion", "mary", "miriam", "molly", "nancy", "pearl", "peggy", "polly", "rachel", "rose", "ruth", "sally", "sarah", "sharon", "susan", "vivian"]
+  },
   "role_cues": {
     "godparent": ["\\bgodfather\\b", "\\bgodmother\\b", "\\bgodparents?\\b"],
     "witness": ["\\bwitnesses\\b"],

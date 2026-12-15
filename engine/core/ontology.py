@@ -186,6 +186,24 @@ class Ontology:
         }
 
 
+_GIVEN_NAME_SEX: Optional[Dict[str, Dict[str, str]]] = None
+
+
+def given_name_sex_by_language() -> Dict[str, Dict[str, str]]:
+    """Folded given name -> 'M' or 'F' per coverage language, from each file's `given_name_sex`."""
+    global _GIVEN_NAME_SEX
+    if _GIVEN_NAME_SEX is None:
+        result: Dict[str, Dict[str, str]] = {}
+        for lang in COVERAGE_LANGUAGES:
+            with open(os.path.join(COVERAGE_DIR, f"{lang}.json"), encoding="utf-8") as f:
+                data = json.load(f).get("given_name_sex") or {}
+            names = {n: "M" for n in data.get("male") or []}
+            names.update({n: "F" for n in data.get("female") or []})
+            result[lang] = names
+        _GIVEN_NAME_SEX = result
+    return _GIVEN_NAME_SEX
+
+
 def load_ontology(enabled_adapters: Optional[Iterable[str]] = None) -> Ontology:
     """Load core ontology plus regional overlays for enabled adapters (e.g. ['cz', 'fr'])."""
     with open(CORE_ONTOLOGY_PATH, encoding="utf-8") as f:

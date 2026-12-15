@@ -38,6 +38,10 @@
     "\\bvon", "\\bvom", "\\bv\\.", "\\bort", "\\borte"],
   "surname_before": ["\\bgeb\\.?", "\\bgebor\\.?", "\\bgeborene?n?", "\\bgeborne", "\\bgebohrne"],
   "title_words": ["herr", "herrn", "frau", "jungfrau", "hr"],
+  "given_name_sex": {
+    "male": ["matthias", "tobias"],
+    "female": ["adelheid", "agnes", "astrid", "beatrix", "dagmar", "doris", "edith", "elisabeth", "esther", "gertrud", "hannah", "hedwig", "hildegard", "ingrid", "iris", "judith", "kunigund", "margareth", "marion", "miriam", "rachel", "ruth", "sarah", "sigrid"]
+  },
   "role_cues": {
     "godparent": ["\\btaufpat", "\\bpathe\\b", "\\bpate\\b", "\\bpatin\\b", "\\bpaten\\b"],
     "witness": ["\\bzeugen?\\b", "\\btrauzeugen?\\b"],
