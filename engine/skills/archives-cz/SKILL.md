@@ -24,7 +24,7 @@ description: "Czech archive research. Use for regional parish registers, civil r
    - **Adapter health check:** Run `smoke_test.py` (`--list` to inspect) to verify live archive endpoints without downloading scans.
 
 ## Surname counts (MV ČR)
-2017 tables, archived at https://web.archive.org/web/20180210214901/https://www.mvcr.cz/clanek/cetnost-jmen-a-prijmeni.aspx: import `četnost-příjmení-obec.xls` and `…-dnar.xls` with `uv run --no-project --with xlrd python -I -X utf8 vendor/engine/cli.py surname import cz-mvcr --obec … --dnar …`.
+2017 tables: https://web.archive.org/web/20180210214901/https://www.mvcr.cz/clanek/cetnost-jmen-a-prijmeni.aspx (`četnost-příjmení-obec.xls`, `četnost-příjmení-dnar.xls`). Import: `uv run --no-project --with xlrd python -I -X utf8 vendor/engine/cli.py surname import cz-mvcr --obec <obec.xls> --dnar <dnar.xls>`.
 
 ## Principles
 1. **Polite traffic limits:** At most ONE downloading worker per archive portal at a time. Space page-by-page browsing by ~10 seconds. Stop immediately on HTTP `403`, `429`, `503`, or rate-limit notices.
