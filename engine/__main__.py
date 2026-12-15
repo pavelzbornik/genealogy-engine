@@ -80,6 +80,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_check.add_argument("--staged", action="store_true", help="Check only staged Git changes (same as `hook check`)")
     p_check.add_argument("--json", dest="as_json", action="store_true", help="Emit full JSON report")
     p_check.add_argument("--audit", action="store_true", help="Also run full quality audit checks")
+    p_check.add_argument("--fix-event-copies", action="store_true",
+                         help="First delete stale copies of events stored in more than one file, keeping the copy "
+                              "in the file its record's volume picks")
 
     # audit
     p_audit = sub.add_parser("audit", help="Run read-only quality audit checks")
@@ -1027,13 +1030,22 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 out_stream = sys.stdout if res["ok"] else sys.stderr
                 print(format_hook_result(res), file=out_stream)
             return 0 if res["ok"] else 1
-        sync_db(root, db_path=db_path)
+        from .core.event_copies import copy_message, event_copies, fix_event_copies
+        fixed = fix_event_copies(root) if args.fix_event_copies else None
+        # The kept copy's file is unchanged, so only a full sync reloads it after its twin is deleted.
+        sync_db(root, db_path=db_path, force=bool(fixed and fixed["removed"]))
         con = connect_db(db_path, read_only=False)
         try:
             res = run_reasoner(con, write_results=True, only_main_component=args.main_only)
             audit_res = audit_mod.run_audit(con, root, main_only=args.main_only) if args.audit else None
         finally:
             con.close()
+        for eid, rels in event_copies(root).items():
+            res["hard"].insert(0, {"severity": "hard", "rule_id": "duplicate_event_copy", "entity_ids": [eid],
+                                   "message": copy_message(eid, rels), "explanation_chain": []})
+            res["hard_count"] += 1
+        if fixed is not None:
+            res["fixed_event_copies"] = fixed
         if audit_res is not None:
             res["audit"] = audit_res
         if args.as_json:
@@ -1043,6 +1055,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 f"Reasoner: hard={res['hard_count']}, soft={res['soft_count']} "
                 f"(suppressed={res['suppressed_soft_count']}), info={res['info_count']}"
             )
+            for r in (fixed or {}).get("removed", []):
+                print(f"  Removed stale copy of {r['id']} from {r['file']} (kept {r['kept']}"
+                      + (f"; it differed in {', '.join(r['changed'])})" if r["changed"] else ")"))
             for f in res["hard"][:20]:
                 print(f"  [HARD:{f['rule_id']}] {f['message']}")
                 for step in f.get("explanation_chain") or []:

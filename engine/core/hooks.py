@@ -3,7 +3,8 @@
 Checks ONLY staged changes in `project.json` and `data/` (ignoring unstaged
 working-tree edits from concurrent research threads):
   1. Valid UTF-8 JSON/JSONL syntax and zero Git conflict markers.
-  2. Zero duplicate FamilySearch IDs across `data/persons/*.json`.
+  2. Zero duplicate FamilySearch IDs across `data/persons/*.json`, and no
+     newly staged event id that another event file also holds.
   3. Ontology & graph reasoner (`run_reasoner`):
      - Zero HARD violations allowed.
      - Zero NEW SOFT violations compared to HEAD (catches reversed birth/baptism
@@ -29,6 +30,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .audit import run_audit
+from .event_copies import copy_message, event_copies, is_event_shard
 from .db import (
     _delete_for_file,
     _load_file_into_db,
@@ -175,6 +177,37 @@ def _check_new_entity_ids(root: str, staged_non_deleted: Dict[str, bytes]) -> Li
             if err:
                 errors.append(f"[invalid_id] {rel}: {err['message']}")
     return errors
+
+
+def _check_new_event_copies(root: str, staged_non_deleted: Dict[str, bytes]) -> List[str]:
+    """An event ID newly added to a staged event file must not also be in another event file of the index."""
+    new_ids: Set[str] = set()
+    has_head = _git_has_head(root)
+    for rel, raw in staged_non_deleted.items():
+        if not is_event_shard(rel):
+            continue
+        staged_obj = json.loads(raw.decode("utf-8").lstrip("\ufeff"))
+        head_raw = _git_show_bytes(root, f"HEAD:{rel}") if has_head else None
+        head_obj = json.loads(head_raw.decode("utf-8").lstrip("\ufeff")) if head_raw else {}
+        if isinstance(staged_obj, dict):
+            new_ids |= set(staged_obj) - set(head_obj if isinstance(head_obj, dict) else {})
+    if not new_ids:
+        return []
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as f:
+        f.write("".join(f'"{eid}"\n' for eid in sorted(new_ids)))
+    try:
+        grep = _git(root, "grep", "--cached", "-l", "-F", "-f", f.name, "--", "data/events")
+    finally:
+        os.unlink(f.name)
+    files: Dict[str, List[str]] = defaultdict(list)
+    for rel in sorted(grep.stdout.splitlines()):
+        if not is_event_shard(rel):
+            continue
+        raw = _git_show_bytes(root, f":{rel}")
+        obj = json.loads(raw.decode("utf-8").lstrip("\ufeff")) if raw else {}
+        for eid in new_ids & set(obj if isinstance(obj, dict) else {}):
+            files[eid].append(rel)
+    return [f"[duplicate_event_copy] {copy_message(eid, rels)}" for eid, rels in sorted(files.items()) if len(rels) > 1]
 
 
 def _check_duplicate_fs_ids(con) -> List[str]:
@@ -386,6 +419,7 @@ def _check_staged_data(root: str, db_path: Optional[str] = None) -> Dict[str, An
     errors = _check_syntax_and_markers(staged_non_deleted)
     if not errors:
         errors.extend(_check_new_entity_ids(root, staged_non_deleted))
+        errors.extend(_check_new_event_copies(root, staged_non_deleted))
     if errors:
         return {
             "ok": False,
@@ -463,6 +497,7 @@ def check_working_tree(root: str, db_path: Optional[str] = None) -> Dict[str, An
         with open(proj_path, "rb") as f:
             errors.extend(_check_syntax_and_markers({"project.json": f.read()}))
         checked += 1
+    errors.extend(f"[duplicate_event_copy] {copy_message(eid, rels)}" for eid, rels in event_copies(root).items())
     if errors:
         return {"ok": False, "errors": errors, "checked_files": checked, "elapsed_s": round(time.monotonic() - t0, 3)}
 
