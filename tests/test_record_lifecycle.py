@@ -116,3 +116,152 @@ def test_legacy_transcription_noop_and_clear(tmp_path):
     assert read_json(path) == records
     assert main(update + ['{"transcription":{"orig":null}}']) == 0
     assert "transcription" not in read_json(path)["rec_1"]
+
+
+def test_clear_boxes_and_remove_media(tmp_path, capsys):
+    from test_remove import _git_commit
+
+    root, path = _seed(tmp_path)
+    cmd = ["--root", root, "record"]
+    rec = read_json(path)["rec_1"]
+    boxes = cmd + ["boxes", "rec_1"]
+    assert main(boxes + ['{"boxes":[[0,0,1,1]],"note":"margin"}']) == 0
+    before = _files(root)
+    assert main(boxes + ["--clear", "--dry-run"]) == 0 and _files(root) == before
+    assert main(boxes + ["--clear", "{}"]) == 2 and _files(root) == before
+    assert main(boxes + ["--clear", "--reason", "wrong page"]) == 0
+    assert read_json(path)["rec_1"] == rec
+
+    scan, crop, other = [Path(root, rel) for rel in ("sources/rec_1.jpg", "vyrezy/rec_1.jpg", "sources/rec_10.jpg")]
+    for item in (scan, crop, other):
+        item.parent.mkdir(exist_ok=True)
+        item.write_bytes(b"scan")
+    _git_commit(root)
+    media = cmd + ["media", "rec_1"]
+    remove = media + ["--remove", "--reason", "wrong scan"]
+    capsys.readouterr()
+    assert main(cmd + ["show", "rec_1", "--media"]) == 0
+    assert sorted(json.loads(capsys.readouterr().out)["media"]) == ["sources/rec_1.jpg", "vyrezy/rec_1.jpg"]
+    before = _files(root)
+    scan.write_bytes(b"new")
+    assert main(remove + ["--dry-run"]) == 0
+    assert "sources/rec_1.jpg" in str(json.loads(capsys.readouterr().out)["blockers"])
+    assert main(remove) == 2
+    assert scan.read_bytes() == b"new" and crop.exists() and _files(root) == before
+    scan.write_bytes(b"scan")
+    assert main(remove + ["--dry-run"]) == 0 and scan.exists() and crop.exists() and _files(root) == before
+    assert main(remove) == 0
+    assert not scan.exists() and not crop.exists() and other.read_bytes() == b"scan"
+    assert read_json(path)["rec_1"] == rec
+
+
+def test_media_refuses_untracked_and_symlink(tmp_path):
+    root, _ = _seed(tmp_path)
+    scan = Path(root, "sources/rec_1.jpg")
+    scan.parent.mkdir(exist_ok=True)
+    scan.write_bytes(b"original")
+    cmd = ["--root", root, "record", "media", "--remove", "rec_1", "--reason", "mistake"]
+    assert main(cmd) == 2 and scan.read_bytes() == b"original"
+    other = scan.rename(tmp_path / "other.jpg")
+    scan.symlink_to(other)
+    assert main(cmd) == 2 and scan.is_symlink() and other.read_bytes() == b"original"
+
+
+def test_media_hidden_git_change_and_log_failure(tmp_path, monkeypatch):
+    import subprocess
+    from test_remove import _git_commit
+
+    root, _ = _seed(tmp_path)
+    scan = Path(root, "sources/rec_1.jpg")
+    scan.parent.mkdir(exist_ok=True)
+    scan.write_bytes(b"original")
+    _git_commit(root)
+    subprocess.run(["git", "-C", root, "update-index", "--assume-unchanged", "sources/rec_1.jpg"], check=True)
+    cmd = ["--root", root, "record", "media", "--remove", "rec_1"]
+    scan.write_bytes(b"modified")
+    assert main(cmd) == 2 and scan.read_bytes() == b"modified"
+
+    def fail(*args):
+        raise OSError("log unavailable")
+
+    monkeypatch.setattr("engine.core.edits.append_jsonl", fail)
+    scan.write_bytes(b"original")
+    assert main(cmd) == 2 and scan.read_bytes() == b"original"
+
+
+def test_exception_roundtrip(tmp_path, capsys):
+    root, _ = _seed(tmp_path)
+    path = CanonicalStore(root).exceptions_path()
+    entry = {"id": "exc_one", "rule_id": "age_not_extracted", "entity_ids": ["rec_1", "23"],
+             "record_id": "rec_1", "reason": "margin", "approved_at": "2020-03-01"}
+    conflict = {"id": "exc_two", "rule_id": "cross_record_name", "entity_ids": ["P1", "forms:abc"]}
+    write_json_atomic(path, {"exc_one": entry, "exc_two": conflict})
+    cmd = ["--root", root, "exception"]
+    assert main(cmd + ["list"]) == 0
+    assert {row["id"] for row in json.loads(capsys.readouterr().out)} == {"exc_one", "exc_two"}
+    assert main(cmd + ["show", "exc_one"]) == 0
+    assert json.loads(capsys.readouterr().out) == entry
+    before = _files(root)
+    update = cmd + ["update", "exc_one"]
+    for patch in ({"reason": ""}, {"record_id": "bad"}, {"entity_ids": ["P1"]},
+                  {"rule_id": "cross_record_name"}, {"id": "another"}, {"reason": None}):
+        assert main(update + [json.dumps(patch)]) == 2
+    assert main(cmd + ["update", "exc_two", '{"reason":"test"}']) == 2
+    assert main(cmd + ["remove", "exc_two", "--reason", "test"]) == 2
+    assert "accept-conflict" in capsys.readouterr().err
+    patch = '{"reason":"private correction","record_id":null}'
+    assert main(update + [patch, "--dry-run"]) == 0
+    assert "private correction" not in capsys.readouterr().out
+    assert _files(root) == before
+    assert main(update + [patch]) == 0
+    entry.pop("record_id")
+    assert read_json(path) == {"exc_one": dict(entry, reason="private correction"), "exc_two": conflict}
+    remove = cmd + ["remove", "exc_one", "--reason", "corrected"]
+    before = _files(root)
+    assert main(remove + ["--dry-run"]) == 0 and _files(root) == before
+    assert main(remove) == 0 and read_json(path) == {"exc_two": conflict}
+    write_json_atomic(path, [entry, entry])
+    before = _files(root)
+    assert main(remove) == 2 and _files(root) == before
+
+
+def test_exception_removal_rechecks_soft_rule(tmp_path):
+    from engine.core.calendars import parse_date
+
+    root, _ = _seed(tmp_path)
+    store = CanonicalStore(root)
+    path = next(p for p in Path(root, "data/events").glob("*/*.json") if "ev_rec_1" in read_json(p))
+    events = read_json(path)
+    events["ev_birth"] = dict(events["ev_rec_1"], id="ev_birth", kind="birth", date=parse_date("1772-03-03"))
+    write_json_atomic(str(path), events)
+    write_json_atomic(store.exceptions_path(), [{"id": "exc_birth", "rule_id": "baptism_before_birth",
+                                                 "entity_ids": ["P1", "ev_birth", "ev_rec_1"], "reason": "digits"}])
+    cmd = ["--root", root, "exception", "remove", "exc_birth", "--reason", "recheck"]
+    before = _files(root)
+    assert main(cmd) == 2 and _files(root) == before
+    assert main(cmd + ["--allow-soft"]) == 0 and read_json(store.exceptions_path()) == []
+    with sqlite3.connect(default_db_path(root)) as con:
+        assert con.execute("SELECT exception_id FROM reasoner_findings WHERE rule_id='baptism_before_birth'"
+                           ).fetchall() == [(None,)]
+
+
+def test_media_save_keeps_contrast_argument_order(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    root, _ = _seed(tmp_path)
+    save = Mock(return_value={})
+    monkeypatch.setattr("engine.adapters.common.crop.save_record_media", save)
+    for args in (["scan.jpg", "--contrast", "rec_1"], ["scan.jpg", "rec_1", "--contrast"],
+                 ["--kontrast", "scan.jpg", "rec_1"]):
+        assert main(["--root", root, "record", "media", *args]) == 0
+        save.assert_called_once_with(root, "scan.jpg", "rec_1", crop=None, contrast=True)
+        save.reset_mock()
+
+
+def test_exception_refuses_malformed_rule(tmp_path, capsys):
+    root, _ = _seed(tmp_path)
+    for entry in ({"id": "exc"}, {"id": "exc", "rule_id": 42}):
+        write_json_atomic(CanonicalStore(root).exceptions_path(), [entry])
+        before = _files(root)
+        assert main(["--root", root, "exception", "remove", "exc", "--reason", "wrong"]) == 2
+        assert "Invalid rule" in capsys.readouterr().err and _files(root) == before

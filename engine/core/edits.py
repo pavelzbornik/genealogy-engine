@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import tempfile
 
 from .calendars import fold_ascii
 from .consistency import recorded_error
@@ -314,15 +315,78 @@ def set_boxes(root, record_id, boxes, note="", db_path=None):
             raise ValueError("Invalid box after rounding")
     store = CanonicalStore(root)
     with workspace_lock(root):
-        for path in glob.glob(os.path.join(store.data_dir, "records", "*.json")):
-            records = read_json(path, {})
-            if record_id in records:
-                records[record_id].update(boxes=[[round(v, 3) for v in b] for b in boxes],
-                                          crop_status="ok", crop_note=note)
+        path, records = _find_record(store, record_id)
+        records[record_id].update(boxes=[[round(v, 3) for v in b] for b in boxes],
+                                  crop_status="ok", crop_note=note)
+        write_json_atomic(path, records)
+        return dict({"id": record_id}, **_sync_result(root, db_path))
+
+
+def clear_boxes(root, record_id, reason=None, dry_run=False, db_path=None):
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path, records = _find_record(store, record_id)
+        rec = records[record_id]
+        original = dict(rec)
+        changed = sorted({"boxes", "crop_note", "crop_status"} & rec.keys())
+        for field in changed:
+            del rec[field]
+        result = {"id": record_id, "file": os.path.relpath(path, root).replace(os.sep, "/"),
+                  "changed": changed, "dry_run": dry_run}
+        if changed and not dry_run:
+            write_json_atomic(path, records)
+            try:
+                result["log_id"] = _append_removal_log(store, _removal_text("highlights for", record_id, reason),
+                                                        rec.get("volume_id"), [record_id])
+            except BaseException:
+                records[record_id] = original
                 write_json_atomic(path, records)
-                result = _sync_result(root, db_path)
-                return dict({"id": record_id}, **result)
-        raise ValueError("Unknown record: " + record_id)
+                raise
+            result.update(_sync_result(root, db_path))
+        return result
+
+
+def record_media(root, record_id, remove=False, dry_run=False, reason=None, db_path=None):
+    """Inspect both layouts and refuse the entire removal if any file cannot be recovered."""
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        _, records = _find_record(store, record_id)
+        if id_error("record", record_id) or ":" in record_id:
+            raise ValueError("Unsafe media filename")
+        files, blockers = [], []
+        for kind in ("sources", "crops"):
+            for folder in media_heads(kind):
+                rel = f"{folder}/{record_id}.jpg"
+                path = os.path.join(store.root, rel)
+                if os.path.islink(os.path.dirname(path)) or os.path.islink(path):
+                    blockers.append(f"{rel}: symbolic link")
+                elif os.path.lexists(path):
+                    files.append(rel)
+                    if not os.path.isfile(path) or not _committed(store.root, rel):
+                        blockers.append(f"{rel}: no matching committed file")
+        result = {"id": record_id, "media": files, "blockers": blockers, "dry_run": dry_run}
+        if not remove or dry_run:
+            return result
+        if blockers:
+            raise ValueError("Cannot remove media: " + ", ".join(blockers))
+        if files:
+            # Keep each original until all renames and the log append have succeeded.
+            moved = {}
+            with tempfile.TemporaryDirectory(dir=store.root) as staging:
+                try:
+                    for rel in files:
+                        original = os.path.join(store.root, rel)
+                        backup = os.path.join(staging, str(len(moved)))
+                        os.replace(original, backup)
+                        moved[original] = backup
+                    result["log_id"] = _append_removal_log(store, _removal_text("media for", record_id, reason),
+                                                            records[record_id].get("volume_id"), [record_id])
+                except BaseException:
+                    for original, backup in moved.items():
+                        os.replace(backup, original)
+                    raise
+            result.update(_sync_result(root, db_path))
+        return result
 
 
 FS_ID_RE = re.compile(r"[A-Z0-9]{4}-[A-Z0-9]{2,4}")
@@ -867,52 +931,107 @@ def set_unnamed_parent(root, person_id, role, record_id=None, note=None, public=
 
 
 def correct_person_event(root, person_id, event_id, changes, db_path=None, allow_soft=False, defer_reasoner=False):
-    allowed = ("date", "place_id", "status", "conflict_note", "detail")
+    return update_event(root, event_id, changes, db_path=db_path, allow_soft=allow_soft,
+                        person_id=person_id, defer_reasoner=defer_reasoner)
+
+
+def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_soft=False,
+                 person_id=None, defer_reasoner=False):
+    allowed = ("date", "place_id", "status", "conflict_note", "detail", "kind", "address_id",
+               "address_unresolved", "occupation")
     if not isinstance(changes, dict) or not changes or set(changes) - set(allowed):
         extra = sorted(set(changes) - set(allowed)) if isinstance(changes, dict) else []
         raise ValueError("Expected an object with " + ", ".join(allowed)
                          + (f"; cannot change {', '.join(extra)} here. Cite or drop a record with "
                             "`person add-evidence` and `person remove-evidence`; use `record apply` with the full "
                             "record bundle for participants or other fields." if extra else ""))
-    statuses = load_ontology().core["event_statuses"]
-    if "status" in changes and changes["status"] not in statuses:
-        raise ValueError(f"Unknown status {changes['status']!r}; use one of: {', '.join(statuses)}")
-    for key in ("conflict_note", "detail"):
-        if key in changes and changes[key] is not None and not isinstance(changes[key], str):
-            raise ValueError(f"{key} must be text, or null to remove it")
     store = CanonicalStore(root)
     with workspace_lock(root):
-        if person_id not in read_json(store.person_shard_path(person_id), {}):
-            raise ValueError("Unknown person: " + person_id)
-        place = changes.get("place_id")
-        if place is not None and place not in read_json(store.places_path(), {}):
-            raise ValueError("Unknown place: " + str(place))
-        for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
-            events = read_json(path, {})
-            ev = events.get(event_id)
-            if ev and any(p.get("person_id") == person_id for p in ev.get("participants", [])):
-                if "date" in changes and changes["date"] is None:
-                    ev.pop("date", None)   # null clears a date that was wrong
-                elif "date" in changes:
-                    date = _normalize_date_field(changes["date"])
-                    if date.get("precision") == "unknown":
-                        raise ValueError("Unrecognized date; send null to clear the date")
-                    ev["date"] = date
-                if "place_id" in changes:
-                    ev["place_id"] = place
-                if "status" in changes:
-                    ev["status"] = changes["status"]
-                for key in ("conflict_note", "detail"):
-                    if key in changes:
-                        if changes[key] is None:
-                            ev.pop(key, None)
-                        else:
-                            ev[key] = changes[key]
-                if not defer_reasoner:
-                    check_changes(root, {path: events}, db_path=db_path, allow_soft=allow_soft)
-                write_json_atomic(path, events)
-                return dict({"id": event_id}, **_sync_result(root, db_path, reasoner=not defer_reasoner))
-        raise ValueError("Unknown event for person: " + event_id)
+        path, events, old = _find_event(store, event_id)
+        if person_id is not None:
+            _graph_entry(store, "person", person_id)
+            if not any(p.get("person_id") == person_id for p in old.get("participants", [])):
+                raise ValueError("Unknown event for person: " + event_id)
+        ont = load_ontology(store.load_project().get("adapters") or ("cz", "fr"))
+        ev = dict(old)
+        for key, value in changes.items():
+            if value is None and key not in ("kind", "status"):
+                ev.pop(key, None)
+            elif key == "date":
+                if not isinstance(value, str) and not (person_id is not None and isinstance(value, dict)):
+                    raise ValueError("Expected a date string or null")
+                date = _normalize_date_field(value)
+                if date.get("precision") == "unknown" or date.get("year") is None:
+                    raise ValueError("Unrecognized date; send null to clear the date")
+                parts = [date.get(k) for k in ("year", "month", "day")]
+                if any(type(n) is not int or not 1 <= n <= 9999 for n in parts if n is not None):
+                    raise ValueError("Invalid event date components")
+                datetime.date(*(n if n is not None else 1 for n in parts))
+                ev[key] = date
+            elif not isinstance(value, str) or (key not in ("detail", "conflict_note") and not value.strip()):
+                raise ValueError(f"{key} must be non-empty text")
+            elif key == "status" and value not in ont.core["event_statuses"]:
+                raise ValueError("Unknown status. Choose from " + ", ".join(ont.core["event_statuses"]))
+            else:
+                ev[key] = value
+
+        kind = ont.event_kinds.get(ev.get("kind"), {})
+        if "kind" in changes:
+            if not kind:
+                raise ValueError("Unknown event kind")
+            roles = [p.get("role") for p in ev.get("participants", [])]
+            if set(roles) - set(kind["allowed_roles"]) or set(kind.get("required_roles", [])) - set(roles):
+                raise ValueError("Participant roles do not match the proposed event kind")
+            for role, bounds in kind.get("role_cardinality", {}).items():
+                if roles.count(role) > bounds[1]:
+                    raise ValueError("Too many participants for role " + role)
+            for field in ("cadastral", "estate"):
+                if ev.get(field) is not None and field not in kind.get("structured_fields", []):
+                    raise ValueError(f"The proposed event kind cannot hold {field} data")
+        if changes.keys() & {"place_id", "address_id", "address_unresolved", "kind"}:
+            place, address = ev.get("place_id"), ev.get("address_id")
+            if not place and kind.get("requires_place"):
+                raise ValueError("This event requires a place")
+            if place and place not in read_json(store.places_path(), {}):
+                raise ValueError("Unknown place: " + place)
+            if address:
+                entry = read_json(store.addresses_path(), {}).get(address)
+                if entry is None or (place and entry.get("place_id") != place):
+                    raise ValueError("Unknown address or address belongs to another place")
+                if ev.get("address_unresolved"):
+                    raise ValueError("Clear address_unresolved or address_id with null")
+        events[event_id] = ev
+        changed = sorted(k for k in changes if (k in old) != (k in ev) or old.get(k) != ev.get(k))
+        result = {"id": event_id, "file": os.path.relpath(path, root).replace(os.sep, "/"),
+                  "changed": changed, "dry_run": dry_run}
+        if not defer_reasoner:
+            check_changes(root, {path: events}, db_path=db_path, allow_soft=allow_soft)
+        if changed and not dry_run:
+            write_json_atomic(path, events)
+            result.update(_sync_result(root, db_path, reasoner=not defer_reasoner))
+        return result
+
+
+def set_participant_occupation(root, event_id, person_id, occupation, role=None, dry_run=False, db_path=None):
+    if occupation is not None and (not isinstance(occupation, str) or not occupation.strip()):
+        raise ValueError("Expected a non-empty occupation or --clear")
+    with workspace_lock(root):
+        path, events, ev = _find_event(CanonicalStore(root), event_id)
+        at = _one_participation(ev, event_id, person_id, role, "--role")
+        part = ev["participants"][at]
+        previous = dict(part)
+        if occupation is None:
+            part.pop("occupation", None)
+        else:
+            part["occupation"] = occupation.strip()
+        result = {"id": event_id, "person_id": person_id, "role": part["role"], "dry_run": dry_run,
+                  "file": os.path.relpath(path, root).replace(os.sep, "/"),
+                  "changed": ["occupation"] if previous != part else []}
+        check_changes(root, {path: events}, db_path=db_path)
+        if previous != part and not dry_run:
+            write_json_atomic(path, events)
+            result.update(_sync_result(root, db_path, reasoner=True))
+        return result
 
 
 def _find_person_event(root, store, person_id, event_id):
@@ -1187,11 +1306,7 @@ def edit_graph_entry(root, kind, entity_id, action, reason, dry_run=False, db_pa
 
 
 def _find_event(store, event_id):
-    for path in glob.glob(os.path.join(store.data_dir, "events", "*", "*.json")):
-        events = read_json(path, {})
-        if event_id in events:
-            return path, events, events[event_id]
-    raise ValueError("Unknown event: " + event_id)
+    return _graph_entry(store, "event", event_id)
 
 
 def _one_participation(ev, event_id, person_id, role, flag):
@@ -1438,7 +1553,8 @@ def merge_events(root, keep_id, drop_id, reason, dry_run=False, db_path=None, al
         if not defer_reasoner:
             check_changes(root, changes, db_path=db_path, allow_soft=allow_soft)
         if dry_run:
-            return dict(result, dry_run=True, event=merged, repointed_exceptions=repointed)
+            return dict(result, dry_run=True, event=merged, repointed_exceptions=repointed,
+                        files=sorted(os.path.relpath(p, root).replace(os.sep, "/") for p in changes))
 
         record_ids = [e["record_id"] for e in evidence if isinstance(e, dict) and e.get("record_id")]
         people = sorted({p.get("person_id") for p in parts if p.get("person_id")})
@@ -1769,6 +1885,87 @@ def remove_relationship(root, rel_id, reason, db_path=None, allow_soft=False, de
 CONFLICT_KINDS = ("name", "birth_surname", "birth_year", "origin")
 
 
+def _exception_index(stored):
+    """Keep the original list or mapping for writes, and reject ambiguous identities."""
+    index = {}
+    for key, entry in (stored.items() if isinstance(stored, dict) else enumerate(stored)):
+        eid = entry.get("id") if isinstance(entry, dict) else None
+        if not isinstance(eid, str) or not eid or eid in index or (isinstance(stored, dict) and key != eid):
+            raise ValueError(f"Missing, mismatched or ambiguous exception ID: {eid}")
+        if not isinstance(entry.get("rule_id"), str) or not entry["rule_id"].strip():
+            raise ValueError(f"Invalid rule ID for exception {eid}")
+        index[eid] = key
+    return index
+
+
+def inspect_exception(root, exception_id=None):
+    with workspace_lock(root):
+        stored = read_json(CanonicalStore(root).exceptions_path(), [])
+        index = _exception_index(stored)
+        if exception_id is None:
+            return [stored[index[eid]] for eid in sorted(index)]
+        if exception_id not in index:
+            raise ValueError("Unknown exception: " + exception_id)
+        return stored[index[exception_id]]
+
+
+def edit_exception(root, exception_id, patch=None, remove=False, reason=None, dry_run=False,
+                   allow_soft=False, db_path=None):
+    """Correct an approval's explanation or citation without changing the finding it suppresses."""
+    from .place_merge import _log
+
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        path = store.exceptions_path()
+        stored = read_json(path, [])
+        index = _exception_index(stored)
+        if exception_id not in index:
+            raise ValueError("Unknown exception: " + exception_id)
+        key = index[exception_id]
+        old = stored[key]
+        rule = old["rule_id"]
+        if rule.startswith("cross_record_"):
+            raise ValueError("Manage cross-record exceptions with person accept-conflict and its --remove flag")
+        updated = stored.copy()
+        result = {"id": exception_id, "rule_id": rule, "files": ["data/exceptions.json"], "dry_run": dry_run}
+        if remove:
+            if not (reason or "").strip():
+                raise ValueError("--reason is required to remove an exception")
+            del updated[key]
+            result["files"].append(f"data/log/{datetime.date.today().isoformat()[:7]}.jsonl")
+            result["removed"] = exception_id
+        else:
+            if not isinstance(patch, dict) or not patch or patch.keys() - {"reason", "record_id"}:
+                raise ValueError("Patch reason or record_id. Rule and entity IDs identify the finding and stay fixed")
+            entry = old.copy()
+            if "reason" in patch:
+                if not isinstance(patch["reason"], str) or not patch["reason"].strip():
+                    raise ValueError("Expected a non-empty reason")
+                entry["reason"] = patch["reason"].strip()
+            if "record_id" in patch:
+                record_id = patch["record_id"]
+                if record_id is None:
+                    entry.pop("record_id", None)
+                elif isinstance(record_id, str):
+                    _find_record(store, record_id)
+                    entry["record_id"] = record_id
+                else:
+                    raise ValueError("Expected a record ID or null")
+            updated[key] = entry
+            result["changed"] = sorted(k for k in patch if (k in old) != (k in entry) or old.get(k) != entry.get(k))
+        check_changes(root, {path: updated}, db_path=db_path, allow_soft=allow_soft)
+        if dry_run or updated == stored:
+            return result
+        write_json_atomic(path, updated)
+        if remove:
+            try:
+                result["log_id"] = _log(store, "removal", _removal_text("exception", exception_id, reason))
+            except BaseException:
+                write_json_atomic(path, stored)
+                raise
+        return dict(result, **_sync_result(root, db_path, reasoner=True))
+
+
 def accept_conflict(root, person_id, kind, reason=None, remove=False, db_path=None):
     """Accept a person's current cross-record conflict of `kind` (an exception per conflicting part), or with
     `remove` drop the accepted ones. The exception names the current reading groups, so a new group lapses it."""
@@ -1866,9 +2063,13 @@ def _committed(root, rel):
         for args in (["ls-files", "--error-unmatch", "--", rel], ["diff", "--quiet", "HEAD", "--", rel]):
             if subprocess.run(["git", "-C", root] + args, capture_output=True).returncode != 0:
                 return False
-    except OSError:
+        # A clean diff can hide assume-unchanged or skip-worktree files.
+        git = ["git", "-C", root]
+        head = subprocess.run(git + ["rev-parse", "--verify", "HEAD:./" + rel], capture_output=True, check=True)
+        actual = subprocess.run(git + ["hash-object", "--", rel], capture_output=True, check=True)
+        return actual.stdout == head.stdout
+    except (OSError, subprocess.CalledProcessError):
         return False
-    return True
 
 
 def _removal_text(kind, entity_id, reason):
