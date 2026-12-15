@@ -321,11 +321,20 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     p_registry = sub.add_parser("registry", help="Edit volumes, places, addresses and documents")
     registry_sub = p_registry.add_subparsers(dest="registry_cmd", required=True)
-    p_reg_rm = registry_sub.add_parser("remove", help="Remove an entry; a volume must have no records, events or jurisdictions")
-    p_reg_rm.add_argument("kind", choices=("volumes",))
+    p_reg_rm = registry_sub.add_parser("remove", help="Remove an entry; a volume must have no records, events or "
+                                       "jurisdictions, a place no references")
+    p_reg_rm.add_argument("kind", choices=("volumes", "places"))
     p_reg_rm.add_argument("id")
     p_reg_rm.add_argument("--reason", default=None, help="Why the entry goes; written to the research log")
     p_reg_rm.add_argument("--dry-run", action="store_true", help="Check without writing")
+    p_reg_merge = registry_sub.add_parser(
+        "merge", help="Fold a duplicate place into another: move its references, keep its names as aliases")
+    p_reg_merge.add_argument("kind", choices=("places",))
+    p_reg_merge.add_argument("keep_id", help="The place that stays")
+    p_reg_merge.add_argument("drop_id", help="The duplicate that is folded in and deleted")
+    p_reg_merge.add_argument("--reason", default="", help="Why the two are one place; written to the research log")
+    p_reg_merge.add_argument("--dry-run", action="store_true", help="Show the plan without writing")
+    p_reg_merge.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_upsert = registry_sub.add_parser("upsert")
     p_upsert.add_argument("kind", choices=("volumes", "places", "addresses", "documents"))
     p_upsert.add_argument("id")
@@ -1334,9 +1343,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
-    if args.cmd == "registry" and args.registry_cmd == "remove":
+    if args.cmd == "registry" and args.registry_cmd in ("remove", "merge"):
+        from .core.place_merge import merge_place, remove_place
         try:
-            res = remove_volume(root, args.id, reason=args.reason, dry_run=args.dry_run, db_path=db_path)
+            if args.registry_cmd == "merge":
+                res = merge_place(root, args.keep_id, args.drop_id, args.reason, args.dry_run, db_path=db_path,
+                                  allow_soft=args.allow_soft)
+            elif args.kind == "places":
+                res = remove_place(root, args.id, reason=args.reason, dry_run=args.dry_run, db_path=db_path)
+            else:
+                res = remove_volume(root, args.id, reason=args.reason, dry_run=args.dry_run, db_path=db_path)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2
