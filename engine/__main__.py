@@ -311,7 +311,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         edit = commands.add_parser(action, help="Patch metadata from JSON" if group == "item"
                                    else "Create or patch a source from JSON")
         edit.add_argument("id")
-        edit.add_argument("entry", metavar="PATCH", help="JSON file, null clears an optional field")
+        edit.add_argument("entry", metavar="PATCH", help="JSON file or object, null clears an optional field")
         remove = commands.add_parser("remove", help=f"Delete an unused {group}")
         writes = [remove]
         if group == "item":
@@ -1481,7 +1481,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     res = write_event(root, dict(fields, item_ids=[args.id]), dry_run=args.dry_run, db_path=db_path)
                 else:
                     remove = args.action == "remove"
-                    res = edit_research(root, args.research_cmd, args.id, None if remove else read_json(args.entry),
+                    res = edit_research(root, args.research_cmd, args.id, None if remove else _json_arg(args.entry),
                                         remove=remove, dry_run=args.dry_run, db_path=db_path)
             elif args.research_cmd == "request":
                 if args.request_cmd == "set":

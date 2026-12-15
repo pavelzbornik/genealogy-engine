@@ -295,3 +295,17 @@ def test_research_event_help():
     help_text = subprocess.check_output([sys.executable, CLI, "research", "event", "--help"], text=True)
     assert all(kind in help_text for kind in research.KINDS)
     assert "odeslano" not in help_text and "uzavreno" not in help_text
+
+
+def test_research_patch_guards(workspace):
+    add_question(workspace, source_ids=["X"], extra={"side_cards": ["Old"]})
+    assert "A" in run(workspace, "source", "remove", "X", ok=False)
+    run(workspace, "source", "set", "X", '{"contacts":["Ada Example"],"internal":{"note":"keep"}}')
+    run(workspace, "item", "update", "A", '{"public":true}')
+    run(workspace, "source", "set", "X", '{"contacts":null,"name":"Ada Example"}', ok=False)
+    run(workspace, "source", "set", "X", '{"internal":{"year":1900}}')
+    assert run(workspace, "source", "show", "X")["internal"] == {"note": "keep", "year": 1900}
+    path = os.path.join(workspace.research_dir(), "items.json")
+    write_json_atomic(path, {"A": {"id": "B", "title": "Incorrect"}})
+    assert "matching IDs" in run(workspace, "item", "remove", "A", ok=False)
+    assert read_json(path)["A"]["id"] == "B"

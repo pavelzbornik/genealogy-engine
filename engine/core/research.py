@@ -44,6 +44,8 @@ def _check_public_item(item, sources):
             _check_public(item.get("title"), sources)
         for key in ("reason", "next_step"):
             _check_public(item.get(key), sources)
+        for link in extra.get("sources") or []:
+            _check_public(link.get("status") or link.get("stav"), sources)
         for step in extra.get("public_steps") or []:
             _check_public(step.get("text"), sources)
         for key in _item_sources(item):
@@ -74,10 +76,10 @@ def _registry(path):
                 raise ValueError(f"{os.path.basename(path)}: id {row['id']} appears twice; merge the two rows first")
             out[row["id"]] = row
         return out
-    if not isinstance(data, dict) or any(not isinstance(row, dict) or row.get("id") != key
+    if not isinstance(data, dict) or any(not isinstance(row, dict) or row.get("id", key) != key
                                          for key, row in data.items()):
         raise ValueError(f"{os.path.basename(path)}: expected entries with matching IDs")
-    return data
+    return {key: dict(row, id=key) for key, row in data.items()}
 
 
 def _paths(root):
@@ -226,7 +228,7 @@ def _validate_patch(root, group, entry, fields, sources):
         extra = entry.get("extra", {})
         if not isinstance(extra, dict) or set(fields.get("extra") or {}) - {"sources", "public_remaining"}:
             raise ValueError("Expected extra.sources or extra.public_remaining")
-        if "public_remaining" in extra and extra["public_remaining"] is not None and not isinstance(extra["public_remaining"], str):
+        if extra.get("public_remaining") is not None and not isinstance(extra["public_remaining"], str):
             raise ValueError("Expected text for public_remaining")
         links = extra.get("sources", [])
         if not isinstance(links, list) or not _strings(entry.get("source_ids", [])):
@@ -238,8 +240,6 @@ def _validate_patch(root, group, entry, fields, sources):
                 if set(link) - {"id", "next_step", "status"} or any(
                         v is not None and not isinstance(v, str) for v in link.values()):
                     raise ValueError("Invalid source fields")
-                if entry.get("public"):
-                    _check_public(link.get("status"), sources)
         if any(uid not in sources for uid in _item_sources(entry)):
             raise ValueError("Unknown research source")
         if "person_ids" in fields:
@@ -279,12 +279,17 @@ def edit_research(root, group, key, fields=None, *, remove=False, dry_run=False,
             _validate_patch(root, group, updated, fields, sources)
             entries[key] = updated
             if group == "source":
+                # A rename may also drop the old contact from this same source.
+                contacts = (old.get("contacts") or []) + updated.get("contacts", [])
+                checked = {**sources, key: dict(updated, contacts=contacts)}
                 for item in items.values():
-                    _check_public_item(item, sources)
-                for event in latest_events(read_jsonl(events_path)):
-                    _check_public(event.get("public_text"), sources)
+                    _check_public_item(item, checked)
             else:
-                _check_public_item(updated, sources)
+                checked = sources
+                _check_public_item(updated, checked)
+            for event in latest_events(read_jsonl(events_path)):
+                if group == "source" or (updated.get("public") and key in (event.get("item_ids") or [])):
+                    _check_public(event.get("public_text"), checked)
             result["changed"] = sorted(k for k in fields if old.get(k) != updated.get(k) or (k in old) != (k in updated))
         if not dry_run:
             write_json_atomic(path, entries)
