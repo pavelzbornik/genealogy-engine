@@ -103,6 +103,8 @@ def _merge_fields(kept, other, keep, drop):
     parent = other.get('parent_place_id')
     if not kept.get('parent_place_id') and parent and parent != keep:
         kept['parent_place_id'] = parent
+    elif parent and parent != kept.get('parent_place_id'):
+        conflicts.append({'field': 'parent_place_id', 'kept': kept['parent_place_id'], 'dropped': parent})
     names = [other.get('name')] + list(other.get('aliases') or [])
     aliases = _unique([a for a in list(kept.get('aliases') or []) + names if a and a != kept.get('name')])
     if aliases:
@@ -151,6 +153,12 @@ def merge_place(root, keep, drop, reason='', dry_run=False, db_path=None, allow_
         del places[drop]
         for data in files.values():
             _repoint(data, keep, drop)
+        seen, current = set(), places[keep].get('parent_place_id')
+        while current in places and current not in seen:
+            if current == keep:
+                raise ValueError(f'Merging would put {keep} in a parent cycle')
+            seen.add(current)
+            current = places[current].get('parent_place_id')
         remaining = _locations(root, files, drop, skip_own_entry=False)
         if remaining:
             raise ValueError('Unresolved place references: ' + ', '.join(remaining))
@@ -190,16 +198,14 @@ def merge_place(root, keep, drop, reason='', dry_run=False, db_path=None, allow_
 
 
 def remove_place(root, place_id, reason=None, dry_run=False, db_path=None):
-    """Remove a place that nothing refers to. The research log does not count as a reference."""
+    """Remove a place that nothing refers to. Free-text mentions do not count as references."""
     store = CanonicalStore(root)
     with (contextlib.nullcontext() if dry_run else workspace_lock(root)):
         files = _load(store)
         places = files.get(store.places_path()) or {}
         if place_id not in places:
             raise ValueError('Unknown place: ' + place_id)
-        log_dir = os.path.join(store.data_dir, 'log') + os.sep
-        in_use = _locations(root, {p: d for p, d in files.items() if not p.startswith(log_dir)},
-                            place_id, skip_own_entry=True)
+        in_use = _locations(root, files, place_id, skip_own_entry=True)
         if in_use:
             raise ValueError(f'Place {place_id} is still in use; move the references or use registry merge places:\n'
                              + '\n'.join('  - ' + loc for loc in in_use))

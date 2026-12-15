@@ -205,3 +205,36 @@ def test_cli_registry_merge_and_remove_places(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["keep_id"] == "pl_hilltown"
     assert main(["--root", store.root, "registry", "remove", "places", "pl_county"]) == 0
     assert "pl_county" not in read_json(store.places_path())
+
+
+def test_remove_place_counts_structured_log_references(tmp_path):
+    store = _workspace(tmp_path)
+    log = store.log_month_path("2026-01")
+    os.makedirs(os.path.dirname(log), exist_ok=True)
+    with open(log, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"id": "log_1", "kind": "search", "text": "Searched pl_county census, nothing.",
+                            "census": {"place_id": "pl_county", "year": 1900}}) + "\n")
+    with pytest.raises(ValueError, match=r"data/log/2026-01.jsonl/0/census/place_id"):
+        remove_place(store.root, "pl_county", db_path=_db(store))
+
+
+def test_merge_place_refuses_an_indirect_parent_cycle(tmp_path):
+    store = _workspace(tmp_path)
+    places = read_json(store.places_path())
+    places["pl_hilltown"]["parent_place_id"] = "pl_mill"
+    write_json_atomic(store.places_path(), places)
+    before = _snapshot(store.root)
+    with pytest.raises(ValueError, match="parent cycle"):
+        merge_place(store.root, "pl_hilltown", "pl_hilltown-dup", db_path=_db(store))
+    assert _snapshot(store.root) == before
+
+
+def test_merge_place_reports_a_different_parent(tmp_path):
+    store = _workspace(tmp_path)
+    places = read_json(store.places_path())
+    places["pl_hilltown"]["parent_place_id"] = "pl_county"
+    places["pl_hilltown-dup"]["parent_place_id"] = "pl_mill"
+    places["pl_mill"].pop("parent_place_id")
+    write_json_atomic(store.places_path(), places)
+    res = merge_place(store.root, "pl_hilltown", "pl_hilltown-dup", db_path=_db(store))
+    assert {"field": "parent_place_id", "kept": "pl_county", "dropped": "pl_mill"} in res["field_conflicts"]
