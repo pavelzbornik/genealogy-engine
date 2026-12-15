@@ -241,7 +241,8 @@ def test_record_apply_relocates_existing_event_copies(tmp_path, already_removed)
         assert con.execute("SELECT COUNT(*) FROM event_evidence WHERE event_id='ev_birth'").fetchone()[0] == 1
 
 
-def test_record_apply_removes_the_copy_it_moves_out_of_unlinked(tmp_path):
+@pytest.mark.parametrize("destination_kept", [False, True])
+def test_record_apply_removes_the_copy_it_moves_out_of_unlinked(tmp_path, destination_kept):
     from engine.core.storage import read_json
 
     store = _make_workspace(tmp_path)
@@ -258,9 +259,9 @@ def test_record_apply_removes_the_copy_it_moves_out_of_unlinked(tmp_path):
     # The event used to live in unlinked/, with an older reading, before a bundle linked it to its record.
     unlinked = store.event_shard_path({"id": "ev_birth"})
     store.upsert_sharded_dict(unlinked, {"ev_birth": dict(stored, participants=[{"person_id": "P1", "role": "mentioned"}])})
-    store.delete_from_sharded_dict(destination, ["ev_birth"])
+    if not destination_kept:
+        store.delete_from_sharded_dict(destination, ["ev_birth"])
     sync_db(store.root)
-
     res = apply_record_bundle(store.root, bundle)
 
     unlinked_rel = os.path.relpath(unlinked, store.root).replace("\\", "/")
@@ -271,6 +272,8 @@ def test_record_apply_removes_the_copy_it_moves_out_of_unlinked(tmp_path):
     with connect_db(default_db_path(store.root), read_only=True) as con:
         rows = con.execute("SELECT role, source_file FROM event_participants WHERE event_id='ev_birth'").fetchall()
         assert [tuple(r) for r in rows] == [("principal", "data/events/by-volume/vol_lhota_1.json")]
+        assert [tuple(r) for r in con.execute("SELECT source_file FROM events WHERE id='ev_birth'")] == [
+            ("data/events/by-volume/vol_lhota_1.json",)]
 
 
 def test_record_apply_relocation_accepts_stored_record_without_extraction_state(tmp_path):

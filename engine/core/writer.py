@@ -1106,7 +1106,7 @@ def apply_record_bundle(
 
         # 6. Incrementally sync SQLite & refresh reasoner
         # A retry may find no copies left to remove but still need to reload the retained shard.
-        sync_res = sync_db(root, db_path=target_db, force=relocate_events)
+        sync_res = sync_db(root, db_path=target_db, force=relocate_events or bool(unlinked_copies))
         con = connect_db(target_db, read_only=False)
         try:
             proj = store.load_project()
