@@ -91,6 +91,36 @@ Use `record apply` for a full extraction. It refuses a bundle that omits stored 
 
 Registers often give the birth and baptism days together (`Februarii 6. / 7.`, `20/21. Julii`, or a record date `6. 2. 1857 (narozen), 7. 2. 1857 (pokřtěn)`). The first day is the birth and the second the baptism. `backfill` dates a baptism event with the second day, and `audit --section extraction` reports `baptism_dated_birth_day` for an accepted baptism that still carries the first, with the probable baptism date. The check only reads; correct the event with `person correct-event`.
 
+Use `event show ev_1` to inspect participants and evidence, including disputed or superseded claims.
+`event update` accepts a JSON file or an inline object. Omitted fields stay as they are.
+Use null to clear a date, place where optional, address, unresolved address explanation, occupation, detail or conflict note.
+A new kind must fit the current roles. The address must belong to the selected place.
+`person correct-event` and `person merge-events` still work.
+
+```sh
+engine event update ev_1 '{"kind":"birth","date":"1870-02-11","place_id":"pl_1","address_id":"addr_1","address_unresolved":null}' --dry-run
+engine event update ev_1 '{"occupation":"spinner","status":"disputed","conflict_note":"Check page number","detail":null}'
+engine event merge ev_1 ev_2 --reason "Two reports of the same birth" --dry-run
+engine person set-occupation ev_1 I1 weaver --role mother
+engine person set-occupation ev_1 I1 --role mother --clear
+```
+
+`record show rec_1 --media` and `record media rec_1` list the scan and preview in both folder layouts.
+Removal leaves the record intact and stops if any matching file is a symlink, untracked or different from its committed copy.
+Clear highlights separately to remove the boxes, crop status and crop note. Run again without `--dry-run` to apply a preview.
+
+```sh
+engine record boxes rec_1 --clear --reason "Wrong entry" --dry-run
+engine record media rec_1 --remove --reason "Wrong page" --dry-run
+```
+
+Use `exception list` and `exception show exc_1` to inspect approvals.
+Correct the reason or citation with `exception update exc_1 '{"reason":"Checked the original","record_id":"rec_1"}'`.
+A null `record_id` clears the citation. The rule and entity IDs identify the approved finding and stay fixed.
+Preview removal with `exception remove exc_1 --reason "Reading corrected" --dry-run`.
+If the rule check would reopen a soft finding, review it and add `--allow-soft` to accept that outcome.
+Manage cross-record approvals through `person accept-conflict`.
+
 Fix a participant attached with the wrong role with `person set-role <event_id> <person_id> <role> [--reason "..."]`. Age, occupation and `recorded` stay, and `--from-role` picks one participation when the person takes part twice. Remove a person who does not belong to an event with `person remove-participant <event_id> <person_id> --reason "..."`; the person stays, and `--role` picks one participation. Both check the role against the event kind and its cardinality (free the groom's place with `set-role` or `remove-participant` before you give it to someone else), run the reasoner check like the other edits, and write a `participant_correction` row to the research log with the event's records and the reason. They warn when the event is left without a required role (a marriage with no bride) or the removed person takes part in no other event, and they drop any `accept-conflict` exception of the event's people whose reading groups the change altered, so that conflict is shown again. An event's last participant cannot be removed; use `event supersede` to keep the claim in its history.
 
 Use `event show <id>` to read the full JSON for an accepted, disputed or superseded event, including its participants and evidence. Supersede a claim when a better reading replaces it. Remove an event entered by mistake only if nothing refers to it. Its people, source records and scans stay in place. Use `person remove` only for an unreferenced person. After `person remove-participant`, the correction log still refers to that person and blocks removal. For a confirmed duplicate, use `person merge <keep_id> <drop_id> --dry-run` to preview the merge.
