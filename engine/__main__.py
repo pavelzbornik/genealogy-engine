@@ -485,13 +485,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     for action in ("update", "remove"):
         edit = exception_sub.add_parser(action, help=action.capitalize() + " a general exception")
         edit.add_argument("id")
-        if action in ("update-record", "detach"):
-            edit.add_argument("target", help="'anchor' or candidate_id")
-            edit.add_argument("record_id")
-            edit.add_argument("--occurrence", type=int, help="1-based match on this target in case show order")
-        if action in ("update-task", "reopen-task", "remove-task"):
-            edit.add_argument("task_id")
-        if action in ("update", "update-record", "update-task"):
+        if action == "update":
             edit.add_argument("patch", help="JSON file or object with reason or record_id")
         else:
             edit.add_argument("--reason", required=True)
