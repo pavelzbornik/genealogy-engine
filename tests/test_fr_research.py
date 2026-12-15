@@ -239,6 +239,7 @@ def test_legacy_suffix_and_invalid_leap_day(tmp_path, capsys):
 @pytest.mark.parametrize("kind,role,precision,year,end,status,expected", [
     ("baptism", "principal", "year", 1839, None, "accepted", []),
     ("marriage", "groom", "year", 1929, None, "accepted", ["1920"]),
+    ("divorce", "spouse", "year", 1929, None, "accepted", ["1920"]),
     ("census", "resident", "range", 1919, 1922, "accepted", ["1920"]),
     ("residence", "principal", "year", 2002, None, "accepted", []),
     ("marriage", "father", "year", 2002, None, "accepted", ["1920", "1930"]),
@@ -289,3 +290,42 @@ def test_match_partial_date_overlaps_birth_bound(tmp_path, capsys, tree):
     tree.commit()
     result = cli(tmp_path, capsys, "insee", "match", "--tree")
     assert [r["birth"] for p in result if p["person"] == "b" for r in p["candidates"]] == ["19300500"]
+
+
+def test_match_birth_accounts_before_cutoff(tmp_path, capsys, tree):
+    f = tmp_path / "deces-2001.txt"
+    f.write_text(death(birth="00000000") + death(birth="18300000") + death())
+    cli(tmp_path, capsys, "insee", "import", str(f))
+    for eid, pid, precision, year in [("early", "b", "before", 1835),
+                                      ("one", "c", "year", 1830),
+                                      ("two", "c", "after", 1920)]:
+        tree.execute("INSERT INTO events(id,kind,year,precision,source_file) VALUES (?,'birth',?,?,'t')",
+                     (eid, year, precision))
+        tree.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES (?,?,'principal','t')",
+                     (eid, pid))
+    tree.commit()
+    result = cli(tmp_path, capsys, "insee", "match", "--tree")
+    assert [p["person"] for p in result] == ["c"]
+    assert [r["birth"] for r in result[0]["candidates"]] == ["00000000", "19300507"]
+
+
+def test_append_to_previous_cache(tmp_path, capsys):
+    import sqlite3
+    from contextlib import closing
+    from engine.adapters.fr import insee
+
+    cache = tmp_path / "work" / "insee.sqlite"
+    cache.parent.mkdir()
+    f = tmp_path / "deces-2001.txt"
+    f.write_text(death())
+    with closing(sqlite3.connect(cache)) as db:
+        db.executescript(insee.SCHEMA)
+        db.execute(f"PRAGMA application_id={insee.APPLICATION_ID}")
+        insee.ingest(db, f, None)
+        db.commit()
+    assert cli(tmp_path, capsys, "insee", "status")["skipped"] == []
+    g = tmp_path / "deces-2002.txt"
+    g.write_text(death("000124") + death(birth="19310229"))
+    result = cli(tmp_path, capsys, "insee", "import", str(g))
+    assert result["count"] == 2
+    assert result["skipped"][0]["source"] == g.name

@@ -150,7 +150,7 @@ def life_bounds(tree):
             if ont.event_kinds.get(kind, {}).get("sets_life_bound") not in ("alive", "alive_or_birth"):
                 continue
         elif not (ont.participant_roles.get(role, {}).get("must_be_alive")
-                  or (kind == "marriage" and role == "spouse")):
+                  or (kind in ("marriage", "divorce") and role == "spouse")):
             continue
         pid = event["person_id"]
         latest, earliest = bounds[pid]
@@ -213,6 +213,9 @@ def match(db, tree):
         windows = [event_interval(b) for b in births if b["year"] and b["precision"] in UNCERTAIN]
         if windows and given:
             windows.extend((f"{y:04}0000", f"{y:04}1231") for y in years)
+            windows = [(max(start, "18400000"), end) for start, end in windows if end >= "18400000"]
+            if not windows:
+                continue
             years.clear()
         if not years and not given:
             continue
