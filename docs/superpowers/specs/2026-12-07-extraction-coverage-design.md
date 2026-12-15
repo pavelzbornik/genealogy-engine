@@ -36,7 +36,7 @@ Version 1 covers French, Czech, Latin, German and Italian, and a follow-up added
 - `surname_before`: regexes for the words right before a maiden surname ("rozená", "roz.", "geb.", "née").
 - `title_words`: folded titles before a person's name ("Me", "Sieur", "Herr", "pan", "Dominus").
 - `given_name_groups` (optional): the folded forms of one given name across languages, one string per name ("vaclav wenzel wenzl wenceslaus waczlaw"). `cs.json` holds the Czech, German and Latin forms, `fr.json` the French forms with their Latin case forms and old spellings.
-- `given_name_sex` (optional): folded given names that read as `male` or `female` in this language, for the reasoner's `parent_name_sex_mismatch` check. The check uses the project's locale and then the register languages of its adapters, and the first of them that lists a name decides (Jean is male in `fr.json`, female in `en.json`). A name only another language lists gets no guess.
+- `given_name_sex` (optional): folded given names that read as `male` or `female` in this language, or as `either` when the language gives the name to both (French Camille and Dominique get no guess), for the reasoner's `parent_name_sex_mismatch` check. The check uses the project's locale and then the register languages of its adapters, and the first of them that lists a name decides (Jean is male in `fr.json`, female in `en.json`). A name only another language lists gets no guess.
 - `role_cues`: added to the adapter role cues.
 
 Number words live in `engine/core/numbers.py`, which parses ages written out in each of the first five languages, up to 120: "quatre-vingt-un", "soixante et dix", "septante", "dvacet pět", "fünfundvierzig", "sexaginta", "venticinque". English age patterns take digits only.
