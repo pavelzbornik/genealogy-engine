@@ -106,3 +106,18 @@ test('sourceHtml turns a bare URL into a short link to its site', () => {
   assert.equal(sourceHtml('[Roux](https://example.org/r)'), '<a href="https://example.org/r" target="_blank" rel="noopener">Roux</a>');
   assert.equal(sourceHtml('see (https://example.org/a_b)'), 'see (<a href="https://example.org/a_b" target="_blank" rel="noopener">example.org ↗</a>)');
 });
+
+test('sourceHtml keeps the whole URL and leaves existing links alone', () => {
+  assert.equal(
+    sourceHtml('see https://example.org/wiki/Name_(surname)*x*.'),
+    'see <a href="https://example.org/wiki/Name_(surname)*x*" target="_blank" rel="noopener">example.org ↗</a>.',
+  );
+  assert.equal(
+    sourceHtml('[Link](https://example.org/?next=https://other.example/a)'),
+    '<a href="https://example.org/?next=https://other.example/a" target="_blank" rel="noopener">Link</a>',
+  );
+  assert.equal(
+    sourceHtml('https://example.org/?a=1&b=2'),
+    '<a href="https://example.org/?a=1&amp;b=2" target="_blank" rel="noopener">example.org ↗</a>',
+  );
+});
