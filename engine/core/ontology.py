@@ -47,6 +47,17 @@ class Ontology:
             pats = [r"čp\.", r"Nr\.", r"n°\s*\d", r"No\s*\d"]
         return pats
 
+    def address_mention_skip(self) -> Tuple[List[str], List[str]]:
+        """Regexes, matched ignoring case, for what may come right before (ending at the match) or right after
+        an address pattern match to show the number is a certificate, scan or date, not a house."""
+        before: List[str] = []
+        after: List[str] = []
+        for ad in self.adapters.values():
+            skip = ad.get("address_mention_skip") or {}
+            before.extend(skip.get("before", []))
+            after.extend(skip.get("after", []))
+        return before, after
+
     def address_name_skip(self) -> Tuple[List[str], List[str]]:
         """Regexes, on accent-folded lowercase text, for what may come right before (ending at the name) or
         right after a registered address name to show it names a person or a département instead."""

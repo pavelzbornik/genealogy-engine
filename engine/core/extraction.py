@@ -33,10 +33,15 @@ def address_mention(text: str, ont: Ontology, orig: str = "") -> Optional[str]:
     """The first house, street or hamlet mention with up to 40 following characters, or None.
 
     `text` (summary, translation) is matched against every adapter's patterns, `orig` only against those
-    tuned for original register text."""
+    tuned for original register text. A match the adapters' `address_mention_skip` rules out (a certificate
+    or scan number, a date like 10/IV) is passed over."""
+    before, after = ont.address_mention_skip()
+    before_re = re.compile(rf"(?:{'|'.join(before)})$", re.I) if before else None
+    after_re = re.compile(rf"(?:{'|'.join(after)})", re.I) if after else None
     for source, pats in ((text, ont.address_patterns()), (orig, ont.address_patterns(orig=True))):
-        m = re.search("|".join(pats), source or "", re.I) if pats else None
-        if m:
+        for m in re.finditer("|".join(pats), source or "", re.I) if pats else ():
+            if (before_re and before_re.search(source, 0, m.start())) or (after_re and after_re.match(source, m.end())):
+                continue
             tail = re.match(r"[^.,;:()\n]{0,40}", source[m.end():]).group(0)
             return (m.group(0) + tail).strip()
     return None
