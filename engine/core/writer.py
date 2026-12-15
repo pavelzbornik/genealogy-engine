@@ -271,21 +271,24 @@ def _exception_key(ex: Dict[str, Any]) -> Tuple[str, Tuple[str, ...]]:
 
 
 def address_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], addresses: Dict[str, Any],
-                     ont: Optional[Ontology] = None, exceptions: Iterable[Dict[str, Any]] = ()) -> List[str]:
-    """Warn when the text names a registered address of an event's place that no event links, unless an
-    `address_not_linked` exception names the record and the address."""
-    from .extraction import named_addresses
+                     ont: Optional[Ontology] = None, exceptions: Iterable[Dict[str, Any]] = (),
+                     places: Optional[Dict[str, Any]] = None) -> List[str]:
+    """Warn when the text names a registered address that no event links, unless an `address_not_linked`
+    exception names the record and the address. With `places`, a house counts for the place named next to it,
+    else for an event's place; without, only an event's place's addresses count."""
+    from .extraction import named_addresses, place_name_patterns
 
     events = bundle.get("events") or []
-    places = {e.get("place_id") for e in events if e.get("place_id")}
+    home = {e.get("place_id") for e in events if e.get("place_id")}
     linked = {e.get("address_id") for e in events if e.get("address_id")}
-    candidates = [(aid, a.get("label") or "", a.get("aliases") or []) for aid, a in addresses.items()
-                  if a.get("place_id") in places]
+    candidates = [(aid, a.get("label") or "", a.get("aliases") or [], a.get("place_id")) for aid, a in addresses.items()
+                  if places is not None or a.get("place_id") in home]
+    patterns = place_name_patterns(places) if places is not None else None
     dismissed = {_exception_key(ex) for ex in exceptions}
     return [f"Record {rec.get('id')} text names the registered address {aid} ('{name}'), but no event links it. "
             "Set its `address_id` on the event that took place there, or add an `address_not_linked` exception "
             "if the name means something else here."
-            for aid, name in named_addresses(_record_text(rec), candidates, linked, ont)
+            for aid, name in named_addresses(_record_text(rec), candidates, linked, ont, patterns, home)
             if ("address_not_linked", tuple(sorted((str(rec.get("id")), aid)))) not in dismissed]
 
 
@@ -1004,6 +1007,7 @@ def apply_record_bundle(
                     stored_events.setdefault(eid, []).append((rel, old_ev))
         replaced: List[Dict[str, Any]] = []
         ev_by_shard: Dict[str, Dict[str, Any]] = {}
+        unlinked_copies: Dict[str, List[str]] = {}
         for raw_ev in bundle.get("events") or []:
             ev = dict(raw_ev)
             ev["date"] = _normalize_date_field(ev.get("date"))
@@ -1011,15 +1015,25 @@ def apply_record_bundle(
                 ev["evidence"] = [{"record_id": rec_id, "confidence": "doc", "note": ""}]
             ev.setdefault("status", "accepted")
             stored_copies = stored_events.get(ev["id"], [])
+            ep = store.event_shard_path(ev, {rec_id: vol_id})
+            ep_rel = os.path.relpath(ep, store.root).replace("\\", "/")
+            # A copy in unlinked/ is the event from before its record linked it to a volume: it moves, not stays.
+            moved = [(rel, old_ev) for rel, old_ev in stored_copies if rel in canonical_events and rel != ep_rel
+                     and rel.startswith("data/events/unlinked/")] if not relocate_events else []
             if relocate_events:
                 stored_copies = [(rel, old_ev) for rel, old_ev in stored_copies if rel in canonical_events]
-            for rel, old_ev in stored_copies if relocate_events else stored_copies[-1:]:
+            else:
+                stored_copies = [c for c in stored_copies if c not in moved][-1:]
+            for rel, old_ev in stored_copies + moved:
                 changed = sorted(k for k in set(old_ev) | set(ev) if old_ev.get(k) != ev.get(k))
                 if changed:
-                    replaced.append({"id": ev["id"], "changed": changed, **({"file": rel} if relocate_events else {})})
-            ep = store.event_shard_path(ev, {rec_id: vol_id})
+                    shown = relocate_events or (rel, old_ev) in moved
+                    replaced.append({"id": ev["id"], "changed": changed, **({"file": rel} if shown else {})})
+            for rel, _ in moved:
+                unlinked_copies.setdefault(rel, []).append(ev["id"])
             ev_by_shard.setdefault(ep, {})[ev["id"]] = ev
-        copies = _plan_event_relocation(store, rec, ev_by_shard) if relocate_events else []
+        copies = _plan_event_relocation(store, rec, ev_by_shard) if relocate_events else [
+            (rel, os.path.join(store.root, *rel.split("/")), ids) for rel, ids in sorted(unlinked_copies.items())]
 
         written_files: Set[str] = set()
 
@@ -1092,7 +1106,7 @@ def apply_record_bundle(
 
         # 6. Incrementally sync SQLite & refresh reasoner
         # A retry may find no copies left to remove but still need to reload the retained shard.
-        sync_res = sync_db(root, db_path=target_db, force=relocate_events)
+        sync_res = sync_db(root, db_path=target_db, force=relocate_events or bool(unlinked_copies))
         con = connect_db(target_db, read_only=False)
         try:
             proj = store.load_project()
@@ -1127,7 +1141,8 @@ def apply_record_bundle(
         warnings += coverage_warnings(bundle, rec, ont,
                                       lambda pid: read_json(store.person_shard_path(pid), {}).get(pid), all_exc)
         if (read_json(store.volumes_path(), {}).get(rec.get("volume_id")) or {}).get("portal") != "family":
-            warnings += address_warnings(bundle, rec, read_json(store.addresses_path(), {}), ont, all_exc)
+            warnings += address_warnings(bundle, rec, read_json(store.addresses_path(), {}), ont, all_exc,
+                                         read_json(store.places_path(), {}))
         warnings += [f"Replaced existing event {r['id']}{' in ' + r['file'] if r.get('file') else ''}; changed: {', '.join(r['changed'])}. Check that the bundle "
                     "kept what the stored event had (to change one event, use person correct-event or "
                     "person add-participant)." for r in replaced]

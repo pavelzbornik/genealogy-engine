@@ -241,6 +241,41 @@ def test_record_apply_relocates_existing_event_copies(tmp_path, already_removed)
         assert con.execute("SELECT COUNT(*) FROM event_evidence WHERE event_id='ev_birth'").fetchone()[0] == 1
 
 
+@pytest.mark.parametrize("destination_kept", [False, True])
+def test_record_apply_removes_the_copy_it_moves_out_of_unlinked(tmp_path, destination_kept):
+    from engine.core.storage import read_json
+
+    store = _make_workspace(tmp_path)
+    store.upsert_sharded_dict(store.person_shard_path("P1"),
+                              {"P1": {"id": "P1", "given_name": "Jan", "surname": "Novák", "sex": "M"}})
+    record = {"id": "rec_birth", "volume_id": "vol_lhota_1", "kind": "birth",
+              "date": "1830-05-01", "title": "Jan’s birth"}
+    event = {"id": "ev_birth", "kind": "birth", "date": "1830-05-01", "place_id": "pl_lhota",
+             "participants": [{"person_id": "P1", "role": "principal"}]}
+    bundle = {"record": record, "events": [event]}
+    apply_record_bundle(store.root, bundle)
+    destination = store.event_shard_path({"volume_id": "vol_lhota_1"})
+    stored = read_json(destination)["ev_birth"]
+    # The event used to live in unlinked/, with an older reading, before a bundle linked it to its record.
+    unlinked = store.event_shard_path({"id": "ev_birth"})
+    store.upsert_sharded_dict(unlinked, {"ev_birth": dict(stored, participants=[{"person_id": "P1", "role": "mentioned"}])})
+    if not destination_kept:
+        store.delete_from_sharded_dict(destination, ["ev_birth"])
+    sync_db(store.root)
+    res = apply_record_bundle(store.root, bundle)
+
+    unlinked_rel = os.path.relpath(unlinked, store.root).replace("\\", "/")
+    assert "ev_birth" not in read_json(unlinked, {})
+    assert read_json(destination)["ev_birth"] == stored
+    assert unlinked_rel in res["written_files"]
+    assert res["replaced_events"] == [{"id": "ev_birth", "changed": ["participants"], "file": unlinked_rel}]
+    with connect_db(default_db_path(store.root), read_only=True) as con:
+        rows = con.execute("SELECT role, source_file FROM event_participants WHERE event_id='ev_birth'").fetchall()
+        assert [tuple(r) for r in rows] == [("principal", "data/events/by-volume/vol_lhota_1.json")]
+        assert [tuple(r) for r in con.execute("SELECT source_file FROM events WHERE id='ev_birth'")] == [
+            ("data/events/by-volume/vol_lhota_1.json",)]
+
+
 def test_record_apply_relocation_accepts_stored_record_without_extraction_state(tmp_path):
     from engine.core.storage import read_json
 

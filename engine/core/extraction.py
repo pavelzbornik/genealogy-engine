@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import re
-from typing import Iterable, List, Optional, Tuple
+import unicodedata
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from .calendars import fold_ascii
 from .ontology import Ontology
@@ -47,28 +48,107 @@ def address_mention(text: str, ont: Ontology, orig: str = "") -> Optional[str]:
     return None
 
 
-def named_addresses(text: str, addresses: Iterable[Tuple[str, str, Iterable[str]]], linked: Iterable[str] = (),
-                    ont: Optional[Ontology] = None) -> List[Tuple[str, str]]:
-    """(address id, matched name) for each (id, label, aliases) not in `linked` whose label or an alias appears in `text`.
+# Prepositions that may stand between a house and the place named after it ("čp. 25 ve Velké Hlíně").
+_PLACE_AFTER_WORDS = r"(?:(?:v|ve|na|z|ze|u|in|zu|au|de|du)\s+)?"
+
+
+def place_name_patterns(places: Dict[str, Dict[str, Any]]) -> List[Tuple[str, "re.Pattern[str]"]]:
+    """(place id, pattern) matching a place's name, aliases or historical names in folded text.
+
+    Each word may end in a short case ending ("Velká Hlína" also matches "Velké Hlíny"); a place's
+    `declension_re`, without accents, is added as it stands."""
+    out: List[Tuple[str, "re.Pattern[str]"]] = []
+    for pid, pl in places.items():
+        if not isinstance(pl, dict):
+            continue
+        names = [pl.get("name"), *(pl.get("aliases") or [])]
+        names += [h.get("name") if isinstance(h, dict) else h for h in pl.get("historical_names") or []]
+        alts = []
+        for full in names:
+            # "Albrechtice nad Vltavou" is often written just "z Albrechtic".
+            full = re.sub(r"\(.*?\)", "", fold_ascii(str(full or ""))).strip()
+            short = re.sub(r"\s+(?:nad|pod|u|v|ve|na|pri|an der|am|bei|im|in|sur|les|lez)\s.*$", "", full)
+            for name in sorted({full, short}, key=len, reverse=True):
+                words = re.split(r"[\s-]+", name)
+                if len("".join(words)) < 3:
+                    continue
+                alts.append(r"[\s-]+".join(re.escape(re.sub(r"[aeiouy]$", "", w) if len(w) > 3 else w)
+                                           + r"(?:[aeiouy]|ou|em|ach|ich|ov[aeiu]?)?" for w in words))
+        decl = pl.get("declension_re") or (pl.get("extra") or {}).get("declension_re")
+        if decl:
+            # Strip accents only: lowercasing would turn escapes such as \B or \W into their opposites.
+            alts.append(unicodedata.normalize("NFKD", str(decl)).encode("ascii", "ignore").decode("ascii"))
+        if alts:
+            alts.sort(key=len, reverse=True)  # the regex takes the first alternative that matches
+            try:
+                out.append((str(pid), re.compile(rf"(?<![a-z])(?:{'|'.join(alts)})(?![a-z])", re.I)))
+            except re.error:
+                continue
+    return out
+
+
+def _place_next_to(folded: str, start: int, end: int, patterns) -> Optional[Set[str]]:
+    """Places named right before folded[start:end], or right after it (after a preposition), or None."""
+    before = folded[max(0, start - 60):start].rstrip()
+    after = folded[end:end + 60]
+    after = re.sub(rf"^\s+{_PLACE_AFTER_WORDS}", "", after) if re.match(r"\s", after) else None
+    # On each side the longest name wins, so "Újezd nad Lesy" beats another place's short "Újezd".
+    found = set()
+    for side in ("before", "after"):
+        best: Dict[str, int] = {}
+        for pid, pat in patterns:
+            if side == "before":
+                size = max((len(before) - m.start() for m in pat.finditer(before) if m.end() == len(before)), default=0)
+            else:
+                m = pat.match(after) if after is not None else None
+                size = m.end() if m else 0
+            if size:
+                best[pid] = size
+        found |= {pid for pid, size in best.items() if size == max(best.values())}
+    return found or None
+
+
+def named_addresses(text: str, addresses: Iterable[Tuple[str, ...]], linked: Iterable[str] = (),
+                    ont: Optional[Ontology] = None, places: Optional[List[Tuple[str, "re.Pattern[str]"]]] = None,
+                    home: Iterable[str] = ()) -> List[Tuple[str, str]]:
+    """(address id, matched name) for each (id, label, aliases[, place id]) not in `linked` whose label or an alias appears in `text`.
 
     Names match as whole words, ignoring case, accents and a leading article, so "le Villard" also finds
-    "au Villard" but not "Villard-Bozon". A match that lies wholly inside a longer match (another address,
+    "au Villard" but not "Villard-Bozon", and "čp. 1" is not found in "čp. 18". A match that lies wholly inside a longer match (another address,
     linked or not, or a longer alias) gives way to it, so "la Frette" is not found in "la haute Frette";
     names that only overlap both count. With `ont`, a match right after
-    a person title or next to a word for a département (`address_name_skip` in the adapters) is skipped."""
+    a person title or next to a word for a département (`address_name_skip` in the adapters) is skipped.
+
+    With `places` (`place_name_patterns` of the place registry), a match counts for the address of the place the text names right next
+    to it ("z Velké Hlíny čp. 25"), and when the text names no known place there, only for addresses of a
+    place in `home` (the event places)."""
     folded = fold_ascii(text or "")
     before, after = ont.address_name_skip() if ont else ([], [])
     before_re = re.compile(rf"(?:{'|'.join(before)})$") if before else None
     after_re = re.compile(rf"(?:{'|'.join(after)})") if after else None
+    patterns = places or []
+    home_set = set(home)
+    spans: Dict[str, List[Tuple[int, int, Optional[Set[str]]]]] = {}
     matches: List[Tuple[int, int, str, str]] = []
-    for aid, label, aliases in addresses:
+    for aid, label, aliases, *rest in addresses:
         for name in [label, *aliases]:
             core = re.sub(r"^(?:le|la|les|l')\s*", "", fold_ascii(name or "").strip())
             if len(core) < 3:
                 continue
-            words = r"[\s-]+".join(re.escape(w) for w in re.split(r"[\s-]+", core))
-            for m in re.finditer(rf"(?<![a-z-]){words}(?![a-z]|-[a-z])", folded):
-                matches.append((m.start(), m.end(), aid, name))
+            if core not in spans:
+                parts = re.split(r"[\s-]+", core)
+                if not all(w in folded for w in parts):
+                    spans[core] = []
+                    continue
+                words = r"[\s-]+".join(re.escape(w) for w in parts)
+                spans[core] = [(m.start(), m.end(), _place_next_to(folded, m.start(), m.end(), patterns)
+                                if places is not None else None)
+                               for m in re.finditer(rf"(?<![a-z0-9-]){words}(?![a-z0-9]|-[a-z])", folded)]
+            for start, end, named in spans[core]:
+                # A name two places share ("Albrechtice") means the event's own place when it is one of them.
+                scope = home_set if named is None else (named & home_set or named)
+                if places is None or (rest[0] if rest else None) in scope:
+                    matches.append((start, end, aid, name))
     linked_set = set(linked)
     linked_spans = [(s, e) for s, e, a, _ in matches if a in linked_set]
     skip = set(linked_set)

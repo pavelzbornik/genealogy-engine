@@ -926,7 +926,7 @@ def _extract_internal_links(text: str) -> List[str]:
 
 def check_extraction(con) -> List[AuditFinding]:
     """Records marked complete whose text names a participant role or an address that no event of theirs has."""
-    from .extraction import ACT_KINDS, address_mention, named_addresses, unextracted_roles
+    from .extraction import ACT_KINDS, address_mention, named_addresses, place_name_patterns, unextracted_roles
     from .extraction_coverage import COVERAGE_RULES, coverage_findings, participants_from_db
     from .ontology import load_ontology
 
@@ -942,11 +942,17 @@ def check_extraction(con) -> List[AuditFinding]:
         "JOIN events e ON e.id = ee.event_id"
     ):
         events_by_record[str(rid)].append((place, addr, why))
-    addresses_by_place: Dict[str, List[Tuple[str, str, List[str]]]] = defaultdict(list)
+    all_addresses: List[Tuple[str, str, List[str], str]] = []
     if _table_exists(con, "addresses"):
         for aid, place, label, ex_json in con.execute("SELECT id, place_id, label, extra_json FROM addresses"):
             aliases = (json.loads(ex_json or "{}") or {}).get("aliases") or []
-            addresses_by_place[str(place)].append((str(aid), label or "", aliases))
+            all_addresses.append((str(aid), label or "", aliases, str(place)))
+    place_patterns = place_name_patterns({
+        pid: {"name": name, "aliases": json.loads(al or "[]"), "historical_names": json.loads(hist or "[]"),
+              "declension_re": (json.loads(ex or "{}") or {}).get("declension_re")}
+        for pid, name, al, hist, ex in con.execute(
+            "SELECT id, name, aliases_json, historical_names_json, extra_json FROM places")
+    }) if _table_exists(con, "places") else []
     dismissed: Set[Tuple[str, ...]] = set()
     dismissed_coverage: Set[Tuple[str, Tuple[str, ...]]] = set()
     if _table_exists(con, "exceptions"):
@@ -1006,8 +1012,8 @@ def check_extraction(con) -> List[AuditFinding]:
                     "addresses` and set address_id on the event.",
                     [str(rid)],
                 ))
-        candidates = [a for place in {p for p, _, _ in evs if p} for a in addresses_by_place.get(str(place), [])]
-        for aid, name in named_addresses(f"{summary or ''}\n{text}", candidates, linked, ont):
+        home = {str(p) for p, _, _ in evs if p}
+        for aid, name in named_addresses(f"{summary or ''}\n{text}", all_addresses, linked, ont, place_patterns, home):
             if tuple(sorted((str(rid), aid))) in dismissed:
                 continue
             findings.append(AuditFinding(

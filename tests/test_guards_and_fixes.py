@@ -355,6 +355,49 @@ def test_hook_blocks_syntax_duplicates_hard_and_new_soft_ignores_unstaged(tmp_pa
     assert r["ok"], r["errors"]
 
 
+def test_check_reports_and_repairs_an_event_stored_in_two_shards(tmp_path: Path, capsys):
+    repo = _make_repo(tmp_path)
+    assert cli_main(["--root", str(repo), "check"]) == 0
+    unlinked = repo / "data" / "events" / "unlinked" / "0.json"
+    volume = repo / "data" / "events" / "by-volume" / "vol_other.json"
+    ev = json.loads(unlinked.read_text(encoding="utf-8"))["ev_birth_I1"]
+    _write_json(volume, {"ev_birth_I1": dict(ev, evidence=[{"record_id": "rec_other", "confidence": "doc"}])})
+    capsys.readouterr()
+
+    assert cli_main(["--root", str(repo), "check"]) == 1
+    out = capsys.readouterr().out
+    assert "duplicate_event_copy" in out and "ev_birth_I1" in out and "vol_other.json" in out
+    r = check_working_tree(str(repo))
+    assert not r["ok"] and any("[duplicate_event_copy]" in e and "ev_birth_I1" in e for e in r["errors"])
+    _git(repo, "add", "data/events/by-volume/vol_other.json")
+    r = check_staged(str(repo))
+    assert not r["ok"] and any("[duplicate_event_copy]" in e and "ev_birth_I1" in e for e in r["errors"])
+
+    # The repair keeps the copy in the shard its record's volume picks and drops the stale one.
+    assert cli_main(["--root", str(repo), "check", "--fix-event-copies"]) == 0
+    out = capsys.readouterr().out
+    assert "ev_birth_I1" in out and "data/events/unlinked/0.json" in out
+    assert "ev_birth_I1" not in json.loads(unlinked.read_text(encoding="utf-8"))
+    assert "ev_birth_I1" in json.loads(volume.read_text(encoding="utf-8"))
+    assert check_working_tree(str(repo))["ok"] is True
+
+
+def test_event_copy_repair_leaves_copies_it_cannot_place(tmp_path: Path, capsys):
+    repo = _make_repo(tmp_path)
+    unlinked = repo / "data" / "events" / "unlinked" / "0.json"
+    ev = json.loads(unlinked.read_text(encoding="utf-8"))["ev_birth_I1"]
+    # Two volume shards, neither of which the event's evidence points to.
+    evs = json.loads(unlinked.read_text(encoding="utf-8"))
+    del evs["ev_birth_I1"]
+    _write_json(unlinked, evs)
+    for vol in ("vol_a", "vol_b"):
+        _write_json(repo / "data" / "events" / "by-volume" / f"{vol}.json", {"ev_birth_I1": ev})
+    assert cli_main(["--root", str(repo), "check", "--fix-event-copies"]) == 1
+    for vol in ("vol_a", "vol_b"):
+        assert "ev_birth_I1" in json.loads((repo / "data" / "events" / "by-volume" / f"{vol}.json").read_text("utf-8"))
+    assert "duplicate_event_copy" in capsys.readouterr().out
+
+
 def test_hook_install_uninstall_and_cli(tmp_path: Path):
     repo = _make_repo(tmp_path)
     info = install_hook(str(repo))
