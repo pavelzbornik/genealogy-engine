@@ -98,3 +98,41 @@ def test_log_refusals(tmp_path):
     append_jsonl(str(path), {"id": "item"})
     with pytest.raises(ValueError, match="ambiguous"):
         writer.change_search_log(root, "item", None, reason="Duplicate", db_path=db)
+
+
+def test_nested_census_patch_and_cancellation(tmp_path):
+    root, db = _seed_family(tmp_path)
+    writer.append_search_log(root, {"id": "houses", "census": {"place_id": "pl_lhota", "year": 1900,
+                                                                "houses": ["8"]}}, db)
+    writer.change_search_log(root, "houses", {"census": {"houses": None}}, reason="Whole village", db_path=db)
+    assert writer.show_search_log(root, "houses")["current"]["census"] == {"place_id": "pl_lhota", "year": 1900}
+    with pytest.raises(ValueError):
+        writer.change_search_log(root, "houses", {"census": {"typo": None, "year": 1890}},
+                                 reason="Wrong year", db_path=db)
+
+
+@pytest.mark.parametrize("patch", [{"persons": 42}, {"coverage": [{"repository": "Hill", "checked": [],
+                                                                 "access": "browser"}]},
+                                   {"persons": [{"id": [], "role": "mentioned", "how": "id"}]},
+                                   {"persons": [{"id": "I2", "role": "mentioned", "how": "id", "typo": 1}]}])
+def test_bad_patch_leaves_note_intact(tmp_path, patch):
+    root, db = _seed_family(tmp_path)
+    writer.append_search_log(root, {"id": "note"}, db)
+    with pytest.raises(ValueError):
+        writer.change_search_log(root, "note", patch, reason="Correction", db_path=db)
+    assert not writer.show_search_log(root, "note")["history"]
+
+
+def test_cannot_cancel_sync_audit(tmp_path):
+    root, db = _seed_family(tmp_path)
+    writer.append_search_log(root, {"id": "fs_sync_abc", "text": "Sync complete"}, db)
+    with pytest.raises(ValueError, match="audit"):
+        writer.change_search_log(root, "fs_sync_abc", None, reason="Error", db_path=db)
+
+
+def test_fix_legacy_entry_with_null_volume(tmp_path):
+    root, db = _seed_family(tmp_path)
+    path = tmp_path / "data/log/legacy.jsonl"
+    append_jsonl(str(path), {"id": "rlog_1", "volume_id": None, "text": "old"})
+    writer.change_search_log(root, "rlog_1", {"text": "corrected"}, reason="Typo", db_path=db)
+    assert writer.show_search_log(root, "rlog_1")["current"]["text"] == "corrected"

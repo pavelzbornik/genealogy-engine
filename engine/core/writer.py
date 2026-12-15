@@ -1182,6 +1182,8 @@ def _validate_search_log(con, row, outcome):
     persons = row.get('persons', [])
     if not isinstance(persons, list) or any(not isinstance(p, dict) for p in persons):
         raise ValueError('persons must be a list of objects')
+    if any(not isinstance(p.get('id'), str) for p in persons):
+        raise ValueError('each person needs a string ID')
     if outcome and outcome not in OUTCOMES:
         raise ValueError('unknown research outcome')
     validate_coverage(row)
@@ -1262,24 +1264,33 @@ def _corrected_log(con, current, patch):
     unknown = set(patch) - strings - {"persons", "person_ids", "record_ids", "coverage", "census", "matches_complete"}
     if unknown:
         raise ValueError("unknown log field: " + ", ".join(sorted(unknown)))
+    if isinstance(patch.get("census"), dict):
+        from .coverage import CENSUS_FIELDS
+        if set(patch["census"]) - set(CENSUS_FIELDS):
+            raise ValueError("unknown census field")
+        # Save the resolved field so replay also preserves explicit removals.
+        patch = dict(patch, census=apply_log_patch(current.get("census") or {}, patch["census"]))
     row = apply_log_patch(current, patch)
-    for key in strings & row.keys():
+    for key in strings & patch.keys() & row.keys():
         if not isinstance(row[key], str):
             raise ValueError(f"{key} must be a string")
     if "date" in patch:
         datetime.date.fromisoformat(row.get("date", ""))
     if "matches_complete" in row and not isinstance(row["matches_complete"], bool):
         raise ValueError("matches_complete must be boolean")
-    if "volume_id" in row and not con.execute("SELECT 1 FROM volumes WHERE id=?", (row["volume_id"],)).fetchone():
+    if row.get("volume_id") is not None and not con.execute("SELECT 1 FROM volumes WHERE id=?", (row["volume_id"],)).fetchone():
         raise ValueError("unknown volume ID")
     for key, table in (("person_ids", "persons"), ("record_ids", "records")):
         ids = row.get(key, [])
         if not isinstance(ids, list) or any(not isinstance(i, str) or not con.execute(
                 f"SELECT 1 FROM {table} WHERE id=?", (i,)).fetchone() for i in ids):
             raise ValueError(f"invalid {key}")
+    persons = row.get("persons", [])
+    if not isinstance(persons, list) or any(not isinstance(p, dict) or set(p) - {"id", "role", "how"}
+                                            for p in persons):
+        raise ValueError("persons must list objects with id, role and how")
     outcome = row.get("outcome")
-    if outcome == "unspecified" and not any(isinstance(p, dict) and p.get("role") == "searched"
-                                            for p in row.get("persons") or []):
+    if outcome == "unspecified" and not any(p.get("role") == "searched" for p in persons):
         outcome = None  # log add stores this default on notes
     _validate_search_log(con, row, outcome)
     return row
@@ -1294,7 +1305,7 @@ def change_search_log(root, log_id, patch, *, reason, dry_run=False, db_path=Non
         current = entry["current"]
         if current is None:
             raise ValueError(f"log {log_id} was already cancelled")
-        if current.get("kind") not in (None, "search", "note"):
+        if current.get("kind") not in (None, "search", "note") or log_id.startswith("fs_sync_"):
             raise ValueError(f"cannot change audit log {log_id}")
         today = datetime.date.today().isoformat()
         path = CanonicalStore(root).log_month_path(today[:7])

@@ -87,9 +87,9 @@ def validate_coverage(entry):
             raise ValueError('unknown coverage field: ' + ', '.join(sorted(unknown)))
         if not str(item.get('repository') or '').strip():
             raise ValueError('coverage item needs a repository')
-        if item.get('checked') not in COVERAGE_CHECKED:
+        if not isinstance(item.get('checked'), str) or item['checked'] not in COVERAGE_CHECKED:
             raise ValueError('coverage checked must be one of: ' + ', '.join(sorted(COVERAGE_CHECKED)))
-        if item.get('access') not in COVERAGE_ACCESS:
+        if not isinstance(item.get('access'), str) or item['access'] not in COVERAGE_ACCESS:
             raise ValueError('coverage access must be one of: ' + ', '.join(sorted(COVERAGE_ACCESS)))
     if entry.get('outcome') == 'not_found' and not any(c['checked'] in ('index', 'register') for c in coverage):
         raise ValueError('outcome not_found needs a coverage item checked as index or register; '
@@ -101,8 +101,6 @@ def apply_log_patch(entry, patch):
     for key, value in patch.items():
         if value is None:
             updated.pop(key, None)
-        elif key == 'census' and isinstance(value, dict):
-            updated[key] = apply_log_patch(updated.get(key) or {}, value)
         else:
             updated[key] = value
     return updated
