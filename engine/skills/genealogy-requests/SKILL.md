@@ -8,7 +8,8 @@ description: "Outbound genealogy inquiries. Use before drafting an archive/regis
 All open research questions, archive inquiries, registry office letters, and forum posts are tracked canonically in `data/research/` (`items.json`, `sources.json`, `requests.json`, append-only `events.jsonl`).
 
 ## Rules
-1. **Register every offline blocker & open question immediately:** Whenever a search hits a missing/post-1902 civil register, a required *mairie*/parish letter, an unresolved GEDCOM/tree conflict, or an unlinked namesake, register it via `research add` (not just in ad-hoc markdown notes) so the web's research page tracks every open lead. A source that is not online (a register available only on request, a parish office, a military or state archive) is a research item with that source, not a line in a notes file such as the `archivni_dotazy.md` or `zadosti.md` of older workspaces.
+1. Register offline blockers and open questions with `research add` as soon as they arise. Include the source for registers available on request, parish letters and archive inquiries. Track unresolved tree conflicts and unlinked namesakes here too.
+   - Use `research item list|show|update|archive|reopen|remove` and `research source list|show|set|remove`. Preview writes with `--dry-run`. Only unused entries can be removed. See the README for JSON examples.
 2. **Always ask the user before sending anything external** (emails, postal letters, forum posts, paid archive orders, or account registrations).
 3. **Track every step via CLI** (never hand-edit `data/research/`):
    - Check status & overdue (>30 days without reply) requests:
