@@ -373,6 +373,11 @@ def test_batch_relationship_safeguards(tmp_path):
     {"op": "case candidate", "case_id": "C", "candidate_id": "c", "label": 3},
     {"op": "case detach", "case_id": "C", "target": "anchor", "record_id": "r", "occurrence": True},
     {"op": "person set-name", "person_id": "I1", "surname": "May", "keep_variant": "false"},
+    {"op": "surname names", "line": "a", "names": "May"},
+    {"op": "surname origin", "line": "a", "text": "Spring", "sources": [1]},
+    {"op": "surname import fr-insee", "dep": "d", "nat": "n", "lines": []},
+    {"op": "surname import cz-mvcr", "obec": 1, "dnar": "d"},
+    {"op": "surname remove", "line": 1},
 ])
 def test_manifest_matches_cli_scalar_types(tmp_path, step):
     with pytest.raises(ManifestError):

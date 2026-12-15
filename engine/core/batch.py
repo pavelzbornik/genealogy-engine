@@ -37,7 +37,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from .db import default_db_path
 from .storage import read_json
-from . import cases, edits, research
+from . import cases, edits, research, surnames
 from .merge import rename_person
 
 
@@ -121,23 +121,23 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "case done": (("case_id", "task_id"), ("outcome",)),
     "case reopen-task": (("case_id", "task_id"), ()),
     "case remove-task": (("case_id", "task_id"), ()),
-    "invites rename": (("id", "name"), ()),
-    "invites revoke": (("id",), ()),
     "surname names": (("line",), ("names", "clear")),
     "surname origin": (("line",), ("text", "sources", "clear")),
+    "surname import fr-insee": (("dep", "nat"), ("lines",)),
+    "surname import cz-mvcr": (("obec", "dnar"), ("lines",)),
     "surname clear-stats": (("line",), ()),
     "surname remove": (("line",), ()),
+    "invites rename": (("id", "name"), ()),
+    "invites revoke": (("id",), ()),
 }
 OPS["event merge"] = OPS["person merge-events"]
 EXCLUSIONS = {
     "invites add": "Issues a one-time key that must not enter a batch report.",
     "invites renew": "Replaces a one-time key that cannot be replayed.",
-    "surname import fr-insee": "Reads large official files outside the workspace; check the printed counts first.",
-    "surname import cz-mvcr": "Reads large official files outside the workspace; check the printed counts first.",
 }
 BOOL_KEYS = {"allow_homonym", "relocate_events", "contrast", "remove", "append", "allow_soft",
              "cascade", "keep_media", "clear", "public", "refresh_slug"}
-PATH_KEYS = ("src",)
+PATH_KEYS = ("src", "dep", "nat", "obec", "dnar")
 OBJECT_KEYS = ("bundle", "entry", "changes", "patch", "recorded", "assignments")
 
 
@@ -146,6 +146,7 @@ def manifest_help():
     for op, (required, optional) in sorted(OPS.items()):
         keys = " ".join(required) + "".join(f" [{key}]" for key in optional)
         lines.append(f"  {op}: {keys}")
+    lines.append("Surname names, sources and lines are lists of strings. Omit lines to import all lineages.")
     lines.append("Record removal requires keep_media=true. Media deletion needs Git and runs separately.")
     lines.extend(f"  {op} excluded: {reason}" for op, reason in EXCLUSIONS.items())
     return "\n".join(lines)
@@ -206,6 +207,15 @@ def check_manifest(root: str, manifest: Any) -> List[Dict[str, Any]]:
                 problems.append(f"step {n} ({op}): {key} must be an integer")
             elif key == "keep_variant" and value is not None and type(value) is not bool:
                 problems.append(f"step {n} ({op}): keep_variant must be a boolean or null")
+            elif op.startswith("surname ") and key == "line" and (not isinstance(value, str) or not value.strip()):
+                problems.append(f"step {n} ({op}): expected a nonempty line")
+            elif op.startswith("surname ") and key in ("names", "sources", "lines"):
+                if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                    problems.append(f"step {n} ({op}): {key} must be a list of strings")
+                elif key == "lines" and not value:
+                    problems.append(f"step {n} ({op}): lines must be a nonempty list of strings")
+            elif op.startswith("surname ") and key != "clear" and not isinstance(value, str):
+                problems.append(f"step {n} ({op}): {key} must be text")
             elif op.startswith("case ") and key not in ("layer", "occurrence", "people", "houses", "patch"):
                 if not isinstance(value, str):
                     problems.append(f"step {n} ({op}): {key} must be text")
@@ -237,11 +247,6 @@ def check_manifest(root: str, manifest: Any) -> List[Dict[str, Any]]:
                 problems.append(f"step {n} ({op}): {key} must be a path to a JSON object, or an object")
         if "persons" in out and (not isinstance(out["persons"], list) or not all(isinstance(p, str) for p in out["persons"])):
             problems.append(f"step {n} ({op}): persons must be a list like [\"I12:searched\"]")
-        for key in ("names", "sources"):
-            if key in out and (not isinstance(out[key], list) or not all(isinstance(v, str) for v in out[key])):
-                problems.append(f"step {n} ({op}): {key} must be a list of strings")
-        if op.startswith("surname ") and (not isinstance(step.get("line"), str) or not step["line"].strip()):
-            problems.append(f"step {n} ({op}): expected a nonempty line")
         resolved.append(out)
     if problems:
         raise ManifestError("Manifest not run:\n  " + "\n  ".join(problems))
@@ -266,6 +271,10 @@ def _deferred_reasoner(enabled: bool) -> Iterator[None]:
 
 
 _WRITERS = {
+    "surname names": surnames.set_names,
+    "surname origin": surnames.set_origin,
+    "surname clear-stats": surnames.clear_stats,
+    "surname remove": surnames.remove_entry,
     "record update": edits.update_record,
     "record remove": edits.remove_record,
     "record verify": edits.set_verified,
@@ -388,20 +397,15 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
                 invites.revoke(root, step["id"])
         return {"id": step["id"]}
 
-    if group == "surname":
-        from . import surnames
-        line = step["line"]
-        if action == "names":
-            return surnames.set_names(root, line, step.get("names") or [], clear=step.get("clear", False),
-                                      db_path=db_path)
-        if action == "origin":
-            return surnames.set_origin(root, line, step.get("text"), step.get("sources") or (),
-                                       clear=step.get("clear", False), db_path=db_path)
-        if action == "clear-stats":
-            return surnames.clear_stats(root, line, db_path=db_path)
-        return surnames.remove_entry(root, line, db_path=db_path)
-
     fields["db_path"] = db_path
+    if op == "surname names":
+        fields.setdefault("names", ())
+    if op == "surname import fr-insee":
+        from ..adapters.fr.insee_noms import provider
+        return surnames.import_stats(root, provider(fields.pop("dep"), fields.pop("nat")), **fields)
+    if op == "surname import cz-mvcr":
+        from ..adapters.cz.mvcr_names import provider
+        return surnames.import_stats(root, provider(fields.pop("obec"), fields.pop("dnar")), **fields)
     if op in _WRITERS:
         return _WRITERS[op](root, **fields)
     if op == "person merge":
