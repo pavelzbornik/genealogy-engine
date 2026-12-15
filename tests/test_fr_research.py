@@ -1,0 +1,215 @@
+"""Offline French research, using fictional families and temporary projections."""
+import json
+import pytest
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from engine.__main__ import main
+
+
+def cli(tmp_path, capsys, *args, error=False):
+    code = main(["--root", str(tmp_path), "fr", *args])
+    out = capsys.readouterr()
+    if error:
+        assert code != 0
+        return out.err
+    assert code == 0, out.err
+    return json.loads(out.out)
+
+
+def test_coverage(tmp_path, capsys):
+    def lookup(name, *args):
+        return cli(tmp_path, capsys, "coverage", name, "--kind", "census", *args)
+    result = lookup("Goncelin")
+    assert result["online"] == [1851, 1896, 1901, 1906]
+    assert 1846 in result["unknown"] and 1911 in result["offline"]
+    assert 1851 in result["prefecture_missing"]
+    assert lookup("Saint-Marcellin", "--from", "1901", "--to", "1901")["online"] == [1901]
+    assert lookup("Goncelin", "--dept", "99")["online"] == []
+    assert lookup("La Cluze-et-Pâquier")["place"] == "Saint-Martin-de-la-Cluze"
+    assert 1641 in lookup("Beaurepaire")["check_original"]
+
+
+def test_sources(tmp_path, capsys):
+    def sources(*args):
+        return cli(tmp_path, capsys, "sources", *args)
+    assert sources("--holder", "municipal", "--place", "Paris", "--from", "1850")
+    assert sources("--dept", "38", "--indexed", "yes", "--holder", "society")
+    assert sources("--kind", "parish", "--place", "Mens")
+    assert not sources("--kind", "census", "--indexed", "yes")
+    assert not sources("--kind", "succession", "--place", "Paris", "--to", "1700")
+
+
+def test_explain(tmp_path, capsys):
+    text = "AD38 BMS ° ZZ x † CM"
+    result = cli(tmp_path, capsys, "explain", text)
+    assert result["original"] == text
+    assert [r["token"] for r in result["terms"]] == ["AD38", "BMS", "°", "x", "†", "CM"]
+    assert any(r["ambiguous"] for r in result["terms"])
+
+
+@pytest.mark.parametrize("kind,options", [
+    ("property", ["--place", "Paris", "--parcel", "F12"]),
+    ("succession", ["--place", "Paris", "--surname", "Vallombre"]),
+    ("emigration", ["--port", "Le Havre", "--surname", "Vallombre", "--destination", "USA"]),
+])
+def test_routes(tmp_path, capsys, kind, options):
+    result = cli(tmp_path, capsys, kind, *options, "--from", "1860")
+    assert result["sources"] and result["steps"] and result["capture"]
+    options[1] = "Valfictif"
+    assert cli(tmp_path, capsys, kind, *options)["gaps"]
+
+
+@pytest.fixture
+def tree(tmp_path):
+    from engine.core.db import connect_db, default_db_path, SCHEMA_SQL
+    con = connect_db(default_db_path(str(tmp_path)))
+    con.executescript(SCHEMA_SQL)
+    con.executemany("INSERT INTO persons(id,given_name,surname,source_file) VALUES (?,?,'Vallombre','test')",
+                    [("a", "Loé"), ("b", "Maël"), ("c", "Maël"), ("d", "Léane")])
+    con.executemany("""INSERT INTO relationships(id,kind,from_person_id,to_person_id,role,source_file)
+                       VALUES (?,'parent_child','a',?,'father','test')""", [(p,p) for p in "bcd"])
+    con.commit()
+    yield con
+    con.close()
+
+
+def test_heirs(tmp_path, capsys, tree):
+    path = tmp_path / "heirs.json"
+    data = {"reference": "Q 12", "property": ["F12"], "heirs": [
+        {"name": name + " Vallombre", "relationship": role, "residence": "Valfictif"}
+        for name, role in [("Leane", "child"), ("Mael", "child"), ("Lise", "child"), ("Leane", "parent")]]}
+    path.write_text(json.dumps(data))
+    result = cli(tmp_path, capsys, "succession", "--place", "Valfictif", "--surname", "Vallombre",
+                 "--person", "a", "--transcription", str(path))
+    assert [r["status"] for r in result["comparison"]] == ["agreement", "ambiguous", "possible_new", "conflict"]
+    assert result["transcription"] == data
+    assert tree.execute("SELECT COUNT(*) FROM persons").fetchone()[0] == 4
+
+
+def death(act="000123", birth="19300507", code="99001", given="MAEL"):
+    return (f"{'VALLOMBRE*'+given+'/':80}1{birth}{code}{'':30}{'FICTIVIE':30}"
+            f"2001050899999{act:9}\n")
+
+
+def test_index(tmp_path, capsys):
+    def index(*args, **kw):
+        return cli(tmp_path, capsys, "insee", *args, **kw)
+    f = tmp_path / "deces-2001.txt"
+    f.write_text(death()+death("000124", "19300000"))
+    assert index("import", str(f))["count"] == 2
+    assert index("import", str(f))["count"] == 2
+    rows = index("search", "Vallombre", "--birth", "1930")
+    assert len(rows) == 2 and rows[0]["country"] == "FICTIVIE"
+    assert {r["act"] for r in rows} == {"000123", "000124"}
+    bad = tmp_path / "bad.txt"
+    bad.write_text(death()+"broken\n")
+    assert "line 2" in index("import", str(bad), "--replace", error=True)
+    assert index("status")["count"] == 2
+    assert "confirm" in index("clear", error=True)
+    assert index("clear", "--confirm")["cleared"] and f.exists()
+    assert not index("status")["exists"]
+
+
+def test_match(tmp_path, capsys, tree):
+    f = tmp_path / "deces-2001.txt"
+    f.write_text(death()+death("000124")+death("000125", code="99111"))
+    cli(tmp_path, capsys, "insee", "import", str(f))
+    tree.execute("INSERT INTO places(id,name,admin_code,source_file) VALUES ('p','Valfictif','99001','t')")
+    for event, kind, person in [("b1", "birth", "b"), ("c1", "birth", "c"), ("c2", "death", "c")]:
+        tree.execute("""INSERT INTO events(id,kind,date_iso,year,place_id,source_file)
+                        VALUES (?,?,'1930-05-07',1930,'p','t')""", (event,kind))
+        tree.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES (?,?,'principal','t')",
+                     (event,person))
+    tree.commit()
+    result = cli(tmp_path, capsys, "insee", "match", "--tree")
+    assert [r["person"] for r in result] == ["b"]
+    assert [r["assessment"] for r in result[0]["candidates"]] == ["strong", "strong", "conflict"]
+    assert result[0]["ambiguous"]
+    assert tree.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 3
+
+
+def test_cache_safety(tmp_path, capsys):
+    work = tmp_path / "work"
+    work.mkdir()
+    other = work / "insee.sqlite"
+    other.write_bytes(b"unrelated file")
+    cli(tmp_path, capsys, "insee", "clear", "--confirm", error=True)
+    assert other.read_bytes() == b"unrelated file"
+
+
+def test_competing_clear(tmp_path, capsys, monkeypatch):
+    from engine.adapters.fr import insee
+    f = tmp_path / "deces-2001.txt"
+    f.write_text(death())
+    cli(tmp_path, capsys, "insee", "import", str(f))
+    ingest = insee.ingest
+
+    def clear_during_build(*args):
+        ingest(*args)
+        (tmp_path / "work" / "insee.sqlite").unlink()
+
+    monkeypatch.setattr(insee, "ingest", clear_during_build)
+    assert "changed" in cli(tmp_path, capsys, "insee", "import", str(f), error=True)
+
+
+def test_matching_names_and_places(tmp_path, capsys, tree):
+    f = tmp_path / "deces-2001.txt"
+    f.write_text(death(given="MAELLE")+death("000124", given="MAEL JEAN"))
+    cli(tmp_path, capsys, "insee", "import", str(f))
+    result = cli(tmp_path, capsys, "insee", "match", "--tree")
+    assert [r["act"] for r in result[0]["candidates"]] == ["000124"]
+
+
+def test_cli(tmp_path, capsys):
+    assert "precedes" in cli(tmp_path, capsys, "sources", "--from", "1910", "--to", "1900", error=True)
+    assert "import" in cli(tmp_path, capsys, "insee", "search", "Vallombre", error=True)
+    assert "owner" in cli(tmp_path, capsys, "property", "--place", "Valfictif", error=True)
+    guide = (Path(__file__).resolve().parents[1] / "engine/skills/archives-fr/SKILL.md").read_text(encoding="utf8")
+    for command in ("coverage", "sources", "explain", "property", "emigration", "succession", "insee match"):
+        assert "fr " + command in guide
+
+
+def test_overlap_and_rebuild(tmp_path, capsys):
+    f = tmp_path / "deces-2001.txt"
+    g = tmp_path / "deces-2001-06.txt"
+    f.write_text(death())
+    g.write_text(death()+death("001234"))
+    (tmp_path / "pracovni").mkdir()
+    result = cli(tmp_path, capsys, "insee", "import", str(f), str(g))
+    assert result["count"] == 2 and len(result["files"]) == 2
+    assert (tmp_path / "pracovni/insee.sqlite").is_file()
+    assert cli(tmp_path, capsys, "insee", "import", str(f), "--replace")["count"] == 1
+
+
+def test_padded_monthly_file(tmp_path, capsys):
+    f = tmp_path / "deces-2026-m11.txt"
+    f.write_text(death().rstrip("\n") + " " * 22 + "\n")
+    result = cli(tmp_path, capsys, "insee", "import", str(f))
+    assert result["files"][0]["registration"] == "2026-11"
+    assert cli(tmp_path, capsys, "insee", "search", "Vallombre")[0]["act"] == "000123"
+    f.write_text(death().rstrip("\n") + "unexpected\n")
+    assert "line 1" in cli(tmp_path, capsys, "insee", "import", str(f), error=True)
+
+
+def test_multiple_births_and_undated_limit(tmp_path, capsys, tree):
+    f = tmp_path / "deces-2001.txt"
+    f.write_text("".join(death(str(n)) for n in range(110)))
+    cli(tmp_path, capsys, "insee", "import", str(f))
+    for event in ("first", "second"):
+        tree.execute("INSERT INTO events(id,kind,year,source_file) VALUES (?,'birth',1930,'t')", (event,))
+        tree.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES (?,'b','principal','t')",
+                     (event,))
+    tree.commit()
+    result = cli(tmp_path, capsys, "insee", "match", "--tree")
+    assert [r["person"] for r in result] == ["b", "c"]
+    assert len(result[0]["candidates"]) == 110
+    assert len(result[1]["candidates"]) == 100 and result[1]["truncated"]
+
+
+def test_national_sources(tmp_path, capsys):
+    for option in ("--place", "--dept"):
+        rows = cli(tmp_path, capsys, "sources", option, "Valfictif" if option == "--place" else "38")
+        assert any(row["holder"] == "national" for row in rows)

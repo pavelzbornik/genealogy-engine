@@ -18,4 +18,4 @@ genealogy-engine = "engine.__main__:main"
 include = ["engine*"]
 
 [tool.setuptools.package-data]
-engine = ["skills/manifest.json", "skills/*/SKILL.md"]
+engine = ["ontology/*.json", "ontology/coverage/*.json", "adapters/*/ontology.json", "adapters/fr/ad38.tsv", "skills/manifest.json", "skills/*/SKILL.md"]

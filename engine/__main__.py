@@ -856,6 +856,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
     # fr (French genealogy adapters)
     p_fr = sub.add_parser("fr", help="French archive adapters (IIIF, tables decennales, CGD indexes, Memoire des hommes, mairies, Geneanet GEDCOM diff)")
     fr_sub = p_fr.add_subparsers(dest="fr_cmd", required=True)
+    from .adapters.fr import research_cli
+    research_cli.register(fr_sub)
     p_fr_td = fr_sub.add_parser("td", help="List Tables decennales & 5-year census windows for a year range")
     p_fr_td.add_argument("year_min", type=int)
     p_fr_td.add_argument("year_max", type=int, nargs="?", default=None)
@@ -2148,6 +2150,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
     if args.cmd == "fr":
         from .adapters import fr as fr_mod
+        if hasattr(args, "research_handler"):
+            return research_cli.run(args, root, db_path)
         if args.fr_cmd == "td":
             hi = args.year_max if args.year_max is not None else args.year_min
             print(json.dumps({
