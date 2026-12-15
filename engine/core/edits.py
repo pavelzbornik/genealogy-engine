@@ -963,8 +963,10 @@ def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_sof
                 date = _normalize_date_field(value)
                 if date.get("precision") == "unknown" or date.get("year") is None:
                     raise ValueError("Unrecognized date; send null to clear the date")
-                datetime.date(date["year"], date["month"] if date.get("month") is not None else 1,
-                              date["day"] if date.get("day") is not None else 1)
+                parts = [date.get(k) for k in ("year", "month", "day")]
+                if any(type(n) is not int or not 1 <= n <= 9999 for n in parts if n is not None):
+                    raise ValueError("Invalid event date components")
+                datetime.date(*(n if n is not None else 1 for n in parts))
                 ev[key] = date
             elif not isinstance(value, str) or (key not in ("detail", "conflict_note") and not value.strip()):
                 raise ValueError(f"{key} must be non-empty text")
@@ -983,8 +985,9 @@ def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_sof
             for role, bounds in kind.get("role_cardinality", {}).items():
                 if roles.count(role) > bounds[1]:
                     raise ValueError("Too many participants for role " + role)
-            if ev.get("cadastral") is not None and "cadastral" not in kind.get("structured_fields", []):
-                raise ValueError("The proposed event kind cannot hold cadastral data")
+            for field in ("cadastral", "estate"):
+                if ev.get(field) is not None and field not in kind.get("structured_fields", []):
+                    raise ValueError(f"The proposed event kind cannot hold {field} data")
         if changes.keys() & {"place_id", "address_id", "address_unresolved", "kind"}:
             place, address = ev.get("place_id"), ev.get("address_id")
             if not place and kind.get("requires_place"):
@@ -1889,6 +1892,8 @@ def _exception_index(stored):
         eid = entry.get("id") if isinstance(entry, dict) else None
         if not isinstance(eid, str) or not eid or eid in index or (isinstance(stored, dict) and key != eid):
             raise ValueError(f"Missing, mismatched or ambiguous exception ID: {eid}")
+        if not isinstance(entry.get("rule_id"), str) or not entry["rule_id"].strip():
+            raise ValueError(f"Invalid rule ID for exception {eid}")
         index[eid] = key
     return index
 

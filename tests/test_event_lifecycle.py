@@ -14,6 +14,7 @@ from engine.core.storage import read_json, write_json_atomic
 def test_event_patch_preserves_participants(tmp_path, capsys):
     root, _ = _seed(tmp_path)
     upsert_registry(root, "addresses", "addr_one", {"place_id": "pl_x"})
+    upsert_registry(root, "places", "pl_y", {"name": "Barton"})
     cmd = ["--root", root, "event", "update", "ev_rec_1"]
     old = _event(root, "ev_rec_1")
     before = _files(root)
@@ -27,6 +28,8 @@ def test_event_patch_preserves_participants(tmp_path, capsys):
         assert main(cmd + [json.dumps(dict(patch, **bad))]) == 2
     assert _files(root) == before
     assert main(cmd + [json.dumps(patch)]) == 0
+    before = _files(root)
+    assert main(cmd + ['{"place_id":"pl_y"}']) == 2 and _files(root) == before
     assert _event(root, "ev_rec_1") == dict(old, **patch)
     assert main(cmd + ['{"address_id":null,"occupation":null,"date":"1772-03-01"}']) == 0
     ev = _event(root, "ev_rec_1")
@@ -64,3 +67,26 @@ def test_event_merge_alias(tmp_path):
     assert main(cmd + ["--dry-run"]) == 0 and _files(root) == before
     assert main(cmd) == 0
     assert _event(root, "ev_b") is None and len(_event(root, "ev_a")["evidence"]) == 2
+
+
+def test_event_rejects_incompatible_metadata(tmp_path):
+    root, _ = _seed(tmp_path)
+    cmd = ["--root", root, "event", "update", "ev_rec_1"]
+    path = next(p for p in Path(root, "data/events").glob("*/*.json") if "ev_rec_1" in read_json(p))
+    events = read_json(path)
+    for field in ("cadastral", "estate"):
+        events["ev_rec_1"] = dict(events["ev_rec_1"], kind="property", **{field: {}})
+        write_json_atomic(str(path), events)
+        before = _files(root)
+        assert main(cmd + ['{"kind":"birth"}']) == 2
+        assert _files(root) == before
+        del events["ev_rec_1"][field]
+
+
+def test_person_event_invalid_date_components(tmp_path):
+    root, _ = _seed(tmp_path)
+    before = _files(root)
+    cmd = ["--root", root, "person", "correct-event", "P1", "ev_rec_1"]
+    for month in ("3", True, 10**30):
+        assert main(cmd + [json.dumps({"date": {"year": 1772, "month": month}})]) == 2
+        assert _files(root) == before

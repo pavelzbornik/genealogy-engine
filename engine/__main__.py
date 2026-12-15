@@ -63,6 +63,15 @@ def _json_arg(value: str):
         raise ValueError(f"{value} is not valid JSON ({exc})") from exc
 
 
+class _RecordCommandParser(argparse.ArgumentParser):
+    def parse_known_args(self, args=None, namespace=None):
+        # With an optional source, argparse consumes the scan as the ID if an option splits the pair.
+        if (self.prog.endswith(" record media") and args and len(args) >= 3
+                and not args[0].startswith("-") and args[1] in ("--contrast", "--kontrast")):
+            args = [args[1], args[0], *args[2:]]
+        return super().parse_known_args(args, namespace)
+
+
 def _main(argv: Optional[List[str]] = None) -> int:
     _configure_stdio()
     parser = argparse.ArgumentParser(prog="python -m engine", description="genealogy-engine CLI")
@@ -131,7 +140,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     # record apply
     p_rec = sub.add_parser("record", help="Record operations")
-    rec_sub = p_rec.add_subparsers(dest="rec_cmd", required=True)
+    rec_sub = p_rec.add_subparsers(dest="rec_cmd", required=True, parser_class=_RecordCommandParser)
     p_apply = rec_sub.add_parser(
         "apply",
         help="Validate and atomically apply a record bundle JSON",

@@ -243,3 +243,25 @@ def test_exception_removal_rechecks_soft_rule(tmp_path):
     with sqlite3.connect(default_db_path(root)) as con:
         assert con.execute("SELECT exception_id FROM reasoner_findings WHERE rule_id='baptism_before_birth'"
                            ).fetchall() == [(None,)]
+
+
+def test_media_save_keeps_contrast_argument_order(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    root, _ = _seed(tmp_path)
+    save = Mock(return_value={})
+    monkeypatch.setattr("engine.adapters.common.crop.save_record_media", save)
+    for args in (["scan.jpg", "--contrast", "rec_1"], ["scan.jpg", "rec_1", "--contrast"],
+                 ["--kontrast", "scan.jpg", "rec_1"]):
+        assert main(["--root", root, "record", "media", *args]) == 0
+        save.assert_called_once_with(root, "scan.jpg", "rec_1", crop=None, contrast=True)
+        save.reset_mock()
+
+
+def test_exception_refuses_malformed_rule(tmp_path, capsys):
+    root, _ = _seed(tmp_path)
+    for entry in ({"id": "exc"}, {"id": "exc", "rule_id": 42}):
+        write_json_atomic(CanonicalStore(root).exceptions_path(), [entry])
+        before = _files(root)
+        assert main(["--root", root, "exception", "remove", "exc", "--reason", "wrong"]) == 2
+        assert "Invalid rule" in capsys.readouterr().err and _files(root) == before
