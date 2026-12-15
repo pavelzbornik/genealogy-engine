@@ -1526,6 +1526,46 @@ def _check_citation(store, citation):
     return rid
 
 
+def _edit_citation(store, rel, action, entry):
+    rid = entry.get("record_id")
+    if not isinstance(rid, str) or not rid.strip():
+        raise ValueError("record_id is required")
+    replace = entry.get("replace", False)
+    if not isinstance(replace, bool):
+        raise ValueError("replace must be true or false")
+    remove = action == "remove-evidence"
+    allowed = {"record_id"} if remove else {"record_id", "replace", "confidence", "note"}
+    if set(entry) - allowed:
+        raise ValueError("Unknown evidence fields")
+    evidence = list(rel.get("evidence") or [])
+    matches = [i for i, e in enumerate(evidence) if e.get("record_id") == rid]
+    if len(matches) > 1:
+        raise ValueError(f"Ambiguous citation: {rid}")
+    if (remove or replace) and not matches:
+        raise ValueError(f"Relationship does not cite {rid}")
+    if remove:
+        if len(evidence) == 1:
+            raise ValueError(f"Cannot remove the last source {rid}; use relationship remove")
+        evidence.pop(matches[0])
+    else:
+        if matches and not replace:
+            raise ValueError(f"Relationship already cites {rid}; use replace to correct it")
+        old = evidence[matches[0]] if replace else {}
+        citation = {k: old[k] for k in ("record_id", "confidence", "note") if k in old}
+        citation.update({k: v for k, v in entry.items() if k != "replace"})
+        if citation.get("note") is None:
+            citation.pop("note", None)
+        _check_citation(store, citation)
+        if replace:
+            evidence[matches[0]] = dict(old, **citation)
+            if "note" not in citation:
+                evidence[matches[0]].pop("note", None)
+        else:
+            evidence.append(citation)
+    rel["evidence"] = evidence
+    return remove or replace
+
+
 def edit_relationship(root, action, rel_id, entry, reason=None, dry_run=False, db_path=None,
                       allow_soft=False, defer_reasoner=False):
     if not isinstance(entry, dict) or not entry:
@@ -1547,25 +1587,29 @@ def edit_relationship(root, action, rel_id, entry, reason=None, dry_run=False, d
         else:
             path, rows, old = _graph_entry(store, "relationship", rel_id)
         rel = old.copy()
-        if action not in ("add", "update"):
+        if action in ("add-evidence", "remove-evidence"):
+            logged = _edit_citation(store, rel, action, entry)
+        elif action in ("add", "update"):
+            logged = action == "update"
+            if set(entry) - fields:
+                raise ValueError("Unknown relationship fields: " + ", ".join(sorted(set(entry) - fields)))
+            for key, value in entry.items():
+                if value is None and key in ("notes", "proof"):
+                    rel.pop(key, None)
+                else:
+                    rel[key] = value
+            rel.setdefault("status", "accepted")
+            role = validate_relationship_fields(rel)
+            _check_link(store, rel_id, rel, role)
+            if action == "add":
+                evidence = rel.get("evidence")
+                if not isinstance(evidence, list) or not evidence:
+                    raise ValueError("Provide at least one evidence citation")
+                if len({_check_citation(store, e) for e in evidence}) != len(evidence):
+                    raise ValueError("Duplicate evidence record_id")
+        else:
             raise ValueError("Unknown relationship action")
-        if set(entry) - fields:
-            raise ValueError("Unknown relationship fields: " + ", ".join(sorted(set(entry) - fields)))
-        for key, value in entry.items():
-            if value is None and key in ("notes", "proof"):
-                rel.pop(key, None)
-            else:
-                rel[key] = value
-        rel.setdefault("status", "accepted")
-        role = validate_relationship_fields(rel)
-        _check_link(store, rel_id, rel, role)
-        if action == "add":
-            evidence = rel.get("evidence")
-            if not isinstance(evidence, list) or not evidence:
-                raise ValueError("Provide at least one evidence citation")
-            if len({_check_citation(store, e) for e in evidence}) != len(evidence):
-                raise ValueError("Duplicate evidence record_id")
-        elif not (reason or "").strip():
+        if logged and not (reason or "").strip():
             raise ValueError("--reason is required")
         changed = sorted(k for k in old.keys() | rel.keys() if old.get(k) != rel.get(k))
         updated = dict(rows, **{rel_id: rel})
@@ -1573,13 +1617,20 @@ def edit_relationship(root, action, rel_id, entry, reason=None, dry_run=False, d
             check_changes(root, {path: updated}, db_path=db_path, allow_soft=allow_soft)
         people = {rel["from_person_id"], rel["to_person_id"]}
         records = [e["record_id"] for e in rel.get("evidence") or [] if e.get("record_id")]
-        result = _relationship_result(store, path, rel_id, people, records, action != "add")
+        if action.endswith("-evidence"):
+            records = [entry["record_id"]]
+        result = _relationship_result(store, path, rel_id, people, records, logged)
         result.update(action=action, changed=changed)
         if dry_run or not changed:
             return dict(result, dry_run=dry_run)
         write_json_atomic(path, updated)
-        if action != "add":
-            text = f"Relationship {rel_id} {action} ({', '.join(changed)}). {reason}"
+        if logged:
+            detail = ", ".join(changed)
+            if action.endswith("-evidence"):
+                detail = entry["record_id"]
+                if action == "add-evidence":
+                    action = "replace-evidence"
+            text = f"Relationship {rel_id} {action} ({detail}). {reason}"
             try:
                 result["log_id"] = _relationship_log(store, people, records, text)
             except BaseException:
@@ -1612,7 +1663,7 @@ def _evidence_text(evidence):
 
 
 def retarget_relationship(root, rel_id, from_person=None, to_person=None, reason=None, evidence=None, db_path=None,
-                          allow_soft=False, defer_reasoner=False):
+                          allow_soft=False, defer_reasoner=False, dry_run=False):
     """Point a relationship at another person: `from_person` is the parent (or first partner), `to_person` the
     child (or second partner). Kind, role and id stay. `evidence` ({record_id, confidence, note}) replaces the
     old citations, which supported the old claim. The change goes to the research log."""
@@ -1637,32 +1688,22 @@ def retarget_relationship(root, rel_id, from_person=None, to_person=None, reason
         path, rels, rel = _graph_entry(store, "relationship", rel_id)
         old = {"from_person_id": rel.get("from_person_id"), "to_person_id": rel.get("to_person_id")}
         new = {"from_person_id": from_person or old["from_person_id"], "to_person_id": to_person or old["to_person_id"]}
-        for pid in {from_person, to_person} - {None}:
-            if pid not in read_json(store.person_shard_path(pid), {}):
-                raise ValueError("Unknown person: " + pid)
         if new == old:
             raise ValueError(f"Relationship {rel_id} already links {old['from_person_id']} and {old['to_person_id']}")
-        if new["from_person_id"] == new["to_person_id"]:
-            raise ValueError(f"Relationship {rel_id} cannot link {new['from_person_id']} to itself")
-        pair = {new["from_person_id"], new["to_person_id"]}
-        for other_path in glob.glob(os.path.join(store.data_dir, "relationships", "*.json")):
-            for other_id, other in read_json(other_path, {}).items():
-                if (other_id != rel_id and other.get("kind") == rel.get("kind")
-                        and {other.get("from_person_id"), other.get("to_person_id")} == pair):
-                    raise ValueError(f"Relationship {other_id} already links {' and '.join(sorted(pair))}; "
-                                     "remove one of them with `relationship remove`")
-        if citation and not any(
-                citation["record_id"] in read_json(p, {})
-                for p in glob.glob(os.path.join(store.data_dir, "records", "*.json"))):
-            raise ValueError("Unknown record: " + citation["record_id"])
+        _check_link(store, rel_id, dict(rel, **new), validate_relationship_fields(rel))
+        if citation:
+            _check_citation(store, citation)
         old_evidence = rel.get("evidence") or []
         rel.update(new)
         if citation:
             rel["evidence"] = [citation]
         if not defer_reasoner:
             check_changes(root, {path: rels}, db_path=db_path, allow_soft=allow_soft)
-        write_json_atomic(path, rels)
         people = set(old.values()) | set(new.values())
+        if dry_run:
+            records = {e["record_id"] for e in old_evidence + rel.get("evidence", []) if e.get("record_id")}
+            return dict(_relationship_result(store, path, rel_id, people, sorted(records)), dry_run=True)
+        write_json_atomic(path, rels)
         reopened = _reopen_accepted(root, store, people, db_path)
         moved = "; ".join(f"{k.split('_')[0]} {old[k]} -> {new[k]}" for k in old if old[k] != new[k])
         text = (f"Retargeted relationship {rel_id} ({rel.get('kind')}, {rel.get('role')}): {moved}. {reason} "
@@ -1679,7 +1720,7 @@ def retarget_relationship(root, rel_id, from_person=None, to_person=None, reason
                      "log_id": log_id, "warnings": warnings}, **_sync_result(root, db_path, reasoner=not defer_reasoner))
 
 
-def remove_relationship(root, rel_id, reason, db_path=None, allow_soft=False, defer_reasoner=False):
+def remove_relationship(root, rel_id, reason, db_path=None, allow_soft=False, defer_reasoner=False, dry_run=False):
     """Delete a relationship that should not exist; both people stay. `reason` goes to the research log with the
     relationship as it was, so it can be restored by hand."""
     reason = (reason or "").strip()
@@ -1688,15 +1729,24 @@ def remove_relationship(root, rel_id, reason, db_path=None, allow_soft=False, de
     store = CanonicalStore(root)
     with workspace_lock(root):
         path, rels, rel = _graph_entry(store, "relationship", rel_id)
+        from .place_merge import _load, _locations
+
         del rels[rel_id]
+        files = _load(store)
+        files[path] = rels
+        blockers = _locations(store.root, files, rel_id)
+        if blockers:
+            raise ValueError(f"Relationship {rel_id} is still referenced: " + ", ".join(blockers))
         if not defer_reasoner:
             check_changes(root, {path: rels}, db_path=db_path, allow_soft=allow_soft)
-        _write_changes(store, {path: rels})
         people = {rel.get("from_person_id"), rel.get("to_person_id")} - {None}
+        record_ids = [e["record_id"] for e in rel.get("evidence") or [] if isinstance(e, dict) and e.get("record_id")]
+        if dry_run:
+            return dict(_relationship_result(store, path, rel_id, people, record_ids), dry_run=True)
+        _write_changes(store, {path: rels})
         reopened = _reopen_accepted(root, store, people, db_path)
         text = (f"Removed relationship {rel_id}: {json.dumps(rel, ensure_ascii=False, sort_keys=True)}. {reason}"
                 + (f" Reopened accepted conflict(s): {', '.join(reopened)}." if reopened else ""))
-        record_ids = [e["record_id"] for e in rel.get("evidence") or [] if isinstance(e, dict) and e.get("record_id")]
         log_id = _relationship_log(store, people, record_ids, text)
         return dict({"id": rel_id, "removed": rel, "reopened": reopened, "log_id": log_id},
                     **_sync_result(root, db_path, reasoner=not defer_reasoner))
