@@ -186,19 +186,20 @@ class Ontology:
         }
 
 
-_GIVEN_NAME_SEX: Optional[Dict[str, Dict[str, str]]] = None
+_GIVEN_NAME_SEX: Optional[Dict[str, Dict[str, Optional[str]]]] = None
 
 
-def given_name_sex_by_language() -> Dict[str, Dict[str, str]]:
-    """Folded given name -> 'M' or 'F' per coverage language, from each file's `given_name_sex`."""
+def given_name_sex_by_language() -> Dict[str, Dict[str, Optional[str]]]:
+    """Folded given name -> 'M', 'F' or None (either) per coverage language, from `given_name_sex`."""
     global _GIVEN_NAME_SEX
     if _GIVEN_NAME_SEX is None:
-        result: Dict[str, Dict[str, str]] = {}
+        result: Dict[str, Dict[str, Optional[str]]] = {}
         for lang in COVERAGE_LANGUAGES:
             with open(os.path.join(COVERAGE_DIR, f"{lang}.json"), encoding="utf-8") as f:
                 data = json.load(f).get("given_name_sex") or {}
-            names = {n: "M" for n in data.get("male") or []}
+            names: Dict[str, Optional[str]] = {n: "M" for n in data.get("male") or []}
             names.update({n: "F" for n in data.get("female") or []})
+            names.update({n: None for n in data.get("either") or []})
             result[lang] = names
         _GIVEN_NAME_SEX = result
     return _GIVEN_NAME_SEX

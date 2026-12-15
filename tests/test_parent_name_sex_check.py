@@ -129,3 +129,16 @@ def test_adapter_language_judges_names_the_locale_does_not_list(tmp_path: Path):
     ws = _setup_family(tmp_path, father_name="Gertrud", mother_name="Marie", subdir="cs_de")
     hits = [f for f in run_reasoner(ws)["soft"] if f["rule_id"] == "parent_name_sex_mismatch"]
     assert [f["entity_ids"][0] for f in hits] == ["p_father"]
+
+
+def test_french_unisex_names_get_no_guess(tmp_path: Path):
+    # Camille and Dominique are given to men and women in French.
+    for i, name in enumerate(("Camille", "Dominique")):
+        for parent in ("father", "mother"):
+            names = {"father_name": "Pierre", "mother_name": "Marie", f"{parent}_name": name}
+            ws = _setup_family(tmp_path, subdir=f"fr_{i}_{parent}", locale="fr", adapters=["fr"], **names)
+            assert _name_sex_hits(run_reasoner(ws)) == [], (name, parent)
+    # A Czech tree doesn't use the French list, and the Czech suffix rule ("-le" reads as female)
+    # must not judge a name French lists as either.
+    ws = _setup_family(tmp_path, father_name="Camille", mother_name="Marie", subdir="cs_camille", adapters=["cz"])
+    assert _name_sex_hits(run_reasoner(ws)) == []
