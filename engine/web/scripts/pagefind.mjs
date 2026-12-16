@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import path from 'node:path';
-import { spellingKey } from '../src/lib/searchLetters.js';
+import { searchWords, spellingKey } from '../src/lib/searchLetters.js';
 
 export const pagefindBinName = () => (process.platform === 'win32' ? 'pagefind.cmd' : 'pagefind');
 
@@ -46,6 +46,8 @@ export function indexSearch({ webDir, repoRoot, outDir, spawn = spawnSync, log =
 // from scripts, ignored markup, workspace files or a previous build.
 function addSearchSpellings(bundle) {
   const aliases = new Map();
+  const pages = [];
+  const initials = new Map();
   const fragments = path.join(bundle, 'fragment');
   for (const file of fs.readdirSync(fragments)) {
     if (!file.endsWith('.pf_fragment')) continue;
@@ -53,6 +55,15 @@ function addSearchSpellings(bundle) {
     // Pagefind 1.6 stores one signed JSON document per unbundled fragment.
     if (!raw.startsWith('pagefind_dcd{')) throw new Error('Unexpected Pagefind fragment format');
     const { content } = JSON.parse(raw.slice('pagefind_dcd'.length));
+    const page = pages.length;
+    pages.push(path.basename(file, '.pf_fragment'));
+    for (const word of searchWords(content, true)) {
+      const initial = word.codePointAt(0);
+      if (!initials.has(initial)) initials.set(initial, new Map());
+      const words = initials.get(initial);
+      if (!words.has(word)) words.set(word, []);
+      words.get(word).push(page);
+    }
     for (const [word] of content.matchAll(/[\p{L}\p{M}]+/gu)) {
       if (!/[łøß]/iu.test(word)) continue;
       const key = spellingKey(word);
@@ -60,6 +71,13 @@ function addSearchSpellings(bundle) {
       aliases.get(key).add(word.toLowerCase());
     }
   }
+  // Check prefixes without fetching every result page. Load just the initials
+  // used in the query, with numeric references into Pagefind's fragment IDs.
+  for (const [initial, words] of initials) {
+    fs.writeFileSync(path.join(bundle, `words-${initial}.js`), `export default ${JSON.stringify([...words])};\n`);
+  }
+  fs.writeFileSync(path.join(bundle, 'pages.js'),
+    `export const pages = ${JSON.stringify(pages)};\nexport const initials = new Set(${JSON.stringify([...initials.keys()])});\n`);
   const data = [...aliases].map(([key, words]) => [key, [...words].sort()]).sort();
   fs.writeFileSync(path.join(bundle, 'spellings.js'), `export const spellings = new Map(${JSON.stringify(data)});\n`);
   fs.copyFileSync(new URL('../src/lib/searchLetters.js', import.meta.url), path.join(bundle, 'searchLetters.js'));

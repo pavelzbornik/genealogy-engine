@@ -126,6 +126,11 @@ test('visitor research across SSR, static pages and Pagefind before and after wi
     const spellings = fs.readFileSync(path.join(out, 'pagefind', 'spellings.js'), 'utf8');
     assert.equal(spellings.includes('großheim'), published);
     assert.doesNotMatch(spellings, /veiled/i);
+    const wordFiles = fs.readdirSync(path.join(out, 'pagefind')).filter(file => file.startsWith('words-'));
+    const words = wordFiles.map(file => fs.readFileSync(path.join(out, 'pagefind', file), 'utf8')).join('');
+    assert.doesNotMatch(words, /veiled/i);
+    assert.equal(words.includes('"brookford"'), published);
+    assert.equal(words.includes('"søren"'), published);
     await checkIndex(browser, out, published);
   }
 });
@@ -143,7 +148,7 @@ async function searchPage(browser, out) {
   return page;
 }
 
-test('Pagefind keeps ordinary prefix matches alongside native spellings', async (t) => {
+test('Pagefind requires every prefix and preserves native and ordinary spellings', async (t) => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'search-prefix-'));
   const browser = await chromium.launch();
   t.after(async () => {
@@ -151,27 +156,40 @@ test('Pagefind keeps ordinary prefix matches alongside native spellings', async 
     fs.rmSync(out, { recursive: true, force: true });
   });
   fs.mkdirSync(path.join(out, 'search'));
-  for (const [file, text] of [['search/index.html', 'Search'], ['native.html', 'Søren'], ['ordinary.html', 'Sorenson']]) {
+  for (const [file, text] of [
+    ['search/index.html', 'Search'], ['native.html', 'Søren Weiß'], ['ordinary.html', 'Sorenson'],
+    ['short.html', 'We walk so far'], ['long.html', 'Walking farther'], ['names.html', 'Jean-Pierre O’Neill Côte-d’Or'],
+  ]) {
     fs.writeFileSync(path.join(out, file), `<html lang="en"><body>${text}</body></html>`);
   }
   indexSearch({ webDir: process.cwd(), repoRoot: path.resolve('../..'), outDir: out });
   const page = await searchPage(browser, out);
-  for (const term of ['Soren', 'Søren']) {
-    const urls = await page.evaluate(async query => {
+  for (const [term, expected] of [
+    ['Soren', ['/native.html', '/ordinary.html']], ['Søren', ['/native.html', '/ordinary.html']],
+    ['Weiss', ['/native.html']], ['Weiß', ['/native.html']], ['Weissbach', []],
+    ['Soren Weiss', ['/native.html']], ['Soren nonexistent', []],
+    ['JeanPierre', ['/names.html']], ['Pierre', ['/names.html']], ['ONeill', ['/names.html']],
+    ['Côte-d’Or', ['/names.html']], ['walking', ['/long.html']], ['walk', ['/long.html', '/short.html']],
+  ]) {
+    const { urls, count } = await page.evaluate(async query => {
       const index = await import('/pagefind/pagefind.js');
-      const { results } = await index.search(query);
-      return Promise.all(results.map(async hit => (await hit.data()).url));
+      const { results, unfilteredResultCount } = await index.search(query);
+      return { urls: await Promise.all(results.map(async hit => (await hit.data()).url)), count: unfilteredResultCount };
     }, term);
-    assert.deepEqual(urls.sort(), ['/native.html', '/ordinary.html'], term);
+    assert.deepEqual(urls.sort(), expected, term);
+    assert.equal(count, expected.length, term);
   }
 });
 
 async function checkIndex(browser, out, published) {
   const page = await searchPage(browser, out);
+  await page.locator('.pagefind-ui__search-input').fill('Lukasz Soren Grossheim');
   if (published) {
-    await page.locator('.pagefind-ui__search-input').fill('Lukasz Soren Grossheim');
     const first = page.locator('.pagefind-ui__result').first();
     assert.match(await first.innerText(), /Łukasz, Søren and Großheim/);
+  } else {
+    await page.getByText(/no results for/i).first().waitFor({ timeout: 8000 });
+    assert.equal(await page.locator('.pagefind-ui__result').count(), 0);
   }
   const publicWords = [...publishedTerms, 'Luka', 'Gros'];
   for (const term of ['Vale', ...publicWords, ...privateTerms]) {
@@ -182,12 +200,7 @@ async function checkIndex(browser, out, published) {
     }, term);
     const urls = hits.map(hit => hit.url);
     const expected = term === 'Vale' || (published && publicWords.includes(term));
-    // Pagefind can fall back to "so" for Soren even after the name is withdrawn.
-    if (!published && /s[øo]ren/i.test(term)) {
-      assert.doesNotMatch(JSON.stringify(hits), /S[øo]ren|Łukasz|Großheim|Brookford/i);
-    } else {
-      assert.equal(hits.length > 0, expected, term + ': ' + urls);
-    }
+    assert.equal(hits.length > 0, expected, term + ': ' + urls);
     assert.equal(new Set(urls).size, urls.length);
     if (published && publicWords.includes(term)) {
       assert.ok(urls.includes('/research/'), term + ': ' + urls);
