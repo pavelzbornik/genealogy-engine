@@ -109,8 +109,6 @@ def set_origin(root, line, text=None, sources=(), *, meaning=None, category=None
     if not clear:
         if status and status not in ("reviewed", "possible"):
             raise ValueError("Expected reviewed or possible")
-        if (status or category) and not (meaning or "").strip():
-            raise ValueError("Give a meaning with --meaning")
         if not text:
             raise ValueError("Give the origin with --text, or --clear")
         if not sources:
@@ -120,11 +118,16 @@ def set_origin(root, line, text=None, sources=(), *, meaning=None, category=None
         if clear:
             entry.pop("origin", None)
         else:
+            previous = entry.get("origin", {})
+            heading = (previous.get("meaning", "") if meaning is None else meaning).strip()
+            if not heading and (status or category):
+                raise ValueError("Give a meaning with --meaning")
             entry["origin"] = {"text": text, "sources": sources}
-            if (meaning or "").strip():
-                entry["origin"].update(meaning=meaning.strip(), category=(category or "").strip(),
-                                       status=status or "possible")
-        if entry.get("book", {}).pop("review_needed", None):
+            if heading:
+                kind = previous.get("category", "") if category is None else category
+                prior = previous.get("status") if heading == previous.get("meaning") else None
+                entry["origin"].update(meaning=heading, category=kind.strip(), status=status or prior or "possible")
+        if (clear or status or not entry["origin"].get("meaning")) and entry.get("book", {}).pop("review_needed", None):
             return ["origin", "book"]
         return ["origin"]
     return _edit(root, [line], edit, dry_run=dry_run, db_path=db_path)

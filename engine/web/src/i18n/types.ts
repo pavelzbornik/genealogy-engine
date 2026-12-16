@@ -290,6 +290,7 @@ export interface Dictionary {
     surnamePossible: string;
     surnameMention: string;
     surnameUnverified: string;
+    surnameDifference: string;
     surnameChanged: string;
     surnameOnly: string;
     surnameMissing: string;

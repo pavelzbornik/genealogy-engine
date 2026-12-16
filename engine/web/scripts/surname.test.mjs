@@ -164,3 +164,23 @@ test('index-only references do not assert that the text mentions the name', () =
   const book = { source: 'Book', matches: [{ name: 'Lipovický', page: 12, status: 'index_only', excerpts: [] }] };
   assert.equal(surnameView({ book }, { name: 'Lipovický' }, null, 'en').book.state, 'index');
 });
+
+test('two readings prompt comparison without treating a transcription as an authored heading', () => {
+  const match = { name: 'Lipovický', page: 136, gloss: 'Lipovice', status: 'gloss_candidate',
+    excerpts: ['Lipovicky (Lipovice)', 'Lipovický (od Lipovic)'] };
+  const entry = { book: { source: 'Book', matches: [match] } };
+  const v = surnameView(entry, { name: 'Lipovický' }, null, 'en');
+  assert.equal(v.book.differentReadings, true);
+  assert.equal(v.origin, null);
+});
+
+test('evidence never downgrades an existing explanation', () => {
+  const match = { name: 'Lipovický', status: 'gloss_candidate', gloss: 'Lipovice', page: 136, excerpts: [] };
+  const book = { source: 'Book', matches: [match] };
+  const view = (origin, data = book) => surnameView({ origin, book: data }, { name: 'Lipovický' }, null, 'en');
+  assert.equal(view(entry.origin).possible, false);
+  assert.equal(view(undefined).possible, true);
+  assert.equal(view({ ...entry.origin, meaning: 'Spring', status: 'possible' }).possible, true);
+  assert.equal(view(entry.origin, { ...book, unavailable: true, matches: [] }).showUnavailable, false);
+  assert.equal(view(undefined, { ...book, unavailable: true, matches: [] }).showUnavailable, true);
+});

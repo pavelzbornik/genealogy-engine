@@ -223,8 +223,6 @@ def card_matches(db: Path, names: list[str]) -> list[dict]:
                         quote, _, _ = ranked_passage(name, text.splitlines(), short=True)
                         if quote:
                             quotes.setdefault(fold(quote), quote)
-                    if not quotes:
-                        quotes[key] = row["excerpt"][:180]
                 matches.append({"name": name, "page": page, "status": row["status"],
                                 "excerpts": list(quotes.values()), "gloss": row["gloss"]})
     return matches

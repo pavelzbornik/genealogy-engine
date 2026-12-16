@@ -527,3 +527,23 @@ def test_book_excerpts_keep_context_and_skip_truncated_copy(tmp_path):
     rows = kotik.card_matches(path, ["Třešnovský", "Lísteček"])
     assert rows[0]["excerpts"] == ["Třešnovský (Třešnov)"]
     assert rows[1]["excerpts"] == ["Lísek, Lísteček"]
+
+
+def test_preserve_editorial_fields_on_wording_edit(tmp_path):
+    root = _workspace(tmp_path)
+    sn.set_origin(root, "brunet", "A.", ["Source"], meaning="Brown", category="Colour", status="reviewed")
+    sn.set_origin(root, "brunet", "B.", ["Source"])
+    assert sn.show(root, "brunet")["origin"] == {
+        "meaning": "Brown", "category": "Colour", "status": "reviewed", "text": "B.", "sources": ["Source"]}
+    sn.set_origin(root, "brunet", "B.", ["Source"], category="Description")
+    assert sn.show(root, "brunet")["origin"]["status"] == "reviewed"
+
+
+def test_unreadable_copy_is_not_used_as_excerpt(tmp_path):
+    from engine.adapters.cz import kotik
+    path = tmp_path / "book.sqlite"
+    pages = [[] for _ in range(299)]
+    pages[139] = ["Třešnovský (unreadable; other words"]
+    pages[189] = ["Třešnovský 135."]
+    kotik.build(path, pages, {})
+    assert kotik.card_matches(path, ["Třešnovský"])[0]["excerpts"] == []

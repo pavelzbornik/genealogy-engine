@@ -46,13 +46,16 @@ function bookView(book?: { source: string; matches: BookMatch[]; unavailable?: b
   const state = book.unavailable ? 'unavailable' : !matches.length ? 'missing'
     : matches.every(m => m.status === 'index_only') ? 'index'
     : matches.some(m => m.status === 'gloss_candidate') ? 'possible' : 'mention';
-  return { matches, state, source: book.source, reviewNeeded: !!book.review_needed };
+  const differentReadings = matches.some(m => m.excerpts.length > 1);
+  return { matches, state, source: book.source, reviewNeeded: !!book.review_needed, differentReadings };
 }
 
 export interface SurnameView {
   displayName: string;
   origin: { html: string; sources: string[]; meaning: string; category: string; reviewed: boolean } | null;
   book: ReturnType<typeof bookView>;
+  possible: boolean;
+  showUnavailable: boolean;
   stats: SurnameStatsView | null;
 }
 
@@ -161,7 +164,9 @@ export function surnameView(
   const forms = line.forms ?? [];
   const displayName =
     locale === 'cs' ? forms[0] ?? (entry.names?.[0] ? titleCase(String(entry.names[0])) : line.name) : line.name;
-  return { displayName, origin, book, stats };
+  const possible = origin ? !!origin.meaning && !origin.reviewed : book?.state === 'possible';
+  const showUnavailable = !origin && book?.state === 'unavailable';
+  return { displayName, origin, book, stats, possible, showUnavailable };
 }
 
 /** One path per outline in the geometry file, filled by class; title only where there is a count. */
