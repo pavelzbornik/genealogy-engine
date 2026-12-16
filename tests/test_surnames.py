@@ -457,3 +457,93 @@ def test_failed_surname_rehearsal_preserves_entry(tmp_path, bad, error):
     result = run_manifest(root, [{"op": "surname names", "line": "fontanel", "names": ["New"]}, bad])
     assert not result["ok"] and error in result["steps"][1]["error"]
     assert Path(root, sn.FILE).read_bytes() == before
+
+
+def _book(path, gloss="u vody"):
+    from engine.adapters.cz import kotik
+    pages = [[] for _ in range(299)]
+    pages[139] = [f"Modrik ({gloss}); unrelated."]
+    pages[189] = ["Modřík 135.", "Modřík 137.", "Lístek 138."]
+    kotik.build(path, pages, {135: ["Modřík (u řeky); unrelated."], 138: ["Lístek, další."]})
+
+
+def test_book_refresh(tmp_path):
+    root, book = _workspace(tmp_path), tmp_path / "dict.sqlite"
+    _book(book)
+    sn.set_names(root, "fontanel", ["MODRIK", "MODŘÍK"])
+    sn.write_stats(root, {"fontanel": STATS})
+    args = ["--root", root, "surname", "import", "kotik", "--line", "fontanel", "--book", str(book)]
+    assert cli(args + ["--dry-run"]) == 0
+    assert "book" not in sn.show(root, "fontanel")
+    assert cli(args) == 0
+    entry = sn.show(root, "fontanel")
+    rows = entry["book"]["matches"]
+    assert len(rows) == 2 and rows[1]["status"] == "index_only"
+    assert set(rows[0]["excerpts"]) == {"Modrik (u vody)", "Modřík (u řeky)"}
+    assert "scan" not in str(rows) and "unrelated" not in str(rows)
+    assert cli(args) == 0 and entry == sn.show(root, "fontanel")
+    sn.set_origin(root, "fontanel", "Reviewed.", ["Book"], meaning="By water", status="reviewed")
+    old = sn.show(root, "fontanel")
+    _book(book, "u lesa")
+    assert cli(args) == 0
+    changed = sn.show(root, "fontanel")
+    assert changed["book"]["review_needed"] and changed["origin"] == old["origin"]
+    assert cli(args) == 0 and sn.show(root, "fontanel") == changed
+    book.unlink()
+    assert cli(args) == 2 and sn.show(root, "fontanel") == changed
+    sn.set_names(root, "fontanel", ["New"])
+    after = sn.show(root, "fontanel")
+    assert "book" not in after and after["stats"] == entry["stats"] and after["origin"] == old["origin"]
+    assert cli(args) == 2
+    assert sn.show(root, "fontanel")["book"]["unavailable"]
+
+
+def test_book_batch(tmp_path):
+    from engine.core.batch import run_manifest
+    root, book = _workspace(tmp_path), tmp_path / "book.sqlite"
+    _book(book)
+    sn.set_names(root, "fontanel", ["Lístek"])
+    steps = [{"op": "surname import kotik", "book": str(book), "lines": ["fontanel", "brunet"]},
+             {"op": "surname origin", "line": "fontanel", "text": "From a tree.", "sources": ["Book"],
+              "meaning": "Leaf", "category": "Plants", "status": "possible"}]
+    result = run_manifest(root, steps)
+    assert result["ok"], result
+    assert sn.show(root, "brunet")["book"]["matches"] == []
+    assert sn.show(root, "fontanel")["book"]["matches"][0]["status"] == "passage"
+    assert run_manifest(root, [{"op": "surname clear-book", "line": "fontanel"}])["ok"]
+    assert sn.show(root, "fontanel")["origin"]["meaning"] == "Leaf"
+    assert "book" not in sn.show(root, "fontanel")
+    with pytest.raises(ValueError):
+        sn.set_origin(root, "brunet", "Test", [], meaning="Thing", status="reviewed")
+
+
+def test_book_excerpts_keep_context_and_skip_truncated_copy(tmp_path):
+    from engine.adapters.cz import kotik
+    path = tmp_path / "book.sqlite"
+    pages = [[] for _ in range(299)]
+    pages[139] = ["Třešnovský (Třešnov.i; Lísek, Lísteček; Černík, černý."]
+    pages[189] = ["Třešnovský 135.", "Lísteček 135."]
+    kotik.build(path, pages, {135: ["Třešnovský (Třešnov); Lísek, Listecek;"]})
+    rows = kotik.card_matches(path, ["Třešnovský", "Lísteček"])
+    assert rows[0]["excerpts"] == ["Třešnovský (Třešnov)"]
+    assert rows[1]["excerpts"] == ["Lísek, Lísteček"]
+
+
+def test_preserve_editorial_fields_on_wording_edit(tmp_path):
+    root = _workspace(tmp_path)
+    sn.set_origin(root, "brunet", "A.", ["Source"], meaning="Brown", category="Colour", status="reviewed")
+    sn.set_origin(root, "brunet", "B.", ["Source"])
+    assert sn.show(root, "brunet")["origin"] == {
+        "meaning": "Brown", "category": "Colour", "status": "reviewed", "text": "B.", "sources": ["Source"]}
+    sn.set_origin(root, "brunet", "B.", ["Source"], category="Description")
+    assert sn.show(root, "brunet")["origin"]["status"] == "reviewed"
+
+
+def test_unreadable_copy_is_not_used_as_excerpt(tmp_path):
+    from engine.adapters.cz import kotik
+    path = tmp_path / "book.sqlite"
+    pages = [[] for _ in range(299)]
+    pages[139] = ["Třešnovský (unreadable; other words"]
+    pages[189] = ["Třešnovský 135."]
+    kotik.build(path, pages, {})
+    assert kotik.card_matches(path, ["Třešnovský"])[0]["excerpts"] == []

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Surname meanings · fictional examples</title><style>
+:root{--ink:#2b2620;--muted:#6e6153;--line:#e4ddd1;--accent:#855124;--paper:white;--serif:Georgia,serif;--sans:system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 var(--sans);color:var(--foreground,#302920)}
+main{margin:auto;max-width:70rem}header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:17px;font-size:13px}
+select{max-width:100%;padding:7px 10px;border:1px solid var(--border,#b4a694);border-radius:7px;background:var(--card,#fff);color:inherit;font:inherit}
+h2{font:normal 23px/1.18 var(--serif);margin:0 0 10px}p{margin:0}
+article,.sn-figs{color:var(--ink);border-radius:var(--radius,10px)}
+article{background:white;border:1px solid var(--line);border-left:4px solid var(--accent);padding:17px 21px;margin-bottom:18px;max-width:736px}
+.meta{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;color:var(--muted);font:500 12px/1.5 var(--sans);text-transform:uppercase;letter-spacing:.075em;margin-bottom:7px}
+.meta i{letter-spacing:normal;text-transform:none;color:var(--accent);font:italic 16px var(--serif)}
+article h3{margin:0 0 8px;font:normal 28px/1.13 var(--serif);text-wrap:balance}
+article p{font:17px/1.5 var(--serif)}aside{border-left:2px solid #cb9535;background:#fff5e0;color:#754709;padding:8px 11px;font-size:14px;margin:12px 0}
+footer{border-top:1px solid var(--line);padding-top:10px;margin-top:14px;font-size:13px;color:var(--muted)}
+summary{cursor:pointer;color:var(--accent);font-size:14px;padding:5px 0;font-weight:600}summary:hover{text-decoration:underline}summary:focus-visible,select:focus-visible{outline:2px solid #c18643;outline-offset:3px}
+blockquote{border-left:2px solid var(--line);padding-left:12px;margin:4px 0 10px;font:italic 17px/1.5 var(--serif);color:var(--ink)}
+mark{background:#f9e6bf;color:inherit}.small{font-size:13px}.muted{color:var(--muted)}
+@media(max-width:500px){article{padding:14px}.meta i{width:100%}article h3{font-size:24px}}
+
+body{background:#fbf8f2;padding:16px}
+main{max-width:736px}
+article{border-radius:10px}
+</style></head>
+<body><main>
+<header><label for="view">Fictional example</label><select id="view">
+<option>Possible origin</option><option>Two transcriptions</option><option>Reviewed meaning</option>
+<option>Mention only</option><option>No match</option><option>Unavailable</option>
+</select></header>
+<section><h2>The Lipovický surname</h2>
+<article><div class="meta"><span>Possible meaning</span><i>Place of origin</i></div>
+<h3>Someone from Lipovice</h3>
+<p>The author connects <i>Lipovický</i> with the village of Lipovice. Neighbours may have used this name for someone who moved from there.</p>
+<aside>This reading comes from an automatic transcription and awaits review.</aside>
+<footer>Illustrative dictionary entry · p. 136
+<details><summary>Read the excerpt</summary>
+<blockquote><mark>Lipovický</mark> (Lipovice)</blockquote>
+</details>The surname alone cannot tell us where this family lived.</footer>
+</article></section>
+<section hidden><h2>The Vřesník surname</h2>
+<article><div class="meta"><span>Possible meaning</span><i>Place of residence</i></div>
+<h3>Someone who lived by the heath</h3>
+<p>The entry connects the name to the Czech word <i>vřes</i>, meaning heather.</p>
+<aside>The two transcriptions disagree on the last word.</aside>
+<footer>Illustrative dictionary entry · p. 136
+<details><summary>Compare transcriptions</summary>
+<blockquote><mark>Vresnik</mark> (u vřesu)</blockquote>
+<blockquote><mark>Vřesník</mark> (u vřesů)</blockquote>
+</details>The surname alone cannot tell us where this family lived.</footer>
+</article></section>
+<section hidden><h2>The Košířek surname</h2>
+<article><div class="meta"><span>Surname meaning</span><i>Occupation</i></div>
+<h3>A basket maker</h3>
+<p>The name is a diminutive of a word for a basket maker.</p>
+<footer>Illustrative dictionary entry · p. 136
+<details><summary>Read the excerpt</summary>
+<blockquote><mark>Košířek</mark> (košíkář)</blockquote>
+</details>This does not establish an ancestor’s occupation.</footer>
+</article></section>
+<section hidden><h2>The Lískovec surname</h2>
+<article><div class="meta"><span>Mention in the book</span><i></i></div>
+<h3>Listed without an explanation</h3>
+<p>The author lists this name next to <i>Líska</i> without explaining the connection.</p>
+<aside>The index points to page 72, where the transcription has no match.</aside>
+<footer>Illustrative dictionary entry · p. 136
+<details><summary>Read the excerpt</summary>
+<blockquote>Líska, <mark>Lískovec</mark></blockquote>
+</details></footer>
+</article></section>
+<section hidden><h2>The Travinský surname</h2>
+<article><div class="meta"><span>Surname meaning</span><i></i></div>
+<p>We found no entry for <i>Travinský</i> in the transcription.</p>
+</article></section>
+<section hidden><h2>The Travinský surname</h2>
+<article><div class="meta"><span>Surname meaning</span><i></i></div>
+<p>The local dictionary is unavailable. We couldn’t check the meaning.</p>
+</article></section>
+</main><script>
+const view = document.querySelector('select');
+view.onchange = () => document.querySelectorAll('section').forEach((el,i) => el.hidden = i !== view.selectedIndex);
+</script></body></html>

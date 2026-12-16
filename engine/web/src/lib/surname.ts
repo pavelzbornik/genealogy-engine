@@ -25,9 +25,37 @@ export interface SurnameStatsView {
   decades: Array<{ start: number; count: number }>;
 }
 
+interface BookMatch {
+  name: string;
+  page: number;
+  status: 'index_only' | 'text_only' | 'gloss_candidate' | 'passage';
+  gloss: string;
+  excerpts: string[];
+}
+
+function bookView(book?: { source: string; matches: BookMatch[]; unavailable?: boolean; review_needed?: boolean }) {
+  if (!book) return null;
+  const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const matches = book.matches.map(m => ({
+    ...m,
+    // Render each fragment as text in Astro. OCR punctuation is never Markdown.
+    excerpts: m.excerpts.map(q => q.split(/([\p{L}\p{M}]+)/u).map(text => ({
+      text, mark: fold(text) === fold(m.name),
+    }))),
+  }));
+  const state = book.unavailable ? 'unavailable' : !matches.length ? 'missing'
+    : matches.every(m => m.status === 'index_only') ? 'index'
+    : matches.some(m => m.status === 'gloss_candidate') ? 'possible' : 'mention';
+  const differentReadings = matches.some(m => m.excerpts.length > 1);
+  return { matches, state, source: book.source, reviewNeeded: !!book.review_needed, differentReadings };
+}
+
 export interface SurnameView {
   displayName: string;
-  origin: { html: string; sources: string[] } | null;
+  origin: { html: string; sources: string[]; meaning: string; category: string; reviewed: boolean } | null;
+  book: ReturnType<typeof bookView>;
+  possible: boolean;
+  showUnavailable: boolean;
   stats: SurnameStatsView | null;
 }
 
@@ -102,6 +130,9 @@ export function surnameView(
   const origin = entry.origin?.text
     ? {
         html: renderInline(String(entry.origin.text)),
+        meaning: entry.origin.meaning ?? '',
+        category: entry.origin.category ?? '',
+        reviewed: entry.origin.status === 'reviewed',
         sources: (entry.origin.sources ?? []).map((s: string) => sourceHtml(String(s))),
       }
     : null;
@@ -127,12 +158,15 @@ export function surnameView(
           .sort((a, b) => a.start - b.start),
       }
     : null;
-  if (!origin && !stats) return null;
+  const book = bookView(entry.book);
+  if (!origin && !stats && !book) return null;
   // Czech lineage names are plurals ("Novákové"): show the first spelling or looked-up name instead.
   const forms = line.forms ?? [];
   const displayName =
     locale === 'cs' ? forms[0] ?? (entry.names?.[0] ? titleCase(String(entry.names[0])) : line.name) : line.name;
-  return { displayName, origin, stats };
+  const possible = origin ? !!origin.meaning && !origin.reviewed : book?.state === 'possible';
+  const showUnavailable = !origin && book?.state === 'unavailable';
+  return { displayName, origin, book, stats, possible, showUnavailable };
 }
 
 /** One path per outline in the geometry file, filled by class; title only where there is a count. */
