@@ -1,7 +1,8 @@
 // The UI calls search() on this module. Delegate matching, ranking and excerpt
 // generation to Pagefind, so the result always points into the original page.
 import * as pagefind from './pagefind.js.native.js';
-import { foldSearchLetters, spellingKey } from './searchLetters.js';
+import { foldSearchLetters, searchWords, spellingKey } from './searchLetters.js';
+import { pages, initials } from './pages.js';
 import { spellings } from './spellings.js';
 export * from './pagefind.js.native.js';
 
@@ -30,6 +31,21 @@ function alternatives(part) {
   return [...words];
 }
 
+// Pagefind can shorten a query to an unrelated word or ignore a missing
+// term. Require a real prefix for every word on the same public page.
+async function matchingPages(prefix) {
+  const initial = prefix.codePointAt(0);
+  const matches = new Set();
+  if (!initials.has(initial)) return matches;
+  const { default: words } = await import(`./words-${initial}.js`);
+  for (const [word, indices] of words) {
+    if (word.startsWith(prefix)) {
+      for (const index of indices) matches.add(pages[index]);
+    }
+  }
+  return matches;
+}
+
 export async function search(term, options) {
   if (!term) return pagefind.search(term, options);
   let variants = [''];
@@ -37,15 +53,23 @@ export async function search(term, options) {
     const words = alternatives(part);
     variants = variants.flatMap(prefix => words.map(word => prefix + word)).slice(0, limit);
   }
-  const terms = new Set(variants);
-  const responses = await Promise.all([...terms].map(q => pagefind.search(q, options)));
-  if (responses.length === 1) return responses[0];
+  const prefixes = new Map();
+  const responses = await Promise.all([...new Set(variants)].map(async query => {
+    const checks = [...searchWords(query)].map(prefix => {
+      if (!prefixes.has(prefix)) prefixes.set(prefix, matchingPages(prefix));
+      return prefixes.get(prefix);
+    });
+    const [response, matches] = await Promise.all([pagefind.search(query, options), Promise.all(checks)]);
+    return { response, matches };
+  }));
   const unique = new Map();
-  for (const { results } of responses) {
-    for (const hit of results) {
+  for (const { response, matches } of responses) {
+    for (const hit of response.results) {
+      if (!matches.every(ids => ids.has(hit.id))) continue;
       if (!unique.has(hit.id) || unique.get(hit.id).score < hit.score) unique.set(hit.id, hit);
     }
   }
-  const results = [...unique.values()].sort((a, b) => b.score - a.score);
-  return { ...responses[0], results, unfilteredResultCount: results.length };
+  const results = [...unique.values()];
+  if (responses.length > 1) results.sort((a, b) => b.score - a.score);
+  return { ...responses[0].response, results, unfilteredResultCount: results.length };
 }
