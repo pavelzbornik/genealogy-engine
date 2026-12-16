@@ -13,7 +13,7 @@ ACT_KINDS = ("birth", "baptism", "marriage", "banns", "death", "burial", "legiti
 
 
 def mask_ancestor_sequence(text: str) -> str:
-    """Mask parenthesized Kekule numbers in an explicit child and parents sequence."""
+    """Mask proven child and parents numbers and a contextual number for the child's husband."""
     number = r"\(\s*č\.\s*(\d+)\s*\)"
     pattern = re.compile(number + r"\s*,\s*dítě\b[^.\n()]*" + number
                          + r"\s+a\s+[^.\n()]+" + number, re.I)
@@ -26,6 +26,16 @@ def mask_ancestor_sequence(text: str) -> str:
             start = text.rfind("(", match.start(), match.start(i))
             end = text.find(")", match.end(i), match.end()) + 1
             chars[start:end] = " " * (end - start)
+        if child % 2 == 0:
+            continue
+        spouse = re.compile(
+            r"\([^()\n]*\brodiče\s+[^\W\d_]+\s+[^\W\d_]+\s*,\s*"
+            r"(?P<number>č\.\s*(?P<value>\d+))\s*[–—-]\s*"
+            r"budoucího\s+[^\W\d_]+\s+manžela\s*\)", re.I)
+        for partner in spouse.finditer(text, match.end()):
+            if int(partner.group("value")) == child - 1:
+                start, end = partner.span("number")
+                chars[start:end] = " " * (end - start)
     return "".join(chars)
 
 
