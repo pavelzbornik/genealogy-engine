@@ -12,4 +12,4 @@ description: "German genealogy research. Use for Standesamt civil registers, Arc
 
 Cite the archive, parish or registration district, register type, volume, act or page, and stable link. Use `genealogy-core` to apply the record and log searches, and `genealogy-requests` for offline register inquiries.
 
-[Telephone directories](../genealogy-places/directories.md#germany)
+[Telephone and address directories](../genealogy-places/directories.md#germany)
