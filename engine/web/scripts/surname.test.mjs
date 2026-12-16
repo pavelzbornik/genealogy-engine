@@ -213,10 +213,10 @@ test('coverage follows connected birth surnames once per person and refreshes fr
   add(1890, '42001');
   add(2001, '42001');
   add(1960, '42001', { country: 'BE' });
-  assert.deepEqual(inseeCoverage(db, entry.stats), { count: 2, unknown: 1, regions: { '42': 2 } });
+  assert.deepEqual(inseeCoverage(db, entry.stats), { count: 3, unknown: 1, regions: { '42': 2 } });
   add(1946, '2A004', { death: 1971 });
   assert.equal(inseeCoverage(db, entry.stats).regions['2A'], 1);
-  assert.equal(inseeCoverage(db, entry.stats).count, 3);
+  assert.equal(inseeCoverage(db, entry.stats).count, 4);
   db.close();
 });
 
@@ -246,10 +246,10 @@ test('only the cited Kotík edition links to the corresponding National Library 
 });
 
 test('only published French birth figures receive national and departmental ratios', () => {
-  const coverage = { count: 2, unknown: 1, regions: { '42': 2 } };
+  const coverage = { count: 3, unknown: 1, regions: { '42': 2 } };
   const view = (stats) => surnameView({ stats }, { name: 'Fontanel' }, geo, 'fr', coverage).stats;
   const fr = view({ ...entry.stats, regions: { '42': 150, '01': 100, '69': 0 } });
-  assert.equal(fr.coverage.percent.replace(/\s/g, ' '), '0,50 %');
+  assert.equal(fr.coverage.percent.replace(/\s/g, ' '), '0,75 %');
   assert.equal(fr.coverage.unknown, 1);
   assert.equal(fr.regions[0].coverage.percent.replace(/\s/g, ' '), '1,33 %');
   assert.equal(fr.regions[1].coverage.count, 0);
@@ -267,10 +267,17 @@ test('pooled counts across spellings can hide part of a departmental denominator
   assert.ok(v.regions.every(r => r.coverage === null));
 });
 
-test('missing country or department cannot establish INSEE scope', () => {
+test('missing country or department contributes only to the national estimate', () => {
   const { db, add } = births();
   add(1950, '42001', { country: '' });
   add(1950, ' ');
-  assert.deepEqual(inseeCoverage(db, entry.stats), { count: 0, unknown: 2, regions: {} });
+  add(1950, null);
+  add(1945, null, { death: 1971 });
+  add(1950, ' ', { country: 'BE' });
+  assert.deepEqual(inseeCoverage(db, entry.stats), { count: 3, unknown: 3, regions: {} });
+  db.exec("INSERT INTO places VALUES(3, 'FR', '42001')");
+  assert.deepEqual(inseeCoverage(db, entry.stats), { count: 3, unknown: 2, regions: { '42': 1 } });
+  db.exec("UPDATE places SET country = 'BE' WHERE id = 3");
+  assert.deepEqual(inseeCoverage(db, entry.stats), { count: 2, unknown: 2, regions: {} });
   db.close();
 });

@@ -43,19 +43,19 @@ export function inseeCoverage(db: DatabaseSync, stats?: InseeStats): BirthCovera
     if (country && country !== 'FR') continue;
     const code = String(row.admin_code ?? '').trim().toUpperCase();
     const dep = overseas[code.slice(0, 3)] ?? code.slice(0, 2);
-    if (!country || !code) {
-      result.unknown++;
-      continue;
-    }
+    // Without a confirmed location, assume metropolitan France for the
+    // national estimate only. A bare code cannot identify a French département.
+    const unlocated = !country || !code;
     const year = Number(row.birth_year);
-    if (/^9[A-E]$/.test(dep)) {
+    if (!unlocated && /^9[A-E]$/.test(dep)) {
       if (year < 1900) continue;
     } else {
-      if (!/^(0[1-9]|[1-8]\d|9[0-5]|2[AB])$/.test(dep)) continue;
+      if (!unlocated && !/^(0[1-9]|[1-8]\d|9[0-5]|2[AB])$/.test(dep)) continue;
       if (year < 1946 && row.death_year != null && Number(row.death_year) < 1972) continue;
     }
     result.count++;
-    result.regions[dep] = (result.regions[dep] ?? 0) + 1;
+    if (unlocated) result.unknown++;
+    else result.regions[dep] = (result.regions[dep] ?? 0) + 1;
   }
   return result;
 }
