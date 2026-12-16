@@ -358,7 +358,7 @@ export const cs: Dictionary = {
     surnameTreeBirths: ['narození v našem rodokmenu', 'narození v našem rodokmenu', 'narození v našem rodokmenu'],
     surnameTreeAbout: ', přibližně',
     surnameTreeShare: 'z celkového počtu podle INSEE',
-    surnameTreeUnknown: ['Do celkového počtu zahrnujeme i jedno narození, u kterého předpokládáme Francii, ale neznáme departement.', 'Do celkového počtu zahrnujeme i {n} narození, u kterých předpokládáme Francii, ale neznáme departement.', 'Do celkového počtu zahrnujeme i {n} narození, u kterých předpokládáme Francii, ale neznáme departement.'],
+    surnameTreeUnknown: ['Do celkového počtu zahrnujeme i jedno narození bez známého departementu. Pokud zemi narození neznáme, předpokládáme Francii.', 'Do celkového počtu zahrnujeme i {n} narození bez známého departementu. Pokud zemi narození neznáme, předpokládáme Francii.', 'Do celkového počtu zahrnujeme i {n} narození bez známého departementu. Pokud zemi narození neznáme, předpokládáme Francii.'],
     surnameTreeRegions: 'Departement · narození v rodokmenu / celkem podle INSEE',
     surnameTreeNote: 'Rozpis zahrnuje jen narození se známým departementem. INSEE zveřejňuje anonymní součty.',
     surnameTotalCz: ['člověk v Česku', 'lidé v Česku', 'lidí v Česku'],

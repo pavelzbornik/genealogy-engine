@@ -358,7 +358,7 @@ export const en: Dictionary = {
     surnameTreeBirths: ['birth in our tree', 'births in our tree', 'births in our tree'],
     surnameTreeAbout: ', about',
     surnameTreeShare: 'of the INSEE total',
-    surnameTreeUnknown: ['This total includes one birth assumed to be in France, with no known department.', 'This total includes {n} births assumed to be in France, with no known department.', 'This total includes {n} births assumed to be in France, with no known department.'],
+    surnameTreeUnknown: ['This total includes one birth with no known department. When the country is unknown, we assume France.', 'This total includes {n} births with no known department. When the country is unknown, we assume France.', 'This total includes {n} births with no known department. When the country is unknown, we assume France.'],
     surnameTreeRegions: 'Department · births in the tree / INSEE total',
     surnameTreeNote: 'The breakdown includes only births with a known department. INSEE publishes anonymous totals.',
     surnameTotalCz: ['person in Czechia', 'people in Czechia', 'people in Czechia'],

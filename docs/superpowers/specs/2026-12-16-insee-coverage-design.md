@@ -4,7 +4,7 @@
 
 [Mock](2026-12-16-insee-coverage/mock.html) · ![Screenshot](2026-12-16-insee-coverage/mock.png)
 
-Low tier. Keep the existing national total, map, chart and origin card. Show a short estimate below the total and list births in the tree divided by published births, with a percentage, beside each listed département. State how many births the national estimate assumes took place in France and omit that sentence when none are missing. Use local number formats. A zero numerator is a valid result. Omit ratios for unavailable or suppressed totals. Leave Czech resident counts alone.
+Low tier. Keep the existing national total, map, chart and origin card. Show a short estimate below the total and list births in the tree divided by published births, with a percentage, beside each listed département. State how many births lack a known department and explain the assumption for unknown countries. Omit this note if all departments are known. Use local number formats. A zero numerator is a valid result. Omit ratios for unavailable or suppressed totals. Leave Czech resident counts alone.
 
 ## Counting rules
 
