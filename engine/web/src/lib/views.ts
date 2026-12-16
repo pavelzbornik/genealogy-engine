@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { withDb, getProjectConfig, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags } from './db.ts';
+import { publicResearchFields, withDb, getProjectConfig, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags } from './db.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
 import { getRoutes } from '../i18n/routes.ts';
@@ -772,7 +772,7 @@ export function getStructuredNews(dbPath?: string): StructuredNewsResult | null 
 export function getResearchBadaniData(dbPath?: string) {
   const cfg = getProjectConfig(dbPath);
   return withDb((db) => {
-    const items = db.prepare('SELECT * FROM research_items WHERE public_flag = 1 ORDER BY id').all() as Array<Record<string, any>>;
+    const items = db.prepare('SELECT id, public_flag, public_title, status, extra_json FROM research_items WHERE public_flag = 1 ORDER BY id').all() as Array<Record<string, any>>;
     const allSources = new Map<string, { nazev: string; druh: string }>();
     for (const s of db.prepare('SELECT id, name, kind FROM research_sources').all() as Array<Record<string, any>>) {
       allSources.set(String(s.id), { nazev: String(s.name || s.id), druh: String(s.kind || 'ostatni') });
@@ -793,25 +793,25 @@ export function getResearchBadaniData(dbPath?: string) {
       itemPersons.set(String(r.item_id), list);
     }
 
-    // Fallback events map if public_steps wasn't precomputed in extra_json
-    const itemEvents = new Map<string, Array<{ datum: string; druh: string; text: string; source_id: string | null }>>();
-    for (const ev of db.prepare("SELECT * FROM research_events ORDER BY COALESCE(event_date, ''), id").all() as Array<Record<string, any>>) {
-      const iids = parseJson<string[]>(ev.item_ids_json, []);
-      for (const iid of iids) {
+    // Older items have precomputed public steps. Otherwise use only approved event text.
+    const itemEvents = new Map<string, Array<{ datum: string; text: string }>>();
+    for (const ev of db.prepare(`
+      SELECT event_date, public_text, item_ids_json FROM research_events
+      WHERE public_text IS NOT NULL ORDER BY COALESCE(event_date, ''), id
+    `).all()) {
+      if (typeof ev.public_text !== 'string' || !ev.public_text.trim()) continue;
+      for (const iid of parseJson<string[]>(ev.item_ids_json, [])) {
         const list = itemEvents.get(iid) ?? [];
-        list.push({
-          datum: ev.event_date ? String(ev.event_date) : '',
-          druh: String(ev.kind || ''),
-          text: String(ev.public_text || ev.kind || ''),
-          source_id: ev.source_id ? String(ev.source_id) : null,
-        });
+        list.push({ datum: String(ev.event_date || ''), text: ev.public_text });
         itemEvents.set(iid, list);
       }
     }
 
     const zdroje: Record<string, { nazev: string; druh: string }> = {};
-    const polozky = items.map((it) => {
-      const extra = parseJson<Record<string, any>>(it.extra_json, {});
+    const polozky = items.flatMap((it) => {
+      const extra = parseJson<Record<string, any>>(it.extra_json, {}) ?? {};
+      const fields = publicResearchFields(it, extra);
+      if (!fields) return [];
       const id = String(it.id);
       const rawSources: Array<{ id: string; status?: string; stav?: string }> = Array.isArray(extra.sources)
         ? extra.sources
@@ -824,16 +824,17 @@ export function getResearchBadaniData(dbPath?: string) {
           return { id: zid, stav: String(z.status || z.stav || 'k_provereni') };
         });
 
-      const steps: Array<{ datum: string; druh: string; text: string }> = Array.isArray(extra.public_steps)
+      const steps = Array.isArray(extra.public_steps)
         ? extra.public_steps
-        : (itemEvents.get(id) ?? []).map((e) => ({ datum: e.datum, druh: e.druh, text: e.text }));
+          .filter((step) => typeof step?.text === 'string' && step.text.trim())
+          .map((step) => ({ datum: typeof step.datum === 'string' ? step.datum : '', text: step.text }))
+        : itemEvents.get(id) ?? [];
 
       return {
         id,
-        nazev: String(it.public_title || it.title),
-        zbyva: extra.public_remaining ? String(extra.public_remaining) : null,
-        stav: String(it.status || 'k_provereni'),
-        duvod: it.reason ? String(it.reason) : null,
+        nazev: fields.title,
+        zbyva: fields.next_step,
+        stav: fields.status,
         osoby: itemPersons.get(id) ?? [],
         zdroje: itemSrcs,
         kroky: steps,

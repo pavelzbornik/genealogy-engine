@@ -23,7 +23,8 @@ import {
 } from '../src/lib/db.ts';
 import { copyMediaTree } from '../src/lib/media.ts';
 import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
-import { exportGedcom551, getFamilyPage, getLineageStoryGroups, getMainStory, getRecordsByIds, getStructuredNews, listAllDocuments, listStories } from '../src/lib/views.ts';
+import { exportGedcom551, getResearchBadaniData, getFamilyPage, getLineageStoryGroups, getMainStory, getRecordsByIds, getStructuredNews, listAllDocuments, listStories } from '../src/lib/views.ts';
+import { vykresli } from '../src/lib/researchUi.js';
 import { buildFullFamilyGraph } from '../src/lib/familyTreeGraph.ts';
 import { getFamilyMapPayload } from '../src/lib/familyMapData.ts';
 import { getLineagePageData } from '../src/lib/lineages.ts';
@@ -179,11 +180,9 @@ test('SIDE cards show once: linked to the person in the graph, not as a duplicat
       checkedSibs += 1;
       assert.ok(!prof.sideNotes.some((n) => n.linked && sibIds.has(n.linked.id)));
     }
-    if (prof.researchItems.some((r) => r.side.length > 0)) {
+    if (prof.openQuestions.length > 0) {
       checkedClusters += 1;
       assert.ok(!prof.sideNotes.some((n) => n.kind === 'cluster' || !n.linked));
-      const resNames = new Set(prof.researchItems.flatMap((r) => r.side.map((s) => s.name)));
-      assert.ok(!prof.openQuestions.some((q) => resNames.has(q.name)));
     }
     if (checkedSibs >= 3 && checkedClusters >= 3) break;
   }
@@ -207,6 +206,71 @@ function engineSchemaSql() {
   if (out.status !== 0) throw new Error(out.stderr);
   return out.stdout;
 }
+
+function publicResearchFixture(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'public-research-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"en","root_person_id":"A","url_policy":{"ancestor_prefix":"/person/","relative_prefix":"/relative/"}}');
+      INSERT INTO persons (id, slug, full_name, extra_json, source_file) VALUES
+        ('A', 'mara', 'Mara Vale', '{"side_notes":[{"name":"School","kind":"cluster","text":"private note"},{"name":"Family","linked":["B"],"text":"private family"}]}', 'x'),
+        ('B', 'ivy', 'Ivy Vale', '{"side_text":[{"name":"Family","anchor_id":"A","text":"private copy"}]}', 'x');
+      INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor) VALUES ('A', 1, 1), ('B', 1, 0);
+      INSERT INTO research_sources (id, name, internal_json, source_file) VALUES
+        ('s', 'Brookford Archive', '{"contacts":["private@example.org"]}', 'x');
+      INSERT INTO research_requests (id, source_id, extra_json, source_file) VALUES ('r', 's', '{"draft":"private draft"}', 'x');
+      INSERT INTO research_items (id, title, public_flag, public_title, status, next_step, reason, extra_json, source_file) VALUES
+        ('move', 'private title', 1, 'When did Mara move to Brookford?', 'probiha', 'private step', 'private reason',
+          '{"public_remaining":"Check the Brookford school register for 1891.","side_cards":["School","Family"],
+            "sources":[{"id":"s","next_step":"private source"}],
+            "public_steps":[{"datum":"1891-01-01","text":"School register","notes":"private notes"},{"text":" "},null]}', 'x'),
+        ('shop', 'private bakery', 1, 'Where was the family bakery?', 'cekame', 'private task', NULL, '{"public_remaining":"  "}', 'x'),
+        ('private-blank', 'private fallback', 1, ' ', '', NULL, NULL, '{}', 'x'),
+        ('private-null', 'private fallback', 1, NULL, '', NULL, NULL, '{}', 'x'),
+        ('private-hidden', 'private title', 0, 'private question', '', NULL, NULL, '{}', 'x');
+      INSERT INTO research_item_persons VALUES ('move', 'A', 'x'), ('shop', 'A', 'x');
+      INSERT INTO research_events (id, kind, text, public_text, item_ids_json, source_file) VALUES
+        ('a', 'private kind', 'private event', NULL, '["shop"]', 'x'),
+        ('b', 'private kind', 'private event', '  ', '["shop"]', 'x'),
+        ('c', 'reply', 'private reply', 'The archive replied.', '["shop"]', 'x');
+    `);
+  } finally {
+    db.close();
+  }
+  return dbPath;
+}
+
+test('published questions replace raw profile cards and copies with public wording only', (t) => {
+  const dbPath = publicResearchFixture(t);
+  const profile = getPersonProfile('mara', dbPath);
+  assert.deepEqual(profile.researchItems, [
+    { title: 'When did Mara move to Brookford?', status: 'probiha', next_step: 'Check the Brookford school register for 1891.' },
+    { title: 'Where was the family bakery?', status: 'cekame', next_step: null },
+  ]);
+  assert.doesNotMatch(JSON.stringify([profile, getPersonProfile('ivy', dbPath)]), /private/);
+});
+
+test('research page and embedded data use only approved wording and keep links', (t) => {
+  const data = getResearchBadaniData(publicResearchFixture(t));
+  assert.doesNotMatch(JSON.stringify(data), /private/);
+  assert.deepEqual(data.polozky.map((p) => p.id), ['move', 'shop']);
+  const [move, shop] = data.polozky;
+  assert.equal(move.zbyva, 'Check the Brookford school register for 1891.');
+  assert.equal(shop.zbyva, null);
+  assert.deepEqual(move.kroky, [{ datum: '1891-01-01', text: 'School register' }]);
+  assert.deepEqual(shop.kroky, [{ datum: '', text: 'The archive replied.' }]);
+  const { html } = vykresli(data, { q: '', stav: 'otevrene', pohled: 'zdroj' }, { locale: 'en' });
+  assert.match(html, /Brookford Archive/);
+  assert.match(html, /href="\/person\/mara\/"/);
+  assert.match(html, /id="move"/);
+  assert.match(html, /When did Mara move to Brookford/);
+  assert.match(html, /Waiting/);
+  assert.doesNotMatch(html, /private/);
+});
 
 test('profiles hide unpublished research and its side cards, including copies on relatives', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-research-'));

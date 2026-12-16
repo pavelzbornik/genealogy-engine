@@ -636,15 +636,9 @@ function fmtAge(ageText: string | null | undefined): string {
       <div class="recs">
         {data.researchItems.map((it: any) => (
           <div class="rec">
-            <div class="meta"><span class={`chip ${researchStatusCls[it.status] ?? 'st-unk'}`}>{fmtResearchStatus(it.status)}</span> · {it.id}</div>
+            <div class="meta"><span class={`chip ${researchStatusCls[it.status] ?? 'st-unk'}`}>{fmtResearchStatus(it.status)}</span></div>
             <div><b>{it.title}</b></div>
             {it.next_step && <div class="small muted">{it.next_step}</div>}
-            {(it.side ?? []).map((n: any) => (
-              <details class="small" style="margin-top:0.3rem">
-                <summary style="cursor:pointer;color:var(--accent)">{t.person.whatWeKnowPrefix} {n.name}</summary>
-                <SideNote note={n} />
-              </details>
-            ))}
           </div>
         ))}
         {openQuestions.map((n: any) => (
