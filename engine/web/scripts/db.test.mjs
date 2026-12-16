@@ -208,6 +208,61 @@ function engineSchemaSql() {
   return out.stdout;
 }
 
+test('profiles hide unpublished research and its side cards, including copies on relatives', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-research-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  const cards = [
+    { name: 'Question', text: 'hidden cluster', kind: 'cluster' },
+    { name: ' Child ', text: 'hidden child', linked: ['B'] },
+    { name: 'Group', text: 'hidden group', linked: ['B', 'C'] },
+    { name: 'Cousin', text: 'hidden relative', linked: ['C'] },
+  ];
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"en","root_person_id":"A","url_policy":{"ancestor_prefix":"/person/","relative_prefix":"/relative/"}}');
+      INSERT INTO persons (id, slug, full_name, source_file) VALUES
+        ('A', 'mara', 'Mara Vale', 'x'), ('B', 'ivy', 'Ivy Vale', 'x'), ('C', 'jo', 'Jo Vale', 'x');
+      INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor) VALUES
+        ('A', 1, 1), ('B', 1, 0), ('C', 1, 0);
+      INSERT INTO relationships (id, kind, from_person_id, to_person_id, role, source_file)
+        VALUES ('r', 'parent_child', 'A', 'B', 'mother', 'x');
+    `);
+    const extra = db.prepare('UPDATE persons SET extra_json = ? WHERE id = ?');
+    extra.run(JSON.stringify({ side_notes: [...cards, { name: 'School', text: 'Independent' }] }), 'A');
+    extra.run(JSON.stringify({
+      side_text: [{ ...cards[1], anchor_id: 'A' }, { name: 'School', text: 'Independent', anchor_id: 'A' }],
+    }), 'B');
+    const item = db.prepare(`INSERT INTO research_items
+      (id, title, public_flag, public_title, extra_json, source_file) VALUES (?, 'Working', ?, ?, ?, 'x')`);
+    const link = db.prepare("INSERT INTO research_item_persons VALUES (?, ?, 'x')");
+    for (const [id, flag, title] of [
+      ['visible', 1, 'Where was the bakery?'], ['hidden-private', 0, 'Published title'],
+      ['hidden-missing', 1, null], ['hidden-empty', 1, ''], ['hidden-blank', 1, ' \t\n\u00a0'],
+    ]) {
+      const names = id === 'hidden-private' ? cards.map((c) => c.name.trim()) : ['Question'];
+      item.run(id, flag, title, JSON.stringify({ side_cards: names }));
+      link.run(id, 'A');
+      if (id !== 'hidden-private') link.run(id, 'B');
+      if (id !== 'visible') link.run(id, 'C');
+    }
+  } finally {
+    db.close();
+  }
+  // Ancestor and relative routes use slugs. Lineage routes also resolve mapped IDs.
+  for (const key of ['mara', 'ivy', 'A']) {
+    const profile = getPersonProfile(key, dbPath);
+    assert.deepEqual(profile.researchItems.map((r) => r.title), ['Where was the bakery?']);
+    assert.doesNotMatch(JSON.stringify(profile), /hidden/);
+    assert.equal((key === 'ivy' ? profile.sideText : profile.openQuestions)[0].text, 'Independent');
+  }
+  const empty = getPersonProfile('jo', dbPath);
+  assert.deepEqual(empty.researchItems, []);
+  assert.deepEqual(empty.openQuestions, []);
+});
+
 test('a person profile separates own events from events the person is only linked to', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-roles-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
