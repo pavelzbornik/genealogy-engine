@@ -41,3 +41,14 @@ Keep the editorial meaning, category, explanation, review status and citations s
 - A keyboard user can open and close excerpts inside the card. The site has no example selector. Layout checks at phone and desktop sizes match the approved mock.
 - Static and server builds work without a dictionary installed. Existing cards, sources and figures still render. The public repository contains only synthetic examples.
 - The engine gate, web tests and builds pass. After cross-family review and the normal engine rollout, import the Czech lineages privately and check the actual cards, preserving uncertainty wherever the evidence is limited. No public deployment.
+
+## Build
+
+Write failing tests first, then implement and commit each task. Keep all examples synthetic. Use the existing workspace lock and sync for edits.
+
+1. Local evidence and editorial controls in `engine/core/surnames.py`, `engine/adapters/cz/kotik.py`, `engine/__main__.py`, `engine/core/batch.py` and README. In `tests/test_surnames.py`, test_book_refresh checks dry runs, excerpts, stale evidence, repeat imports, failure and removal. test_book_batch checks editing and clearing. Register lifecycle coverage in `tests/test_cli_lifecycle.py`. Run `uvx --from pytest pytest -q tests/test_surnames.py tests/test_cli_lifecycle.py tests/test_kotik*.py`.
+   Depends on: none.
+2. Card in `engine/web/src/lib/surname.ts`, `src/components/SurnameSection.astro` and `src/i18n/` under the web directory. Test evidence states and safe highlighting in `scripts/surname.test.mjs`. Run `npm test`, `npm run build:ssr` and `npm run build:static` in the web directory.
+   Depends on: 1.
+3. Exercise the six states in a synthetic workspace at desktop and phone widths, save the built image beside the mock, and run `uvx --from pytest pytest -q`. After review and rollout, use the installed CLI to import the private Czech lineages and verify the cards on the preview site.
+   Depends on: 2.
