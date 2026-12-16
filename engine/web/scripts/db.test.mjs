@@ -207,6 +207,41 @@ function engineSchemaSql() {
   return out.stdout;
 }
 
+test('record overview lists each person once while retaining event roles and profile sources', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-record-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"en","root_person_id":"A"}');
+      INSERT INTO persons (id, slug, full_name, source_file) VALUES
+        ('A', 'ann-a', 'Ann Example', 'x'), ('B', 'ann-b', 'Ann Example', 'x');
+      INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor) VALUES ('A', 1, 1), ('B', 1, 0);
+      INSERT INTO records (id, title, source_file) VALUES ('R', 'Baptism register', 'x'), ('S', 'Other source', 'x');
+      INSERT INTO events (id, kind, status, source_file) VALUES ('E', 'baptism', 'accepted', 'x');
+      INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
+        ('E', 'A', 'principal', 'x'), ('E', 'A', 'witness', 'x'), ('E', 'B', 'principal', 'x');
+      INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES
+        ('E', 'R', 'doc', 'x'), ('E', 'S', 'fam', 'x');
+      INSERT INTO person_records (person_id, record_id, via, role, confidence) VALUES
+        ('A', 'R', 'legacy', 'mentioned', 'doc'), ('A', 'R', 'event', 'principal', 'fam'),
+        ('A', 'R', 'event', 'witness', 'fam'), ('B', 'R', 'legacy', 'mentioned', 'doc'),
+        ('B', 'R', 'event', 'principal', 'fam'), ('A', 'S', 'event', 'principal', 'fam');
+    `);
+  } finally {
+    db.close();
+  }
+  const page = getRecordPage('R', dbPath);
+  assert.deepEqual(page.participants.map((p) => p.id).sort(), ['A', 'B']);
+  assert.deepEqual(page.events[0].participants.map((p) => [p.id, p.role]).sort(),
+    [['A', 'principal'], ['A', 'witness'], ['B', 'principal']]);
+  const profile = getPersonProfile('ann-a', dbPath);
+  assert.deepEqual(profile.records.map((r) => r.id).sort(), ['R', 'S']);
+  assert.deepEqual(profile.events[0].evidence.map((e) => [e.record_id, e.confidence]).sort(), [['R', 'doc'], ['S', 'fam']]);
+});
+
 function publicResearchFixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'public-research-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

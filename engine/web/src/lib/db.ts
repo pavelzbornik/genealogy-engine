@@ -1496,7 +1496,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
     }
 
     const partRows = db.prepare(`
-      SELECT DISTINCT pr.person_id, pr.role, pr.confidence,
+      SELECT DISTINCT pr.person_id,
              p.full_name, p.slug, pc.is_direct_ancestor, pc.birth_year, pc.death_year
       FROM person_records pr
       JOIN persons p ON p.id = pr.person_id
@@ -1555,7 +1555,6 @@ export function getRecordPage(recordId: string, dbPath?: string) {
       participants: partRows.map((p) => ({
         id: String(p.person_id),
         full_name: String(p.full_name || p.person_id),
-        role: String(p.role || ''),
         birth_year: p.birth_year != null ? Number(p.birth_year) : null,
         death_year: p.death_year != null ? Number(p.death_year) : null,
         profile_url: personUrl({ id: String(p.person_id), slug: p.slug ? String(p.slug) : null, is_direct_ancestor: p.is_direct_ancestor }, cfg),
