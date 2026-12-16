@@ -84,7 +84,7 @@ def searches(db, city):
 def residence(args, db):
     city = canonical(args.place)
     result = lookup(args.cmd, args.place, args.start, args.end, "residence", args.district)
-    census = lookup(args.cmd, args.place, args.start, args.end, "census")
+    census = lookup(args.cmd, args.place, args.start, args.end, "census", args.district)
     if census["sources"]:
         result["sources"].extend(census["sources"])
         if not census["gaps"]:
@@ -139,8 +139,8 @@ def military(args, db):
         region = key(row["region"])
         if not names.intersection({"ivrea", "introd", "aosta"}) and region not in (
                 "valledaosta", "valledaoste", "valleedaoste", "valledaostavalleedaoste"):
-            if args.place and not result["gaps"]:
-                result["gaps"].append("Ivrea district coverage unverified for this place.")
+            if not result["gaps"]:
+                result["gaps"].append("Skipped births in places with unverified Ivrea district coverage.")
             continue
         token = (row["person"], year)
         if token in seen:

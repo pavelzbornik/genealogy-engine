@@ -255,6 +255,7 @@ def test_district_limits(cli, people):
     people.commit()
     result = cli("it", "military")
     assert not result["people"] and not result["uncertain"]
+    assert "unverified" in result["gaps"][0]
     assert cli("it", "military", "--place", "Trieste")["gaps"]
 
 
