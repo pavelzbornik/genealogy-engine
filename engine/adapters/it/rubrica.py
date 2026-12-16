@@ -1,8 +1,8 @@
 """Read the scanned rubriche (name indexes of the ruoli matricolari) that Archivio di Stato di Torino publishes as PDFs.
 
-The Distretto militare di Ivrea covered the Valle d'Aosta. AS Torino publishes its rubriche, classes 1846-1926, at
-https://archiviodistatotorino.beniculturali.it/upload/Distretto_Ivrea_<class>_Rubrica.pdf (40-70 MB each). The scans
-have no OCR text, but each page's text layer holds a label such as `*16*00*(-T-)*`: folio 16, side 00, surnames in T.
+The Distretto militare di Ivrea covered the Valle d'Aosta. Resolve classes 1846-1926 through AS Torino's public
+inventory links, without guessing PDF filenames. Some scans have no letter labels. Later editions have a text-layer
+label such as `*16*00*(-T-)*`: folio 16, side 00, surnames in T. These labels are not OCR of the handwritten names.
 `(-+-)` marks a cover, which starts an alphabetical run; a volume can hold several runs (main list, `bis` entries ...).
 Some pages carry no letters; they take the letters between their labelled neighbours and are flagged `inferred`.
 
@@ -13,22 +13,72 @@ from __future__ import annotations
 
 import os
 import re
+from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote, unquote, urljoin, urlsplit
 
-URL_TEMPLATE = "https://archiviodistatotorino.beniculturali.it/upload/Distretto_Ivrea_{year}_Rubrica.pdf"
+CATALOGUE_URL = "https://archiviodistatotorino.beniculturali.it/inventari/"
 FIRST_CLASS, LAST_CLASS = 1846, 1926
 COVER = "+"
 _LABEL = re.compile(r"\(-([^()]*)-\)")
 
 
+class _Links(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+        self.href = None
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.href = dict(attrs).get("href")
+            self.parts = []
+
+    def handle_data(self, data):
+        if self.href is not None:
+            self.parts.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.href is not None:
+            self.links.append((" ".join("".join(self.parts).split()), self.href))
+            self.href = None
+
+
+def _links(url: str):
+    from . import inventory
+    path = inventory.fetch_document(url)
+    parser = _Links()
+    with open(path, encoding="utf-8", errors="replace") as f:
+        parser.feed(f.read())
+    return [(text, urljoin(url, quote(href, safe="/:?=&%+#"))) for text, href in parser.links]
+
+
 def source_url(source: str) -> str:
-    """URL for a class year of the Ivrea rubriche; a URL or path passes through."""
+    """Follow cached public inventory links for a class year; a URL or path passes through."""
     if not source.isdigit():
         return source
     year = int(source)
     if not FIRST_CLASS <= year <= LAST_CLASS:
         raise ValueError(f"the Ivrea rubriche online cover classes {FIRST_CLASS}-{LAST_CLASS}, not {year}")
-    return URL_TEMPLATE.format(year=year)
+    title = f"Distretto militare di Ivrea - Rubrica classe {year}"
+    details = {url for text, url in _links(CATALOGUE_URL)
+               if text == title and urlsplit(url).netloc == urlsplit(CATALOGUE_URL).netloc
+               and urlsplit(url).path == "/inventari/"}
+    if len(details) != 1:
+        raise ValueError(f"cannot resolve class {year} in {CATALOGUE_URL}; open the catalogue, select the Ivrea "
+                         "rubrica for the class, and pass its explicit PDF URL or a downloaded local path")
+    detail = details.pop()
+    filenames = {f"Distretto_Ivrea_{year}_Rubrica.pdf", f"{title}.pdf"}
+    pdfs = {url for _, url in _links(detail)
+            if urlsplit(url).netloc == urlsplit(CATALOGUE_URL).netloc
+            and urlsplit(url).path.startswith("/upload/")
+            and unquote(os.path.basename(urlsplit(url).path)) in filenames}
+    if len(pdfs) != 1:
+        raise ValueError(f"cannot resolve a PDF for class {year} at {detail}; open that inventory page and pass "
+                         "its explicit PDF URL or a downloaded local path. A catalogue entry does not prove "
+                         "that a downloadable PDF exists")
+    return pdfs.pop()
 
 
 def parse_label(text: str) -> List[str]:
@@ -161,8 +211,24 @@ def find(source: str, letter: str, *, out_dir: Optional[str] = None, zoom: float
     except Exception as exc:   # pymupdf raises its own exception classes on a damaged document
         raise RuntimeError(f"cannot read {path}: {exc}") from exc
     hits = letter_pages(labels, letter)
+    parsed = [parse_label(t) for t in labels]
+    labelled = sum(bool(p) and p != [COVER] for p in parsed)
+    unlabelled = sum(not p for p in parsed)
+    label_status = "unavailable" if not labelled else "partial" if unlabelled else "available"
+    status = "candidates" if hits else "no_label_match" if label_status == "available" else "manual_review"
+    warnings = ["Letter labels select candidate pages only; they do not search handwritten names or prove absence."]
+    if label_status != "available":
+        warnings.append(f"Letter labels are {label_status}; empty pages/results cannot establish an empty name search.")
+    guidance = (f"Open the cached PDF in a viewer, using 1-based PDF page numbers 1-{len(labels)}, not printed folios. "
+                "If labels are unavailable, start at PDF page 1, locate the surname initial visually and check every "
+                "alphabetical run, including supplements. Read candidate pages and the following PDF page for a "
+                "possible continuation, even if its label differs; continue until the surname section ends. "
+                "Unlabelled pages and inferred ranges need manual review. This tool does not read names or "
+                "determine where a surname section ends.")
     res: Dict[str, Any] = {"source": url, "file": path, "page_count": len(labels), "letter": letter.strip().upper(),
-                           "runs": count_runs(labels), "pages": hits, "images": []}
+                           "runs": count_runs(labels), "pages": hits, "images": [], "status": status,
+                           "label_status": label_status, "labelled_pages": labelled,
+                           "warnings": warnings, "manual_guidance": guidance}
     if render and hits:
         base = out_dir or os.path.join(os.path.dirname(path), "rubrica-pages")
         try:

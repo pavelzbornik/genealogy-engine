@@ -76,12 +76,126 @@ def test_letter_must_be_a_single_letter():
         rubrica.letter_pages(LABELS, "TA")
 
 
-def test_url_for_class_year():
+@pytest.fixture
+def catalogue(tmp_path, monkeypatch):
+    from engine.adapters.it import inventory
+    path = tmp_path / "catalogue.html"
+    path.write_text('''<a href="?id=4905">Distretto militare di Ivrea - Rubrica classe <b>1848</b></a>
+        <a href="?id=5139">Distretto militare di Ivrea - Rubrica classe 1890</a>''', encoding="utf-8")
+    old = tmp_path / "1848.html"
+    old.write_text('<a href="/upload/Distretto%20militare%20di%20Ivrea%20-%20Rubrica%20classe%201848.pdf">Scarica</a>',
+                   encoding="utf-8")
+    later = tmp_path / "1890.html"
+    later.write_text('<a href="../upload/Distretto_Ivrea_1890_Rubrica.pdf">PDF</a>', encoding="utf-8")
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        return str({"https://archiviodistatotorino.beniculturali.it/inventari/?id=4905": old,
+                    "https://archiviodistatotorino.beniculturali.it/inventari/?id=5139": later}.get(url, path))
+
+    monkeypatch.setattr(inventory, "fetch_document", fetch)
+    return path, calls
+
+
+def test_url_for_class_year(catalogue):
+    assert rubrica.source_url("1848") == (
+        "https://archiviodistatotorino.beniculturali.it/upload/"
+        "Distretto%20militare%20di%20Ivrea%20-%20Rubrica%20classe%201848.pdf")
     assert rubrica.source_url("1890") == (
         "https://archiviodistatotorino.beniculturali.it/upload/Distretto_Ivrea_1890_Rubrica.pdf")
+    assert catalogue[1] == [rubrica.CATALOGUE_URL,
+                           "https://archiviodistatotorino.beniculturali.it/inventari/?id=4905",
+                           rubrica.CATALOGUE_URL,
+                           "https://archiviodistatotorino.beniculturali.it/inventari/?id=5139"]
+
+
+def test_explicit_sources_and_invalid_year_do_not_fetch_catalogue(catalogue):
     assert rubrica.source_url("https://example.org/x.pdf") == "https://example.org/x.pdf"
+    assert rubrica.source_url("/tmp/local.pdf") == "/tmp/local.pdf"
     with pytest.raises(ValueError, match="1846"):
         rubrica.source_url("1830")
+    assert catalogue[1] == []
+
+
+def test_unlisted_year_does_not_guess_a_url(catalogue):
+    with pytest.raises(ValueError, match="explicit.*URL"):
+        rubrica.source_url("1849")
+
+
+def test_conflicting_links_require_explicit_source(catalogue):
+    path, _ = catalogue
+    with path.open("a", encoding="utf-8") as f:
+        f.write('<a href="?id=9999">Distretto militare di Ivrea - Rubrica classe 1848</a>')
+    with pytest.raises(ValueError, match="explicit.*URL"):
+        rubrica.source_url("1848")
+
+
+def test_missing_download_points_to_class_inventory(catalogue):
+    detail = catalogue[0].parent / "1848.html"
+    detail.write_text("<p>Inventory only</p>", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"id=4905.*explicit PDF URL"):
+        rubrica.source_url("1848")
+
+
+@pytest.mark.parametrize("year,inventory_id", [(1848, 4905), (1851, 4908), (1856, 4913), (1860, 4917)])
+def test_catalogue_links_are_followed_without_inventing_filenames(catalogue, monkeypatch, year, inventory_id):
+    from engine.adapters.it import inventory
+    detail = catalogue[0].parent / "1848.html"
+    # Public filenames from the four captured inventory detail pages. These are links, not a year cutoff.
+    catalogue[0].write_text(f'<a href="?id={inventory_id}">Distretto militare di Ivrea - Rubrica classe {year}</a>',
+                           encoding="utf-8")
+    detail.write_text(f'<a href="/upload/Distretto militare di Ivrea - Rubrica classe {year}.pdf">PDF</a>',
+                      encoding="utf-8")
+    monkeypatch.setattr(inventory, "fetch_document", lambda url: str(
+        catalogue[0] if url == rubrica.CATALOGUE_URL else detail))
+    assert rubrica.source_url(str(year)).endswith(f"Rubrica%20classe%20{year}.pdf")
+
+
+@pytest.mark.parametrize("labels,status,label_status", [
+    (["", "", ""], "manual_review", "unavailable"),
+    (["*(-+-)*", "", ""], "manual_review", "unavailable"),
+    (["*(-A-)*", "", "*(-C-)*"], "manual_review", "partial"),
+    (["*(-A-)*", "*(-C-)*"], "no_label_match", "available"),
+    (["*(-T-)*", "*(-U-)*"], "candidates", "available"),
+    (["*(-T-)*", "", "*(-U-)*"], "candidates", "partial"),
+])
+def test_find_distinguishes_unavailable_labels_from_empty_label_search(
+        tmp_path, monkeypatch, labels, status, label_status):
+    pdf = tmp_path / "r.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n")
+    monkeypatch.setattr(rubrica, "page_labels", lambda path: labels)
+    monkeypatch.setattr(rubrica, "render_pages", lambda *a, **k: pytest.fail("must not bulk render"))
+    result = rubrica.find(str(pdf), "T", render=False)
+    assert result["status"] == status
+    assert result["label_status"] == label_status
+    assert result["warnings"]
+    assert "PDF page" in result["manual_guidance"]
+    assert "not" in result["manual_guidance"]   # label search cannot establish a person's absence
+    assert "following PDF page" in result["manual_guidance"]
+    if status == "manual_review":
+        assert result["pages"] == []
+        assert "1" in result["manual_guidance"]
+
+
+def test_cli_warns_when_no_labels_are_available(tmp_path, monkeypatch, capsys):
+    from engine.__main__ import main
+    pdf = tmp_path / "r.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n")
+    monkeypatch.setattr(rubrica, "page_labels", lambda path: ["", ""])
+    assert main(["it", "rubrica", str(pdf), "--letter", "T", "--no-render"]) == 0
+    out = capsys.readouterr().out
+    assert "manual_review" in out and "unavailable" in out
+    assert "PDF page" in out and "1" in out
+
+
+def test_unlabelled_pdf_is_not_rendered_in_full_by_default(tmp_path, monkeypatch):
+    pdf = tmp_path / "r.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n")
+    monkeypatch.setattr(rubrica, "page_labels", lambda path: ["", ""])
+    monkeypatch.setattr(rubrica, "render_pages", lambda *a, **k: pytest.fail("must not bulk render"))
+    result = rubrica.find(str(pdf), "T")
+    assert result["images"] == [] and result["status"] == "manual_review"
 
 
 def test_cli_lists_and_renders_pages(monkeypatch, tmp_path, capsys):
