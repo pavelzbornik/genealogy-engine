@@ -96,9 +96,9 @@ test('web search leaves out private family record text', (t) => {
       CREATE TABLE records (id, title, kind, date_iso, date_text, summary, volume_id);
       INSERT INTO records VALUES ('rec_parish', 'Baptism', 'baptism', NULL, '', '', 'vol_parish'),
                                  ('fam_paul', 'Interview with Paul', 'interview', NULL, '', '', 'vol_family');
-      CREATE VIRTUAL TABLE search_fts USING fts5(entity_type UNINDEXED, entity_id UNINDEXED, source_file UNINDEXED, title, body);
-      INSERT INTO search_fts VALUES ('record', 'rec_parish', 'x', 'baptism', 'mill flood baptism'),
-                                    ('private_record', 'fam_paul', 'x', 'interview', 'mill flood grandmother');
+      CREATE VIRTUAL TABLE visitor_fts USING fts5(entity_type UNINDEXED, entity_id UNINDEXED, title, body);
+      INSERT INTO visitor_fts VALUES ('record', 'rec_parish', 'baptism', 'mill flood baptism'),
+                                    ('private_record', 'fam_paul', 'interview', 'mill flood grandmother');
     `);
     db.prepare("INSERT INTO _meta VALUES ('project_json', ?)").run(JSON.stringify(project));
   } finally {
@@ -244,8 +244,17 @@ function publicResearchFixture(t) {
   return dbPath;
 }
 
-test('profile and research history follow CLI archive and reopen without the reason', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'research-status-'));
+test('homepage and research totals count only eligible open questions', (t) => {
+  const dbPath = publicResearchFixture(t);
+  const db = new DatabaseSync(dbPath);
+  db.exec("UPDATE research_items SET status='uzavreno' WHERE id='shop'");
+  db.close();
+  assert.equal(getResearchBadaniData(dbPath).otevrenych, 1);
+  assert.equal(getStats(dbPath).openResearch, 1);
+});
+
+function researchWorkspace(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'research-search-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const dbPath = path.join(dir, 'engine.sqlite');
   function python(...args) {
@@ -255,6 +264,45 @@ test('profile and research history follow CLI archive and reopen without the rea
     assert.equal(out.status, 0, out.stderr);
     return out.stdout;
   }
+  return { dir, dbPath, python };
+}
+
+test('visitor search ranks and limits public text while CLI keeps working text', (t) => {
+  const { dir, dbPath, python } = researchWorkspace(t);
+  const sync = (publish) => python('-c', `
+import sys
+from engine.core.storage import CanonicalStore, write_json_atomic
+from engine.core.db import sync_db
+store = CanonicalStore(sys.argv[1])
+store.save_project({"id":"test", "locale":"en", "root_person_id":"A"})
+write_json_atomic(store.person_shard_path("A"), {"A":{"id":"A", "slug":"mara", "full_name":"Mara Vale"}})
+write_json_atomic(store.research_dir()+"/items.json", [
+    {"id":"hidden", "title":"mill " * 20 + "privatedraft", "public":False, "public_title":"Hiddenword"},
+    {"id":"blank", "title":"mill blankdraft", "public":True, "public_title":"  "},
+    {"id":"weak", "title":"mill " * 30, "public":True, "public_title":"Visit the old mill near the river"},
+    {"id":"strong", "title":"secrettitle", "next_step":"secretstep", "public":sys.argv[2]=="yes",
+     "public_title":"Mill records", "extra":{"public_remaining":"Check <ledger> for mill entries"}}])
+sync_db(store.root)
+`, dir, publish);
+  sync('yes');
+  for (const kind of [undefined, 'research']) {
+    const search = (query, limit = 10) => searchFts(query, kind, limit, dbPath);
+    for (const word of ['privatedraft', 'hiddenword', 'blankdraft', 'secrettitle', 'secretstep', 'strong']) {
+      assert.deepEqual(search(word), [], word);
+    }
+    assert.deepEqual(search('mill').map((hit) => hit.title), ['Mill records', 'Visit the old mill near the river']);
+    assert.equal(search('mill', 1)[0].title, 'Mill records');
+    assert.match(search('ledger')[0].snippet, /&lt;<mark>ledger<\/mark>&gt;/);
+  }
+  assert.equal(searchFts('vale', undefined, 1, dbPath)[0].entity_type, 'person');
+  assert.match(python('cli.py', '--root', dir, 'search', 'privatedraft', '--type', 'research'), /privatedraft/);
+  sync('no');
+  assert.deepEqual(searchFts('ledger', undefined, 10, dbPath), []);
+  assert.equal(searchFts('mill', 'research', 1, dbPath)[0].entity_id, 'weak');
+});
+
+test('profile and research history follow CLI archive and reopen without the reason', (t) => {
+  const { dir, dbPath, python } = researchWorkspace(t);
   python('-c', `
 import sys
 from engine.core.storage import CanonicalStore, write_json_atomic
@@ -277,6 +325,7 @@ sync_db(store.root)
     assert.equal(profile.researchItems[0].status, item.status);
     assert.equal(data.polozky[0].stav, item.status);
     assert.equal(data.otevrenych, action === 'archive' ? 0 : 1);
+    assert.equal(getStats(dbPath).openResearch, data.otevrenych);
     assert.equal(data.polozky[0].zdroje[0].stav, item.sources.X.status);
     const { html } = vykresli(data, { q: '', stav: item.status, pohled: 'zdroj' }, { locale: 'en' });
     assert.match(html, new RegExp(label));
