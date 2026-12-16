@@ -1,0 +1,59 @@
+# Researching Czech, Italian and Austrian families
+
+Use the engine prefix for your workspace. Examples below show the installed CLI. Each command prints JSON. These reports work offline and never send a request. Run `sync` first for reports that read the tree. Keep the output private.
+
+## Find a collection
+
+```sh
+genealogy-engine cz sources --place Prag --kind residence
+genealogy-engine cz coverage Brünn --from 1910 --to 1910
+genealogy-engine it coverage Triest --from 1912 --to 1914
+genealogy-engine at explain 'WStLA KG 3 EZ 12 fol. 8'
+```
+
+All three groups support the same reports. Each source supplies its URL, reference, holder, language and access conditions. Start and end are inclusive collection bounds. Only the years array lists individually verified years. An empty array leaves individual years unknown. A country guide can appear alongside a local gap. Check the original spelling, denomination and historical district before ordering. The catalogue covers selected locations. Aliases help locate sources and preserve the original query. The names shown for the period before 1919 are search suggestions, not exclusive dates of use.
+
+## Compare people and households
+
+```sh
+genealogy-engine cz residence --place Praha --tree
+genealogy-engine it residence --place Introd --tree --draft
+genealogy-engine it military --place Ivrea
+genealogy-engine at residence --place Wien --household households.csv
+```
+
+A missing documentary citation means the event has no record link rated doc. A probable reading may still exist. Review prior searches and mentions separately. The log check uses selected collection terms in person-linked entries. Unknown history cannot establish that nobody searched. Households compare names in successive snapshots. An arrival or departure means a change in the transcription. It cannot establish kinship or prove a move.
+
+For Italy, the queue also checks dated births, baptisms, marriages and deaths against municipal series spans. Review the Italian draft, supply missing details and confirm the custodian yourself. No message is sent. The military report uses accepted male births in known Ivrea territory. Inspect uncertain classes and check the returned rubrica command before ordering. A birth class does not establish service.
+
+## Follow other leads
+
+```sh
+genealogy-engine cz succession --place Praha --district Josefov --from 1897 --to 1897
+genealogy-engine at succession --place Wien --person P1 --transcription heirs.json
+genealogy-engine it property --place Firenze --parcel 42 --from 1850 --to 1850
+genealogy-engine cz emigration --place Brno --port Triest --destination USA --from 1913 --to 1913
+```
+
+For succession, supply a local JSON object such as `{"heirs":[{"name":"Dino Vallombre","relationship":"child"}]}`. The comparison checks accepted child, spouse and parent links. Verify namesakes and conflicts in the original. For Florence use the returned PDF with `it inventory`. Check the year of departure separately from arrival.
+
+## Search permitted local files
+
+```sh
+genealogy-engine at index search edition.txt --lehmann 1912 --surname Vallombre
+genealogy-engine at index match edition.txt --lehmann 1912 --person P1
+genealogy-engine it index search local.csv --surname Vallombre
+genealogy-engine cz index match local.csv --limit 50
+```
+
+Use UTF-8. For CSV supply the first five columns below. The rest are optional. A household file needs dated residence rows with given names and addresses for one sequence, one address per observation. Give every row a source label or page reference.
+
+```csv
+source,kind,surname,given,date,address,occupation,spouse,parents
+Book A p.4,residence,Vallombre,Dino,1899,West 1,smith,,
+Book B p.7,residence,Vallombre,Dino,1905,East 3,smith,,
+```
+
+Use birth, death, burial, notice, residence or directory. Leave dates blank when unknown or use YYYY, YYYY-MM or YYYY-MM-DD. Search returns original fields. Match checks given names and surnames including maiden names, then compares intervals and supporting details. A first given name can suffice for a tentative candidate. Missing details carry no weight. Check both record and candidate truncation flags. The default limit is 100. Repeat --person to narrow a match.
+
+For [Lehmann](https://www.digital.wienbibliothek.at/wbrobv/periodical/titleinfo/2316398), save the edition's plain OCR text. Use one entry per line and separate columns and pages with blank lines or form feeds. Repeated surname dashes inherit only within a run of parsed entries. OCR can lose boundaries. Confirm the printed entry and address. The adult directory check flags ages below 18 for review. A conflict stays visible. Supply Matricula references manually in line with [its terms](https://data.matricula-online.eu/de/nutzungsbedingungen/). No local index is retained.

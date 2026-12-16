@@ -65,3 +65,7 @@ Capture the repository, collection, municipality or parish, volume, year, act nu
 When a French act gives a relative's age and Italian birthplace, use both possible birth years implied by the stated age and declaration date. Search the French spelling and likely Italian forms of the given names. Keep these spellings as search terms until a record attests them. If a catalog returns an access error or omits the locality, log the attempt as `limited`. Use `not_found` after reading the relevant register or index and record the coverage you checked.
 
 Put that coverage in the log entry's `coverage` list: `repository`, `collection`, `ref`, `years`, `url`, `checked` (`catalog`, `index` or `register`) and `access` (`script`, `browser`, `on_request` or `blocked`). `log add` rejects `not_found` unless an index or register was checked. `log coverage --access on_request` lists the series that still wait on a request to the archive.
+
+## Offline research queue
+
+Try `it residence --place Introd --tree --draft` to identify leads and prepare an unsent Italian request. Confirm surviving years with the archive. Use `it military` to select possible Ivrea classes and check uncertain estimates. Run `it property --place Firenze` for the mortgage inventory. The shared reports include sources, coverage, succession, emigration, explain and local index matching.
