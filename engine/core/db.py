@@ -19,7 +19,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.13"
+SCHEMA_VERSION = "1.3.14"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -902,14 +902,18 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
             data = read_json(abs_path, {})
             rows = data.values() if isinstance(data, dict) else data
             for it in rows:
+                # SQLite TEXT affinity would turn a numeric public title into publishable text.
+                public_title = it.get("public_title")
+                if not isinstance(public_title, str) or not public_title.strip():
+                    public_title = None
                 con.execute(
                     """INSERT OR REPLACE INTO research_items(
                         id, title, public_title, status, reason, next_step, public_flag, extra_json, source_file
                     ) VALUES (?,?,?,?,?,?,?,?,?)""",
                     (
-                        it["id"], it.get("title") or it["id"], it.get("public_title"),
+                        it["id"], it.get("title") or it["id"], public_title,
                         it.get("status") or "", it.get("reason"), it.get("next_step"),
-                        1 if it.get("public") else 0,
+                        int(it.get("public") is True and public_title is not None),
                         json.dumps(it.get("extra") or {}, ensure_ascii=False), rel_path,
                     ),
                 )
