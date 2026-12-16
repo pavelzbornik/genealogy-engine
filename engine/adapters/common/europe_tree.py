@@ -2,6 +2,7 @@
 from collections import defaultdict
 import json
 
+from ..it import aosta
 from ..it.rubrica import FIRST_CLASS, LAST_CLASS
 from .europe import canonical, key, lookup
 
@@ -128,30 +129,43 @@ def residence(args, db):
 
 
 def military(args, db):
-    result = lookup("it", "Ivrea", args.start, args.end, "military")
-    result.update(people=[], uncertain=[], place=args.place, district="Ivrea",
-                  note="Birth class only. Check the rubrica and request the service record by matricola.")
+    result = lookup("it", args.place, args.start, args.end, "military", args.district)
+    result.pop("conscription", None)  # Cite only the units relevant to each candidate.
+    result.update(people=[], uncertain=[],
+                  note="Birth class only. Verify estimates and check the original records before inferring service.")
     seen = set()
     for row, names in events(db, args.place, "it", args.start, args.end, {"birth"}, args.district):
         if row["sex"] == "F":
             continue
         year = row["year"]
-        region = key(row["region"])
-        if not names.intersection({"ivrea", "introd", "aosta"}) and region not in (
+        districts = {aosta.TOWNS[n] for n in names if n in aosta.TOWNS}
+        mandamento = aosta.TOWNS.get(key(canonical(row["place"])))
+        if not mandamento and len(districts) == 1:
+            mandamento = next(iter(districts))
+        if not mandamento and "ivrea" not in names and key(row["region"]) not in (
                 "valledaosta", "valledaoste", "valleedaoste", "valledaostavalleedaoste"):
-            if not result["gaps"]:
-                result["gaps"].append("Skipped births in places with unverified Ivrea district coverage.")
+            warning = "Skipped births in places with unverified military district coverage."
+            if warning not in result["gaps"]:
+                result["gaps"].append(warning)
             continue
         token = (row["person"], year)
         if token in seen:
             continue
         seen.add(token)
         initial = key(row["surname"])[:1].upper()
-        if (row["sex"] != "M" or not year or not FIRST_CLASS <= year <= LAST_CLASS or not initial
-                or row["precision"] in ("before", "after", "approx", "range")):
+        inventory = mandamento and year and aosta.FIRST <= year <= aosta.LAST
+        rubrica = initial and year and FIRST_CLASS <= year <= LAST_CLASS
+        if (row["sex"] != "M" or not (inventory or rubrica)
+                or row["precision"] in ("before", "after", "range")
+                or (args.start and year < args.start) or (args.end and year > args.end)):
             result["uncertain"].append(dict(person=row["person"], reason="Check sex, surname or birth class", year=year))
             continue
-        result["people"].append({"person": row["person"], "class": year, "initial": initial,
-                                 "uncertain_class": row["precision"] in ("about", "unknown"),
-                                 "event": row["event"], "lookup": f"it rubrica {year} --letter {initial}"})
+        candidate = {"person": row["person"], "class": year, "initial": initial,
+                     "uncertain_class": row["precision"] in ("about", "approx", "unknown"),
+                     "event": row["event"]}
+        if mandamento:
+            candidate["conscription"] = aosta.report(mandamento, year, year)
+        if rubrica:
+            candidate["lookup"] = f"it rubrica {year} --letter {initial}"
+        result["people"].append(candidate)
     return result

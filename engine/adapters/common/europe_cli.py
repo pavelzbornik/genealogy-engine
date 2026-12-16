@@ -54,7 +54,9 @@ def register(sub, country):
         elif name == "emigration":
             parser.add_argument("--port")
             parser.add_argument("--destination")
-        elif name != "military":
+        elif name == "military":
+            parser.add_argument("--class", dest="birth_class", type=int, help="Look up a birth class without a tree")
+        else:
             parser.add_argument("--kind")
 
 
@@ -64,6 +66,12 @@ def report(args, root, db_path):
     if args.operation == "explain":
         return europe.explain(args.cmd, args.text)
     if args.operation == "military":
+        if args.birth_class is not None:
+            if not args.place or not 1 <= args.birth_class <= 9999:
+                raise ValueError("Supply --place and a valid --class year")
+            if args.start is not None or args.end is not None:
+                raise ValueError("Use --class without --from or --to")
+            return europe.lookup("it", args.place, args.birth_class, args.birth_class, "military", args.district)
         with closing(connect_db(db_path, read_only=True)) as db:
             return europe_tree.military(args, db)
     if args.operation == "residence":

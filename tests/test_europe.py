@@ -274,3 +274,67 @@ def test_directory_columns_and_titles(cli, people, tmp_path):
     path.write_text("Vallombre Dr. Adam, West 1\t— Adam, East 2\n— Adam, West 3\n")
     rows = cli("at", "index", "match", str(path), "--lehmann", "1912")["records"]
     assert len(rows) == 1 and rows[0]["candidates"][0]["person"] == "a"
+
+
+def test_aosta_inventory(cli):
+    report = cli("it", "coverage", "Introd", "--kind", "military", "--from", "1792", "--to", "1904")
+    units = report["conscription"]["units"]
+    assert [u["number"] for u in units] == list(range(1, 250))
+    assert [u["number"] for u in units if u["start"] <= 1815 <= u["end"]] == [42, 43, 52, 224]
+    assert [u["number"] for u in units if u["start"] <= 1875 <= u["end"]] == [163, 164, *range(209, 214), 231]
+    assert "Schede" in units[237]["description"] and "Decisioni" in units[237]["description"]
+    assert "Decisioni" not in units[240]["description"]
+    assert report["conscription"]["unlisted_decisions"] == [1806, 1840, 1880, 1881, 1882]
+    assert any("509020" in r["url"] for r in report["sources"])
+    assert "conscription" not in cli("it", "sources", "--place", "Introd", "--kind", "census")
+
+
+@pytest.mark.parametrize("town,district", [
+    ("Introd", "I di Aosta"), ("Chatillon", "II di Châtillon"), ("Hône", "III di Donnaz"),
+    ("Gignod", "IV di Gignod"), ("La Salle", "V di Morgex"), ("Fénis", "VI di Quart"),
+    ("Verres", "VII di Verrès")])
+def test_aosta_class_without_tree(cli, town, district):
+    report = cli("it", "military", "--place", town, "--class", "1843")
+    result = report["conscription"]
+    assert result["mandamento"] == district
+    assert [(u["number"], u["page"]) for u in result["units"]] == [(99, 5), (100, 5), (227, 9)]
+    assert all(r["place"] != "Ivrea" for r in report["sources"])
+    assert result == cli("it", "sources", "--kind", "military", "--place", town,
+                         "--from", "1843", "--to", "1843")["conscription"]
+
+
+def test_aosta_boundaries(cli):
+    for year, office in [(1904, "Aosta"), (1905, "Ivrea"), (1917, "Ivrea"), (1918, "Torino")]:
+        result = cli("it", "military", "--place", "Introd", "--class", str(year))
+        assert [o["office"] for o in result["conscription"]["offices"]] == [office]
+        assert bool(result["conscription"]["units"]) == (year == 1904)
+        assert any(r["place"] == "Ivrea" for r in result["sources"])
+    assert "--place" in cli("it", "military", "--class", "1812", error=True)
+    assert "--from" in cli("it", "military", "--place", "Aosta", "--class", "1812", "--from", "1812", error=True)
+    unknown = cli("it", "military", "--place", "Vallombre", "--class", "1812")
+    assert unknown["gaps"] and "conscription" not in unknown
+
+
+def test_aosta_queue(cli, people):
+    people.execute("UPDATE events SET year=1843, precision='approx' WHERE id='ai'")
+    people.execute("UPDATE places SET name='Morgex' WHERE id='i'")
+    people.commit()
+    early, later = cli("it", "military")["people"]
+    assert early["uncertain_class"] and "lookup" not in early
+    assert [u["number"] for u in early["conscription"]["units"]] == [99, 100, 227]
+    assert later["lookup"].startswith("it rubrica 1909")
+    assert later["conscription"]["offices"][0]["office"] == "Ivrea"
+
+
+def test_aosta_overlaps_and_limits(cli, people):
+    early = cli("it", "military", "--place", "Aoste", "--class", "1792")
+    assert [u["number"] for u in early["conscription"]["units"]] == [1, 2, 3, 4]
+    report = cli("it", "military", "--place", "Introd")
+    candidate = report["people"][0]
+    assert candidate["lookup"] == "it rubrica 1877 --letter V"
+    assert [u["number"] for u in candidate["conscription"]["units"]] == [167, 168, *range(209, 217), 232]
+    assert "conscription" not in report  # cite units per candidate only
+    assert "conscription" not in cli("it", "military", "--place", "Ivrea", "--class", "1843")
+    people.execute("UPDATE events SET year=1840, precision='before' WHERE id='ai'")
+    people.commit()
+    assert cli("it", "military", "--to", "1845")["uncertain"][0]["person"] == "a"
