@@ -373,6 +373,29 @@ def test_extraction_audit_flags_address_mentions_left_unlinked():
     assert any("addr_ruche" in f.message for f in check_extraction(con) if f.code == "address_not_linked")
 
 
+def test_extraction_audit_distinguishes_ancestor_numbers_from_addresses():
+    from engine.core.audit import check_extraction
+    con = _memory_db()
+    con.execute("INSERT INTO _meta VALUES ('project_json', '{\"adapters\": [\"cz\"]}')")
+    con.execute("INSERT INTO volumes (id, portal, source_file) VALUES ('v', 'x', 't')")
+    con.execute("INSERT INTO places (id, name, source_file) VALUES ('p', 'Lhota', 't')")
+    con.execute("INSERT INTO addresses (id, place_id, label, source_file) VALUES "
+                "('a', 'p', 'č. 1661', 't'), ('b', 'p', 'č. 10', 't')")
+    ancestor = "Sourozenec Anny Nové (č. 1661), dítě kováře Jana Nového (č. 3322) a Evy (č. 3323)."
+    rows = [('r1', ancestor), ('r2', ancestor + ' Lhota č. 10.'),
+            ('r3', 'Lhota č. 1661.'), ('r4', 'Anna (č. 1661).'),
+            ('r5', ancestor + ' Dům čp. 10.'),
+            ('r6', ancestor.replace('3323', '3324'))]
+    for rid, summary in rows:
+        con.execute("INSERT INTO records (id, volume_id, kind, summary, source_file) VALUES (?, 'v', 'other', ?, 't')", (rid, summary))
+        con.execute("INSERT INTO events (id, kind, place_id, source_file) VALUES (?, 'other', 'p', 't')", (rid,))
+        con.execute("INSERT INTO event_evidence (event_id, record_id, source_file) VALUES (?, ?, 't')", (rid, rid))
+    found = {(f.code, f.entity_ids[0], tuple(f.entity_ids[1:])) for f in check_extraction(con) if f.code.startswith('address_')}
+    assert found == {('address_not_recorded', rid, ()) for rid in ('r2', 'r3', 'r4', 'r5', 'r6')} | {
+        ('address_not_linked', 'r2', ('b',)), ('address_not_linked', 'r3', ('a',)),
+        ('address_not_linked', 'r4', ('a',)), ('address_not_linked', 'r6', ('a',))}
+
+
 def test_extraction_audit_links_houses_to_the_place_named_with_them():
     from engine.core.audit import check_extraction
     con = _memory_db()

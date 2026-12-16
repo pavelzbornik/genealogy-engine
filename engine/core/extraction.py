@@ -12,6 +12,23 @@ from .ontology import Ontology
 ACT_KINDS = ("birth", "baptism", "marriage", "banns", "death", "burial", "legitimation")
 
 
+def mask_ancestor_sequence(text: str) -> str:
+    """Mask parenthesized Kekule numbers in an explicit child and parents sequence."""
+    number = r"\(\s*č\.\s*(\d+)\s*\)"
+    pattern = re.compile(number + r"\s*,\s*dítě\b[^.\n()]*" + number
+                         + r"\s+a\s+[^.\n()]+" + number, re.I)
+    chars = list(text or "")
+    for match in pattern.finditer(text or ""):
+        child, father, mother = (int(match.group(i)) for i in (1, 2, 3))
+        if child < 1 or father != 2 * child or mother != father + 1:
+            continue
+        for i in (1, 2, 3):
+            start = text.rfind("(", match.start(), match.start(i))
+            end = text.find(")", match.end(i), match.end()) + 1
+            chars[start:end] = " " * (end - start)
+    return "".join(chars)
+
+
 def unextracted_roles(text: str, roles_present: Iterable[str], ont: Ontology) -> List[Tuple[str, str]]:
     """(role, matched word) for each role the text names that has no participant in `roles_present`."""
     folded = fold_ascii(text or "")
