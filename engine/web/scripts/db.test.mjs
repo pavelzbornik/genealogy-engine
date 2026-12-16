@@ -247,12 +247,15 @@ function publicResearchFixture(t) {
 test('profile and research history follow CLI archive and reopen without the reason', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'research-status-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
   function python(...args) {
-    const out = spawnSync('python3', args, { cwd: path.resolve('../..'), encoding: 'utf8' });
+    const out = spawnSync('python3', args, {
+      cwd: path.resolve('../..'), encoding: 'utf8', env: { ...process.env, GENEALOGY_ENGINE_DB: dbPath },
+    });
     assert.equal(out.status, 0, out.stderr);
     return out.stdout;
   }
-  const dbPath = python('-c', `
+  python('-c', `
 import sys
 from engine.core.storage import CanonicalStore, write_json_atomic
 from engine.core.db import sync_db
@@ -262,8 +265,9 @@ write_json_atomic(store.person_shard_path("A"), {"A":{"id":"A", "slug":"mara", "
 write_json_atomic(store.research_dir()+"/sources.json", [{"id":"X", "name":"Brookford Archive"}])
 write_json_atomic(store.research_dir()+"/items.json", [{"id":"Q", "title":"private", "public":True,
     "public_title":"Where was the family bakery?", "person_ids":["A"], "extra":{"sources":[{"id":"X","stav":"cekame"}]}}])
-print(sync_db(store.root)["db_path"])
-`, dir).trim();
+sync_db(store.root)
+`, dir);
+  assert.equal(getResearchBadaniData(dbPath).polozky[0].zdroje[0].stav, 'cekame');
   const cli = (...args) => python('cli.py', '--root', dir, 'research', ...args);
   for (const [action, label] of [['archive', 'Closed'], ['reopen', 'In progress']]) {
     cli('item', action, 'Q');
