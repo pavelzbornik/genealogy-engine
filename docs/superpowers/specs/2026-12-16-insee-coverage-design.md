@@ -15,3 +15,11 @@ Follow the [INSEE surname file](https://www.insee.fr/fr/statistiques/3536630). I
 ## Done when
 
 Test surname variants, disconnected relatives, date boundaries, overseas codes, missing places and suppression with synthetic data. Check narrow and wide layouts, the unchanged Czech card and the private French totals after sync.
+
+## Build
+
+Use synthetic examples, write failing tests first and commit each task.
+
+1. In engine/web/src/lib/inseeCoverage.ts and scripts/surname.test.mjs, test connected births against the counting rules and suppression. Run `node --test scripts/surname.test.mjs` from engine/web. Depends on: none.
+2. Connect lineages.ts, surname.ts, SurnameSection.astro and the three dictionaries. Test French percentage formatting and unchanged resident figures. Update README.md. Depends on: 1.
+3. Run `npm test`, `npm run build:ssr` and `npm run build:static` in engine/web. Compare the synthetic built.png to the mock. Run `uvx --from pytest pytest -q` at the root before push, review, squash merge and verify the private rollout. Depends on: 2.
