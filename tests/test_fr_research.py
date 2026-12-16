@@ -460,12 +460,19 @@ def test_savoie_local_returns(tmp_path, capsys):
     assert row["reference"] == "6M 654" and row["url"].endswith("/d58q3hktm72s")
 
 
+def test_insee_stored_key_unchanged():
+    from engine.adapters.fr import insee
+
+    assert insee.key("CŒUR") == "cur"
+
+
 def test_chatillon_form_labels(tmp_path, capsys):
     result = cli(tmp_path, capsys, "coverage", "Châtillon", "--dept", "69")
     assert result["place"] == "CHATILLON-D'AZERGUES"
     for kind in ("census", "vital"):
         rows = cli(tmp_path, capsys, "sources", "--place", "Châtillon", "--dept", "69", "--kind", kind)
         assert any("CHATILLON-D%27AZERGUES" in r.get("search_url", "") for r in rows)
+        assert all(not r["places"] for r in rows)
 
 
 def test_decines_collection_jurisdiction(tmp_path, capsys):

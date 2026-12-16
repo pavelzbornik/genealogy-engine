@@ -22,8 +22,12 @@ PROTESTANT = ("L'Albenc", "Beaurepaire", "Besse", "Cornillon-en-Trièves", "Corp
 
 
 def key(text):
-    expanded = (text or "").lower().replace("œ", "oe").replace("æ", "ae")
-    return re.sub("[^a-z0-9]", "", fold_ascii(expanded))
+    return re.sub("[^a-z0-9]", "", fold_ascii(text))
+
+
+def _place_key(text):
+    # INSEE persists surname keys, so expand ligatures only for catalogue lookups.
+    return key((text or "").lower().replace("œ", "oe").replace("æ", "ae"))
 
 
 @lru_cache(maxsize=1)
@@ -31,8 +35,8 @@ def communes():
     result = {}
     for line in Path(__file__).with_name("ad38.tsv").read_text(encoding="utf8").splitlines():
         name, years = line.split("\t")
-        result[key(name)] = name, years.split()
-    result[key("La Cluze-et-Pâquier")] = result[key("Saint-Martin-de-la-Cluze")]
+        result[_place_key(name)] = name, years.split()
+    result[_place_key("La Cluze-et-Pâquier")] = result[_place_key("Saint-Martin-de-la-Cluze")]
     return result
 
 
@@ -53,14 +57,14 @@ def _holdings():
     with Path(__file__).with_name("ad69-73.tsv").open(encoding="utf8") as stream:
         for row in csv.DictReader(stream, delimiter="\t"):
             name = row["form_label"].split(" (")[0]
-            result.setdefault(key(name), {})[row["department"]] = row
-    result[key("Beaufort-sur-Doron")] = {"73": result[key("Beaufort")]["73"]}
-    result[key("Châtillon")] = {"69": result[key("Châtillon-d'Azergues")]["69"]}
+            result.setdefault(_place_key(name), {})[row["department"]] = row
+    result[_place_key("Beaufort-sur-Doron")] = {"73": result[_place_key("Beaufort")]["73"]}
+    result[_place_key("Châtillon")] = {"69": result[_place_key("Châtillon-d'Azergues")]["69"]}
     return result
 
 
 def _departments(place):
-    name = key(place)
+    name = _place_key(place)
     return sorted(set(_holdings().get(name, {})) | ({"38"} if name in communes() else set()))
 
 
@@ -71,7 +75,7 @@ def _search(form_url, label, field="Geographic"):
 
 
 def _local_coverage(place, dept, start, end):
-    entry = _holdings().get(key(place), {}).get(dept)
+    entry = _holdings().get(_place_key(place), {}).get(dept)
     form = CENSUS_FORMS[dept]
     portal = CENSUS_PORTALS[dept]
     urls = [portal + "search/form/" + form]
@@ -116,14 +120,14 @@ CENSUS69 = RHONE + "search/form/" + CENSUS_FORMS["69"]
 
 def coverage(place, dept=None, start=None, end=None):
     dept, _ = _department_for(place, dept)
-    if dept == "69" and key(place) == key(DECINES):
+    if dept == "69" and _place_key(place) == _place_key(DECINES):
         result = coverage(place, "38", start, end)
         result["note"] = TRANSFER + " " + result["note"]
         result["sources"].append(CENSUS69)
         return result
     if dept in CENSUS_FORMS:
         return _local_coverage(place, dept, start, end)
-    entry = communes().get(key(place)) if dept == "38" else None
+    entry = communes().get(_place_key(place)) if dept == "38" else None
     name, dates = entry or (place, [])
     years = [y for y in FR_CENSUS_YEARS if (start or 0) <= y <= (end or 9999)]
     listed = {int(d) for d in dates if d.isdigit()}
@@ -266,14 +270,14 @@ SOURCES = [
 def sources(place=None, dept=None, start=None, end=None, **filters):
     requested_dept = dept
     dept, departments = _department_for(place, dept)
-    local = _holdings().get(key(place), {}).get(dept) if place else None
+    local = _holdings().get(_place_key(place), {}).get(dept) if place else None
     office = local["office_1790_1969"] if local else "-"
     for row in SOURCES:
         if any(value and row[field] != value for field, value in filters.items()):
             continue
         # A named collection supplies its own jurisdiction, independent of census membership.
         jurisdiction = requested_dept if row["places"] else dept
-        if dept == "69" and key(place) == key(DECINES) and row["kind"] == "census":
+        if dept == "69" and _place_key(place) == _place_key(DECINES) and row["kind"] == "census":
             jurisdiction = "38"
             row = dict(row, evidence=CENSUS69, note=TRANSFER)
         if jurisdiction and row["dept"] and jurisdiction != row["dept"]:
@@ -282,13 +286,13 @@ def sources(place=None, dept=None, start=None, end=None, **filters):
             continue
         if place and row["dept"]:
             if row["places"]:
-                if key(place) not in map(key, row["places"]):
+                if _place_key(place) not in map(_place_key, row["places"]):
                     continue
             elif not jurisdiction or (departments and jurisdiction not in departments):
                 continue
             if local and local["form_label"] == "CHATILLON-D'AZERGUES" and row["url"] in (VITAL69, CENSUS69):
-                row = dict(row, search_url=_search(row["url"], local["form_label"]), places=(local["form_label"],))
-            if key(place) == "lyon" and row["url"] == VITAL69:
+                row = dict(row, search_url=_search(row["url"], local["form_label"]))
+            if _place_key(place) == "lyon" and row["url"] == VITAL69:
                 continue
             if row["dept"] == "69" and row["kind"] == "succession":
                 if row.get("office") and row["office"] != office:
