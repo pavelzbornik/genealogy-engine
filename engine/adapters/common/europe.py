@@ -2,6 +2,7 @@
 import re
 
 from ..fr.catalogue import key
+from ..it import aosta
 
 ALIASES = {
     "Praha": ("Prag", "Prague"), "Brno": ("Brünn",), "Opava": ("Troppau",),
@@ -62,6 +63,8 @@ SOURCES = [
           ("census", "Dénombrements de la population de la Commune, 13 units", "12249624", 1858, 1882),
           ("property", "Cadastre, 18 units", "12249570", 1731, 1897),
           ("military", "Military registers and documents", "12249615", 1792, 1899)]],
+    collection("it", "Aosta", "military", "AS Torino", aosta.TITLE, aosta.URL,
+               "inventory only", aosta.FIRST, aosta.LAST, note="See page 1 for districts and office changes."),
     collection("it", "Ivrea", "military", "AS Torino", "Distretto militare di Ivrea, ruoli matricolari",
                "https://archiviodistatotorino.beniculturali.it/SalaStudio/fondi.php?id=512229",
                "scanned rubriche", 1846, 1926, note="Check individual class availability."),
@@ -148,11 +151,12 @@ def lookup(country, place, start, end, kind=None, district=None):
         historical = ["Triest", "Trst"]
     if city in ("Wien", "Brno", "Praha") and (start or 1) <= 1918:
         historical = [ALIASES[city][0]]
+    mandamento = aosta.TOWNS.get(key(city)) if country == "it" and city and kind in (None, "military") else None
     for row in SOURCES:
         if row["country"] != country or (kind and row["kind"] != kind):
             continue
-        ivrea = city in ("Aosta", "Introd") and row["place"] == "Ivrea"
-        if city and row["place"] not in (None, city) and not ivrea:
+        regional = mandamento and row["kind"] == "military" and row["place"] in ("Ivrea", "Aosta")
+        if city and row["place"] not in (None, city) and not regional:
             continue
         if (row["end"] or 9999) < (start or 1) or (row["start"] or 1) > (end or 9999):
             continue
@@ -160,7 +164,7 @@ def lookup(country, place, start, end, kind=None, district=None):
             continue
         rows.append(dict(row, years=[y for y in row["years"] if (start or 1) <= y <= (end or 9999)]))
     gaps = []
-    if not rows or (city and not any(r["place"] == city for r in rows)):
+    if not rows or (city and not (mandamento and kind == "military") and not any(r["place"] == city for r in rows)):
         gaps.append("Local holdings unknown. Verify the historical jurisdiction.")
     broad = bool(city and key(city) in ("austria", "osterreich", "rakousko", "austriahungary",
                                     "bohemia", "cechy", "bohmen", "moravia", "morava",
@@ -168,8 +172,18 @@ def lookup(country, place, start, end, kind=None, district=None):
     if broad:
         rows.clear()
         gaps.append("Specify a town and district. A historical region alone cannot identify the custodian.")
-    return dict(place=place, canonical=city, district=district, start=start, end=end, sources=rows,
+    result = dict(place=place, canonical=city, district=district, start=start, end=end, sources=rows,
                 gaps=gaps, historical_names=historical, needs_place=broad, unlisted_years="unknown")
+    if mandamento:
+        info = result["conscription"] = aosta.report(mandamento, start, end)
+        first, last = info["decision_span"]
+        if (start and start < first) or (end and end > last) or (start and start > last) or (end and end < first):
+            gaps.append(f"The inventory lists board decisions only within {first}–{last}.")
+        if info["unlisted_decisions"]:
+            gaps.append("Board decisions unlisted for " + ", ".join(map(str, info["unlisted_decisions"])))
+        if (start and start < aosta.FIRST) or (end and end > aosta.LAST) or (start and start > aosta.LAST):
+            gaps.append("Aosta unit coverage is limited to 1792–1904. Verify other classes separately.")
+    return result
 
 
 COURT_DISTRICTS = [

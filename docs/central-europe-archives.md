@@ -11,7 +11,7 @@ genealogy-engine it coverage Triest --from 1912 --to 1914
 genealogy-engine at explain 'WStLA KG 3 EZ 12 fol. 8'
 ```
 
-All three groups support the same reports. Each source supplies its URL, reference, holder, language and access conditions. Start and end are inclusive collection bounds. Only the years array lists individually verified years. An empty array leaves individual years unknown. Tree queues also check local aliases, historical names and parent places. Confirm that the name applied in the year of interest. A country guide can appear alongside a local gap. Check the original spelling, denomination and historical district before ordering. The catalogue covers selected locations. Aliases help locate sources and preserve the original query. The names shown for the period before 1919 are search suggestions, not exclusive dates of use.
+All three groups support the same reports. Each source supplies its URL, reference, holder, language and access conditions. Start and end are inclusive collection bounds. For general collections, the years array lists individually verified years. An empty array leaves individual years unknown. Tree queues also check local aliases, historical names and parent places. Confirm that the name applied in the year of interest. A country guide can appear alongside a local gap. Check the original spelling, denomination and historical district before ordering. The catalogue covers selected locations. Aliases help locate sources and preserve the original query. The names shown for the period before 1919 are search suggestions, not exclusive dates of use.
 
 ## Compare people and households
 
@@ -24,7 +24,19 @@ genealogy-engine at residence --place Wien --household households.csv
 
 A missing documentary citation means the event has no record link rated doc. A probable reading may still exist. Review prior searches and mentions separately. The log check uses selected collection terms in person-linked entries. Unknown history cannot establish that nobody searched. Households compare names in successive snapshots. An arrival or departure means a change in the transcription. It cannot establish kinship or prove a move.
 
-For Italy, the queue also checks dated births, baptisms, marriages and deaths against municipal series spans. Review the Italian draft, supply missing details and confirm the custodian yourself. No message is sent. The military report uses accepted male births in known Ivrea territory. Inspect uncertain classes and check the returned rubrica command before ordering. A birth class does not establish service.
+For Italy, the queue also checks dated births, baptisms, marriages and deaths against municipal series spans. Review the Italian draft, supply missing details and confirm the custodian yourself. No message is sent. The military queue uses accepted male births. Check `uncertain_class` for estimates and review the separate `uncertain` list for unresolved births.
+
+## Find an Aosta conscription unit
+
+```sh
+genealogy-engine it military --place Introd --class 1843
+genealogy-engine it sources --place Introd --kind military --from 1842 --to 1843
+genealogy-engine it coverage Introd --kind military --from 1875 --to 1875
+```
+
+These lookups work without a tree. Use the birth year as the class. For Introd in 1843, [AS Torino’s inventory](https://archiviodistatotorino.beniculturali.it/inventari/?id=509020) gives Mandamento I di Aosta on page 1, alphabetical and extraction lists 99 and 100 on page 5, and board decisions 227 on page 9. Cite the *numero di corda* and confirm the full shelfmark with the archive. Several units can cover the same class. The inventory gives no names or personal outcomes.
+
+The units cover 1792–1904. Page 1 limits board decisions to 1799–1890. Later cards give no assurance that decisions survive. Within that span, decision volumes are unlisted for 1806, 1840 and 1880–1882. Their survival is unknown. The conscription office moved to Ivrea for the 1905 class and Torino for 1918. The separate Ivrea service index covers 1846–1926. Running `it military` without `--class` reads the tree and returns relevant units per person alongside any applicable index command. The queue uses the nearest listed commune. An enclosing Aosta may be the province, so only a direct Aosta label qualifies for that town. The top-level `district` echoes the filter. Read each candidate’s `conscription.mandamento` for the district in the inventory.
 
 ## Follow other leads
 
