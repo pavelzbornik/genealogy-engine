@@ -28,7 +28,7 @@ def test_list_available_skills_filters_by_adapters():
 
 
 def test_country_archive_skills_sync_from_project_adapters(tmp_path: Path):
-    countries = ("cz", "at", "de", "it", "fr")
+    countries = {"cz": "Czechia", "at": "Austria", "de": "Germany", "it": "Italy", "fr": "France"}
     for country in countries:
         skills = list_available_skills([country])
         assert {s["name"] for s in skills if s["name"].startswith("archives-")} == {
@@ -38,13 +38,18 @@ def test_country_archive_skills_sync_from_project_adapters(tmp_path: Path):
     config = tmp_path / "project.json"
     config.write_text(json.dumps({"adapters": [*countries, "global"]}), encoding="utf-8")
     result = sync_skills(str(tmp_path))
-    for country in countries:
+    directory_guide = tmp_path / ".agents" / "skills" / "genealogy-places" / "directories.md"
+    assert directory_guide.is_file()
+    directory_sections = directory_guide.read_text(encoding="utf-8").splitlines()
+    for country, name_in_directory in countries.items():
         name = f"archives-{country}"
         assert name in result["updated"]
         guide = tmp_path / ".agents" / "skills" / name / "SKILL.md"
         pointer = tmp_path / ".claude" / "skills" / name / "SKILL.md"
         assert guide.is_file()
         assert f".agents/skills/{name}/SKILL.md" in pointer.read_text(encoding="utf-8")
+        assert f"(../genealogy-places/directories.md#{name_in_directory.lower()})" in guide.read_text(encoding="utf-8")
+        assert f"## {name_in_directory}" in directory_sections
 
 
 def test_init_workspace_installs_matching_skills_and_claude_pointers(tmp_path: Path):
