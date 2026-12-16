@@ -11,7 +11,7 @@ const profiles = ['/person/mara/', '/relative/ivy/', '/lineage/vale/mill/mara/']
 const questions = ['When did Mara move to Brookford?', 'Where was the family bakery?'];
 const privateTerms = ['veiledtitle', 'veiledstep', 'veilednote', 'veiledevent', 'veiledreason',
   'veiledcontact', 'veileddraft', 'veiledflag', 'veileddecoy', 'veiledid'];
-const publishedTerms = ['Brookford', 'bakery', 'school'];
+const publishedTerms = ['Brookford', 'bakery', 'school', 'Łukasz', 'Søren', 'Großheim'];
 
 function checkPages(pages, published) {
   for (const [route, html] of Object.entries(pages)) {

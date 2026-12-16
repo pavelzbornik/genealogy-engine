@@ -12,6 +12,7 @@ import { getDictionary } from '../i18n/index.ts';
 import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
+import { foldSearchLetters } from './searchLetters.js';
 
 export interface ProjectConfig {
   schema_version: number;
@@ -1667,7 +1668,7 @@ export function listRecords(limit = 100, offset = 0, dbPath?: string) {
 }
 
 export function searchFts(query: string, entityType?: string, limit = 30, dbPath?: string) {
-  const folded = foldAscii(query).replace(/[^\w\s*"]/g, ' ').trim();
+  const folded = foldSearchLetters(foldAscii(query)).replace(/[^\w\s*"]/g, ' ').trim();
   if (!folded) return [];
   return withDb((db) => {
     const cfg = getProjectConfigFromDb(db);

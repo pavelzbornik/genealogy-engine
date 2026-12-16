@@ -1,4 +1,5 @@
 // Pure rendering & filtering helpers for Research / Co hledáme / Recherches (i18n cs/fr/en)
+import { foldSearchLetters } from './searchLetters.js';
 
 const I18N = {
   cs: {
@@ -168,7 +169,7 @@ export const DAVKA = 20;
 export const NEURCENO = '_neurceno';
 
 export function slozit(text) {
-  return String(text ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+  return foldSearchLetters(String(text ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, ''));
 }
 
 const otevrena = (p) => p.stav !== 'uzavreno';

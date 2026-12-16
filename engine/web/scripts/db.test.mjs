@@ -24,7 +24,7 @@ import {
 import { copyMediaTree } from '../src/lib/media.ts';
 import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
 import { exportGedcom551, getResearchBadaniData, getFamilyPage, getLineageStoryGroups, getMainStory, getRecordsByIds, getStructuredNews, listAllDocuments, listStories } from '../src/lib/views.ts';
-import { vykresli } from '../src/lib/researchUi.js';
+import { vykresli, vyber } from '../src/lib/researchUi.js';
 import { buildFullFamilyGraph } from '../src/lib/familyTreeGraph.ts';
 import { getFamilyMapPayload } from '../src/lib/familyMapData.ts';
 import { getLineagePageData } from '../src/lib/lineages.ts';
@@ -266,6 +266,41 @@ function researchWorkspace(t) {
   }
   return { dir, dbPath, python };
 }
+
+test('search matches ł, ø and ß with native and ASCII spellings', (t) => {
+  const { dir, dbPath, python } = researchWorkspace(t);
+  python('-c', `
+import sys
+from engine.core.storage import CanonicalStore, write_json_atomic
+from engine.core.db import sync_db
+store = CanonicalStore(sys.argv[1])
+store.save_project({"id":"test", "locale":"en", "root_person_id":"A"})
+write_json_atomic(store.person_shard_path("A"), {"A":{"id":"A", "full_name":"Łukasz Sørensen Weiß"}})
+write_json_atomic(store.research_dir()+"/items.json", [
+    {"id":"q", "title":"Großheim", "public":True, "public_title":"Łódź and Søren",
+     "extra":{"public_remaining":"Check Straße records"}},
+    {"id":"ascii", "title":"Draft", "public":True, "public_title":"Lodz and Soren Strasse"}])
+sync_db(store.root)
+`, dir);
+  for (const kind of [undefined, 'research']) {
+    for (const query of ['Łódź', 'lodz', 'SØREN', 'soren', 'Straße', 'STRAẞE', 'strasse', '"Łódź and Søren"', 'Sør*']) {
+      const hits = searchFts(query, kind, 10, dbPath).filter(h => h.entity_type === 'research');
+      assert.deepEqual(hits.map(h => h.entity_id).sort(), ['ascii', 'q'], query);
+      assert.equal(hits.find(h => h.entity_id === 'q').title, 'Łódź and Søren');
+    }
+    assert.deepEqual(searchFts('grossheim', kind, 10, dbPath), []);
+  }
+  for (const query of ['Lukasz Sorensen Weiss', 'Łukasz Sørensen Weiß']) {
+    assert.equal(searchFts(query, 'person', 10, dbPath)[0]?.title, 'Łukasz Sørensen Weiß');
+    assert.equal(JSON.parse(python('cli.py', '--root', dir, 'search', query))[0]?.entity_id, 'A');
+  }
+  assert.equal(JSON.parse(python('cli.py', '--root', dir, 'search', 'grossheim'))[0]?.entity_id, 'q');
+});
+
+test('research page filter folds ł, ø and ß in both directions', () => {
+  const items = ['Łódź Søren Straße', 'Lodz Soren Strasse'].map(nazev => ({ nazev, osoby: [], zdroje: [] }));
+  for (const item of items) assert.deepEqual(vyber(items, { q: item.nazev }), items);
+});
 
 test('visitor search ranks and limits public text while CLI keeps working text', (t) => {
   const { dir, dbPath, python } = researchWorkspace(t);

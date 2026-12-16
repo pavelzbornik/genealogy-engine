@@ -19,7 +19,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.16"
+SCHEMA_VERSION = "1.3.17"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -570,8 +570,8 @@ def _insert_log(con, rel_path, row):
     )
     con.execute(
         "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
-        ("log", lid, rel_path, fold_ascii(f"{row.get('date', '')} {row.get('volume_id') or ''}"),
-         fold_ascii(text)),
+        ("log", lid, rel_path, _fold_search(f"{row.get('date', '')} {row.get('volume_id') or ''}"),
+         _fold_search(text)),
     )
 
 
@@ -627,7 +627,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
             var_text = " ".join(v.get("name", "") if isinstance(v, dict) else str(v) for v in variants)
             con.execute(
                 "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
-                ("person", pid, rel_path, fold_ascii(full_name), fold_ascii(f"{full_name} {var_text} {notes} {fs_id or ''}")),
+                ("person", pid, rel_path, _fold_search(full_name), _fold_search(f"{full_name} {var_text} {notes} {fs_id or ''}")),
             )
         return
 
@@ -741,8 +741,8 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
             )
             con.execute(
                 "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
-                ("record", rec_id, rel_path, fold_ascii(title),
-                 fold_ascii(f"{rec_id} {title} {summary} {trans_t} {orig_t}")),
+                ("record", rec_id, rel_path, _fold_search(title),
+                 _fold_search(f"{rec_id} {title} {summary} {trans_t} {orig_t}")),
             )
         return
 
@@ -929,8 +929,8 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                     )
                 con.execute(
                     "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
-                    ("research", it["id"], rel_path, fold_ascii(it.get("title") or ""),
-                     fold_ascii(f"{it['id']} {it.get('title', '')} {it.get('next_step') or ''}")),
+                    ("research", it["id"], rel_path, _fold_search(it.get("title") or ""),
+                     _fold_search(f"{it['id']} {it.get('title', '')} {it.get('next_step') or ''}")),
                 )
         elif base == "requests.json":
             for rq in _research_rows(abs_path):
@@ -969,7 +969,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
         )
         con.execute(
             "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
-            ("story", rel_path, rel_path, fold_ascii(title), fold_ascii(body)),
+            ("story", rel_path, rel_path, _fold_search(title), _fold_search(body)),
         )
 
 
@@ -1281,6 +1281,14 @@ def _refresh_research_status(con, root):
         )
 
 
+# NFKD leaves these letters intact. Translate before ASCII encoding drops them.
+_SEARCH_LETTERS = str.maketrans({"ł": "l", "Ł": "L", "ø": "o", "Ø": "O", "ß": "ss", "ẞ": "SS"})
+
+
+def _fold_search(text):
+    return fold_ascii((text or "").translate(_SEARCH_LETTERS))
+
+
 def _refresh_visitor_search(con, kinds):
     # FTS5 rank uses corpus-wide statistics. Keep working text out of the corpus entirely.
     for entity, inputs in (("person", {"persons"}), ("record", {"records", "volumes"}),
@@ -1300,7 +1308,7 @@ def _refresh_visitor_search(con, kinds):
             extra = json.loads(raw)
             step = extra.get("public_remaining") if isinstance(extra, dict) else None
             body = title + (" " + step if isinstance(step, str) and step.strip() else "")
-            con.execute("INSERT INTO visitor_fts VALUES ('research', ?, ?, ?)", (key, title, body))
+            con.execute("INSERT INTO visitor_fts VALUES ('research', ?, ?, ?)", (key, title, body.translate(_SEARCH_LETTERS)))
 
 
 def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
@@ -1434,7 +1442,7 @@ def _sanitize_fts_query(folded: str) -> str:
 
 def fts_search(con: sqlite3.Connection, query: str, entity_type: Optional[str] = None, limit: int = 20) -> List[Dict[str, Any]]:
     """Diacritic-insensitive fulltext search across persons, records, log, stories, and research."""
-    folded = fold_ascii(query).strip()
+    folded = _fold_search(query).strip()
     if not folded:
         return []
     safe_query = _sanitize_fts_query(folded)
