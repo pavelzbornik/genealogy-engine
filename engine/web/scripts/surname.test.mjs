@@ -184,3 +184,93 @@ test('evidence never downgrades an existing explanation', () => {
   assert.equal(view(entry.origin, { ...book, unavailable: true, matches: [] }).showUnavailable, false);
   assert.equal(view(undefined, { ...book, unavailable: true, matches: [] }).showUnavailable, true);
 });
+
+import { DatabaseSync } from 'node:sqlite';
+import { inseeCoverage, coveragePercent } from '../src/lib/inseeCoverage.ts';
+
+function births() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE persons(id INTEGER PRIMARY KEY, surname, maiden_surname);
+    CREATE TABLE person_computed(person_id INTEGER PRIMARY KEY, birth_year, death_year, birth_place_id, in_main_component);
+    CREATE TABLE places(id INTEGER PRIMARY KEY, country, admin_code);
+  `);
+  return { db, add(year, code, { surname = 'Fontanel', maiden = '', country = 'FR', death = null, main = 1 } = {}) {
+    const { lastInsertRowid: id } = db.prepare('INSERT INTO persons VALUES(NULL,?,?)').run(surname, maiden);
+    if (code) db.prepare('INSERT INTO places VALUES(?,?,?)').run(id, country, code);
+    db.prepare('INSERT INTO person_computed VALUES(?,?,?,?,?)').run(id, year, death, id, main);
+  }};
+}
+
+test('coverage follows connected birth surnames once per person and refreshes from the tree', () => {
+  const { db, add } = births();
+  add(1891, '42001', { maiden: '  Fóntanel ', surname: 'Other', death: 1972 });
+  add(2000, '42001', { maiden: ' ' });
+  add(1950, null);
+  add(1950, '42001', { main: 0 });
+  add(1950, '42001', { maiden: 'Other' });
+  add(1945, '42001', { death: 1971 });
+  add(1890, '42001');
+  add(2001, '42001');
+  add(1960, '42001', { country: 'BE' });
+  assert.deepEqual(inseeCoverage(db, entry.stats), { count: 2, unknown: 1, regions: { '42': 2 } });
+  add(1946, '2A004', { death: 1971 });
+  assert.equal(inseeCoverage(db, entry.stats).regions['2A'], 1);
+  assert.equal(inseeCoverage(db, entry.stats).count, 3);
+  db.close();
+});
+
+test('overseas scope, variants and unavailable denominators', () => {
+  const { db, add } = births();
+  add(1899, '97101');
+  add(1900, '97101', { death: 1950 });
+  add(1950, '97501', { surname: 'Fontanels' });
+  add(1970, '97601');
+  const stats = { ...entry.stats, by_name: { FONTANEL: 300, FONTANELS: 100 } };
+  assert.deepEqual(inseeCoverage(db, stats), { count: 2, unknown: 0, regions: { '9A': 1, '9E': 1 } });
+  assert.equal(inseeCoverage(db, { ...stats, provider: 'cz-mvcr' }), null);
+  assert.equal(inseeCoverage(db, { ...stats, total: 0 }), null);
+  assert.equal(inseeCoverage(db, { ...stats, by_name: { FONTANEL: 300, OTHER: 0 } }), null);
+  assert.equal(coveragePercent(1, 150, 'fr').replace(/\s/g, ' '), '0,67 %');
+  assert.equal(coveragePercent(0, 100, 'en'), '0.00%');
+  assert.equal(coveragePercent(1, 0, 'fr'), null);
+  db.close();
+});
+
+test('only the cited Kotík edition links to the corresponding National Library page', () => {
+  const view = (source, page) => surnameView({ book: { source, matches: [{ page, name: 'Test', excerpts: [] }] } }, { name: 'Test' }, geo, 'en').book.matches[0];
+  const title = 'Antonín Kotík, Naše příjmení (Praha, 1897)';
+  assert.equal(view(title, 50).url, 'https://ndk.cz/view/uuid:21318cf0-28b5-11dd-93aa-000d606f5dc6?page=uuid:46430330-fddf-11e6-8830-005056827e51');
+  assert.equal(view(title, 0).url, null);
+  assert.equal(view('Other book', 50).url, null);
+});
+
+test('only published French birth figures receive national and departmental ratios', () => {
+  const coverage = { count: 2, unknown: 1, regions: { '42': 2 } };
+  const view = (stats) => surnameView({ stats }, { name: 'Fontanel' }, geo, 'fr', coverage).stats;
+  const fr = view({ ...entry.stats, regions: { '42': 150, '01': 100, '69': 0 } });
+  assert.equal(fr.coverage.percent.replace(/\s/g, ' '), '0,50 %');
+  assert.equal(fr.coverage.unknown, 1);
+  assert.equal(fr.regions[0].coverage.percent.replace(/\s/g, ' '), '1,33 %');
+  assert.equal(fr.regions[1].coverage.count, 0);
+  assert.equal(fr.regions[2].coverage, null);
+  const cz = view({ ...entry.stats, provider: 'cz-mvcr', unit: 'residents' });
+  assert.equal(cz.coverage, null);
+  assert.equal(cz.regions[0].coverage, null);
+});
+
+test('pooled counts across spellings can hide part of a departmental denominator', () => {
+  const stats = { ...entry.stats, by_name: { FONTANEL: 300, FONTANELS: 100 } };
+  const births = { count: 2, unknown: 0, regions: { '42': 2 } };
+  const v = surnameView({ stats }, { name: 'Fontanel' }, geo, 'fr', births).stats;
+  assert.equal(v.coverage.count, 2);
+  assert.ok(v.regions.every(r => r.coverage === null));
+});
+
+test('missing country or department cannot establish INSEE scope', () => {
+  const { db, add } = births();
+  add(1950, '42001', { country: '' });
+  add(1950, ' ');
+  assert.deepEqual(inseeCoverage(db, entry.stats), { count: 0, unknown: 2, regions: {} });
+  db.close();
+});

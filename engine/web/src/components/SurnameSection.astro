@@ -29,6 +29,7 @@ const citations = origin?.sources.filter(source =>
   !book?.matches.some(m => source === `${book.source} · ${L.surnamePage} ${m.page}`)) ?? [];
 const readings = book?.matches.filter(m => m.status === 'gloss_candidate') ?? [];
 const s = surname.stats;
+const coverage = s?.coverage;
 const isFr = s?.provider === 'fr-insee';
 const vars = s
   ? { name, from: s.period[0], to: s.period[1], year: s.period[1], edition: s.edition, total: num(s.total), pooled: num(s.pooled) }
@@ -75,7 +76,7 @@ const id = (k: string) => `sn-${k}`;
       {(possible || book?.reviewNeeded) && <aside>{book?.reviewNeeded ? L.surnameChanged : book?.differentReadings ? L.surnameDifference : L.surnameUnverified}</aside>}
       {book && book.matches.map(m => (
         <div class="sn-passage">
-          {book.source} <span class="sn-page">· {L.surnamePage} {m.page}</span>
+          {m.url ? <a href={m.url} target="_blank" rel="noopener noreferrer">{book.source}</a> : book.source} <span class="sn-page">· {L.surnamePage} {m.page}</span>
           {m.status === 'index_only' && <aside>{L.surnameIndex}</aside>}
           {m.status === 'text_only' && <aside>{L.surnameTextOnly}</aside>}
           {m.excerpts.length > 0 && (
@@ -114,15 +115,24 @@ const id = (k: string) => `sn-${k}`;
       </figure>
       <div>
         <p class="sn-total"><strong>{num(s!.total)}</strong> {isFr ? fill(L.surnameTotalFr, vars) : pluralize(s!.total, L.surnameTotalCz, t.locale)}</p>
+        {coverage && (
+          <div class="sn-coverage">
+            <p><strong>{num(coverage.count)} {pluralize(coverage.count, L.surnameTreeBirths, t.locale)}</strong>{L.surnameTreeAbout} <strong>{coverage.percent}</strong> {L.surnameTreeShare}.</p>
+            {coverage.unknown > 0 && <p class="small muted">{fill(pluralize(coverage.unknown, L.surnameTreeUnknown, t.locale), { n: num(coverage.unknown) })}</p>}
+          </div>
+        )}
         <p class="small muted sn-mostin">
           {s!.byName.length > 1 && <>{s!.byName.map((b) => `${b.name.charAt(0)}${b.name.slice(1).toLocaleLowerCase(locale)} ${num(b.count)}`).join(' · ')}. </>}
-          {L.surnameMostIn}
+          {top.some(r => r.coverage) ? L.surnameTreeRegions : L.surnameMostIn}
         </p>
         <ol class="sn-top">
           {top.map((r) => (
-            <li><span>{r.name}{isFr && <> <span class="muted">({r.code})</span></>}</span><span class="num">{num(r.count)}</span></li>
+            <li><span>{r.name}{isFr && <> <span class="muted">({r.code})</span></>}</span><span class="num">{r.coverage
+              ? <><strong>{num(r.coverage.count)}</strong> / {num(r.count)} <span class="sn-percent">({r.coverage.percent})</span></>
+              : num(r.count)}</span></li>
           ))}
         </ol>
+        {coverage && <p class="small muted sn-estimate">{L.surnameTreeNote}</p>}
         <h3>{isFr ? L.surnameChartFr : L.surnameChartCz}</h3>
         <svg class="sn-bars" viewBox="0 0 440 190" role="img" aria-labelledby={id('bars-t')} aria-describedby={id('bars-d')}>
           <title id={id('bars-t')}>{fill(isFr ? L.surnameChartAltFr : L.surnameChartAltCz, vars)}</title>
@@ -153,6 +163,7 @@ const id = (k: string) => `sn-${k}`;
   @media (max-width: 500px) { .sn-meta i { width: 100%; margin-bottom: .4rem; } }
   .sn-origin-card aside { margin: .75rem 0; padding: .5rem .7rem; border-left: 2px solid #cb9535; background: #fff5e0; color: #754709; font-size: .875rem; }
   .sn-passage { margin: .6rem 0; padding-top: .6rem; border-top: 1px solid var(--line); font-size: .86rem; color: var(--muted); }
+  .sn-passage a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
   .sn-passage summary { cursor: pointer; color: var(--accent); font-weight: 600; padding: .35rem 0; }
   .sn-page { white-space: nowrap; }
   .sn-passage summary { text-decoration: underline; text-underline-offset: .15em; }
@@ -177,6 +188,11 @@ const id = (k: string) => `sn-${k}`;
   .sn-legend .sw { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 2px; margin-right: 0.3rem; vertical-align: -1px; border: 1px solid rgba(0, 0, 0, 0.06); }
   .sn-total { font-family: var(--serif); font-size: 1.05rem; margin: 0 0 0.2rem; }
   .sn-total strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .sn-coverage p { margin: 0 0 .4rem; }
+  .sn-coverage, .sn-estimate { margin: 0 0 1rem; }
+  .sn-coverage strong, .sn-top strong { color: var(--accent); }
+  .sn-top li:has(.sn-percent) { flex-wrap: wrap; row-gap: 0; }
+  .sn-percent { margin-left: .5em; white-space: nowrap; }
   .sn-mostin { margin: 0 0 0.4rem; }
   .sn-top { list-style: none; padding: 0; margin: 0.2rem 0 1rem; font-size: 0.9rem; }
   .sn-top li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.22rem 0; border-bottom: 1px solid var(--line); }

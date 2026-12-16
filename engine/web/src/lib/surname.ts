@@ -3,6 +3,8 @@
  * SurnameSection component renders (origin HTML, sorted regions and decades, map fills, bars).
  * Pure functions, no database access.
  */
+import { coveragePercent, type BirthCoverage } from './inseeCoverage.ts';
+import { kotikPage } from './kotikPages.ts';
 import { renderInline } from './markdown.ts';
 
 export type SurnameProvider = 'fr-insee' | 'cz-mvcr';
@@ -13,14 +15,20 @@ export interface SurnameGeo {
   regions: Record<string, { name: string; d: string }>;
 }
 
+interface Ratio {
+  count: number;
+  percent: string;
+}
+
 export interface SurnameStatsView {
+  coverage: (Ratio & { unknown: number }) | null;
   provider: SurnameProvider;
   unit: 'births' | 'residents';
   edition: string;
   period: [number, number];
   total: number;
   byName: Array<{ name: string; count: number }>;
-  regions: Array<{ code: string; name: string; count: number }>;
+  regions: Array<{ code: string; name: string; count: number; coverage: Ratio | null }>;
   pooled: number;
   decades: Array<{ start: number; count: number }>;
 }
@@ -38,6 +46,7 @@ function bookView(book?: { source: string; matches: BookMatch[]; unavailable?: b
   const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   const matches = book.matches.map(m => ({
     ...m,
+    url: kotikPage(book.source, m.page),
     // Render each fragment as text in Astro. OCR punctuation is never Markdown.
     excerpts: m.excerpts.map(q => q.split(/([\p{L}\p{M}]+)/u).map(text => ({
       text, mark: fold(text) === fold(m.name),
@@ -73,6 +82,7 @@ const FR_OVERSEAS: Record<string, string> = {
   '9B': 'Martinique',
   '9C': 'Guyane',
   '9D': 'La Réunion',
+  '9E': 'Saint-Pierre-et-Miquelon',
 };
 
 /** Class index for a region count: 0 is the darkest, 4 is the empty fill. */
@@ -125,6 +135,7 @@ export function surnameView(
   line: { name: string; forms?: string[] },
   geo: SurnameGeo | null,
   locale: string,
+  births: BirthCoverage | null = null,
 ): SurnameView | null {
   if (!entry) return null;
   const origin = entry.origin?.text
@@ -137,8 +148,17 @@ export function surnameView(
       }
     : null;
   const s = entry.stats;
+  const ratio = (count: number, total: number) => {
+    const percent = coveragePercent(count, total, locale);
+    return percent ? { count, percent } : null;
+  };
+  const national = births && s?.provider === 'fr-insee' && s.unit === 'births' && ratio(births.count, s.total);
+  // With multiple spellings the pooled XX row can hide one spelling in
+  // a département where another spelling has a published count.
+  const partialRegions = s?.pooled > 0 && Object.keys(s.by_name ?? {}).length > 1;
   const stats: SurnameStatsView | null = s
     ? {
+        coverage: national && births ? { ...national, unknown: births.unknown } : null,
         provider: s.provider,
         unit: s.unit,
         edition: String(s.edition ?? ''),
@@ -148,6 +168,7 @@ export function surnameView(
         regions: Object.entries(s.regions ?? {})
           .map(([code, count]) => ({
             code,
+            coverage: national && births && !partialRegions ? ratio(births.regions[code] ?? 0, Number(count)) : null,
             name: geo?.regions[code]?.name ?? (s.provider === 'fr-insee' ? FR_OVERSEAS[code] : undefined) ?? code,
             count: Number(count),
           }))

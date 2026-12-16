@@ -308,6 +308,12 @@ export interface Dictionary {
     surnameMapAltFr: string;
     surnameMapAltCz: string;
     surnameTotalFr: string;
+    surnameTreeBirths: [string, string, string];
+    surnameTreeAbout: string;
+    surnameTreeShare: string;
+    surnameTreeUnknown: [string, string, string];
+    surnameTreeRegions: string;
+    surnameTreeNote: string;
     surnameTotalCz: [string, string, string];
     surnameMostIn: string;
     surnameChartFr: string;
