@@ -309,6 +309,20 @@ After upgrading or withdrawing a question, run `genealogy-engine sync` in the wo
 
 Use `research item archive Q1` to defer a question and `research item reopen Q1` to resume it. These append `uzavreni` with reason `odlozeno` and `znovuotevreni` respectively. Requests stay intact. Item inspection shows current status and steps derived from events. Use `research fix` to correct an event that overrides stored metadata. All writes under `item` and `source` accept `--dry-run`.
 
+### Test visitor research privacy
+
+Run these checks from the repository root with Python 3.9 or later (`python3`), Node.js 22.18 or later with native TypeScript support and npm. The browser test needs Playwright's Chromium headless shell. On Linux, add `--with-deps` to the install command if the system libraries are missing.
+
+```sh
+cd engine/web
+npm ci
+npx playwright install chromium --only-shell
+npm test
+npm run test:privacy
+```
+
+`npm test` runs the fast web tests. The separate privacy test creates a fictional family in a temporary directory, starts the local SSR server and builds the static site twice. It queries Pagefind in Chromium before and after withdrawing both questions, checks that the independent note survives and confirms the CLI can still find the working titles. It needs no family workspace and publishes nothing.
+
 ## Merging concurrent research branches
 
 Several research threads can push to the same workspace branch. `merge-driver install` adds merge attributes to the workspace's `.gitattributes` and registers three Git merge drivers in `.git/config`. `init` runs it for you, but every new clone needs it once because Git does not copy `.git/config`.
