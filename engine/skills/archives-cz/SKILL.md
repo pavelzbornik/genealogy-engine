@@ -23,10 +23,7 @@ description: "Czech archive research. Use for regional parish registers, civil r
    - **Browserless Central-European tools:** `cintoriny.py` (Slovak & selected Czech graves; `01.01.` dates are often year-only placeholders), `brno_encyklopedie.py` (Brno biographies/addresses/graves), `mauthausen.py` (Raum der Namen), `arolsen.py` (Arolsen Archives), and `holocaust.py` (holocaust.cz). `arolsen.py` and `holocaust.py` require interactive user terms consent (`consent` subcommand; agents never accept terms on the user's behalf).
    - **Adapter health check:** Run `smoke_test.py` (`--list` to inspect) to verify live archive endpoints without downloading scans.
 
-[Telephone directories](../genealogy-places/directories.md#czechia)
-
-## Surname counts (MV ČR)
-2017 tables: https://web.archive.org/web/20180210214901/https://www.mvcr.cz/clanek/cetnost-jmen-a-prijmeni.aspx (`četnost-příjmení-obec.xls`, `četnost-příjmení-dnar.xls`). Import: `uv run --no-project --with xlrd python -I -X utf8 vendor/engine/cli.py surname import cz-mvcr --obec <obec.xls> --dnar <dnar.xls>`.
+[Telephone directories](../genealogy-places/directories.md#czechia) · [Surname counts and offline research](../genealogy-places/directories.md#czech-surname-counts-and-offline-research)
 
 ## Principles
 1. **Polite traffic limits:** At most ONE downloading worker per archive portal at a time. Space page-by-page browsing by ~10 seconds. Stop immediately on HTTP `403`, `429`, `503`, or rate-limit notices.
@@ -35,7 +32,3 @@ description: "Czech archive research. Use for regional parish registers, civil r
 4. Use the strongest vision-capable model, never a text-only model. Keep the main context short by returning only the transcription from the helper.
 5. **Record everything read:** Every transcribed entry goes into canonical data via `engine record apply` (even non-relatives / excluded homonyms, marked clearly so nobody re-reads the same page) and every attempt is logged via `engine log add`.
 6. **Regional historical rules (`engine/adapters/cz/ontology.json`):** Keep in mind civil registry milestones (Bohemia civil marriage from 1870, house numbering from 1770/1771, *Berní rula* 1654, *Tereziánský katastr český* 1713–1715 *rustikální fase* / 1748–1757, parish boundary shifts tracked in `data/places.json → jurisdictions[]`).
-
-## Offline research queue
-
-Run `cz residence --place Praha --tree` after sync. Look at uncorroborated events and distinguish searches from mentions. Try `cz coverage Brno --kind census`, then `cz succession --place Praha --district Josefov --from 1897 --to 1897` for a dated court lookup. Use `cz sources`, `property`, `emigration`, `explain` and `index match` for related leads. Confirm each candidate against the cited record.

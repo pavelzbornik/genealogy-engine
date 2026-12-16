@@ -20,4 +20,4 @@ Geneanet can point to Austrian parishes and borderland families when direct arch
 
 Record the parish, register type, shelfmark, page or image number, and stable link. Use `genealogy-core` to apply the transcribed record and log the sources and dates searched.
 
-[Telephone and address directories](../genealogy-places/directories.md#austria)
+[Telephone and address directories](../genealogy-places/directories.md#austria) · [Offline research](../genealogy-places/directories.md#austrian-offline-research)

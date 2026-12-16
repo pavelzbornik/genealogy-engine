@@ -7,10 +7,20 @@ After searching a country below, follow the [shared directory workflow](#shared-
 - For recent subscriber listings, enter the name in *Co* and the town in *Kde*. Leave *Firma* unchecked for a residential search. [1188](https://www.1188.cz/)
 - For dated editions, search the Czech Digital Library for *telefonní seznam* or *seznam telefonních účastníků* plus the town. The 1946 Šternberk directory opens online and links to individual pages. The 1950 and 1952 Prague editions have restricted access. Check the edition's access label before planning a lookup. [Czech Digital Library](https://ceskadigitalniknihovna.cz/) · [Šternberk 1946](https://ceskadigitalniknihovna.cz/uuid/uuid:079ad320-3f66-11e6-a5c5-005056827e51)
 
+### Czech surname counts and offline research
+
+2017 surname counts (`četnost-příjmení-obec.xls`, `četnost-příjmení-dnar.xls`). Import with `uv run --no-project --with xlrd python -I -X utf8 vendor/engine/cli.py surname import cz-mvcr --obec <obec.xls> --dnar <dnar.xls>`. [Archived MV ČR tables](https://web.archive.org/web/20180210214901/https://www.mvcr.cz/clanek/cetnost-jmen-a-prijmeni.aspx)
+
+Run `cz residence --place Praha --tree` after sync. Look at uncorroborated events and distinguish searches from mentions. Try `cz coverage Brno --kind census`, then `cz succession --place Praha --district Josefov --from 1897 --to 1897` for a dated court lookup. Use `cz sources`, `property`, `emigration`, `explain` and `index match` for related leads. Confirm each candidate against the cited record.
+
 ## Austria
 
 - For recent subscriber listings, use *Personensuche* with a name and town or postcode. [Herold Telefonbuch](https://www.herold.at/telefonbuch/)
 - For Vienna, try *Lehmanns Wohnungsanzeiger*, the city's historical address directory, published from 1859 through 1942 with some early years missing. The City Archives' guide describes the series. Edition scans are in the Wienbibliothek viewer, which may require browser verification. For a dated telephone book, search the Austrian National Library catalog for *Telefonbuch* or *Fernsprechbuch* with the locality and year. [Vienna City Archives guide](https://www.geschichtewiki.wien.gv.at/Special:URIResolver/?curid=6380) · [Lehmann editions](https://www.digital.wienbibliothek.at/nav/classification/2609) · [Austrian National Library catalog](https://search.onb.ac.at/)
+
+### Austrian offline research
+
+Use `at residence --place Wien --tree` and `at index match edition.txt --lehmann 1912` with public-domain plain text. Separate pages and columns with blank lines. Verify each dash entry in the printed directory. Follow a last address with `at succession --place Wien`. Use sources, coverage, property, emigration and explain to check other holdings and references.
 
 ## Germany
 
