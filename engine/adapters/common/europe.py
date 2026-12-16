@@ -151,3 +151,65 @@ def lookup(country, place, start, end, kind=None, district=None):
         gaps.append("Specify a town and district. Historical Austria spans multiple present countries.")
     return dict(place=place, canonical=city, district=district, start=start, end=end, sources=rows,
                 gaps=gaps, unlisted_years="unknown")
+
+
+COURT_DISTRICTS = [
+    (1855, 1926, "Malá Strana a Hradčany"),
+    (1855, 1883, "Staré Město, Josefov, Nové Město a Vyšehrad"),
+    (1884, 1926, "Staré Město a Josefov"),
+    (1884, 1926, "Horní Nové Město"),
+    (1896, 1926, "Dolní Nové Město"),
+    (1905, 1928, "Holešovice-Bubny"),
+]
+
+STEPS = {
+    "succession": {
+        "cz": "Use the last residence to locate the okresní soud and pozůstalostní spisy. For earlier estates check vrchnostenská správa and sirotčí knihy.",
+        "at": "Find the last address in the Totenbeschauprotokoll or Meldeunterlagen. Request Verlassenschaftsakten and wills from the responsible Bezirksgericht or archive.",
+        "it": "Identify the ufficio del registro by last domicile. Request the dichiarazione di successione and check testamenti and atti notarili.",
+    },
+    "property": {
+        "cz": "Match čp. to a parcel in the stabilní katastr by katastrální území. Follow pozemková kniha transfers to the deed.",
+        "it": "Locate foglio and particella in the catasto. Follow volture to the Conservatoria and request the atto. Check libro fondiario in former Austrian districts.",
+        "at": "Find the parcel in the Franziszeischer Kataster. Use Katastralgemeinde and EZ for the Grundbuch, then request the Urkundensammlung deed.",
+    },
+    "emigration": {
+        "cz": "Compare police registrations, domovská příslušnost and passport files. Legal domicile may differ from residence.",
+        "it": "Check anagrafe cancellations and CISEI passenger leads. Verify the destination in the arrival manifest.",
+        "at": "Check Meldezettel and port lists. Compare travelling companions with the arrival manifest.",
+    },
+}
+CAPTURE = {
+    "succession": ["death date", "last address", "court or office", "file", "heirs", "residences"],
+    "property": ["cadastral district", "house number", "parcel", "folio", "mortgage", "deed reference"],
+    "emigration": ["departure", "port", "ship", "destination", "companions", "arrival"],
+}
+
+
+def guide(args):
+    kind = args.operation
+    report = lookup(args.cmd, args.place, args.start, args.end, kind, args.district)
+    report.update(steps=[STEPS[kind][args.cmd]], capture=CAPTURE[kind], surname=args.surname)
+    if kind == "succession":
+        report["death_sources"] = lookup(args.cmd, args.place, args.start, args.end, "death")["sources"]
+        if args.cmd == "cz" and report["canonical"] == "Praha":
+            courts = [f"{name} ({a}–{b})" for a, b, name in COURT_DISTRICTS
+                      if a <= (args.end or 9999) and b >= (args.start or 1)
+                      and (not args.district or key(args.district) in key(name))]
+            report["court"] = ", ".join(courts)
+            if len(courts) != 1 or not args.district:
+                report["gaps"].append("Verify district and year at the last address before ordering.")
+        report["steps"].append("Compare named heirs with accepted relatives. Omission does not establish death.")
+    elif kind == "property":
+        report.update(parcel=args.parcel, owner=args.owner)
+        report["steps"].append("Verify the transfer against the underlying instrument and note any charges.")
+    else:
+        port = args.port or args.place
+        report.update(port=port, destination=args.destination, cross_border=[])
+        if canonical(port) == "Trieste":
+            report["cross_border"] = [
+                r for country in ("at", "it") if country != args.cmd
+                for r in lookup(country, port, args.start, args.end, kind)["sources"]
+                if r["place"] == "Trieste" or country == "it"]
+        report["steps"].append("Confirm the passenger in destination records. A passport alone proves no crossing.")
+    return report

@@ -42,3 +42,36 @@ def test_explain(cli, country, text):
     assert result["original"].endswith(" ZZ") and len(result["terms"]) == 2
     if country == "it":
         assert result["terms"][1]["ambiguous"]
+
+
+@pytest.fixture
+def tree(tmp_path):
+    from engine.core.db import connect_db, default_db_path, SCHEMA_SQL
+    db = connect_db(default_db_path(str(tmp_path)))
+    db.executescript(SCHEMA_SQL)
+    db.executemany("INSERT INTO persons(id,given_name,surname,sex,source_file) VALUES (?,?,'Vallombre','M','test')",
+                   [("a", "Adam"), ("b", "Beno"), ("c", "Beno"), ("d", "Dino")])
+    db.executemany("INSERT INTO relationships(id,kind,from_person_id,to_person_id,role,source_file) VALUES (?, 'parent_child','a',?,'father','test')",
+                   [(i, i) for i in "bcd"])
+    db.commit()
+    yield db
+    db.close()
+
+
+def test_routes(cli):
+    old = cli("cz", "succession", "--place", "Prag", "--to", "1882")
+    new = cli("cz", "succession", "--place", "Prag", "--from", "1884", "--district", "Josefov")
+    assert old["court"] != new["court"] and "Josefov" in new["court"]
+    assert cli("at", "succession", "--place", "Wien", "--from", "1921")["death_sources"] == []
+    assert cli("it", "property", "--place", "Florence", "--parcel", "4")["parcel"] == "4"
+    assert "153" in cli("it", "property", "--place", "Firenze")["sources"][0]["reference"]
+    assert cli("cz", "emigration", "--port", "Triest", "--destination", "USA", "--from", "1913")["cross_border"]
+    assert not cli("it", "emigration", "--port", "Triest", "--from", "1915")["cross_border"]
+
+
+def test_heirs(cli, tree, tmp_path):
+    path = tmp_path / "heirs.json"
+    path.write_text(json.dumps({"heirs": [{"name": "Beno Vallombre"}, {"name": "Unknown"},
+                                          {"name": "Dino Vallombre", "relationship": "parent"}]}))
+    result = cli("at", "succession", "--place", "Wien", "--person", "a", "--transcription", str(path))
+    assert [r["status"] for r in result["comparison"]] == ["ambiguous", "possible_new", "conflict"]
