@@ -1670,7 +1670,7 @@ export function listRecords(limit = 100, offset = 0, dbPath?: string) {
 // SQLite marks a window in the indexed text. Transfer its markers to the
 // original spelling, counting both positions occupied by ß in the index.
 function originalSnippet({ snippet, body, original }: Record<string, any>): string {
-  if (!original) return snippet;
+  if (!original || !snippet) return snippet ?? '';
   const plain = snippet.replace(/[\x01-\x03]/g, '');
   let offset = body.indexOf(plain);
   if (offset < 0) return snippet;

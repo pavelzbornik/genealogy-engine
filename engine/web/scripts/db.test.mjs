@@ -277,7 +277,7 @@ store = CanonicalStore(sys.argv[1])
 store.save_project({"id":"test", "locale":"en", "root_person_id":"A"})
 write_json_atomic(store.person_shard_path("A"), {"A":{"id":"A", "full_name":"Łukasz Sørensen Weiß"}})
 write_json_atomic(store.research_dir()+"/items.json", [
-    {"id":"q", "title":"Großheim", "public":True, "public_title":"Łódź and Søren",
+    {"id":"q", "title":"Großheim", "next_step":"sœur Kjær Đorđe", "public":True, "public_title":"Łódź and Søren",
      "extra":{"public_remaining":"Check Straße records"}},
     {"id":"ascii", "title":"Draft", "public":True, "public_title":"Lodz and Soren Strasse"}])
 sync_db(store.root)
@@ -300,6 +300,11 @@ sync_db(store.root)
     assert.equal(person.entity_id, 'A');
     assert.equal(person.title, 'Łukasz Sørensen Weiß');
     assert.equal(person.snippet.trim(), '[Łukasz] [Sørensen] [Weiß]');
+  }
+  for (const word of ['sœur', 'Kjær', 'Đorđe', 'sœ*']) {
+    const [hit] = JSON.parse(python('cli.py', '--root', dir, 'search', word));
+    assert.equal(hit?.entity_id, 'q', word);
+    assert.ok(hit.snippet.includes('[' + (word === 'sœ*' ? 'sœur' : word) + ']'));
   }
   assert.equal(JSON.parse(python('cli.py', '--root', dir, 'search', 'grossheim'))[0]?.entity_id, 'q');
 });

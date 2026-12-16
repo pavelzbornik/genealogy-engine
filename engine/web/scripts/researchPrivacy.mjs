@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
+import { indexSearch } from './pagefind.mjs';
 
 const profiles = ['/person/mara/', '/relative/ivy/', '/lineage/vale/mill/mara/'];
 const questions = ['When did Mara move to Brookford?', 'Where was the family bakery?'];
@@ -129,7 +130,7 @@ test('visitor research across SSR, static pages and Pagefind before and after wi
   }
 });
 
-async function checkIndex(browser, out, published) {
+async function searchPage(browser, out) {
   // A fresh context reads only this build's files, including its Wasm and index fragments.
   const page = await browser.newPage();
   await page.route('**/*', route => {
@@ -139,6 +140,34 @@ async function checkIndex(browser, out, published) {
     return route.fulfill({ path: url.pathname.endsWith('/') ? path.join(file, 'index.html') : file });
   });
   await page.goto('http://fixture.test/search/');
+  return page;
+}
+
+test('Pagefind keeps ordinary prefix matches alongside native spellings', async (t) => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'search-prefix-'));
+  const browser = await chromium.launch();
+  t.after(async () => {
+    await browser.close();
+    fs.rmSync(out, { recursive: true, force: true });
+  });
+  fs.mkdirSync(path.join(out, 'search'));
+  for (const [file, text] of [['search/index.html', 'Search'], ['native.html', 'Søren'], ['ordinary.html', 'Sorenson']]) {
+    fs.writeFileSync(path.join(out, file), `<html lang="en"><body>${text}</body></html>`);
+  }
+  indexSearch({ webDir: process.cwd(), repoRoot: path.resolve('../..'), outDir: out });
+  const page = await searchPage(browser, out);
+  for (const term of ['Soren', 'Søren']) {
+    const urls = await page.evaluate(async query => {
+      const index = await import('/pagefind/pagefind.js');
+      const { results } = await index.search(query);
+      return Promise.all(results.map(async hit => (await hit.data()).url));
+    }, term);
+    assert.deepEqual(urls.sort(), ['/native.html', '/ordinary.html'], term);
+  }
+});
+
+async function checkIndex(browser, out, published) {
+  const page = await searchPage(browser, out);
   if (published) {
     await page.locator('.pagefind-ui__search-input').fill('Lukasz Soren Grossheim');
     const first = page.locator('.pagefind-ui__result').first();

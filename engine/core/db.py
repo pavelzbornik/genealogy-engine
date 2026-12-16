@@ -14,7 +14,6 @@ import sqlite3
 from collections import defaultdict, deque
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
-from .calendars import fold_ascii
 from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
@@ -1268,18 +1267,18 @@ def _refresh_research_status(con, root):
         )
 
 
-# NFKD leaves these letters intact. Translate before ASCII encoding drops them.
+# Let unicode61 remove accents, preserving letters that ASCII encoding would drop.
 _SEARCH_LETTERS = str.maketrans({"ł": "l", "Ł": "L", "ø": "o", "Ø": "O", "ß": "ss", "ẞ": "SS"})
 
 
 def _fold_search(text):
-    return fold_ascii((text or "").translate(_SEARCH_LETTERS))
+    return (text or "").translate(_SEARCH_LETTERS)
 
 
 def _index_text(con, kind, key, path, title, body):
     # Keep display text out of ranking. Only ß changes length in the indexed copy.
     body = body or ""
-    folded = body.translate(_SEARCH_LETTERS)
+    folded = _fold_search(body)
     con.execute("INSERT INTO search_fts VALUES (?,?,?,?,?,?,?)",
                 (kind, key, path, title, folded, body if folded != body else None, _fold_search(title)))
 
@@ -1303,7 +1302,7 @@ def _refresh_visitor_search(con, kinds):
             extra = json.loads(raw)
             step = extra.get("public_remaining") if isinstance(extra, dict) else None
             body = title + (" " + step if isinstance(step, str) and step.strip() else "")
-            folded = body.translate(_SEARCH_LETTERS)
+            folded = _fold_search(body)
             con.execute("INSERT INTO visitor_fts VALUES ('research', ?, ?, ?, ?, ?)",
                         (key, title, folded, body if folded != body else None, _fold_search(title)))
 
@@ -1416,7 +1415,7 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Di
         con.close()
 
 
-_FTS_UNSAFE_RE = re.compile(r"[^0-9A-Za-z_*]")
+_FTS_UNSAFE_RE = re.compile(r"[^\w*]")
 _FTS_TOKEN_RE = re.compile(r'"[^"]*"|\S+')
 
 
@@ -1458,7 +1457,7 @@ def _original_snippet(snippet, body, original):
 
 def fts_search(con: sqlite3.Connection, query: str, entity_type: Optional[str] = None, limit: int = 20) -> List[Dict[str, Any]]:
     """Diacritic-insensitive fulltext search across persons, records, log, stories, and research."""
-    folded = _fold_search(query).strip()
+    folded = _fold_search(query).lower().strip()
     if not folded:
         return []
     safe_query = _sanitize_fts_query(folded)

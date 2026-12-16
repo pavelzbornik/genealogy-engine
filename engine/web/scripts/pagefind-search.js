@@ -10,8 +10,7 @@ const limit = 16;
 
 function alternatives(part) {
   const key = spellingKey(part);
-  const known = spellings.get(key);
-  if (known) return known.slice(0, limit);
+  // The typed spelling may be the prefix of a longer ordinary word.
   const words = new Set([part.toLowerCase(), foldSearchLetters(part)]);
   // Pagefind matches prefixes as the visitor types. One ß can span two input letters.
   if (/[lo]|s$|ss/.test(key)) {

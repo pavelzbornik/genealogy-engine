@@ -46,7 +46,6 @@ export function indexSearch({ webDir, repoRoot, outDir, spawn = spawnSync, log =
 // from scripts, ignored markup, workspace files or a previous build.
 function addSearchSpellings(bundle) {
   const aliases = new Map();
-  const ordinary = new Set();
   const fragments = path.join(bundle, 'fragment');
   for (const file of fs.readdirSync(fragments)) {
     if (!file.endsWith('.pf_fragment')) continue;
@@ -55,18 +54,11 @@ function addSearchSpellings(bundle) {
     if (!raw.startsWith('pagefind_dcd{')) throw new Error('Unexpected Pagefind fragment format');
     const { content } = JSON.parse(raw.slice('pagefind_dcd'.length));
     for (const [word] of content.matchAll(/[\p{L}\p{M}]+/gu)) {
+      if (!/[łøß]/iu.test(word)) continue;
       const key = spellingKey(word);
-      if (!/[łøß]/iu.test(word)) {
-        if (/l|o|ss/.test(key)) ordinary.add(key);
-        continue;
-      }
       if (!aliases.has(key)) aliases.set(key, new Set());
       aliases.get(key).add(word.toLowerCase());
     }
-  }
-  // An absent spelling can make Pagefind fall back to a shorter word (Soren → so).
-  for (const [key, words] of aliases) {
-    if (ordinary.has(key)) words.add(key);
   }
   const data = [...aliases].map(([key, words]) => [key, [...words].sort()]).sort();
   fs.writeFileSync(path.join(bundle, 'spellings.js'), `export const spellings = new Map(${JSON.stringify(data)});\n`);
