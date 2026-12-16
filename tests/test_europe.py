@@ -125,3 +125,61 @@ def test_probable_is_not_documentary(cli, people):
     people.commit()
     assert cli("it", "residence", "--place", "Introd", "--tree")["people"][0]["missing_evidence"]
     assert cli("it", "military")["people"][0]["uncertain_class"]
+
+
+def test_index(cli, people, tmp_path):
+    path = tmp_path / "input.csv"
+    path.write_text("source,kind,surname,given,date,address,occupation,spouse,parents\n"
+                    "A,death,Vallombre,Adam,1899,,,,\n"
+                    "B,burial,Vallombre,Beno,1950-06,,,,\n"
+                    "C,notice,Vallombre,Dino,,,,,\n"
+                    "D,death,Vallombre,,,,,,\n")
+    for country in ("cz", "it", "at"):
+        rows = cli(country, "index", "match", str(path))["records"]
+        assert rows[0]["candidates"][0]["status"] == "conflict"
+        assert rows[1]["ambiguous"] and rows[1]["precision"] == "month"
+        assert rows[2]["precision"] == "unknown"
+        assert not rows[3]["candidates"]
+        result = cli(country, "index", "search", str(path), "--surname", "Vallombre", "--limit", "2")
+        assert result["truncated"] and len(result["records"]) == 2
+    path.write_text("source,kind,surname,given,date\nX,death,Vallombre,Dino,1899-02-29\n")
+    assert "line 2" in cli("at", "index", "search", str(path), error=True)
+
+
+def test_ocr(cli, people, tmp_path):
+    path = tmp_path / "directory.txt"
+    path.write_text("Vallombre Dino, Händler, West 4.\n— Adam, Tischler, Nord 1.\n"
+                    "— Beno, Handel, West 4.\n\f— Adam, Other.\nVallombre Dino, 2\n\n— Adam, 3\n")
+    rows = cli("at", "index", "match", str(path), "--lehmann", "1912")["records"]
+    assert len(rows) == 4 and rows[1]["surname"] == "Vallombre"
+    assert rows[1]["candidates"][0]["status"] == "tentative"
+    assert all(p["status"] == "conflict" for p in rows[2]["candidates"])
+    assert rows[1]["line"] == 2 and rows[1]["raw"].startswith("—")
+
+
+def test_household(cli, tmp_path):
+    path = tmp_path / "house.csv"
+    path.write_text("source,kind,surname,given,date,address\n"
+                    "A,residence,Vallombre,Dino,1899,West 1\nA,residence,Vallombre,Beno,1899,West 1\n"
+                    "B,residence,Vallombre,Adam,1905,East 3\nB,residence,Vallombre,Beno,1905,East 3\n"
+                    "B,residence,Vallombre,Beno,1905,East 3\n")
+    diff = cli("it", "residence", "--place", "Trieste", "--household", str(path))["changes"][0]
+    assert diff["arrivals"] == ["Adam Vallombre"] and diff["departures"] == ["Dino Vallombre"]
+    assert diff["ambiguous"] == ["Beno Vallombre"] and diff["to_address"] == "East 3"
+
+
+def test_directory_minor(cli, people, tmp_path):
+    people.execute("UPDATE events SET year=1895 WHERE id='ai'")
+    people.commit()
+    path = tmp_path / "edition.txt"
+    path.write_text("Vallombre Adam, Lehrer, West 13.\n")
+    row = cli("at", "index", "match", str(path), "--lehmann", "1912")["records"][0]
+    assert "under 18 in directory year" in row["candidates"][0]["conflicts"]
+
+
+def test_record_support(cli, people, tmp_path):
+    path = tmp_path / "c.csv"
+    path.write_text("source,kind,surname,given,date,parents\nA,birth,Vallombre,Beno,1909,Adam Vallombre\n")
+    row = cli("it", "index", "match", str(path))["records"][0]
+    assert row["candidates"][0]["support"] == ["birth interval overlaps", "parents"]
+    assert row["candidates"][1]["status"] == "conflict"
