@@ -19,7 +19,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.14"
+SCHEMA_VERSION = "1.3.15"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -272,6 +272,7 @@ CREATE TABLE IF NOT EXISTS research_items (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     public_title TEXT,
+    source_status_json TEXT NOT NULL DEFAULT '{}',
     status TEXT NOT NULL DEFAULT '',
     reason TEXT,
     next_step TEXT,
@@ -1245,6 +1246,19 @@ def _refresh_log_persons(con: sqlite3.Connection) -> None:
                         ((row['id'], pid, role, how, row['source_file']) for pid, role, how in links))
 
 
+def _refresh_research_status(con, root):
+    from .research import replay_events
+
+    items, _, _, affected = replay_events(root)
+    for key, item in items.items():
+        # Keep legacy source labels until an event (even a cancellation) resets the item.
+        statuses = {k: v["status"] for k, v in item["sources"].items()} if key in affected else {}
+        con.execute(
+            "UPDATE research_items SET status = ?, source_status_json = ? WHERE id = ?",
+            (item.get("status") or "", json.dumps(statuses), key),
+        )
+
+
 def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
     """Incrementally sync canonical data files in `root` into SQLite `db_path`.
 
@@ -1322,6 +1336,10 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Di
                 logs_changed = any(existing[rel][0] == "log" for rel in deleted) or any(
                     kind == "log" for _, _, kind, *_ in changed
                 )
+                if any(existing[rel][0] == "research" for rel in deleted) or any(
+                    kind == "research" for _, _, kind, *_ in changed
+                ):
+                    _refresh_research_status(con, root)
                 if logs_changed:
                     # A correction in one month can replace or hide a row in any other shard.
                     con.execute("DELETE FROM search_log")
