@@ -7,7 +7,7 @@ import re
 import unicodedata
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote_plus
 
 
 def _name(text):
@@ -96,9 +96,9 @@ def _history(path, name):
         raise ValueError(f"{path.name}: missing municipality event table")
     events = []
     for row in table[1:]:
-        if len(row) != 3 or not row[0] or not row[1].isdecimal() or not row[2]:
+        if len(row) != 3 or not row[0] or not re.fullmatch(r"[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+", row[1]) or not row[2]:
             raise ValueError(f"{path.name}: unreadable municipality event row")
-        events.append({"municipality": row[0], "events": int(row[1]), "period": row[2]})
+        events.append({"municipality": row[0], "events": int(row[1].replace(".", "")), "period": row[2]})
     return {"url": page.canonical, "status": "matched", "events": events}
 
 
@@ -108,13 +108,15 @@ def lookup(name, directory=None):
         raise ValueError("Provide a surname using letters, spaces, apostrophes or hyphens")
     base = os.environ.get("XDG_DATA_HOME") or os.environ.get("LOCALAPPDATA")
     root = Path(base) if base else Path.home() / ".local/share"
-    folder = Path(directory) if directory else root / "genealogy-engine/it-surnames"
+    folder = Path(directory) if directory is not None else root / "genealogy-engine/it-surnames"
+    if directory is not None and (not directory or not folder.is_dir()):
+        raise ValueError(f"--directory must name an existing folder: {directory}")
     initial = unicodedata.normalize("NFD", name)[0].lower()
     letter = f"cognomi_italiani_{initial}"
     return {
         "name": name,
         "ganino": _ganino(folder / f"{letter}.html", name, f"https://ganino.com/{letter}"),
         "antenati_italiani": _history(folder / f"antenati-italiani-{name.lower()}.html", name),
-        "map": {"url": f"https://www.mappadeicognomi.it/{quote(name)}.html",
+        "map": {"url": f"https://www.mappadeicognomi.it/{quote_plus(name)}.html",
                 "source": "Mappa dei Cognomi, 1990s telephone directories", "status": "link_only"},
     }

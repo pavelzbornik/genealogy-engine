@@ -81,3 +81,22 @@ def test_long_grouped_entry_shows_the_requested_name(tmp_path, capsys):
     assert query(tmp_path, "Fontella") == 0
     excerpt = json.loads(capsys.readouterr().out)["ganino"]["matches"][0]["excerpt"]
     assert "Fontella viene da fontana" in excerpt and len(excerpt) <= 400
+
+
+def test_map_uses_plus_for_multiword_names(tmp_path, capsys):
+    assert query(tmp_path, "Di  Fontello") == 0
+    assert json.loads(capsys.readouterr().out)["map"]["url"].endswith("/DI+FONTELLO.html")
+
+
+def test_missing_explicit_directory_is_an_error(tmp_path, capsys):
+    assert query(tmp_path / "typo") == 2
+    assert "typo" in capsys.readouterr().err
+
+
+def test_italian_thousands_grouping(tmp_path, capsys):
+    path = tmp_path / "antenati-italiani-fontello.html"
+    path.write_text(HISTORY.replace(">7<", ">1.234<"), encoding="utf-8")
+    assert query(tmp_path) == 0
+    assert json.loads(capsys.readouterr().out)["antenati_italiani"]["events"][0]["events"] == 1234
+    path.write_text(HISTORY.replace(">7<", ">1.23<"), encoding="utf-8")
+    assert query(tmp_path) == 2
