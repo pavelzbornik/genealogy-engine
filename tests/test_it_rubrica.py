@@ -76,12 +76,110 @@ def test_letter_must_be_a_single_letter():
         rubrica.letter_pages(LABELS, "TA")
 
 
-def test_url_for_class_year():
+@pytest.fixture
+def no_catalogue_requests(monkeypatch):
+    from engine.adapters.it import inventory
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        pytest.fail("year resolution must not request HTML or PDFs")
+
+    monkeypatch.setattr(inventory, "fetch_document", fetch)
+    return calls
+
+
+def test_url_for_class_year(no_catalogue_requests):
+    assert rubrica.source_url("1848") == (
+        "https://archiviodistatotorino.beniculturali.it/upload/"
+        "Distretto%20militare%20di%20Ivrea%20-%20Rubrica%20classe%201848.pdf")
     assert rubrica.source_url("1890") == (
         "https://archiviodistatotorino.beniculturali.it/upload/Distretto_Ivrea_1890_Rubrica.pdf")
+    assert no_catalogue_requests == []
+
+
+def test_explicit_sources_and_invalid_year_do_not_fetch_catalogue(no_catalogue_requests):
     assert rubrica.source_url("https://example.org/x.pdf") == "https://example.org/x.pdf"
+    assert rubrica.source_url("/tmp/local.pdf") == "/tmp/local.pdf"
     with pytest.raises(ValueError, match="1846"):
         rubrica.source_url("1830")
+    assert no_catalogue_requests == []
+
+
+def test_other_supported_years_preserve_legacy_template_without_a_cutoff(no_catalogue_requests):
+    assert rubrica.source_url("1849").endswith("/Distretto_Ivrea_1849_Rubrica.pdf")
+    assert rubrica.source_url("1926").endswith("/Distretto_Ivrea_1926_Rubrica.pdf")
+
+
+@pytest.mark.parametrize("year", [1848, 1851, 1856, 1860])
+def test_individually_verified_pdf_links(no_catalogue_requests, year):
+    assert rubrica.source_url(str(year)) == (
+        "https://archiviodistatotorino.beniculturali.it/upload/"
+        f"Distretto%20militare%20di%20Ivrea%20-%20Rubrica%20classe%20{year}.pdf")
+
+
+@pytest.mark.parametrize("year,catalogue", [("1851", "inventari/?id=4908"), ("1849", "inventari/")])
+def test_download_failure_gives_manual_catalogue_path(monkeypatch, year, catalogue):
+    import urllib.error
+    from engine.adapters.it import inventory
+    calls = []
+
+    def fail(url):
+        calls.append(url)
+        raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr(inventory, "fetch_document", fail)
+    with pytest.raises(RuntimeError, match="404") as error:
+        rubrica.find(year, "T")
+    assert catalogue in str(error.value)
+    assert "explicit PDF URL or a downloaded local path" in str(error.value)
+    assert calls == [rubrica.source_url(year)]
+
+
+@pytest.mark.parametrize("labels,status,label_status", [
+    (["", "", ""], "manual_review", "unavailable"),
+    (["*(-+-)*", "", ""], "manual_review", "unavailable"),
+    (["*(-A-)*", "", "*(-C-)*"], "manual_review", "partial"),
+    (["*(-A-)*", "*(-C-)*"], "no_label_match", "available"),
+    (["*(-T-)*", "*(-U-)*"], "candidates", "available"),
+    (["*(-T-)*", "", "*(-U-)*"], "candidates", "partial"),
+])
+def test_find_distinguishes_unavailable_labels_from_empty_label_search(
+        tmp_path, monkeypatch, labels, status, label_status):
+    pdf = tmp_path / "r.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n")
+    monkeypatch.setattr(rubrica, "page_labels", lambda path: labels)
+    monkeypatch.setattr(rubrica, "render_pages", lambda *a, **k: pytest.fail("must not bulk render"))
+    result = rubrica.find(str(pdf), "T", render=False)
+    assert result["status"] == status
+    assert result["label_status"] == label_status
+    assert result["warnings"]
+    assert "PDF page" in result["manual_guidance"]
+    assert "This tool does not read names" in result["manual_guidance"]
+    assert "following PDF page" in result["manual_guidance"]
+    if status == "manual_review":
+        assert result["pages"] == []
+        assert "start at PDF page 1" in result["manual_guidance"]
+
+
+def test_cli_warns_when_no_labels_are_available(tmp_path, monkeypatch, capsys):
+    from engine.__main__ import main
+    pdf = tmp_path / "r.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n")
+    monkeypatch.setattr(rubrica, "page_labels", lambda path: ["", ""])
+    assert main(["it", "rubrica", str(pdf), "--letter", "T", "--no-render"]) == 0
+    out = capsys.readouterr().out
+    assert "manual_review" in out and "unavailable" in out
+    assert "start at PDF page 1" in out
+
+
+def test_unlabelled_pdf_is_not_rendered_in_full_by_default(tmp_path, monkeypatch):
+    pdf = tmp_path / "r.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n")
+    monkeypatch.setattr(rubrica, "page_labels", lambda path: ["", ""])
+    monkeypatch.setattr(rubrica, "render_pages", lambda *a, **k: pytest.fail("must not bulk render"))
+    result = rubrica.find(str(pdf), "T")
+    assert result["images"] == [] and result["status"] == "manual_review"
 
 
 def test_cli_lists_and_renders_pages(monkeypatch, tmp_path, capsys):

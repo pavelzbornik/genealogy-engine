@@ -2611,6 +2611,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     flag = " (unlabelled page, letters inferred)" if h["inferred"] else ""
                     print(f"page {h['page']}\trun {h['run']}\t{'-'.join(h['letters'])}{flag}\t{img}")
                 print(f"{len(res['pages'])} page(s) for {res['letter']} in {res['runs']} run(s); {res['page_count']} pages in {res['file']}")
+                print(f"status: {res['status']}; letter labels: {res['label_status']}")
+                for warning in res["warnings"]:
+                    print(f"Warning: {warning}")
+                print(res["manual_guidance"])
             return 0
         if args.it_cmd == "window":
             out_obj = {}
