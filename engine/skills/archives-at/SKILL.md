@@ -20,13 +20,4 @@ Geneanet can point to Austrian parishes and borderland families when direct arch
 
 Record the parish, register type, shelfmark, page or image number, and stable link. Use `genealogy-core` to apply the transcribed record and log the sources and dates searched.
 
-## Telephone and address directories
-
-- For recent subscriber listings, use *Personensuche* with a name and town or postcode. [Herold Telefonbuch](https://www.herold.at/telefonbuch/)
-- For Vienna, try *Lehmanns Wohnungsanzeiger*, the city's historical address directory, published from 1859 through 1942 with some early years missing. The City Archives' guide describes the series. Edition scans are in the Wienbibliothek viewer, which may require browser verification. For a dated telephone book, search the Austrian National Library catalog for *Telefonbuch* or *Fernsprechbuch* with the locality and year. [Vienna City Archives guide](https://www.geschichtewiki.wien.gv.at/Special:URIResolver/?curid=6380) · [Lehmann editions](https://www.digital.wienbibliothek.at/nav/classification/2609) · [Austrian National Library catalog](https://search.onb.ac.at/)
-
-Follow [the shared directory workflow](../genealogy-places/SKILL.md#telephone-and-address-directories) to assess and cite an entry.
-
-## Offline research queue
-
-Use `at residence --place Wien --tree` and `at index match edition.txt --lehmann 1912` with public-domain plain text. Separate pages and columns with blank lines. Verify each dash entry in the printed directory. Follow a last address with `at succession --place Wien`. Use sources, coverage, property, emigration and explain to check other holdings and references.
+[Telephone directories](../genealogy-places/directories.md#austria)

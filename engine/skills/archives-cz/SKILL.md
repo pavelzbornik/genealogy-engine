@@ -23,12 +23,7 @@ description: "Czech archive research. Use for regional parish registers, civil r
    - **Browserless Central-European tools:** `cintoriny.py` (Slovak & selected Czech graves; `01.01.` dates are often year-only placeholders), `brno_encyklopedie.py` (Brno biographies/addresses/graves), `mauthausen.py` (Raum der Namen), `arolsen.py` (Arolsen Archives), and `holocaust.py` (holocaust.cz). `arolsen.py` and `holocaust.py` require interactive user terms consent (`consent` subcommand; agents never accept terms on the user's behalf).
    - **Adapter health check:** Run `smoke_test.py` (`--list` to inspect) to verify live archive endpoints without downloading scans.
 
-## Telephone directories
-
-- For recent subscriber listings, enter the name in *Co* and the town in *Kde*. Leave *Firma* unchecked for a residential search. [1188](https://www.1188.cz/)
-- For dated editions, search the Czech Digital Library for *telefonní seznam* or *seznam telefonních účastníků* plus the town. The 1946 Šternberk directory opens online and links to individual pages. The 1950 and 1952 Prague editions have restricted access. Check the edition's access label before planning a lookup. [Czech Digital Library](https://ceskadigitalniknihovna.cz/) · [Šternberk 1946](https://ceskadigitalniknihovna.cz/uuid/uuid:079ad320-3f66-11e6-a5c5-005056827e51)
-
-Follow [the shared directory workflow](../genealogy-places/SKILL.md#telephone-and-address-directories) to assess and cite an entry.
+[Telephone directories](../genealogy-places/directories.md#czechia)
 
 ## Surname counts (MV ČR)
 2017 tables: https://web.archive.org/web/20180210214901/https://www.mvcr.cz/clanek/cetnost-jmen-a-prijmeni.aspx (`četnost-příjmení-obec.xls`, `četnost-příjmení-dnar.xls`). Import: `uv run --no-project --with xlrd python -I -X utf8 vendor/engine/cli.py surname import cz-mvcr --obec <obec.xls> --dnar <dnar.xls>`.
@@ -36,12 +31,8 @@ Follow [the shared directory workflow](../genealogy-places/SKILL.md#telephone-an
 ## Principles
 1. **Polite traffic limits:** At most ONE downloading worker per archive portal at a time. Space page-by-page browsing by ~10 seconds. Stop immediately on HTTP `403`, `429`, `503`, or rate-limit notices.
 2. **Anti-bot protection:** If an archive or cadastre shows a CAPTCHA, the `trawl` MCP server may solve it within the limits in `genealogy-core/trawl.md`. Without `trawl`, or if it fails, open the page visibly for the user to solve and resume only after confirmation.
-3. **Check volume history first:** Before opening a parish book, run:
-   ```bash
-   python -I -X utf8 -m engine report volume <volume_id>
-   ```
-   to see which scans have already been checked.
-4. **Read scans carefully:** Always use the strongest vision-capable model (never lightweight text models) in a short helper context that returns the transcription text, keeping main conversation context lean.
+3. Before opening a parish book, check scan history with `python -I -X utf8 -m engine report volume <volume_id>`.
+4. Transcribe scans in a short helper context using the strongest vision-capable model.
 5. **Record everything read:** Every transcribed entry goes into canonical data via `engine record apply` (even non-relatives / excluded homonyms, marked clearly so nobody re-reads the same page) and every attempt is logged via `engine log add`.
 6. **Regional historical rules (`engine/adapters/cz/ontology.json`):** Keep in mind civil registry milestones (Bohemia civil marriage from 1870, house numbering from 1770/1771, *Berní rula* 1654, *Tereziánský katastr český* 1713–1715 *rustikální fase* / 1748–1757, parish boundary shifts tracked in `data/places.json → jurisdictions[]`).
 
