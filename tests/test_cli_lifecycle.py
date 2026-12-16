@@ -70,6 +70,12 @@ OTHER = {
         'consistency export',
         'fr coverage|sources|explain|emigration|property|succession',
         'fr insee status|search|match',
+        'cz coverage|sources|explain|emigration|property|succession|residence',
+        'it coverage|sources|explain|emigration|property|succession|residence|military',
+        'at coverage|sources|explain|emigration|property|succession|residence',
+        'cz index search|match',
+        'it index search|match',
+        'at index search|match',
         'report volume|place|line|missing|status|conflicts|missing-parents|uncertain|handoff|backlog',
     ),
     "Workspace setup, bulk conversion and maintenance use their own file or Git workflows": (
