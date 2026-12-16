@@ -244,3 +244,17 @@ test('only the cited Kotík edition links to the corresponding National Library 
   assert.equal(view(title, 0).url, null);
   assert.equal(view('Other book', 50).url, null);
 });
+
+test('only published French birth figures receive national and departmental ratios', () => {
+  const coverage = { count: 2, unknown: 1, regions: { '42': 2 } };
+  const view = (stats) => surnameView({ stats }, { name: 'Fontanel' }, geo, 'fr', coverage).stats;
+  const fr = view({ ...entry.stats, regions: { '42': 150, '01': 100, '69': 0 } });
+  assert.equal(fr.coverage.percent.replace(/\s/g, ' '), '0,50 %');
+  assert.equal(fr.coverage.unknown, 1);
+  assert.equal(fr.regions[0].coverage.percent.replace(/\s/g, ' '), '1,33 %');
+  assert.equal(fr.regions[1].coverage.count, 0);
+  assert.equal(fr.regions[2].coverage, null);
+  const cz = view({ ...entry.stats, provider: 'cz-mvcr', unit: 'residents' });
+  assert.equal(cz.coverage, null);
+  assert.equal(cz.regions[0].coverage, null);
+});
