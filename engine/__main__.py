@@ -441,6 +441,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_surname = sub.add_parser("surname", help="Surname section of lineage pages: names, origin text and figures")
     surname_sub = p_surname.add_subparsers(dest="surname_cmd", required=True)
+    p_sn_index = surname_sub.add_parser("index-kotik", help="Rebuild the local Czech surname dictionary from OCR")
+    p_sn_index.add_argument("directory", help="Folder containing book.xml and supplementary printed pages")
+    p_sn_lookup = surname_sub.add_parser("lookup", help="Look up a surname in the local Kotík dictionary")
+    p_sn_lookup.add_argument("name", help="Surname, with or without diacritics")
+    for command in (p_sn_index, p_sn_lookup):
+        command.add_argument("--book", help="Path to the local Kotík SQLite index")
     p_sn_show = surname_sub.add_parser("show", help="Print one entry, or every lineage with its names and figures")
     p_sn_show.add_argument("line", nargs="?")
     p_sn_names = surname_sub.add_parser("names", help="Set the names to look up (default: the lineage forms)")
@@ -1613,7 +1619,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "surname":
         from .core import surnames
         try:
-            if args.surname_cmd == "show":
+            if args.surname_cmd in ("index-kotik", "lookup"):
+                from pathlib import Path
+                from .adapters.cz import kotik
+                book = Path(args.book) if args.book else kotik.default_book()
+                if args.surname_cmd == "lookup":
+                    res = kotik.lookup(book, args.name)
+                else:
+                    res = kotik.build(book, *kotik.read_book(Path(args.directory)))
+            elif args.surname_cmd == "show":
                 res = surnames.show(root, args.line)
             elif args.surname_cmd == "names":
                 res = surnames.set_names(root, args.line, args.names, clear=args.clear, dry_run=args.dry_run,
@@ -1633,7 +1647,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     from .adapters.cz.mvcr_names import provider
                     compute = provider(args.obec, args.dnar)
                 res = surnames.import_stats(root, compute, args.line, dry_run=args.dry_run, db_path=db_path)
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError, sqlite3.Error) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
