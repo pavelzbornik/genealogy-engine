@@ -44,3 +44,7 @@ Follow [the shared directory workflow](../genealogy-places/SKILL.md#telephone-an
 4. **Read scans carefully:** Always use the strongest vision-capable model (never lightweight text models) in a short helper context that returns the transcription text, keeping main conversation context lean.
 5. **Record everything read:** Every transcribed entry goes into canonical data via `engine record apply` (even non-relatives / excluded homonyms, marked clearly so nobody re-reads the same page) and every attempt is logged via `engine log add`.
 6. **Regional historical rules (`engine/adapters/cz/ontology.json`):** Keep in mind civil registry milestones (Bohemia civil marriage from 1870, house numbering from 1770/1771, *Berní rula* 1654, *Tereziánský katastr český* 1713–1715 *rustikální fase* / 1748–1757, parish boundary shifts tracked in `data/places.json → jurisdictions[]`).
+
+## Offline research queue
+
+Run `cz residence --place Praha --tree` after sync. Look at uncorroborated events and distinguish searches from mentions. Try `cz coverage Brno --kind census`, then `cz succession --place Praha --district Josefov --from 1897 --to 1897` for a dated court lookup. Use `cz sources`, `property`, `emigration`, `explain` and `index match` for related leads. Confirm each candidate against the cited record.

@@ -9,6 +9,7 @@ import sys
 from typing import List, Optional
 
 from .adapters.fr import research_cli
+from .adapters.common import europe_cli
 from .core.calendars import parse_date
 from .core.coverage import (PlaceCatalogue, build_coverage, diff_coverage, filter_coverage_queue,
                             format_coverage_markdown)
@@ -1025,6 +1026,10 @@ def build_parser() -> argparse.ArgumentParser:
     # it (Italian genealogy adapters)
     p_it = sub.add_parser("it", help="Italian archive adapters (national archives catalog, IIIF, finding aids, rubriche, name variants)")
     it_sub = p_it.add_subparsers(dest="it_cmd", required=True)
+    europe_cli.register(it_sub, "it")
+    for code, label in (("cz", "Czech"), ("at", "Austrian")):
+        group = sub.add_parser(code, help=label + " archive research")
+        europe_cli.register(group.add_subparsers(dest=code + "_cmd", required=True), code)
     p_it_hold = it_sub.add_parser("holdings", help="List a comune's or parish's fonds and series in Portale Archivi Nazionali")
     p_it_hold.add_argument("place", help="Place or archive name, e.g. Introd")
     p_it_hold.add_argument("--match", default=None, help="Regex of series titles to describe in detail, e.g. 'leva|stato civile'")
@@ -2245,6 +2250,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(str(exc), file=sys.stderr)
             return 1
         return 0
+    if args.cmd in ("cz", "at", "it") and hasattr(args, "research_handler"):
+        return research_cli.run(args, root, db_path)
     if args.cmd == "fr":
         from .adapters import fr as fr_mod
         if hasattr(args, "research_handler"):
