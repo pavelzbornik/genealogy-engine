@@ -128,3 +128,39 @@ test('sourceHtml leaves a URL inside image or link syntax alone', () => {
     for (const [, attrs] of html.matchAll(/<[a-z]+([^>]*)>/g)) assert.ok(!/=\s*"[^"]*</.test(attrs) && !attrs.replace(/"[^"]*"/g, '""').includes('<'), html);
   }
 });
+
+test('dictionary cards keep evidence status separate from editorial review', () => {
+  const match = { name: 'Lipovický', page: 136, gloss: 'Lipovice', status: 'gloss_candidate',
+    excerpts: ['Lipovicky (Lipovice)', 'Lipovický (od Lipovic)'] };
+  const book = { source: 'Printed book', matches: [match] };
+  const view = (book, origin) => surnameView({ book, origin }, { name: 'Lipovický' }, null, 'cs');
+  assert.equal(view(book).book.state, 'possible');
+  assert.equal(view(book).book.matches[0].excerpts.length, 2);
+  assert.equal(view({ ...book, matches: [] }).book.state, 'missing');
+  assert.equal(view({ ...book, matches: [], unavailable: true }).book.state, 'unavailable');
+  assert.equal(view({ ...book, matches: [{ ...match, gloss: '', status: 'passage' }] }).book.state, 'mention');
+  const origin = { meaning: 'From Lipovice', text: 'A place.', sources: ['Book'], status: 'reviewed', category: 'Place' };
+  const reviewed = view(book, origin);
+  assert.equal(reviewed.origin.meaning, origin.meaning);
+  assert.equal(reviewed.origin.category, 'Place');
+  assert.equal(reviewed.origin.reviewed, true);
+  assert.equal(view({ ...book, review_needed: true }, origin).book.reviewNeeded, true);
+  assert.equal(view(book, { ...origin, status: 'possible' }).origin.reviewed, false);
+  assert.equal(view(undefined, origin).book, null);
+});
+
+test('excerpts highlight whole accented spellings and keep markup literal', () => {
+  const book = { source: 'Book', matches: [
+    { name: 'Lipovický', page: 21, status: 'text_only', excerpts: ['<b>Lipovicky</b> Lipovickým.'] },
+    { name: 'Lipovický', page: 12, status: 'index_only', excerpts: [] },
+  ] };
+  const { matches } = surnameView({ book }, { name: 'Lipovický' }, null, 'cs').book;
+  assert.deepEqual(matches[0].excerpts[0].filter(x => x.mark).map(x => x.text), ['Lipovicky']);
+  assert.equal(matches[0].excerpts[0].map(x => x.text).join(''), '<b>Lipovicky</b> Lipovickým.');
+  assert.equal(matches[1].status, 'index_only');
+});
+
+test('index-only references do not assert that the text mentions the name', () => {
+  const book = { source: 'Book', matches: [{ name: 'Lipovický', page: 12, status: 'index_only', excerpts: [] }] };
+  assert.equal(surnameView({ book }, { name: 'Lipovický' }, null, 'en').book.state, 'index');
+});

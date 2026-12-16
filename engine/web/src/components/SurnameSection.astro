@@ -22,6 +22,13 @@ const fill = (tpl: string, vars: Record<string, string | number>) =>
 const num = (n: number) => n.toLocaleString(locale);
 
 const name = surname.displayName;
+const { origin, book } = surname;
+const possible = origin?.meaning ? !origin.reviewed : book?.state === 'possible';
+const label = possible ? L.surnamePossible : origin?.meaning ? L.surnameMeaning
+  : origin ? L.surnameOriginLabel : book?.state === 'mention' ? L.surnameMention : L.surnameMeaning;
+const citations = origin?.sources.filter(source =>
+  !book?.matches.some(m => source === `${book.source} · ${L.surnamePage} ${m.page}`)) ?? [];
+const readings = book?.matches.filter(m => m.status === 'gloss_candidate') ?? [];
 const s = surname.stats;
 const isFr = s?.provider === 'fr-insee';
 const vars = s
@@ -54,17 +61,39 @@ const id = (k: string) => `sn-${k}`;
 
 <section class="line-block" id="surname">
   <h2>{fill(L.surnameHeading, { name })}</h2>
-  {surname.origin && (
+  {(origin || book) && (
     <section class="sn-origin-card" aria-labelledby={id('origin-t')}>
-      <p class="sn-origin-t" id={id('origin-t')}>{L.surnameOriginLabel}</p>
-      <p class="sn-origin" set:html={surname.origin.html} />
-      {surname.origin.sources.length > 0 && (
+      <div class="sn-meta">
+        <p class="sn-origin-t" id={id('origin-t')}>{label}</p>
+        {origin?.category && <i>{origin.category}</i>}
+      </div>
+      {origin?.meaning && <h3>{origin.meaning}</h3>}
+      {origin && <p class="sn-origin" set:html={origin.html} />}
+      {!origin && readings.map(m => <h3>{readings.length > 1 && <span>{m.name} · </span>}{m.gloss}</h3>)}
+      {!origin && book?.state === 'mention' && <p class="sn-origin">{L.surnameOnly}</p>}
+      {book?.state === 'missing' && <p class="sn-origin">{L.surnameMissing}</p>}
+      {book?.state === 'unavailable' && <p class="sn-origin">{L.surnameUnavailable}</p>}
+      {(possible || book?.reviewNeeded) && <aside>{book?.reviewNeeded ? L.surnameChanged : L.surnameUnverified}</aside>}
+      {book && book.matches.map(m => (
+        <div class="sn-passage">
+          {book.source} · {L.surnamePage} {m.page}
+          {m.status === 'index_only' && <aside>{L.surnameIndex}</aside>}
+          {m.status === 'text_only' && <aside>{L.surnameTextOnly}</aside>}
+          {m.excerpts.length > 0 && (
+            <details>
+              <summary>{m.excerpts.length > 1 ? L.surnameCompare : L.surnameRead}</summary>
+              {m.excerpts.map(parts => <blockquote>{parts.map(part => part.mark ? <mark>{part.text}</mark> : part.text)}</blockquote>)}
+            </details>
+          )}
+        </div>
+      ))}
+      {citations.length > 0 && (
         <div class="sn-cite">
-          <span class="sn-cite-t">{L.surnameSources[surname.origin.sources.length > 1 ? 1 : 0]}</span>
-          <ul>{surname.origin.sources.map((src) => <li set:html={src} />)}</ul>
+          <span class="sn-cite-t">{L.surnameSources[citations.length > 1 ? 1 : 0]}</span>
+          <ul>{citations.map((src) => <li set:html={src} />)}</ul>
         </div>
       )}
-      <p class="sn-note">{L.surnameOnomasticNote}</p>
+      {(origin || readings.length > 0) && <p class="sn-note">{L.surnameOnomasticNote}</p>}
     </section>
   )}
   {s && s.total === 0 && <p class="sn-rare">{fill(isFr ? L.surnameRareFr : L.surnameRareCz, vars)}</p>}
@@ -118,6 +147,18 @@ const id = (k: string) => `sn-${k}`;
   /* Same heading as the page's other line blocks (that rule is scoped to the page). */
   .line-block h2 { font-size: 1.15rem; border-bottom: 0; margin: 1.6rem 0 0.5rem; padding-bottom: 0; }
   .sn-origin-card { max-width: 46rem; background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--radius); padding: 0.9rem 1.25rem 0.8rem; margin: 0 0 1.2rem; }
+  .sn-meta { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .75rem; }
+  .sn-meta i { color: var(--accent); font-family: var(--serif); }
+  .sn-origin-card h3 { font: 400 clamp(1.5rem, 3vw, 1.75rem)/1.15 var(--serif); margin: 0 0 .5rem; text-wrap: balance; }
+  .sn-origin-card { overflow-wrap: anywhere; }
+  @media (max-width: 500px) { .sn-meta i { width: 100%; margin-bottom: .4rem; } }
+  .sn-origin-card aside { margin: .75rem 0; padding: .5rem .7rem; border-left: 2px solid #cb9535; background: #fff5e0; color: #754709; font-size: .875rem; }
+  .sn-passage { margin: .6rem 0; padding-top: .6rem; border-top: 1px solid var(--line); font-size: .86rem; color: var(--muted); }
+  .sn-passage summary { cursor: pointer; color: var(--accent); font-weight: 600; padding: .35rem 0; }
+  .sn-passage summary:hover { text-decoration: underline; }
+  .sn-passage summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .sn-passage blockquote { margin: .25rem 0 .6rem; padding-left: .75rem; border-left: 2px solid var(--line); font: italic 1.05rem/1.5 var(--serif); color: var(--ink); }
+  .sn-passage mark { background: #f9e6bf; color: inherit; }
   .sn-origin-t { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 0.35rem; }
   .sn-origin { font-family: var(--serif); font-size: 1.05rem; margin: 0 0 0.75rem; }
   .sn-cite { display: flex; gap: 0.6rem; align-items: baseline; padding-top: 0.6rem; border-top: 1px solid var(--line); font-size: 0.86rem; color: var(--muted); }
@@ -140,7 +181,7 @@ const id = (k: string) => `sn-${k}`;
   .sn-top li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.22rem 0; border-bottom: 1px solid var(--line); }
   .sn-top li:last-child { border-bottom: 0; }
   .sn-top .num { font-variant-numeric: tabular-nums; }
-  .sn-bars { width: 100%; height: auto; display: block; }
+  .sn-bars { overflow: visible; width: 100%; height: auto; display: block; }
   .sn-bars .axis { stroke: #cdbfa9; }
   .sn-bars .val { font: 10px var(--sans); fill: var(--muted); text-anchor: middle; font-variant-numeric: tabular-nums; }
   .sn-bars .tick { font: 11px var(--sans); fill: var(--muted); text-anchor: middle; }
