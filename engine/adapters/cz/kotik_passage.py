@@ -42,14 +42,14 @@ def _gloss(text: str, end: int) -> str:
     return value
 
 
-def passage(name: str, lines: list[str]) -> tuple[str, str]:
+def ranked_passage(name: str, lines: list[str]) -> tuple[str, str, bool]:
     """Match a complete surname, preferring exact accents and a direct gloss."""
     from .kotik import fold
 
     text = unicodedata.normalize("NFC", " ".join(lines))
     hits = _tokens(text).get(fold(name))
     if not hits:
-        return "", ""
+        return "", "", False
 
     spelling = unicodedata.normalize("NFC", name).casefold()
 
@@ -68,4 +68,8 @@ def passage(name: str, lines: list[str]) -> tuple[str, str]:
         space = text.rfind(" ", end, right + 1)
         if space != -1:
             right = space
-    return text[left:right].strip(), _gloss(text, end)
+    return text[left:right].strip(), _gloss(text, end), text[start:end].casefold() == spelling
+
+
+def passage(name: str, lines: list[str]) -> tuple[str, str]:
+    return ranked_passage(name, lines)[:2]

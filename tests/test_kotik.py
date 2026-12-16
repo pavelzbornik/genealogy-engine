@@ -96,3 +96,35 @@ def test_dont_replace_other_db(tmp_path):
     pages[189] = ["Modrík 135."]
     with pytest.raises(ValueError, match="unrelated"):
         kotik.build(db, pages, {})
+
+
+def test_exact_spelling_wins_across_copies(tmp_path):
+    pages = [[] for _ in range(299)]
+    pages[139] = ["Saleník (od salaše), Saleník (ze Šalenic)."]
+    pages[189] = ["Šaleník 135.", "Saleník 135."]
+    db = tmp_path / "test.sqlite"
+    kotik.build(db, pages, {135: ["Saleník (od salaše), Šaleník (ze Šalenic)."]})
+    result = kotik.lookup(db, "salenik")
+    assert result == kotik.lookup(db, "Šaleník")
+    assert {r["name"]: r["gloss"] for r in result} == {"Šaleník": "ze Šalenic", "Saleník": "od salaše"}
+
+
+def test_index_command(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    assert kotik.default_book().is_relative_to(tmp_path)
+    data = (
+        b"<DjVuXML>"
+        + b"<OBJECT/>" * 189
+        + b"<OBJECT><LINE>Modrik 48.</LINE><LINE>???</LINE></OBJECT>"
+        + b"<OBJECT/>" * 109
+        + b"</DjVuXML>"
+    )
+    (tmp_path / "book.xml").write_bytes(data)
+    monkeypatch.setattr(kotik, "DIGEST", kotik.hashlib.sha256(data).hexdigest())
+    for i in range(48, 90):
+        (tmp_path / f"{i}.txt").write_text("Modrik" if i == 48 else "Other", encoding="utf-8")
+    assert main(["surname", "index-kotik", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"passage": 1, "unparsed_index_lines": 1}
+    wrong = tmp_path / "other.sqlite"
+    wrong.write_bytes(b"other file contents")
+    assert main(["surname", "lookup", "Modrik", "--book", str(wrong)]) == 2
