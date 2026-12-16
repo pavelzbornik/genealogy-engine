@@ -17,7 +17,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from engine.core import research
-from engine.core.db import default_db_path
+from engine.core.db import default_db_path, sync_db
 from engine.core.storage import CanonicalStore, append_jsonl, read_json, read_jsonl, write_json_atomic
 from engine.migrate_v1 import _merge_research_source
 
@@ -54,6 +54,36 @@ def add_question(store, **fields):
 def test_add(workspace):
     add_question(workspace)
     assert read_json(os.path.join(workspace.research_dir(), "items.json"))["A"]["title"] == "Question"
+
+
+def test_sync_preserves_private_research_and_rebuilds_coerced_flags(workspace):
+    path = os.path.join(workspace.research_dir(), "items.json")
+    items = {
+        key: {"id": key, "title": "Working " + key, **fields}
+        for key, fields in {
+            "approved": {"public": True, "public_title": "The mill"},
+            "private": {"public": False, "public_title": "The river"},
+            "absent": {"public_title": "The bridge"},
+            "string": {"public": "false", "public_title": "The road"},
+            "number": {"public": 1, "public_title": "The school"},
+            "numeric_title": {"public": True, "public_title": 42},
+            "array_title": {"public": True, "public_title": ["The farm"]},
+        }.items()
+    }
+    write_json_atomic(path, items)
+    sync_db(workspace.root)
+    db = default_db_path(workspace.root)
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE _meta SET value = '1.3.13' WHERE key = 'schema_version'")
+        con.execute("UPDATE research_items SET public_flag = 1, public_title = '42'")
+    assert sync_db(workspace.root)["full_rebuild"]
+    with sqlite3.connect(db) as con:
+        assert con.execute(
+            "SELECT id, public_title FROM research_items WHERE public_flag = 1 AND public_title IS NOT NULL"
+        ).fetchall() == [("approved", "The mill")]
+        assert con.execute("SELECT COUNT(*) FROM research_items").fetchone()[0] == len(items)
+    assert run(workspace, "status")["items"]["private"]["title"] == "Working private"
+    assert read_json(path) == items
 
 
 def test_event_validation(workspace):
