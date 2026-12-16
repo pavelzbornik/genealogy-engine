@@ -123,7 +123,7 @@ const id = (k: string) => `sn-${k}`;
         )}
         <p class="small muted sn-mostin">
           {s!.byName.length > 1 && <>{s!.byName.map((b) => `${b.name.charAt(0)}${b.name.slice(1).toLocaleLowerCase(locale)} ${num(b.count)}`).join(' · ')}. </>}
-          {coverage ? L.surnameTreeRegions : L.surnameMostIn}
+          {top.some(r => r.coverage) ? L.surnameTreeRegions : L.surnameMostIn}
         </p>
         <ol class="sn-top">
           {top.map((r) => (

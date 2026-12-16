@@ -153,6 +153,9 @@ export function surnameView(
     return percent ? { count, percent } : null;
   };
   const national = births && s?.provider === 'fr-insee' && s.unit === 'births' && ratio(births.count, s.total);
+  // With multiple spellings the pooled XX row can hide one spelling in
+  // a département where another spelling has a published count.
+  const partialRegions = s?.pooled > 0 && Object.keys(s.by_name ?? {}).length > 1;
   const stats: SurnameStatsView | null = s
     ? {
         coverage: national && births ? { ...national, unknown: births.unknown } : null,
@@ -165,7 +168,7 @@ export function surnameView(
         regions: Object.entries(s.regions ?? {})
           .map(([code, count]) => ({
             code,
-            coverage: national && births ? ratio(births.regions[code] ?? 0, Number(count)) : null,
+            coverage: national && births && !partialRegions ? ratio(births.regions[code] ?? 0, Number(count)) : null,
             name: geo?.regions[code]?.name ?? (s.provider === 'fr-insee' ? FR_OVERSEAS[code] : undefined) ?? code,
             count: Number(count),
           }))

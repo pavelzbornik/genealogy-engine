@@ -258,3 +258,19 @@ test('only published French birth figures receive national and departmental rati
   assert.equal(cz.coverage, null);
   assert.equal(cz.regions[0].coverage, null);
 });
+
+test('pooled counts across spellings can hide part of a departmental denominator', () => {
+  const stats = { ...entry.stats, by_name: { FONTANEL: 300, FONTANELS: 100 } };
+  const births = { count: 2, unknown: 0, regions: { '42': 2 } };
+  const v = surnameView({ stats }, { name: 'Fontanel' }, geo, 'fr', births).stats;
+  assert.equal(v.coverage.count, 2);
+  assert.ok(v.regions.every(r => r.coverage === null));
+});
+
+test('missing country or department cannot establish INSEE scope', () => {
+  const { db, add } = births();
+  add(1950, '42001', { country: '' });
+  add(1950, ' ');
+  assert.deepEqual(inseeCoverage(db, entry.stats), { count: 0, unknown: 2, regions: {} });
+  db.close();
+});
