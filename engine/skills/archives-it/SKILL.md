@@ -1,6 +1,6 @@
 ---
 name: archives-it
-description: "Italian genealogy research. Use for Antenati, comune civil registers, parish and diocesan records, military lists, and families in former Habsburg territories."
+description: "Italian genealogy research. Use for Antenati, comune civil registers, parish and diocesan records, military lists, telephone directories, and families in former Habsburg territories."
 ---
 
 # Italian archive research
@@ -50,6 +50,13 @@ Run these from the family workspace with `python3 -I -X utf8 vendor/engine/cli.p
 `it window --age 35 --on 1911-06-09 --given "Michel Léonard"` gives the birth window for a stated age and the Italian and Latin search forms of French given names (Michele Leonardo, Michael Leonardus). Treat the forms as search terms until a record attests them.
 
 In the browser, wait at least 5–10 s between pages and do not loop through whole volumes. When the brake reports that a site is stopped, leave that site alone until the stop ends, in the browser too.
+
+## Telephone directories
+
+- For recent subscriber listings, select *Privati*. Enter the name in *Nome, Cognome* and check the town in *Località, indirizzo*, which can already contain a city. [PagineBianche](https://www.paginebianche.it/)
+- For dated editions, search for *elenco ufficiale degli abbonati al telefono* or *elenco telefonico* with the town or province. The 1957/58 directory for Umbria and the province of Rieti opens in the Internet Archive reader. Check each edition's territory before searching it. [Italian national library catalog](https://opac.sbn.it/) · [Umbria and Rieti 1957/58](https://archive.org/details/elencoufficialed1957unse)
+
+Follow [the shared directory workflow](../genealogy-places/SKILL.md#telephone-and-address-directories) to assess and cite an entry.
 
 ## Record the result in the family workspace
 

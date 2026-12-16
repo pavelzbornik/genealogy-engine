@@ -1,6 +1,6 @@
 ---
 name: archives-fr
-description: "French archive research. Use when working with Archives departementales (IIIF), FamilySearch microfilm frames when a portal is blocked, tables decennales, 5-year censuses, FranceArchives/Memoire des hommes, mairie civil registry requests, Republican calendar dates, or offline Geneanet GEDCOM diffs."
+description: "French archive research. Use when working with Archives departementales (IIIF), FamilySearch microfilm frames when a portal is blocked, tables decennales, 5-year censuses, telephone directories, FranceArchives/Memoire des hommes, mairie civil registry requests, Republican calendar dates, or offline Geneanet GEDCOM diffs."
 ---
 
 # French Archival Research (`adapters/fr`)
@@ -83,6 +83,13 @@ python -I -X utf8 -m engine fr cgd mar --husband "GRISOL*" --wife "BAT*" --commu
 python -I -X utf8 -m engine fr cgd bap --surname "BOURN*" --given JEAN --mother "BIL*" --from 1755 --to 1775
 ```
 The command reads robots.txt first, waits 10 s between requests through the shared brake, and saves each raw result page with its URL as `work/cgd-<index>-<names>-<commune>-<years>-<hash>.html` and `.url`, where the hash of the URL keeps similar searches apart. A network error stops the run, keeps the results so far and exits 1. The site asks robots to visit between 01:00 and 06:45 UT. Outside that window a run makes at most 3 searches and lists the communes it skipped. A hit gives the year and names only. Read the act itself in the AD38 registers before you record it, and cite the CGD page as a finding aid in `log add`.
+
+### Telephone directories
+
+- For recent subscriber listings, enter the name in *Qui* and select the commune or arrondissement from the *Où* suggestions before submitting. [PagesBlanches](https://www.pagesjaunes.fr/pagesblanches)
+- For dated editions, search the BnF catalog for *Annuaire officiel des abonnés au téléphone* and the département. Choose an *alphabétique* or *Pages blanches* volume for residential entries. The Bouches-du-Rhône catalog record runs through 2018/19, but its residential volumes end with 2014/15. Check holdings and viewing arrangements for the exact edition before logging an entry. [BnF catalog](https://catalogue.bnf.fr/) · [Bouches-du-Rhône holdings](https://catalogue.bnf.fr/ark:/12148/cb344341908)
+
+Follow [the shared directory workflow](../genealogy-places/SKILL.md#telephone-and-address-directories) to assess and cite an entry.
 
 ## 3. Downloading Scans from *Archives départementales* (IIIF)
 Inspect an IIIF Presentation 2.0/3.0 manifest, generate a `data/volumes.json` entry, or politely download canvases (respecting delay between requests, max 1 worker per archive):

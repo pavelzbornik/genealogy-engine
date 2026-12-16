@@ -1,6 +1,6 @@
 ---
 name: archives-at
-description: "Austrian genealogy research. Use for Matricula parish registers, historical jurisdictions, civil registry offices, ANNO newspapers, and Austrian military holdings."
+description: "Austrian genealogy research. Use for Matricula parish registers, historical jurisdictions, civil registry offices, ANNO newspapers, telephone and address directories, and Austrian military holdings."
 ---
 
 # Austrian archive research
@@ -19,3 +19,10 @@ Geneanet can point to Austrian parishes and borderland families when direct arch
 - **Treat Geneanet as leads only.** Other users' trees grant `Visitor` access only and do not allow GEDCOM export. Record Geneanet trees as unverified leads, check FamilySearch for the same regional branch (which often has FamilySearch IDs and no Cloudflare), and verify every fact on primary archive scans (`doc`).
 
 Record the parish, register type, shelfmark, page or image number, and stable link. Use `genealogy-core` to apply the transcribed record and log the sources and dates searched.
+
+## Telephone and address directories
+
+- For recent subscriber listings, use *Personensuche* with a name and town or postcode. [Herold Telefonbuch](https://www.herold.at/telefonbuch/)
+- For Vienna, try *Lehmanns Wohnungsanzeiger*, the city's historical address directory, published from 1859 through 1942 with some early years missing. The City Archives' guide describes the series. Edition scans are in the Wienbibliothek viewer, which may require browser verification. For a dated telephone book, search the Austrian National Library catalog for *Telefonbuch* or *Fernsprechbuch* with the locality and year. [Vienna City Archives guide](https://www.geschichtewiki.wien.gv.at/Special:URIResolver/?curid=6380) · [Lehmann editions](https://www.digital.wienbibliothek.at/nav/classification/2609) · [Austrian National Library catalog](https://search.onb.ac.at/)
+
+Follow [the shared directory workflow](../genealogy-places/SKILL.md#telephone-and-address-directories) to assess and cite an entry.
