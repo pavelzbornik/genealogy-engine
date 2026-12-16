@@ -75,3 +75,53 @@ def test_heirs(cli, tree, tmp_path):
                                           {"name": "Dino Vallombre", "relationship": "parent"}]}))
     result = cli("at", "succession", "--place", "Wien", "--person", "a", "--transcription", str(path))
     assert [r["status"] for r in result["comparison"]] == ["ambiguous", "possible_new", "conflict"]
+
+
+@pytest.fixture
+def people(tree):
+    tree.executemany("INSERT INTO places(id,name,country,source_file) VALUES (?,?,?,'test')",
+                     [("p", "Praha", "CZ"), ("i", "Introd", "IT"), ("w", "Vídeň", "AT")])
+    for person, kind, place, year in [
+        ("a", "residence", "p", 1900), ("b", "residence", "p", 1905),
+        ("a", "birth", "i", 1877), ("b", "birth", "i", 1909), ("c", "birth", "i", 1930),
+        ("a", "residence", "w", 1912)]:
+        eid = person + place
+        tree.execute("INSERT INTO events(id,kind,place_id,year,source_file) VALUES (?,?,?,?,'test')",
+                     (eid, kind, place, year))
+        tree.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES (?,?,'principal','test')",
+                     (eid, person))
+    tree.execute("INSERT INTO event_evidence(event_id,record_id,confidence,source_file) VALUES ('bp','rec','doc','test')")
+    tree.execute("INSERT INTO search_log(id,text,source_file) VALUES ('l','Policejní přihlášky','test')")
+    tree.execute("INSERT INTO search_log_persons VALUES ('l','a','searched','manual','test')")
+    tree.commit()
+    return tree
+
+
+def test_queue(cli, people):
+    rows = cli("cz", "residence", "--place", "Prag", "--tree")["people"]
+    assert rows[0]["missing_evidence"] and rows[0]["prior_searches"] == ["l"]
+    assert not rows[1]["missing_evidence"] and rows[1]["history"] == "unknown"
+    assert not cli("cz", "residence", "--place", "Prag", "--from", "1910", "--tree")["people"]
+
+
+def test_request(cli, people):
+    report = cli("it", "residence", "--place", "Introd", "--tree", "--draft")
+    assert [r["person"] for r in report["people"]] == ["a"]
+    assert "1858" in report["draft"] and "12249624" in report["draft"]
+    assert report["sources"][0]["years"] == [] and report["people"][0]["missing_evidence"]
+    assert "unknown" in cli("it", "residence", "--place", "Fiktiv", "--draft", error=True)
+
+
+def test_military(cli, people):
+    report = cli("it", "military", "--place", "Introd")
+    assert [p["class"] for p in report["people"]] == [1877, 1909]
+    assert report["people"][0]["initial"] == "V"
+    assert report["uncertain"][0]["person"] == "c"
+
+
+def test_probable_is_not_documentary(cli, people):
+    people.execute("INSERT INTO event_evidence(event_id,record_id,confidence,source_file) VALUES ('ai','r','prob','test')")
+    people.execute("UPDATE events SET precision='about' WHERE id='ai'")
+    people.commit()
+    assert cli("it", "residence", "--place", "Introd", "--tree")["people"][0]["missing_evidence"]
+    assert cli("it", "military")["people"][0]["uncertain_class"]
