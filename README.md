@@ -283,6 +283,10 @@ Both `research item` and `research source` support `list`, `show ID` and `remove
 
 Give `item update ID` or `source set ID` a JSON file or an inline object. Omitted fields stay, lists replace the whole list and null clears optional fields. Items require a title. You can edit `public`, `public_title`, `person_ids`, `next_step`, `reason`, `extra.public_remaining` and `extra.sources` (each with an ID and optional status and next step). Sources require a name and can include `kind`, `url`, `contacts` and `internal`. Check public wording before publishing. Profiles and the research page show a question only with `public: true` and a nonblank `public_title`. They show a next step only from nonblank `extra.public_remaining`. The working title and next step stay in the tracker. Source edits recheck public text against contact names.
 
+Visitor search uses the public title and public next step. CLI search keeps the working text. Only published questions that are still open count toward the homepage total.
+
+After upgrading or withdrawing a question, run `genealogy-engine sync` in the workspace to refresh both search indexes. For a static site, run `npm ci` in `engine/web` if dependencies are missing, then run `npm run build:static` there. Check the rebuilt pages and Pagefind results before replacing the entire published bundle. Copying only changed pages can leave old search fragments online. A local rebuild leaves the hosted copy unchanged.
+
 Use `research item archive Q1` to defer a question and `research item reopen Q1` to resume it. These append `uzavreni` with reason `odlozeno` and `znovuotevreni` respectively. Requests stay intact. Item inspection shows current status and steps derived from events. Use `research fix` to correct an event that overrides stored metadata. All writes under `item` and `source` accept `--dry-run`.
 
 ## Merging concurrent research branches
