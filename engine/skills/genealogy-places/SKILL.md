@@ -10,6 +10,12 @@ description: "Use for historical maps, house or street geolocation, census and v
 3. In a known place, register every house number, street or hamlet and link the event's `address_id` in `record apply`. Use `address_unresolved` only for unreadable or unidentifiable mentions. The command checks the summary, original and translation. Run `audit --section extraction` for older omissions (`address_not_recorded`, `address_not_linked`).
 4. Set `precision` to `exact`, `approx` or `village`. Leave unverified coordinates null (`lat: null, lon: null`). Keep renumbering in `history[]` (`[{period, label, note}]`).
 
+## Telephone and address directories
+
+- Search by name and known locality. A hit identifies a listing, and a miss tells you only what that search returned. Check another record for a matching address, occupation, or other identifying detail before linking the listing to a profile. Log unresolved matches as leads.
+- For a verified match in a dated edition, cite the directory title, publisher or archive, locality, edition year, page and stable URL. Use `record apply` to cite the entry on a `residence` event when the listed address is corroborated as a residence for that period. Use the edition year or year range unless the entry gives a more precise date. An undated web listing, a shared surname, or a shared number does not establish a life date or a family relationship.
+- Keep telephone numbers, living people's current street addresses, and links or scans that expose those details out of published tree data. Record a catalog-only or blocked attempt as `limited` and note which locality and editions it covered.
+
 ## Registry
 
 Prefix commands with `python -I -X utf8 -m engine`. Run `registry upsert places <place_id> work/place.json` or `registry upsert addresses <addr_id> work/addr.json`, then `sync`.

@@ -29,27 +29,27 @@
     {
       "name": "archives-cz",
       "group": "cz",
-      "description": "Czech archive research. Use for regional parish registers, civil records, Prague archives, Tereziánský katastr český, and archive tools for SOA Trebon, ARON, AHMP, Porta Fontium, and eBadatelna."
+      "description": "Czech archive research. Use for regional parish registers, civil records, Prague archives, telephone directories, Tereziánský katastr český, and archive tools for SOA Trebon, ARON, AHMP, Porta Fontium, and eBadatelna."
     },
     {
       "name": "archives-at",
       "group": "at",
-      "description": "Austrian genealogy research. Use for Matricula parish registers, historical jurisdictions, civil registry offices, ANNO newspapers, and Austrian military holdings."
+      "description": "Austrian genealogy research. Use for Matricula parish registers, historical jurisdictions, civil registry offices, ANNO newspapers, telephone and address directories, and Austrian military holdings."
     },
     {
       "name": "archives-de",
       "group": "de",
-      "description": "German genealogy research. Use for Standesamt civil registers, Archion and Matricula church books, and locating German municipal and state archives."
+      "description": "German genealogy research. Use for Standesamt civil registers, Archion and Matricula church books, telephone and address directories, and locating German municipal and state archives."
     },
     {
       "name": "archives-it",
       "group": "it",
-      "description": "Italian genealogy research. Use for Antenati, comune civil registers, parish and diocesan records, military lists, and families in former Habsburg territories."
+      "description": "Italian genealogy research. Use for Antenati, comune civil registers, parish and diocesan records, military lists, telephone directories, and families in former Habsburg territories."
     },
     {
       "name": "archives-fr",
       "group": "fr",
-      "description": "French archive research. Use when working with Archives departementales (IIIF), FamilySearch microfilm frames when a portal is blocked, tables decennales, 5-year censuses, FranceArchives/Memoire des hommes, mairie civil registry requests, Republican calendar dates, or offline Geneanet GEDCOM diffs."
+      "description": "French archive research. Use when working with Archives departementales (IIIF), FamilySearch microfilm frames when a portal is blocked, tables decennales, 5-year censuses, telephone directories, FranceArchives/Memoire des hommes, mairie civil registry requests, Republican calendar dates, or offline Geneanet GEDCOM diffs."
     }
   ]
 }

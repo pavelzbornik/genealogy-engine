@@ -1,6 +1,6 @@
 ---
 name: archives-cz
-description: "Czech archive research. Use for regional parish registers, civil records, Prague archives, Tereziánský katastr český, and archive tools for SOA Trebon, ARON, AHMP, Porta Fontium, and eBadatelna."
+description: "Czech archive research. Use for regional parish registers, civil records, Prague archives, telephone directories, Tereziánský katastr český, and archive tools for SOA Trebon, ARON, AHMP, Porta Fontium, and eBadatelna."
 ---
 
 # Czech archive research
@@ -22,6 +22,13 @@ description: "Czech archive research. Use for regional parish registers, civil r
    - **Slovak 1930–1940 census:** Browse Slovakiana (`slovakiana.sk`) census sheets by enumeration district (*sčítací obvod*) for post-1900 Slovak lines.
    - **Browserless Central-European tools:** `cintoriny.py` (Slovak & selected Czech graves; `01.01.` dates are often year-only placeholders), `brno_encyklopedie.py` (Brno biographies/addresses/graves), `mauthausen.py` (Raum der Namen), `arolsen.py` (Arolsen Archives), and `holocaust.py` (holocaust.cz). `arolsen.py` and `holocaust.py` require interactive user terms consent (`consent` subcommand; agents never accept terms on the user's behalf).
    - **Adapter health check:** Run `smoke_test.py` (`--list` to inspect) to verify live archive endpoints without downloading scans.
+
+## Telephone directories
+
+- For recent subscriber listings, enter the name in *Co* and the town in *Kde*. Leave *Firma* unchecked for a residential search. [1188](https://www.1188.cz/)
+- For dated editions, search the Czech Digital Library for *telefonní seznam* or *seznam telefonních účastníků* plus the town. The 1946 Šternberk directory opens online and links to individual pages. The 1950 and 1952 Prague editions have restricted access. Check the edition's access label before planning a lookup. [Czech Digital Library](https://ceskadigitalniknihovna.cz/) · [Šternberk 1946](https://ceskadigitalniknihovna.cz/uuid/uuid:079ad320-3f66-11e6-a5c5-005056827e51)
+
+Follow [the shared directory workflow](../genealogy-places/SKILL.md#telephone-and-address-directories) to assess and cite an entry.
 
 ## Surname counts (MV ČR)
 2017 tables: https://web.archive.org/web/20180210214901/https://www.mvcr.cz/clanek/cetnost-jmen-a-prijmeni.aspx (`četnost-příjmení-obec.xls`, `četnost-příjmení-dnar.xls`). Import: `uv run --no-project --with xlrd python -I -X utf8 vendor/engine/cli.py surname import cz-mvcr --obec <obec.xls> --dnar <dnar.xls>`.
