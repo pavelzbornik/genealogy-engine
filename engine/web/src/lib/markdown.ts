@@ -28,6 +28,8 @@ export function renderInline(line: string): string {
   // Finished images and links are held as \u0001N\u0001 placeholders, so no later pass can match inside their tags.
   const held: string[] = [];
   const hold = (html: string) => `\u0001${held.push(html) - 1}\u0001`;
+  // A held tag (ours, or sourceHtml's \u0000 links) inside an attribute would end it early: such syntax stays text.
+  const holdsTag = (s: string) => /[\u0000\u0001]/.test(s);
   const emphasis = (s: string) =>
     s
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
@@ -37,11 +39,13 @@ export function renderInline(line: string): string {
   let out = escapeHtml(line.replace(/\u0001/g, ''));
   // Images ![alt](url)
   out = out.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_m, alt, url) => {
+    if (holdsTag(alt) || holdsTag(url)) return _m;
     if (!safeUrl(url)) return alt;
     return hold(`<img src="${url}" alt="${alt}" loading="lazy" style="border-radius:8px;border:1px solid var(--line);margin:0.5rem 0" />`);
   });
   // Links [text](url); the text keeps its emphasis and may hold an image.
   out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, text, url) => {
+    if (holdsTag(url)) return _m;
     if (!safeUrl(url)) return text;
     const ext = /^https?:\/\//i.test(url) ? ' target="_blank" rel="noopener"' : '';
     return hold(`<a href="${url}"${ext}>${emphasis(text)}</a>`);

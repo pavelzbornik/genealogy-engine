@@ -42,3 +42,28 @@ test('formatting inside link text still renders', () => {
   assert.equal(renderInline('[**b** text](/p)'), '<a href="/p"><strong>b</strong> text</a>');
   assert.equal(renderInline('see *[it](/p)*'), 'see <em><a href="/p">it</a></em>');
 });
+
+// Every attribute in the output must come from the renderer's own templates.
+const ALLOWED = new Set(['href', 'target', 'rel', 'src', 'alt', 'loading', 'style']);
+function assertOnlyTemplateAttributes(html) {
+  for (const [, attrs] of html.matchAll(/<[a-z]+([^>]*)>/g)) {
+    const names = [...attrs.replace(/"[^"]*"/g, '""').matchAll(/([^\s=/]+)=/g)].map((m) => m[1]);
+    for (const n of names) assert.ok(ALLOWED.has(n), `${n} in ${html}`);
+  }
+}
+
+test('a link address cannot hold another tag', () => {
+  const html = renderInline('[x](![a](b onmouseover=alert`1` x=))');
+  assert.ok(!html.includes('href="<'), html);
+  assertOnlyTemplateAttributes(html);
+});
+
+test('nested and overlapping syntax keeps attributes to the templates', () => {
+  for (const md of [
+    '![[x](a.jpg) [y](https://e.org/ z=1 onerror=alert(1) w=)',
+    '[![a](b.jpg)](/p)',
+    '[`x`](/p `y` onmouseover=z)',
+    '![*a*](b.jpg) [*c*](/d*e*)',
+    '\u0001 0 \u0001 [x](/\u0001)',
+  ]) assertOnlyTemplateAttributes(renderInline(md));
+});
