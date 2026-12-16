@@ -13,28 +13,45 @@ function escapeHtml(s: string): string {
   return s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** A URL is safe when it is relative or uses http(s), mailto or tel. Browsers ignore whitespace and control characters in a scheme. */
+function safeUrl(url: string): boolean {
+  const compact = url.replace(/[\u0000-\u0020\u007f]/g, '').toLowerCase();
+  const scheme = compact.match(/^([a-z][a-z0-9+.-]*):/);
+  return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme[1]);
 }
 
 export function renderInline(line: string): string {
-  let out = escapeHtml(line);
+  // Finished images and links are held as \u0001N\u0001 placeholders, so no later pass can match inside their tags.
+  const held: string[] = [];
+  const hold = (html: string) => `\u0001${held.push(html) - 1}\u0001`;
+  // A held tag (ours, or sourceHtml's \u0000 links) inside an attribute would end it early: such syntax stays text.
+  const holdsTag = (s: string) => /[\u0000\u0001]/.test(s);
+  const emphasis = (s: string) =>
+    s
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+  // The line is escaped first, so alt, text and url hold no raw quotes or angle brackets.
+  let out = escapeHtml(line.replace(/\u0001/g, ''));
   // Images ![alt](url)
   out = out.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_m, alt, url) => {
-    const safeUrl = url.replace(/"/g, '&quot;');
-    return `<img src="${safeUrl}" alt="${alt}" loading="lazy" style="border-radius:8px;border:1px solid var(--line);margin:0.5rem 0" />`;
+    if (holdsTag(alt) || holdsTag(url)) return _m;
+    if (!safeUrl(url)) return alt;
+    return hold(`<img src="${url}" alt="${alt}" loading="lazy" style="border-radius:8px;border:1px solid var(--line);margin:0.5rem 0" />`);
   });
-  // Links [text](url)
+  // Links [text](url); the text keeps its emphasis and may hold an image.
   out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, text, url) => {
-    const safeUrl = url.replace(/"/g, '&quot;');
-    const ext = /^https?:\/\//i.test(safeUrl) ? ' target="_blank" rel="noopener"' : '';
-    return `<a href="${safeUrl}"${ext}>${text}</a>`;
+    if (holdsTag(url)) return _m;
+    if (!safeUrl(url)) return text;
+    const ext = /^https?:\/\//i.test(url) ? ' target="_blank" rel="noopener"' : '';
+    return hold(`<a href="${url}"${ext}>${emphasis(text)}</a>`);
   });
-  // Bold **text**
-  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  // Italic *text*
-  out = out.replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>');
-  // Inline code `text`
-  out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+  out = emphasis(out);
+  while (/\u0001\d+\u0001/.test(out)) out = out.replace(/\u0001(\d+)\u0001/g, (_m, i) => held[Number(i)]);
   return out;
 }
 

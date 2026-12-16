@@ -121,3 +121,10 @@ test('sourceHtml keeps the whole URL and leaves existing links alone', () => {
     '<a href="https://example.org/?a=1&amp;b=2" target="_blank" rel="noopener">example.org ↗</a>',
   );
 });
+
+test('sourceHtml leaves a URL inside image or link syntax alone', () => {
+  for (const s of ['![https://e.org/x](y.jpg)', '[a](https://e.org/a) https://e.org/b', '[x](![a](https://e.org/c))']) {
+    const html = sourceHtml(s);
+    for (const [, attrs] of html.matchAll(/<[a-z]+([^>]*)>/g)) assert.ok(!/=\s*"[^"]*</.test(attrs) && !attrs.replace(/"[^"]*"/g, '""').includes('<'), html);
+  }
+});
