@@ -443,8 +443,10 @@ def build_parser() -> argparse.ArgumentParser:
     surname_sub = p_surname.add_subparsers(dest="surname_cmd", required=True)
     p_sn_index = surname_sub.add_parser("index-kotik", help="Rebuild the local Czech surname dictionary from OCR")
     p_sn_index.add_argument("directory", help="Folder containing book.xml and supplementary printed pages")
-    p_sn_lookup = surname_sub.add_parser("lookup", help="Look up a surname in the local Kotík dictionary")
+    p_sn_lookup = surname_sub.add_parser("lookup", help="Check local Kotík or Italian surname sources")
     p_sn_lookup.add_argument("name", help="Surname, with or without diacritics")
+    p_sn_lookup.add_argument("--source", choices=["kotik", "it"], default="kotik", help="Local source (default: kotik)")
+    p_sn_lookup.add_argument("--directory", help="Folder of saved Italian HTML pages (--source it)")
     for command in (p_sn_index, p_sn_lookup):
         command.add_argument("--book", help="Path to the local Kotík SQLite index")
     p_sn_show = surname_sub.add_parser("show", help="Print one entry, or every lineage with its names and figures")
@@ -1627,7 +1629,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "surname":
         from .core import surnames
         try:
-            if args.surname_cmd in ("index-kotik", "lookup"):
+            if args.surname_cmd == "lookup" and args.source == "it":
+                from .adapters.it.surnames import lookup
+                if args.book:
+                    raise ValueError("--book applies only to Kotík")
+                res = lookup(args.name, args.directory)
+            elif args.surname_cmd in ("index-kotik", "lookup"):
+                if args.surname_cmd == "lookup" and args.directory:
+                    raise ValueError("--directory requires --source it")
                 from pathlib import Path
                 from .adapters.cz import kotik
                 book = Path(args.book) if args.book else kotik.default_book()
