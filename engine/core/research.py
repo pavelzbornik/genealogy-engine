@@ -377,12 +377,8 @@ def write_event(root, fields, target=None, db_path=None, *, dry_run=False):
     return row
 
 
-def replay_events(root):
+def replay_events(items, requests, rows):
     """Return CLI state and the items whose registry defaults the log supersedes."""
-    items_path, events_path, requests_path, _ = _paths(root)
-    items = _registry(items_path)
-    requests = _registry(requests_path)
-    rows = read_jsonl(events_path)
     affected = set()
     events = sorted(latest_events(rows), key=lambda e: (e.get("date") or "", e.get("recorded_at") or "", e["id"]))
     result = {key: dict(item, events=[], sources={
@@ -443,7 +439,11 @@ def replay_events(root):
 def status(root, today=None):
     today = today or datetime.date.today().isoformat()
     _date(today)
-    result, request_view, sent, _ = replay_events(root)
+    items_path, events_path, requests_path, _ = _paths(root)
+    items = _registry(items_path)
+    requests = _registry(requests_path)
+    rows = read_jsonl(events_path)
+    result, request_view, sent, _ = replay_events(items, requests, rows)
     cutoff = datetime.date.fromisoformat(today) - datetime.timedelta(days=30)
     overdue = sorted(key for key, date in sent.items() if date and datetime.date.fromisoformat(date) < cutoff)
     plan, warnings = _request_plan(request_view)

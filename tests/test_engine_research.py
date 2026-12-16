@@ -409,3 +409,15 @@ def test_sync_replays_research_after_edits_and_deletions(workspace, tmp_path):
     check("cekame")
     items.unlink()
     check(None)
+
+
+def test_sync_keeps_legacy_last_row_when_publication_is_withdrawn(workspace):
+    path = os.path.join(workspace.research_dir(), "items.json")
+    item = dict(id="A", title="Draft", public=True, public_title="Question")
+    write_json_atomic(path, [item])
+    db = sync_db(workspace.root)["db_path"]
+    write_json_atomic(path, [item, dict(item, public=False)])
+    assert "appears twice" in run(workspace, "status", ok=False)
+    sync_db(workspace.root)
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT public_flag FROM research_items").fetchall() == [(0,)]

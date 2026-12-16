@@ -891,18 +891,14 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
     if kind == "research":
         base = os.path.basename(abs_path)
         if base == "sources.json":
-            data = read_json(abs_path, {})
-            rows = data.values() if isinstance(data, dict) else data
-            for s in rows:
+            for s in _research_rows(abs_path):
                 con.execute(
                     "INSERT OR REPLACE INTO research_sources(id, name, kind, url, internal_json, source_file) VALUES (?,?,?,?,?,?)",
                     (s["id"], s.get("name") or s["id"], s.get("kind") or "", s.get("url") or "",
                      json.dumps(s.get("internal") or {}, ensure_ascii=False), rel_path),
                 )
         elif base == "items.json":
-            data = read_json(abs_path, {})
-            rows = data.values() if isinstance(data, dict) else data
-            for it in rows:
+            for it in _research_rows(abs_path):
                 # SQLite TEXT affinity would turn a numeric public title into publishable text.
                 public_title = it.get("public_title")
                 if not isinstance(public_title, str) or not public_title.strip():
@@ -929,9 +925,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                      fold_ascii(f"{it['id']} {it.get('title', '')} {it.get('next_step') or ''}")),
                 )
         elif base == "requests.json":
-            data = read_json(abs_path, {})
-            rows = data.values() if isinstance(data, dict) else data
-            for rq in rows:
+            for rq in _research_rows(abs_path):
                 con.execute(
                     "INSERT OR REPLACE INTO research_requests(id, source_id, status, extra_json, source_file) VALUES (?,?,?,?,?)",
                     (rq["id"], rq.get("source_id"), rq.get("status") or "",
@@ -1246,10 +1240,23 @@ def _refresh_log_persons(con: sqlite3.Connection) -> None:
                         ((row['id'], pid, role, how, row['source_file']) for pid, role, how in links))
 
 
+def _research_rows(path):
+    data = read_json(path, {})
+    return data.values() if isinstance(data, dict) else data
+
+
 def _refresh_research_status(con, root):
     from .research import replay_events
 
-    items, _, _, affected = replay_events(root)
+    directory = CanonicalStore(root).research_dir()
+
+    def registry(name):
+        # Match INSERT OR REPLACE for legacy lists, even when the CLI rejects duplicate IDs.
+        return {row["id"]: row for row in _research_rows(os.path.join(directory, name))}
+
+    items, _, _, affected = replay_events(
+        registry("items.json"), registry("requests.json"), read_jsonl(os.path.join(directory, "events.jsonl"))
+    )
     for key, item in items.items():
         # Keep legacy source labels until an event (even a cancellation) resets the item.
         statuses = {k: v["status"] for k, v in item["sources"].items()} if key in affected else {}
