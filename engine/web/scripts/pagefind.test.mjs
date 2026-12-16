@@ -3,6 +3,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import { indexSearch, pagefindBinName, pagefindProblem } from './pagefind.mjs';
@@ -30,7 +31,17 @@ const quiet = () => {};
 
 function recorder(status) {
   const calls = [];
-  const spawn = (cmd, args, opts) => { calls.push({ cmd, args, opts }); return { status }; };
+  const spawn = (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    if (status === 0) {
+      const bundle = path.join(args[1], 'pagefind');
+      fs.mkdirSync(path.join(bundle, 'fragment'), { recursive: true });
+      fs.writeFileSync(path.join(bundle, 'pagefind.js'), 'export const search = () => {};');
+      fs.writeFileSync(path.join(bundle, 'fragment', 'demo.pf_fragment'),
+        gzipSync('pagefind_dcd' + JSON.stringify({ content: 'Łódź Großheim', meta: { title: 'Søren' } })));
+    }
+    return { status };
+  };
   return { calls, spawn };
 }
 
@@ -48,7 +59,11 @@ test('search page with Pagefind in engine/web: indexes the output folder', () =>
   assert.equal(res.indexed, true);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].cmd, path.join(dirs.webDir, 'node_modules', '.bin', pagefindBinName()));
-  assert.deepEqual(calls[0].args, ['--site', dirs.outDir]);
+  assert.deepEqual(calls[0].args.slice(0, 2), ['--site', dirs.outDir]);
+  const aliases = fs.readFileSync(path.join(dirs.outDir, 'pagefind', 'spellings.js'), 'utf8');
+  assert.match(aliases, /"lodz",\["łódź"\]/);
+  assert.match(aliases, /"grossheim",\["großheim"\]/);
+  assert.doesNotMatch(aliases, /søren/);
 });
 
 test('Pagefind from the workspace web/ folder is used when engine/web has none', () => {

@@ -6,12 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
+import { indexSearch } from './pagefind.mjs';
 
 const profiles = ['/person/mara/', '/relative/ivy/', '/lineage/vale/mill/mara/'];
 const questions = ['When did Mara move to Brookford?', 'Where was the family bakery?'];
 const privateTerms = ['veiledtitle', 'veiledstep', 'veilednote', 'veiledevent', 'veiledreason',
   'veiledcontact', 'veileddraft', 'veiledflag', 'veileddecoy', 'veiledid'];
-const publishedTerms = ['Brookford', 'bakery', 'school', 'Łukasz', 'Søren', 'Großheim'];
+const publishedTerms = ['Brookford', 'bakery', 'school', 'Łukasz', 'Søren', 'Großheim', 'Lukasz', 'Soren', 'Grossheim', 'Łukasz Soren Grossheim'];
 
 function checkPages(pages, published) {
   for (const [route, html] of Object.entries(pages)) {
@@ -122,11 +123,14 @@ test('visitor research across SSR, static pages and Pagefind before and after wi
     }
     checkPages(files, published);
     assert.ok(files['/search/'].includes('PagefindUI'));
+    const spellings = fs.readFileSync(path.join(out, 'pagefind', 'spellings.js'), 'utf8');
+    assert.equal(spellings.includes('großheim'), published);
+    assert.doesNotMatch(spellings, /veiled/i);
     await checkIndex(browser, out, published);
   }
 });
 
-async function checkIndex(browser, out, published) {
+async function searchPage(browser, out) {
   // A fresh context reads only this build's files, including its Wasm and index fragments.
   const page = await browser.newPage();
   await page.route('**/*', route => {
@@ -136,17 +140,60 @@ async function checkIndex(browser, out, published) {
     return route.fulfill({ path: url.pathname.endsWith('/') ? path.join(file, 'index.html') : file });
   });
   await page.goto('http://fixture.test/search/');
-  for (const term of ['Vale', ...publishedTerms, ...privateTerms]) {
+  return page;
+}
+
+test('Pagefind keeps ordinary prefix matches alongside native spellings', async (t) => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'search-prefix-'));
+  const browser = await chromium.launch();
+  t.after(async () => {
+    await browser.close();
+    fs.rmSync(out, { recursive: true, force: true });
+  });
+  fs.mkdirSync(path.join(out, 'search'));
+  for (const [file, text] of [['search/index.html', 'Search'], ['native.html', 'Søren'], ['ordinary.html', 'Sorenson']]) {
+    fs.writeFileSync(path.join(out, file), `<html lang="en"><body>${text}</body></html>`);
+  }
+  indexSearch({ webDir: process.cwd(), repoRoot: path.resolve('../..'), outDir: out });
+  const page = await searchPage(browser, out);
+  for (const term of ['Soren', 'Søren']) {
+    const urls = await page.evaluate(async query => {
+      const index = await import('/pagefind/pagefind.js');
+      const { results } = await index.search(query);
+      return Promise.all(results.map(async hit => (await hit.data()).url));
+    }, term);
+    assert.deepEqual(urls.sort(), ['/native.html', '/ordinary.html'], term);
+  }
+});
+
+async function checkIndex(browser, out, published) {
+  const page = await searchPage(browser, out);
+  if (published) {
+    await page.locator('.pagefind-ui__search-input').fill('Lukasz Soren Grossheim');
+    const first = page.locator('.pagefind-ui__result').first();
+    assert.match(await first.innerText(), /Łukasz, Søren and Großheim/);
+  }
+  const publicWords = [...publishedTerms, 'Luka', 'Gros'];
+  for (const term of ['Vale', ...publicWords, ...privateTerms]) {
     const hits = await page.evaluate(async query => {
       const index = await import('/pagefind/pagefind.js');
       const { results } = await index.search(query);
       return Promise.all(results.map(result => result.data()));
     }, term);
     const urls = hits.map(hit => hit.url);
-    const expected = term === 'Vale' || (published && publishedTerms.includes(term));
-    assert.equal(hits.length > 0, expected, term + ': ' + urls);
-    if (published && publishedTerms.includes(term)) {
+    const expected = term === 'Vale' || (published && publicWords.includes(term));
+    // Pagefind can fall back to "so" for Soren even after the name is withdrawn.
+    if (!published && /s[øo]ren/i.test(term)) {
+      assert.doesNotMatch(JSON.stringify(hits), /S[øo]ren|Łukasz|Großheim|Brookford/i);
+    } else {
+      assert.equal(hits.length > 0, expected, term + ': ' + urls);
+    }
+    assert.equal(new Set(urls).size, urls.length);
+    if (published && publicWords.includes(term)) {
       assert.ok(urls.includes('/research/'), term + ': ' + urls);
+      if (term === 'Grossheim') {
+        assert.match(hits.find(hit => hit.url === '/research/').excerpt, /<mark>Großheim/);
+      }
       assert.ok(urls.includes('/person/mara/'), term + ': ' + urls);
     }
     assert.ok(!/veiled/i.test(JSON.stringify(hits)), term);

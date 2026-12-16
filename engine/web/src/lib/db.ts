@@ -1667,6 +1667,23 @@ export function listRecords(limit = 100, offset = 0, dbPath?: string) {
   }, dbPath);
 }
 
+// SQLite marks a window in the indexed text. Transfer its markers to the
+// original spelling, counting both positions occupied by ß in the index.
+function originalSnippet({ snippet, body, original }: Record<string, any>): string {
+  if (!original || !snippet) return snippet ?? '';
+  const plain = snippet.replace(/[\x01-\x03]/g, '');
+  let offset = body.indexOf(plain);
+  if (offset < 0) return snippet;
+  const letters = new Map<number, string>();
+  let pos = 0;
+  for (const letter of original) {
+    if (pos >= offset + plain.length) break;
+    if (pos >= offset) letters.set(pos, letter);
+    pos += /[ßẞ]/.test(letter) ? 2 : letter.length;
+  }
+  return snippet.replace(/[^\x01-\x03]/g, () => letters.get(offset++) ?? '');
+}
+
 export function searchFts(query: string, entityType?: string, limit = 30, dbPath?: string) {
   const folded = foldSearchLetters(foldAscii(query)).replace(/[^\w\s*"]/g, ' ').trim();
   if (!folded) return [];
@@ -1676,7 +1693,8 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
     let rows: Array<Record<string, any>>;
     try {
       rows = db.prepare(`
-        SELECT entity_type, entity_id, title, snippet(visitor_fts, 3, char(1), char(2), '…', 20) AS snippet
+        SELECT entity_type, entity_id, title, original, CASE WHEN original IS NOT NULL THEN body END AS body,
+               snippet(visitor_fts, 3, char(1), char(2), char(3), 20) AS snippet
         FROM visitor_fts WHERE visitor_fts MATCH ? AND entity_type != 'private_record' ${typed ? 'AND entity_type = ?' : ''}
         ORDER BY rank LIMIT ?
       `).all(folded, ...(typed ? [entityType] : []), limit) as Array<Record<string, any>>;
@@ -1709,7 +1727,7 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
         entity_id: eid,
         title: displayTitle,
         // search.astro renders highlights as HTML. Escape the indexed text first.
-        snippet: String(r.snippet || '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+        snippet: originalSnippet(r).replaceAll('\x03', '…').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
           .replaceAll('\x01', '<mark>').replaceAll('\x02', '</mark>'),
         url,
       };
