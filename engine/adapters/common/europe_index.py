@@ -57,25 +57,26 @@ def directory(path, year):
     surname = None
     with Path(path).open(encoding="utf-8-sig") as stream:
         for number, line in enumerate(stream, 1):
-            if "\f" in line or "\t" in line:
-                surname = None
-            raw = line.strip()
-            match = ENTRY.match(raw)
-            if not match or "\t" in raw or "\f" in raw:
-                surname = None
-                continue
-            name, given, details = match.groups()
-            if name in ("-", "—", "–"):
-                if not surname:
+            for column, part in enumerate(re.split(r"[\t\f]", line), 1):
+                if column > 1:
+                    surname = None
+                raw = part.strip()
+                match = ENTRY.match(raw)
+                if not match:
+                    surname = None
                     continue
-            elif name[0].isupper() and key(name) and given[0].isupper():
-                surname = name
-            else:
-                surname = None
-                continue
-            yield dict(source=f"Lehmann {year}", kind="directory", surname=surname,
-                       given=given, date=str(year), precision="year", raw=raw, line=number,
-                       details=details)
+                name, given, details = match.groups()
+                if name in ("-", "—", "–"):
+                    if not surname:
+                        continue
+                elif name[0].isupper() and key(name) and given[0].isupper():
+                    surname = name
+                else:
+                    surname = None
+                    continue
+                yield dict(source=f"Lehmann {year}", kind="directory", surname=surname,
+                           given=given, date=str(year), precision="year", raw=raw, line=number,
+                           column=column, details=details)
 
 
 def households(path):
@@ -191,14 +192,20 @@ def run(args, db_path):
     rows = directory(args.path, args.lehmann) if args.lehmann else records(args.path)
     result = dict(records=[], truncated=False, path=args.path)
     for row in rows:
+        if result["truncated"]:
+            continue  # Validate remaining CSV rows without evaluating more candidates.
         surname = key(row["surname"])
         if args.surname and surname != key(args.surname):
             continue
         if matching:
             candidates = []
+            given_text = row["given"]
+            if args.lehmann:
+                given_text = re.sub(r"^(?:Dr|Prof|Ing)\.\s+", "", given_text)
+
             for pid, given in names.get(surname, {}).items():
-                if key(row["given"]) and (key(row["given"]) == key(given) or
-                        key(row["given"].split()[0]) == key(given.split()[0])):
+                if key(given_text) and (key(given_text) == key(given) or
+                        key(given_text.split()[0]) == key(given.split()[0])):
                     candidates.append(assess(row, pid, facts[pid], relatives[pid], bounds[pid]))
             if not candidates and (args.lehmann or surname not in names):
                 continue
@@ -206,6 +213,8 @@ def run(args, db_path):
                        truncated=len(candidates) > args.limit)
         if len(result["records"]) >= args.limit:
             result["truncated"] = True
-            break
+            if args.lehmann:
+                break
+            continue
         result["records"].append(row)
     return result

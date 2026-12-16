@@ -1029,7 +1029,7 @@ def build_parser() -> argparse.ArgumentParser:
     europe_cli.register(it_sub, "it")
     for code, label in (("cz", "Czech"), ("at", "Austrian")):
         group = sub.add_parser(code, help=label + " archive research")
-        europe_cli.register(group.add_subparsers(required=True), code)
+        europe_cli.register(group.add_subparsers(dest=code + "_cmd", required=True), code)
     p_it_hold = it_sub.add_parser("holdings", help="List a comune's or parish's fonds and series in Portale Archivi Nazionali")
     p_it_hold.add_argument("place", help="Place or archive name, e.g. Introd")
     p_it_hold.add_argument("--match", default=None, help="Regex of series titles to describe in detail, e.g. 'leva|stato civile'")

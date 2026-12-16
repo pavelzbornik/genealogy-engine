@@ -6,8 +6,27 @@ from ..it.rubrica import FIRST_CLASS, LAST_CLASS
 from .europe import canonical, key, lookup
 
 
+def place_names(db):
+    """Resolve local aliases and enclosing municipalities, tolerating cycles."""
+    places = {}
+    for row in db.execute("SELECT id,name,parent_place_id,aliases_json,historical_names_json FROM places"):
+        labels = [row["name"], *json.loads(row["aliases_json"]), *json.loads(row["historical_names_json"])]
+        names = {label.get("name") if isinstance(label, dict) else label for label in labels}
+        places[row["id"]] = (row["parent_place_id"], {key(canonical(n)) for n in names if n})
+    result = {}
+    for place_id in places:
+        current, seen, names = place_id, set(), set()
+        while current in places and current not in seen:
+            seen.add(current)
+            current, labels = places[current]
+            names.update(labels)
+        result[place_id] = names
+    return result
+
+
 def events(db, place, country, start, end, kinds, district=None):
     """Include explicit places and address-only events, never incidental mentions."""
+    locations = place_names(db)
     for row in db.execute("""
         SELECT DISTINCT p.id AS person, p.surname, p.given_name, p.sex,
           e.id AS event, e.year, e.year_end, e.precision, e.kind, e.occupation,
@@ -24,7 +43,8 @@ def events(db, place, country, start, end, kinds, district=None):
     """):
         if row["kind"] not in kinds or (row["country"] and row["country"].lower() != country):
             continue
-        if place and key(canonical(row["place"])) != key(canonical(place)):
+        names = locations[row["place_id"]]
+        if place and key(canonical(place)) not in names:
             continue
         year = row["year"]
         lo = None if row["precision"] in ("before", "approx") else year
@@ -35,9 +55,9 @@ def events(db, place, country, start, end, kinds, district=None):
         extra = json.loads(item.pop("extra_json"))
         item["region"] = extra.get("region", "")
         if district and key(district) not in {key(item["region"]), key(extra.get("district")),
-                                              key(extra.get("okres")), key(item["place_id"])}:
+                                              key(extra.get("okres")), key(item["place_id"]), *names}:
             continue
-        yield item
+        yield item, names
 
 
 def searches(db, city):
@@ -67,7 +87,8 @@ def residence(args, db):
     census = lookup(args.cmd, args.place, args.start, args.end, "census")
     if census["sources"]:
         result["sources"].extend(census["sources"])
-        result["gaps"] = census["gaps"]
+        if not census["gaps"]:
+            result["gaps"] = []
     sources = result["sources"]
     if args.draft:
         if not sources:
@@ -88,7 +109,7 @@ def residence(args, db):
     kinds = {"residence"}
     if args.cmd == "it" and sources:
         kinds.update(("birth", "baptism", "marriage", "death"))
-    for event in events(db, city, args.cmd, args.start, args.end, kinds, args.district):
+    for event, _ in events(db, city, args.cmd, args.start, args.end, kinds, args.district):
         year = event["year"]
         if event["kind"] != "residence" and (not year or not any(
                 (r["start"] or 1) <= (event["year_end"] or year) and year <= (r["end"] or 9999)
@@ -111,14 +132,15 @@ def military(args, db):
     result.update(people=[], uncertain=[], place=args.place, district="Ivrea",
                   note="Birth class only. Check the rubrica and request the service record by matricola.")
     seen = set()
-    for row in events(db, args.place, "it", args.start, args.end, {"birth"}, args.district):
+    for row, names in events(db, args.place, "it", args.start, args.end, {"birth"}, args.district):
         if row["sex"] == "F":
             continue
         year = row["year"]
         region = key(row["region"])
-        if canonical(row["place"]) not in ("Ivrea", "Introd", "Aosta") and region not in (
+        if not names.intersection({"ivrea", "introd", "aosta"}) and region not in (
                 "valledaosta", "valledaoste", "valleedaoste", "valledaostavalleedaoste"):
-            result["uncertain"].append(dict(person=row["person"], reason="Verify district"))
+            if args.place and not result["gaps"]:
+                result["gaps"].append("Ivrea district coverage unverified for this place.")
             continue
         token = (row["person"], year)
         if token in seen:

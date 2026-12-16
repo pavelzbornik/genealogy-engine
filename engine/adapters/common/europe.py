@@ -82,6 +82,9 @@ SOURCES = [
     collection("it", "Firenze", "property", "ASFi", "N/495, Ipoteche, p. 153 Eredità Castagni",
                "https://archiviodistatofirenze.cultura.gov.it/asfi/fileadmin/risorse/allegati_inventari_on_line/Amm_registro_aziende_riunite.pdf",
                "PDF inventory", 1815, 1863, note="n. nuovo 36, n. vecchio 108, casella 384. Request the original."),
+    collection("it", "Firenze", "succession", "ASFi", "Notarile moderno, Mandate dei testamenti",
+               "https://archiviodistatofirenze.cultura.gov.it/asfi/strumenti/inventari-on-line/inventari-n",
+               "inventory", 1570, 1808, note="Check quarterly bundles by notary and date."),
     collection("it", None, "succession", "European e-Justice", "Successioni",
                "https://e-justice.europa.eu/topics/family-matters-inheritance/inheritance/succession/it_it",
                "modern guide", note="Verify historical office and holdings separately."),
@@ -104,6 +107,9 @@ SOURCES = [
                note="From 1 January 1939."),
     collection("at", None, "parish", "Matricula", "Parish registers",
                "https://data.matricula-online.eu/de/nutzungsbedingungen/", "manual citation only"),
+    collection("at", "Wien", "property", "Wien Geschichte Wiki", "Franziszeischer Kataster",
+               "https://www.geschichtewiki.wien.gv.at/Franziszeischer_Kataster",
+               "guide", note="Check the cadastral municipality and survey date. Hernals has a plan dated 1819."),
     collection("at", None, "property", "Justiz", "Grundbuch",
                "https://www.justiz.gv.at/service/datenbanken/grundbuch.96c.de.html",
                "paid", note="Owner directory requires legal interest."),
@@ -129,7 +135,8 @@ TERMS = {
 def explain(country, text):
     glossary = dict(TERMS[country], pag="page", **{"p.": "page", "img.": "image"})
     pattern = r"(?<!\w)(?:" + "|".join(map(re.escape, glossary)) + r")(?!\w)"
-    return dict(original=text, terms=[dict(token=t, meaning=glossary[t], ambiguous=" or " in glossary[t])
+    unknown = re.findall(r"[^\W\d_]+", re.sub(pattern, " ", text))
+    return dict(original=text, unknown=unknown, terms=[dict(token=t, meaning=glossary[t], ambiguous=" or " in glossary[t])
                                       for t in re.findall(pattern, text)])
 
 
@@ -140,7 +147,7 @@ def lookup(country, place, start, end, kind=None, district=None):
     if city == "Trieste" and (start or 1) <= 1918:
         historical = ["Triest", "Trst"]
     if city in ("Wien", "Brno", "Praha") and (start or 1) <= 1918:
-        historical = list(ALIASES[city])
+        historical = [ALIASES[city][0]]
     for row in SOURCES:
         if row["country"] != country or (kind and row["kind"] != kind):
             continue
@@ -155,10 +162,12 @@ def lookup(country, place, start, end, kind=None, district=None):
     gaps = []
     if not rows or (city and not any(r["place"] == city for r in rows)):
         gaps.append("Local holdings unknown. Verify the historical jurisdiction.")
-    broad = bool(city and key(city) in ("austria", "osterreich", "rakousko", "austriahungary"))
+    broad = bool(city and key(city) in ("austria", "osterreich", "rakousko", "austriahungary",
+                                    "bohemia", "cechy", "bohmen", "moravia", "morava",
+                                    "mahren", "czechoslovakia", "ceskoslovensko"))
     if broad:
         rows.clear()
-        gaps.append("Specify a town and district. Historical Austria spans multiple present countries.")
+        gaps.append("Specify a town and district. A historical region alone cannot identify the custodian.")
     return dict(place=place, canonical=city, district=district, start=start, end=end, sources=rows,
                 gaps=gaps, historical_names=historical, needs_place=broad, unlisted_years="unknown")
 

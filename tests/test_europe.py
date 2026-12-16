@@ -227,3 +227,49 @@ def test_reports_leave_tree_and_inputs_unchanged(cli, people, tmp_path):
     cli("at", "succession", "--place", "Wien", "--person", "a", "--transcription", str(heirs))
     assert people.execute("PRAGMA data_version").fetchone()[0] == version
     assert hashes() == before
+
+
+def test_local_place_names_and_mentions(cli, people):
+    people.execute("""UPDATE places SET name='Upper Brook', aliases_json='["Upper Vale"]',
+        historical_names_json='[{"name":"Altbach"}]' WHERE id='p'""")
+    people.execute("INSERT INTO places(id,name,country,parent_place_id,source_file) VALUES ('q','Brook I','CZ','p','test')")
+    people.execute("UPDATE events SET place_id='q' WHERE id='ap'")
+    people.executemany("INSERT INTO search_log_persons VALUES ('l',?,'mentioned','manual','test')", [("a",), ("b",)])
+    people.commit()
+    for name in ("Upper Vale", "Altbach", "Upper Brook"):
+        assert len(cli("cz", "residence", "--place", name, "--tree")["people"]) == 2
+    people.execute("UPDATE places SET name='Praha' WHERE id='p'")
+    people.commit()
+    a, b = cli("cz", "residence", "--place", "Prag", "--tree")["people"]
+    assert a["mentions"] == [] and b["mentions"] == ["l"] and b["prior_searches"] == []
+
+
+def test_index_checks_tail(cli, tmp_path):
+    path = tmp_path / "tail.csv"
+    path.write_text("source,kind,surname,given,date\n" + "A,death,Vallombre,Adam,1900\n" * 2 + "invalid\n")
+    assert "line 4" in cli("it", "index", "search", str(path), "--limit", "1", error=True)
+
+
+def test_district_limits(cli, people):
+    people.execute("UPDATE places SET name='Trieste' WHERE id='i'")
+    people.commit()
+    result = cli("it", "military")
+    assert not result["people"] and not result["uncertain"]
+    assert cli("it", "military", "--place", "Trieste")["gaps"]
+
+
+def test_historical_context(cli):
+    assert cli("cz", "coverage", "Bohemia")["needs_place"]
+    assert cli("cz", "coverage", "Prag")["historical_names"] == ["Prag"]
+    assert cli("at", "explain", "KG ZZ 3")["unknown"] == ["ZZ"]
+    rows = cli("at", "property", "--place", "Wien")["sources"]
+    assert any("Kataster" in row["reference"] for row in rows)
+    assert any("Grundbuch" in row["reference"] for row in rows)
+    assert "casella 384" in cli("it", "property", "--place", "Firenze")["sources"][0]["note"]
+
+
+def test_directory_columns_and_titles(cli, people, tmp_path):
+    path = tmp_path / "names.txt"
+    path.write_text("Vallombre Dr. Adam, West 1\t— Adam, East 2\n— Adam, West 3\n")
+    rows = cli("at", "index", "match", str(path), "--lehmann", "1912")["records"]
+    assert len(rows) == 1 and rows[0]["candidates"][0]["person"] == "a"
