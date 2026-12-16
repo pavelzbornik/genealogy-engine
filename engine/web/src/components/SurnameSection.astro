@@ -75,7 +75,7 @@ const id = (k: string) => `sn-${k}`;
       {(possible || book?.reviewNeeded) && <aside>{book?.reviewNeeded ? L.surnameChanged : book?.differentReadings ? L.surnameDifference : L.surnameUnverified}</aside>}
       {book && book.matches.map(m => (
         <div class="sn-passage">
-          {book.source} <span class="sn-page">· {L.surnamePage} {m.page}</span>
+          {m.url ? <a href={m.url} target="_blank" rel="noopener noreferrer">{book.source}</a> : book.source} <span class="sn-page">· {L.surnamePage} {m.page}</span>
           {m.status === 'index_only' && <aside>{L.surnameIndex}</aside>}
           {m.status === 'text_only' && <aside>{L.surnameTextOnly}</aside>}
           {m.excerpts.length > 0 && (
@@ -153,6 +153,7 @@ const id = (k: string) => `sn-${k}`;
   @media (max-width: 500px) { .sn-meta i { width: 100%; margin-bottom: .4rem; } }
   .sn-origin-card aside { margin: .75rem 0; padding: .5rem .7rem; border-left: 2px solid #cb9535; background: #fff5e0; color: #754709; font-size: .875rem; }
   .sn-passage { margin: .6rem 0; padding-top: .6rem; border-top: 1px solid var(--line); font-size: .86rem; color: var(--muted); }
+  .sn-passage a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
   .sn-passage summary { cursor: pointer; color: var(--accent); font-weight: 600; padding: .35rem 0; }
   .sn-page { white-space: nowrap; }
   .sn-passage summary { text-decoration: underline; text-underline-offset: .15em; }

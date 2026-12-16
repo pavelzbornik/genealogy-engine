@@ -3,6 +3,7 @@
  * SurnameSection component renders (origin HTML, sorted regions and decades, map fills, bars).
  * Pure functions, no database access.
  */
+import { kotikPage } from './kotikPages.ts';
 import { renderInline } from './markdown.ts';
 
 export type SurnameProvider = 'fr-insee' | 'cz-mvcr';
@@ -38,6 +39,7 @@ function bookView(book?: { source: string; matches: BookMatch[]; unavailable?: b
   const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   const matches = book.matches.map(m => ({
     ...m,
+    url: kotikPage(book.source, m.page),
     // Render each fragment as text in Astro. OCR punctuation is never Markdown.
     excerpts: m.excerpts.map(q => q.split(/([\p{L}\p{M}]+)/u).map(text => ({
       text, mark: fold(text) === fold(m.name),
@@ -73,6 +75,7 @@ const FR_OVERSEAS: Record<string, string> = {
   '9B': 'Martinique',
   '9C': 'Guyane',
   '9D': 'La Réunion',
+  '9E': 'Saint-Pierre-et-Miquelon',
 };
 
 /** Class index for a region count: 0 is the darkest, 4 is the empty fill. */

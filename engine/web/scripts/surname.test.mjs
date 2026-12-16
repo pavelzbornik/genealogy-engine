@@ -236,3 +236,11 @@ test('overseas scope, variants and unavailable denominators', () => {
   assert.equal(coveragePercent(1, 0, 'fr'), null);
   db.close();
 });
+
+test('only the cited Kotík edition links to the corresponding National Library page', () => {
+  const view = (source, page) => surnameView({ book: { source, matches: [{ page, name: 'Test', excerpts: [] }] } }, { name: 'Test' }, geo, 'en').book.matches[0];
+  const title = 'Antonín Kotík, Naše příjmení (Praha, 1897)';
+  assert.equal(view(title, 50).url, 'https://ndk.cz/view/uuid:21318cf0-28b5-11dd-93aa-000d606f5dc6?page=uuid:46430330-fddf-11e6-8830-005056827e51');
+  assert.equal(view(title, 0).url, null);
+  assert.equal(view('Other book', 50).url, null);
+});
