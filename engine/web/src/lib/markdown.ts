@@ -13,21 +13,30 @@ function escapeHtml(s: string): string {
   return s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** A URL is safe when it is relative or uses http(s), mailto or tel. Browsers ignore whitespace and control characters in a scheme. */
+function safeUrl(url: string): boolean {
+  const compact = url.replace(/[\u0000-\u0020\u007f]/g, '').toLowerCase();
+  const scheme = compact.match(/^([a-z][a-z0-9+.-]*):/);
+  return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme[1]);
 }
 
 export function renderInline(line: string): string {
   let out = escapeHtml(line);
   // Images ![alt](url)
+  // The line is already escaped, so alt and url hold no raw quotes or angle brackets.
   out = out.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_m, alt, url) => {
-    const safeUrl = url.replace(/"/g, '&quot;');
-    return `<img src="${safeUrl}" alt="${alt}" loading="lazy" style="border-radius:8px;border:1px solid var(--line);margin:0.5rem 0" />`;
+    if (!safeUrl(url)) return alt;
+    return `<img src="${url}" alt="${alt}" loading="lazy" style="border-radius:8px;border:1px solid var(--line);margin:0.5rem 0" />`;
   });
   // Links [text](url)
   out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, text, url) => {
-    const safeUrl = url.replace(/"/g, '&quot;');
-    const ext = /^https?:\/\//i.test(safeUrl) ? ' target="_blank" rel="noopener"' : '';
-    return `<a href="${safeUrl}"${ext}>${text}</a>`;
+    if (!safeUrl(url)) return text;
+    const ext = /^https?:\/\//i.test(url) ? ' target="_blank" rel="noopener"' : '';
+    return `<a href="${url}"${ext}>${text}</a>`;
   });
   // Bold **text**
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
