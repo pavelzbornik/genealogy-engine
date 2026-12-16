@@ -31,3 +31,14 @@ test('stories get the same protection', () => {
   assert.ok(!bodyHtml.includes('javascript:'), bodyHtml);
   assert.ok(!bodyHtml.includes('" onload="'), bodyHtml);
 });
+
+test('a link inside image alt text cannot reach into the img tag', () => {
+  const html = renderInline('![[x](a.jpg) [y](https://e.org/ z=1 onerror=alert(1) w=)');
+  const tags = html.match(/<img[^>]*>/g) ?? [];
+  for (const tag of tags) assert.ok(!/\sonerror=/.test(tag) && !/<a/.test(tag), html);
+});
+
+test('formatting inside link text still renders', () => {
+  assert.equal(renderInline('[**b** text](/p)'), '<a href="/p"><strong>b</strong> text</a>');
+  assert.equal(renderInline('see *[it](/p)*'), 'see <em><a href="/p">it</a></em>');
+});

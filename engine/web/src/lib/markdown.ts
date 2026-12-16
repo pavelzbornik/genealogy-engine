@@ -25,25 +25,29 @@ function safeUrl(url: string): boolean {
 }
 
 export function renderInline(line: string): string {
-  let out = escapeHtml(line);
+  // Finished images and links are held as \u0001N\u0001 placeholders, so no later pass can match inside their tags.
+  const held: string[] = [];
+  const hold = (html: string) => `\u0001${held.push(html) - 1}\u0001`;
+  const emphasis = (s: string) =>
+    s
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+  // The line is escaped first, so alt, text and url hold no raw quotes or angle brackets.
+  let out = escapeHtml(line.replace(/\u0001/g, ''));
   // Images ![alt](url)
-  // The line is already escaped, so alt and url hold no raw quotes or angle brackets.
   out = out.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_m, alt, url) => {
     if (!safeUrl(url)) return alt;
-    return `<img src="${url}" alt="${alt}" loading="lazy" style="border-radius:8px;border:1px solid var(--line);margin:0.5rem 0" />`;
+    return hold(`<img src="${url}" alt="${alt}" loading="lazy" style="border-radius:8px;border:1px solid var(--line);margin:0.5rem 0" />`);
   });
-  // Links [text](url)
+  // Links [text](url); the text keeps its emphasis and may hold an image.
   out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, text, url) => {
     if (!safeUrl(url)) return text;
     const ext = /^https?:\/\//i.test(url) ? ' target="_blank" rel="noopener"' : '';
-    return `<a href="${url}"${ext}>${text}</a>`;
+    return hold(`<a href="${url}"${ext}>${emphasis(text)}</a>`);
   });
-  // Bold **text**
-  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  // Italic *text*
-  out = out.replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>');
-  // Inline code `text`
-  out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+  out = emphasis(out);
+  while (/\u0001\d+\u0001/.test(out)) out = out.replace(/\u0001(\d+)\u0001/g, (_m, i) => held[Number(i)]);
   return out;
 }
 
