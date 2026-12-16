@@ -38,7 +38,7 @@ def populate(store, directory):
          "public_title": "When did Mara move to Brookford?", "next_step": "veiledstep",
          "reason": "veiledreason", "extra": {
              "sources": [{"id": "S"}],
-             "public_remaining": "Check the Brookford school register for 1891.",
+             "public_remaining": "Check the Brookford school register for 1891. Look for Łukasz, Søren and Großheim.",
          }},
         {"id": "shopitem", "title": "veiledtitle", "public": True, "status": "cekame",
          "public_title": "Where was the family bakery?", "next_step": "veiledstep"},
