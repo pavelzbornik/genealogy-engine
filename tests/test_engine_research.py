@@ -416,7 +416,7 @@ def test_sync_keeps_legacy_last_row_when_publication_is_withdrawn(workspace):
     item = dict(id="A", title="Draft", public=True, public_title="Question")
     write_json_atomic(path, [item])
     db = sync_db(workspace.root)["db_path"]
-    write_json_atomic(path, [item, dict(item, public=False)])
+    write_json_atomic(path, [item, dict(item, public=False, extra={"sources": [{}]})])
     assert "appears twice" in run(workspace, "status", ok=False)
     sync_db(workspace.root)
     with sqlite3.connect(db) as con:

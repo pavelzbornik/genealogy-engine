@@ -276,6 +276,7 @@ sync_db(store.root)
     const data = getResearchBadaniData(dbPath);
     assert.equal(profile.researchItems[0].status, item.status);
     assert.equal(data.polozky[0].stav, item.status);
+    assert.equal(data.otevrenych, action === 'archive' ? 0 : 1);
     assert.equal(data.polozky[0].zdroje[0].stav, item.sources.X.status);
     const { html } = vykresli(data, { q: '', stav: item.status, pohled: 'zdroj' }, { locale: 'en' });
     assert.match(html, new RegExp(label));

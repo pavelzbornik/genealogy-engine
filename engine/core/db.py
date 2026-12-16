@@ -1254,8 +1254,15 @@ def _refresh_research_status(con, root):
         # Match INSERT OR REPLACE for legacy lists, even when the CLI rejects duplicate IDs.
         return {row["id"]: row for row in _research_rows(os.path.join(directory, name))}
 
+    items = registry("items.json")
+    # Ignore incomplete source links during replay, as the visitor view does.
+    for item in items.values():
+        extra = item.get("extra")
+        links = extra.get("sources") if isinstance(extra, dict) else None
+        links = links if isinstance(links, list) else []
+        item["extra"] = {"sources": [s for s in links if isinstance(s, dict) and isinstance(s.get("id"), str)]}
     items, _, _, affected = replay_events(
-        registry("items.json"), registry("requests.json"), read_jsonl(os.path.join(directory, "events.jsonl"))
+        items, registry("requests.json"), read_jsonl(os.path.join(directory, "events.jsonl"))
     )
     for key, item in items.items():
         # Keep legacy source labels until an event (even a cancellation) resets the item.
