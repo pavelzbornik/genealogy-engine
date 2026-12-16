@@ -2,6 +2,7 @@
 from collections import defaultdict
 import json
 
+from ..it.rubrica import FIRST_CLASS, LAST_CLASS
 from .europe import canonical, key, lookup
 
 
@@ -46,16 +47,18 @@ def searches(db, city):
         "Introd": ("denombrement", "12249624", "censimento"),
         "Trieste": ("foglidi", "scartissimi"),
     }
-    found = defaultdict(list)
+    found = defaultdict(set)
+    mentions = defaultdict(set)
     for row in db.execute("""
-        SELECT DISTINCT p.person_id, l.id, l.text, l.volume_id, v.title, v.portal
+        SELECT DISTINCT p.person_id, l.id, l.text, l.volume_id, v.title, v.portal, p.role
         FROM search_log_persons p JOIN search_log l ON l.id=p.log_id
-        LEFT JOIN volumes v ON v.id=l.volume_id WHERE p.role='searched' ORDER BY l.id
+        LEFT JOIN volumes v ON v.id=l.volume_id ORDER BY l.id
     """):
-        text = key(" ".join(str(x or "") for x in tuple(row)[2:]))
+        text = key(" ".join(str(x or "") for x in tuple(row)[2:-1]))
         if any(t in text for t in terms.get(city, ())):
-            found[row["person_id"]].append(row["id"])
-    return found
+            target = found if row["role"] == "searched" else mentions
+            target[row["person_id"]].add(row["id"])
+    return found, mentions
 
 
 def residence(args, db):
@@ -80,7 +83,7 @@ def residence(args, db):
         result["draft"] = "\n\n".join(drafts)
     if db is None:
         return result
-    prior = searches(db, city)
+    prior, mentions = searches(db, city)
     people = {}
     kinds = {"residence"}
     if args.cmd == "it" and sources:
@@ -93,7 +96,9 @@ def residence(args, db):
             continue
         pid = event["person"]
         person = people.setdefault(pid, dict(person=pid, events=[], missing_evidence=[],
-                                            prior_searches=prior[pid], history="possible search" if prior[pid] else "unknown"))
+                                            prior_searches=sorted(prior[pid]),
+                                            mentions=sorted(mentions[pid] - prior[pid]),
+                                            history="possible search" if prior[pid] else "unknown"))
         person["events"].append(event)
         if not event["documented"]:
             person["missing_evidence"].append(event["event"])
@@ -120,7 +125,7 @@ def military(args, db):
             continue
         seen.add(token)
         initial = key(row["surname"])[:1].upper()
-        if (row["sex"] != "M" or not year or not 1846 <= year <= 1926 or not initial
+        if (row["sex"] != "M" or not year or not FIRST_CLASS <= year <= LAST_CLASS or not initial
                 or row["precision"] in ("before", "after", "approx", "range")):
             result["uncertain"].append(dict(person=row["person"], reason="Check sex, surname or birth class", year=year))
             continue

@@ -98,8 +98,10 @@ SOURCES = [
                note="Gaps. Check month and district from 1892 to June 1917, then surname and next vowel."),
     collection("at", "Wien", "succession", "WStLA", "Verlassenschaften und Testamente", WIEN,
                "reading room", 1783, 1975, note="Approximate end. Supply last address."),
-    collection("at", "Wien", "civil", "Standesamt", "Civil registration", WIEN, "enquiry", 1938,
-               note="Marriage from 1 August 1938. Birth and death from 1 January 1939."),
+    collection("at", "Wien", "civil", "Standesamt", "Civil marriage", WIEN, "enquiry", 1938,
+               note="From 1 August 1938."),
+    collection("at", "Wien", "civil", "Standesamt", "Civil birth and death", WIEN, "enquiry", 1939,
+               note="From 1 January 1939."),
     collection("at", None, "parish", "Matricula", "Parish registers",
                "https://data.matricula-online.eu/de/nutzungsbedingungen/", "manual citation only"),
     collection("at", None, "property", "Justiz", "Grundbuch",
@@ -134,10 +136,16 @@ def explain(country, text):
 def lookup(country, place, start, end, kind=None, district=None):
     city = canonical(place) if place else None
     rows = []
+    historical = []
+    if city == "Trieste" and (start or 1) <= 1918:
+        historical = ["Triest", "Trst"]
+    if city in ("Wien", "Brno", "Praha") and (start or 1) <= 1918:
+        historical = list(ALIASES[city])
     for row in SOURCES:
         if row["country"] != country or (kind and row["kind"] != kind):
             continue
-        if city and row["place"] not in (None, city):
+        ivrea = city in ("Aosta", "Introd") and row["place"] == "Ivrea"
+        if city and row["place"] not in (None, city) and not ivrea:
             continue
         if (row["end"] or 9999) < (start or 1) or (row["start"] or 1) > (end or 9999):
             continue
@@ -147,10 +155,12 @@ def lookup(country, place, start, end, kind=None, district=None):
     gaps = []
     if not rows or (city and not any(r["place"] == city for r in rows)):
         gaps.append("Local holdings unknown. Verify the historical jurisdiction.")
-    if city and key(city) in ("austria", "osterreich", "rakousko", "austriahungary"):
+    broad = bool(city and key(city) in ("austria", "osterreich", "rakousko", "austriahungary"))
+    if broad:
+        rows.clear()
         gaps.append("Specify a town and district. Historical Austria spans multiple present countries.")
     return dict(place=place, canonical=city, district=district, start=start, end=end, sources=rows,
-                gaps=gaps, unlisted_years="unknown")
+                gaps=gaps, historical_names=historical, needs_place=broad, unlisted_years="unknown")
 
 
 COURT_DISTRICTS = [

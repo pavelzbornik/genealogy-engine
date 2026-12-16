@@ -183,3 +183,21 @@ def test_record_support(cli, people, tmp_path):
     row = cli("it", "index", "match", str(path))["records"][0]
     assert row["candidates"][0]["support"] == ["birth interval overlaps", "parents"]
     assert row["candidates"][1]["status"] == "conflict"
+
+
+def test_jurisdictions(cli):
+    assert not cli("at", "coverage", "Austria", "--to", "1900")["sources"]
+    assert cli("at", "coverage", "Austria")["needs_place"]
+    assert "marriage" in cli("at", "coverage", "Wien", "--kind", "civil", "--to", "1938")["sources"][0]["reference"]
+    assert cli("it", "coverage", "Triest", "--from", "1912", "--to", "1912")["historical_names"] == ["Triest", "Trst"]
+    assert not cli("cz", "succession", "--place", "Praha", "--district", "Fiktiv")["court"]
+    assert cli("it", "coverage", "Introd", "--kind", "military", "--from", "1910")["sources"][0]["place"] == "Ivrea"
+
+
+def test_invalid_files(cli, tmp_path):
+    path = tmp_path / "input.csv"
+    path.write_text("source,kind,surname,given,date\nS,death,Vallombre,Adam,1900\nX,bad,,,,\n")
+    assert "line 3" in cli("cz", "index", "search", str(path), error=True)
+    path.write_text("{\n?")
+    assert "line 2" in cli("cz", "succession", "--place", "Prag", "--person", "a",
+                           "--transcription", str(path), error=True)
