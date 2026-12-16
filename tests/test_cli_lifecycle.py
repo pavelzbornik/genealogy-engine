@@ -13,6 +13,7 @@ from engine import __main__ as cli
 LIFECYCLE = {
     "Surname names": ("surname names", "surname show", "surname names", "surname names --clear,surname remove"),
     "Surname origin": ("surname origin", "surname show", "surname origin", "surname origin --clear,surname remove"),
+    "Surname evidence": ("surname import kotik", "surname show", "surname import kotik", "surname clear-book,surname remove"),
     "Surname figures": ("surname import fr-insee,surname import cz-mvcr", "surname show",
                         "surname import fr-insee,surname import cz-mvcr", "surname clear-stats,surname remove"),
     "Record": ("record apply", "record show,report record", "record update", "record remove"),
@@ -173,6 +174,7 @@ def test_write_options_reach_batch():
     # These options have a different manifest spelling or representation.
     aliases = {
         "surname origin": {"source": "sources"},
+        "surname import kotik": {"line": "lines"},
         "surname import fr-insee": {"line": "lines"},
         "surname import cz-mvcr": {"line": "lines"},
         "person fs-id": {"batch": "assignments"},

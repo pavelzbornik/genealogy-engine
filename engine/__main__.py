@@ -456,9 +456,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_sn_origin = surname_sub.add_parser("origin", help="Set the cited origin paragraph")
     p_sn_origin.add_argument("line")
     p_sn_origin.add_argument("--text", help="Origin paragraph; *word* is shown in italics")
+    p_sn_origin.add_argument("--meaning", help="Short meaning for the card heading")
+    p_sn_origin.add_argument("--category", help="Category in the language of the family site")
+    p_sn_origin.add_argument("--status", choices=["possible", "reviewed"], help="Editorial assessment of the meaning")
     p_sn_origin.add_argument("--source", action="append", default=[], help="Citation (repeatable, at least one)")
     p_sn_origin.add_argument("--clear", action="store_true", help="Remove the origin text")
-    p_sn_import = surname_sub.add_parser("import", help="Fill the figures from an official name-frequency file")
+    p_sn_import = surname_sub.add_parser("import", help="Import figures or local book evidence")
     sn_import_sub = p_sn_import.add_subparsers(dest="provider", required=True)
     p_sn_fr = sn_import_sub.add_parser("fr-insee", help="INSEE Fichier des noms: births by département, 1891-2000")
     p_sn_fr.add_argument("--dep", required=True, help="noms2008dep.txt (départemental file)")
@@ -466,13 +469,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_sn_cz = sn_import_sub.add_parser("cz-mvcr", help="MV ČR surname frequency (2017): residents by ORP")
     p_sn_cz.add_argument("--obec", required=True, help="četnost-příjmení-obec.xls")
     p_sn_cz.add_argument("--dnar", required=True, help="četnost-příjmení-dnar.xls (by year of birth)")
+    p_sn_book = sn_import_sub.add_parser("kotik", help="Save evidence from the local 1897 dictionary")
+    p_sn_book.add_argument("--book", help="Local Kotík SQLite index")
+    p_sn_book.add_argument("--line", action="append", required=True, help="Lineage to import (repeatable)")
+    p_sn_forget = surname_sub.add_parser("clear-book", help="Clear saved excerpts, keeping editorial text")
+    p_sn_forget.add_argument("line")
     for p_prov in (p_sn_fr, p_sn_cz):
         p_prov.add_argument("--line", action="append", default=[], help="Only this lineage (repeatable)")
     p_sn_clear = surname_sub.add_parser("clear-stats", help="Remove the figures, keep names and origin")
     p_sn_clear.add_argument("line")
     p_sn_rm = surname_sub.add_parser("remove", help="Remove the whole entry")
     p_sn_rm.add_argument("line")
-    for p_sn in (p_sn_names, p_sn_origin, p_sn_fr, p_sn_cz, p_sn_clear, p_sn_rm):
+    for p_sn in (p_sn_names, p_sn_origin, p_sn_fr, p_sn_cz, p_sn_clear, p_sn_rm, p_sn_book, p_sn_forget):
         p_sn.add_argument("--dry-run", action="store_true", help="Show the change without writing it")
 
     p_rec_cov = rec_sub.add_parser("coverage", help="List ages, occupations and names a record's text has and its "
@@ -1634,7 +1642,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
                                          db_path=db_path)
             elif args.surname_cmd == "origin":
                 res = surnames.set_origin(root, args.line, args.text, args.source, clear=args.clear,
+                                          meaning=args.meaning, category=args.category, status=args.status,
                                           dry_run=args.dry_run, db_path=db_path)
+            elif args.surname_cmd == "import" and args.provider == "kotik":
+                res = surnames.import_book(root, args.line, args.book, dry_run=args.dry_run, db_path=db_path)
+            elif args.surname_cmd == "clear-book":
+                res = surnames.clear_book(root, args.line, dry_run=args.dry_run, db_path=db_path)
             elif args.surname_cmd == "clear-stats":
                 res = surnames.clear_stats(root, args.line, dry_run=args.dry_run, db_path=db_path)
             elif args.surname_cmd == "remove":

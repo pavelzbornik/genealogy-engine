@@ -1,6 +1,6 @@
 """Surname facts per lineage, kept in data/surnames.json and shown on the lineage page.
 
-An entry is keyed by lineage slug and holds up to three parts, each written by its own command:
+An entry is keyed by lineage slug and holds independent parts including local book evidence, each written by its own command:
 `names` (the spellings to look up), `origin` (a cited paragraph) and `stats` (figures from an
 official name-frequency file, written only by `surname import`). `stats` carries a checksum, so the
 audit can tell a hand edit from an import."""
@@ -92,18 +92,25 @@ def set_names(root, line, names, *, clear=False, dry_run=False, db_path=None):
         raise ValueError("Give at least one name, or --clear")
 
     def edit(_, entry):
+        previous = entry.get("names")
         if cleaned:
             entry["names"] = cleaned
         else:
             entry.pop("names", None)
+        if previous != entry.get("names") and entry.pop("book", None):
+            return ["names", "book"]
         return ["names"]
     return _edit(root, [line], edit, dry_run=dry_run, db_path=db_path)
 
 
-def set_origin(root, line, text=None, sources=(), *, clear=False, dry_run=False, db_path=None):
+def set_origin(root, line, text=None, sources=(), *, meaning=None, category=None, status=None, clear=False, dry_run=False, db_path=None):
     text = (text or "").strip()
     sources = [str(s).strip() for s in sources or () if str(s).strip()]
     if not clear:
+        if status and status not in ("reviewed", "possible"):
+            raise ValueError("Expected reviewed or possible")
+        if (status or category) and not (meaning or "").strip():
+            raise ValueError("Give a meaning with --meaning")
         if not text:
             raise ValueError("Give the origin with --text, or --clear")
         if not sources:
@@ -114,6 +121,11 @@ def set_origin(root, line, text=None, sources=(), *, clear=False, dry_run=False,
             entry.pop("origin", None)
         else:
             entry["origin"] = {"text": text, "sources": sources}
+            if (meaning or "").strip():
+                entry["origin"].update(meaning=meaning.strip(), category=(category or "").strip(),
+                                       status=status or "possible")
+        if entry.get("book", {}).pop("review_needed", None):
+            return ["origin", "book"]
         return ["origin"]
     return _edit(root, [line], edit, dry_run=dry_run, db_path=db_path)
 
@@ -187,3 +199,47 @@ def import_stats(root, compute, lines=None, *, dry_run=False, db_path=None):
     res["summary"] = [f"{line}: " + ", ".join(f"{n} {c}" for n, c in s["by_name"].items()) + f"; total {s['total']}"
                       for line, s in stats.items()]
     return res
+
+
+def import_book(root, lines, book=None, *, dry_run=False, db_path=None):
+    """Refresh only selected lineages. Keep the last working snapshot on a failed read."""
+    import sqlite3
+    from pathlib import Path
+    from ..adapters.cz import kotik
+
+    path = Path(book) if book else kotik.default_book()
+    results = {}
+    failures = []
+
+    def edit(line, entry):
+        names = lookup_names(root, line)
+        old = entry.get("book")
+        try:
+            matches = kotik.card_matches(path, names)
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            failures.append(str(exc))
+            if old:
+                return []
+            current = {"source": kotik.SOURCE, "unavailable": True, "matches": []}
+        else:
+            current = {"source": kotik.SOURCE, "matches": matches}
+            if entry.get("origin", {}).get("status") == "reviewed" and (
+                not old or old.get("review_needed") or old.get("matches") != matches
+            ):
+                current["review_needed"] = True
+        results[line] = current
+        entry["book"] = current
+        return ["book"] if old != current else []
+
+    plan = _edit(root, list(dict.fromkeys(lines)), edit, dry_run=dry_run, db_path=db_path)
+    if failures:
+        raise ValueError(f"Dictionary unavailable. Kept any saved evidence. {failures[0]}")
+    return dict(plan, evidence=results)
+
+
+def clear_book(root, line, *, dry_run=False, db_path=None):
+    def edit(_, entry):
+        if not entry.pop("book", None):
+            raise ValueError(f"No book evidence for {line}")
+        return ["book"]
+    return _edit(root, [line], edit, dry_run=dry_run, db_path=db_path, must_exist=True, known=False)

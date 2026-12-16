@@ -42,7 +42,7 @@ def _gloss(text: str, end: int) -> str:
     return value
 
 
-def ranked_passage(name: str, lines: list[str]) -> tuple[str, str, bool]:
+def ranked_passage(name: str, lines: list[str], *, short=False) -> tuple[str, str, bool]:
     """Match a complete surname, preferring exact accents and a direct gloss."""
     from .kotik import fold
 
@@ -58,6 +58,21 @@ def ranked_passage(name: str, lines: list[str]) -> tuple[str, str, bool]:
         return text[start:end].casefold() == spelling, bool(_gloss(text, end))
 
     start, end = max(hits, key=rank)
+    if short:
+        # Keep a direct gloss or the immediate list context. A broken opening
+        # parenthesis often belongs to an unreadable copy of a better entry.
+        fragment = text[end:].split(";", 1)[0]
+        if fragment.lstrip().startswith("("):
+            if ")" not in fragment:
+                return "", "", False
+            right = end + fragment.index(")") + 1
+            left = start
+        else:
+            left = text.rfind(";", 0, start) + 1
+            if start - left > 40:
+                left = start
+            right = end + len(fragment)
+        return text[left:right].strip()[:180], _gloss(text, end), text[start:end].casefold() == spelling
     left = max(0, start - 80)
     right = min(len(text), left + 360)
     if left:

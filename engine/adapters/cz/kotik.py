@@ -204,3 +204,27 @@ def lookup(db: Path, name: str) -> list[dict]:
                 }
             )
         return found
+
+
+def card_matches(db: Path, names: list[str]) -> list[dict]:
+    """Collect short, local quotations. Never copy a page or a scan id to a workspace."""
+    from .kotik_passage import ranked_passage
+
+    matches = []
+    with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as con:
+        for key in dict.fromkeys(map(fold, names)):
+            for row in lookup(db, key):
+                name, page = row["name"], row["page"]
+                quotes = {}
+                if row["excerpt"]:
+                    copies = con.execute("SELECT text FROM pages WHERE page=? ORDER BY scan=? DESC, scan",
+                                         (page, row["body_scan"]))
+                    for (text,) in copies:
+                        quote, _, _ = ranked_passage(name, text.splitlines(), short=True)
+                        if quote:
+                            quotes.setdefault(fold(quote), quote)
+                    if not quotes:
+                        quotes[key] = row["excerpt"][:180]
+                matches.append({"name": name, "page": page, "status": row["status"],
+                                "excerpts": list(quotes.values()), "gloss": row["gloss"]})
+    return matches
