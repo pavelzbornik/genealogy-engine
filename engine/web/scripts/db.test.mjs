@@ -244,6 +244,41 @@ function publicResearchFixture(t) {
   return dbPath;
 }
 
+test('profile and research history follow CLI archive and reopen without the reason', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'research-status-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  function python(...args) {
+    const out = spawnSync('python3', args, { cwd: path.resolve('../..'), encoding: 'utf8' });
+    assert.equal(out.status, 0, out.stderr);
+    return out.stdout;
+  }
+  const dbPath = python('-c', `
+import sys
+from engine.core.storage import CanonicalStore, write_json_atomic
+from engine.core.db import sync_db
+store = CanonicalStore(sys.argv[1])
+store.save_project({"id":"test", "locale":"en", "root_person_id":"A"})
+write_json_atomic(store.person_shard_path("A"), {"A":{"id":"A", "slug":"mara", "full_name":"Mara Vale"}})
+write_json_atomic(store.research_dir()+"/sources.json", [{"id":"X", "name":"Brookford Archive"}])
+write_json_atomic(store.research_dir()+"/items.json", [{"id":"Q", "title":"private", "public":True,
+    "public_title":"Where was the family bakery?", "person_ids":["A"], "extra":{"sources":[{"id":"X","stav":"cekame"}]}}])
+print(sync_db(store.root)["db_path"])
+`, dir).trim();
+  const cli = (...args) => python('cli.py', '--root', dir, 'research', ...args);
+  for (const [action, label] of [['archive', 'Closed'], ['reopen', 'In progress']]) {
+    cli('item', action, 'Q');
+    const item = JSON.parse(cli('status')).items.Q;
+    const profile = getPersonProfile('mara', dbPath);
+    const data = getResearchBadaniData(dbPath);
+    assert.equal(profile.researchItems[0].status, item.status);
+    assert.equal(data.polozky[0].stav, item.status);
+    assert.equal(data.polozky[0].zdroje[0].stav, item.sources.X.status);
+    const { html } = vykresli(data, { q: '', stav: item.status, pohled: 'zdroj' }, { locale: 'en' });
+    assert.match(html, new RegExp(label));
+    assert.doesNotMatch(JSON.stringify([profile, data, html]), /private|odlozeno/);
+  }
+});
+
 test('published questions replace raw profile cards and copies with public wording only', (t) => {
   const dbPath = publicResearchFixture(t);
   const profile = getPersonProfile('mara', dbPath);
