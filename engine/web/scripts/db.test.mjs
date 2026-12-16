@@ -96,9 +96,9 @@ test('web search leaves out private family record text', (t) => {
       CREATE TABLE records (id, title, kind, date_iso, date_text, summary, volume_id);
       INSERT INTO records VALUES ('rec_parish', 'Baptism', 'baptism', NULL, '', '', 'vol_parish'),
                                  ('fam_paul', 'Interview with Paul', 'interview', NULL, '', '', 'vol_family');
-      CREATE VIRTUAL TABLE visitor_fts USING fts5(entity_type UNINDEXED, entity_id UNINDEXED, title, body);
-      INSERT INTO visitor_fts VALUES ('record', 'rec_parish', 'baptism', 'mill flood baptism'),
-                                    ('private_record', 'fam_paul', 'interview', 'mill flood grandmother');
+      CREATE VIRTUAL TABLE visitor_fts USING fts5(entity_type UNINDEXED, entity_id UNINDEXED, title UNINDEXED, body, original UNINDEXED, title_terms);
+      INSERT INTO visitor_fts VALUES ('record', 'rec_parish', 'baptism', 'mill flood baptism', NULL, 'baptism'),
+                                    ('private_record', 'fam_paul', 'interview', 'mill flood grandmother', NULL, 'interview');
     `);
     db.prepare("INSERT INTO _meta VALUES ('project_json', ?)").run(JSON.stringify(project));
   } finally {
@@ -286,15 +286,41 @@ sync_db(store.root)
     for (const query of ['Łódź', 'lodz', 'SØREN', 'soren', 'Straße', 'STRAẞE', 'strasse', '"Łódź and Søren"', 'Sør*']) {
       const hits = searchFts(query, kind, 10, dbPath).filter(h => h.entity_type === 'research');
       assert.deepEqual(hits.map(h => h.entity_id).sort(), ['ascii', 'q'], query);
-      assert.equal(hits.find(h => h.entity_id === 'q').title, 'Łódź and Søren');
+      const hit = hits.find(h => h.entity_id === 'q');
+      assert.equal(hit.title, 'Łódź and Søren');
+      assert.equal(hit.snippet.replaceAll(/<\/?mark>/g, ''), 'Łódź and Søren Check Straße records');
+      assert.match(hit.snippet, /<mark>(Łódź|Søren|Straße)/);
     }
     assert.deepEqual(searchFts('grossheim', kind, 10, dbPath), []);
   }
   for (const query of ['Lukasz Sorensen Weiss', 'Łukasz Sørensen Weiß']) {
     assert.equal(searchFts(query, 'person', 10, dbPath)[0]?.title, 'Łukasz Sørensen Weiß');
-    assert.equal(JSON.parse(python('cli.py', '--root', dir, 'search', query))[0]?.entity_id, 'A');
+    assert.equal(searchFts(query, 'person', 10, dbPath)[0].snippet.trim(), '<mark>Łukasz</mark> <mark>Sørensen</mark> <mark>Weiß</mark>');
+    const [person] = JSON.parse(python('cli.py', '--root', dir, 'search', query));
+    assert.equal(person.entity_id, 'A');
+    assert.equal(person.title, 'Łukasz Sørensen Weiß');
+    assert.equal(person.snippet.trim(), '[Łukasz] [Sørensen] [Weiß]');
   }
   assert.equal(JSON.parse(python('cli.py', '--root', dir, 'search', 'grossheim'))[0]?.entity_id, 'q');
+});
+
+test('truncated snippets restore spelling and escape markup after an earlier ß', (t) => {
+  const { dir, dbPath, python } = researchWorkspace(t);
+  python('-c', `
+import sys
+from engine.core.storage import CanonicalStore, write_json_atomic
+from engine.core.db import sync_db
+store = CanonicalStore(sys.argv[1])
+store.save_project({"id":"test", "locale":"en", "root_person_id":"A"})
+body = "Straße " + "word " * 40 + "<Großheim> Søren Łódź"
+write_json_atomic(store.research_dir()+"/items.json", [
+    {"id":"q", "title":body, "public":True, "public_title":body}])
+sync_db(store.root)
+`, dir);
+  const [hit] = searchFts('grossheim', 'research', 10, dbPath);
+  assert.match(hit.snippet, /^….*&lt;<mark>Großheim<\/mark>&gt; Søren Łódź$/);
+  const [cli] = JSON.parse(python('cli.py', '--root', dir, 'search', 'grossheim'));
+  assert.match(cli.snippet, /^….*<\[Großheim\]> Søren Łódź/);
 });
 
 test('research page filter folds ł, ø and ß in both directions', () => {

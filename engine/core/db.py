@@ -19,7 +19,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.17"
+SCHEMA_VERSION = "1.3.18"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -424,17 +424,21 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
     entity_type UNINDEXED,
     entity_id UNINDEXED,
     source_file UNINDEXED,
-    title,
+    title UNINDEXED,
     body,
-    tokenize='unicode61'
+    original UNINDEXED,
+    title_terms,
+    tokenize='unicode61 remove_diacritics 2'
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS visitor_fts USING fts5(
     entity_type UNINDEXED,
     entity_id UNINDEXED,
-    title,
+    title UNINDEXED,
     body,
-    tokenize='unicode61'
+    original UNINDEXED,
+    title_terms,
+    tokenize='unicode61 remove_diacritics 2'
 );
 """
 
@@ -568,11 +572,7 @@ def _insert_log(con, rel_path, row):
             json.dumps(row.get("census") or {}, ensure_ascii=False), rel_path,
         ),
     )
-    con.execute(
-        "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
-        ("log", lid, rel_path, _fold_search(f"{row.get('date', '')} {row.get('volume_id') or ''}"),
-         _fold_search(text)),
-    )
+    _index_text(con, "log", lid, rel_path, f"{row.get('date', '')} {row.get('volume_id') or ''}", text)
 
 
 def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, kind: str) -> None:
@@ -625,10 +625,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                     (str(leg), pid, rel_path),
                 )
             var_text = " ".join(v.get("name", "") if isinstance(v, dict) else str(v) for v in variants)
-            con.execute(
-                "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
-                ("person", pid, rel_path, _fold_search(full_name), _fold_search(f"{full_name} {var_text} {notes} {fs_id or ''}")),
-            )
+            _index_text(con, "person", pid, rel_path, full_name, f"{full_name} {var_text} {notes} {fs_id or ''}")
         return
 
     if kind == "relationships":
@@ -739,11 +736,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                     rel_path,
                 ),
             )
-            con.execute(
-                "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
-                ("record", rec_id, rel_path, _fold_search(title),
-                 _fold_search(f"{rec_id} {title} {summary} {trans_t} {orig_t}")),
-            )
+            _index_text(con, "record", rec_id, rel_path, title, f"{rec_id} {title} {summary} {trans_t} {orig_t}")
         return
 
     if kind == "volumes":
@@ -927,11 +920,8 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                         "INSERT INTO research_item_persons(item_id, person_id, source_file) VALUES (?,?,?)",
                         (it["id"], pid, rel_path),
                     )
-                con.execute(
-                    "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
-                    ("research", it["id"], rel_path, _fold_search(it.get("title") or ""),
-                     _fold_search(f"{it['id']} {it.get('title', '')} {it.get('next_step') or ''}")),
-                )
+                _index_text(con, "research", it["id"], rel_path, it.get("title") or "",
+                            f"{it['id']} {it.get('title', '')} {it.get('next_step') or ''}")
         elif base == "requests.json":
             for rq in _research_rows(abs_path):
                 con.execute(
@@ -967,10 +957,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
             "INSERT OR REPLACE INTO stories(path, title, body, source_file) VALUES (?,?,?,?)",
             (rel_path, title, body, rel_path),
         )
-        con.execute(
-            "INSERT INTO search_fts(entity_type, entity_id, source_file, title, body) VALUES (?,?,?,?,?)",
-            ("story", rel_path, rel_path, _fold_search(title), _fold_search(body)),
-        )
+        _index_text(con, "story", rel_path, rel_path, title, body)
 
 
 def _best_confidence(confs: Iterable[str], ont: Ontology) -> str:
@@ -1289,6 +1276,14 @@ def _fold_search(text):
     return fold_ascii((text or "").translate(_SEARCH_LETTERS))
 
 
+def _index_text(con, kind, key, path, title, body):
+    # Keep display text out of ranking. Only ß changes length in the indexed copy.
+    body = body or ""
+    folded = body.translate(_SEARCH_LETTERS)
+    con.execute("INSERT INTO search_fts VALUES (?,?,?,?,?,?,?)",
+                (kind, key, path, title, folded, body if folded != body else None, _fold_search(title)))
+
+
 def _refresh_visitor_search(con, kinds):
     # FTS5 rank uses corpus-wide statistics. Keep working text out of the corpus entirely.
     for entity, inputs in (("person", {"persons"}), ("record", {"records", "volumes"}),
@@ -1296,7 +1291,7 @@ def _refresh_visitor_search(con, kinds):
         if kinds & inputs:
             con.execute("DELETE FROM visitor_fts WHERE entity_type = ?", (entity,))
             con.execute(
-                "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body "
+                "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
                 "FROM search_fts WHERE entity_type = ?", (entity,),
             )
     if "research" in kinds:
@@ -1308,7 +1303,9 @@ def _refresh_visitor_search(con, kinds):
             extra = json.loads(raw)
             step = extra.get("public_remaining") if isinstance(extra, dict) else None
             body = title + (" " + step if isinstance(step, str) and step.strip() else "")
-            con.execute("INSERT INTO visitor_fts VALUES ('research', ?, ?, ?)", (key, title, body.translate(_SEARCH_LETTERS)))
+            folded = body.translate(_SEARCH_LETTERS)
+            con.execute("INSERT INTO visitor_fts VALUES ('research', ?, ?, ?, ?, ?)",
+                        (key, title, folded, body if folded != body else None, _fold_search(title)))
 
 
 def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
@@ -1440,6 +1437,25 @@ def _sanitize_fts_query(folded: str) -> str:
     return " ".join(out)
 
 
+def _original_snippet(snippet, body, original):
+    # Locate FTS5's window, then carry its highlight markers over the original letters.
+    if original:
+        plain = snippet.translate({1: None, 2: None, 3: None})
+        start = body.find(plain)
+        if start >= 0:
+            pos = 0
+            letters = {}
+            for letter in original:
+                if pos >= start + len(plain):
+                    break
+                if pos >= start:
+                    letters[pos] = letter
+                pos += 2 if letter in "ßẞ" else 1
+            offsets = iter(range(start, start + len(plain)))
+            snippet = "".join(c if c in "\x01\x02\x03" else letters.get(next(offsets), "") for c in snippet)
+    return snippet.translate({1: "[", 2: "]", 3: "…"})
+
+
 def fts_search(con: sqlite3.Connection, query: str, entity_type: Optional[str] = None, limit: int = 20) -> List[Dict[str, Any]]:
     """Diacritic-insensitive fulltext search across persons, records, log, stories, and research."""
     folded = _fold_search(query).strip()
@@ -1447,12 +1463,14 @@ def fts_search(con: sqlite3.Connection, query: str, entity_type: Optional[str] =
         return []
     safe_query = _sanitize_fts_query(folded)
     sql_typed = (
-        """SELECT entity_type, entity_id, title, snippet(search_fts, 4, '[', ']', '…', 20) AS snippet
+        """SELECT entity_type, entity_id, title, original, CASE WHEN original IS NOT NULL THEN body END AS body,
+                  snippet(search_fts, 4, char(1), char(2), char(3), 20) AS snippet
            FROM search_fts WHERE search_fts MATCH ? AND entity_type = ?
            ORDER BY rank LIMIT ?"""
     )
     sql_all = (
-        """SELECT entity_type, entity_id, title, snippet(search_fts, 4, '[', ']', '…', 20) AS snippet
+        """SELECT entity_type, entity_id, title, original, CASE WHEN original IS NOT NULL THEN body END AS body,
+                  snippet(search_fts, 4, char(1), char(2), char(3), 20) AS snippet
            FROM search_fts WHERE search_fts MATCH ?
            ORDER BY rank LIMIT ?"""
     )
@@ -1468,6 +1486,8 @@ def fts_search(con: sqlite3.Connection, query: str, entity_type: Optional[str] =
         else:
             rows = con.execute(sql_all, (fallback, limit)).fetchall()
     results = [dict(r) for r in rows]
+    for hit in results:
+        hit["snippet"] = _original_snippet(hit["snippet"], hit.pop("body"), hit.pop("original"))
     person_ids = [r["entity_id"] for r in results if r.get("entity_type") == "person"]
     if person_ids:
         placeholders = ",".join("?" for _ in person_ids)
