@@ -22,7 +22,8 @@ PROTESTANT = ("L'Albenc", "Beaurepaire", "Besse", "Cornillon-en-Trièves", "Corp
 
 
 def key(text):
-    return re.sub("[^a-z0-9]", "", fold_ascii(text))
+    expanded = (text or "").lower().replace("œ", "oe").replace("æ", "ae")
+    return re.sub("[^a-z0-9]", "", fold_ascii(expanded))
 
 
 @lru_cache(maxsize=1)
@@ -54,6 +55,7 @@ def _holdings():
             name = row["form_label"].split(" (")[0]
             result.setdefault(key(name), {})[row["department"]] = row
     result[key("Beaufort-sur-Doron")] = {"73": result[key("Beaufort")]["73"]}
+    result[key("Châtillon")] = {"69": result[key("Châtillon-d'Azergues")]["69"]}
     return result
 
 
@@ -62,20 +64,23 @@ def _departments(place):
     return sorted(set(_holdings().get(name, {})) | ({"38"} if name in communes() else set()))
 
 
+def _search(form_url, label, field="Geographic"):
+    query = urlencode({"formUuid": form_url.rsplit("/", 1)[1], "0-controlledAccess" + field + "Name": label,
+                       "resultsPerPage": 80, "sort": "date_asc"})
+    return form_url.split("search/form/")[0] + "search/results?" + query
+
+
 def _local_coverage(place, dept, start, end):
     entry = _holdings().get(key(place), {}).get(dept)
     form = CENSUS_FORMS[dept]
     portal = CENSUS_PORTALS[dept]
     urls = [portal + "search/form/" + form]
     if entry:
-        query = urlencode({"formUuid": form, "0-controlledAccessGeographicName": entry["form_label"],
-                           "resultsPerPage": 80, "sort": "date_asc"})
-        urls.insert(0, portal + "search/results?" + query)
+        urls.insert(0, _search(urls[0], entry["form_label"]))
     if dept == "73":
-        # AD73 dates the French lists from 1876, except Chambéry in 1866.
-        years = [y for y in FR_CENSUS_YEARS if y >= 1876] + [1954, 1962, 1968, 1975]
-        if key(place) == "chambery":
-            years.insert(0, 1866)
+        # Individual returns can predate the guide's general start in 1876.
+        early = entry["online"].split() if entry else []
+        years = [y for y in FR_CENSUS_YEARS if y >= 1876 or str(y) in early] + [1954, 1962, 1968, 1975]
         urls.append(SAVOIE_CENSUS)
     else:
         years = FR_CENSUS_YEARS + [1954, 1958, 1962]
@@ -103,8 +108,19 @@ def _department_for(place, dept):
     return dept or (departments[0] if departments else None), departments
 
 
+# AD69 directs pre-transfer census searches to AD38. Other forms have their own labels.
+DECINES = "DECINES-CHARPIEU"
+TRANSFER = "AD69 directs census searches for communes transferred in 1967 to Isère (AD38)."
+CENSUS69 = RHONE + "search/form/" + CENSUS_FORMS["69"]
+
+
 def coverage(place, dept=None, start=None, end=None):
     dept, _ = _department_for(place, dept)
+    if dept == "69" and key(place) == key(DECINES):
+        result = coverage(place, "38", start, end)
+        result["note"] = TRANSFER + " " + result["note"]
+        result["sources"].append(CENSUS69)
+        return result
     if dept in CENSUS_FORMS:
         return _local_coverage(place, dept, start, end)
     entry = communes().get(key(place)) if dept == "38" else None
@@ -150,12 +166,18 @@ def _department(kind, dept, name, url, years, images, indexed="unknown", **detai
 
 
 REGIONAL = [
-    _department("census", "69", "6 M nominative lists by commune", RHONE + "search/form/" + CENSUS_FORMS["69"],
+    _department("vital", "69", "Décines-Charpieu civil register search", VITAL69, (1792, 1982), "unknown",
+                places=(DECINES,), search_url=_search(VITAL69, DECINES), checked="2026-12-16"),
+    _department("property", "69", "Décines-Charpieu cadastre search", CAD69, (1808, None), "unknown",
+                places=(DECINES,), search_url=_search(CAD69, DECINES, "Corporate"), checked="2026-12-16"),
+    _department("census", "73", "Bourget-en-Huile nominative list", SAVOIE + "ark:/77293/d58q3hktm72s",
+                (1872, 1872), "yes", places=("Bourget-en-Huile",), reference="6M 654", checked="2026-12-16"),
+    _department("census", "69", "6 M nominative lists by commune", CENSUS69,
                 (1836, 1936), "yes", "partial"),
     _department("census", "69", "Lists after 1936, check access by commune", RHONE_LISTS, (1946, 1962), "unknown"),
     dict(source("census", "SOCFACE Rhône name index, search scans separately", "national", "69",
                 "https://francearchives.gouv.fr/basedenoms_recensement", (1836, 1936), images="no", indexed="yes"),
-         evidence=RHONE + "search/form/" + CENSUS_FORMS["69"]),
+         evidence=CENSUS69),
     _department("census", "73", "French lists from 1876, gaps by commune", SAVOIE_CENSUS, (1876, 1946), "yes",
                 "partial", search_url=SAVOIE + "search/form/" + CENSUS_FORMS["73"]),
     source("census", "AD73 Chambéry North and South", "departmental", "73", SAVOIE_CENSUS,
@@ -242,13 +264,19 @@ SOURCES = [
 
 
 def sources(place=None, dept=None, start=None, end=None, **filters):
+    requested_dept = dept
     dept, departments = _department_for(place, dept)
     local = _holdings().get(key(place), {}).get(dept) if place else None
     office = local["office_1790_1969"] if local else "-"
     for row in SOURCES:
         if any(value and row[field] != value for field, value in filters.items()):
             continue
-        if dept and row["dept"] and dept != row["dept"]:
+        # A named collection supplies its own jurisdiction, independent of census membership.
+        jurisdiction = requested_dept if row["places"] else dept
+        if dept == "69" and key(place) == key(DECINES) and row["kind"] == "census":
+            jurisdiction = "38"
+            row = dict(row, evidence=CENSUS69, note=TRANSFER)
+        if jurisdiction and row["dept"] and jurisdiction != row["dept"]:
             continue
         if (start or 0) > (row["end"] or 9999) or (end or 9999) < (row["start"] or 0):
             continue
@@ -256,8 +284,10 @@ def sources(place=None, dept=None, start=None, end=None, **filters):
             if row["places"]:
                 if key(place) not in map(key, row["places"]):
                     continue
-            elif not dept or (departments and dept not in departments):
+            elif not jurisdiction or (departments and jurisdiction not in departments):
                 continue
+            if local and local["form_label"] == "CHATILLON-D'AZERGUES" and row["url"] in (VITAL69, CENSUS69):
+                row = dict(row, search_url=_search(row["url"], local["form_label"]), places=(local["form_label"],))
             if key(place) == "lyon" and row["url"] == VITAL69:
                 continue
             if row["dept"] == "69" and row["kind"] == "succession":

@@ -441,3 +441,47 @@ def test_office_period_warning(tmp_path, capsys):
         assert any("1969" in warning for warning in result["gaps"])
         assert "Saint-Laurent-de-Chamousset" in result["terms"]
     assert "Saint-Laurent-de-Chamousset" not in guide("--from", "1970")["terms"]
+
+
+def test_savoie_local_returns(tmp_path, capsys):
+    def lookup(place, *args):
+        return cli(tmp_path, capsys, "coverage", place, *args)
+
+    years = [1876, 1881, 1886, 1891, 1896, 1901, 1906, 1911, 1921, 1926, 1931, 1936, 1946]
+    petit = lookup("Petit-Coeur")
+    assert petit == lookup("PETIT-CŒUR")
+    assert petit["place"] == "Petit-Cœur" and petit["online"] == years
+    assert petit["unknown"] == [1954, 1962]
+    assert lookup("Petit-Cur")["dept"] is None
+    assert cli(tmp_path, capsys, "sources", "--place", "Petit-Coeur", "--kind", "vital")
+    assert lookup("Bourget-en-Huile")["online"] == [1872, *years]
+    assert lookup("Bourget-en-Huile", "--to", "1872")["online"] == [1872]
+    row, = cli(tmp_path, capsys, "sources", "--place", "Bourget-en-Huile", "--kind", "census", "--to", "1872")
+    assert row["reference"] == "6M 654" and row["url"].endswith("/d58q3hktm72s")
+
+
+def test_chatillon_form_labels(tmp_path, capsys):
+    result = cli(tmp_path, capsys, "coverage", "Châtillon", "--dept", "69")
+    assert result["place"] == "CHATILLON-D'AZERGUES"
+    for kind in ("census", "vital"):
+        rows = cli(tmp_path, capsys, "sources", "--place", "Châtillon", "--dept", "69", "--kind", kind)
+        assert any("CHATILLON-D%27AZERGUES" in r.get("search_url", "") for r in rows)
+
+
+def test_decines_collection_jurisdiction(tmp_path, capsys):
+    def lookup(kind, *args):
+        return cli(tmp_path, capsys, "sources", "--place", "Décines-Charpieu", "--dept", "69",
+                   "--kind", kind, *args)
+
+    for kind, field in (("vital", "Geographic"), ("property", "Corporate")):
+        rows = lookup(kind)
+        assert rows and all(r["dept"] == "69" and r["images"] == "unknown" for r in rows)
+        assert f"0-controlledAccess{field}Name=DECINES-CHARPIEU" in rows[0]["search_url"]
+        assert not lookup(kind, "--images", "yes")
+    assert not lookup("succession")
+    result = cli(tmp_path, capsys, "coverage", "Décines-Charpieu", "--dept", "69")
+    assert result["online"] == [1896, 1901, 1906] and "Isère" in result["note"]
+    assert {r["dept"] for r in lookup("census")} == {"38"}
+    unfiltered = cli(tmp_path, capsys, "sources", "--place", "Décines-Charpieu")
+    assert {r["dept"] for r in unfiltered if r["kind"] == "vital"} == {"38", "69"}
+    assert any(r["kind"] == "succession" and r["dept"] == "38" for r in unfiltered)
