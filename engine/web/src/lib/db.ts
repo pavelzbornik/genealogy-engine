@@ -910,13 +910,25 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       })
       : [];
 
-    // Migration copies a linked card to the relative's side_text. Check its anchor too,
-    // even when the research item itself is linked only to the original profile.
+    // Migration copies a card to each relative's side_text without its linked IDs.
+    // Recover them from the anchor. Any one of those relatives can own the question.
     type RawSide = { name: string; text: string; st?: string; records?: string[]; kind?: string; linked?: string[]; anchor_id?: string };
     const pExtra = parseJson<Record<string, any>>(pRow.extra_json, {});
+    const notes: RawSide[] = Array.isArray(pExtra.side_notes) ? pExtra.side_notes : [];
     const copies: RawSide[] = Array.isArray(pExtra.side_text) ? pExtra.side_text : [];
-    const owners = new Set([pid]);
-    for (const card of copies) if (card.anchor_id) owners.add(card.anchor_id);
+    const anchors = [...new Set(copies.flatMap((s) => s.anchor_id ? [s.anchor_id] : []))];
+    if (anchors.length) {
+      const rows = db.prepare(`SELECT id, extra_json FROM persons WHERE id IN (${anchors.map(() => '?')})`)
+        .all(...anchors) as Array<{ id: string; extra_json: string }>;
+      for (const row of rows) {
+        const originals = parseJson<{ side_notes?: RawSide[] }>(row.extra_json, {})?.side_notes;
+        if (!Array.isArray(originals)) continue;
+        for (const copy of copies.filter((s) => s.anchor_id === row.id)) {
+          copy.linked = originals.filter((s) => String(s.name).trim() === String(copy.name).trim()).flatMap((s) => s.linked ?? []);
+        }
+      }
+    }
+    const owners = new Set([pid, ...anchors, ...[...notes, ...copies].flatMap((s) => s.linked ?? [])]);
     const resRows = db.prepare(`
       SELECT rip.person_id, ri.id, ri.public_title, ri.status, ri.reason, ri.next_step, ri.public_flag, ri.extra_json
       FROM research_item_persons rip
@@ -925,7 +937,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       ORDER BY CASE WHEN ri.status = 'uzavreno' THEN 1 ELSE 0 END, ri.id
     `).all(...owners) as Array<Record<string, any>>;
     const hiddenCards = new Map<string, Set<string>>();
-    const visibleRows = [];
+    const visibleRows: Array<{ row: Record<string, any>; names: string[] }> = [];
     for (const row of resRows) {
       const extra = parseJson<{ side_cards?: string[] }>(row.extra_json, {});
       const names = Array.isArray(extra?.side_cards) ? extra.side_cards : [];
@@ -948,10 +960,10 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
 
     // SIDE cards (legacy "Příbuzní mimo přímou linii"). The migration links each card to persons in the
     // graph (engine/core/side_links.py); a linked card is shown once, next to that person, never twice.
-    const notes: RawSide[] = Array.isArray(pExtra.side_notes) ? pExtra.side_notes : [];
+    // Claims have names only. A hidden claim wins if two cards share a name on the same person.
     const visibleCard = (s: RawSide) => {
       const name = String(s.name).trim();
-      return !hiddenCards.get(pid)?.has(name) && !(s.anchor_id && hiddenCards.get(s.anchor_id)?.has(name));
+      return ![pid, s.anchor_id, ...(s.linked ?? [])].some((id) => id && hiddenCards.get(id)?.has(name));
     };
     const rawSideNotes = notes.filter(visibleCard);
     const rawSideText = copies.filter(visibleCard);

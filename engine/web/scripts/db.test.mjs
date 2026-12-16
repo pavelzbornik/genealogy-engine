@@ -235,14 +235,18 @@ test('profiles hide unpublished research and its side cards, including copies on
     extra.run(JSON.stringify({
       side_text: [{ ...cards[1], anchor_id: 'A' }, { name: 'School', text: 'Independent', anchor_id: 'A' }],
     }), 'B');
+    extra.run(JSON.stringify({ side_text: [{ name: 'Group', text: 'hidden group', anchor_id: 'A' }] }), 'C');
     const item = db.prepare(`INSERT INTO research_items
       (id, title, public_flag, public_title, extra_json, source_file) VALUES (?, 'Working', ?, ?, ?, 'x')`);
     const link = db.prepare("INSERT INTO research_item_persons VALUES (?, ?, 'x')");
+    // Only Ivy owns the question. The original on Mara and the copy on Jo must also disappear.
+    item.run('hidden-family', 0, null, JSON.stringify({ side_cards: ['Group'] }));
+    link.run('hidden-family', 'B');
     for (const [id, flag, title] of [
       ['visible', 1, 'Where was the bakery?'], ['hidden-private', 0, 'Published title'],
       ['hidden-missing', 1, null], ['hidden-empty', 1, ''], ['hidden-blank', 1, ' \t\n\u00a0'],
     ]) {
-      const names = id === 'hidden-private' ? cards.map((c) => c.name.trim()) : ['Question'];
+      const names = id === 'hidden-private' ? ['Question', 'Child', 'Cousin'] : ['Question'];
       item.run(id, flag, title, JSON.stringify({ side_cards: names }));
       link.run(id, 'A');
       if (id !== 'hidden-private') link.run(id, 'B');
@@ -259,6 +263,7 @@ test('profiles hide unpublished research and its side cards, including copies on
     assert.equal((key === 'ivy' ? profile.sideText : profile.openQuestions)[0].text, 'Independent');
   }
   const empty = getPersonProfile('jo', dbPath);
+  assert.doesNotMatch(JSON.stringify(empty), /hidden/);
   assert.deepEqual(empty.researchItems, []);
   assert.deepEqual(empty.openQuestions, []);
 });
