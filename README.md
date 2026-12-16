@@ -77,6 +77,10 @@ python -I -X utf8 -m engine --root ./my-family-tree person fs-id --batch fs_ids.
 python -I -X utf8 -m engine --root ./my-family-tree downloads list --json
 python -I -X utf8 -m engine --root ./my-family-tree downloads ingest work/scans --count 3 --prefix scan
 
+# Search a local copy of Kotík's 1897 surname dictionary
+python -I -X utf8 -m engine surname index-kotik /path/to/ocr
+python -I -X utf8 -m engine surname lookup Rybníček
+
 # Surname section of the lineage pages: names to look up, cited origin text, official counts
 python -I -X utf8 -m engine --root ./my-family-tree surname show
 python -I -X utf8 -m engine --root ./my-family-tree surname origin fontanel --text "A diminutive of *fontaine* …" --source "A. Dauzat, *Dictionnaire étymologique des noms de famille* (1951)"
@@ -157,6 +161,22 @@ All relationship writes support `--dry-run`. Check the IDs and files before appl
 Use `relationship retarget <rel_id> --from <person_id> --reason "..."` to change the parent, or `--to` to change the child. For couples these select the first and second partner. The ID, kind and role stay. Adding `--evidence <record_id> --confidence doc` replaces **all** citations and saves the previous ones in the log. Otherwise the command warns that the old evidence stays. `relationship remove <rel_id> --reason "..."` refuses referenced links and logs the deleted relationship for manual recovery. Both people stay. Graph edits run the reasoner and reopen accepted conflicts when their readings change.
 
 Mark a parent the records never name, such as the father of an illegitimate child who was never legitimized, or both parents of a foundling, with `person unnamed-parent <person_id> father|mother --record <record_id> [--note "..."] [--public]`. The record is the one that leaves the parent out, normally the baptism. Running the command again replaces the mark, and `--clear` removes it. It refuses while an accepted relationship already gives that parent. The fan chart then hatches the parent's slot and the whole wedge behind it, so the line reads as ended rather than unresearched. It does so only for a child born at least 100 years ago, or when `--public` records the family's consent. When a later record links a parent anyway, the chart shows that parent and `audit --section graph` reports `unnamed_parent_conflict` until the mark is cleared. `record remove` refuses while a mark cites the record, and `--cascade` clears the mark.
+
+**Czech surname lookup.** Build once from local OCR of Antonín Kotík, *Naše příjmení* (Prague, 1897).
+In one directory, save the DjVu XML file `naepijmenstudie00kotgoog_djvu.xml` as `book.xml` and the
+Czech National Library's Kramerius `TEXT_OCR` pages from volume `uuid:21318cf0-28b5-11dd-93aa-000d606f5dc6`
+as UTF-8 files named by printed page (`48.txt`, etc.). The XML repeats early pages and skips 48 through 89.
+Those 42 text files are required. Include the rest of pages 1 through 290 to match both transcriptions.
+The importer checks the XML digest because the scan numbering applies only to this copy.
+
+`surname index-kotik DIRECTORY` rebuilds `~/.local/share/genealogy-engine/kotik-1897/book.sqlite`.
+The data directory follows `XDG_DATA_HOME` or `LOCALAPPDATA` when set. Both commands accept `--book PATH` for a separate database. Delete the generated file to remove the index.
+No family records change. `surname lookup NAME` works offline and ignores case and diacritics.
+Results retain each spelling, printed page, chapter, original index line and any matching excerpt.
+A `gloss_candidate` is a possible explanation copied from OCR. A `passage` locates the name in context.
+An `index_only` entry has a page reference without a confirmed passage. When no indexed passage matches,
+`text_only` lists capitalized words in the book that could be the name. An empty list means no match. The build count `unparsed_index_lines` includes headers and other nonempty lines without a usable reference.
+Review the wording before writing a family origin. The book can give several explanations for one spelling.
 
 Set, change or clear one participant's stated age with `person set-age <event_id> <person_id> "23"` (`--clear` removes it, `--role` picks one participation when the person takes part twice). Events written before ages were extracted get them from `backfill-ages [--apply] [--kind marriage|death|burial]`, a dry run by default. It reads `transcription.orig` of the one `doc` record an accepted marriage, death or burial cites, and fills the `principal` of a death or burial when the act states exactly one age, or the `groom` and `bride` of a marriage when it states exactly two, in that order. Before each age, the last given name of the act's participants must be that person's, with their surname in the text and no kinship word (`fils`, `syn`, `Witwe` ...) between the name and the age, so a parent's or witness's age is never placed on them. On a marriage, a groom named after a son word (`fils`, `syn`, `Sohn`, `filium` ...), a bride named after a daughter word (`fille`, `dcera`, `Tochter`, `filiam` ...), or both named after either, is skipped as `named_as_parent`: the act is then their child's marriage, cited as evidence for theirs, and the ages are the child's and the child's spouse's. A bride whose groom shares his father's name and states his parents after his age is skipped too. A death register's labelled age column (`[Věk] 85`, or `stáří 80 let` right after a `|` column break) needs no name. It writes the years as digits, never overwrites an age, and skips a record that another such event also cites. The output lists what it filled, each with the phrase it read, and, under `skipped`, the cases an agent should place by hand after reading the act (`ages_ambiguous`, `name_not_before_age`, `named_as_parent`, `infant_age`, `shared_record`, `several_doc_records`, `participants_unclear`); `counts` holds every reason, including `has_age`, `no_age`, `no_transcription` and `no_doc_record`.
 

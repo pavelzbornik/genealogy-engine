@@ -53,6 +53,7 @@ OTHER = {
         'audit',
         'search',
         'web-check',
+        'surname lookup',
         'extraction eval',
         'record coverage',
         'log coverage',
@@ -72,6 +73,7 @@ OTHER = {
     ),
     "Workspace setup, bulk conversion and maintenance use their own file or Git workflows": (
         'sync',
+        'surname index-kotik',
         'check',
         'batch',
         'consistency import',
