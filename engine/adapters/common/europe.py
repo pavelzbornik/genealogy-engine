@@ -164,7 +164,7 @@ def lookup(country, place, start, end, kind=None, district=None):
             continue
         rows.append(dict(row, years=[y for y in row["years"] if (start or 1) <= y <= (end or 9999)]))
     gaps = []
-    if not rows or (city and not mandamento and not any(r["place"] == city for r in rows)):
+    if not rows or (city and not (mandamento and kind == "military") and not any(r["place"] == city for r in rows)):
         gaps.append("Local holdings unknown. Verify the historical jurisdiction.")
     broad = bool(city and key(city) in ("austria", "osterreich", "rakousko", "austriahungary",
                                     "bohemia", "cechy", "bohmen", "moravia", "morava",
@@ -176,6 +176,9 @@ def lookup(country, place, start, end, kind=None, district=None):
                 gaps=gaps, historical_names=historical, needs_place=broad, unlisted_years="unknown")
     if mandamento:
         info = result["conscription"] = aosta.report(mandamento, start, end)
+        first, last = info["decision_span"]
+        if (start and start < first) or (end and end > last) or (start and start > last) or (end and end < first):
+            gaps.append(f"The inventory lists board decisions only within {first}–{last}.")
         if info["unlisted_decisions"]:
             gaps.append("Board decisions unlisted for " + ", ".join(map(str, info["unlisted_decisions"])))
         if (start and start < aosta.FIRST) or (end and end > aosta.LAST) or (start and start > aosta.LAST):

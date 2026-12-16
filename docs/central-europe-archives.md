@@ -36,7 +36,7 @@ genealogy-engine it coverage Introd --kind military --from 1875 --to 1875
 
 These lookups work without a tree. Use the birth year as the class. For Introd in 1843, [AS Torino’s inventory](https://archiviodistatotorino.beniculturali.it/inventari/?id=509020) gives Mandamento I di Aosta on page 1, alphabetical and extraction lists 99 and 100 on page 5, and board decisions 227 on page 9. Cite the *numero di corda* and confirm the full shelfmark with the archive. Several units can cover the same class. The inventory gives no names or personal outcomes.
 
-The units cover 1792–1904. Decision volumes are unlisted for 1806, 1840 and 1880–1882. Their survival is unknown. The conscription office moved to Ivrea for the 1905 class and Torino for 1918. The separate Ivrea service index covers 1846–1926. Running `it military` without `--class` reads the tree and returns relevant units per person alongside any applicable index command.
+The units cover 1792–1904. Page 1 limits board decisions to 1799–1890. Later cards give no assurance that decisions survive. Within that span, decision volumes are unlisted for 1806, 1840 and 1880–1882. Their survival is unknown. The conscription office moved to Ivrea for the 1905 class and Torino for 1918. The separate Ivrea service index covers 1846–1926. Running `it military` without `--class` reads the tree and returns relevant units per person alongside any applicable index command. The queue uses the nearest listed commune. An enclosing Aosta may be the province, so only a direct Aosta label qualifies for that town. The top-level `district` echoes the filter. Read each candidate’s `conscription.mandamento` for the district in the inventory.
 
 ## Follow other leads
 

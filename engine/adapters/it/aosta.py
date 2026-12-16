@@ -22,7 +22,24 @@ DISTRICTS = {
                      "Champ-de-Praz; Issogne; Montjovet; Verrès",
 }
 TOWNS = {key(town): district for district, towns in DISTRICTS.items() for town in towns.split("; ")}
-TOWNS["gignod"] = "IV di Gignod"
+# Modern search labels point to the inventory spelling.
+ALIASES = {key(name): key(old) for name, old in (
+    ("Gignod", "Gignaud"), ("Donnas", "Donnaz"), ("Valtournenche", "Val Tournanche"),
+    ("Valsavarenche", "Valsavaranche"), ("Valgrisenche", "Val Grisanche"),
+    ("La Thuile", "La Thuille"), ("Pontboset", "Pont-Bozet"), ("Roisan", "Roysand"),
+    ("Doues", "Douves"), ("Saint-Rhémy-en-Bosses", "Saint-Rémy"),
+    ("La Magdeleine", "Antey-la-Magdelaine"), ("Aymavilles", "Aimaville"),
+)}
+TOWNS.update({name: TOWNS[old] for name, old in ALIASES.items()})
+
+
+def nearest_district(levels):
+    """An enclosing Aosta could be the province. Only use it as a direct locality."""
+    for depth, labels in enumerate(levels):
+        matches = {TOWNS[n] for n in labels if n in TOWNS and not (depth and n == "aosta")}
+        if matches:
+            return next(iter(matches)) if len(matches) == 1 else None
+    return None
 
 DECISIONS = "Decisioni del Consiglio di leva"
 CARDS = "Schede rivedibili, riformati, esonerati e renitenti"
@@ -74,6 +91,6 @@ def report(mandamento, start, end):
     units = [u for u in UNITS if u["start"] <= hi and u["end"] >= lo]
     missing = [y for y in (1806, 1840, 1880, 1881, 1882) if lo <= y <= hi]
     return dict(reference=TITLE, url=URL, mandamento=mandamento, jurisdiction_page=1,
-                offices=offices, units=units, unlisted_decisions=missing,
+                offices=offices, units=units, decision_span=[1799, 1890], unlisted_decisions=missing,
                 note="Inventory only. Confirm the full shelfmark with AS Torino using the numero di corda. "
                      "Unlisted holdings are unknown. No personal outcome or service is established.")

@@ -338,3 +338,33 @@ def test_aosta_overlaps_and_limits(cli, people):
     people.execute("UPDATE events SET year=1840, precision='before' WHERE id='ai'")
     people.commit()
     assert cli("it", "military", "--to", "1845")["uncertain"][0]["person"] == "a"
+
+
+def test_aosta_parent_is_not_a_commune(cli, people):
+    people.executemany("INSERT INTO places(id,name,country,parent_place_id,source_file) VALUES (?,?,'IT',?,'test')",
+                       [("province", "Aosta", None), ("town", "Morgex", "province")])
+    people.execute("UPDATE places SET name='Vallombre', parent_place_id='town' WHERE id='i'")
+    people.execute("UPDATE events SET year=1843 WHERE id='ai'")
+    people.commit()
+    assert cli("it", "military")["people"][0]["conscription"]["mandamento"] == "V di Morgex"
+    people.execute("UPDATE places SET name='Donnas', parent_place_id='province' WHERE id='i'")
+    people.commit()
+    assert cli("it", "military")["people"][0]["conscription"]["mandamento"] == "III di Donnaz"
+    people.execute("UPDATE places SET name='Vallombre' WHERE id='i'")
+    people.commit()
+    assert not cli("it", "military")["people"]
+
+
+def test_aosta_modern_labels_and_series_limits(cli):
+    for town, old in [("Donnas", "Donnaz"), ("Valtournenche", "Val Tournanche"),
+                      ("Valsavarenche", "Valsavaranche"), ("Valgrisenche", "Val Grisanche"),
+                      ("La Thuile", "La Thuille"), ("Pontboset", "Pont-Bozet"), ("Roisan", "Roysand"),
+                      ("Doues", "Douves"), ("Saint-Rhémy-en-Bosses", "Saint-Rémy"),
+                      ("La Magdeleine", "Antey-la-Magdelaine")]:
+        def district(name):
+            return cli("it", "military", "--place", name, "--class", "1843")["conscription"]["mandamento"]
+        assert district(town) == district(old)
+    assert "Local holdings unknown" in cli("it", "sources", "--place", "Morgex")["gaps"][0]
+    late = cli("it", "military", "--place", "Morgex", "--class", "1891")
+    assert late["conscription"]["decision_span"] == [1799, 1890]
+    assert any("1799" in gap for gap in late["gaps"])

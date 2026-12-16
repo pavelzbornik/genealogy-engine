@@ -16,12 +16,12 @@ def place_names(db):
         places[row["id"]] = (row["parent_place_id"], {key(canonical(n)) for n in names if n})
     result = {}
     for place_id in places:
-        current, seen, names = place_id, set(), set()
+        current, seen, levels = place_id, set(), []
         while current in places and current not in seen:
             seen.add(current)
             current, labels = places[current]
-            names.update(labels)
-        result[place_id] = names
+            levels.append(labels)
+        result[place_id] = levels
     return result
 
 
@@ -44,7 +44,8 @@ def events(db, place, country, start, end, kinds, district=None):
     """):
         if row["kind"] not in kinds or (row["country"] and row["country"].lower() != country):
             continue
-        names = locations[row["place_id"]]
+        levels = locations[row["place_id"]]
+        names = set().union(*levels)
         if place and key(canonical(place)) not in names:
             continue
         year = row["year"]
@@ -58,7 +59,7 @@ def events(db, place, country, start, end, kinds, district=None):
         if district and key(district) not in {key(item["region"]), key(extra.get("district")),
                                               key(extra.get("okres")), key(item["place_id"]), *names}:
             continue
-        yield item, names
+        yield item, levels
 
 
 def searches(db, city):
@@ -134,15 +135,12 @@ def military(args, db):
     result.update(people=[], uncertain=[],
                   note="Birth class only. Verify estimates and check the original records before inferring service.")
     seen = set()
-    for row, names in events(db, args.place, "it", args.start, args.end, {"birth"}, args.district):
+    for row, levels in events(db, args.place, "it", args.start, args.end, {"birth"}, args.district):
         if row["sex"] == "F":
             continue
         year = row["year"]
-        districts = {aosta.TOWNS[n] for n in names if n in aosta.TOWNS}
-        mandamento = aosta.TOWNS.get(key(canonical(row["place"])))
-        if not mandamento and len(districts) == 1:
-            mandamento = next(iter(districts))
-        if not mandamento and "ivrea" not in names and key(row["region"]) not in (
+        mandamento = aosta.nearest_district(levels)
+        if not mandamento and not any("ivrea" in labels for labels in levels) and key(row["region"]) not in (
                 "valledaosta", "valledaoste", "valleedaoste", "valledaostavalleedaoste"):
             warning = "Skipped births in places with unverified military district coverage."
             if warning not in result["gaps"]:
