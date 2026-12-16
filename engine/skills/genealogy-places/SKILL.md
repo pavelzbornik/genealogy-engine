@@ -12,9 +12,9 @@ description: "Use for historical maps, house or street geolocation, census and v
 
 ## Telephone and address directories
 
-- Search by name and known locality. A hit identifies a listing, and a miss tells you only what that search returned. Check another record for a matching address, occupation, or other identifying detail before linking the listing to a profile. Log unresolved matches as leads.
+- Search by name and known locality. A hit identifies a listing, and a miss tells you only what that search returned. Check another record for a matching address, occupation, or other identifying detail before linking the listing to a profile. For an unresolved match, use `log add --outcome limited` and note what still needs corroboration.
 - For a verified match in a dated edition, cite the directory title, publisher or archive, locality, edition year, page and stable URL. Use `record apply` to cite the entry on a `residence` event when the listed address is corroborated as a residence for that period. Use the edition year or year range unless the entry gives a more precise date. An undated web listing, a shared surname, or a shared number does not establish a life date or a family relationship.
-- Keep telephone numbers, living people's current street addresses, and links or scans that expose those details out of published tree data. Record a catalog-only or blocked attempt as `limited` and note which locality and editions it covered.
+- Keep telephone numbers, living people's current street addresses, and links or scans that expose those details out of published tree data. Use `log add --outcome limited` when you reached only the catalog or access was blocked. Include a `coverage` item with the repository, locality, editions sought, access method, and the furthest stage you checked (`catalog`, `index`, or `register`). Use `access: "blocked"` if the site refused access.
 
 ## Registry
 
