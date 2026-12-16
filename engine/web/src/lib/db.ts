@@ -374,8 +374,14 @@ export function getStats(dbPath?: string) {
   }, dbPath);
 }
 
-export function isPublicResearch(row: Record<string, unknown>): boolean {
-  return row.public_flag === 1 && typeof row.public_title === 'string' && row.public_title.trim() !== '';
+export function publicResearchFields(row: Record<string, unknown>, extra: Record<string, unknown>) {
+  if (row.public_flag !== 1 || typeof row.public_title !== 'string' || !row.public_title.trim()) return null;
+  const remaining = extra.public_remaining;
+  return {
+    title: row.public_title,
+    status: String(row.status || 'k_provereni'),
+    next_step: typeof remaining === 'string' && remaining.trim() ? remaining : null,
+  };
 }
 
 export function getPersonProfile(slugOrId: string, dbPath?: string) {
@@ -930,24 +936,24 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     }
     const owners = new Set([pid, ...anchors, ...[...notes, ...copies].flatMap((s) => s.linked ?? [])]);
     const resRows = db.prepare(`
-      SELECT rip.person_id, ri.id, ri.public_title, ri.status, ri.reason, ri.next_step, ri.public_flag, ri.extra_json
+      SELECT rip.person_id, ri.public_title, ri.status, ri.public_flag, ri.extra_json
       FROM research_item_persons rip
       JOIN research_items ri ON ri.id = rip.item_id
       WHERE rip.person_id IN (${[...owners].map(() => '?').join(',')})
       ORDER BY CASE WHEN ri.status = 'uzavreno' THEN 1 ELSE 0 END, ri.id
     `).all(...owners) as Array<Record<string, any>>;
-    const hiddenCards = new Map<string, Set<string>>();
-    const visibleRows: Array<{ row: Record<string, any>; names: string[] }> = [];
+    // Publication approves the question's wording, never the original card or its copies.
+    const claimedCards = new Map<string, Set<string>>();
+    const researchItems = [];
     for (const row of resRows) {
-      const extra = parseJson<{ side_cards?: string[] }>(row.extra_json, {});
-      const names = Array.isArray(extra?.side_cards) ? extra.side_cards : [];
-      if (isPublicResearch(row)) {
-        if (row.person_id === pid) visibleRows.push({ row, names });
-      } else {
-        const hidden = hiddenCards.get(row.person_id) ?? new Set<string>();
-        for (const name of names) hidden.add(String(name).trim());
-        hiddenCards.set(row.person_id, hidden);
+      const extra = parseJson<Record<string, unknown>>(row.extra_json, {}) ?? {};
+      if (Array.isArray(extra.side_cards)) {
+        const claimed = claimedCards.get(row.person_id) ?? new Set<string>();
+        for (const name of extra.side_cards) claimed.add(String(name).trim());
+        claimedCards.set(row.person_id, claimed);
       }
+      const fields = publicResearchFields(row, extra);
+      if (row.person_id === pid && fields) researchItems.push(fields);
     }
 
     // Reasoner findings touching this person
@@ -960,10 +966,9 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
 
     // SIDE cards (legacy "Příbuzní mimo přímou linii"). The migration links each card to persons in the
     // graph (engine/core/side_links.py); a linked card is shown once, next to that person, never twice.
-    // Claims have names only. A hidden claim wins if two cards share a name on the same person.
     const visibleCard = (s: RawSide) => {
       const name = String(s.name).trim();
-      return ![pid, s.anchor_id, ...(s.linked ?? [])].some((id) => id && hiddenCards.get(id)?.has(name));
+      return ![pid, s.anchor_id, ...(s.linked ?? [])].some((id) => id && claimedCards.get(id)?.has(name));
     };
     const rawSideNotes = notes.filter(visibleCard);
     const rawSideText = copies.filter(visibleCard);
@@ -1027,21 +1032,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         sideNotes.push({ ...toNote(s), linked: linked.length === 1 ? sideRefs.get(linked[0])! : null });
       }
     }
-    // A research item made from a card (puvod "osoby.py SIDE: <name>") carries that card's text.
-    const openByName = new Map(openNotes.map((n) => [n.name, n]));
-    const researchItems = visibleRows.map(({ row: r, names }) => {
-      const cards = names.map((n) => openByName.get(n)).filter((n): n is SideNote => Boolean(n));
-      for (const c of cards) openByName.delete(c.name);
-      return {
-        id: String(r.id),
-        title: r.public_title,
-        status: String(r.status),
-        reason: r.reason ? String(r.reason) : null,
-        next_step: r.next_step ? String(r.next_step) : null,
-        side: cards,
-      };
-    });
-    const openQuestions = Array.from(openByName.values());
+    const openQuestions = Array.from(new Map(openNotes.map((n) => [n.name, n])).values());
     const withSide = (ps: PersonSummary[]) => ps.map((ps1) => ({ ...ps1, side: sideByRelative.get(ps1.id) ?? [] }));
     const sideText = rawSideText
       .filter((s) => s.anchor_id && sideRefs.has(s.anchor_id))
