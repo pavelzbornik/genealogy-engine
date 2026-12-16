@@ -377,13 +377,9 @@ def write_event(root, fields, target=None, db_path=None, *, dry_run=False):
     return row
 
 
-def status(root, today=None):
-    items_path, events_path, requests_path, _ = _paths(root)
-    today = today or datetime.date.today().isoformat()
-    _date(today)
-    items = _registry(items_path)
-    requests = _registry(requests_path)
-    rows = read_jsonl(events_path)
+def replay_events(items, requests, rows):
+    """Return CLI state and the items whose registry defaults the log supersedes."""
+    affected = set()
     events = sorted(latest_events(rows), key=lambda e: (e.get("date") or "", e.get("recorded_at") or "", e["id"]))
     result = {key: dict(item, events=[], sources={
         source["id"]: {"status": "k_provereni", "next_step": source.get("next_step")}
@@ -392,6 +388,7 @@ def status(root, today=None):
     for event in latest_events(rows, include_cancelled=True):
         for item_id in event.get("item_ids") or []:
             if item_id in result:
+                affected.add(item_id)
                 result[item_id]["status"] = "k_provereni"
                 result[item_id]["reason"] = None
     request_view = {key: dict(value) for key, value in requests.items()}
@@ -436,6 +433,17 @@ def status(root, today=None):
                     source_steps[(item_id, source_id)] = event.get("next_step")
                     if source:
                         source["next_step"] = event.get("next_step")
+    return result, request_view, sent, affected
+
+
+def status(root, today=None):
+    today = today or datetime.date.today().isoformat()
+    _date(today)
+    items_path, events_path, requests_path, _ = _paths(root)
+    items = _registry(items_path)
+    requests = _registry(requests_path)
+    rows = read_jsonl(events_path)
+    result, request_view, sent, _ = replay_events(items, requests, rows)
     cutoff = datetime.date.fromisoformat(today) - datetime.timedelta(days=30)
     overdue = sorted(key for key, date in sent.items() if date and datetime.date.fromisoformat(date) < cutoff)
     plan, warnings = _request_plan(request_view)

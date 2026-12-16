@@ -350,3 +350,74 @@ def test_migrated_private_notes_do_not_block_other_writes(workspace):
     run(workspace, "source", "set", "X", '{"name":"Town Hall"}')
     error = run(workspace, "source", "set", "X", '{"contacts":["Index"]}', ok=False)
     assert "old" in error and "title" in error and "Index" not in error
+
+
+def test_sync_replays_research_after_edits_and_deletions(workspace, tmp_path):
+    directory = tmp_path / "data" / "research"
+    items = directory / "items.json"
+    events = directory / "events.jsonl"
+    requests = directory / "requests.json"
+    sources = directory / "sources.json"
+    item = {"id": "A", "title": "Notes", "status": "uzavreno",
+            "extra": {"sources": [{"id": "X", "stav": "vycerpano"}, {"id": "Y"}]}}
+    write_json_atomic(str(items), [item])
+    db = default_db_path(workspace.root)
+
+    def check(expected, *, rebuild=False):
+        before = {p: p.read_bytes() for p in directory.iterdir()}
+        cli = run(workspace, "status")["items"]
+        assert sync_db(workspace.root)["full_rebuild"] is rebuild
+        fresh = str(tmp_path / "fresh.sqlite")
+        sync_db(workspace.root, fresh, force=True)
+        for path in (db, fresh):
+            with sqlite3.connect(path) as con:
+                rows = con.execute("SELECT id, status, source_status_json, extra_json FROM research_items").fetchall()
+                assert {r[0]: r[1] for r in rows} == {k: v["status"] for k, v in cli.items()}
+                if cli:
+                    assert rows[0][1] == expected
+                    assert json.loads(rows[0][2]) == (
+                        {k: v["status"] for k, v in cli["A"]["sources"].items()} if events.exists() else {}
+                    )
+                    assert json.loads(rows[0][3]) == item["extra"]
+        assert before == {p: p.read_bytes() for p in directory.iterdir()}
+
+    sent = dict(id="Z", kind="odeslani", date="2026-01-01", recorded_at="09:00", request_id="Z", item_ids=["A"])
+    reply = dict(sent, id="A", kind="odpoved", recorded_at="10:00")
+    append_jsonl(str(events), reply)
+    append_jsonl(str(events), sent)
+    sync_db(workspace.root)
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE _meta SET value = '1.3.14' WHERE key = 'schema_version'")
+        con.execute("UPDATE research_items SET status = 'uzavreno'")
+    check("probiha", rebuild=True)
+    append_jsonl(str(events), {"corrects": "A", "event": dict(reply, recorded_at="09:00")})
+    check("cekame")  # Same timestamp, Z sorts last.
+    write_json_atomic(str(requests), {"Z": {"id": "Z", "source_id": "Y"}})
+    check("cekame")
+    requests.unlink()
+    check("cekame")
+    sources.unlink()
+    check("cekame")
+    append_jsonl(str(events), {"corrects": "Z", "event": dict(sent, cancel=True)})
+    check("probiha")
+    append_jsonl(str(events), {"corrects": "A", "event": dict(reply, cancel=True)})
+    check("k_provereni")
+    events.unlink()
+    check("uzavreno")
+    item["status"] = "cekame"
+    write_json_atomic(str(items), [item])
+    check("cekame")
+    items.unlink()
+    check(None)
+
+
+def test_sync_keeps_legacy_last_row_when_publication_is_withdrawn(workspace):
+    path = os.path.join(workspace.research_dir(), "items.json")
+    item = dict(id="A", title="Draft", public=True, public_title="Question")
+    write_json_atomic(path, [item])
+    db = sync_db(workspace.root)["db_path"]
+    write_json_atomic(path, [item, dict(item, public=False, extra={"sources": [{}]})])
+    assert "appears twice" in run(workspace, "status", ok=False)
+    sync_db(workspace.root)
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT public_flag FROM research_items").fetchall() == [(0,)]

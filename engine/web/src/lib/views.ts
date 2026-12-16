@@ -772,7 +772,7 @@ export function getStructuredNews(dbPath?: string): StructuredNewsResult | null 
 export function getResearchBadaniData(dbPath?: string) {
   const cfg = getProjectConfig(dbPath);
   return withDb((db) => {
-    const items = db.prepare('SELECT id, public_flag, public_title, status, extra_json FROM research_items WHERE public_flag = 1 ORDER BY id').all() as Array<Record<string, any>>;
+    const items = db.prepare('SELECT id, public_flag, public_title, status, source_status_json, extra_json FROM research_items WHERE public_flag = 1 ORDER BY id').all() as Array<Record<string, any>>;
     const allSources = new Map<string, { nazev: string; druh: string }>();
     for (const s of db.prepare('SELECT id, name, kind FROM research_sources').all() as Array<Record<string, any>>) {
       allSources.set(String(s.id), { nazev: String(s.name || s.id), druh: String(s.kind || 'ostatni') });
@@ -813,6 +813,7 @@ export function getResearchBadaniData(dbPath?: string) {
       const fields = publicResearchFields(it, extra);
       if (!fields) return [];
       const id = String(it.id);
+      const statuses = new Map(Object.entries(parseJson<Record<string, string>>(it.source_status_json, {})));
       const rawSources: Array<{ id: string; status?: string; stav?: string }> = Array.isArray(extra.sources)
         ? extra.sources
         : [];
@@ -821,7 +822,7 @@ export function getResearchBadaniData(dbPath?: string) {
         .map((z) => {
           const zid = String(z.id);
           zdroje[zid] = allSources.get(zid)!;
-          return { id: zid, stav: String(z.status || z.stav || 'k_provereni') };
+          return { id: zid, stav: String(statuses.get(zid) || z.status || z.stav || 'k_provereni') };
         });
 
       const steps = Array.isArray(extra.public_steps)

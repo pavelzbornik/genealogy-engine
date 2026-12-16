@@ -19,7 +19,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.14"
+SCHEMA_VERSION = "1.3.15"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -272,6 +272,7 @@ CREATE TABLE IF NOT EXISTS research_items (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     public_title TEXT,
+    source_status_json TEXT NOT NULL DEFAULT '{}',
     status TEXT NOT NULL DEFAULT '',
     reason TEXT,
     next_step TEXT,
@@ -890,18 +891,14 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
     if kind == "research":
         base = os.path.basename(abs_path)
         if base == "sources.json":
-            data = read_json(abs_path, {})
-            rows = data.values() if isinstance(data, dict) else data
-            for s in rows:
+            for s in _research_rows(abs_path):
                 con.execute(
                     "INSERT OR REPLACE INTO research_sources(id, name, kind, url, internal_json, source_file) VALUES (?,?,?,?,?,?)",
                     (s["id"], s.get("name") or s["id"], s.get("kind") or "", s.get("url") or "",
                      json.dumps(s.get("internal") or {}, ensure_ascii=False), rel_path),
                 )
         elif base == "items.json":
-            data = read_json(abs_path, {})
-            rows = data.values() if isinstance(data, dict) else data
-            for it in rows:
+            for it in _research_rows(abs_path):
                 # SQLite TEXT affinity would turn a numeric public title into publishable text.
                 public_title = it.get("public_title")
                 if not isinstance(public_title, str) or not public_title.strip():
@@ -928,9 +925,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                      fold_ascii(f"{it['id']} {it.get('title', '')} {it.get('next_step') or ''}")),
                 )
         elif base == "requests.json":
-            data = read_json(abs_path, {})
-            rows = data.values() if isinstance(data, dict) else data
-            for rq in rows:
+            for rq in _research_rows(abs_path):
                 con.execute(
                     "INSERT OR REPLACE INTO research_requests(id, source_id, status, extra_json, source_file) VALUES (?,?,?,?,?)",
                     (rq["id"], rq.get("source_id"), rq.get("status") or "",
@@ -1245,6 +1240,39 @@ def _refresh_log_persons(con: sqlite3.Connection) -> None:
                         ((row['id'], pid, role, how, row['source_file']) for pid, role, how in links))
 
 
+def _research_rows(path):
+    data = read_json(path, {})
+    return data.values() if isinstance(data, dict) else data
+
+
+def _refresh_research_status(con, root):
+    from .research import replay_events
+
+    directory = CanonicalStore(root).research_dir()
+
+    def registry(name):
+        # Match INSERT OR REPLACE for legacy lists, even when the CLI rejects duplicate IDs.
+        return {row["id"]: row for row in _research_rows(os.path.join(directory, name))}
+
+    items = registry("items.json")
+    # Ignore incomplete source links during replay, as the visitor view does.
+    for item in items.values():
+        extra = item.get("extra")
+        links = extra.get("sources") if isinstance(extra, dict) else None
+        links = links if isinstance(links, list) else []
+        item["extra"] = {"sources": [s for s in links if isinstance(s, dict) and isinstance(s.get("id"), str)]}
+    items, _, _, affected = replay_events(
+        items, registry("requests.json"), read_jsonl(os.path.join(directory, "events.jsonl"))
+    )
+    for key, item in items.items():
+        # Keep legacy source labels until an event (even a cancellation) resets the item.
+        statuses = {k: v["status"] for k, v in item["sources"].items()} if key in affected else {}
+        con.execute(
+            "UPDATE research_items SET status = ?, source_status_json = ? WHERE id = ?",
+            (item.get("status") or "", json.dumps(statuses), key),
+        )
+
+
 def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
     """Incrementally sync canonical data files in `root` into SQLite `db_path`.
 
@@ -1322,6 +1350,10 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Di
                 logs_changed = any(existing[rel][0] == "log" for rel in deleted) or any(
                     kind == "log" for _, _, kind, *_ in changed
                 )
+                if any(existing[rel][0] == "research" for rel in deleted) or any(
+                    kind == "research" for _, _, kind, *_ in changed
+                ):
+                    _refresh_research_status(con, root)
                 if logs_changed:
                     # A correction in one month can replace or hide a row in any other shard.
                     con.execute("DELETE FROM search_log")
