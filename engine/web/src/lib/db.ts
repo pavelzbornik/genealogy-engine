@@ -367,7 +367,8 @@ export function getStats(dbPath?: string) {
       places: count('SELECT COUNT(*) AS c FROM places'),
       addresses: count('SELECT COUNT(*) AS c FROM addresses'),
       inferredWindows: count('SELECT COUNT(*) AS c FROM person_computed WHERE birth_year IS NULL AND est_birth_min IS NOT NULL AND est_birth_max IS NOT NULL'),
-      openResearch: count("SELECT COUNT(*) AS c FROM research_items WHERE status <> 'uzavreno'"),
+      openResearch: db.prepare("SELECT public_flag, public_title FROM research_items WHERE public_flag = 1 AND status IS NOT 'uzavreno'")
+        .all().filter((row) => publicResearchFields(row, {})).length,
       reasonerHard: count("SELECT COUNT(*) AS c FROM reasoner_findings WHERE severity='hard'"),
       reasonerSoft: count("SELECT COUNT(*) AS c FROM reasoner_findings WHERE severity='soft' AND exception_id IS NULL"),
     };
@@ -1670,21 +1671,14 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
   if (!folded) return [];
   return withDb((db) => {
     const cfg = getProjectConfigFromDb(db);
+    const typed = entityType && ['person', 'record', 'log', 'story', 'research'].includes(entityType);
     let rows: Array<Record<string, any>>;
     try {
-      if (entityType && ['person', 'record', 'log', 'story', 'research'].includes(entityType)) {
-        rows = db.prepare(`
-          SELECT entity_type, entity_id, title, snippet(search_fts, 4, '<mark>', '</mark>', '…', 20) AS snippet
-          FROM search_fts WHERE search_fts MATCH ? AND entity_type = ?
-          ORDER BY rank LIMIT ?
-        `).all(folded, entityType, limit) as Array<Record<string, any>>;
-      } else {
-        rows = db.prepare(`
-          SELECT entity_type, entity_id, title, snippet(search_fts, 4, '<mark>', '</mark>', '…', 20) AS snippet
-          FROM search_fts WHERE search_fts MATCH ? AND entity_type != 'private_record'
-          ORDER BY rank LIMIT ?
-        `).all(folded, limit) as Array<Record<string, any>>;
-      }
+      rows = db.prepare(`
+        SELECT entity_type, entity_id, title, snippet(visitor_fts, 3, char(1), char(2), '…', 20) AS snippet
+        FROM visitor_fts WHERE visitor_fts MATCH ? AND entity_type != 'private_record' ${typed ? 'AND entity_type = ?' : ''}
+        ORDER BY rank LIMIT ?
+      `).all(folded, ...(typed ? [entityType] : []), limit) as Array<Record<string, any>>;
     } catch {
       return [];
     }
@@ -1713,7 +1707,9 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
         entity_type: et,
         entity_id: eid,
         title: displayTitle,
-        snippet: String(r.snippet || ''),
+        // search.astro renders highlights as HTML. Escape the indexed text first.
+        snippet: String(r.snippet || '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+          .replaceAll('\x01', '<mark>').replaceAll('\x02', '</mark>'),
         url,
       };
     });

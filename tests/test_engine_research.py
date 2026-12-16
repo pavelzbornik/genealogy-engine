@@ -67,6 +67,7 @@ def test_sync_preserves_private_research_and_rebuilds_coerced_flags(workspace):
             "string": {"public": "false", "public_title": "The road"},
             "number": {"public": 1, "public_title": "The school"},
             "numeric_title": {"public": True, "public_title": 42},
+            "blank_title": {"public": True, "public_title": " \ufeff "},
             "array_title": {"public": True, "public_title": ["The farm"]},
         }.items()
     }
@@ -421,3 +422,4 @@ def test_sync_keeps_legacy_last_row_when_publication_is_withdrawn(workspace):
     sync_db(workspace.root)
     with sqlite3.connect(db) as con:
         assert con.execute("SELECT public_flag FROM research_items").fetchall() == [(0,)]
+        assert con.execute("SELECT COUNT(*) FROM visitor_fts WHERE entity_type = 'research'").fetchone() == (0,)

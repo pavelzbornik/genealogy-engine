@@ -19,7 +19,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.15"
+SCHEMA_VERSION = "1.3.16"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -424,6 +424,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
     entity_type UNINDEXED,
     entity_id UNINDEXED,
     source_file UNINDEXED,
+    title,
+    body,
+    tokenize='unicode61'
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS visitor_fts USING fts5(
+    entity_type UNINDEXED,
+    entity_id UNINDEXED,
     title,
     body,
     tokenize='unicode61'
@@ -901,7 +909,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
             for it in _research_rows(abs_path):
                 # SQLite TEXT affinity would turn a numeric public title into publishable text.
                 public_title = it.get("public_title")
-                if not isinstance(public_title, str) or not public_title.strip():
+                if not isinstance(public_title, str) or not public_title.replace("\ufeff", "").strip():
                     public_title = None
                 con.execute(
                     """INSERT OR REPLACE INTO research_items(
@@ -1273,6 +1281,28 @@ def _refresh_research_status(con, root):
         )
 
 
+def _refresh_visitor_search(con, kinds):
+    # FTS5 rank uses corpus-wide statistics. Keep working text out of the corpus entirely.
+    for entity, inputs in (("person", {"persons"}), ("record", {"records", "volumes"}),
+                           ("story", {"story"}), ("log", {"log"})):
+        if kinds & inputs:
+            con.execute("DELETE FROM visitor_fts WHERE entity_type = ?", (entity,))
+            con.execute(
+                "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body "
+                "FROM search_fts WHERE entity_type = ?", (entity,),
+            )
+    if "research" in kinds:
+        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'research'")
+        # Read the final rows after legacy duplicate IDs have been resolved.
+        for key, title, raw in con.execute(
+            "SELECT id, public_title, extra_json FROM research_items WHERE public_flag = 1 ORDER BY id"
+        ):
+            extra = json.loads(raw)
+            step = extra.get("public_remaining") if isinstance(extra, dict) else None
+            body = title + (" " + step if isinstance(step, str) and step.strip() else "")
+            con.execute("INSERT INTO visitor_fts VALUES ('research', ?, ?, ?)", (key, title, body))
+
+
 def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
     """Incrementally sync canonical data files in `root` into SQLite `db_path`.
 
@@ -1360,6 +1390,7 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Di
                     con.execute("DELETE FROM search_fts WHERE entity_type='log'")
                     for rel, row in current_logs(root):
                         _insert_log(con, rel, row)
+                _refresh_visitor_search(con, {existing[rel][0] for rel in deleted} | {row[2] for row in changed})
                 if persons_changed or logs_changed:
                     _refresh_log_persons(con)
                 if needs_derived:
