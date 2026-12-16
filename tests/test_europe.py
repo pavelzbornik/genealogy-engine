@@ -201,3 +201,29 @@ def test_invalid_files(cli, tmp_path):
     path.write_text("{\n?")
     assert "line 2" in cli("cz", "succession", "--place", "Prag", "--person", "a",
                            "--transcription", str(path), error=True)
+
+
+def test_reports_leave_tree_and_inputs_unchanged(cli, people, tmp_path):
+    import hashlib
+
+    people.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    version = people.execute("PRAGMA data_version").fetchone()[0]
+    data = tmp_path / "data"
+    data.mkdir(exist_ok=True)
+    (data / "places.json").write_text("{}")
+    heirs = tmp_path / "heirs.json"
+    heirs.write_text('{"heirs": []}')
+    source = tmp_path / "local.csv"
+    source.write_text("source,kind,surname,given,date\nA,birth,Vallombre,Adam,1877\n")
+
+    def hashes():
+        return {p: hashlib.sha256(p.read_bytes()).digest() for p in tmp_path.rglob("*")
+                if p.is_file() and not p.name.endswith("-shm")}
+
+    before = hashes()
+    cli("cz", "residence", "--place", "Praha", "--tree")
+    cli("it", "military")
+    cli("it", "index", "match", str(source))
+    cli("at", "succession", "--place", "Wien", "--person", "a", "--transcription", str(heirs))
+    assert people.execute("PRAGMA data_version").fetchone()[0] == version
+    assert hashes() == before

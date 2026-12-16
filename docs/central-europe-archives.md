@@ -1,6 +1,6 @@
 # Researching Czech, Italian and Austrian families
 
-Use the engine prefix for your workspace. Examples below show the installed CLI. Each command prints JSON. These reports work offline and never send a request. Run `sync` first for reports that read the tree. Keep the output private.
+Use the engine prefix for your workspace. Examples below show the installed CLI. Each command prints JSON. The new reports work offline and never send a request. Running the suggested `it rubrica` or `it inventory` command separately can download and cache archive files. Run `sync` first for reports that read the tree. Keep the output private.
 
 ## Find a collection
 
