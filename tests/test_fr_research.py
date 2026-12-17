@@ -215,6 +215,22 @@ def test_national_sources(tmp_path, capsys):
         assert any(row["holder"] == "national" for row in rows)
 
 
+def test_naturalisation_register_source(tmp_path, capsys):
+    def lookup(*args):
+        return cli(tmp_path, capsys, "sources", "--kind", "naturalisation", *args)
+
+    row, = lookup("--dept", "38", "--holder", "national", "--from", "1928", "--to", "1928")
+    assert row["reference"] == "BB/34/462"
+    assert row["finding_aid"] == "FRAN_IR_057671"
+    assert row["date_start"] == "1928-01-05"
+    assert row["date_end"] == "1928-03-27"
+    assert row["images"] == row["indexed"] == "partial"
+    assert "BB/11" in row["note"]
+    assert lookup("--place", "Valfictif") == [row]
+    assert not lookup("--to", "1927")
+    assert not lookup("--from", "1929")
+
+
 def test_legacy_suffix_and_invalid_leap_day(tmp_path, capsys):
     def index(*args, **kw):
         return cli(tmp_path, capsys, "insee", *args, **kw)

@@ -239,6 +239,19 @@ REGIONAL = [
 
 SOURCES = [
     *REGIONAL,
+    dict(source("naturalisation", "Archives nationales naturalisation decrees, January–March 1928",
+                "national", None,
+                "https://francearchives.gouv.fr/fr/findingaid/b2e501e43a6aa2002848867d3fa80c56bffdcdcf",
+                (1928, 1928), images="partial", indexed="partial"),
+         reference="BB/34/462", finding_aid="FRAN_IR_057671",
+         catalogue_url="https://www.siv.archives-nationales.culture.gouv.fr/siv/IR/FRAN_IR_057671",
+         parent_url="https://francearchives.gouv.fr/findingaid/57aeb73eadb06c61850fc238d0b5dbb4df5eb55c",
+         date_start="1928-01-05", date_end="1928-03-27", checked="2026-12-17",
+         note="Search surname notices on FranceArchives or in the SIV catalogue, including women's maiden and married names. "
+              "Read the linked decree image to verify names and dates: catalogue transcription errors occur. "
+              "The decree and its BB/11 application dossier are separate sources. Locate the dossier's shelfmark "
+              "from its file number; a digitised decree does not establish online dossier access. "
+              "Only this register's date range is verified; name indexing and image coverage are partial."),
     source("census", "AD38 nominative lists by commune", "departmental", "38", INVENTORY,
            (1836, 1906), images="yes"),
     source("census", "AD38 reading room, 123 M", "departmental", "38", CENSUS, (1911, 1962)),
