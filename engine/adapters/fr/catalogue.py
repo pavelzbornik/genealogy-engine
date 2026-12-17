@@ -247,7 +247,7 @@ SOURCES = [
          catalogue_url="https://www.siv.archives-nationales.culture.gouv.fr/siv/IR/FRAN_IR_057671",
          parent_url="https://francearchives.gouv.fr/findingaid/57aeb73eadb06c61850fc238d0b5dbb4df5eb55c",
          date_start="1928-01-05", date_end="1928-03-27", checked="2026-12-17",
-         note="Search surname notices on FranceArchives or in the SIV catalogue, including married women's maiden names. "
+         note="Search surname notices on FranceArchives or in the SIV catalogue, including women's maiden and married names. "
               "Read the linked decree image to verify names and dates: catalogue transcription errors occur. "
               "The decree and its BB/11 application dossier are separate sources. Locate the dossier's shelfmark "
               "from its file number; a digitised decree does not establish online dossier access. "
