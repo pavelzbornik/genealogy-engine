@@ -59,6 +59,16 @@ Matching reads the last synced projection. It uses surname or maiden surname, le
 
 Without a definite birth year, the matcher requires a given name and the report returns up to 100 candidates per person and flags truncated lists. Multiple accepted births produce one ambiguous result with checks by event. Check all candidates against the act, including strong matches. Foreign birth codes can identify an entire country. Keep INSEE data out of public exports. Anyone redistributing data must apply the official opposition file linked on the dataset page. For single lookups, the matchID instructions still apply.
 
+## Naturalisation decrees and application dossiers
+
+`fr sources --kind naturalisation` finds the Archives nationales register **BB/34/462**, finding aid **FRAN_IR_057671**. Its verified dates are **5 January–27 March 1928**, not all of 1928. Name indexing and image coverage remain partial. Start with [FranceArchives](https://francearchives.gouv.fr/fr/findingaid/b2e501e43a6aa2002848867d3fa80c56bffdcdcf) or the [SIV finding aid](https://www.siv.archives-nationales.culture.gouv.fr/siv/IR/FRAN_IR_057671).
+
+For other years, the [parent finding aid FRAN_IR_057397](https://francearchives.gouv.fr/findingaid/57aeb73eadb06c61850fc238d0b5dbb4df5eb55c) describes decrees from **1883–1948** and identifies indexed years separately. That catalogue span does not mean every year or every family member is searchable by name.
+
+Search a surname in FranceArchives or SIV, including women's maiden and married names. Follow `Consulter le document numérisé`, then `Consulter les archives numérisées associées` in SIV. The gallery offers a JPEG download. Read the original before accepting a notice's dates or localities, which can contain transcription errors. Separate decrees for men and women can share a date; compare their dossier numbers and inspect any children listed with the applicant. A child need not have an individual catalogue notice.
+
+Keep three citations separate: the searchable notice, the **BB/34 decree image**, and the underlying **BB/11 application dossier**. The notice can give a dossier number such as `12345 X 27` without its BB/11 shelfmark. Locate that shelfmark in the Archives nationales finding aids before requesting the file. A digitised decree does not establish that the full dossier is online. Record the decree date, page, dossier number, verbatim identity details and discrepancies. A negative name search covers the catalogue examined, not all naturalisations or other ways of acquiring nationality. The finding aid allows private reproduction under its stated conditions; check reuse terms before publication.
+
 ## 1. Civil Registry & Historical Rules (`engine/adapters/fr/ontology.json`)
 - **Civil registry (*état civil*)** begins **20 September 1792** (*actes de naissance, mariage, décès* kept by *commune*, deposited at *Archives départementales* after 100 years / *mairies* for recent decades). Before Sept 1792, use parish registers (*registres paroissiaux BMS*).
 - **French Republican Calendar (22 Sept 1792 – 31 Dec 1805 / An I–XIV):**
