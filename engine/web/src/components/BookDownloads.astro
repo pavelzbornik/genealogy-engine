@@ -1,0 +1,494 @@
+---
+import Base from '../layouts/Base.astro';
+import { getProjectConfig } from '../lib/db.ts';
+import { catalog } from '../lib/bookLibrary.ts';
+import { getDictionary, getRoutes } from '../i18n/index.ts';
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const copy = t.downloads;
+const volumes = catalog();
+const lines = cfg.lineages ?? [];
+const choices = [{slug:'', name:cfg.name}, ...lines];
+const payload = volumes.map(v => ({
+  ...v,
+  name: choices.find(c => c.slug === (v.slug ?? ''))?.name,
+  size: (v.size / 1e6).toLocaleString(t.locale, {maximumFractionDigits:1,minimumFractionDigits:1}),
+}));
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+---
+<Base title={copy.title}>
+  <div class="library" data-volumes={JSON.stringify(payload)} data-labels={JSON.stringify(copy)}>
+    <div class="top">
+      <h1>{copy.title}</h1>
+      {lines.length > 0 && <button id="whole" data-slug="">{copy.all}</button>}
+    </div>
+    {lines.length > 0 && <div id="scope" role="group" aria-label={copy.choose}>
+      {lines.map(l => <button data-slug={l.slug} style={{'--color':l.color || 'var(--accent)'}}>{l.name}</button>)}
+    </div>}
+    <div class="layout" hidden>
+      <div>
+        <div class="stage">
+          <button id="back" aria-label={t.common.prev}>‹</button>
+          <div class="sheet book"><img id="picture" alt="" /></div>
+          <button id="next" aria-label={t.common.next}>›</button>
+        </div>
+        <div class="thumbs">
+          {[1,2,4,7].map(n => <button aria-label={n===1 ? copy.cover : (n===2 ? copy.contents : copy.sample)+' · '+n}><img alt="" /></button>)}
+        </div>
+        <div id="caption" aria-live="polite"></div>
+      </div>
+      <section>
+        <h2 id="title" aria-live="polite"></h2>
+        <p class="meta"></p>
+        <p class="desc"></p>
+        <div id="editions">
+          <div class="edition" id="label">{copy.edition}</div>
+          <div role="group" aria-labelledby="label" class="switch">
+            <button data-edition="general">{copy.general}</button>
+            <button data-edition="personal">{copy.personal}</button>
+          </div>
+        </div>
+        <p id="note" aria-live="polite"></p>
+        <a class="action" download>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+          <span></span>
+        </a>
+        <div id="feedback" role="status"></div>
+        <small id="privacy"></small>
+      </section>
+    </div>
+    <p id="empty" role="status" hidden>{copy.empty} <a href={getRoutes(t.locale).stories}>{t.nav.stories}</a></p>
+    <noscript>
+      {payload.length ? payload.map(v => <p><a href={'/books/'+v.file} download>{v.name} · {copy[v.edition]} · {copy.download}</a></p>) : copy.empty}
+    </noscript>
+  </div>
+</Base>
+<script>
+  import { selectVolume } from '../lib/selectVolume.ts';
+  import type { catalog } from '../lib/bookLibrary.ts';
+  import type { Dictionary } from '../i18n/types.ts';
+
+  const root = document.querySelector<HTMLElement>('.library')!;
+  const volumes: (ReturnType<typeof catalog>[number] & {name:string})[] = JSON.parse(root.dataset.volumes!);
+  const c: Dictionary['downloads'] = JSON.parse(root.dataset.labels!);
+  const el = (selector:string) => root.querySelector<HTMLElement>(selector)!;
+  const families = root.querySelectorAll<HTMLButtonElement>('[data-slug]');
+  const editions = root.querySelectorAll<HTMLButtonElement>('[data-edition]');
+  const thumbs = root.querySelectorAll<HTMLButtonElement>('.thumbs button');
+  const picture = root.querySelector<HTMLImageElement>('#picture')!;
+  let edition = 'general';
+  let slide = 0;
+  let images: string[] = [];
+
+  function preview(index: number) {
+    slide = (index + images.length) % images.length;
+    el('#feedback').textContent = '';
+    picture.src = '/books/' + images[slide];
+    picture.alt = thumbs[slide].ariaLabel!;
+    el('.sheet').classList.toggle('book', slide === 0);
+    el('#caption').textContent = picture.alt;
+    thumbs.forEach((b,i) => b.ariaPressed = String(i === slide));
+  }
+
+  function show() {
+    let slug = location.hash.slice(1);
+    try { slug = decodeURIComponent(slug); } catch { /* show unavailable */ }
+    const v = selectVolume(volumes,slug,edition);
+    families.forEach(b => b.ariaPressed = String(b.dataset.slug === slug));
+    el('.layout').hidden = !v;
+    el('#empty').hidden = !!v;
+    if (!v) return;
+    edition = v.edition;
+    images = v.images;
+    thumbs.forEach((b,i) => {
+      b.hidden = !images[i];
+      if (!b.hidden) b.querySelector('img')!.src = '/books/' + images[i];
+    });
+    preview(0);
+    el('#title').textContent = v.name;
+    el('.meta').textContent = [v.years, v.pages+' '+c.pages,'A4'].filter(Boolean).join('　·　');
+    el('.desc').textContent = slug ? c.lineage : c.family;
+    el('#editions').hidden = !volumes.some(other => other.slug === v.slug && other.edition !== edition);
+    editions.forEach(b => b.ariaPressed = String(b.dataset.edition === edition));
+    const personal = edition === 'personal';
+    el('#note').textContent = personal ? (v.direct ? c.direct : c.personalFamily) : (slug ? c.generalLineage : c.generalFamily);
+    el('#privacy').textContent = personal ? c.private : c.share;
+    el('.action span').textContent = c.download+' · '+v.size+' '+c.unit;
+    root.querySelector<HTMLAnchorElement>('.action')!.href = '/books/' + v.file;
+  }
+  families.forEach(b => b.onclick = () => { location.hash = encodeURIComponent(b.dataset.slug!); });
+  editions.forEach(b => b.onclick = () => { edition = b.dataset.edition!; show(); });
+  thumbs.forEach((b,i) => b.onclick = () => preview(i));
+  el('#back').onclick = () => preview(slide-1);
+  el('#next').onclick = () => preview(slide+1);
+  picture.onerror = () => { el('#feedback').textContent = c.error; };
+  window.addEventListener('hashchange',show);
+  show();
+</script>
+<style>
+.library {
+  --brown: var(--accent);
+  --sub: var(--muted);
+}
+h2 {
+  padding: 0;
+  border: 0;
+}
+h1,
+h2 {
+  font:
+    normal clamp(30px, 4.6vw, 42px)/1.1 Georgia,
+    serif;
+  margin: 0;
+}
+h2 {
+  font-size: 24px;
+}
+button,
+select {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+button {
+  background: none;
+  border: none;
+  padding: 0;
+}
+button:hover {
+  color: var(--brown);
+}
+:focus-visible {
+  outline: 3px solid #ba791f;
+  outline-offset: 3px;
+}
+.top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+  gap: clamp(22px, 4vw, 48px);
+  align-items: center;
+}
+.stage {
+  display: grid;
+  place-items: center;
+  position: relative;
+  background: radial-gradient(
+    ellipse at 33% 21%,
+    #f6efdf,
+    #e9decc 66%,
+    #ded0bb
+  );
+  padding: 28px 0 25px;
+  border-radius: 9px;
+}
+.sheet {
+  width: 63%;
+  position: relative;
+  box-shadow:
+    1px 2px 3px #412a1659,
+    6px 10px 17px #4429093d;
+  aspect-ratio: 595/842;
+}
+.sheet.book {
+  transform: perspective(1000px) rotateY(-7deg) rotateZ(-3deg);
+  border-radius: 3px 1px 1px 3px;
+  box-shadow:
+    1px 1px #e1d9cb,
+    2px 2px #ad9f8d,
+    3px 3px #f4eddc,
+    4px 4px #b4a893,
+    5px 5px #54473c,
+    8px 13px 15px #523f2e55,
+    15px 22px 40px #6a45282b;
+}
+.book:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    #120c07aa,
+    transparent 1.4%,
+    #fff2 2.2%,
+    #0004 4.6%,
+    transparent 6%,
+    #fff1 24%,
+    transparent 60%
+  );
+  pointer-events: none;
+}
+.sheet img {
+  aspect-ratio: 595/842;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+.stage button {
+  position: absolute;
+  width: 44px;
+  height: 50px;
+  left: 1%;
+  font: 32px Georgia;
+}
+.stage button:last-child {
+  left: auto;
+  right: 1%;
+}
+.thumbs {
+  display: flex;
+  justify-content: center;
+  gap: 13px;
+  margin: 17px 0 6px;
+}
+.thumbs button {
+  padding: 3px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+}
+.thumbs img {
+  width: 34px;
+  display: block;
+  box-shadow: 0 1px 3px #50391a4d;
+}
+.thumbs button[aria-pressed="true"] {
+  border-color: var(--brown);
+}
+.thumbs button:hover {
+  background: #ebdcc6;
+}
+small,
+.meta,
+#caption,
+.muted {
+  color: var(--sub);
+  font-size: 13px;
+}
+#caption {
+  text-align: center;
+}
+.meta {
+  font-variant-numeric: tabular-nums;
+  margin: 12px 0 16px;
+  color: var(--brown);
+  font-weight: 600;
+}
+p {
+  margin: 0 0 16px;
+}
+.desc {
+  font:
+    17px/1.5 Georgia,
+    serif;
+}
+.edition {
+  margin: 19px 0 9px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  font-weight: 600;
+}
+.switch {
+  display: flex;
+  border: 1px solid #cdbfa9;
+  border-radius: 7px;
+  overflow: hidden;
+}
+.switch button {
+  flex: 1;
+  padding: 10px 4px;
+  font-size: 14px;
+  font-weight: 550;
+  background: white;
+}
+.switch [aria-pressed="true"] {
+  background: #f3e6d4;
+  color: #633f1c;
+  box-shadow: inset 0 -3px #8a5a2b;
+}
+#note {
+  margin: 9px 0 17px;
+  font-size: 14px;
+  min-height: 3em;
+}
+.action {
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: #fff7e9;
+  padding: 13px 12px;
+  width: 100%;
+  font-weight: 600;
+}
+.action:hover {
+  background: #5a4632;
+  color: white;
+}
+.action svg {
+  height: 19px;
+  width: 19px;
+}
+#privacy {
+  display: block;
+  margin-top: 12px;
+}
+#feedback:not(:empty) {
+  padding: 10px 0;
+  color: var(--brown);
+  font-size: 14px;
+}
+#empty {
+  padding: 24px 0;
+  border-top: 1px solid var(--line);
+}
+[hidden] {
+  display: none !important;
+}
+@media (max-width: 600px) {
+  .layout {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .top {
+    margin-bottom: 16px;
+  }
+  .stage {
+    padding: 17px 0;
+  }
+  .sheet {
+    width: 42%;
+    max-width: 158px;
+  }
+  .thumbs {
+    margin: 11px 0 4px;
+  }
+  .thumbs img {
+    width: 29px;
+  }
+  section {
+    display: flex;
+    flex-direction: column;
+  }
+  .desc {
+    font-size: 16px;
+    order: 9;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    margin: 16px 0 0;
+  }
+  .meta {
+    font-size: 12px;
+  }
+  .meta {
+    margin: 7px 0 9px;
+  }
+  .edition {
+    margin-top: 12px;
+    padding-top: 12px;
+  }
+  #note {
+    min-height: 0;
+  }
+}
+
+.top {
+  margin-bottom: 13px;
+}
+.top button {
+  font-size: 14px;
+  padding: 10px 12px;
+}
+.top button[aria-pressed="true"] {
+  color: white;
+  background: #3b2e22;
+  border-radius: 7px;
+}
+#scope {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 0 0 23px;
+  border-block: 1px solid var(--line);
+  padding: 7px 0;
+  gap: 3px;
+}
+#scope button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 9px;
+  font-size: 15px;
+  line-height: 1.28;
+  padding: 8px;
+  min-height: 43px;
+  border-radius: 5px;
+}
+#scope button:before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 22px;
+  border-radius: 1px;
+  background: var(--color);
+}
+#scope button:hover {
+  background: #f5eee2;
+}
+#scope button[aria-pressed="true"] {
+  background: #efe2d0;
+  font-weight: 650;
+}
+#scope button[aria-pressed="true"]:after {
+  content: "✓";
+  margin-left: auto;
+  color: #79410b;
+}
+@media (max-width: 860px) {
+  :global(html[lang="fr"]) #scope button {
+    font-size: 14px;
+    padding: 6px;
+    gap: 6px;
+  }
+}
+@media (max-width: 610px) {
+  #scope {
+    grid-template-columns: 1fr 1fr;
+    margin-bottom: 16px;
+    gap: 0;
+  }
+  #scope button {
+    font-size: 14px;
+    min-height: 42px;
+    padding: 6px;
+    gap: 7px;
+  }
+  .top {
+    gap: 9px;
+  }
+  .top button {
+    padding: 9px;
+    font-size: 13px;
+  }
+  h1 {
+    font-size: 26px;
+  }
+  .stage {
+    padding: 14px 0;
+  }
+  .sheet {
+    width: 37%;
+  }
+}
+</style>

@@ -150,3 +150,17 @@ The guide follows the contents. Its three-generation example uses anonymous posi
 The alphabetical glossary comes before the indexes. Page links lead to the relevant register, chapter or reference section. The exporter selects definitions by section and looks for archival terms and occupations in the included stories, register details and source titles.
 
 The book and the website helper `glossaryFor(project)` share Czech, French and English definitions in `engine/ontology/glossary.json`. To add a local term, edit the `site.glossary` object in `project.json` and sync the workspace. Each key is a term and its value is a public plain-text definition. For example, an English project might add `"Wheelwright": "A craftsperson who made and repaired wooden wheels."` Edit or remove that key to change or withdraw the definition. The book matches whole words without regard to case. Include the spelling used in the story. Keep personal details out of definitions.
+
+## Website downloads
+
+The SSR book page offers one volume for the whole family and one for each configured lineage. The family link opens that lineage directly. Both editions omit living people from the registers and exclude private record scans. A workspace that explicitly enables `living_policy.show_on_web` also gets the personal edition. The personal edition changes the narrative perspective and highlights the direct line. It does not grant access to restricted material.
+
+After syncing the workspace, run this from the engine checkout with the workspace directory as the argument.
+
+```sh
+uv run --script engine/web/scripts/publish-books.py /path/to/workspace --jobs 2
+```
+
+The command uses the synchronized database. It produces PDFs and JPEG previews in the workspace work directory under `books/`. Run it again after sync or schedule it on a timer. It skips unchanged input. Use `--force` after replacing scans, changing fonts or updating the renderer. Keep the whole directory outside the web root and version control. Review stories and images before enabling downloads for an audience. Anyone with site access can save a copy.
+
+The publisher switches the catalog only after all volumes finish. SSR checks the synchronized source revision on each request. When inputs change, old links return 404 until a new set is ready. Remove `books/catalog.json` and disable any timer to withdraw the library. Already downloaded PDFs remain with their readers. Static builds retain browser printing and never bundle these downloads.

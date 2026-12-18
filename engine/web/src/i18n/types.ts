@@ -525,6 +525,33 @@ export interface Dictionary {
     diveDeeper: string;
     diveDeeperText: string;
   };
+  downloads: {
+    title: string;
+    home: string;
+    link: string;
+    preview: string;
+    all: string;
+    choose: string;
+    edition: string;
+    general: string;
+    personal: string;
+    family: string;
+    lineage: string;
+    generalFamily: string;
+    generalLineage: string;
+    personalFamily: string;
+    direct: string;
+    private: string;
+    share: string;
+    download: string;
+    empty: string;
+    error: string;
+    cover: string;
+    contents: string;
+    sample: string;
+    pages: string;
+    unit: string;
+  };
   book: {
     title: string;
     headingSuffix: string;
