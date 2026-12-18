@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote
 
+from .book_metadata import PUBLICATION, edition_text, validate_stories
 from .book_geography import Geography, geography
 from .calendars import fold_ascii
 from .layout import find_media
@@ -384,6 +385,11 @@ class StoryBlock:
     maps: Geography = field(default_factory=Geography)
     path: str = ""
     side_key: str = ""
+    story_id: str = ""
+    role: str = ""
+    lineage: str = ""
+    branch: str = ""
+    order: int = 1000
     map_headings: Dict[str, str] = field(default_factory=dict)
 
 
@@ -601,7 +607,7 @@ def _parse_story_markdown(
                         if item.strip():
                             skip_sections.add(_fold(item))
 
-    general = edition == "general"
+    general = edition == "general" and not overrides.get("neutral")
     stems = [re.sub(r"e([lrn])$", r"\1", name, flags=re.I) for name in proband_given_names if len(name) >= 3]
 
     def edit(text):
@@ -621,8 +627,8 @@ def _parse_story_markdown(
         return "" if _private_text(value, living_only_names, living_slugs) else value
 
     book_lead = overrides.get("general_lead", book_lead)
-    chosen_lead = edit((book_lead or lead) if general else overrides.get("personal_lead", personal_lead or lead))
-    # If the website lead mentions the living proband's given name (e.g. "po Pavla"), omit it for a general book
+    chosen_lead = edit((book_lead or lead) if edition == "general" else overrides.get("personal_lead", personal_lead or lead))
+    # Compatibility for older reader-specific introductions.
     if general and not book_lead and chosen_lead and proband_given_names:
         lead_f = _fold(chosen_lead)
         for pg in proband_given_names:
@@ -876,7 +882,21 @@ def build_book_model(
         proband_given_names.update(str(persons[root_pid]["given_name"]).split())
     book_cfg = dict(cfg.get("book") or {})
     book_cfg.update(editorial or {})
-    origins = book_cfg.get("origins", {})
+    if not lineages and any(r["path"] in ("data/story.md", "data/pribeh.md") for r in stories_rows):
+        lineages = [{"slug": "family", "name": cfg.get("name") or t["book_kicker"], "root_kekule": 1}]
+    catalogue = validate_stories(stories_rows, {l["slug"]: l for l in lineages},
+                                 {b["id"]: b["line_slug"] for b in branches_list}, places={
+                                     r[0] for r in con.execute("SELECT id FROM places")})
+    paths = {m["id"]: path for path, m in catalogue.items() if m.get("id")}
+    origins = {}
+    for line in lineages:
+        origin = dict(line.get("origin") or {})
+        if "description" in origin:
+            origin["intro"] = origin["description"]
+        if "story" in origin:
+            origin["story"] = paths[origin["story"]]
+        origins[line["slug"]] = origin
+    origins.update(book_cfg.get("origins", {}))
     places = {row["id"]: row for row in con.execute("SELECT id,name,lat,lon,maps_json FROM places")}
     seen_maps: Set[str] = set()
     opening_geo = Geography()
@@ -890,6 +910,12 @@ def build_book_model(
         return "" if _private_text(value, living_only_names, living_slugs) else value
 
     omitted_records = set(book_cfg.get("omit_records", []))
+    for rid, options in book_cfg.get("records", {}).items():
+        publication = options.get("publication", "both")
+        if publication not in PUBLICATION:
+            raise ValueError(f"{rid}: invalid publication")
+        if publication not in ("both", edition):
+            omitted_records.add(rid)
     records_by_id: Dict[str, Dict[str, Any]] = {}
     records_by_person: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
     for r in con.execute("""
@@ -956,14 +982,21 @@ def build_book_model(
         }
 
     # Helpers for Kekule & colors
+    def anchor_number(line):
+        person = persons.get(line.get("anchor_person_id"))
+        return int((person and person["primary_kekule"]) or line.get("legacy_k")
+                   or line.get("root_kekule") or (8 + lineages.index(line)))
+
     def lineage_for_k(k: int) -> Optional[Dict[str, Any]]:
-        if k < 8 or not lineages:
+        if k < 1 or not lineages:
             return None
         tmp = k
-        while tmp >= 16:
+        while tmp:
+            for line in lineages:
+                if anchor_number(line) == tmp:
+                    return line
             tmp //= 2
-        return next((line for i, line in enumerate(lineages, 8)
-                     if int(line.get("legacy_k") or line.get("root_kekule") or i) == tmp), None)
+        return None
 
     def color_for_k(k: int) -> str:
         lin = lineage_for_k(k)
@@ -1040,7 +1073,7 @@ def build_book_model(
         if explicit:
             lookup = {p["slug"] or pid: pid for pid, p in persons.items()}
             return [lookup[key] for key in explicit if key in lookup]
-        k = int(line.get("legacy_k") or line.get("root_kekule") or (8 + lineages.index(line)))
+        k = anchor_number(line)
         chain = []
         up = k
         while up in by_k:
@@ -1054,8 +1087,9 @@ def build_book_model(
     def surname_forms(line):
         data = surnames_map.get(line["slug"], {})
         forms = data.get("names") or (data.get("stats") or {}).get("by_name") or []
+        forms = list(forms) + list(line.get("forms") or [])
         if not forms:
-            k = int(line.get("legacy_k") or line.get("root_kekule") or (8 + lineages.index(line)))
+            k = anchor_number(line)
             root = by_k.get(k)
             forms = [root["maiden_surname"] or root["surname"]] if root else [line["slug"]]
         return {_fold(name) for name in forms if name}
@@ -1066,6 +1100,8 @@ def build_book_model(
     primary_slug = book_cfg.get("primary_lineage") or (lineages[0]["slug"] if lineages else "")
     main_paths = {"data/pribeh.md", "data/story.md"}
     branch_titles = book_cfg.get("branch_titles", {})
+    branch_titles = {**{b["id"]: json.loads(b["extra_json"] or "{}").get("book_title", "")
+                        for b in branches_list}, **branch_titles}
     for branch in branches_list:
         branch["name"] = safe_text(branch_titles.get(branch["id"], "")) or safe_text(branch["name"])
 
@@ -1308,7 +1344,12 @@ def build_book_model(
 
     # Parse stories and map to lineages/branches
     privacy_warnings: List[str] = []
-    story_maps = book_cfg.get("maps", {})
+    story_maps = dict(book_cfg.get("maps", {}))
+    for path, meta in catalogue.items():
+        if meta.get("map_headings"):
+            story_maps.setdefault(path, dict(meta["map_headings"]))
+        if meta.get("places"):
+            story_maps.setdefault(path, [v.strip() for v in meta["places"].split(",")])
     reserved = {pid for ids in story_maps.values() for pid in ids}
     reserved.update(o["place_id"] for o in origins.values() if o.get("place_id"))
 
@@ -1318,10 +1359,11 @@ def build_book_model(
 
     parsed_stories: List[Tuple[str, StoryBlock]] = []
     for sr in stories_rows:
-        if sr["path"] in book_cfg.get("omit_stories", []):
+        meta = catalogue[sr["path"]]
+        if meta.get("publication", "both") not in ("both", edition) or sr["path"] in book_cfg.get("omit_stories", []):
             continue
         sb, warns = _parse_story_markdown(
-            sr["body"],
+            edition_text(sr["body"], edition, cfg.get("url_policy") or {}),
             living_only_names,
             living_slugs,
             locale=locale,
@@ -1329,10 +1371,22 @@ def build_book_model(
             custom_replacements=custom_repls,
             shared_replacements=book_cfg.get("shared_replacements"),
             edition=edition,
-            overrides=book_cfg.get("stories", {}).get(sr["path"], {}),
+            overrides={**book_cfg.get("stories", {}).get(sr["path"], {}),
+                       "neutral": meta.get("voice") == "neutral"},
         )
         sb.path = sr["path"]
-        if sb.path in main_paths and origins.get(primary_slug, {}).get("direct_title"):
+        sb.story_id = meta.get("id", "")
+        sb.lineage = meta.get("lineage", "")
+        sb.role = meta.get("type", "")
+        sb.branch = meta.get("branch", "")
+        sb.order = int(meta.get("order", 1000))
+        if meta.get("book_title"):
+            sb.title = safe_text(meta["book_title"])
+        if sb.role == "side_story":
+            sb.side_key = meta.get("story_key") or sb.story_id or sb.path
+        if sb.lineage and sb.role == "family_history" and origins.get(sb.lineage, {}).get("direct_title"):
+            sb.title = safe_text(origins[sb.lineage]["direct_title"])
+        if not sb.lineage and sb.path in main_paths and origins.get(primary_slug, {}).get("direct_title"):
             sb.title = safe_text(origins[primary_slug]["direct_title"])
         elif sb.path in book_cfg.get("story_titles", {}):
             sb.title = safe_text(book_cfg["story_titles"][sb.path])
@@ -1354,7 +1408,7 @@ def build_book_model(
                     linked.update(linked_ids(paragraph, STORY_ROUTE))
         branch_slugs = [b["slug"] for b in branches_list if b["line_slug"] == slug]
         for path, story in parsed_stories:
-            if f"/{slug}/" not in path or path == origins.get(slug, {}).get("story"):
+            if story.role or f"/{slug}/" not in path or path == origins.get(slug, {}).get("story"):
                 continue
             key = os.path.splitext("/".join(path.rsplit("/", 2)[-2:]))[0]
             if key in linked and not any(b in _fold(os.path.basename(path)) for b in branch_slugs):
@@ -1364,6 +1418,15 @@ def build_book_model(
         blob = " ".join([sb.title, sb.lead] + [txt for _, txt in sb.paragraphs[:3]])
         yrs = [int(y) for y in re.findall(r"\b(1[4-9]\d{2}|20\d{2})\b", blob)]
         return min(yrs) if yrs else 9999
+
+    def belongs(path, story, slug):
+        if story.lineage:
+            return story.lineage == slug
+        return f"/{slug}/" in f"/{path}" or path.endswith(f"/{slug}.md")
+
+    def story_order(story, line, origin):
+        return (bool(story.side_key), story.path != origin.get("story"),
+                story.story_id != line.get("main_story"), story.order, _story_earliest_year(story))
 
     # Build Act I visual data & Act II Chapters + Act III Registers
     fan_wedges: List[FanWedge] = []
@@ -1491,7 +1554,7 @@ def build_book_model(
         # Master 4-gen plate linking K 8..15 to Chapters 01..08
         outer_chap_links: Dict[int, Tuple[str, str]] = {}
         for idx, l in enumerate(lineages[:8]):
-            k4 = int(l.get("legacy_k") or l.get("root_kekule") or (8 + idx))
+            k4 = anchor_number(l)
             cid = f"chap-{idx + 1}"
             outer_chap_links[k4] = (f"→ {t['chapter_short']} {idx + 1:02d}", f"#{cid}")
             dmax = max_subtree_depth(k4)
@@ -1523,7 +1586,7 @@ def build_book_model(
         deep_queue: List[Tuple[int, str]] = []
         for idx, l in enumerate(lineages):
             slug = str(l["slug"])
-            k4 = int(l.get("legacy_k") or l.get("root_kekule") or (8 + idx))
+            k4 = anchor_number(l)
             # Collect all ancestor IDs under k4
             lin_pids: List[str] = []
             st = [k4]
@@ -1535,15 +1598,15 @@ def build_book_model(
                     st.append(2 * ck + 1)
             lin_stories = [
                 sb for path, sb in parsed_stories
-                if f"/{slug}/" in f"/{path}" or path.endswith(f"/{slug}.md")
+                if belongs(path, sb, slug)
             ]
             if slug == primary_slug and not main_story_used:
-                main_s = [sb for path, sb in parsed_stories if path in ("data/pribeh.md", "data/story.md")]
+                main_s = [sb for path, sb in parsed_stories if path in main_paths and not sb.lineage]
                 if main_s:
                     lin_stories = lin_stories + main_s
                     main_story_used = True
             origin = origins.get(slug, {})
-            lin_stories.sort(key=lambda sb: (bool(sb.side_key), sb.path != origin.get("story"), _story_earliest_year(sb)))
+            lin_stories.sort(key=lambda sb: story_order(sb, l, origin))
             mig = build_migration_stops(lin_pids)
             sn_prof = _build_surname_profile(slug, str(l["name"]), surnames_map)
             ch_plates = pick_plates(lin_pids, lin_stories)
@@ -1556,7 +1619,7 @@ def build_book_model(
                     deep_queue.append((ck, f"{t['chapter_short']} {idx + 1:02d}"))
             ch_ped = build_4gen_plate(
                 k4,
-                f"{l['name']} (G4–G7)",
+                f"{l['name']} (G{k4.bit_length()}–G{k4.bit_length()+3})",
                 f"K {k4}–{k4 * 8 + 7}",
                 f"← {t['plate_short']} 1",
                 outer_links=ch_outer,
@@ -1687,7 +1750,7 @@ def build_book_model(
         if scope_norm == "branch" and active_branch:
             target_branches = [active_branch]
         elif active_lineage:
-            raw_branches = [b for b in branches_list if b["line_slug"] == active_lineage["slug"]]
+            raw_branches = [b for b in branches_list if b["line_slug"] == active_lineage["slug"] and b["relation_type"] != "by_marriage"]
 
             def _branch_sort_key(b: Dict[str, Any]) -> Tuple[int, int, str]:
                 slug_f = _fold(b.get("slug") or "")
@@ -1697,7 +1760,7 @@ def build_book_model(
                     tier = 4
                 elif rel_t in ("direct", "root"):
                     tier = 0
-                elif rel_t in ("prob", "bocni", "collateral"):
+                elif rel_t in ("prob", "probable", "bocni", "collateral"):
                     tier = 1
                 else:
                     tier = 2
@@ -1728,9 +1791,11 @@ def build_book_model(
             slug = str(active_lineage["slug"])
             main_stories = [
                 sb for path, sb in parsed_stories
-                if (slug == primary_slug and path in main_paths) or path.endswith(f"/{slug}.md")
+                if (sb.lineage == slug and not sb.branch) or
+                (not sb.lineage and ((slug == primary_slug and path in main_paths)
+                                     or path.endswith(f"/{slug}.md") or sb.side_key.startswith(slug + "/")))
             ]
-            main_stories.extend(sb for _, sb in parsed_stories if sb.side_key.startswith(slug + "/"))
+            main_stories.sort(key=lambda sb: story_order(sb, active_lineage, origin))
             direct_pids = [pid for pid in site_line(active_lineage)
                            if pid in scoped_person_ids and not persons[pid]["is_living"]]
             direct_title = safe_text(origin.get("direct_title") or book_title)
@@ -1789,9 +1854,10 @@ def build_book_model(
             bslug = str(b["slug"])
             bstories = [
                 sb for path, sb in parsed_stories
-                if f"/{b['line_slug']}/" in path and bslug in _fold(path.split("/")[-1])
+                if sb.branch == b["id"] or (not sb.lineage and f"/{b['line_slug']}/" in path
+                                            and bslug in _fold(path.split("/")[-1]))
             ]
-            bstories.sort(key=lambda sb: (sb.path != origin.get("story"), _story_earliest_year(sb)))
+            bstories.sort(key=lambda sb: story_order(sb, active_lineage or {}, origin))
             ch_plates = pick_plates(bpids, bstories)
             mig_b = build_migration_stops(bpids)
             bys = life_years(bpids)

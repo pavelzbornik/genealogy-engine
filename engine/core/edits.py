@@ -37,7 +37,7 @@ def _sync_result(root, db_path, reasoner=False):
         return {'sync_error': str(exc)}
 
 
-REGISTRIES = {"volumes": "volume", "places": "place", "addresses": "address", "documents": "document"}
+REGISTRIES = {"volumes": "volume", "places": "place", "addresses": "address", "documents": "document", "branches": "branch"}
 
 
 def _registry_entries(kind, data):
@@ -126,6 +126,25 @@ def _validate_registry_entry(store, kind, entries, key):
                 links(value)
 
     links(row)
+    if kind == "branches":
+        if row.get("line_slug") not in {line["slug"] for line in store.load_project().get("lineages", [])}:
+            raise ValueError("Unknown branch line_slug")
+        if not row.get("name") or not re.fullmatch(r"[\w-]+", row.get("slug", "")):
+            raise ValueError("Branch name and slug are required")
+        if any(other != key and b.get("line_slug") == row["line_slug"] and b.get("slug") == row["slug"]
+               for other, b in entries.items()):
+            raise ValueError("Duplicate branch slug")
+        if row.get("relation_type") not in {"direct", "collateral", "probable", "unlinked", "by_marriage",
+                                           "bocni", "prob", "none"}:
+            raise ValueError("Invalid branch relation_type")
+        founders = row.get("founder_ids")
+        if not isinstance(founders, list) or not founders:
+            raise ValueError("Expected a non-empty founder_ids list")
+        for founder in founders:
+            try:
+                check("persons", founder)
+            except ValueError as exc:
+                raise ValueError(f"Invalid founder_ids: {exc}") from exc
     if kind == "places":
         jurisdictions = row.get("jurisdictions")
         if jurisdictions is not None:
@@ -2288,6 +2307,13 @@ def remove_registry(root, kind, entity_id, reason=None, dry_run=False, db_path=N
                 elif rel.startswith("data/log/"):
                     # Removal history keeps the former volume ID even after its last record goes.
                     files[source] = [row for row in rows if row.get("kind") != "removal"]
+        if kind == "branches":
+            from .book_metadata import frontmatter
+            for rel, source, file_kind in store.iter_canonical_files():
+                if file_kind == "story":
+                    with open(source, encoding="utf-8-sig") as stream:
+                        if frontmatter(stream.read()).get("branch") == entity_id:
+                            blockers.append(rel)
         blockers.extend(_locations(root, files, entity_id))
         if blockers:
             hint = f" or use registry merge {kind}" if kind in ("places", "addresses") else ""

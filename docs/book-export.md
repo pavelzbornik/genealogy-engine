@@ -3,13 +3,56 @@
 The exporter builds the book from synchronized stories, records, people, surname statistics and local media. It writes HTML alongside each PDF. WeasyPrint renders the PDF. Keep the HTML and thumbnails private because the HTML can contain local paths.
 
 ```sh
-python -m engine --root ./tree export book --scope family --editorial ./book.json -o family.pdf
-python -m engine --root ./tree export book --scope lineage --target kovar --edition personal --editorial ./book.json -o lineage.pdf
+python -m engine --root ./tree export book --scope family -o family.pdf
+python -m engine --root ./tree export book --scope lineage --target kovar --edition personal -o lineage.pdf
 ```
 
 The general edition is the default. Write the shared story in a neutral voice. Use the optional Markdown front matter field `personal_lead` for a reader-specific introduction. An existing website story can keep its introduction and supply `book_lead` for the general edition. Personal editions use the website wording when no personal introduction is supplied.
 
 Both editions filter living people from the register and check story text against known living-only names and links. Review unlinked prose, photographs, scans and captions before sharing. A first name alone can refer to several people. The exporter cannot reliably identify every reference to the reader.
+
+## Shared story metadata
+
+Keep each account in its website Markdown file. These optional single-line fields associate it with the genealogy even if the filename changes.
+
+```markdown
+---
+id: mill-history
+type: family_history
+lineage: millers
+voice: neutral
+order: 10
+publication: both
+title: At the mill
+---
+
+## The village
+
+<!-- map: pl_hill -->
+
+<!-- personal: Your ancestors worked here. -->
+The family worked here.
+```
+
+The website and general book use the visible paragraph. The personal book uses the comment immediately above it instead. Keep each variant to one paragraph. Set `voice: neutral` to skip legacy wording adjustments. The map marker follows the heading above it. For opening maps, use `places: pl_hill, pl_river` instead. Use `book_title` for a shorter heading in print.
+
+In the existing lineage entry, set `main_story` to the history ID. An optional `origin` accepts `place_id`, `places`, `title`, `description`, `direct_title`, `branch` (ID) and `story` (ID). Describe uncertainty in the evidence. The exporter uses the anchor person's Kekulé number when available and includes lineage `forms` in surname matching.
+
+Use `branch_history` with a `branch` ID, or `side_story` with a `parent_story` ID in the same lineage. A side story inherits the parent branch. Set `story_key` to the website link suffix, such as `millers/river`. Other supported types are `biography`, `research_note` and `historical_context`. Lower order numbers come first within a group, after the origin and main history.
+
+Publication controls book inclusion only. Use `both` (default), `general`, `personal`, or `web` or `private` to omit from both editions. Apply the same rule to a record with `book.records.<record ID>.publication` in project settings. Website access is managed separately.
+
+### Maintaining a workspace
+
+Use `registry list branches`, `registry show branches ID`, `registry upsert branches ID JSON` and `registry remove branches ID --reason TEXT`. Writes accept `--dry-run`. Set `extra.book_title` for a print label. Use `direct`, `collateral`, `probable`, `unlinked` or `by_marriage`. Marriage connections remain in the tree and are omitted from the surname chapter list.
+
+Run `book migrate plan.json --dry-run` before applying the same command without the flag. The JSON object accepts three optional keys.
+
+* `lineages` maps existing slugs to `main_story` and `origin` updates. Use null to clear either field.
+* `stories` maps existing canonical paths to objects with the full new Markdown `body` and an `expected_sha256` of the current UTF-8 text with LF endings and no BOM. Remove fields by leaving them out of the revised Markdown.
+* `book` accepts `primary_lineage` and `records`. Set a record's options to null to remove its override.
+
+The command checks the proposed catalogue before writing. Each file is replaced separately. Run it in a clean checkout and inspect the diff before committing.
 
 ## Side stories
 
@@ -25,7 +68,7 @@ Long stories can show several generations. The exporter favors sibling groups, s
 
 French stories use `/personne/` and `/parent/` links for people and `/acte/` for archival citations. Use the same identifier as the website, which falls back to the person ID when there is no slug.
 
-## Editorial settings
+## Legacy editorial settings
 
 Define branches in the workspace's `data/branches.json` so the website and the book share them. Each entry has a stable ID, a lineage slug, a branch slug, a name and a list of founding person IDs. Use `relation_type` to distinguish a direct line (`direct`), a collateral branch (`bocni`), a probable connection (`prob`) or an unconfirmed connection (`none`). The exporter follows the founders' recorded descendants. A book title override only changes the label.
 

@@ -682,3 +682,62 @@ def test_linked_feature_follows_family_history_and_keeps_research_notes_local(tm
         chapter = html.split('id="chap-1">')[1].split('id="chap-2">')[0]
         assert chapter.index('class="plate-title"') < chapter.index('class="side-story"')
         assert 'class="closing-pedigree"' in chapter
+
+
+def test_explicit_metadata_and_custom_routes(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(str(db)) as con:
+        cfg = json.loads(con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()[0])
+        cfg["url_policy"] = {"ancestor_prefix": "/tree/a/", "record_prefix": "/evidence/"}
+        cfg["lineages"][0].update(main_story="history", anchor_person_id="I8", root_kekule=9,
+                                  origin={"place_id": "PL1", "description": "Valley origin"})
+        con.execute("UPDATE _meta SET value=? WHERE key='project_json'", (json.dumps(cfg),))
+        con.execute("DELETE FROM stories")
+        for path, data in [
+            ("data/stories/unrelated.md", "id: history\ntype: family_history\nlineage: kovar\ntitle: Main account\n---\n\n"
+             "[Ancestor](/tree/a/josef-kovar-1830/) and [Evidence](/evidence/rec_1750_bapt/).\n\n"
+             "<!-- personal: Your mill. -->\nThe mill.\n\n[Private](/tree/a/living-father/)"),
+            ("data/stories/different.md", "id: craft\ntype: side_story\nparent_story: history\nlineage: kovar\ntitle: Craft\n---\n\nIn 1600."),
+            ("data/stories/other.md", "id: notes\nlineage: kovar\ntype: research_note\npublication: web\n---\n\nWeb only.")]:
+            con.execute("INSERT INTO stories VALUES (?,?,?,?)", (path, "Story", "---\n"+data, path))
+        for scope in ("family", "lineage"):
+            model = build_book_model(con, root, scope=scope, target="kovar")
+            html = build_book_html(model)
+            assert "Valley origin" in html and "Web only" not in html and "Private" not in html
+            assert html.index("Main account") < html.index('class="side-story"')
+            assert 'href="#p-I32">Ancestor' in html and 'Evidence<a class="sup-ref"' in html
+            html = re.sub("<[^>]+>", "", html)
+            assert "Your mill." not in html and "The mill." in html
+            assert "I8" in model.chapters[0].person_ids
+        html = build_book_html(build_book_model(con, root, edition="personal"))
+        html = re.sub("<[^>]+>", "", html)
+        assert "Your mill." in html and "The mill." not in html
+
+
+def test_reject_invalid_publication_and_story_references(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        for field in ("publication: typo", "lineage: missing", "type: unknown",
+                      "branch: missing", "type: side_story\nparent_story: missing"):
+            con.execute("UPDATE stories SET body=? WHERE path='data/pribeh.md'",
+                        ("---\nid: story\n" + field + "\n---\n\nTest.",))
+            with pytest.raises(ValueError):
+                build_book_model(con, root)
+
+
+def test_sparse_project_keeps_story_without_lineages(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE _meta SET value=json_remove(value, '$.lineages') WHERE key='project_json'")
+        html = build_book_html(build_book_model(con, root))
+        assert "Kořeny v Horní Vsi" in html
+
+
+def test_map_marker_and_parent_branch():
+    from engine.core.book_metadata import validate_stories
+    meta = validate_stories([
+        {"path": "a", "body": "---\nid: a\nlineage: l\nbranch: b\n---\n\n## Town\n\n<!-- map: p -->"},
+        {"path": "c", "body": "---\nid: c\nlineage: l\ntype: side_story\nparent_story: a\n---"}],
+        {"l": {}}, {"b": "l"}, {"p"})
+    assert meta["a"]["map_headings"] == {"p": "Town"}
+    assert meta["c"]["branch"] == "b"
