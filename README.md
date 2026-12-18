@@ -5,18 +5,18 @@ Canonical Git-friendly genealogy data engine with an ontological reasoner, regio
 ## What it includes
 
 - **Sharded JSON/JSONL canonical data model** (`persons`, `relationships`, `events`, `records`, `volumes`, `places`, `addresses`, `research`, `log`) safe for concurrent edits and Git history.
-- **Incremental SQLite + FTS5 projection** (`work/engine.sqlite`) with zero external Python runtime dependencies (Python 3.9–3.14). Person summaries use accepted events for life milestones, while disputed events keep their status and date in event details. Profiles separate a person's own events (principal, groom, bride, household member) from records that name them as a parent, spouse, witness, godparent, or mention, and collapse duplicate own-event reports on the same day into one entry with each source under it. Family and lineage maps also count events the person attended alive as a witness or godparent, never placing a deceased parent at a child's marriage.
+- **Incremental SQLite + FTS5 projection** (`work/engine.sqlite`) with zero external Python runtime dependencies (Python 3.9–3.14). Person summaries use accepted events for life milestones, while disputed events keep their status and date in event details. Profiles list a person's own events (principal, groom, bride, household member) apart from other people's records that name them as a parent, spouse, witness, godparent, or mention. When several sources record the same own event (same kind and status, an exact date on the same day, no conflicting place or address), the profile shows it once with each source's wording and link under it. The profile's life line and map use the same own events. Family and lineage maps also count events the person attended alive as a witness or godparent. A son's marriage that names his late father never places the father there.
 - **Declarative 3-layer ontological reasoner** (`engine/ontology/core.json` + regional adapter rules) with CSP lifespan interval propagation, biological and role validation, and `exceptions.json`.
 - **Dual-mode Astro web (`engine/web/`)** backed by built-in `node:sqlite` (`Node >= 22.12`):
   - **SSR mode (`npm run build:ssr`)** for local preview (< 1 s sync after edits).
   - **Static SSG mode (`npm run build:static`)** with Pagefind search and a Netlify Edge gate for personal invite links (`invites add|list|rename|renew|revoke`).
-  - **`deploy netlify`** publishes the static build using `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID` from the workspace `.env` (under `op run --env-file .env -- ...` when `.env` holds `op://` references).
+  - **`deploy netlify`** publishes the static build with `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID` from the workspace `.env` (run under `op run --env-file .env -- ...` when `.env` holds `op://` references), so each family site on one machine deploys to its own Netlify account.
   - Multi-locale i18n (`cs`, `fr`, `en`) and the French Republican calendar (1792–1805).
-- **Shared browser-access queue (`engine access`)** (`status`, `take`, `next`, `done`, `block`, `check-env`) coordinates browser-based archive sources through one FIFO ticket queue and checks that workspace `.env` files hold only `op://` references.
+- **Shared browser-access queue (`engine access`)** (`status`, `take`, `next`, `done`, `block`, `check-env`) coordinates browser-based archive sources through one FIFO ticket queue (`sources.py` / `access.py`) and checks that workspace `.env` files hold only `op://` references.
 - **Pluggable regional adapters (`engine/adapters/{cz,fr,it}/`)**:
   - **Czech (`cz`)**: parish and archive ontology, polite-access guards, and archive download/search tools.
-  - **French (`fr`)**: IIIF Presentation 2.0/3.0 downloader (*Archives départementales*), ticket-queued Arkothèque viewer downloads (AD38 Isère), FamilySearch microfilm lookup (`fr fsfilm`), *tables décennales* and 5-year census windows, Centre Généalogique du Dauphiné index search (`fr cgd`), *FranceArchives* links, French and Italian conscription classes (`fr classe`), offline *Mémoire des hommes* search (`fr mdh`), *mairie* civil registry letter generator (*Code du patrimoine* art. L213-2), offline INSEE death-file matching (`fr insee`), and offline Geneanet GEDCOM diff.
-  - **Italian (`it`)**: *Portale Archivi Nazionali* series and year coverage (`it holdings`), Antenati IIIF manifests from the browser (`it iiif`), cached search of PDF finding aids (`it inventory`), Ivrea *ruoli matricolari* index pages (`it rubrica`), and birth windows with Italian and Latin given-name search forms (`it window`).
+  - **French (`fr`)**: IIIF Presentation 2.0/3.0 downloader (*Archives départementales*), ticket-queued Arkothèque viewer downloads (AD38 Isère), FamilySearch microfilm frame lookup and filing under a view-only lease (`fr fsfilm`), *tables décennales* and 5-year census windows, Centre Généalogique du Dauphiné index search (`fr cgd`), *FranceArchives* links, French and Italian conscription classes with the series to search (`fr classe`), offline search of the *Mémoire des hommes* name databases after a one-time CSV download (`fr mdh`), *mairie* civil registry letter generator (*Code du patrimoine* art. L213-2), offline INSEE death-file matching (`fr insee`), and safe offline Geneanet GEDCOM diff (zero scraping).
+  - **Italian (`it`)**: *Portale Archivi Nazionali* series and year coverage (`it holdings`), Antenati IIIF manifests copied from the browser (`it iiif`), cached search of PDF finding aids (`it inventory`), the pages of a scanned Ivrea rubrica (*ruoli matricolari* name index) for one letter, rendered as PNG (`it rubrica`), and birth windows with Italian and Latin given-name search forms (`it window`).
 
 ## Quick start
 
@@ -80,7 +80,7 @@ Parts of this repository were adapted or ported from `rodokmen-skill`, including
 - Research helpers for direct-line highlights (`engine/core/ideas.py`) and homonymous-couple disambiguation (`engine/core/cases.py`).
 - Family web views, including the metro-map lineage timeline (`engine/web/src/lib/metroTimeline.ts`) and tree insights (`engine/web/src/lib/insights.ts`).
 
-You can check for new upstream archive tools and reference updates with `python -I -X utf8 -m engine upstream` (tracked in `.upstream_archive_ref`).
+You can check for new upstream archive tools and reference updates with `python -I -X utf8 -m engine upstream check` (tracked in `.upstream_archive_ref`).
 
 ## License
 
