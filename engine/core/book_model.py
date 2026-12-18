@@ -41,8 +41,8 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "act_chronicle": "Část I · Kronika a příběhy",
         "act_archive": "Část II · Rodopis, prameny a rejstřík",
         "privacy_note": "Osobní údaje žijících osob jsou z důvodu ochrany soukromí vynechány.",
-        "fan_title": "Vějíř předků s hloubkou linií",
-        "fan_sub": "Vnitřních 6 generací zobrazuje skutečnou obsazenost; vnější paprsky ukazují hloubku jednotlivých větví.",
+        "fan_title": "Vějíř předků",
+        "fan_sub": "Od středu k okraji čtěte pět generací. Číslo K odkazuje na osobu ve vývodu.",
         "horizon_title": "Horizont generací",
         "horizon_sub": "Počty zmapovaných přímých předků v každé generaci (tmavá = archivně doloženo).",
         "master_plate_title": "Hlavní list vývodu (Generace 1–4)",
@@ -98,8 +98,8 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "act_chronicle": "Partie I · Chronique et récits",
         "act_archive": "Partie II · Généalogie, sources et index",
         "privacy_note": "Les données personnelles des personnes vivantes sont omises par respect de la vie privée.",
-        "fan_title": "Éventail des ancêtres et profondeur des lignées",
-        "fan_sub": "Les 6 générations internes montrent les ancêtres connus ; les rayons externes indiquent la profondeur de chaque branche.",
+        "fan_title": "Éventail des ancêtres",
+        "fan_sub": "Cinq générations du centre vers le bord. Les numéros K renvoient au registre.",
         "horizon_title": "Horizon des générations",
         "horizon_sub": "Nombre d'ancêtres directs recensés par génération (foncé = documenté par les archives).",
         "master_plate_title": "Tableau principal d'ascendance (Générations 1–4)",
@@ -155,8 +155,8 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "act_chronicle": "Part I · Chronicle & Stories",
         "act_archive": "Part II · Genealogy, Sources & Index",
         "privacy_note": "Personal details of living individuals are omitted for privacy.",
-        "fan_title": "Ancestor Fan & Lineage Depth",
-        "fan_sub": "Inner 6 generations show known coverage; outer rays project the deepest reached generation.",
+        "fan_title": "Ancestor fan",
+        "fan_sub": "Read five generations from the centre out. K numbers link to the ancestor register.",
         "horizon_title": "Generational Horizon",
         "horizon_sub": "Known direct ancestors per generation (dark = archivelly documented).",
         "master_plate_title": "Master Pedigree Plate (Generations 1–4)",
@@ -308,14 +308,9 @@ class FanWedge:
     kekule: int
     color: str
     occupied: bool
-
-
-@dataclass
-class FanRay:
-    index: int
-    kekule6: int
-    max_gen: int
-    color: str
+    name: str = ""
+    years: str = ""
+    anchor: str = ""
 
 
 @dataclass
@@ -465,7 +460,6 @@ class BookModel:
     max_generation: int
     lineages_legend: List[Tuple[str, str, int, str, str]]  # (name, color, max_gen, earliest_yr, href)
     fan_wedges: List[FanWedge]
-    fan_rays: List[FanRay]
     horizon_rows: List[HorizonRow]
     river_branches: List[RiverBranch]
     river_min_year: int
@@ -558,6 +552,7 @@ def _parse_story_markdown(
     custom_replacements: Sequence[Tuple[str, str]] = (),
     edition: str = "general",
     overrides: Optional[Dict[str, Any]] = None,
+    shared_replacements: Optional[Dict[str, str]] = None,
 ) -> Tuple[StoryBlock, List[str]]:
     title = ""
     lead = ""
@@ -593,6 +588,9 @@ def _parse_story_markdown(
     stems = [re.sub(r"e([lrn])$", r"\1", name, flags=re.I) for name in proband_given_names if len(name) >= 3]
 
     def edit(text):
+        for old, new in (shared_replacements or {}).items():
+            if old:
+                text = text.replace(old, new)
         value = _generalize_prose(text, locale, custom_replacements) if general else text
         # Legacy Czech stories sometimes introduce a named grandparent by
         # their relationship to the reader. Keep the person's own name.
@@ -873,6 +871,7 @@ def build_book_model(
         value = _generalize_prose(text, locale, custom_repls) if edition == "general" else text
         return "" if _private_text(value, living_only_names, living_slugs) else value
 
+    omitted_records = set(book_cfg.get("omit_records", []))
     records_by_id: Dict[str, Dict[str, Any]] = {}
     records_by_person: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
     for r in con.execute("""
@@ -888,6 +887,8 @@ def build_book_model(
         ORDER BY rec.year, rec.id
     """):
         rid = r["id"]
+        if rid in omitted_records:
+            continue
         if rid not in records_by_id:
             crop_path = None
             for ext in (".jpg", ".jpeg", ".png", ".webp"):
@@ -943,8 +944,8 @@ def build_book_model(
         tmp = k
         while tmp >= 16:
             tmp //= 2
-        idx = tmp - 8
-        return lineages[idx] if 0 <= idx < len(lineages) else None
+        return next((line for i, line in enumerate(lineages, 8)
+                     if int(line.get("legacy_k") or line.get("root_kekule") or i) == tmp), None)
 
     def color_for_k(k: int) -> str:
         lin = lineage_for_k(k)
@@ -1015,6 +1016,41 @@ def build_book_model(
                 stack.append(2 * ck + 1)
         return cnt
 
+    def site_line(line):
+        # Same order and fallback as web/src/lib/lineages.ts.
+        explicit = line.get("surname_line")
+        if explicit:
+            lookup = {p["slug"] or pid: pid for pid, p in persons.items()}
+            return [lookup[key] for key in explicit if key in lookup]
+        k = int(line.get("legacy_k") or line.get("root_kekule") or (8 + lineages.index(line)))
+        chain = []
+        up = k
+        while up in by_k:
+            chain.insert(0, by_k[up]["id"])
+            up *= 2
+        while k > 1 and k // 2 in by_k:
+            k //= 2
+            chain.append(by_k[k]["id"])
+        return chain
+
+    def surname_forms(line):
+        data = surnames_map.get(line["slug"], {})
+        forms = data.get("names") or (data.get("stats") or {}).get("by_name") or []
+        if not forms:
+            k = int(line.get("legacy_k") or line.get("root_kekule") or (8 + lineages.index(line)))
+            root = by_k.get(k)
+            forms = [root["maiden_surname"] or root["surname"]] if root else [line["slug"]]
+        return {_fold(name) for name in forms if name}
+
+    def bearer(p, forms):
+        return any(_fold(p[key]).removesuffix(" (?)") in forms for key in ("surname", "maiden_surname"))
+
+    primary_slug = book_cfg.get("primary_lineage") or (lineages[0]["slug"] if lineages else "")
+    main_paths = {"data/pribeh.md", "data/story.md"}
+    branch_titles = book_cfg.get("branch_titles", {})
+    for branch in branches_list:
+        branch["name"] = safe_text(branch_titles.get(branch["id"], "")) or safe_text(branch["name"])
+
     # Scope resolution
     scope_norm = (scope or "family").strip().lower()
     if scope_norm not in ("family", "lineage", "surname", "branch"):
@@ -1023,7 +1059,6 @@ def build_book_model(
     scoped_person_ids: Set[str] = set()
     active_lineage: Optional[Dict[str, Any]] = None
     active_branch: Optional[Dict[str, Any]] = None
-    target_surname_folded = ""
 
     if scope_norm == "family":
         scoped_person_ids = {pid for pid, p in persons.items() if p["primary_kekule"] is not None}
@@ -1039,47 +1074,22 @@ def build_book_model(
         if not active_lineage:
             raise ValueError(f"Lineage not found: {target!r}")
         slug = active_lineage["slug"]
-        target_surname_folded = _fold(active_lineage["name"]).rstrip("ovei")
-        # Include direct lineage ancestors + branch descendants + surname matches
-        lin_branches = [b for b in branches_list if b["line_slug"] == slug]
-        for b in lin_branches:
-            try:
-                fids = json.loads(b["founder_ids_json"] or "[]")
-            except ValueError:
-                fids = []
-            scoped_person_ids.update(collect_descendants(fids))
-        root_k = active_lineage.get("root_kekule")
-        if root_k is None:
-            idx = lineages.index(active_lineage)
-            root_k = 8 + idx
-        if int(root_k) in by_k:
-            stack = [int(root_k)]
-            while stack:
-                ck = stack.pop()
-                if ck in by_k:
-                    scoped_person_ids.add(by_k[ck]["id"])
-                    stack.append(2 * ck)
-                    stack.append(2 * ck + 1)
-        # Also include same-surname persons
-        stem = _fold(slug).rstrip("ovei")[:5]
-        for pid, p in persons.items():
-            sn_f = _fold(p["surname"])
-            msn_f = _fold(p["maiden_surname"])
-            if stem and (stem in sn_f or stem in msn_f):
-                scoped_person_ids.add(pid)
+        forms = surname_forms(active_lineage)
+        if not forms:
+            raise ValueError("No surname spellings or surname line for this lineage")
+        scoped_person_ids.update(pid for pid, p in persons.items() if bearer(p, forms))
         book_title = str(active_lineage["name"])
         book_subtitle = f"{cfg.get('name', '')} · {t['book_kicker']}".strip(" ·")
     elif scope_norm == "surname":
         if not target:
             raise ValueError("--target is required for surname scope")
         target_surname_folded = _fold(target)
-        for l in lineages:
-            if _fold(l.get("slug")) == target_surname_folded or target_surname_folded in _fold(l.get("name")):
-                active_lineage = l
-                break
-        for pid, p in persons.items():
-            if target_surname_folded in _fold(p["surname"]) or target_surname_folded in _fold(p["maiden_surname"]):
-                scoped_person_ids.add(pid)
+        active_lineage = next((line for line in lineages if target_surname_folded in
+                               (surname_forms(line) | {_fold(line["name"]), _fold(line["slug"])})), None)
+        forms = {target_surname_folded}
+        if active_lineage:
+            forms.update(surname_forms(active_lineage))
+        scoped_person_ids.update(pid for pid, p in persons.items() if bearer(p, forms))
         book_title = str(target)
         book_subtitle = f"{cfg.get('name', '')} · {t['book_kicker']}".strip(" ·")
     else:  # branch
@@ -1290,6 +1300,8 @@ def build_book_model(
 
     parsed_stories: List[Tuple[str, StoryBlock]] = []
     for sr in stories_rows:
+        if sr["path"] in book_cfg.get("omit_stories", []):
+            continue
         sb, warns = _parse_story_markdown(
             sr["body"],
             living_only_names,
@@ -1297,10 +1309,15 @@ def build_book_model(
             locale=locale,
             proband_given_names=proband_given_names,
             custom_replacements=custom_repls,
+            shared_replacements=book_cfg.get("shared_replacements"),
             edition=edition,
             overrides=book_cfg.get("stories", {}).get(sr["path"], {}),
         )
         sb.path = sr["path"]
+        if sb.path in main_paths and origins.get(primary_slug, {}).get("direct_title"):
+            sb.title = safe_text(origins[primary_slug]["direct_title"])
+        elif sb.path in book_cfg.get("story_titles", {}):
+            sb.title = safe_text(book_cfg["story_titles"][sb.path])
         privacy_warnings.extend(warns)
         if not sb.title:
             sb.title = safe_text(sr["title"] or os.path.splitext(os.path.basename(sr["path"]))[0])
@@ -1314,7 +1331,6 @@ def build_book_model(
 
     # Build Act I visual data & Act II Chapters + Act III Registers
     fan_wedges: List[FanWedge] = []
-    fan_rays: List[FanRay] = []
     horizon_rows: List[HorizonRow] = []
     lineages_legend: List[Tuple[str, str, int, str, str]] = []
     river_branches: List[RiverBranch] = []
@@ -1341,7 +1357,7 @@ def build_book_model(
         entries: List[BioEntry] = []
 
         def rec(pid: str, num: str, depth: int) -> None:
-            if pid in visited or depth > 12 or pid not in persons:
+            if pid in visited or depth > 12 or pid not in scoped_person_ids:
                 return
             p = persons[pid]
             if p["is_living"]:
@@ -1357,7 +1373,7 @@ def build_book_model(
                 vital_parts.append(b_str)
             if p["death_date"] or p["death_year"] or p["death_place"]:
                 vital_parts.append(d_str)
-            sps = [persons[s]["full_name"] for s in spouses_of.get(pid, []) if s in persons and not persons[s]["is_living"]]
+            sps = [persons[s]["full_name"] for s in spouses_of.get(pid, []) if s in persons and not persons[s]["is_living"] and (scope_norm not in ("lineage", "surname") or s in scoped_person_ids)]
             det_parts = []
             if sps:
                 det_parts.append(f"{t['married']}\u00a0" + ", ".join(sps))
@@ -1367,7 +1383,7 @@ def build_book_model(
                 det_parts.append(", ".join(addr_by_p[pid][:2]))
 
             kids = sorted(
-                [c for c in children_of.get(pid, []) if c in persons],
+                [c for c in children_of.get(pid, []) if c in scoped_person_ids],
                 key=person_sort_key,
             )
             living_kids = sum(1 for c in kids if persons[c]["is_living"])
@@ -1396,26 +1412,25 @@ def build_book_model(
     max_generation = max(by_gen.keys()) if by_gen else 1
 
     if scope_norm == "family":
-        # Act I: Two-Tier Fan (G1..G6 wedges + G7..Gmax rays) + Depth Horizon + Master 4-Gen Plate
-        for g_idx in range(1, 6):
+        # Match the website wheel, limited to five legible rings on paper.
+        for g_idx in range(5):
             n = 2 ** g_idx
             for i in range(n):
                 k = n + i
+                person = by_k.get(k)
+                public = person and not person["is_living"]
                 fan_wedges.append(
                     FanWedge(
                         gen=g_idx + 1,
                         index=i,
                         kekule=k,
                         color=color_for_k(k) if k in by_k else "#EAE5DC",
-                        occupied=(k in by_k),
+                        occupied=bool(person),
+                        name=(person["full_name"] or "—") if public else (t["living_privacy"] if person else "—"),
+                        years=person_years(person) if public else "",
+                        anchor=f'p-{person["id"]}' if public else "",
                     )
                 )
-        for i in range(32):
-            k6 = 32 + i
-            dmax = max_subtree_depth(k6)
-            if dmax > 6:
-                fan_rays.append(FanRay(index=i, kekule6=k6, max_gen=dmax, color=color_for_k(k6)))
-
         for g in range(1, max_generation + 1):
             grp = by_gen.get(g, [])
             known = len(grp)
@@ -1441,7 +1456,7 @@ def build_book_model(
         # Master 4-gen plate linking K 8..15 to Chapters 01..08
         outer_chap_links: Dict[int, Tuple[str, str]] = {}
         for idx, l in enumerate(lineages[:8]):
-            k4 = int(l.get("root_kekule") or (8 + idx))
+            k4 = int(l.get("legacy_k") or l.get("root_kekule") or (8 + idx))
             cid = f"chap-{idx + 1}"
             outer_chap_links[k4] = (f"→ {t['chapter_short']} {idx + 1:02d}", f"#{cid}")
             dmax = max_subtree_depth(k4)
@@ -1473,7 +1488,7 @@ def build_book_model(
         deep_queue: List[Tuple[int, str]] = []
         for idx, l in enumerate(lineages):
             slug = str(l["slug"])
-            k4 = int(l.get("root_kekule") or (8 + idx))
+            k4 = int(l.get("legacy_k") or l.get("root_kekule") or (8 + idx))
             # Collect all ancestor IDs under k4
             lin_pids: List[str] = []
             st = [k4]
@@ -1487,7 +1502,7 @@ def build_book_model(
                 sb for path, sb in parsed_stories
                 if f"/{slug}/" in f"/{path}" or path.endswith(f"/{slug}.md")
             ]
-            if idx == 0 and not main_story_used:
+            if slug == primary_slug and not main_story_used:
                 main_s = [sb for path, sb in parsed_stories if path in ("data/pribeh.md", "data/story.md")]
                 if main_s:
                     lin_stories = lin_stories + main_s
@@ -1670,13 +1685,16 @@ def build_book_model(
 
         # Direct line / main story chapter first if present for lineage scope
         ch_ord = 0
+        direct_pids = []
         if scope_norm in ("lineage", "surname") and active_lineage:
             slug = str(active_lineage["slug"])
             main_stories = [
                 sb for path, sb in parsed_stories
-                if path in ("data/pribeh.md", "data/story.md") or path.endswith(f"/{slug}.md")
+                if (slug == primary_slug and path in main_paths) or path.endswith(f"/{slug}.md")
             ]
-            direct_pids = [pid for pid in non_living_in_scope if persons[pid]["is_direct_ancestor"]]
+            direct_pids = [pid for pid in site_line(active_lineage)
+                           if pid in scoped_person_ids and not persons[pid]["is_living"]]
+            direct_title = safe_text(origin.get("direct_title") or book_title)
             if main_stories or direct_pids:
                 ch_ord += 1
                 ch_plates = pick_plates(direct_pids or non_living_in_scope, main_stories)
@@ -1690,7 +1708,7 @@ def build_book_model(
                     BookChapter(
                         chapter_id=f"chap-{ch_ord}",
                         ordinal=ch_ord,
-                        title=book_title,
+                        title=direct_title,
                         subtitle=", ".join(pl for pl, _ in mig_d[:3]),
                         years_span=f"{min(dys)}–{max(dys)}" if dys else years_span,
                         places_summary=", ".join(pl for pl, _ in mig_d[:3]),
@@ -1711,7 +1729,7 @@ def build_book_model(
                 if dys:
                     river_branches.append(
                         RiverBranch(
-                            title=book_title,
+                            title=direct_title,
                             subtitle=", ".join(pl for pl, _ in mig_d[:3]),
                             start_year=min(dys),
                             end_year=max(dys),
@@ -1727,14 +1745,16 @@ def build_book_model(
                 fids = json.loads(b["founder_ids_json"] or "[]")
             except ValueError:
                 fids = []
-            bpids = [pid for pid in collect_descendants(fids) if pid in persons and not persons[pid]["is_living"]]
+            fids = [pid for pid in fids if pid in scoped_person_ids]
+            bpids = [pid for pid in collect_descendants(fids)
+                     if pid in scoped_person_ids and not persons[pid]["is_living"]]
             if not bpids:
                 continue
             ch_ord += 1
             bslug = str(b["slug"])
             bstories = [
                 sb for path, sb in parsed_stories
-                if bslug in _fold(path)
+                if f"/{b['line_slug']}/" in path and bslug in _fold(path.split("/")[-1])
             ]
             bstories.sort(key=lambda sb: (sb.path != origin.get("story"), _story_earliest_year(sb)))
             ch_plates = pick_plates(bpids, bstories)
@@ -1816,6 +1836,25 @@ def build_book_model(
                     entries=unlinked_entries,
                 )
             )
+
+        # Keep the site's spine in reading order, even when a branch shares a founder.
+        if direct_pids:
+            direct = {f"p-{pid}": None for pid in direct_pids}
+            for group in register_groups:
+                for entry in group.entries:
+                    if entry.anchor_id in direct:
+                        direct[entry.anchor_id] = entry
+                group.entries = [e for e in group.entries if e.anchor_id not in direct]
+                group.subtitle = f"{len(group.entries)} os."
+            register_groups = [g for g in register_groups if g.entries]
+            entries = [e for e in direct.values() if e is not None]
+            for i, entry in enumerate(entries, 1):
+                entry.number, entry.gen, entry.is_direct = str(i), 1, True
+            if entries:
+                register_groups.insert(0, RegisterGroup(
+                    group_id="reg-direct", title=direct_title, subtitle=f"{len(entries)} os.",
+                    kind="rozrod", entries=entries,
+                ))
 
         # Move the documented origin branch without changing register numbering.
         first_branch = origin.get("branch")
@@ -1932,7 +1971,6 @@ def build_book_model(
         max_generation=max_generation,
         lineages_legend=lineages_legend,
         fan_wedges=fan_wedges,
-        fan_rays=fan_rays,
         horizon_rows=horizon_rows,
         river_branches=river_branches,
         river_min_year=river_min_year,

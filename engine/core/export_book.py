@@ -17,7 +17,7 @@ import sqlite3
 import subprocess
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from .book_geography import project
+from .book_geography import project, static_map
 from .book_model import (
     ArchivalPlate,
     BioEntry,
@@ -152,74 +152,46 @@ def _render_choropleth_svg(sp: SurnameProfile, theme: ThemeAdapter) -> str:
 
 
 def _render_fan_svg(model: BookModel, theme: ThemeAdapter) -> str:
-    """Render a <path>-only semicircular Two-Tier Fan (G1-G6 wedges + G7-Gmax rays)."""
-    if not model.fan_wedges:
-        return ""
-    cx, cy = 220.0, 198.0
-    radii = [(0, 26), (28, 49), (51, 72), (74, 95), (97, 118), (120, 141)]
+    """Use the web poster's 360° Kekulé sectors, with selectable HTML labels."""
     paper = theme.css_vars.get("--paper", "#FBF9F5")
-    ink = theme.css_vars.get("--ink", "#1C1917")
-    paths: List[str] = []
+    rings = [0, 60, 127, 210, 302, 400]
+    shapes, labels = [], []
 
-    def arc_wedge(r_in: float, r_out: float, a0_deg: float, a1_deg: float, fill: str, opacity: float = 1.0, sw: float = 0.7) -> str:
-        a0 = math.radians(a0_deg)
-        a1 = math.radians(a1_deg)
-        x0_out = cx + r_out * math.cos(a0)
-        y0_out = cy - r_out * math.sin(a0)
-        x1_out = cx + r_out * math.cos(a1)
-        y1_out = cy - r_out * math.sin(a1)
-        if r_in == 0:
-            d = f"M {cx:.1f} {cy:.1f} L {x0_out:.1f} {y0_out:.1f} A {r_out:.1f} {r_out:.1f} 0 0 0 {x1_out:.1f} {y1_out:.1f} Z"
+    def point(radius, degrees):
+        rad = math.radians(degrees)
+        return 400 + radius * math.cos(rad), 400 + radius * math.sin(rad)
+
+    for slot in model.fan_wedges:
+        g = slot.gen - 1
+        inner, outer = rings[g:g + 2]
+        step = 360 / (2 ** g)
+        start = 180 + slot.index * step
+        end = start + step
+        mid = (start + end) / 2
+        if g == 0:
+            shapes.append(f'<circle cx="400" cy="400" r="{outer}" fill="{paper}"/>')
+            x = y = 400
+            angle = 0
         else:
-            x1_in = cx + r_in * math.cos(a1)
-            y1_in = cy - r_in * math.sin(a1)
-            x0_in = cx + r_in * math.cos(a0)
-            y0_in = cy - r_in * math.sin(a0)
-            d = (
-                f"M {x0_out:.1f} {y0_out:.1f} "
-                f"A {r_out:.1f} {r_out:.1f} 0 0 0 {x1_out:.1f} {y1_out:.1f} "
-                f"L {x1_in:.1f} {y1_in:.1f} "
-                f"A {r_in:.1f} {r_in:.1f} 0 0 1 {x0_in:.1f} {y0_in:.1f} Z"
-            )
-        return f'<path d="{d}" fill="{fill}" fill-opacity="{opacity:.2f}" stroke="{paper}" stroke-width="{sw}"/>'
-
-    # Proband center
-    paths.append(arc_wedge(0, 26, 0, 180, ink, 0.9))
-
-    for w in model.fan_wedges:
-        g_idx = w.gen - 1
-        if g_idx < 1 or g_idx >= len(radii):
-            continue
-        r_in, r_out = radii[g_idx]
-        n = 2 ** g_idx
-        step = 180.0 / n
-        a0 = 180.0 - (w.index + 1) * step
-        a1 = 180.0 - w.index * step
-        op = (0.92 - (g_idx - 1) * 0.08) if w.occupied else 1.0
-        paths.append(arc_wedge(r_in, r_out, a0, a1, w.color, op))
-
-    max_extra = max((r.max_gen - 6 for r in model.fan_rays), default=1)
-    step_r = min(7.2, 50.0 / max(1, max_extra))
-    for ray in model.fan_rays:
-        extra = ray.max_gen - 6
-        r_start = 144.0
-        r_end = r_start + extra * step_r
-        mid_deg = 180.0 - (ray.index + 0.5) * (180.0 / 32.0)
-        paths.append(arc_wedge(r_start, r_end, mid_deg - 1.8, mid_deg + 1.8, ray.color, 0.9, sw=0.4))
-
-    for ref_extra in (4, max_extra):
-        if ref_extra > 0:
-            rr = 144.0 + ref_extra * step_r
-            paths.append(
-                f'<path d="M {cx - rr:.1f} {cy:.1f} A {rr:.1f} {rr:.1f} 0 0 1 {cx + rr:.1f} {cy:.1f}" '
-                f'fill="none" stroke="#BEB5A7" stroke-width="0.6" stroke-dasharray="2 3"/>'
-            )
-
-    return (
-        '<svg viewBox="0 0 440 206" width="100%" xmlns="http://www.w3.org/2000/svg" class="fan-svg">'
-        + "".join(paths)
-        + "</svg>"
-    )
+            a, b = point(inner, start)
+            c, d = point(outer, start)
+            e, f = point(outer, end)
+            h, j = point(inner, end)
+            path = (f"M{a},{b} L{c},{d} A{outer},{outer} 0 0 1 {e},{f} "
+                    f"L{h},{j} A{inner},{inner} 0 0 0 {a},{b} Z")
+            opacity = .46 if g == 3 else .29
+            shapes.append(f'<path d="{path}" fill="{slot.color}" fill-opacity="{opacity}" stroke="{paper}" stroke-width="3"/>')
+            x, y = point((inner + outer) / 2, mid)
+            angle = (mid % 180) - 90
+        href = f' href="#{_esc(slot.anchor)}"' if slot.anchor else ""
+        labels.append(
+            f'<a class="fan-person" style="left:{x/8}%;top:{y/8}%;'
+            f'transform:translate(-50%, -50%) rotate({angle}deg)"{href}>'
+            f'<small>K {slot.kekule}</small><strong>{_esc(slot.name)}</strong>'
+            f'<small>{_esc(slot.years)}</small></a>'
+        )
+    return ('<div class="fan-wheel"><svg viewBox="0 0 800 800" width="100%" height="100%" '
+            'xmlns="http://www.w3.org/2000/svg">' + "".join(shapes) + "</svg>" + "".join(labels) + "</div>")
 
 
 def _render_4gen_plate(plate: PedigreePlate) -> str:
@@ -255,7 +227,7 @@ def _render_4gen_plate(plate: PedigreePlate) -> str:
     )
 
 
-def _render_geography(geo, t, thumb_dir, theme):
+def _render_geography(geo, t, thumb_dir, theme, basemap=False):
     """Return a place introduction, locator and plates to place in the narrative."""
     intro = ""
     if geo.title:
@@ -273,7 +245,12 @@ def _render_geography(geo, t, thumb_dir, theme):
             plates.append((key, name, plate))
     locator = ""
     if len(geo.points) > 1:
-        positions, units_per_km = project(geo.points)
+        positions, units_per_km, bbox = project(geo.points)
+        background = credit = ""
+        if basemap:
+            uri = static_map(bbox, thumb_dir)
+            background = f'<img class="topo" alt="" src="{_esc(uri)}"/>'
+            credit = '<div class="map-credit">Esri World Topographic Map · Esri, HERE, Garmin, USGS, © OpenStreetMap contributors</div>'
         ink = theme.css_vars["--accent"]
         marks, legend, paths = [], [], []
         distance = 10 ** math.floor(math.log10(65 / units_per_km))
@@ -311,9 +288,9 @@ def _render_geography(geo, t, thumb_dir, theme):
             legend.append(f'<div><strong>{i:02d}</strong> &nbsp; {_esc(name)}</div>')
         locator = (
             f'<section class="locator"><div class="kicker">{_esc(t["places_map"])}</div>'
-            '<div class="map-row"><div class="plot"><svg width="100%" height="100%" viewBox="0 0 300 180">'
+            f'<div class="map-row"><div class="plot">{background}<svg width="100%" height="100%" viewBox="0 0 300 180">'
             + "".join(paths) + '</svg>' + scale + "".join(marks) + '</div><div class="map-key">'
-            + "".join(legend) + '</div></div>' + note + '</section>'
+            + "".join(legend) + '</div></div>' + credit + note + '</section>'
         )
     return intro, locator, plates
 
@@ -676,7 +653,14 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
     bookmark-level: 1;
     page-break-after: avoid;
   }}
-  .fan-svg {{ display: block; max-height: 105mm; margin: 6mm auto 4mm auto; }}
+  .fan-wheel {{ position: relative; margin: 3mm auto; break-inside: avoid;
+    width: {"89mm" if is_mobile else "166mm"}; height: {"89mm" if is_mobile else "166mm"}; }}
+  .fan-wheel svg {{ display: block; }}
+  .fan-person {{ position: absolute; text-align: center; width: 14.5%; line-height: 1.08;
+    font: {"4.7pt" if is_mobile else "8.7pt"}/1.06 var(--serif); hyphens: none; overflow-wrap: anywhere; }}
+  .fan-person small {{ display: block; font: {"4pt" if is_mobile else "7pt"}/1.25 var(--sans); }}
+  .horizon {{ break-before: page; break-inside: avoid; }}
+  .horizon + .ped-plate {{ page-break-before: auto; margin-top: 6mm; }}
   .fan-legend {{ display: grid; grid-template-columns: {"1fr" if is_mobile else "1fr 1fr"}; gap: 4px 14px; margin-top: 6px; font-family: var(--sans); font-size: 8pt; }}
   .fl-item {{ display: flex; justify-content: space-between; border-bottom: 0.5pt dotted var(--line); padding: 3px 0; }}
   .fl-dot {{ display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 0.5px; }}
@@ -771,7 +755,7 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   .locator, .decades, .atlas-wrap {{ break-inside: avoid; margin: 6mm 0; }}
   .map-row {{ display: flex; align-items: center; gap: 4mm; }}
   .plot {{ width: {"50mm" if is_mobile else "100mm"}; height: {"30mm" if is_mobile else "60mm"}; position: relative; background: var(--paper-deep); }}
-  .map-scale {{ position: absolute; bottom: 1mm; left: 2mm; border-bottom: 1pt solid var(--ink); white-space: nowrap; font: 6.5pt var(--sans); }}
+  .map-scale {{ background: var(--paper); position: absolute; bottom: 1mm; left: 2mm; border-bottom: 1pt solid var(--ink); white-space: nowrap; font: 6.5pt var(--sans); }}
   .plot b {{ position: absolute; transform: translate(-50%,-50%); background: var(--accent); color: white; text-align:center;
     border-radius: 50%; width: {"3mm" if is_mobile else "5mm"}; font: {"6pt/3mm" if is_mobile else "8pt/5mm"} var(--sans); }}
   .map-key {{ font: 9pt/1.6 var(--sans); flex: 1; }}
@@ -789,8 +773,14 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   .atlas-svg {{ display: block; max-height: 75mm; margin: 4mm auto; }}
   .atlas-top {{ font-family: var(--sans); font-size: 8pt; text-align: center; color: var(--ink-soft); margin-top: 4px; }}
   #sec-river {{ break-before: page; }}
+  .wide-origin .map-row {{ display: block; }}
+  .wide-origin .plot {{ width: 170mm; height: 102mm; }}
+  .wide-origin .map-key {{ columns: 2; margin-top: 5mm; font-size: 10pt; }}
+  .wide-origin .map-key div {{ break-inside: avoid; }}
   .surname-block + .story-wrap {{ break-before: page; }}
-  .plot::before {{ content: "↑ N"; position: absolute; top: 2mm; left: 2mm; font: 8pt var(--sans); }}
+  .plot .topo, .plot svg {{ position: absolute; inset: 0; width: 100%; height: 100%; }}
+  .map-credit {{ font: 6.5pt var(--sans); color: var(--ink-soft); margin-top: 1mm; }}
+  .plot::before {{ z-index: 1; background: var(--paper); content: "↑ N"; position: absolute; top: 2mm; left: 2mm; font: 8pt var(--sans); }}
 
   /* Archival Plates */
   .plates-section {{ margin: 14px 0; }}
@@ -857,6 +847,7 @@ def build_book_html(
     profile: str = "print",
     duplex: bool = False,
     thumb_dir: Optional[str] = None,
+    basemap: bool = False,
 ) -> str:
     """Render a BookModel into a complete self-contained HTML/CSS Paged Media document."""
     theme = get_theme(theme_name)
@@ -956,12 +947,13 @@ def build_book_html(
             f'<p class="prose-p" style="color:var(--ink-soft)">{_esc(t["fan_sub"])}</p>'
             f"{fan_svg}"
             f'<div class="fan-legend">{leg}</div>'
-            f'<h3 class="story-h3" style="margin-top:14px">{_esc(t["horizon_title"])}</h3>'
+            '</section><section class="horizon">'
+            f'<h3 class="story-h3">{_esc(t["horizon_title"])}</h3>'
             f'<div class="hz-wrap">{"".join(hz_rows_html)}</div>'
             f"</section>"
         )
 
-    intro, locator, extra_maps = _render_geography(model.opening_geo, t, thumb_dir, theme)
+    intro, locator, extra_maps = _render_geography(model.opening_geo, t, thumb_dir, theme, basemap)
     if intro or locator:
         act1_parts.append(f'<section class="overview-sec" id="sec-origin">{intro}{locator}</section>')
     if model.opening_surname:
@@ -1010,7 +1002,7 @@ def build_book_html(
             f"</div></div></section>"
         )
 
-        intro, locator, maps = _render_geography(ch.geo, t, thumb_dir, theme)
+        intro, locator, maps = _render_geography(ch.geo, t, thumb_dir, theme, basemap)
         if extra_maps and ch is model.chapters[0]:
             maps.extend(extra_maps)
         story_html_parts: List[str] = []
@@ -1082,7 +1074,10 @@ def build_book_html(
             story_html_parts.insert(pos, plate)
         body_html = '<div class="story-wrap">' + "".join(story_html_parts) + "</div>" if story_html_parts else ""
         pl_html = _render_plates_gallery(list(remaining.values()), t, thumb_dir, profile)
-        act2_parts.append(opener_html + intro + locator + sn_html + body_html + pl_html)
+        opening = intro + locator
+        if locator and not ch.geo.plates and profile != "mobile":
+            opening = f'<div class="wide-origin">{opening}</div>'
+        act2_parts.append(opener_html + opening + sn_html + body_html + pl_html)
 
     # Act III: Reference Archive
     act3_parts: List[str] = []
@@ -1241,6 +1236,7 @@ def export_book(
     thumb_dir: Optional[str] = None,
     edition: str = "general",
     editorial: Optional[Dict[str, Any]] = None,
+    basemap: bool = False,
 ) -> Dict[str, Any]:
     """Build the BookModel, write HTML, and render PDF when out_path ends with .pdf."""
     model = build_book_model(con, workspace_root, scope=scope, target=target, edition=edition, editorial=editorial)
@@ -1258,7 +1254,7 @@ def export_book(
     if thumb_dir is None:
         thumb_dir = os.path.join(os.path.dirname(html_abs), ".book_thumbs")
 
-    html_doc = build_book_html(model, theme_name=theme, profile=profile, duplex=duplex, thumb_dir=thumb_dir)
+    html_doc = build_book_html(model, theme_name=theme, profile=profile, duplex=duplex, thumb_dir=thumb_dir, basemap=basemap)
     os.makedirs(os.path.dirname(html_abs) or ".", exist_ok=True)
     with open(html_abs, "w", encoding="utf-8", newline="\n") as f:
         f.write(html_doc)

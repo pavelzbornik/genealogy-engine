@@ -747,6 +747,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_book.add_argument("--scope", choices=("family", "lineage", "surname", "branch"), default="family")
     p_book.add_argument("--target", default=None, help="Lineage slug, surname, or branch id/slug (required unless --scope family)")
     p_book.add_argument("--edition", choices=("general", "personal"), default="general")
+    p_book.add_argument("--basemap", action="store_true", help="Fetch and cache Esri topographic map backgrounds by geographical extent")
     p_book.add_argument("--editorial", help="Private JSON file with book origins and story settings")
     p_book.add_argument("--theme", default="heirloom", help="Design adapter name (heirloom, nocturne, atlas) or path to custom theme JSON")
     p_book.add_argument("--profile", choices=("print", "mobile"), default="print")
@@ -2027,6 +2028,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 duplex=args.duplex,
                 html_out=args.html_out,
                 edition=args.edition,
+                basemap=args.basemap,
                 editorial=json.loads(Path(args.editorial).read_text(encoding="utf-8")) if args.editorial else None,
             )
         finally:
