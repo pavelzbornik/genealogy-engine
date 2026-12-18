@@ -9,7 +9,17 @@ from ...core.geocoder import lookup_nominatim_coords, polite_fetch_json
 def lookup_cz_place_coords(
     *,
     name: Optional[str] = None,
+    qualifier: Optional[str] = None,
+    near: Optional[Tuple[float, float]] = None,
+    viewbox: Optional[Tuple[float, float, float, float]] = None,
     fetcher: Callable[[str], Any] = polite_fetch_json,
 ) -> Optional[Tuple[float, float, Dict[str, Any]]]:
-    """Resolve `(lat, lon, meta)` for a Czech place via Nominatim (`countrycodes=cz`)."""
-    return lookup_nominatim_coords(name=name, country="CZ", fetcher=fetcher)
+    """Resolve `(lat, lon, meta)` for a Czech place via Nominatim (`countrycodes=cz`) with district/region disambiguation."""
+    return lookup_nominatim_coords(
+        name=name,
+        country="CZ",
+        qualifier=qualifier,
+        near=near,
+        viewbox=viewbox,
+        fetcher=fetcher,
+    )

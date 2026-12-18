@@ -61,6 +61,25 @@ def _fold(text: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", (text or "").lower()) if unicodedata.category(c) != "Mn")
 
 
+def _anachronistic_parish_min_year(name: str) -> Optional[int]:
+    """Return earliest historically possible year for non-traditional/modern registry headings, or None."""
+    folded = _fold(name)
+    if "third reich" in folded or "treti rise" in folded or "reichsburger" in folded:
+        return 1938
+    if "hussite" in folded or "husitsk" in folded:
+        return 1920
+    if "churchless" in folded or "bez vyznani" in folded or "civil register" in folded or "civilni matrik" in folded or "standesamt" in folded:
+        return 1870
+    return None
+
+
+def _is_anachronistic(name: str, eff_years: Optional[Tuple[int, int]]) -> bool:
+    if not eff_years:
+        return False
+    min_y = _anachronistic_parish_min_year(name)
+    return min_y is not None and eff_years[1] < min_y
+
+
 def _normalize_kind(kind: Optional[str]) -> Optional[str]:
     if not kind:
         return None
@@ -779,6 +798,8 @@ def nearby_parishes(
             continue
         if jkind not in PARISH_KINDS:
             continue
+        if _is_anachronistic(jname, eff_years):
+            continue
         pkey = _fold(jname)
         place_parish_map[pid].add(pkey)
         if pid == anchor_place_id:
@@ -813,8 +834,8 @@ def nearby_parishes(
         entry["affiliated_place_ids"].add(pid)
         for vid in json.loads(r["volume_ids_json"] or "[]"):
             entry["volume_ids"].add(vid)
-        # Fallback coords from an affiliated village if seat coords are missing
-        if entry["lat"] is None and places_by_id.get(pid, {}).get("lat") is not None:
+        # Only fall back to affiliated village coords when this jurisdiction explicitly owns it (seat_place_id matches or is sole parish)
+        if entry["lat"] is None and entry["seat_place_id"] == pid and places_by_id.get(pid, {}).get("lat") is not None:
             entry["lat"] = places_by_id[pid]["lat"]
             entry["lon"] = places_by_id[pid]["lon"]
 
@@ -850,20 +871,24 @@ def nearby_parishes(
     from ..adapters.cz.parishes import load_normalized_parishes
     cz_parishes = load_normalized_parishes(root)
     seen_books_per_parish: Dict[str, Set[Tuple[Any, str]]] = defaultdict(set)
+    anchor_own_parish_key: Optional[str] = None
     for village_name, rec in cz_parishes.items():
         v_pid = catalogue.resolve(village_name)
         own_parish = (rec.get("parish") or "").strip()
-        if own_parish:
+        if own_parish and not _is_anachronistic(own_parish, eff_years):
             own_key = _fold(own_parish)
             if v_pid:
                 place_parish_map[v_pid].add(own_key)
-            if v_pid == anchor_place_id and not home_parish_keys:
-                home_parish_keys.add(own_key)
+            if v_pid == anchor_place_id:
+                anchor_own_parish_key = own_key
+                if not home_parish_keys:
+                    home_parish_keys.add(own_key)
         for b in rec.get("books") or []:
             bp = (b.get("parish") or own_parish or "").strip()
-            if not bp:
+            if not bp or _is_anachronistic(bp, eff_years):
                 continue
             pkey = _fold(bp)
+            is_own_book = bool(own_parish) and pkey == _fold(own_parish)
             kinds = b.get("kinds") or {}
             # Filter book by kind and year overlap
             if norm_kind and norm_kind not in kinds:
@@ -875,22 +900,25 @@ def nearby_parishes(
             if pkey not in parishes:
                 seat_id = catalogue.resolve(bp)
                 seat = places_by_id.get(seat_id) if seat_id else None
+                # Only use village_name as affiliated village/coords when bp is the village's OWN parish (not a foreign mention!)
                 parishes[pkey] = {
                     "key": pkey,
                     "name": bp,
                     "seat_place_id": seat_id,
-                    "lat": seat["lat"] if seat else None,
-                    "lon": seat["lon"] if seat else None,
+                    "lat": seat["lat"] if seat else (places_by_id[v_pid]["lat"] if (is_own_book and v_pid and v_pid in places_by_id) else None),
+                    "lon": seat["lon"] if seat else (places_by_id[v_pid]["lon"] if (is_own_book and v_pid and v_pid in places_by_id) else None),
                     "denomination": "evangelical" if "(evang" in bp.lower() else "catholic",
-                    "affiliated_villages": [village_name],
-                    "affiliated_place_ids": {v_pid} if v_pid else set(),
+                    "affiliated_villages": [village_name] if is_own_book else [],
+                    "affiliated_place_ids": {v_pid} if (is_own_book and v_pid) else set(),
                     "estates": set(estates_by_place.get(seat_id, set())) if seat_id else set(),
                     "volume_ids": set(),
                     "books": [],
                     "source": "parishes.json",
                 }
-            elif village_name not in parishes[pkey]["affiliated_villages"] and bp == own_parish:
+            elif is_own_book and village_name not in parishes[pkey]["affiliated_villages"]:
                 parishes[pkey]["affiliated_villages"].append(village_name)
+                if v_pid:
+                    parishes[pkey]["affiliated_place_ids"].add(v_pid)
             bsig = (b.get("id"), str(b.get("number") or ""))
             if bsig in seen_books_per_parish[pkey]:
                 continue
@@ -912,6 +940,11 @@ def nearby_parishes(
                 "volume_ids": book_vids,
                 "note": b.get("note") or "",
             })
+
+    # If places.json had multiple parishes (e.g. legacy foreign-parish imports) and parishes.json names
+    # a single active primary home parish for the anchor, keep only that primary parish in Ring 0.
+    if len(home_parish_keys) > 1 and anchor_own_parish_key and anchor_own_parish_key in home_parish_keys:
+        home_parish_keys = {anchor_own_parish_key}
 
     # Attach known SQLite volumes for parishes that have volume_ids but no parishes.json books
     for entry in parishes.values():
@@ -1142,9 +1175,11 @@ def format_nearby_parishes(res: Dict[str, Any]) -> str:
                     if b.get("portal"):
                         extra_bits.append(b["portal"])
                     if b.get("matched_logs"):
-                        extra_bits.append(f"logs: {','.join(b['matched_logs'])}")
+                        ml = b["matched_logs"]
+                        extra_bits.append(f"logs: {','.join(ml)}" if len(ml) <= 3 else f"logs: {len(ml)} ({','.join(ml[:2])}, ...)")
                     if b.get("other_person_logs"):
-                        extra_bits.append(f"other-person logs: {','.join(b['other_person_logs'])}")
+                        ol = b["other_person_logs"]
+                        extra_bits.append(f"other-person logs: {','.join(ol)}" if len(ol) <= 2 else f"other-person logs: {len(ol)}")
                     info = " | ".join(x for x in extra_bits if x)
                     lines.append(f"     - [{b['status']}] {b['number']} ({spans or b.get('note') or 'register'}) [{info}]")
             elif p["exhausted_books"]:
@@ -1196,11 +1231,20 @@ def bootstrap_jurisdictions(
             own = (rec.get("parish") or "").strip()
             if own and own not in spans_by_parish:
                 spans_by_parish[own] = []
+            own_spans = spans_by_parish.get(own) or []
+            own_min_y = min(s[0] for s in own_spans) if own_spans else None
             for pname, spans in sorted(spans_by_parish.items()):
+                if _anachronistic_parish_min_year(pname) is not None:
+                    continue
+                is_own = bool(own) and _fold(pname) == _fold(own)
+                from_y = min(s[0] for s in spans) if spans else None
+                to_y = max(s[1] for s in spans) if (spans and not is_own) else None
+                # Skip stray foreign-parish mentions that overlap the home parish's period (keep only own parish or pre-split predecessors)
+                if not is_own:
+                    if own_min_y is None or to_y is None or to_y > own_min_y + 1:
+                        continue
                 if _has_jur(pid, "parish", pname):
                     continue
-                from_y = min(s[0] for s in spans) if spans else None
-                to_y = max(s[1] for s in spans) if (spans and pname != own) else None
                 seat_id = catalogue.resolve(pname)
                 jur: Dict[str, Any] = {
                     "kind": "parish",

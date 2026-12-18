@@ -745,3 +745,155 @@ def test_cli_nearby_parishes_and_spatial_bootstrap(tmp_path: Path):
     assert p_boot.returncode == 0, p_boot.stderr
     bdata = json.loads(p_boot.stdout)
     assert bdata["dry_run"] is True
+
+
+def test_foreign_parishes_do_not_inflate_ring0_or_bootstrap_or_coords(tmp_path: Path):
+    from engine.core.db import connect_db, default_db_path, sync_db
+    from engine.core.spatial import bootstrap_jurisdictions, nearby_parishes
+
+    ws = _build_fixture_workspace(tmp_path)
+    # Add stray foreign parish + anachronistic headings to Horní Ves and Neznámá in parishes.json
+    pfile = ws / "data" / "parishes.json"
+    pdata = json.loads(pfile.read_text(encoding="utf-8"))
+    pdata["Horní Ves"]["books"].extend([
+        {"parish": "Cizí Město", "number": "1997%", "kinds": {"D": [1785, 1835]}, "index": False, "id": 9001, "online": True, "note": ""},
+        {"parish": "Czechoslovak Hussite Church Buková", "number": "01", "kinds": {"D": [1920, 1945]}, "index": False, "id": 9002, "online": True, "note": ""},
+        {"parish": "Registers of the Citizens of the Third Reich Staré Město", "number": "01", "kinds": {"D": [1938, 1945]}, "index": False, "id": 9003, "online": True, "note": ""},
+    ])
+    pdata["Neznámá"] = {
+        "parish": "Nová Farnost",
+        "portal": "soa-trebon",
+        "place_id": 1099,
+        "portal_name": "Neznámá",
+        "found_on": "2026-01-01",
+        "books": [
+            {"parish": "Staré Město", "number": "04", "kinds": {"B": [1700, 1783]}, "index": False, "id": 4004, "online": True, "note": ""},
+            {"parish": "Nová Farnost", "number": "11", "kinds": {"B": [1784, 1820]}, "index": False, "id": 5011, "online": True, "note": ""},
+            {"parish": "Cizí Město", "number": "09", "kinds": {"B": [1790, 1825]}, "index": False, "id": 9009, "online": True, "note": ""},
+        ],
+    }
+    _write_json(pfile, pdata)
+
+    # Also simulate a workspace where places.json already had a foreign parish + anachronistic church on an existing place
+    pl_file = ws / "data" / "places.json"
+    pl_data = json.loads(pl_file.read_text(encoding="utf-8"))
+    pl_data["pl_horni_ves"]["jurisdictions"].extend([
+        {"kind": "parish", "name": "Czechoslovak Hussite Church Buková", "from_year": None, "to_year": None},
+        {"kind": "parish", "name": "Registers of the Citizens of the Third Reich Staré Město", "from_year": None, "to_year": None},
+        {"kind": "parish", "name": "Churchless / Civil Registers Staré Město", "from_year": None, "to_year": None},
+    ])
+    _write_json(pl_file, pl_data)
+
+    db_path = default_db_path(str(ws))
+    sync_db(str(ws), db_path=db_path)
+
+    con = connect_db(db_path)
+    try:
+        # 1. Bootstrap must propose own parish + pre-split parish, NOT stray overlapping foreign parish
+        dry = bootstrap_jurisdictions(con, str(ws), from_parishes=True, from_records=False, apply=False)
+        nez_names = {p["jurisdiction"]["name"] for p in dry["proposals"] if p["place_id"] == "pl_neznama"}
+        assert "Nová Farnost" in nez_names
+        assert "Staré Město" in nez_names
+        assert "Cizí Město" not in nez_names
+
+        # 2. nearby_parishes: Ring 0 has ONLY home parish Nová Farnost, NOT Cizí Město or anachronisms
+        res = nearby_parishes(con, str(ws), person_id="p_anna", kind="D", year_range=(1798, 1825))
+        all_parishes = [p for r in res["rings"] for p in r["parishes"]]
+        all_names = {p["name"] for p in all_parishes}
+        r0_names = [p["name"] for p in {r["ring"]: r["parishes"] for r in res["rings"]}[0]]
+        assert r0_names == ["Nová Farnost"]
+        assert "Cizí Město" not in all_names  # no seat coords, not home parish -> must not inherit Horní Ves coords!
+        assert "Czechoslovak Hussite Church Buková" not in all_names
+        assert "Registers of the Citizens of the Third Reich Staré Město" not in all_names
+        assert "Churchless / Civil Registers Staré Město" not in all_names
+    finally:
+        con.close()
+
+
+def test_geocode_disambiguates_by_district_and_workspace_centroid(tmp_path: Path):
+    from engine.core.geocoder import geocode_places
+
+    ws = _build_fixture_workspace(tmp_path)
+    pl_file = ws / "data" / "places.json"
+    pl_data = json.loads(pl_file.read_text(encoding="utf-8"))
+    pl_data["pl_ambig_district"] = {"name": "Vráž", "country": "CZ", "district": "Písek", "lat": None, "lon": None, "jurisdictions": []}
+    pl_data["pl_ambig_centroid"] = {"name": "Sudoměř", "country": "CZ", "lat": None, "lon": None, "jurisdictions": []}
+    _write_json(pl_file, pl_data)
+
+    seen_urls = []
+
+    def fake_fetcher(url: str):
+        seen_urls.append(url)
+        if "geo.api.gouv.fr" in url:
+            return {"nom": "Saint-Martin", "code": "38421", "centre": {"coordinates": [5.76, 45.17]}, "codeDepartement": "38"}
+        if "Vr%C3%A1%C5%BE" in url:
+            assert "P%C3%ADsek" in url  # district was included in query
+            return [{"lat": "49.380", "lon": "14.130", "display_name": "Vráž, okres Písek, Česko"}]
+        if "Sudom%C4%9B%C5%99" in url:
+            # Return two candidates: far one first (Mladá Boleslav ~120 km), near one second (near workspace 49.30, 14.10)
+            return [
+                {"lat": "50.445", "lon": "14.739", "display_name": "Sudoměř, okres Mladá Boleslav, Česko"},
+                {"lat": "49.240", "lon": "14.070", "display_name": "Sudoměř, okres Strakonice, Česko"},
+            ]
+        return [{"lat": "49.315", "lon": "14.125", "display_name": "Other"}]
+
+    res = geocode_places(str(ws), country="CZ", dry_run=False, delay_sec=0.0, fetcher=fake_fetcher)
+    by_id = {u["place_id"]: u for u in res["updated"]}
+    assert by_id["pl_ambig_district"]["lat"] == pytest.approx(49.380)
+    # Must pick the Strakonice candidate near workspace centroid, NOT the first Mladá Boleslav one
+    assert by_id["pl_ambig_centroid"]["lat"] == pytest.approx(49.240)
+    assert by_id["pl_ambig_centroid"]["lon"] == pytest.approx(14.070)
+
+
+def test_format_summarizes_many_other_person_logs_and_cleans_book_percentages(tmp_path: Path):
+    from engine.adapters.cz.parishes import load_normalized_parishes
+    from engine.core.spatial import format_nearby_parishes
+
+    ws = _build_fixture_workspace(tmp_path)
+    pfile = ws / "data" / "parishes.json"
+    pdata = json.loads(pfile.read_text(encoding="utf-8"))
+    pdata["Horní Ves"]["books"][0]["number"] = "45100%"
+    pdata["Horní Ves"]["books"][1]["number"] = "1997%"
+    pdata["Horní Ves"]["books"][2]["number"] = "5346%"
+    _write_json(pfile, pdata)
+
+    norm = load_normalized_parishes(str(ws))
+    nums = [b["number"] for b in norm["Horní Ves"]["books"]]
+    assert nums == ["45", "19", "53"]
+
+    fake_res = {
+        "anchor": {"place_id": "pl_1", "name": "Horní Ves", "country": "CZ", "lat": 49.3, "lon": 14.1, "estates": []},
+        "person": None,
+        "kind": "D",
+        "years": [1798, 1825],
+        "radius_km": 15.0,
+        "profile": {"profile": "default", "label": "General", "matched_occupations": []},
+        "warnings": [],
+        "rings": [{
+            "ring": 0,
+            "label": "Home parish (0 km)",
+            "parishes": [{
+                "name": "Nová Farnost",
+                "denomination": "catholic",
+                "distance_km": 0.0,
+                "shared_estates": [],
+                "promoted_reason": None,
+                "kin": [],
+                "source": "workspace",
+                "affiliated_villages": ["Horní Ves"],
+                "exhausted_books": [],
+                "books": [{
+                    "number": "14",
+                    "kinds": {"D": [1784, 1830]},
+                    "availability": "online_register",
+                    "portal": "soa-trebon",
+                    "status": "UNSEARCHED",
+                    "matched_logs": [],
+                    "other_person_logs": [f"hash_{i:064d}" for i in range(12)],
+                }],
+            }],
+        }],
+    }
+    txt = format_nearby_parishes(fake_res)
+    assert "other-person logs: 12" in txt
+    assert "hash_000000" not in txt
