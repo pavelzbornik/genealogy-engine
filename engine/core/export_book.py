@@ -15,7 +15,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from .book_model import (
     ArchivalPlate,
@@ -24,7 +24,9 @@ from .book_model import (
     BookModel,
     PedigreePlate,
     SurnameProfile,
+    StoryBlock,
     build_book_model,
+    cited_records,
     strings_for,
 )
 from .book_themes import ThemeAdapter, get_theme
@@ -293,17 +295,18 @@ def _render_plates_gallery(
     t: Dict[str, str],
     thumb_dir: Optional[str],
     profile: str,
+    *,
+    inline: bool = False,
 ) -> str:
     if not plates:
         return ""
     max_dim = "1200x820>" if profile == "print" else "760x540>"
     qual = 82 if profile == "print" else 72
     cards: List[str] = []
-    for idx, pl in enumerate(plates):
+    for pl in plates:
         uri = _prepare_image_uri(pl.crop_path, thumb_dir, max_dim=max_dim, quality=qual)
         if not uri:
             continue
-        cls = "art-plate hero" if idx == 0 else "art-plate"
         link_html = (
             f' · <a class="ext-ref" href="{_esc(pl.url)}" target="_blank">{_esc(pl.portal)} — {_esc(t["open_original"])} ↗</a>'
             if pl.url
@@ -311,21 +314,61 @@ def _render_plates_gallery(
         )
         src_ref = f" · R {pl.source_no}" if pl.source_no else ""
         cards.append(
-            f'<figure class="plate-fig{" plate-hero" if idx == 0 else ""}">'
-            f'<img class="{cls}" src="{_esc(uri)}" alt="{_esc(pl.title)}"/>'
+            '<figure class="plate-fig">'
+            f'<img class="art-plate" src="{_esc(uri)}" alt="{_esc(pl.title)}"/>'
             f'<figcaption class="plate-cap">'
             f'<div class="plate-tag">{_esc(t["plate_label"])} {pl.plate_no} · {_esc(pl.title)}</div>'
-            + (f'<div class="plate-sum">{_esc(pl.summary[:180])}</div>' if pl.summary else "")
+            + (f'<div class="plate-sum">{_esc(pl.summary)}</div>' if pl.summary else "")
             + f'<div class="plate-meta">{_esc(pl.date_str)}{(" · " + _esc(pl.volume)) if pl.volume else ""}{src_ref}{link_html}</div>'
             f"</figcaption></figure>"
         )
     if not cards:
         return ""
-    return (
-        f'<section class="plates-section">'
-        f'<div class="kicker">{_esc(t["plates_heading"])}</div>'
-        f'<div class="plates-grid">{"".join(cards)}</div>'
-        f"</section>"
+    if not inline:
+        cards[0] = f'<div class="gallery-start"><div class="kicker">{_esc(t["plates_heading"])}</div>{cards[0]}</div>'
+    return '<section class="plates-section">' + "".join(cards) + "</section>"
+
+
+def _story_heading(title: str) -> str:
+    """Repeat an explicit date range or house number as a marginal locator."""
+    cue = re.search(r"\b[12]\d{3}(?:[–-][12]\d{3})?\b|čp\.\s*\d+", title)
+    label = f'<span class="story-cue">{_esc(cue.group())}</span>' if cue else ""
+    return f'<h4 class="story-h4">{label}{_esc(title)}</h4>'
+
+
+def _story_tree(
+    story: StoryBlock, model: BookModel, entries: Dict[str, BioEntry], shown: Set[str]
+) -> Tuple[int, str]:
+    """Illustrate one family group after its last member has been introduced."""
+    mentioned: Dict[str, int] = {}
+    for i, (kind, paragraph) in enumerate(story.paragraphs):
+        if kind != "p":
+            continue
+        for slug in re.findall(r"\]\(/(?:osoba|pribuzny|person|relative)/([^/)]+)/?\)", paragraph):
+            anchor = model.person_anchor_by_slug.get(slug)
+            if anchor and anchor in entries:
+                mentioned.setdefault(anchor, i)
+
+    def label(anchor: str) -> str:
+        entry = entries[anchor]
+        return f'<a href="#{_esc(anchor)}">{_esc(entry.name)} <small>{_esc(entry.number)}</small></a>'
+
+    groups = []
+    for parent in mentioned:
+        children = [c for c in model.registered_children.get(parent, []) if c in mentioned]
+        if children and parent not in shown:
+            groups.append((parent, sorted(children, key=mentioned.__getitem__)[:3]))
+    if not groups:
+        return -1, ""
+    parent, children = max(groups, key=lambda group: len(group[1]))
+    shown.add(parent)
+    t = strings_for(model.locale)
+    after = max(mentioned[a] for a in [parent] + children)
+    return after, (
+        f'<div class="story-tree"><span><small>{_esc(t["story_parent"])}</small>{label(parent)}</span>'
+        f'<span><small>{_esc(t["story_children"])}</small>'
+        + "".join(label(child) for child in children)
+        + "</span></div>"
     )
 
 
@@ -439,7 +482,7 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
     body_pt = "11pt" if is_mobile else "10pt"
     p4_cols = "1fr" if is_mobile else "1fr 1.15fr 1.45fr 2.4fr"
     idx_cols = "1" if is_mobile else "2"
-    plates_cols = "1fr" if is_mobile else "1fr 1fr"
+    gutter = "0mm" if is_mobile else "34mm"
 
     return f"""
   :root {{
@@ -622,10 +665,26 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   .chap-rule {{ width: 26mm; height: 1pt; background: var(--gold); margin-bottom: 5mm; }}
   .chap-meta {{ font-family: var(--sans); font-size: 8pt; letter-spacing: 0.08em; color: var(--dark-muted); }}
 
-  .story-wrap {{ padding-top: {"4mm" if is_mobile else "18mm"}; }}
-  .story-h3 {{ font-size: 14pt; font-weight: 400; margin: 14px 0 6px 0; color: var(--ink); bookmark-level: 2; page-break-after: avoid; }}
-  .story-h4 {{ font-size: 11.5pt; font-style: italic; font-weight: 400; margin: 12px 0 4px 0; color: var(--ink); page-break-after: avoid; }}
-  .prose-p {{ margin: 0 0 8px 0; text-align: {"left" if is_mobile else "justify"}; }}
+  .story-wrap {{ padding-top: 4mm; font-size: {"11pt" if is_mobile else "12pt"}; line-height: 1.43; }}
+  .story-h3 {{ font-size: 14pt; font-weight: 400; margin: 14px 0 6px; bookmark-level: 2; break-after: avoid; }}
+  .story-wrap > .story-h3 {{ font-size: {"18pt" if is_mobile else "24pt"}; line-height: 1.14; font-weight: 400; margin: 6mm 0 3mm; color: var(--ink); bookmark-level: 2; page-break-after: avoid; }}
+  .story-h4 {{ position: relative; font-size: 14pt; line-height: 1.2; margin: 5mm 0 2mm {gutter}; page-break-after: avoid; }}
+  .story-cue {{ display: {"none" if is_mobile else "block"}; position: absolute; left: -34mm; width: 30mm;
+    border-top: 0.6pt solid var(--gold); padding-top: 1mm; color: var(--accent); font-size: 15pt; font-weight: 400; }}
+  .prose-p {{ margin: 0 0 3mm; text-align: left; }}
+  .story-wrap > .prose-p {{ margin-left: {gutter}; position: relative; }}
+  .prose-p .story-cue {{ font-size: 11pt; border: 0; padding: 0; }}
+  .story-tree {{ display: flex; align-items: center; justify-content: center; margin: 5mm 0;
+    padding: 3mm 0; border-block: 0.6pt solid var(--gold); break-inside: avoid; font-size: 11pt; }}
+  .story-tree small {{ color: var(--accent); font-family: var(--sans); font-size: 7pt; }}
+  .story-tree span > small {{ display: block; text-transform: uppercase; letter-spacing: 0.1em; }}
+  .story-tree span:first-child {{ width: 43%; text-align: right; padding-right: 5mm; }}
+  .story-tree span + span {{ width: 48%; border-left: 1pt solid var(--gold); }}
+  .story-tree span + span > small {{ padding-left: 5mm; }}
+  .story-tree span + span a {{ display: block; padding: 1mm 0 1mm 5mm; position: relative; }}
+  .story-tree span + span a::before {{ content: ""; position: absolute; left: 0; top: 50%; width: 4mm; border-top: 1pt solid var(--gold); }}
+  #sec-deep-plates > .ped-plate:first-of-type {{ page-break-before: auto; }}
+  .story-lead {{ margin: 0 0 4mm; color: var(--ink-soft); font-style: italic; page-break-after: avoid; }}
   .dropcap {{ float: left; font-size: 34pt; line-height: 0.82; padding: 3px 7px 0 0; color: var(--accent); }}
   .pull-quote {{ margin: 12px 0 12px 14px; padding-left: 12px; border-left: 1.5pt solid var(--accent); font-size: 12pt; font-style: italic; line-height: 1.42; color: var(--ink); page-break-inside: avoid; }}
 
@@ -644,12 +703,10 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
 
   /* Archival Plates */
   .plates-section {{ margin: 14px 0; }}
-  .plates-grid {{ display: grid; grid-template-columns: {plates_cols}; gap: 10px; }}
-  .plate-fig {{ margin: 0; background: var(--paper-deep); padding: 8px; page-break-inside: avoid; }}
-  .plate-hero {{ grid-column: 1 / -1; }}
-  .art-plate {{ width: 100%; max-height: 62mm; object-fit: cover; display: block; }}
-  .art-plate.hero {{ max-height: 85mm; }}
-  .plate-cap {{ margin-top: 6px; padding-left: 8px; border-left: 1.5pt solid var(--gold); }}
+  .gallery-start, .plate-fig {{ break-inside: avoid; }}
+  .plate-fig {{ margin: 0 0 6mm; }}
+  .art-plate {{ width: auto; height: auto; max-width: 100%; max-height: {"54mm" if is_mobile else "78mm"}; margin: auto; display: block; }}
+  .plate-cap {{ line-height: 1.35; overflow-wrap: anywhere; margin-top: 6px; padding-left: 8px; border-left: 1.5pt solid var(--gold); }}
   .plate-tag {{ font-family: var(--sans); font-size: 7.5pt; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }}
   .plate-sum {{ font-size: 8.5pt; margin: 2px 0; }}
   .plate-meta {{ font-family: var(--sans); font-size: 7.2pt; color: var(--ink-soft); }}
@@ -670,9 +727,9 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
     margin: 12px 0 4px 0;
     page-break-after: avoid;
   }}
-  .bio-entry {{ display: grid; grid-template-columns: 36px 1fr; gap: 6px; padding: 4px 0; border-bottom: 0.4pt solid var(--line); page-break-inside: avoid; }}
+  .bio-entry {{ display: grid; grid-template-columns: {"21mm" if is_mobile else "32mm"} 1fr; gap: 6px; padding: 4px 0; border-bottom: 0.4pt solid var(--line); page-break-inside: avoid; }}
   .bio-entry.direct {{ border-left: 2pt solid var(--accent); padding-left: 6px; background: var(--accent-soft); }}
-  .bio-no {{ font-family: var(--mono); font-size: 7.5pt; font-weight: 700; color: var(--accent); padding-top: 2px; }}
+  .bio-no {{ overflow-wrap: anywhere; font-family: var(--mono); font-size: 7.5pt; font-weight: 700; color: var(--accent); padding-top: 2px; }}
   .bio-name {{ font-size: 9.8pt; font-weight: 700; }}
   .bio-vital {{ font-style: italic; font-size: 8.5pt; color: var(--ink-soft); }}
   .bio-det {{ font-family: var(--sans); font-size: 7.8pt; color: var(--ink-soft); }}
@@ -840,6 +897,7 @@ def build_book_html(
         act1_parts.append(_render_4gen_plate(model.master_plate))
 
     # Act II: Interleaved Chapters
+    entries = {e.anchor_id: e for group in model.register_groups for e in group.entries}
     act2_parts: List[str] = []
     for ch in model.chapters:
         op_uri = _prepare_image_uri(ch.opener_crop, thumb_dir, max_dim="1400x1000>", quality=75)
@@ -858,31 +916,70 @@ def build_book_html(
         )
 
         story_html_parts: List[str] = []
+        boundaries: List[int] = []
+        shown_parents: Set[str] = set()
+        remaining = {pl.record_id: pl for pl in ch.archival_plates}
         first_p_done = False
         for sb in ch.stories:
+            if story_html_parts:
+                boundaries.append(len(story_html_parts))
+            tree_at, tree = _story_tree(sb, model, entries, shown_parents)
             if sb.title and sb.title != ch.title:
                 story_html_parts.append(f'<h3 class="story-h3">{_esc(sb.title)}</h3>')
             if sb.lead:
-                story_html_parts.append(f'<p class="prose-p" style="font-style:italic;color:var(--ink-soft)">{_render_md_inline(sb.lead, model)}</p>')
+                story_html_parts.append(f'<p class="story-lead">{_render_md_inline(sb.lead, model)}</p>')
             inserted_quote = False
+            last_year = ""
             for idx_b, (kind, raw_txt) in enumerate(sb.paragraphs):
                 if kind == "h2":
-                    story_html_parts.append(f'<h4 class="story-h4">{_esc(raw_txt)}</h4>')
+                    if idx_b and sb.paragraphs[idx_b - 1][0] == "p":
+                        boundaries.append(len(story_html_parts))
+                    story_html_parts.append(_story_heading(raw_txt))
+                    last_year = ""
                 else:
                     rendered = _render_md_inline(raw_txt, model)
                     if not first_p_done and rendered and rendered[0].isalpha():
                         rendered = f'<span class="dropcap">{rendered[0]}</span>{rendered[1:]}'
                         first_p_done = True
+                    # Only mark years that open a paragraph. A later date may
+                    # refer to a different person or a retrospective comment.
+                    year = re.match(r"(?:(?:V roce|Roku|En|In) )?([12]\d{3})\b", raw_txt)
+                    if year and year[1] != last_year and idx_b and sb.paragraphs[idx_b - 1][0] == "p":
+                        last_year = year[1]
+                        rendered = f'<span class="story-cue">{last_year}</span>{rendered}'
                     story_html_parts.append(f'<p class="prose-p">{rendered}</p>')
+                    if idx_b == tree_at:
+                        story_html_parts.append(tree)
+                    for rid in cited_records(raw_txt):
+                        if rid in remaining:
+                            story_html_parts.append(_render_plates_gallery(
+                                [remaining.pop(rid)], t, thumb_dir, profile, inline=True
+                            ))
                     if not inserted_quote and idx_b == 1 and sb.pull_quote:
                         story_html_parts.append(f'<div class="pull-quote">„{_esc(sb.pull_quote)}“</div>')
                         inserted_quote = True
 
-        body_html = f'<div class="story-wrap">{"".join(story_html_parts)}</div>' if story_html_parts else ""
         sn_html = _render_surname_spread(ch.surname_profile, theme, t) if ch.surname_profile else ""
         ped_html = _render_4gen_plate(ch.pedigree_plate) if ch.pedigree_plate else ""
-        pl_html = _render_plates_gallery(ch.archival_plates, t, thumb_dir, profile)
-        act2_parts.append(opener_html + body_html + sn_html + ped_html + pl_html)
+        # Pause at section boundaries, never between a heading and its prose.
+        # Insert from right to left so earlier positions stay valid.
+        if ped_html and len(boundaries) >= 2:
+            pos = min(boundaries[1:], key=lambda i: abs(i - len(story_html_parts) * 2 / 3))
+            story_html_parts.insert(pos, ped_html)
+            boundaries = [i for i in boundaries if i < pos]
+        elif ped_html:
+            story_html_parts.append(ped_html)
+        if sn_html:
+            if boundaries:
+                pos = min(boundaries, key=lambda i: abs(i - len(story_html_parts) / 3))
+                story_html_parts.insert(pos, sn_html)
+            elif ped_html:
+                story_html_parts.insert(-1, sn_html)
+            else:
+                story_html_parts.append(sn_html)
+        body_html = '<div class="story-wrap">' + "".join(story_html_parts) + "</div>" if story_html_parts else ""
+        pl_html = _render_plates_gallery(list(remaining.values()), t, thumb_dir, profile)
+        act2_parts.append(opener_html + body_html + pl_html)
 
     # Act III: Reference Archive
     act3_parts: List[str] = []

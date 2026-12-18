@@ -344,3 +344,45 @@ def test_prose_generalization_url_unquote_and_vyvod_bands(tmp_path):
         assert "background: #FBF9F5;" in html
     finally:
         con.close()
+
+
+@pytest.mark.parametrize("profile", ["print", "mobile"])
+def test_story_flow_keeps_prose_and_places_cited_scans_once(tmp_path, profile):
+    root, db_path = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db_path)) as con:
+        model = build_book_model(con, root, scope="family")
+    chapter = model.chapters[0]
+    story = chapter.stories[0]
+    chapter.stories = [story]
+    story.paragraphs = [
+        ("h2", "The household (1830–1852)"),
+        ("p", "First account [baptism](/record/rec_1750_bapt/)."),
+        ("p", "Second account [same source](/zdroj/rec_1750_bapt)."),
+        ("h2", "The move"),
+        ("p", "Final account."),
+    ]
+    html = build_book_html(model, theme_name="heirloom", profile=profile)
+    assert 'class="story-cue">1830–1852<' in html
+    assert html.index("irst account") < html.index('alt="Křest Josefa Kováře"') < html.index("Second account")
+    assert html.count('alt="Křest Josefa Kováře"') == 1
+    assert html.index("Final account") < html.index('alt="Sňatek Václava Kováře"')
+    assert "plates-grid" not in html
+    assert "rec_private_living" not in html
+
+
+def test_story_diagram_uses_only_linked_registered_relatives(tmp_path):
+    root, db_path = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db_path)) as con:
+        model = build_book_model(con, root, scope="family")
+    story = model.chapters[0].stories[0]
+    story.paragraphs = [
+        ("p", "[Josef](/osoba/josef-kovar-1830) and [Matěj](/person/matej-kovar-1865/)."),
+        ("p", "[Petr](/person/living-father)"),
+    ]
+    html = build_book_html(model, theme_name="heirloom")
+    diagram = html.split('<div class="story-tree">')[1].split("</div>")[0]
+    model.chapters[0].stories.append(story)
+    repeated = build_book_html(model, theme_name="heirloom")
+    assert repeated.count(diagram) == 1
+    assert 'href="#p-I32"' in diagram and 'href="#p-I16"' in diagram
+    assert "I2" not in diagram and "I8" not in diagram

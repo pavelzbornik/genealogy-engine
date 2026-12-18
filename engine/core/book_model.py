@@ -50,6 +50,8 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "migration_kicker": "Proměna sídel",
         "plates_heading": "Archivní desky",
         "plate_label": "Deska",
+        "story_parent": "Rodič",
+        "story_children": "Potomci",
         "open_original": "otevřít originál",
         "register_vyvod": "Vývod z předků (Kekulé)",
         "register_rozrod": "Rozrod potomků (d'Aboville)",
@@ -101,6 +103,8 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "migration_kicker": "Itinéraire des lieux",
         "plates_heading": "Planches d'archives",
         "plate_label": "Planche",
+        "story_parent": "Parent",
+        "story_children": "Enfants",
         "open_original": "ouvrir l'original",
         "register_vyvod": "Table d'ascendance (Sosa-Stradonitz)",
         "register_rozrod": "Descendance (d'Aboville)",
@@ -152,6 +156,8 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "migration_kicker": "Places Across Generations",
         "plates_heading": "Archival Plates",
         "plate_label": "Plate",
+        "story_parent": "Parent",
+        "story_children": "Children",
         "open_original": "open original",
         "register_vyvod": "Ascending Pedigree (Kekulé / Ahnentafel)",
         "register_rozrod": "Descendant Register (d'Aboville)",
@@ -458,6 +464,7 @@ class BookModel:
     person_index: List[Tuple[str, str, str]]  # (sort_name, display_label, anchor_id)
     place_index: List[Tuple[str, List[str]]]  # (place_name, [anchor_ids])
     privacy_warnings: List[str] = field(default_factory=list)
+    registered_children: Dict[str, List[str]] = field(default_factory=dict)
 
 
 def _load_project_config(con: sqlite3.Connection) -> Dict[str, Any]:
@@ -507,6 +514,11 @@ def _generalize_prose(text: str, locale: str, custom_replacements: Sequence[Tupl
         if old:
             out = out.replace(old, new)
     return out
+
+
+def cited_records(paragraph: str) -> List[str]:
+    """Record IDs in reading order, using the same local links as the book."""
+    return re.findall(r"\]\(/(?:zdroj|record)/([^/\s)]+)/?\)", paragraph)
 
 
 def _parse_story_markdown(
@@ -1064,7 +1076,7 @@ def build_book_model(
     plate_counter = [0]
     used_plate_recs: Set[str] = set()
 
-    def pick_plates(pids: Iterable[str], limit: int = 3) -> List[ArchivalPlate]:
+    def pick_plates(pids: Iterable[str], stories: List[StoryBlock], limit: int = 3) -> List[ArchivalPlate]:
         cand_ids: List[str] = []
         for pid in pids:
             for rid, _role in records_by_person.get(pid, []):
@@ -1072,7 +1084,24 @@ def build_book_model(
                     if rid not in cand_ids:
                         cand_ids.append(rid)
         cand_ids.sort(key=lambda rid: (records_by_id[rid]["year"] or 9999, rid))
+        # Keep the chapter collection and add spaced illustrations from explicit
+        # citations only. Never expand the chapter's eligible set of records.
         chosen = cand_ids[:limit]
+        eligible = set(cand_ids)
+        since_scan = 450
+        for story in stories:
+            for kind, paragraph in story.paragraphs:
+                if kind != "p":
+                    continue
+                since_scan += len(paragraph.split())
+                for rid in cited_records(paragraph):
+                    if rid in chosen:
+                        since_scan = 0
+                        break
+                    if since_scan >= 450 and rid in eligible:
+                        chosen.append(rid)
+                        since_scan = 0
+                        break
         out_plates: List[ArchivalPlate] = []
         for rid in chosen:
             used_plate_recs.add(rid)
@@ -1390,7 +1419,7 @@ def build_book_model(
             lin_stories.sort(key=_story_earliest_year)
             mig = build_migration_stops(lin_pids)
             sn_prof = _build_surname_profile(slug, str(l["name"]), surnames_map, mig)
-            ch_plates = pick_plates(lin_pids, limit=3)
+            ch_plates = pick_plates(lin_pids, lin_stories)
 
             # Chapter 4-gen plate rooted at k4 (G4..G7)
             ch_outer: Dict[int, Tuple[str, str]] = {}
@@ -1571,7 +1600,7 @@ def build_book_model(
             direct_pids = [pid for pid in non_living_in_scope if persons[pid]["is_direct_ancestor"]]
             if main_stories or direct_pids:
                 ch_ord += 1
-                ch_plates = pick_plates(direct_pids or non_living_in_scope, limit=3)
+                ch_plates = pick_plates(direct_pids or non_living_in_scope, main_stories)
                 mig_d = build_migration_stops(direct_pids or non_living_in_scope)
                 dys = [
                     int(persons[pid]["birth_year"] or persons[pid]["death_year"])
@@ -1628,7 +1657,7 @@ def build_book_model(
                 sb for path, sb in parsed_stories
                 if bslug in _fold(path)
             ]
-            ch_plates = pick_plates(bpids, limit=3)
+            ch_plates = pick_plates(bpids, bstories)
             mig_b = build_migration_stops(bpids)
             bys = [
                 int(persons[pid]["birth_year"] or persons[pid]["death_year"])
@@ -1779,6 +1808,12 @@ def build_book_model(
     person_index = sorted(p_index_raw, key=lambda x: x[0])
     place_index = sorted(place_anchors.items(), key=lambda x: _fold(x[0]))
 
+    # Story diagrams can only refer to people already present in this edition.
+    registered = {entry.anchor_id for group in register_groups for entry in group.entries}
+    registered_children = {
+        f"p-{parent}": [f"p-{child}" for child in children if f"p-{child}" in registered]
+        for parent, children in children_of.items() if f"p-{parent}" in registered
+    }
     return BookModel(
         scope=scope_norm,
         target=target,
@@ -1810,6 +1845,7 @@ def build_book_model(
         sources=sources,
         source_no_by_record=source_no_by_record,
         person_anchor_by_slug=person_anchor_by_slug,
+        registered_children=registered_children,
         person_index=person_index,
         place_index=place_index,
         privacy_warnings=privacy_warnings,
