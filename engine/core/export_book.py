@@ -329,9 +329,10 @@ def _render_plates_gallery(
     )
 
 
-def _render_bio_entry(entry: BioEntry, t: Dict[str, str]) -> str:
+def _render_bio_entry(entry: BioEntry, t: Dict[str, str], is_vyvod: bool = False) -> str:
     st_cls = "st-doc" if entry.status == "doc" else ("st-prob" if entry.status == "prob" else "st-fam")
-    indent = min(entry.gen - 1, 6) * 10
+    indent = 0 if is_vyvod else min(entry.gen - 1, 6) * 10
+    highlight_direct = (entry.is_direct and not is_vyvod)
     refs = ""
     if entry.source_refs:
         parts = []
@@ -346,7 +347,7 @@ def _render_bio_entry(entry: BioEntry, t: Dict[str, str]) -> str:
         else ""
     )
     return (
-        f'<div class="bio-entry{" direct" if entry.is_direct else ""}" id="{_esc(entry.anchor_id)}" style="margin-left:{indent}px">'
+        f'<div class="bio-entry{" direct" if highlight_direct else ""}" id="{_esc(entry.anchor_id)}" style="margin-left:{indent}px">'
         f'<div class="bio-no">{_esc(entry.number)}</div>'
         f'<div class="bio-body">'
         f'<div class="bio-name"><span class="{st_cls}"></span><span class="sc">{_esc(entry.name)}</span>{implex}{refs}</div>'
@@ -362,25 +363,28 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
     is_mobile = profile == "mobile"
 
     if is_mobile:
-        page_block = """
-  @page {
+        page_block = f"""
+  @page {{
     size: 108mm 192mm;
     margin: 10mm 9mm 12mm 9mm;
-    @bottom-right {
+    background: {theme.css_vars.get("--paper", "#FBF9F5")};
+    @bottom-right {{
       content: counter(page);
       font-family: var(--sans);
       font-size: 7.5pt;
       color: var(--ink-faint);
-    }
-  }
-  @page cover {
+    }}
+  }}
+  @page cover {{
     margin: 0;
-    @bottom-right { content: none; }
-  }
-  @page opener {
+    background: {theme.css_vars.get("--dark-bg", "#1A1714")};
+    @bottom-right {{ content: none; }}
+  }}
+  @page opener {{
     margin: 0;
-    @bottom-right { content: none; }
-  }
+    background: {theme.css_vars.get("--dark-bg", "#1A1714")};
+    @bottom-right {{ content: none; }}
+  }}
 """
     else:
         duplex_css = (
@@ -409,10 +413,12 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   @page {{
     size: A4;
     margin: 18mm 18mm 20mm 18mm;
+    background: {theme.css_vars.get("--paper", "#FBF9F5")};
   }}
   {duplex_css}
   @page cover {{
     margin: 0;
+    background: {theme.css_vars.get("--dark-bg", "#1A1714")};
     @top-left {{ content: none; }}
     @top-right {{ content: none; }}
     @bottom-left {{ content: none; }}
@@ -421,6 +427,7 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   }}
   @page opener {{
     margin: 0;
+    background: {theme.css_vars.get("--dark-bg", "#1A1714")};
     @top-left {{ content: none; }}
     @top-right {{ content: none; }}
     @bottom-left {{ content: none; }}
@@ -649,6 +656,20 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
 
   /* Act III: Biographical Register, Questions, Sources, Index */
   .archive-sec {{ page-break-before: always; }}
+  .gen-band {{
+    font-family: var(--sans);
+    font-size: 7.5pt;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--accent);
+    background: var(--paper-deep);
+    border-top: 1pt solid var(--gold);
+    border-bottom: 0.5pt solid var(--line);
+    padding: 4px 7px;
+    margin: 12px 0 4px 0;
+    page-break-after: avoid;
+  }}
   .bio-entry {{ display: grid; grid-template-columns: 36px 1fr; gap: 6px; padding: 4px 0; border-bottom: 0.4pt solid var(--line); page-break-inside: avoid; }}
   .bio-entry.direct {{ border-left: 2pt solid var(--accent); padding-left: 6px; background: var(--accent-soft); }}
   .bio-no {{ font-family: var(--mono); font-size: 7.5pt; font-weight: 700; color: var(--accent); padding-top: 2px; }}
@@ -866,12 +887,23 @@ def build_book_html(
     # Act III: Reference Archive
     act3_parts: List[str] = []
     for grp in model.register_groups:
-        rows = "".join(_render_bio_entry(e, t) for e in grp.entries)
+        is_vyvod = grp.kind == "vyvod"
+        row_parts: List[str] = []
+        last_gen = -1
+        for e in grp.entries:
+            if is_vyvod and e.gen != last_gen:
+                k_lo = 2 ** (e.gen - 1)
+                k_hi = (2 ** e.gen) - 1
+                row_parts.append(
+                    f'<div class="gen-band">{_esc(t["generation"])} {e.gen} · K {k_lo}–{k_hi}</div>'
+                )
+                last_gen = e.gen
+            row_parts.append(_render_bio_entry(e, t, is_vyvod=is_vyvod))
         act3_parts.append(
             f'<section class="archive-sec" id="{_esc(grp.group_id)}">'
             f'<h2 class="sec-h2">{_esc(grp.title)}</h2>'
             f'<div class="kicker">{_esc(grp.subtitle)}</div>'
-            f"{rows}</section>"
+            f'{"".join(row_parts)}</section>'
         )
 
     if model.deep_plates or model.deep_tails:

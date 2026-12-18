@@ -317,3 +317,30 @@ def test_export_book_writes_html(tmp_path):
         assert res["pdf_path"] is None
     finally:
         con.close()
+
+
+def test_prose_generalization_url_unquote_and_vyvod_bands(tmp_path):
+    root, db_path = _seed_book_workspace(tmp_path)
+    con = sqlite3.connect(str(db_path))
+    try:
+        con.execute("UPDATE volumes SET title = '01%2C2%2C3-01' WHERE id = 'V1'")
+        con.execute(
+            "UPDATE stories SET body = ? WHERE path = 'data/pribeh.md'",
+            (
+                "---\n"
+                "title: Příběh rodu\n"
+                "lead: Deset generací po Karla.\n"
+                "---\n\n"
+                "Tvůj předek Josef Kovář žil v Horní Vsi.\n",
+            ),
+        )
+        con.commit()
+        model = build_book_model(con, root, scope="family")
+        html = build_book_html(model, theme_name="heirloom", profile="print")
+        assert "01,2,3-01" in html and "01%2C2%2C3-01" not in html
+        assert "Přímý předek Josef Kovář" in html and "Tvůj předek" not in html
+        assert "po Karla" not in html
+        assert "Generace 3 · K 4–7" in html
+        assert "background: #FBF9F5;" in html
+    finally:
+        con.close()
