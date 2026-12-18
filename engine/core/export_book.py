@@ -325,7 +325,7 @@ def _decades(sp, t):
             f'<table><tr>{cells}</tr><tr>{labels}</tr></table></section>')
 
 
-def _render_surname_spread(sp: SurnameProfile, theme: ThemeAdapter, t: Dict[str, str]) -> str:
+def _render_surname_spread(sp: SurnameProfile, theme: ThemeAdapter, t: Dict[str, str], model: BookModel) -> str:
     svg = _render_choropleth_svg(sp, theme) if sp.regions else ""
     if not (svg or sp.decades or sp.meaning.strip() or sp.origin_text.strip() or sp.variants):
         return ""
@@ -334,12 +334,13 @@ def _render_surname_spread(sp: SurnameProfile, theme: ThemeAdapter, t: Dict[str,
     legend = "".join(f'<span style="border-color:{color}">{label}</span>' for label, color in zip(labels, theme.map_ramp))
     provider = {"cz-mvcr": "MV ČR", "fr-insee": "INSEE"}.get(sp.provider, sp.provider)
     meaning = (t["possible"] + " · " if sp.possible else "") + sp.meaning
-    origin = _emphasis(sp.origin_text)
+    origin = _render_md_inline(sp.origin_text, model)
+    total = format(sp.total, ",").replace(",", "\u00a0")
     credit = sp.attribution.replace("Outlines:", t["outlines"] + ":")
     variants = f' <span class="sn-var">({", ".join(_esc(v) for v in sp.variants[:5])})</span>' if sp.variants else ""
     top_str = " · ".join(f"<strong>{_esc(nm)}</strong> ({cnt})" for nm, cnt in sp.top_regions[:4])
     spellings = " · ".join(f"{_esc(name)} ({count})" for name, count in sp.by_name)
-    origin_src = f'<div class="sn-src">{_emphasis(", ".join(sp.origin_sources))}</div>' if sp.origin_sources else ""
+    origin_src = f'<div class="sn-src">{_render_md_inline(", ".join(sp.origin_sources), model)}</div>' if sp.origin_sources else ""
     return (
         f'<section class="{section_class}">'
         f'<div class="kicker">{_esc(t["surname_kicker"])}</div>'
@@ -349,7 +350,7 @@ def _render_surname_spread(sp: SurnameProfile, theme: ThemeAdapter, t: Dict[str,
         + origin_src
         + (
             f'<div class="atlas-wrap">'
-            f'<div class="kicker">{_esc(t["map_kicker"])} · {sp.total:,} {_esc(t["carriers"]) if sp.provider == "cz-mvcr" else ""} · {_esc(provider)} {_esc(sp.edition)}</div>'
+            f'<div class="kicker">{_esc(t["map_kicker"])} · {total} {_esc(t["carriers"]) if sp.provider == "cz-mvcr" else ""} · {_esc(provider)} {_esc(sp.edition)}</div>'
             f'<div class="atlas-top">{spellings}</div>'
             f'{svg}<div class="atlas-key">{legend}</div><div class="atlas-top">{_esc(credit)}</div>'
             + (f'<div class="atlas-top">{top_str}</div>' if top_str else "")
@@ -893,8 +894,10 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
 
   .src-tbl {{ width: 100%; border-collapse: collapse; font-family: var(--sans); font-size: 7.6pt; }}
   .src-tbl tr {{ break-inside: avoid; }}
+  .src-tbl tbody tr:nth-last-child(-n+5):not(:last-child) {{ break-after: avoid; }}
+  .src-tbl .ext-ref {{ white-space: nowrap; hyphens: none; }}
   .src-tbl th {{ text-align: left; font-size: 6.8pt; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); border-bottom: 1pt solid var(--ink); padding: 4px 4px; }}
-  .src-tbl td {{ padding: 3.5px 4px; border-bottom: 0.4pt solid var(--line); vertical-align: top; }}
+  .src-tbl td {{ padding: 3.2px 4px; border-bottom: 0.4pt solid var(--line); vertical-align: top; }}
 
   .idx-cols {{ column-count: {idx_cols}; column-gap: 14px; font-family: var(--sans); font-size: 7.8pt; line-height: 1.39; }}
   .idx-row {{ break-inside: avoid; }}
@@ -946,7 +949,7 @@ def build_book_html(
     if model.fan_wedges:
         toc_open.append(f'<li><a href="#sec-fan">{_esc(t["fan_title"])}</a></li>')
     intro, locator, extra_maps = _render_geography(model.opening_geo, t, thumb_dir, theme, basemap)
-    surname = _render_surname_spread(model.opening_surname, theme, t) if model.opening_surname else ""
+    surname = _render_surname_spread(model.opening_surname, theme, t, model) if model.opening_surname else ""
     compact_river = 0 < len(model.river_branches) <= 2 and bool(intro or locator)
     if model.opening_geo.title:
         toc_open.append(f'<li><a href="#sec-origin">{_esc(model.opening_geo.title)}</a></li>')
@@ -1127,9 +1130,14 @@ def build_book_html(
                     last_year = ""
                 else:
                     rendered = _render_md_inline(raw_txt, model)
-                    if not first_p_done and rendered and rendered[0].isalpha():
-                        rendered = f'<span class="dropcap">{rendered[0]}</span>{rendered[1:]}'
+                    opening = not first_p_done and bool(rendered)
+                    if opening:
                         first_p_done = True
+                        # Keep the initial inside any leading link or emphasis.
+                        rendered = re.sub(
+                            r"^((?:<[^>]+>)*)([^\W\d_])",
+                            r'\1<span class="dropcap">\2</span>', rendered, count=1,
+                        )
                     # Only mark years that open a paragraph. A later date may
                     # refer to a different person or a retrospective comment.
                     year = re.match(r"(?:(?:V roce|Roku|En|In) )?([12]\d{3})\b", raw_txt)
@@ -1138,7 +1146,7 @@ def build_book_html(
                         rendered = f'<span class="story-cue">{last_year}</span>{rendered}'
                     paragraph = f'<p class="prose-p">{rendered}</p>'
                     # A floated initial can defeat break-after on the preceding heading.
-                    if (rendered.startswith('<span class="dropcap">') and story_html_parts
+                    if (opening and story_html_parts
                             and story_html_parts[-1].startswith('<h4 class="story-h4">')):
                         heading = story_html_parts.pop()
                         paragraph = f'<div class="story-opening">{heading}{paragraph}</div>'
@@ -1154,7 +1162,7 @@ def build_book_html(
                         story_html_parts.append(f'<div class="pull-quote">{t["quote"].format(_esc(sb.pull_quote))}</div>')
                         inserted_quote = True
 
-        sn_html = _render_surname_spread(ch.surname_profile, theme, t) if ch.surname_profile else ""
+        sn_html = _render_surname_spread(ch.surname_profile, theme, t, model) if ch.surname_profile else ""
         ped_html = _render_4gen_plate(ch.pedigree_plate, prefix) if ch.pedigree_plate else ""
         # Pause at section boundaries, never between a heading and its prose.
         if ped_html and side_start is not None:

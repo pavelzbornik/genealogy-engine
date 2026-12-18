@@ -600,7 +600,7 @@ def test_french_story_routes_use_register_and_protect_living_ids(tmp_path, scope
         model = build_book_model(con, root, scope=scope, target="kovar")
     html = build_book_html(model)
     assert "Confidentiel" not in html and "Exemple public" in re.sub("<[^>]+>", "", html)
-    assert 'href="#p-I32">Joseph</a>' in html
+    assert 'href="#p-I32"><span class="dropcap">J</span>oseph</a>' in html
     assert 'href="#p-I16">Mathieu</a>' in html
     assert 'class="story-tree"' in html
     assert cited_records(story) == ["rec_1750_bapt"]
@@ -709,7 +709,7 @@ def test_explicit_metadata_and_custom_routes(tmp_path):
             html = build_book_html(model)
             assert "Valley origin" in html and "Web only" not in html and "Private" not in html
             assert html.index("Main account") < html.index('class="side-story"')
-            assert 'href="#p-I32">Ancestor' in html and 'Evidence<a class="sup-ref"' in html
+            assert 'href="#p-I32"><span class="dropcap">A</span>ncestor' in html and 'Evidence<a class="sup-ref"' in html
             html = re.sub("<[^>]+>", "", html)
             assert "Your mill." not in html and "The mill." in html
             assert "I8" in model.chapters[0].person_ids
@@ -871,3 +871,32 @@ def test_story_opening_stays_with_its_heading_and_short_sections_flow(tmp_path):
     assert '<div class="story-opening"><h4 class="story-h4">Le village</h4><p' in html
     assert '.story-wrap > .ped-plate { break-before: auto;' in html
     assert '.archive-sec[id^="reg-"] + .archive-sec[id^="reg-"]' in html
+
+
+def test_print_index_preserves_spelling_and_annotations():
+    from engine.core.book_model import _index_name, _fmt_date
+
+    def indexed(given, surname):
+        return _index_name(dict(given_name=given, surname=surname, full_name=f"{given} {surname}"))
+
+    assert indexed("Marie Dupré", "Dupre") == "Dupré, Marie"
+    assert indexed("Marie Dupré", "Dupré (?)") == "Dupré (?), Marie"
+    assert indexed("Marie Dupré", "(?)") == "Dupré, Marie (?)"
+    assert indexed("Marie Dupré", "(Roux)") == "Dupré, Marie (Roux)"
+    assert indexed("Marie Anne", "") == "Marie Anne"
+    assert _fmt_date("1812-06", None, "cs") == "6/1812"
+    assert _fmt_date("1812-06", None, "fr") == "06/1812"
+
+
+def test_print_linked_opening_and_citation(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root)
+    ch = model.chapters[0]
+    ch.surname_profile.origin_sources = ["[*Gazette*](https://example.org/a)"]
+    ch.stories[0].paragraphs = [("p", "[Une](https://example.org) famille."), ("p", "Ensuite.")]
+    html = build_book_html(model)
+    assert 'href="https://example.org/a" target="_blank"><em>Gazette</em>' in html
+    assert '<span class="dropcap">U</span>ne</a>' in html
+    assert '.src-tbl .ext-ref { white-space: nowrap; hyphens: none;' in html
+    assert '.src-tbl tbody tr:nth-last-child(-n+5)' in html
