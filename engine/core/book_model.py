@@ -1193,13 +1193,30 @@ def build_book_model(
     def bearer(p, forms):
         return any(_fold(p[key]).removesuffix(" (?)") in forms for key in ("surname", "maiden_surname"))
 
+    neutral_branches = edition == "general" and (scope or "family").strip().lower() in ("lineage", "surname", "branch")
+
+    def branch_heading(value):
+        title = safe_text(value)
+        if neutral_branches:
+            location, _, relation = title.rpartition(" · ")
+            # Older print labels include the site's relationship to the central person.
+            if location and relation.casefold() in {
+                "přímá linie", "pravděpodobná vazba", "doložená boční větev",
+                "vazba nedoložena", "vazba zatím nedoložena",
+                "direct line", "probable link", "probable connection", "proven side branch",
+                "link not yet proven", "lignée directe", "lien probable",
+                "branche collatérale prouvée", "lien non encore prouvé",
+            }:
+                return location
+        return title
+
     primary_slug = book_cfg.get("primary_lineage") or (lineages[0]["slug"] if lineages else "")
     main_paths = {"data/pribeh.md", "data/story.md"}
     branch_titles = book_cfg.get("branch_titles", {})
     branch_titles = {**{b["id"]: json.loads(b["extra_json"] or "{}").get("book_title", "")
                         for b in branches_list}, **branch_titles}
     for branch in branches_list:
-        branch["name"] = safe_text(branch_titles.get(branch["id"], "")) or safe_text(branch["name"])
+        branch["name"] = branch_heading(branch_titles.get(branch["id"], "")) or branch_heading(branch["name"])
 
     # Scope resolution
     scope_norm = (scope or "family").strip().lower()
@@ -1481,9 +1498,9 @@ def build_book_model(
         if sb.role == "side_story":
             sb.side_key = meta.get("story_key") or sb.story_id or sb.path
         if sb.lineage and sb.role == "family_history" and origins.get(sb.lineage, {}).get("direct_title"):
-            sb.title = safe_text(origins[sb.lineage]["direct_title"])
+            sb.title = branch_heading(origins[sb.lineage]["direct_title"])
         if not sb.lineage and sb.path in main_paths and origins.get(primary_slug, {}).get("direct_title"):
-            sb.title = safe_text(origins[primary_slug]["direct_title"])
+            sb.title = branch_heading(origins[primary_slug]["direct_title"])
         elif sb.path in book_cfg.get("story_titles", {}):
             sb.title = safe_text(book_cfg["story_titles"][sb.path])
         privacy_warnings.extend(warns)
@@ -1592,7 +1609,7 @@ def build_book_model(
                     vital_line=" · ".join(vital_parts),
                     details=" · ".join(det_parts),
                     status=str(p["derived_status"] or "unk"),
-                    is_direct=bool(p["is_direct_ancestor"]),
+                    is_direct=not neutral_branches and bool(p["is_direct_ancestor"]),
                     source_refs=person_source_refs(pid),
                     living_children_count=living_kids,
                 )
@@ -1914,7 +1931,7 @@ def build_book_model(
             main_stories.sort(key=lambda sb: story_order(sb, active_lineage, origin))
             direct_pids = [pid for pid in site_line(active_lineage)
                            if pid in scoped_person_ids and not persons[pid]["is_living"]]
-            direct_title = safe_text(origin.get("direct_title") or book_title)
+            direct_title = branch_heading(origin.get("direct_title") or book_title)
             if main_stories or direct_pids:
                 ch_ord += 1
                 ch_plates = pick_plates(direct_pids or non_living_in_scope, main_stories)
@@ -1951,7 +1968,7 @@ def build_book_model(
                             end_year=max(dys),
                             count_label=f"{len(direct_pids)} {t['people_unit']}",
                             href=f"#chap-{ch_ord}",
-                            is_direct=True,
+                            is_direct=not neutral_branches,
                         )
                     )
 
@@ -2010,7 +2027,7 @@ def build_book_model(
                         end_year=max(bys),
                         count_label=f"{len(bpids)} {t['people_unit']}",
                         href=f"#chap-{ch_ord}",
-                        is_direct=(b.get("relation_type") == "direct"),
+                        is_direct=not neutral_branches and b.get("relation_type") == "direct",
                     )
                 )
             b_entries: List[BioEntry] = []
@@ -2051,7 +2068,7 @@ def build_book_model(
             )
 
         # Keep the site's spine in reading order, even when a branch shares a founder.
-        if direct_pids:
+        if direct_pids and not neutral_branches:
             direct = {f"p-{pid}": None for pid in direct_pids}
             for group in register_groups:
                 for entry in group.entries:
