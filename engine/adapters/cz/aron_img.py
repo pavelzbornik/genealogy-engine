@@ -207,15 +207,21 @@ def fix_links(apply=False, root=None):
     for p in files:
         with open(p, encoding="utf-8", newline="") as f:   # newline="" preserves existing line endings
             texts[p] = f.read()
-    replacements, unknown, ok_count = {}, [], 0
+    replacements, unknown, fetch_failed, ok_count = {}, [], [], 0
+    vols, failed_apus = {}, set()
     unique_refs = sorted({m.groups() for t in texts.values() for m in ARON_LINK_RE.finditer(t)})
     for apu, dao_id, file_id in unique_refs:
-        try:
-            vol = volume(apu, root=base_root)
-        except (urllib.error.HTTPError, *NETWORK_ERRORS, ValueError):
-            unknown.append(f".../apu/{apu}/dao/{dao_id}/file/{file_id}")
+        if apu in failed_apus:
+            fetch_failed.append(f".../apu/{apu}/dao/{dao_id}/file/{file_id}")
             continue
-        dao = next((d for d in vol.get("digitalObjects", []) if d.get("id") == dao_id), {})
+        if apu not in vols:
+            try:
+                vols[apu] = volume(apu, root=base_root)
+            except (urllib.error.HTTPError, *NETWORK_ERRORS, ValueError):
+                failed_apus.add(apu)
+                fetch_failed.append(f".../apu/{apu}/dao/{dao_id}/file/{file_id}")
+                continue
+        dao = next((d for d in vols[apu].get("digitalObjects", []) if d.get("id") == dao_id), {})
         f = next((item for item in dao.get("files", []) if item.get("id") == file_id), None)
         tile = f and next((t for t in dao.get("files", [])
                            if t.get("type") == "TILE" and t.get("order") == f.get("order")), None)
@@ -232,21 +238,27 @@ def fix_links(apply=False, root=None):
             updated = updated.replace(old_id, tile_id)
         if updated != t:
             changed[p] = (updated, sum(t.count(old_id) for old_id in replacements))
-    total = ok_count + len(replacements) + len(unknown)
+    total = ok_count + len(replacements) + len(unknown) + len(fetch_failed)
     print(f"ARON scan links: {total} unique, {ok_count} valid, "
           f"{len(replacements)} pointing to scan 1"
-          + (f", {len(unknown)} not found in volume" if unknown else ""))
+          + (f", {len(unknown)} not found in volume" if unknown else "")
+          + (f", {len(fetch_failed)} unreachable" if fetch_failed else ""))
     for p, (_, count) in changed.items():
         print(f"  {os.path.relpath(p, base_root)}: {count}x {'fixed' if apply else 'to fix'}")
     for u in unknown:
         print("  not found:", u)
+    for u in fetch_failed:
+        print("  unreachable:", u)
     if apply:
         for p, (updated, _) in changed.items():
             with open(p, "w", encoding="utf-8", newline="") as f:
                 f.write(updated)
     elif replacements:
         print("Fix them with: aron_img.py links --fix")
-    return {"ok": ok_count, "fixed": len(replacements), "unknown": unknown, "files": len(changed)}
+    return {
+        "ok": ok_count, "fixed": len(replacements), "unknown": unknown,
+        "unreachable": fetch_failed, "files": len(changed),
+    }
 
 
 def parse_download_args(apu, args):

@@ -62,6 +62,16 @@ def test_ahmp_links_convert_preserves_book_case_and_handles_missing():
     assert extra_count == 0
     assert len(extra_unmapped) == 2
 
+    # Valid links surrounded by markdown punctuation (period, backticks, angle brackets) still convert
+    md = (
+        f"See https://katalog.ahmp.cz/pragapublica/permalink?xid={book}&scan=7. "
+        f"`https://digi.ahmp.cz/pragapublica/permalink?xid={book}&scan=7` "
+        f"<https://katalog.ahmp.cz/pragapublica/permalink?xid={book}&scan=7>"
+    )
+    md_out, md_count, md_unmapped = ahmp_links.convert_links(md, mapping)
+    assert md_count == 3 and md_unmapped == []
+    assert md_out == f"See {expected}. `{expected}` <{expected}>"
+
 
 def test_ahmp_links_cli_dry_run_and_write(tmp_path):
     book = "ABCDEF0123456789ABCDEF0123456789"

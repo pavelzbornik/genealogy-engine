@@ -174,10 +174,14 @@ def test_aron_fix_links_accepts_fallback_links_and_handles_network_errors(tmp_pa
     (cache_dir / f"{apu_pub}.json").write_text(json.dumps(vol), encoding="utf-8")
 
     pub_url = f"https://aron.vychodoceskearchivy.cz/apu/{apu_pub}/dao/{dao_pub}/file/{pub_id}"
-    err_url = f"https://aron.vychodoceskearchivy.cz/apu/{apu_err}/dao/{dao_err}/file/{err_file}"
-    (proj / "data" / "notes.md").write_text(f"{pub_url}\n{err_url}\n", encoding="utf-8")
+    err_url_1 = f"https://aron.vychodoceskearchivy.cz/apu/{apu_err}/dao/{dao_err}/file/{err_file}"
+    err_url_2 = f"https://aron.vychodoceskearchivy.cz/apu/{apu_err}/dao/{dao_err}/file/11111111-6666-4666-8666-666666666666"
+    (proj / "data" / "notes.md").write_text(f"{pub_url}\n{err_url_1}\n{err_url_2}\n", encoding="utf-8")
+
+    fetch_calls = []
 
     def fake_get(url, binary=False, tries=4):
+        fetch_calls.append(url)
         raise aron_img.urllib.error.URLError("offline")
 
     monkeypatch.setattr(aron_img, "get", fake_get)
@@ -185,8 +189,10 @@ def test_aron_fix_links_accepts_fallback_links_and_handles_network_errors(tmp_pa
     out = capsys.readouterr().out
     assert result["ok"] == 1
     assert result["fixed"] == 0
-    assert len(result["unknown"]) == 1 and err_file in result["unknown"][0]
-    assert "1 valid" in out and "1 not found in volume" in out
+    assert result["unknown"] == []
+    assert len(result["unreachable"]) == 2
+    assert len(fetch_calls) == 1   # failed volume is memoized, not retried per link
+    assert "1 valid" in out and "2 unreachable" in out and "not found in volume" not in out
 
 
 def test_aron_default_resolution_is_full_and_override_works():

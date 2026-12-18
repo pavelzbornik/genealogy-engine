@@ -17,7 +17,7 @@ import re
 import sys
 
 OLD_LINK_RE = re.compile(
-    r"https?://(?:digi|katalog)\.ahmp\.cz/pragapublica/permalink\?[^\s)\"'<\]]+"
+    r"https?://(?:digi|katalog)\.ahmp\.cz/pragapublica/permalink\?[^\s)\"'<>`\]]+"
 )
 STRICT_OLD_LINK_RE = re.compile(
     r"^https?://(?:digi|katalog)\.ahmp\.cz/pragapublica/permalink\?xid=([0-9A-Fa-f]{32})(?:&(?:amp;)?scan=(\d+))?$"
@@ -46,17 +46,19 @@ def convert_links(text, mapping):
     count = [0]
 
     def replace(match):
-        url = match.group(0)
+        raw = match.group(0)
+        url = raw.rstrip(".,;:")
+        trail = raw[len(url):]
         strict = STRICT_OLD_LINK_RE.match(url)
         if not strict:
             unmapped.append(url)
-            return url
+            return raw
         converted = new_link(strict.group(1), strict.group(2), mapping)
         if converted is None:
             unmapped.append(url)
-            return url
+            return raw
         count[0] += 1
-        return converted
+        return converted + trail
 
     return OLD_LINK_RE.sub(replace, text), count[0], unmapped
 
