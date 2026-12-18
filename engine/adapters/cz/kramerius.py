@@ -1,22 +1,75 @@
 #!/usr/bin/env python3
-"""Kramerius NKP full-text search (API v5). Usage: kramerius.py 'SOLR_QUERY' [rows] [--all|--vse]
+"""Kramerius NKP full-text search (API v5). Usage: kramerius.py 'SOLR_QUERY' [rows] [--public-only]
 e.g. kramerius.py 'text_ocr:"Jan Novák" AND datum_begin:[1860 TO 1920]'
-Searches public works (dostupnost:public) by default — private pages return HTTP 403 and trip the rate-limit brake.
---all / --vse: include private works too (for listing only; do not fetch TEXT_OCR for private results)."""
-import sys,json,urllib.request,urllib.parse
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne as brake  # noqa: E402 - the brake, imported by its old file name: in a workspace whose tools/slusne.py forwards to the engine, that forwarder stays the brake child processes run (issue #17)
-for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X utf8 (cp1250 cannot encode "→", for example)
-    if hasattr(_s, "reconfigure"):
-        _s.reconfigure(encoding="utf-8", errors="replace")
-if len(sys.argv)<2 or sys.argv[1] in ('-h','--help'): sys.exit(__doc__)
-q=sys.argv[1]; rows=next((a for a in sys.argv[2:] if a.isdigit()),'30')
-include_all = '--all' in sys.argv[2:] or '--vse' in sys.argv[2:]
-p={'q':q+' AND fedora.model:page'+('' if include_all else ' AND dostupnost:public'),'fl':'PID,root_title,root_pid,datum_str,details,dostupnost','rows':rows,'wt':'json','hl':'true','hl.fl':'text_ocr','hl.fragsize':'250'}
-u='https://kramerius5.nkp.cz/search/api/v5.0/search?'+urllib.parse.urlencode(p)
-d=json.load(urllib.request.urlopen(u,timeout=90))
-print('found',d['response']['numFound'])
-hl=d.get('highlighting',{})
-for x in d['response']['docs']:
-    h=' | '.join(hl.get(x['PID'],{}).get('text_ocr',[]))[:400].replace('\n',' ')
-    print('-',x.get('datum_str'),'|',str(x.get('root_title'))[:60],'|',x.get('details'),'|',x['PID'],'|',x.get('dostupnost'))
-    if h: print('   ',h)
+Searches all works by default so OCR highlight snippets from private works are still shown as research clues,
+with non-public works clearly tagged (do not fetch TEXT_OCR for private pages — HTTP 403 trips the rate-limit brake).
+--public-only / --verejne: restrict results to dostupnost:public only.
+Legacy --all / --vse flags are accepted as no-ops (all works are included by default)."""
+import json
+import os as _os
+import sys
+import urllib.parse
+import urllib.request
+
+_sys_path = _os.path.dirname(_os.path.abspath(__file__))
+if _sys_path not in sys.path:
+    sys.path.insert(0, _sys_path)
+import slusne as brake  # noqa: E402 - the brake, imported by its old file name: in a workspace whose tools/slusne.py forwards to the engine, that forwarder stays the brake child processes run (issue #17)
+
+API_SEARCH = "https://kramerius5.nkp.cz/search/api/v5.0/search"
+PRIVATE_TAG = "PRIVATE (do not fetch TEXT_OCR: HTTP 403; snippet only — full page on ndk.cz with reader account)"
+
+
+def build_search_params(query, rows="30", public_only=False):
+    """Build Solr query parameters for Kramerius v5 page search."""
+    q = query + " AND fedora.model:page"
+    if public_only:
+        q += " AND dostupnost:public"
+    return {
+        "q": q,
+        "fl": "PID,root_title,root_pid,datum_str,details,dostupnost",
+        "rows": str(rows),
+        "wt": "json",
+        "hl": "true",
+        "hl.fl": "text_ocr",
+        "hl.fragsize": "250",
+    }
+
+
+def format_results(data):
+    """Format Kramerius v5 search response lines, tagging non-public works clearly while keeping OCR snippets."""
+    lines = [f"found {data['response']['numFound']}"]
+    hl = data.get("highlighting", {})
+    for doc in data["response"]["docs"]:
+        access = doc.get("dostupnost")
+        access_label = access if access == "public" else f"{access or 'unknown'} [{PRIVATE_TAG}]"
+        lines.append(
+            f"- {doc.get('datum_str')} | {str(doc.get('root_title'))[:60]} | "
+            f"{doc.get('details')} | {doc['PID']} | {access_label}"
+        )
+        snippet = " | ".join(hl.get(doc["PID"], {}).get("text_ocr", []))[:400].replace("\n", " ")
+        if snippet:
+            lines.append(f"    {snippet}")
+    return lines
+
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    if not args or args[0] in ("-h", "--help"):
+        sys.exit(__doc__)
+    query = args[0]
+    rest = args[1:]
+    rows = next((a for a in rest if a.isdigit()), "30")
+    public_only = "--public-only" in rest or "--verejne" in rest
+    params = build_search_params(query, rows=rows, public_only=public_only)
+    url = API_SEARCH + "?" + urllib.parse.urlencode(params)
+    data = json.load(urllib.request.urlopen(url, timeout=90))
+    for line in format_results(data):
+        print(line)
+
+
+if __name__ == "__main__":
+    for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X utf8 (cp1250 cannot encode "→", for example)
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
+    main()
