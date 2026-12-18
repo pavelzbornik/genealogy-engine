@@ -17,8 +17,15 @@ Put these settings under `book` in the workspace project configuration or pass a
 
 ```json
 {
+  "primary_lineage": "kovar",
+  "branch_titles": {"kovar/roots": "Horní Ves · probable connection"},
+  "story_titles": {"data/pribehy/kovar/roots.md": "The mill at Horní Ves"},
+  "omit_stories": ["data/pribehy/kovar/in-laws.md"],
+  "omit_records": ["survey_1890"],
+  "shared_replacements": {"see the website": "see the register"},
   "origins": {
     "kovar": {
+      "direct_title": "The direct line from Dolní Lhota",
       "place_id": "PL1",
       "title": "Horní Ves",
       "intro": "The parish register first mentions the household in 1742.",
@@ -45,6 +52,14 @@ Put these settings under `book` in the workspace project configuration or pass a
 
 Use a lineage slug for each origin. The branch ID selects the first chapter of a lineage book. The story path selects the first story within its chapter. The register keeps its original numbering. Choose origins from evidence and state any uncertain connections in the introduction. For older prose, general-edition replacements match literal text. Keep them specific enough to preserve historical namesakes.
 
+`primary_lineage` assigns the main website story to a lineage. Its `direct_title` labels that story in the family book and the direct chapter and register in the lineage book. The direct line follows the site's `surname_line` list of person slugs, falling back to the paternal chain through the lineage's Kekulé number. The family fan shows five generations, with links to the register for deceased ancestors. Pedigree sheets cover four generations each.
+
+Lineage and surname books match complete current or birth surnames, ignoring accents and case. Set `names` in the surname data to include historical spellings. Without it the exporter uses the names in the statistics, then the lineage root's surname. The family book still covers all ancestor lines.
+
+Key branch titles by branch ID and story titles by path. Both editions apply `shared_replacements` to story prose. Omit a story by path and a source by record ID. These settings leave the tree intact. Check cross-references in the remaining prose when omitting material.
+
 A map entry can list place IDs for the start of a story or pair them with exact second-level headings. If a heading is missing, its map appears at the start of the story. The exporter uses the first available local map crop and its caption from the place record. An origin map takes precedence over a later appearance of the same map.
 
 Regional diagrams prioritize configured places and then frequent birth and death locations. A dotted line joins the two recorded endpoints of one person's life. Intermediate stops are unknown. National maps use the website's regional boundaries. Czech decade bars group residents by birth decade at the stated reference date. French bars show published births.
+
+Add `--basemap` to embed Esri World Topographic Map backgrounds. On a cache miss the exporter sends the map bounds to Esri. These can reveal a small locality. Names, pins and routes stay local. The exporter caches each JPEG in `.book_thumbs` beside the HTML. A failed download stops the export. Omit the flag for offline diagrams.

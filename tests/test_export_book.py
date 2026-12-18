@@ -461,3 +461,98 @@ def test_general_caption_and_source_follow_editorial_settings(tmp_path):
         assert general.sources[0].title.startswith("Křestní zápis Josefa")
         assert general.chapters[0].archival_plates[0].title == general.sources[0].title
         assert personal.sources[0].title.startswith("Křest Josefa")
+
+
+def test_named_line_uses_site_chain_and_keeps_affines_out_of_book(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE _meta SET value=json_set(value, '$.lineages[0].surname_line', json_array('josef-kovar-1830','matej-kovar-1865','living-proband')) WHERE key='project_json'")
+        con.execute("UPDATE persons SET surname='Mlynář', full_name='František Mlynář' WHERE id='I100'")
+        settings = {"origins": {"kovar": {"direct_title": "Horní Ves a Mlýny"}},
+                    "omit_stories": ["data/pribehy/kovar/dolni-lhota.md"]}
+        model = build_book_model(con, root, scope="lineage", target="kovar", editorial=settings)
+        assert model.chapters[0].person_ids == ["I32", "I16"]
+        assert model.chapters[0].title == "Horní Ves a Mlýny"
+        assert not any(c.branch_id for c in model.chapters)
+        assert all(e.anchor_id != "p-I100" for group in model.register_groups for e in group.entries)
+        family = build_book_model(con, root, editorial=settings)
+        assert [s.title for s in family.chapters[0].stories] == ["Horní Ves a Mlýny"]
+        assert con.execute("SELECT COUNT(*) FROM persons WHERE id='I100'").fetchone()[0] == 1
+
+
+def test_fan_has_private_slots_and_named_ancestor_links(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        html = build_book_html(build_book_model(con, root))
+    fan = html.split('id="sec-fan">')[1].split('class="fan-legend"')[0]
+    assert "Jan Kovář" in fan and 'href="#p-I4"' in fan
+    assert "Karel Kovář" not in fan and "Petr Kovář" not in fan
+    assert "K 16" in fan and "1865" in fan
+
+
+def test_static_map_projection_and_cached_image(tmp_path, monkeypatch):
+    from engine.core import book_geography as geo
+    points = [("a", "North", 51, 14), ("b", "South", 49, 13)]
+    positions, scale, bbox = geo.project(points)
+    assert positions["a"][1] < positions["b"][1] and scale > 0
+    assert (bbox[2]-bbox[0]) / (bbox[3]-bbox[1]) == pytest.approx(5/3)
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        return b"\xff\xd8\xffimage\xff\xd9"
+    monkeypatch.setattr(geo, "_download_map", fetch)
+    path = geo.static_map(bbox, tmp_path)
+    assert geo.static_map(bbox, tmp_path) == path
+    assert len(calls) == 1 and "North" not in calls[0] and "bboxSR=3857" in calls[0]
+
+
+@pytest.mark.parametrize("edition", ["personal", "general"])
+def test_shared_story_edits_and_record_exclusions(tmp_path, edition):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        settings = {"shared_replacements": {"je zapsán": "je uveden"},
+                    "omit_records": ["rec_1750_bapt"]}
+        model = build_book_model(con, root, editorial=settings, edition=edition)
+        html = build_book_html(model)
+        assert "je uveden" in html
+        assert "Křest Josefa" not in html
+        assert not any(s.record_id == "rec_1750_bapt" for s in model.sources)
+        assert con.execute("SELECT id FROM records WHERE id='rec_1750_bapt'").fetchone()
+
+
+def test_direct_register_is_separate_from_unlinked_people(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root, scope="lineage", target="kovar",
+                                 editorial={"origins": {"kovar": {"direct_title": "Horní Ves"}}})
+        group = model.register_groups[0]
+        assert group.title.endswith("Horní Ves")
+        assert [e.anchor_id for e in group.entries] == ["p-" + pid for pid in model.chapters[0].person_ids]
+        anchors = [e.anchor_id for g in model.register_groups for e in g.entries]
+        assert len(anchors) == len(set(anchors)) and "p-I100" in anchors
+
+
+def test_standalone_locator_uses_wide_map_and_supports_in_memory_export(tmp_path, monkeypatch):
+    from engine.core import book_geography as geo
+    root, db = _seed_book_workspace(tmp_path)
+    monkeypatch.setattr(geo, "_download_map", lambda url: b"\xff\xd8image\xff\xd9")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE places SET lat=48,lon=14 WHERE id='PL1'")
+        con.execute("UPDATE places SET lat=49,lon=15 WHERE id='PL2'")
+        con.execute("UPDATE person_computed SET death_place_id='PL2' WHERE person_id='I8'")
+        model = build_book_model(con, root, editorial={"origins": {"kovar": {"place_id": "PL1"}}})
+        html = build_book_html(model, basemap=True)
+        assert 'class="wide-origin"' in html
+        assert 'src="data:image/jpeg;base64,' in html
+
+
+def test_branch_titles_follow_privacy_and_lineage_numbers_survive_reordering(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        original = build_book_model(con, root)
+        con.execute("UPDATE _meta SET value=json_set(value, '$.lineages', json_array(json_extract(value, '$.lineages[1]'), json_extract(value, '$.lineages[0]'))) WHERE key='project_json'")
+        settings = {"branch_titles": {"kovar-dolni-lhota": "Karel Kovář"}}
+        model = build_book_model(con, root, scope="lineage", target="kovar", editorial=settings)
+        assert "Karel Kovář" not in build_book_html(model)
+        family = build_book_model(con, root)
+        assert family.fan_wedges[7].color == original.fan_wedges[7].color

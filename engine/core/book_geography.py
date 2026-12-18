@@ -1,7 +1,11 @@
 """Static book maps drawn from the workspace's places and public life events."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+from pathlib import Path
+from urllib.request import urlopen
 import math
 import re
 from collections import Counter
@@ -70,13 +74,37 @@ def geography(places, people, root, origin, seen, safe_text, reserved=()):
 
 
 def project(points):
-    """Local equirectangular projection in a 300 by 180 point drawing."""
-    scale_x = math.cos(math.radians(sum(p[2] for p in points) / len(points)))
-    xs = [p[3] * scale_x for p in points]
-    ys = [-p[2] for p in points]
-    scale = min(262 / max(max(xs) - min(xs), .001), 145 / max(max(ys) - min(ys), .001))
-    positions = {p[0]: (150 + (x - (min(xs) + max(xs)) / 2) * scale,
-                   90 + (y - (min(ys) + max(ys)) / 2) * scale)
-            for p, x, y in zip(points, xs, ys)}
-    # One latitude degree is approximately 111 km at this scale.
-    return positions, scale / 111.2
+    """Fit the same Web Mercator bounds to both the print map and its markers."""
+    radius = 6378137
+    xs = [radius * math.radians(p[3]) for p in points]
+    ys = [radius * math.asinh(math.tan(math.radians(max(-85, min(85, p[2]))))) for p in points]
+    x = (min(xs) + max(xs)) / 2
+    y = (min(ys) + max(ys)) / 2
+    unit = max((max(xs) - min(xs)) / 255, (max(ys) - min(ys)) / 140, 10)
+    bbox = (x - 150 * unit, y - 90 * unit, x + 150 * unit, y + 90 * unit)
+    positions = {p[0]: ((u - bbox[0]) / unit, (bbox[3] - v) / unit)
+                 for p, u, v in zip(points, xs, ys)}
+    return positions, 1000 * math.cosh(y / radius) / unit, bbox
+
+
+def _download_map(url):
+    with urlopen(url, timeout=25) as response:
+        return response.read()
+
+
+def static_map(bbox, cache):
+    """Fetch one public map export per extent. No names or individual pins leave the device."""
+    extent = ",".join(f"{n:.2f}" for n in bbox)
+    url = ("https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/export"
+           f"?bbox={extent}&bboxSR=3857&imageSR=3857&size=1000,600&format=jpg&f=image")
+    name = "topo-" + hashlib.sha256(url.encode()).hexdigest()[:20] + ".jpg"
+    path = Path(cache) / name if cache else None
+    if path is None or not path.is_file():
+        data = _download_map(url)
+        if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
+            raise ValueError("The topographic map service did not return a JPEG")
+        if path is None:
+            return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    return path.resolve().as_uri()
