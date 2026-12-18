@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -556,3 +557,26 @@ def test_branch_titles_follow_privacy_and_lineage_numbers_survive_reordering(tmp
         assert "Karel Kovář" not in build_book_html(model)
         family = build_book_model(con, root)
         assert family.fan_wedges[7].color == original.fan_wedges[7].color
+
+
+def test_story_diagrams_follow_generations_with_prose_between_them(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root)
+    story = model.chapters[0].stories[0]
+    story.paragraphs = [
+        ("p", "[Josef](/osoba/josef-kovar-1830) raised [Matěj](/person/matej-kovar-1865/)."),
+        ("p", "The family kept the mill."),
+        ("h2", "The next generation"),
+        ("p", "[Matěj](/person/matej-kovar-1865/) took over."),
+        ("p", "His son [Václav](/relative/vaclav-kovar-1900/) moved away."),
+        ("p", "[Jan](/person/jan-kovar-1935/) worked there too."),
+    ]
+    html = build_book_html(model)
+    first, second = [m.start() for m in re.finditer('<div class="story-tree">', html)]
+    assert first < html.index("family kept") < html.index("moved away") < second
+    assert second < html.index("worked there")
+    assert html.count('<div class="story-tree-block"><div class="story-tree">') == 2
+    diagram = html[second:].split("</div>")[0]
+    assert 'href="#p-I16"' in diagram and 'href="#p-I8"' in diagram
+    assert 'href="#p-I4"' not in diagram

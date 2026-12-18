@@ -388,40 +388,52 @@ def _story_heading(title: str) -> str:
     return f'<h4 class="story-h4">{label}{_esc(title)}</h4>'
 
 
-def _story_tree(
+def _story_trees(
     story: StoryBlock, model: BookModel, entries: Dict[str, BioEntry], shown: Set[str]
-) -> Tuple[int, str]:
-    """Illustrate one family group after its last member has been introduced."""
+) -> Dict[int, str]:
+    """Place linked family groups near their introductions, counting only prose for spacing."""
     mentioned: Dict[str, int] = {}
+    candidates = []
+    prose = 0
     for i, (kind, paragraph) in enumerate(story.paragraphs):
         if kind != "p":
             continue
+        prose += 1
         for slug in re.findall(r"\]\(/(?:osoba|pribuzny|person|relative)/([^/)]+)/?\)", paragraph):
             anchor = model.person_anchor_by_slug.get(slug)
             if anchor and anchor in entries:
-                mentioned.setdefault(anchor, i)
+                mentioned[anchor] = prose
+
+        # A parent introduced in the previous section can connect two generations.
+        mentioned = {a: n for a, n in mentioned.items() if prose - n < 4}
+        for parent in mentioned:
+            if parent in shown:
+                continue
+            children = [c for c in mentioned if c in model.registered_children.get(parent, [])]
+            if children and max(mentioned[a] for a in [parent] + children) == prose:
+                children.sort(key=mentioned.__getitem__, reverse=True)
+                candidates.append((prose, i, parent, children[:3]))
 
     def label(anchor: str) -> str:
         entry = entries[anchor]
         return f'<a href="#{_esc(anchor)}">{_esc(entry.name)} <small>{_esc(entry.number)}</small></a>'
 
-    groups = []
-    for parent in mentioned:
-        children = [c for c in model.registered_children.get(parent, []) if c in mentioned]
-        if children and parent not in shown:
-            groups.append((parent, sorted(children, key=mentioned.__getitem__)[:3]))
-    if not groups:
-        return -1, ""
-    parent, children = max(groups, key=lambda group: len(group[1]))
-    shown.add(parent)
     t = strings_for(model.locale)
-    after = max(mentioned[a] for a in [parent] + children)
-    return after, (
-        f'<div class="story-tree"><span><small>{_esc(t["story_parent"])}</small>{label(parent)}</span>'
-        f'<span><small>{_esc(t["story_children"])}</small>'
-        + "".join(label(child) for child in children)
-        + "</span></div>"
-    )
+    diagrams = {}
+    placed = set()
+    # Reserve room for sibling groups before filling gaps with single transitions.
+    for prose, i, parent, children in sorted(candidates, key=lambda group: -len(group[3])):
+        if parent in shown or any(abs(prose - n) < 3 for n in placed):
+            continue
+        shown.add(parent)
+        placed.add(prose)
+        diagrams[i] = (
+            f'<div class="story-tree-block"><div class="story-tree"><span><small>{_esc(t["story_parent"])}</small>{label(parent)}</span>'
+            f'<span><small>{_esc(t["story_children"])}</small>'
+            + "".join(label(child) for child in children)
+            + "</span></div></div>"
+        )
+    return diagrams
 
 
 def _render_bio_entry(entry: BioEntry, t: Dict[str, str], is_vyvod: bool = False) -> str:
@@ -733,8 +745,11 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   .prose-p {{ margin: 0 0 3mm; text-align: left; }}
   .story-wrap > .prose-p {{ margin-left: {gutter}; position: relative; }}
   .prose-p .story-cue {{ font-size: 11pt; border: 0; padding: 0; }}
-  .story-tree {{ display: flex; align-items: center; justify-content: center; margin: 5mm 0;
+  /* Keep the two columns together when the page ends inside a diagram. */
+  .story-tree-block {{ break-before: avoid; break-inside: avoid; margin: 5mm 0; }}
+  .story-tree {{ display: table; table-layout: fixed; width: 100%;
     padding: 3mm 0; border-block: 0.6pt solid var(--gold); break-inside: avoid; font-size: 11pt; }}
+  .story-tree > span {{ display: table-cell; vertical-align: middle; }}
   .story-tree small {{ color: var(--accent); font-family: var(--sans); font-size: 7pt; }}
   .story-tree span > small {{ display: block; text-transform: uppercase; letter-spacing: 0.1em; }}
   .story-tree span:first-child {{ width: 43%; text-align: right; padding-right: 5mm; }}
@@ -1013,7 +1028,7 @@ def build_book_html(
         for sb in ch.stories:
             if story_html_parts:
                 boundaries.append(len(story_html_parts))
-            tree_at, tree = _story_tree(sb, model, entries, shown_parents)
+            trees = _story_trees(sb, model, entries, shown_parents)
             if sb.title and sb.title != ch.title:
                 story_html_parts.append(f'<h3 class="story-h3">{_esc(sb.title)}</h3>')
             if sb.lead:
@@ -1046,8 +1061,8 @@ def build_book_html(
                         last_year = year[1]
                         rendered = f'<span class="story-cue">{last_year}</span>{rendered}'
                     story_html_parts.append(f'<p class="prose-p">{rendered}</p>')
-                    if idx_b == tree_at:
-                        story_html_parts.append(tree)
+                    if idx_b in trees:
+                        story_html_parts.append(trees[idx_b])
                     for rid in cited_records(raw_txt):
                         if rid in remaining:
                             story_html_parts.append(_render_plates_gallery(
