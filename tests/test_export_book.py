@@ -364,7 +364,10 @@ def test_story_flow_keeps_prose_and_places_cited_scans_once(tmp_path, profile):
         ("p", "Final account."),
     ]
     html = build_book_html(model, theme_name="heirloom", profile=profile)
-    assert 'class="story-cue">1830–1852<' in html
+    if profile == "mobile":
+        assert "The household (1830–1852)" in html
+    else:
+        assert 'class="story-cue">1830–1852<' in html
     assert html.index("irst account") < html.index('alt="Křest Josefa Kováře"') < html.index("Second account")
     assert html.count('alt="Křest Josefa Kováře"') == 1
     assert html.index("Final account") < html.index('alt="Sňatek Václava Kováře"')
@@ -812,3 +815,48 @@ def test_deceased_root_precedes_both_sides(tmp_path):
     register = html.split('id="reg-vyvod">')[1].split('</section>')[0]
     assert register.index('id="p-I1"') < register.index('class="duo"')
     assert register.count('id="p-I1"') == 1
+
+
+def test_book_print_names_and_source_chronology(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE records SET year=NULL, title=id WHERE id='rec_1750_bapt'")
+        con.execute("UPDATE persons SET full_name='? ?', given_name='?', surname='?' WHERE id='I4'")
+        con.execute("UPDATE persons SET full_name='Jean MARTIN st.', given_name='Jean MARTIN', surname='st.' WHERE id='I5'")
+        con.execute("UPDATE persons SET full_name='Alice (?)', given_name='Alice', surname='(?)' WHERE id='I6'")
+        model = build_book_model(con, root)
+    assert model.sources[0].year == 1830
+    assert model.sources[0].portal == "Archives" and "_" not in model.sources[0].title
+    html = build_book_html(model)
+    assert "? ?" not in html and "Nom inconnu" in html
+    assert 'id="p-I4"' in html
+    assert not any(a == "p-I4" for _, _, a in model.person_index)
+    assert model.person_index[0][1].startswith("Alice")
+    assert any(label.startswith("Martin, Jean st.") for _, label, _ in model.person_index)
+
+
+def test_book_place_pages_unique_before_limit():
+    from engine.core.book_pdf import resolve_places
+    anchors = {f"p-{i}": 5 if i < 7 else i for i in range(14)}
+    markup = '<span class="place-pages">' + ", ".join(
+        f'<a class="idx-pg" href="#{key}"></a>' for key in anchors) + '</span>'
+    result = resolve_places(markup, anchors)
+    assert re.findall('href="#(.*?)"', result) == ['p-0', 'p-7', 'p-8', 'p-9', 'p-10', 'p-11']
+
+
+def test_book_typesetting_and_localization(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root)
+    sp = model.chapters[0].surname_profile
+    sp.origin_sources = ["*A & B*"]
+    model.chapters[0].stories[0].paragraphs = [
+        ("h2", "Le village (1850–1860)"), ("p", "Voir [*Le livre*](https://example.org).")]
+    html = build_book_html(model)
+    assert "<em>A &amp; B</em>" in html and "<em>Le livre</em>" in html
+    assert 'class="story-cue">1850–1860</span> Le village</h4>' in html
+    assert ".src-tbl tr { break-inside: avoid;" in html
+    assert "Archives\u00a0↗" in html and "Outlines:" not in html
+    assert "text-overflow: ellipsis" not in html
+    assert "#sec-deep-plates > .ped-plate { break-before: auto;" in html
+    assert "height: 124mm" not in html
