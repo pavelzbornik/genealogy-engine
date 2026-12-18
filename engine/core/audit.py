@@ -926,7 +926,7 @@ def _extract_internal_links(text: str) -> List[str]:
 
 def check_extraction(con) -> List[AuditFinding]:
     """Records marked complete whose text names a participant role or an address that no event of theirs has."""
-    from .extraction import ACT_KINDS, address_mention, named_addresses, place_name_patterns, unextracted_roles
+    from .extraction import ACT_KINDS, address_mention, mask_ancestor_sequence, named_addresses, place_name_patterns, unextracted_roles
     from .extraction_coverage import COVERAGE_RULES, coverage_findings, participants_from_db
     from .ontology import load_ontology
 
@@ -1002,8 +1002,9 @@ def check_extraction(con) -> List[AuditFinding]:
         if not evs:
             continue
         linked = {addr for _, addr, _ in evs if addr}
+        address_summary = mask_ancestor_sequence(summary or "")
         if not linked and not any(why for _, _, why in evs):
-            mention = address_mention(f"{summary or ''}\n{translation or ''}", ont, orig or "")
+            mention = address_mention(f"{address_summary}\n{translation or ''}", ont, orig or "")
             if mention:
                 findings.append(AuditFinding(
                     "extraction", "warning", "address_not_recorded",
@@ -1013,7 +1014,7 @@ def check_extraction(con) -> List[AuditFinding]:
                     [str(rid)],
                 ))
         home = {str(p) for p, _, _ in evs if p}
-        for aid, name in named_addresses(f"{summary or ''}\n{text}", all_addresses, linked, ont, place_patterns, home):
+        for aid, name in named_addresses(f"{address_summary}\n{text}", all_addresses, linked, ont, place_patterns, home):
             if tuple(sorted((str(rid), aid))) in dismissed:
                 continue
             findings.append(AuditFinding(
