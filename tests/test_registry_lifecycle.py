@@ -187,3 +187,42 @@ def test_nested_document_reference(tmp_path, capsys):
         patch = json.dumps({"links": [{link: "missing"}]})
         _run(store, capsys, "upsert", "documents", "photo", patch, error="missing")
     assert _snapshot(store.root) == before
+
+
+def test_branch_registry_lifecycle(tmp_path, capsys):
+    store = _workspace(tmp_path)
+    store.save_project(dict(store.load_project(), lineages=[{"slug": "millers"}]))
+    fields = {"line_slug": "millers", "slug": "hill", "name": "Hill",
+              "founder_ids": ["P1"], "relation_type": "unlinked"}
+    cmd = ["upsert", "branches", "millers/hill"]
+    for key, value in [("line_slug", "other"), ("founder_ids", ["missing"]),
+                       ("relation_type", "guess"), ("founder_ids", [])]:
+        _run(store, capsys, *cmd, json.dumps(dict(fields, **{key: value})), error=key)
+    _run(store, capsys, *cmd, json.dumps(fields), "--dry-run")
+    assert _run(store, capsys, "list", "branches") == []
+    _run(store, capsys, *cmd, json.dumps(fields))
+    _run(store, capsys, *cmd, '{"relation_type":"probable"}')
+    assert _run(store, capsys, "show", "branches", "millers/hill")["relation_type"] == "probable"
+    _run(store, capsys, "remove", "branches", "millers/hill", "--reason", "Duplicate")
+    assert _run(store, capsys, "list", "branches") == []
+
+
+def test_migrate_book_metadata(tmp_path, capsys):
+    import hashlib
+    store = _workspace(tmp_path)
+    store.save_project(dict(store.load_project(), lineages=[{"slug": "millers", "name": "Millers"}]))
+    path = Path(store.data_dir) / "story.md"
+    path.write_text("Old.", encoding="utf-8")
+    plan = {"stories": {"data/story.md": {"expected_sha256": hashlib.sha256(b"Old.").hexdigest(),
+            "body": "---\nid: mill\ntype: family_history\nlineage: millers\n---\n\nOld."}},
+            "lineages": {"millers": {"main_story": "wrong"}}}
+    def execute(*args):
+        return main(["--root", store.root, "book", "migrate", json.dumps(plan), *args])
+    assert execute() == 2 and "main_story" in capsys.readouterr().err
+    plan["lineages"]["millers"]["main_story"] = "mill"
+    assert execute("--dry-run") == 0
+    assert path.read_text() == "Old."
+    assert execute() == execute() == 0
+    assert store.load_project()["lineages"][0] == {"slug": "millers", "name": "Millers", "main_story": "mill"}
+    path.write_text("Concurrent update.", encoding="utf-8")
+    assert execute() == 2 and path.read_text() == "Concurrent update."

@@ -194,15 +194,6 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       .map(Number);
     const earliestSpine = spineYears.length ? Math.min(...spineYears) : null;
 
-    const relTextOf = (rel: string) => {
-      if (locale === 'fr') {
-        return rel === 'bocni' ? 'branche collatérale prouvée' : rel === 'prob' ? 'lien probable' : 'lien non encore prouvé';
-      }
-      if (locale === 'en') {
-        return rel === 'bocni' ? 'proven side branch' : rel === 'prob' ? 'probable link' : 'link not yet proven';
-      }
-      return rel === 'bocni' ? 'doložená boční větev' : rel === 'prob' ? 'pravděpodobná vazba' : 'vazba zatím nedoložena';
-    };
     const mainLineName = locale === 'fr' ? 'Lignée directe' : locale === 'en' ? 'Direct line' : 'Tvoje linie';
     const branchesForSection: Array<Record<string, any>> = [
       {
@@ -220,8 +211,8 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
     ];
     for (const b of dbBranches) {
       const ex = parseJson<Record<string, any>>(b.extra_json, {});
-      const rel = String(ex.rel || b.relation_type || 'none');
-      const relText = String(ex.rel_text || '') || relTextOf(rel);
+      const rel = relationCode(b.relation_type, ex.rel);
+      const relText = String(ex.rel_text || '') || relationLabel(rel, locale);
       branchesForSection.push({
         slug: String(b.slug),
         name: String(b.name || b.slug),
@@ -460,14 +451,8 @@ export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?:
 
     const ex = parseJson<Record<string, any>>(bRow.extra_json, {});
     const founderIds = parseJson<string[]>(bRow.founder_ids_json, []);
-    const rel = String(ex.rel || bRow.relation_type || 'none');
-    const relText =
-      String(ex.rel_text || '') ||
-      (locale === 'fr'
-        ? rel === 'bocni' ? 'branche collatérale prouvée' : rel === 'prob' ? 'lien probable' : 'lien non encore prouvé'
-        : locale === 'en'
-          ? rel === 'bocni' ? 'proven side branch' : rel === 'prob' ? 'probable link' : 'link not yet proven'
-          : rel === 'bocni' ? 'doložená boční větev' : rel === 'prob' ? 'pravděpodobná vazba' : 'vazba zatím nedoložena');
+    const rel = relationCode(bRow.relation_type, ex.rel);
+    const relText = String(ex.rel_text || '') || relationLabel(rel, locale);
 
     // Use migrated tree if present; otherwise build dynamically from founder_ids + relationships!
     let roots: any[] = [];
@@ -588,4 +573,23 @@ export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?:
       person_map: (ex.person_map ?? {}) as Record<string, string>,
     };
   }, dbPath);
+}
+
+
+function relationCode(value: unknown, fallback: unknown): string {
+  const code = String(value || fallback || 'none');
+  const aliases: Record<string, string> = { collateral: 'bocni', probable: 'prob', unlinked: 'none' };
+  return aliases[code] || code;
+}
+
+function relationLabel(rel: string, locale: string) {
+  if (rel === 'direct') return locale === 'fr' ? 'lignée directe' : locale === 'en' ? 'direct line' : 'přímá linie';
+  if (rel === 'by_marriage') return locale === 'fr' ? 'par alliance' : locale === 'en' ? 'by marriage' : 'sňatkem';
+  if (locale === 'fr') {
+    return rel === 'bocni' ? 'branche collatérale prouvée' : rel === 'prob' ? 'lien probable' : 'lien non encore prouvé';
+  }
+  if (locale === 'en') {
+    return rel === 'bocni' ? 'proven side branch' : rel === 'prob' ? 'probable link' : 'link not yet proven';
+  }
+  return rel === 'bocni' ? 'doložená boční větev' : rel === 'prob' ? 'pravděpodobná vazba' : 'vazba zatím nedoložena';
 }

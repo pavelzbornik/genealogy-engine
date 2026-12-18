@@ -413,7 +413,12 @@ def build_parser() -> argparse.ArgumentParser:
     for parser_rel in (p_rel_re, p_rel_rm):
         parser_rel.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
 
-    p_registry = sub.add_parser("registry", help="Edit volumes, places, addresses and documents")
+    book = sub.add_parser("book", help="Maintain shared book metadata")
+    migrate = book.add_subparsers(dest="action", required=True).add_parser("migrate")
+    migrate.add_argument("plan", help="Reviewed story and lineage changes as JSON or a file path")
+    migrate.add_argument("--dry-run", action="store_true")
+
+    p_registry = sub.add_parser("registry", help="Edit volumes, places, addresses, documents and branches")
     registry_sub = p_registry.add_subparsers(dest="registry_cmd", required=True)
     for action in ("list", "show"):
         inspect = registry_sub.add_parser(action, help=f"{action.capitalize()} canonical entries as JSON")
@@ -1244,6 +1249,18 @@ def _main(argv: Optional[List[str]] = None) -> int:
                   else reports.format_report(result, locale=locale))
             return 0
         except (sqlite3.Error, ValueError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
+    if args.cmd == "book":
+        from .core.book_metadata import migrate_book
+        try:
+            result = migrate_book(root, _json_arg(args.plan), args.dry_run)
+            if not args.dry_run:
+                result["sync"] = sync_db(root, db_path=db_path)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+        except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
 
