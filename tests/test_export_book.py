@@ -341,7 +341,8 @@ def test_prose_generalization_url_unquote_and_vyvod_bands(tmp_path):
         assert "01,2,3-01" in html and "01%2C2%2C3-01" not in html
         assert "Přímý předek Josef Kovář" in html and "Tvůj předek" not in html
         assert "po Karla" not in html
-        assert "Generace 3 · K 4–7" in html
+        assert "K 4–5</span>Generace 3" in html
+        assert "K 6–7</span>Generace 3" in html
         assert "background: #FBF9F5;" in html
     finally:
         con.close()
@@ -767,3 +768,47 @@ def test_web_only_links_stay_out_of_both_book_editions():
            "The mill<!-- web --> ([map](/map/))<!-- /web -->.")
     assert edition_text(raw, "general", {}) == "The mill."
     assert edition_text(raw, "personal", {}) == "Your mill."
+
+
+@pytest.mark.parametrize("profile", ["print", "mobile"])
+def test_french_sosa_labels_and_ancestor_groups(tmp_path, profile):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE person_computed SET all_kekules_json='[8,10]' WHERE primary_kekule=8")
+        model = build_book_model(con, root)
+    html = build_book_html(model, profile=profile)
+    assert not re.search(r"\bK\s+\d|numéros K\b", html)
+    assert "Sosa 16" in html and "Sosa 10" in html
+    assert "3ᵉ génération" in html
+    register = html.split('id="reg-vyvod">')[1].split('</section>')[0]
+    if profile == "print":
+        assert "Côté paternel" in register
+        assert 'class="family"' in register and "Kovářové" in register
+        pair = register.split('class="kin"', 1)[1].split('class="kin"', 1)[0]
+        assert 'id="p-I4"' in pair and 'id="p-I5"' in pair
+    else:
+        assert 'class="krcol' not in register
+    for entry in model.register_groups[0].entries:
+        assert register.count(f'id="{entry.anchor_id}"') == 1
+
+
+def test_register_pagination_keeps_pairs_and_reuses_both_columns():
+    from engine.core.book_register import paginate
+    numbers = [4, 5, 6, 7, *range(48, 64)]
+    pages = list(paginate(numbers, {k: 42 for k in numbers}, {}))
+    assert pages[0][0] == (0, [4, 5])
+    assert [side for side, keys in pages[-1]] == [1, 1]
+    columns = [keys for page in pages for side, keys in page]
+    assert sorted(k for keys in columns for k in keys) == numbers
+    assert all(k ^ 1 in keys for keys in columns for k in keys)
+    assert list(paginate([1], {1: 20}, {})) == [[(None, [1])]]
+
+
+def test_deceased_root_precedes_both_sides(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE person_computed SET is_living=0 WHERE primary_kekule=1")
+        html = build_book_html(build_book_model(con, root))
+    register = html.split('id="reg-vyvod">')[1].split('</section>')[0]
+    assert register.index('id="p-I1"') < register.index('class="duo"')
+    assert register.count('id="p-I1"') == 1
