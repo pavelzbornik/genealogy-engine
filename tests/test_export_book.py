@@ -759,3 +759,11 @@ def test_research_numbering_follows_catalogue_even_for_surname_scope(tmp_path):
         con.execute("INSERT INTO research_item_persons VALUES ('a','I32','research.json')")
         model = build_book_model(con, root, scope="lineage", target="kovar")
         assert model.research_questions[0].title == "First"
+
+
+def test_web_only_links_stay_out_of_both_book_editions():
+    from engine.core.book_metadata import edition_text
+    raw = ("<!-- personal: Your mill. -->\n"
+           "The mill<!-- web --> ([map](/map/))<!-- /web -->.")
+    assert edition_text(raw, "general", {}) == "The mill."
+    assert edition_text(raw, "personal", {}) == "Your mill."

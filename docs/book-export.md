@@ -34,7 +34,7 @@ title: At the mill
 The family worked here.
 ```
 
-The website and general book use the visible paragraph. The personal book uses the comment immediately above it instead. Keep each variant to one paragraph. Set `voice: neutral` to skip legacy wording adjustments. The map marker follows the heading above it. For opening maps, use `places: pl_hill, pl_river` instead. Use `book_title` for a shorter heading in print.
+The website and general book use the visible paragraph. The personal book uses the comment immediately above it instead. Keep each variant to one paragraph. Wrap website navigation in the visible text with `<!-- web -->` and `<!-- /web -->` to omit it from both books. Keep comments separate, since the website parser does not support nested comments. Set `voice: neutral` to skip legacy wording adjustments. The map marker follows the heading above it. For opening maps, use `places: pl_hill, pl_river` instead. Use `book_title` for a shorter heading in print.
 
 In the existing lineage entry, set `main_story` to the history ID. An optional `origin` accepts `place_id`, `places`, `title`, `description`, `direct_title`, `branch` (ID) and `story` (ID). Describe uncertainty in the evidence. The exporter uses the anchor person's Kekulé number when available and includes lineage `forms` in surname matching.
 
