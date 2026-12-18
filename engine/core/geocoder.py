@@ -14,12 +14,10 @@ DEFAULT_USER_AGENT = "genealogy-engine/1.0 (+https://github.com/pavelzbornik/gen
 NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
 
 
-def _polite_fetch_json(url: str, timeout: int = 15) -> Any:
-    try:
-        from ..adapters.common import brake
-        brake.wait_turn(url)
-    except Exception:
-        pass
+def polite_fetch_json(url: str, timeout: int = 15) -> Any:
+    """Fetch JSON over HTTP, enforcing per-host pacing and stop rules via `brake.wait_turn`."""
+    from ..adapters.common import brake
+    brake.wait_turn(url)
     req = urllib.request.Request(url, headers={"User-Agent": DEFAULT_USER_AGENT, "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
@@ -29,7 +27,7 @@ def lookup_nominatim_coords(
     *,
     name: Optional[str] = None,
     country: Optional[str] = None,
-    fetcher: Callable[[str], Any] = _polite_fetch_json,
+    fetcher: Callable[[str], Any] = polite_fetch_json,
 ) -> Optional[Tuple[float, float, Dict[str, Any]]]:
     """Fallback OpenStreetMap Nominatim geocoder scoped to ISO-2 `country` when provided."""
     query = str(name or "").strip()
@@ -56,14 +54,14 @@ def _lookup_for_place(
     ctry = str(place.get("country") or "").strip().upper()
     name = place.get("name")
     admin_code = place.get("admin_code")
-    fetch_fn = fetcher or _polite_fetch_json
+    fetch_fn = fetcher or polite_fetch_json
 
     if ctry == "FR":
         from ..adapters.fr.geocoder import lookup_commune_coords
         return "fr-geo-api", lookup_commune_coords(insee_code=admin_code, name=name, fetcher=fetch_fn)
     if ctry == "CZ":
         from ..adapters.cz.geocoder import lookup_cz_place_coords
-        return "cz-nominatim", lookup_cz_place_coords(name=name, admin_code=admin_code, fetcher=fetch_fn)
+        return "cz-nominatim", lookup_cz_place_coords(name=name, fetcher=fetch_fn)
     return "nominatim", lookup_nominatim_coords(name=name, country=ctry or None, fetcher=fetch_fn)
 
 

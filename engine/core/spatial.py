@@ -19,13 +19,13 @@ import sqlite3
 import time
 import unicodedata
 import urllib.parse
-import urllib.request
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .coverage import PlaceCatalogue
 from .db import default_db_path, sync_db
+from .geocoder import polite_fetch_json
 from .reasoner import _haversine_km
 from .storage import CanonicalStore, read_json, write_json_atomic
 
@@ -41,13 +41,14 @@ KIND_MAP = {
 }
 GOV_PARISH_TYPES = frozenset({"35", "42", "95", "150", "172", "173", "213", "214"})
 
-DEFAULT_USER_AGENT = "genealogy-engine/1.0 (+https://github.com/pavelzbornik/genealogy-engine)"
 MATRIKY_INDEX_OBCE_URL = "https://pe-pan.github.io/matriky-index/data/obce.json"
 GOV_BBOX_URL = "https://gov.genealogy.net/api/searchByBoundingBox"
 
+_COMPOUND_PREFIX = r"(?:Nov[ýáé]|Star[ýáé]|Horn[íi]|Doln[íi]|Velk[ýáé]|Mal[ýáé]|Česk[ýáé]|Vysok[ýáé]|Svat[ýáé])"
+_CAP_WORD = r"[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ][A-Za-zÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýž\-]+"
 ESTATE_PATTERNS = (
-    re.compile(r"\b(?:k\s+)?panstv[ií]\s+([A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ][A-Za-zÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýž\-]+(?:\s+[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ][A-Za-zÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýž\-]+)?)", re.U),
-    re.compile(r"\bvelkostatk[uů]?\s+([A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ][A-Za-zÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýž\-]+(?:\s+[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ][A-Za-zÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýž\-]+)?)", re.U),
+    re.compile(rf"\b(?:k\s+)?panstv[ií]\s+((?:{_COMPOUND_PREFIX}\s+)?{_CAP_WORD})", re.U),
+    re.compile(rf"\bvelkostatk[uů]?\s+((?:{_COMPOUND_PREFIX}\s+)?{_CAP_WORD})", re.U),
     re.compile(r"\b(?:Herrschaft|Dominium)\s+([A-ZÄÖÜÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ][A-Za-zÄÖÜäöüßÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýž\-]+)", re.U),
 )
 ESTATE_STOPWORDS = frozenset({
@@ -135,22 +136,18 @@ def infer_mobility_profile(
     }
 
 
+def _safe_int(val: Any, default: int = 0) -> int:
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
 def _cache_dir() -> Path:
     base = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache"))
     d = base / "genealogy-engine" / "gazetteer"
     d.mkdir(parents=True, exist_ok=True)
     return d
-
-
-def _polite_fetch_json(url: str, timeout: int = 15) -> Any:
-    try:
-        from ..adapters.common import brake
-        brake.wait_turn(url)
-    except Exception:
-        pass
-    req = urllib.request.Request(url, headers={"User-Agent": DEFAULT_USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
 
 
 class ParishProvider:
@@ -197,7 +194,7 @@ class MatrikyIndexProvider(ParishProvider):
                 return json.loads(cache_file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 pass
-        data = _polite_fetch_json(self.url)
+        data = polite_fetch_json(self.url)
         if isinstance(data, dict):
             try:
                 cache_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -242,8 +239,8 @@ class MatrikyIndexProvider(ParishProvider):
                 for n in names:
                     if n and n not in target["affiliated_villages"]:
                         target["affiliated_villages"].append(n)
-                zapisu = int(occ.get("zapisu") or entry.get("zapisu") or 0)
-                knihy = int(occ.get("knihy") or 1)
+                zapisu = _safe_int(occ.get("zapisu") or entry.get("zapisu"), 0)
+                knihy = _safe_int(occ.get("knihy"), 1)
                 archiv = str(occ.get("archiv") or "matriky-index")
                 book_id = f"matriky-index:{slug}:{archiv}"
                 if not any(b.get("id") == book_id for b in target["books"]):
@@ -292,14 +289,14 @@ class GovGazetteerProvider(ParishProvider):
         if self._fetcher is not None:
             data = self._fetcher(full_url)
             return data if isinstance(data, list) else []
-        cache_name = f"gov_{lat0:.2f}_{lat1:.2f}_{lon0:.2f}_{lon1:.2f}.json"
+        cache_name = f"gov_{lat0:.4f}_{lat1:.4f}_{lon0:.4f}_{lon1:.4f}.json"
         cache_file = _cache_dir() / cache_name
         if cache_file.is_file() and (time.time() - cache_file.stat().st_mtime) < self.cache_ttl_sec:
             try:
                 return json.loads(cache_file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 pass
-        data = _polite_fetch_json(full_url)
+        data = polite_fetch_json(full_url)
         if isinstance(data, list):
             try:
                 cache_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -476,7 +473,10 @@ def _evaluate_book_log_status(
         hit_items = [ci for ci in cov_items if _book_matches_log(book, log, ci)]
         if not hit_items:
             continue
-        is_for_person = (person_id is None) or (person_id in log["searched_persons"])
+        if person_id is None:
+            is_for_person = not log["searched_persons"]
+        else:
+            is_for_person = person_id in log["searched_persons"]
         if not is_for_person:
             if log["id"] not in other_logs:
                 other_logs.append(log["id"])
@@ -787,6 +787,7 @@ def nearby_parishes(
         if entry is None:
             seat_id = r["seat_place_id"] or catalogue.resolve(jname)
             seat = places_by_id.get(seat_id) if seat_id else None
+            jextra = json.loads(r["extra_json"] or "{}")
             entry = {
                 "key": pkey,
                 "name": jname,
@@ -794,6 +795,8 @@ def nearby_parishes(
                 "lat": seat["lat"] if seat else None,
                 "lon": seat["lon"] if seat else None,
                 "denomination": (r["denomination"] or "unspecified").lower(),
+                "portal": jextra.get("portal") or "",
+                "portal_id": jextra.get("portal_id"),
                 "affiliated_villages": [],
                 "affiliated_place_ids": set(),
                 "estates": set(),
@@ -822,6 +825,26 @@ def nearby_parishes(
             pids.add(entry["seat_place_id"])
         for pid in pids:
             entry["estates"].update(estates_by_place.get(pid, set()))
+
+    # Load known SQLite volumes so we can match each parishes.json book ONLY to its own volume_id
+    vol_rows = {r["id"]: dict(r) for r in con.execute("SELECT id, archive, portal, title, url FROM volumes")}
+
+    def _matching_volume_ids(book_id: Any, parish_name: str, number: str, candidate_vids: Iterable[str]) -> List[str]:
+        matched: List[str] = []
+        bid_str = str(book_id or "").strip()
+        pfold = _fold(parish_name)
+        num_norm = str(number or "").strip().lstrip("0") or str(number or "").strip()
+        for vid in candidate_vids:
+            v = vol_rows.get(vid)
+            if not v:
+                continue
+            vurl = v.get("url") or ""
+            vtitle = _fold(v.get("title") or "")
+            if bid_str and re.search(rf"/{re.escape(bid_str)}(?:/|$)", vurl):
+                matched.append(vid)
+            elif pfold and pfold in vtitle and num_norm and re.search(rf"\b0*{re.escape(num_norm)}\b", vtitle):
+                matched.append(vid)
+        return matched
 
     # Enrich books from CZ data/parishes.json (data/fary.json)
     from ..adapters.cz.parishes import load_normalized_parishes
@@ -876,6 +899,7 @@ def nearby_parishes(
                 "index_book" if (b.get("online") and b.get("index"))
                 else ("online_register" if b.get("online") else "offline_only")
             )
+            book_vids = _matching_volume_ids(b.get("id"), bp, str(b.get("number") or ""), parishes[pkey]["volume_ids"])
             parishes[pkey]["books"].append({
                 "id": b.get("id"),
                 "parish": bp,
@@ -885,12 +909,11 @@ def nearby_parishes(
                 "online": bool(b.get("online")),
                 "portal": rec.get("portal") or "",
                 "availability": avail,
-                "volume_ids": list(parishes[pkey]["volume_ids"]),
+                "volume_ids": book_vids,
                 "note": b.get("note") or "",
             })
 
     # Attach known SQLite volumes for parishes that have volume_ids but no parishes.json books
-    vol_rows = {r["id"]: dict(r) for r in con.execute("SELECT id, archive, portal, title, url FROM volumes")}
     for entry in parishes.values():
         if not entry["books"] and entry["volume_ids"]:
             for vid in sorted(entry["volume_ids"]):
@@ -911,15 +934,20 @@ def nearby_parishes(
                     "note": "",
                 })
 
-    # Run optional external gazetteer providers
+    # Run optional external gazetteer providers (degrade gracefully on network/parse failure)
+    warnings: List[str] = []
     for prov in providers or ():
-        discovered = prov.enrich_and_discover(
-            anchor_lat=anchor_lat,
-            anchor_lon=anchor_lon,
-            radius_km=eff_radius,
-            country=anchor_country,
-            existing_parishes=parishes,
-        )
+        try:
+            discovered = prov.enrich_and_discover(
+                anchor_lat=anchor_lat,
+                anchor_lon=anchor_lon,
+                radius_km=eff_radius,
+                country=anchor_country,
+                existing_parishes=parishes,
+            )
+        except (OSError, ValueError) as exc:
+            warnings.append(f"Provider {getattr(prov, 'name', 'external')} failed: {exc}")
+            discovered = []
         for item in discovered or ():
             if item["key"] not in parishes:
                 item.setdefault("affiliated_place_ids", set())
@@ -976,14 +1004,15 @@ def nearby_parishes(
             else:
                 active_books.append(bcopy)
 
-        # Ring placement
+        # Ring placement (cap kin promotion at max(eff_radius, 35 km) to avoid 150+ km outliers in Ring 1)
+        kin_cap_km = max(eff_radius, 35.0)
         promoted_reason: Optional[str] = None
         if is_home:
             ring = 0
         else:
             if dist_km is not None and dist_km <= r1_km:
                 ring = 1
-            elif mob["promote_direct_kin"] and has_direct_kin:
+            elif mob["promote_direct_kin"] and has_direct_kin and (dist_km is None or dist_km <= kin_cap_km):
                 ring = 1
                 promoted_reason = "direct_kin"
             elif mob["promote_same_domain"] and shared_estates and (dist_km is None or dist_km <= eff_radius):
@@ -1067,6 +1096,7 @@ def nearby_parishes(
         "years": list(eff_years) if eff_years else None,
         "radius_km": eff_radius,
         "profile": mob,
+        "warnings": warnings,
         "rings": rings_out,
     }
 
@@ -1084,6 +1114,8 @@ def format_nearby_parishes(res: Dict[str, Any]) -> str:
     lines.append(f"Profile: {prof['profile']}{occ_note} — {prof['label']} | radius: {res['radius_km']:g} km")
     if anc["estates"]:
         lines.append(f"Domain: {', '.join(anc['estates'])}")
+    for w in res.get("warnings") or ():
+        lines.append(f"Warning: {w}")
     lines.append("")
 
     for ring in res["rings"]:

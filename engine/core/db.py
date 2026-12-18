@@ -214,7 +214,6 @@ CREATE TABLE IF NOT EXISTS place_jurisdictions (
     source_file TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_pj_place ON place_jurisdictions(place_id);
-CREATE INDEX IF NOT EXISTS idx_pj_kind_name ON place_jurisdictions(kind, name);
 
 CREATE TABLE IF NOT EXISTS addresses (
     id TEXT PRIMARY KEY,

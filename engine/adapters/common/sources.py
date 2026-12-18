@@ -91,6 +91,13 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         note="CompGen GOV historical gazetteer REST API.",
     ),
     Source(
+        name="geo-api-gouv",
+        hosts=("geo.api.gouv.fr",),
+        request_gap=0.2,
+        image_gap=0.2,
+        note="French INSEE commune geocoder API.",
+    ),
+    Source(
         name="mza",
         hosts=("mza.cz",),
         request_gap=4.0,

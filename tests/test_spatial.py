@@ -233,6 +233,7 @@ def _build_fixture_workspace(tmp_path: Path) -> Path:
             "found_on": "2026-01-01",
             "books": [
                 {"parish": "Nová Farnost", "number": "14", "kinds": {"D": [1784, 1830]}, "index": True, "id": 5014, "online": True, "note": ""},
+                {"parish": "Nová Farnost", "number": "15", "kinds": {"D": [1810, 1850]}, "index": False, "id": 5015, "online": True, "note": ""},
                 {"parish": "Staré Město", "number": "04", "kinds": {"D": [1720, 1783]}, "index": False, "id": 4004, "online": True, "note": ""},
             ],
         },
@@ -480,9 +481,10 @@ def test_nearby_parishes_expanding_rings_and_log_exhaustion(tmp_path: Path):
         assert "Nová Farnost" in r0_names
         nf = next(p for p in by_ring[0] if p["name"] == "Nová Farnost")
         assert set(nf["affiliated_villages"]) >= {"Horní Ves", "Dolní Ves"}
-        # Book 5014 is EXHAUSTED for Anna -> hidden by default when include_searched=False, visible in exhausted_books
+        # Book 5014 is EXHAUSTED for Anna -> hidden by default, while sibling book 5015 in the same parish stays UNSEARCHED!
         assert all(b["status"] != "EXHAUSTED" for b in nf["books"])
         assert any(b["id"] == 5014 and b["status"] == "EXHAUSTED" for b in nf["exhausted_books"])
+        assert any(b["id"] == 5015 and b["status"] == "UNSEARCHED" for b in nf["books"])
 
         # Ring 1: Staré Město, Buková, AND Vzdálená (promoted into Ring 1 because married daughter Marie is there!)
         r1_names = [p["name"] for p in by_ring[1]]
@@ -514,6 +516,14 @@ def test_nearby_parishes_expanding_rings_and_log_exhaustion(tmp_path: Path):
         b5014_jan = next(b for b in nf_jan["books"] if b["id"] == 5014)
         assert b5014_jan["status"] == "UNSEARCHED"
         assert b5014_jan["other_person_logs"] == ["log_1"]
+
+        # 2b. Place-only query (no --person) must NOT hide books searched for Anna as EXHAUSTED
+        res_place = nearby_parishes(con, str(ws), place="Horní Ves", kind="D", year_range=(1798, 1825))
+        r0_place = {r["ring"]: r["parishes"] for r in res_place["rings"]}[0]
+        nf_place = next(p for p in r0_place if p["name"] == "Nová Farnost")
+        b5014_place = next(b for b in nf_place["books"] if b["id"] == 5014)
+        assert b5014_place["status"] == "UNSEARCHED"
+        assert b5014_place["other_person_logs"] == ["log_1"]
 
         # 3. Historical parish split: query Horní Ves in 1775 -> Ring 0 is Staré Město (not Nová Farnost)
         res_1775 = nearby_parishes(con, str(ws), place="Horní Ves", kind="D", year_range=(1770, 1780))
@@ -581,6 +591,47 @@ def test_external_gazetteer_providers_matriky_index_and_gov(tmp_path: Path):
         assert kam is not None
         assert kam["source"] == "gov"
         assert 4.0 < kam["distance_km"] < 7.0
+
+        # Failing external provider degrades gracefully with a warning instead of crashing
+        def _boom(_url: str):
+            raise OSError("network offline")
+        res_fail = nearby_parishes(
+            con, str(ws), place="pl_horni_ves", kind="D", year_range=(1798, 1825),
+            providers=[GovGazetteerProvider(fetcher=_boom)],
+        )
+        assert any("gov" in w and "network offline" in w for w in res_fail["warnings"])
+    finally:
+        con.close()
+
+
+def test_partial_span_not_found_and_estate_regex_no_name_leak(tmp_path: Path):
+    from engine.core.db import connect_db, default_db_path, sync_db
+    from engine.core.spatial import _evaluate_book_log_status, bootstrap_jurisdictions
+
+    # Partial span coverage with outcome=not_found -> PARTIAL, not EXHAUSTED
+    book = {"id": 5014, "parish": "Nová Farnost", "number": "14", "kinds": {"D": [1784, 1830]}, "volume_ids": []}
+    logs = [{
+        "id": "log_part", "date": "2026-04-10", "volume_id": "", "outcome": "not_found", "text": "",
+        "searched_persons": {"p_anna"},
+        "coverage": [{"ref": "5014", "years": "1798-1810", "checked": "register"}],
+    }]
+    status, mlogs, _ = _evaluate_book_log_status(book, logs, person_id="p_anna", target_years=(1798, 1825))
+    assert status == "PARTIAL"
+    assert mlogs == ["log_part"]
+
+    # Estate regex should not capture a following capitalized given name ("k panství Borová Josef Novák")
+    ws = _build_fixture_workspace(tmp_path)
+    rec_path = ws / "data" / "records" / "all.json"
+    recs = json.loads(rec_path.read_text(encoding="utf-8"))
+    recs["rec_estate"]["transcription"]["orig"] = "z obce Neznámá k panství Borová Josef Novák"
+    _write_json(rec_path, recs)
+    db_path = default_db_path(str(ws))
+    sync_db(str(ws), db_path=db_path)
+    con = connect_db(db_path)
+    try:
+        dry = bootstrap_jurisdictions(con, str(ws), from_parishes=False, from_records=True, apply=False)
+        estates = [p["jurisdiction"]["name"] for p in dry["proposals"] if p["place_id"] == "pl_neznama"]
+        assert estates == ["Borová"]
     finally:
         con.close()
 
