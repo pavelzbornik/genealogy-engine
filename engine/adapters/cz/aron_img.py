@@ -14,7 +14,7 @@ Usage:
   aron_img.py links [--fix]          -> finds old ARON viewer links in data/ that use PUBLISHED file ids (which open
                                         the book on scan 1); with --fix rewrites them to the matching TILE file id
 
-The Czech aliases svazek, odkazy and --opravit still work until every known workspace uses the English names.
+The Czech alias svazek still works until every known workspace uses the English names.
 
 Volume descriptions are saved to work/.cache_aron/<apu_id>.json (pracovni/ in an unmigrated workspace) in the
 workspace, the --engine-root folder when given.
@@ -89,8 +89,8 @@ def get(url, binary=False, tries=4):
             time.sleep(2 * (attempt + 1))
 
 
-def volume(apu_id):
-    cache_dir = os.path.join(_workspace_folder(ENGINE_ROOT or ROOT, "work", "pracovni"), ".cache_aron")
+def volume(apu_id, root=None):
+    cache_dir = os.path.join(_workspace_folder(root or ENGINE_ROOT or ROOT, "work", "pracovni"), ".cache_aron")
     os.makedirs(cache_dir, exist_ok=True)
     path = os.path.join(cache_dir, apu_id + ".json")
     if not os.path.exists(path):
@@ -210,11 +210,16 @@ def fix_links(apply=False, root=None):
     replacements, unknown, ok_count = {}, [], 0
     unique_refs = sorted({m.groups() for t in texts.values() for m in ARON_LINK_RE.finditer(t)})
     for apu, dao_id, file_id in unique_refs:
-        dao = next((d for d in volume(apu).get("digitalObjects", []) if d.get("id") == dao_id), {})
+        try:
+            vol = volume(apu, root=base_root)
+        except (urllib.error.HTTPError, *NETWORK_ERRORS, ValueError):
+            unknown.append(f".../apu/{apu}/dao/{dao_id}/file/{file_id}")
+            continue
+        dao = next((d for d in vol.get("digitalObjects", []) if d.get("id") == dao_id), {})
         f = next((item for item in dao.get("files", []) if item.get("id") == file_id), None)
         tile = f and next((t for t in dao.get("files", [])
                            if t.get("type") == "TILE" and t.get("order") == f.get("order")), None)
-        if f and f.get("type") == "TILE":
+        if f and (f.get("type") == "TILE" or (tile is None and f.get("type") in ("PUBLISHED", "THUMBNAIL"))):
             ok_count += 1
         elif tile:
             replacements[file_id] = tile["id"]
@@ -355,8 +360,8 @@ if __name__ == "__main__":
         pos = sys.argv.index('--engine-root')
         ENGINE_ROOT = os.path.abspath(sys.argv[pos + 1])
         del sys.argv[pos:pos + 2]
-    if sys.argv[1:2] in (["links"], ["odkazy"]):
-        fix_links(apply="--fix" in sys.argv[2:] or "--opravit" in sys.argv[2:])
+    if sys.argv[1:2] == ["links"]:
+        fix_links(apply="--fix" in sys.argv[2:])
         sys.exit(0)
     if len(sys.argv) < 3 or sys.argv[1] in ("-h", "--help"):
         sys.exit(__doc__)

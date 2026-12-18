@@ -144,9 +144,49 @@ def test_aron_fix_links_dry_run_and_apply(tmp_path):
     assert new_url in notes_after and unk_url in notes_after
 
     # Second run finds nothing to fix
-    r_again = _run_aron("odkazy", "--engine-root", str(proj), cwd=tmp_path)
+    r_again = _run_aron("links", "--engine-root", str(proj), cwd=tmp_path)
     assert r_again.returncode == 0, r_again.stderr
     assert "to fix" not in r_again.stdout
+
+
+def test_aron_fix_links_accepts_fallback_links_and_handles_network_errors(tmp_path, monkeypatch, capsys):
+    """Non-tiled PUBLISHED/THUMBNAIL links count as valid (I1), root= uses that cache (M3), and fetch errors don't abort (M2)."""
+    aron_img = importlib.import_module("aron_img")
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "project.json").write_text(json.dumps({"layout": "english"}), encoding="utf-8")
+    (proj / "data").mkdir()
+
+    apu_pub = "aaaaaaaa-1111-4111-8111-111111111111"
+    dao_pub = "bbbbbbbb-2222-4222-8222-222222222222"
+    pub_id = "cccccccc-3333-4333-8333-333333333333"
+    apu_err = "dddddddd-4444-4444-8444-444444444444"
+    dao_err = "eeeeeeee-5555-4555-8555-555555555555"
+    err_file = "ffffffff-6666-4666-8666-666666666666"
+
+    cache_dir = proj / "work" / ".cache_aron"
+    cache_dir.mkdir(parents=True)
+    vol = {
+        "id": apu_pub,
+        "name": "Fictional Non-Tiled Parish",
+        "digitalObjects": [{"id": dao_pub, "files": [{"id": pub_id, "type": "PUBLISHED", "order": 1}]}],
+    }
+    (cache_dir / f"{apu_pub}.json").write_text(json.dumps(vol), encoding="utf-8")
+
+    pub_url = f"https://aron.vychodoceskearchivy.cz/apu/{apu_pub}/dao/{dao_pub}/file/{pub_id}"
+    err_url = f"https://aron.vychodoceskearchivy.cz/apu/{apu_err}/dao/{dao_err}/file/{err_file}"
+    (proj / "data" / "notes.md").write_text(f"{pub_url}\n{err_url}\n", encoding="utf-8")
+
+    def fake_get(url, binary=False, tries=4):
+        raise aron_img.urllib.error.URLError("offline")
+
+    monkeypatch.setattr(aron_img, "get", fake_get)
+    result = aron_img.fix_links(apply=False, root=str(proj))
+    out = capsys.readouterr().out
+    assert result["ok"] == 1
+    assert result["fixed"] == 0
+    assert len(result["unknown"]) == 1 and err_file in result["unknown"][0]
+    assert "1 valid" in out and "1 not found in volume" in out
 
 
 def test_aron_default_resolution_is_full_and_override_works():

@@ -287,42 +287,6 @@ def test_aron_defaults_to_full_resolution_level_zero():
     assert lo == 0
 
 
-@pytest.mark.parametrize("extra_args,expect_public,expect_rows", [
-    ([], False, "30"),
-    (["50"], False, "50"),
-    (["--public-only"], True, "30"),
-    (["--verejne", "15"], True, "15"),
-    (["25", "--public-only"], True, "25"),
-    (["--all"], False, "30"),
-    (["--vse", "15"], False, "15"),
-])
-def test_kramerius_public_only_flag_and_default_all(extra_args, expect_public, expect_rows):
-    """PR #168 + @jirihajek: kramerius.py keeps private snippets by default (tagged) and supports --public-only."""
-    code = """
-import io, json, runpy, sys, urllib.parse, urllib.request
-sys.path.insert(0, sys.argv[1])
-import slusne
-captured = {}
-def fake_open(url, timeout=90):
-    captured['url'] = url
-    return io.BytesIO(json.dumps({'response': {'numFound': 0, 'docs': []}, 'highlighting': {}}).encode('utf-8'))
-urllib.request.urlopen = fake_open
-sys.argv = sys.argv[2:]
-runpy.run_path(sys.argv[0], run_name='__main__')
-print('CAPTURED_URL:' + captured['url'])
-"""
-    run = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", code, str(COMMON),
-                          str(CZ / "kramerius.py"), 'text_ocr:"Jan Novák"', *extra_args],
-                         capture_output=True, encoding="utf-8", timeout=20)
-    assert run.returncode == 0, run.stderr
-    import urllib.parse
-    url_line = next(line for line in run.stdout.splitlines() if line.startswith("CAPTURED_URL:"))
-    qs = urllib.parse.parse_qs(urllib.parse.urlparse(url_line.split("CAPTURED_URL:", 1)[1]).query)
-    q = qs["q"][0]
-    assert ("AND dostupnost:public" in q) is expect_public
-    assert qs["rows"][0] == expect_rows
-
-
 def test_ebadatelna_logs_retries_to_stderr(monkeypatch, capsys):
     """PR #47: eBadatelna reports retry reason, wait time, and attempt number on stderr."""
     import io, urllib.error

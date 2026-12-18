@@ -10,14 +10,17 @@ collected from the viewer's select[name=imageNumber] options ("<order> <uuid>") 
 Book UUID case is preserved as in the old link (some books are rejected if uppercased); scan UUID is lowercased.
 
 Usage: ahmp_links.py MAP.json FILE [FILE...] [--write]
-  Without --write (or Czech alias --zapis), only reports what would be converted and what is missing from the map.
+  Without --write, only reports what would be converted and what is missing from the map.
 """
 import json
 import re
 import sys
 
 OLD_LINK_RE = re.compile(
-    r"https?://(?:digi|katalog)\.ahmp\.cz/pragapublica/permalink\?xid=([0-9A-Fa-f]{32})(?:&(?:amp;)?scan=(\d+))?"
+    r"https?://(?:digi|katalog)\.ahmp\.cz/pragapublica/permalink\?[^\s)\"'<\]]+"
+)
+STRICT_OLD_LINK_RE = re.compile(
+    r"^https?://(?:digi|katalog)\.ahmp\.cz/pragapublica/permalink\?xid=([0-9A-Fa-f]{32})(?:&(?:amp;)?scan=(\d+))?$"
 )
 NEW_PREFIX = "https://digi.ahmp.cz/pragapublica/permalink/"
 
@@ -43,10 +46,15 @@ def convert_links(text, mapping):
     count = [0]
 
     def replace(match):
-        converted = new_link(match.group(1), match.group(2), mapping)
+        url = match.group(0)
+        strict = STRICT_OLD_LINK_RE.match(url)
+        if not strict:
+            unmapped.append(url)
+            return url
+        converted = new_link(strict.group(1), strict.group(2), mapping)
         if converted is None:
-            unmapped.append(match.group(0))
-            return match.group(0)
+            unmapped.append(url)
+            return url
         count[0] += 1
         return converted
 
@@ -55,8 +63,8 @@ def convert_links(text, mapping):
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else list(argv)
-    write = "--write" in args or "--zapis" in args
-    positional = [a for a in args if a not in ("--write", "--zapis")]
+    write = "--write" in args
+    positional = [a for a in args if a != "--write"]
     if len(positional) < 2 or positional[0] in ("-h", "--help"):
         sys.exit(__doc__.strip())
     mapping = load_map(positional[0])

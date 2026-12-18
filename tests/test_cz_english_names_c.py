@@ -1,6 +1,6 @@
 """English names in kramerius7, folio and police_registrations, with the Czech names kept as deprecated aliases.
 
-kramerius.py runs its whole job at import time and has no Czech identifiers, so it has no test here.
+kramerius.py has no Czech identifiers, so it has no test here.
 police_registrations exits at import time without arguments, so it gets no alias block; its CLI is tested through a
 subprocess with arguments that fail before any request.
 """

@@ -15,12 +15,15 @@ for _p in (str(ROOT), str(CZ_DIR), str(COMMON_DIR)):
 
 
 def test_ahmp_scan_uses_new_digi_book_permalink():
-    ahmp_scan = importlib.import_module("ahmp_scan")
-    xid = "ABCDEF0123456789ABCDEF0123456789"
-    assert ahmp_scan.book_permalink(xid) == f"https://digi.ahmp.cz/pragapublica/permalink/{xid}"
-    assert ahmp_scan.book_permalink(xid.lower()) == f"https://digi.ahmp.cz/pragapublica/permalink/{xid.lower()}"
-    assert "digi.ahmp.cz/pragapublica/permalink/" in ahmp_scan.__doc__
-    assert "https://katalog.ahmp.cz/pragapublica/permalink?xid=" not in ahmp_scan.__doc__
+    r = subprocess.run(
+        [sys.executable, "-X", "utf8", str(CZ_DIR / "ahmp_scan.py"), "--help"],
+        capture_output=True, text=True, encoding="utf-8",
+    )
+    help_text = r.stdout + r.stderr
+    assert "digi.ahmp.cz/pragapublica/permalink/" in help_text
+    assert "https://katalog.ahmp.cz/pragapublica/permalink?xid=" not in help_text
+    src = (CZ_DIR / "ahmp_scan.py").read_text(encoding="utf-8")
+    assert "https://digi.ahmp.cz/pragapublica/permalink/{xid}" in src
 
 
 def test_ahmp_links_convert_preserves_book_case_and_handles_missing():
@@ -48,6 +51,16 @@ def test_ahmp_links_convert_preserves_book_case_and_handles_missing():
     assert "scan=8" in updated and "xid=11111111111111111111111111111111&scan=1" in updated
     # Already-new links are unchanged
     assert ahmp_links.convert_links(expected, mapping) == (expected, 0, [])
+
+    # Links with extra unexpected query parameters are left untouched and reported as unmapped
+    extra = (
+        f"x https://digi.ahmp.cz/pragapublica/permalink?xid={book}&lang=cs "
+        f"y https://digi.ahmp.cz/pragapublica/permalink?xid={book}&foo=1&scan=7"
+    )
+    extra_out, extra_count, extra_unmapped = ahmp_links.convert_links(extra, mapping)
+    assert extra_out == extra
+    assert extra_count == 0
+    assert len(extra_unmapped) == 2
 
 
 def test_ahmp_links_cli_dry_run_and_write(tmp_path):

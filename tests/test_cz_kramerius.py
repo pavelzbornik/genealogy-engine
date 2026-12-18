@@ -100,12 +100,11 @@ def test_kramerius_main_cli_flags(monkeypatch, capsys):
     assert "dostupnost%3Apublic" in requested_urls[-1]
     assert "rows=10" in requested_urls[-1]
 
-    # Czech alias --verejne also restricts to dostupnost:public
-    kr.main(['text_ocr:"Jan Novak"', "--verejne"])
-    capsys.readouterr()
-    assert "dostupnost%3Apublic" in requested_urls[-1]
-
     # Legacy --all / --vse remains accepted as a no-op
     kr.main(['text_ocr:"Jan Novak"', "--all"])
     capsys.readouterr()
     assert "dostupnost%3Apublic" not in requested_urls[-1]
+    kr.main(['text_ocr:"Jan Novak"', "--vse", "15"])
+    capsys.readouterr()
+    assert "dostupnost%3Apublic" not in requested_urls[-1]
+    assert "rows=15" in requested_urls[-1]

@@ -3,7 +3,7 @@
 e.g. kramerius.py 'text_ocr:"Jan Novák" AND datum_begin:[1860 TO 1920]'
 Searches all works by default so OCR highlight snippets from private works are still shown as research clues,
 with non-public works clearly tagged (do not fetch TEXT_OCR for private pages — HTTP 403 trips the rate-limit brake).
---public-only / --verejne: restrict results to dostupnost:public only.
+--public-only: restrict results to dostupnost:public only.
 Legacy --all / --vse flags are accepted as no-ops (all works are included by default)."""
 import json
 import os as _os
@@ -60,7 +60,7 @@ def main(argv=None):
     query = args[0]
     rest = args[1:]
     rows = next((a for a in rest if a.isdigit()), "30")
-    public_only = "--public-only" in rest or "--verejne" in rest
+    public_only = "--public-only" in rest
     params = build_search_params(query, rows=rows, public_only=public_only)
     url = API_SEARCH + "?" + urllib.parse.urlencode(params)
     data = json.load(urllib.request.urlopen(url, timeout=90))
