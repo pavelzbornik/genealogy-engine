@@ -611,3 +611,40 @@ def test_french_lineage_uses_local_counts_and_quotes(tmp_path):
     html = build_book_html(model)
     assert " os." not in html and " pers." in html
     assert "«\u00a0Le moulin\u00a0»" in html
+
+
+def test_sparse_surname_sections_flow_with_other_content(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE surnames SET data_json=?", (json.dumps({"names": ["Kovář"]}),))
+        family = build_book_html(build_book_model(con, root))
+        assert 'class="sn-head">Kovářové' not in family
+        lineage = build_book_html(build_book_model(con, root, scope="lineage", target="kovar"))
+        assert 'href="#sec-surname"' not in lineage and 'id="sec-surname"' not in lineage
+        con.execute("UPDATE surnames SET data_json=?", (json.dumps({"origin": {"text": "From the valley"}}),))
+        family = build_book_html(build_book_model(con, root))
+        assert '<section class="surname-note">' in family
+        assert family.index("From the valley") < family.index('class="story-wrap"')
+
+
+def test_people_and_places_have_independent_index_pages(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root)
+    html = build_book_html(model)
+    for key, title in [("persons", "Index des personnes"), ("places", "Index des lieux")]:
+        assert f'href="#sec-index-{key}">{title}</a>' in html
+        assert f'<section class="archive-sec" id="sec-index-{key}">' in html
+    model.place_index = []
+    assert 'sec-index-places' not in build_book_html(model)
+
+
+def test_single_branch_timeline_shares_the_locator_page(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+    model.river_branches = model.river_branches[:1]
+    model.opening_geo.points = [("a", "Hill", 48, 14), ("b", "Valley", 49, 15)]
+    html = build_book_html(model)
+    assert html.index('id="sec-origin"') < html.index('id="sec-river"') < html.index('id="sec-surname"')
+    assert 'class="compact-river"' in html
