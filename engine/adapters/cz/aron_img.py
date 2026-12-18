@@ -11,13 +11,15 @@ Usage:
   aron_img.py <apu_id> info          -> volume name and number of scans
   aron_img.py <apu_id> link <n>      -> permanent link to scan n in the ARON viewer (field "odkaz" in zaznamy.json)
   aron_img.py <apu_id> volume        -> writes the volume to data/svazky.json (key = first 8 characters of apu_id)
+  aron_img.py links [--fix]          -> finds old ARON viewer links in data/ that use PUBLISHED file ids (which open
+                                        the book on scan 1); with --fix rewrites them to the matching TILE file id
 
 The Czech alias svazek still works until every known workspace uses the English names.
 
 Volume descriptions are saved to work/.cache_aron/<apu_id>.json (pracovni/ in an unmigrated workspace) in the
 workspace, the --engine-root folder when given.
 """
-import glob, json, math, os, shutil, ssl, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import glob, json, math, os, re, shutil, ssl, subprocess, sys, tempfile, time, urllib.error, urllib.request
 import concurrent.futures as cf
 import xml.etree.ElementTree as ET
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne as brake  # noqa: E402 - the brake, imported by its old file name: in a workspace whose tools/slusne.py forwards to the engine, that forwarder stays the brake child processes run (issue #17)
@@ -87,8 +89,8 @@ def get(url, binary=False, tries=4):
             time.sleep(2 * (attempt + 1))
 
 
-def volume(apu_id):
-    cache_dir = os.path.join(_workspace_folder(ENGINE_ROOT or ROOT, "work", "pracovni"), ".cache_aron")
+def volume(apu_id, root=None):
+    cache_dir = os.path.join(_workspace_folder(root or ENGINE_ROOT or ROOT, "work", "pracovni"), ".cache_aron")
     os.makedirs(cache_dir, exist_ok=True)
     path = os.path.join(cache_dir, apu_id + ".json")
     if not os.path.exists(path):
@@ -172,6 +174,100 @@ def published_scan_url(vol, n):
             if f.get("type") == "PUBLISHED" and f.get("order") == n:
                 return f"{API}/referencedfiles/{f['id']}"
     return None
+
+
+def scan_link(apu, vol, n):
+    """Permanent viewer URL for scan n, preferring TILE -> PUBLISHED -> THUMBNAIL; None if scan n is absent.
+
+    The ARON viewer opens scan n by its TILE file id; using PUBLISHED on a tiled volume opens scan 1.
+    """
+    dao = (vol.get("digitalObjects") or [{}])[0]
+    files = dao.get("files", [])
+    chosen = next(
+        (f for kind in ("TILE", "PUBLISHED", "THUMBNAIL")
+         for f in files if f.get("type") == kind and f.get("order") == n),
+        None,
+    )
+    if chosen is None:
+        return None
+    return f"https://aron.vychodoceskearchivy.cz/apu/{apu}/dao/{dao['id']}/file/{chosen['id']}"
+
+
+ARON_LINK_RE = re.compile(
+    r"aron\.vychodoceskearchivy\.cz/apu/([0-9a-f-]{36})/dao/([0-9a-f-]{36})/file/([0-9a-f-]{36})"
+)
+
+
+def fix_links(apply=False, root=None):
+    """Scan data/*.json and data/*.md for old ARON links using PUBLISHED file ids and replace them with TILE ids."""
+    base_root = root or ENGINE_ROOT or ROOT
+    files = sorted(glob.glob(os.path.join(base_root, "data", "*.json"))
+                   + glob.glob(os.path.join(base_root, "data", "*.md")))
+    texts = {}
+    for p in files:
+        with open(p, encoding="utf-8", newline="") as f:   # newline="" preserves existing line endings
+            texts[p] = f.read()
+    replacements, unknown, fetch_failed, ok_count = {}, [], [], 0
+    vols, failed_apus = {}, set()
+    unique_refs = sorted({m.groups() for t in texts.values() for m in ARON_LINK_RE.finditer(t)})
+    for apu, dao_id, file_id in unique_refs:
+        if apu in failed_apus:
+            fetch_failed.append(f".../apu/{apu}/dao/{dao_id}/file/{file_id}")
+            continue
+        if apu not in vols:
+            try:
+                vols[apu] = volume(apu, root=base_root)
+            except (urllib.error.HTTPError, *NETWORK_ERRORS, ValueError):
+                failed_apus.add(apu)
+                fetch_failed.append(f".../apu/{apu}/dao/{dao_id}/file/{file_id}")
+                continue
+        dao = next((d for d in vols[apu].get("digitalObjects", []) if d.get("id") == dao_id), {})
+        f = next((item for item in dao.get("files", []) if item.get("id") == file_id), None)
+        tile = f and next((t for t in dao.get("files", [])
+                           if t.get("type") == "TILE" and t.get("order") == f.get("order")), None)
+        if f and (f.get("type") == "TILE" or (tile is None and f.get("type") in ("PUBLISHED", "THUMBNAIL"))):
+            ok_count += 1
+        elif tile:
+            replacements[file_id] = tile["id"]
+        else:
+            unknown.append(f".../apu/{apu}/dao/{dao_id}/file/{file_id}")
+    changed = {}
+    for p, t in texts.items():
+        updated = t
+        for old_id, tile_id in replacements.items():
+            updated = updated.replace(old_id, tile_id)
+        if updated != t:
+            changed[p] = (updated, sum(t.count(old_id) for old_id in replacements))
+    total = ok_count + len(replacements) + len(unknown) + len(fetch_failed)
+    print(f"ARON scan links: {total} unique, {ok_count} valid, "
+          f"{len(replacements)} pointing to scan 1"
+          + (f", {len(unknown)} not found in volume" if unknown else "")
+          + (f", {len(fetch_failed)} unreachable" if fetch_failed else ""))
+    for p, (_, count) in changed.items():
+        print(f"  {os.path.relpath(p, base_root)}: {count}x {'fixed' if apply else 'to fix'}")
+    for u in unknown:
+        print("  not found:", u)
+    for u in fetch_failed:
+        print("  unreachable:", u)
+    if apply:
+        for p, (updated, _) in changed.items():
+            with open(p, "w", encoding="utf-8", newline="") as f:
+                f.write(updated)
+    elif replacements:
+        print("Fix them with: aron_img.py links --fix")
+    return {
+        "ok": ok_count, "fixed": len(replacements), "unknown": unknown,
+        "unreachable": fetch_failed, "files": len(changed),
+    }
+
+
+def parse_download_args(apu, args):
+    """Parse <scan> [level] [output.jpg] [x0,y0,x1,y1]; defaults level to 0 (full resolution)."""
+    n = int(args[0])
+    lo = int(args[1]) if len(args) > 1 else 0
+    out = args[2] if len(args) > 2 else f"{apu[:8]}_{n:04d}.jpg"
+    crop = tuple(float(v) for v in args[3].split(",")) if len(args) > 3 else None
+    return n, lo, out, crop
 
 
 def fetch_scan(url, level_offset=0, out="page.jpg", crop=None):
@@ -276,6 +372,9 @@ if __name__ == "__main__":
         pos = sys.argv.index('--engine-root')
         ENGINE_ROOT = os.path.abspath(sys.argv[pos + 1])
         del sys.argv[pos:pos + 2]
+    if sys.argv[1:2] == ["links"]:
+        fix_links(apply="--fix" in sys.argv[2:])
+        sys.exit(0)
     if len(sys.argv) < 3 or sys.argv[1] in ("-h", "--help"):
         sys.exit(__doc__)
     apu = sys.argv[1]
@@ -310,17 +409,12 @@ if __name__ == "__main__":
         sys.exit(0)
     if sys.argv[2] == "link":
         n = int(sys.argv[3])
-        dao = (vol.get("digitalObjects") or [{}])[0]
-        # The ARON viewer opens scan n by its TILE file id; PUBLISHED opens the book on scan 1.
-        tile = [f for f in dao.get("files", []) if f["type"] == "TILE" and f["order"] == n]
-        if not tile:
+        url = scan_link(apu, vol, n)
+        if url is None:
             missing_scan(vol, tiles, n)
-        print(f"https://aron.vychodoceskearchivy.cz/apu/{apu}/dao/{dao['id']}/file/{tile[0]['id']}")
+        print(url)
         sys.exit(0)
-    n = int(sys.argv[2])
-    lo = int(sys.argv[3]) if len(sys.argv) > 3 else 0
-    out = sys.argv[4] if len(sys.argv) > 4 else f"{apu[:8]}_{n:04d}.jpg"
-    crop = tuple(float(v) for v in sys.argv[5].split(",")) if len(sys.argv) > 5 else None
+    n, lo, out, crop = parse_download_args(apu, sys.argv[2:])
     if n not in tiles:
         missing_scan(vol, tiles, n)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
