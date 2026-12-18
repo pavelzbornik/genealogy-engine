@@ -60,6 +60,14 @@ Link a companion article from the main family history to include it after the hi
 
 The exporter keeps configured branch stories and the selected origin story in their usual positions. Research lists remain in the text and do not supply pull quotes.
 
+## Ancestor register
+
+The print family book starts with the paternal column on the left and the maternal column on the right. Each heading uses the first configured surname form of the corresponding direct line, falling back to its lineage name. The next generation of parents under each lineage anchor uses its name and colour. Parents of the same child stay together. When one side ends, the other can fill both columns. The mobile register follows numerical order in a single column.
+
+The same ancestor numbers appear in the fan, pedigree charts, story diagrams and cross-references. Czech uses K, French uses Sosa and English uses Ahnentafel. In print the generation heading gives the prefix and range, and each row shows the number alone. Descendant numbering is unchanged.
+
+For accurate page breaks, export directly to PDF. The exporter measures rows with WeasyPrint through its Python package or uvx. Standalone HTML and installations with only the WeasyPrint executable use estimated heights.
+
 ## Family diagrams in stories
 
 Link people in the website story to show their relationships in the book. When a parent and child appear within four paragraphs, the exporter can insert a small diagram linking back to the register. Both people must appear in that edition's register and have a recorded parent-child relationship. The diagram shows up to three children mentioned nearby, so it can omit siblings.

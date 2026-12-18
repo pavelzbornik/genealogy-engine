@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from .book_register import REGISTER_CSS, generation_label, render_register
 from .book_geography import project, static_map
 from .book_model import (
     ArchivalPlate,
@@ -163,6 +164,7 @@ def _render_choropleth_svg(sp: SurnameProfile, theme: ThemeAdapter) -> str:
 def _render_fan_svg(model: BookModel, theme: ThemeAdapter) -> str:
     """Use the web poster's 360° Kekulé sectors, with selectable HTML labels."""
     paper = theme.css_vars.get("--paper", "#FBF9F5")
+    prefix = strings_for(model.locale)["ancestor_prefix"]
     rings = [0, 60, 127, 210, 302, 400]
     shapes, labels = [], []
 
@@ -196,20 +198,20 @@ def _render_fan_svg(model: BookModel, theme: ThemeAdapter) -> str:
         labels.append(
             f'<a class="fan-person" style="left:{x/8}%;top:{y/8}%;'
             f'transform:translate(-50%, -50%) rotate({angle}deg)"{href}>'
-            f'<small>K {slot.kekule}</small><strong>{_esc(slot.name)}</strong>'
+            f'<small>{prefix} {slot.kekule}</small><strong>{_esc(slot.name)}</strong>'
             f'<small>{_esc(slot.years)}</small></a>'
         )
     return ('<div class="fan-wheel"><svg viewBox="0 0 800 800" width="100%" height="100%" '
             'xmlns="http://www.w3.org/2000/svg">' + "".join(shapes) + "</svg>" + "".join(labels) + "</div>")
 
 
-def _render_4gen_plate(plate: PedigreePlate) -> str:
+def _render_4gen_plate(plate: PedigreePlate, prefix: str) -> str:
     cols_html: List[str] = []
     for depth, col in enumerate(plate.columns):
         cells: List[str] = []
         for slot in col:
             if slot.is_empty:
-                cells.append(f'<div class="p4-cell d{depth} empty"><span class="p4-k">K {slot.kekule}</span> —</div>')
+                cells.append(f'<div class="p4-cell d{depth} empty"><span class="p4-k">{prefix} {slot.kekule}</span> —</div>')
                 continue
             link_html = (
                 f'<a class="p4-link" href="{_esc(slot.link_href)}">{_esc(slot.link_label)}</a>'
@@ -219,7 +221,7 @@ def _render_4gen_plate(plate: PedigreePlate) -> str:
             meta = slot.years + (f" · {slot.place}" if slot.place else "")
             cells.append(
                 f'<div class="p4-cell d{depth}" style="border-left-color:{_esc(slot.color)}">'
-                f'<div class="p4-top"><span class="p4-k">K {slot.kekule}</span>{link_html}</div>'
+                f'<div class="p4-top"><span class="p4-k">{prefix} {slot.kekule}</span>{link_html}</div>'
                 f'<strong class="p4-nm">{_esc(slot.name)}</strong>'
                 f'<div class="p4-meta">{_esc(meta)}</div>'
                 f"</div>"
@@ -448,7 +450,7 @@ def _story_trees(
     return diagrams
 
 
-def _render_bio_entry(entry: BioEntry, t: Dict[str, str], is_vyvod: bool = False) -> str:
+def _render_bio_entry(entry: BioEntry, t: Dict[str, str], is_vyvod: bool = False, compact: bool = False) -> str:
     st_cls = "st-doc" if entry.status == "doc" else ("st-prob" if entry.status == "prob" else "st-fam")
     indent = 0 if is_vyvod else min(entry.gen - 1, 6) * 10
     highlight_direct = (entry.is_direct and not is_vyvod)
@@ -467,7 +469,7 @@ def _render_bio_entry(entry: BioEntry, t: Dict[str, str], is_vyvod: bool = False
     )
     return (
         f'<div class="bio-entry{" direct" if highlight_direct else ""}" id="{_esc(entry.anchor_id)}" style="margin-left:{indent}px">'
-        f'<div class="bio-no">{_esc(entry.number)}</div>'
+        f'<div class="bio-no">{_esc(entry.kekule if compact else entry.number)}</div>'
         f'<div class="bio-body">'
         f'<div class="bio-name"><span class="{st_cls}"></span><span class="sc">{_esc(entry.name)}</span>{implex}{refs}</div>'
         + (f'<div class="bio-vital">{_esc(entry.vital_line)}</div>' if entry.vital_line else "")
@@ -885,11 +887,15 @@ def build_book_html(
     duplex: bool = False,
     thumb_dir: Optional[str] = None,
     basemap: bool = False,
+    measure_register: bool = False,
 ) -> str:
     """Render a BookModel into a complete self-contained HTML/CSS Paged Media document."""
     theme = get_theme(theme_name)
     t = strings_for(model.locale)
+    prefix = t["ancestor_prefix"]
     css = _build_css(theme, profile=profile, duplex=duplex, model=model)
+    if profile == "print":
+        css += REGISTER_CSS
 
     # Cover
     cover_uri = _prepare_image_uri(model.cover_crop, thumb_dir, max_dim="1400x1000>", quality=75)
@@ -1031,7 +1037,7 @@ def build_book_html(
         act1_parts.append(surname_html)
 
     if model.master_plate:
-        act1_parts.append(_render_4gen_plate(model.master_plate))
+        act1_parts.append(_render_4gen_plate(model.master_plate, prefix))
 
     # Act II: Interleaved Chapters
     entries = {e.anchor_id: e for group in model.register_groups for e in group.entries}
@@ -1117,7 +1123,7 @@ def build_book_html(
                         inserted_quote = True
 
         sn_html = _render_surname_spread(ch.surname_profile, theme, t) if ch.surname_profile else ""
-        ped_html = _render_4gen_plate(ch.pedigree_plate) if ch.pedigree_plate else ""
+        ped_html = _render_4gen_plate(ch.pedigree_plate, prefix) if ch.pedigree_plate else ""
         # Pause at section boundaries, never between a heading and its prose.
         if ped_html and side_start is not None:
             story_html_parts.insert(side_start, f'<div class="closing-pedigree">{ped_html}</div>')
@@ -1143,6 +1149,10 @@ def build_book_html(
     act3_parts: List[str] = []
     for grp in model.register_groups:
         is_vyvod = grp.kind == "vyvod"
+        if is_vyvod and profile == "print":
+            rows = {e.kekule: _render_bio_entry(e, t, is_vyvod=True, compact=True) for e in grp.entries}
+            act3_parts.append(render_register(grp, rows, model.locale, css, measure_register))
+            continue
         row_parts: List[str] = []
         last_gen = -1
         for e in grp.entries:
@@ -1150,7 +1160,7 @@ def build_book_html(
                 k_lo = 2 ** (e.gen - 1)
                 k_hi = (2 ** e.gen) - 1
                 row_parts.append(
-                    f'<div class="gen-band">{_esc(t["generation"])} {e.gen} · K {k_lo}–{k_hi}</div>'
+                    f'<div class="gen-band">{generation_label(e.gen, model.locale)} · {prefix} {k_lo}–{k_hi}</div>'
                 )
                 last_gen = e.gen
             row_parts.append(_render_bio_entry(e, t, is_vyvod=is_vyvod))
@@ -1162,17 +1172,17 @@ def build_book_html(
         )
 
     if model.deep_plates or model.deep_tails:
-        dp_html = "".join(_render_4gen_plate(p) for p in model.deep_plates)
+        dp_html = "".join(_render_4gen_plate(p, prefix) for p in model.deep_plates)
         tails_html = ""
         if model.deep_tails:
             t_cards = []
             for dt in model.deep_tails:
                 anc_lines = "<br/>".join(
-                    f'<strong>K {ak}</strong> {_esc(anm)} ({_esc(ayr)}{(", " + _esc(apl)) if apl else ""})'
+                    f'<strong>{prefix} {ak}</strong> {_esc(anm)} ({_esc(ayr)}{(", " + _esc(apl)) if apl else ""})'
                     for ak, anm, ayr, apl in dt.ancestors
                 )
                 t_cards.append(
-                    f'<div class="tail-card"><strong>K {dt.root_kekule} · {_esc(dt.root_name)}</strong> '
+                    f'<div class="tail-card"><strong>{prefix} {dt.root_kekule} · {_esc(dt.root_name)}</strong> '
                     f'<span style="color:var(--ink-soft)">{_esc(dt.root_years)}</span><br/>{anc_lines}</div>'
                 )
             tails_html = (
@@ -1316,7 +1326,7 @@ def export_book(
     if thumb_dir is None:
         thumb_dir = os.path.join(os.path.dirname(html_abs), ".book_thumbs")
 
-    html_doc = build_book_html(model, theme_name=theme, profile=profile, duplex=duplex, thumb_dir=thumb_dir, basemap=basemap)
+    html_doc = build_book_html(model, theme_name=theme, profile=profile, duplex=duplex, thumb_dir=thumb_dir, basemap=basemap, measure_register=wants_pdf)
     os.makedirs(os.path.dirname(html_abs) or ".", exist_ok=True)
     with open(html_abs, "w", encoding="utf-8", newline="\n") as f:
         f.write(html_doc)

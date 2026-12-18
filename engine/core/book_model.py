@@ -62,6 +62,9 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "story_parent": "Rodič",
         "story_children": "Potomci",
         "open_original": "otevřít originál",
+        "ancestor_prefix": "K",
+        "paternal_side": "Otcova strana",
+        "maternal_side": "Matčina strana",
         "register_vyvod": "Vývod z předků (Kekulé)",
         "register_rozrod": "Rozrod potomků (d'Aboville)",
         "unlinked_heading": "Další zmapované rodiny a zmínky téhož příjmení",
@@ -105,7 +108,7 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "act_archive": "Partie II · Généalogie, sources et index",
         "privacy_note": "Les données personnelles des personnes vivantes sont omises par respect de la vie privée.",
         "fan_title": "Éventail des ancêtres",
-        "fan_sub": "Cinq générations du centre vers le bord. Les numéros K renvoient au registre.",
+        "fan_sub": "Cinq générations du centre vers le bord. Les numéros Sosa renvoient au registre.",
         "horizon_title": "Horizon des générations",
         "horizon_sub": "Nombre d'ancêtres directs recensés par génération (foncé = documenté par les archives).",
         "master_plate_title": "Tableau principal d'ascendance (Générations 1–4)",
@@ -121,6 +124,9 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "story_parent": "Parent",
         "story_children": "Enfants",
         "open_original": "ouvrir l'original",
+        "ancestor_prefix": "Sosa",
+        "paternal_side": "Côté paternel",
+        "maternal_side": "Côté maternel",
         "register_vyvod": "Table d'ascendance (Sosa-Stradonitz)",
         "register_rozrod": "Descendance (d'Aboville)",
         "unlinked_heading": "Autres familles et mentions du même patronyme",
@@ -164,7 +170,7 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "act_archive": "Part II · Genealogy, Sources & Index",
         "privacy_note": "Personal details of living individuals are omitted for privacy.",
         "fan_title": "Ancestor fan",
-        "fan_sub": "Read five generations from the centre out. K numbers link to the ancestor register.",
+        "fan_sub": "Read five generations from the centre out. Ahnentafel numbers link to the ancestor register.",
         "horizon_title": "Generational Horizon",
         "horizon_sub": "Known direct ancestors per generation (dark = archivelly documented).",
         "master_plate_title": "Master Pedigree Plate (Generations 1–4)",
@@ -180,7 +186,10 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "story_parent": "Parent",
         "story_children": "Children",
         "open_original": "open original",
-        "register_vyvod": "Ascending Pedigree (Kekulé / Ahnentafel)",
+        "ancestor_prefix": "Ahnentafel",
+        "paternal_side": "Paternal side",
+        "maternal_side": "Maternal side",
+        "register_vyvod": "Ancestor register (Ahnentafel)",
         "register_rozrod": "Descendant Register (d'Aboville)",
         "unlinked_heading": "Additional Families & Unlinked Mentions",
         "questions_heading": "Open Research Questions",
@@ -426,6 +435,7 @@ class BioEntry:
     source_refs: List[Tuple[int, str]]  # (source_no, url)
     living_children_count: int = 0
     implex_note: str = ""
+    kekule: int = 0
 
 
 @dataclass
@@ -435,6 +445,8 @@ class RegisterGroup:
     subtitle: str
     kind: str  # 'vyvod' | 'rozrod' | 'unlinked'
     entries: List[BioEntry]
+    families: Dict[int, Tuple[str, str]] = field(default_factory=dict)
+    side_names: Dict[int, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -771,6 +783,7 @@ def build_book_model(
     cfg = _load_project_config(con)
     locale = str(cfg.get("locale") or "cs").lower().split("-")[0]
     t = strings_for(locale)
+    prefix = t["ancestor_prefix"]
     lineages: List[Dict[str, Any]] = [l for l in (cfg.get("lineages") or []) if isinstance(l, dict) and l.get("slug")]
 
     # 1. Load persons + computed fields
@@ -1578,7 +1591,7 @@ def build_book_model(
             )
 
         master_plate = build_4gen_plate(
-            1, t["master_plate_title"], "K 1–15", "", outer_links=outer_chap_links
+            1, t["master_plate_title"], f"{prefix} 1–15", "", outer_links=outer_chap_links
         )
 
         # Act II: One chapter per configured lineage (plus main story in Ch 1 or intro)
@@ -1620,7 +1633,7 @@ def build_book_model(
             ch_ped = build_4gen_plate(
                 k4,
                 f"{l['name']} (G{k4.bit_length()}–G{k4.bit_length()+3})",
-                f"K {k4}–{k4 * 8 + 7}",
+                f"{prefix} {k4}–{k4 * 8 + 7}",
                 f"← {t['plate_short']} 1",
                 outer_links=ch_outer,
             ) if k4 in by_k else None
@@ -1668,8 +1681,8 @@ def build_book_model(
             if cnt >= 4:
                 dp = build_4gen_plate(
                     dk,
-                    f"{p_root['full_name']} (K {dk})",
-                    f"K {dk}–{dk * 8 + 7}",
+                    f"{p_root['full_name']} ({prefix} {dk})",
+                    f"{prefix} {dk}–{dk * 8 + 7}",
                     f"← {from_lbl}",
                 )
                 deep_plates.append(dp)
@@ -1703,7 +1716,8 @@ def build_book_model(
                 anchor = f"p-{pid}"
                 person_anchor_by_slug[p["slug"] or pid] = anchor
                 ks = p.get("_all_kekules") or [int(p["primary_kekule"])]
-                implex = f"(= K {', K '.join(str(x) for x in ks[1:])})" if len(ks) > 1 else ""
+                aliases = ", ".join(f"{prefix} {k}" for k in ks[1:])
+                implex = f"(= {aliases})" if aliases else ""
                 b_str = f"{t['born']}\u00a0{_fmt_date(p['birth_date'], p['birth_year'], locale)} {p['birth_place'] or ''}".strip()
                 d_str = f"{t['died']}\u00a0{_fmt_date(p['death_date'], p['death_year'], locale)} {p['death_place'] or ''}".strip()
                 vparts = []
@@ -1715,7 +1729,8 @@ def build_book_model(
                 vyvod_entries.append(
                     BioEntry(
                         anchor_id=anchor,
-                        number=f"K {p['primary_kekule']}",
+                        number=f"{prefix} {p['primary_kekule']}",
+                        kekule=int(p["primary_kekule"]),
                         gen=g,
                         name=str(p["full_name"] or ""),
                         vital_line=" · ".join(vparts),
@@ -1727,6 +1742,19 @@ def build_book_model(
                     )
                 )
         if vyvod_entries:
+            families = {}
+            side_names = {}
+            for line in lineages:
+                k = anchor_number(line)
+                if k < 2:
+                    continue
+                label = safe_text(line.get("name") or "")
+                families[k] = (label, line.get("color") or "")
+                # Only a straight paternal chain within each half names that side.
+                head = k >> (k.bit_length() - 2)
+                if k == head << (k.bit_length() - 2):
+                    forms = line.get("forms") or []
+                    side_names.setdefault(head - 2, safe_text(forms[0]) if forms else label)
             register_groups.append(
                 RegisterGroup(
                     group_id="reg-vyvod",
@@ -1734,6 +1762,8 @@ def build_book_model(
                     subtitle=f"G1–G{max_generation}",
                     kind="vyvod",
                     entries=vyvod_entries,
+                    families=families,
+                    side_names=side_names,
                 )
             )
 
