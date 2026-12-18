@@ -207,9 +207,14 @@ def load_normalized_parishes(root):
             for code, span in (_get(b, "kinds", {}) or {}).items():
                 if isinstance(span, (list, tuple)) and len(span) == 2:
                     kinds[_english_code(code)] = [int(span[0]), int(span[1])]
+            raw_num = str(_get(b, "number") or "")
+            if raw_num.endswith("%"):
+                # Heuristic: SOA Třeboň scrapers glue indexing progress badges (e.g. 100%, 97%, 46%) onto book numbers.
+                cleaned = re.sub(r"(?:100|[1-9]?\d)%$", "", raw_num).strip()
+                raw_num = cleaned or raw_num
             books.append({
                 "parish": _get(b, "parish") or "",
-                "number": str(_get(b, "number") or ""),
+                "number": raw_num,
                 "kinds": kinds,
                 "index": bool(_get(b, "index", False)),
                 "id": b.get("id"),
