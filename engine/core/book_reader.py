@@ -180,7 +180,7 @@ def reader_pages(model, mobile):
             "fr": "Le petit chiffre près d’un nom renvoie à une source. Pour le chiffre 1, cherchez R 001 dans le répertoire.",
             "en": "The small number beside a name points to a source. For number 1, look up R 001 in the register.",
         }[lang]
-        key_html += f'<div class="read-source"><a href="#src-1"><sup>1</sup> → R 001</a>{note}</div>'
+        key_html += f'<div class="read-source"><span><a href="#src-1"><sup>1</sup> → R 001</a></span>{note}</div>'
     guide = (
         f'<section class="overview-sec reader" id="sec-guide"><h2 class="sec-h2">{title}</h2>'
         f'{tree}{key_html}<p class="read-note">{copy["note"]}</p><div class="read-nav">{"".join(links)}</div></section>'
@@ -224,7 +224,8 @@ def _css(mobile):
   .read-key > div > div { border-top: 0.5pt solid var(--line); padding: 2mm 0; font: 9pt var(--sans); }
   .read-key b { display: inline-block; width: 17mm; color: var(--accent); font-size: 11pt; }
   .read-source { display: flex; align-items: center; margin: 6mm 0; break-inside: avoid; }
-  .read-source a { min-width: 29mm; font: bold 12pt var(--serif); color: var(--accent); }
+  .read-source span { min-width: 29mm; }
+  .read-source a { font: bold 12pt var(--serif); color: var(--accent); }
   .read-note { color: var(--ink-soft); font-style: italic; margin: 5mm 0; }
   .read-link { color: var(--accent); font: bold 8pt var(--sans); }
   .read-link::after { content: target-counter(attr(href url), page); }
