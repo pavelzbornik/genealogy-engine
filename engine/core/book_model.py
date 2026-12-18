@@ -24,6 +24,7 @@ DEFAULT_SKIP_SECTIONS = {"dnes", "today", "aujourd'hui", "aujourdhui"}
 
 LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
     "cs": {
+        "side_story": "Na okraj vyprávění",
         "people_unit": "os.",
         "quote": "„{}“",
         "places_map": "Místa v příběhu",
@@ -82,6 +83,7 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "addenda_title": "Rodinné doplňky a poznámky",
     },
     "fr": {
+        "side_story": "En marge du récit",
         "people_unit": "pers.",
         "quote": "«\u00a0{}\u00a0»",
         "places_map": "Les lieux du récit",
@@ -140,6 +142,7 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "addenda_title": "Notes familiales et ajouts",
     },
     "en": {
+        "side_story": "Side story",
         "people_unit": "people",
         "quote": "“{}”",
         "places_map": "Places in this story",
@@ -380,6 +383,7 @@ class StoryBlock:
     paragraphs: List[Tuple[str, str]]  # (kind: 'h2'|'p', raw_md_text)
     maps: Geography = field(default_factory=Geography)
     path: str = ""
+    side_key: str = ""
     map_headings: Dict[str, str] = field(default_factory=dict)
 
 
@@ -534,6 +538,7 @@ def _generalize_prose(text: str, locale: str, custom_replacements: Sequence[Tupl
     return out
 
 
+STORY_ROUTE = re.compile(r"/(?:recits|stories|pribehy)/([^/\s)]+/[^/\s)]+)/?")
 PERSON_ROUTE = re.compile(r"/(?:osoba|pribuzny|person|relative|personne|parent)/([^/\s)]+)/?")
 RECORD_ROUTE = re.compile(r"/(?:zdroj|record|acte)/([^/\s)]+)/?")
 
@@ -663,7 +668,7 @@ def _parse_story_markdown(
         joined = edit(joined)
         if not joined:
             continue
-        if not pull_quote and 60 <= len(joined) <= 165 and not joined.startswith("#"):
+        if not pull_quote and 60 <= len(joined) <= 165 and not re.match(r"(?:#|[-*+]\s|\d+[.)]\s)", joined):
             plain = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", joined)
             plain = re.sub(r"\*+", "", plain)
             # Avoid picking research/debugging notes as editorial pull quotes
@@ -1337,6 +1342,24 @@ def build_book_model(
         if sb.paragraphs or sb.lead:
             parsed_stories.append((sr["path"], sb))
 
+    # A linked companion article can predate the main history it illustrates.
+    # Branch stories and explicitly selected origins keep their own placement.
+    for line in lineages:
+        slug = line["slug"]
+        linked = set()
+        for path, story in parsed_stories:
+            if path.endswith(f"/{slug}.md") or (slug == primary_slug and path in main_paths):
+                linked.update(linked_ids(story.lead, STORY_ROUTE))
+                for _, paragraph in story.paragraphs:
+                    linked.update(linked_ids(paragraph, STORY_ROUTE))
+        branch_slugs = [b["slug"] for b in branches_list if b["line_slug"] == slug]
+        for path, story in parsed_stories:
+            if f"/{slug}/" not in path or path == origins.get(slug, {}).get("story"):
+                continue
+            key = os.path.splitext("/".join(path.rsplit("/", 2)[-2:]))[0]
+            if key in linked and not any(b in _fold(os.path.basename(path)) for b in branch_slugs):
+                story.side_key = key
+
     def _story_earliest_year(sb: StoryBlock) -> int:
         blob = " ".join([sb.title, sb.lead] + [txt for _, txt in sb.paragraphs[:3]])
         yrs = [int(y) for y in re.findall(r"\b(1[4-9]\d{2}|20\d{2})\b", blob)]
@@ -1520,7 +1543,7 @@ def build_book_model(
                     lin_stories = lin_stories + main_s
                     main_story_used = True
             origin = origins.get(slug, {})
-            lin_stories.sort(key=lambda sb: (sb.path != origin.get("story"), _story_earliest_year(sb)))
+            lin_stories.sort(key=lambda sb: (bool(sb.side_key), sb.path != origin.get("story"), _story_earliest_year(sb)))
             mig = build_migration_stops(lin_pids)
             sn_prof = _build_surname_profile(slug, str(l["name"]), surnames_map)
             ch_plates = pick_plates(lin_pids, lin_stories)
@@ -1707,6 +1730,7 @@ def build_book_model(
                 sb for path, sb in parsed_stories
                 if (slug == primary_slug and path in main_paths) or path.endswith(f"/{slug}.md")
             ]
+            main_stories.extend(sb for _, sb in parsed_stories if sb.side_key.startswith(slug + "/"))
             direct_pids = [pid for pid in site_line(active_lineage)
                            if pid in scoped_person_ids and not persons[pid]["is_living"]]
             direct_title = safe_text(origin.get("direct_title") or book_title)
