@@ -310,7 +310,7 @@ const clientI18n = JSON.stringify({
 
 <script>
   import { CH, CW, layout, personStatus, svg, type Mode, type Person } from '../lib/familyTreeLayout.ts';
-  import { collapseBranch, findRelationshipPath, formatCousinLabel } from '../lib/relationshipPath.ts';
+  import { collapseBranch, findRelationshipPath, formatCousinLabel, reachablePeople } from '../lib/relationshipPath.ts';
 
   const L = JSON.parse(document.querySelector('#vr-i18n')!.textContent!);
   const ST: Record<string, string> = L.status;
@@ -466,6 +466,7 @@ const clientI18n = JSON.stringify({
     $<HTMLElement>('.vt').hidden = view !== 'strom';
     $<HTMLElement>('.vr-rel').hidden = view !== 'lien';
     $<HTMLElement>('.vr-guide').hidden = view !== 'pruvodce';
+    $<HTMLElement>('.vr-search').hidden = view === 'lien';
     for (const b of document.querySelectorAll<HTMLElement>('[data-view]')) {
       b.setAttribute('aria-pressed', String(b.dataset.view === view));
     }
@@ -500,16 +501,48 @@ const clientI18n = JSON.stringify({
       ? `<a class="${cls}" href="${esc(url)}">${inner}</a>`
       : `<div class="${cls}">${inner}</div>`;
   }
+  function renderPickerList(slot: string, query = '') {
+    const pop = document.querySelector<HTMLElement>(`.vrel-pop[data-pop="${slot}"]`);
+    if (!pop) return;
+    const ul = pop.querySelector<HTMLUListElement>('ul')!;
+    const idA = P[relA] ? relA : D.root;
+    const idB = cur;
+    const otherId = slot === 'a' ? idB : idA;
+    // Only show people reachable in the graph from the other selected person (guaranteed traversable)
+    const valid = reachablePeople(P, otherId);
+    const q = fold(query.trim());
+    const words = q ? q.split(/\s+/) : [];
+    const hits = (words.length
+      ? valid.filter(({ id }) => words.every((w) => fold(P[id].name).includes(w)))
+      : valid
+    ).slice(0, 40);
+    ul.innerHTML = hits.length
+      ? hits
+          .map(({ id }) => {
+            const p = P[id];
+            return `<li><button type="button" data-pick-slot="${slot}" data-pick-id="${id}"><span>${esc(p.name)} <span class="muted small">${esc(p.years)}</span></span><span class="muted small">${esc(p.rel)}</span></button></li>`;
+          })
+          .join('')
+      : `<li class="muted small" style="padding:0.35rem 0.5rem">${esc(L.noSearchResults)}</li>`;
+  }
   function drawRelation() {
     const idA = P[relA] ? relA : D.root;
     const idB = cur;
     $<HTMLElement>('[data-pick="a"]').textContent = P[idA]?.name || '';
-    $<HTMLElement>('[data-pick="b"]').textContent = P[idB]?.name || '';
+    $<HTMLElement>('[data-pick="b"]').textContent = idA === idB ? L.searchPlaceholder : P[idB]?.name || '';
     const out = $<HTMLElement>('.vrel-out');
     const res = findRelationshipPath(P, idA, idB);
 
     if (res.kind === 'same') {
       out.innerHTML = `<p class="note">${esc(L.relationSamePerson)}</p>`;
+      const popB = document.querySelector<HTMLElement>('.vrel-pop[data-pop="b"]');
+      if (popB) {
+        popB.hidden = false;
+        const inp = popB.querySelector<HTMLInputElement>('input')!;
+        inp.value = '';
+        renderPickerList('b', '');
+        requestAnimationFrame(() => inp.focus());
+      }
       return;
     }
     if (res.kind === 'none') {
@@ -601,7 +634,7 @@ const clientI18n = JSON.stringify({
       if (activePop && !activePop.hidden) {
         const inp = activePop.querySelector<HTMLInputElement>('input')!;
         inp.value = '';
-        activePop.querySelector('ul')!.innerHTML = '';
+        renderPickerList(slot, '');
         inp.focus();
       }
       return;
@@ -675,28 +708,19 @@ const clientI18n = JSON.stringify({
   for (const pop of document.querySelectorAll<HTMLElement>('.vrel-pop')) {
     const slot = pop.dataset.pop!;
     const inp = pop.querySelector<HTMLInputElement>('input')!;
-    const ul = pop.querySelector<HTMLUListElement>('ul')!;
     inp.addEventListener('input', () => {
-      const q = fold(inp.value.trim());
-      if (q.length < 2) {
-        ul.innerHTML = '';
-        return;
-      }
-      const words = q.split(/\s+/);
-      const hits = Object.entries(P)
-        .filter(([, p]) => words.every((w) => fold(p.name).includes(w)))
-        .slice(0, 20);
-      ul.innerHTML = hits.length
-        ? hits
-            .map(
-              ([id, p]) =>
-                `<li><button type="button" data-pick-slot="${slot}" data-pick-id="${id}"><span>${esc(p.name)}</span><span class="muted small">${esc(p.years)}</span></button></li>`
-            )
-            .join('')
-        : `<li class="muted small" style="padding:0.35rem 0.5rem">${esc(L.noSearchResults)}</li>`;
+      renderPickerList(slot, inp.value);
     });
     inp.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') pop.hidden = true;
+      if (e.key === 'Escape') {
+        pop.hidden = true;
+      } else if (e.key === 'Enter') {
+        const first = pop.querySelector<HTMLButtonElement>('ul li button[data-pick-id]');
+        if (first) {
+          e.preventDefault();
+          first.click();
+        }
+      }
     });
   }
 

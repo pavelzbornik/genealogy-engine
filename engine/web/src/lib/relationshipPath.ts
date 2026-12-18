@@ -259,3 +259,34 @@ export function collapseBranch(
     ...tail,
   ];
 }
+
+export function reachablePeople(
+  people: Record<string, RelPerson>,
+  anchorId: string
+): Array<{ id: string; dist: number }> {
+  if (!people[anchorId]) return [];
+  const dists = new Map<string, number>([[anchorId, 0]]);
+  const queue: string[] = [anchorId];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const d = dists.get(cur)!;
+    const p = people[cur];
+    if (!p) continue;
+    const neighbors = [
+      ...p.parents,
+      ...p.children,
+      ...p.spouses.map((s) => s.id),
+    ];
+    for (const nxt of neighbors) {
+      if (!people[nxt] || dists.has(nxt)) continue;
+      dists.set(nxt, d + 1);
+      queue.push(nxt);
+    }
+  }
+  const out: Array<{ id: string; dist: number }> = [];
+  for (const [id, dist] of dists.entries()) {
+    if (id !== anchorId) out.push({ id, dist });
+  }
+  out.sort((a, b) => a.dist - b.dist || (people[a.id].name || '').localeCompare(people[b.id].name || ''));
+  return out;
+}
