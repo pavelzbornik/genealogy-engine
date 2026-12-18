@@ -206,8 +206,8 @@ const oldMapsHeading = t.locale === 'cs' ? 'Dobové mapy' : t.locale === 'fr' ? 
   )}
 
   <p class="book-link">
-    <a class="btn" href={`${routes.book}#${l.slug}`}>{t.lineages.printBookBtn}</a>
-    <span class="small muted">{t.lineages.printBookNote}</span>
+    <a class="btn" href={`${routes.book}#${l.slug}`}>{Astro.isPrerendered ? t.lineages.printBookBtn : t.downloads.link}</a>
+    <span class="small muted">{Astro.isPrerendered ? t.lineages.printBookNote : t.downloads.preview}</span>
   </p>
 </Base>
 

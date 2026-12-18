@@ -45,6 +45,7 @@ export interface ProjectConfig {
     color?: string;
     forms?: string[];
     surname_line?: string[];
+    mvcr_exclude?: { branches?: string[]; people?: string[] };
   }>;
   hypotheses?: Array<{
     line_k: number;
@@ -66,6 +67,7 @@ export interface ProjectConfig {
     persons?: Record<string, string>;
   };
   site?: {
+    glossary?: Record<string, string>;
     url?: string;
     auth_mode?: string;
     contact?: { who?: string; dative?: string; email?: string; kdo?: string; jmeno?: string };

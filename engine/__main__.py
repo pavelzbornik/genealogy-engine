@@ -413,7 +413,12 @@ def build_parser() -> argparse.ArgumentParser:
     for parser_rel in (p_rel_re, p_rel_rm):
         parser_rel.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
 
-    p_registry = sub.add_parser("registry", help="Edit volumes, places, addresses and documents")
+    book = sub.add_parser("book", help="Maintain shared book metadata")
+    migrate = book.add_subparsers(dest="action", required=True).add_parser("migrate")
+    migrate.add_argument("plan", help="Reviewed story and lineage changes as JSON or a file path")
+    migrate.add_argument("--dry-run", action="store_true")
+
+    p_registry = sub.add_parser("registry", help="Edit volumes, places, addresses, documents and branches")
     registry_sub = p_registry.add_subparsers(dest="registry_cmd", required=True)
     for action in ("list", "show"):
         inspect = registry_sub.add_parser(action, help=f"{action.capitalize()} canonical entries as JSON")
@@ -742,6 +747,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_pkg = exp_sub.add_parser("engine-package", help="Extract privacy-verified standalone genealogy-engine repository")
     p_pkg.add_argument("target_dir", help="Destination directory for standalone repository")
     p_pkg.add_argument("--overwrite", action="store_true")
+    p_book = exp_sub.add_parser("book", help="Export a privacy-filtered genealogy book as HTML or WeasyPrint PDF")
+    p_book.add_argument("-o", "--out", required=True, help="Output .pdf or .html file path")
+    p_book.add_argument("--scope", choices=("family", "lineage", "surname", "branch"), default="family")
+    p_book.add_argument("--target", default=None, help="Lineage slug, surname, or branch id/slug (required unless --scope family)")
+    p_book.add_argument("--edition", choices=("general", "personal"), default="general")
+    p_book.add_argument("--basemap", action="store_true", help="Fetch and cache Esri topographic map backgrounds by geographical extent")
+    p_book.add_argument("--editorial", help="Private JSON file with book origins and story settings")
+    p_book.add_argument("--theme", default="heirloom", help="Design adapter name (heirloom, nocturne, atlas) or path to custom theme JSON")
+    p_book.add_argument("--profile", choices=("print", "mobile"), default="print")
+    p_book.add_argument("--duplex", action="store_true", help="Mirror margins and start chapters on right-hand pages (print profile)")
+    p_book.add_argument("--html-out", default=None, help="Optional explicit path for the generated HTML alongside PDF")
+    p_book.add_argument("--no-sync", action="store_true", help="Read existing engine.sqlite without running sync_db first")
 
     # import gedcom
     p_imp = sub.add_parser("import", help="Import external tree data into a canonical workspace")
@@ -1232,6 +1249,18 @@ def _main(argv: Optional[List[str]] = None) -> int:
                   else reports.format_report(result, locale=locale))
             return 0
         except (sqlite3.Error, ValueError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
+    if args.cmd == "book":
+        from .core.book_metadata import migrate_book
+        try:
+            result = migrate_book(root, _json_arg(args.plan), args.dry_run)
+            if not args.dry_run:
+                result["sync"] = sync_db(root, db_path=db_path)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+        except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
 
@@ -1994,6 +2023,34 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(f"Wrote GEDCOM to {args.out} ({len(ged_text)} bytes)")
         else:
             print(ged_text, end="")
+        return 0
+
+    if args.cmd == "export" and args.exp_cmd == "book":
+        from .core.export_book import export_book
+        from pathlib import Path
+        if args.scope != "family" and not args.target:
+            parser.error(f"--target is required for --scope {args.scope}")
+        if not args.no_sync:
+            sync_db(root, db_path=db_path)
+        con = connect_db(db_path, read_only=True)
+        try:
+            res = export_book(
+                con,
+                root,
+                out_path=args.out,
+                scope=args.scope,
+                target=args.target,
+                theme=args.theme,
+                profile=args.profile,
+                duplex=args.duplex,
+                html_out=args.html_out,
+                edition=args.edition,
+                basemap=args.basemap,
+                editorial=json.loads(Path(args.editorial).read_text(encoding="utf-8")) if args.editorial else None,
+            )
+        finally:
+            con.close()
+        print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "coverage":

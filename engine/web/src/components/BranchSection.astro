@@ -89,6 +89,7 @@ const GROUP: Record<string, string> = {
   linie: L.grpLinie,
   prob: L.grpProb,
   none: L.grpNone,
+  by_marriage: loc === 'fr' ? 'Familles alliées' : loc === 'en' ? 'Related by marriage' : 'Rodiny spřízněné sňatkem',
 };
 const H: Record<number, number> = { 1: 6, 2: 9, 3: 13 };
 const period = (100 * 100) / Math.max(1, t.end - t.start);
@@ -147,6 +148,14 @@ const id = `vetve-${line.slug}`;
           </li>
         ))}
       </ol>
+      {s.marriages.length > 0 && (
+        <>
+          <h3 class="shelf-h">{GROUP.by_marriage}</h3>
+          <div class="chips">{s.marriages.map((b: any) => (
+            <a class="vchip" href={b.href}><b>{b.name}</b><span>{meta(b)}</span></a>
+          ))}</div>
+        </>
+      )}
       {s.shelfCount > 0 && (
         <>
           <h3 class="shelf-h">{L.shelfH}</h3>

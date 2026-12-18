@@ -81,11 +81,12 @@ OTHER = {
     ),
     "Workspace setup, bulk conversion and maintenance use their own file or Git workflows": (
         'sync',
+        'book migrate',
         'surname index-kotik',
         'check',
         'batch',
         'consistency import',
-        'export gedcom|engine-package',
+        'export gedcom|engine-package|book',
         'import gedcom',
         'init',
         'migrate',

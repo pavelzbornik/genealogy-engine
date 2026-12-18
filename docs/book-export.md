@@ -1,0 +1,168 @@
+# Genealogy books
+
+The exporter builds the book from synchronized stories, records, people, surname statistics and local media. It writes HTML alongside each PDF. WeasyPrint renders the PDF. Keep the HTML and thumbnails private because the HTML can contain local paths.
+
+```sh
+python -m engine --root ./tree export book --scope family -o family.pdf
+python -m engine --root ./tree export book --scope lineage --target kovar --edition personal -o lineage.pdf
+```
+
+The general edition is the default. Write the shared story in a neutral voice. Use the optional Markdown front matter field `personal_lead` for a reader-specific introduction. An existing website story can keep its introduction and supply `book_lead` for the general edition. Personal editions use the website wording when no personal introduction is supplied.
+
+Both editions filter living people from the register and check story text against known living-only names and links. Review unlinked prose, photographs, scans and captions before sharing. A first name alone can refer to several people. The exporter cannot reliably identify every reference to the reader.
+
+## Shared story metadata
+
+Keep each account in its website Markdown file. These optional single-line fields associate it with the genealogy even if the filename changes.
+
+```markdown
+---
+id: mill-history
+type: family_history
+lineage: millers
+voice: neutral
+order: 10
+publication: both
+title: At the mill
+---
+
+## The village
+
+<!-- map: pl_hill -->
+
+<!-- personal: Your ancestors worked here. -->
+The family worked here.
+```
+
+The website and general book use the visible paragraph. The personal book uses the comment immediately above it instead. Keep each variant to one paragraph. Wrap website navigation in the visible text with `<!-- web -->` and `<!-- /web -->` to omit it from both books. Keep comments separate, since the website parser does not support nested comments. Set `voice: neutral` to skip legacy wording adjustments. The map marker follows the heading above it. For opening maps, use `places: pl_hill, pl_river` instead. Use `book_title` for a shorter heading in print.
+
+In the existing lineage entry, set `main_story` to the history ID. An optional `origin` accepts `place_id`, `places`, `title`, `description`, `direct_title`, `branch` (ID) and `story` (ID). Describe uncertainty in the evidence. The exporter uses the anchor person's Kekulé number when available and includes lineage `forms` in surname matching.
+
+Use `branch_history` with a `branch` ID, or `side_story` with a `parent_story` ID in the same lineage. A side story inherits the parent branch. Set `story_key` to the website link suffix, such as `millers/river`. Other supported types are `biography`, `research_note` and `historical_context`. Lower order numbers come first within a group, after the origin and main history.
+
+Publication controls book inclusion only. Use `both` (default), `general`, `personal`, or `web` or `private` to omit from both editions. Apply the same rule to a record with `book.records.<record ID>.publication` in project settings. Website access is managed separately.
+
+### Maintaining a workspace
+
+Use `registry list branches`, `registry show branches ID`, `registry upsert branches ID JSON` and `registry remove branches ID --reason TEXT`. Writes accept `--dry-run`. Set `extra.book_title` for a print label. Use `direct`, `collateral`, `probable`, `unlinked` or `by_marriage`. Marriage connections remain in the tree and are omitted from the surname chapter list.
+
+Run `book migrate plan.json --dry-run` before applying the same command without the flag. The JSON object accepts three optional keys.
+
+* `lineages` maps existing slugs to `main_story` and `origin` updates. Use null to clear either field.
+* `stories` maps existing canonical paths to objects with the full new Markdown `body` and an `expected_sha256` of the current UTF-8 text with LF endings and no BOM. Remove fields by leaving them out of the revised Markdown.
+* `book` accepts `primary_lineage` and `records`. Set a record's options to null to remove its override.
+
+The command checks the proposed catalogue before writing. Each file is replaced separately. Run it in a clean checkout and inspect the diff before committing.
+
+## Side stories
+
+Link a companion article from the main family history to include it after the history and its pedigree. For example, a link to `/recits/kovar/moulin/` in `data/stories/kovar.md` points to `data/stories/kovar/moulin.md`. The book prints the page number beside the link and gives the article a separate heading and bookmark. The same convention works with `/stories/` and `/pribehy/`.
+
+The exporter keeps configured branch stories and the selected origin story in their usual positions. Research lists remain in the text and do not supply pull quotes.
+
+## Ancestor register
+
+The print family book starts with the paternal column on the left and the maternal column on the right. Each heading uses the first configured surname form of the corresponding direct line, falling back to its lineage name. The next generation of parents under each lineage anchor uses its name and colour. Parents of the same child stay together. When one side ends, the other can fill both columns. The mobile register follows numerical order in a single column.
+
+The same ancestor numbers appear in the fan, pedigree charts, story diagrams and cross-references. Czech uses K, French uses Sosa and English uses Ahnentafel. In print the generation heading gives the prefix and range, and each row shows the number alone. Descendant numbering is unchanged.
+
+For accurate page breaks, export directly to PDF. The exporter measures rows with WeasyPrint through its Python package or uvx. Standalone HTML and installations with only the WeasyPrint executable use estimated heights.
+
+## Reference pages
+
+The print edition fits up to two four-generation continuation charts on a page. A chart moves to the next page if it needs more room. Consecutive descendant registers can share a page. The source register orders dated entries by the date shown and keeps undated entries at the end.
+
+Unknown people retain their numbers in the ancestor register. The person index omits unnamed entries. When using the WeasyPrint Python package or uvx, the PDF exporter resolves the place index after pagination and links to the first six distinct pages for each place. Standalone HTML and the executable-only fallback list individual references because the exporter cannot inspect their page numbers.
+
+## Family diagrams in stories
+
+Link people in the website story to show their relationships in the book. When a parent and child appear within four paragraphs, the exporter can insert a small diagram linking back to the register. Both people must appear in that edition's register and have a recorded parent-child relationship. The diagram shows up to three children mentioned nearby, so it can omit siblings.
+
+Long stories can show several generations. The exporter favors sibling groups, spaces diagrams at least three prose paragraphs apart within a story and shows each parent once per chapter.
+
+French stories use `/personne/` and `/parent/` links for people and `/acte/` for archival citations. Use the same identifier as the website, which falls back to the person ID when there is no slug.
+
+## Legacy editorial settings
+
+Define branches in the workspace's `data/branches.json` so the website and the book share them. Each entry has a stable ID, a lineage slug, a branch slug, a name and a list of founding person IDs. Use `relation_type` to distinguish a direct line (`direct`), a collateral branch (`bocni`), a probable connection (`prob`) or an unconfirmed connection (`none`). The exporter follows the founders' recorded descendants. A book title override only changes the label.
+
+The book skips empty surname profiles. A short origin note can share a page with the map or the story. When the timeline has one or two lines, it follows the opening map on the same page if space permits. Each line spans the recorded births and deaths of the people shown. The people and place indexes each start on a new page and have separate contents links. Empty indexes are omitted.
+
+Put these settings under `book` in the workspace project configuration or pass a private JSON file with `--editorial`. A file replaces matching top-level book settings for that run. It leaves the website and source files unchanged.
+
+```json
+{
+  "primary_lineage": "kovar",
+  "branch_titles": {"kovar/roots": "Horní Ves · probable connection"},
+  "story_titles": {"data/pribehy/kovar/roots.md": "The mill at Horní Ves"},
+  "omit_stories": ["data/pribehy/kovar/in-laws.md"],
+  "omit_records": ["survey_1890"],
+  "shared_replacements": {"see the website": "see the register"},
+  "origins": {
+    "kovar": {
+      "direct_title": "The direct line from Dolní Lhota",
+      "place_id": "PL1",
+      "title": "Horní Ves",
+      "intro": "The parish register first mentions the household in 1742.",
+      "story": "data/pribehy/kovar/roots.md",
+      "branch": "kovar/roots",
+      "places": ["PL2", "PL3"]
+    }
+  },
+  "stories": {
+    "data/pribeh.md": {
+      "general_lead": "The family lived in the valley for four generations.",
+      "personal_lead": "Your family lived in the valley for four generations.",
+      "general_headings": {"Your grandparents": "The next generation"},
+      "personal_headings": {"The next generation": "Your grandparents"}
+    }
+  },
+  "maps": {
+    "data/pribeh.md": {"PL2": "The mill"},
+    "data/pribehy/kovar/roots.md": ["PL3"]
+  },
+  "replacements": {"our family line": "this family line"}
+}
+```
+
+Use a lineage slug for each origin. The branch ID selects the first chapter of a lineage book. The story path selects the first story within its chapter. The register keeps its original numbering. Choose origins from evidence and state any uncertain connections in the introduction. For older prose, general-edition replacements match literal text. Keep them specific enough to preserve historical namesakes.
+
+`primary_lineage` assigns the main website story to a lineage. Its `direct_title` labels that story in the family book and the opening story chapter in the lineage book. In general lineage, surname and branch books, the register keeps people with their descendants. These editions omit direct-line highlighting and remove standard relationship labels after a middle dot in branch headings. For example, `Hill Farm · probable link` appears as `Hill Farm`. Keep evidence for uncertain connections in the story.
+
+Personal lineage books give the direct line a separate register. The direct line follows the site's `surname_line` list of person slugs, falling back to the paternal chain through the lineage's Kekulé number. The family fan shows five generations, with links to the register for deceased ancestors. Pedigree sheets cover four generations each.
+
+Lineage and surname books match complete current or birth surnames, ignoring accents and case. Set `names` in the surname data to include historical spellings. Without it the exporter uses the names in the statistics, then the lineage root's surname. The family book still covers all ancestor lines.
+
+Key branch titles by branch ID and story titles by path. Both editions apply `shared_replacements` to story prose. Omit a story by path and a source by record ID. These settings leave the tree intact. Check cross-references in the remaining prose when omitting material.
+
+A map entry can list place IDs for the start of a story or pair them with exact second-level headings. If a heading is missing, its map appears at the start of the story. The exporter uses the first available local map crop and its caption from the place record. An origin map takes precedence over a later appearance of the same map.
+
+Regional diagrams prioritize configured places and then frequent birth and death locations. A dotted line joins the two recorded endpoints of one person's life. Intermediate stops are unknown. National maps use the website's regional boundaries. Czech decade bars group residents by birth decade at the stated reference date. French bars show published births.
+
+The website and books share [surname statistics](surnames.md) across editions. French figures compare eligible births in the connected tree with INSEE totals. Czech figures compare people presumed alive in 2017 throughout the database with the ministry’s January resident count. These aggregate counts can include living people. Their names and individual details stay out of the book.
+
+Add `--basemap` to embed Esri World Topographic Map backgrounds. On a cache miss the exporter sends the map bounds to Esri. These can reveal a small locality. Names, pins and routes stay local. The exporter caches each JPEG in `.book_thumbs` beside the HTML. A failed download stops the export. Omit the flag for offline diagrams.
+
+## Reader guide and glossary
+
+The guide follows the contents. Its three-generation example uses anonymous positions. Family books trace ancestors using Kekulé, Sosa or Ahnentafel numbers. Surname and branch books trace descendants with d’Aboville numbers. Each descendant section gets a letter in register order (A through Z, then AA, AB and so on). A1 and A2 start separate trees. A1.2 is the second listed child of A1. References are unique within the edition and can change when the register changes. The personal edition numbers its separate direct line without letters. The symbol key reflects the entries in the edition.
+
+The alphabetical glossary comes before the indexes. Page links lead to the relevant register, chapter or reference section. The exporter selects definitions by section and looks for archival terms and occupations in the included stories, register details and source titles.
+
+The book and the website helper `glossaryFor(project)` share Czech, French and English definitions in `engine/ontology/glossary.json`. To add a local term, edit the `site.glossary` object in `project.json` and sync the workspace. Each key is a term and its value is a public plain-text definition. For example, an English project might add `"Wheelwright": "A craftsperson who made and repaired wooden wheels."` Edit or remove that key to change or withdraw the definition. The book matches whole words without regard to case. Include the spelling used in the story. Keep personal details out of definitions.
+
+## Website downloads
+
+The SSR book page offers one volume for the whole family and one for each configured lineage. The family link opens that lineage directly. Both editions omit living people from the registers and exclude private record scans. A workspace that explicitly enables `living_policy.show_on_web` also gets the personal edition. The personal edition changes the narrative perspective and highlights the direct line. It does not grant access to restricted material.
+
+After syncing the workspace, run this from the engine checkout with the workspace directory as the argument.
+
+```sh
+uv run --script engine/web/scripts/publish-books.py /path/to/workspace --jobs 2
+```
+
+The command uses the synchronized database. It produces PDFs and JPEG previews in the workspace work directory under `books/`. Run it again after sync or schedule it on a timer. It skips unchanged input. Use `--force` after replacing scans, changing fonts or updating the renderer. Keep the whole directory outside the web root and version control. Review stories and images before enabling downloads for an audience. Anyone with site access can save a copy.
+
+For basemaps the publisher requests a rounded geographic extent from ArcGIS. It draws names and pins locally.
+
+The publisher switches the catalog only after all volumes finish. SSR checks the synchronized source revision on each request. When inputs change, old links return 404 until a new set is ready. Remove `books/catalog.json` and disable any timer to withdraw the library. Already downloaded PDFs remain with their readers. Static builds retain browser printing and never bundle these downloads.

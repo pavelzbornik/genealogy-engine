@@ -1,0 +1,1175 @@
+"""Tests for the reusable genealogy book HTML/PDF export and Design Adapters.
+
+All people, places, stories, and records in this suite are synthetic.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from engine.core.db import _init_schema, connect_db
+from engine.core.export_book import build_book_html, export_book
+from engine.core.book_model import build_book_model
+from engine.core.book_themes import get_theme, list_themes
+
+
+def _seed_book_workspace(tmp_path: Path, locale: str = "cs"):
+    """Build a synthetic multi-generation workspace with stories, branches, surnames,
+    archival crops, research items, and living + deceased persons."""
+    root = tmp_path / "ws"
+    root.mkdir()
+    (root / "work").mkdir()
+    crops = root / "crops"
+    crops.mkdir()
+    # Minimal valid 1x1 JPEG-like placeholder bytes (tests inspect HTML references, not magick)
+    (crops / "rec_1750_bapt.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+    (crops / "rec_1780_marr.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+
+    db_path = root / "work" / "engine.sqlite"
+    con = connect_db(str(db_path))
+    _init_schema(con)
+
+    project_cfg = {
+        "schema_version": 1,
+        "id": "kovar-example",
+        "locale": locale,
+        "name": "Rod Kovářů z Horní Vsi",
+        "root_person_id": "I1",
+        "adapters": ["cz"],
+        "living_policy": {"show_on_web": False, "presumed_dead_after_years": 100},
+        "lineages": [
+            {"slug": "kovar", "name": "Kovářové", "color": "#C86D51", "side": "paternal", "root_kekule": 8},
+            {"slug": "novak", "name": "Novákovi", "color": "#6D9DC5", "side": "maternal", "root_kekule": 9},
+        ],
+    }
+    con.execute("INSERT OR REPLACE INTO _meta (key, value) VALUES ('project_json', ?)", (json.dumps(project_cfg),))
+
+    # Places
+    con.executemany(
+        "INSERT INTO places (id, name, source_file) VALUES (?, ?, 'places.json')",
+        [
+            ("PL1", "Horní Ves"),
+            ("PL2", "Dolní Lhota"),
+            ("PL3", "Stará Lhota"),
+        ],
+    )
+    con.execute(
+        "INSERT INTO addresses (id, place_id, house_number, source_file) VALUES ('A1', 'PL1', '14', 'places.json')"
+    )
+
+    # Persons: I1 (living proband), I2/I3 (living parents), I4..I7 (G3 deceased), I8..I11 (G4), I16 (G5), I100/I101 (branch descendants)
+    persons_rows = [
+        ("I1", "living-proband", "Karel", "Kovář", None, "Karel Kovář", "M", 1, 1, 1, "fam", 1995, None, None, None),
+        ("I2", "living-father", "Petr", "Kovář", None, "Petr Kovář", "M", 1, 1, 2, "fam", 1968, None, None, None),
+        ("I3", "living-mother", "Eva", "Nováková", "Nováková", "Eva Nováková", "F", 1, 1, 3, "fam", 1970, None, None, None),
+        ("I4", "jan-kovar-1935", "Jan", "Kovář", None, "Jan Kovář", "M", 1, 0, 4, "doc", 1935, 2005, "PL1", "PL1"),
+        ("I5", "marie-dvorakova-1938", "Marie", "Dvořáková", "Dvořáková", "Marie Dvořáková", "F", 1, 0, 5, "doc", 1938, 2010, "PL2", "PL1"),
+        ("I6", "tomas-novak-1934", "Tomáš", "Novák", None, "Tomáš Novák", "M", 1, 0, 6, "doc", 1934, 2001, "PL3", "PL3"),
+        ("I7", "anna-svobodova-1936", "Anna", "Svobodová", "Svobodová", "Anna Svobodová", "F", 1, 0, 7, "doc", 1936, 2008, "PL3", "PL3"),
+        ("I8", "vaclav-kovar-1900", "Václav", "Kovář", None, "Václav Kovář", "M", 1, 0, 8, "doc", 1900, 1972, "PL1", "PL1"),
+        ("I9", "bozena-horakova-1902", "Božena", "Horáková", "Horáková", "Božena Horáková", "F", 1, 0, 9, "doc", 1902, 1978, "PL2", "PL1"),
+        ("I16", "matej-kovar-1865", "Matěj", "Kovář", None, "Matěj Kovář", "M", 1, 0, 16, "doc", 1865, 1931, "PL1", "PL1"),
+        ("I32", "josef-kovar-1830", "Josef", "Kovář", None, "Josef Kovář", "M", 1, 0, 32, "prob", 1830, 1898, "PL1", "PL2"),
+        # Side branch descendants of Matěj (I16)
+        ("I100", "frantisek-kovar-1896", "František", "Kovář", None, "František Kovář", "M", 0, 0, None, "doc", 1896, 1962, "PL2", "PL2"),
+        ("I101", "eliska-kovarova-1925", "Eliška", "Kovářová", "Kovářová", "Eliška Kovářová", "F", 0, 0, None, "doc", 1925, 1999, "PL2", "PL2"),
+        ("I102", "living-cousin", "Lukáš", "Kovář", None, "Lukáš Kovář", "M", 0, 1, None, "fam", 2002, None, None, None),
+        # Unlinked surname bearer
+        ("I200", "jakub-kovar-1790", "Jakub", "Kovář", None, "Jakub Kovář", "M", 0, 0, None, "doc", 1790, 1848, "PL3", "PL3"),
+    ]
+    for (
+        pid, slug, gn, sn, msn, fn, sex, is_dir, is_liv, k, st, by, dy, bpl, dpl
+    ) in persons_rows:
+        con.execute(
+            "INSERT INTO persons (id, slug, given_name, surname, maiden_surname, full_name, sex, source_file) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 'persons.json')",
+            (pid, slug, gn, sn, msn, fn, sex),
+        )
+        con.execute(
+            "INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, primary_kekule, "
+            "all_kekules_json, is_living, derived_status, birth_year, death_year, birth_place_id, death_place_id) "
+            "VALUES (?, 1, ?, ?, '[]', ?, ?, ?, ?, ?, ?)",
+            (pid, is_dir, k, is_liv, st, by, dy, bpl, dpl),
+        )
+
+    # Relationships
+    rels = [
+        ("R1", "parent_child", "father", "I2", "I1"),
+        ("R2", "parent_child", "mother", "I3", "I1"),
+        ("R3", "parent_child", "father", "I4", "I2"),
+        ("R4", "parent_child", "mother", "I5", "I2"),
+        ("R5", "parent_child", "father", "I6", "I3"),
+        ("R6", "parent_child", "mother", "I7", "I3"),
+        ("R7", "parent_child", "father", "I8", "I4"),
+        ("R8", "parent_child", "mother", "I9", "I4"),
+        ("R9", "parent_child", "father", "I16", "I8"),
+        ("R10", "parent_child", "father", "I32", "I16"),
+        ("R11", "parent_child", "father", "I16", "I100"),
+        ("R12", "parent_child", "father", "I100", "I101"),
+        ("R13", "parent_child", "mother", "I101", "I102"),
+        ("R14", "spouse", "spouse", "I8", "I9"),
+    ]
+    for rid, kind, role, frm, to in rels:
+        con.execute(
+            "INSERT INTO relationships (id, kind, role, from_person_id, to_person_id, status, source_file) "
+            "VALUES (?, ?, ?, ?, ?, 'accepted', 'rels.json')",
+            (rid, kind, role, frm, to),
+        )
+
+    # Branches
+    con.execute(
+        "INSERT INTO branches (id, line_slug, slug, name, founder_ids_json, relation_type, description, source_file) "
+        "VALUES ('kovar-dolni-lhota', 'kovar', 'dolni-lhota', 'Větev Dolní Lhota', '[\"I100\"]', 'collateral', "
+        "'Potomci Františka Kováře v Dolní Lhotě.', 'branches.json')"
+    )
+
+    # Surname stats
+    sn_data = {
+        "origin": {
+            "meaning": "Řemeslník zpracovávající železo (kovář)",
+            "category": "Povolání",
+            "text": "Jedno z nejstarších řemeslných příjmení v českých zemích.",
+            "sources": ["Kotík 1897"],
+        },
+        "stats": {
+            "provider": "cz-mvcr",
+            "total": 1284,
+            "by_name": {"KOVÁŘ": 640, "KOVÁŘOVÁ": 644},
+            "regions": {"3107": 48, "3112": 22},
+            "decades": {"1950": 110, "1960": 135, "1970": 160, "1980": 120},
+        },
+    }
+    con.execute(
+        "INSERT INTO surnames (line_slug, data_json, source_file) VALUES ('kovar', ?, 'surnames.json')",
+        (json.dumps(sn_data),),
+    )
+
+    # Volumes & Records (one public with crop, one private that must never appear)
+    con.execute(
+        "INSERT INTO volumes (id, title, archive, source_file) VALUES ('V1', 'Matrika Horní Ves N I', 'SOA Test', 'vol.json')"
+    )
+    con.execute(
+        "INSERT INTO records (id, title, url, volume_id, year, date_iso, kind, summary, private, source_file) "
+        "VALUES ('rec_1750_bapt', 'Křest Josefa Kováře', 'https://archive.example.org/scan/1', 'V1', 1830, '1830-05-12', "
+        "'baptism', 'Zápis o křtu Josefa Kováře v Horní Vsi čp. 14.', 0, 'rec.json')"
+    )
+    con.execute(
+        "INSERT INTO records (id, title, url, volume_id, year, date_iso, kind, summary, private, source_file) "
+        "VALUES ('rec_1780_marr', 'Sňatek Václava Kováře', 'https://archive.example.org/scan/2', 'V1', 1924, '1924-10-08', "
+        "'marriage', 'Sňatek Václava Kováře a Boženy Horákové.', 0, 'rec.json')"
+    )
+    con.execute(
+        "INSERT INTO records (id, title, url, volume_id, year, date_iso, kind, summary, private, source_file) "
+        "VALUES ('rec_private_living', 'Soukromý zápis Karla Kováře', 'https://archive.example.org/private/99', 'V1', 1995, '1995-01-01', "
+        "'birth', 'Tajný soukromý údaj.', 1, 'rec.json')"
+    )
+    con.executemany(
+        "INSERT INTO person_records (person_id, record_id, via, role) VALUES (?, ?, 'event', ?)",
+        [
+            ("I32", "rec_1750_bapt", "child"),
+            ("I8", "rec_1780_marr", "groom"),
+            ("I1", "rec_private_living", "child"),
+        ],
+    )
+
+    # Stories (with book_skip_sections and internal /zdroj/ and /osoba/ links)
+    story_main = (
+        "---\n"
+        "title: Příběh rodu Kovářů\n"
+        "lead: Od Horní Vsi po Dolní Lhotu.\n"
+        "book_skip_sections: Dnes\n"
+        "---\n\n"
+        "## Kořeny v Horní Vsi\n\n"
+        "V [matrice z roku 1830](/zdroj/rec_1750_bapt) je zapsán [Josef Kovář](/osoba/josef-kovar-1830/).\n\n"
+        "## Dnes\n\n"
+        "Karel Kovář dnes bydlí v Praze.\n"
+    )
+    story_branch = (
+        "---\n"
+        "title: Kovářovi v Dolní Lhotě\n"
+        "lead: Boční větev po Františkovi.\n"
+        "---\n\n"
+        "František Kovář se usadil v Dolní Lhotě a založil početnou rodinu.\n"
+    )
+    con.executemany(
+        "INSERT INTO stories (path, title, body, source_file) VALUES (?, ?, ?, ?)",
+        [
+            ("data/pribeh.md", "Příběh rodu Kovářů", story_main, "data/pribeh.md"),
+            ("data/pribehy/kovar/dolni-lhota.md", "Kovářovi v Dolní Lhotě", story_branch, "data/pribehy/kovar/dolni-lhota.md"),
+        ],
+    )
+
+    # Open research item (with public_title and public_remaining)
+    con.execute(
+        "INSERT INTO research_items (id, status, title, public_title, next_step, extra_json, source_file) "
+        "VALUES ('q-kovar-1800', 'otevreno', 'Interní poznámka pro Karla', 'Původ Josefa Kováře před rokem 1830', "
+        "'Private next step', ?, 'research.json')",
+        (json.dumps({"public_remaining": "Ověřit starší farní matriky Horní Vsi."}),),
+    )
+    con.execute(
+        "INSERT INTO research_item_persons (item_id, person_id, source_file) VALUES ('q-kovar-1800', 'I32', 'research.json')"
+    )
+
+    con.commit()
+    con.close()
+    return root, db_path
+
+
+def test_theme_adapters_registry():
+    names = list_themes()
+    assert "heirloom" in names
+    assert "nocturne" in names
+    assert "atlas" in names
+    t = get_theme("heirloom")
+    assert t.name == "heirloom"
+    assert t.css_vars["--paper"].startswith("#")
+
+
+def test_family_scope_book_model_and_privacy(tmp_path):
+    root, db_path = _seed_book_workspace(tmp_path)
+    con = sqlite3.connect(str(db_path))
+    try:
+        model = build_book_model(con, root, scope="family")
+        assert model.scope == "family"
+        assert model.title
+        assert len(model.pedigree_plates) >= 1
+        # 4-generation plates have max 4 columns (depths 0..3 -> 1, 2, 4, 8 slots)
+        assert len(model.pedigree_plates[0].columns) == 4
+        assert len(model.pedigree_plates[0].columns[3]) == 8
+
+        html = build_book_html(model, theme_name="heirloom", profile="print")
+        # Privacy: living persons' names & private record must NEVER leak
+        assert "Karel Kovář" not in html
+        assert "Petr Kovář" not in html
+        assert "Eva Nováková" not in html
+        assert "Lukáš Kovář" not in html
+        assert "Soukromý zápis" not in html
+        assert "Tajný soukromý údaj" not in html
+        assert "Interní poznámka pro Karla" not in html
+        # Skipped section 'Dnes' omitted
+        assert "bydlí v Praze" not in html
+        # Real deceased ancestors, public research title, and external archive link present
+        assert "Josef Kovář" in html
+        assert "Původ Josefa Kováře před rokem 1830" in html
+        assert "https://archive.example.org/scan/1" in html
+        # WeasyPrint safety: zero SVG <text> elements
+        assert "<text" not in html
+        # CSS Paged Media navigation present
+        assert "target-counter" in html
+        assert "bookmark-level" in html
+    finally:
+        con.close()
+
+
+def test_lineage_and_surname_scopes_include_rozrod_and_choropleth(tmp_path):
+    root, db_path = _seed_book_workspace(tmp_path)
+    con = sqlite3.connect(str(db_path))
+    try:
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+        html = build_book_html(model, theme_name="nocturne", profile="print", duplex=True)
+        assert "Kovářové" in html
+        assert "1.1" in html  # d'Aboville numbering present
+        assert "Jakub Kovář" in html  # unlinked surname bearer included
+        assert "Větev Dolní Lhota" in html
+        assert "@page :left" in html  # duplex mirrored margins
+        assert "<svg" in html and "<text" not in html
+
+        # Arbitrary surname scope without explicit lineage slug also works
+        model_sn = build_book_model(con, root, scope="surname", target="Novák")
+        html_sn = build_book_html(model_sn, theme_name="atlas", profile="mobile")
+        assert "Tomáš Novák" in html_sn
+        assert "108mm 192mm" in html_sn  # mobile narrow page size
+    finally:
+        con.close()
+
+
+def test_branch_scope_and_locales(tmp_path):
+    root, db_path = _seed_book_workspace(tmp_path, locale="fr")
+    con = sqlite3.connect(str(db_path))
+    try:
+        model = build_book_model(con, root, scope="branch", target="kovar-dolni-lhota")
+        html = build_book_html(model, theme_name="heirloom", profile="print")
+        assert "František Kovář" in html
+        assert "Eliška Kovářová" in html
+        assert "Lukáš Kovář" not in html  # living descendant redacted
+        assert "Table des matières" in html or "Sommaire" in html
+    finally:
+        con.close()
+
+
+def test_export_book_writes_html(tmp_path):
+    root, db_path = _seed_book_workspace(tmp_path)
+    out_html = tmp_path / "book.html"
+    con = sqlite3.connect(str(db_path))
+    try:
+        res = export_book(con, root, out_path=str(out_html), scope="family", theme="heirloom", profile="print")
+        assert out_html.is_file()
+        assert res["html_path"] == str(out_html)
+        assert res["pdf_path"] is None
+    finally:
+        con.close()
+
+
+def test_prose_generalization_url_unquote_and_vyvod_bands(tmp_path):
+    root, db_path = _seed_book_workspace(tmp_path)
+    con = sqlite3.connect(str(db_path))
+    try:
+        con.execute("UPDATE volumes SET title = '01%2C2%2C3-01' WHERE id = 'V1'")
+        con.execute(
+            "UPDATE stories SET body = ? WHERE path = 'data/pribeh.md'",
+            (
+                "---\n"
+                "title: Příběh rodu\n"
+                "lead: Deset generací po Karla.\n"
+                "---\n\n"
+                "Tvůj předek Josef Kovář žil v Horní Vsi.\n",
+            ),
+        )
+        con.commit()
+        model = build_book_model(con, root, scope="family")
+        html = build_book_html(model, theme_name="heirloom", profile="print")
+        assert "01,2,3-01" in html and "01%2C2%2C3-01" not in html
+        assert "Přímý předek Josef Kovář" in html and "Tvůj předek" not in html
+        assert "po Karla" not in html
+        assert "K 4–5</span>Generace 3" in html
+        assert "K 6–7</span>Generace 3" in html
+        assert "background: #FBF9F5;" in html
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("profile", ["print", "mobile"])
+def test_story_flow_keeps_prose_and_places_cited_scans_once(tmp_path, profile):
+    root, db_path = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db_path)) as con:
+        model = build_book_model(con, root, scope="family")
+    chapter = model.chapters[0]
+    story = chapter.stories[0]
+    chapter.stories = [story]
+    story.paragraphs = [
+        ("h2", "The household (1830–1852)"),
+        ("p", "First account [baptism](/record/rec_1750_bapt/)."),
+        ("p", "Second account [same source](/zdroj/rec_1750_bapt)."),
+        ("h2", "The move"),
+        ("p", "Final account."),
+    ]
+    html = build_book_html(model, theme_name="heirloom", profile=profile)
+    if profile == "mobile":
+        assert "The household (1830–1852)" in html
+    else:
+        assert 'class="story-cue">1830–1852<' in html
+    assert html.index("irst account") < html.index('alt="Křest Josefa Kováře"') < html.index("Second account")
+    assert html.count('alt="Křest Josefa Kováře"') == 1
+    assert html.index("Final account") < html.index('alt="Sňatek Václava Kováře"')
+    assert "plates-grid" not in html
+    assert "rec_private_living" not in html
+
+
+def test_story_diagram_uses_only_linked_registered_relatives(tmp_path):
+    root, db_path = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db_path)) as con:
+        model = build_book_model(con, root, scope="family")
+    story = model.chapters[0].stories[0]
+    story.paragraphs = [
+        ("p", "[Josef](/osoba/josef-kovar-1830) and [Matěj](/person/matej-kovar-1865/)."),
+        ("p", "[Petr](/person/living-father)"),
+    ]
+    html = build_book_html(model, theme_name="heirloom")
+    diagram = html.split('<div class="story-tree">')[1].split("</div>")[0]
+    model.chapters[0].stories.append(story)
+    repeated = build_book_html(model, theme_name="heirloom")
+    assert repeated.count(diagram) == 1
+    assert 'href="#p-I32"' in diagram and 'href="#p-I16"' in diagram
+    assert "I2" not in diagram and "I8" not in diagram
+
+
+def test_editions_keep_historical_names_and_filter_private_links(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE persons SET given_name='Karel Josef' WHERE id='I1'")
+        con.execute("UPDATE stories SET body=? WHERE path='data/pribeh.md'", (
+            "---\ntitle: Rod\nlead: Od vsi po Karla.\npersonal_lead: Tvá rodina\n---\n\n"
+            "## Cesta k Karlovi\n\nKarel z roku 1750.\n\n[Žijící](/person/living-father)",))
+        for edition in ("general", "personal"):
+            model = build_book_model(con, root, edition=edition)
+            story = next(s for s in model.chapters[0].stories if s.title == "Rod")
+            assert ("p", "Karel z roku 1750.") in story.paragraphs
+            assert "living-father" not in repr(story)
+            assert ("Cesta k Karlovi" in repr(story)) == (edition == "personal")
+            assert story.lead == ("Tvá rodina" if edition == "personal" else "")
+
+
+def test_opening_and_documented_geography(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    (root / "crops" / "village.jpg").write_bytes(b"map")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE places SET lat=48,lon=14,maps_json=? WHERE id='PL1'",
+                    (json.dumps([{"img": "village", "popis": "Survey of 1820"}]),))
+        con.execute("UPDATE places SET lat=49,lon=15 WHERE id='PL2'")
+        con.execute("UPDATE person_computed SET death_place_id='PL2' WHERE person_id='I8'")
+        config = {"origins": {"kovar": {"place_id": "PL1", "intro": "First household"}}}
+        model = build_book_model(con, root, editorial=config)
+        html = build_book_html(model)
+        assert html.index("First household") < html.index("Survey of 1820") < html.index('class="decades"') < html.index('class="story-wrap"')
+        assert 'class="locator"' in html and 'class="life-path"' in html
+        assert 'class="decade-count">160<' in html
+        assert html.count("Survey of 1820") == 1
+        assert "living-father" not in html
+
+
+def test_explicit_map_placement_and_general_research_wording(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    (root / "crops" / "survey.jpg").write_bytes(b"map")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE places SET maps_json=? WHERE id='PL2'",
+                    (json.dumps([{"img": "survey", "popis": "Survey of 1800"}]),))
+        settings = {"maps": {"data/pribeh.md": ["PL2"]},
+                    "replacements": {"Původ Josefa": "Rodina Josefa"}}
+        model = build_book_model(con, root, editorial=settings)
+        html = build_book_html(model)
+        assert model.research_questions[0].title.startswith("Rodina Josefa")
+        assert "Survey of 1800" in html.split('class="story-wrap">')[1].split('class="plates-section"')[0]
+        assert html.count("Survey of 1800") == 1
+
+
+def test_reader_kinship_in_body_and_origin_branch_order(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE persons SET given_name='Karel Josef' WHERE id='I1'")
+        con.execute("UPDATE stories SET body=? WHERE path='data/pribeh.md'",
+                    ("---\ntitle: Rod\n---\n\nPracoval tam i druhý Karlův děda Jan. Karel se narodil v roce 1750.",))
+        config = {"origins": {"kovar": {"branch": "kovar-dolni-lhota"}}}
+        model = build_book_model(con, root, scope="lineage", target="kovar", editorial=config)
+        assert model.chapters[0].branch_id == "kovar-dolni-lhota"
+        assert model.river_branches[0].href == "#" + model.chapters[0].chapter_id
+        text = build_book_html(model)
+        assert "Karlův děda" not in text
+        assert "Karel se narodil" in text
+
+
+def test_general_caption_and_source_follow_editorial_settings(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        settings = {"replacements": {"Křest Josefa": "Křestní zápis Josefa"}}
+        general = build_book_model(con, root, editorial=settings)
+        personal = build_book_model(con, root, edition="personal", editorial=settings)
+        assert general.sources[0].title.startswith("Křestní zápis Josefa")
+        assert general.chapters[0].archival_plates[0].title == general.sources[0].title
+        assert personal.sources[0].title.startswith("Křest Josefa")
+
+
+def test_named_line_uses_site_chain_and_keeps_affines_out_of_book(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE _meta SET value=json_set(value, '$.lineages[0].surname_line', json_array('josef-kovar-1830','matej-kovar-1865','living-proband')) WHERE key='project_json'")
+        con.execute("UPDATE persons SET surname='Mlynář', full_name='František Mlynář' WHERE id='I100'")
+        settings = {"origins": {"kovar": {"direct_title": "Horní Ves a Mlýny"}},
+                    "omit_stories": ["data/pribehy/kovar/dolni-lhota.md"]}
+        model = build_book_model(con, root, scope="lineage", target="kovar", editorial=settings)
+        assert model.chapters[0].person_ids == ["I32", "I16"]
+        assert model.chapters[0].title == "Horní Ves a Mlýny"
+        assert not any(c.branch_id for c in model.chapters)
+        assert all(e.anchor_id != "p-I100" for group in model.register_groups for e in group.entries)
+        family = build_book_model(con, root, editorial=settings)
+        assert [s.title for s in family.chapters[0].stories] == ["Horní Ves a Mlýny"]
+        assert con.execute("SELECT COUNT(*) FROM persons WHERE id='I100'").fetchone()[0] == 1
+
+
+def test_fan_has_private_slots_and_named_ancestor_links(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        html = build_book_html(build_book_model(con, root))
+    fan = html.split('id="sec-fan">')[1].split('class="fan-legend"')[0]
+    assert "Jan Kovář" in fan and 'href="#p-I4"' in fan
+    assert "Karel Kovář" not in fan and "Petr Kovář" not in fan
+    assert "K 16" in fan and "1865" in fan
+
+
+def test_static_map_projection_and_cached_image(tmp_path, monkeypatch):
+    from engine.core import book_geography as geo
+    points = [("a", "North", 51, 14), ("b", "South", 49, 13)]
+    positions, scale, bbox = geo.project(points)
+    assert positions["a"][1] < positions["b"][1] and scale > 0
+    assert (bbox[2]-bbox[0]) / (bbox[3]-bbox[1]) == pytest.approx(5/3)
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        return b"\xff\xd8\xffimage\xff\xd9"
+    monkeypatch.setattr(geo, "_download_map", fetch)
+    path = geo.static_map(bbox, tmp_path)
+    assert geo.static_map(bbox, tmp_path) == path
+    assert len(calls) == 1 and "North" not in calls[0] and "bboxSR=3857" in calls[0]
+
+
+@pytest.mark.parametrize("edition", ["personal", "general"])
+def test_shared_story_edits_and_record_exclusions(tmp_path, edition):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        settings = {"shared_replacements": {"je zapsán": "je uveden"},
+                    "omit_records": ["rec_1750_bapt"]}
+        model = build_book_model(con, root, editorial=settings, edition=edition)
+        html = build_book_html(model)
+        assert "je uveden" in html
+        assert "Křest Josefa" not in html
+        assert not any(s.record_id == "rec_1750_bapt" for s in model.sources)
+        assert con.execute("SELECT id FROM records WHERE id='rec_1750_bapt'").fetchone()
+
+
+def test_personal_direct_register_is_separate_from_unlinked_people(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root, scope="lineage", target="kovar", edition="personal",
+                                 editorial={"origins": {"kovar": {"direct_title": "Horní Ves"}}})
+        group = model.register_groups[0]
+        assert group.title.endswith("Horní Ves")
+        assert [e.anchor_id for e in group.entries] == ["p-" + pid for pid in model.chapters[0].person_ids]
+        anchors = [e.anchor_id for g in model.register_groups for e in g.entries]
+        assert len(anchors) == len(set(anchors)) and "p-I100" in anchors
+
+
+def test_standalone_locator_uses_wide_map_and_supports_in_memory_export(tmp_path, monkeypatch):
+    from engine.core import book_geography as geo
+    root, db = _seed_book_workspace(tmp_path)
+    monkeypatch.setattr(geo, "_download_map", lambda url: b"\xff\xd8image\xff\xd9")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE places SET lat=48,lon=14 WHERE id='PL1'")
+        con.execute("UPDATE places SET lat=49,lon=15 WHERE id='PL2'")
+        con.execute("UPDATE person_computed SET death_place_id='PL2' WHERE person_id='I8'")
+        model = build_book_model(con, root, editorial={"origins": {"kovar": {"place_id": "PL1"}}})
+        html = build_book_html(model, basemap=True)
+        assert 'class="wide-origin"' in html
+        assert 'src="data:image/jpeg;base64,' in html
+
+
+def test_branch_titles_follow_privacy_and_lineage_numbers_survive_reordering(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        original = build_book_model(con, root)
+        con.execute("UPDATE _meta SET value=json_set(value, '$.lineages', json_array(json_extract(value, '$.lineages[1]'), json_extract(value, '$.lineages[0]'))) WHERE key='project_json'")
+        settings = {"branch_titles": {"kovar-dolni-lhota": "Karel Kovář"}}
+        model = build_book_model(con, root, scope="lineage", target="kovar", editorial=settings)
+        assert "Karel Kovář" not in build_book_html(model)
+        family = build_book_model(con, root)
+        assert family.fan_wedges[7].color == original.fan_wedges[7].color
+
+
+def test_story_diagrams_follow_generations_with_prose_between_them(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root)
+    story = model.chapters[0].stories[0]
+    story.paragraphs = [
+        ("p", "[Josef](/osoba/josef-kovar-1830) raised [Matěj](/person/matej-kovar-1865/)."),
+        ("p", "The family kept the mill."),
+        ("h2", "The next generation"),
+        ("p", "[Matěj](/person/matej-kovar-1865/) took over."),
+        ("p", "His son [Václav](/relative/vaclav-kovar-1900/) moved away."),
+        ("p", "[Jan](/person/jan-kovar-1935/) worked there too."),
+    ]
+    html = build_book_html(model)
+    first, second = [m.start() for m in re.finditer('<div class="story-tree">', html)]
+    assert first < html.index("family kept") < html.index("moved away") < second
+    assert second < html.index("worked there")
+    assert html.count('<div class="story-tree-block"><div class="story-tree">') == 2
+    diagram = html[second:].split("</div>")[0]
+    assert 'href="#p-I16"' in diagram and 'href="#p-I8"' in diagram
+    assert 'href="#p-I4"' not in diagram
+
+
+@pytest.mark.parametrize("scope", ["family", "lineage"])
+def test_french_story_routes_use_register_and_protect_living_ids(tmp_path, scope):
+    from engine.core.book_model import cited_records
+
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE persons SET slug=NULL WHERE id IN ('I1', 'I32')")
+        story = ("[Joseph](/personne/I32/) et [Mathieu](/parent/matej-kovar-1865/). "
+                 "[Baptême](/acte/rec_1750_bapt/)\n\n"
+                 "[Confidentiel](/personne/I1/)\n\n[Exemple public](/personne/I16/)")
+        con.execute("UPDATE stories SET body=? WHERE path='data/pribeh.md'", (story,))
+        model = build_book_model(con, root, scope=scope, target="kovar")
+    html = build_book_html(model)
+    assert "Confidentiel" not in html and "Exemple public" in re.sub("<[^>]+>", "", html)
+    assert 'href="#p-I32"><span class="dropcap">J</span>oseph</a>' in html
+    assert 'href="#p-I16">Mathieu</a>' in html
+    assert 'class="story-tree"' in html
+    assert cited_records(story) == ["rec_1750_bapt"]
+    assert 'Baptême<a class="sup-ref"' in html
+
+
+def test_french_lineage_uses_local_counts_and_quotes(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+    model.epigraph_text = "Le moulin"
+    html = build_book_html(model)
+    assert " os." not in html and " pers." in html
+    assert "«\u00a0Le moulin\u00a0»" in html
+
+
+def test_sparse_surname_sections_flow_with_other_content(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE surnames SET data_json=?", (json.dumps({"names": ["Kovář"]}),))
+        family = build_book_html(build_book_model(con, root))
+        assert 'class="sn-head">Kovářové' not in family
+        lineage = build_book_html(build_book_model(con, root, scope="lineage", target="kovar"))
+        assert 'href="#sec-surname"' not in lineage and 'id="sec-surname"' not in lineage
+        con.execute("UPDATE surnames SET data_json=?", (json.dumps({"origin": {"text": "From the valley"}}),))
+        family = build_book_html(build_book_model(con, root))
+        assert '<section class="surname-note">' in family
+        assert family.index("From the valley") < family.index('class="story-wrap"')
+
+
+def test_people_and_places_have_independent_index_pages(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root)
+    html = build_book_html(model)
+    for key, title in [("persons", "Index des personnes"), ("places", "Index des lieux")]:
+        assert f'href="#sec-index-{key}">{title}</a>' in html
+        assert f'<section class="archive-sec" id="sec-index-{key}">' in html
+    model.place_index = []
+    assert 'sec-index-places' not in build_book_html(model)
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_short_timeline_shares_the_locator_page(tmp_path, count):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+    assert len(model.river_branches) == 2
+    model.river_branches = model.river_branches[:count]
+    model.opening_geo.points = [("a", "Hill", 48, 14), ("b", "Valley", 49, 15)]
+    html = build_book_html(model)
+    assert html.index('id="sec-origin"') < html.index('id="sec-river"') < html.index('id="sec-surname"')
+    assert 'class="compact-river"' in html
+
+
+def test_branch_timeline_includes_last_recorded_death(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+    assert model.river_branches[-1].end_year == 1999
+    assert model.chapters[-1].years_span.endswith("–1999")
+
+
+@pytest.mark.parametrize("scope", ["family", "lineage"])
+def test_linked_feature_follows_family_history_and_keeps_research_notes_local(tmp_path, scope):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE stories SET body=? WHERE path='data/pribeh.md'", (
+            "---\ntitle: Histoire du village\n---\n\nEn 1900, voir [le moulin](/recits/kovar/moulin/).",))
+        path = "data/stories/kovar/moulin.md"
+        con.execute("INSERT INTO stories (path, title, body, source_file) VALUES (?, ?, ?, ?)", (
+            path, "Le moulin", "---\ntitle: Le moulin\n---\n\n## En 1700\n\nLe moulin ouvre.\n\n"
+            "## Recherches\n\n- Chercher le nom du premier meunier dans les registres de la paroisse.", path))
+        model = build_book_model(con, root, scope=scope, target="kovar")
+    html = build_book_html(model)
+    assert html.index("Histoire du village") < html.index('class="side-story"')
+    assert html.count('class="side-story"') == 1
+    assert "En marge du récit" in html
+    assert html.count("Chercher le nom") == 1
+    link = re.search(r'class="story-ref" href="#([^"]+)">le moulin</a>', html)
+    assert link and html.count(f'id="{link[1]}"') == 1
+    if scope == "family":
+        chapter = html.split('id="chap-1">')[1].split('id="chap-2">')[0]
+        assert chapter.index('class="plate-title"') < chapter.index('class="side-story"')
+        assert 'class="closing-pedigree"' in chapter
+
+
+def test_explicit_metadata_and_custom_routes(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(str(db)) as con:
+        cfg = json.loads(con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()[0])
+        cfg["url_policy"] = {"ancestor_prefix": "/tree/a/", "record_prefix": "/evidence/"}
+        cfg["lineages"][0].update(main_story="history", anchor_person_id="I8", root_kekule=9,
+                                  origin={"place_id": "PL1", "description": "Valley origin"})
+        con.execute("UPDATE _meta SET value=? WHERE key='project_json'", (json.dumps(cfg),))
+        con.execute("DELETE FROM stories")
+        for path, data in [
+            ("data/stories/unrelated.md", "id: history\ntype: family_history\nlineage: kovar\ntitle: Main account\n---\n\n"
+             "[Ancestor](/tree/a/josef-kovar-1830/) and [Evidence](/evidence/rec_1750_bapt/).\n\n"
+             "<!-- personal: Your mill. -->\nThe mill.\n\n[Private](/tree/a/living-father/)"),
+            ("data/stories/different.md", "id: craft\ntype: side_story\nparent_story: history\nlineage: kovar\ntitle: Craft\n---\n\nIn 1600."),
+            ("data/stories/other.md", "id: notes\nlineage: kovar\ntype: research_note\npublication: web\n---\n\nWeb only.")]:
+            con.execute("INSERT INTO stories VALUES (?,?,?,?)", (path, "Story", "---\n"+data, path))
+        for scope in ("family", "lineage"):
+            model = build_book_model(con, root, scope=scope, target="kovar")
+            html = build_book_html(model)
+            assert "Valley origin" in html and "Web only" not in html and "Private" not in html
+            assert html.index("Main account") < html.index('class="side-story"')
+            assert 'href="#p-I32"><span class="dropcap">A</span>ncestor' in html and 'Evidence<a class="sup-ref"' in html
+            html = re.sub("<[^>]+>", "", html)
+            assert "Your mill." not in html and "The mill." in html
+            assert "I8" in model.chapters[0].person_ids
+        html = build_book_html(build_book_model(con, root, edition="personal"))
+        html = re.sub("<[^>]+>", "", html)
+        assert "Your mill." in html and "The mill." not in html
+
+
+def test_reject_invalid_publication_and_story_references(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        for field in ("publication: typo", "lineage: missing", "type: unknown",
+                      "branch: missing", "type: side_story\nparent_story: missing"):
+            con.execute("UPDATE stories SET body=? WHERE path='data/pribeh.md'",
+                        ("---\nid: story\n" + field + "\n---\n\nTest.",))
+            with pytest.raises(ValueError):
+                build_book_model(con, root)
+
+
+def test_sparse_project_keeps_story_without_lineages(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE _meta SET value=json_remove(value, '$.lineages') WHERE key='project_json'")
+        html = build_book_html(build_book_model(con, root))
+        assert "Kořeny v Horní Vsi" in html
+
+
+def test_map_marker_and_parent_branch():
+    from engine.core.book_metadata import validate_stories
+    meta = validate_stories([
+        {"path": "a", "body": "---\nid: a\nlineage: l\nbranch: b\n---\n\n## Town\n\n<!-- map: p -->"},
+        {"path": "c", "body": "---\nid: c\nlineage: l\ntype: side_story\nparent_story: a\n---"}],
+        {"l": {}}, {"b": "l"}, {"p"})
+    assert meta["a"]["map_headings"] == {"p": "Town"}
+    assert meta["c"]["branch"] == "b"
+
+
+def test_unsynchronized_catalogue_does_not_render_empty_book(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("DELETE FROM _meta WHERE key='project_json'")
+        with pytest.raises(ValueError, match="sync"):
+            build_book_model(con, root)
+
+
+def test_research_numbering_follows_catalogue_even_for_surname_scope(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("INSERT INTO research_items (id, status, title, public_title, source_file) "
+                    "VALUES ('a', 'open', 'First', 'First', 'research.json')")
+        con.execute("INSERT INTO research_item_persons VALUES ('a','I32','research.json')")
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+        assert model.research_questions[0].title == "First"
+
+
+def test_web_only_links_stay_out_of_both_book_editions():
+    from engine.core.book_metadata import edition_text
+    raw = ("<!-- personal: Your mill. -->\n"
+           "The mill<!-- web --> ([map](/map/))<!-- /web -->.")
+    assert edition_text(raw, "general", {}) == "The mill."
+    assert edition_text(raw, "personal", {}) == "Your mill."
+
+
+@pytest.mark.parametrize("profile", ["print", "mobile"])
+def test_french_sosa_labels_and_ancestor_groups(tmp_path, profile):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE person_computed SET all_kekules_json='[8,10]' WHERE primary_kekule=8")
+        model = build_book_model(con, root)
+    html = build_book_html(model, profile=profile)
+    assert not re.search(r"\bK\s+\d|numéros K\b", html)
+    assert "Sosa 16" in html and "Sosa 10" in html
+    assert "3ᵉ génération" in html
+    register = html.split('id="reg-vyvod">')[1].split('</section>')[0]
+    if profile == "print":
+        assert "Côté paternel" in register
+        assert 'class="family"' in register and "Kovářové" in register
+        pair = register.split('class="kin"', 1)[1].split('class="kin"', 1)[0]
+        assert 'id="p-I4"' in pair and 'id="p-I5"' in pair
+    else:
+        assert 'class="krcol' not in register
+    for entry in model.register_groups[0].entries:
+        assert register.count(f'id="{entry.anchor_id}"') == 1
+
+
+def test_register_pagination_keeps_pairs_and_reuses_both_columns():
+    from engine.core.book_register import paginate
+    numbers = [4, 5, 6, 7, *range(48, 64)]
+    pages = list(paginate(numbers, {k: 42 for k in numbers}, {}))
+    assert pages[0][0] == (0, [4, 5])
+    assert [side for side, keys in pages[-1]] == [1, 1]
+    columns = [keys for page in pages for side, keys in page]
+    assert sorted(k for keys in columns for k in keys) == numbers
+    assert all(k ^ 1 in keys for keys in columns for k in keys)
+    assert list(paginate([1], {1: 20}, {})) == [[(None, [1])]]
+
+
+def test_deceased_root_precedes_both_sides(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE person_computed SET is_living=0 WHERE primary_kekule=1")
+        html = build_book_html(build_book_model(con, root))
+    register = html.split('id="reg-vyvod">')[1].split('</section>')[0]
+    assert register.index('id="p-I1"') < register.index('class="duo"')
+    assert register.count('id="p-I1"') == 1
+
+
+def test_book_print_names_and_source_chronology(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE records SET year=NULL, title=id WHERE id='rec_1750_bapt'")
+        con.execute("UPDATE persons SET full_name='? ?', given_name='?', surname='?' WHERE id='I4'")
+        con.execute("UPDATE persons SET full_name='Jean MARTIN st.', given_name='Jean MARTIN', surname='st.' WHERE id='I5'")
+        con.execute("UPDATE persons SET full_name='Alice (?)', given_name='Alice', surname='(?)' WHERE id='I6'")
+        model = build_book_model(con, root)
+    assert model.sources[0].year == 1830
+    assert model.sources[0].portal == "Archives" and "_" not in model.sources[0].title
+    html = build_book_html(model)
+    assert "? ?" not in html and "Nom inconnu" in html
+    assert 'id="p-I4"' in html
+    assert not any(a == "p-I4" for _, _, a in model.person_index)
+    assert model.person_index[0][1].startswith("Alice")
+    assert any(label.startswith("Martin, Jean st.") for _, label, _ in model.person_index)
+
+
+def test_book_place_pages_unique_before_limit():
+    from engine.core.book_pdf import resolve_places
+    anchors = {f"p-{i}": 5 if i < 7 else i for i in range(14)}
+    markup = '<span class="place-pages">' + ", ".join(
+        f'<a class="idx-pg" href="#{key}"></a>' for key in anchors) + '</span>'
+    result = resolve_places(markup, anchors)
+    assert re.findall('href="#(.*?)"', result) == ['p-0', 'p-7', 'p-8', 'p-9', 'p-10', 'p-11']
+
+
+def test_book_typesetting_and_localization(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root)
+    sp = model.chapters[0].surname_profile
+    sp.origin_sources = ["*A & B*"]
+    model.chapters[0].stories[0].paragraphs = [
+        ("h2", "Le village (1850–1860)"), ("p", "Voir [*Le livre*](https://example.org).")]
+    html = build_book_html(model)
+    assert "<em>A &amp; B</em>" in html and "<em>Le livre</em>" in html
+    assert 'class="story-cue">1850–1860</span> Le village</h4>' in html
+    assert ".src-tbl tr { break-inside: avoid;" in html
+    assert "Archives\u00a0↗" in html and "Outlines:" not in html
+    assert "text-overflow: ellipsis" not in html
+    assert "#sec-deep-plates > .ped-plate { break-before: auto;" in html
+    assert "height: 124mm" not in html
+
+
+def test_story_opening_stays_with_its_heading_and_short_sections_flow(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root)
+    model.chapters[0].stories[0].paragraphs = [("h2", "Le village"), ("p", "Une famille.")]
+    html = build_book_html(model)
+    assert '<div class="story-opening"><h4 class="story-h4">Le village</h4><p' in html
+    assert '.story-wrap > .ped-plate { break-before: auto;' in html
+    assert '.archive-sec[id^="reg-"] + .archive-sec[id^="reg-"]' in html
+
+
+def test_print_index_preserves_spelling_and_annotations():
+    from engine.core.book_model import _index_name, _fmt_date
+
+    def indexed(given, surname):
+        return _index_name(dict(given_name=given, surname=surname, full_name=f"{given} {surname}"))
+
+    assert indexed("Eva Šedivá", "Sedivá") == "Šedivá, Eva"
+    assert indexed("Eva Sedivá", "Šedivá") == "Šedivá, Eva"
+    assert indexed("Otec Jana Malého", "(?)") == "Otec Jana Malého (?)"
+    assert indexed("Marie Dupré", "Dupre") == "Dupré, Marie"
+    assert indexed("Marie Dupré", "Dupré (?)") == "Dupré (?), Marie"
+    assert indexed("Marie Dupré", "(?)") == "Dupré, Marie (?)"
+    assert indexed("Marie Dupré", "(Roux)") == "Dupré, Marie (Roux)"
+    assert indexed("Marie Anne", "") == "Marie Anne"
+    assert _fmt_date("1812-06", None, "cs") == "6/1812"
+    assert _fmt_date("1812-06", None, "fr") == "06/1812"
+
+
+def test_print_linked_opening_and_citation(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root)
+    ch = model.chapters[0]
+    ch.surname_profile.origin_sources = ["[*Gazette*](https://example.org/a)"]
+    ch.stories[0].paragraphs = [("p", "[Une](https://example.org) famille."), ("p", "Ensuite.")]
+    html = build_book_html(model)
+    assert 'href="https://example.org/a" target="_blank"><em>Gazette</em>' in html
+    assert '<span class="dropcap">U</span>ne</a>' in html
+    assert ' · <a class="ext-ref"' not in html.split('<table class="src-tbl">')[1].split('</table>')[0]
+    assert '.src-tbl .ext-ref { white-space: nowrap; hyphens: none;' in html
+    assert '.src-tbl tbody tr:nth-last-child(-n+5)' in html
+
+
+@pytest.mark.parametrize("locale,heading,system", [
+    ("cs", "Jak číst tuto knihu", "Kekulé"),
+    ("fr", "Comment lire ce livre", "Sosa"),
+    ("en", "How to read this book", "Ahnentafel"),
+])
+def test_book_reader_pages_follow_register(tmp_path, locale, heading, system):
+    root, db = _seed_book_workspace(tmp_path, locale=locale)
+    with sqlite3.connect(str(db)) as con:
+        for scope in ("family", "lineage", "branch"):
+            target = None if scope == "family" else "kovar"
+            if scope == "branch":
+                target = con.execute("SELECT id FROM branches LIMIT 1").fetchone()[0]
+            model = build_book_model(con, root, scope=scope, target=target)
+            html = build_book_html(model)
+            assert html.index('class="front-matter"') < html.index('id="sec-guide"') < html.index('id="sec-glossary"') < html.index('id="sec-index-persons"')
+            guide = html.split('id="sec-guide">')[1].split('</section>')[0]
+            assert heading in guide and 'href="#sec-glossary"' in guide
+            assert 'href="#sec-guide"' in html and 'href="#sec-glossary"' in html
+            if scope == "family":
+                assert system in guide and 'href="#reg-vyvod"' in guide
+                assert "d’Aboville" not in guide
+            else:
+                assert "d’aboville" in guide.lower() and "A1.2.1" in guide and system not in guide
+            assert set(re.findall('href="#([^"]+)"', guide)) <= set(re.findall(' id="([^"]+)"', html))
+
+
+def test_book_glossary_public_terms_only(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        terms = {"Meunier": "Métier & <outil>", "Rivière": "Karel Kovář", "Absent": "Unused term"}
+        con.execute("UPDATE _meta SET value=json_set(value, '$.site.glossary', json(?)) WHERE key='project_json'", (json.dumps(terms),))
+        model = build_book_model(con, root)
+    model.chapters[0].stories[0].paragraphs = [("p", "Un meunier près de la rivière.")]
+    model.sources = []
+    html = build_book_html(model, profile="mobile")
+    glossary = html.split('id="sec-glossary">')[1].split('</section>')[0]
+    assert "Métier &amp; &lt;outil&gt;" in glossary
+    assert "Karel Kovář" not in html and "Unused term" not in glossary
+    assert 'href="#sec-sources"' not in glossary
+    assert 'href="#' + model.chapters[0].chapter_id + '"' in glossary
+
+
+def test_reader_glossary_matches_archival_words_and_occupations(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="cs")
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root)
+    model.chapters[0].stories[0].paragraphs = [("p", "V matrice je zápis o křtu chalupníka.")]
+    glossary = build_book_html(model).split('id="sec-glossary">')[1].split('</section>')[0]
+    assert all(f"<dt>{term}<" in glossary for term in ("Matrika", "Křest", "Chalupník"))
+    assert "<dt>Sčítání lidu<" not in glossary
+
+
+def test_reader_source_link_is_inline_inside_flex_item(tmp_path):
+    # WeasyPrint drops the PDF annotation when an anchor is itself a flex item.
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root)
+    guide = build_book_html(model).split('id="sec-guide">')[1].split('</section>')[0]
+    assert '<div class="read-source"><span><a href="#src-1">' in guide
+
+
+def test_insee_share_uses_connected_tree_across_editions(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE places SET country='FR', admin_code='42001' WHERE id='PL1'")
+        stats = dict(provider="fr-insee", unit="births", period=[1891, 2000], total=400,
+                     by_name={"KOVAR": 400}, regions={"42": 150})
+        con.execute("UPDATE surnames SET data_json=?", (json.dumps({"stats": stats}),))
+        model = build_book_model(con, root)
+        html = build_book_html(model)
+        assert "1,00 %" in html and "4 / 400" in html and "1891–2000" in html
+        assert "Karel Kovář" not in html and 'id="p-I1"' not in html
+        branch = build_book_model(con, root, scope="branch", target="kovar-dolni-lhota")
+        assert "4 / 400" in build_book_html(branch)
+        con.execute("UPDATE person_computed SET in_main_component=0 WHERE person_id='I2'")
+        assert "0,75 %" in build_book_html(build_book_model(con, root))
+        con.execute("UPDATE person_computed SET death_year=1971 WHERE person_id='I8'")
+        assert "0,50 %" in build_book_html(build_book_model(con, root))
+        stats["by_name"]["OTHER"] = 0
+        con.execute("UPDATE surnames SET data_json=?", (json.dumps({"stats": stats}),))
+        assert 'class="sn-coverage"' not in build_book_html(build_book_model(con, root))
+
+
+def test_czech_resident_snapshot_is_not_historical_surname_count(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="cs")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE surnames SET data_json=json_set(data_json,'$.stats.unit','residents','$.stats.period',json('[2017,2017]'))")
+        con.execute("UPDATE places SET country='CZ' WHERE id='PL1'")
+        con.execute("UPDATE person_computed SET death_year=2020 WHERE person_id='I4'")
+        model = build_book_model(con, root)
+        html = build_book_html(model)
+        assert "4 / 1 284" in html and "0,31 %" in html
+        con.execute("UPDATE persons SET surname='Kovar' WHERE id='I102'")
+        con.execute("UPDATE person_computed SET birth_year=NULL, in_main_component=0 WHERE person_id='I102'")
+        for scope in ("family", "lineage", "branch"):
+            model = build_book_model(con, root, scope=scope, target="kovar-dolni-lhota" if scope == "branch" else "kovar")
+            assert "4 / 1 284" in build_book_html(model)
+        con.execute("UPDATE person_computed SET birth_year=2018 WHERE person_id='I102'")
+        assert "3 / 1 284" in build_book_html(build_book_model(con, root))
+        con.execute("INSERT INTO events(id,kind,year,month,precision,place_id,source_file) VALUES('home','residence',2017,1,'month','PL1','events.json')")
+        for pid, role in [('I4','principal'), ('I4','resident'), ('I2','principal'), ('I8','mentioned')]:
+            con.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES('home',?,?, 'events.json')", (pid, role))
+        html = build_book_html(build_book_model(con, root))
+        assert "2 / 1 284" in html and "0,16 %" in html
+
+
+def test_book_insee_locations_and_unknowns_match_site(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        stats = dict(provider="fr-insee", unit="births", period=[1891, 2000], total=200,
+                     by_name={"KOVAR": 200}, regions={"42": 150})
+        con.execute("UPDATE surnames SET data_json=?", (json.dumps({"stats": stats}),))
+        def counts():
+            result = build_book_model(con, root).chapters[0].surname_profile.coverage
+            return result.count, result.unknown
+        assert counts() == (4, 4)
+        con.execute("UPDATE places SET country='FR', admin_code='97101' WHERE id='PL1'")
+        con.execute("UPDATE person_computed SET death_year=1965 WHERE person_id='I8'")
+        assert counts() == (4, 2)
+        con.execute("UPDATE person_computed SET birth_year=1899 WHERE person_id='I8'")
+        assert counts() == (3, 2)
+        con.execute("UPDATE places SET country='BE' WHERE id='PL1'")
+        assert counts() == (2, 2)
+
+
+def test_snapshot_excludes_foreign_branch_and_contacts_without_changing_tree(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="cs")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE surnames SET data_json=json_set(data_json,'$.stats.unit','residents','$.stats.period',json('[2017,2017]'))")
+        con.execute("UPDATE person_computed SET death_year=2020 WHERE person_id='I4'")
+        con.execute("UPDATE persons SET maiden_surname='Other' WHERE id='I4'")
+        con.execute("UPDATE persons SET maiden_surname='Kovářová', surname='Other' WHERE id='I3'")
+        con.execute("UPDATE branches SET extra_json=?", (json.dumps({"member_slugs": ["living-cousin"]}),))
+        excluded = {"branches": ["kovar-dolni-lhota"], "people": ["I2"]}
+        con.execute("UPDATE _meta SET value=json_set(value,'$.lineages[0].mvcr_exclude',json(?)) WHERE key='project_json'", (json.dumps(excluded),))
+        def count():
+            return build_book_model(con, root).chapters[0].surname_profile.coverage.count
+        assert count() == 2
+        con.execute("UPDATE places SET country='US' WHERE id='PL1'")
+        con.execute("INSERT INTO events(id,kind,year,month,precision,place_id,source_file) VALUES('home','residence',2017,1,'month','PL1','events.json')")
+        con.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES('home','I4','principal','events.json')")
+        assert count() == 1
+        assert 'id="p-I4"' in build_book_html(build_book_model(con, root))
+
+
+def test_czech_estimate_infers_married_name_once_and_respects_exclusions(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE surnames SET data_json=json_set(data_json,'$.stats.unit','residents','$.stats.period',json('[2017,2017]'))")
+        def estimate():
+            return build_book_model(con, root).chapters[0].surname_profile.coverage
+        base = estimate().count
+        con.execute("INSERT INTO relationships(id,kind,role,from_person_id,to_person_id,status,source_file) VALUES('m','couple','marriage','I3','I4','accepted','rels.json')")
+        assert estimate().count == base + 1
+        assert estimate().inferred == 1
+        assert "Předpokládané příjmení po sňatku: 1" in build_book_html(build_book_model(con, root))
+        con.execute("UPDATE persons SET surname='Other' WHERE id='I3'")
+        assert estimate().count == base
+        con.execute("UPDATE persons SET surname='Kovář' WHERE id='I3'")
+        assert estimate().count == base + 1 and estimate().inferred == 0
+        con.execute("UPDATE persons SET surname=maiden_surname WHERE id='I3'")
+        con.execute("UPDATE _meta SET value=json_set(value,'$.lineages[0].mvcr_exclude.people',json('[\"I4\"]')) WHERE key='project_json'")
+        assert estimate().count == base
+        con.execute("UPDATE relationships SET to_person_id='I2' WHERE id='m'")
+        con.execute("INSERT INTO events(id,kind,year,month,precision,source_file) VALUES('wed','marriage',2017,5,'month','events.json')")
+        con.executemany("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES('wed',?,?,'events.json')", [('I2','groom'), ('I3','bride')])
+        assert estimate().count == base
+        con.execute("UPDATE events SET year=2010 WHERE id='wed'")
+        assert estimate().count == base + 1
+
+
+def test_general_lineage_uses_places_and_keeps_descendants_together(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    settings = {"origins": {"kovar": {"direct_title": "Horní Ves · přímá linie"}},
+                "branch_titles": {"kovar-dolni-lhota": "Dolní Lhota · čp. 7 · pravděpodobná vazba"}}
+    with sqlite3.connect(str(db)) as con:
+        def book(edition):
+            return build_book_model(con, root, scope="lineage", target="kovar",
+                                    edition=edition, editorial=settings)
+        general, personal = book("general"), book("personal")
+        assert [c.title for c in general.chapters] == ["Horní Ves", "Dolní Lhota · čp. 7"]
+        assert not any(b.is_direct for b in general.river_branches)
+        assert not any(e.is_direct for g in general.register_groups for e in g.entries)
+        assert sorted(e.anchor_id for g in general.register_groups for e in g.entries) == sorted(
+            e.anchor_id for g in personal.register_groups for e in g.entries)
+        html = build_book_html(general)
+        assert "pravděpodobná vazba" not in html and "přímá linie" not in html
+        assert "reg-direct" not in html
+        assert "pravděpodobná vazba" in build_book_html(personal)
+
+
+@pytest.mark.parametrize("edition", ["general", "personal"])
+def test_descendant_references_are_unique_across_branches_and_founders(tmp_path, edition):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE persons SET surname='Kovář' WHERE id='I7'")
+        con.execute("UPDATE branches SET founder_ids_json='[\"I100\",\"I100\",\"I200\"]'")
+        model = build_book_model(con, root, scope="lineage", target="kovar", edition=edition)
+    groups = [g for g in model.register_groups if g.group_id != "reg-direct"]
+    numbers = [e.number for g in model.register_groups for e in g.entries]
+    assert len(set(numbers)) == len(numbers)
+    assert groups[0].title.startswith("A · Rozrod (d’Aboville) · ")
+    first = {e.anchor_id: e.number for e in groups[0].entries}
+    assert first["p-I100"] == "A1" and first["p-I200"] == "A2"
+    assert groups[1].entries[0].number == "B1"
+    for group in groups:
+        seen = set()
+        for e in group.entries:
+            assert e.gen == e.number.count(".") + 1
+            if "." in e.number:
+                assert e.number.rsplit(".", 1)[0] in seen
+            seen.add(e.number)
+
+
+def test_french_general_register_omits_relationship_label(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    settings = {"branch_titles": {"kovar-dolni-lhota": "Le Moulin · lien non établi"}}
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root, scope="lineage", target="kovar", editorial=settings)
+        assert model.register_groups[0].title.endswith(" · Le Moulin")
+        assert "lien non établi" not in build_book_html(model)
+
+
+def test_book_library_is_atomic_and_obeys_visibility(tmp_path, monkeypatch):
+    from engine.core import book_library as library
+
+    root, db = _seed_book_workspace(tmp_path)
+    output = db.parent / "books"
+
+    def render(job):
+        _, _, dest, target, edition = job
+        Path(dest).write_bytes(b"%PDF-")
+        return {"slug": target, "edition": edition}
+
+    monkeypatch.setattr(library, "_render", render)
+    library.publish(root, db, jobs=1)
+    manifest = output / "catalog.json"
+    old = manifest.read_bytes()
+    volumes = json.loads(old)["volumes"]
+    assert {v["slug"] for v in volumes} == {None, "kovar", "novak"}
+    assert {v["edition"] for v in volumes} == {"general"}
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE _meta SET value=json_set(value,'$.living_policy.show_on_web',json('true')) WHERE key='project_json'")
+    monkeypatch.setattr(library, "_render", lambda job: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        library.publish(root, db, jobs=1)
+    assert manifest.read_bytes() == old
+    monkeypatch.setattr(library, "_render", render)
+    library.publish(root, db, jobs=1)
+    assert len(json.loads(manifest.read_text())["volumes"]) == 6
+
+
+def test_publisher_isolates_image_caches_per_volume(tmp_path, monkeypatch):
+    from engine.core import book_library as library
+
+    root, db = _seed_book_workspace(tmp_path)
+    caches = []
+
+    def capture(*args, **kwargs):
+        caches.append(kwargs.get("thumb_dir"))
+        raise RuntimeError("stop before PDF generation")
+
+    monkeypatch.setattr(library, "export_book", capture)
+    for i in range(2):
+        with pytest.raises(RuntimeError, match="stop before PDF generation"):
+            library._render((root, db, tmp_path / f"{i}.pdf", None, "general"))
+    assert all(caches) and caches[0] != caches[1]
