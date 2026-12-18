@@ -580,3 +580,34 @@ def test_story_diagrams_follow_generations_with_prose_between_them(tmp_path):
     diagram = html[second:].split("</div>")[0]
     assert 'href="#p-I16"' in diagram and 'href="#p-I8"' in diagram
     assert 'href="#p-I4"' not in diagram
+
+
+@pytest.mark.parametrize("scope", ["family", "lineage"])
+def test_french_story_routes_use_register_and_protect_living_ids(tmp_path, scope):
+    from engine.core.book_model import cited_records
+
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE persons SET slug=NULL WHERE id IN ('I1', 'I32')")
+        story = ("[Joseph](/personne/I32/) et [Mathieu](/parent/matej-kovar-1865/). "
+                 "[Baptême](/acte/rec_1750_bapt/)\n\n"
+                 "[Confidentiel](/personne/I1/)\n\n[Exemple public](/personne/I16/)")
+        con.execute("UPDATE stories SET body=? WHERE path='data/pribeh.md'", (story,))
+        model = build_book_model(con, root, scope=scope, target="kovar")
+    html = build_book_html(model)
+    assert "Confidentiel" not in html and "Exemple public" in re.sub("<[^>]+>", "", html)
+    assert 'href="#p-I32">Joseph</a>' in html
+    assert 'href="#p-I16">Mathieu</a>' in html
+    assert 'class="story-tree"' in html
+    assert cited_records(story) == ["rec_1750_bapt"]
+    assert 'Baptême<a class="sup-ref"' in html
+
+
+def test_french_lineage_uses_local_counts_and_quotes(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+    model.epigraph_text = "Le moulin"
+    html = build_book_html(model)
+    assert " os." not in html and " pers." in html
+    assert "«\u00a0Le moulin\u00a0»" in html
