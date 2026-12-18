@@ -4,6 +4,7 @@ import {
   findRelationshipPath,
   formatCousinLabel,
   collapseBranch,
+  reachablePeople,
 } from '../src/lib/relationshipPath.ts';
 
 function mk(id, parents = [], children = [], spouses = [], extra = {}) {
@@ -95,4 +96,16 @@ test('collapseBranch keeps short branches intact and collapses middle of long br
   assert.deepEqual(long[2].ids, ['g3', 'g4', 'g5', 'g6', 'g7']);
   assert.equal(long[2].startGen, 3);
   assert.equal(long[2].endGen, 7);
+});
+
+test('reachablePeople returns only traversable relatives excluding self and disconnected nodes', () => {
+  const reach = reachablePeople(people, 'Q');
+  const ids = reach.map((r) => r.id);
+  assert.ok(!ids.includes('Q'), 'excludes self');
+  assert.ok(!ids.includes('X'), 'excludes disconnected node');
+  assert.ok(ids.includes('O'), 'includes blood cousin');
+  assert.ok(ids.includes('S'), 'includes spouse-connected relative');
+  // Closest nodes come first
+  assert.equal(reach[0].id, 'A');
+  assert.equal(reach[0].dist, 1);
 });
