@@ -380,3 +380,15 @@ python -m engine --root ./my-family-tree skills sync
 The full guides appear under `.agents/skills/` with pointers under `.claude/skills/`. Austria and Germany use these guides with the shared engine workflow. Archive-specific automated tools are available for the sources listed under the Czech, French and Italian adapters above.
 
 Run `skills sync` again after every engine update and commit the result with the new engine version. When the workspace has the pre-commit hook (`engine hook install`), a commit that bumps the engine or stages skills while they differ from the engine's is rejected; other commits get a warning.
+
+## Acknowledgments
+
+`genealogy-engine` started from and builds on [rodokmen-skill](https://github.com/sarsonj/rodokmen-skill) by [Jindřich Šaršon](https://github.com/sarsonj), released under the MIT License.
+
+Parts of this repository were adapted or ported from `rodokmen-skill`, including:
+
+- Czech and Austrian archive tools, polite-access guards, and image caching in `engine/adapters/common/` and `engine/adapters/cz/`.
+- Research helpers for direct-line highlights (`engine/core/ideas.py`) and homonymous-couple disambiguation (`engine/core/cases.py`).
+- Family web views, including the metro-map lineage timeline (`engine/web/src/lib/metroTimeline.ts`) and tree insights (`engine/web/src/lib/insights.ts`).
+
+You can check for new upstream archive tools and reference updates with `python -I -X utf8 -m engine upstream` (tracked in `.upstream_archive_ref`).
