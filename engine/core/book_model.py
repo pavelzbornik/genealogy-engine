@@ -11,6 +11,7 @@ import math
 import os
 import re
 import sqlite3
+import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -288,6 +289,10 @@ def _print_name(value):
                     for word in text.split())
 
 
+def _accent_count(name):
+    return sum(bool(unicodedata.combining(ch)) for ch in unicodedata.normalize("NFD", name))
+
+
 def _index_name(person):
     surname = (person["surname"] or "").strip()
     given = _print_name(person["given_name"])
@@ -297,7 +302,7 @@ def _index_name(person):
     suffix = ""
     if surname.lower() in {"st.", "ml.", "jr.", "sr."} or re.fullmatch(r"\([^()]+\)|\[\?\]", surname):
         # Imports can put a trailing alias or uncertainty marker in the surname field.
-        if " " not in given:
+        if " " not in given or re.match(r"^(?:otec|matka|père de|mère de|father of|mother of) ", given, re.I):
             return full or given
         suffix = " " + surname
         given, _, surname = given.rpartition(" ")
@@ -311,7 +316,7 @@ def _index_name(person):
     tail = core.rsplit(" ", words)
     candidate = " ".join(tail[-words:])
     if _fold(candidate) == _fold(base):
-        if not base.isascii() or candidate.isascii():
+        if _accent_count(base) >= _accent_count(candidate):
             candidate = base
         surname = candidate + surname[len(base):]
         suffix = given[len(core):] + suffix

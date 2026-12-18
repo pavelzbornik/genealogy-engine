@@ -1254,7 +1254,8 @@ def build_book_html(
             f"<td>{_esc(s.date_str)}</td>"
             f"<td>{_esc(s.title)}</td>"
             f"<td>{_esc(s.volume or s.archive)}"
-            + (f' · <a class="ext-ref" href="{_esc(s.url)}" target="_blank">{_esc(s.portal)} ↗</a>' if s.url else "")
+            + (" · " if s.url and (s.volume or s.archive) else "")
+            + (f'<a class="ext-ref" href="{_esc(s.url)}" target="_blank">{_esc(s.portal)} ↗</a>' if s.url else "")
             + "</td></tr>"
             for s in model.sources
         )
