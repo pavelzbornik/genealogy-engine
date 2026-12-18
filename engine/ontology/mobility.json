@@ -1,0 +1,78 @@
+{
+  "_note": "Historical movement-pattern profiles for expanding-ring parish search. Occupation stems are accent-folded lowercase prefixes.",
+  "ring_radii_km": {
+    "ring1": 7.0,
+    "ring2": 15.0,
+    "ring3": 30.0
+  },
+  "profiles": {
+    "settled": {
+      "label": "Landed / settled householder",
+      "default_radius_km": 15.0,
+      "max_ring": 2,
+      "promote_same_domain": false,
+      "promote_direct_kin": true,
+      "child_residence_death_boost": 30.0,
+      "same_domain_boost": 12.0,
+      "kin_boost": 22.0,
+      "index_boost": 10.0,
+      "occupation_stems": [
+        "sedlak", "chalupnik", "domkar", "vymenkar", "zahradnik", "baracnik",
+        "pulsedlnik", "ctvrtlanik", "celolanik", "pololanik", "statkar", "rolnik",
+        "hospodar", "familiant", "mestan", "rychtar",
+        "bauer", "hausler", "kleinhausler", "chaluppner", "halbbauer", "viertelbauer",
+        "ausgedinger", "grundbesitzer", "landwirt", "gartner", "burger",
+        "laboureur", "cultivateur", "proprietaire", "fermier", "metayer",
+        "contadino", "agricoltore", "possidente",
+        "rusticus", "colonus", "casarius", "hortulanus", "farmer", "yeoman"
+      ]
+    },
+    "marriage_bride": {
+      "label": "Marriage (bride's parish & same-domain bias)",
+      "default_radius_km": 15.0,
+      "max_ring": 2,
+      "promote_same_domain": true,
+      "promote_direct_kin": true,
+      "child_residence_death_boost": 0.0,
+      "same_domain_boost": 25.0,
+      "kin_boost": 20.0,
+      "index_boost": 12.0,
+      "occupation_stems": []
+    },
+    "mobile": {
+      "label": "Landless / mobile occupation (estate & wider-ring movement)",
+      "default_radius_km": 25.0,
+      "max_ring": 3,
+      "promote_same_domain": true,
+      "promote_direct_kin": true,
+      "child_residence_death_boost": 20.0,
+      "same_domain_boost": 28.0,
+      "kin_boost": 20.0,
+      "index_boost": 14.0,
+      "occupation_stems": [
+        "podruh", "celedin", "pacholek", "devecka", "sluzka", "sluzebna", "sluha",
+        "nadenik", "delnik", "pastyr", "ovcak", "mlynar", "vojak", "cetnik",
+        "safar", "porybny", "hajny", "myslivec", "kocar", "vozak", "uhlir",
+        "dratenik", "podomni", "kominik", "pocestny", "zeleznicar",
+        "inwohner", "inmann", "taglohner", "knecht", "magd", "dienstmagd",
+        "dienstbote", "hirt", "schafer", "muller", "soldat", "fuhrmann",
+        "kutscher", "jager", "forster", "bergmann", "arbeiter", "fabrikarbeiter",
+        "journalier", "domestique", "servante", "berger", "meunier", "soldat", "militaire",
+        "bracciante", "giornaliero", "servo", "pastore", "mugnaio", "soldato",
+        "inquilinus", "pastor", "opilio", "molitor", "miles", "laborer", "shepherd", "miller", "soldier"
+      ]
+    },
+    "default": {
+      "label": "General (occupation unknown)",
+      "default_radius_km": 15.0,
+      "max_ring": 2,
+      "promote_same_domain": false,
+      "promote_direct_kin": true,
+      "child_residence_death_boost": 18.0,
+      "same_domain_boost": 16.0,
+      "kin_boost": 20.0,
+      "index_boost": 12.0,
+      "occupation_stems": []
+    }
+  }
+}

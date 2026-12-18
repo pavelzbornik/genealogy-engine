@@ -15,7 +15,7 @@ description: "Genealogy workflow for SQLite sync, search, archival record bundle
 - End a round: `check --main-only`, `audit --no-sync --section links --section content --section extraction`, `coverage --diff ...`, update `data/news.md` (`data/novinky.md`) if primary records were added, `ideas`, and `research event` (`kind: "dalsi_krok"`) for unfinished threads.
 
 ## 2. Queries and edits
-- Use `engine report person|volume|backlog|handoff|missing|uncertain`, `engine search`, `engine ontology describe <kind>`, read-only `engine sql`; never grep shards. `birth_place_derived`/`death_place_derived` = 1 (`person_computed`): place from a secondary event; verify before citing.
+- Use `engine report person|volume|backlog|handoff|missing|uncertain`, `engine nearby-parishes`, `engine search`, `engine ontology describe <kind>`, read-only `engine sql`; never grep shards. `birth_place_derived`/`death_place_derived` = 1 (`person_computed`): place from a secondary event; verify before citing.
 - Edit only via `record apply` (after `record coverage`), `batch`, `person link-record|unlink-record|set-recorded|set-occupation|add-evidence|remove-evidence|add-participant|set-role|remove-participant|set-age|set-name|name-variant [--remove]|note|sex|living|merge|rename-id|remove`, `event show|update|supersede|merge|remove`, `exception list|show|update|remove`, `relationship add|show|update|retarget|add-evidence|remove-evidence|remove`, `registry list|show|upsert|merge|remove`, `record show|update|media [--remove]|boxes [--clear]|reading|remove`, `log add|show|fix|cancel`.
 - Set primary names with `person set-name` (`--refresh-slug`/`--slug` if stale).
 - Commit first. Preview with `--dry-run`. See `batch --help` for keys. Batch record removal requires `keep_media: true`.

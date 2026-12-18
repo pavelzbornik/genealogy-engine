@@ -188,6 +188,45 @@ def load_parishes():
     return json.load(open(DATA_FILE, encoding="utf-8"))
 
 
+def load_normalized_parishes(root):
+    """Load data/parishes.json (or data/fary.json) for `root`, normalized to English keys and B/M/D codes."""
+    path = parishes_file(root)
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        raw = json.load(f)
+    out = {}
+    for village, rec in (raw or {}).items():
+        if not isinstance(rec, dict):
+            continue
+        books = []
+        for b in _get(rec, "books", []) or []:
+            if not isinstance(b, dict):
+                continue
+            kinds = {}
+            for code, span in (_get(b, "kinds", {}) or {}).items():
+                if isinstance(span, (list, tuple)) and len(span) == 2:
+                    kinds[_english_code(code)] = [int(span[0]), int(span[1])]
+            books.append({
+                "parish": _get(b, "parish") or "",
+                "number": str(_get(b, "number") or ""),
+                "kinds": kinds,
+                "index": bool(_get(b, "index", False)),
+                "id": b.get("id"),
+                "online": bool(b.get("online", False)),
+                "note": _get(b, "note") or "",
+            })
+        out[village] = {
+            "parish": _get(rec, "parish") or "",
+            "portal": rec.get("portal") or "",
+            "place_id": _get(rec, "place_id"),
+            "portal_name": _get(rec, "portal_name") or "",
+            "found_on": _get(rec, "found_on") or "",
+            "books": books,
+        }
+    return out
+
+
 @_old_kwargs(fary="parishes", puvodni="original")
 def save_parishes(parishes, original=None):
     """Without `original` it overwrites the whole file; with it, it carries over only its own changes (parallel threads, tools/json_lock.py)."""
