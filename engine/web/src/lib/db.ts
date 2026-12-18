@@ -66,6 +66,7 @@ export interface ProjectConfig {
     persons?: Record<string, string>;
   };
   site?: {
+    glossary?: Record<string, string>;
     url?: string;
     auth_mode?: string;
     contact?: { who?: string; dative?: string; email?: string; kdo?: string; jmeno?: string };

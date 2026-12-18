@@ -1,0 +1,112 @@
+{
+  "ancestor": {
+    "cs": ["Předek", "Člověk, od kterého pocházíme. Rodiče i prarodiče jsou naši předkové. Sourozenci rodičů patří do vedlejší linie."],
+    "fr": ["Ancêtre", "Personne dont on descend, comme un parent ou un grand-parent. Les frères et sœurs des parents appartiennent à une branche collatérale."],
+    "en": ["Ancestor", "A person you descend from, such as a parent or grandparent. A parent’s siblings belong to a collateral line."]
+  },
+  "number": {
+    "cs": ["Kekulého číslo", "Označuje místo ve vývodu. Vydělíte-li číslo 13 dvěma a vynecháte zbytek, dostanete 6. Osoba 13 je matkou osoby 6."],
+    "fr": ["Sosa-Stradonitz", "Numéro qui désigne une place dans l’ascendance. Divisez 13 par deux et gardez la partie entière, soit 6. La personne 13 est la mère de la personne 6."],
+    "en": ["Ahnentafel number", "A position in an ancestor chart. Divide 13 by two and discard the remainder to get 6. Person 13 is the mother of person 6."]
+  },
+  "pedigree": {
+    "cs": ["Vývod", "Přehled předků jedné osoby. Každou generací se větví směrem k otci a matce, takže v něm najdete mnoho různých příjmení."],
+    "fr": ["Ascendance", "Ensemble des ancêtres d’une personne. À chaque génération, on suit le père et la mère, ce qui explique la diversité des noms."],
+    "en": ["Pedigree", "A chart tracing one person’s ancestors. Each generation follows both parents, so many different surnames appear."]
+  },
+  "collapse": {
+    "cs": ["Ztráta předků", "Dvě rodové linie se setkávají u téhož předka. Má proto ve vývodu více čísel. Znaménko rovnosti odkazuje na jeho další místo."],
+    "fr": ["Implexe", "Deux branches remontent à la même personne. Elle occupe donc plusieurs places dans l’arbre. Le signe égal renvoie à son autre numéro."],
+    "en": ["Pedigree collapse", "Two lines lead to the same ancestor. That person has more than one position in the tree. An equals sign points to another number for the same person."]
+  },
+  "fan": {
+    "cs": ["Vějíř předků", "Čtěte od středu k okraji. Každý další oblouk představuje starší generaci. Prázdné pole znamená, že tu kniha jméno neuvádí."],
+    "fr": ["Éventail des ancêtres", "Lisez du centre vers le bord. Chaque arc représente une génération plus ancienne. Une case vide indique que le livre ne donne pas de nom à cet endroit."],
+    "en": ["Fan chart", "Read from the centre outwards. Each ring takes you back one generation. An empty space means the book gives no name for that position."]
+  },
+  "desc": {
+    "cs": ["Potomek", "Dítě, vnouče nebo kdokoli z dalších generací v přímé linii. Potomek může nést jiné příjmení než jeho předek."],
+    "fr": ["Descendant", "Enfant, petit-enfant ou membre d’une génération suivante en ligne directe. Un descendant peut porter un autre nom que son ancêtre."],
+    "en": ["Descendant", "A child, grandchild or later member of a direct line. A descendant can have a different surname from an ancestor."]
+  },
+  "aboville": {
+    "cs": ["D’Abovillovo číslování", "Každý úsek mezi tečkami přidává jednu generaci. Od čísla 1.2.1 se k rodiči vrátíte odebráním posledního úseku. Zůstane 1.2."],
+    "fr": ["D’Aboville", "Chaque nombre ajouté après un point marque une génération. Pour retrouver le parent de 1.2.1, retirez le dernier nombre et son point. Il reste 1.2."],
+    "en": ["D’Aboville numbering", "Each number after a dot adds a generation. To find the parent of 1.2.1, remove the final dot and number. That leaves 1.2."]
+  },
+  "descendants": {
+    "cs": ["Rozrod", "Přehled potomků od společného předka k mladším generacím. Kniha o příjmení může zachytit jen část potomstva."],
+    "fr": ["Descendance", "Ensemble des personnes issues d’un même ancêtre. Un livre consacré à un patronyme peut ne retenir qu’une partie de cette descendance."],
+    "en": ["Descendant register", "A list tracing a common ancestor’s family forward in time. A surname book may include only some descendants."]
+  },
+  "direct": {
+    "cs": ["Přímá linie", "Řada lidí, v níž každá generace navazuje na předchozí vztahem rodiče a dítěte. Zde má vlastní pořadová čísla."],
+    "fr": ["Ligne directe", "Suite de personnes reliées de parent à enfant. Dans cette section, les numéros indiquent simplement leur ordre dans la liste."],
+    "en": ["Direct line", "A chain of parents and children across generations. In this section the numbers simply give the order of the entries."]
+  },
+  "generation": {
+    "cs": ["Generace", "Jeden krok mezi rodičem a dítětem. Dva bratranci patří ke stejné generaci vůči společnému dědečkovi, i když se narodili mnoho let po sobě."],
+    "fr": ["Génération", "Un degré entre parent et enfant. Deux cousins germains sont à la même génération par rapport à leur grand-père commun, même si leurs âges diffèrent."],
+    "en": ["Generation", "One step from parent to child. First cousins are in the same generation relative to their shared grandparent, even if born many years apart."]
+  },
+  "branch": {
+    "cs": ["Větev", "Část rodu, kterou sledujeme společně. Místní název pomáhá odlišit rodiny stejného příjmení v různých obcích."],
+    "fr": ["Branche", "Partie de la famille suivie dans un même récit. Un nom de lieu aide à distinguer les familles de même nom établies dans des communes différentes."],
+    "en": ["Branch", "Part of a family followed together in the narrative. A place name helps distinguish families with the same surname in different villages."]
+  },
+  "surname": {
+    "cs": ["Příjmení", "Mapa ukazuje rozšíření jména v uvedeném období. Ani vysoký počet nositelů v jedné obci sám o sobě nedokládá příbuzenství."],
+    "fr": ["Patronyme", "La carte montre la répartition du nom pour la période indiquée. Même très fréquent dans une commune, un nom partagé ne prouve pas une parenté."],
+    "en": ["Surname", "The map shows where a name occurred during the period shown. Even a high local concentration does not prove that the families were related."]
+  },
+  "source": {
+    "cs": ["Pramen", "Doklad, z něhož pochází údaj v knize. Podle čísla u jména najdete v soupisu datum, popis a případně odkaz na originál."],
+    "fr": ["Source", "Document qui permet de vérifier un renseignement. Le numéro près du nom renvoie à la date, à la description et, si possible, à l’original."],
+    "en": ["Source", "A record that supports a statement. Look up the number beside a name to find the date, description and, where available, a link to the original."]
+  },
+  "archive": {
+    "cs": ["Archiv", "Instituce, která uchovává písemnosti. U odkazu na snímek může archiv vyžadovat přihlášení nebo otevřít celou knihu místo jedné stránky."],
+    "fr": ["Archives", "Service qui conserve les documents. Le lien peut ouvrir un registre entier ou demander une connexion avant de montrer la page."],
+    "en": ["Archive", "An institution that holds records. A link may open an entire volume or require you to sign in before viewing a page."]
+  },
+  "question": {
+    "cs": ["Hypotéza", "Možné vysvětlení, které ještě potřebuje ověřit. Například shoda jména a obce může vést k hledání dalšího zápisu o rodičích."],
+    "fr": ["Hypothèse", "Explication qui reste à vérifier. Un nom et une commune identiques peuvent inciter à rechercher un autre acte mentionnant les parents."],
+    "en": ["Hypothesis", "An explanation still to be checked. Matching names and places may suggest looking for another record that names the parents."]
+  },
+  "index": {
+    "cs": ["Rejstřík osob", "Abecední seznam podle příjmení. Rok narození, pokud je znám, pomáhá rozlišit jmenovce. Číslo za tečkou odkazuje na stránku."],
+    "fr": ["Index des personnes", "Liste alphabétique par nom de famille. L’année de naissance, si elle est connue, distingue les homonymes. Le chiffre après le point médian indique la page."],
+    "en": ["Name index", "Names in surname order. A birth year, where known, helps distinguish people with the same name. The number after the centred dot is a page number."]
+  },
+  "places": {
+    "cs": ["Rejstřík míst", "Obce narození a úmrtí seřazené podle názvu. U každé najdete až šest různých stránek s příslušnými osobami."],
+    "fr": ["Index des lieux", "Communes de naissance et de décès classées par nom. Chaque entrée renvoie à six pages distinctes au maximum."],
+    "en": ["Place index", "Birth and death places in alphabetical order. Each entry points to up to six different pages where people associated with that place appear."]
+  },
+  "register": {
+    "cs": ["Matrika", "Kniha zápisů o narozeních, sňatcích či úmrtích. Ve starších matrikách bývá uveden den křtu nebo pohřbu."],
+    "fr": ["Registre paroissial", "Livre où le curé consignait les baptêmes, mariages et sépultures de la paroisse."],
+    "en": ["Parish register", "A book in which a parish recorded baptisms, marriages and burials."]
+  },
+  "baptism": {
+    "cs": ["Křest", "Církevní obřad. Den křtu se může lišit od dne narození, i když matrika uvádí jen jedno datum."],
+    "fr": ["Baptême", "Cérémonie religieuse. La date du baptême peut différer de celle de la naissance, même si l’acte ne donne qu’une date."],
+    "en": ["Baptism", "A religious ceremony. A baptism date can differ from the date of birth, even when the record gives only one date."]
+  },
+  "census": {
+    "cs": ["Sčítání lidu", "Soupis obyvatel k určitému dni. V jednom domě mohli bydlet také čeledíni nebo nájemníci."],
+    "fr": ["Recensement", "Liste des habitants à une date donnée. Un même foyer pouvait aussi accueillir des domestiques ou des pensionnaires."],
+    "en": ["Census", "A list of inhabitants on a particular date. People listed in one household may include servants and lodgers."]
+  },
+  "rural": {
+    "cs": ["Chalupník", "Držitel menší usedlosti, obvykle s malou výměrou polí. Význam označení se lišil podle kraje a doby."],
+    "fr": ["Laboureur", "Dans les actes anciens, cultivateur qui disposait souvent d’un attelage. Sa situation variait selon la région et l’époque."],
+    "en": ["Cottager", "A person with a cottage and often a small plot of land. The precise meaning varied by period and place."]
+  },
+  "miller": {
+    "cs": ["Mlynář", "Člověk, který vedl mlýn nebo v něm mlel obilí. Mlýn mohl mít v nájmu."],
+    "fr": ["Meunier", "Personne qui transformait le grain en farine. Le meunier pouvait exploiter un moulin loué."],
+    "en": ["Miller", "Someone who ground grain into flour. A miller could rent the mill from its owner."]
+  }
+}

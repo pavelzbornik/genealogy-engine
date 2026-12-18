@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from .book_reader import reader_pages
 from .book_register import REGISTER_CSS, generation_label, render_register
 from .book_geography import project, static_map
 from .book_model import (
@@ -945,7 +946,9 @@ def build_book_html(
     )
 
     # Front Matter: Epigraph + Interactive TOC
-    toc_open: List[str] = []
+    guide_title, guide, glossary_title, glossary, reader_css = reader_pages(model, profile == "mobile")
+    css += reader_css
+    toc_open = [f'<li><a href="#sec-guide">{guide_title}</a></li>']
     if model.fan_wedges:
         toc_open.append(f'<li><a href="#sec-fan">{_esc(t["fan_title"])}</a></li>')
     intro, locator, extra_maps = _render_geography(model.opening_geo, t, thumb_dir, theme, basemap)
@@ -977,6 +980,8 @@ def build_book_html(
         toc_arch.append(f'<li><a href="#sec-questions">{_esc(t["questions_heading"])}</a></li>')
     if model.sources:
         toc_arch.append(f'<li><a href="#sec-sources">{_esc(t["sources_heading"])}</a></li>')
+    if glossary:
+        toc_arch.append(f'<li><a href="#sec-glossary">{glossary_title}</a></li>')
     indexes = [("persons", model.person_index), ("places", model.place_index)]
     for key, rows in indexes:
         if rows:
@@ -1270,6 +1275,7 @@ def build_book_html(
             f"</tr></thead><tbody>{s_rows}</tbody></table></section>"
         )
 
+    act3_parts.append(glossary)
     for key, rows in indexes:
         if not rows:
             continue
@@ -1304,7 +1310,7 @@ def build_book_html(
         f"<style>{css}</style>\n"
         f"</head>\n<body>\n"
         f"{cover_html}\n"
-        f"{front_html}\n"
+        f"{front_html}{guide}\n"
         f'{"".join(act1_parts)}\n'
         f'{"".join(act2_parts)}\n'
         f'{"".join(act3_parts)}\n'

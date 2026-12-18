@@ -904,3 +904,55 @@ def test_print_linked_opening_and_citation(tmp_path):
     assert ' · <a class="ext-ref"' not in html.split('<table class="src-tbl">')[1].split('</table>')[0]
     assert '.src-tbl .ext-ref { white-space: nowrap; hyphens: none;' in html
     assert '.src-tbl tbody tr:nth-last-child(-n+5)' in html
+
+
+@pytest.mark.parametrize("locale,heading,system", [
+    ("cs", "Jak číst tuto knihu", "Kekulé"),
+    ("fr", "Comment lire ce livre", "Sosa"),
+    ("en", "How to read this book", "Ahnentafel"),
+])
+def test_book_reader_pages_follow_register(tmp_path, locale, heading, system):
+    root, db = _seed_book_workspace(tmp_path, locale=locale)
+    with sqlite3.connect(str(db)) as con:
+        for scope in ("family", "lineage", "branch"):
+            target = None if scope == "family" else "kovar"
+            if scope == "branch":
+                target = con.execute("SELECT id FROM branches LIMIT 1").fetchone()[0]
+            model = build_book_model(con, root, scope=scope, target=target)
+            html = build_book_html(model)
+            assert html.index('class="front-matter"') < html.index('id="sec-guide"') < html.index('id="sec-glossary"') < html.index('id="sec-index-persons"')
+            guide = html.split('id="sec-guide">')[1].split('</section>')[0]
+            assert heading in guide and 'href="#sec-glossary"' in guide
+            assert 'href="#sec-guide"' in html and 'href="#sec-glossary"' in html
+            if scope == "family":
+                assert system in guide and 'href="#reg-vyvod"' in guide
+                assert "d’Aboville" not in guide
+            else:
+                assert "d’aboville" in guide.lower() and "1.2.1" in guide and system not in guide
+            assert set(re.findall('href="#([^"]+)"', guide)) <= set(re.findall(' id="([^"]+)"', html))
+
+
+def test_book_glossary_public_terms_only(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        terms = {"Meunier": "Métier & <outil>", "Rivière": "Karel Kovář", "Absent": "Unused term"}
+        con.execute("UPDATE _meta SET value=json_set(value, '$.site.glossary', json(?)) WHERE key='project_json'", (json.dumps(terms),))
+        model = build_book_model(con, root)
+    model.chapters[0].stories[0].paragraphs = [("p", "Un meunier près de la rivière.")]
+    model.sources = []
+    html = build_book_html(model, profile="mobile")
+    glossary = html.split('id="sec-glossary">')[1].split('</section>')[0]
+    assert "Métier &amp; &lt;outil&gt;" in glossary
+    assert "Karel Kovář" not in html and "Unused term" not in glossary
+    assert 'href="#sec-sources"' not in glossary
+    assert 'href="#' + model.chapters[0].chapter_id + '"' in glossary
+
+
+def test_reader_glossary_matches_archival_words_and_occupations(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="cs")
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root)
+    model.chapters[0].stories[0].paragraphs = [("p", "V matrice je zápis o křtu chalupníka.")]
+    glossary = build_book_html(model).split('id="sec-glossary">')[1].split('</section>')[0]
+    assert all(f"<dt>{term}<" in glossary for term in ("Matrika", "Křest", "Chalupník"))
+    assert "<dt>Sčítání lidu<" not in glossary
