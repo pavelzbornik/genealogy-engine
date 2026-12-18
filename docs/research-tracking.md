@@ -1,0 +1,96 @@
+# Research tracking, search logs, and disambiguation cases
+
+This guide covers session handoffs, outbound requests, research items and sources, visitor privacy testing, search log corrections, and homonymous-couple cases.
+
+## Handoff, requests, and highlights
+
+```bash
+# What the next session needs: open research threads, overdue requests, requests ready to send, recent log, content warnings
+python -I -X utf8 -m engine --root ./my-family-tree report handoff
+
+# Plan a request to an archive or office (channel, and the requests whose reply it waits for), then turn its draft into email links
+python -I -X utf8 -m engine --root ./my-family-tree research request set <request_id> work/request.json
+python -I -X utf8 -m engine --root ./my-family-tree research mailto work/requests/<draft>.md --request <request_id>
+
+# Suggest highlights (fun facts) from the direct line, to check in the records and write up for the website
+python -I -X utf8 -m engine --root ./my-family-tree ideas
+```
+
+## Research items and sources
+
+Save `{"id":"Q1","title":"Find the mill register","extra":{"sources":[{"id":"S1"}]}}` in `work/item.json`. These commands create the archive and question, then preview a correction:
+
+```bash
+python -I -X utf8 -m engine --root ./my-family-tree research source set S1 '{"name":"Milltown Archive"}'
+python -I -X utf8 -m engine --root ./my-family-tree research add work/item.json
+python -I -X utf8 -m engine --root ./my-family-tree research item show Q1
+python -I -X utf8 -m engine --root ./my-family-tree research item update Q1 '{"title":"Find the 1890 mill register"}' --dry-run
+python -I -X utf8 -m engine --root ./my-family-tree research source remove S1 --dry-run
+```
+
+Both `research item` and `research source` support `list`, `show ID`, and `remove ID`. The last preview names `Q1` as a blocker. Only unused entries can be removed. Requests, item links, and every event version count, including corrections and cancellations.
+
+Give `item update ID` or `source set ID` a JSON file or an inline object. Omitted fields stay, lists replace the whole list, and `null` clears optional fields. Items require a title. You can edit `public`, `public_title`, `person_ids`, `next_step`, `reason`, `extra.public_remaining`, and `extra.sources` (each with an ID and optional status and next step). Sources require a name and can include `kind`, `url`, `contacts`, and `internal`.
+
+Check public wording before publishing. Profiles and the research page show a question only with `public: true` and a nonblank `public_title`. They show a next step only from nonblank `extra.public_remaining`. The working title and next step stay in the tracker. Source edits recheck public text against contact names.
+
+Visitor search uses the public title and public next step. CLI search keeps the working text. Server, CLI, and static Pagefind searches accept `ł`, `ø`, and `ß` or their equivalents `l`, `o`, and `ss`. Static search requires every query word to match a full word or the beginning of a longer word on the same page. For example, `Soren` finds `Søren` and `Sorenson` and excludes pages that only contain "so". Titles and snippets retain the original spelling. Only published questions that are still open count toward the homepage total.
+
+After upgrading or withdrawing a question, run `genealogy-engine sync` in the workspace to refresh both search indexes. For a static site, run `npm ci` in `engine/web` if dependencies are missing, then run `npm run build:static` there. Check the rebuilt pages and Pagefind results before replacing the entire published bundle. Copying only changed pages can leave old search fragments online. A local rebuild leaves the hosted copy unchanged.
+
+Use `research item archive Q1` to defer a question and `research item reopen Q1` to resume it. These append `uzavreni` with reason `odlozeno` and `znovuotevreni` respectively. Requests stay intact. Item inspection shows current status and steps derived from events. Use `research fix` to correct an event that overrides stored metadata. All writes under `item` and `source` accept `--dry-run`.
+
+### Testing visitor research privacy
+
+Run these checks from the repository root with Python 3.9 or later (`python3`), Node.js 22.18 or later with native TypeScript support, and npm. The browser test needs Playwright's Chromium headless shell. On Linux, add `--with-deps` to the install command if the system libraries are missing.
+
+```bash
+cd engine/web
+npm ci
+npx playwright install chromium --only-shell
+npm test
+npm run test:privacy
+```
+
+`npm test` runs the fast web tests. The separate privacy test creates a fictional family in a temporary directory, starts the local SSR server, and builds the static site twice. It queries Pagefind in Chromium before and after withdrawing both questions, checks that the independent note survives, and confirms the CLI can still find the working titles. It needs no family workspace and publishes nothing.
+
+## Correcting search logs
+
+Use the ID from `log add` or `report log`. If you checked only part of the index, change the outcome to `limited` so coverage lists the census year as missing again.
+
+```bash
+genealogy-engine log show log_17
+genealogy-engine log fix log_17 '{"outcome":"limited"}' --reason "Index ends at page 8" --dry-run
+genealogy-engine log fix log_17 work/correction.json --reason "Index ends at page 8"
+genealogy-engine log cancel log_19 --reason "Duplicate entry" --dry-run
+```
+
+Pass the same JSON inline or in a file. Omitted fields stay, including fields inside `census`. Arrays such as `persons` and `coverage` replace the whole list. Use JSON `null` to clear an optional field. The complete entry must pass validation. If a legacy reference is invalid, correct it in the same patch. Check the preview and omit `--dry-run` to append the change to this month's log.
+
+`log show` returns the original entry, its correction history, and the current entry. After cancellation the current entry is null and the ID stays reserved. Reports, search, and coverage use only current entries. Audit entries and FamilySearch sync markers are read-only. Use `log add --same-attempt <id>` to group related searches for counting. Each entry keeps its own ID and outcome.
+
+## Cases for couples with the same names
+
+Use `case list` to find a case and `case show` to see its notes, anchors, candidates, attached records, and tasks, including completed outcomes. Run these examples from the engine checkout:
+
+```bash
+python -m engine --root ./my-family-tree case new mill --subject "Two couples at the mill"
+python -m engine --root ./my-family-tree case update mill '{"notes":"Compare witnesses"}'
+python -m engine --root ./my-family-tree case candidate mill west --label "West bank"
+python -m engine --root ./my-family-tree case record mill west r1 --house 7
+python -m engine --root ./my-family-tree case update-record mill west r1 '{"houses":["17"]}'
+python -m engine --root ./my-family-tree case task mill west --layer 1 --desc "Find marriage"
+python -m engine --root ./my-family-tree case update-task mill t1 '{"description":"Check marriage index"}'
+python -m engine --root ./my-family-tree case done mill t1 --outcome "Index missing"
+python -m engine --root ./my-family-tree case reopen-task mill t1
+python -m engine --root ./my-family-tree case show mill
+python -m engine --root ./my-family-tree case detach mill west r1 --dry-run
+```
+
+Updates take a JSON object or file. Omitted fields stay unchanged. Edit a case's `subject` and `notes`, an attachment's `summary`, `houses`, and `people` (objects with `name` and optional `role`), or a task's `description`, `layer` (1 to 3), `candidate_id`, and `outcome`. Use `null` to clear notes, attachment details, or an outcome. Reopening a task keeps its outcome.
+
+Attach a record ID once per target (`anchor` or a candidate ID). For older duplicates, add `--occurrence 2` to `update-record` or `detach` for the second matching ID on that target in the current `show` order. Check the order again after detaching. Neither command changes the source record.
+
+Run `case candidate mill west --status excluded --reason "Different parents"` to retain evidence and skip that candidate's tasks. Use `--status open` to resume or `confirmed` for a match. `case archive mill` pauses the whole queue. After `case reopen mill`, `case status mill` shows the earliest unfinished layer for open candidates.
+
+Preview updates, archive, reopen, detach, and removals with `--dry-run`. `case remove-task mill t1` deletes its outcome too. Task IDs stay fixed and new tasks get fresh IDs. `case remove-candidate mill west` requires no attached records or tasks, even completed ones. `case remove mill` deletes the case including its notes only when no anchors, candidates, or tasks remain.
