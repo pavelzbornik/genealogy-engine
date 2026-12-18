@@ -107,6 +107,7 @@ OTHER = {
         'fr arko js|status-js|stop|collect',
         'fr fsfilm list-js|stop|collect',
         'fr mdh list|fetch|search',
+        'fr geneabank refresh|status|search',
         'it holdings|iiif|inventory|rubrica|window',
         'spatial geocode',
     ),

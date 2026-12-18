@@ -33,6 +33,7 @@ FROZEN_LIMITS = {
     "archives04.fr": (6.0, 6.0),
     "archives.var.fr": (6.0, 6.0),
     "caids.geneabank.org": (10.0, 10.0),
+    "www.geneabank.org": (10.0, 10.0),
     "memoiredeshommes.defense.gouv.fr": (3.0, 3.0),
     "familysearch.org": (4.0, 4.0),
     "deces.matchid.io": (2.0, 2.0),
