@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote
 
-from .book_coverage import Coverage, coverage, january_residents
+from .book_coverage import Coverage, coverage, snapshot_people
 from .book_metadata import PUBLICATION, edition_text, validate_stories
 from .book_geography import Geography, geography
 from .calendars import fold_ascii
@@ -439,6 +439,7 @@ class SurnameProfile:
     unit: str = ""
     period: Tuple[int, ...] = ()
     coverage: Optional[Coverage] = None
+    line_slug: str = ""
 
 
 @dataclass
@@ -826,6 +827,7 @@ def _build_surname_profile(
         origin_text=str(origin.get("text") or ""),
         origin_sources=[str(s) for s in (origin.get("sources") or [])],
         provider=provider,
+        line_slug=line_slug,
         unit=stats.get("unit", ""),
         period=tuple(int(y) for y in (stats.get("period") or []) if str(y).isdigit()),
         total=int(stats.get("total") or 0),
@@ -868,7 +870,7 @@ def build_book_model(
     living_slugs: Set[str] = set()
 
     for r in con.execute("""
-        SELECT p.id, p.slug, p.given_name, p.surname, p.maiden_surname, p.full_name, p.sex,
+        SELECT p.id, p.slug, p.given_name, p.surname, p.maiden_surname, p.full_name, p.sex, p.living_override,
                pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule, pc.all_kekules_json,
                pc.is_living, pc.derived_status,
                bp.country AS birth_country, bp.admin_code AS birth_admin,
@@ -2138,10 +2140,16 @@ def build_book_model(
                     place_anchors[pl].append(entry.anchor_id)
 
     profiles = [sp for sp in [opening_surname, *(ch.surname_profile for ch in chapters)] if sp]
-    residents = january_residents(con) if any(sp.provider == "cz-mvcr" for sp in profiles) else set()
-    printed = [persons[pid] for pid in seen_idx_pids]
+    connected = [p for p in persons.values() if p["in_main_component"]]
+    if any(sp.provider == "cz-mvcr" for sp in profiles):
+        years = int((cfg.get("living_policy") or {}).get("presumed_dead_after_years", 100))
+        survivors, residents = snapshot_people(con, persons.values(), years)
     for profile in profiles:
-        profile.coverage = coverage(profile, printed, residents)
+        if profile.provider == "cz-mvcr":
+            line = next((l for l in lineages if l["slug"] == profile.line_slug), None)
+            profile.coverage = coverage(profile, survivors, residents, surname_forms(line) if line else ())
+        else:
+            profile.coverage = coverage(profile, connected, set())
 
     person_index = sorted(p_index_raw, key=lambda x: (x[0].removeprefix("dit "), x[1]))
     place_index = sorted(place_anchors.items(), key=lambda x: _fold(x[0]))
