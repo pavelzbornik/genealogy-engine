@@ -6,6 +6,7 @@ import { withDb, getProjectConfig } from './db.ts';
 import { getRecordsByIds } from './views.ts';
 import { getDictionary, kekuleRelation } from '../i18n/index.ts';
 import { isOwnRole, placesPerson } from './roles.ts';
+import { mvcrCoverage } from './mvcrCoverage.ts';
 import { inseeCoverage } from './inseeCoverage.ts';
 import { surnameView, type SurnameGeo } from './surname.ts';
 import frGeo from '../data/geo/fr-departements.json' with { type: 'json' };
@@ -404,7 +405,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       surnameEntry = null;
     }
     const surnameGeo = (surnameEntry?.stats?.provider === 'cz-mvcr' ? czGeo : frGeo) as SurnameGeo;
-    const surname = surnameView(surnameEntry, { name: lineCfg.name, forms: lineCfg.forms ?? [] }, surnameGeo, locale, inseeCoverage(db, surnameEntry?.stats));
+    const surname = surnameView(surnameEntry, { name: lineCfg.name, forms: lineCfg.forms ?? [] }, surnameGeo, locale, inseeCoverage(db, surnameEntry?.stats), mvcrCoverage(db, surnameEntry?.stats));
 
     return {
       slug: lineCfg.slug,

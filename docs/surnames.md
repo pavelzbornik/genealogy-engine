@@ -1,6 +1,6 @@
 # Surname origins and distribution
 
-This guide covers the lineage surname section, French INSEE birth coverage, offline Italian surname lookup, and Czech lookup via Antonín Kotík's 1897 dictionary.
+This guide covers the lineage surname section, French INSEE birth coverage, Czech resident counts, offline Italian surname lookup, and Czech lookup via Antonín Kotík's 1897 dictionary.
 
 ## Lineage surname commands
 
@@ -10,6 +10,12 @@ python -I -X utf8 -m engine --root ./my-family-tree surname show
 python -I -X utf8 -m engine --root ./my-family-tree surname origin fontanel --text "A diminutive of *fontaine* …" --source "A. Dauzat, *Dictionnaire étymologique des noms de famille* (1951)"
 python -I -X utf8 -m engine --root ./my-family-tree surname import fr-insee --dep noms2008dep.txt --nat noms2008nat.txt --dry-run
 ```
+
+## Czech surname coverage (MV ČR)
+
+The website shows the share of people in the connected tree whose recorded surname matches a published spelling, including accents. The PDF uses the people printed in its register. Both count each person once across all generations.
+
+The ministry counted residents in January 2017. A separate comparison with that total appears only when there is evidence of residence in Czechia that month. It uses accepted residence events for the principal, resident or household head, dated to January 2017 or spanning the year. A birthplace alone cannot establish residency. This comparison measures documented coverage and may miss people who have no surviving residence record.
 
 ## French surname coverage (INSEE)
 

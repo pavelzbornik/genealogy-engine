@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from .book_coverage import coverage_text
 from .book_reader import reader_pages
 from .book_register import REGISTER_CSS, generation_label, render_register
 from .book_geography import project, static_map
@@ -341,6 +342,14 @@ def _render_surname_spread(sp: SurnameProfile, theme: ThemeAdapter, t: Dict[str,
     variants = f' <span class="sn-var">({", ".join(_esc(v) for v in sp.variants[:5])})</span>' if sp.variants else ""
     top_str = " · ".join(f"<strong>{_esc(nm)}</strong> ({cnt})" for nm, cnt in sp.top_regions[:4])
     spellings = " · ".join(f"{_esc(name)} ({count})" for name, count in sp.by_name)
+    comparison = coverage_text(sp, model.locale)
+    coverage_html = ""
+    if comparison:
+        label, value, note = comparison
+        coverage_html = (
+            f'<div class="sn-coverage">{_esc(label)} <strong>{_esc(value)}</strong>'
+            + (f'<div>{_esc(note)}</div>' if note else "") + "</div>"
+        )
     origin_src = f'<div class="sn-src">{_render_md_inline(", ".join(sp.origin_sources), model)}</div>' if sp.origin_sources else ""
     return (
         f'<section class="{section_class}">'
@@ -359,6 +368,7 @@ def _render_surname_spread(sp: SurnameProfile, theme: ThemeAdapter, t: Dict[str,
             if svg
             else ""
         )
+        + coverage_html
         + _decades(sp, t)
         + "</section>"
     )
@@ -823,6 +833,10 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
     border-radius: 50%; width: {"3mm" if is_mobile else "5mm"}; font: {"6pt/3mm" if is_mobile else "8pt/5mm"} var(--sans); }}
   .map-key {{ font: 9pt/1.6 var(--sans); flex: 1; }}
   .map-key strong {{ color: var(--accent); }}
+  .sn-coverage {{ border-block: 0.6pt solid var(--line); padding: 2mm 0; text-align: center;
+    font: 9pt/1.5 var(--sans); break-inside: avoid; break-after: avoid; }}
+  .sn-coverage strong {{ display: inline-block; margin-left: 2mm; color: var(--accent); font-size: 11pt; }}
+  .sn-coverage div {{ color: var(--ink-soft); font-size: 8pt; }}
   .atlas-key {{ text-align: center; }}
   .atlas-key span {{ display: inline-block; border-top: 5pt solid; width: 15%; font: 8pt var(--sans); margin: 0 1%; }}
   .decades table {{ width: 100%; table-layout: fixed; border-collapse: collapse; }}

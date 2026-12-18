@@ -281,3 +281,32 @@ test('missing country or department contributes only to the national estimate', 
   assert.deepEqual(inseeCoverage(db, entry.stats), { count: 2, unknown: 2, regions: {} });
   db.close();
 });
+
+test('Czech coverage distinguishes tree share and documented January residents', async () => {
+  const { mvcrCoverage } = await import('../src/lib/mvcrCoverage.ts');
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE persons(id INTEGER PRIMARY KEY, surname);
+    CREATE TABLE person_computed(person_id, in_main_component, birth_year, death_year);
+    CREATE TABLE events(id, kind, status, precision, year, year_end, month, place_id, address_id);
+    CREATE TABLE places(id, country);
+    CREATE TABLE addresses(id, place_id);
+    CREATE TABLE event_participants(event_id, person_id, role);
+    INSERT INTO persons VALUES(1,'Veselý'),(2,'Veselá'),(3,'Veselý'),(4,'Other');
+    INSERT INTO person_computed VALUES(1,1,1980,NULL),(2,1,1890,1950),(3,0,1970,NULL),(4,1,1970,NULL);
+    INSERT INTO places VALUES(1,'CZ');
+    INSERT INTO events VALUES(1,'residence','accepted','month',2017,NULL,2,1,NULL);
+    INSERT INTO event_participants VALUES(1,1,'resident'),(1,1,'principal'),(1,2,'principal'),(1,3,'principal');
+  `);
+  const stats = { provider: 'cz-mvcr', unit: 'residents', period: [2017,2017], by_name: { VESELÝ: 60, VESELÁ: 40 }, total: 100 };
+  assert.deepEqual(mvcrCoverage(db, stats), { count: 2, total: 3, residents: 0 });
+  db.exec('UPDATE events SET month=1');
+  const counts = mvcrCoverage(db, stats);
+  assert.equal(counts.residents, 1);
+  const view = surnameView({ stats }, { name: 'Veselý' }, geo, 'cs', null, counts).stats;
+  assert.equal(view.treeShare.percent.trim(), '66,67 %');
+  assert.equal(view.residentShare.percent.trim(), '1,00 %');
+  db.exec("UPDATE events SET status='superseded'");
+  assert.equal(mvcrCoverage(db, stats).residents, 0);
+  db.close();
+});

@@ -965,3 +965,55 @@ def test_reader_source_link_is_inline_inside_flex_item(tmp_path):
         model = build_book_model(con, root)
     guide = build_book_html(model).split('id="sec-guide">')[1].split('</section>')[0]
     assert '<div class="read-source"><span><a href="#src-1">' in guide
+
+
+def test_surname_share_uses_printed_people_and_provider_population(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE places SET country='FR', admin_code='42001' WHERE id='PL1'")
+        stats = dict(provider="fr-insee", unit="births", period=[1891, 2000], total=400,
+                     by_name={"KOVAR": 400}, regions={"42": 150})
+        con.execute("UPDATE surnames SET data_json=?", (json.dumps({"stats": stats}),))
+        model = build_book_model(con, root)
+        html = build_book_html(model)
+        assert "0,50 %" in html and "2 / 400" in html and "1891–2000" in html
+        con.execute("UPDATE person_computed SET death_year=1971 WHERE person_id='I8'")
+        assert "0,25 %" in build_book_html(build_book_model(con, root))
+        stats["by_name"]["OTHER"] = 0
+        con.execute("UPDATE surnames SET data_json=?", (json.dumps({"stats": stats}),))
+        assert 'class="sn-coverage"' not in build_book_html(build_book_model(con, root))
+
+
+def test_czech_resident_snapshot_is_not_historical_surname_count(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="cs")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE surnames SET data_json=json_set(data_json,'$.stats.unit','residents','$.stats.period',json('[2017,2017]'))")
+        con.execute("UPDATE places SET country='CZ' WHERE id='PL1'")
+        con.execute("UPDATE person_computed SET death_year=2020 WHERE person_id='I4'")
+        model = build_book_model(con, root)
+        html = build_book_html(model)
+        assert '4 / 8' in html and "50,00 %" in html and "1 / 1 284" not in html
+        con.execute("INSERT INTO events(id,kind,year,month,precision,place_id,source_file) VALUES('home','residence',2017,1,'month','PL1','events.json')")
+        for pid, role in [('I4','principal'), ('I4','resident'), ('I2','principal'), ('I8','mentioned')]:
+            con.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES('home',?,?, 'events.json')", (pid, role))
+        html = build_book_html(build_book_model(con, root))
+        assert "1 / 1 284" in html and "0,08 %" in html
+
+
+def test_book_insee_locations_and_unknowns_match_site(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        stats = dict(provider="fr-insee", unit="births", period=[1891, 2000], total=200,
+                     by_name={"KOVAR": 200}, regions={"42": 150})
+        con.execute("UPDATE surnames SET data_json=?", (json.dumps({"stats": stats}),))
+        def counts():
+            result = build_book_model(con, root).chapters[0].surname_profile.coverage
+            return result.count, result.unknown
+        assert counts() == (2, 2)
+        con.execute("UPDATE places SET country='FR', admin_code='97101' WHERE id='PL1'")
+        con.execute("UPDATE person_computed SET death_year=1965 WHERE person_id='I8'")
+        assert counts() == (2, 0)
+        con.execute("UPDATE person_computed SET birth_year=1899 WHERE person_id='I8'")
+        assert counts() == (1, 0)
+        con.execute("UPDATE places SET country='BE' WHERE id='PL1'")
+        assert counts() == (0, 0)

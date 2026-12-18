@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote
 
+from .book_coverage import Coverage, coverage, january_residents
 from .book_metadata import PUBLICATION, edition_text, validate_stories
 from .book_geography import Geography, geography
 from .calendars import fold_ascii
@@ -435,6 +436,9 @@ class SurnameProfile:
     edition: str = ""
     attribution: str = ""
     possible: bool = False
+    unit: str = ""
+    period: Tuple[int, ...] = ()
+    coverage: Optional[Coverage] = None
 
 
 @dataclass
@@ -822,6 +826,8 @@ def _build_surname_profile(
         origin_text=str(origin.get("text") or ""),
         origin_sources=[str(s) for s in (origin.get("sources") or [])],
         provider=provider,
+        unit=stats.get("unit", ""),
+        period=tuple(int(y) for y in (stats.get("period") or []) if str(y).isdigit()),
         total=int(stats.get("total") or 0),
         by_name=by_name,
         regions=regions,
@@ -865,6 +871,7 @@ def build_book_model(
         SELECT p.id, p.slug, p.given_name, p.surname, p.maiden_surname, p.full_name, p.sex,
                pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule, pc.all_kekules_json,
                pc.is_living, pc.derived_status,
+               bp.country AS birth_country, bp.admin_code AS birth_admin,
                pc.birth_place_id, pc.death_place_id, pc.birth_year, pc.birth_date, bp.name AS birth_place,
                pc.death_year, pc.death_date, dp.name AS death_place,
                pc.est_birth_min, pc.est_birth_max
@@ -2129,6 +2136,12 @@ def build_book_model(
             for pl in (p["birth_place"], p["death_place"]):
                 if pl and entry.anchor_id not in place_anchors[pl]:
                     place_anchors[pl].append(entry.anchor_id)
+
+    profiles = [sp for sp in [opening_surname, *(ch.surname_profile for ch in chapters)] if sp]
+    residents = january_residents(con) if any(sp.provider == "cz-mvcr" for sp in profiles) else set()
+    printed = [persons[pid] for pid in seen_idx_pids]
+    for profile in profiles:
+        profile.coverage = coverage(profile, printed, residents)
 
     person_index = sorted(p_index_raw, key=lambda x: (x[0].removeprefix("dit "), x[1]))
     place_index = sorted(place_anchors.items(), key=lambda x: _fold(x[0]))

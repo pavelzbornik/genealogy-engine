@@ -137,6 +137,8 @@ A map entry can list place IDs for the start of a story or pair them with exact 
 
 Regional diagrams prioritize configured places and then frequent birth and death locations. A dotted line joins the two recorded endpoints of one person's life. Intermediate stops are unknown. National maps use the website's regional boundaries. Czech decade bars group residents by birth decade at the stated reference date. French bars show published births.
 
+The surname comparison uses each person in the printed register once. French books estimate the share of INSEE births represented in the edition. Czech books show the surname’s share of the register and compare documented residents separately with the January 2017 count when evidence is available. The [coverage rules](surnames.md) explain why book and website percentages can differ.
+
 Add `--basemap` to embed Esri World Topographic Map backgrounds. On a cache miss the exporter sends the map bounds to Esri. These can reveal a small locality. Names, pins and routes stay local. The exporter caches each JPEG in `.book_thumbs` beside the HTML. A failed download stops the export. Omit the flag for offline diagrams.
 
 ## Reader guide and glossary

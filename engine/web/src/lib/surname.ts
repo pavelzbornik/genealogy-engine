@@ -3,6 +3,7 @@
  * SurnameSection component renders (origin HTML, sorted regions and decades, map fills, bars).
  * Pure functions, no database access.
  */
+import type { TreeCounts } from './mvcrCoverage.ts';
 import { coveragePercent, type BirthCoverage } from './inseeCoverage.ts';
 import { kotikPage } from './kotikPages.ts';
 import { renderInline } from './markdown.ts';
@@ -21,6 +22,8 @@ interface Ratio {
 }
 
 export interface SurnameStatsView {
+  treeShare: (Ratio & { total: number }) | null;
+  residentShare: Ratio | null;
   coverage: (Ratio & { unknown: number }) | null;
   provider: SurnameProvider;
   unit: 'births' | 'residents';
@@ -136,6 +139,7 @@ export function surnameView(
   geo: SurnameGeo | null,
   locale: string,
   births: BirthCoverage | null = null,
+  tree: TreeCounts | null = null,
 ): SurnameView | null {
   if (!entry) return null;
   const origin = entry.origin?.text
@@ -152,12 +156,16 @@ export function surnameView(
     const percent = coveragePercent(count, total, locale);
     return percent ? { count, percent } : null;
   };
+  const cz = tree && s?.provider === 'cz-mvcr' && s.unit === 'residents' ? tree : null;
+  const share = cz && ratio(cz.count, cz.total);
   const national = births && s?.provider === 'fr-insee' && s.unit === 'births' && ratio(births.count, s.total);
   // With multiple spellings the pooled XX row can hide one spelling in
   // a département where another spelling has a published count.
   const partialRegions = s?.pooled > 0 && Object.keys(s.by_name ?? {}).length > 1;
   const stats: SurnameStatsView | null = s
     ? {
+        treeShare: share && cz ? { ...share, total: cz.total } : null,
+        residentShare: cz?.residents && cz.residents <= s.total ? ratio(cz.residents, s.total) : null,
         coverage: national && births ? { ...national, unknown: births.unknown } : null,
         provider: s.provider,
         unit: s.unit,
