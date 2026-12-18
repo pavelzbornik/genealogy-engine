@@ -41,7 +41,7 @@ python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 python -I -X utf8 -m engine --root ./my-family-tree export book --scope family -o family.pdf
 ```
 
-The book exporter uses WeasyPrint. Use `--scope lineage --target <slug>` for one lineage or `--profile mobile` for narrow pages. Print editions put dates and house numbers in the margin. Link people and records in story Markdown to let the exporter illustrate documented parent-child relationships and place selected scans beside their citations. Other selected scans appear in a chapter gallery. Check the prose and images for private information before sharing a PDF.
+The [book exporter](docs/book-export.md) uses WeasyPrint. The general edition is the default. Use `--edition personal` to retain reader-specific wording. Use `--scope lineage --target <slug>` for one lineage or `--profile mobile` for narrow pages. Print editions put dates and house numbers in the margin. Link people and records in story Markdown to let the exporter illustrate documented parent-child relationships and place selected scans beside their citations. Other selected scans appear in a chapter gallery. Check the prose and images for private information before sharing a PDF.
 
 Run `sync` to refresh an existing SQLite database after upgrading the engine.
 

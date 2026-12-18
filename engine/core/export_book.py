@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from .book_geography import project
 from .book_model import (
     ArchivalPlate,
     BioEntry,
@@ -254,38 +255,112 @@ def _render_4gen_plate(plate: PedigreePlate) -> str:
     )
 
 
+def _render_geography(geo, t, thumb_dir, theme):
+    """Return a place introduction, locator and plates to place in the narrative."""
+    intro = ""
+    if geo.title:
+        intro = f'<h3 class="sn-head">{_esc(geo.title)}</h3><p class="story-lead">{_esc(geo.intro)}</p>'
+    plates = []
+    for key, name, path, caption in geo.plates:
+        uri = _prepare_image_uri(path, thumb_dir, max_dim="2000x1500>", quality=91)
+        if not uri:
+            continue
+        plate = (f'<figure class="historical"><img src="{_esc(uri)}" alt="{_esc(name)}"/>'
+                 f'<figcaption><strong>{_esc(name)}</strong> · {_esc(caption)}</figcaption></figure>')
+        if key == geo.origin_id:
+            intro += plate
+        else:
+            plates.append((key, name, plate))
+    locator = ""
+    if len(geo.points) > 1:
+        positions, units_per_km = project(geo.points)
+        ink = theme.css_vars["--accent"]
+        marks, legend, paths = [], [], []
+        distance = 10 ** math.floor(math.log10(65 / units_per_km))
+        distance *= max(n for n in (1, 2, 5) if n * distance * units_per_km <= 65.001)
+        bar = 100 * distance * units_per_km / 300
+        scale = f'<span class="map-scale" style="width:{bar:.2f}%">{distance:g} km</span>'
+        for x in range(50, 300, 50):
+            paths.append(f'<path d="M{x},0 v180" stroke="{ink}" stroke-opacity=".13" stroke-width=".6"/>')
+        for y in range(30, 180, 30):
+            paths.append(f'<path d="M0,{y} h300" stroke="{ink}" stroke-opacity=".13" stroke-width=".6"/>')
+        names = {p[0]: p[1] for p in geo.points}
+        note = ""
+        for person, birth, death, a, b in geo.journeys:
+            x, y = positions[a]
+            u, v = positions[b]
+            paths.append(f'<path class="life-path" d="M{x},{y} L{u},{v}" stroke="{ink}" stroke-dasharray="3 3" fill="none"/>')
+            note = (f'<p class="endpoints">{_esc(person)} · * {birth} {_esc(names[a])} &nbsp; '
+                    f'† {death} {_esc(names[b])}<br>{_esc(t["endpoints"])}</p>')
+        used = []
+        for i, (key, name, _, _) in enumerate(geo.points, 1):
+            x, y = positions[key]
+            # Move crowded numbers, keeping the leader anchored to the true position.
+            u, v = x, y
+            for radius in (0, 20, 40, 60):
+                candidates = [(x + radius * math.cos(j * math.pi / 6),
+                               y + radius * math.sin(j * math.pi / 6)) for j in range(12)]
+                free = [(a, b) for a, b in candidates if 10 <= a <= 290 and 10 <= b <= 170
+                        and all(math.hypot(a-c, b-d) >= 19 for c, d in used)]
+                if free:
+                    u, v = free[0]
+                    break
+            used.append((u, v))
+            paths.append(f'<path d="M{x},{y} L{u},{v}" stroke="{ink}"/><circle cx="{x}" cy="{y}" r="2" fill="{ink}"/>')
+            marks.append(f'<b style="left:{u/3}%;top:{v/1.8}%">{i}</b>')
+            legend.append(f'<div><strong>{i:02d}</strong> &nbsp; {_esc(name)}</div>')
+        locator = (
+            f'<section class="locator"><div class="kicker">{_esc(t["places_map"])}</div>'
+            '<div class="map-row"><div class="plot"><svg width="100%" height="100%" viewBox="0 0 300 180">'
+            + "".join(paths) + '</svg>' + scale + "".join(marks) + '</div><div class="map-key">'
+            + "".join(legend) + '</div></div>' + note + '</section>'
+        )
+    return intro, locator, plates
+
+
+def _decades(sp, t):
+    if not sp.decades:
+        return ""
+    peak = max(1, max(value for _, value in sp.decades))
+    cells = "".join(
+        f'<td><span class="decade-count">{value}</span><div style="height:{value / peak * 23:.2f}mm"></div></td>'
+        for _, value in sp.decades
+    )
+    labels = "".join(f'<td>{_esc(year)}</td>' for year, _ in sp.decades)
+    caption = t["residents"] if sp.provider == "cz-mvcr" else t["births"]
+    return (f'<section class="decades"><div class="kicker">{_esc(caption)} · {_esc(sp.edition)}</div>'
+            f'<table><tr>{cells}</tr><tr>{labels}</tr></table></section>')
+
+
 def _render_surname_spread(sp: SurnameProfile, theme: ThemeAdapter, t: Dict[str, str]) -> str:
-    svg = _render_choropleth_svg(sp, theme)
+    svg = _render_choropleth_svg(sp, theme) if sp.regions else ""
+    labels = ("150+", "100–149", "50–99", "30–49", "0–29") if sp.provider == "fr-insee" else ("25+", "10–24", "5–9", "1–4", "0")
+    legend = "".join(f'<span style="border-color:{color}">{label}</span>' for label, color in zip(labels, theme.map_ramp))
+    provider = {"cz-mvcr": "MV ČR", "fr-insee": "INSEE"}.get(sp.provider, sp.provider)
+    meaning = (t["possible"] + " · " if sp.possible else "") + sp.meaning
+    origin = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", _esc(sp.origin_text))
     variants = f' <span class="sn-var">({", ".join(_esc(v) for v in sp.variants[:5])})</span>' if sp.variants else ""
     top_str = " · ".join(f"<strong>{_esc(nm)}</strong> ({cnt})" for nm, cnt in sp.top_regions[:4])
-    river_html = ""
-    if sp.migration_stops:
-        stops = "".join(
-            f'<div class="r-stop"><strong>{_esc(pl)}</strong><span>{_esc(ys)}</span></div>'
-            for pl, ys in sp.migration_stops
-        )
-        river_html = (
-            f'<div class="kicker" style="margin-top:14px">{_esc(t["migration_kicker"])}</div>'
-            f'<div class="river">{stops}</div>'
-        )
+    spellings = " · ".join(f"{_esc(name)} ({count})" for name, count in sp.by_name)
     origin_src = f'<div class="sn-src">{_esc(", ".join(sp.origin_sources))}</div>' if sp.origin_sources else ""
     return (
         '<section class="surname-block">'
         f'<div class="kicker">{_esc(t["surname_kicker"])}</div>'
         f'<h3 class="sn-head">{_esc(sp.display_name)}{variants}</h3>'
-        + (f'<div class="sn-meaning">{_esc(sp.meaning)}</div>' if sp.meaning else "")
-        + (f'<p class="prose-p">{_esc(sp.origin_text)}</p>' if sp.origin_text else "")
+        + (f'<div class="sn-meaning">{_esc(meaning)}</div>' if sp.meaning else "")
+        + (f'<p class="prose-p">{origin}</p>' if sp.origin_text else "")
         + origin_src
         + (
             f'<div class="atlas-wrap">'
-            f'<div class="kicker">{_esc(t["map_kicker"])} · {sp.total:,} {_esc(t["carriers"])}</div>'
-            f"{svg}"
+            f'<div class="kicker">{_esc(t["map_kicker"])} · {sp.total:,} {_esc(t["carriers"]) if sp.provider == "cz-mvcr" else ""} · {_esc(provider)} {_esc(sp.edition)}</div>'
+            f'<div class="atlas-top">{spellings}</div>'
+            f'{svg}<div class="atlas-key">{legend}</div><div class="atlas-top">{_esc(sp.attribution)}</div>'
             + (f'<div class="atlas-top">{top_str}</div>' if top_str else "")
             + "</div>"
             if svg
             else ""
         )
-        + river_html
+        + _decades(sp, t)
         + "</section>"
     )
 
@@ -689,17 +764,33 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   .pull-quote {{ margin: 12px 0 12px 14px; padding-left: 12px; border-left: 1.5pt solid var(--accent); font-size: 12pt; font-style: italic; line-height: 1.42; color: var(--ink); page-break-inside: avoid; }}
 
   /* Surname & Atlas */
-  .surname-block {{ margin: 14px 0; padding: 12px 14px; background: var(--paper-deep); page-break-inside: avoid; }}
-  .sn-head {{ font-size: 20pt; font-weight: 400; margin: 0 0 4px 0; }}
+  .surname-block {{ break-before: page; break-inside: {"auto" if is_mobile else "avoid"}; }}
+  .historical {{ margin: 5mm 0; break-inside: avoid; }}
+  .historical img {{ display: block; max-width: 100%; max-height: {"90mm" if is_mobile else "110mm"}; margin: auto; }}
+  .historical figcaption, .endpoints {{ font: 8.5pt/1.4 var(--sans); color: var(--ink-soft); margin: 2mm 0; }}
+  .locator, .decades, .atlas-wrap {{ break-inside: avoid; margin: 6mm 0; }}
+  .map-row {{ display: flex; align-items: center; gap: 4mm; }}
+  .plot {{ width: {"50mm" if is_mobile else "100mm"}; height: {"30mm" if is_mobile else "60mm"}; position: relative; background: var(--paper-deep); }}
+  .map-scale {{ position: absolute; bottom: 1mm; left: 2mm; border-bottom: 1pt solid var(--ink); white-space: nowrap; font: 6.5pt var(--sans); }}
+  .plot b {{ position: absolute; transform: translate(-50%,-50%); background: var(--accent); color: white; text-align:center;
+    border-radius: 50%; width: {"3mm" if is_mobile else "5mm"}; font: {"6pt/3mm" if is_mobile else "8pt/5mm"} var(--sans); }}
+  .map-key {{ font: 9pt/1.6 var(--sans); flex: 1; }}
+  .map-key strong {{ color: var(--accent); }}
+  .atlas-key {{ text-align: center; }}
+  .atlas-key span {{ display: inline-block; border-top: 5pt solid; width: 15%; font: 8pt var(--sans); margin: 0 1%; }}
+  .decades table {{ width: 100%; table-layout: fixed; border-collapse: collapse; }}
+  .decades td {{ text-align: center; vertical-align: bottom; font: {"5.5pt" if is_mobile else "8pt"} var(--sans); }}
+  .decades td div {{ background: var(--accent); margin: 1mm auto 0; width: 65%; }}
+  .decades tr + tr {{ border-top: 1px solid var(--gold); }}
+  .sn-head {{ font-size: {"20pt" if is_mobile else "29pt"}; font-weight: 400; margin: 0 0 4px 0; }}
   .sn-var {{ font-size: 10pt; font-style: italic; color: var(--ink-soft); }}
   .sn-meaning {{ font-style: italic; color: var(--ink-soft); margin-bottom: 6px; }}
   .sn-src {{ font-family: var(--sans); font-size: 7.2pt; color: var(--ink-faint); margin-bottom: 8px; }}
   .atlas-svg {{ display: block; max-height: 75mm; margin: 4mm auto; }}
   .atlas-top {{ font-family: var(--sans); font-size: 8pt; text-align: center; color: var(--ink-soft); margin-top: 4px; }}
-  .river {{ display: flex; justify-content: space-between; position: relative; padding-top: 10px; margin-top: 8px; }}
-  .river::before {{ content: ""; position: absolute; top: 3px; left: 8px; right: 8px; height: 1pt; background: var(--gold); }}
-  .r-stop {{ width: 24%; text-align: center; font-family: var(--sans); font-size: 7.5pt; position: relative; }}
-  .r-stop strong {{ display: block; color: var(--ink); }}
+  #sec-river {{ break-before: page; }}
+  .surname-block + .story-wrap {{ break-before: page; }}
+  .plot::before {{ content: "↑ N"; position: absolute; top: 2mm; left: 2mm; font: 8pt var(--sans); }}
 
   /* Archival Plates */
   .plates-section {{ margin: 14px 0; }}
@@ -794,10 +885,12 @@ def build_book_html(
     toc_open: List[str] = []
     if model.fan_wedges:
         toc_open.append(f'<li><a href="#sec-fan">{_esc(t["fan_title"])}</a></li>')
-    if model.river_branches:
-        toc_open.append(f'<li><a href="#sec-river">{_esc(t["river_title"])}</a></li>')
+    if model.opening_geo.title:
+        toc_open.append(f'<li><a href="#sec-origin">{_esc(model.opening_geo.title)}</a></li>')
     if model.opening_surname:
         toc_open.append(f'<li><a href="#sec-surname">{_esc(model.opening_surname.display_name)}</a></li>')
+    if model.river_branches:
+        toc_open.append(f'<li><a href="#sec-river">{_esc(t["river_title"])}</a></li>')
     if model.master_plate:
         toc_open.append(f'<li><a href="#{_esc(model.master_plate.plate_id)}">{_esc(model.master_plate.title)}</a></li>')
 
@@ -868,6 +961,11 @@ def build_book_html(
             f"</section>"
         )
 
+    intro, locator, extra_maps = _render_geography(model.opening_geo, t, thumb_dir, theme)
+    if intro or locator:
+        act1_parts.append(f'<section class="overview-sec" id="sec-origin">{intro}{locator}</section>')
+    if model.opening_surname:
+        act1_parts.append(f'<div id="sec-surname">{_render_surname_spread(model.opening_surname, theme, t)}</div>')
     if model.river_branches:
         span = max(1, model.river_max_year - model.river_min_year)
         rv_items: List[str] = []
@@ -889,9 +987,6 @@ def build_book_html(
             f'<div class="river-wrap">{"".join(rv_items)}</div>'
             f"</section>"
         )
-
-    if model.opening_surname:
-        act1_parts.append(f'<div id="sec-surname">{_render_surname_spread(model.opening_surname, theme, t)}</div>')
 
     if model.master_plate:
         act1_parts.append(_render_4gen_plate(model.master_plate))
@@ -915,6 +1010,9 @@ def build_book_html(
             f"</div></div></section>"
         )
 
+        intro, locator, maps = _render_geography(ch.geo, t, thumb_dir, theme)
+        if extra_maps and ch is model.chapters[0]:
+            maps.extend(extra_maps)
         story_html_parts: List[str] = []
         boundaries: List[int] = []
         shown_parents: Set[str] = set()
@@ -928,6 +1026,11 @@ def build_book_html(
                 story_html_parts.append(f'<h3 class="story-h3">{_esc(sb.title)}</h3>')
             if sb.lead:
                 story_html_parts.append(f'<p class="story-lead">{_render_md_inline(sb.lead, model)}</p>')
+            _, _, story_plates = _render_geography(sb.maps, t, thumb_dir, theme)
+            headings = {text for kind, text in sb.paragraphs if kind == "h2"}
+            for key, _, plate in story_plates:
+                if sb.map_headings.get(key) not in headings:
+                    story_html_parts.append(plate)
             inserted_quote = False
             last_year = ""
             for idx_b, (kind, raw_txt) in enumerate(sb.paragraphs):
@@ -935,6 +1038,9 @@ def build_book_html(
                     if idx_b and sb.paragraphs[idx_b - 1][0] == "p":
                         boundaries.append(len(story_html_parts))
                     story_html_parts.append(_story_heading(raw_txt))
+                    for key, _, plate in story_plates:
+                        if sb.map_headings.get(key) == raw_txt:
+                            story_html_parts.append(plate)
                     last_year = ""
                 else:
                     rendered = _render_md_inline(raw_txt, model)
@@ -969,17 +1075,14 @@ def build_book_html(
             boundaries = [i for i in boundaries if i < pos]
         elif ped_html:
             story_html_parts.append(ped_html)
-        if sn_html:
-            if boundaries:
-                pos = min(boundaries, key=lambda i: abs(i - len(story_html_parts) / 3))
-                story_html_parts.insert(pos, sn_html)
-            elif ped_html:
-                story_html_parts.insert(-1, sn_html)
-            else:
-                story_html_parts.append(sn_html)
+        for _, name, plate in maps:
+            stem = name.casefold()
+            pos = next((i + 1 for i, part in enumerate(story_html_parts)
+                        if part.startswith('<p class="prose-p"') and stem in part.casefold()), len(story_html_parts))
+            story_html_parts.insert(pos, plate)
         body_html = '<div class="story-wrap">' + "".join(story_html_parts) + "</div>" if story_html_parts else ""
         pl_html = _render_plates_gallery(list(remaining.values()), t, thumb_dir, profile)
-        act2_parts.append(opener_html + body_html + pl_html)
+        act2_parts.append(opener_html + intro + locator + sn_html + body_html + pl_html)
 
     # Act III: Reference Archive
     act3_parts: List[str] = []
@@ -1136,9 +1239,11 @@ def export_book(
     duplex: bool = False,
     html_out: Optional[str] = None,
     thumb_dir: Optional[str] = None,
+    edition: str = "general",
+    editorial: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Build the BookModel, write HTML, and render PDF when out_path ends with .pdf."""
-    model = build_book_model(con, workspace_root, scope=scope, target=target)
+    model = build_book_model(con, workspace_root, scope=scope, target=target, edition=edition, editorial=editorial)
     out_abs = os.path.abspath(out_path)
     os.makedirs(os.path.dirname(out_abs) or ".", exist_ok=True)
     wants_pdf = out_abs.lower().endswith(".pdf")
@@ -1165,6 +1270,7 @@ def export_book(
 
     return {
         "scope": model.scope,
+        "edition": edition,
         "target": model.target,
         "theme": get_theme(theme).name,
         "profile": profile,

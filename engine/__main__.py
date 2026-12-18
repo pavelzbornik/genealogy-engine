@@ -746,6 +746,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_book.add_argument("-o", "--out", required=True, help="Output .pdf or .html file path")
     p_book.add_argument("--scope", choices=("family", "lineage", "surname", "branch"), default="family")
     p_book.add_argument("--target", default=None, help="Lineage slug, surname, or branch id/slug (required unless --scope family)")
+    p_book.add_argument("--edition", choices=("general", "personal"), default="general")
+    p_book.add_argument("--editorial", help="Private JSON file with book origins and story settings")
     p_book.add_argument("--theme", default="heirloom", help="Design adapter name (heirloom, nocturne, atlas) or path to custom theme JSON")
     p_book.add_argument("--profile", choices=("print", "mobile"), default="print")
     p_book.add_argument("--duplex", action="store_true", help="Mirror margins and start chapters on right-hand pages (print profile)")
@@ -2007,6 +2009,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "export" and args.exp_cmd == "book":
         from .core.export_book import export_book
+        from pathlib import Path
         if args.scope != "family" and not args.target:
             parser.error(f"--target is required for --scope {args.scope}")
         if not args.no_sync:
@@ -2023,6 +2026,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 profile=args.profile,
                 duplex=args.duplex,
                 html_out=args.html_out,
+                edition=args.edition,
+                editorial=json.loads(Path(args.editorial).read_text(encoding="utf-8")) if args.editorial else None,
             )
         finally:
             con.close()
