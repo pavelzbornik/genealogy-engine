@@ -386,3 +386,78 @@ def test_story_diagram_uses_only_linked_registered_relatives(tmp_path):
     assert repeated.count(diagram) == 1
     assert 'href="#p-I32"' in diagram and 'href="#p-I16"' in diagram
     assert "I2" not in diagram and "I8" not in diagram
+
+
+def test_editions_keep_historical_names_and_filter_private_links(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE persons SET given_name='Karel Josef' WHERE id='I1'")
+        con.execute("UPDATE stories SET body=? WHERE path='data/pribeh.md'", (
+            "---\ntitle: Rod\nlead: Od vsi po Karla.\npersonal_lead: Tvá rodina\n---\n\n"
+            "## Cesta k Karlovi\n\nKarel z roku 1750.\n\n[Žijící](/person/living-father)",))
+        for edition in ("general", "personal"):
+            model = build_book_model(con, root, edition=edition)
+            story = next(s for s in model.chapters[0].stories if s.title == "Rod")
+            assert ("p", "Karel z roku 1750.") in story.paragraphs
+            assert "living-father" not in repr(story)
+            assert ("Cesta k Karlovi" in repr(story)) == (edition == "personal")
+            assert story.lead == ("Tvá rodina" if edition == "personal" else "")
+
+
+def test_opening_and_documented_geography(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    (root / "crops" / "village.jpg").write_bytes(b"map")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE places SET lat=48,lon=14,maps_json=? WHERE id='PL1'",
+                    (json.dumps([{"img": "village", "popis": "Survey of 1820"}]),))
+        con.execute("UPDATE places SET lat=49,lon=15 WHERE id='PL2'")
+        con.execute("UPDATE person_computed SET death_place_id='PL2' WHERE person_id='I8'")
+        config = {"origins": {"kovar": {"place_id": "PL1", "intro": "First household"}}}
+        model = build_book_model(con, root, editorial=config)
+        html = build_book_html(model)
+        assert html.index("First household") < html.index("Survey of 1820") < html.index('class="decades"') < html.index('class="story-wrap"')
+        assert 'class="locator"' in html and 'class="life-path"' in html
+        assert 'class="decade-count">160<' in html
+        assert html.count("Survey of 1820") == 1
+        assert "living-father" not in html
+
+
+def test_explicit_map_placement_and_general_research_wording(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    (root / "crops" / "survey.jpg").write_bytes(b"map")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE places SET maps_json=? WHERE id='PL2'",
+                    (json.dumps([{"img": "survey", "popis": "Survey of 1800"}]),))
+        settings = {"maps": {"data/pribeh.md": ["PL2"]},
+                    "replacements": {"Původ Josefa": "Rodina Josefa"}}
+        model = build_book_model(con, root, editorial=settings)
+        html = build_book_html(model)
+        assert model.research_questions[0].title.startswith("Rodina Josefa")
+        assert "Survey of 1800" in html.split('class="story-wrap">')[1].split('class="plates-section"')[0]
+        assert html.count("Survey of 1800") == 1
+
+
+def test_reader_kinship_in_body_and_origin_branch_order(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE persons SET given_name='Karel Josef' WHERE id='I1'")
+        con.execute("UPDATE stories SET body=? WHERE path='data/pribeh.md'",
+                    ("---\ntitle: Rod\n---\n\nPracoval tam i druhý Karlův děda Jan. Karel se narodil v roce 1750.",))
+        config = {"origins": {"kovar": {"branch": "kovar-dolni-lhota"}}}
+        model = build_book_model(con, root, scope="lineage", target="kovar", editorial=config)
+        assert model.chapters[0].branch_id == "kovar-dolni-lhota"
+        assert model.river_branches[0].href == "#" + model.chapters[0].chapter_id
+        text = build_book_html(model)
+        assert "Karlův děda" not in text
+        assert "Karel se narodil" in text
+
+
+def test_general_caption_and_source_follow_editorial_settings(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        settings = {"replacements": {"Křest Josefa": "Křestní zápis Josefa"}}
+        general = build_book_model(con, root, editorial=settings)
+        personal = build_book_model(con, root, edition="personal", editorial=settings)
+        assert general.sources[0].title.startswith("Křestní zápis Josefa")
+        assert general.chapters[0].archival_plates[0].title == general.sources[0].title
+        assert personal.sources[0].title.startswith("Křest Josefa")

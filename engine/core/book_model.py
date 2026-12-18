@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote
 
+from .book_geography import Geography, geography
 from .calendars import fold_ascii
 from .layout import find_media
 
@@ -23,6 +24,11 @@ DEFAULT_SKIP_SECTIONS = {"dnes", "today", "aujourd'hui", "aujourdhui"}
 
 LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
     "cs": {
+        "places_map": "Místa v příběhu",
+        "endpoints": "Spojnice označuje místa narození a úmrtí. Průběh cesty není znám.",
+        "residents": "Nositelé podle desetiletí narození",
+        "births": "Narození podle desetiletí",
+        "possible": "Možný výklad",
         "born": "*",
         "married": "×",
         "died": "†",
@@ -47,7 +53,6 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "surname_kicker": "O jméně a čase",
         "map_kicker": "Geografické těžiště",
         "carriers": "nositelů",
-        "migration_kicker": "Proměna sídel",
         "plates_heading": "Archivní desky",
         "plate_label": "Deska",
         "story_parent": "Rodič",
@@ -76,6 +81,11 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "addenda_title": "Rodinné doplňky a poznámky",
     },
     "fr": {
+        "places_map": "Les lieux du récit",
+        "endpoints": "La ligne relie la naissance au décès. Le trajet reste inconnu.",
+        "residents": "Résidents par décennie de naissance",
+        "births": "Naissances par décennie",
+        "possible": "Hypothèse",
         "born": "°",
         "married": "×",
         "died": "+",
@@ -100,7 +110,6 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "surname_kicker": "Origine du patronyme",
         "map_kicker": "Répartition géographique",
         "carriers": "porteurs / naissances",
-        "migration_kicker": "Itinéraire des lieux",
         "plates_heading": "Planches d'archives",
         "plate_label": "Planche",
         "story_parent": "Parent",
@@ -129,6 +138,11 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "addenda_title": "Notes familiales et ajouts",
     },
     "en": {
+        "places_map": "Places in this story",
+        "endpoints": "The line connects birth and death places. The route is unknown.",
+        "residents": "Residents by birth decade",
+        "births": "Births by decade",
+        "possible": "Possible meaning",
         "born": "b.",
         "married": "m.",
         "died": "d.",
@@ -153,7 +167,6 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "surname_kicker": "Surname & Time",
         "map_kicker": "Geographic Distribution",
         "carriers": "bearers",
-        "migration_kicker": "Places Across Generations",
         "plates_heading": "Archival Plates",
         "plate_label": "Plate",
         "story_parent": "Parent",
@@ -342,7 +355,9 @@ class SurnameProfile:
     top_regions: List[Tuple[str, int]]
     decades: List[Tuple[str, int]]
     geo_file: Optional[str]
-    migration_stops: List[Tuple[str, str]]  # (place, years)
+    edition: str = ""
+    attribution: str = ""
+    possible: bool = False
 
 
 @dataclass
@@ -365,6 +380,9 @@ class StoryBlock:
     lead: str
     pull_quote: str
     paragraphs: List[Tuple[str, str]]  # (kind: 'h2'|'p', raw_md_text)
+    maps: Geography = field(default_factory=Geography)
+    path: str = ""
+    map_headings: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -383,6 +401,8 @@ class BookChapter:
     pedigree_plate: Optional[PedigreePlate]
     archival_plates: List[ArchivalPlate]
     person_ids: List[str]
+    geo: Geography = field(default_factory=Geography)
+    branch_id: str = ""
 
 
 @dataclass
@@ -463,6 +483,7 @@ class BookModel:
     person_anchor_by_slug: Dict[str, str]
     person_index: List[Tuple[str, str, str]]  # (sort_name, display_label, anchor_id)
     place_index: List[Tuple[str, List[str]]]  # (place_name, [anchor_ids])
+    opening_geo: Geography = field(default_factory=Geography)
     privacy_warnings: List[str] = field(default_factory=list)
     registered_children: Dict[str, List[str]] = field(default_factory=dict)
 
@@ -521,6 +542,13 @@ def cited_records(paragraph: str) -> List[str]:
     return re.findall(r"\]\(/(?:zdroj|record)/([^/\s)]+)/?\)", paragraph)
 
 
+def _private_text(text, names, slugs):
+    folded = text.casefold()
+    return any(s and "/" + s in text for s in slugs) or any(
+        name and name.casefold() in folded for name in names
+    )
+
+
 def _parse_story_markdown(
     raw: str,
     living_only_names: Set[str],
@@ -528,10 +556,14 @@ def _parse_story_markdown(
     locale: str = "cs",
     proband_given_names: Set[str] = frozenset(),
     custom_replacements: Sequence[Tuple[str, str]] = (),
+    edition: str = "general",
+    overrides: Optional[Dict[str, Any]] = None,
 ) -> Tuple[StoryBlock, List[str]]:
     title = ""
     lead = ""
     book_lead = ""
+    personal_lead = ""
+    overrides = overrides or {}
     body = raw or ""
     skip_sections = set(DEFAULT_SKIP_SECTIONS)
     if body.startswith("---"):
@@ -548,6 +580,8 @@ def _parse_story_markdown(
                     title = v
                 elif k == "lead":
                     lead = v
+                elif k == "personal_lead":
+                    personal_lead = v
                 elif k == "book_lead":
                     book_lead = v
                 elif k == "book_skip_sections":
@@ -555,13 +589,29 @@ def _parse_story_markdown(
                         if item.strip():
                             skip_sections.add(_fold(item))
 
-    chosen_lead = _generalize_prose(book_lead or lead, locale, custom_replacements)
+    general = edition == "general"
+    stems = [re.sub(r"e([lrn])$", r"\1", name, flags=re.I) for name in proband_given_names if len(name) >= 3]
+
+    def edit(text):
+        value = _generalize_prose(text, locale, custom_replacements) if general else text
+        # Legacy Czech stories sometimes introduce a named grandparent by
+        # their relationship to the reader. Keep the person's own name.
+        if general and locale == "cs":
+            for stem in stems:
+                value = re.sub(
+                    rf"\b(?:(?i:druhý|druzí) )?{re.escape(stem)}(?:ův|ovi|ovu|ova) "
+                    r"(?:(?:pra)?(?:děda|babička|babičku|prarodiče)) (?=\[?[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ])",
+                    "", value,
+                )
+        return "" if _private_text(value, living_only_names, living_slugs) else value
+
+    book_lead = overrides.get("general_lead", book_lead)
+    chosen_lead = edit((book_lead or lead) if general else overrides.get("personal_lead", personal_lead or lead))
     # If the website lead mentions the living proband's given name (e.g. "po Pavla"), omit it for a general book
-    if not book_lead and chosen_lead and proband_given_names:
+    if general and not book_lead and chosen_lead and proband_given_names:
         lead_f = _fold(chosen_lead)
         for pg in proband_given_names:
-            pf = _fold(pg)
-            stem = re.sub(r"e([lrn])$", r"\1", pf)[:4]
+            stem = re.sub(r"e([lrn])$", r"\1", _fold(pg))
             if len(stem) >= 3 and re.search(rf"\bpo\s+{re.escape(stem)}\w*", lead_f):
                 chosen_lead = ""
                 break
@@ -582,7 +632,14 @@ def _parse_story_markdown(
                 skipping = True
                 continue
             skipping = False
-            paragraphs.append(("h2", heading))
+            heading = edit(overrides.get(edition + "_headings", {}).get(heading, heading))
+            if general and locale == "cs" and any(
+                _fold(heading).startswith("cesta k " + re.sub(r"e([lrn])$", r"\1", _fold(n)))
+                for n in proband_given_names if len(n) >= 3
+            ):
+                heading = "Další generace"
+            if heading:
+                paragraphs.append(("h2", heading))
             continue
         if skipping:
             continue
@@ -590,21 +647,12 @@ def _parse_story_markdown(
         if not joined:
             continue
         # Privacy guardrail: omit paragraphs that link to a living slug or name a living-only person
-        omitted = False
-        for lslug in living_slugs:
-            if lslug and (f"/{lslug}" in joined):
-                warnings.append(f"Living person link matched in story '{title}'; paragraph omitted.")
-                omitted = True
-                break
-        if not omitted:
-            for lname in living_only_names:
-                if lname and lname in joined:
-                    warnings.append(f"Living person name matched in story '{title}'; paragraph omitted.")
-                    omitted = True
-                    break
-        if omitted:
+        if _private_text(joined, living_only_names, living_slugs):
+            warnings.append("Living person matched in story. Paragraph omitted.")
             continue
-        joined = _generalize_prose(joined, locale, custom_replacements)
+        joined = edit(joined)
+        if not joined:
+            continue
         if not pull_quote and 60 <= len(joined) <= 165 and not joined.startswith("#"):
             plain = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", joined)
             plain = re.sub(r"\*+", "", plain)
@@ -613,7 +661,9 @@ def _parse_story_markdown(
                 pull_quote = plain
         paragraphs.append(("p", joined))
 
-    return StoryBlock(title=_generalize_prose(title, locale, custom_replacements), lead=chosen_lead, pull_quote=pull_quote, paragraphs=paragraphs), warnings
+    while paragraphs and paragraphs[-1][0] == "h2":
+        paragraphs.pop()
+    return StoryBlock(title=edit(title), lead=chosen_lead, pull_quote=pull_quote, paragraphs=paragraphs), warnings
 
 
 def _geo_path_for_provider(provider: str) -> Optional[str]:
@@ -631,7 +681,6 @@ def _build_surname_profile(
     line_slug: str,
     display_name: str,
     surnames_map: Dict[str, Dict[str, Any]],
-    migration_stops: List[Tuple[str, str]],
 ) -> Optional[SurnameProfile]:
     raw = surnames_map.get(line_slug)
     if not raw:
@@ -679,7 +728,9 @@ def _build_surname_profile(
         top_regions=top_regions,
         decades=decades,
         geo_file=geo_file,
-        migration_stops=migration_stops,
+        edition=str(stats.get("edition") or ""),
+        attribution=gdata.get("attribution", "") if geo_file else "",
+        possible=origin.get("status") == "possible",
     )
 
 
@@ -688,8 +739,12 @@ def build_book_model(
     workspace_root: Any,
     scope: str = "family",
     target: Optional[str] = None,
+    edition: str = "general",
+    editorial: Optional[Dict[str, Any]] = None,
 ) -> BookModel:
     """Build the complete canonical BookModel from engine.sqlite and workspace media."""
+    if edition not in ("general", "personal"):
+        raise ValueError("Invalid book edition")
     con.row_factory = sqlite3.Row
     root_str = os.fspath(workspace_root)
     cfg = _load_project_config(con)
@@ -709,7 +764,7 @@ def build_book_model(
         SELECT p.id, p.slug, p.given_name, p.surname, p.maiden_surname, p.full_name, p.sex,
                pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule, pc.all_kekules_json,
                pc.is_living, pc.derived_status,
-               pc.birth_year, pc.birth_date, bp.name AS birth_place,
+               pc.birth_place_id, pc.death_place_id, pc.birth_year, pc.birth_date, bp.name AS birth_place,
                pc.death_year, pc.death_date, dp.name AS death_place,
                pc.est_birth_min, pc.est_birth_max
         FROM persons p
@@ -798,6 +853,26 @@ def build_book_model(
         dict(r) for r in con.execute("SELECT path, title, body FROM stories ORDER BY path")
     ]
 
+    living_only_names = living_names - deceased_names
+    root_pid = str(cfg.get("root_person_id") or "")
+    proband_given_names: Set[str] = set()
+    if root_pid in persons and persons[root_pid]["is_living"] and persons[root_pid]["given_name"]:
+        proband_given_names.update(str(persons[root_pid]["given_name"]).split())
+    book_cfg = dict(cfg.get("book") or {})
+    book_cfg.update(editorial or {})
+    origins = book_cfg.get("origins", {})
+    places = {row["id"]: row for row in con.execute("SELECT id,name,lat,lon,maps_json FROM places")}
+    seen_maps: Set[str] = set()
+    opening_geo = Geography()
+    custom_repls = [
+        (str(k), str(v))
+        for k, v in (book_cfg.get("replacements") or {}).items()
+    ]
+
+    def safe_text(text: str) -> str:
+        value = _generalize_prose(text, locale, custom_repls) if edition == "general" else text
+        return "" if _private_text(value, living_only_names, living_slugs) else value
+
     records_by_id: Dict[str, Dict[str, Any]] = {}
     records_by_person: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
     for r in con.execute("""
@@ -823,14 +898,14 @@ def build_book_model(
             url = r["url"] or ""
             records_by_id[rid] = {
                 "id": rid,
-                "title": r["title"] or rid,
+                "title": safe_text(r["title"] or rid),
                 "url": url if url.startswith("http") else "",
                 "vol_title": unquote(r["vol_title"] or ""),
                 "vol_archive": unquote(r["vol_archive"] or ""),
                 "year": r["year"],
                 "date_iso": r["date_iso"] or "",
                 "kind": r["kind"] or "other",
-                "summary": r["summary"] or "",
+                "summary": safe_text(r["summary"] or ""),
                 "crop_path": crop_path,
             }
         if rid not in [x[0] for x in records_by_person[r["person_id"]]]:
@@ -1197,7 +1272,7 @@ def build_book_model(
             if not p or p["is_living"]:
                 continue
             pl = p["birth_place"] or p["death_place"]
-            yr = p["birth_year"] or p["est_birth_min"] or p["death_year"]
+            yr = p["birth_year"] if p["birth_place"] else p["death_year"]
             if pl and yr:
                 place_years[pl].append(int(yr))
         ordered = sorted(place_years.items(), key=lambda kv: min(kv[1]))[:4]
@@ -1205,16 +1280,14 @@ def build_book_model(
 
     # Parse stories and map to lineages/branches
     privacy_warnings: List[str] = []
-    living_only_names = living_names - deceased_names
-    root_pid = str(cfg.get("root_person_id") or "")
-    proband_given_names: Set[str] = set()
-    if root_pid in persons and persons[root_pid]["is_living"] and persons[root_pid]["given_name"]:
-        proband_given_names.add(str(persons[root_pid]["given_name"]).strip())
-    book_cfg = cfg.get("book") if isinstance(cfg.get("book"), dict) else {}
-    custom_repls = [
-        (str(k), str(v))
-        for k, v in (book_cfg.get("replacements") or {}).items()
-    ]
+    story_maps = book_cfg.get("maps", {})
+    reserved = {pid for ids in story_maps.values() for pid in ids}
+    reserved.update(o["place_id"] for o in origins.values() if o.get("place_id"))
+
+    def area(pids, origin):
+        return geography(places, [persons[pid] for pid in pids if pid in persons],
+                         root_str, origin, seen_maps, safe_text, reserved)
+
     parsed_stories: List[Tuple[str, StoryBlock]] = []
     for sr in stories_rows:
         sb, warns = _parse_story_markdown(
@@ -1224,10 +1297,13 @@ def build_book_model(
             locale=locale,
             proband_given_names=proband_given_names,
             custom_replacements=custom_repls,
+            edition=edition,
+            overrides=book_cfg.get("stories", {}).get(sr["path"], {}),
         )
+        sb.path = sr["path"]
         privacy_warnings.extend(warns)
         if not sb.title:
-            sb.title = sr["title"] or os.path.splitext(os.path.basename(sr["path"]))[0]
+            sb.title = safe_text(sr["title"] or os.path.splitext(os.path.basename(sr["path"]))[0])
         if sb.paragraphs or sb.lead:
             parsed_stories.append((sr["path"], sb))
 
@@ -1416,9 +1492,10 @@ def build_book_model(
                 if main_s:
                     lin_stories = lin_stories + main_s
                     main_story_used = True
-            lin_stories.sort(key=_story_earliest_year)
+            origin = origins.get(slug, {})
+            lin_stories.sort(key=lambda sb: (sb.path != origin.get("story"), _story_earliest_year(sb)))
             mig = build_migration_stops(lin_pids)
-            sn_prof = _build_surname_profile(slug, str(l["name"]), surnames_map, mig)
+            sn_prof = _build_surname_profile(slug, str(l["name"]), surnames_map)
             ch_plates = pick_plates(lin_pids, lin_stories)
 
             # Chapter 4-gen plate rooted at k4 (G4..G7)
@@ -1463,6 +1540,7 @@ def build_book_model(
                     pedigree_plate=ch_ped,
                     archival_plates=ch_plates,
                     person_ids=lin_pids,
+                    geo=area(lin_pids, origin),
                 )
             )
 
@@ -1550,11 +1628,12 @@ def build_book_model(
     else:
         # Lineage / Surname / Branch scopes -> Spine & Tributaries River + Branch Chapters + d'Aboville Rozrod
         if active_lineage:
-            mig_all = build_migration_stops(non_living_in_scope)
             opening_surname = _build_surname_profile(
-                str(active_lineage["slug"]), str(active_lineage["name"]), surnames_map, mig_all
+                str(active_lineage["slug"]), str(active_lineage["name"]), surnames_map
             )
 
+        origin = origins.get(str(active_lineage["slug"]), {}) if active_lineage and scope_norm != "branch" else {}
+        opening_geo = area(non_living_in_scope, origin)
         visited_rozrod: Set[str] = set()
         if scope_norm == "branch" and active_branch:
             target_branches = [active_branch]
@@ -1657,6 +1736,7 @@ def build_book_model(
                 sb for path, sb in parsed_stories
                 if bslug in _fold(path)
             ]
+            bstories.sort(key=lambda sb: (sb.path != origin.get("story"), _story_earliest_year(sb)))
             ch_plates = pick_plates(bpids, bstories)
             mig_b = build_migration_stops(bpids)
             bys = [
@@ -1684,6 +1764,8 @@ def build_book_model(
                     pedigree_plate=None,
                     archival_plates=ch_plates,
                     person_ids=bpids,
+                    geo=area(bpids, {}),
+                    branch_id=b["id"],
                 )
             )
             if bys:
@@ -1735,9 +1817,28 @@ def build_book_model(
                 )
             )
 
+        # Move the documented origin branch without changing register numbering.
+        first_branch = origin.get("branch")
+        if first_branch:
+            for chapter in chapters:
+                if chapter.branch_id == first_branch:
+                    chapters.remove(chapter)
+                    chapters.insert(0, chapter)
+                    break
+            for number, chapter in enumerate(chapters, 1):
+                chapter.ordinal = number
+            order = {"#" + chapter.chapter_id: chapter.ordinal for chapter in chapters}
+            river_branches.sort(key=lambda branch: order[branch.href])
         if river_branches:
             river_min_year = min(rb.start_year for rb in river_branches)
             river_max_year = max(rb.end_year for rb in river_branches)
+
+    for chapter in chapters:
+        for story in chapter.stories:
+            if story.path in story_maps and not story.maps.plates:
+                selected = story_maps[story.path]
+                story.map_headings = selected if isinstance(selected, dict) else {}
+                story.maps = geography(places, [], root_str, {"places": list(selected)}, seen_maps, safe_text)
 
     # Open research questions linked to scoped persons (or all public items in family scope)
     q_ids: List[str] = []
@@ -1748,14 +1849,16 @@ def build_book_model(
             for qid in research_by_person.get(pid, []):
                 if qid in research_items_by_id and qid not in q_ids:
                     q_ids.append(qid)
-    research_questions = [
-        ResearchQuestion(q_no=i, title=research_items_by_id[qid]["title"], detail=research_items_by_id[qid]["detail"])
-        for i, qid in enumerate(q_ids, 1)
-    ]
+    research_questions = []
+    for qid in q_ids:
+        item = research_items_by_id[qid]
+        title = safe_text(item["title"])
+        if title:
+            research_questions.append(ResearchQuestion(len(research_questions) + 1, title, safe_text(item["detail"])))
 
     # Epigraph (only from explicit project.json book.epigraph, never random story text)
-    epigraph_text = str(book_cfg.get("epigraph") or "").strip()
-    epigraph_source = str(book_cfg.get("epigraph_source") or "").strip()
+    epigraph_text = safe_text(str(book_cfg.get("epigraph") or "").strip())
+    epigraph_source = safe_text(str(book_cfg.get("epigraph_source") or "").strip())
 
     cover_crop: Optional[str] = None
     cover_crop_caption = ""
@@ -1835,6 +1938,7 @@ def build_book_model(
         river_min_year=river_min_year,
         river_max_year=river_max_year,
         opening_surname=opening_surname,
+        opening_geo=opening_geo,
         master_plate=master_plate,
         chapters=chapters,
         register_groups=register_groups,
