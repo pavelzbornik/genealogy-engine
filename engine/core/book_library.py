@@ -24,14 +24,14 @@ def revision(db):
 
 
 def _render(job):
-    import pymupdf
-
     root, snapshot, dest, target, edition = job
     with closing(connect_db(str(snapshot), read_only=True)) as db:
         result = export_book(db, root, str(dest), scope="family" if target is None else "lineage",
-                             target=target, edition=edition, basemap=True)
+                             target=target, edition=edition, basemap=True,
+                             thumb_dir=str(dest.parent / ".book_thumbs" / dest.stem))
     dest.with_suffix(".html").unlink()
     images = []
+    import pymupdf
     with pymupdf.open(dest) as doc:
         count = len(doc)
         for page in (1, 2, 4, 7):

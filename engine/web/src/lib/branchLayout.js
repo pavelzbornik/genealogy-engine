@@ -8,10 +8,12 @@ export function spine(line, branches, people) {
   const onSpine = new Set(anc);
   const at = {};
   const probTop = [];
+  const marriages = [];
   const shelfItems = [];
   for (const b of branches) {
     if (b.rel === 'linie') continue;
-    if (b.rel === 'none') shelfItems.push(b);
+    if (b.rel === 'by_marriage') marriages.push(b);
+    else if (b.rel === 'none') shelfItems.push(b);
     else if (b.attach && onSpine.has(b.attach)) (at[b.attach] ??= []).push(b);
     else probTop.push(b);
   }
@@ -35,7 +37,7 @@ export function spine(line, branches, people) {
   const shelf = Object.entries(groups)
     .sort(([a, x], [b, y]) => Number(a === '') - Number(b === '') || y.length - x.length || a.localeCompare(b, 'cs'))
     .map(([k, items]) => ({ kraj: k || null, items: items.sort(byFrom) }));
-  return { rows, probTop: probTop.sort(byFrom), shelf, shelfCount: shelfItems.length };
+  return { rows, marriages: marriages.sort(byFrom), probTop: probTop.sort(byFrom), shelf, shelfCount: shelfItems.length };
 }
 
 function ancRow(slug, chips, people) {
@@ -71,6 +73,7 @@ export function timeline(branches, now) {
   const none = pick((b) => b.rel === 'none');
   const groups = [
     { key: 'linie', rows: pick((b) => b.rel === 'linie' || b.rel === 'bocni'), more: [] },
+    { key: 'by_marriage', rows: pick((b) => b.rel === 'by_marriage'), more: [] },
     { key: 'prob', rows: pick((b) => b.rel === 'prob'), more: [] },
     { key: 'none', rows: none.filter((r) => r.b.people > 7), more: none.filter((r) => r.b.people <= 7) },
   ].filter((g) => g.rows.length || g.more.length);

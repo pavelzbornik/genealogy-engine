@@ -10,3 +10,14 @@ test('family link chooses its volume and never substitutes another family', () =
   assert.equal(selectVolume(volumes,'missing','general'), undefined);
   assert.equal(selectVolume([],'','general'), undefined);
 });
+
+test('marriage links stay visible without implying probable blood kinship', async () => {
+  const { spine, timeline } = await import('../src/lib/branchLayout.js');
+  const marriage = {rel:'by_marriage', from:1800, people:3};
+  const layout = spine({},[marriage],{});
+  assert.deepEqual(layout.probTop,[]);
+  assert.deepEqual(layout.marriages,[marriage]);
+  const group = timeline([marriage],2026).groups[0];
+  assert.equal(group.key,'by_marriage');
+  assert.equal(group.rows[0].b,marriage);
+});

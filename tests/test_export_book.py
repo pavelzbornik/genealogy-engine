@@ -1156,3 +1156,20 @@ def test_book_library_is_atomic_and_obeys_visibility(tmp_path, monkeypatch):
     monkeypatch.setattr(library, "_render", render)
     library.publish(root, db, jobs=1)
     assert len(json.loads(manifest.read_text())["volumes"]) == 6
+
+
+def test_publisher_isolates_image_caches_per_volume(tmp_path, monkeypatch):
+    from engine.core import book_library as library
+
+    root, db = _seed_book_workspace(tmp_path)
+    caches = []
+
+    def capture(*args, **kwargs):
+        caches.append(kwargs.get("thumb_dir"))
+        raise RuntimeError("stop before PDF generation")
+
+    monkeypatch.setattr(library, "export_book", capture)
+    for i in range(2):
+        with pytest.raises(RuntimeError, match="stop before PDF generation"):
+            library._render((root, db, tmp_path / f"{i}.pdf", None, "general"))
+    assert all(caches) and caches[0] != caches[1]
