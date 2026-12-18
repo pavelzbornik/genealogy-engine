@@ -1124,6 +1124,41 @@ def build_parser() -> argparse.ArgumentParser:
     p_sql.add_argument('--json', action='store_true')
     p_sql.add_argument('--no-sync', action='store_true')
 
+    # nearby-parishes
+    p_near = sub.add_parser(
+        "nearby-parishes",
+        help="Rank neighboring parishes in expanding rings (0–3) weighted by movement profile, domain, kin, and log coverage",
+    )
+    p_near.add_argument("--person", dest="person_id", default=None, help="Person ID (auto-derives anchor place, year range, occupations, and kin footprint)")
+    p_near.add_argument("--place", default=None, help="Anchor place ID or name")
+    p_near.add_argument("--kind", default=None, help="Event kind: B|M|D (or birth|marriage|death)")
+    p_near.add_argument("--year", type=int, default=None, help="Single target year")
+    p_near.add_argument("--years", default=None, help="Target year range Y1-Y2 (e.g. 1798-1825)")
+    p_near.add_argument("--radius-km", type=float, default=None, help="Override max search radius in km")
+    p_near.add_argument("--profile", choices=("auto", "settled", "marriage_bride", "mobile", "default"), default="auto",
+                        help="Historical movement profile (default: auto-inferred from occupation and kind)")
+    p_near.add_argument("--denomination", default="all", help="Filter denomination (catholic|evangelical|jewish|all)")
+    p_near.add_argument("--include-searched", action="store_true", help="Include books already exhausted for this person in data/log/")
+    p_near.add_argument("--with-matriky-index", action="store_true", help="Enrich CZ parishes with community PERO OCR index (pe-pan/matriky-index)")
+    p_near.add_argument("--with-gov", action="store_true", help="Discover unvisited neighboring parishes via CompGen GOV gazetteer")
+    p_near.add_argument("--no-sync", action="store_true", help="Query existing SQLite database without syncing")
+    p_near.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON output")
+
+    # spatial (bootstrap & geocode)
+    p_sp = sub.add_parser("spatial", help="Spatial parish/jurisdiction bootstrapping and country-adapter geocoding")
+    sp_sub = p_sp.add_subparsers(dest="sp_cmd", required=True)
+    p_sp_boot = sp_sub.add_parser("bootstrap", help="Propose or apply missing parish/estate jurisdictions in data/places.json")
+    p_sp_boot.add_argument("--from-parishes", action="store_true", help="Extract parish affiliations and splits from data/parishes.json")
+    p_sp_boot.add_argument("--from-records", action="store_true", help="Extract historical domains (panství/Herrschaft) from transcribed records")
+    p_sp_boot.add_argument("--apply", action="store_true", help="Write proposed jurisdictions to data/places.json and sync SQLite")
+    p_sp_boot.add_argument("--no-sync", action="store_true", help="Skip pre-sync before inspecting SQLite")
+    p_sp_boot.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON output")
+
+    p_sp_geo = sp_sub.add_parser("geocode", help="Populate missing lat/lon in data/places.json using country-specific geocoder adapters")
+    p_sp_geo.add_argument("--country", default=None, help="Limit to one ISO-2 country code (e.g. CZ, FR, AT)")
+    p_sp_geo.add_argument("--dry-run", action="store_true", help="Preview coordinates without writing data/places.json")
+    p_sp_geo.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON output")
+
     return parser
 
 
@@ -2677,6 +2712,78 @@ def _main(argv: Optional[List[str]] = None) -> int:
             else:
                 print(format_docs_lint(res))
             return 0 if res["ok"] else 1
+
+    if args.cmd == "nearby-parishes":
+        from .core.spatial import (
+            GovGazetteerProvider,
+            MatrikyIndexProvider,
+            format_nearby_parishes,
+            nearby_parishes,
+        )
+        try:
+            if not args.no_sync:
+                sync_db(root, db_path=db_path)
+            year_range = None
+            if args.years:
+                parts = [p.strip() for p in args.years.replace("–", "-").split("-") if p.strip()]
+                if len(parts) == 2:
+                    year_range = (int(parts[0]), int(parts[1]))
+                elif len(parts) == 1:
+                    year_range = (int(parts[0]), int(parts[0]))
+                else:
+                    raise ValueError(f"Invalid --years range: {args.years!r} (expected Y1-Y2)")
+            elif args.year is not None:
+                year_range = (args.year, args.year)
+            providers = []
+            if args.with_matriky_index:
+                providers.append(MatrikyIndexProvider())
+            if args.with_gov:
+                providers.append(GovGazetteerProvider())
+            con = connect_db(db_path, read_only=True)
+            try:
+                res = nearby_parishes(
+                    con,
+                    root,
+                    person_id=args.person_id,
+                    place=args.place,
+                    kind=args.kind,
+                    year_range=year_range,
+                    radius_km=args.radius_km,
+                    profile=args.profile,
+                    denomination=args.denomination,
+                    include_searched=args.include_searched,
+                    providers=providers,
+                )
+            finally:
+                con.close()
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if args.as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(format_nearby_parishes(res), end="")
+        return 0
+
+    if args.cmd == "spatial":
+        if args.sp_cmd == "bootstrap":
+            from .core.spatial import bootstrap_jurisdictions
+            if not args.no_sync:
+                sync_db(root, db_path=db_path)
+            from_p = args.from_parishes or (not args.from_parishes and not args.from_records)
+            from_r = args.from_records or (not args.from_parishes and not args.from_records)
+            con = connect_db(db_path, read_only=True)
+            try:
+                res = bootstrap_jurisdictions(con, root, from_parishes=from_p, from_records=from_r, apply=args.apply)
+            finally:
+                con.close()
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if args.sp_cmd == "geocode":
+            from .core.geocoder import geocode_places
+            res = geocode_places(root, country=args.country, dry_run=args.dry_run)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
 
     return 0
 

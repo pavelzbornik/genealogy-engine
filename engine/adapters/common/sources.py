@@ -77,6 +77,20 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         note="Nominatim policy: at most 1 request per s.",
     ),
     Source(
+        name="matriky-index",
+        hosts=("pe-pan.github.io",),
+        request_gap=1.0,
+        image_gap=1.0,
+        note="Community PERO OCR parish index (pe-pan/matriky-index).",
+    ),
+    Source(
+        name="gov-genealogy",
+        hosts=("gov.genealogy.net",),
+        request_gap=1.0,
+        image_gap=1.0,
+        note="CompGen GOV historical gazetteer REST API.",
+    ),
+    Source(
         name="mza",
         hosts=("mza.cz",),
         request_gap=4.0,

@@ -64,6 +64,7 @@ OTHER = {
         'date',
         'upstream check',
         'coverage',
+        'nearby-parishes',
         'ideas',
         'fs-local',
         'sql',
@@ -92,6 +93,7 @@ OTHER = {
         'hook install|uninstall|check',
         'backfill',
         'backfill-ages',
+        'spatial bootstrap',
         'skills list|sync|check',
     ),
     "The private INSEE index lives outside canonical data and rebuilds from local files": ("fr insee import|clear",),
@@ -106,6 +108,7 @@ OTHER = {
         'fr fsfilm list-js|stop|collect',
         'fr mdh list|fetch|search',
         'it holdings|iiif|inventory|rubrica|window',
+        'spatial geocode',
     ),
 }
 
