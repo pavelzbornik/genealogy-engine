@@ -2147,7 +2147,12 @@ def build_book_model(
     for profile in profiles:
         if profile.provider == "cz-mvcr":
             line = next((l for l in lineages if l["slug"] == profile.line_slug), None)
-            profile.coverage = coverage(profile, survivors, residents, surname_forms(line) if line else ())
+            exclude = (line or {}).get("mvcr_exclude") or {}
+            omitted = set(exclude.get("people", []))
+            slugs = {slug for b in branches_list if b["id"] in exclude.get("branches", [])
+                     for slug in json.loads(b["extra_json"]).get("member_slugs", [])}
+            cohort = [p for p in survivors if p["id"] not in omitted and p["slug"] not in slugs]
+            profile.coverage = coverage(profile, cohort, residents, surname_forms(line) if line else ())
         else:
             profile.coverage = coverage(profile, connected, set())
 

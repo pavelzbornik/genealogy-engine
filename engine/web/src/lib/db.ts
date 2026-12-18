@@ -45,6 +45,7 @@ export interface ProjectConfig {
     color?: string;
     forms?: string[];
     surname_line?: string[];
+    mvcr_exclude?: { branches?: string[]; people?: string[] };
   }>;
   hypotheses?: Array<{
     line_k: number;

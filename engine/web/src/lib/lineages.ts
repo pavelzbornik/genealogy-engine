@@ -406,7 +406,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
     }
     const surnameGeo = (surnameEntry?.stats?.provider === 'cz-mvcr' ? czGeo : frGeo) as SurnameGeo;
     const variants = [...(surnameEntry?.names ?? []), ...(lineCfg.forms ?? [])];
-    const snapshot = mvcrCoverage(db, surnameEntry?.stats, variants, cfg.living_policy?.presumed_dead_after_years);
+    const snapshot = mvcrCoverage(db, surnameEntry?.stats, variants, cfg.living_policy?.presumed_dead_after_years, lineCfg.mvcr_exclude);
     const surname = surnameView(surnameEntry, { name: lineCfg.name, forms: lineCfg.forms ?? [] },
       surnameGeo, locale, inseeCoverage(db, surnameEntry?.stats), snapshot);
 

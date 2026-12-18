@@ -112,8 +112,22 @@ def migrate_book(root, plan, dry_run=False):
         cfg = store.load_project()
         lines = {line["slug"]: line for line in cfg.get("lineages", [])}
         for slug, patch in plan.get("lineages", {}).items():
-            if slug not in lines or set(patch) - {"origin", "main_story"}:
+            if slug not in lines or set(patch) - {"origin", "main_story", "mvcr_exclude"}:
                 raise ValueError(f"{slug}: unknown lineage or field")
+            exclude = patch.get("mvcr_exclude")
+            if exclude is not None:
+                if (not isinstance(exclude, dict) or set(exclude) - {"branches", "people"}
+                        or any(not isinstance(ids, list) or not all(isinstance(i, str) and i for i in ids)
+                               for ids in exclude.values())):
+                    raise ValueError(f"{slug}: invalid mvcr_exclude lists")
+                branches = read_json(store.branches_path(), {})
+                for bid in exclude.get("branches", []):
+                    branch = branches.get(bid, {})
+                    if branch.get("line_slug") != slug or not (branch.get("extra") or {}).get("member_slugs"):
+                        raise ValueError(f"{slug}: missing branch or member list for {bid}")
+                for pid in exclude.get("people", []):
+                    if pid not in read_json(store.person_shard_path(pid), {}):
+                        raise ValueError(f"{slug}: unknown person {pid}")
             for key, value in patch.items():
                 if value is None:
                     lines[slug].pop(key, None)
