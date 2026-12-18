@@ -1,0 +1,1705 @@
+"""Canonical Book IR (Intermediate Representation) builder over engine.sqlite.
+
+Single source of truth: reads persons, person_computed, relationships, events,
+records, volumes, places, addresses, branches, surnames, stories, documents,
+research_items, and workspace crop media with strict living-person privacy.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import sqlite3
+from collections import defaultdict
+from dataclasses import dataclass, field
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+from .calendars import fold_ascii
+from .layout import find_media
+
+DEFAULT_SKIP_SECTIONS = {"dnes", "today", "aujourd'hui", "aujourdhui"}
+
+LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
+    "cs": {
+        "born": "*",
+        "married": "×",
+        "died": "†",
+        "living_person": "Žijící osoba",
+        "living_privacy": "soukromí",
+        "living_descendants": "Další žijící potomci ({n}) — osobní údaje žijících osob neuvádíme.",
+        "book_kicker": "Rodová kronika",
+        "toc_title": "Obsah knihy",
+        "act_opening": "Úvod a orientace",
+        "act_chronicle": "Část I · Kronika a příběhy",
+        "act_archive": "Část II · Rodopis, prameny a rejstřík",
+        "privacy_note": "Osobní údaje žijících osob jsou z důvodu ochrany soukromí vynechány.",
+        "fan_title": "Vějíř předků s hloubkou linií",
+        "fan_sub": "Vnitřních 6 generací zobrazuje skutečnou obsazenost; vnější paprsky ukazují hloubku jednotlivých větví.",
+        "horizon_title": "Horizont generací",
+        "horizon_sub": "Počty zmapovaných přímých předků v každé generaci (tmavá = archivně doloženo).",
+        "master_plate_title": "Hlavní list vývodu (Generace 1–4)",
+        "chapter_plate_title": "Rodokmen kapitoly (4 generace)",
+        "deep_plates_title": "Navazující listy hlubších generací",
+        "deep_tails_title": "Souhrn drobných hlubších větví",
+        "river_title": "Časová řeka hlavních větví",
+        "surname_kicker": "O jméně a čase",
+        "map_kicker": "Geografické těžiště",
+        "carriers": "nositelů",
+        "migration_kicker": "Proměna sídel",
+        "plates_heading": "Archivní desky",
+        "plate_label": "Deska",
+        "open_original": "otevřít originál",
+        "register_vyvod": "Vývod z předků (Kekulé)",
+        "register_rozrod": "Rozrod potomků (d'Aboville)",
+        "unlinked_heading": "Další zmapované rodiny a zmínky téhož příjmení",
+        "questions_heading": "Otevřené badatelské otázky",
+        "sources_heading": "Chronologický rejstřík archivních pramenů",
+        "index_heading": "Rejstřík osob a obcí",
+        "index_persons": "Osoby",
+        "index_places": "Obce",
+        "chapter_word": "Kapitola",
+        "chapter_short": "Kap.",
+        "plate_short": "List",
+        "generation": "Generace",
+        "doc_status": "doloženo",
+        "prob_status": "pravděpodobné",
+        "fam_status": "rodinná paměť",
+        "unverified_status": "neověřeno",
+        "col_no": "Č.",
+        "col_date": "Datum",
+        "col_record": "Zápis",
+        "col_archive": "Archiv / kniha",
+        "addenda_title": "Rodinné doplňky a poznámky",
+    },
+    "fr": {
+        "born": "°",
+        "married": "×",
+        "died": "+",
+        "living_person": "Personne vivante",
+        "living_privacy": "privé",
+        "living_descendants": "Autres descendants vivants ({n}) — données personnelles omises.",
+        "book_kicker": "Chronique familiale",
+        "toc_title": "Table des matières",
+        "act_opening": "Introduction et repères",
+        "act_chronicle": "Partie I · Chronique et récits",
+        "act_archive": "Partie II · Généalogie, sources et index",
+        "privacy_note": "Les données personnelles des personnes vivantes sont omises par respect de la vie privée.",
+        "fan_title": "Éventail des ancêtres et profondeur des lignées",
+        "fan_sub": "Les 6 générations internes montrent les ancêtres connus ; les rayons externes indiquent la profondeur de chaque branche.",
+        "horizon_title": "Horizon des générations",
+        "horizon_sub": "Nombre d'ancêtres directs recensés par génération (foncé = documenté par les archives).",
+        "master_plate_title": "Tableau principal d'ascendance (Générations 1–4)",
+        "chapter_plate_title": "Tableau d'ascendance du chapitre (4 générations)",
+        "deep_plates_title": "Tableaux de suite des générations anciennes",
+        "deep_tails_title": "Synthèse des petites branches anciennes",
+        "river_title": "Chronologie des branches principales",
+        "surname_kicker": "Origine du patronyme",
+        "map_kicker": "Répartition géographique",
+        "carriers": "porteurs / naissances",
+        "migration_kicker": "Itinéraire des lieux",
+        "plates_heading": "Planches d'archives",
+        "plate_label": "Planche",
+        "open_original": "ouvrir l'original",
+        "register_vyvod": "Table d'ascendance (Sosa-Stradonitz)",
+        "register_rozrod": "Descendance (d'Aboville)",
+        "unlinked_heading": "Autres familles et mentions du même patronyme",
+        "questions_heading": "Pistes et questions ouvertes",
+        "sources_heading": "Registre chronologique des sources",
+        "index_heading": "Index des personnes et des lieux",
+        "index_persons": "Personnes",
+        "index_places": "Lieux",
+        "chapter_word": "Chapitre",
+        "chapter_short": "Ch.",
+        "plate_short": "Tab.",
+        "generation": "Génération",
+        "doc_status": "documenté",
+        "prob_status": "probable",
+        "fam_status": "mémoire familiale",
+        "unverified_status": "à vérifier",
+        "col_no": "N°",
+        "col_date": "Date",
+        "col_record": "Acte",
+        "col_archive": "Archives / registre",
+        "addenda_title": "Notes familiales et ajouts",
+    },
+    "en": {
+        "born": "b.",
+        "married": "m.",
+        "died": "d.",
+        "living_person": "Living person",
+        "living_privacy": "private",
+        "living_descendants": "Additional living descendants ({n}) — personal details omitted.",
+        "book_kicker": "Family Chronicle",
+        "toc_title": "Contents",
+        "act_opening": "Opening & Orientation",
+        "act_chronicle": "Part I · Chronicle & Stories",
+        "act_archive": "Part II · Genealogy, Sources & Index",
+        "privacy_note": "Personal details of living individuals are omitted for privacy.",
+        "fan_title": "Ancestor Fan & Lineage Depth",
+        "fan_sub": "Inner 6 generations show known coverage; outer rays project the deepest reached generation.",
+        "horizon_title": "Generational Horizon",
+        "horizon_sub": "Known direct ancestors per generation (dark = archivelly documented).",
+        "master_plate_title": "Master Pedigree Plate (Generations 1–4)",
+        "chapter_plate_title": "Chapter Pedigree Plate (4 Generations)",
+        "deep_plates_title": "Continuation Pedigree Plates",
+        "deep_tails_title": "Deep Lineage Tails Summary",
+        "river_title": "Branch Timeline River",
+        "surname_kicker": "Surname & Time",
+        "map_kicker": "Geographic Distribution",
+        "carriers": "bearers",
+        "migration_kicker": "Places Across Generations",
+        "plates_heading": "Archival Plates",
+        "plate_label": "Plate",
+        "open_original": "open original",
+        "register_vyvod": "Ascending Pedigree (Kekulé / Ahnentafel)",
+        "register_rozrod": "Descendant Register (d'Aboville)",
+        "unlinked_heading": "Additional Families & Unlinked Mentions",
+        "questions_heading": "Open Research Questions",
+        "sources_heading": "Chronological Source Register",
+        "index_heading": "Index of Persons & Places",
+        "index_persons": "Persons",
+        "index_places": "Places",
+        "chapter_word": "Chapter",
+        "chapter_short": "Ch.",
+        "plate_short": "Pl.",
+        "generation": "Generation",
+        "doc_status": "documented",
+        "prob_status": "probable",
+        "fam_status": "family memory",
+        "unverified_status": "unverified",
+        "col_no": "No.",
+        "col_date": "Date",
+        "col_record": "Record",
+        "col_archive": "Archive / volume",
+        "addenda_title": "Family Addenda & Notes",
+    },
+}
+
+
+def strings_for(locale: str) -> Dict[str, str]:
+    loc = (locale or "cs").lower().split("-")[0]
+    return LOCALE_STRINGS.get(loc, LOCALE_STRINGS["en"])
+
+
+def _fold(s: Any) -> str:
+    return fold_ascii(str(s or "")).lower().strip()
+
+
+def _fmt_date(date_iso: Optional[str], year: Optional[int], locale: str) -> str:
+    if date_iso:
+        parts = date_iso.split("-")
+        if len(parts) == 3:
+            try:
+                y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
+                if locale == "cs":
+                    return f"{d}.\u00a0{m}.\u00a0{y}"
+                if locale == "fr":
+                    months = [
+                        "", "janv.", "févr.", "mars", "avr.", "mai", "juin",
+                        "juil.", "août", "sept.", "oct.", "nov.", "déc.",
+                    ]
+                    return f"{d}\u00a0{months[m]}\u00a0{y}" if 1 <= m <= 12 else date_iso
+                months_en = [
+                    "", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+                ]
+                return f"{d}\u00a0{months_en[m]}\u00a0{y}" if 1 <= m <= 12 else date_iso
+            except ValueError:
+                return date_iso
+        return date_iso
+    return str(year) if year else ""
+
+
+def _darken_hex(hex_c: str, factor: float = 0.78) -> str:
+    h = (hex_c or "#B08D57").lstrip("#")
+    if len(h) != 6:
+        return "#9E3B2B"
+    try:
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        return f"#{int(r * factor):02x}{int(g * factor):02x}{int(b * factor):02x}"
+    except ValueError:
+        return "#9E3B2B"
+
+
+def _portal_label(url: str) -> str:
+    if not url:
+        return ""
+    u = url.lower()
+    for needle, label in (
+        ("ceskearchivy.cz", "SOA Třeboň"),
+        ("portafontium.eu", "Porta fontium"),
+        ("ebadatelna.soapraha.cz", "SOA Praha"),
+        ("actapublica.eu", "Acta Publica"),
+        ("digi.archives.cz", "ZA Opava"),
+        ("familysearch.org", "FamilySearch"),
+        ("kramerius", "Kramerius"),
+        ("matricula-online.eu", "Matricula"),
+        ("anno.onb.ac.at", "ANNO"),
+        ("archives.isere.fr", "AD Isère"),
+        ("archives.rhone.fr", "AD Rhône"),
+        ("archives.savoie.fr", "AD Savoie"),
+        ("filae.com", "Filae"),
+        ("geneanet.org", "Geneanet"),
+        ("archive.org", "Archive.org"),
+    ):
+        if needle in u:
+            return label
+    return "Archiv"
+
+
+@dataclass
+class PedigreeSlot:
+    kekule: int
+    person_id: Optional[str]
+    name: str
+    years: str
+    place: str
+    color: str
+    is_living: bool = False
+    is_empty: bool = False
+    link_label: str = ""
+    link_href: str = ""
+
+
+@dataclass
+class PedigreePlate:
+    plate_id: str
+    plate_no: int
+    title: str
+    subtitle: str
+    root_kekule: int
+    breadcrumb: str
+    columns: List[List[PedigreeSlot]]  # Always 4 columns: 1, 2, 4, 8 slots
+
+
+@dataclass
+class DeepTailItem:
+    root_kekule: int
+    root_name: str
+    root_years: str
+    ancestors: List[Tuple[int, str, str, str]]  # (kekule, name, years, place)
+
+
+@dataclass
+class FanWedge:
+    gen: int
+    index: int
+    kekule: int
+    color: str
+    occupied: bool
+
+
+@dataclass
+class FanRay:
+    index: int
+    kekule6: int
+    max_gen: int
+    color: str
+
+
+@dataclass
+class HorizonRow:
+    gen: int
+    known: int
+    possible: int
+    documented: int
+    other: int
+    earliest_year: str
+    milestone: str
+
+
+@dataclass
+class RiverBranch:
+    title: str
+    subtitle: str
+    start_year: int
+    end_year: int
+    count_label: str
+    href: str
+    is_direct: bool = False
+
+
+@dataclass
+class SurnameProfile:
+    display_name: str
+    variants: List[str]
+    meaning: str
+    category: str
+    origin_text: str
+    origin_sources: List[str]
+    provider: str
+    total: int
+    by_name: List[Tuple[str, int]]
+    regions: Dict[str, int]
+    top_regions: List[Tuple[str, int]]
+    decades: List[Tuple[str, int]]
+    geo_file: Optional[str]
+    migration_stops: List[Tuple[str, str]]  # (place, years)
+
+
+@dataclass
+class ArchivalPlate:
+    plate_no: int
+    record_id: str
+    source_no: int
+    title: str
+    date_str: str
+    volume: str
+    summary: str
+    url: str
+    portal: str
+    crop_path: str
+
+
+@dataclass
+class StoryBlock:
+    title: str
+    lead: str
+    pull_quote: str
+    paragraphs: List[Tuple[str, str]]  # (kind: 'h2'|'p', raw_md_text)
+
+
+@dataclass
+class BookChapter:
+    chapter_id: str
+    ordinal: int
+    title: str
+    subtitle: str
+    years_span: str
+    places_summary: str
+    color: str
+    opener_crop: Optional[str]
+    opener_caption: str
+    stories: List[StoryBlock]
+    surname_profile: Optional[SurnameProfile]
+    pedigree_plate: Optional[PedigreePlate]
+    archival_plates: List[ArchivalPlate]
+    person_ids: List[str]
+
+
+@dataclass
+class BioEntry:
+    anchor_id: str
+    number: str
+    gen: int
+    name: str
+    vital_line: str
+    details: str
+    status: str
+    is_direct: bool
+    source_refs: List[Tuple[int, str]]  # (source_no, url)
+    living_children_count: int = 0
+    implex_note: str = ""
+
+
+@dataclass
+class RegisterGroup:
+    group_id: str
+    title: str
+    subtitle: str
+    kind: str  # 'vyvod' | 'rozrod' | 'unlinked'
+    entries: List[BioEntry]
+
+
+@dataclass
+class ResearchQuestion:
+    q_no: int
+    title: str
+    detail: str
+
+
+@dataclass
+class SourceEntry:
+    source_no: int
+    record_id: str
+    date_str: str
+    year: Optional[int]
+    title: str
+    volume: str
+    archive: str
+    url: str
+    portal: str
+
+
+@dataclass
+class BookModel:
+    scope: str
+    target: Optional[str]
+    locale: str
+    title: str
+    subtitle: str
+    years_span: str
+    epigraph_text: str
+    epigraph_source: str
+    cover_crop: Optional[str]
+    cover_crop_caption: str
+    total_persons_in_scope: int
+    max_generation: int
+    lineages_legend: List[Tuple[str, str, int, str, str]]  # (name, color, max_gen, earliest_yr, href)
+    fan_wedges: List[FanWedge]
+    fan_rays: List[FanRay]
+    horizon_rows: List[HorizonRow]
+    river_branches: List[RiverBranch]
+    river_min_year: int
+    river_max_year: int
+    opening_surname: Optional[SurnameProfile]
+    master_plate: Optional[PedigreePlate]
+    chapters: List[BookChapter]
+    register_groups: List[RegisterGroup]
+    pedigree_plates: List[PedigreePlate]  # All 4-gen plates (master + chapter + deep)
+    deep_plates: List[PedigreePlate]
+    deep_tails: List[DeepTailItem]
+    research_questions: List[ResearchQuestion]
+    sources: List[SourceEntry]
+    source_no_by_record: Dict[str, int]
+    person_anchor_by_slug: Dict[str, str]
+    person_index: List[Tuple[str, str, str]]  # (sort_name, display_label, anchor_id)
+    place_index: List[Tuple[str, List[str]]]  # (place_name, [anchor_ids])
+    privacy_warnings: List[str] = field(default_factory=list)
+
+
+def _load_project_config(con: sqlite3.Connection) -> Dict[str, Any]:
+    row = con.execute("SELECT value FROM _meta WHERE key = 'project_json'").fetchone()
+    if row and row[0]:
+        try:
+            return json.loads(row[0])
+        except ValueError:
+            pass
+    return {"locale": "cs", "name": "Family Chronicle", "lineages": []}
+
+
+def _parse_story_markdown(
+    raw: str,
+    living_only_names: Set[str],
+    living_slugs: Set[str],
+) -> Tuple[StoryBlock, List[str]]:
+    title = ""
+    lead = ""
+    body = raw or ""
+    skip_sections = set(DEFAULT_SKIP_SECTIONS)
+    if body.startswith("---"):
+        parts = body.split("---", 2)
+        if len(parts) == 3:
+            fm, body = parts[1], parts[2]
+            for line in fm.splitlines():
+                if ":" not in line:
+                    continue
+                k, v = line.split(":", 1)
+                k = k.strip().lower()
+                v = v.strip().strip('"').strip("'")
+                if k == "title":
+                    title = v
+                elif k == "lead":
+                    lead = v
+                elif k == "book_skip_sections":
+                    for item in v.split(","):
+                        if item.strip():
+                            skip_sections.add(_fold(item))
+
+    blocks = re.split(r"\n\s*\n", body.strip())
+    paragraphs: List[Tuple[str, str]] = []
+    pull_quote = ""
+    skipping = False
+    warnings: List[str] = []
+
+    for blk in blocks:
+        blk = blk.strip()
+        if not blk:
+            continue
+        if blk.startswith("## "):
+            heading = blk[3:].strip()
+            if _fold(heading) in skip_sections:
+                skipping = True
+                continue
+            skipping = False
+            paragraphs.append(("h2", heading))
+            continue
+        if skipping:
+            continue
+        joined = " ".join(line.strip() for line in blk.splitlines() if line.strip())
+        if not joined:
+            continue
+        # Privacy guardrail: omit paragraphs that link to a living slug or name a living-only person
+        omitted = False
+        for lslug in living_slugs:
+            if lslug and (f"/{lslug}" in joined):
+                warnings.append(f"Living person link matched in story '{title}'; paragraph omitted.")
+                omitted = True
+                break
+        if not omitted:
+            for lname in living_only_names:
+                if lname and lname in joined:
+                    warnings.append(f"Living person name matched in story '{title}'; paragraph omitted.")
+                    omitted = True
+                    break
+        if omitted:
+            continue
+        if not pull_quote and 55 <= len(joined) <= 170 and not joined.startswith("#"):
+            # Strip markdown links for clean pull quote
+            plain = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", joined)
+            plain = re.sub(r"\*+", "", plain)
+            pull_quote = plain
+        paragraphs.append(("p", joined))
+
+    if not pull_quote and lead:
+        pull_quote = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", lead)
+
+    return StoryBlock(title=title, lead=lead, pull_quote=pull_quote, paragraphs=paragraphs), warnings
+
+
+def _geo_path_for_provider(provider: str) -> Optional[str]:
+    base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "src", "data", "geo")
+    if provider == "cz-mvcr":
+        p = os.path.join(base, "cz-orp.json")
+        return p if os.path.isfile(p) else None
+    if provider == "fr-insee":
+        p = os.path.join(base, "fr-departements.json")
+        return p if os.path.isfile(p) else None
+    return None
+
+
+def _build_surname_profile(
+    line_slug: str,
+    display_name: str,
+    surnames_map: Dict[str, Dict[str, Any]],
+    migration_stops: List[Tuple[str, str]],
+) -> Optional[SurnameProfile]:
+    raw = surnames_map.get(line_slug)
+    if not raw:
+        return None
+    origin = raw.get("origin") or {}
+    stats = raw.get("stats") or {}
+    provider = stats.get("provider") or "cz-mvcr"
+    geo_file = _geo_path_for_provider(provider)
+    regions_raw = stats.get("regions") or {}
+    regions: Dict[str, int] = {}
+    for code, cnt in regions_raw.items():
+        try:
+            regions[str(code)] = int(cnt)
+        except (TypeError, ValueError):
+            pass
+
+    reg_names: Dict[str, str] = {}
+    if geo_file:
+        with open(geo_file, "r", encoding="utf-8") as gf:
+            gdata = json.load(gf)
+        for code, info in (gdata.get("regions") or {}).items():
+            reg_names[str(code)] = info.get("name") or str(code)
+
+    top_regions = sorted(
+        ((reg_names.get(c, c), n) for c, n in regions.items() if n > 0),
+        key=lambda x: (-x[1], x[0]),
+    )[:5]
+
+    by_name_raw = stats.get("by_name") or {}
+    by_name = sorted(((str(k), int(v)) for k, v in by_name_raw.items()), key=lambda x: -x[1])
+    decades_raw = stats.get("decades") or {}
+    decades = [(str(k), int(v)) for k, v in sorted(decades_raw.items()) if str(k).isdigit()]
+
+    return SurnameProfile(
+        display_name=display_name,
+        variants=list(raw.get("variants") or []),
+        meaning=str(origin.get("meaning") or ""),
+        category=str(origin.get("category") or ""),
+        origin_text=str(origin.get("text") or ""),
+        origin_sources=[str(s) for s in (origin.get("sources") or [])],
+        provider=provider,
+        total=int(stats.get("total") or 0),
+        by_name=by_name,
+        regions=regions,
+        top_regions=top_regions,
+        decades=decades,
+        geo_file=geo_file,
+        migration_stops=migration_stops,
+    )
+
+
+def build_book_model(
+    con: sqlite3.Connection,
+    workspace_root: Any,
+    scope: str = "family",
+    target: Optional[str] = None,
+) -> BookModel:
+    """Build the complete canonical BookModel from engine.sqlite and workspace media."""
+    con.row_factory = sqlite3.Row
+    root_str = os.fspath(workspace_root)
+    cfg = _load_project_config(con)
+    locale = str(cfg.get("locale") or "cs").lower().split("-")[0]
+    t = strings_for(locale)
+    lineages: List[Dict[str, Any]] = [l for l in (cfg.get("lineages") or []) if isinstance(l, dict) and l.get("slug")]
+
+    # 1. Load persons + computed fields
+    persons: Dict[str, Dict[str, Any]] = {}
+    by_k: Dict[int, Dict[str, Any]] = {}
+    by_gen: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+    living_names: Set[str] = set()
+    deceased_names: Set[str] = set()
+    living_slugs: Set[str] = set()
+
+    for r in con.execute("""
+        SELECT p.id, p.slug, p.given_name, p.surname, p.maiden_surname, p.full_name, p.sex,
+               pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule, pc.all_kekules_json,
+               pc.is_living, pc.derived_status,
+               pc.birth_year, pc.birth_date, bp.name AS birth_place,
+               pc.death_year, pc.death_date, dp.name AS death_place,
+               pc.est_birth_min, pc.est_birth_max
+        FROM persons p
+        JOIN person_computed pc ON p.id = pc.person_id
+        LEFT JOIN places bp ON pc.birth_place_id = bp.id
+        LEFT JOIN places dp ON pc.death_place_id = dp.id
+    """):
+        d = dict(r)
+        persons[d["id"]] = d
+        if d["is_living"]:
+            if d["full_name"] and " " in str(d["full_name"]).strip():
+                living_names.add(str(d["full_name"]).strip())
+            if d["slug"]:
+                living_slugs.add(str(d["slug"]).strip())
+        else:
+            if d["full_name"]:
+                deceased_names.add(str(d["full_name"]).strip())
+        k_primary = d["primary_kekule"]
+        if k_primary is not None:
+            all_ks = [int(k_primary)]
+            try:
+                for ak in json.loads(d["all_kekules_json"] or "[]"):
+                    aki = int(ak)
+                    if aki not in all_ks:
+                        all_ks.append(aki)
+            except (ValueError, TypeError):
+                pass
+            d["_all_kekules"] = all_ks
+            for k in all_ks:
+                if k not in by_k:
+                    by_k[k] = d
+            g = int(math.floor(math.log2(int(k_primary)))) + 1
+            by_gen[g].append(d)
+        else:
+            d["_all_kekules"] = []
+
+    # 2. Load occupations, addresses, marriages, relationships
+    occ_by_p: Dict[str, List[str]] = defaultdict(list)
+    addr_by_p: Dict[str, List[str]] = defaultdict(list)
+    for r in con.execute("""
+        SELECT ep.person_id, e.occupation, pl.name AS place, a.house_number
+        FROM event_participants ep
+        JOIN events e ON e.id = ep.event_id
+        LEFT JOIN places pl ON e.place_id = pl.id
+        LEFT JOIN addresses a ON e.address_id = a.id
+        WHERE e.status = 'accepted'
+        ORDER BY e.year
+    """):
+        pid = r["person_id"]
+        if r["occupation"] and r["occupation"] not in occ_by_p[pid]:
+            occ_by_p[pid].append(r["occupation"])
+        if r["place"] and r["house_number"]:
+            loc = f"{r['place']} {r['house_number']}"
+            if loc not in addr_by_p[pid]:
+                addr_by_p[pid].append(loc)
+
+    children_of: Dict[str, List[str]] = defaultdict(list)
+    parents_of: Dict[str, List[str]] = defaultdict(list)
+    spouses_of: Dict[str, List[str]] = defaultdict(list)
+    for r in con.execute(
+        "SELECT kind, from_person_id, to_person_id FROM relationships WHERE status = 'accepted'"
+    ):
+        if r["kind"] == "parent_child":
+            if r["to_person_id"] not in children_of[r["from_person_id"]]:
+                children_of[r["from_person_id"]].append(r["to_person_id"])
+            if r["from_person_id"] not in parents_of[r["to_person_id"]]:
+                parents_of[r["to_person_id"]].append(r["from_person_id"])
+        elif r["kind"] in ("spouse", "couple"):
+            if r["to_person_id"] not in spouses_of[r["from_person_id"]]:
+                spouses_of[r["from_person_id"]].append(r["to_person_id"])
+            if r["from_person_id"] not in spouses_of[r["to_person_id"]]:
+                spouses_of[r["to_person_id"]].append(r["from_person_id"])
+
+    # 3. Load branches, surnames, stories, public records, research_items
+    branches_list: List[Dict[str, Any]] = [
+        dict(r) for r in con.execute("SELECT * FROM branches ORDER BY line_slug, id")
+    ]
+    surnames_map: Dict[str, Dict[str, Any]] = {}
+    for r in con.execute("SELECT line_slug, data_json FROM surnames"):
+        try:
+            surnames_map[r["line_slug"]] = json.loads(r["data_json"] or "{}")
+        except ValueError:
+            pass
+
+    stories_rows: List[Dict[str, Any]] = [
+        dict(r) for r in con.execute("SELECT path, title, body FROM stories ORDER BY path")
+    ]
+
+    records_by_id: Dict[str, Dict[str, Any]] = {}
+    records_by_person: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
+    for r in con.execute("""
+        SELECT rec.id, rec.title, rec.url, rec.volume_id, rec.year, rec.date_iso,
+               rec.kind, rec.summary, v.title AS vol_title, v.archive AS vol_archive,
+               pr.person_id, pr.role
+        FROM records rec
+        LEFT JOIN volumes v ON rec.volume_id = v.id
+        JOIN person_records pr ON pr.record_id = rec.id
+        JOIN persons p ON p.id = pr.person_id
+        JOIN person_computed pc ON pc.person_id = p.id
+        WHERE rec.private = 0 AND pc.is_living = 0
+        ORDER BY rec.year, rec.id
+    """):
+        rid = r["id"]
+        if rid not in records_by_id:
+            crop_path = None
+            for ext in (".jpg", ".jpeg", ".png", ".webp"):
+                found = find_media(root_str, "crops", f"{rid}{ext}")
+                if found:
+                    crop_path = found
+                    break
+            url = r["url"] or ""
+            records_by_id[rid] = {
+                "id": rid,
+                "title": r["title"] or rid,
+                "url": url if url.startswith("http") else "",
+                "vol_title": r["vol_title"] or "",
+                "vol_archive": r["vol_archive"] or "",
+                "year": r["year"],
+                "date_iso": r["date_iso"] or "",
+                "kind": r["kind"] or "other",
+                "summary": r["summary"] or "",
+                "crop_path": crop_path,
+            }
+        if rid not in [x[0] for x in records_by_person[r["person_id"]]]:
+            records_by_person[r["person_id"]].append((rid, r["role"] or ""))
+
+    research_by_person: Dict[str, List[str]] = defaultdict(list)
+    for r in con.execute("SELECT item_id, person_id FROM research_item_persons"):
+        research_by_person[r["person_id"]].append(r["item_id"])
+
+    research_items_by_id: Dict[str, Dict[str, Any]] = {}
+    for r in con.execute("""
+        SELECT id, status, public_title, extra_json
+        FROM research_items
+        WHERE status NOT IN ('uzavreno', 'closed', 'done')
+        ORDER BY id
+    """):
+        pub_title = (r["public_title"] or "").strip()
+        if not pub_title:
+            continue
+        ex = {}
+        try:
+            ex = json.loads(r["extra_json"] or "{}")
+        except ValueError:
+            pass
+        research_items_by_id[r["id"]] = {
+            "id": r["id"],
+            "title": pub_title,
+            "detail": str(ex.get("public_remaining") or ""),
+        }
+
+    # Helpers for Kekule & colors
+    def lineage_for_k(k: int) -> Optional[Dict[str, Any]]:
+        if k < 8 or not lineages:
+            return None
+        tmp = k
+        while tmp >= 16:
+            tmp //= 2
+        idx = tmp - 8
+        return lineages[idx] if 0 <= idx < len(lineages) else None
+
+    def color_for_k(k: int) -> str:
+        lin = lineage_for_k(k)
+        return _darken_hex(lin.get("color", "#B08D57"), 0.78) if lin else "#9E3B2B"
+
+    def person_sort_key(pid: str) -> Tuple[int, str]:
+        p = persons[pid]
+        y = p["birth_year"] or p["est_birth_min"] or p["death_year"] or 9999
+        return (int(y), str(p["full_name"] or ""))
+
+    def person_years(p: Dict[str, Any]) -> str:
+        if p["is_living"]:
+            return t["living_privacy"]
+        b = p["birth_year"] or (f"~{p['est_birth_min']}" if p["est_birth_min"] else "")
+        d = p["death_year"] or ""
+        if b and d:
+            return f"{b}–{d}"
+        if b:
+            return f"{t['born']}\u00a0{b}"
+        if d:
+            return f"{t['died']}\u00a0{d}"
+        return ""
+
+    def person_place(p: Dict[str, Any]) -> str:
+        if p["is_living"]:
+            return ""
+        return str(p["birth_place"] or p["death_place"] or "")
+
+    def collect_descendants(root_ids: Sequence[str], max_depth: int = 14) -> List[str]:
+        out: List[str] = []
+        seen: Set[str] = set()
+
+        def dfs(pid: str, depth: int) -> None:
+            if pid in seen or depth > max_depth or pid not in persons:
+                return
+            seen.add(pid)
+            out.append(pid)
+            for cid in sorted(children_of.get(pid, []), key=person_sort_key):
+                dfs(cid, depth + 1)
+
+        for rid in root_ids:
+            dfs(rid, 0)
+        return out
+
+    def max_subtree_depth(k: int) -> int:
+        if k not in by_k:
+            return 0
+        best = int(math.floor(math.log2(k))) + 1
+        stack = [(k, best)]
+        while stack:
+            ck, cg = stack.pop()
+            if cg > best:
+                best = cg
+            if 2 * ck in by_k:
+                stack.append((2 * ck, cg + 1))
+            if 2 * ck + 1 in by_k:
+                stack.append((2 * ck + 1, cg + 1))
+        return best
+
+    def subtree_ancestor_count(k: int) -> int:
+        cnt = 0
+        stack = [2 * k, 2 * k + 1]
+        while stack:
+            ck = stack.pop()
+            if ck in by_k:
+                cnt += 1
+                stack.append(2 * ck)
+                stack.append(2 * ck + 1)
+        return cnt
+
+    # Scope resolution
+    scope_norm = (scope or "family").strip().lower()
+    if scope_norm not in ("family", "lineage", "surname", "branch"):
+        raise ValueError(f"Unsupported book scope: {scope!r}")
+
+    scoped_person_ids: Set[str] = set()
+    active_lineage: Optional[Dict[str, Any]] = None
+    active_branch: Optional[Dict[str, Any]] = None
+    target_surname_folded = ""
+
+    if scope_norm == "family":
+        scoped_person_ids = {pid for pid, p in persons.items() if p["primary_kekule"] is not None}
+        book_title = str(cfg.get("name") or t["book_kicker"])
+        book_subtitle = t["book_kicker"]
+    elif scope_norm == "lineage":
+        if not target:
+            raise ValueError("--target is required for lineage scope")
+        for l in lineages:
+            if _fold(l.get("slug")) == _fold(target) or _fold(l.get("name")) == _fold(target):
+                active_lineage = l
+                break
+        if not active_lineage:
+            raise ValueError(f"Lineage not found: {target!r}")
+        slug = active_lineage["slug"]
+        target_surname_folded = _fold(active_lineage["name"]).rstrip("ovei")
+        # Include direct lineage ancestors + branch descendants + surname matches
+        lin_branches = [b for b in branches_list if b["line_slug"] == slug]
+        for b in lin_branches:
+            try:
+                fids = json.loads(b["founder_ids_json"] or "[]")
+            except ValueError:
+                fids = []
+            scoped_person_ids.update(collect_descendants(fids))
+        root_k = active_lineage.get("root_kekule")
+        if root_k is None:
+            idx = lineages.index(active_lineage)
+            root_k = 8 + idx
+        if int(root_k) in by_k:
+            stack = [int(root_k)]
+            while stack:
+                ck = stack.pop()
+                if ck in by_k:
+                    scoped_person_ids.add(by_k[ck]["id"])
+                    stack.append(2 * ck)
+                    stack.append(2 * ck + 1)
+        # Also include same-surname persons
+        stem = _fold(slug).rstrip("ovei")[:5]
+        for pid, p in persons.items():
+            sn_f = _fold(p["surname"])
+            msn_f = _fold(p["maiden_surname"])
+            if stem and (stem in sn_f or stem in msn_f):
+                scoped_person_ids.add(pid)
+        book_title = str(active_lineage["name"])
+        book_subtitle = f"{cfg.get('name', '')} · {t['book_kicker']}".strip(" ·")
+    elif scope_norm == "surname":
+        if not target:
+            raise ValueError("--target is required for surname scope")
+        target_surname_folded = _fold(target)
+        for l in lineages:
+            if _fold(l.get("slug")) == target_surname_folded or target_surname_folded in _fold(l.get("name")):
+                active_lineage = l
+                break
+        for pid, p in persons.items():
+            if target_surname_folded in _fold(p["surname"]) or target_surname_folded in _fold(p["maiden_surname"]):
+                scoped_person_ids.add(pid)
+        book_title = str(target)
+        book_subtitle = f"{cfg.get('name', '')} · {t['book_kicker']}".strip(" ·")
+    else:  # branch
+        if not target:
+            raise ValueError("--target is required for branch scope")
+        for b in branches_list:
+            if _fold(b["id"]) == _fold(target) or _fold(b["slug"]) == _fold(target) or _fold(b["name"]) == _fold(target):
+                active_branch = b
+                break
+        if not active_branch:
+            raise ValueError(f"Branch not found: {target!r}")
+        for l in lineages:
+            if l.get("slug") == active_branch["line_slug"]:
+                active_lineage = l
+                break
+        try:
+            fids = json.loads(active_branch["founder_ids_json"] or "[]")
+        except ValueError:
+            fids = []
+        scoped_person_ids.update(collect_descendants(fids))
+        book_title = str(active_branch["name"])
+        book_subtitle = str(active_branch.get("description") or (active_lineage["name"] if active_lineage else t["book_kicker"]))
+
+    # Non-living persons in scope
+    non_living_in_scope = [pid for pid in scoped_person_ids if pid in persons and not persons[pid]["is_living"]]
+
+    # Chronological public source register for scoped persons
+    scoped_rec_ids: Set[str] = set()
+    for pid in non_living_in_scope:
+        for rid, _role in records_by_person.get(pid, []):
+            scoped_rec_ids.add(rid)
+    sorted_recs = sorted(
+        (records_by_id[rid] for rid in scoped_rec_ids if rid in records_by_id),
+        key=lambda r: (r["year"] or 9999, r["date_iso"] or "", r["title"]),
+    )
+    sources: List[SourceEntry] = []
+    source_no_by_record: Dict[str, int] = {}
+    for idx, r in enumerate(sorted_recs, 1):
+        source_no_by_record[r["id"]] = idx
+        sources.append(
+            SourceEntry(
+                source_no=idx,
+                record_id=r["id"],
+                date_str=_fmt_date(r["date_iso"], r["year"], locale) or "—",
+                year=r["year"],
+                title=r["title"],
+                volume=r["vol_title"],
+                archive=r["vol_archive"],
+                url=r["url"],
+                portal=_portal_label(r["url"]),
+            )
+        )
+
+    # Years span
+    years_all = [
+        persons[pid]["birth_year"] or persons[pid]["est_birth_min"] or persons[pid]["death_year"]
+        for pid in non_living_in_scope
+    ]
+    years_all = [int(y) for y in years_all if y]
+    min_yr = min(years_all) if years_all else 0
+    max_yr = max(years_all) if years_all else 0
+    years_span = f"{min_yr}–{max_yr}" if (min_yr and max_yr) else ""
+
+    # Helper to curate archival plates for a set of person IDs
+    plate_counter = [0]
+    used_plate_recs: Set[str] = set()
+
+    def pick_plates(pids: Iterable[str], limit: int = 3) -> List[ArchivalPlate]:
+        cand_ids: List[str] = []
+        for pid in pids:
+            for rid, _role in records_by_person.get(pid, []):
+                if rid in records_by_id and records_by_id[rid]["crop_path"] and rid not in used_plate_recs:
+                    if rid not in cand_ids:
+                        cand_ids.append(rid)
+        cand_ids.sort(key=lambda rid: (records_by_id[rid]["year"] or 9999, rid))
+        chosen = cand_ids[:limit]
+        out_plates: List[ArchivalPlate] = []
+        for rid in chosen:
+            used_plate_recs.add(rid)
+            r = records_by_id[rid]
+            plate_counter[0] += 1
+            out_plates.append(
+                ArchivalPlate(
+                    plate_no=plate_counter[0],
+                    record_id=rid,
+                    source_no=source_no_by_record.get(rid, 0),
+                    title=r["title"],
+                    date_str=_fmt_date(r["date_iso"], r["year"], locale),
+                    volume=r["vol_title"] or r["vol_archive"],
+                    summary=r["summary"],
+                    url=r["url"],
+                    portal=_portal_label(r["url"]),
+                    crop_path=str(r["crop_path"]),
+                )
+            )
+        return out_plates
+
+    # 4-Generation Atlas Pedigree Plate builder (1 -> 2 -> 4 -> 8)
+    all_plates: List[PedigreePlate] = []
+    plate_no_counter = [0]
+
+    def build_4gen_plate(
+        root_k: int,
+        title: str,
+        subtitle: str,
+        breadcrumb: str,
+        outer_links: Optional[Dict[int, Tuple[str, str]]] = None,
+    ) -> PedigreePlate:
+        plate_no_counter[0] += 1
+        pno = plate_no_counter[0]
+        columns: List[List[PedigreeSlot]] = []
+        for depth in range(4):
+            n = 2 ** depth
+            start_k = root_k * n
+            col_slots: List[PedigreeSlot] = []
+            for i in range(n):
+                k = start_k + i
+                p = by_k.get(k)
+                col = color_for_k(k)
+                if p:
+                    nm = t["living_person"] if p["is_living"] else str(p["full_name"] or "")
+                    lbl, href = ("", "")
+                    if depth == 3 and outer_links and k in outer_links:
+                        lbl, href = outer_links[k]
+                    col_slots.append(
+                        PedigreeSlot(
+                            kekule=k,
+                            person_id=None if p["is_living"] else p["id"],
+                            name=nm,
+                            years=person_years(p),
+                            place=person_place(p),
+                            color=col,
+                            is_living=bool(p["is_living"]),
+                            is_empty=False,
+                            link_label=lbl,
+                            link_href=href,
+                        )
+                    )
+                else:
+                    col_slots.append(
+                        PedigreeSlot(
+                            kekule=k,
+                            person_id=None,
+                            name="—",
+                            years="",
+                            place="",
+                            color=col,
+                            is_empty=True,
+                        )
+                    )
+            columns.append(col_slots)
+        pl = PedigreePlate(
+            plate_id=f"plate-{pno}",
+            plate_no=pno,
+            title=title,
+            subtitle=subtitle,
+            root_kekule=root_k,
+            breadcrumb=breadcrumb,
+            columns=columns,
+        )
+        all_plates.append(pl)
+        return pl
+
+    # Helper to build migration stops from a person list
+    def build_migration_stops(pids: Iterable[str]) -> List[Tuple[str, str]]:
+        place_years: Dict[str, List[int]] = defaultdict(list)
+        for pid in pids:
+            p = persons.get(pid)
+            if not p or p["is_living"]:
+                continue
+            pl = p["birth_place"] or p["death_place"]
+            yr = p["birth_year"] or p["est_birth_min"] or p["death_year"]
+            if pl and yr:
+                place_years[pl].append(int(yr))
+        ordered = sorted(place_years.items(), key=lambda kv: min(kv[1]))[:4]
+        return [(pl, f"{min(ys)}–{max(ys)}" if min(ys) != max(ys) else str(min(ys))) for pl, ys in ordered]
+
+    # Parse stories and map to lineages/branches
+    privacy_warnings: List[str] = []
+    living_only_names = living_names - deceased_names
+    parsed_stories: List[Tuple[str, StoryBlock]] = []
+    for sr in stories_rows:
+        sb, warns = _parse_story_markdown(sr["body"], living_only_names, living_slugs)
+        privacy_warnings.extend(warns)
+        if not sb.title:
+            sb.title = sr["title"] or os.path.splitext(os.path.basename(sr["path"]))[0]
+        if sb.paragraphs or sb.lead:
+            parsed_stories.append((sr["path"], sb))
+
+    # Build Act I visual data & Act II Chapters + Act III Registers
+    fan_wedges: List[FanWedge] = []
+    fan_rays: List[FanRay] = []
+    horizon_rows: List[HorizonRow] = []
+    lineages_legend: List[Tuple[str, str, int, str, str]] = []
+    river_branches: List[RiverBranch] = []
+    river_min_year, river_max_year = min_yr or 1650, max_yr or 1980
+    master_plate: Optional[PedigreePlate] = None
+    opening_surname: Optional[SurnameProfile] = None
+    chapters: List[BookChapter] = []
+    register_groups: List[RegisterGroup] = []
+    deep_plates: List[PedigreePlate] = []
+    deep_tails: List[DeepTailItem] = []
+    person_anchor_by_slug: Dict[str, str] = {}
+
+    def person_source_refs(pid: str, max_n: int = 4) -> List[Tuple[int, str]]:
+        out: List[Tuple[int, str]] = []
+        for rid, _role in records_by_person.get(pid, []):
+            sno = source_no_by_record.get(rid)
+            if sno:
+                out.append((sno, records_by_id[rid]["url"]))
+                if len(out) >= max_n:
+                    break
+        return out
+
+    def build_rozrod_entries(root_pid: str, visited: Set[str], prefix: str = "1") -> List[BioEntry]:
+        entries: List[BioEntry] = []
+
+        def rec(pid: str, num: str, depth: int) -> None:
+            if pid in visited or depth > 12 or pid not in persons:
+                return
+            p = persons[pid]
+            if p["is_living"]:
+                return
+            visited.add(pid)
+            anchor = f"p-{pid}"
+            if p["slug"]:
+                person_anchor_by_slug[p["slug"]] = anchor
+            b_str = f"{t['born']}\u00a0{_fmt_date(p['birth_date'], p['birth_year'], locale)} {p['birth_place'] or ''}".strip()
+            d_str = f"{t['died']}\u00a0{_fmt_date(p['death_date'], p['death_year'], locale)} {p['death_place'] or ''}".strip()
+            vital_parts = []
+            if p["birth_date"] or p["birth_year"] or p["birth_place"]:
+                vital_parts.append(b_str)
+            if p["death_date"] or p["death_year"] or p["death_place"]:
+                vital_parts.append(d_str)
+            sps = [persons[s]["full_name"] for s in spouses_of.get(pid, []) if s in persons and not persons[s]["is_living"]]
+            det_parts = []
+            if sps:
+                det_parts.append(f"{t['married']}\u00a0" + ", ".join(sps))
+            if occ_by_p.get(pid):
+                det_parts.append(", ".join(occ_by_p[pid][:2]))
+            if addr_by_p.get(pid):
+                det_parts.append(", ".join(addr_by_p[pid][:2]))
+
+            kids = sorted(
+                [c for c in children_of.get(pid, []) if c in persons],
+                key=person_sort_key,
+            )
+            living_kids = sum(1 for c in kids if persons[c]["is_living"])
+            non_living_kids = [c for c in kids if not persons[c]["is_living"]]
+
+            entries.append(
+                BioEntry(
+                    anchor_id=anchor,
+                    number=num,
+                    gen=depth + 1,
+                    name=str(p["full_name"] or ""),
+                    vital_line=" · ".join(vital_parts),
+                    details=" · ".join(det_parts),
+                    status=str(p["derived_status"] or "unk"),
+                    is_direct=bool(p["is_direct_ancestor"]),
+                    source_refs=person_source_refs(pid),
+                    living_children_count=living_kids,
+                )
+            )
+            for idx_c, cid in enumerate(non_living_kids, 1):
+                rec(cid, f"{num}.{idx_c}", depth + 1)
+
+        rec(root_pid, prefix, 0)
+        return entries
+
+    max_generation = max(by_gen.keys()) if by_gen else 1
+
+    if scope_norm == "family":
+        # Act I: Two-Tier Fan (G1..G6 wedges + G7..Gmax rays) + Depth Horizon + Master 4-Gen Plate
+        for g_idx in range(1, 6):
+            n = 2 ** g_idx
+            for i in range(n):
+                k = n + i
+                fan_wedges.append(
+                    FanWedge(
+                        gen=g_idx + 1,
+                        index=i,
+                        kekule=k,
+                        color=color_for_k(k) if k in by_k else "#EAE5DC",
+                        occupied=(k in by_k),
+                    )
+                )
+        for i in range(32):
+            k6 = 32 + i
+            dmax = max_subtree_depth(k6)
+            if dmax > 6:
+                fan_rays.append(FanRay(index=i, kekule6=k6, max_gen=dmax, color=color_for_k(k6)))
+
+        for g in range(1, max_generation + 1):
+            grp = by_gen.get(g, [])
+            known = len(grp)
+            doc = sum(1 for x in grp if x["derived_status"] == "doc")
+            non_liv = [x for x in grp if not x["is_living"]]
+            ys = [x["birth_year"] or x["est_birth_min"] for x in non_liv if (x["birth_year"] or x["est_birth_min"])]
+            era = f"~{min(ys)}" if ys else (t["living_privacy"] if g <= 2 else "—")
+            ms = ""
+            if g >= 8 and non_liv:
+                for x in sorted(non_liv, key=lambda r: r["birth_year"] or 9999):
+                    pl = x["birth_place"] or x["death_place"] or ""
+                    if pl:
+                        ms = f"{pl} ({x['birth_year'] or x['est_birth_min'] or ''})"
+                        break
+            horizon_rows.append(
+                HorizonRow(
+                    gen=g, known=known, possible=2 ** (g - 1),
+                    documented=doc, other=known - doc,
+                    earliest_year=era, milestone=ms,
+                )
+            )
+
+        # Master 4-gen plate linking K 8..15 to Chapters 01..08
+        outer_chap_links: Dict[int, Tuple[str, str]] = {}
+        for idx, l in enumerate(lineages[:8]):
+            k4 = int(l.get("root_kekule") or (8 + idx))
+            cid = f"chap-{idx + 1}"
+            outer_chap_links[k4] = (f"→ {t['chapter_short']} {idx + 1:02d}", f"#{cid}")
+            dmax = max_subtree_depth(k4)
+            # Earliest year in lineage
+            ey = 9999
+            st = [k4]
+            while st:
+                ck = st.pop()
+                p = by_k.get(ck)
+                if not p:
+                    continue
+                y = p["birth_year"] or p["est_birth_min"] or p["death_year"]
+                if y and int(y) < ey:
+                    ey = int(y)
+                if 2 * ck in by_k:
+                    st.append(2 * ck)
+                if 2 * ck + 1 in by_k:
+                    st.append(2 * ck + 1)
+            lineages_legend.append(
+                (str(l["name"]), _darken_hex(l.get("color", "#B08D57"), 0.8), dmax, str(ey) if ey < 9999 else "—", f"#{cid}")
+            )
+
+        master_plate = build_4gen_plate(
+            1, t["master_plate_title"], "K 1–15", "", outer_links=outer_chap_links
+        )
+
+        # Act II: One chapter per configured lineage (plus main story in Ch 1 or intro)
+        main_story_used = False
+        deep_queue: List[Tuple[int, str]] = []
+        for idx, l in enumerate(lineages):
+            slug = str(l["slug"])
+            k4 = int(l.get("root_kekule") or (8 + idx))
+            # Collect all ancestor IDs under k4
+            lin_pids: List[str] = []
+            st = [k4]
+            while st:
+                ck = st.pop()
+                if ck in by_k:
+                    lin_pids.append(by_k[ck]["id"])
+                    st.append(2 * ck)
+                    st.append(2 * ck + 1)
+            lin_stories = [
+                sb for path, sb in parsed_stories
+                if f"/{slug}/" in f"/{path}" or path.endswith(f"/{slug}.md")
+            ]
+            if idx == 0 and not main_story_used:
+                main_s = [sb for path, sb in parsed_stories if path in ("data/pribeh.md", "data/story.md")]
+                if main_s:
+                    lin_stories = main_s + lin_stories
+                    main_story_used = True
+            mig = build_migration_stops(lin_pids)
+            sn_prof = _build_surname_profile(slug, str(l["name"]), surnames_map, mig)
+            ch_plates = pick_plates(lin_pids, limit=3)
+
+            # Chapter 4-gen plate rooted at k4 (G4..G7)
+            ch_outer: Dict[int, Tuple[str, str]] = {}
+            for off in range(8):
+                ck = k4 * 8 + off
+                if ck in by_k and ((2 * ck in by_k) or (2 * ck + 1 in by_k)):
+                    deep_queue.append((ck, f"{t['chapter_short']} {idx + 1:02d}"))
+            ch_ped = build_4gen_plate(
+                k4,
+                f"{l['name']} (G4–G7)",
+                f"K {k4}–{k4 * 8 + 7}",
+                f"← {t['plate_short']} 1",
+                outer_links=ch_outer,
+            ) if k4 in by_k else None
+
+            lin_ys = [
+                persons[pid]["birth_year"] or persons[pid]["est_birth_min"] or persons[pid]["death_year"]
+                for pid in lin_pids if pid in persons and not persons[pid]["is_living"]
+            ]
+            lin_ys = [int(y) for y in lin_ys if y]
+            yspan = f"{min(lin_ys)}–{max(lin_ys)}" if lin_ys else ""
+            top_pls = ", ".join(pl for pl, _ in mig[:3])
+
+            chapters.append(
+                BookChapter(
+                    chapter_id=f"chap-{idx + 1}",
+                    ordinal=idx + 1,
+                    title=str(l["name"]),
+                    subtitle=top_pls or str(l.get("side") or ""),
+                    years_span=yspan,
+                    places_summary=top_pls,
+                    color=_darken_hex(l.get("color", "#B08D57"), 0.8),
+                    opener_crop=ch_plates[0].crop_path if ch_plates else None,
+                    opener_caption=(
+                        ch_plates[0].title
+                        if (ch_plates and ch_plates[0].date_str and ch_plates[0].date_str in ch_plates[0].title)
+                        else (f"{ch_plates[0].title} ({ch_plates[0].date_str})" if ch_plates else "")
+                    ),
+                    stories=lin_stories,
+                    surname_profile=sn_prof,
+                    pedigree_plate=ch_ped,
+                    archival_plates=ch_plates,
+                    person_ids=lin_pids,
+                )
+            )
+
+        # Smart-pruned deep continuation plates (G7+) for Act III
+        seen_deep: Set[int] = set()
+        for dk, from_lbl in deep_queue:
+            if dk in seen_deep:
+                continue
+            seen_deep.add(dk)
+            cnt = subtree_ancestor_count(dk)
+            p_root = by_k[dk]
+            if cnt >= 4:
+                dp = build_4gen_plate(
+                    dk,
+                    f"{p_root['full_name']} (K {dk})",
+                    f"K {dk}–{dk * 8 + 7}",
+                    f"← {from_lbl}",
+                )
+                deep_plates.append(dp)
+            else:
+                ancs: List[Tuple[int, str, str, str]] = []
+                stk = [2 * dk, 2 * dk + 1]
+                while stk:
+                    ck = stk.pop(0)
+                    if ck in by_k:
+                        ap = by_k[ck]
+                        if not ap["is_living"]:
+                            ancs.append((ck, str(ap["full_name"] or ""), person_years(ap), person_place(ap)))
+                        stk.extend([2 * ck, 2 * ck + 1])
+                if ancs:
+                    deep_tails.append(
+                        DeepTailItem(
+                            root_kekule=dk,
+                            root_name=str(p_root["full_name"] or ""),
+                            root_years=person_years(p_root),
+                            ancestors=sorted(ancs, key=lambda x: x[0]),
+                        )
+                    )
+
+        # Act III: Kekule biographical register grouped by generation
+        vyvod_entries: List[BioEntry] = []
+        for g in range(1, max_generation + 1):
+            for p in sorted(by_gen.get(g, []), key=lambda x: int(x["primary_kekule"])):
+                if p["is_living"]:
+                    continue
+                pid = p["id"]
+                anchor = f"p-{pid}"
+                if p["slug"]:
+                    person_anchor_by_slug[p["slug"]] = anchor
+                ks = p.get("_all_kekules") or [int(p["primary_kekule"])]
+                implex = f"(= K {', K '.join(str(x) for x in ks[1:])})" if len(ks) > 1 else ""
+                b_str = f"{t['born']}\u00a0{_fmt_date(p['birth_date'], p['birth_year'], locale)} {p['birth_place'] or ''}".strip()
+                d_str = f"{t['died']}\u00a0{_fmt_date(p['death_date'], p['death_year'], locale)} {p['death_place'] or ''}".strip()
+                vparts = []
+                if p["birth_date"] or p["birth_year"] or p["birth_place"]:
+                    vparts.append(b_str)
+                if p["death_date"] or p["death_year"] or p["death_place"]:
+                    vparts.append(d_str)
+                det = " · ".join(occ_by_p.get(pid, [])[:2] + addr_by_p.get(pid, [])[:2])
+                vyvod_entries.append(
+                    BioEntry(
+                        anchor_id=anchor,
+                        number=f"K {p['primary_kekule']}",
+                        gen=g,
+                        name=str(p["full_name"] or ""),
+                        vital_line=" · ".join(vparts),
+                        details=det,
+                        status=str(p["derived_status"] or "unk"),
+                        is_direct=True,
+                        source_refs=person_source_refs(pid),
+                        implex_note=implex,
+                    )
+                )
+        if vyvod_entries:
+            register_groups.append(
+                RegisterGroup(
+                    group_id="reg-vyvod",
+                    title=t["register_vyvod"],
+                    subtitle=f"G1–G{max_generation}",
+                    kind="vyvod",
+                    entries=vyvod_entries,
+                )
+            )
+
+    else:
+        # Lineage / Surname / Branch scopes -> Spine & Tributaries River + Branch Chapters + d'Aboville Rozrod
+        if active_lineage:
+            mig_all = build_migration_stops(non_living_in_scope)
+            opening_surname = _build_surname_profile(
+                str(active_lineage["slug"]), str(active_lineage["name"]), surnames_map, mig_all
+            )
+
+        visited_rozrod: Set[str] = set()
+        if scope_norm == "branch" and active_branch:
+            target_branches = [active_branch]
+        elif active_lineage:
+            target_branches = [b for b in branches_list if b["line_slug"] == active_lineage["slug"]]
+        else:
+            target_branches = []
+
+        # Direct line / main story chapter first if present for lineage scope
+        ch_ord = 0
+        if scope_norm in ("lineage", "surname") and active_lineage:
+            slug = str(active_lineage["slug"])
+            main_stories = [
+                sb for path, sb in parsed_stories
+                if path in ("data/pribeh.md", "data/story.md") or path.endswith(f"/{slug}.md")
+            ]
+            direct_pids = [pid for pid in non_living_in_scope if persons[pid]["is_direct_ancestor"]]
+            if main_stories or direct_pids:
+                ch_ord += 1
+                ch_plates = pick_plates(direct_pids or non_living_in_scope, limit=3)
+                mig_d = build_migration_stops(direct_pids or non_living_in_scope)
+                dys = [
+                    persons[pid]["birth_year"] or persons[pid]["est_birth_min"] or persons[pid]["death_year"]
+                    for pid in (direct_pids or non_living_in_scope)
+                ]
+                dys = [int(y) for y in dys if y]
+                chapters.append(
+                    BookChapter(
+                        chapter_id=f"chap-{ch_ord}",
+                        ordinal=ch_ord,
+                        title=book_title,
+                        subtitle=", ".join(pl for pl, _ in mig_d[:3]),
+                        years_span=f"{min(dys)}–{max(dys)}" if dys else years_span,
+                        places_summary=", ".join(pl for pl, _ in mig_d[:3]),
+                        color=_darken_hex(active_lineage.get("color", "#9E3B2B"), 0.8),
+                        opener_crop=ch_plates[0].crop_path if ch_plates else None,
+                        opener_caption=(
+                        ch_plates[0].title
+                        if (ch_plates and ch_plates[0].date_str and ch_plates[0].date_str in ch_plates[0].title)
+                        else (f"{ch_plates[0].title} ({ch_plates[0].date_str})" if ch_plates else "")
+                    ),
+                        stories=main_stories,
+                        surname_profile=None,
+                        pedigree_plate=None,
+                        archival_plates=ch_plates,
+                        person_ids=direct_pids,
+                    )
+                )
+                if dys:
+                    river_branches.append(
+                        RiverBranch(
+                            title=book_title,
+                            subtitle=", ".join(pl for pl, _ in mig_d[:3]),
+                            start_year=min(dys),
+                            end_year=max(dys),
+                            count_label=f"{len(direct_pids)} os.",
+                            href=f"#chap-{ch_ord}",
+                            is_direct=True,
+                        )
+                    )
+
+        # One chapter + rozrod group per branch
+        for b in target_branches:
+            try:
+                fids = json.loads(b["founder_ids_json"] or "[]")
+            except ValueError:
+                fids = []
+            bpids = [pid for pid in collect_descendants(fids) if pid in persons and not persons[pid]["is_living"]]
+            if not bpids:
+                continue
+            ch_ord += 1
+            bslug = str(b["slug"])
+            bstories = [
+                sb for path, sb in parsed_stories
+                if bslug in _fold(path)
+            ]
+            ch_plates = pick_plates(bpids, limit=3)
+            mig_b = build_migration_stops(bpids)
+            bys = [
+                persons[pid]["birth_year"] or persons[pid]["est_birth_min"] or persons[pid]["death_year"]
+                for pid in bpids
+            ]
+            bys = [int(y) for y in bys if y]
+            chapters.append(
+                BookChapter(
+                    chapter_id=f"chap-{ch_ord}",
+                    ordinal=ch_ord,
+                    title=str(b["name"]),
+                    subtitle=str(b.get("description") or ", ".join(pl for pl, _ in mig_b[:3])),
+                    years_span=f"{min(bys)}–{max(bys)}" if bys else "",
+                    places_summary=", ".join(pl for pl, _ in mig_b[:3]),
+                    color=_darken_hex(active_lineage.get("color", "#B08D57"), 0.8) if active_lineage else "#9E3B2B",
+                    opener_crop=ch_plates[0].crop_path if ch_plates else None,
+                    opener_caption=(
+                        ch_plates[0].title
+                        if (ch_plates and ch_plates[0].date_str and ch_plates[0].date_str in ch_plates[0].title)
+                        else (f"{ch_plates[0].title} ({ch_plates[0].date_str})" if ch_plates else "")
+                    ),
+                    stories=bstories,
+                    surname_profile=None,
+                    pedigree_plate=None,
+                    archival_plates=ch_plates,
+                    person_ids=bpids,
+                )
+            )
+            if bys:
+                river_branches.append(
+                    RiverBranch(
+                        title=str(b["name"]),
+                        subtitle=", ".join(pl for pl, _ in mig_b[:3]),
+                        start_year=min(bys),
+                        end_year=max(bys),
+                        count_label=f"{len(bpids)} os.",
+                        href=f"#chap-{ch_ord}",
+                        is_direct=(b.get("relation_type") == "direct"),
+                    )
+                )
+            b_entries: List[BioEntry] = []
+            for fid in fids:
+                b_entries.extend(build_rozrod_entries(fid, visited_rozrod, prefix="1"))
+            if b_entries:
+                register_groups.append(
+                    RegisterGroup(
+                        group_id=f"reg-{b['id']}",
+                        title=f"{t['register_rozrod']} · {b['name']}",
+                        subtitle=f"{len(b_entries)} os.",
+                        kind="rozrod",
+                        entries=b_entries,
+                    )
+                )
+
+        # Remaining unlinked persons in scope (roots first, then singletons)
+        rem_pids = [pid for pid in non_living_in_scope if pid not in visited_rozrod]
+        rem_set = set(rem_pids)
+        rem_roots = sorted(
+            [pid for pid in rem_pids if not any(par in rem_set for par in parents_of.get(pid, []))],
+            key=person_sort_key,
+        )
+        unlinked_entries: List[BioEntry] = []
+        for idx_r, rpid in enumerate(rem_roots, 1):
+            if rpid in visited_rozrod:
+                continue
+            unlinked_entries.extend(build_rozrod_entries(rpid, visited_rozrod, prefix=str(idx_r)))
+        if unlinked_entries:
+            register_groups.append(
+                RegisterGroup(
+                    group_id="reg-unlinked",
+                    title=t["unlinked_heading"] if target_branches else t["register_rozrod"],
+                    subtitle=f"{len(unlinked_entries)} os.",
+                    kind="unlinked" if target_branches else "rozrod",
+                    entries=unlinked_entries,
+                )
+            )
+
+        if river_branches:
+            river_min_year = min(rb.start_year for rb in river_branches)
+            river_max_year = max(rb.end_year for rb in river_branches)
+
+    # Open research questions linked to scoped persons (or all public items in family scope)
+    q_ids: List[str] = []
+    if scope_norm == "family":
+        q_ids = list(research_items_by_id.keys())
+    else:
+        for pid in non_living_in_scope:
+            for qid in research_by_person.get(pid, []):
+                if qid in research_items_by_id and qid not in q_ids:
+                    q_ids.append(qid)
+    research_questions = [
+        ResearchQuestion(q_no=i, title=research_items_by_id[qid]["title"], detail=research_items_by_id[qid]["detail"])
+        for i, qid in enumerate(q_ids, 1)
+    ]
+
+    # Epigraph & Cover crop
+    epigraph_text = ""
+    epigraph_source = ""
+    for ch in chapters:
+        for sb in ch.stories:
+            if sb.pull_quote:
+                epigraph_text = sb.pull_quote
+                epigraph_source = sb.title
+                break
+        if epigraph_text:
+            break
+    if not epigraph_text and sources:
+        epigraph_text = sources[0].title
+        epigraph_source = f"{sources[0].archive or sources[0].volume} ({sources[0].date_str})"
+
+    cover_crop: Optional[str] = None
+    cover_crop_caption = ""
+    for ch in chapters:
+        if ch.opener_crop:
+            cover_crop = ch.opener_crop
+            cover_crop_caption = ch.opener_caption
+            break
+    if not cover_crop:
+        for r in sorted_recs:
+            if r["crop_path"]:
+                cover_crop = str(r["crop_path"])
+                cover_crop_caption = f"{r['title']} ({_fmt_date(r['date_iso'], r['year'], locale)})"
+                break
+
+    # Person & Place Back-Matter Index (non-living only!)
+    p_index_raw: List[Tuple[str, str, str]] = []
+    place_anchors: Dict[str, List[str]] = defaultdict(list)
+    seen_idx_pids: Set[str] = set()
+    for grp in register_groups:
+        for entry in grp.entries:
+            pid = entry.anchor_id[2:] if entry.anchor_id.startswith("p-") else ""
+            if pid in seen_idx_pids or pid not in persons or persons[pid]["is_living"]:
+                continue
+            seen_idx_pids.add(pid)
+            p = persons[pid]
+            sn = str(p["surname"] or p["full_name"] or "")
+            gn = str(p["given_name"] or "")
+            yr = f" ({p['birth_year']})" if p["birth_year"] else ""
+            display = f"{sn}, {gn}{yr}".strip(", ")
+            p_index_raw.append((_fold(display), display, entry.anchor_id))
+            for pl in (p["birth_place"], p["death_place"]):
+                if pl and entry.anchor_id not in place_anchors[pl]:
+                    place_anchors[pl].append(entry.anchor_id)
+
+    person_index = sorted(p_index_raw, key=lambda x: x[0])
+    place_index = sorted(place_anchors.items(), key=lambda x: _fold(x[0]))
+
+    return BookModel(
+        scope=scope_norm,
+        target=target,
+        locale=locale,
+        title=book_title,
+        subtitle=book_subtitle,
+        years_span=years_span,
+        epigraph_text=epigraph_text,
+        epigraph_source=epigraph_source,
+        cover_crop=cover_crop,
+        cover_crop_caption=cover_crop_caption,
+        total_persons_in_scope=len(non_living_in_scope),
+        max_generation=max_generation,
+        lineages_legend=lineages_legend,
+        fan_wedges=fan_wedges,
+        fan_rays=fan_rays,
+        horizon_rows=horizon_rows,
+        river_branches=river_branches,
+        river_min_year=river_min_year,
+        river_max_year=river_max_year,
+        opening_surname=opening_surname,
+        master_plate=master_plate,
+        chapters=chapters,
+        register_groups=register_groups,
+        pedigree_plates=all_plates,
+        deep_plates=deep_plates,
+        deep_tails=deep_tails,
+        research_questions=research_questions,
+        sources=sources,
+        source_no_by_record=source_no_by_record,
+        person_anchor_by_slug=person_anchor_by_slug,
+        person_index=person_index,
+        place_index=place_index,
+        privacy_warnings=privacy_warnings,
+    )
