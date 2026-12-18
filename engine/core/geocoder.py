@@ -24,6 +24,11 @@ def polite_fetch_json(url: str, timeout: int = 15) -> Any:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _fold_simple(text: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", (text or "").lower()) if unicodedata.category(c) != "Mn")
+
+
 def lookup_nominatim_coords(
     *,
     name: Optional[str] = None,
@@ -34,28 +39,41 @@ def lookup_nominatim_coords(
     fetcher: Callable[[str], Any] = polite_fetch_json,
 ) -> Optional[Tuple[float, float, Dict[str, Any]]]:
     """OpenStreetMap Nominatim geocoder scoped to ISO-2 `country`, with optional district `qualifier` and region `near`/`viewbox` disambiguation."""
-    query = str(name or "").strip()
-    if not query:
+    base_name = str(name or "").strip()
+    if not base_name:
         return None
-    if qualifier and str(qualifier).strip():
-        query = f"{query}, {str(qualifier).strip()}"
-    params_dict: Dict[str, str] = {"q": query, "format": "json", "limit": "5"}
-    if country and len(country.strip()) == 2:
-        params_dict["countrycodes"] = country.strip().lower()
-    if viewbox is not None:
-        min_lon, max_lat, max_lon, min_lat = viewbox
-        params_dict["viewbox"] = f"{min_lon:.4f},{max_lat:.4f},{max_lon:.4f},{min_lat:.4f}"
-    url = f"{NOMINATIM_SEARCH_URL}?{urllib.parse.urlencode(params_dict)}"
-    data = fetcher(url)
-    if not (isinstance(data, list) and data):
-        return None
-    candidates = [c for c in data if isinstance(c, dict) and c.get("lat") is not None and c.get("lon") is not None]
+    qual = str(qualifier or "").strip()
+
+    def _query(q_text: str) -> List[Dict[str, Any]]:
+        params_dict: Dict[str, str] = {"q": q_text, "format": "json", "limit": "5"}
+        if country and len(country.strip()) == 2:
+            params_dict["countrycodes"] = country.strip().lower()
+        if viewbox is not None:
+            min_lon, max_lat, max_lon, min_lat = viewbox
+            params_dict["viewbox"] = f"{min_lon:.4f},{max_lat:.4f},{max_lon:.4f},{min_lat:.4f}"
+        url = f"{NOMINATIM_SEARCH_URL}?{urllib.parse.urlencode(params_dict)}"
+        data = fetcher(url)
+        if not (isinstance(data, list) and data):
+            return []
+        return [c for c in data if isinstance(c, dict) and c.get("lat") is not None and c.get("lon") is not None]
+
+    candidates = _query(f"{base_name}, {qual}") if qual else []
+    if not candidates:
+        candidates = _query(base_name)
     if not candidates:
         return None
-    if near is not None and len(candidates) > 1:
-        chosen = min(candidates, key=lambda c: _haversine_km(near[0], near[1], float(c["lat"]), float(c["lon"])))
+
+    # When a qualifier was given, prefer candidates whose display_name mentions it before breaking ties by centroid
+    pool = candidates
+    if qual and len(candidates) > 1:
+        qfold = _fold_simple(qual)
+        qual_hits = [c for c in candidates if qfold in _fold_simple(str(c.get("display_name") or ""))]
+        if qual_hits:
+            pool = qual_hits
+    if near is not None and len(pool) > 1:
+        chosen = min(pool, key=lambda c: _haversine_km(near[0], near[1], float(c["lat"]), float(c["lon"])))
     else:
-        chosen = candidates[0]
+        chosen = pool[0]
     return float(chosen["lat"]), float(chosen["lon"]), {"display_name": chosen.get("display_name", "")}
 
 

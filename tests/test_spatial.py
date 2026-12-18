@@ -774,14 +774,29 @@ def test_foreign_parishes_do_not_inflate_ring0_or_bootstrap_or_coords(tmp_path: 
     }
     _write_json(pfile, pdata)
 
-    # Also simulate a workspace where places.json already had a foreign parish + anachronistic church on an existing place
+    # Also simulate a workspace where places.json has:
+    # - unbounded Catholic foreign parish ("Buková") on anchor -> should be demoted out of Ring 0
+    # - evangelical second home parish ("Lhota (evang.)") on anchor -> must STAY in Ring 0
+    # - seatless neighboring parish ("Kopec" -> "Horská Farnost", ~2 km away) -> must appear in Ring 1
+    # - anachronistic headings -> filtered out for 1798-1825
     pl_file = ws / "data" / "places.json"
     pl_data = json.loads(pl_file.read_text(encoding="utf-8"))
     pl_data["pl_horni_ves"]["jurisdictions"].extend([
+        {"kind": "parish", "name": "Buková", "from_year": None, "to_year": None},
+        {"kind": "parish", "name": "Lhota (evang.)", "denomination": "evangelical", "from_year": 1785, "to_year": None},
         {"kind": "parish", "name": "Czechoslovak Hussite Church Buková", "from_year": None, "to_year": None},
         {"kind": "parish", "name": "Registers of the Citizens of the Third Reich Staré Město", "from_year": None, "to_year": None},
         {"kind": "parish", "name": "Churchless / Civil Registers Staré Město", "from_year": None, "to_year": None},
     ])
+    pl_data["pl_kopec"] = {
+        "name": "Kopec",
+        "country": "CZ",
+        "lat": 49.318,
+        "lon": 14.100,
+        "jurisdictions": [
+            {"kind": "parish", "name": "Horská Farnost", "from_year": 1700, "to_year": None},
+        ],
+    }
     _write_json(pl_file, pl_data)
 
     db_path = default_db_path(str(ws))
@@ -796,12 +811,16 @@ def test_foreign_parishes_do_not_inflate_ring0_or_bootstrap_or_coords(tmp_path: 
         assert "Staré Město" in nez_names
         assert "Cizí Město" not in nez_names
 
-        # 2. nearby_parishes: Ring 0 has ONLY home parish Nová Farnost, NOT Cizí Město or anachronisms
+        # 2. nearby_parishes: Ring 0 keeps home Catholic parish + evangelical second parish, demotes unbounded Catholic Buková
         res = nearby_parishes(con, str(ws), person_id="p_anna", kind="D", year_range=(1798, 1825))
+        by_ring = {r["ring"]: r["parishes"] for r in res["rings"]}
         all_parishes = [p for r in res["rings"] for p in r["parishes"]]
         all_names = {p["name"] for p in all_parishes}
-        r0_names = [p["name"] for p in {r["ring"]: r["parishes"] for r in res["rings"]}[0]]
-        assert r0_names == ["Nová Farnost"]
+        r0_names = {p["name"] for p in by_ring[0]}
+        r1_names = {p["name"] for p in by_ring[1]}
+        assert r0_names == {"Nová Farnost", "Lhota (evang.)"}
+        assert "Buková" in r1_names  # demoted from Ring 0 to Ring 1 by actual distance
+        assert "Horská Farnost" in r1_names  # seatless neighboring parish preserved via sole-parish coord fallback
         assert "Cizí Město" not in all_names  # no seat coords, not home parish -> must not inherit Horní Ves coords!
         assert "Czechoslovak Hussite Church Buková" not in all_names
         assert "Registers of the Citizens of the Third Reich Staré Město" not in all_names
@@ -888,12 +907,13 @@ def test_format_summarizes_many_other_person_logs_and_cleans_book_percentages(tm
                     "availability": "online_register",
                     "portal": "soa-trebon",
                     "status": "UNSEARCHED",
-                    "matched_logs": [],
+                    "matched_logs": ["log_a", "log_b", "log_c", "log_d"],
                     "other_person_logs": [f"hash_{i:064d}" for i in range(12)],
                 }],
             }],
         }],
     }
     txt = format_nearby_parishes(fake_res)
+    assert "logs: 4 (log_a,log_b, ...)" in txt
     assert "other-person logs: 12" in txt
     assert "hash_000000" not in txt
