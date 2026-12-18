@@ -11,6 +11,12 @@ The general edition is the default. Write the shared story in a neutral voice. U
 
 Both editions filter living people from the register and check story text against known living-only names and links. Review unlinked prose, photographs, scans and captions before sharing. A first name alone can refer to several people. The exporter cannot reliably identify every reference to the reader.
 
+## Family diagrams in stories
+
+Link people in the website story to show their relationships in the book. When a parent and child appear within four paragraphs, the exporter can insert a small diagram linking back to the register. Both people must appear in that edition's register and have a recorded parent-child relationship. The diagram shows up to three children mentioned nearby, so it can omit siblings.
+
+Long stories can show several generations. The exporter favors sibling groups, spaces diagrams at least three prose paragraphs apart within a story and shows each parent once per chapter.
+
 ## Editorial settings
 
 Put these settings under `book` in the workspace project configuration or pass a private JSON file with `--editorial`. A file replaces matching top-level book settings for that run. It leaves the website and source files unchanged.
