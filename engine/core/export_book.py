@@ -314,6 +314,9 @@ def _decades(sp, t):
 
 def _render_surname_spread(sp: SurnameProfile, theme: ThemeAdapter, t: Dict[str, str]) -> str:
     svg = _render_choropleth_svg(sp, theme) if sp.regions else ""
+    if not (svg or sp.decades or sp.meaning.strip() or sp.origin_text.strip() or sp.variants):
+        return ""
+    section_class = "surname-block" if svg or sp.decades else "surname-note"
     labels = ("150+", "100–149", "50–99", "30–49", "0–29") if sp.provider == "fr-insee" else ("25+", "10–24", "5–9", "1–4", "0")
     legend = "".join(f'<span style="border-color:{color}">{label}</span>' for label, color in zip(labels, theme.map_ramp))
     provider = {"cz-mvcr": "MV ČR", "fr-insee": "INSEE"}.get(sp.provider, sp.provider)
@@ -324,7 +327,7 @@ def _render_surname_spread(sp: SurnameProfile, theme: ThemeAdapter, t: Dict[str,
     spellings = " · ".join(f"{_esc(name)} ({count})" for name, count in sp.by_name)
     origin_src = f'<div class="sn-src">{_esc(", ".join(sp.origin_sources))}</div>' if sp.origin_sources else ""
     return (
-        '<section class="surname-block">'
+        f'<section class="{section_class}">'
         f'<div class="kicker">{_esc(t["surname_kicker"])}</div>'
         f'<h3 class="sn-head">{_esc(sp.display_name)}{variants}</h3>'
         + (f'<div class="sn-meaning">{_esc(meaning)}</div>' if sp.meaning else "")
@@ -790,7 +793,9 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   .sn-src {{ font-family: var(--sans); font-size: 7.2pt; color: var(--ink-faint); margin-bottom: 8px; }}
   .atlas-svg {{ display: block; max-height: 75mm; margin: 4mm auto; }}
   .atlas-top {{ font-family: var(--sans); font-size: 8pt; text-align: center; color: var(--ink-soft); margin-top: 4px; }}
-  #sec-river {{ break-before: page; }}
+  .overview-sec#sec-river {{ break-before: page; }}
+  .compact-river, .surname-note {{ break-inside: avoid; margin: 6mm 0; }}
+  .surname-note {{ border-bottom: 0.6pt solid var(--gold); padding-bottom: 4mm; }}
   .wide-origin .map-row {{ display: block; }}
   .wide-origin .plot {{ width: 170mm; height: 102mm; }}
   .wide-origin .map-key {{ columns: 2; margin-top: 5mm; font-size: 10pt; }}
@@ -894,12 +899,19 @@ def build_book_html(
     toc_open: List[str] = []
     if model.fan_wedges:
         toc_open.append(f'<li><a href="#sec-fan">{_esc(t["fan_title"])}</a></li>')
+    intro, locator, extra_maps = _render_geography(model.opening_geo, t, thumb_dir, theme, basemap)
+    surname = _render_surname_spread(model.opening_surname, theme, t) if model.opening_surname else ""
+    compact_river = len(model.river_branches) == 1 and bool(intro or locator)
     if model.opening_geo.title:
         toc_open.append(f'<li><a href="#sec-origin">{_esc(model.opening_geo.title)}</a></li>')
-    if model.opening_surname:
-        toc_open.append(f'<li><a href="#sec-surname">{_esc(model.opening_surname.display_name)}</a></li>')
     if model.river_branches:
-        toc_open.append(f'<li><a href="#sec-river">{_esc(t["river_title"])}</a></li>')
+        river_link = f'<li><a href="#sec-river">{_esc(t["river_title"])}</a></li>'
+        if compact_river:
+            toc_open.append(river_link)
+    if surname:
+        toc_open.append(f'<li><a href="#sec-surname">{_esc(model.opening_surname.display_name)}</a></li>')
+    if model.river_branches and not compact_river:
+        toc_open.append(river_link)
     if model.master_plate:
         toc_open.append(f'<li><a href="#{_esc(model.master_plate.plate_id)}">{_esc(model.master_plate.title)}</a></li>')
 
@@ -916,8 +928,10 @@ def build_book_html(
         toc_arch.append(f'<li><a href="#sec-questions">{_esc(t["questions_heading"])}</a></li>')
     if model.sources:
         toc_arch.append(f'<li><a href="#sec-sources">{_esc(t["sources_heading"])}</a></li>')
-    if model.person_index or model.place_index:
-        toc_arch.append(f'<li><a href="#sec-index">{_esc(t["index_heading"])}</a></li>')
+    indexes = [("persons", model.person_index), ("places", model.place_index)]
+    for key, rows in indexes:
+        if rows:
+            toc_arch.append(f'<li><a href="#sec-index-{key}">{_esc(t["index_" + key])}</a></li>')
 
     epigraph_html = (
         f'<blockquote class="epigraph">{t["quote"].format(_esc(model.epigraph_text))}'
@@ -971,11 +985,11 @@ def build_book_html(
             f"</section>"
         )
 
-    intro, locator, extra_maps = _render_geography(model.opening_geo, t, thumb_dir, theme, basemap)
     if intro or locator:
-        act1_parts.append(f'<section class="overview-sec" id="sec-origin">{intro}{locator}</section>')
-    if model.opening_surname:
-        act1_parts.append(f'<div id="sec-surname">{_render_surname_spread(model.opening_surname, theme, t)}</div>')
+        act1_parts.append(f'<section id="sec-origin">{intro}{locator}</section>')
+    surname_html = f'<div id="sec-surname">{surname}</div>' if surname else ""
+    if not compact_river:
+        act1_parts.append(surname_html)
     if model.river_branches:
         span = max(1, model.river_max_year - model.river_min_year)
         rv_items: List[str] = []
@@ -990,13 +1004,17 @@ def build_book_html(
                 f'<div class="rv-sub"><span>{_esc(rb.subtitle)}</span><span>{_esc(rb.count_label)}</span></div>'
                 f"</div>"
             )
+        river_class = "compact-river" if compact_river else "overview-sec"
         act1_parts.append(
-            f'<section class="overview-sec" id="sec-river">'
+            f'<section class="{river_class}" id="sec-river">'
             f'<h2 class="sec-h2">{_esc(t["river_title"])}</h2>'
             f'<div class="river-axis"><span>{model.river_min_year}</span><span>{(model.river_min_year + model.river_max_year) // 2}</span><span>{model.river_max_year}</span></div>'
             f'<div class="river-wrap">{"".join(rv_items)}</div>'
             f"</section>"
         )
+
+    if compact_river:
+        act1_parts.append(surname_html)
 
     if model.master_plate:
         act1_parts.append(_render_4gen_plate(model.master_plate))
@@ -1177,23 +1195,25 @@ def build_book_html(
             f"</tr></thead><tbody>{s_rows}</tbody></table></section>"
         )
 
-    if model.person_index or model.place_index:
-        p_idx = "".join(
-            f'<div class="idx-row">{_esc(disp)} · <a class="idx-pg" href="#{_esc(anc)}"></a></div>'
-            for _sort, disp, anc in model.person_index
-        )
-        pl_idx = "".join(
-            f'<div class="idx-row"><strong>{_esc(pl)}</strong> · '
-            + ", ".join(f'<a class="idx-pg" href="#{_esc(a)}"></a>' for a in ancs[:6])
-            + "</div>"
-            for pl, ancs in model.place_index
-        )
+    for key, rows in indexes:
+        if not rows:
+            continue
+        if key == "persons":
+            content = "".join(
+                f'<div class="idx-row">{_esc(disp)} · <a class="idx-pg" href="#{_esc(anc)}"></a></div>'
+                for _sort, disp, anc in rows
+            )
+        else:
+            content = "".join(
+                f'<div class="idx-row"><strong>{_esc(pl)}</strong> · '
+                + ", ".join(f'<a class="idx-pg" href="#{_esc(a)}"></a>' for a in ancs[:6])
+                + "</div>"
+                for pl, ancs in rows
+            )
         act3_parts.append(
-            f'<section class="archive-sec" id="sec-index">'
-            f'<h2 class="sec-h2">{_esc(t["index_heading"])}</h2>'
-            + (f'<h3 class="story-h3">{_esc(t["index_persons"])}</h3><div class="idx-cols">{p_idx}</div>' if p_idx else "")
-            + (f'<h3 class="story-h3">{_esc(t["index_places"])}</h3><div class="idx-cols">{pl_idx}</div>' if pl_idx else "")
-            + "</section>"
+            f'<section class="archive-sec" id="sec-index-{key}">'
+            f'<h2 class="sec-h2">{_esc(t["index_" + key])}</h2>'
+            f'<div class="idx-cols">{content}</div></section>'
         )
 
     if profile == "print":
