@@ -1049,3 +1049,29 @@ def test_snapshot_excludes_foreign_branch_and_contacts_without_changing_tree(tmp
         con.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES('home','I4','principal','events.json')")
         assert count() == 1
         assert 'id="p-I4"' in build_book_html(build_book_model(con, root))
+
+
+def test_czech_estimate_infers_married_name_once_and_respects_exclusions(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE surnames SET data_json=json_set(data_json,'$.stats.unit','residents','$.stats.period',json('[2017,2017]'))")
+        def estimate():
+            return build_book_model(con, root).chapters[0].surname_profile.coverage
+        base = estimate().count
+        con.execute("INSERT INTO relationships(id,kind,role,from_person_id,to_person_id,status,source_file) VALUES('m','couple','marriage','I3','I4','accepted','rels.json')")
+        assert estimate().count == base + 1
+        assert estimate().inferred == 1
+        assert "Předpokládané příjmení po sňatku: 1" in build_book_html(build_book_model(con, root))
+        con.execute("UPDATE persons SET surname='Other' WHERE id='I3'")
+        assert estimate().count == base
+        con.execute("UPDATE persons SET surname='Kovář' WHERE id='I3'")
+        assert estimate().count == base + 1 and estimate().inferred == 0
+        con.execute("UPDATE persons SET surname=maiden_surname WHERE id='I3'")
+        con.execute("UPDATE _meta SET value=json_set(value,'$.lineages[0].mvcr_exclude.people',json('[\"I4\"]')) WHERE key='project_json'")
+        assert estimate().count == base
+        con.execute("UPDATE relationships SET to_person_id='I2' WHERE id='m'")
+        con.execute("INSERT INTO events(id,kind,year,month,precision,source_file) VALUES('wed','marriage',2017,5,'month','events.json')")
+        con.executemany("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES('wed',?,?,'events.json')", [('I2','groom'), ('I3','bride')])
+        assert estimate().count == base
+        con.execute("UPDATE events SET year=2010 WHERE id='wed'")
+        assert estimate().count == base + 1

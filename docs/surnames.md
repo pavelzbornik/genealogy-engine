@@ -13,7 +13,9 @@ python -I -X utf8 -m engine --root ./my-family-tree surname import fr-insee --de
 
 ## Czech surname coverage (MV ČR)
 
-The website and all book editions compare the number of people known or presumed alive in 2017 across the database with the ministry’s January 2017 resident count. Each person counts once. The comparison uses the recorded surname, including configured variants and spellings with or without accents. The calculation uses the surname on the person’s profile, including a married name if recorded there. It ignores a maiden name stored only in `maiden_surname` and never infers a name from a spouse. A later name change can make the historical estimate less precise.
+The website and all book editions compare the number of people known or presumed alive in 2017 across the database with the ministry’s January 2017 resident count. Each person counts once. The comparison uses the recorded surname, including configured variants and spellings with or without accents. A match on the recorded surname takes precedence. A maiden name alone does not count.
+
+The estimate also includes women whose husband held the surname when the profile has no distinct married name. The website and book show how many matches rely on this assumption. An accepted marriage event or marriage relationship qualifies, including an undated marriage. The husband may have died before 2017. Marriages dated after January 2017, multiple eligible husbands and excluded husbands do not supply a surname. The estimate leaves profiles untouched. Undated marriages and changes of name can affect its accuracy.
 
 The estimate excludes births after 2017 and deaths before 2017. It includes people whose recorded lifespan spans 2017, people with a documented residence that January and people marked living, even when their birth year is unknown. Without a death or a manual status, the estimate applies the workspace’s presumed lifespan to the birth year as of 2017. A deceased flag alone with no death year cannot establish survival in 2017.
 

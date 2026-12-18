@@ -118,7 +118,7 @@ const id = (k: string) => `sn-${k}`;
         {s?.treeShare && (
           <div class="sn-coverage">
             <p>{L.surnameTreeNames} <strong>{num(s.treeShare.count)} / {num(s.treeShare.total)} ({s.treeShare.percent})</strong></p>
-            <p class="small muted">{s.residentShare
+            <p class="small muted">{s.treeShare.inferred > 0 && fill(L.surnameInferred, { count: num(s.treeShare.inferred) })} {s.residentShare
               ? fill(L.surnameResidents, { count: num(s.residentShare.count), total: num(s.total), percent: s.residentShare.percent })
               : L.surnameResidenceUnknown}</p>
           </div>

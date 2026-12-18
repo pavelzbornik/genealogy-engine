@@ -13,6 +13,7 @@ class Coverage:
     total: int
     unknown: int = 0
     residents: int = 0
+    inferred: int = 0
 
 
 def january_residents(con):
@@ -57,15 +58,52 @@ def _spelling(value):
     return "".join(c for c in _key(value or "") if ord(c) < 128).removesuffix(" (?)")
 
 
-def coverage(profile, people, residents, forms=()):
+def snapshot_husbands(con):
+    """Keep a single known marriage by January 2017, including undated unions."""
+    return {wife: (husband, slug, name) for wife, husband, slug, name in con.execute("""
+    WITH weddings AS (
+      SELECT a.person_id wife, b.person_id husband, e.year, e.month
+      FROM events e JOIN event_participants a ON a.event_id=e.id
+      JOIN event_participants b ON b.event_id=e.id AND a.person_id<>b.person_id
+      WHERE e.status='accepted' AND e.kind='marriage'
+        AND a.role IN ('bride','principal') AND b.role IN ('groom','principal')
+    ), pairs AS (
+      SELECT wife, husband FROM weddings
+      UNION
+      SELECT w.id, h.id FROM relationships r
+      JOIN persons w ON w.id IN (r.from_person_id,r.to_person_id)
+      JOIN persons h ON h.id IN (r.from_person_id,r.to_person_id) AND h.id<>w.id
+      WHERE r.status='accepted' AND (r.kind='spouse' OR (r.kind='couple' AND r.role='marriage'))
+    )
+    SELECT w.id wife, h.id husband, h.slug, h.surname
+    FROM pairs p JOIN persons w ON w.id=p.wife AND w.sex='F'
+    JOIN persons h ON h.id=p.husband AND h.sex='M'
+    LEFT JOIN weddings d ON d.wife=w.id AND d.husband=h.id
+    WHERE d.year IS NULL OR d.year<2017 OR (d.year=2017 AND coalesce(d.month,1)=1)
+    GROUP BY w.id HAVING count(DISTINCT h.id)=1
+    """)}
+
+
+def coverage(profile, people, residents, forms=(), husbands=None):
     if not profile.by_name or profile.total <= 0:
         return None
     if profile.provider == "cz-mvcr" and profile.unit == "residents" and profile.period == (2017, 2017):
         names = {_spelling(name) for name, _ in profile.by_name}
         names.update(_spelling(name) for name in forms)
         names.discard("")
-        matches = [p for p in people if _spelling(p["surname"]) in names]
-        return Coverage(len(matches), profile.total, residents=sum(p["id"] in residents for p in matches))
+        count = documented = inferred = 0
+        for p in people:
+            surname = _spelling(p["surname"])
+            if surname not in names:
+                maiden = _spelling(p["maiden_surname"])
+                if maiden and surname and maiden != surname:
+                    continue
+                if not husbands or _spelling(husbands.get(p["id"])) not in names:
+                    continue
+                inferred += 1
+            count += 1
+            documented += p["id"] in residents
+        return Coverage(count, profile.total, residents=documented, inferred=inferred)
     if (profile.provider != "fr-insee" or profile.unit != "births" or len(profile.period) != 2
             or any(n <= 0 for _, n in profile.by_name)):
         return None
@@ -127,4 +165,11 @@ def coverage_text(profile, locale):
                "Includes spelling variants. Czech residency in January 2017 is unconfirmed."),
     }[lang]
     note = f"{documented} · {ratio(c.residents, profile.total)}" if 0 < c.residents <= profile.total else missing
+    if c.inferred:
+        prefix = {
+            "cs": "Předpokládané příjmení po sňatku: {count}.",
+            "fr": "Nom présumé après mariage : {count}.",
+            "en": "Presumed married surnames: {count}.",
+        }[lang]
+        note = prefix.format(count=c.inferred) + " " + note
     return label, ratio(c.count, c.total), note

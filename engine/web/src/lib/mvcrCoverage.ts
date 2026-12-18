@@ -4,6 +4,7 @@ export interface TreeCounts {
   count: number;
   total: number;
   residents: number;
+  inferred: number;
 }
 
 interface MvcrStats {
@@ -31,9 +32,37 @@ export function mvcrCoverage(db: DatabaseSync, stats?: MvcrStats, variants: stri
     const row = db.prepare('SELECT extra_json FROM branches WHERE id=?').get(id);
     for (const slug of JSON.parse(String(row?.extra_json ?? '{}')).member_slugs ?? []) slugs.add(slug);
   }
-  const counts = { count: 0, total: stats.total, residents: 0 };
+  // Mirror snapshot_husbands in book_coverage.py, including undated marriages.
+  const husbands = new Map<string, string>();
+  for (const row of db.prepare(`
+    WITH weddings AS (
+      SELECT a.person_id wife, b.person_id husband, e.year, e.month
+      FROM events e JOIN event_participants a ON a.event_id=e.id
+      JOIN event_participants b ON b.event_id=e.id AND a.person_id<>b.person_id
+      WHERE e.status='accepted' AND e.kind='marriage'
+        AND a.role IN ('bride','principal') AND b.role IN ('groom','principal')
+    ), pairs AS (
+      SELECT wife, husband FROM weddings
+      UNION
+      SELECT w.id, h.id FROM relationships r
+      JOIN persons w ON w.id IN (r.from_person_id,r.to_person_id)
+      JOIN persons h ON h.id IN (r.from_person_id,r.to_person_id) AND h.id<>w.id
+      WHERE r.status='accepted' AND (r.kind='spouse' OR (r.kind='couple' AND r.role='marriage'))
+    )
+    SELECT w.id wife, h.id husband, h.slug, h.surname
+    FROM pairs p JOIN persons w ON w.id=p.wife AND w.sex='F'
+    JOIN persons h ON h.id=p.husband AND h.sex='M'
+    LEFT JOIN weddings d ON d.wife=w.id AND d.husband=h.id
+    WHERE d.year IS NULL OR d.year<2017 OR (d.year=2017 AND coalesce(d.month,1)=1)
+    GROUP BY w.id HAVING count(DISTINCT h.id)=1
+  `).iterate()) {
+    if (!omitted.has(String(row.husband)) && !slugs.has(String(row.slug ?? ''))) {
+      husbands.set(String(row.wife), spelling(String(row.surname ?? '')));
+    }
+  }
+  const counts = { count: 0, total: stats.total, residents: 0, inferred: 0 };
   const rows = db.prepare(`
-    SELECT p.id, p.slug, p.surname, r.resident
+    SELECT p.id, p.slug, p.surname, p.maiden_surname, r.resident
     FROM person_computed pc JOIN persons p ON p.id=pc.person_id
     LEFT JOIN (
       SELECT ep.person_id, max(upper(trim(pl.country))='CZ') AS resident FROM events e
@@ -58,7 +87,13 @@ export function mvcrCoverage(db: DatabaseSync, stats?: MvcrStats, variants: stri
   `).iterate(2017 - presumedYears);
   for (const row of rows) {
     if (omitted.has(String(row.id)) || slugs.has(String(row.slug ?? ''))) continue;
-    if (!names.has(spelling(String(row.surname ?? '')))) continue;
+    const surname = spelling(String(row.surname ?? ''));
+    if (!names.has(surname)) {
+      const maiden = spelling(String(row.maiden_surname ?? ''));
+      if (maiden && surname && maiden !== surname) continue;
+      if (!names.has(husbands.get(String(row.id)) ?? '')) continue;
+      counts.inferred++;
+    }
     counts.count++;
     if (row.resident != null) counts.residents++;
   }

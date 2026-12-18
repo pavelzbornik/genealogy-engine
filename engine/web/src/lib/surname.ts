@@ -22,7 +22,7 @@ interface Ratio {
 }
 
 export interface SurnameStatsView {
-  treeShare: (Ratio & { total: number }) | null;
+  treeShare: (Ratio & { total: number; inferred: number }) | null;
   residentShare: Ratio | null;
   coverage: (Ratio & { unknown: number }) | null;
   provider: SurnameProvider;
@@ -164,7 +164,7 @@ export function surnameView(
   const partialRegions = s?.pooled > 0 && Object.keys(s.by_name ?? {}).length > 1;
   const stats: SurnameStatsView | null = s
     ? {
-        treeShare: share && cz ? { ...share, total: cz.total } : null,
+        treeShare: share && cz ? { ...share, total: cz.total, inferred: cz.inferred } : null,
         residentShare: cz?.residents && cz.residents <= s.total ? ratio(cz.residents, s.total) : null,
         coverage: national && births ? { ...national, unknown: births.unknown } : null,
         provider: s.provider,
