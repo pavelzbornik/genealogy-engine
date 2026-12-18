@@ -145,7 +145,7 @@ Add `--basemap` to embed Esri World Topographic Map backgrounds. On a cache miss
 
 ## Reader guide and glossary
 
-The guide follows the contents. Its three-generation example uses anonymous positions. Family books trace ancestors using Kekulé, Sosa or Ahnentafel numbers. Surname and branch books trace descendants with d’Aboville numbers. The symbol key reflects the entries in the edition.
+The guide follows the contents. Its three-generation example uses anonymous positions. Family books trace ancestors using Kekulé, Sosa or Ahnentafel numbers. Surname and branch books trace descendants with d’Aboville numbers. Each descendant section gets a letter in register order (A through Z, then AA, AB and so on). A1 and A2 start separate trees. A1.2 is the second listed child of A1. References are unique within the edition and can change when the register changes. The personal edition numbers its separate direct line without letters. The symbol key reflects the entries in the edition.
 
 The alphabetical glossary comes before the indexes. Page links lead to the relevant register, chapter or reference section. The exporter selects definitions by section and looks for archival terms and occupations in the included stories, register details and source titles.
 

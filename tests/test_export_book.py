@@ -928,7 +928,7 @@ def test_book_reader_pages_follow_register(tmp_path, locale, heading, system):
                 assert system in guide and 'href="#reg-vyvod"' in guide
                 assert "d’Aboville" not in guide
             else:
-                assert "d’aboville" in guide.lower() and "1.2.1" in guide and system not in guide
+                assert "d’aboville" in guide.lower() and "A1.2.1" in guide and system not in guide
             assert set(re.findall('href="#([^"]+)"', guide)) <= set(re.findall(' id="([^"]+)"', html))
 
 
@@ -1095,3 +1095,35 @@ def test_general_lineage_uses_places_and_keeps_descendants_together(tmp_path):
         assert "pravděpodobná vazba" not in html and "přímá linie" not in html
         assert "reg-direct" not in html
         assert "pravděpodobná vazba" in build_book_html(personal)
+
+
+@pytest.mark.parametrize("edition", ["general", "personal"])
+def test_descendant_references_are_unique_across_branches_and_founders(tmp_path, edition):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE persons SET surname='Kovář' WHERE id='I7'")
+        con.execute("UPDATE branches SET founder_ids_json='[\"I100\",\"I100\",\"I200\"]'")
+        model = build_book_model(con, root, scope="lineage", target="kovar", edition=edition)
+    groups = [g for g in model.register_groups if g.group_id != "reg-direct"]
+    numbers = [e.number for g in model.register_groups for e in g.entries]
+    assert len(set(numbers)) == len(numbers)
+    assert groups[0].title.startswith("A · Rozrod (d’Aboville) · ")
+    first = {e.anchor_id: e.number for e in groups[0].entries}
+    assert first["p-I100"] == "A1" and first["p-I200"] == "A2"
+    assert groups[1].entries[0].number == "B1"
+    for group in groups:
+        seen = set()
+        for e in group.entries:
+            assert e.gen == e.number.count(".") + 1
+            if "." in e.number:
+                assert e.number.rsplit(".", 1)[0] in seen
+            seen.add(e.number)
+
+
+def test_french_general_register_omits_relationship_label(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    settings = {"branch_titles": {"kovar-dolni-lhota": "Le Moulin · lien non établi"}}
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root, scope="lineage", target="kovar", editorial=settings)
+        assert model.register_groups[0].title.endswith(" · Le Moulin")
+        assert "lien non établi" not in build_book_html(model)

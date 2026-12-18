@@ -73,7 +73,7 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "paternal_side": "Otcova strana",
         "maternal_side": "Matčina strana",
         "register_vyvod": "Vývod z předků (Kekulé)",
-        "register_rozrod": "Rozrod potomků (d'Aboville)",
+        "register_rozrod": "Rozrod (d’Aboville)",
         "unlinked_heading": "Další zmapované rodiny a zmínky téhož příjmení",
         "questions_heading": "Otevřené badatelské otázky",
         "sources_heading": "Chronologický rejstřík archivních pramenů",
@@ -1205,7 +1205,7 @@ def build_book_model(
                 "vazba nedoložena", "vazba zatím nedoložena",
                 "direct line", "probable link", "probable connection", "proven side branch",
                 "link not yet proven", "lignée directe", "lien probable",
-                "branche collatérale prouvée", "lien non encore prouvé",
+                "branche collatérale prouvée", "lien non encore prouvé", "lien non établi",
             }:
                 return location
         return title
@@ -1565,10 +1565,12 @@ def build_book_model(
                     break
         return out
 
-    def build_rozrod_entries(root_pid: str, visited: Set[str], prefix: str = "1") -> List[BioEntry]:
+    descendant_parents = {}
+
+    def build_rozrod_entries(root_pid: str, visited: Set[str]) -> List[BioEntry]:
         entries: List[BioEntry] = []
 
-        def rec(pid: str, num: str, depth: int) -> None:
+        def rec(pid: str, parent: str, depth: int) -> None:
             if pid in visited or depth > 12 or pid not in scoped_person_ids:
                 return
             p = persons[pid]
@@ -1576,6 +1578,7 @@ def build_book_model(
                 return
             visited.add(pid)
             anchor = f"p-{pid}"
+            descendant_parents[anchor] = parent
             person_anchor_by_slug[p["slug"] or pid] = anchor
             b_str = f"{t['born']}\u00a0{_fmt_date(p['birth_date'], p['birth_year'], locale)} {p['birth_place'] or ''}".strip()
             d_str = f"{t['died']}\u00a0{_fmt_date(p['death_date'], p['death_year'], locale)} {p['death_place'] or ''}".strip()
@@ -1603,7 +1606,7 @@ def build_book_model(
             entries.append(
                 BioEntry(
                     anchor_id=anchor,
-                    number=num,
+                    number="",
                     gen=depth + 1,
                     name=str(p["full_name"] or ""),
                     vital_line=" · ".join(vital_parts),
@@ -1614,10 +1617,10 @@ def build_book_model(
                     living_children_count=living_kids,
                 )
             )
-            for idx_c, cid in enumerate(non_living_kids, 1):
-                rec(cid, f"{num}.{idx_c}", depth + 1)
+            for cid in non_living_kids:
+                rec(cid, anchor, depth + 1)
 
-        rec(root_pid, prefix, 0)
+        rec(root_pid, "", 0)
         return entries
 
     max_generation = max(by_gen.keys()) if by_gen else 1
@@ -2032,7 +2035,7 @@ def build_book_model(
                 )
             b_entries: List[BioEntry] = []
             for fid in fids:
-                b_entries.extend(build_rozrod_entries(fid, visited_rozrod, prefix="1"))
+                b_entries.extend(build_rozrod_entries(fid, visited_rozrod))
             if b_entries:
                 register_groups.append(
                     RegisterGroup(
@@ -2052,10 +2055,10 @@ def build_book_model(
             key=person_sort_key,
         )
         unlinked_entries: List[BioEntry] = []
-        for idx_r, rpid in enumerate(rem_roots, 1):
+        for rpid in rem_roots:
             if rpid in visited_rozrod:
                 continue
-            unlinked_entries.extend(build_rozrod_entries(rpid, visited_rozrod, prefix=str(idx_r)))
+            unlinked_entries.extend(build_rozrod_entries(rpid, visited_rozrod))
         if unlinked_entries:
             register_groups.append(
                 RegisterGroup(
@@ -2085,6 +2088,24 @@ def build_book_model(
                     group_id="reg-direct", title=direct_title, subtitle=f"{len(entries)} {t['people_unit']}",
                     kind="rozrod", entries=entries,
                 ))
+
+        # Number only printed rows, after the personal edition separates its direct line.
+        descendants = (g for g in register_groups if g.group_id != "reg-direct")
+        for index, group in enumerate(descendants, 1):
+            letters = ""
+            while index:
+                index, digit = divmod(index - 1, 26)
+                letters = chr(65 + digit) + letters
+            group.title = f"{letters} · {group.title}"
+            printed = {}
+            counts = defaultdict(int)
+            for entry in group.entries:
+                parent = printed.get(descendant_parents[entry.anchor_id])
+                stem = parent.number + "." if parent else letters
+                counts[stem] += 1
+                entry.number = f"{stem}{counts[stem]}"
+                entry.gen = parent.gen + 1 if parent else 1
+                printed[entry.anchor_id] = entry
 
         # Move the documented origin branch without changing register numbering.
         first_branch = origin.get("branch")
