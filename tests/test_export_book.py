@@ -1029,3 +1029,23 @@ def test_book_insee_locations_and_unknowns_match_site(tmp_path):
         assert counts() == (3, 2)
         con.execute("UPDATE places SET country='BE' WHERE id='PL1'")
         assert counts() == (2, 2)
+
+
+def test_snapshot_excludes_foreign_branch_and_contacts_without_changing_tree(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="cs")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE surnames SET data_json=json_set(data_json,'$.stats.unit','residents','$.stats.period',json('[2017,2017]'))")
+        con.execute("UPDATE person_computed SET death_year=2020 WHERE person_id='I4'")
+        con.execute("UPDATE persons SET maiden_surname='Other' WHERE id='I4'")
+        con.execute("UPDATE persons SET maiden_surname='Kovářová', surname='Other' WHERE id='I3'")
+        con.execute("UPDATE branches SET extra_json=?", (json.dumps({"member_slugs": ["living-cousin"]}),))
+        excluded = {"branches": ["kovar-dolni-lhota"], "people": ["I2"]}
+        con.execute("UPDATE _meta SET value=json_set(value,'$.lineages[0].mvcr_exclude',json(?)) WHERE key='project_json'", (json.dumps(excluded),))
+        def count():
+            return build_book_model(con, root).chapters[0].surname_profile.coverage.count
+        assert count() == 2
+        con.execute("UPDATE places SET country='US' WHERE id='PL1'")
+        con.execute("INSERT INTO events(id,kind,year,month,precision,place_id,source_file) VALUES('home','residence',2017,1,'month','PL1','events.json')")
+        con.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES('home','I4','principal','events.json')")
+        assert count() == 1
+        assert 'id="p-I4"' in build_book_html(build_book_model(con, root))

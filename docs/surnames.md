@@ -13,11 +13,19 @@ python -I -X utf8 -m engine --root ./my-family-tree surname import fr-insee --de
 
 ## Czech surname coverage (MV ČR)
 
-The website and all book editions compare the number of people known or presumed alive in 2017 across the database with the ministry’s January 2017 resident count. Each person counts once. The comparison uses the recorded surname, including configured variants and spellings with or without accents. A birth surname alone does not establish which name someone used in 2017.
+The website and all book editions compare the number of people known or presumed alive in 2017 across the database with the ministry’s January 2017 resident count. Each person counts once. The comparison uses the recorded surname, including configured variants and spellings with or without accents. The calculation uses the surname on the person’s profile, including a married name if recorded there. It ignores a maiden name stored only in `maiden_surname` and never infers a name from a spouse. A later name change can make the historical estimate less precise.
 
 The estimate excludes births after 2017 and deaths before 2017. It includes people whose recorded lifespan spans 2017, people with a documented residence that January and people marked living, even when their birth year is unknown. Without a death or a manual status, the estimate applies the workspace’s presumed lifespan to the birth year as of 2017. A deceased flag alone with no death year cannot establish survival in 2017.
 
 The percentage compares the size of two populations. The database can include people abroad and additional name variants. The official total covers only residents and the imported spellings. A separate figure counts documented Czech residence when available. It uses accepted residence events for the principal, resident or household head, dated to January 2017 or spanning the year.
+
+A documented foreign residence in January 2017 excludes a person unless a Czech residence is also documented for that month. For overseas branches and contacts without dated addresses, set `mvcr_exclude` on the lineage in `project.json`. This affects only the Czech comparison. The website and PDF still show the same family history.
+
+Use `book migrate` with a plan like the following. The branch IDs must belong to the lineage and have an explicit `extra.member_slugs` list. The `people` list contains person IDs. Replace the lists to edit them or set `mvcr_exclude` to `null` to remove both.
+
+```json
+{"lineages":{"millers":{"mvcr_exclude":{"branches":["millers/overseas"],"people":["P123"]}}}}
+```
 
 ## French surname coverage (INSEE)
 

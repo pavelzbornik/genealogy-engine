@@ -17,21 +17,25 @@ class Coverage:
 
 def january_residents(con):
     """Same evidence and roles as the website's mvcrCoverage.ts."""
-    return {row[0] for row in con.execute("""
-        SELECT DISTINCT ep.person_id FROM events e
+    countries = {}
+    for pid, country in con.execute("""
+        SELECT DISTINCT ep.person_id, upper(trim(pl.country)) FROM events e
         JOIN event_participants ep ON ep.event_id=e.id
         LEFT JOIN addresses a ON a.id=e.address_id
         JOIN places pl ON pl.id=coalesce(e.place_id,a.place_id)
-        WHERE e.kind='residence' AND e.status='accepted' AND upper(pl.country)='CZ'
+        WHERE e.kind='residence' AND e.status='accepted' AND trim(pl.country)<>''
           AND ep.role IN ('principal','resident','household_head')
           AND ((e.precision IN ('month','exact') AND e.year=2017 AND e.month=1)
             OR (e.precision='range' AND e.year<2017 AND e.year_end>2017))
-    """)}
+    """):
+        countries.setdefault(pid, set()).add(country)
+    return ({pid for pid, codes in countries.items() if "CZ" in codes},
+            {pid for pid, codes in countries.items() if "CZ" not in codes})
 
 
 def snapshot_people(con, persons, presumed_years):
     """Estimate survival at the snapshot, independently of register privacy."""
-    residents = january_residents(con)
+    residents, abroad = january_residents(con)
     deaths = {r[0] for r in con.execute("""
         SELECT ep.person_id FROM events e JOIN event_participants ep ON ep.event_id=e.id
         WHERE ep.role='principal' AND e.kind IN ('death','burial') AND e.status='accepted'
@@ -39,7 +43,7 @@ def snapshot_people(con, persons, presumed_years):
     eligible = []
     for p in persons:
         birth, death = p["birth_year"], p["death_year"]
-        if (birth and birth > 2017) or (death and death < 2017):
+        if p["id"] in abroad or (birth and birth > 2017) or (death and death < 2017):
             continue
         if p["id"] in residents or (death and birth) or p["is_living"]:
             eligible.append(p)

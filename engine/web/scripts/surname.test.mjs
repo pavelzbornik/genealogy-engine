@@ -298,6 +298,7 @@ test('Czech coverage includes presumed survivors and name variants across compon
     INSERT INTO events VALUES(1,'residence','accepted','month',2017,NULL,2,1,NULL);
     INSERT INTO event_participants VALUES(1,1,'resident'),(1,1,'principal'),(1,2,'principal'),(1,3,'mentioned');
   `);
+  db.exec("ALTER TABLE persons ADD COLUMN slug");
   const stats = { provider: 'cz-mvcr', unit: 'residents', period: [2017,2017], by_name: { VESELÝ: 60, VESELÁ: 40 }, total: 100 };
   assert.deepEqual(mvcrCoverage(db, stats), { count: 4, total: 100, residents: 0 });
   db.exec('UPDATE events SET month=1');
@@ -306,6 +307,12 @@ test('Czech coverage includes presumed survivors and name variants across compon
   const view = surnameView({ stats }, { name: 'Veselý' }, geo, 'cs', null, counts).stats;
   assert.equal(view.treeShare.percent.trim(), '4,00 %');
   assert.equal(view.residentShare.percent.trim(), '1,00 %');
+  db.exec("UPDATE persons SET slug='abroad' WHERE id=5; CREATE TABLE branches(id,extra_json);");
+  db.prepare("INSERT INTO branches VALUES(?,?)").run('overseas', JSON.stringify({member_slugs: ['abroad']}));
+  const exclude = {branches: ['overseas'], people: ['3']};
+  assert.equal(mvcrCoverage(db, stats, [], 100, exclude).count, 2);
+  db.exec("UPDATE places SET country='US'");
+  assert.equal(mvcrCoverage(db, stats, [], 100, exclude).count, 1);
   db.exec("UPDATE events SET status='superseded'");
   assert.equal(mvcrCoverage(db, stats).residents, 0);
   db.close();

@@ -226,3 +226,17 @@ def test_migrate_book_metadata(tmp_path, capsys):
     assert store.load_project()["lineages"][0] == {"slug": "millers", "name": "Millers", "main_story": "mill"}
     path.write_text("Concurrent update.", encoding="utf-8")
     assert execute() == 2 and path.read_text() == "Concurrent update."
+
+
+def test_snapshot_exclusion_settings(tmp_path, capsys):
+    store = _workspace(tmp_path)
+    store.save_project(dict(store.load_project(), lineages=[{"slug": "millers", "name": "Millers"}]))
+    def update(value):
+        patch = {"lineages": {"millers": {"mvcr_exclude": value}}}
+        return main(["--root", store.root, "book", "migrate", json.dumps(patch)])
+    assert update({"people": ["P1"]}) == 0
+    assert update({"people": ["unknown"]}) == 2
+    assert update({"branches": ["missing"]}) == 2
+    assert store.load_project()["lineages"][0]["mvcr_exclude"] == {"people": ["P1"]}
+    assert update(None) == 0
+    assert "mvcr_exclude" not in store.load_project()["lineages"][0]
