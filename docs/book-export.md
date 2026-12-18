@@ -127,7 +127,9 @@ Put these settings under `book` in the workspace project configuration or pass a
 
 Use a lineage slug for each origin. The branch ID selects the first chapter of a lineage book. The story path selects the first story within its chapter. The register keeps its original numbering. Choose origins from evidence and state any uncertain connections in the introduction. For older prose, general-edition replacements match literal text. Keep them specific enough to preserve historical namesakes.
 
-`primary_lineage` assigns the main website story to a lineage. Its `direct_title` labels that story in the family book and the direct chapter and register in the lineage book. The direct line follows the site's `surname_line` list of person slugs, falling back to the paternal chain through the lineage's Kekulé number. The family fan shows five generations, with links to the register for deceased ancestors. Pedigree sheets cover four generations each.
+`primary_lineage` assigns the main website story to a lineage. Its `direct_title` labels that story in the family book and the opening story chapter in the lineage book. In general lineage, surname and branch books, the register keeps people with their descendants. These editions omit direct-line highlighting and remove standard relationship labels after a middle dot in branch headings. For example, `Hill Farm · probable link` appears as `Hill Farm`. Keep evidence for uncertain connections in the story.
+
+Personal lineage books give the direct line a separate register. The direct line follows the site's `surname_line` list of person slugs, falling back to the paternal chain through the lineage's Kekulé number. The family fan shows five generations, with links to the register for deceased ancestors. Pedigree sheets cover four generations each.
 
 Lineage and surname books match complete current or birth surnames, ignoring accents and case. Set `names` in the surname data to include historical spellings. Without it the exporter uses the names in the statistics, then the lineage root's surname. The family book still covers all ancestor lines.
 

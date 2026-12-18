@@ -525,10 +525,10 @@ def test_shared_story_edits_and_record_exclusions(tmp_path, edition):
         assert con.execute("SELECT id FROM records WHERE id='rec_1750_bapt'").fetchone()
 
 
-def test_direct_register_is_separate_from_unlinked_people(tmp_path):
+def test_personal_direct_register_is_separate_from_unlinked_people(tmp_path):
     root, db = _seed_book_workspace(tmp_path)
     with sqlite3.connect(str(db)) as con:
-        model = build_book_model(con, root, scope="lineage", target="kovar",
+        model = build_book_model(con, root, scope="lineage", target="kovar", edition="personal",
                                  editorial={"origins": {"kovar": {"direct_title": "Horní Ves"}}})
         group = model.register_groups[0]
         assert group.title.endswith("Horní Ves")
@@ -1075,3 +1075,23 @@ def test_czech_estimate_infers_married_name_once_and_respects_exclusions(tmp_pat
         assert estimate().count == base
         con.execute("UPDATE events SET year=2010 WHERE id='wed'")
         assert estimate().count == base + 1
+
+
+def test_general_lineage_uses_places_and_keeps_descendants_together(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    settings = {"origins": {"kovar": {"direct_title": "Horní Ves · přímá linie"}},
+                "branch_titles": {"kovar-dolni-lhota": "Dolní Lhota · čp. 7 · pravděpodobná vazba"}}
+    with sqlite3.connect(str(db)) as con:
+        def book(edition):
+            return build_book_model(con, root, scope="lineage", target="kovar",
+                                    edition=edition, editorial=settings)
+        general, personal = book("general"), book("personal")
+        assert [c.title for c in general.chapters] == ["Horní Ves", "Dolní Lhota · čp. 7"]
+        assert not any(b.is_direct for b in general.river_branches)
+        assert not any(e.is_direct for g in general.register_groups for e in g.entries)
+        assert sorted(e.anchor_id for g in general.register_groups for e in g.entries) == sorted(
+            e.anchor_id for g in personal.register_groups for e in g.entries)
+        html = build_book_html(general)
+        assert "pravděpodobná vazba" not in html and "přímá linie" not in html
+        assert "reg-direct" not in html
+        assert "pravděpodobná vazba" in build_book_html(personal)
