@@ -86,6 +86,7 @@ def edition_text(raw, edition, policy):
     def select(match):
         return match[1] if edition == "personal" else match[2]
 
+    raw = re.sub(r"<!-- web -->.*?<!-- /web -->", "", raw, flags=re.S)
     raw = re.sub(r"^<!-- personal: ((?:(?!-->).)*?) -->\n(.+?)(?=\n[ \t]*\n|\Z)", select, raw, flags=re.M | re.S)
     raw = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
     for field, route in (("ancestor_prefix", "person"), ("relative_prefix", "relative"),
