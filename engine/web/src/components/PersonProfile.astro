@@ -492,6 +492,12 @@ function fmtAge(ageText: string | null | undefined): string {
       <a href={`${routes.familyTree}#${p.id}`}>{t.person.showInGuide}</a>
       {' · '}
       <a href={`${routes.familyTree}#${p.id}:strom:rodina`}>{t.person.openInTree}</a>
+      {p.id !== (cfg.root_person_id || 'I1') && (
+        <>
+          {' · '}
+          <a href={`${routes.familyTree}#${p.id}:lien`}>{t.bigFamily.relationLinkLabel}</a>
+        </>
+      )}
     </p>
   )}
 
