@@ -115,6 +115,14 @@ const id = (k: string) => `sn-${k}`;
       </figure>
       <div>
         <p class="sn-total"><strong>{num(s!.total)}</strong> {isFr ? fill(L.surnameTotalFr, vars) : pluralize(s!.total, L.surnameTotalCz, t.locale)}</p>
+        {s?.treeShare && (
+          <div class="sn-coverage">
+            <p>{L.surnameTreeNames} <strong>{num(s.treeShare.count)} / {num(s.treeShare.total)} ({s.treeShare.percent})</strong></p>
+            <p class="small muted">{s.residentShare
+              ? fill(L.surnameResidents, { count: num(s.residentShare.count), total: num(s.total), percent: s.residentShare.percent })
+              : L.surnameResidenceUnknown}</p>
+          </div>
+        )}
         {coverage && (
           <div class="sn-coverage">
             <p><strong>{num(coverage.count)} {pluralize(coverage.count, L.surnameTreeBirths, t.locale)}</strong>{L.surnameTreeAbout} <strong>{coverage.percent}</strong> {L.surnameTreeShare}.</p>
