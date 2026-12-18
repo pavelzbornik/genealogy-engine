@@ -23,11 +23,14 @@ from .book_model import (
     BioEntry,
     BookChapter,
     BookModel,
+    PERSON_ROUTE,
+    RECORD_ROUTE,
     PedigreePlate,
     SurnameProfile,
     StoryBlock,
     build_book_model,
     cited_records,
+    linked_ids,
     strings_for,
 )
 from .book_themes import ThemeAdapter, get_theme
@@ -72,8 +75,8 @@ def _render_md_inline(text: str, model: BookModel) -> str:
         label = m.group(1)
         url = m.group(2).strip()
         idx = len(tokens)
-        if url.startswith("/zdroj/") or url.startswith("/record/"):
-            rec_id = url.split("/", 2)[-1].strip("/")
+        if record := RECORD_ROUTE.fullmatch(url):
+            rec_id = record[1]
             sno = model.source_no_by_record.get(rec_id)
             if sno:
                 src = model.sources[sno - 1]
@@ -85,8 +88,8 @@ def _render_md_inline(text: str, model: BookModel) -> str:
                     tokens.append(f'{_esc(label)}<a class="sup-ref" href="#src-{sno}"><sup>{sno}</sup></a>')
             else:
                 tokens.append(_esc(label))
-        elif url.startswith("/osoba/") or url.startswith("/pribuzny/") or url.startswith("/person/") or url.startswith("/relative/"):
-            slug = url.rstrip("/").split("/")[-1]
+        elif person := PERSON_ROUTE.fullmatch(url):
+            slug = person[1]
             anchor = model.person_anchor_by_slug.get(slug)
             if anchor:
                 tokens.append(f'<a class="in-ref" href="#{_esc(anchor)}">{_esc(label)}</a>')
@@ -399,7 +402,7 @@ def _story_trees(
         if kind != "p":
             continue
         prose += 1
-        for slug in re.findall(r"\]\(/(?:osoba|pribuzny|person|relative)/([^/)]+)/?\)", paragraph):
+        for slug in linked_ids(paragraph, PERSON_ROUTE):
             anchor = model.person_anchor_by_slug.get(slug)
             if anchor and anchor in entries:
                 mentioned[anchor] = prose
@@ -917,7 +920,7 @@ def build_book_html(
         toc_arch.append(f'<li><a href="#sec-index">{_esc(t["index_heading"])}</a></li>')
 
     epigraph_html = (
-        f'<blockquote class="epigraph">„{_esc(model.epigraph_text)}“'
+        f'<blockquote class="epigraph">{t["quote"].format(_esc(model.epigraph_text))}'
         f'<div class="epigraph-src">{_esc(model.epigraph_source)}</div></blockquote>'
         if model.epigraph_text
         else ""
@@ -1069,7 +1072,7 @@ def build_book_html(
                                 [remaining.pop(rid)], t, thumb_dir, profile, inline=True
                             ))
                     if not inserted_quote and idx_b == 1 and sb.pull_quote:
-                        story_html_parts.append(f'<div class="pull-quote">„{_esc(sb.pull_quote)}“</div>')
+                        story_html_parts.append(f'<div class="pull-quote">{t["quote"].format(_esc(sb.pull_quote))}</div>')
                         inserted_quote = True
 
         sn_html = _render_surname_spread(ch.surname_profile, theme, t) if ch.surname_profile else ""

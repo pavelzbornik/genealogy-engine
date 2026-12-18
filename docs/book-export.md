@@ -17,6 +17,8 @@ Link people in the website story to show their relationships in the book. When a
 
 Long stories can show several generations. The exporter favors sibling groups, spaces diagrams at least three prose paragraphs apart within a story and shows each parent once per chapter.
 
+French stories use `/personne/` and `/parent/` links for people and `/acte/` for archival citations. Use the same identifier as the website, which falls back to the person ID when there is no slug.
+
 ## Editorial settings
 
 Put these settings under `book` in the workspace project configuration or pass a private JSON file with `--editorial`. A file replaces matching top-level book settings for that run. It leaves the website and source files unchanged.

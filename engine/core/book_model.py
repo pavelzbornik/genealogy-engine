@@ -24,6 +24,8 @@ DEFAULT_SKIP_SECTIONS = {"dnes", "today", "aujourd'hui", "aujourdhui"}
 
 LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
     "cs": {
+        "people_unit": "os.",
+        "quote": "„{}“",
         "places_map": "Místa v příběhu",
         "endpoints": "Spojnice označuje místa narození a úmrtí. Průběh cesty není znám.",
         "residents": "Nositelé podle desetiletí narození",
@@ -81,6 +83,8 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "addenda_title": "Rodinné doplňky a poznámky",
     },
     "fr": {
+        "people_unit": "pers.",
+        "quote": "«\u00a0{}\u00a0»",
         "places_map": "Les lieux du récit",
         "endpoints": "La ligne relie la naissance au décès. Le trajet reste inconnu.",
         "residents": "Résidents par décennie de naissance",
@@ -138,6 +142,8 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "addenda_title": "Notes familiales et ajouts",
     },
     "en": {
+        "people_unit": "people",
+        "quote": "“{}”",
         "places_map": "Places in this story",
         "endpoints": "The line connects birth and death places. The route is unknown.",
         "residents": "Residents by birth decade",
@@ -531,14 +537,23 @@ def _generalize_prose(text: str, locale: str, custom_replacements: Sequence[Tupl
     return out
 
 
+PERSON_ROUTE = re.compile(r"/(?:osoba|pribuzny|person|relative|personne|parent)/([^/\s)]+)/?")
+RECORD_ROUTE = re.compile(r"/(?:zdroj|record|acte)/([^/\s)]+)/?")
+
+
+def linked_ids(paragraph: str, route: re.Pattern) -> List[str]:
+    return [match[1] for url in re.findall(r"\]\(([^)]+)\)", paragraph)
+            if (match := route.fullmatch(url.strip()))]
+
+
 def cited_records(paragraph: str) -> List[str]:
     """Record IDs in reading order, using the same local links as the book."""
-    return re.findall(r"\]\(/(?:zdroj|record)/([^/\s)]+)/?\)", paragraph)
+    return linked_ids(paragraph, RECORD_ROUTE)
 
 
 def _private_text(text, names, slugs):
     folded = text.casefold()
-    return any(s and "/" + s in text for s in slugs) or any(
+    return any(part in slugs for part in re.findall(r"/([^/\s?#)]+)", text)) or any(
         name and name.casefold() in folded for name in names
     )
 
@@ -775,6 +790,7 @@ def build_book_model(
         if d["is_living"]:
             if d["full_name"] and " " in str(d["full_name"]).strip():
                 living_names.add(str(d["full_name"]).strip())
+            living_slugs.add(str(d["id"]))
             if d["slug"]:
                 living_slugs.add(str(d["slug"]).strip())
         else:
@@ -1364,8 +1380,7 @@ def build_book_model(
                 return
             visited.add(pid)
             anchor = f"p-{pid}"
-            if p["slug"]:
-                person_anchor_by_slug[p["slug"]] = anchor
+            person_anchor_by_slug[p["slug"] or pid] = anchor
             b_str = f"{t['born']}\u00a0{_fmt_date(p['birth_date'], p['birth_year'], locale)} {p['birth_place'] or ''}".strip()
             d_str = f"{t['died']}\u00a0{_fmt_date(p['death_date'], p['death_year'], locale)} {p['death_place'] or ''}".strip()
             vital_parts = []
@@ -1603,8 +1618,7 @@ def build_book_model(
                     continue
                 pid = p["id"]
                 anchor = f"p-{pid}"
-                if p["slug"]:
-                    person_anchor_by_slug[p["slug"]] = anchor
+                person_anchor_by_slug[p["slug"] or pid] = anchor
                 ks = p.get("_all_kekules") or [int(p["primary_kekule"])]
                 implex = f"(= K {', K '.join(str(x) for x in ks[1:])})" if len(ks) > 1 else ""
                 b_str = f"{t['born']}\u00a0{_fmt_date(p['birth_date'], p['birth_year'], locale)} {p['birth_place'] or ''}".strip()
@@ -1733,7 +1747,7 @@ def build_book_model(
                             subtitle=", ".join(pl for pl, _ in mig_d[:3]),
                             start_year=min(dys),
                             end_year=max(dys),
-                            count_label=f"{len(direct_pids)} os.",
+                            count_label=f"{len(direct_pids)} {t['people_unit']}",
                             href=f"#chap-{ch_ord}",
                             is_direct=True,
                         )
@@ -1795,7 +1809,7 @@ def build_book_model(
                         subtitle=", ".join(pl for pl, _ in mig_b[:3]),
                         start_year=min(bys),
                         end_year=max(bys),
-                        count_label=f"{len(bpids)} os.",
+                        count_label=f"{len(bpids)} {t['people_unit']}",
                         href=f"#chap-{ch_ord}",
                         is_direct=(b.get("relation_type") == "direct"),
                     )
@@ -1808,7 +1822,7 @@ def build_book_model(
                     RegisterGroup(
                         group_id=f"reg-{b['id']}",
                         title=f"{t['register_rozrod']} · {b['name']}",
-                        subtitle=f"{len(b_entries)} os.",
+                        subtitle=f"{len(b_entries)} {t['people_unit']}",
                         kind="rozrod",
                         entries=b_entries,
                     )
@@ -1831,7 +1845,7 @@ def build_book_model(
                 RegisterGroup(
                     group_id="reg-unlinked",
                     title=t["unlinked_heading"] if target_branches else t["register_rozrod"],
-                    subtitle=f"{len(unlinked_entries)} os.",
+                    subtitle=f"{len(unlinked_entries)} {t['people_unit']}",
                     kind="unlinked" if target_branches else "rozrod",
                     entries=unlinked_entries,
                 )
@@ -1845,14 +1859,14 @@ def build_book_model(
                     if entry.anchor_id in direct:
                         direct[entry.anchor_id] = entry
                 group.entries = [e for e in group.entries if e.anchor_id not in direct]
-                group.subtitle = f"{len(group.entries)} os."
+                group.subtitle = f"{len(group.entries)} {t['people_unit']}"
             register_groups = [g for g in register_groups if g.entries]
             entries = [e for e in direct.values() if e is not None]
             for i, entry in enumerate(entries, 1):
                 entry.number, entry.gen, entry.is_direct = str(i), 1, True
             if entries:
                 register_groups.insert(0, RegisterGroup(
-                    group_id="reg-direct", title=direct_title, subtitle=f"{len(entries)} os.",
+                    group_id="reg-direct", title=direct_title, subtitle=f"{len(entries)} {t['people_unit']}",
                     kind="rozrod", entries=entries,
                 ))
 
