@@ -30,9 +30,9 @@
     "en": ["Descendant", "A child, grandchild or later member of a direct line. A descendant can have a different surname from an ancestor."]
   },
   "aboville": {
-    "cs": ["D’Abovillovo číslování", "Každý úsek mezi tečkami přidává jednu generaci. Od čísla 1.2.1 se k rodiči vrátíte odebráním posledního úseku. Zůstane 1.2."],
-    "fr": ["D’Aboville", "Chaque nombre ajouté après un point marque une génération. Pour retrouver le parent de 1.2.1, retirez le dernier nombre et son point. Il reste 1.2."],
-    "en": ["D’Aboville numbering", "Each number after a dot adds a generation. To find the parent of 1.2.1, remove the final dot and number. That leaves 1.2."]
+    "cs": ["D’Abovillovo číslování", "Písmeno označuje oddíl, první číslo výchozí osobu. Z A1.2.1 se k rodiči A1.2 vrátíte odebráním poslední tečky a čísla."],
+    "fr": ["D’Aboville", "La lettre indique la section et le premier nombre, la personne de départ. Pour passer de A1.2.1 à son parent A1.2, retirez le dernier point et son nombre."],
+    "en": ["D’Aboville numbering", "The letter identifies the section and the first number identifies the founder. Remove the last dot and number from A1.2.1 to find the parent, A1.2."]
   },
   "descendants": {
     "cs": ["Rozrod", "Přehled potomků od společného předka k mladším generacím. Kniha o příjmení může zachytit jen část potomstva."],

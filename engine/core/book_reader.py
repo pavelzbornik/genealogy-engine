@@ -25,9 +25,9 @@ _COPY = {
         "up": ("Kekulého číslování", "Začněte u čísla 1. Číslo otce získáte zdvojnásobením čísla dítěte. Pro matku přičtěte ještě jedničku.",
                "Výchozí osoba", "Otec", "Matka", "Dědeček", "Babička",
                "Sledujte levou polovinu stromu. Otec má číslo 2, jeho rodiče čísla 4 a 5. Stejným způsobem najdete rodiče kohokoli ve vývodu."),
-        "down": ("Číslování d’Aboville", "Začněte u společného předka. Každá tečka znamená krok k další generaci. Číslo za ní udává pořadí dítěte v tomto přehledu.",
+        "down": ("Číslování d’Aboville", "Písmeno označuje oddíl rozrodu. A1 a A2 jsou první dvě výchozí osoby v oddílu A. Číslo za tečkou udává pořadí dítěte v přehledu.",
                  "Výchozí osoba", "První dítě", "Druhé dítě", "První dítě", "Druhé dítě",
-                 "Sledujte pravou polovinu stromu. Číslo 1.2.1 patří prvnímu uvedenému dítěti osoby 1.2. V jiné větvi může číslování začít znovu."),
+                 "A1.2 je druhé uvedené dítě osoby A1. Jeho první uvedené dítě má číslo A1.2.1."),
         "key": "Značky v zápisech", "marks": ("Narození", "Úmrtí", "Sňatek", "Nejistý údaj", "Pramen v soupisu", "Odkaz do archivu"),
         "note": "Jména žijících osob v přehledech vynecháváme. Mezery v číslování proto nemusí znamenat chybějící výzkum.",
         "example": "Příklad · tři generace", "page": "str.", "read": "Zkuste si to",
@@ -37,9 +37,9 @@ _COPY = {
         "up": ("Numérotation Sosa-Stradonitz", "Partez du numéro 1. Doublez le numéro d’une personne pour trouver celui de son père. Ajoutez encore un pour trouver celui de sa mère.",
                "Point de départ", "Père", "Mère", "Grand-père", "Grand-mère",
                "Suivez la branche de gauche. Le père porte le numéro 2, ses parents les numéros 4 et 5. La même règle vaut à chaque génération."),
-        "down": ("Numérotation d’Aboville", "Partez de l’ancêtre commun. Chaque point marque une génération de plus. Le nombre qui suit indique le rang de l’enfant dans cette liste.",
+        "down": ("Numérotation d’Aboville", "La lettre désigne une section. A1 et A2 sont les deux premiers points de départ de la section A. Après chaque point vient le rang de l’enfant dans la liste.",
                  "Point de départ", "Premier enfant", "Deuxième enfant", "Premier enfant", "Deuxième enfant",
-                 "Suivez la branche de droite. Le numéro 1.2.1 désigne le premier enfant cité de la personne 1.2. Une autre branche peut recommencer à 1."),
+                 "A1.2 est le deuxième enfant cité de A1. Son premier enfant cité porte le numéro A1.2.1."),
         "key": "Signes et renvois", "marks": ("Naissance", "Décès", "Mariage", "Donnée incertaine", "Source du répertoire", "Lien vers les archives"),
         "note": "Les noms des personnes en vie sont omis des tableaux. Un saut dans la numérotation peut donc être volontaire.",
         "example": "Exemple · trois générations", "page": "p.", "read": "À vous de suivre la branche",
@@ -49,9 +49,9 @@ _COPY = {
         "up": ("Ahnentafel numbering", "Start with number 1. Double a person’s number to find their father. Add one more to find their mother.",
                "Starting person", "Father", "Mother", "Grandfather", "Grandmother",
                "Follow the left branch. The father is number 2 and his parents are 4 and 5. The same rule works for every generation."),
-        "down": ("D’Aboville numbering", "Start with the common ancestor. Each dot marks a new generation. The next number gives the child’s position in this list.",
+        "down": ("D’Aboville numbering", "The letter identifies a section. A1 and A2 start separate trees in section A. Each number after a dot gives the child’s position in the list.",
                  "Starting person", "First child", "Second child", "First child", "Second child",
-                 "Follow the right branch. Number 1.2.1 is the first listed child of 1.2. Another branch may start again at 1."),
+                 "A1.2 is the second listed child of A1. Their first listed child is A1.2.1."),
         "key": "Symbols and references", "marks": ("Birth", "Death", "Marriage", "Uncertain detail", "Source number", "Archive link"),
         "note": "Names of living people are omitted from the tables. Gaps in the numbering can therefore be intentional.",
         "example": "Example · three generations", "page": "p.", "read": "Follow a branch",
@@ -61,7 +61,7 @@ _COPY = {
 
 def _tree(copy, up, prefix):
     title, intro, root, left, right, first, second, example = copy["up" if up else "down"]
-    numbers = [f"{prefix} {i}" for i in range(1, 8)] if up else ["1", "1.1", "1.2", "1.1.1", "1.1.2", "1.2.1", "1.2.2"]
+    numbers = [f"{prefix} {i}" for i in range(1, 8)] if up else ["A1", "A1.1", "A1.2", "A1.1.1", "A1.1.2", "A1.2.1", "A1.2.2"]
     labels = [root, left, right, first, second, first, second]
 
     def node(i):
