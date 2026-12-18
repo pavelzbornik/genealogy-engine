@@ -68,6 +68,12 @@ The same ancestor numbers appear in the fan, pedigree charts, story diagrams and
 
 For accurate page breaks, export directly to PDF. The exporter measures rows with WeasyPrint through its Python package or uvx. Standalone HTML and installations with only the WeasyPrint executable use estimated heights.
 
+## Reference pages
+
+The print edition fits up to two four-generation continuation charts on a page. A chart moves to the next page if it needs more room. Consecutive descendant registers can share a page. The source register orders dated entries by the date shown and keeps undated entries at the end.
+
+Unknown people retain their numbers in the ancestor register. The person index omits unnamed entries. When using the WeasyPrint Python package or uvx, the PDF exporter resolves the place index after pagination and links to the first six distinct pages for each place. Standalone HTML and the executable-only fallback list individual references because the exporter cannot inspect their page numbers.
+
 ## Family diagrams in stories
 
 Link people in the website story to show their relationships in the book. When a parent and child appear within four paragraphs, the exporter can insert a small diagram linking back to the register. Both people must appear in that edition's register and have a recorded parent-child relationship. The diagram shows up to three children mentioned nearby, so it can omit siblings.

@@ -2108,7 +2108,7 @@ def build_book_model(
             label = _index_name(p) if p["full_name"] != t["unknown_name"] else ""
             if label:
                 yr = f" ({p['birth_year']})" if p["birth_year"] else ""
-                p_index_raw.append((_fold(label), label + yr, entry.anchor_id))
+                p_index_raw.append((_fold(label).lstrip("([? "), label + yr, entry.anchor_id))
             for pl in (p["birth_place"], p["death_place"]):
                 if pl and entry.anchor_id not in place_anchors[pl]:
                     place_anchors[pl].append(entry.anchor_id)
