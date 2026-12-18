@@ -14,6 +14,7 @@ import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from urllib.parse import unquote
 
 from .calendars import fold_ascii
 from .layout import find_media
@@ -469,13 +470,56 @@ def _load_project_config(con: sqlite3.Connection) -> Dict[str, Any]:
     return {"locale": "cs", "name": "Family Chronicle", "lineages": []}
 
 
+_SECOND_PERSON_REWRITES: Dict[str, List[Tuple[str, str]]] = {
+    "cs": [
+        (r"\bTvůj předek\b", "Přímý předek"),
+        (r"\btvůj předek\b", "přímý předek"),
+        (r"\bTvého předka\b", "Přímého předka"),
+        (r"\btvého předka\b", "přímého předka"),
+        (r"\bTvůj rod\b", "Rod"),
+        (r"\btvůj rod\b", "rod"),
+        (r"\bTvého rodu\b", "Rodu"),
+        (r"\btvého rodu\b", "rodu"),
+        (r"\bTví předci\b", "Předci"),
+        (r"\btví předci\b", "předci"),
+    ],
+    "fr": [
+        (r"\bTon ancêtre\b", "L'ancêtre direct"),
+        (r"\bton ancêtre\b", "l'ancêtre direct"),
+        (r"\bTa famille\b", "La famille"),
+        (r"\bta famille\b", "la famille"),
+    ],
+    "en": [
+        (r"\bYour ancestor\b", "Direct ancestor"),
+        (r"\byour ancestor\b", "direct ancestor"),
+        (r"\bYour family\b", "The family"),
+        (r"\byour family\b", "the family"),
+    ],
+}
+
+
+def _generalize_prose(text: str, locale: str, custom_replacements: Sequence[Tuple[str, str]] = ()) -> str:
+    """Neutralize 2nd-person website wording into general 3rd-person book prose."""
+    out = text
+    for pat, repl in _SECOND_PERSON_REWRITES.get(locale, ()):
+        out = re.sub(pat, repl, out)
+    for old, new in custom_replacements:
+        if old:
+            out = out.replace(old, new)
+    return out
+
+
 def _parse_story_markdown(
     raw: str,
     living_only_names: Set[str],
     living_slugs: Set[str],
+    locale: str = "cs",
+    proband_given_names: Set[str] = frozenset(),
+    custom_replacements: Sequence[Tuple[str, str]] = (),
 ) -> Tuple[StoryBlock, List[str]]:
     title = ""
     lead = ""
+    book_lead = ""
     body = raw or ""
     skip_sections = set(DEFAULT_SKIP_SECTIONS)
     if body.startswith("---"):
@@ -492,10 +536,23 @@ def _parse_story_markdown(
                     title = v
                 elif k == "lead":
                     lead = v
+                elif k == "book_lead":
+                    book_lead = v
                 elif k == "book_skip_sections":
                     for item in v.split(","):
                         if item.strip():
                             skip_sections.add(_fold(item))
+
+    chosen_lead = _generalize_prose(book_lead or lead, locale, custom_replacements)
+    # If the website lead mentions the living proband's given name (e.g. "po Pavla"), omit it for a general book
+    if not book_lead and chosen_lead and proband_given_names:
+        lead_f = _fold(chosen_lead)
+        for pg in proband_given_names:
+            pf = _fold(pg)
+            stem = re.sub(r"e([lrn])$", r"\1", pf)[:4]
+            if len(stem) >= 3 and re.search(rf"\bpo\s+{re.escape(stem)}\w*", lead_f):
+                chosen_lead = ""
+                break
 
     blocks = re.split(r"\n\s*\n", body.strip())
     paragraphs: List[Tuple[str, str]] = []
@@ -535,17 +592,16 @@ def _parse_story_markdown(
                     break
         if omitted:
             continue
-        if not pull_quote and 55 <= len(joined) <= 170 and not joined.startswith("#"):
-            # Strip markdown links for clean pull quote
+        joined = _generalize_prose(joined, locale, custom_replacements)
+        if not pull_quote and 60 <= len(joined) <= 165 and not joined.startswith("#"):
             plain = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", joined)
             plain = re.sub(r"\*+", "", plain)
-            pull_quote = plain
+            # Avoid picking research/debugging notes as editorial pull quotes
+            if not any(w in plain.lower() for w in ("myheritage", "přehozenými", "chyb", "oprav", "databáz")):
+                pull_quote = plain
         paragraphs.append(("p", joined))
 
-    if not pull_quote and lead:
-        pull_quote = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", lead)
-
-    return StoryBlock(title=title, lead=lead, pull_quote=pull_quote, paragraphs=paragraphs), warnings
+    return StoryBlock(title=_generalize_prose(title, locale, custom_replacements), lead=chosen_lead, pull_quote=pull_quote, paragraphs=paragraphs), warnings
 
 
 def _geo_path_for_provider(provider: str) -> Optional[str]:
@@ -757,8 +813,8 @@ def build_book_model(
                 "id": rid,
                 "title": r["title"] or rid,
                 "url": url if url.startswith("http") else "",
-                "vol_title": r["vol_title"] or "",
-                "vol_archive": r["vol_archive"] or "",
+                "vol_title": unquote(r["vol_title"] or ""),
+                "vol_archive": unquote(r["vol_archive"] or ""),
                 "year": r["year"],
                 "date_iso": r["date_iso"] or "",
                 "kind": r["kind"] or "other",
@@ -990,14 +1046,18 @@ def build_book_model(
             )
         )
 
-    # Years span
-    years_all = [
-        persons[pid]["birth_year"] or persons[pid]["est_birth_min"] or persons[pid]["death_year"]
+    # Years span (prefer documented years over rough estimates)
+    doc_years_all = [
+        int(persons[pid]["birth_year"] or persons[pid]["death_year"])
         for pid in non_living_in_scope
+        if persons[pid]["birth_year"] or persons[pid]["death_year"]
     ]
-    years_all = [int(y) for y in years_all if y]
-    min_yr = min(years_all) if years_all else 0
-    max_yr = max(years_all) if years_all else 0
+    rec_years_all = [int(r["year"]) for r in sorted_recs if r.get("year")]
+    years_pool = doc_years_all + rec_years_all
+    if not years_pool:
+        years_pool = [int(persons[pid]["est_birth_min"]) for pid in non_living_in_scope if persons[pid]["est_birth_min"]]
+    min_yr = min(years_pool) if years_pool else 0
+    max_yr = max(years_pool) if years_pool else 0
     years_span = f"{min_yr}–{max_yr}" if (min_yr and max_yr) else ""
 
     # Helper to curate archival plates for a set of person IDs
@@ -1117,14 +1177,35 @@ def build_book_model(
     # Parse stories and map to lineages/branches
     privacy_warnings: List[str] = []
     living_only_names = living_names - deceased_names
+    root_pid = str(cfg.get("root_person_id") or "")
+    proband_given_names: Set[str] = set()
+    if root_pid in persons and persons[root_pid]["is_living"] and persons[root_pid]["given_name"]:
+        proband_given_names.add(str(persons[root_pid]["given_name"]).strip())
+    book_cfg = cfg.get("book") if isinstance(cfg.get("book"), dict) else {}
+    custom_repls = [
+        (str(k), str(v))
+        for k, v in (book_cfg.get("replacements") or {}).items()
+    ]
     parsed_stories: List[Tuple[str, StoryBlock]] = []
     for sr in stories_rows:
-        sb, warns = _parse_story_markdown(sr["body"], living_only_names, living_slugs)
+        sb, warns = _parse_story_markdown(
+            sr["body"],
+            living_only_names,
+            living_slugs,
+            locale=locale,
+            proband_given_names=proband_given_names,
+            custom_replacements=custom_repls,
+        )
         privacy_warnings.extend(warns)
         if not sb.title:
             sb.title = sr["title"] or os.path.splitext(os.path.basename(sr["path"]))[0]
         if sb.paragraphs or sb.lead:
             parsed_stories.append((sr["path"], sb))
+
+    def _story_earliest_year(sb: StoryBlock) -> int:
+        blob = " ".join([sb.title, sb.lead] + [txt for _, txt in sb.paragraphs[:3]])
+        yrs = [int(y) for y in re.findall(r"\b(1[4-9]\d{2}|20\d{2})\b", blob)]
+        return min(yrs) if yrs else 9999
 
     # Build Act I visual data & Act II Chapters + Act III Registers
     fan_wedges: List[FanWedge] = []
@@ -1304,8 +1385,9 @@ def build_book_model(
             if idx == 0 and not main_story_used:
                 main_s = [sb for path, sb in parsed_stories if path in ("data/pribeh.md", "data/story.md")]
                 if main_s:
-                    lin_stories = main_s + lin_stories
+                    lin_stories = lin_stories + main_s
                     main_story_used = True
+            lin_stories.sort(key=_story_earliest_year)
             mig = build_migration_stops(lin_pids)
             sn_prof = _build_surname_profile(slug, str(l["name"]), surnames_map, mig)
             ch_plates = pick_plates(lin_pids, limit=3)
@@ -1448,7 +1530,33 @@ def build_book_model(
         if scope_norm == "branch" and active_branch:
             target_branches = [active_branch]
         elif active_lineage:
-            target_branches = [b for b in branches_list if b["line_slug"] == active_lineage["slug"]]
+            raw_branches = [b for b in branches_list if b["line_slug"] == active_lineage["slug"]]
+
+            def _branch_sort_key(b: Dict[str, Any]) -> Tuple[int, int, str]:
+                slug_f = _fold(b.get("slug") or "")
+                rel_t = (b.get("relation_type") or "").lower()
+                # Catch-all unlinked branches always last
+                if slug_f in ("dalsi", "other", "unlinked", "ostatni"):
+                    tier = 4
+                elif rel_t in ("direct", "root"):
+                    tier = 0
+                elif rel_t in ("prob", "bocni", "collateral"):
+                    tier = 1
+                else:
+                    tier = 2
+                try:
+                    fids = json.loads(b.get("founder_ids_json") or "[]")
+                except ValueError:
+                    fids = []
+                ys = []
+                for pid in collect_descendants(fids):
+                    p = persons.get(pid)
+                    if p and not p["is_living"] and (p["birth_year"] or p["death_year"]):
+                        ys.append(int(p["birth_year"] or p["death_year"]))
+                earliest = min(ys) if ys else 9999
+                return (tier, earliest, slug_f)
+
+            target_branches = sorted(raw_branches, key=_branch_sort_key)
         else:
             target_branches = []
 
@@ -1466,10 +1574,10 @@ def build_book_model(
                 ch_plates = pick_plates(direct_pids or non_living_in_scope, limit=3)
                 mig_d = build_migration_stops(direct_pids or non_living_in_scope)
                 dys = [
-                    persons[pid]["birth_year"] or persons[pid]["est_birth_min"] or persons[pid]["death_year"]
+                    int(persons[pid]["birth_year"] or persons[pid]["death_year"])
                     for pid in (direct_pids or non_living_in_scope)
+                    if persons[pid]["birth_year"] or persons[pid]["death_year"]
                 ]
-                dys = [int(y) for y in dys if y]
                 chapters.append(
                     BookChapter(
                         chapter_id=f"chap-{ch_ord}",
@@ -1523,10 +1631,10 @@ def build_book_model(
             ch_plates = pick_plates(bpids, limit=3)
             mig_b = build_migration_stops(bpids)
             bys = [
-                persons[pid]["birth_year"] or persons[pid]["est_birth_min"] or persons[pid]["death_year"]
+                int(persons[pid]["birth_year"] or persons[pid]["death_year"])
                 for pid in bpids
+                if persons[pid]["birth_year"] or persons[pid]["death_year"]
             ]
-            bys = [int(y) for y in bys if y]
             chapters.append(
                 BookChapter(
                     chapter_id=f"chap-{ch_ord}",
@@ -1616,20 +1724,9 @@ def build_book_model(
         for i, qid in enumerate(q_ids, 1)
     ]
 
-    # Epigraph & Cover crop
-    epigraph_text = ""
-    epigraph_source = ""
-    for ch in chapters:
-        for sb in ch.stories:
-            if sb.pull_quote:
-                epigraph_text = sb.pull_quote
-                epigraph_source = sb.title
-                break
-        if epigraph_text:
-            break
-    if not epigraph_text and sources:
-        epigraph_text = sources[0].title
-        epigraph_source = f"{sources[0].archive or sources[0].volume} ({sources[0].date_str})"
+    # Epigraph (only from explicit project.json book.epigraph, never random story text)
+    epigraph_text = str(book_cfg.get("epigraph") or "").strip()
+    epigraph_source = str(book_cfg.get("epigraph_source") or "").strip()
 
     cover_crop: Optional[str] = None
     cover_crop_caption = ""
@@ -1645,7 +1742,7 @@ def build_book_model(
                 cover_crop_caption = f"{r['title']} ({_fmt_date(r['date_iso'], r['year'], locale)})"
                 break
 
-    # Person & Place Back-Matter Index (non-living only!)
+    # Person & Place Back-Matter Index (non-living only, clean surname handling)
     p_index_raw: List[Tuple[str, str, str]] = []
     place_anchors: Dict[str, List[str]] = defaultdict(list)
     seen_idx_pids: Set[str] = set()
@@ -1656,11 +1753,25 @@ def build_book_model(
                 continue
             seen_idx_pids.add(pid)
             p = persons[pid]
-            sn = str(p["surname"] or p["full_name"] or "")
-            gn = str(p["given_name"] or "")
+            sn = str(p["surname"] or "").strip()
+            gn = str(p["given_name"] or "").strip()
+            fn = str(p["full_name"] or "").strip()
             yr = f" ({p['birth_year']})" if p["birth_year"] else ""
-            display = f"{sn}, {gn}{yr}".strip(", ")
-            p_index_raw.append((_fold(display), display, entry.anchor_id))
+            if not sn or sn in ("(?)", "?", "—", "-"):
+                # Unknown surname: sort at end cleanly under given/full name
+                base_name = fn.replace("(?)", "").strip() or gn or "—"
+                display = f"{base_name}{yr}"
+                sort_key = "zzz_" + _fold(display)
+            else:
+                # Avoid duplicating surname if given_name already contains it
+                if gn and _fold(sn) in _fold(gn):
+                    display = f"{gn}{yr}"
+                elif gn:
+                    display = f"{sn}, {gn}{yr}"
+                else:
+                    display = f"{sn}{yr}"
+                sort_key = _fold(display)
+            p_index_raw.append((sort_key, display, entry.anchor_id))
             for pl in (p["birth_place"], p["death_place"]):
                 if pl and entry.anchor_id not in place_anchors[pl]:
                     place_anchors[pl].append(entry.anchor_id)
