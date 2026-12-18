@@ -283,19 +283,21 @@ def test_aron_defaults_to_full_resolution_level_zero():
     aron_img = importlib.import_module("aron_img")
     assert inspect.signature(aron_img.fetch_image).parameters["level_offset"].default == 0
     assert inspect.signature(aron_img.fetch_scan).parameters["level_offset"].default == 0
-    src = (CZ / "aron_img.py").read_text(encoding="utf-8")
-    assert "lo = int(sys.argv[3]) if len(sys.argv) > 3 else 0" in src
+    _, lo, _, _ = aron_img.parse_download_args("12345678-aaaa-bbbb-cccc-000000000001", ["5"])
+    assert lo == 0
 
 
 @pytest.mark.parametrize("extra_args,expect_public,expect_rows", [
-    ([], True, "30"),
-    (["50"], True, "50"),
+    ([], False, "30"),
+    (["50"], False, "50"),
+    (["--public-only"], True, "30"),
+    (["--verejne", "15"], True, "15"),
+    (["25", "--public-only"], True, "25"),
     (["--all"], False, "30"),
     (["--vse", "15"], False, "15"),
-    (["25", "--all"], False, "25"),
 ])
-def test_kramerius_defaults_to_public_works(extra_args, expect_public, expect_rows):
-    """PR #168: kramerius.py filters dostupnost:public by default to avoid 403 rate-limit bans."""
+def test_kramerius_public_only_flag_and_default_all(extra_args, expect_public, expect_rows):
+    """PR #168 + @jirihajek: kramerius.py keeps private snippets by default (tagged) and supports --public-only."""
     code = """
 import io, json, runpy, sys, urllib.parse, urllib.request
 sys.path.insert(0, sys.argv[1])
