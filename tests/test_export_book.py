@@ -1127,3 +1127,32 @@ def test_french_general_register_omits_relationship_label(tmp_path):
         model = build_book_model(con, root, scope="lineage", target="kovar", editorial=settings)
         assert model.register_groups[0].title.endswith(" · Le Moulin")
         assert "lien non établi" not in build_book_html(model)
+
+
+def test_book_library_is_atomic_and_obeys_visibility(tmp_path, monkeypatch):
+    from engine.core import book_library as library
+
+    root, db = _seed_book_workspace(tmp_path)
+    output = db.parent / "books"
+
+    def render(job):
+        _, _, dest, target, edition = job
+        Path(dest).write_bytes(b"%PDF-")
+        return {"slug": target, "edition": edition}
+
+    monkeypatch.setattr(library, "_render", render)
+    library.publish(root, db, jobs=1)
+    manifest = output / "catalog.json"
+    old = manifest.read_bytes()
+    volumes = json.loads(old)["volumes"]
+    assert {v["slug"] for v in volumes} == {None, "kovar", "novak"}
+    assert {v["edition"] for v in volumes} == {"general"}
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE _meta SET value=json_set(value,'$.living_policy.show_on_web',json('true')) WHERE key='project_json'")
+    monkeypatch.setattr(library, "_render", lambda job: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        library.publish(root, db, jobs=1)
+    assert manifest.read_bytes() == old
+    monkeypatch.setattr(library, "_render", render)
+    library.publish(root, db, jobs=1)
+    assert len(json.loads(manifest.read_text())["volumes"]) == 6

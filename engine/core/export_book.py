@@ -1406,6 +1406,8 @@ def export_book(
         "theme": get_theme(theme).name,
         "profile": profile,
         "persons": model.total_persons_in_scope,
+        "years": model.years_span,
+        "direct": any(g.group_id == "reg-direct" for g in model.register_groups),
         "chapters": len(model.chapters),
         "sources": len(model.sources),
         "html_path": html_abs,
