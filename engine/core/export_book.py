@@ -25,6 +25,7 @@ from .book_model import (
     BookModel,
     PERSON_ROUTE,
     RECORD_ROUTE,
+    STORY_ROUTE,
     PedigreePlate,
     SurnameProfile,
     StoryBlock,
@@ -93,6 +94,11 @@ def _render_md_inline(text: str, model: BookModel) -> str:
             anchor = model.person_anchor_by_slug.get(slug)
             if anchor:
                 tokens.append(f'<a class="in-ref" href="#{_esc(anchor)}">{_esc(label)}</a>')
+            else:
+                tokens.append(_esc(label))
+        elif story := STORY_ROUTE.fullmatch(url):
+            if any(sb.side_key == story[1] for ch in model.chapters for sb in ch.stories):
+                tokens.append(f'<a class="story-ref" href="#side-{_esc(story[1])}">{_esc(label)}</a>')
             else:
                 tokens.append(_esc(label))
         elif url.startswith("http://") or url.startswith("https://"):
@@ -700,6 +706,7 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
 
   /* Spacious 4-Generation Atlas Plates */
   .ped-plate {{ page-break-before: always; page-break-inside: avoid; }}
+  .closing-pedigree .ped-plate {{ break-before: auto; margin-top: 6mm; }}
   .plate-bread {{ font-family: var(--mono); font-size: 7pt; color: var(--accent); margin-bottom: 4px; }}
   .plate-title {{ font-size: 14pt; font-weight: 400; margin: 0 0 8px 0; bookmark-level: 2; }}
   .plate-sub {{ font-family: var(--sans); font-size: 8pt; color: var(--ink-faint); margin-left: 6px; }}
@@ -749,6 +756,13 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   .story-cue {{ display: {"none" if is_mobile else "block"}; position: absolute; left: -34mm; width: 30mm;
     border-top: 0.6pt solid var(--gold); padding-top: 1mm; color: var(--accent); font-size: 15pt; font-weight: 400; }}
   .prose-p {{ margin: 0 0 3mm; text-align: left; }}
+  .story-ref {{ color: var(--accent); }}
+  .story-ref::after {{ content: " → " target-counter(attr(href url), page); font: 8pt var(--sans); }}
+  .side-story {{ border-top: 1pt solid var(--gold); margin: 8mm 0 4mm; padding: 5mm 0 0;
+    break-inside: avoid; break-after: avoid; }}
+  .side-story .kicker {{ color: var(--accent); }}
+  .side-story h3 {{ font-size: {"16pt" if is_mobile else "21pt"}; line-height: 1.15;
+    font-weight: normal; font-style: italic; margin: 2mm 0; bookmark-level: 2; }}
   .story-wrap > .prose-p {{ margin-left: {gutter}; position: relative; }}
   .prose-p .story-cue {{ font-size: 11pt; border: 0; padding: 0; }}
   /* Keep the two columns together when the page ends inside a diagram. */
@@ -1046,11 +1060,20 @@ def build_book_html(
         shown_parents: Set[str] = set()
         remaining = {pl.record_id: pl for pl in ch.archival_plates}
         first_p_done = False
+        side_start = None
         for sb in ch.stories:
             if story_html_parts:
                 boundaries.append(len(story_html_parts))
             trees = _story_trees(sb, model, entries, shown_parents)
-            if sb.title and sb.title != ch.title:
+            if sb.side_key:
+                if side_start is None:
+                    side_start = len(story_html_parts)
+                story_html_parts.append(
+                    f'<header class="side-story" id="side-{_esc(sb.side_key)}">'
+                    f'<div class="kicker">{_esc(t["side_story"])} · {_esc(ch.title)}</div>'
+                    f'<h3>{_esc(sb.title)}</h3></header>'
+                )
+            elif sb.title and sb.title != ch.title:
                 story_html_parts.append(f'<h3 class="story-h3">{_esc(sb.title)}</h3>')
             if sb.lead:
                 story_html_parts.append(f'<p class="story-lead">{_render_md_inline(sb.lead, model)}</p>')
@@ -1096,8 +1119,9 @@ def build_book_html(
         sn_html = _render_surname_spread(ch.surname_profile, theme, t) if ch.surname_profile else ""
         ped_html = _render_4gen_plate(ch.pedigree_plate) if ch.pedigree_plate else ""
         # Pause at section boundaries, never between a heading and its prose.
-        # Insert from right to left so earlier positions stay valid.
-        if ped_html and len(boundaries) >= 2:
+        if ped_html and side_start is not None:
+            story_html_parts.insert(side_start, f'<div class="closing-pedigree">{ped_html}</div>')
+        elif ped_html and len(boundaries) >= 2:
             pos = min(boundaries[1:], key=lambda i: abs(i - len(story_html_parts) * 2 / 3))
             story_html_parts.insert(pos, ped_html)
             boundaries = [i for i in boundaries if i < pos]

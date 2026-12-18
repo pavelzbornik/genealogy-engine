@@ -658,3 +658,27 @@ def test_branch_timeline_includes_last_recorded_death(tmp_path):
         model = build_book_model(con, root, scope="lineage", target="kovar")
     assert model.river_branches[-1].end_year == 1999
     assert model.chapters[-1].years_span.endswith("–1999")
+
+
+@pytest.mark.parametrize("scope", ["family", "lineage"])
+def test_linked_feature_follows_family_history_and_keeps_research_notes_local(tmp_path, scope):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE stories SET body=? WHERE path='data/pribeh.md'", (
+            "---\ntitle: Histoire du village\n---\n\nEn 1900, voir [le moulin](/recits/kovar/moulin/).",))
+        path = "data/stories/kovar/moulin.md"
+        con.execute("INSERT INTO stories (path, title, body, source_file) VALUES (?, ?, ?, ?)", (
+            path, "Le moulin", "---\ntitle: Le moulin\n---\n\n## En 1700\n\nLe moulin ouvre.\n\n"
+            "## Recherches\n\n- Chercher le nom du premier meunier dans les registres de la paroisse.", path))
+        model = build_book_model(con, root, scope=scope, target="kovar")
+    html = build_book_html(model)
+    assert html.index("Histoire du village") < html.index('class="side-story"')
+    assert html.count('class="side-story"') == 1
+    assert "En marge du récit" in html
+    assert html.count("Chercher le nom") == 1
+    link = re.search(r'class="story-ref" href="#([^"]+)">le moulin</a>', html)
+    assert link and html.count(f'id="{link[1]}"') == 1
+    if scope == "family":
+        chapter = html.split('id="chap-1">')[1].split('id="chap-2">')[0]
+        assert chapter.index('class="plate-title"') < chapter.index('class="side-story"')
+        assert 'class="closing-pedigree"' in chapter

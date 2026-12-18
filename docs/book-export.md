@@ -11,6 +11,12 @@ The general edition is the default. Write the shared story in a neutral voice. U
 
 Both editions filter living people from the register and check story text against known living-only names and links. Review unlinked prose, photographs, scans and captions before sharing. A first name alone can refer to several people. The exporter cannot reliably identify every reference to the reader.
 
+## Side stories
+
+Link a companion article from the main family history to include it after the history and its pedigree. For example, a link to `/recits/kovar/moulin/` in `data/stories/kovar.md` points to `data/stories/kovar/moulin.md`. The book prints the page number beside the link and gives the article a separate heading and bookmark. The same convention works with `/stories/` and `/pribehy/`.
+
+The exporter keeps configured branch stories and the selected origin story in their usual positions. Research lists remain in the text and do not supply pull quotes.
+
 ## Family diagrams in stories
 
 Link people in the website story to show their relationships in the book. When a parent and child appear within four paragraphs, the exporter can insert a small diagram linking back to the register. Both people must appear in that edition's register and have a recorded parent-child relationship. The diagram shows up to three children mentioned nearby, so it can omit siblings.
