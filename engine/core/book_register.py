@@ -134,8 +134,10 @@ def render_register(group: RegisterGroup, rows, locale, css, measure):
     heights = {e.kekule: sizes.get(e.anchor_id, 9 + 3 * bool(e.vital_line) + 3 * bool(e.details))
                for e in group.entries}
 
-    def column(side, keys):
+    def column(side, keys, continued):
         side_label = "" if side is None else t["maternal_side" if side else "paternal_side"]
+        if continued:
+            side_label += f" ({t['continued']})"
         name = group.side_names.get(side, "")
         parts = [f'<div class="krcol {"mat" if side else "pat"}">',
                  f'<div class="krhead"><span>{side_label}</span>{html.escape(name)}</div>']
@@ -164,17 +166,20 @@ def render_register(group: RegisterGroup, rows, locale, css, measure):
     for i, page in enumerate(paginate(rows, heights, group.families)):
         result.append('<div class="kr">')
         if not i:
-            result.append(f'<h2 class="krTitle">{html.escape(group.title)}</h2>')
+            note = f'<small>{t["register_privacy"]}</small>' if min(rows) > 1 else ""
+            result.append(f'<h2 class="krTitle">{html.escape(group.title)}</h2>{note}')
         if page[0][0] is None:
             result.append(f'<div class="gen-band"><span>{t["ancestor_prefix"]} 1</span>'
                           f'{generation_label(1, locale)}</div>{rows[1]}')
-        result.append('<div class="duo">' + "".join(column(side, keys) for side, keys in page
+        result.append('<div class="duo">' + "".join(column(side, keys, j > 0 and page[j-1][0] == side)
+                                                    for j, (side, keys) in enumerate(page)
                                                     if side is not None) + "</div></div>")
     return "".join(result) + "</section>"
 
 
 REGISTER_CSS = """
 .kr {break-before:page}
+.krTitle + small {display:block;margin:-3mm 0 2mm;font:italic 8pt var(--serif);color:var(--ink-soft)}
 .krTitle{font: 19pt/1.1 var(--serif);margin:0 0 4mm;string-set:chapter-title content();bookmark-level:1}
 .duo {display:flex;justify-content:space-between}
 .krcol{width:83.8mm;flex:none}

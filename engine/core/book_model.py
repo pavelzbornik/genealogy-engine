@@ -63,6 +63,11 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "story_children": "Potomci",
         "open_original": "otevřít originál",
         "ancestor_prefix": "K",
+        "archive": "Archiv",
+        "unknown_name": "Jméno neznámé",
+        "outlines": "Hranice",
+        "continued": "pokračování",
+        "register_privacy": "Žijící osoby nejsou ve vývodu uvedeny.",
         "paternal_side": "Otcova strana",
         "maternal_side": "Matčina strana",
         "register_vyvod": "Vývod z předků (Kekulé)",
@@ -125,6 +130,11 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "story_children": "Enfants",
         "open_original": "ouvrir l'original",
         "ancestor_prefix": "Sosa",
+        "archive": "Archives",
+        "unknown_name": "Nom inconnu",
+        "outlines": "Limites administratives",
+        "continued": "suite",
+        "register_privacy": "Les personnes vivantes ne figurent pas dans cette table.",
         "paternal_side": "Côté paternel",
         "maternal_side": "Côté maternel",
         "register_vyvod": "Table d'ascendance (Sosa-Stradonitz)",
@@ -187,6 +197,11 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "story_children": "Children",
         "open_original": "open original",
         "ancestor_prefix": "Ahnentafel",
+        "archive": "Archive",
+        "unknown_name": "Name unknown",
+        "outlines": "Outlines",
+        "continued": "continued",
+        "register_privacy": "Living people are omitted from this register.",
         "paternal_side": "Paternal side",
         "maternal_side": "Maternal side",
         "register_vyvod": "Ancestor register (Ahnentafel)",
@@ -258,7 +273,42 @@ def _darken_hex(hex_c: str, factor: float = 0.78) -> str:
         return "#9E3B2B"
 
 
-def _portal_label(url: str) -> str:
+def _print_name(value):
+    """Clean import placeholders without changing the underlying person."""
+    text = (value or "").strip()
+    if re.fullmatch(r"[? ….-]*|[xX]", text):
+        return ""
+    text = re.sub(r"^[xX?] +", "", text)
+    return " ".join(word.title() if (word.isupper() or word.islower()) and len(word) > 2
+                    and word.lower() not in {"st.", "ml.", "jr.", "sr.", "van", "von", "des", "dit", "der", "del", "della"}
+                    and not re.fullmatch(r"[IVXLCDM]+\.?", word) else word
+                    for word in text.split())
+
+
+def _index_name(person):
+    surname = (person["surname"] or "").strip()
+    given = _print_name(person["given_name"])
+    full = _print_name(person["full_name"])
+    if not full and not given and not _print_name(surname):
+        return ""
+    suffix = ""
+    if surname.lower() in {"st.", "ml.", "jr.", "sr."}:
+        suffix = " " + surname
+        given, _, surname = given.rpartition(" ")
+    if surname in {"(?)", "?", "—", "-", ""}:
+        return full or given
+    surname = _print_name(surname)
+    if not surname:
+        return full or given
+    # Some imports include the family name again in the given-name field.
+    repeated = re.search(r"(?:^|\s)" + re.escape(surname) + r"(\s+\(\?\))?$", given, re.I)
+    if repeated:
+        given = given[:repeated.start()].strip()
+        suffix += repeated[1] or ""
+    return surname + (f", {given}" if given else "") + suffix
+
+
+def _portal_label(url: str, locale: str) -> str:
     if not url:
         return ""
     u = url.lower()
@@ -281,7 +331,7 @@ def _portal_label(url: str) -> str:
     ):
         if needle in u:
             return label
-    return "Archiv"
+    return strings_for(locale)["archive"]
 
 
 @dataclass
@@ -817,6 +867,8 @@ def build_book_model(
         else:
             if d["full_name"]:
                 deceased_names.add(str(d["full_name"]).strip())
+        if not d["is_living"]:
+            d["full_name"] = _print_name(d["full_name"]) or t["unknown_name"]
         k_primary = d["primary_kekule"]
         if k_primary is not None:
             all_ks = [int(k_primary)]
@@ -954,13 +1006,18 @@ def build_book_model(
                     crop_path = found
                     break
             url = r["url"] or ""
+            title = r["title"] or rid
+            if title == rid or re.fullmatch(r"[\w-]+(?:_[\w-]+)+", title):
+                title = title.replace("_", " ").strip()
+                title = title[:1].upper() + title[1:]
+            dated = re.match(r"^(\d{4})(?:-|$)", r["date_iso"] or "")
             records_by_id[rid] = {
                 "id": rid,
-                "title": safe_text(r["title"] or rid),
+                "title": safe_text(title),
                 "url": url if url.startswith("http") else "",
                 "vol_title": unquote(r["vol_title"] or ""),
                 "vol_archive": unquote(r["vol_archive"] or ""),
-                "year": r["year"],
+                "year": int(dated[1]) if dated else r["year"],
                 "date_iso": r["date_iso"] or "",
                 "kind": r["kind"] or "other",
                 "summary": safe_text(r["summary"] or ""),
@@ -1206,7 +1263,7 @@ def build_book_model(
                 volume=r["vol_title"],
                 archive=r["vol_archive"],
                 url=r["url"],
-                portal=_portal_label(r["url"]),
+                portal=_portal_label(r["url"], locale),
             )
         )
 
@@ -1269,7 +1326,7 @@ def build_book_model(
                     volume=r["vol_title"] or r["vol_archive"],
                     summary=r["summary"],
                     url=r["url"],
-                    portal=_portal_label(r["url"]),
+                    portal=_portal_label(r["url"], locale),
                     crop_path=str(r["crop_path"]),
                 )
             )
@@ -1554,7 +1611,8 @@ def build_book_model(
                 for x in sorted(non_liv, key=lambda r: r["birth_year"] or 9999):
                     pl = x["birth_place"] or x["death_place"] or ""
                     if pl:
-                        ms = f"{pl} ({x['birth_year'] or x['est_birth_min'] or ''})"
+                        year = x["birth_year"] or x["est_birth_min"]
+                        ms = f"{pl} ({year})" if year else pl
                         break
             horizon_rows.append(
                 HorizonRow(
@@ -1720,6 +1778,8 @@ def build_book_model(
                 implex = f"(= {aliases})" if aliases else ""
                 b_str = f"{t['born']}\u00a0{_fmt_date(p['birth_date'], p['birth_year'], locale)} {p['birth_place'] or ''}".strip()
                 d_str = f"{t['died']}\u00a0{_fmt_date(p['death_date'], p['death_year'], locale)} {p['death_place'] or ''}".strip()
+                b_str = b_str.replace("\u00a0 ", "\u00a0")
+                d_str = d_str.replace("\u00a0 ", "\u00a0")
                 vparts = []
                 if p["birth_date"] or p["birth_year"] or p["birth_place"]:
                     vparts.append(b_str)
@@ -2045,25 +2105,10 @@ def build_book_model(
                 continue
             seen_idx_pids.add(pid)
             p = persons[pid]
-            sn = str(p["surname"] or "").strip()
-            gn = str(p["given_name"] or "").strip()
-            fn = str(p["full_name"] or "").strip()
-            yr = f" ({p['birth_year']})" if p["birth_year"] else ""
-            if not sn or sn in ("(?)", "?", "—", "-"):
-                # Unknown surname: sort at end cleanly under given/full name
-                base_name = fn.replace("(?)", "").strip() or gn or "—"
-                display = f"{base_name}{yr}"
-                sort_key = "zzz_" + _fold(display)
-            else:
-                # Avoid duplicating surname if given_name already contains it
-                if gn and _fold(sn) in _fold(gn):
-                    display = f"{gn}{yr}"
-                elif gn:
-                    display = f"{sn}, {gn}{yr}"
-                else:
-                    display = f"{sn}{yr}"
-                sort_key = _fold(display)
-            p_index_raw.append((sort_key, display, entry.anchor_id))
+            label = _index_name(p) if p["full_name"] != t["unknown_name"] else ""
+            if label:
+                yr = f" ({p['birth_year']})" if p["birth_year"] else ""
+                p_index_raw.append((_fold(label), label + yr, entry.anchor_id))
             for pl in (p["birth_place"], p["death_place"]):
                 if pl and entry.anchor_id not in place_anchors[pl]:
                     place_anchors[pl].append(entry.anchor_id)
