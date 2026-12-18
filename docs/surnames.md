@@ -13,13 +13,15 @@ python -I -X utf8 -m engine --root ./my-family-tree surname import fr-insee --de
 
 ## Czech surname coverage (MV ČR)
 
-The website shows the share of people in the connected tree whose recorded surname matches a published spelling, including accents. The PDF uses the people printed in its register. Both count each person once across all generations.
+The website and all book editions compare the number of people known or presumed alive in 2017 across the database with the ministry’s January 2017 resident count. Each person counts once. The comparison uses the recorded surname, including configured variants and spellings with or without accents. A birth surname alone does not establish which name someone used in 2017.
 
-The ministry counted residents in January 2017. A separate comparison with that total appears only when there is evidence of residence in Czechia that month. It uses accepted residence events for the principal, resident or household head, dated to January 2017 or spanning the year. A birthplace alone cannot establish residency. This comparison measures documented coverage and may miss people who have no surviving residence record.
+The estimate excludes births after 2017 and deaths before 2017. It includes people whose recorded lifespan spans 2017, people with a documented residence that January and people marked living, even when their birth year is unknown. Without a death or a manual status, the estimate applies the workspace’s presumed lifespan to the birth year as of 2017. A deceased flag alone with no death year cannot establish survival in 2017.
+
+The percentage compares the size of two populations. The database can include people abroad and additional name variants. The official total covers only residents and the imported spellings. A separate figure counts documented Czech residence when available. It uses accepted residence events for the principal, resident or household head, dated to January 2017 or spanning the year.
 
 ## French surname coverage (INSEE)
 
-After a French INSEE import, each lineage page compares the published births with connected people in the synced tree. It uses the birth surname and the spellings in the imported counts. Sync after editing the tree and rebuild static sites to refresh the estimate. Reimport after changing lookup spellings.
+After a French INSEE import, the website and each book edition compare the published births with connected people in the synced tree. It uses the birth surname and the spellings in the imported counts. Sync after editing the tree and rebuild static sites to refresh the estimate. Reimport after changing lookup spellings.
 
 The national estimate applies metropolitan French date rules to births with an unknown country and to French births with no known department. The card states how many it includes this way. Only known French departments receive regional counts. Known foreign births stay excluded.
 

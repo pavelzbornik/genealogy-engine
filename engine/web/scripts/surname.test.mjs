@@ -282,29 +282,29 @@ test('missing country or department contributes only to the national estimate', 
   db.close();
 });
 
-test('Czech coverage distinguishes tree share and documented January residents', async () => {
+test('Czech coverage includes presumed survivors and name variants across components', async () => {
   const { mvcrCoverage } = await import('../src/lib/mvcrCoverage.ts');
   const db = new DatabaseSync(':memory:');
   db.exec(`
-    CREATE TABLE persons(id INTEGER PRIMARY KEY, surname);
-    CREATE TABLE person_computed(person_id, in_main_component, birth_year, death_year);
+    CREATE TABLE persons(id INTEGER PRIMARY KEY, surname, living_override);
+    CREATE TABLE person_computed(person_id, in_main_component, birth_year, death_year, is_living);
     CREATE TABLE events(id, kind, status, precision, year, year_end, month, place_id, address_id);
     CREATE TABLE places(id, country);
     CREATE TABLE addresses(id, place_id);
     CREATE TABLE event_participants(event_id, person_id, role);
-    INSERT INTO persons VALUES(1,'Veselý'),(2,'Veselá'),(3,'Veselý'),(4,'Other');
-    INSERT INTO person_computed VALUES(1,1,1980,NULL),(2,1,1890,1950),(3,0,1970,NULL),(4,1,1970,NULL);
+    INSERT INTO persons VALUES(1,'Veselý',NULL),(2,'Veselá',NULL),(3,'Veselý',NULL),(4,'Other',NULL),(5,'Vesela',NULL),(6,'Veselý',0),(7,'Veselý',1),(8,'Veselá',1),(9,'Veselý',NULL);
+    INSERT INTO person_computed VALUES(1,1,1980,2020,0),(2,1,1890,1950,0),(3,0,1970,2021,0),(4,1,1970,NULL,0),(5,1,1930,NULL,0),(6,1,1930,NULL,0),(7,1,NULL,NULL,1),(8,1,2018,NULL,1),(9,1,1917,NULL,0);
     INSERT INTO places VALUES(1,'CZ');
     INSERT INTO events VALUES(1,'residence','accepted','month',2017,NULL,2,1,NULL);
-    INSERT INTO event_participants VALUES(1,1,'resident'),(1,1,'principal'),(1,2,'principal'),(1,3,'principal');
+    INSERT INTO event_participants VALUES(1,1,'resident'),(1,1,'principal'),(1,2,'principal'),(1,3,'mentioned');
   `);
   const stats = { provider: 'cz-mvcr', unit: 'residents', period: [2017,2017], by_name: { VESELÝ: 60, VESELÁ: 40 }, total: 100 };
-  assert.deepEqual(mvcrCoverage(db, stats), { count: 2, total: 3, residents: 0 });
+  assert.deepEqual(mvcrCoverage(db, stats), { count: 4, total: 100, residents: 0 });
   db.exec('UPDATE events SET month=1');
   const counts = mvcrCoverage(db, stats);
   assert.equal(counts.residents, 1);
   const view = surnameView({ stats }, { name: 'Veselý' }, geo, 'cs', null, counts).stats;
-  assert.equal(view.treeShare.percent.trim(), '66,67 %');
+  assert.equal(view.treeShare.percent.trim(), '4,00 %');
   assert.equal(view.residentShare.percent.trim(), '1,00 %');
   db.exec("UPDATE events SET status='superseded'");
   assert.equal(mvcrCoverage(db, stats).residents, 0);

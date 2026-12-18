@@ -967,7 +967,7 @@ def test_reader_source_link_is_inline_inside_flex_item(tmp_path):
     assert '<div class="read-source"><span><a href="#src-1">' in guide
 
 
-def test_surname_share_uses_printed_people_and_provider_population(tmp_path):
+def test_insee_share_uses_connected_tree_across_editions(tmp_path):
     root, db = _seed_book_workspace(tmp_path, locale="fr")
     with sqlite3.connect(str(db)) as con:
         con.execute("UPDATE places SET country='FR', admin_code='42001' WHERE id='PL1'")
@@ -976,9 +976,14 @@ def test_surname_share_uses_printed_people_and_provider_population(tmp_path):
         con.execute("UPDATE surnames SET data_json=?", (json.dumps({"stats": stats}),))
         model = build_book_model(con, root)
         html = build_book_html(model)
-        assert "0,50 %" in html and "2 / 400" in html and "1891–2000" in html
+        assert "1,00 %" in html and "4 / 400" in html and "1891–2000" in html
+        assert "Karel Kovář" not in html and 'id="p-I1"' not in html
+        branch = build_book_model(con, root, scope="branch", target="kovar-dolni-lhota")
+        assert "4 / 400" in build_book_html(branch)
+        con.execute("UPDATE person_computed SET in_main_component=0 WHERE person_id='I2'")
+        assert "0,75 %" in build_book_html(build_book_model(con, root))
         con.execute("UPDATE person_computed SET death_year=1971 WHERE person_id='I8'")
-        assert "0,25 %" in build_book_html(build_book_model(con, root))
+        assert "0,50 %" in build_book_html(build_book_model(con, root))
         stats["by_name"]["OTHER"] = 0
         con.execute("UPDATE surnames SET data_json=?", (json.dumps({"stats": stats}),))
         assert 'class="sn-coverage"' not in build_book_html(build_book_model(con, root))
@@ -992,12 +997,19 @@ def test_czech_resident_snapshot_is_not_historical_surname_count(tmp_path):
         con.execute("UPDATE person_computed SET death_year=2020 WHERE person_id='I4'")
         model = build_book_model(con, root)
         html = build_book_html(model)
-        assert '4 / 8' in html and "50,00 %" in html and "1 / 1 284" not in html
+        assert "4 / 1 284" in html and "0,31 %" in html
+        con.execute("UPDATE persons SET surname='Kovar' WHERE id='I102'")
+        con.execute("UPDATE person_computed SET birth_year=NULL, in_main_component=0 WHERE person_id='I102'")
+        for scope in ("family", "lineage", "branch"):
+            model = build_book_model(con, root, scope=scope, target="kovar-dolni-lhota" if scope == "branch" else "kovar")
+            assert "4 / 1 284" in build_book_html(model)
+        con.execute("UPDATE person_computed SET birth_year=2018 WHERE person_id='I102'")
+        assert "3 / 1 284" in build_book_html(build_book_model(con, root))
         con.execute("INSERT INTO events(id,kind,year,month,precision,place_id,source_file) VALUES('home','residence',2017,1,'month','PL1','events.json')")
         for pid, role in [('I4','principal'), ('I4','resident'), ('I2','principal'), ('I8','mentioned')]:
             con.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES('home',?,?, 'events.json')", (pid, role))
         html = build_book_html(build_book_model(con, root))
-        assert "1 / 1 284" in html and "0,08 %" in html
+        assert "2 / 1 284" in html and "0,16 %" in html
 
 
 def test_book_insee_locations_and_unknowns_match_site(tmp_path):
@@ -1009,11 +1021,11 @@ def test_book_insee_locations_and_unknowns_match_site(tmp_path):
         def counts():
             result = build_book_model(con, root).chapters[0].surname_profile.coverage
             return result.count, result.unknown
-        assert counts() == (2, 2)
+        assert counts() == (4, 4)
         con.execute("UPDATE places SET country='FR', admin_code='97101' WHERE id='PL1'")
         con.execute("UPDATE person_computed SET death_year=1965 WHERE person_id='I8'")
-        assert counts() == (2, 0)
+        assert counts() == (4, 2)
         con.execute("UPDATE person_computed SET birth_year=1899 WHERE person_id='I8'")
-        assert counts() == (1, 0)
+        assert counts() == (3, 2)
         con.execute("UPDATE places SET country='BE' WHERE id='PL1'")
-        assert counts() == (0, 0)
+        assert counts() == (2, 2)

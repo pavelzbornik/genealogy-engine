@@ -1,4 +1,4 @@
-"""Compare the people actually printed in the register to published surname totals."""
+"""Aggregate surname statistics for the reader, without individual details."""
 from __future__ import annotations
 
 import re
@@ -29,20 +29,44 @@ def january_residents(con):
     """)}
 
 
-def coverage(profile, people, residents):
-    if not people or not profile.by_name or profile.total <= 0:
+def snapshot_people(con, persons, presumed_years):
+    """Estimate survival at the snapshot, independently of register privacy."""
+    residents = january_residents(con)
+    deaths = {r[0] for r in con.execute("""
+        SELECT ep.person_id FROM events e JOIN event_participants ep ON ep.event_id=e.id
+        WHERE ep.role='principal' AND e.kind IN ('death','burial') AND e.status='accepted'
+    """)}
+    eligible = []
+    for p in persons:
+        birth, death = p["birth_year"], p["death_year"]
+        if (birth and birth > 2017) or (death and death < 2017):
+            continue
+        if p["id"] in residents or (death and birth) or p["is_living"]:
+            eligible.append(p)
+        elif (birth and birth > 2017 - presumed_years and p["living_override"] is None
+              and p["id"] not in deaths):
+            eligible.append(p)
+    return eligible, residents
+
+
+def _spelling(value):
+    return "".join(c for c in _key(value or "") if ord(c) < 128).removesuffix(" (?)")
+
+
+def coverage(profile, people, residents, forms=()):
+    if not profile.by_name or profile.total <= 0:
         return None
     if profile.provider == "cz-mvcr" and profile.unit == "residents" and profile.period == (2017, 2017):
-        names = {name.strip().upper() for name, _ in profile.by_name}
-        matches = [p for p in people if (p["surname"] or "").strip().upper() in names]
-        confirmed = sum(p["id"] in residents and (p["birth_year"] or 0) <= 2017 <= (p["death_year"] or 9999)
-                        for p in matches)
-        return Coverage(len(matches), len(people), residents=confirmed)
+        names = {_spelling(name) for name, _ in profile.by_name}
+        names.update(_spelling(name) for name in forms)
+        names.discard("")
+        matches = [p for p in people if _spelling(p["surname"]) in names]
+        return Coverage(len(matches), profile.total, residents=sum(p["id"] in residents for p in matches))
     if (profile.provider != "fr-insee" or profile.unit != "births" or len(profile.period) != 2
             or any(n <= 0 for _, n in profile.by_name)):
         return None
 
-    # Apply the website's inseeCoverage.ts birth cohort rules within the edition.
+    # Apply the website's inseeCoverage.ts birth cohort rules for the connected tree.
     names = {_key(name) for name, _ in profile.by_name}
     count = unknown = 0
     start, end = profile.period
@@ -84,19 +108,19 @@ def coverage_text(profile, locale):
     if profile.provider == "fr-insee":
         period = "–".join(map(str, profile.period))
         label, note = {
-            "fr": ("Part estimée des naissances INSEE dans ce livre", "Département inconnu pour {n} naissance(s). Si le pays est inconnu, on suppose la France."),
-            "cs": ("Narození v knize / celkem podle INSEE", "Bez známého departementu: {n}. U neznámé země předpokládáme Francii."),
-            "en": ("Births in this book / INSEE total", "Unknown department for {n} births. Unknown countries are assumed to be France."),
+            "fr": ("Naissances dans l’arbre / total INSEE (estimation)", "Nombre de naissances sans département connu : {n}. Si le pays est inconnu, on suppose la France."),
+            "cs": ("Narození v rodokmenu / celkem podle INSEE (odhad)", "Bez známého departementu: {n}. U neznámé země předpokládáme Francii."),
+            "en": ("Births in the tree / INSEE total (estimate)", "Unknown department for {n} births. Unknown countries are assumed to be France."),
         }[lang]
         return f"{label} · {period}", ratio(c.count, c.total), note.format(n=c.unknown) if c.unknown else ""
 
     label, documented, missing = {
-        "cs": ("Podíl osob s uvedenými tvary příjmení v knize", "Doložený pobyt v Česku v lednu 2017 / celkem podle MV ČR",
-               "MV ČR počítalo obyvatele v lednu 2017. Bez doloženého pobytu nelze určit podíl na tomto počtu."),
-        "fr": ("Part des personnes portant ce nom dans le livre", "Résidence attestée en Tchéquie en janvier 2017 / total officiel",
-               "Le total officiel concerne les résidents de janvier 2017. Sans preuve de résidence, leur part reste inconnue."),
-        "en": ("Share of people with this surname in the book", "Documented Czech residents in January 2017 / ministry total",
-               "The ministry counted residents in January 2017. Without evidence of residence then, the national share is unknown."),
+        "cs": ("Odhad žijících v lednu 2017 v databázi / počet podle MV ČR", "Doložený pobyt v Česku v lednu 2017 / celkem podle MV ČR",
+               "Zahrnujeme i varianty jména. Pobyt v Česku v lednu 2017 není doložen."),
+        "fr": ("Personnes présumées en vie en janvier 2017 / total officiel", "Résidence attestée en Tchéquie en janvier 2017 / total officiel",
+               "Variantes du nom incluses. La résidence en Tchéquie en janvier 2017 reste inconnue."),
+        "en": ("Estimated alive in January 2017 / Czech ministry total", "Documented Czech residents in January 2017 / ministry total",
+               "Includes spelling variants. Czech residency in January 2017 is unconfirmed."),
     }[lang]
     note = f"{documented} · {ratio(c.residents, profile.total)}" if 0 < c.residents <= profile.total else missing
     return label, ratio(c.count, c.total), note
