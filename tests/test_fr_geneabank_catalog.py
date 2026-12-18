@@ -25,12 +25,12 @@ SAMPLE_HTML = """<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
 <H3>France - 38</H3>
 <TABLE class="gbk-data-table" border="1">
 <tr><th>Lieu</th><th>Type</th><th>D&eacute;but</th><th>Fin</th><th>Nombre d'actes</th><th>D&eacute;pos&eacute; par:</th></tr>
-<tr><td>&Eacute;chirolles</td><td>Bapt&ecirc;mes</td><td>1650</td><td>1792</td><td>1&nbsp;170</td><td><a href="https://www.geneabank.org/gensocs/cgd.html">CGD</a></td></tr>
-<tr><td>Saint-&Eacute;tienne-de-Crossey</td><td>Mariages</td><td>1680</td><td>1800</td><td>432</td><td><a href="https://www.geneabank.org/gensocs/cgd.html">CGD</a></td></tr>
-<tr><td>Grenoble (Me Bernard, notaire)</td><td>Contrats de mariage</td><td>1710</td><td>1755</td><td>2&nbsp;345</td><td><a href="https://www.geneabank.org/gensocs/cgd.html">CGD</a></td></tr>
-<tr><td>Grenoble (Me Bernard, notaire)</td><td>Testaments</td><td>1720</td><td>1760</td><td>89</td><td><a href="https://www.geneabank.org/gensocs/cgd.html">CGD</a></td></tr>
-<tr><td>Goncelin</td><td>Mariages</td><td>1700</td><td>1792</td><td>1&nbsp;024</td><td><a href="https://www.geneabank.org/gensocs/cgd.html">CGD</a></td></tr>
-<tr><td>Goncelin</td><td>D&eacute;c&egrave;s</td><td>1793</td><td>1850</td><td>615</td><td><a href="https://www.geneabank.org/gensocs/cgd.html">CGD</a></td></tr>
+<tr><td>&Eacute;chirolles</td><td>Bapt&ecirc;mes</td><td>1650</td><td>1792</td><td>1&nbsp;170</td><td><a href="https://www.geneabank.org/gensocs/cgd.html">CGDauphin&eacute;</a></td></tr>
+<tr><td>Saint-&Eacute;tienne-de-Crossey</td><td>Mariages</td><td>1680</td><td>1800</td><td>432</td><td><a href="https://www.geneabank.org/gensocs/cgd.html">CGDauphin&eacute;</a></td></tr>
+<tr><td>Grenoble (Me Bernard, notaire)</td><td>Contrats de mariage</td><td>1710</td><td>1755</td><td>2&nbsp;345</td><td><a href="https://www.geneabank.org/gensocs/cgd.html">CGDauphin&eacute;</a></td></tr>
+<tr><td>Grenoble (Me Bernard, notaire)</td><td>Testaments</td><td>1720</td><td>1760</td><td>89</td><td><a href="https://www.geneabank.org/gensocs/cgd.html">CGDauphin&eacute;</a></td></tr>
+<tr><td>Goncelin</td><td>Mariages</td><td>1700</td><td>1792</td><td>1&nbsp;024</td><td><a href="https://www.geneabank.org/gensocs/cgd.html">CGDauphin&eacute;</a></td></tr>
+<tr><td>Goncelin</td><td>D&eacute;c&egrave;s</td><td>1793</td><td>1850</td><td>615</td><td><a href="https://www.geneabank.org/gensocs/cgd.html">CGDauphin&eacute;</a></td></tr>
 </TABLE>
 
 <H3>France - 73</H3>
@@ -83,7 +83,7 @@ def test_parse_html_handles_accents_nbsp_sections_notaries_and_links():
     assert ech["year_start"] == 1650
     assert ech["year_end"] == 1792
     assert ech["act_count"] == 1170
-    assert ech["association"] == "CGD"
+    assert ech["association"] == "CGDauphiné"
     assert ech["association_url"] == "https://www.geneabank.org/gensocs/cgd.html"
 
     notary = rows[2]
@@ -308,6 +308,28 @@ def test_cgd_search_adds_non_blocking_hint_only_when_catalog_cached(tmp_path: Pa
     assert res_covered["ok"] is True
     assert not any("GeneaBank catalog" in w for w in res_covered["warnings"])
 
+    # Burials (`sep`) are listed under `décès` by CGDauphiné in the real catalog
+    res_sep_covered = cgd.search(
+        str(tmp_path), "sep", communes=["GONCELIN"], surname="TEST", year_from=1800, year_to=1820,
+        fetch_text=fake_fetch, now=NIGHT,
+    )
+    assert res_sep_covered["ok"] is True
+    assert not any("GeneaBank catalog" in w for w in res_sep_covered["warnings"])
+
+    res_sep_out = cgd.search(
+        str(tmp_path), "sep", communes=["GONCELIN"], surname="TEST", year_from=1700, year_to=1750,
+        fetch_text=fake_fetch, now=NIGHT,
+    )
+    assert res_sep_out["ok"] is True
+    assert any("GeneaBank catalog" in w and "1793-1850" in w for w in res_sep_out["warnings"])
+
+    # Hint scopes to CGDauphiné (does not match another department/association)
+    res_other_dept = cgd.search(
+        str(tmp_path), "mar", communes=["AJACCIO"], husband="TEST", year_from=1760, year_to=1770,
+        fetch_text=fake_fetch, now=NIGHT,
+    )
+    assert any("GeneaBank catalog" in w and "no marriages coverage" in w for w in res_other_dept["warnings"])
+
 
 def test_cli_fr_geneabank_end_to_end(tmp_path: Path, capsys):
     # Status before refresh
@@ -377,4 +399,13 @@ def test_cli_returns_3_when_robots_refuses(tmp_path: Path, monkeypatch, capsys):
     rc = main(["--root", str(tmp_path), "fr", "geneabank", "refresh"])
     assert rc == 3
     assert "robots.txt" in capsys.readouterr().err
+
+
+def test_relative_root_works_for_status_search_and_lookup(tmp_path: Path, monkeypatch):
+    sample = _write_sample(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    gbk.refresh_catalog(".", file_path=str(sample))
+    assert gbk.catalog_status(".")["exists"] is True
+    assert gbk.search_catalog(".", dept="38", place="goncelin")["total"] == 2
+    assert gbk.has_coverage(".", place="goncelin", dept="38") is True
 

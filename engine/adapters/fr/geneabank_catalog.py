@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import http.client
+import os
 import re
 import sqlite3
 import tempfile
@@ -228,7 +229,11 @@ def parse_catalog_html(content: Union[bytes, str], *, charset: Optional[str] = N
 
 
 def default_db_path(root: Union[str, Path]) -> Path:
-    return Path(folder(root, "work")) / DB_FILENAME
+    return Path(folder(os.path.abspath(root), "work")) / DB_FILENAME
+
+
+def _resolve_db_path(root: Union[str, Path], db_path: Optional[Union[str, Path]]) -> Path:
+    return Path(os.path.abspath(db_path)) if db_path is not None else default_db_path(root)
 
 
 def _validate_db_path(path: Path) -> None:
@@ -279,7 +284,7 @@ def refresh_catalog(
     db_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """Fetch (or read from `--file`) and atomically rebuild the local GeneaBank SQLite catalog."""
-    target_path = Path(db_path) if db_path is not None else default_db_path(root)
+    target_path = _resolve_db_path(root, db_path)
     target_path.parent.mkdir(parents=True, exist_ok=True)
     _validate_db_path(target_path)
 
@@ -367,7 +372,7 @@ def refresh_catalog(
 
 def catalog_status(root: Union[str, Path], *, db_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
     """Report whether the local GeneaBank catalog exists and its metadata."""
-    path = Path(db_path) if db_path is not None else default_db_path(root)
+    path = _resolve_db_path(root, db_path)
     if not path.exists():
         return {
             "exists": False,
@@ -447,6 +452,20 @@ def _build_where(
     return where_sql, params
 
 
+def _query_rows(db: sqlite3.Connection, where_sql: str, params: List[Any], limit: int) -> List[Dict[str, Any]]:
+    return [
+        dict(r)
+        for r in db.execute(
+            f"""SELECT country, dept, place, record_type, year_start, year_end,
+                       act_count, association, association_url
+                FROM entries{where_sql}
+                ORDER BY country_norm, dept_norm, place_norm, record_type_norm, year_start
+                LIMIT ?""",
+            [*params, limit],
+        )
+    ]
+
+
 def search_catalog(
     root: Union[str, Path],
     *,
@@ -464,7 +483,7 @@ def search_catalog(
     """Search the local GeneaBank SQLite catalog."""
     if limit < 1:
         raise ValueError("--limit must be at least 1")
-    path = Path(db_path) if db_path is not None else default_db_path(root)
+    path = _resolve_db_path(root, db_path)
     if not path.exists():
         raise ValueError("GeneaBank catalog not cached; run `fr geneabank refresh` first")
     _validate_db_path(path)
@@ -483,17 +502,7 @@ def search_catalog(
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         total = db.execute(f"SELECT count(*) FROM entries{where_sql}", params).fetchone()[0]
-        rows = [
-            dict(r)
-            for r in db.execute(
-                f"""SELECT country, dept, place, record_type, year_start, year_end,
-                           act_count, association, association_url
-                    FROM entries{where_sql}
-                    ORDER BY country_norm, dept_norm, place_norm, record_type_norm, year_start
-                    LIMIT ?""",
-                [*params, limit],
-            )
-        ]
+        rows = _query_rows(db, where_sql, params, limit)
     return {
         "total": total,
         "truncated": total > limit,
@@ -517,7 +526,7 @@ def lookup_coverage(
     db_path: Optional[Union[str, Path]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Return GeneaBank coverage info if the local catalog is present, or None when not cached."""
-    path = Path(db_path) if db_path is not None else default_db_path(root)
+    path = _resolve_db_path(root, db_path)
     if not path.exists():
         return None
     _validate_db_path(path)
@@ -543,17 +552,7 @@ def lookup_coverage(
                 FROM entries{where_sql}""",
             params,
         ).fetchone()
-        rows = [
-            dict(r)
-            for r in db.execute(
-                f"""SELECT country, dept, place, record_type, year_start, year_end,
-                           act_count, association, association_url
-                    FROM entries{where_sql}
-                    ORDER BY country_norm, dept_norm, place_norm, record_type_norm, year_start
-                    LIMIT ?""",
-                [*params, limit],
-            )
-        ]
+        rows = _query_rows(db, where_sql, params, limit)
         meta_row = db.execute("SELECT value FROM meta WHERE key='fetched_at'").fetchone()
     total = agg["total"]
     return {

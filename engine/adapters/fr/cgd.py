@@ -34,7 +34,8 @@ BRAKE_DELAY = 10.0   # brake.LIMITS for this host
 
 TABLES = {"bap": "bapcgd", "mar": "marcgd", "dec": "deccgd", "sep": "sepcgd"}
 KIND_NAMES = {"bap": "baptisms", "mar": "marriages", "dec": "deaths", "sep": "burials"}
-_CATALOG_TYPES = {"bap": "baptemes", "mar": "mariages", "dec": "deces", "sep": "sepultures"}
+_CATALOG_TYPES = {"bap": "baptemes", "mar": "mariages", "dec": "deces", "sep": "deces"}
+_CATALOG_ASSOCIATION = "CGDauphiné"
 PERSON_FIELDS = {"surname": "qNom", "given": "qPrénoms", "mother": "qNom_mére"}
 COUPLE_FIELDS = {"husband": "qNom_époux", "husband_given": "qPrénoms_époux",
                  "wife": "qNom_épouse", "wife_given": "qPrénoms_épouse"}
@@ -273,12 +274,20 @@ def _append_catalog_hints(
             continue
         try:
             cov = geneabank_catalog.lookup_coverage(
-                root, place=clean, record_type=rec_type, year_from=year_from, year_to=year_to, limit=1,
+                root,
+                place=clean,
+                record_type=rec_type,
+                association=_CATALOG_ASSOCIATION,
+                year_from=year_from,
+                year_to=year_to,
+                limit=1,
             )
             if cov is None:
                 return
             if not cov["has_coverage"]:
-                other = geneabank_catalog.lookup_coverage(root, place=clean, record_type=rec_type, limit=1)
+                other = geneabank_catalog.lookup_coverage(
+                    root, place=clean, record_type=rec_type, association=_CATALOG_ASSOCIATION, limit=1,
+                )
                 if other and other["has_coverage"]:
                     span = f"{other['year_min'] or '?'}-{other['year_max'] or '?'}"
                     warnings.append(
