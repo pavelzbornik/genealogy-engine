@@ -138,3 +138,11 @@ A map entry can list place IDs for the start of a story or pair them with exact 
 Regional diagrams prioritize configured places and then frequent birth and death locations. A dotted line joins the two recorded endpoints of one person's life. Intermediate stops are unknown. National maps use the website's regional boundaries. Czech decade bars group residents by birth decade at the stated reference date. French bars show published births.
 
 Add `--basemap` to embed Esri World Topographic Map backgrounds. On a cache miss the exporter sends the map bounds to Esri. These can reveal a small locality. Names, pins and routes stay local. The exporter caches each JPEG in `.book_thumbs` beside the HTML. A failed download stops the export. Omit the flag for offline diagrams.
+
+## Reader guide and glossary
+
+The guide follows the contents. Its three-generation example uses anonymous positions. Family books trace ancestors using Kekulé, Sosa or Ahnentafel numbers. Surname and branch books trace descendants with d’Aboville numbers. The symbol key reflects the entries in the edition.
+
+The alphabetical glossary comes before the indexes. Page links lead to the relevant register, chapter or reference section. The exporter selects definitions by section and looks for archival terms and occupations in the included stories, register details and source titles.
+
+The book and the website helper `glossaryFor(project)` share Czech, French and English definitions in `engine/ontology/glossary.json`. To add a local term, edit the `site.glossary` object in `project.json` and sync the workspace. Each key is a term and its value is a public plain-text definition. For example, an English project might add `"Wheelwright": "A craftsperson who made and repaired wooden wheels."` Edit or remove that key to change or withdraw the definition. The book matches whole words without regard to case. Include the spelling used in the story. Keep personal details out of definitions.

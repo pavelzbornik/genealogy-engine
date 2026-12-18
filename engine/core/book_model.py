@@ -568,6 +568,7 @@ class BookModel:
     person_anchor_by_slug: Dict[str, str]
     person_index: List[Tuple[str, str, str]]  # (sort_name, display_label, anchor_id)
     place_index: List[Tuple[str, List[str]]]  # (place_name, [anchor_ids])
+    glossary: Dict[str, str] = field(default_factory=dict)
     opening_geo: Geography = field(default_factory=Geography)
     privacy_warnings: List[str] = field(default_factory=list)
     registered_children: Dict[str, List[str]] = field(default_factory=dict)
@@ -2138,7 +2139,20 @@ def build_book_model(
         f"p-{parent}": [f"p-{child}" for child in children if f"p-{child}" in registered]
         for parent, children in children_of.items() if f"p-{parent}" in registered
     }
+    site = cfg.get("site") or {}
+    glossary = site.get("glossary") if isinstance(site, dict) else None
+    public_terms = {}
+    if isinstance(glossary, dict):
+        for label, definition in glossary.items():
+            if not isinstance(definition, str) or not definition.strip() or not label.strip():
+                continue
+            if _private_text(label + " " + definition, living_only_names, living_slugs):
+                privacy_warnings.append("Omitted a glossary entry referencing a living person.")
+                continue
+            public_terms[label.strip()] = definition.strip()
+
     return BookModel(
+        glossary=public_terms,
         scope=scope_norm,
         target=target,
         locale=locale,
