@@ -741,3 +741,21 @@ def test_map_marker_and_parent_branch():
         {"l": {}}, {"b": "l"}, {"p"})
     assert meta["a"]["map_headings"] == {"p": "Town"}
     assert meta["c"]["branch"] == "b"
+
+
+def test_unsynchronized_catalogue_does_not_render_empty_book(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("DELETE FROM _meta WHERE key='project_json'")
+        with pytest.raises(ValueError, match="sync"):
+            build_book_model(con, root)
+
+
+def test_research_numbering_follows_catalogue_even_for_surname_scope(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        con.execute("INSERT INTO research_items (id, status, title, public_title, source_file) "
+                    "VALUES ('a', 'open', 'First', 'First', 'research.json')")
+        con.execute("INSERT INTO research_item_persons VALUES ('a','I32','research.json')")
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+        assert model.research_questions[0].title == "First"

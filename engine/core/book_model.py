@@ -502,7 +502,7 @@ def _load_project_config(con: sqlite3.Connection) -> Dict[str, Any]:
             return json.loads(row[0])
         except ValueError:
             pass
-    return {"locale": "cs", "name": "Family Chronicle", "lineages": []}
+    raise ValueError("Missing or invalid project metadata. Run sync before exporting a book.")
 
 
 _SECOND_PERSON_REWRITES: Dict[str, List[Tuple[str, str]]] = {
@@ -1168,7 +1168,7 @@ def build_book_model(
         book_subtitle = str(active_branch.get("description") or (active_lineage["name"] if active_lineage else t["book_kicker"]))
 
     # Non-living persons in scope
-    non_living_in_scope = [pid for pid in scoped_person_ids if pid in persons and not persons[pid]["is_living"]]
+    non_living_in_scope = sorted(pid for pid in scoped_person_ids if pid in persons and not persons[pid]["is_living"])
 
     # Chronological public source register for scoped persons
     scoped_rec_ids: Set[str] = set()
@@ -1177,7 +1177,7 @@ def build_book_model(
             scoped_rec_ids.add(rid)
     sorted_recs = sorted(
         (records_by_id[rid] for rid in scoped_rec_ids if rid in records_by_id),
-        key=lambda r: (r["year"] or 9999, r["date_iso"] or "", r["title"]),
+        key=lambda r: (r["year"] or 9999, r["date_iso"] or "", r["title"], r["id"]),
     )
     sources: List[SourceEntry] = []
     source_no_by_record: Dict[str, int] = {}
@@ -1977,14 +1977,8 @@ def build_book_model(
                 story.maps = geography(places, [], root_str, {"places": list(selected)}, seen_maps, safe_text)
 
     # Open research questions linked to scoped persons (or all public items in family scope)
-    q_ids: List[str] = []
-    if scope_norm == "family":
-        q_ids = list(research_items_by_id.keys())
-    else:
-        for pid in non_living_in_scope:
-            for qid in research_by_person.get(pid, []):
-                if qid in research_items_by_id and qid not in q_ids:
-                    q_ids.append(qid)
+    linked_questions = {qid for pid in non_living_in_scope for qid in research_by_person.get(pid, [])}
+    q_ids = [qid for qid in research_items_by_id if scope_norm == "family" or qid in linked_questions]
     research_questions = []
     for qid in q_ids:
         item = research_items_by_id[qid]
