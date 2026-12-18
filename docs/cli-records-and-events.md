@@ -1,0 +1,206 @@
+# Records, events, and canonical data CLI
+
+This guide covers editing records, events, participants, relationships, registries, and exceptions, plus cross-record consistency, batch rehearsal, and vital-date projection.
+
+Run commands as `python -I -X utf8 -m engine --root ./my-family-tree <command>` or with the installed `genealogy-engine` entry point.
+
+## Records
+
+Inspect records, apply transcribed source bundles, preview updates, manage media, and verify extraction coverage:
+
+```bash
+# Inspect a record and preview a correction
+python -I -X utf8 -m engine --root ./my-family-tree record show rec_1
+python -I -X utf8 -m engine --root ./my-family-tree record update rec_1 '{"summary":"Baptism on March 2"}' --dry-run
+
+# List and ingest browser-downloaded archive scans
+python -I -X utf8 -m engine --root ./my-family-tree downloads list --json
+python -I -X utf8 -m engine --root ./my-family-tree downloads ingest work/scans --count 3 --prefix scan
+
+# Remove a record applied by mistake (refuses while events cite it unless --cascade), or an empty volume
+python -I -X utf8 -m engine --root ./my-family-tree record remove <record_id> --cascade --dry-run
+python -I -X utf8 -m engine --root ./my-family-tree registry remove volumes <volume_id>
+
+# List ages, occupations, and names in a bundle's or record's text that no participant holds (exit 1 when any)
+python -I -X utf8 -m engine --root ./my-family-tree record coverage work/bundle.json
+
+# Mark a record checked by hand against its scan, then measure the coverage checks on marked records
+python -I -X utf8 -m engine --root ./my-family-tree record verify <record_id>
+python -I -X utf8 -m engine --root ./my-family-tree extraction eval
+```
+
+`record show` prints the stored JSON, including private family text. Keep its output local.
+
+Pass `record update` an inline JSON object or a file such as `work/patch.json`. Remove `--dry-run` to save the listed changes. You can edit `title`, `summary`, `url`, `scan`, `kind`, `date` (a date string), and `transcription`. Use `null` to clear an optional field. The record ID and volume stay fixed. A volume change lists the files and events that would need to move.
+
+A transcription string edits only `orig`. An object such as `{"transcription":{"translation":null,"orig_lang":"fr"}}` removes the translation and sets the language. Omitted fields stay as they were. A changed transcription clears `extraction_verified`. Check the scan again before running `record verify`.
+
+Use `record apply` for a full extraction. It refuses a bundle that omits stored metadata, including review notes, causes of death, and crop details. Copy those fields from `record show` or clear them explicitly. Re-extraction clears verification. Relocating events with an unchanged record keeps it.
+
+### Record media and highlight boxes
+
+`record show rec_1 --media` and `record media rec_1` list the scan and preview in both folder layouts. Removal leaves the record intact and stops if any matching file is a symlink, untracked, or different from its committed copy. Clear highlights separately to remove the boxes, crop status, and crop note. Run again without `--dry-run` to apply a preview.
+
+```bash
+genealogy-engine record boxes rec_1 --clear --reason "Wrong entry" --dry-run
+genealogy-engine record media rec_1 --remove --reason "Wrong page" --dry-run
+```
+
+### Extraction warnings and event relocation
+
+- `record apply` and `audit --section extraction` warn with `age_not_extracted` or `occupation_not_extracted` when a complete act's text gives an age or an occupation that no participant holds. An exception with the record ID and the value the warning names dismisses one.
+- Registers often give the birth and baptism days together (`Februarii 6. / 7.`, `20/21. Julii`, or a record date `6. 2. 1857 (narozen), 7. 2. 1857 (pokřtěn)`). The first day is the birth and the second is the baptism. `backfill` dates a baptism event with the second day, and `audit --section extraction` reports `baptism_dated_birth_day` for an accepted baptism that still carries the first, with the probable baptism date. The check only reads; correct the event with `person correct-event`.
+- An event that cites no record (every `evidence.record_id` is null), such as one migrated from an older biography, can hold a copy of a record's reading in `detail` or `conflict_note`. A corrected reading never reaches it. When `record apply` (alone or in `batch`) changes a record's summary, original text, or translation, it warns about each such event of the record's people whose text has a word the old reading had and the new one lacks, or an uncertain reading `(?)`. `record reading` warns about the same events that have `(?)`. Each warning names the `person correct-event` and `person add-evidence` commands that fix the event. `audit --section extraction` reports `unlinked_event_uncertain_reading` for an event with `(?)` that cites no record when the same person has a record from the same year with `reading_review=reviewed`.
+- `record apply` writes each event to the file of its record's volume, removes its copy from `data/events/unlinked/`, and leaves any copy of the same event ID in another volume's file. `check` fails when one event ID is stored in two files; `check --fix-event-copies` keeps the copy in the file its record's volume picks and removes the others. To move an event there and remove those copies, run `record apply --relocate-events bundle.json`. Submit the stored record unchanged and each event once. Each event must cite that record, keep its kind, and carry the evidence and participants of every stored copy. Its other fields come from the bundle: `replaced_events` lists each overwritten or removed copy whose content differed, with its file, so you can check what was dropped. Edits to records, people, relationships, and exceptions go in a separate bundle.
+
+## Events and participants
+
+```bash
+# Inspect and edit events
+genealogy-engine event show ev_birth_1850 --json
+genealogy-engine event update ev_1 '{"kind":"birth","date":"1870-02-11","place_id":"pl_1","address_id":"addr_1","address_unresolved":null}' --dry-run
+genealogy-engine event update ev_1 '{"occupation":"spinner","status":"disputed","conflict_note":"Check page number","detail":null}'
+genealogy-engine event merge ev_1 ev_2 --reason "Two reports of the same birth" --dry-run
+genealogy-engine event supersede ev_birth_1850 --reason "The register gives a different date" --dry-run
+genealogy-engine event remove ev_duplicate --reason "Entered the baptism twice" --dry-run
+
+# Manage people and participant fields
+genealogy-engine person show <query> --json
+genealogy-engine person fs-id <person_id> <FS-ID>
+genealogy-engine person fs-id <id1>=<FS-ID1> <id2>=<FS-ID2>
+genealogy-engine person fs-id --batch fs_ids.json
+genealogy-engine person set-occupation ev_1 I1 weaver --role mother
+genealogy-engine person set-occupation ev_1 I1 --role mother --clear
+genealogy-engine person remove P42 --reason "Entered an unused person by mistake" --dry-run
+```
+
+- `person show <query> --json` looks up a person by ID, slug, FamilySearch ID, Kekulé number, or name.
+- `event show <id>` prints the full JSON for an accepted, disputed, or superseded event, including its participants and evidence.
+- `event update` accepts a JSON file or an inline object. Omitted fields stay as they are. Use `null` to clear a date, place where optional, address, unresolved address explanation, occupation, detail, or conflict note. A new kind must fit the current roles, and the address must belong to the selected place.
+- `person correct-event`, `person add-evidence`, and `person add-participant` take their JSON argument as a file path or inline, for example `person correct-event I1 ev_1 '{"detail": "..."}'`. `person correct-event` and `person merge-events` still work alongside `event update` and `event merge`.
+
+### Roles, superseding, and removal
+
+Fix a participant attached with the wrong role with `person set-role <event_id> <person_id> <role> [--reason "..."]`. Age, occupation, and `recorded` stay, and `--from-role` picks one participation when the person takes part twice. Remove a person who does not belong to an event with `person remove-participant <event_id> <person_id> --reason "..."`; the person stays, and `--role` picks one participation.
+
+Both commands check the role against the event kind and its cardinality (free the groom's place with `set-role` or `remove-participant` before giving it to someone else), run the reasoner check, and write a `participant_correction` row to the research log with the event's records and the reason. They warn when the event is left without a required role (a marriage with no bride) or the removed person takes part in no other event, and they drop any `accept-conflict` exception of the event's people whose reading groups the change altered, so that conflict is shown again. An event's last participant cannot be removed; use `event supersede` to keep the claim in its history.
+
+Supersede a claim when a better reading replaces it. Remove an event entered by mistake only if nothing refers to it. Its people, source records, and scans stay in place. Use `person remove` only for an unreferenced person. After `person remove-participant`, the correction log still refers to that person and blocks removal. For a confirmed duplicate, use `person merge <keep_id> <drop_id> --dry-run` to preview the merge.
+
+Commit the workspace first. Check the IDs and files in the preview, then omit `--dry-run` to apply the change and log the reason. Removal lists blocking references, including project roots, relationships, participants on superseded events, research entries, and exceptions. Resolve them before retrying. Keep the entry if removing it would mean rewriting history.
+
+### Merging duplicate events
+
+When two records describe one event, such as two newspaper reports of one wedding, fold the second event into the first with `person merge-events <keep_event_id> <drop_event_id> --reason "..." [--dry-run]`.
+
+The kept event gains the other's citations, its participants, and any field it lacks, and a participant on both events keeps the first value of each field. The second event is deleted, and exceptions that named it name the kept event. The command refuses events that differ in kind, date (a qualified date such as `BEF 1900` differs from `AFT 1900`; an empty date takes the other's), place, address, or status, a second holder of a single role (merge the people first), and a participant whose age differs (fix it with `person set-age` first). Other differing values, such as a spelling in `recorded`, keep the first event's value and come back as warnings.
+
+It runs the reasoner check and writes an `event_merge` row to the research log that holds the deleted event as it was. The row is written before any event file changes; if a later write fails, both events are put back, and the row stays in the log with a copy of the deleted event, even when putting it back fails. `--dry-run` runs the reasoner check too.
+
+### Stated ages and age backfill
+
+Set, change, or clear one participant's stated age with `person set-age <event_id> <person_id> "23"` (`--clear` removes it, `--role` picks one participation when the person takes part twice).
+
+Events written before ages were extracted get them from `backfill-ages [--apply] [--kind marriage|death|burial]`, a dry run by default. It reads `transcription.orig` of the one `doc` record an accepted marriage, death, or burial cites, and fills the `principal` of a death or burial when the act states exactly one age, or the `groom` and `bride` of a marriage when it states exactly two, in that order.
+
+Before each age, the last given name of the act's participants must be that person's, with their surname in the text and no kinship word (`fils`, `syn`, `Witwe` ...) between the name and the age, so a parent's or witness's age is never placed on them. On a marriage, a groom named after a son word (`fils`, `syn`, `Sohn`, `filium` ...), a bride named after a daughter word (`fille`, `dcera`, `Tochter`, `filiam` ...), or both named after either, is skipped as `named_as_parent`: the act is then their child's marriage, cited as evidence for theirs, and the ages are the child's and the child's spouse's. A bride whose groom shares his father's name and states his parents after his age is skipped too. A death register's labelled age column (`[Věk] 85`, or `stáří 80 let` right after a `|` column break) needs no name.
+
+It writes the years as digits, never overwrites an age, and skips a record that another such event also cites. The output lists what it filled, each with the phrase it read, and, under `skipped`, the cases an agent should place by hand after reading the act (`ages_ambiguous`, `name_not_before_age`, `named_as_parent`, `infant_age`, `shared_record`, `several_doc_records`, `participants_unclear`). `counts` holds every reason, including `has_age`, `no_age`, `no_transcription`, and `no_doc_record`.
+
+### Unnamed parents
+
+Mark a parent the records never name, such as the father of an illegitimate child who was never legitimized, or both parents of a foundling, with `person unnamed-parent <person_id> father|mother --record <record_id> [--note "..."] [--public]`.
+
+The record is the one that leaves the parent out, normally the baptism. Running the command again replaces the mark, and `--clear` removes it. It refuses while an accepted relationship already gives that parent. The fan chart then hatches the parent's slot and the whole wedge behind it, so the line reads as ended rather than unresearched. It does so only for a child born at least 100 years ago, or when `--public` records the family's consent. When a later record links a parent anyway, the chart shows that parent and `audit --section graph` reports `unnamed_parent_conflict` until the mark is cleared. `record remove` refuses while a mark cites the record, and `--cascade` clears the mark.
+
+## Relationships
+
+Use `relationship add` to link people who already exist. Give a JSON object or a path to a JSON file. For `parent_child`, put the parent first and use `father`, `mother`, `adoptive_father`, or `adoptive_mother`. For `couple`, use `marriage` or `unmarried`. Cite at least one existing record with confidence `doc`, `prob`, `fam`, or `mh`.
+
+```bash
+genealogy-engine relationship add '{"id":"rel_pair","kind":"couple","role":"marriage","from_person_id":"P1","to_person_id":"P2","evidence":[{"record_id":"rec_vows","confidence":"doc"}]}'
+genealogy-engine relationship show rel_pair
+genealogy-engine relationship update rel_pair '{"status":"disputed","notes":null}' --reason "Two couples share these names" --dry-run
+genealogy-engine relationship add-evidence rel_pair '{"record_id":"rec_census","confidence":"prob","note":"Same house"}'
+genealogy-engine relationship add-evidence rel_pair '{"record_id":"rec_census","replace":true,"confidence":"doc"}' --reason "Checked the original" --dry-run
+genealogy-engine relationship remove-evidence rel_pair rec_census --reason "Wrong household" --dry-run
+```
+
+All relationship writes support `--dry-run`. Check the IDs and files before applying a correction. `show` prints the full JSON even for disputed or superseded claims. `update` accepts `kind`, `role`, `status` (`accepted`, `disputed`, or `superseded`), `notes`, and `proof`. Omitted fields stay, including nested proof fields. Use JSON `null` to clear `notes`, `proof`, or a citation note. With `"replace":true`, only the named record's citation changes. Add the right source before removing the last one. Updates, replacements, and removals require a reason in the research log.
+
+Use `relationship retarget <rel_id> --from <person_id> --reason "..."` to change the parent, or `--to` to change the child. For couples these select the first and second partner. The ID, kind, and role stay. Adding `--evidence <record_id> --confidence doc` replaces **all** citations and saves the previous ones in the log. Otherwise the command warns that the old evidence stays. `relationship remove <rel_id> --reason "..."` refuses referenced links and logs the deleted relationship for manual recovery. Both people stay. Graph edits run the reasoner and reopen accepted conflicts when their readings change.
+
+## Registries and exceptions
+
+### Registry edits
+
+```bash
+# Inspect entries and preview registry changes. Omit --dry-run to apply.
+python -I -X utf8 -m engine --root ./my-family-tree registry list places
+python -I -X utf8 -m engine --root ./my-family-tree registry show addresses addr_4
+python -I -X utf8 -m engine --root ./my-family-tree registry upsert addresses addr_4 '{"cadastral":{"section":"A"}}' --unset note --dry-run
+python -I -X utf8 -m engine --root ./my-family-tree registry merge addresses addr_4 addr_dup --reason "Same house" --dry-run
+python -I -X utf8 -m engine --root ./my-family-tree registry remove documents doc_2 --reason "Duplicate" --dry-run
+```
+
+- Use `registry list <kind>` and `registry show <kind> <id>` for volumes, places, addresses, and documents. Register linked entries first, including volumes named in jurisdictions and people named in documents.
+- Preview `registry upsert <kind> <id> patch.json --dry-run`. Objects merge recursively, arrays replace the old array, and JSON `null` stays null. To delete fields, use `registry upsert <kind> <id> '{}' --unset extra.note --unset url`. Both document layouts keep their original shape.
+- Use `registry remove <kind> <id> --reason "Duplicate" --dry-run` to find references. Resolve them before removing the entry. Historical removal logs keep their old volume IDs.
+
+### Exceptions
+
+Use `exception list` and `exception show exc_1` to inspect approvals. Correct the reason or citation with `exception update exc_1 '{"reason":"Checked the original","record_id":"rec_1"}'`. A null `record_id` clears the citation. The rule and entity IDs identify the approved finding and stay fixed. Preview removal with `exception remove exc_1 --reason "Reading corrected" --dry-run`. If the rule check would reopen a soft finding, review it and add `--allow-soft` to accept that outcome. Manage cross-record approvals through `person accept-conflict`.
+
+## Cross-record consistency
+
+Each participant can carry `recorded`: what that record itself writes about the person, as opposed to the canonical name. Keys are `given`, `surname`, `birth_surname`, `origin`, `origin_place_id`, and `house`; brackets keep uncertain letters (`Br[u/a]mwell`). Give it in `record apply` bundles and `person add-participant`, or change it with `person set-recorded <event_id> <person_id> JSON` (`{}` removes it).
+
+The engine compares one person's forms across their records. It folds case, diacritics, bracket readings, the adapters' `name_folding` (spelling patterns and pairs such as old orthography and German spellings, case endings of surnames, given names, and places while at least 3 letters remain, a mobile e, alternatives such as `A recte B`, filler words such as `snad`, and surname particles written joined or apart such as `de la Haye` and `Delahaye`), and given-name equivalents across languages (French, Latin, Czech, and German forms, with old French spellings such as Jehan), and groups forms that match or nearly match.
+
+A word ending in `.`, `:`, or `…` (`Joh.`, `Nepom:`, `Brun[…]`) matches any word it begins, and such a form joins the one group it fits; one that fits several groups counts for none. Given names match in any word order, and a shorter name joins the one longer reading that holds all its words (`Anna` in `Anna Maria`). A profile given name is read without notes in parentheses and without a last word that is one of the person's surnames, and a profile with no given name whose surname is a given name no record gives as a surname is read as having it in the wrong field.
+
+A majority reading with one outlier is normal. Three groups, or two groups of one record each, is listed as an `info` finding:
+
+- `cross_record_name`
+- `cross_record_birth_surname` (a woman's surname that matches her husband's counts as her married name)
+- `cross_record_birth_year` (from the stated age, with months, weeks, days, hours, and minutes as parts of a year and `32 10/12` or `24½` as fractions; 2 years of tolerance, 5 over age 60)
+- `cross_record_origin` (place or house number; origins and house numbers change over a life, so they are listed only when a reading comes back after another had replaced it: A, B, A by year)
+
+`audit --section consistency` lists these findings, direct ancestors first, and `record apply` warns when the new record starts a group of its own. These findings never block a write.
+
+Check the scans and fix a misreading with `person set-recorded`. When the scans do differ (a stepfather's surname, a second marriage), `person accept-conflict <person_id> name|birth_surname|birth_year|origin --reason "..."` writes an exception for the current groups; a later record with a new reading lapses it, and `--remove` drops it. `audit --section consistency --accepted` lists the accepted ones with their reasons.
+
+Records applied before `recorded` existed get it through a backfill: `consistency export OUT.jsonl [--persons kekule|all]` writes each record's transcription with the participants of the events it is the primary source of (an event's lowest cited record ID, the one its forms are compared under), a text model fills `recorded` per participant, and `consistency import IN.jsonl [--dry-run]` writes it back. Import refuses a value whose words are not whole words of the record's original text or translation (house numbers by their digits, `origin_place_id` by the place's name), a participant listed under another record, and a value that differs from an earlier line's, and reports what it wrote and refused.
+
+## Rehearsing batches
+
+See `genealogy-engine batch --help` for operations and keys. Save a manifest like this one as `work/steps.json` in the workspace:
+
+```json
+{"steps": [
+  {"op": "research source set", "id": "hall", "entry": {"name": "Town Hall"}},
+  {"op": "research add", "entry": {"id": "Q1", "title": "Check the register"}},
+  {"op": "research request set", "id": "R1", "entry": {"source_id": "hall", "item_ids": ["Q1"]}},
+  {"op": "case new", "case_id": "C1", "subject": "Two couples named Reed"},
+  {"op": "case candidate", "case_id": "C1", "candidate_id": "east"},
+  {"op": "case task", "case_id": "C1", "candidate_id": "east", "layer": 1, "description": "Check witnesses"}
+]}
+```
+
+`genealogy-engine batch work/steps.json --dry-run` rehearses steps in order on a copy. Each sees earlier writes. Omit `--dry-run` to apply after a successful rehearsal. Changes between passes can cause partial writes; check the report before retrying. Use stable IDs for dependencies. Get generated event IDs from the applied result before using `research fix` in a later manifest. Its `entry` can contain `{"cancel":true}` to preserve the original event and cancel it.
+
+Use CLI command names and workspace-relative paths. Surname steps take one `line` and lists for `names` or `sources`. Imports take a nonempty `lines` list or default to all lineages. Keep both files unchanged across passes. Use objects or JSON paths for `bundle`, `entry`, `changes`, `patch`, `recorded`, and `assignments`. Use a list of dotted paths for registry `unset`. To clear notes, stated age, or occupation, set `text`, `age_text`, or `occupation` to `null`. Use an empty object to clear `recorded`. For `person fs-id`, put all assignments in one map, such as `{"I1":"ABCD-123","I2":null}`. Use `person link-record` and `unlink-record` for legacy links. For event citations, use `person add-evidence` with `"replace":true` in the entry to correct one citation. `relationship add-evidence` accepts the same flag with a reason on the step. Use `person merge` only for duplicates; preview the retained ID and references before applying.
+
+| Run separately | Why |
+| --- | --- |
+| `record media --remove` and `record remove` without `--keep-media` | Rehearsal has no Git index or original scans to verify. Set `"keep_media":true` for batch record removal. Cascade still requires `"cascade":true`. |
+| `invites add` and `invites renew` | Each invocation issues a different one-time key. Keep it out of batch reports. Rename and revoke work in a batch and take effect on the next site build and deploy. |
+| Queries, reports, and nested batches | Read commands have no write to rehearse. Put dependent steps in one manifest so the whole sequence passes before any write. |
+| Setup, Git operations, GEDCOM imports, backfills, and maintenance | These manage whole workspaces, indexes, or generated files, or allow partial results. The copy contains only project settings, canonical data, and the SQLite cache. |
+| Archive and download tools, access tickets, and deployment | They use external files, credentials, or live services that the copy cannot isolate. |
+
+## Vital dates and GEDCOM projection
+
+The SQLite `birth_date`, `death_date`, and corresponding place fields come from birth and death events. When the chosen birth or death event has no place, the place comes from another accepted event of the same kind whose date agrees (same full date, years at most one apart, or no date to compare). When those events name different places, the place stays empty. A derived place sets `birth_place_derived` or `death_place_derived` to 1.
+
+The `birth_year` and `death_year` fields prefer a year recorded for the vital event and can fall back to a baptism or burial year for chronology. Both GEDCOM exports keep baptisms (`CHR`) and burials (`BURI`) as separate events when privacy settings permit. Run `sync` to refresh an existing SQLite database after upgrading the engine.
