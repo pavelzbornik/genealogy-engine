@@ -5,7 +5,7 @@ description: "Use for historical maps, house or street geolocation, census and v
 
 # Places and historical addresses
 
-1. Give each municipality or commune one `place_id` in `data/places.json`. Include ISO-2 `country`, `aliases[]`, optional `admin_code` (RÚIAN or INSEE) and time-bounded `jurisdictions[]` (`parish`, `civil_registry`, `cadastre`, `estate`/`bezirk`/`canton`, with optional `seat_place_id` and `denomination`). Link archive `volume_ids` in each relevant jurisdiction, or bootstrap them with `engine spatial bootstrap` and fill missing coordinates with `engine spatial geocode`.
+1. Give each municipality one `place_id` in `data/places.json` with ISO-2 `country`, `aliases[]`, optional `admin_code` (RÚIAN/INSEE), and time-bounded `jurisdictions[]` (`parish`, `civil_registry`, `cadastre`, `estate`/`bezirk`/`canton`; optional `seat_place_id`, `denomination`, `volume_ids`). Bootstrap with `engine spatial bootstrap` and fill coords with `engine spatial geocode`.
 2. In `data/addresses.json`, use `kind` values `house_number` (čp. 81), `street`, `hamlet` or `lieu_dit`. Register an unnumbered hameau or lieu-dit as `kind: "hamlet"` with GPS coordinates.
 3. In a known place, register every house number, street or hamlet and link the event's `address_id` in `record apply`. Use `address_unresolved` only for unreadable or unidentifiable mentions. The command checks the summary, original and translation. Run `audit --section extraction` for older omissions (`address_not_recorded`, `address_not_linked`).
 4. Set `precision` to `exact`, `approx` or `village`. Leave unverified coordinates null (`lat: null, lon: null`). Keep renumbering in `history[]` (`[{period, label, note}]`).
