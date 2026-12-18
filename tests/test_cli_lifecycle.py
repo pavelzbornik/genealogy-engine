@@ -81,6 +81,7 @@ OTHER = {
     ),
     "Workspace setup, bulk conversion and maintenance use their own file or Git workflows": (
         'sync',
+        'book migrate',
         'surname index-kotik',
         'check',
         'batch',
