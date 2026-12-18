@@ -901,7 +901,7 @@ def build_book_html(
         toc_open.append(f'<li><a href="#sec-fan">{_esc(t["fan_title"])}</a></li>')
     intro, locator, extra_maps = _render_geography(model.opening_geo, t, thumb_dir, theme, basemap)
     surname = _render_surname_spread(model.opening_surname, theme, t) if model.opening_surname else ""
-    compact_river = len(model.river_branches) == 1 and bool(intro or locator)
+    compact_river = 0 < len(model.river_branches) <= 2 and bool(intro or locator)
     if model.opening_geo.title:
         toc_open.append(f'<li><a href="#sec-origin">{_esc(model.opening_geo.title)}</a></li>')
     if model.river_branches:
