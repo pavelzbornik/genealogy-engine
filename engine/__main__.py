@@ -742,6 +742,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_pkg = exp_sub.add_parser("engine-package", help="Extract privacy-verified standalone genealogy-engine repository")
     p_pkg.add_argument("target_dir", help="Destination directory for standalone repository")
     p_pkg.add_argument("--overwrite", action="store_true")
+    p_book = exp_sub.add_parser("book", help="Export a privacy-filtered genealogy book as HTML or WeasyPrint PDF")
+    p_book.add_argument("-o", "--out", required=True, help="Output .pdf or .html file path")
+    p_book.add_argument("--scope", choices=("family", "lineage", "surname", "branch"), default="family")
+    p_book.add_argument("--target", default=None, help="Lineage slug, surname, or branch id/slug (required unless --scope family)")
+    p_book.add_argument("--theme", default="heirloom", help="Design adapter name (heirloom, nocturne, atlas) or path to custom theme JSON")
+    p_book.add_argument("--profile", choices=("print", "mobile"), default="print")
+    p_book.add_argument("--duplex", action="store_true", help="Mirror margins and start chapters on right-hand pages (print profile)")
+    p_book.add_argument("--html-out", default=None, help="Optional explicit path for the generated HTML alongside PDF")
+    p_book.add_argument("--no-sync", action="store_true", help="Read existing engine.sqlite without running sync_db first")
 
     # import gedcom
     p_imp = sub.add_parser("import", help="Import external tree data into a canonical workspace")
@@ -1994,6 +2003,30 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(f"Wrote GEDCOM to {args.out} ({len(ged_text)} bytes)")
         else:
             print(ged_text, end="")
+        return 0
+
+    if args.cmd == "export" and args.exp_cmd == "book":
+        from .core.export_book import export_book
+        if args.scope != "family" and not args.target:
+            parser.error(f"--target is required for --scope {args.scope}")
+        if not args.no_sync:
+            sync_db(root, db_path=db_path)
+        con = connect_db(db_path, read_only=True)
+        try:
+            res = export_book(
+                con,
+                root,
+                out_path=args.out,
+                scope=args.scope,
+                target=args.target,
+                theme=args.theme,
+                profile=args.profile,
+                duplex=args.duplex,
+                html_out=args.html_out,
+            )
+        finally:
+            con.close()
+        print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "coverage":

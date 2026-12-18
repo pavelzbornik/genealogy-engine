@@ -1,0 +1,319 @@
+"""Tests for the reusable genealogy book HTML/PDF export and Design Adapters.
+
+All people, places, stories, and records in this suite are synthetic.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from engine.core.db import _init_schema, connect_db
+from engine.core.export_book import build_book_html, export_book
+from engine.core.book_model import build_book_model
+from engine.core.book_themes import get_theme, list_themes
+
+
+def _seed_book_workspace(tmp_path: Path, locale: str = "cs"):
+    """Build a synthetic multi-generation workspace with stories, branches, surnames,
+    archival crops, research items, and living + deceased persons."""
+    root = tmp_path / "ws"
+    root.mkdir()
+    (root / "work").mkdir()
+    crops = root / "crops"
+    crops.mkdir()
+    # Minimal valid 1x1 JPEG-like placeholder bytes (tests inspect HTML references, not magick)
+    (crops / "rec_1750_bapt.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+    (crops / "rec_1780_marr.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+
+    db_path = root / "work" / "engine.sqlite"
+    con = connect_db(str(db_path))
+    _init_schema(con)
+
+    project_cfg = {
+        "schema_version": 1,
+        "id": "kovar-example",
+        "locale": locale,
+        "name": "Rod Kovářů z Horní Vsi",
+        "root_person_id": "I1",
+        "adapters": ["cz"],
+        "living_policy": {"show_on_web": False, "presumed_dead_after_years": 100},
+        "lineages": [
+            {"slug": "kovar", "name": "Kovářové", "color": "#C86D51", "side": "paternal", "root_kekule": 8},
+            {"slug": "novak", "name": "Novákovi", "color": "#6D9DC5", "side": "maternal", "root_kekule": 9},
+        ],
+    }
+    con.execute("INSERT OR REPLACE INTO _meta (key, value) VALUES ('project_json', ?)", (json.dumps(project_cfg),))
+
+    # Places
+    con.executemany(
+        "INSERT INTO places (id, name, source_file) VALUES (?, ?, 'places.json')",
+        [
+            ("PL1", "Horní Ves"),
+            ("PL2", "Dolní Lhota"),
+            ("PL3", "Stará Lhota"),
+        ],
+    )
+    con.execute(
+        "INSERT INTO addresses (id, place_id, house_number, source_file) VALUES ('A1', 'PL1', '14', 'places.json')"
+    )
+
+    # Persons: I1 (living proband), I2/I3 (living parents), I4..I7 (G3 deceased), I8..I11 (G4), I16 (G5), I100/I101 (branch descendants)
+    persons_rows = [
+        ("I1", "living-proband", "Karel", "Kovář", None, "Karel Kovář", "M", 1, 1, 1, "fam", 1995, None, None, None),
+        ("I2", "living-father", "Petr", "Kovář", None, "Petr Kovář", "M", 1, 1, 2, "fam", 1968, None, None, None),
+        ("I3", "living-mother", "Eva", "Nováková", "Nováková", "Eva Nováková", "F", 1, 1, 3, "fam", 1970, None, None, None),
+        ("I4", "jan-kovar-1935", "Jan", "Kovář", None, "Jan Kovář", "M", 1, 0, 4, "doc", 1935, 2005, "PL1", "PL1"),
+        ("I5", "marie-dvorakova-1938", "Marie", "Dvořáková", "Dvořáková", "Marie Dvořáková", "F", 1, 0, 5, "doc", 1938, 2010, "PL2", "PL1"),
+        ("I6", "tomas-novak-1934", "Tomáš", "Novák", None, "Tomáš Novák", "M", 1, 0, 6, "doc", 1934, 2001, "PL3", "PL3"),
+        ("I7", "anna-svobodova-1936", "Anna", "Svobodová", "Svobodová", "Anna Svobodová", "F", 1, 0, 7, "doc", 1936, 2008, "PL3", "PL3"),
+        ("I8", "vaclav-kovar-1900", "Václav", "Kovář", None, "Václav Kovář", "M", 1, 0, 8, "doc", 1900, 1972, "PL1", "PL1"),
+        ("I9", "bozena-horakova-1902", "Božena", "Horáková", "Horáková", "Božena Horáková", "F", 1, 0, 9, "doc", 1902, 1978, "PL2", "PL1"),
+        ("I16", "matej-kovar-1865", "Matěj", "Kovář", None, "Matěj Kovář", "M", 1, 0, 16, "doc", 1865, 1931, "PL1", "PL1"),
+        ("I32", "josef-kovar-1830", "Josef", "Kovář", None, "Josef Kovář", "M", 1, 0, 32, "prob", 1830, 1898, "PL1", "PL2"),
+        # Side branch descendants of Matěj (I16)
+        ("I100", "frantisek-kovar-1896", "František", "Kovář", None, "František Kovář", "M", 0, 0, None, "doc", 1896, 1962, "PL2", "PL2"),
+        ("I101", "eliska-kovarova-1925", "Eliška", "Kovářová", "Kovářová", "Eliška Kovářová", "F", 0, 0, None, "doc", 1925, 1999, "PL2", "PL2"),
+        ("I102", "living-cousin", "Lukáš", "Kovář", None, "Lukáš Kovář", "M", 0, 1, None, "fam", 2002, None, None, None),
+        # Unlinked surname bearer
+        ("I200", "jakub-kovar-1790", "Jakub", "Kovář", None, "Jakub Kovář", "M", 0, 0, None, "doc", 1790, 1848, "PL3", "PL3"),
+    ]
+    for (
+        pid, slug, gn, sn, msn, fn, sex, is_dir, is_liv, k, st, by, dy, bpl, dpl
+    ) in persons_rows:
+        con.execute(
+            "INSERT INTO persons (id, slug, given_name, surname, maiden_surname, full_name, sex, source_file) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 'persons.json')",
+            (pid, slug, gn, sn, msn, fn, sex),
+        )
+        con.execute(
+            "INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, primary_kekule, "
+            "all_kekules_json, is_living, derived_status, birth_year, death_year, birth_place_id, death_place_id) "
+            "VALUES (?, 1, ?, ?, '[]', ?, ?, ?, ?, ?, ?)",
+            (pid, is_dir, k, is_liv, st, by, dy, bpl, dpl),
+        )
+
+    # Relationships
+    rels = [
+        ("R1", "parent_child", "father", "I2", "I1"),
+        ("R2", "parent_child", "mother", "I3", "I1"),
+        ("R3", "parent_child", "father", "I4", "I2"),
+        ("R4", "parent_child", "mother", "I5", "I2"),
+        ("R5", "parent_child", "father", "I6", "I3"),
+        ("R6", "parent_child", "mother", "I7", "I3"),
+        ("R7", "parent_child", "father", "I8", "I4"),
+        ("R8", "parent_child", "mother", "I9", "I4"),
+        ("R9", "parent_child", "father", "I16", "I8"),
+        ("R10", "parent_child", "father", "I32", "I16"),
+        ("R11", "parent_child", "father", "I16", "I100"),
+        ("R12", "parent_child", "father", "I100", "I101"),
+        ("R13", "parent_child", "mother", "I101", "I102"),
+        ("R14", "spouse", "spouse", "I8", "I9"),
+    ]
+    for rid, kind, role, frm, to in rels:
+        con.execute(
+            "INSERT INTO relationships (id, kind, role, from_person_id, to_person_id, status, source_file) "
+            "VALUES (?, ?, ?, ?, ?, 'accepted', 'rels.json')",
+            (rid, kind, role, frm, to),
+        )
+
+    # Branches
+    con.execute(
+        "INSERT INTO branches (id, line_slug, slug, name, founder_ids_json, relation_type, description, source_file) "
+        "VALUES ('kovar-dolni-lhota', 'kovar', 'dolni-lhota', 'Větev Dolní Lhota', '[\"I100\"]', 'collateral', "
+        "'Potomci Františka Kováře v Dolní Lhotě.', 'branches.json')"
+    )
+
+    # Surname stats
+    sn_data = {
+        "origin": {
+            "meaning": "Řemeslník zpracovávající železo (kovář)",
+            "category": "Povolání",
+            "text": "Jedno z nejstarších řemeslných příjmení v českých zemích.",
+            "sources": ["Kotík 1897"],
+        },
+        "stats": {
+            "provider": "cz-mvcr",
+            "total": 1284,
+            "by_name": {"KOVÁŘ": 640, "KOVÁŘOVÁ": 644},
+            "regions": {"3107": 48, "3112": 22},
+            "decades": {"1950": 110, "1960": 135, "1970": 160, "1980": 120},
+        },
+    }
+    con.execute(
+        "INSERT INTO surnames (line_slug, data_json, source_file) VALUES ('kovar', ?, 'surnames.json')",
+        (json.dumps(sn_data),),
+    )
+
+    # Volumes & Records (one public with crop, one private that must never appear)
+    con.execute(
+        "INSERT INTO volumes (id, title, archive, source_file) VALUES ('V1', 'Matrika Horní Ves N I', 'SOA Test', 'vol.json')"
+    )
+    con.execute(
+        "INSERT INTO records (id, title, url, volume_id, year, date_iso, kind, summary, private, source_file) "
+        "VALUES ('rec_1750_bapt', 'Křest Josefa Kováře', 'https://archive.example.org/scan/1', 'V1', 1830, '1830-05-12', "
+        "'baptism', 'Zápis o křtu Josefa Kováře v Horní Vsi čp. 14.', 0, 'rec.json')"
+    )
+    con.execute(
+        "INSERT INTO records (id, title, url, volume_id, year, date_iso, kind, summary, private, source_file) "
+        "VALUES ('rec_1780_marr', 'Sňatek Václava Kováře', 'https://archive.example.org/scan/2', 'V1', 1924, '1924-10-08', "
+        "'marriage', 'Sňatek Václava Kováře a Boženy Horákové.', 0, 'rec.json')"
+    )
+    con.execute(
+        "INSERT INTO records (id, title, url, volume_id, year, date_iso, kind, summary, private, source_file) "
+        "VALUES ('rec_private_living', 'Soukromý zápis Karla Kováře', 'https://archive.example.org/private/99', 'V1', 1995, '1995-01-01', "
+        "'birth', 'Tajný soukromý údaj.', 1, 'rec.json')"
+    )
+    con.executemany(
+        "INSERT INTO person_records (person_id, record_id, via, role) VALUES (?, ?, 'event', ?)",
+        [
+            ("I32", "rec_1750_bapt", "child"),
+            ("I8", "rec_1780_marr", "groom"),
+            ("I1", "rec_private_living", "child"),
+        ],
+    )
+
+    # Stories (with book_skip_sections and internal /zdroj/ and /osoba/ links)
+    story_main = (
+        "---\n"
+        "title: Příběh rodu Kovářů\n"
+        "lead: Od Horní Vsi po Dolní Lhotu.\n"
+        "book_skip_sections: Dnes\n"
+        "---\n\n"
+        "## Kořeny v Horní Vsi\n\n"
+        "V [matrice z roku 1830](/zdroj/rec_1750_bapt) je zapsán [Josef Kovář](/osoba/josef-kovar-1830/).\n\n"
+        "## Dnes\n\n"
+        "Karel Kovář dnes bydlí v Praze.\n"
+    )
+    story_branch = (
+        "---\n"
+        "title: Kovářovi v Dolní Lhotě\n"
+        "lead: Boční větev po Františkovi.\n"
+        "---\n\n"
+        "František Kovář se usadil v Dolní Lhotě a založil početnou rodinu.\n"
+    )
+    con.executemany(
+        "INSERT INTO stories (path, title, body, source_file) VALUES (?, ?, ?, ?)",
+        [
+            ("data/pribeh.md", "Příběh rodu Kovářů", story_main, "data/pribeh.md"),
+            ("data/pribehy/kovar/dolni-lhota.md", "Kovářovi v Dolní Lhotě", story_branch, "data/pribehy/kovar/dolni-lhota.md"),
+        ],
+    )
+
+    # Open research item (with public_title and public_remaining)
+    con.execute(
+        "INSERT INTO research_items (id, status, title, public_title, next_step, extra_json, source_file) "
+        "VALUES ('q-kovar-1800', 'otevreno', 'Interní poznámka pro Karla', 'Původ Josefa Kováře před rokem 1830', "
+        "'Private next step', ?, 'research.json')",
+        (json.dumps({"public_remaining": "Ověřit starší farní matriky Horní Vsi."}),),
+    )
+    con.execute(
+        "INSERT INTO research_item_persons (item_id, person_id, source_file) VALUES ('q-kovar-1800', 'I32', 'research.json')"
+    )
+
+    con.commit()
+    con.close()
+    return root, db_path
+
+
+def test_theme_adapters_registry():
+    names = list_themes()
+    assert "heirloom" in names
+    assert "nocturne" in names
+    assert "atlas" in names
+    t = get_theme("heirloom")
+    assert t.name == "heirloom"
+    assert t.css_vars["--paper"].startswith("#")
+
+
+def test_family_scope_book_model_and_privacy(tmp_path):
+    root, db_path = _seed_book_workspace(tmp_path)
+    con = sqlite3.connect(str(db_path))
+    try:
+        model = build_book_model(con, root, scope="family")
+        assert model.scope == "family"
+        assert model.title
+        assert len(model.pedigree_plates) >= 1
+        # 4-generation plates have max 4 columns (depths 0..3 -> 1, 2, 4, 8 slots)
+        assert len(model.pedigree_plates[0].columns) == 4
+        assert len(model.pedigree_plates[0].columns[3]) == 8
+
+        html = build_book_html(model, theme_name="heirloom", profile="print")
+        # Privacy: living persons' names & private record must NEVER leak
+        assert "Karel Kovář" not in html
+        assert "Petr Kovář" not in html
+        assert "Eva Nováková" not in html
+        assert "Lukáš Kovář" not in html
+        assert "Soukromý zápis" not in html
+        assert "Tajný soukromý údaj" not in html
+        assert "Interní poznámka pro Karla" not in html
+        # Skipped section 'Dnes' omitted
+        assert "bydlí v Praze" not in html
+        # Real deceased ancestors, public research title, and external archive link present
+        assert "Josef Kovář" in html
+        assert "Původ Josefa Kováře před rokem 1830" in html
+        assert "https://archive.example.org/scan/1" in html
+        # WeasyPrint safety: zero SVG <text> elements
+        assert "<text" not in html
+        # CSS Paged Media navigation present
+        assert "target-counter" in html
+        assert "bookmark-level" in html
+    finally:
+        con.close()
+
+
+def test_lineage_and_surname_scopes_include_rozrod_and_choropleth(tmp_path):
+    root, db_path = _seed_book_workspace(tmp_path)
+    con = sqlite3.connect(str(db_path))
+    try:
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+        html = build_book_html(model, theme_name="nocturne", profile="print", duplex=True)
+        assert "Kovářové" in html
+        assert "1.1" in html  # d'Aboville numbering present
+        assert "Jakub Kovář" in html  # unlinked surname bearer included
+        assert "Větev Dolní Lhota" in html
+        assert "@page :left" in html  # duplex mirrored margins
+        assert "<svg" in html and "<text" not in html
+
+        # Arbitrary surname scope without explicit lineage slug also works
+        model_sn = build_book_model(con, root, scope="surname", target="Novák")
+        html_sn = build_book_html(model_sn, theme_name="atlas", profile="mobile")
+        assert "Tomáš Novák" in html_sn
+        assert "108mm 192mm" in html_sn  # mobile narrow page size
+    finally:
+        con.close()
+
+
+def test_branch_scope_and_locales(tmp_path):
+    root, db_path = _seed_book_workspace(tmp_path, locale="fr")
+    con = sqlite3.connect(str(db_path))
+    try:
+        model = build_book_model(con, root, scope="branch", target="kovar-dolni-lhota")
+        html = build_book_html(model, theme_name="heirloom", profile="print")
+        assert "František Kovář" in html
+        assert "Eliška Kovářová" in html
+        assert "Lukáš Kovář" not in html  # living descendant redacted
+        assert "Table des matières" in html or "Sommaire" in html
+    finally:
+        con.close()
+
+
+def test_export_book_writes_html(tmp_path):
+    root, db_path = _seed_book_workspace(tmp_path)
+    out_html = tmp_path / "book.html"
+    con = sqlite3.connect(str(db_path))
+    try:
+        res = export_book(con, root, out_path=str(out_html), scope="family", theme="heirloom", profile="print")
+        assert out_html.is_file()
+        assert res["html_path"] == str(out_html)
+        assert res["pdf_path"] is None
+    finally:
+        con.close()

@@ -1,0 +1,1048 @@
+"""Fine-press editorial genealogy book HTML and WeasyPrint PDF exporter.
+
+Consumes a canonical BookModel (engine.core.book_model) and a pluggable
+ThemeAdapter (engine.core.book_themes) to render a print- or mobile-optimized
+HTML/CSS Paged Media book with zero SVG <text> elements.
+"""
+from __future__ import annotations
+
+import hashlib
+import html as html_mod
+import json
+import math
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from .book_model import (
+    ArchivalPlate,
+    BioEntry,
+    BookChapter,
+    BookModel,
+    PedigreePlate,
+    SurnameProfile,
+    build_book_model,
+    strings_for,
+)
+from .book_themes import ThemeAdapter, get_theme
+
+
+def _esc(s: Any) -> str:
+    return html_mod.escape(str(s or ""))
+
+
+def _file_uri(path: str) -> str:
+    abs_p = os.path.abspath(path).replace("\\", "/")
+    if not abs_p.startswith("/"):
+        abs_p = "/" + abs_p
+    return f"file://{abs_p}"
+
+
+def _prepare_image_uri(src_path: Optional[str], thumb_dir: Optional[str], max_dim: str = "1100x760>", quality: int = 78) -> str:
+    if not src_path or not os.path.isfile(src_path):
+        return ""
+    if not thumb_dir or not shutil.which("magick"):
+        return _file_uri(src_path)
+    os.makedirs(thumb_dir, exist_ok=True)
+    digest = hashlib.sha1(f"{src_path}:{max_dim}:{quality}".encode("utf-8")).hexdigest()[:12]
+    dst = os.path.join(thumb_dir, f"{digest}.jpg")
+    if not os.path.isfile(dst):
+        res = subprocess.run(
+            ["magick", src_path, "-strip", "-resize", max_dim, "-quality", str(quality), dst],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if res.returncode != 0 or not os.path.isfile(dst):
+            return _file_uri(src_path)
+    return _file_uri(dst)
+
+
+def _render_md_inline(text: str, model: BookModel) -> str:
+    """Convert inline markdown (**bold**, *italic*, [label](url)) with internal link rewriting."""
+    tokens: List[str] = []
+
+    def repl_link(m: re.Match) -> str:
+        label = m.group(1)
+        url = m.group(2).strip()
+        idx = len(tokens)
+        if url.startswith("/zdroj/") or url.startswith("/record/"):
+            rec_id = url.split("/", 2)[-1].strip("/")
+            sno = model.source_no_by_record.get(rec_id)
+            if sno:
+                src = model.sources[sno - 1]
+                if src.url:
+                    tokens.append(
+                        f'{_esc(label)}<a class="sup-ref" href="{_esc(src.url)}" target="_blank"><sup>{sno}</sup></a>'
+                    )
+                else:
+                    tokens.append(f'{_esc(label)}<a class="sup-ref" href="#src-{sno}"><sup>{sno}</sup></a>')
+            else:
+                tokens.append(_esc(label))
+        elif url.startswith("/osoba/") or url.startswith("/pribuzny/") or url.startswith("/person/") or url.startswith("/relative/"):
+            slug = url.rstrip("/").split("/")[-1]
+            anchor = model.person_anchor_by_slug.get(slug)
+            if anchor:
+                tokens.append(f'<a class="in-ref" href="#{_esc(anchor)}">{_esc(label)}</a>')
+            else:
+                tokens.append(_esc(label))
+        elif url.startswith("http://") or url.startswith("https://"):
+            tokens.append(f'<a class="ext-ref" href="{_esc(url)}" target="_blank">{_esc(label)}</a>')
+        else:
+            tokens.append(_esc(label))
+        return f"\x00TOK{idx}\x00"
+
+    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", repl_link, text)
+    text = _esc(text)
+    text = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", text)
+    text = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", text)
+    for idx, val in enumerate(tokens):
+        text = text.replace(f"\x00TOK{idx}\x00", val)
+    return text
+
+
+def _render_choropleth_svg(sp: SurnameProfile, theme: ThemeAdapter) -> str:
+    """Render a <path>-only choropleth SVG (zero SVG <text>)."""
+    if not sp.geo_file or not os.path.isfile(sp.geo_file):
+        return ""
+    with open(sp.geo_file, "r", encoding="utf-8") as f:
+        geo = json.load(f)
+    vb = geo.get("viewBox", "0 0 480 275")
+    ramp = theme.map_ramp if len(theme.map_ramp) == 5 else ["#9E3B2B", "#997654", "#C2AA8D", "#DDD3C4", "#EFECE5"]
+    # Thresholds per provider
+    thresholds = [150, 100, 50, 30] if sp.provider == "fr-insee" else [25, 10, 5, 1]
+    top_code = max(sp.regions.items(), key=lambda kv: kv[1])[0] if sp.regions else ""
+
+    paths: List[str] = []
+    hi_paths: List[str] = []
+    for code, info in (geo.get("regions") or {}).items():
+        d = info.get("d") or info.get("path") or ""
+        if not d:
+            continue
+        cnt = int(sp.regions.get(str(code), 0))
+        if cnt >= thresholds[0]:
+            fill = ramp[0]
+        elif cnt >= thresholds[1]:
+            fill = ramp[1]
+        elif cnt >= thresholds[2]:
+            fill = ramp[2]
+        elif cnt >= thresholds[3]:
+            fill = ramp[3]
+        else:
+            fill = ramp[4]
+        if str(code) == top_code and cnt > 0:
+            hi_paths.append(
+                f'<path d="{d}" fill="{fill}" stroke="{theme.map_highlight_stroke}" stroke-width="1.5"/>'
+            )
+        else:
+            paths.append(f'<path d="{d}" fill="{fill}" stroke="{theme.map_stroke}" stroke-width="0.55"/>')
+
+    return (
+        f'<svg viewBox="{vb}" width="100%" xmlns="http://www.w3.org/2000/svg" class="atlas-svg">'
+        + "".join(paths)
+        + "".join(hi_paths)
+        + "</svg>"
+    )
+
+
+def _render_fan_svg(model: BookModel, theme: ThemeAdapter) -> str:
+    """Render a <path>-only semicircular Two-Tier Fan (G1-G6 wedges + G7-Gmax rays)."""
+    if not model.fan_wedges:
+        return ""
+    cx, cy = 220.0, 198.0
+    radii = [(0, 26), (28, 49), (51, 72), (74, 95), (97, 118), (120, 141)]
+    paper = theme.css_vars.get("--paper", "#FBF9F5")
+    ink = theme.css_vars.get("--ink", "#1C1917")
+    paths: List[str] = []
+
+    def arc_wedge(r_in: float, r_out: float, a0_deg: float, a1_deg: float, fill: str, opacity: float = 1.0, sw: float = 0.7) -> str:
+        a0 = math.radians(a0_deg)
+        a1 = math.radians(a1_deg)
+        x0_out = cx + r_out * math.cos(a0)
+        y0_out = cy - r_out * math.sin(a0)
+        x1_out = cx + r_out * math.cos(a1)
+        y1_out = cy - r_out * math.sin(a1)
+        if r_in == 0:
+            d = f"M {cx:.1f} {cy:.1f} L {x0_out:.1f} {y0_out:.1f} A {r_out:.1f} {r_out:.1f} 0 0 0 {x1_out:.1f} {y1_out:.1f} Z"
+        else:
+            x1_in = cx + r_in * math.cos(a1)
+            y1_in = cy - r_in * math.sin(a1)
+            x0_in = cx + r_in * math.cos(a0)
+            y0_in = cy - r_in * math.sin(a0)
+            d = (
+                f"M {x0_out:.1f} {y0_out:.1f} "
+                f"A {r_out:.1f} {r_out:.1f} 0 0 0 {x1_out:.1f} {y1_out:.1f} "
+                f"L {x1_in:.1f} {y1_in:.1f} "
+                f"A {r_in:.1f} {r_in:.1f} 0 0 1 {x0_in:.1f} {y0_in:.1f} Z"
+            )
+        return f'<path d="{d}" fill="{fill}" fill-opacity="{opacity:.2f}" stroke="{paper}" stroke-width="{sw}"/>'
+
+    # Proband center
+    paths.append(arc_wedge(0, 26, 0, 180, ink, 0.9))
+
+    for w in model.fan_wedges:
+        g_idx = w.gen - 1
+        if g_idx < 1 or g_idx >= len(radii):
+            continue
+        r_in, r_out = radii[g_idx]
+        n = 2 ** g_idx
+        step = 180.0 / n
+        a0 = 180.0 - (w.index + 1) * step
+        a1 = 180.0 - w.index * step
+        op = (0.92 - (g_idx - 1) * 0.08) if w.occupied else 1.0
+        paths.append(arc_wedge(r_in, r_out, a0, a1, w.color, op))
+
+    max_extra = max((r.max_gen - 6 for r in model.fan_rays), default=1)
+    step_r = min(7.2, 50.0 / max(1, max_extra))
+    for ray in model.fan_rays:
+        extra = ray.max_gen - 6
+        r_start = 144.0
+        r_end = r_start + extra * step_r
+        mid_deg = 180.0 - (ray.index + 0.5) * (180.0 / 32.0)
+        paths.append(arc_wedge(r_start, r_end, mid_deg - 1.8, mid_deg + 1.8, ray.color, 0.9, sw=0.4))
+
+    for ref_extra in (4, max_extra):
+        if ref_extra > 0:
+            rr = 144.0 + ref_extra * step_r
+            paths.append(
+                f'<path d="M {cx - rr:.1f} {cy:.1f} A {rr:.1f} {rr:.1f} 0 0 1 {cx + rr:.1f} {cy:.1f}" '
+                f'fill="none" stroke="#BEB5A7" stroke-width="0.6" stroke-dasharray="2 3"/>'
+            )
+
+    return (
+        '<svg viewBox="0 0 440 206" width="100%" xmlns="http://www.w3.org/2000/svg" class="fan-svg">'
+        + "".join(paths)
+        + "</svg>"
+    )
+
+
+def _render_4gen_plate(plate: PedigreePlate) -> str:
+    cols_html: List[str] = []
+    for depth, col in enumerate(plate.columns):
+        cells: List[str] = []
+        for slot in col:
+            if slot.is_empty:
+                cells.append(f'<div class="p4-cell d{depth} empty"><span class="p4-k">K {slot.kekule}</span> —</div>')
+                continue
+            link_html = (
+                f'<a class="p4-link" href="{_esc(slot.link_href)}">{_esc(slot.link_label)}</a>'
+                if slot.link_label and slot.link_href
+                else ""
+            )
+            meta = slot.years + (f" · {slot.place}" if slot.place else "")
+            cells.append(
+                f'<div class="p4-cell d{depth}" style="border-left-color:{_esc(slot.color)}">'
+                f'<div class="p4-top"><span class="p4-k">K {slot.kekule}</span>{link_html}</div>'
+                f'<strong class="p4-nm">{_esc(slot.name)}</strong>'
+                f'<div class="p4-meta">{_esc(meta)}</div>'
+                f"</div>"
+            )
+        cols_html.append('<div class="p4-col">' + "".join(cells) + "</div>")
+
+    bread = f'<div class="plate-bread">{_esc(plate.breadcrumb)}</div>' if plate.breadcrumb else ""
+    return (
+        f'<section class="ped-plate" id="{_esc(plate.plate_id)}">'
+        f"{bread}"
+        f'<h3 class="plate-title">{_esc(plate.title)} <span class="plate-sub">{_esc(plate.subtitle)}</span></h3>'
+        f'<div class="p4-grid">{"".join(cols_html)}</div>'
+        f"</section>"
+    )
+
+
+def _render_surname_spread(sp: SurnameProfile, theme: ThemeAdapter, t: Dict[str, str]) -> str:
+    svg = _render_choropleth_svg(sp, theme)
+    variants = f' <span class="sn-var">({", ".join(_esc(v) for v in sp.variants[:5])})</span>' if sp.variants else ""
+    top_str = " · ".join(f"<strong>{_esc(nm)}</strong> ({cnt})" for nm, cnt in sp.top_regions[:4])
+    river_html = ""
+    if sp.migration_stops:
+        stops = "".join(
+            f'<div class="r-stop"><strong>{_esc(pl)}</strong><span>{_esc(ys)}</span></div>'
+            for pl, ys in sp.migration_stops
+        )
+        river_html = (
+            f'<div class="kicker" style="margin-top:14px">{_esc(t["migration_kicker"])}</div>'
+            f'<div class="river">{stops}</div>'
+        )
+    origin_src = f'<div class="sn-src">{_esc(", ".join(sp.origin_sources))}</div>' if sp.origin_sources else ""
+    return (
+        '<section class="surname-block">'
+        f'<div class="kicker">{_esc(t["surname_kicker"])}</div>'
+        f'<h3 class="sn-head">{_esc(sp.display_name)}{variants}</h3>'
+        + (f'<div class="sn-meaning">{_esc(sp.meaning)}</div>' if sp.meaning else "")
+        + (f'<p class="prose-p">{_esc(sp.origin_text)}</p>' if sp.origin_text else "")
+        + origin_src
+        + (
+            f'<div class="atlas-wrap">'
+            f'<div class="kicker">{_esc(t["map_kicker"])} · {sp.total:,} {_esc(t["carriers"])}</div>'
+            f"{svg}"
+            + (f'<div class="atlas-top">{top_str}</div>' if top_str else "")
+            + "</div>"
+            if svg
+            else ""
+        )
+        + river_html
+        + "</section>"
+    )
+
+
+def _render_plates_gallery(
+    plates: Sequence[ArchivalPlate],
+    t: Dict[str, str],
+    thumb_dir: Optional[str],
+    profile: str,
+) -> str:
+    if not plates:
+        return ""
+    max_dim = "1200x820>" if profile == "print" else "760x540>"
+    qual = 82 if profile == "print" else 72
+    cards: List[str] = []
+    for idx, pl in enumerate(plates):
+        uri = _prepare_image_uri(pl.crop_path, thumb_dir, max_dim=max_dim, quality=qual)
+        if not uri:
+            continue
+        cls = "art-plate hero" if idx == 0 else "art-plate"
+        link_html = (
+            f' · <a class="ext-ref" href="{_esc(pl.url)}" target="_blank">{_esc(pl.portal)} — {_esc(t["open_original"])} ↗</a>'
+            if pl.url
+            else ""
+        )
+        src_ref = f" · R {pl.source_no}" if pl.source_no else ""
+        cards.append(
+            f'<figure class="plate-fig{" plate-hero" if idx == 0 else ""}">'
+            f'<img class="{cls}" src="{_esc(uri)}" alt="{_esc(pl.title)}"/>'
+            f'<figcaption class="plate-cap">'
+            f'<div class="plate-tag">{_esc(t["plate_label"])} {pl.plate_no} · {_esc(pl.title)}</div>'
+            + (f'<div class="plate-sum">{_esc(pl.summary[:180])}</div>' if pl.summary else "")
+            + f'<div class="plate-meta">{_esc(pl.date_str)}{(" · " + _esc(pl.volume)) if pl.volume else ""}{src_ref}{link_html}</div>'
+            f"</figcaption></figure>"
+        )
+    if not cards:
+        return ""
+    return (
+        f'<section class="plates-section">'
+        f'<div class="kicker">{_esc(t["plates_heading"])}</div>'
+        f'<div class="plates-grid">{"".join(cards)}</div>'
+        f"</section>"
+    )
+
+
+def _render_bio_entry(entry: BioEntry, t: Dict[str, str]) -> str:
+    st_cls = "st-doc" if entry.status == "doc" else ("st-prob" if entry.status == "prob" else "st-fam")
+    indent = min(entry.gen - 1, 6) * 10
+    refs = ""
+    if entry.source_refs:
+        parts = []
+        for sno, url in entry.source_refs:
+            href = url if url else f"#src-{sno}"
+            parts.append(f'<a class="sup-ref" href="{_esc(href)}"><sup>{sno}</sup></a>')
+        refs = " " + ",".join(parts)
+    implex = f' <span class="implex">{_esc(entry.implex_note)}</span>' if entry.implex_note else ""
+    liv_note = (
+        f'<div class="living-omit">{_esc(t["living_descendants"].format(n=entry.living_children_count))}</div>'
+        if entry.living_children_count > 0
+        else ""
+    )
+    return (
+        f'<div class="bio-entry{" direct" if entry.is_direct else ""}" id="{_esc(entry.anchor_id)}" style="margin-left:{indent}px">'
+        f'<div class="bio-no">{_esc(entry.number)}</div>'
+        f'<div class="bio-body">'
+        f'<div class="bio-name"><span class="{st_cls}"></span><span class="sc">{_esc(entry.name)}</span>{implex}{refs}</div>'
+        + (f'<div class="bio-vital">{_esc(entry.vital_line)}</div>' if entry.vital_line else "")
+        + (f'<div class="bio-det">{_esc(entry.details)}</div>' if entry.details else "")
+        + liv_note
+        + "</div></div>"
+    )
+
+
+def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel) -> str:
+    vars_css = "\n    ".join(f"{k}: {v};" for k, v in theme.css_vars.items())
+    is_mobile = profile == "mobile"
+
+    if is_mobile:
+        page_block = """
+  @page {
+    size: 108mm 192mm;
+    margin: 10mm 9mm 12mm 9mm;
+    @bottom-right {
+      content: counter(page);
+      font-family: var(--sans);
+      font-size: 7.5pt;
+      color: var(--ink-faint);
+    }
+  }
+  @page cover {
+    margin: 0;
+    @bottom-right { content: none; }
+  }
+  @page opener {
+    margin: 0;
+    @bottom-right { content: none; }
+  }
+"""
+    else:
+        duplex_css = (
+            """
+  @page :left {
+    margin: 18mm 14mm 20mm 22mm;
+    @top-left { content: string(book-title); font-family: var(--sans); font-size: 7pt; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-faint); }
+    @bottom-left { content: counter(page); font-family: var(--sans); font-size: 8pt; color: var(--ink-soft); }
+  }
+  @page :right {
+    margin: 18mm 22mm 20mm 14mm;
+    @top-right { content: string(chapter-title); font-family: var(--sans); font-size: 7pt; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-faint); }
+    @bottom-right { content: counter(page); font-family: var(--sans); font-size: 8pt; color: var(--ink-soft); }
+  }
+"""
+            if duplex
+            else """
+  @page {
+    @top-left { content: string(book-title); font-family: var(--sans); font-size: 7pt; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-faint); }
+    @top-right { content: string(chapter-title); font-family: var(--sans); font-size: 7pt; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-faint); }
+    @bottom-center { content: counter(page); font-family: var(--sans); font-size: 8pt; color: var(--ink-soft); }
+  }
+"""
+        )
+        page_block = f"""
+  @page {{
+    size: A4;
+    margin: 18mm 18mm 20mm 18mm;
+  }}
+  {duplex_css}
+  @page cover {{
+    margin: 0;
+    @top-left {{ content: none; }}
+    @top-right {{ content: none; }}
+    @bottom-left {{ content: none; }}
+    @bottom-center {{ content: none; }}
+    @bottom-right {{ content: none; }}
+  }}
+  @page opener {{
+    margin: 0;
+    @top-left {{ content: none; }}
+    @top-right {{ content: none; }}
+    @bottom-left {{ content: none; }}
+    @bottom-center {{ content: none; }}
+    @bottom-right {{ content: none; }}
+  }}
+"""
+
+    body_pt = "11pt" if is_mobile else "10pt"
+    p4_cols = "1fr" if is_mobile else "1fr 1.15fr 1.45fr 2.4fr"
+    idx_cols = "1" if is_mobile else "2"
+    plates_cols = "1fr" if is_mobile else "1fr 1fr"
+
+    return f"""
+  :root {{
+    {vars_css}
+  }}
+  {page_block}
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--serif);
+    font-size: {body_pt};
+    line-height: 1.56;
+    hyphens: auto;
+    orphans: 3;
+    widows: 3;
+  }}
+  a {{ color: inherit; text-decoration: none; }}
+  .ext-ref {{ color: var(--accent); text-decoration: underline; text-decoration-thickness: 0.5pt; }}
+  .in-ref {{ border-bottom: 0.5pt dotted var(--gold); }}
+  .sup-ref {{ color: var(--accent); font-family: var(--sans); font-size: 7pt; font-weight: 700; margin-left: 1px; }}
+  .sc {{ font-variant-caps: small-caps; letter-spacing: 0.04em; }}
+  .kicker {{
+    font-family: var(--sans);
+    font-size: 7pt;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    margin-bottom: 6px;
+  }}
+
+  /* Cover */
+  .cover-page {{
+    page: cover;
+    position: relative;
+    width: 100%;
+    min-height: {"190mm" if is_mobile else "295mm"};
+    background: var(--dark-bg);
+    color: var(--dark-fg);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 18mm 16mm;
+    overflow: hidden;
+    page-break-after: always;
+  }}
+  .cover-bg {{
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0.18;
+  }}
+  .cover-frame {{
+    position: relative;
+    z-index: 2;
+    border: 0.75pt solid rgba(255,255,255,0.25);
+    padding: 24mm 14mm 18mm 14mm;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: {"150mm" if is_mobile else "248mm"};
+  }}
+  .cover-title {{
+    font-family: var(--serif);
+    font-size: {"28pt" if is_mobile else "42pt"};
+    font-weight: 400;
+    letter-spacing: 0.08em;
+    line-height: 1.08;
+    margin: 0;
+    string-set: book-title content();
+    bookmark-level: none;
+  }}
+  .cover-orn {{ width: 28mm; height: 1pt; background: var(--gold); margin: 8mm auto; }}
+  .cover-sub {{ font-style: italic; font-size: 12pt; color: var(--dark-fg); opacity: 0.9; margin: 0; }}
+  .cover-years {{ font-family: var(--sans); font-size: 9pt; letter-spacing: 0.2em; color: var(--gold); margin-top: 6mm; }}
+  .cover-foot {{ font-family: var(--sans); font-size: 7.5pt; letter-spacing: 0.16em; text-transform: uppercase; color: var(--dark-muted); }}
+
+  /* Front Matter & TOC */
+  .front-matter {{ page-break-after: always; }}
+  .epigraph {{
+    font-style: italic;
+    font-size: 11.5pt;
+    line-height: 1.55;
+    color: var(--ink-soft);
+    border-left: 1.5pt solid var(--gold);
+    padding-left: 12px;
+    margin: 10mm 0 14mm 0;
+  }}
+  .epigraph-src {{ font-family: var(--sans); font-style: normal; font-size: 7pt; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-faint); margin-top: 5px; }}
+  .toc-h {{ font-size: 14pt; font-weight: 400; margin: 0 0 8px 0; bookmark-level: 1; }}
+  .toc-part {{ font-family: var(--sans); font-size: 7.2pt; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); margin: 12px 0 4px 0; }}
+  .toc-list {{ list-style: none; margin: 0; padding: 0; }}
+  .toc-list li {{ border-bottom: 0.5pt dotted var(--line); padding: 4px 0; font-size: 9.8pt; }}
+  .toc-list a {{ display: block; }}
+  .toc-list a::after {{
+    content: " " leader(dotted) " " target-counter(attr(href url), page);
+    font-family: var(--sans);
+    font-size: 8.5pt;
+    color: var(--ink-soft);
+  }}
+  .privacy-box {{ font-family: var(--sans); font-size: 7.8pt; color: var(--ink-soft); border-top: 0.6pt solid var(--line); padding-top: 8px; margin-top: 14mm; }}
+
+  /* Visual Overview: Fan, Horizon, River */
+  .overview-sec {{ page-break-after: always; }}
+  .sec-h2 {{
+    font-family: var(--serif);
+    font-size: 18pt;
+    font-weight: 400;
+    margin: 0 0 6px 0;
+    color: var(--ink);
+    string-set: chapter-title content();
+    bookmark-level: 1;
+    page-break-after: avoid;
+  }}
+  .fan-svg {{ display: block; max-height: 105mm; margin: 6mm auto 4mm auto; }}
+  .fan-legend {{ display: grid; grid-template-columns: {"1fr" if is_mobile else "1fr 1fr"}; gap: 4px 14px; margin-top: 6px; font-family: var(--sans); font-size: 8pt; }}
+  .fl-item {{ display: flex; justify-content: space-between; border-bottom: 0.5pt dotted var(--line); padding: 3px 0; }}
+  .fl-dot {{ display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 0.5px; }}
+
+  .hz-row {{ display: grid; grid-template-columns: 26px 54px 1fr 52px {"0px" if is_mobile else "105px"}; gap: 6px; align-items: center; padding: 3px 0; font-family: var(--sans); font-size: 7.5pt; }}
+  .hz-track {{ height: 7px; background: var(--paper-deep); display: flex; overflow: hidden; }}
+  .hz-doc {{ background: var(--ink); height: 100%; }}
+  .hz-prob {{ background: var(--gold); height: 100%; }}
+  .hz-note {{ font-family: var(--serif); font-style: italic; font-size: 7.4pt; color: var(--accent); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }}
+
+  .river-axis {{ display: flex; justify-content: space-between; font-family: var(--mono); font-size: 7pt; color: var(--ink-faint); border-bottom: 0.5pt solid var(--line); padding-bottom: 3px; margin-bottom: 6px; }}
+  .river-wrap {{ border-left: 2pt solid var(--ink); padding-left: 12px; }}
+  .rv-item {{ margin-bottom: 10px; page-break-inside: avoid; }}
+  .rv-head {{ display: flex; justify-content: space-between; font-size: 9.5pt; }}
+  .rv-track {{ height: 8px; background: var(--paper-deep); position: relative; margin: 3px 0; }}
+  .rv-fill {{ position: absolute; top: 0; bottom: 0; background: var(--gold); }}
+  .rv-item.direct .rv-fill {{ background: var(--accent); }}
+  .rv-sub {{ display: flex; justify-content: space-between; font-family: var(--sans); font-size: 7.5pt; color: var(--ink-soft); }}
+
+  /* Spacious 4-Generation Atlas Plates */
+  .ped-plate {{ page-break-before: always; page-break-inside: avoid; }}
+  .plate-bread {{ font-family: var(--mono); font-size: 7pt; color: var(--accent); margin-bottom: 4px; }}
+  .plate-title {{ font-size: 14pt; font-weight: 400; margin: 0 0 8px 0; bookmark-level: 2; }}
+  .plate-sub {{ font-family: var(--sans); font-size: 8pt; color: var(--ink-faint); margin-left: 6px; }}
+  .p4-grid {{ display: grid; grid-template-columns: {p4_cols}; gap: 6px; align-items: stretch; }}
+  .p4-col {{ display: flex; flex-direction: column; justify-content: space-around; gap: 4px; }}
+  .p4-cell {{ border-left: 2pt solid var(--gold); padding: 4px 5px 4px 7px; background: var(--paper-deep); line-height: 1.24; page-break-inside: avoid; }}
+  .p4-cell.empty {{ opacity: 0.42; border-left-style: dashed; font-family: var(--sans); font-size: 7pt; }}
+  .p4-top {{ display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }}
+  .p4-k {{ font-family: var(--mono); font-size: 6.5pt; color: var(--ink-soft); font-weight: 700; }}
+  .p4-link {{ font-family: var(--mono); font-size: 6.5pt; color: var(--accent); font-weight: 700; }}
+  .p4-nm {{ font-family: var(--serif); font-size: 8.6pt; display: block; margin: 1px 0; }}
+  .p4-meta {{ font-family: var(--sans); font-size: 6.8pt; color: var(--ink-soft); }}
+
+  /* Chapter Opener (Full-Bleed Plate) & Story */
+  .chap-opener {{
+    page: opener;
+    page-break-before: {"right" if (duplex and not is_mobile) else "always"};
+    page-break-after: always;
+    position: relative;
+    min-height: {"188mm" if is_mobile else "295mm"};
+    background: var(--dark-bg);
+    color: var(--dark-fg);
+    padding: 20mm 18mm;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+  }}
+  .chap-opener-bg {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.28; }}
+  .chap-opener-inner {{ position: relative; z-index: 2; display: flex; flex-direction: column; justify-content: space-between; min-height: {"148mm" if is_mobile else "252mm"}; }}
+  .chap-num {{ font-size: {"48pt" if is_mobile else "72pt"}; line-height: 0.85; color: var(--gold); margin-bottom: 4mm; }}
+  .chap-title {{
+    font-size: {"22pt" if is_mobile else "30pt"};
+    font-weight: 400;
+    line-height: 1.1;
+    margin: 0 0 6mm 0;
+    string-set: chapter-title content();
+    bookmark-level: 1;
+  }}
+  .chap-rule {{ width: 26mm; height: 1pt; background: var(--gold); margin-bottom: 5mm; }}
+  .chap-meta {{ font-family: var(--sans); font-size: 8pt; letter-spacing: 0.08em; color: var(--dark-muted); }}
+
+  .story-wrap {{ padding-top: {"4mm" if is_mobile else "18mm"}; }}
+  .story-h3 {{ font-size: 14pt; font-weight: 400; margin: 14px 0 6px 0; color: var(--ink); bookmark-level: 2; page-break-after: avoid; }}
+  .story-h4 {{ font-size: 11.5pt; font-style: italic; font-weight: 400; margin: 12px 0 4px 0; color: var(--ink); page-break-after: avoid; }}
+  .prose-p {{ margin: 0 0 8px 0; text-align: {"left" if is_mobile else "justify"}; }}
+  .dropcap {{ float: left; font-size: 34pt; line-height: 0.82; padding: 3px 7px 0 0; color: var(--accent); }}
+  .pull-quote {{ margin: 12px 0 12px 14px; padding-left: 12px; border-left: 1.5pt solid var(--accent); font-size: 12pt; font-style: italic; line-height: 1.42; color: var(--ink); page-break-inside: avoid; }}
+
+  /* Surname & Atlas */
+  .surname-block {{ margin: 14px 0; padding: 12px 14px; background: var(--paper-deep); page-break-inside: avoid; }}
+  .sn-head {{ font-size: 20pt; font-weight: 400; margin: 0 0 4px 0; }}
+  .sn-var {{ font-size: 10pt; font-style: italic; color: var(--ink-soft); }}
+  .sn-meaning {{ font-style: italic; color: var(--ink-soft); margin-bottom: 6px; }}
+  .sn-src {{ font-family: var(--sans); font-size: 7.2pt; color: var(--ink-faint); margin-bottom: 8px; }}
+  .atlas-svg {{ display: block; max-height: 75mm; margin: 4mm auto; }}
+  .atlas-top {{ font-family: var(--sans); font-size: 8pt; text-align: center; color: var(--ink-soft); margin-top: 4px; }}
+  .river {{ display: flex; justify-content: space-between; position: relative; padding-top: 10px; margin-top: 8px; }}
+  .river::before {{ content: ""; position: absolute; top: 3px; left: 8px; right: 8px; height: 1pt; background: var(--gold); }}
+  .r-stop {{ width: 24%; text-align: center; font-family: var(--sans); font-size: 7.5pt; position: relative; }}
+  .r-stop strong {{ display: block; color: var(--ink); }}
+
+  /* Archival Plates */
+  .plates-section {{ margin: 14px 0; }}
+  .plates-grid {{ display: grid; grid-template-columns: {plates_cols}; gap: 10px; }}
+  .plate-fig {{ margin: 0; background: var(--paper-deep); padding: 8px; page-break-inside: avoid; }}
+  .plate-hero {{ grid-column: 1 / -1; }}
+  .art-plate {{ width: 100%; max-height: 62mm; object-fit: cover; display: block; }}
+  .art-plate.hero {{ max-height: 85mm; }}
+  .plate-cap {{ margin-top: 6px; padding-left: 8px; border-left: 1.5pt solid var(--gold); }}
+  .plate-tag {{ font-family: var(--sans); font-size: 7.5pt; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }}
+  .plate-sum {{ font-size: 8.5pt; margin: 2px 0; }}
+  .plate-meta {{ font-family: var(--sans); font-size: 7.2pt; color: var(--ink-soft); }}
+
+  /* Act III: Biographical Register, Questions, Sources, Index */
+  .archive-sec {{ page-break-before: always; }}
+  .bio-entry {{ display: grid; grid-template-columns: 36px 1fr; gap: 6px; padding: 4px 0; border-bottom: 0.4pt solid var(--line); page-break-inside: avoid; }}
+  .bio-entry.direct {{ border-left: 2pt solid var(--accent); padding-left: 6px; background: var(--accent-soft); }}
+  .bio-no {{ font-family: var(--mono); font-size: 7.5pt; font-weight: 700; color: var(--accent); padding-top: 2px; }}
+  .bio-name {{ font-size: 9.8pt; font-weight: 700; }}
+  .bio-vital {{ font-style: italic; font-size: 8.5pt; color: var(--ink-soft); }}
+  .bio-det {{ font-family: var(--sans); font-size: 7.8pt; color: var(--ink-soft); }}
+  .living-omit {{ font-style: italic; font-size: 7.8pt; color: var(--ink-faint); margin-top: 2px; }}
+  .implex {{ font-family: var(--mono); font-size: 7pt; color: var(--ink-soft); font-weight: 400; }}
+  .st-doc {{ display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #3A7A4C; margin-right: 4px; vertical-align: 1px; }}
+  .st-prob {{ display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: linear-gradient(90deg, #B07A1E 50%, transparent 50%); border: 0.8pt solid #B07A1E; margin-right: 4px; vertical-align: 1px; }}
+  .st-fam {{ display: inline-block; width: 6px; height: 6px; border-radius: 50%; border: 1pt solid #5E5A78; margin-right: 4px; vertical-align: 1px; }}
+
+  .tail-grid {{ display: grid; grid-template-columns: {"1fr" if is_mobile else "1fr 1fr"}; gap: 8px; }}
+  .tail-card {{ background: var(--paper-deep); border-left: 2pt solid var(--gold); padding: 6px 8px; font-size: 8pt; page-break-inside: avoid; }}
+
+  .q-item {{ border-left: 2pt solid var(--gold); padding: 4px 0 4px 10px; margin-bottom: 8px; page-break-inside: avoid; }}
+  .q-title {{ font-weight: 700; font-size: 9.5pt; }}
+  .q-det {{ font-family: var(--sans); font-size: 8pt; color: var(--ink-soft); }}
+
+  .src-tbl {{ width: 100%; border-collapse: collapse; font-family: var(--sans); font-size: 7.6pt; }}
+  .src-tbl th {{ text-align: left; font-size: 6.8pt; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); border-bottom: 1pt solid var(--ink); padding: 4px 4px; }}
+  .src-tbl td {{ padding: 3.5px 4px; border-bottom: 0.4pt solid var(--line); vertical-align: top; }}
+
+  .idx-cols {{ column-count: {idx_cols}; column-gap: 14px; font-family: var(--sans); font-size: 7.8pt; line-height: 1.48; }}
+  .idx-row {{ break-inside: avoid; }}
+  .idx-pg::after {{ content: target-counter(attr(href url), page); font-weight: 700; color: var(--accent); }}
+
+  .addenda-page {{ page-break-before: always; }}
+  .ruled-line {{ border-bottom: 0.5pt solid var(--line); height: 10mm; }}
+  {theme.extra_css}
+"""
+
+
+def build_book_html(
+    model: BookModel,
+    theme_name: Optional[str] = None,
+    profile: str = "print",
+    duplex: bool = False,
+    thumb_dir: Optional[str] = None,
+) -> str:
+    """Render a BookModel into a complete self-contained HTML/CSS Paged Media document."""
+    theme = get_theme(theme_name)
+    t = strings_for(model.locale)
+    css = _build_css(theme, profile=profile, duplex=duplex, model=model)
+
+    # Cover
+    cover_uri = _prepare_image_uri(model.cover_crop, thumb_dir, max_dim="1400x1000>", quality=75)
+    cover_bg = f'<img class="cover-bg" src="{_esc(cover_uri)}" alt=""/>' if cover_uri else ""
+    cover_html = (
+        f'<section class="cover-page">'
+        f"{cover_bg}"
+        f'<div class="cover-frame">'
+        f'<div class="cover-foot">{_esc(t["book_kicker"])}</div>'
+        f"<div>"
+        f'<h1 class="cover-title">{_esc(model.title)}</h1>'
+        f'<div class="cover-orn"></div>'
+        f'<p class="cover-sub">{_esc(model.subtitle)}</p>'
+        + (f'<div class="cover-years">{_esc(model.years_span)}</div>' if model.years_span else "")
+        + "</div>"
+        f'<div class="cover-foot">{_esc(model.cover_crop_caption or model.title)}</div>'
+        f"</div></section>"
+    )
+
+    # Front Matter: Epigraph + Interactive TOC
+    toc_open: List[str] = []
+    if model.fan_wedges:
+        toc_open.append(f'<li><a href="#sec-fan">{_esc(t["fan_title"])}</a></li>')
+    if model.river_branches:
+        toc_open.append(f'<li><a href="#sec-river">{_esc(t["river_title"])}</a></li>')
+    if model.opening_surname:
+        toc_open.append(f'<li><a href="#sec-surname">{_esc(model.opening_surname.display_name)}</a></li>')
+    if model.master_plate:
+        toc_open.append(f'<li><a href="#{_esc(model.master_plate.plate_id)}">{_esc(model.master_plate.title)}</a></li>')
+
+    toc_chaps = [
+        f'<li><a href="#{_esc(ch.chapter_id)}">{ch.ordinal:02d} · {_esc(ch.title)}</a></li>'
+        for ch in model.chapters
+    ]
+    toc_arch: List[str] = []
+    for grp in model.register_groups:
+        toc_arch.append(f'<li><a href="#{_esc(grp.group_id)}">{_esc(grp.title)}</a></li>')
+    if model.deep_plates:
+        toc_arch.append(f'<li><a href="#sec-deep-plates">{_esc(t["deep_plates_title"])}</a></li>')
+    if model.research_questions:
+        toc_arch.append(f'<li><a href="#sec-questions">{_esc(t["questions_heading"])}</a></li>')
+    if model.sources:
+        toc_arch.append(f'<li><a href="#sec-sources">{_esc(t["sources_heading"])}</a></li>')
+    if model.person_index or model.place_index:
+        toc_arch.append(f'<li><a href="#sec-index">{_esc(t["index_heading"])}</a></li>')
+
+    epigraph_html = (
+        f'<blockquote class="epigraph">„{_esc(model.epigraph_text)}“'
+        f'<div class="epigraph-src">{_esc(model.epigraph_source)}</div></blockquote>'
+        if model.epigraph_text
+        else ""
+    )
+
+    front_html = (
+        f'<section class="front-matter">'
+        f"{epigraph_html}"
+        f'<h2 class="toc-h">{_esc(t["toc_title"])}</h2>'
+        + (f'<div class="toc-part">{_esc(t["act_opening"])}</div><ul class="toc-list">{"".join(toc_open)}</ul>' if toc_open else "")
+        + (f'<div class="toc-part">{_esc(t["act_chronicle"])}</div><ul class="toc-list">{"".join(toc_chaps)}</ul>' if toc_chaps else "")
+        + (f'<div class="toc-part">{_esc(t["act_archive"])}</div><ul class="toc-list">{"".join(toc_arch)}</ul>' if toc_arch else "")
+        + f'<div class="privacy-box">{_esc(t["privacy_note"])}</div>'
+        f"</section>"
+    )
+
+    # Act I Visual Overview
+    act1_parts: List[str] = []
+    if model.fan_wedges:
+        fan_svg = _render_fan_svg(model, theme)
+        leg = "".join(
+            f'<div class="fl-item"><a href="{_esc(href)}"><span class="fl-dot" style="background:{_esc(col)}"></span>'
+            f'<strong>{_esc(nm)}</strong></a><span>G{dmax} · {_esc(ey)}</span></div>'
+            for nm, col, dmax, ey, href in model.lineages_legend
+        )
+        hz_rows_html: List[str] = []
+        max_k = max((r.known for r in model.horizon_rows), default=1)
+        for hr in model.horizon_rows:
+            vis_w = max(5, min(100, round(math.log2(hr.known + 1) / math.log2(max_k + 8) * 100)))
+            doc_w = round(vis_w * (hr.documented / max(1, hr.known)))
+            oth_w = max(0, vis_w - doc_w)
+            hz_rows_html.append(
+                f'<div class="hz-row"><strong>G{hr.gen}</strong><span>{_esc(hr.earliest_year)}</span>'
+                f'<div class="hz-track"><div class="hz-doc" style="width:{doc_w}%"></div>'
+                f'<div class="hz-prob" style="width:{oth_w}%"></div></div>'
+                f'<span>{hr.known}/{hr.possible}</span>'
+                f'<span class="hz-note">{_esc(hr.milestone)}</span></div>'
+            )
+        act1_parts.append(
+            f'<section class="overview-sec" id="sec-fan">'
+            f'<h2 class="sec-h2">{_esc(t["fan_title"])}</h2>'
+            f'<p class="prose-p" style="color:var(--ink-soft)">{_esc(t["fan_sub"])}</p>'
+            f"{fan_svg}"
+            f'<div class="fan-legend">{leg}</div>'
+            f'<h3 class="story-h3" style="margin-top:14px">{_esc(t["horizon_title"])}</h3>'
+            f'<div class="hz-wrap">{"".join(hz_rows_html)}</div>'
+            f"</section>"
+        )
+
+    if model.river_branches:
+        span = max(1, model.river_max_year - model.river_min_year)
+        rv_items: List[str] = []
+        for rb in model.river_branches:
+            left = max(0, min(92, round((rb.start_year - model.river_min_year) / span * 100)))
+            width = max(6, min(100 - left, round((rb.end_year - rb.start_year) / span * 100)))
+            rv_items.append(
+                f'<div class="rv-item{" direct" if rb.is_direct else ""}">'
+                f'<div class="rv-head"><a href="{_esc(rb.href)}"><strong>{_esc(rb.title)}</strong></a>'
+                f'<span class="p4-k">{rb.start_year}–{rb.end_year}</span></div>'
+                f'<div class="rv-track"><div class="rv-fill" style="left:{left}%;width:{width}%"></div></div>'
+                f'<div class="rv-sub"><span>{_esc(rb.subtitle)}</span><span>{_esc(rb.count_label)}</span></div>'
+                f"</div>"
+            )
+        act1_parts.append(
+            f'<section class="overview-sec" id="sec-river">'
+            f'<h2 class="sec-h2">{_esc(t["river_title"])}</h2>'
+            f'<div class="river-axis"><span>{model.river_min_year}</span><span>{(model.river_min_year + model.river_max_year) // 2}</span><span>{model.river_max_year}</span></div>'
+            f'<div class="river-wrap">{"".join(rv_items)}</div>'
+            f"</section>"
+        )
+
+    if model.opening_surname:
+        act1_parts.append(f'<div id="sec-surname">{_render_surname_spread(model.opening_surname, theme, t)}</div>')
+
+    if model.master_plate:
+        act1_parts.append(_render_4gen_plate(model.master_plate))
+
+    # Act II: Interleaved Chapters
+    act2_parts: List[str] = []
+    for ch in model.chapters:
+        op_uri = _prepare_image_uri(ch.opener_crop, thumb_dir, max_dim="1400x1000>", quality=75)
+        op_bg = f'<img class="chap-opener-bg" src="{_esc(op_uri)}" alt=""/>' if op_uri else ""
+        opener_html = (
+            f'<section class="chap-opener" id="{_esc(ch.chapter_id)}">'
+            f"{op_bg}"
+            f'<div class="chap-opener-inner">'
+            f'<div class="chap-meta">{_esc(t["chapter_word"])} {ch.ordinal:02d}{(" · " + _esc(ch.years_span)) if ch.years_span else ""}</div>'
+            f"<div>"
+            f'<div class="chap-num">{ch.ordinal:02d}</div>'
+            f'<h2 class="chap-title">{_esc(ch.title)}</h2>'
+            f'<div class="chap-rule"></div>'
+            f'<div class="chap-meta">{_esc(ch.opener_caption or ch.subtitle)}</div>'
+            f"</div></div></section>"
+        )
+
+        story_html_parts: List[str] = []
+        first_p_done = False
+        for sb in ch.stories:
+            if sb.title and sb.title != ch.title:
+                story_html_parts.append(f'<h3 class="story-h3">{_esc(sb.title)}</h3>')
+            if sb.lead:
+                story_html_parts.append(f'<p class="prose-p" style="font-style:italic;color:var(--ink-soft)">{_render_md_inline(sb.lead, model)}</p>')
+            inserted_quote = False
+            for idx_b, (kind, raw_txt) in enumerate(sb.paragraphs):
+                if kind == "h2":
+                    story_html_parts.append(f'<h4 class="story-h4">{_esc(raw_txt)}</h4>')
+                else:
+                    rendered = _render_md_inline(raw_txt, model)
+                    if not first_p_done and rendered and rendered[0].isalpha():
+                        rendered = f'<span class="dropcap">{rendered[0]}</span>{rendered[1:]}'
+                        first_p_done = True
+                    story_html_parts.append(f'<p class="prose-p">{rendered}</p>')
+                    if not inserted_quote and idx_b == 1 and sb.pull_quote:
+                        story_html_parts.append(f'<div class="pull-quote">„{_esc(sb.pull_quote)}“</div>')
+                        inserted_quote = True
+
+        body_html = f'<div class="story-wrap">{"".join(story_html_parts)}</div>' if story_html_parts else ""
+        sn_html = _render_surname_spread(ch.surname_profile, theme, t) if ch.surname_profile else ""
+        ped_html = _render_4gen_plate(ch.pedigree_plate) if ch.pedigree_plate else ""
+        pl_html = _render_plates_gallery(ch.archival_plates, t, thumb_dir, profile)
+        act2_parts.append(opener_html + body_html + sn_html + ped_html + pl_html)
+
+    # Act III: Reference Archive
+    act3_parts: List[str] = []
+    for grp in model.register_groups:
+        rows = "".join(_render_bio_entry(e, t) for e in grp.entries)
+        act3_parts.append(
+            f'<section class="archive-sec" id="{_esc(grp.group_id)}">'
+            f'<h2 class="sec-h2">{_esc(grp.title)}</h2>'
+            f'<div class="kicker">{_esc(grp.subtitle)}</div>'
+            f"{rows}</section>"
+        )
+
+    if model.deep_plates or model.deep_tails:
+        dp_html = "".join(_render_4gen_plate(p) for p in model.deep_plates)
+        tails_html = ""
+        if model.deep_tails:
+            t_cards = []
+            for dt in model.deep_tails:
+                anc_lines = "<br/>".join(
+                    f'<strong>K {ak}</strong> {_esc(anm)} ({_esc(ayr)}{(", " + _esc(apl)) if apl else ""})'
+                    for ak, anm, ayr, apl in dt.ancestors
+                )
+                t_cards.append(
+                    f'<div class="tail-card"><strong>K {dt.root_kekule} · {_esc(dt.root_name)}</strong> '
+                    f'<span style="color:var(--ink-soft)">{_esc(dt.root_years)}</span><br/>{anc_lines}</div>'
+                )
+            tails_html = (
+                f'<h3 class="story-h3">{_esc(t["deep_tails_title"])}</h3>'
+                f'<div class="tail-grid">{"".join(t_cards)}</div>'
+            )
+        act3_parts.append(
+            f'<section class="archive-sec" id="sec-deep-plates">'
+            f'<h2 class="sec-h2">{_esc(t["deep_plates_title"])}</h2>'
+            f"{dp_html}{tails_html}</section>"
+        )
+
+    if model.research_questions:
+        q_html = "".join(
+            f'<div class="q-item"><div class="q-title">Q {q.q_no:02d} · {_esc(q.title)}</div>'
+            + (f'<div class="q-det">{_esc(q.detail)}</div>' if q.detail else "")
+            + "</div>"
+            for q in model.research_questions
+        )
+        act3_parts.append(
+            f'<section class="archive-sec" id="sec-questions">'
+            f'<h2 class="sec-h2">{_esc(t["questions_heading"])}</h2>'
+            f"{q_html}</section>"
+        )
+
+    if model.sources:
+        s_rows = "".join(
+            f'<tr id="src-{s.source_no}"><td><strong>R {s.source_no:03d}</strong></td>'
+            f"<td>{_esc(s.date_str)}</td>"
+            f"<td>{_esc(s.title)}</td>"
+            f"<td>{_esc(s.volume or s.archive)}"
+            + (f' · <a class="ext-ref" href="{_esc(s.url)}" target="_blank">{_esc(s.portal)} ↗</a>' if s.url else "")
+            + "</td></tr>"
+            for s in model.sources
+        )
+        act3_parts.append(
+            f'<section class="archive-sec" id="sec-sources">'
+            f'<h2 class="sec-h2">{_esc(t["sources_heading"])}</h2>'
+            f'<table class="src-tbl"><thead><tr>'
+            f'<th style="width:10%">{_esc(t["col_no"])}</th>'
+            f'<th style="width:14%">{_esc(t["col_date"])}</th>'
+            f'<th style="width:44%">{_esc(t["col_record"])}</th>'
+            f'<th style="width:32%">{_esc(t["col_archive"])}</th>'
+            f"</tr></thead><tbody>{s_rows}</tbody></table></section>"
+        )
+
+    if model.person_index or model.place_index:
+        p_idx = "".join(
+            f'<div class="idx-row">{_esc(disp)} · <a class="idx-pg" href="#{_esc(anc)}"></a></div>'
+            for _sort, disp, anc in model.person_index
+        )
+        pl_idx = "".join(
+            f'<div class="idx-row"><strong>{_esc(pl)}</strong> · '
+            + ", ".join(f'<a class="idx-pg" href="#{_esc(a)}"></a>' for a in ancs[:6])
+            + "</div>"
+            for pl, ancs in model.place_index
+        )
+        act3_parts.append(
+            f'<section class="archive-sec" id="sec-index">'
+            f'<h2 class="sec-h2">{_esc(t["index_heading"])}</h2>'
+            + (f'<h3 class="story-h3">{_esc(t["index_persons"])}</h3><div class="idx-cols">{p_idx}</div>' if p_idx else "")
+            + (f'<h3 class="story-h3">{_esc(t["index_places"])}</h3><div class="idx-cols">{pl_idx}</div>' if pl_idx else "")
+            + "</section>"
+        )
+
+    if profile == "print":
+        lines = '<div class="ruled-line"></div>' * 20
+        act3_parts.append(
+            f'<section class="addenda-page"><h2 class="sec-h2">{_esc(t["addenda_title"])}</h2>{lines}</section>'
+        )
+
+    return (
+        f'<!DOCTYPE html>\n<html lang="{_esc(model.locale)}">\n<head>\n'
+        f'<meta charset="utf-8"/>\n'
+        f"<title>{_esc(model.title)}</title>\n"
+        f"<style>{css}</style>\n"
+        f"</head>\n<body>\n"
+        f"{cover_html}\n"
+        f"{front_html}\n"
+        f'{"".join(act1_parts)}\n'
+        f'{"".join(act2_parts)}\n'
+        f'{"".join(act3_parts)}\n'
+        f"</body>\n</html>\n"
+    )
+
+
+def render_pdf_from_html(html_path: str, pdf_path: str) -> None:
+    """Render an HTML file to PDF via WeasyPrint (library, CLI, or uvx fallback)."""
+    try:
+        import weasyprint  # type: ignore
+
+        weasyprint.HTML(filename=html_path).write_pdf(pdf_path)
+        return
+    except ImportError:
+        pass
+
+    if shutil.which("weasyprint"):
+        subprocess.run(["weasyprint", html_path, pdf_path], check=True)
+        return
+
+    if shutil.which("uvx"):
+        subprocess.run(["uvx", "--from", "weasyprint", "weasyprint", html_path, pdf_path], check=True)
+        return
+
+    raise RuntimeError(
+        "WeasyPrint is required to render PDFs. Install `weasyprint` or make `uvx` available, "
+        "or export to an .html output path instead."
+    )
+
+
+def export_book(
+    con: sqlite3.Connection,
+    workspace_root: Any,
+    out_path: str,
+    scope: str = "family",
+    target: Optional[str] = None,
+    theme: Optional[str] = None,
+    profile: str = "print",
+    duplex: bool = False,
+    html_out: Optional[str] = None,
+    thumb_dir: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build the BookModel, write HTML, and render PDF when out_path ends with .pdf."""
+    model = build_book_model(con, workspace_root, scope=scope, target=target)
+    out_abs = os.path.abspath(out_path)
+    os.makedirs(os.path.dirname(out_abs) or ".", exist_ok=True)
+    wants_pdf = out_abs.lower().endswith(".pdf")
+
+    if html_out:
+        html_abs = os.path.abspath(html_out)
+    elif wants_pdf:
+        html_abs = os.path.splitext(out_abs)[0] + ".html"
+    else:
+        html_abs = out_abs
+
+    if thumb_dir is None:
+        thumb_dir = os.path.join(os.path.dirname(html_abs), ".book_thumbs")
+
+    html_doc = build_book_html(model, theme_name=theme, profile=profile, duplex=duplex, thumb_dir=thumb_dir)
+    os.makedirs(os.path.dirname(html_abs) or ".", exist_ok=True)
+    with open(html_abs, "w", encoding="utf-8", newline="\n") as f:
+        f.write(html_doc)
+
+    pdf_abs: Optional[str] = None
+    if wants_pdf:
+        render_pdf_from_html(html_abs, out_abs)
+        pdf_abs = out_abs
+
+    return {
+        "scope": model.scope,
+        "target": model.target,
+        "theme": get_theme(theme).name,
+        "profile": profile,
+        "persons": model.total_persons_in_scope,
+        "chapters": len(model.chapters),
+        "sources": len(model.sources),
+        "html_path": html_abs,
+        "pdf_path": pdf_abs,
+        "privacy_warnings": model.privacy_warnings,
+    }
