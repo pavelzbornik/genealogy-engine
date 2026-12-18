@@ -807,9 +807,11 @@ def nearby_parishes(
         active_parishes_per_place[pid].append((pkey, jname))
         if pid == anchor_place_id:
             home_parish_keys.add(pkey)
-            meta = anchor_parish_meta.setdefault(pkey, {"bounded": False, "denomination": "unspecified"})
-            if r["from_year"] is not None or r["to_year"] is not None:
-                meta["bounded"] = True
+            meta = anchor_parish_meta.setdefault(pkey, {"from_year": None, "to_year": None, "denomination": "unspecified"})
+            if r["from_year"] is not None:
+                meta["from_year"] = min(meta["from_year"], r["from_year"]) if meta["from_year"] is not None else r["from_year"]
+            if r["to_year"] is not None:
+                meta["to_year"] = max(meta["to_year"], r["to_year"]) if meta["to_year"] is not None else r["to_year"]
             denom_here = (r["denomination"] or ("evangelical" if "(evang" in jname.lower() else "")).lower()
             if denom_here:
                 meta["denomination"] = denom_here
@@ -960,21 +962,28 @@ def nearby_parishes(
             })
 
     # If places.json had multiple parishes on the anchor (e.g. legacy foreign-parish imports) and parishes.json
-    # names a single active primary home parish, demote ONLY unbounded same-denomination extras out of Ring 0,
-    # keeping distinct denominations (e.g. evangelical alongside Catholic) and explicit year-bounded splits in Ring 0.
+    # names a single active primary home parish, demote overlapping same-denomination extras out of Ring 0,
+    # keeping distinct denominations (e.g. evangelical alongside Catholic) and non-overlapping split predecessors/successors.
     if len(home_parish_keys) > 1 and anchor_own_parish_key and anchor_own_parish_key in home_parish_keys:
-        own_denom = (parishes.get(anchor_own_parish_key, {}).get("denomination") or "catholic").lower()
+        own_meta = anchor_parish_meta.get(anchor_own_parish_key, {})
+        own_denom = (own_meta.get("denomination") or parishes.get(anchor_own_parish_key, {}).get("denomination") or "unspecified").lower()
+        own_from = own_meta.get("from_year")
+        own_to = own_meta.get("to_year")
         kept_home: Set[str] = {anchor_own_parish_key}
         for hk in home_parish_keys:
             if hk == anchor_own_parish_key:
                 continue
             meta = anchor_parish_meta.get(hk, {})
             hk_denom = (meta.get("denomination") or parishes.get(hk, {}).get("denomination") or "unspecified").lower()
-            if meta.get("bounded"):
-                kept_home.add(hk)
-            elif hk_denom not in (own_denom, "unspecified"):
+            is_predecessor = own_from is not None and meta.get("to_year") is not None and meta["to_year"] <= own_from + 1
+            is_successor = own_to is not None and meta.get("from_year") is not None and meta["from_year"] >= own_to - 1
+            is_distinct_denom = (
+                own_denom != "unspecified" and hk_denom != "unspecified" and hk_denom != own_denom
+            ) or (own_denom == "unspecified" and hk_denom not in ("catholic", "unspecified"))
+            if is_predecessor or is_successor or is_distinct_denom:
                 kept_home.add(hk)
         home_parish_keys = kept_home
+        place_parish_map[anchor_place_id] = set(kept_home)
 
     # Attach known SQLite volumes for parishes that have volume_ids but no parishes.json books
     for entry in parishes.values():

@@ -783,6 +783,7 @@ def test_foreign_parishes_do_not_inflate_ring0_or_bootstrap_or_coords(tmp_path: 
     pl_data = json.loads(pl_file.read_text(encoding="utf-8"))
     pl_data["pl_horni_ves"]["jurisdictions"].extend([
         {"kind": "parish", "name": "Buková", "from_year": None, "to_year": None},
+        {"kind": "parish", "name": "Cizí Město", "denomination": "catholic", "from_year": 1785, "to_year": 1835},
         {"kind": "parish", "name": "Lhota (evang.)", "denomination": "evangelical", "from_year": 1785, "to_year": None},
         {"kind": "parish", "name": "Czechoslovak Hussite Church Buková", "from_year": None, "to_year": None},
         {"kind": "parish", "name": "Registers of the Citizens of the Third Reich Staré Město", "from_year": None, "to_year": None},
@@ -837,6 +838,8 @@ def test_geocode_disambiguates_by_district_and_workspace_centroid(tmp_path: Path
     pl_data = json.loads(pl_file.read_text(encoding="utf-8"))
     pl_data["pl_ambig_district"] = {"name": "Vráž", "country": "CZ", "district": "Písek", "lat": None, "lon": None, "jurisdictions": []}
     pl_data["pl_ambig_centroid"] = {"name": "Sudoměř", "country": "CZ", "lat": None, "lon": None, "jurisdictions": []}
+    pl_data["pl_qual_retry"] = {"name": "Lhotka", "country": "CZ", "region": "Bezirk Historisch", "lat": None, "lon": None, "jurisdictions": []}
+    pl_data["pl_qual_display"] = {"name": "Ostrov", "country": "CZ", "district": "Tábor", "lat": None, "lon": None, "jurisdictions": []}
     _write_json(pl_file, pl_data)
 
     seen_urls = []
@@ -854,6 +857,17 @@ def test_geocode_disambiguates_by_district_and_workspace_centroid(tmp_path: Path
                 {"lat": "50.445", "lon": "14.739", "display_name": "Sudoměř, okres Mladá Boleslav, Česko"},
                 {"lat": "49.240", "lon": "14.070", "display_name": "Sudoměř, okres Strakonice, Česko"},
             ]
+        if "Lhotka" in url:
+            # Qualified query fails -> must retry bare name
+            if "Bezirk" in url:
+                return []
+            return [{"lat": "49.310", "lon": "14.110", "display_name": "Lhotka, Česko"}]
+        if "Ostrov" in url:
+            # Closer candidate does NOT match qualifier "Tábor"; farther candidate DOES -> must prefer qualifier match
+            return [
+                {"lat": "49.305", "lon": "14.105", "display_name": "Ostrov, okres Písek, Česko"},
+                {"lat": "49.414", "lon": "14.658", "display_name": "Ostrov, okres Tábor, Česko"},
+            ]
         return [{"lat": "49.315", "lon": "14.125", "display_name": "Other"}]
 
     res = geocode_places(str(ws), country="CZ", dry_run=False, delay_sec=0.0, fetcher=fake_fetcher)
@@ -862,6 +876,10 @@ def test_geocode_disambiguates_by_district_and_workspace_centroid(tmp_path: Path
     # Must pick the Strakonice candidate near workspace centroid, NOT the first Mladá Boleslav one
     assert by_id["pl_ambig_centroid"]["lat"] == pytest.approx(49.240)
     assert by_id["pl_ambig_centroid"]["lon"] == pytest.approx(14.070)
+    # Qualified retry fell back to bare name
+    assert by_id["pl_qual_retry"]["lat"] == pytest.approx(49.310)
+    # display_name qualifier match beat closer non-matching candidate
+    assert by_id["pl_qual_display"]["lat"] == pytest.approx(49.414)
 
 
 def test_format_summarizes_many_other_person_logs_and_cleans_book_percentages(tmp_path: Path):
