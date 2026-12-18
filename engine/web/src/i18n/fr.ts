@@ -356,6 +356,7 @@ export const fr: Dictionary = {
     surnameMapAltCz: 'Habitants nommés {name} par district ORP, {year}',
     surnameTotalFr: 'naissances en France, {from}–{to}',
     surnameTreeNames: 'Personnes présumées en vie en janvier 2017 / total officiel',
+    surnameInferred: 'Nom présumé après mariage : {count}.',
     surnameResidents: 'Résidence en Tchéquie attestée en janvier 2017 dans l’arbre · {count} / {total} ({percent} du total officiel).',
     surnameResidenceUnknown: 'Variantes du nom incluses. La résidence en Tchéquie en janvier 2017 reste inconnue.',
     surnameTreeBirths: ['naissance dans notre arbre', 'naissances dans notre arbre', 'naissances dans notre arbre'],

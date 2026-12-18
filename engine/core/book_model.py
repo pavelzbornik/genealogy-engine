@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote
 
-from .book_coverage import Coverage, coverage, snapshot_people
+from .book_coverage import Coverage, coverage, snapshot_husbands, snapshot_people
 from .book_metadata import PUBLICATION, edition_text, validate_stories
 from .book_geography import Geography, geography
 from .calendars import fold_ascii
@@ -2143,6 +2143,7 @@ def build_book_model(
     connected = [p for p in persons.values() if p["in_main_component"]]
     if any(sp.provider == "cz-mvcr" for sp in profiles):
         years = int((cfg.get("living_policy") or {}).get("presumed_dead_after_years", 100))
+        husbands = snapshot_husbands(con)
         survivors, residents = snapshot_people(con, persons.values(), years)
     for profile in profiles:
         if profile.provider == "cz-mvcr":
@@ -2152,7 +2153,9 @@ def build_book_model(
             slugs = {slug for b in branches_list if b["id"] in exclude.get("branches", [])
                      for slug in json.loads(b["extra_json"]).get("member_slugs", [])}
             cohort = [p for p in survivors if p["id"] not in omitted and p["slug"] not in slugs]
-            profile.coverage = coverage(profile, cohort, residents, surname_forms(line) if line else ())
+            married = {wife: name for wife, (pid, slug, name) in husbands.items()
+                       if pid not in omitted and slug not in slugs}
+            profile.coverage = coverage(profile, cohort, residents, surname_forms(line) if line else (), married)
         else:
             profile.coverage = coverage(profile, connected, set())
 
