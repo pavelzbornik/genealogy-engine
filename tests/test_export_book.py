@@ -879,6 +879,9 @@ def test_print_index_preserves_spelling_and_annotations():
     def indexed(given, surname):
         return _index_name(dict(given_name=given, surname=surname, full_name=f"{given} {surname}"))
 
+    assert indexed("Eva Šedivá", "Sedivá") == "Šedivá, Eva"
+    assert indexed("Eva Sedivá", "Šedivá") == "Šedivá, Eva"
+    assert indexed("Otec Jana Malého", "(?)") == "Otec Jana Malého (?)"
     assert indexed("Marie Dupré", "Dupre") == "Dupré, Marie"
     assert indexed("Marie Dupré", "Dupré (?)") == "Dupré (?), Marie"
     assert indexed("Marie Dupré", "(?)") == "Dupré, Marie (?)"
@@ -898,5 +901,6 @@ def test_print_linked_opening_and_citation(tmp_path):
     html = build_book_html(model)
     assert 'href="https://example.org/a" target="_blank"><em>Gazette</em>' in html
     assert '<span class="dropcap">U</span>ne</a>' in html
+    assert ' · <a class="ext-ref"' not in html.split('<table class="src-tbl">')[1].split('</table>')[0]
     assert '.src-tbl .ext-ref { white-space: nowrap; hyphens: none;' in html
     assert '.src-tbl tbody tr:nth-last-child(-n+5)' in html
