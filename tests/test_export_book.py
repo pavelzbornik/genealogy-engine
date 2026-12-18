@@ -956,3 +956,12 @@ def test_reader_glossary_matches_archival_words_and_occupations(tmp_path):
     glossary = build_book_html(model).split('id="sec-glossary">')[1].split('</section>')[0]
     assert all(f"<dt>{term}<" in glossary for term in ("Matrika", "Křest", "Chalupník"))
     assert "<dt>Sčítání lidu<" not in glossary
+
+
+def test_reader_source_link_is_inline_inside_flex_item(tmp_path):
+    # WeasyPrint drops the PDF annotation when an anchor is itself a flex item.
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root)
+    guide = build_book_html(model).split('id="sec-guide">')[1].split('</section>')[0]
+    assert '<div class="read-source"><span><a href="#src-1">' in guide
