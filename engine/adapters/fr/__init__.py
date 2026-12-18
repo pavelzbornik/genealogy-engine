@@ -37,7 +37,7 @@ from .geocoder import (
     geocode_french_places,
     lookup_commune_coords,
 )
-from . import ligeo
+from . import geneabank_catalog, ligeo
 
 __all__ = [
     "IiifCanvas",
@@ -64,5 +64,6 @@ __all__ = [
     "parse_gedcom_file",
     "geocode_french_places",
     "lookup_commune_coords",
+    "geneabank_catalog",
     "ligeo",
 ]

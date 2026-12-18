@@ -94,6 +94,16 @@ python -I -X utf8 -m engine fr cgd bap --surname "BOURN*" --given JEAN --mother 
 ```
 The command reads robots.txt first, waits 10 s between requests through the shared brake, and saves each raw result page with its URL as `work/cgd-<index>-<names>-<commune>-<years>-<hash>.html` and `.url`, where the hash of the URL keeps similar searches apart. A network error stops the run, keeps the results so far and exits 1. The site asks robots to visit between 01:00 and 06:45 UT. Outside that window a run makes at most 3 searches and lists the communes it skipped. A hit gives the year and names only. Read the act itself in the AD38 registers before you record it, and cite the CGD page as a finding aid in `log add`.
 
+### GeneaBank coverage catalog (offline cache)
+To check which communes, notaries, record types, and year spans are indexed on GeneaBank without hitting the site repeatedly, cache the regional coverage list into `work/geneabank_catalog.sqlite` (or `pracovni/` in unmigrated workspaces):
+```bash
+python -I -X utf8 -m engine fr geneabank refresh            # or --file path/to/listdatabase.html
+python -I -X utf8 -m engine fr geneabank status
+python -I -X utf8 -m engine fr geneabank search --dept 38 --place "Saint Etienne" --type mariages --year 1750
+python -I -X utf8 -m engine fr geneabank search --dept 38 --type contrats --from 1700 --to 1760 --limit 50
+```
+`refresh` checks `robots.txt`, downloads through the shared brake, and rebuilds the SQLite index atomically. `search` runs offline with accent-insensitive substring matching on `--place`, `--type`, and `--association`, plus `--dept`, `--country`, `--year` or `--from`/`--to`, and `--limit`. When the cache is present, `fr cgd` also emits a non-blocking warning if a searched commune has no matching coverage for the requested years.
+
 [Telephone directories](../genealogy-places/directories.md#france)
 
 ## 3. Downloading Scans from *Archives départementales* (IIIF)

@@ -349,6 +349,13 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         note="CGD Dauphine indexes on GeneaBank: robots.txt Crawl-delay: 10.",
     ),
     Source(
+        name="geneabank",
+        hosts=("www.geneabank.org",),
+        request_gap=10.0,
+        image_gap=10.0,
+        note="GeneaBank coverage catalog (fr geneabank).",
+    ),
+    Source(
         name="mdh",
         hosts=("memoiredeshommes.defense.gouv.fr",),
         request_gap=3.0,

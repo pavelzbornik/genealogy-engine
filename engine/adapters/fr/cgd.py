@@ -16,6 +16,7 @@ import html
 import http.client
 import os
 import re
+import sqlite3
 import time
 import unicodedata
 import urllib.error
@@ -33,6 +34,8 @@ BRAKE_DELAY = 10.0   # brake.LIMITS for this host
 
 TABLES = {"bap": "bapcgd", "mar": "marcgd", "dec": "deccgd", "sep": "sepcgd"}
 KIND_NAMES = {"bap": "baptisms", "mar": "marriages", "dec": "deaths", "sep": "burials"}
+_CATALOG_TYPES = {"bap": "baptemes", "mar": "mariages", "dec": "deces", "sep": "deces"}
+_CATALOG_ASSOCIATION = "CGDauphiné"
 PERSON_FIELDS = {"surname": "qNom", "given": "qPrénoms", "mother": "qNom_mére"}
 COUPLE_FIELDS = {"husband": "qNom_époux", "husband_given": "qPrénoms_époux",
                  "wife": "qNom_épouse", "wife_given": "qPrénoms_épouse"}
@@ -201,6 +204,8 @@ def search(
                         f"{end // 60:02d}:{end % 60:02d} UT. Outside it this tool runs at most {OFF_HOURS_LIMIT} searches"
                         + (f"; skipped: {', '.join(skipped)}. Run those after 01:00 UT." if skipped else "."))
 
+    _append_catalog_hints(root, kind, targets, year_from, year_to, warnings)
+
     from ...core.layout import folder
     work = folder(os.path.abspath(root), "work")
     work_name = os.path.basename(work)
@@ -249,6 +254,52 @@ def search(
                         "saved_url": f"{work_name}/{stem}.url", **parsed})
     return {"ok": error is None, "error": error, "exit_code": exit_code, "index": KIND_NAMES[kind], "years": [year_from, year_to],
             "results": results, "skipped_communes": skipped, "warnings": warnings}
+
+
+def _append_catalog_hints(
+    root: str,
+    kind: str,
+    targets: List[str],
+    year_from: int,
+    year_to: int,
+    warnings: List[str],
+) -> None:
+    """Add non-blocking GeneaBank catalog hints when the local catalog is cached."""
+    from . import geneabank_catalog
+
+    rec_type = _CATALOG_TYPES.get(kind)
+    for commune in targets:
+        clean = commune.replace("*", "").strip()
+        if not clean:
+            continue
+        try:
+            cov = geneabank_catalog.lookup_coverage(
+                root,
+                place=clean,
+                record_type=rec_type,
+                association=_CATALOG_ASSOCIATION,
+                year_from=year_from,
+                year_to=year_to,
+                limit=1,
+            )
+            if cov is None:
+                return
+            if not cov["has_coverage"]:
+                other = geneabank_catalog.lookup_coverage(
+                    root, place=clean, record_type=rec_type, association=_CATALOG_ASSOCIATION, limit=1,
+                )
+                if other and other["has_coverage"]:
+                    span = f"{other['year_min'] or '?'}-{other['year_max'] or '?'}"
+                    warnings.append(
+                        f"{commune}: GeneaBank catalog shows no {KIND_NAMES[kind]} coverage for "
+                        f"{year_from}-{year_to} (catalog covers {span})."
+                    )
+                else:
+                    warnings.append(
+                        f"{commune}: GeneaBank catalog shows no {KIND_NAMES[kind]} coverage for this commune."
+                    )
+        except (OSError, sqlite3.Error, ValueError):
+            return
 
 
 def format_search(res: Dict[str, Any]) -> str:
