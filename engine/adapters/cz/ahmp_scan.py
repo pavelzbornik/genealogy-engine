@@ -2,7 +2,9 @@
 """AHMP (Prague) parish registers: downloads a scan by stitching Zoomify tiles. Works only with the old catalogue katalog.ahmp.cz,
 which the archive shuts down on 30 Nov 2026 (after that only the browser works; reference/portaly.md, AHMP).
 Usage: ahmp_scan.py XID SCAN OUT.jpg [down] [x0,y0,x1,y1]   (down=0 full resolution, 1 = half...; region as fractions)
-ahmp_search.sh prints the volume XID. Permalink: https://katalog.ahmp.cz/pragapublica/permalink?xid=<XID>&scan=<N>
+ahmp_search.sh prints the volume XID. Permanent link since 12 Dec 2026 (the old permalink?xid=...&scan=... form is flagged as deprecated):
+https://digi.ahmp.cz/pragapublica/permalink/<XID>/<SCAN_UUID>; scan UUID cannot be derived from the scan number — read it from
+select[name=imageNumber] on the book page in the browser; convert old links with ahmp_links.py.
 """
 import glob,shutil,sys,re,math,subprocess,urllib.request,os,tempfile
 if len(sys.argv) < 4 or sys.argv[1] in ("-h", "--help"):   # show help instead of crashing
@@ -51,4 +53,4 @@ nc=len(xs)
 for i,y in enumerate(ys):
     rf=f'{d}/row{y:03d}.png'; subprocess.run([MAGICK,*files[i*nc:(i+1)*nc],'+append',rf],check=True); rowsf.append(rf)
 subprocess.run([MAGICK,*rowsf,'-append','-quality','90',out],check=True)
-print(out,tiers[z],'src',path,'permalink',f'https://katalog.ahmp.cz/pragapublica/permalink?xid={xid}&scan={scan}')
+print(out,tiers[z],'src',path,'book',f'https://digi.ahmp.cz/pragapublica/permalink/{xid}','(scan link: permalink/<book>/<scan_uuid>; get scan UUID from select[name=imageNumber] on the book page in the browser)')
