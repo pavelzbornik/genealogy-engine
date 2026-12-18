@@ -860,3 +860,14 @@ def test_book_typesetting_and_localization(tmp_path):
     assert "text-overflow: ellipsis" not in html
     assert "#sec-deep-plates > .ped-plate { break-before: auto;" in html
     assert "height: 124mm" not in html
+
+
+def test_story_opening_stays_with_its_heading_and_short_sections_flow(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root)
+    model.chapters[0].stories[0].paragraphs = [("h2", "Le village"), ("p", "Une famille.")]
+    html = build_book_html(model)
+    assert '<div class="story-opening"><h4 class="story-h4">Le village</h4><p' in html
+    assert '.story-wrap > .ped-plate { break-before: auto;' in html
+    assert '.archive-sec[id^="reg-"] + .archive-sec[id^="reg-"]' in html

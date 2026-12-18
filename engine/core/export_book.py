@@ -782,7 +782,8 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   .side-story .kicker {{ color: var(--accent); }}
   .side-story h3 {{ font-size: {"16pt" if is_mobile else "21pt"}; line-height: 1.15;
     font-weight: normal; font-style: italic; margin: 2mm 0; bookmark-level: 2; }}
-  .story-wrap > .prose-p {{ margin-left: {gutter}; position: relative; }}
+  .story-opening {{ break-inside: avoid; }}
+  .story-opening > .prose-p, .story-wrap > .prose-p {{ margin-left: {gutter}; position: relative; }}
   .prose-p .story-cue {{ font-size: 11pt; border: 0; padding: 0; }}
   /* Keep the two columns together when the page ends inside a diagram. */
   .story-tree-block {{ break-before: avoid; break-inside: avoid; margin: 5mm 0; }}
@@ -800,7 +801,9 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   {"#sec-deep-plates > .ped-plate { break-before: auto; margin: 0 0 6mm; break-inside: avoid; }" if not is_mobile else ""}
   {"#sec-deep-plates > .ped-plate:nth-of-type(2n+3) { break-before: page; }" if not is_mobile else ""}
   .story-h4 + .prose-p {{ break-before: avoid; orphans: 3; }}
-  .story-h4 {{ break-after: avoid-page; }}
+  .story-wrap > .ped-plate {{ break-before: auto; margin: 6mm 0; }}
+  .archive-sec[id^="reg-"] + .archive-sec[id^="reg-"] {{ break-before: auto; margin-top: 9mm; }}
+  .archive-sec[id^="reg-"] .kicker {{ break-after: avoid; }}
   .story-lead {{ margin: 0 0 4mm; color: var(--ink-soft); font-style: italic; page-break-after: avoid; }}
   .dropcap {{ float: left; font-size: 34pt; line-height: 0.82; padding: 3px {"2px" if model.locale == "fr" else "7px"} 0 0; color: var(--accent); }}
   .pull-quote {{ margin: 12px 0 12px 14px; padding-left: 12px; border-left: 1.5pt solid var(--accent); font-size: 12pt; font-style: italic; line-height: 1.42; color: var(--ink); page-break-inside: avoid; }}
@@ -884,7 +887,7 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   .tail-grid {{ display: grid; grid-template-columns: {"1fr" if is_mobile else "1fr 1fr"}; gap: 8px; }}
   .tail-card {{ background: var(--paper-deep); border-left: 2pt solid var(--gold); padding: 6px 8px; font-size: 8pt; page-break-inside: avoid; }}
 
-  .q-item {{ border-left: 2pt solid var(--gold); padding: 4px 0 4px 10px; margin-bottom: 8px; page-break-inside: avoid; }}
+  .q-item {{ border-left: 2pt solid var(--gold); padding: 4px 0 4px 10px; margin-bottom: 4px; page-break-inside: avoid; }}
   .q-title {{ font-weight: 700; font-size: 9.5pt; }}
   .q-det {{ font-family: var(--sans); font-size: 8pt; color: var(--ink-soft); }}
 
@@ -893,7 +896,7 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   .src-tbl th {{ text-align: left; font-size: 6.8pt; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); border-bottom: 1pt solid var(--ink); padding: 4px 4px; }}
   .src-tbl td {{ padding: 3.5px 4px; border-bottom: 0.4pt solid var(--line); vertical-align: top; }}
 
-  .idx-cols {{ column-count: {idx_cols}; column-gap: 14px; font-family: var(--sans); font-size: 7.8pt; line-height: 1.48; }}
+  .idx-cols {{ column-count: {idx_cols}; column-gap: 14px; font-family: var(--sans); font-size: 7.8pt; line-height: 1.39; }}
   .idx-row {{ break-inside: avoid; }}
   .idx-pg::after {{ content: target-counter(attr(href url), page); font-weight: 700; color: var(--accent); }}
 
@@ -1133,7 +1136,13 @@ def build_book_html(
                     if year and year[1] != last_year and idx_b and sb.paragraphs[idx_b - 1][0] == "p":
                         last_year = year[1]
                         rendered = f'<span class="story-cue">{last_year}</span>{rendered}'
-                    story_html_parts.append(f'<p class="prose-p">{rendered}</p>')
+                    paragraph = f'<p class="prose-p">{rendered}</p>'
+                    # A floated initial can defeat break-after on the preceding heading.
+                    if (rendered.startswith('<span class="dropcap">') and story_html_parts
+                            and story_html_parts[-1].startswith('<h4 class="story-h4">')):
+                        heading = story_html_parts.pop()
+                        paragraph = f'<div class="story-opening">{heading}{paragraph}</div>'
+                    story_html_parts.append(paragraph)
                     if idx_b in trees:
                         story_html_parts.append(trees[idx_b])
                     for rid in cited_records(raw_txt):
