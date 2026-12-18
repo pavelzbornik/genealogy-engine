@@ -1694,6 +1694,10 @@ def build_book_model(
         else:
             target_branches = []
 
+        def life_years(pids):
+            return [int(persons[pid][field]) for pid in pids
+                    for field in ("birth_year", "death_year") if persons[pid][field]]
+
         # Direct line / main story chapter first if present for lineage scope
         ch_ord = 0
         direct_pids = []
@@ -1710,11 +1714,7 @@ def build_book_model(
                 ch_ord += 1
                 ch_plates = pick_plates(direct_pids or non_living_in_scope, main_stories)
                 mig_d = build_migration_stops(direct_pids or non_living_in_scope)
-                dys = [
-                    int(persons[pid]["birth_year"] or persons[pid]["death_year"])
-                    for pid in (direct_pids or non_living_in_scope)
-                    if persons[pid]["birth_year"] or persons[pid]["death_year"]
-                ]
+                dys = life_years(direct_pids or non_living_in_scope)
                 chapters.append(
                     BookChapter(
                         chapter_id=f"chap-{ch_ord}",
@@ -1770,11 +1770,7 @@ def build_book_model(
             bstories.sort(key=lambda sb: (sb.path != origin.get("story"), _story_earliest_year(sb)))
             ch_plates = pick_plates(bpids, bstories)
             mig_b = build_migration_stops(bpids)
-            bys = [
-                int(persons[pid]["birth_year"] or persons[pid]["death_year"])
-                for pid in bpids
-                if persons[pid]["birth_year"] or persons[pid]["death_year"]
-            ]
+            bys = life_years(bpids)
             chapters.append(
                 BookChapter(
                     chapter_id=f"chap-{ch_ord}",

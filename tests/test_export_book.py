@@ -639,12 +639,22 @@ def test_people_and_places_have_independent_index_pages(tmp_path):
     assert 'sec-index-places' not in build_book_html(model)
 
 
-def test_single_branch_timeline_shares_the_locator_page(tmp_path):
+@pytest.mark.parametrize("count", [1, 2])
+def test_short_timeline_shares_the_locator_page(tmp_path, count):
     root, db = _seed_book_workspace(tmp_path)
     with sqlite3.connect(str(db)) as con:
         model = build_book_model(con, root, scope="lineage", target="kovar")
-    model.river_branches = model.river_branches[:1]
+    assert len(model.river_branches) == 2
+    model.river_branches = model.river_branches[:count]
     model.opening_geo.points = [("a", "Hill", 48, 14), ("b", "Valley", 49, 15)]
     html = build_book_html(model)
     assert html.index('id="sec-origin"') < html.index('id="sec-river"') < html.index('id="sec-surname"')
     assert 'class="compact-river"' in html
+
+
+def test_branch_timeline_includes_last_recorded_death(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+    assert model.river_branches[-1].end_year == 1999
+    assert model.chapters[-1].years_span.endswith("–1999")

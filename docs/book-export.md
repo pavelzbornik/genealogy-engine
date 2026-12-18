@@ -23,7 +23,7 @@ French stories use `/personne/` and `/parent/` links for people and `/acte/` for
 
 Define branches in the workspace's `data/branches.json` so the website and the book share them. Each entry has a stable ID, a lineage slug, a branch slug, a name and a list of founding person IDs. Use `relation_type` to distinguish a direct line (`direct`), a collateral branch (`bocni`), a probable connection (`prob`) or an unconfirmed connection (`none`). The exporter follows the founders' recorded descendants. A book title override only changes the label.
 
-The book skips empty surname profiles. A short origin note can share a page with the map or the story. When the timeline has one line, it follows the opening map on the same page if space permits. The people and place indexes each start on a new page and have separate contents links. Empty indexes are omitted.
+The book skips empty surname profiles. A short origin note can share a page with the map or the story. When the timeline has one or two lines, it follows the opening map on the same page if space permits. Each line spans the recorded births and deaths of the people shown. The people and place indexes each start on a new page and have separate contents links. Empty indexes are omitted.
 
 Put these settings under `book` in the workspace project configuration or pass a private JSON file with `--editorial`. A file replaces matching top-level book settings for that run. It leaves the website and source files unchanged.
 
