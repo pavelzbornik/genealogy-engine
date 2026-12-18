@@ -240,6 +240,9 @@ def _fold(s: Any) -> str:
 def _fmt_date(date_iso: Optional[str], year: Optional[int], locale: str) -> str:
     if date_iso:
         parts = date_iso.split("-")
+        if re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", date_iso) and locale in {"cs", "fr"}:
+            month = str(int(parts[1])) if locale == "cs" else parts[1]
+            return f"{month}/{parts[0]}"
         if len(parts) == 3:
             try:
                 y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
@@ -292,19 +295,27 @@ def _index_name(person):
     if not full and not given and not _print_name(surname):
         return ""
     suffix = ""
-    if surname.lower() in {"st.", "ml.", "jr.", "sr."}:
+    if surname.lower() in {"st.", "ml.", "jr.", "sr."} or re.fullmatch(r"\([^()]+\)|\[\?\]", surname):
+        # Imports can put a trailing alias or uncertainty marker in the surname field.
+        if " " not in given:
+            return full or given
         suffix = " " + surname
         given, _, surname = given.rpartition(" ")
-    if surname in {"(?)", "?", "—", "-", ""}:
-        return full or given
-    surname = _print_name(surname)
+    surname = "" if surname == "—" else _print_name(surname)
     if not surname:
         return full or given
-    # Some imports include the family name again in the given-name field.
-    repeated = re.search(r"(?:^|\s)" + re.escape(surname) + r"(\s+\(\?\))?$", given, re.I)
-    if repeated:
-        given = given[:repeated.start()].strip()
-        suffix += repeated[1] or ""
+    # Compare without accents, but keep the spelling from the displayed name.
+    base = re.sub(r"\s+(?:\([^()]*\)|\[\?\])$", "", surname)
+    core = re.sub(r"\s+(?:\([^()]*\)|\[\?\])$", "", given)
+    words = len(base.split())
+    tail = core.rsplit(" ", words)
+    candidate = " ".join(tail[-words:])
+    if _fold(candidate) == _fold(base):
+        if not base.isascii() or candidate.isascii():
+            candidate = base
+        surname = candidate + surname[len(base):]
+        suffix = given[len(core):] + suffix
+        given = " ".join(tail[:-words])
     return surname + (f", {given}" if given else "") + suffix
 
 
@@ -2113,7 +2124,7 @@ def build_book_model(
                 if pl and entry.anchor_id not in place_anchors[pl]:
                     place_anchors[pl].append(entry.anchor_id)
 
-    person_index = sorted(p_index_raw, key=lambda x: x[0])
+    person_index = sorted(p_index_raw, key=lambda x: (x[0].removeprefix("dit "), x[1]))
     place_index = sorted(place_anchors.items(), key=lambda x: _fold(x[0]))
 
     # Story diagrams can only refer to people already present in this edition.
