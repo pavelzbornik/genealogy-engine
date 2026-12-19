@@ -37,7 +37,7 @@ Three threads in the same group own neighbouring parts. This work uses their int
 | --- | --- | --- |
 | Restricted and living people | privacy branch `fix/gedcom-publication-privacy` | `persons.privacy`, `import...()["privacy_warnings"]`, `counts.restricted`, `export_book()["restricted"]` |
 | Sources, citations, media, author Markdown | fidelity branch `feat/gedcom-source-media-fidelity` | `data/story.md` convention, `import...()["fidelity"]`, a media allow-list argument |
-| Couple poster | poster branch | a poster PDF with trim and bleed, once it lands |
+| Couple poster and spread | poster branch | `render_couple_chart(con, root, out, partner_a, partner_b, layout="poster"|"spread", theme, locale)`, reading `report["print"]` (`trim_mm`, `bleed_mm` 3, `pages`, `pdf`) and `report["privacy"]` (counts only) |
 
 Until a branch lands, the report says what that branch will add (for example "citations: read 1, not reported by this importer version") instead of guessing.
 
