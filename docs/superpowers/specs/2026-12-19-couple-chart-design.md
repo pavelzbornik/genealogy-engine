@@ -1,6 +1,6 @@
 # Couple chart: poster and matching book spread
 
-The engine prints one person's ancestors as a fan and as four-generation pedigree plates. It has no chart that shows both partners of a marriage at once. Such a chart would trace each partner's own line, keep the children of that marriage apart from children of other marriages, and stay legible on a wall. This change adds one. The couple sit in the middle, each partner's ancestors spread outward in generation columns, and the children of that union sit under the couple. The same composition prints as a 70 × 50 cm poster and as two facing A4 book pages.
+The engine prints one person's ancestors as a fan and as four-generation pedigree plates. It has no chart that shows both partners of a marriage at once. Such a chart would trace each partner's own line, keep the children of that marriage apart from children of other marriages, and stay legible on a wall. This change adds one. The couple sit in the middle, each partner's ancestors spread outward in generation columns, and the children of that union sit under the couple. The same composition prints as a 70 × 50 cm poster and as two facing A4 book pages. It is the first chart capability moved from the earlier standalone chart tool into the engine, reimplemented from a description of its behaviour with no code or assets copied.
 
 All people and places in this document and its tests are invented.
 
@@ -17,7 +17,7 @@ All people and places in this document and its tests are invented.
 
 ## Behaviour
 
-`export chart couple <person> [--with <person>] [--layout poster|spread] [--generations N] [--shared] [--theme T] [--locale L] -o out.pdf` writes the chart and prints a JSON report. [The user guide](../../couple-chart.md) describes the options, numbering, depth rules, privacy and print geometry. `render_couple_chart` is the same call from Python. It reports an unknown layout through an `unsupported` field instead of raising, and the guided publishing command relies on that.
+`export chart couple <person> [--with <person>] [--layout poster|spread] [--generations N] [--shared] [--theme T] [--locale L] -o out.pdf` writes the chart and prints a JSON report. [The user guide](../../couple-chart.md) describes the options, numbering, depth rules, privacy and print geometry. `render_couple_chart` is the same call from Python. It reports an unknown layout through an `unsupported` field instead of raising, and the guided publishing command relies on that. Every route that produces this chart, whether local publication, a browser file upload or an agent tool over MCP, calls `render_couple_chart`, so all of them get the same layout and privacy rules.
 
 Modules:
 
