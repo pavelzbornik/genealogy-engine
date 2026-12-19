@@ -37,7 +37,7 @@ The group's combined walkthrough, which the strategy thread owns, shows these st
 | Free full-quality PDF | yes | offers the same file for download |
 | Local browser proof and approval | yes | no |
 | Hosted proof page and approval | no | yes, showing the engine's pages unchanged |
-| Ask what to send, confirm, stream the selection | local connector, with a trusted picker and selection screen | creates the draft on the connector's signed-in request after confirmation, issues single-use upload slots to the connector only, applies its own size limits |
+| Ask what to send, confirm, stream the selection | local connector, with a trusted picker and selection screen | `create_draft` (no family data), records the confirmation, issues single-use upload slots to the signed-in connector only, applies its own size limits |
 | Hosted MCP tools (create draft, status, quote, order) | no | yes |
 | Storage, retention, deletion of raw input | deletes its own temporary folders | deletes uploads after processing, cancellation or expiry |
 | Accounts, invitations, payment, printing | no | yes |
@@ -123,24 +123,25 @@ A hosted MCP endpoint cannot read files on the historian's computer. The engine 
 
 | Where | Tool | Returns to the agent |
 | --- | --- | --- |
-| local | `choose_input()` | an opaque `input_handle`. The person picks the GEDCOM, ZIP or workspace in a trusted local picker (desktop file dialog or local page). Inside an engine workspace the handle can be `workspace` without a picker. |
+| host | `create_draft(idempotency_key, counts?)` | `draft_id`, review link (works only when signed in), `status: awaiting_confirmation`. Arguments are the key and optional non-identifying counts only: no titles, names, focus ids, chapter labels, paths or credentials. An empty draft expires after an hour. |
+| local | `choose_input()` | an opaque `input_handle`. Inside an engine workspace, or when the skill runs where the research lives, the handle is that workspace and no file is shown. Otherwise the person picks the GEDCOM, ZIP or workspace in a trusted local picker (desktop file dialog or local page). |
 | local | `describe_input(input_handle)` | counts per category (people, families, chapters, media by rights) and whether a focus can be chosen |
-| local | `select_and_send(input_handle, host)` | `sent`, `declined` or `failed` with a reason code, and on success `draft_id`, `status` and the review link |
-| host | `draft_status(draft_id)`, `cancel_draft(draft_id)` | status (`awaiting_upload`, `processing`, `ready`, `expired`, `cancelled`), counts-only omission report, review link |
+| local | `select_and_send(draft_id, input_handle)` | `sent`, `declined` or `failed` with a reason code, plus `status` |
+| host | `draft_status(draft_id)`, `cancel_draft(draft_id)` | status (`awaiting_confirmation`, `awaiting_upload`, `processing`, `ready`, `expired`, `cancelled`), counts-only omission report, review link |
 
 The CLI still takes a plain path, because a person typing a command is not a model message.
 
-**Choosing and confirming happen in a trusted interface, not in the conversation.** `select_and_send` opens the selection on the person's screen: through MCP elicitation when the client offers a trusted form, otherwise as a local browser page (`127.0.0.1`, random port and token). There the person sees names and files and picks the focus, the chapters and each illustration's rights (`permitted`, `review_required`, `withheld`). They see the destination host, and they confirm with "Send this selection". The agent cannot confirm, and no tool argument can confirm. The confirmation is bound to the exact `selection_sha256` and destination.
+**Sequence.**
+1. The agent calls the host's `create_draft` with an idempotency key and, optionally, non-identifying counts. The host returns `draft_id`, the review link and `awaiting_confirmation`.
+2. The agent calls `select_and_send(draft_id, input_handle)`. The connector shows the selection on the person's screen: through MCP elicitation when the client offers a trusted form, otherwise as a local browser page (`127.0.0.1`, random port and token). There the person sees names and files and picks the focus, the chapters and each illustration's rights (`permitted`, `review_required`, `withheld`). The connector builds the input ZIP in a temporary folder before confirmation: one GEDCOM, the chosen media and chapters, and a `publication.json` holding those choices. The screen shows the ZIP's digest and the destination host and draft. The person presses "Send this selection". The agent cannot confirm, and no tool argument can confirm.
+3. The connector records the confirmation with the host, outside model messages, using the person's signed-in session. That moves the draft to `awaiting_upload`. Declining sends no family data, requests no upload slot and deletes the ZIP, and the empty draft expires.
+4. While the draft is `awaiting_upload`, the connector asks the host's slot endpoint for that draft (for example `POST /drafts/<draft_id>/slot`, with an upload-scoped sign-in) for a short-lived, single-use slot. It sends the ZIP with HTTPS `PUT`, `Content-Type: application/zip` and `Content-SHA256`, then deletes the ZIP. `create_draft` never returns a slot, and slots never leave the connector.
 
-**Transfer.** Nothing happens at the host before the person confirms, so a declined selection leaves no draft and no slot.
-1. The connector builds the input ZIP in a temporary folder: one GEDCOM, the chosen media, the chosen chapters and a `publication.json` holding those choices.
-2. It authenticates to the host with its own stored sign-in, kept outside model context (OAuth 2.0 device authorization, started once in the browser).
-3. It creates the draft through the host's API, sending the selection summary and an idempotency key derived from `selection_sha256`. It receives the draft id, a short-lived single-use upload slot and the review link. The slot stays inside the connector.
-4. It sends the ZIP with HTTPS `PUT`, `Content-Type: application/zip` and `Content-SHA256`, then deletes the ZIP.
+**Sign-in.** The connector signs in through the person's browser: an authorization-code flow with a loopback redirect to `127.0.0.1`. It stores the session outside model context. It does not depend on the device authorization grant.
 
-The selection summary goes to the host only, never to the agent. The host's omission report back to the agent holds counts and reason codes. Detailed names stay in the private proof.
+The selection details go to the host only, never to the agent. The host's report back to the agent holds counts and reason codes. Detailed names stay in the private proof.
 
-**Lost responses.** The connector never retries a slot it has used. After a lost response it repeats the create call with the same idempotency key, which returns the same draft, and checks its status. If the draft is still `awaiting_upload`, it asks for a fresh slot and sends again. Otherwise it reports the status. It never creates a second draft for one selection.
+**Lost responses.** The connector never retries a slot it has used. After a lost response it calls `draft_status` for the same draft. It requests a fresh slot only if the draft is still `awaiting_upload`. Otherwise it reports the status. It never creates a second draft for one selection.
 
 **Declining** sends nothing and deletes the temporary ZIP.
 
@@ -192,7 +193,7 @@ Withheld and living people are absent from every reader file. Only json, md, pdf
 
 `engine/skills/genealogy-publish/SKILL.md` is in the `common` group. Someone without a workspace copies the folder into their agent's skills directory. It wraps the local helper:
 
-- It starts `choose_input` and `select_and_send` when the person asks to send work to a service, and lets the person pick, choose and confirm on their own screen.
+- When the person asks to send work to a service, it calls the host's `create_draft`, then `choose_input` (automatic inside a workspace) and `select_and_send`, and lets the person choose and confirm on their own screen.
 - It gives the person the proof or review link and stops. It never answers decisions, approves, shares, orders or pays.
 - It keeps GEDCOM contents, names, file names, story text, images, reports, PDFs, upload slots and tokens out of messages. It quotes counts, statuses and ids.
 
@@ -229,8 +230,8 @@ Three PRs, each with a cross-family review, after PRs #176 and #177:
 6. In every packaged file, the PDF text and the JSON contain no name, year or placeholder of a withheld or living person from the fictional fixture.
 7. `approve` with hashes that differ from the current files is refused. Changing one byte of an approved PDF makes `package` exit 2.
 8. `publish approve` without a terminal exits 2. The local approve endpoint answers 403 without the run's token and 409 with open decisions.
-9. Against a local test host, `select_and_send` sends nothing until the person confirms in the selection screen, and no tool argument can confirm. Declining deletes the ZIP. A confirmed send `PUT`s bytes whose SHA-256 equals `selection_sha256`. After a dropped response the connector checks the status, gets a fresh slot only while the draft is `awaiting_upload`, and never reuses a slot. The test host sees a single draft.
-10. No tool argument, tool result or connector log line contains a person's name, a file name, a path, file contents, an upload URL or a token. A test scans all of them for the fixture's names, file names and the slot URL. Declining in the selection screen leaves the test host with no draft and no slot.
+9. Against a local test host: `create_draft` arguments hold only the key and counts. Before confirmation the host receives no family data and issues no slot. Declining leaves an empty draft and no slot. A confirmed send `PUT`s bytes whose SHA-256 equals the digest shown on the confirmation screen. After a dropped response the connector calls `draft_status`, gets a fresh slot only while the draft is `awaiting_upload`, never reuses a slot, and the host sees a single draft.
+10. No tool argument, tool result or connector log line contains a person's name, a file name, a path, file contents, an upload URL or a token. A test scans all of them for the fixture's names, file names and the slot URL.
 11. `package` refuses any item whose renderer report does not state a shared rendering, including today's book, and the details say "not proven safe to share". The same book stays downloadable from the private proof.
 12. `cleanup` leaves no temporary workspace or input copy behind.
 13. An owner-only print package is refused without its own explicit approval, refused while a rights or restriction decision is open, and never has a reader part.
