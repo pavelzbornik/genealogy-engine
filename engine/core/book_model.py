@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote
 
+from .publication_privacy import is_restricted, is_withheld
 from .book_coverage import Coverage, coverage, snapshot_husbands, snapshot_people
 from .book_metadata import PUBLICATION, edition_text, validate_stories
 from .book_geography import Geography, geography
@@ -900,10 +901,8 @@ def build_book_model(
     """):
         d = dict(r)
         persons[d["id"]] = d
-        # A privacy restriction from the source and the living rule are separate facts; either withholds the person.
-        # Any value other than "default" counts as restricted, so an unknown value never publishes anyone.
-        d["restricted"] = (d["privacy"] or "default") != "default"
-        d["withheld"] = bool(d["is_living"]) or d["restricted"]
+        d["restricted"] = is_restricted(d)
+        d["withheld"] = is_withheld(d)
         if d["withheld"]:
             if d["full_name"] and " " in str(d["full_name"]).strip():
                 living_names.add(str(d["full_name"]).strip())
