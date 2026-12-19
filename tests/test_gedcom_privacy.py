@@ -225,3 +225,13 @@ def test_book_withholds_restricted_people_and_keeps_permitted_relatives(tmp_path
     assert res["restricted"] == 2
     assert any("2" in w and "restrict" in w for w in res["privacy_warnings"])
     assert "privacy restriction" in text
+
+
+def test_withheld_rule_keeps_restriction_and_living_apart():
+    from engine.core.publication_privacy import is_restricted, is_withheld
+
+    assert not is_withheld({"is_living": 0, "privacy": "default"})
+    assert is_withheld({"is_living": 1, "privacy": "default"}) and not is_restricted({"is_living": 1})
+    assert is_withheld({"is_living": 0, "privacy": "restricted"})
+    assert is_restricted({"privacy": "something-new"})
+    assert not is_restricted({"privacy": None})
