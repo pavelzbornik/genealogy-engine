@@ -142,14 +142,14 @@ FORMATS: Dict[str, Format] = {
     "poster": Format(
         name="poster", width=700, height=500, page_w=700, bleed=3, margin=14, bottom=14, gutter=0,
         header=54, footer=36, center_gap=20, partner_w=82, col_gap=5.5, vgap=2.4, pad=2.0, bar=1.6,
-        partner_pt=19, gen_pt=(15, 12.5, 10.8, 9.6, 8.8, 8.2, 7.8), min_name=8.0, min_detail=7.0,
-        detail_ratio=0.82, title_pt=54, kicker_pt=12, subtitle_pt=16, note_pt=11, child_pt=12.5,
+        partner_pt=19, gen_pt=(16, 14, 12.5, 11.5, 11, 10.5, 10.5), min_name=10.5, min_detail=10.0,
+        detail_ratio=0.84, title_pt=54, kicker_pt=12, subtitle_pt=16, note_pt=11, child_pt=13,
         max_generations=7, line_pt=0.8),
     "spread": Format(
         name="spread", width=420, height=297, page_w=210, bleed=3, margin=13, bottom=14, gutter=14,
         header=21, footer=27, center_gap=28, partner_w=41, col_gap=3.4, vgap=1.2, pad=1.1, bar=1.0,
-        partner_pt=10.5, gen_pt=(9.0, 8.2, 7.6, 7.1, 6.8), min_name=6.8, min_detail=6.5,
-        detail_ratio=0.86, title_pt=19, kicker_pt=7, subtitle_pt=8.5, note_pt=6.6, child_pt=8.6,
+        partner_pt=10.5, gen_pt=(9.2, 8.6, 8.0, 7.6, 7.4), min_name=7.4, min_detail=7.0,
+        detail_ratio=0.88, title_pt=19, kicker_pt=7, subtitle_pt=8.5, note_pt=7.0, child_pt=8.8,
         max_generations=4, line_pt=0.5),
 }
 
@@ -237,16 +237,29 @@ class _Builder:
         inner = width - 2 * self.fmt.pad - self.fmt.bar
         rows = []
         tag = f"\u00d7{card.paths}" if card.paths > 1 and card.kind in ("person", "partner") else ""
-        if card.number is not None:
-            rows.append(("mono", det, "regular", "ink-soft", self.ref(card.number), "start", tag))
+        # Compact cards (dense trees): number and years share the top line, places and the "+N" line go.
+        compact = self.drop_places and not partner
+        if compact and card.more:
+            tag = (tag + " " if tag else "") + f"+{card.more}"
         if card.kind in ("unknown", "unnamed"):
+            if compact:
+                rows.append(("sans", det, "italic", "ink-soft", f"{self.ref(card.number)} \u00b7 {card.name}", "start",
+                             ""))
+                return rows
+            rows.append(("mono", det, "regular", "ink-soft", self.ref(card.number), "start", ""))
             for line in self.wrapped(card.name, "sans", det, inner, "italic", 2):
                 rows.append(("sans", det, "italic", "ink-soft", line, "start", ""))
             return rows
+        if card.number is not None:
+            top = self.ref(card.number)
+            if compact and card.years and card.kind == "person":
+                rows.append(("sans", det, "regular", "ink-soft", f"{top} \u00b7 {card.years}", "start", tag))
+            else:
+                rows.append(("mono", det, "regular", "ink-soft", top, "start", tag))
         if card.kind == "withheld":
             for line in self.wrapped(card.name, "serif", name_pt, inner, "italic", 2):
                 rows.append(("serif", name_pt, "italic", "ink-soft", line, "start", ""))
-            if card.more:
+            if card.more and not compact:
                 rows.append(("sans", det, "regular", "accent", self.s["more"].format(n=card.more), "start", ""))
             return rows
         style = "bold" if partner else "regular"
@@ -256,16 +269,16 @@ class _Builder:
             rows.append(("sans", det, "regular", "accent",
                          self.s["repeat"].format(ref=self.ref(card.repeat_of)), "start", ""))
             return rows
-        if card.years:
+        if card.years and not (compact and card.number is not None):
             rows.append(("sans", det, "regular", "ink", card.years, "start", ""))
-        if card.place and not (self.drop_places and not partner):
+        if card.place and not compact:
             fam = family_for(self.fonts["sans"])
             lines = wrap(card.place, fam, det, inner, max_lines=3)
             if lines is None:
                 lines = [ellipsize(card.place, fam, det, inner)]
                 self.warnings.append(f"Shortened place on {self.ref(card.number) or card.name}: {card.place}")
             rows += [("sans", det, "regular", "ink-soft", line, "start", "") for line in lines]
-        if card.more:
+        if card.more and not compact:
             rows.append(("sans", det, "regular", "accent", self.s["more"].format(n=card.more), "start", ""))
         return rows
 
@@ -343,7 +356,7 @@ class _Builder:
         out = [s["numbers_book"].format(prefix=chart.prefix) if chart.numbering == "book" else s["numbers_chart"]]
         if any(c.kind == "repeat" for c in chart.ancestors):
             out.append(s["repeat_note"])
-        if chart.privacy.get("withheld"):
+        if chart.privacy.get("withheld") and chart.audience != "shared":
             out.append(s["privacy"])
         cont = chart.continued
         if cont:
@@ -617,7 +630,7 @@ def _attempt(chart: CoupleChart, fmt: Format, fonts: Dict[str, str]) -> Optional
             trim = (int(fmt.width), int(fmt.height)) if fmt.name == "poster" else (int(fmt.page_w), int(fmt.height))
             warnings = sorted(set(builder.warnings))
             if drop_places:
-                warnings.append("Places are left out of the outer generations so the names stay legible.")
+                warnings.append("Compact cards: places are left out so the names stay legible at this depth.")
             return Sheet(fmt.name, pages, trim, fmt.bleed, chart.generations, min_pt, chart, fonts, warnings)
     return None
 

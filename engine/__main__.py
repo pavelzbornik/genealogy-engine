@@ -775,6 +775,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="Ancestor generations per side (default: as many as stay legible)")
     p_couple.add_argument("--theme", default="heirloom", help="Book theme name or path to a custom theme JSON")
     p_couple.add_argument("--locale", choices=("cs", "fr", "en"), default=None, help="Default: the workspace locale")
+    p_couple.add_argument("--shared", action="store_true",
+                          help="Leave every trace of withheld people out, for a rendition others will see")
     p_couple.add_argument("-o", "--out", required=True, help="Output .pdf (rendered with WeasyPrint) or .html")
     p_couple.add_argument("--no-sync", action="store_true", help="Read existing engine.sqlite without running sync_db first")
 
@@ -2126,7 +2128,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         try:
             res = render_couple_chart(con, root, args.out, partner_a=args.person, partner_b=args.partner,
                                       layout=args.layout, generations=args.generations, theme=args.theme,
-                                      locale=args.locale)
+                                      locale=args.locale, audience="shared" if args.shared else "private")
         except (ChartDoesNotFit, ValueError) as exc:
             print(json.dumps({"error": str(exc)}, ensure_ascii=False, indent=2))
             return 2

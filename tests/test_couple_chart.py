@@ -186,6 +186,43 @@ def test_withheld_partners_show_placeholders_and_a_warning(cs):
     assert chart.children_withheld == {"living": 1, "restricted": 0}
 
 
+def test_shared_audience_leaves_no_trace_of_withheld_people(cs):
+    _, con = cs
+    chart = build_couple_chart(con, pid(con, "A"), generations=4, audience="shared")
+    numbers = {c.number for c in chart.cards()}
+    # The restricted grandmother (K21) and her branch are gone, not replaced by a placeholder.
+    assert not numbers & {21, 42, 43}
+    assert not [c for c in chart.cards() if c.kind in ("withheld", "unknown")]
+    # The other union keeps the spouse's name and drops the child count.
+    assert chart.other_unions["a"] == [("Terezie Malá", 1914, 0)]
+    assert chart.audience == "shared"
+
+
+def test_shared_audience_counts_continuations_without_withheld_branches(cs):
+    _, con = cs
+    private = build_couple_chart(con, pid(con, "A"), generations=1)
+    shared = build_couple_chart(con, pid(con, "A"), generations=1, audience="shared")
+    # The wife's father (K10) has a restricted mother behind him.
+    assert card_at(private, 10).more > card_at(shared, 10).more
+    assert shared.recorded_generations["b"] <= private.recorded_generations["b"]
+
+
+def test_shared_audience_refuses_a_withheld_partner(cs):
+    _, con = cs
+    with pytest.raises(ValueError, match="withheld"):
+        build_couple_chart(con, pid(con, "C1"), generations=2, audience="shared")
+
+
+def test_shared_html_names_no_placeholder_or_count(cs, tmp_path):
+    root, con = cs
+    out = tmp_path / "shared.html"
+    render_couple_chart(con, root, str(out), partner_a=pid(con, "A"), layout="spread", generations=2,
+                        audience="shared")
+    html = out.read_text(encoding="utf-8")
+    for clue in ("Chráněná", "Žijící", "neznám", "1 dítě", "údaje neuvedeny", "bez jmen"):
+        assert clue not in html, clue
+
+
 def test_french_labels_and_accents(fr):
     _, con = fr
     chart = build_couple_chart(con, fx.person_id(con, "fr", "A"), generations=3)
@@ -229,9 +266,9 @@ def test_poster_fits_with_legible_type(cs):
     sheet = layout_chart(chart, "poster")
     assert sheet.trim_mm == (700, 500)
     assert sheet.bleed_mm == 3
-    assert sheet.generations == 6
-    _assert_sheet_is_clean(sheet, sheet.min_pt)
-    assert sheet.min_pt >= 7
+    # Wall labels stay at 10 pt or larger; the poster drops generations rather than shrink below that.
+    assert 4 <= sheet.generations <= 6
+    _assert_sheet_is_clean(sheet, 10)
 
 
 def test_spread_keeps_text_out_of_the_gutter(cs):
@@ -241,7 +278,8 @@ def test_spread_keeps_text_out_of_the_gutter(cs):
     assert len(sheet.pages) == 2
     assert sheet.trim_mm == (210, 297)
     assert sheet.generations <= 4
-    _assert_sheet_is_clean(sheet, 6.5)
+    # Book pages, notes and legend included, stay at 7 pt or larger.
+    _assert_sheet_is_clean(sheet, 7)
     left, right = sheet.pages
     assert all(c.side != "b" for c in left.cards if c.side)
     assert all(c.side != "a" for c in right.cards if c.side)
@@ -278,9 +316,9 @@ def test_thousands_of_people_choose_a_legible_depth_and_list_continuations(tmp_p
                                  layout="poster")
     assert time.time() - start < 20
     assert report["unsupported"] is None
-    assert 4 <= report["generations"] <= 7
+    assert 3 <= report["generations"] <= 6
     assert report["continued"], "a deep tree must say where its lines continue"
-    assert report["min_pt"] >= 7
+    assert report["min_pt"] >= 10
 
 
 def _deepest_husband(con):

@@ -12,6 +12,12 @@ parents 2n and 2n+1, and the numbers carry a different prefix.
 
 A person reached on several paths (a shared ancestor or pedigree collapse) is drawn in full at the lowest number.
 Other paths end in a repeat card naming that number.
+
+Audience. A private draft (the default) follows the book: a withheld person keeps their position with a "living" or
+"protected" label and nothing else. A shared rendition leaves no trace of withheld people: their cards and the
+branches above them are omitted, unknown-parent slots are not drawn (so a gap looks the same whatever its cause),
+continuation counts skip withheld branches, and other unions show the spouse without a child count. A couple with
+a withheld partner has no shared rendition.
 """
 from __future__ import annotations
 
@@ -26,6 +32,7 @@ from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strin
 from .publication_privacy import is_restricted, is_withheld
 
 SUPPORTED_LAYOUTS = ("poster", "spread")
+AUDIENCES = ("private", "shared")
 
 CHART_STRINGS: Dict[str, Dict[str, str]] = {
     "cs": {
@@ -177,6 +184,7 @@ class CoupleChart:
     privacy: Dict[str, int]
     warnings: List[str] = field(default_factory=list)
     project_name: str = ""
+    audience: str = "private"
 
     def cards(self) -> List[Card]:
         return [self.partner_a, self.partner_b] + self.ancestors + self.children
@@ -256,13 +264,16 @@ class _Tree:
             self._rows[pid] = dict(zip(cols, tuple(r))) if r else None
         return self._rows[pid]
 
-    def ancestors(self, pid: str) -> Set[str]:
+    def ancestors(self, pid: str, skip_withheld: bool = False) -> Set[str]:
+        """Distinct recorded ancestors; with `skip_withheld`, a withheld person and everyone above them are left out."""
         seen: Set[str] = set()
         frontier = [pid]
         for _ in range(_MAX_DEPTH):
             nxt = []
             for p in frontier:
                 for parent in self.parents.get(p, {}).values():
+                    if skip_withheld and is_withheld(self.row(parent) or {}):
+                        continue
                     if parent not in seen:
                         seen.add(parent)
                         nxt.append(parent)
@@ -271,10 +282,11 @@ class _Tree:
             frontier = nxt
         return seen
 
-    def depth(self, pid: str) -> int:
+    def depth(self, pid: str, skip_withheld: bool = False) -> int:
         level, frontier, seen = 0, {pid}, {pid}
         while frontier and level < _MAX_DEPTH:
-            frontier = {q for p in frontier for q in self.parents.get(p, {}).values() if q not in seen}
+            frontier = {q for p in frontier for q in self.parents.get(p, {}).values() if q not in seen
+                        and not (skip_withheld and is_withheld(self.row(q) or {}))}
             seen |= frontier
             if frontier:
                 level += 1
@@ -325,10 +337,13 @@ def _unnamed_visible(row: Dict[str, Any], role: str, today: int) -> Optional[boo
 
 
 def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optional[str] = None,
-                       generations: int = 6, locale: Optional[str] = None) -> CoupleChart:
+                       generations: int = 6, locale: Optional[str] = None, audience: str = "private") -> CoupleChart:
     """Select the couple, their ancestors up to `generations` per side, and the children of their union."""
     if generations < 1:
         raise ValueError("generations must be at least 1")
+    if audience not in AUDIENCES:
+        raise ValueError(f"audience must be one of {', '.join(AUDIENCES)}")
+    shared = audience == "shared"
     cfg = _load_project_config(con)
     loc = (locale or str(cfg.get("locale") or "cs")).lower().split("-")[0]
     loc = loc if loc in LOCALE_STRINGS else "en"
@@ -343,6 +358,8 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
     elif tree.row(partner_b) is None:
         raise ValueError(f"Unknown person {partner_b!r}")
     rows = {"a": tree.row(partner_a), "b": tree.row(partner_b)}
+    if shared and any(is_withheld(r) for r in rows.values()):
+        raise ValueError("A partner is withheld (living or restricted), so this couple has no shared chart.")
 
     # Left partner: the even book number, else the man of a man-and-woman couple, else as given.
     ka, kb = rows["a"]["primary_kekule"], rows["b"]["primary_kekule"]
@@ -416,6 +433,10 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
             ppos, parent = 2 * pos + offset, known.get(role)
             if parent is None:
                 visible = _unnamed_visible(row, role, today) if row else None
+                if shared and not visible:
+                    if visible is False:
+                        privacy["unnamed_parents_hidden"] += 1
+                    continue
                 if visible:
                     ancestors.append(Card(kind="unnamed", side=side, gen=gen + 1, pos=ppos, number=number(ppos),
                                           name=s[f"{role}_unnamed"], role=role, evidence="none"))
@@ -427,6 +448,9 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
                                           name=s[f"{role}_unknown"], role=role, evidence="none"))
                 continue
             prow = tree.row(parent)
+            if shared and is_withheld(prow):
+                count(prow)
+                continue
             paths[parent] += 1
             if parent in first_pos:
                 ref = full_cards.get(parent)
@@ -451,7 +475,7 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
             pid = at_pos.get(card.pos)
             if pid:
                 card.paths = paths[pid]
-                card.known_ancestors = len(tree.ancestors(pid))
+                card.known_ancestors = len(tree.ancestors(pid, skip_withheld=shared))
                 if card.gen == generations:
                     card.more = card.known_ancestors
     for side, pid in (("a", partner_a), ("b", partner_b)):
@@ -479,6 +503,12 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
         entries = []
         for partner, n in groups.items():
             prow = tree.row(partner)
+            if shared:
+                # Only a public spouse, and no count that could include a withheld child.
+                if prow is not None and not is_withheld(prow):
+                    entries.append((_print_name(prow["full_name"]) or t["unknown_name"],
+                                    _union(con, pid, partner)[0], 0))
+                continue
             if prow is None:
                 entries.append((s["other_parent_unrecorded"], None, n))
                 continue
@@ -499,14 +529,15 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
         partner_a=partner_cards["a"], partner_b=partner_cards["b"], ancestors=ancestors, children=children,
         children_withheld=kids_withheld, other_unions=other_unions, union_year=union_year,
         union_place=union_place, generations=generations,
-        recorded_generations={"a": tree.depth(partner_a), "b": tree.depth(partner_b)},
-        privacy=privacy, warnings=warnings, project_name=str(cfg.get("name") or ""),
+        recorded_generations={"a": tree.depth(partner_a, shared), "b": tree.depth(partner_b, shared)},
+        privacy=privacy, warnings=warnings, project_name=str(cfg.get("name") or ""), audience=audience,
     )
 
 
 def render_couple_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, partner_a: str,
                         partner_b: Optional[str] = None, layout: str = "poster", generations: Optional[int] = None,
-                        theme: Optional[str] = None, locale: Optional[str] = None) -> Dict[str, Any]:
+                        theme: Optional[str] = None, locale: Optional[str] = None,
+                        audience: str = "private") -> Dict[str, Any]:
     """Build, lay out and write a couple chart. `out_path` ending in .pdf renders through WeasyPrint; anything
     else writes the HTML only. Returns a report for the author; an unsupported layout is reported, not raised."""
     report: Dict[str, Any] = {"layout": layout, "unsupported": None, "path": None, "warnings": []}
@@ -518,7 +549,7 @@ def render_couple_chart(con: sqlite3.Connection, workspace_root: Any, out_path: 
     from .couple_render import write_chart
 
     requested = generations or (6 if layout == "poster" else 4)
-    chart = build_couple_chart(con, partner_a, partner_b, generations=requested, locale=locale)
+    chart = build_couple_chart(con, partner_a, partner_b, generations=requested, locale=locale, audience=audience)
     sheet = layout_chart(chart, layout, theme=theme, auto=generations is None)
     shown = sheet.chart
     paths = write_chart(sheet, out_path, theme=theme)
@@ -529,6 +560,7 @@ def render_couple_chart(con: sqlite3.Connection, workspace_root: Any, out_path: 
         "generations": sheet.generations,
         "recorded_generations": shown.recorded_generations,
         "numbering": shown.numbering,
+        "audience": shown.audience,
         "people_shown": sum(1 for c in shown.cards() if c.kind in ("partner", "person", "child")
                             and c.person_id),
         "continued": shown.continued,
