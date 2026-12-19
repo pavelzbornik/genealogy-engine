@@ -44,6 +44,9 @@ python -I -X utf8 -m engine publish family.ged
 
 # Assemble a family book from the same stories, records and media as the website
 python -I -X utf8 -m engine --root ./my-family-tree export book --scope family -o family.pdf
+
+# Print both partners' ancestors around one marriage as a 70 x 50 cm poster or a two-page A4 spread
+python -I -X utf8 -m engine --root ./my-family-tree export chart couple <person-id> --layout poster -o couple.pdf
 ```
 
 The [book exporter](docs/book-export.md) uses WeasyPrint. The general edition is the default. Use `--edition personal` to retain reader-specific wording. Use `--scope lineage --target <slug>` for one lineage or `--profile mobile` for narrow pages. Print editions put dates and house numbers in the margin. Link people and records in story Markdown to let the exporter illustrate documented parent-child relationships and place selected scans beside their citations. Other selected scans appear in a chapter gallery. Check the prose and images for private information before sharing a PDF.
@@ -55,6 +58,7 @@ Run `sync` to refresh an existing SQLite database after upgrading the engine.
 | Guide | What it covers |
 | --- | --- |
 | [Publishing a family book](docs/publishing.md) | A private book proof from a GEDCOM, ZIP or workspace without changing it: what it covers, privacy, chapters and pictures |
+| [Couple charts](docs/couple-chart.md) | Poster and book-spread charts of a couple's ancestors and children, depth and legibility limits, private drafts and shared renditions |
 | [Records, events, and canonical data CLI](docs/cli-records-and-events.md) | Editing records, events, participants, relationships, registries, and exceptions; age backfill; cross-record consistency; batch rehearsal; vital-date projection |
 | [Research tracking, logs, and cases](docs/research-tracking.md) | Session handoffs, outbound requests, research items and sources, visitor privacy testing, search log corrections, and homonymous-couple cases |
 | [Surname origins and distribution](docs/surnames.md) | Lineage surname commands, French INSEE coverage, offline Italian lookup, and Czech lookup via Kotík (1897) |
