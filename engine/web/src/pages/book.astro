@@ -1,5 +1,8 @@
 ---
+import { printOnly } from '../lib/bookLibrary.ts';
+import { getProjectConfig } from '../lib/db.ts';
 import PrintBook from '../components/PrintBook.astro';
 import BookDownloads from '../components/BookDownloads.astro';
+const cfg = getProjectConfig();
 ---
-{Astro.isPrerendered ? <PrintBook /> : <BookDownloads />}
+{printOnly(Astro.isPrerendered, cfg.site?.auth_mode) ? <PrintBook /> : <BookDownloads />}

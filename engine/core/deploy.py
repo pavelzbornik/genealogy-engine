@@ -1,4 +1,4 @@
-"""Deploy the static build (engine/web/dist-static) to Netlify with the workspace's own account.
+"""Build private sites with fresh books and deploy static sites to Netlify with the workspace's own account.
 
 Credentials come from the workspace's .env (NETLIFY_AUTH_TOKEN, NETLIFY_SITE_ID). When that file exists both keys must
 be in it (plain values or `op://` references resolved via `op run --env-file .env`), and no other NETLIFY_* variable
@@ -16,13 +16,17 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
+import re
 import shutil
 import subprocess
+import tempfile
 import urllib.error
 import urllib.request
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import invites
+from .layout import folder
 from .storage import read_json
 
 NETLIFY_CLI = "netlify-cli@27.20.1"
@@ -118,6 +122,8 @@ def _checked_build(root: str, web_dir: str) -> Tuple[str, bool]:
     if not os.path.exists(os.path.join(out, "index.html")):
         raise DeployError(f"no static build in {out}: {rebuild} first.")
     gated = (read_json(os.path.join(root, "project.json"), {}).get("site") or {}).get("auth_mode") == "netlify-invites"
+    if not gated and stamp.get("gated"):
+        raise DeployError("Site access settings changed. Rebuild before publishing.")
     if gated:
         gate = os.path.join(web_dir, "netlify", "edge-functions", "gate.js")
         if not (stamp.get("gated") and os.path.exists(gate) and os.path.exists(os.path.join(out, "login.html"))):
@@ -166,11 +172,94 @@ def _discard(deploy_id: str, token: str) -> None:
     urllib.request.urlopen(req, timeout=60).close()
 
 
-def deploy_netlify(root, web_dir, prod: bool = True, message: Optional[str] = None,
+def _build_library(root: Path, source: Path, stage: Path) -> List[str]:
+    """Build the private site and a fresh catalog from one isolated database."""
+    from .db import sync_db
+
+    project = read_json(root / "project.json", {})
+    if not invites.load(root):
+        raise DeployError("Add an invite before building the private site.")
+    for name in ("src", "gate", "scripts"):
+        shutil.copytree(source / name, stage / name)
+    for name in ("package.json", "package-lock.json", "tsconfig.json", "astro.config.mjs", "netlify.toml"):
+        shutil.copyfile(source / name, stage / name)
+    db = stage / "engine.sqlite"
+    sync_db(str(root), db_path=str(db))
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("NETLIFY_", "GENEALOGY_"))}
+    env.update(GENEALOGY_ENGINE_DB=str(db), GENEALOGY_MEDIA_ROOT=str(root), GENEALOGY_STATIC_BOOKS="1")
+    npm = "npm.cmd" if os.name == "nt" else "npm"
+    for cmd in ([npm, "ci", "--no-audit", "--no-fund"],
+                ["uv", "run", "--script", str(source / "scripts/publish-books.py"), str(root),
+                 "--database", str(db), "--force"],
+                [npm, "run", "build:static"]):
+        subprocess.run(cmd, cwd=stage, env=env, check=True)
+    if project != read_json(root / "project.json", {}):
+        raise DeployError("Project settings changed during the build. Run the deployment again.")
+    return _bundle_books(stage, project)
+
+
+def _bundle_books(stage: Path, project: dict) -> List[str]:
+    """Copy only assets listed in the freshly rendered catalog, never its working files."""
+    library = stage / "books"
+    out = stage / "dist-static"
+    page = (out / "book/index.html").read_text(encoding="utf-8")
+    catalog = read_json(library / "catalog.json", {})
+    generation = catalog.get("id", "")
+    if not re.fullmatch("[a-f0-9]{32}", generation):
+        raise DeployError("Missing or invalid book catalog.")
+    targets = [None] + [line["slug"] for line in project.get("lineages") or [] if line.get("slug")]
+    editions = ["general"]
+    if (project.get("living_policy") or {}).get("show_on_web") is True:
+        editions.append("personal")
+    volumes = catalog.get("volumes", [])
+    if [(v["slug"], v["edition"]) for v in volumes] != [(s, e) for s in targets for e in editions]:
+        raise DeployError("The book catalog does not match the site's families and editions.")
+    dest = out / "books" / generation
+    paths = []
+    for volume in volumes:
+        if not volume["images"]:
+            raise DeployError("Missing book preview.")
+        for name in [volume["file"], *volume["images"]]:
+            if not re.fullmatch(r"[0-9]+(?:\.pdf|-[0-9]+\.jpg)", name) or f"{generation}/{name}" not in page:
+                raise DeployError("Invalid book asset or missing library link.")
+            src = library / generation / name
+            if not src.is_file() or not src.stat().st_size:
+                raise DeployError(f"Missing book asset {name}.")
+            paths.append(f"books/{generation}/{name}")
+    dest.mkdir(parents=True)
+    for path in paths:
+        name = Path(path).name
+        shutil.copyfile(library / generation / name, dest / name)
+    return paths
+
+
+def deploy_netlify(root, web_dir, prod: bool = True, message: Optional[str] = None, **options) -> int:
+    """Rebuild invite-only deployments, including drafts. Open sites keep their print build."""
+    root = Path(root).resolve()
+    options.update(prod=prod, message=message)
+    project = read_json(root / "project.json", {})
+    if (project.get("site") or {}).get("auth_mode") != "netlify-invites":
+        return _upload_static(root, web_dir, **options)
+    if _env_would_be_committed(root):
+        raise DeployError(".env would be committed. Ignore it before deploying.")
+    _credentials(root)  # Fail before a long build if the account is unavailable.
+    work = Path(folder(str(root), "work"))
+    work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="family-site-", dir=work) as directory:
+        stage = Path(directory)
+        try:
+            paths = _build_library(root, Path(web_dir).resolve(), stage)
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            raise DeployError(f"Book build failed before upload: {exc}") from exc
+        return _upload_static(root, stage, book_paths=paths, **options)
+
+
+def _upload_static(root, web_dir, prod: bool = True, message: Optional[str] = None,
                    runner: Callable[[List[str], str, Dict[str, str]], Tuple[int, str]] = _run,
-                   probe: Callable[[str], int] = _status,
+                   probe: Callable[[str], Tuple[int, str]] = _status,
                    publish: Callable[[str, str, str], str] = _publish,
-                   discard: Callable[[str, str], None] = _discard) -> int:
+                   discard: Callable[[str, str], None] = _discard,
+                   book_paths: Optional[List[str]] = None) -> int:
     """Upload a draft, check its gate, then publish that same deploy (prod) or leave it as a draft.
 
     A production deploy is never uploaded with --prod: a draft whose gate fails the check never reaches the live URL.
@@ -180,7 +269,10 @@ def deploy_netlify(root, web_dir, prod: bool = True, message: Optional[str] = No
         raise DeployError(".env holds the Netlify token but git would commit it: add `.env` to .gitignore "
                           "(and `git rm --cached .env` if it is already tracked).")
     env = _credentials(root)
+    project = read_json(os.path.join(root, "project.json"), {})
     out, gated = _checked_build(root, web_dir)
+    if not gated and (book_paths or os.path.exists(os.path.join(out, "books"))):
+        raise DeployError("Refusing to publish private books without the invite gate.")
     print("Invite gate on." if gated else "WARNING: OPEN SITE, no invite gate (project.json site.auth_mode).")
     npx = "npx.cmd" if os.name == "nt" else "npx"
     cmd = [npx, "-y", NETLIFY_CLI, "deploy", "--no-build", "--json", "--dir", os.path.relpath(out, web_dir),
@@ -205,13 +297,21 @@ def deploy_netlify(root, web_dir, prod: bool = True, message: Optional[str] = No
             except (OSError, ValueError) as e:
                 gone = f"Deleting the draft failed ({e}): delete {deploy_url} in the Netlify UI now."
             return DeployError(f"{reason}, so the draft was not published. {gone}")
+        for path in ["", *(book_paths or [])]:
+            url = deploy_url + "/" + path
+            try:
+                status, body = probe(url)
+            except (OSError, ValueError) as e:
+                raise refuse(f"could not reach {url} ({e}): the gate is NOT verified")
+            if status != 401 or GATE_MARKER not in body:
+                raise refuse(f"the draft {url} answered {status} without a link, not 401 with the invite login "
+                             "page: its gate does not work")
+        if project != read_json(os.path.join(root, "project.json"), {}):
+            raise refuse("Project settings changed during upload")
         try:
-            status, body = probe(deploy_url + "/")
-        except (OSError, ValueError) as e:
-            raise refuse(f"could not reach {deploy_url}/ ({e}): the gate is NOT verified")
-        if status != 401 or GATE_MARKER not in body:
-            raise refuse(f"the draft {deploy_url}/ answered {status} without a link, not 401 with the invite login "
-                         "page: its gate does not work")
+            _checked_build(root, web_dir)
+        except DeployError as exc:
+            raise refuse(str(exc)) from exc
         print("Checked: without a link the draft answers 401 with the invite login page.")
     if prod:
         try:

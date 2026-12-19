@@ -4,6 +4,10 @@ import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { resolveDbPath, withDb } from './db.ts';
 
+export function printOnly(prerendered: boolean, authMode?: string, enabled = process.env.GENEALOGY_STATIC_BOOKS) {
+  return prerendered && !(authMode === 'netlify-invites' && enabled === '1');
+}
+
 interface Volume {
   slug: string | null;
   edition: 'general' | 'personal';

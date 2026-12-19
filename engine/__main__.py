@@ -814,7 +814,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_deploy = sub.add_parser("deploy", help="Publish the static website build")
     deploy_sub = p_deploy.add_subparsers(dest="deploy_cmd", required=True)
-    p_dn = deploy_sub.add_parser("netlify", help="Deploy engine/web/dist-static with NETLIFY_AUTH_TOKEN and "
+    p_dn = deploy_sub.add_parser("netlify", help="Rebuild invite-only sites with books and deploy with NETLIFY_AUTH_TOKEN and "
                                                  "NETLIFY_SITE_ID from the workspace .env")
     p_dn.add_argument("--draft", action="store_true", help="Draft deploy on its own URL instead of production")
     p_dn.add_argument("--message", help="Note shown in the Netlify deploy log")
@@ -2105,7 +2105,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         import datetime
         from .core import invites
         today = datetime.date.today().isoformat()
-        deploy_note = "Takes effect on the website after `npm run build:static` and `deploy netlify`."
+        deploy_note = "Takes effect on the invite-only website after `deploy netlify`."
         try:
             if args.inv_cmd == "list":
                 entries = invites.load(root)

@@ -10,8 +10,8 @@ Astro reads `work/engine.sqlite` (`pracovni/engine.sqlite` before migration) dir
 ## 1. Preview, Static Build & Deploy
 - **Data-only changes:** `python -I -X utf8 -m engine sync` (< 1 s; SSR updates immediately).
 - **Web code changes (`engine/web/src/`):** `cd engine/web && npm run build:ssr`, restart SSR, then `npm test && npm run smoke:ssr`.
-- **Static build & Netlify deploy:** Never deploy publicly unless explicitly asked; batch deploys at most weekly (free-plan credits). Run `engine audit --section content --section links`, `cd engine/web && npm ci && npm run build:static`, then `python -I -X utf8 vendor/engine/cli.py deploy netlify` (requires workspace `.env` with `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID`, gitignored).
-- **Invite links:** `invites add|list|rename|renew|revoke`. Only rename and revoke support batch. Save each new key once. Rebuild before deploying. For leaks, revoke and delete older Netlify deploys in the UI.
+- **Static build & Netlify deploy:** Never deploy publicly unless explicitly asked; batch deploys at most weekly (free-plan credits). Run `engine audit --section content --section links`. For open sites only, run `npm ci && npm run build:static` in the engine web directory. For invite-only sites the deploy command builds the website, books and previews together on every run, including drafts. It requires uv, npm and WeasyPrint system libraries. From the workspace run `python -I -X utf8 vendor/engine/cli.py deploy netlify` (requires workspace `.env` with `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID`, gitignored).
+- **Invite links:** `invites add|list|rename|renew|revoke`. Only rename and revoke support batch. Save each new key once. Deploy again to update the live invite list. For leaks, revoke and delete older Netlify deploys in the UI.
 
 ## 2. News, Highlights & Stories
 Write for non-technical family readers in `project.json` → `locale` (no internal file paths, IDs, or CLI jargon).

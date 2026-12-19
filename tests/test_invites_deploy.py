@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -139,7 +140,7 @@ def test_deploy_uses_workspace_env_not_the_shell(tmp_path, monkeypatch):
     monkeypatch.setenv("NETLIFY_SITE_ID", "other-site")
     ws, web = _gated(tmp_path)
     run, publish = _Runner(), _Publish()
-    assert deploy.deploy_netlify(ws, web, prod=True, runner=run, probe=_Probe(), publish=publish) == 0
+    assert deploy._upload_static(ws, web, prod=True, runner=run, probe=_Probe(), publish=publish) == 0
     (cmd, cwd, env), = run.calls
     assert env["NETLIFY_AUTH_TOKEN"] == "tok" and env["NETLIFY_SITE_ID"] == "site-1"
     assert "tok" not in " ".join(cmd), "the token must not reach the command line"
@@ -153,7 +154,7 @@ def test_deploy_uses_workspace_env_not_the_shell(tmp_path, monkeypatch):
 def test_draft_deploy_is_not_published(tmp_path):
     ws, web = _built(tmp_path, site={})
     run, publish = _Runner(), _Publish()
-    assert deploy.deploy_netlify(ws, web, prod=False, runner=run, publish=publish) == 0
+    assert deploy._upload_static(ws, web, prod=False, runner=run, publish=publish) == 0
     assert "--prod" not in run.calls[0][0] and publish.calls == []
 
 
@@ -163,20 +164,20 @@ def test_deploy_refuses_without_credentials(tmp_path, monkeypatch, env):
     monkeypatch.delenv("NETLIFY_SITE_ID", raising=False)
     ws, web = _built(tmp_path, env=env)
     with pytest.raises(deploy.DeployError, match="NETLIFY_"):
-        deploy.deploy_netlify(ws, web, runner=_Runner())
+        deploy._upload_static(ws, web, runner=_Runner())
 
 
 def test_deploy_refuses_a_gated_site_without_gate(tmp_path):
     ws, web = _built(tmp_path, site={"auth_mode": "netlify-invites"}, gate=False)
     with pytest.raises(deploy.DeployError, match="gate"):
-        deploy.deploy_netlify(ws, web, runner=_Runner())
+        deploy._upload_static(ws, web, runner=_Runner())
 
 
 def test_deploy_refuses_without_build(tmp_path):
     ws, web = _built(tmp_path)
     (web / "dist-static" / "index.html").unlink()
     with pytest.raises(deploy.DeployError, match="build:static"):
-        deploy.deploy_netlify(ws, web, runner=_Runner())
+        deploy._upload_static(ws, web, runner=_Runner())
 
 
 def test_deploy_refuses_an_env_file_git_would_commit(tmp_path):
@@ -184,9 +185,9 @@ def test_deploy_refuses_an_env_file_git_would_commit(tmp_path):
     ws, web = _built(tmp_path)
     subprocess.run(["git", "init", "-q", str(ws)], check=True)
     with pytest.raises(deploy.DeployError, match=".gitignore"):
-        deploy.deploy_netlify(ws, web, runner=_Runner())
+        deploy._upload_static(ws, web, runner=_Runner())
     (ws / ".gitignore").write_text(".env\n", encoding="utf-8")
-    assert deploy.deploy_netlify(ws, web, runner=_Runner(), publish=_Publish()) == 0
+    assert deploy._upload_static(ws, web, runner=_Runner(), publish=_Publish()) == 0
 
 
 # --- review round 1 ----------------------------------------------------------------------------------------------
@@ -235,35 +236,35 @@ def test_deploy_refuses_a_stale_gate_after_revoke(tmp_path):
     invites.revoke(ws, "p1")
     invites.add(ws, "B", "d")
     with pytest.raises(deploy.DeployError, match="build:static"):
-        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe())
+        deploy._upload_static(ws, web, runner=_Runner(), probe=_Probe())
 
 
 def test_deploy_refuses_a_build_of_another_workspace(tmp_path):
     ws, web = _gated(tmp_path)
     _stamp(ws, web, root=tmp_path / "other")
     with pytest.raises(deploy.DeployError, match="another workspace"):
-        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe())
+        deploy._upload_static(ws, web, runner=_Runner(), probe=_Probe())
 
 
 def test_deploy_refuses_without_build_stamp(tmp_path):
     ws, web = _gated(tmp_path)
     (web / ".static-build.json").unlink()
     with pytest.raises(deploy.DeployError, match="build:static"):
-        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe())
+        deploy._upload_static(ws, web, runner=_Runner(), probe=_Probe())
 
 
 def test_partial_env_file_does_not_borrow_from_the_shell(tmp_path, monkeypatch):
     monkeypatch.setenv("NETLIFY_AUTH_TOKEN", "other-account")
     ws, web = _gated(tmp_path, env="NETLIFY_SITE_ID=site-1\n")
     with pytest.raises(deploy.DeployError, match="NETLIFY_AUTH_TOKEN"):
-        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe())
+        deploy._upload_static(ws, web, runner=_Runner(), probe=_Probe())
 
 
 def test_inherited_netlify_vars_do_not_reach_the_cli(tmp_path, monkeypatch):
     monkeypatch.setenv("NETLIFY_API_URL", "https://elsewhere")
     ws, web = _gated(tmp_path)
     run = _Runner()
-    deploy.deploy_netlify(ws, web, runner=run, probe=_Probe(), publish=_Publish())
+    deploy._upload_static(ws, web, runner=run, probe=_Probe(), publish=_Publish())
     env = run.calls[0][2]
     assert "NETLIFY_API_URL" not in env and env["NETLIFY_AUTH_TOKEN"] == "tok"
 
@@ -271,7 +272,7 @@ def test_inherited_netlify_vars_do_not_reach_the_cli(tmp_path, monkeypatch):
 def test_gated_deploy_checks_the_gate_is_live(tmp_path):
     ws, web = _gated(tmp_path)
     probe = _Probe(401)
-    assert deploy.deploy_netlify(ws, web, runner=_Runner(), probe=probe, publish=_Publish()) == 0
+    assert deploy._upload_static(ws, web, runner=_Runner(), probe=probe, publish=_Publish()) == 0
     assert probe.urls == ["https://abc--fam.netlify.app/"]
 
 
@@ -279,7 +280,7 @@ def test_open_draft_is_never_published_and_is_deleted(tmp_path):
     ws, web = _gated(tmp_path)
     publish, discard = _Publish(), _Discard()
     with pytest.raises(deploy.DeployError, match="not published"):
-        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe(200), publish=publish, discard=discard)
+        deploy._upload_static(ws, web, runner=_Runner(), probe=_Probe(200), publish=publish, discard=discard)
     assert publish.calls == [] and discard.calls == [("abc", "tok")]
 
 
@@ -287,7 +288,7 @@ def test_a_401_that_is_not_the_gate_login_page_fails(tmp_path):
     ws, web = _gated(tmp_path)
     publish, discard = _Publish(), _Discard()
     with pytest.raises(deploy.DeployError, match="not published"):
-        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe(401, "Password protected"), publish=publish,
+        deploy._upload_static(ws, web, runner=_Runner(), probe=_Probe(401, "Password protected"), publish=publish,
                               discard=discard)
     assert publish.calls == [] and discard.calls == [("abc", "tok")]
 
@@ -295,7 +296,7 @@ def test_a_401_that_is_not_the_gate_login_page_fails(tmp_path):
 def test_gated_draft_mode_still_checks_the_gate(tmp_path):
     ws, web = _gated(tmp_path)
     with pytest.raises(deploy.DeployError, match="not published"):
-        deploy.deploy_netlify(ws, web, prod=False, runner=_Runner(), probe=_Probe(200), discard=_Discard())
+        deploy._upload_static(ws, web, prod=False, runner=_Runner(), probe=_Probe(200), discard=_Discard())
 
 
 def test_failed_publish_is_reported(tmp_path):
@@ -304,7 +305,7 @@ def test_failed_publish_is_reported(tmp_path):
     def publish(site_id, deploy_id, token):
         raise OSError("503")
     with pytest.raises(deploy.DeployError, match="publish https://abc--fam.netlify.app in the Netlify UI"):
-        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe(), publish=publish)
+        deploy._upload_static(ws, web, runner=_Runner(), probe=_Probe(), publish=publish)
 
 
 def test_unreachable_draft_is_not_published(tmp_path):
@@ -315,7 +316,7 @@ def test_unreachable_draft_is_not_published(tmp_path):
         raise urllib.error.URLError("dns")
     publish = _Publish()
     with pytest.raises(deploy.DeployError, match="NOT verified"):
-        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=probe, publish=publish, discard=_Discard())
+        deploy._upload_static(ws, web, runner=_Runner(), probe=probe, publish=publish, discard=_Discard())
     assert publish.calls == []
 
 
@@ -323,7 +324,7 @@ def test_unreadable_cli_output_is_not_published(tmp_path):
     ws, web = _gated(tmp_path)
     publish = _Publish()
     with pytest.raises(deploy.DeployError, match="not published"):
-        deploy.deploy_netlify(ws, web, runner=lambda c, w, e: (0, "{oops"), probe=_Probe(), publish=publish)
+        deploy._upload_static(ws, web, runner=lambda c, w, e: (0, "{oops"), probe=_Probe(), publish=publish)
     assert publish.calls == []
 
 
@@ -341,7 +342,7 @@ def test_deploy_uses_resolved_env_when_dotenv_has_op_references(tmp_path, monkey
         env="NETLIFY_AUTH_TOKEN=op://Vault/Netlify/token\nNETLIFY_SITE_ID=op://Vault/Netlify/site_id\n",
     )
     run, publish = _Runner(), _Publish()
-    assert deploy.deploy_netlify(ws, web, prod=True, runner=run, probe=_Probe(), publish=publish) == 0
+    assert deploy._upload_static(ws, web, prod=True, runner=run, probe=_Probe(), publish=publish) == 0
     (cmd, _, env), = run.calls
     assert env["NETLIFY_AUTH_TOKEN"] == "resolved-tok"
     assert env["NETLIFY_SITE_ID"] == "resolved-site"
@@ -358,7 +359,7 @@ def test_deploy_refuses_unresolved_op_reference_without_leaking_ref(tmp_path, mo
         env=f"NETLIFY_AUTH_TOKEN={secret_ref}\nNETLIFY_SITE_ID=site-1\n",
     )
     with pytest.raises(deploy.DeployError) as exc:
-        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe(), publish=_Publish())
+        deploy._upload_static(ws, web, runner=_Runner(), probe=_Probe(), publish=_Publish())
     msg = str(exc.value)
     assert "NETLIFY_AUTH_TOKEN" in msg
     assert "op run" in msg
@@ -371,7 +372,115 @@ def test_deploy_refuses_unresolved_op_reference_in_shell_without_dotenv(tmp_path
     monkeypatch.setenv("NETLIFY_SITE_ID", "site-1")
     ws, web = _gated(tmp_path, env=None)
     with pytest.raises(deploy.DeployError) as exc:
-        deploy.deploy_netlify(ws, web, runner=_Runner(), probe=_Probe(), publish=_Publish())
+        deploy._upload_static(ws, web, runner=_Runner(), probe=_Probe(), publish=_Publish())
     msg = str(exc.value)
     assert "NETLIFY_AUTH_TOKEN" in msg
     assert secret_ref not in msg
+
+
+def test_invite_deploy_rebuilds_every_time_and_probes_book_files(tmp_path, monkeypatch):
+    ws, web = _gated(tmp_path)
+    builds = []
+
+    def build(root, source, stage):
+        builds.append(stage)
+        assert not stage.joinpath("dist-static").exists()
+        shutil.copytree(web, stage, dirs_exist_ok=True)
+        _stamp(ws, stage)
+        return ["books/vol/0.pdf", "books/vol/0-1.jpg"]
+
+    monkeypatch.setattr(deploy, "_build_library", build)
+    for prod in (False, True):
+        probe, publish = _Probe(), _Publish()
+        assert deploy.deploy_netlify(ws, web, prod=prod, runner=_Runner(), probe=probe, publish=publish) == 0
+        assert [url.split(".app/")[1] for url in probe.urls] == ["", "books/vol/0.pdf", "books/vol/0-1.jpg"]
+        assert bool(publish.calls) == prod
+    assert len(set(builds)) == 2 and not any(stage.exists() for stage in builds)
+
+
+def test_failed_book_build_never_uploads_previous_bundle(tmp_path, monkeypatch):
+    ws, web = _gated(tmp_path)
+    run = _Runner()
+
+    def fail(*args):
+        raise deploy.DeployError("book generation failed")
+
+    monkeypatch.setattr(deploy, "_build_library", fail)
+    with pytest.raises(deploy.DeployError, match="generation failed"):
+        deploy.deploy_netlify(ws, web, runner=run)
+    assert not run.calls
+
+
+def test_open_site_keeps_print_build_and_refuses_leftover_books(tmp_path):
+    ws, web = _built(tmp_path, site={})
+    run = _Runner()
+    assert deploy.deploy_netlify(ws, web, prod=False, runner=run) == 0
+    (web / "dist-static/books").mkdir()
+    with pytest.raises(deploy.DeployError, match="books"):
+        deploy.deploy_netlify(ws, web, prod=False, runner=run)
+    assert len(run.calls) == 1
+
+
+def test_exposed_draft_pdf_blocks_publication(tmp_path):
+    ws, web = _gated(tmp_path)
+    discard, publish = _Discard(), _Publish()
+    with pytest.raises(deploy.DeployError, match="not published"):
+        deploy._upload_static(ws, web, runner=_Runner(), publish=publish, discard=discard,
+                              probe=lambda url: (200, "") if url.endswith(".pdf") else (401, deploy.GATE_MARKER),
+                              book_paths=["books/vol/0.pdf"])
+    assert discard.calls and not publish.calls
+
+
+def test_bundle_copies_only_complete_catalog_assets(tmp_path):
+    generation = "a" * 32
+    library = tmp_path / "books"
+    files = library / generation
+    files.mkdir(parents=True)
+    (files / "0.pdf").write_bytes(b"pdf")
+    (files / "0.html").write_bytes(b"private")
+    page = tmp_path / "dist-static/book"
+    page.mkdir(parents=True)
+    (page / "index.html").write_text(f"{generation}/0.pdf {generation}/0-1.jpg")
+    volume = dict(slug=None, edition="general", file="0.pdf", images=["0-1.jpg"])
+    (library / "catalog.json").write_text(json.dumps(dict(id=generation, volumes=[volume])))
+    with pytest.raises(deploy.DeployError, match="families"):
+        deploy._bundle_books(tmp_path, {"lineages": [{"slug": "mills"}]})
+    with pytest.raises(deploy.DeployError, match="Missing book asset"):
+        deploy._bundle_books(tmp_path, {})
+    (files / "0-1.jpg").write_bytes(b"preview")
+    (files / "0.pdf").write_bytes(b"")
+    with pytest.raises(deploy.DeployError, match="book asset"):
+        deploy._bundle_books(tmp_path, {})
+    (files / "0.pdf").write_bytes(b"pdf")
+    paths = deploy._bundle_books(tmp_path, {})
+    assert set(paths) == {f"books/{generation}/0.pdf", f"books/{generation}/0-1.jpg"}
+    assert sorted(p.name for p in (page.parent / "books" / generation).iterdir()) == ["0-1.jpg", "0.pdf"]
+
+
+def test_revoke_during_draft_check_stops_publication(tmp_path):
+    ws, web = _gated(tmp_path)
+    publish, discard = _Publish(), _Discard()
+
+    def revoke(url):
+        invites.revoke(ws, "p1")
+        return 401, deploy.GATE_MARKER
+
+    with pytest.raises(deploy.DeployError, match="not published"):
+        deploy._upload_static(ws, web, runner=_Runner(), probe=revoke, publish=publish, discard=discard)
+    assert discard.calls and not publish.calls
+
+
+def test_visibility_change_during_upload_blocks_personal_books(tmp_path):
+    ws, web = _gated(tmp_path)
+    publish, discard = _Publish(), _Discard()
+
+    def restrict(url):
+        project = json.loads((ws / "project.json").read_text())
+        project["living_policy"] = {"show_on_web": False}
+        (ws / "project.json").write_text(json.dumps(project))
+        return 401, deploy.GATE_MARKER
+
+    with pytest.raises(deploy.DeployError, match="not published"):
+        deploy._upload_static(ws, web, runner=_Runner(), probe=restrict, publish=publish, discard=discard,
+                              book_paths=["books/vol/0.pdf"])
+    assert discard.calls and not publish.calls
