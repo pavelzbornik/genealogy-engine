@@ -67,6 +67,7 @@ The first slice covers one chart. These capabilities from earlier chart work are
 | Capability | Engine today | Gap |
 | --- | --- | --- |
 | Couple chart inside the book | Standalone PDF | Place the family view at a chapter opening and the four-generation spread in the reference section, with real page numbers. Waits for the restricted-person book changes to merge. |
+| Descendant tail under the union | The union's children only | Draw the children's spouses and later generations, one row per generation, each child under its own parents' union, with other unions' children kept out. |
 | Continuation sheets | "+N" marks and a footer list | Generate the follow-on charts for the listed people in one run. |
 | Descendant chart | Descendant register in the book (d'Aboville) | No drawn chart of a couple's descendants. |
 | Hourglass (ancestors and descendants of one person) | Fan and plates show ancestors only | Missing. |

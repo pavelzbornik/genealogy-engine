@@ -390,3 +390,67 @@ def test_cli_exports_a_couple_chart(cs, tmp_path, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["layout"] == "spread"
     assert out.exists()
+
+
+# The source-side handoff's 16-person proof: a shared grandparent couple and other unions on both sides.
+_SMALL = {
+    # id: (given, sex, birth, father, mother)
+    "Adam": ("M", 1900, "Eli", "Gwen"), "Bea": ("F", 1902, "Jon", "Kay"), "Eli": ("M", 1870, "Hugo", "Iris"),
+    "Gwen": ("F", 1872, None, None), "Jon": ("M", 1871, None, None), "Kay": ("F", 1874, "Hugo", "Iris"),
+    "Hugo": ("M", 1840, None, None), "Iris": ("F", 1842, None, None), "Cara": ("F", 1925, "Adam", "Bea"),
+    "Dan": ("M", 1927, "Adam", "Bea"), "Lena": ("F", 1905, None, None), "Max": ("M", 1935, "Adam", "Lena"),
+    "Nils": ("M", 1898, None, None), "Ola": ("F", 1920, "Nils", "Bea"), "Pete": ("M", 1923, None, None),
+    "Quinn": ("F", 1950, "Pete", "Cara"),
+}
+_UNIONS = [("Adam", "Bea"), ("Eli", "Gwen"), ("Jon", "Kay"), ("Hugo", "Iris"), ("Adam", "Lena"), ("Nils", "Bea"),
+           ("Pete", "Cara")]
+
+
+@pytest.fixture(scope="module")
+def small(tmp_path_factory):
+    from engine.core.db import connect_db, default_db_path
+    from engine.core.import_gedcom import import_gedcom_to_workspace
+    from engine.core.scaffold import init_workspace
+
+    base = tmp_path_factory.mktemp("small")
+    ids = {name: f"@I{i + 1}@" for i, name in enumerate(_SMALL)}
+    lines = ["0 HEAD", "1 GEDC", "2 VERS 5.5.1", "1 CHAR UTF-8"]
+    fams = {u: f"@F{i + 1}@" for i, u in enumerate(_UNIONS)}
+    for name, (sex, born, father, mother) in _SMALL.items():
+        lines += [f"0 {ids[name]} INDI", f"1 NAME {name} /Test/", f"1 SEX {sex}", "1 BIRT", f"2 DATE {born}",
+                  "1 DEAT", f"2 DATE {born + 70}"]
+        lines += [f"1 FAMS {f}" for u, f in fams.items() if name in u]
+        if father or mother:
+            lines.append(f"1 FAMC {fams[(father, mother)]}")
+    for (h, w), f in fams.items():
+        lines += [f"0 {f} FAM", f"1 HUSB {ids[h]}", f"1 WIFE {ids[w]}"]
+        lines += [f"1 CHIL {ids[n]}" for n, v in _SMALL.items() if (v[2], v[3]) == (h, w)]
+    lines.append("0 TRLR")
+    root = base / "ws"
+    init_workspace(str(root), project_id="small", name="Small", locale="en")
+    (base / "s.ged").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    import_gedcom_to_workspace(str(base / "s.ged"), str(root), root_person="Quinn Test")
+    con = connect_db(default_db_path(str(root)))
+    yield con
+    con.close()
+
+
+def _sid(con, name):
+    return con.execute("SELECT id FROM persons WHERE given_name = ?", (name,)).fetchone()[0]
+
+
+def test_small_proof_union_isolates_children_and_marks_shared_grandparents(small):
+    chart = build_couple_chart(small, _sid(small, "Adam"), _sid(small, "Bea"), generations=2)
+    named = [c.name for c in chart.cards() if c.kind not in ("unknown",)]
+    assert [c.name for c in chart.children] == ["Cara Test", "Dan Test"]
+    for absent in ("Max Test", "Ola Test"):
+        assert absent not in named
+    hugo = [c for c in chart.ancestors if c.name == "Hugo Test"]
+    assert sorted(c.kind for c in hugo) == ["person", "repeat"]
+    assert {c.side for c in hugo} == {"a", "b"}
+
+
+def test_small_proof_choosing_the_other_union_changes_partner_and_children(small):
+    chart = build_couple_chart(small, _sid(small, "Adam"), _sid(small, "Lena"), generations=2)
+    assert chart.partner_b.name == "Lena Test"
+    assert [c.name for c in chart.children] == ["Max Test"]
