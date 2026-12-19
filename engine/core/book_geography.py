@@ -29,7 +29,7 @@ def geography(places, people, root, origin, seen, safe_text, reserved=()):
     counts = Counter()
     pairs = []
     for p in people:
-        if p["is_living"]:
+        if p["withheld"]:
             continue
         a, b = p["birth_place_id"], p["death_place_id"]
         counts.update(k for k in (a, b) if k in places)

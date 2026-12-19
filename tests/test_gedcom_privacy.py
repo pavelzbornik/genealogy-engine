@@ -1,0 +1,227 @@
+"""GEDCOM RESN privacy restrictions survive import, rebuild and book export.
+
+All people and places here are invented.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from html import unescape
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.core.db import connect_db, default_db_path, sync_db
+from engine.core.export_book import export_book
+from engine.core.import_gedcom import import_gedcom_to_workspace
+from engine.core.scaffold import init_workspace
+
+# I2 comes masked and undated, the way exporters hand over a protected person. The reasoner can still estimate
+# a birth window for him from his dated parents and son. I7 is protected but dated and long dead, so the
+# restriction must hold whatever the living rule says. Hedda's birth carries its own event-level restriction.
+FIXTURE = """0 HEAD
+1 SOUR FictionTree
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Tomas /Lindqvar/
+1 SEX M
+1 BIRT
+2 DATE 12 MAR 1958
+2 PLAC Brookhollow
+1 DEAT
+2 DATE 4 JUN 2019
+1 FAMC @F1@
+0 @I2@ INDI
+1 NAME Private /Lindqvar/
+1 SEX M
+1 RESN privacy
+1 FAMC @F2@
+1 FAMS @F1@
+0 @I3@ INDI
+1 NAME Marta /Selvane/
+1 SEX F
+1 BIRT
+2 DATE 1934
+2 PLAC Eastmere
+1 DEAT
+2 DATE 2001
+1 FAMC @F3@
+1 FAMS @F1@
+0 @I4@ INDI
+1 NAME Oskar /Lindqvar/
+1 SEX M
+1 RESN locked
+1 BIRT
+2 DATE 5 JAN 1901
+2 PLAC Brookhollow
+1 DEAT
+2 DATE 1970
+1 FAMS @F2@
+0 @I5@ INDI
+1 NAME Hedda /Pirelle/
+1 SEX F
+1 BIRT
+2 DATE 1904
+2 PLAC Coldwater
+2 RESN confidential
+1 DEAT
+2 DATE 1980
+1 FAMS @F2@
+0 @I6@ INDI
+1 NAME Anton /Selvane/
+1 SEX M
+1 BIRT
+2 DATE 1902
+2 PLAC Eastmere
+1 DEAT
+2 DATE 1975
+1 FAMS @F3@
+0 @I7@ INDI
+1 NAME Ilse /Varnow/
+1 SEX F
+1 RESN confidential
+1 BIRT
+2 DATE 1907
+2 PLAC Harrowgate
+1 DEAT
+2 DATE 1991
+2 PLAC Harrowgate
+1 OCCU Weaver
+1 FAMS @F3@
+0 @F1@ FAM
+1 HUSB @I2@
+1 WIFE @I3@
+1 CHIL @I1@
+1 MARR
+2 DATE 1956
+2 PLAC Eastmere
+0 @F2@ FAM
+1 HUSB @I4@
+1 WIFE @I5@
+1 CHIL @I2@
+0 @F3@ FAM
+1 HUSB @I6@
+1 WIFE @I7@
+1 CHIL @I3@
+0 TRLR
+"""
+
+
+def _import(tmp_path: Path):
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="lindqvar", name="Lindqvar Family", locale="en",
+                   root_name="Tomas Lindqvar", build_db=False)
+    ged = tmp_path / "fixture.ged"
+    ged.write_text(FIXTURE, encoding="utf-8")
+    return ws, import_gedcom_to_workspace(str(ged), str(ws), root_person="Tomas Lindqvar")
+
+
+def _persons(ws: Path):
+    out = {}
+    for shard in (ws / "data" / "persons").glob("*.json"):
+        out.update(json.loads(shard.read_text(encoding="utf-8")))
+    return out
+
+
+def _text(html: str) -> str:
+    html = re.sub(r"<style.*?</style>", " ", html, flags=re.S)
+    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", html)))
+
+
+def test_import_keeps_individual_restrictions_apart_from_living(tmp_path):
+    ws, res = _import(tmp_path)
+    persons = _persons(ws)
+    assert persons["I2"]["privacy"] == "restricted"
+    assert persons["I7"]["privacy"] == "restricted"
+    # An edit lock is not a privacy restriction.
+    assert persons["I4"].get("privacy", "default") == "default"
+    assert res["counts"]["restricted"] == 2
+    assert res["counts"]["living"] == 0
+
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        rows = {r["id"]: r for r in con.execute(
+            "SELECT p.id, p.privacy, pc.is_living FROM persons p JOIN person_computed pc ON pc.person_id = p.id")}
+    finally:
+        con.close()
+    # Restricted, yet neither is classed as living: the two flags stay independent.
+    assert rows["I2"]["privacy"] == "restricted" and rows["I2"]["is_living"] == 0
+    assert rows["I7"]["privacy"] == "restricted" and rows["I7"]["is_living"] == 0
+
+    # A rebuild from the canonical files keeps the restriction.
+    sync_db(str(ws), db_path=default_db_path(str(ws)), force=True)
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        assert con.execute("SELECT privacy FROM persons WHERE id='I2'").fetchone()[0] == "restricted"
+    finally:
+        con.close()
+
+
+def test_import_reports_restrictions_without_disclosing_hidden_facts(tmp_path):
+    ws, res = _import(tmp_path)
+    warnings = res["privacy_warnings"]
+    joined = " ".join(warnings)
+    assert any("I2" in w for w in warnings) and any("I7" in w for w in warnings)
+    # The event-level restriction is not supported, so the event is left out and the author is told.
+    assert any("I5" in w and "BIRT" in w for w in warnings)
+    assert any("I4" in w and "locked" in w for w in warnings)
+    for hidden in ("Varnow", "Ilse", "1907", "1991", "Harrowgate", "Weaver", "1904", "Coldwater"):
+        assert hidden not in joined
+    events = []
+    for shard in (ws / "data" / "events").rglob("*.json"):
+        events.extend(json.loads(shard.read_text(encoding="utf-8")).values())
+    hedda_births = [e for e in events if e["kind"] == "birth"
+                    and any(p["person_id"] == "I5" for p in e["participants"])]
+    assert hedda_births == []
+
+
+def test_book_withholds_restricted_people_and_keeps_permitted_relatives(tmp_path):
+    ws, _ = _import(tmp_path)
+    out = tmp_path / "book.html"
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        res = export_book(con, str(ws), out_path=str(out), scope="family")
+    finally:
+        con.close()
+    html = out.read_text(encoding="utf-8")
+    text = _text(html)
+
+    # No estimated or recorded dates, names, places or anchors for restricted people.
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        windows = con.execute("SELECT est_birth_min, est_birth_max FROM person_computed WHERE person_id='I2'").fetchone()
+    finally:
+        con.close()
+    assert windows[0], "the fixture must give the reasoner something to infer"
+    for year in windows:
+        assert f"~{year}" not in text
+        assert f"G3 · {year}" not in text
+    assert "Private Lindqvar" not in text and "Lindqvar, Private" not in text
+    for hidden in ("Varnow", "Ilse", "1907", "1991", "Harrowgate", "Weaver"):
+        assert hidden not in text, hidden
+    # Lineages seeded at import must not be named after a restricted person either.
+    project = json.loads((ws / "project.json").read_text(encoding="utf-8"))
+    assert all(line["anchor_person_id"] not in ("I2", "I7") for line in project["lineages"])
+    assert 'id="p-I2"' not in html and 'id="p-I7"' not in html
+    assert 'href="#p-I2"' not in html and 'href="#p-I7"' not in html
+    # The couple's marriage belongs to the restricted husband too.
+    assert "1956" not in text
+    # The withheld event stays out as well.
+    assert "Coldwater" not in text
+
+    # Permitted relatives keep their details.
+    assert "1958–2019" in text
+    assert "1901–1970" in text
+    assert "Marta Selvane" in text and "1934–2001" in text
+    assert "Anton Selvane" in text and "1902–1975" in text
+
+    # Restricted people are not described as living, and the author learns how many were withheld.
+    assert "Living person" not in text
+    assert res["restricted"] == 2
+    assert any("2" in w and "restrict" in w for w in res["privacy_warnings"])
+    assert "privacy restriction" in text

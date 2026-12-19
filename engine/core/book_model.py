@@ -40,6 +40,9 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "married": "×",
         "died": "†",
         "living_person": "Žijící osoba",
+        "restricted_person": "Chráněná osoba",
+        "restricted_descendants": "Další chránění potomci ({n}) — osobní údaje neuvádíme.",
+        "restricted_note": "Vynechány jsou i údaje osob, jejichž záznamy nesou omezení zveřejnění.",
         "living_privacy": "soukromí",
         "living_descendants": "Další žijící potomci ({n}) — osobní údaje žijících osob neuvádíme.",
         "book_kicker": "Rodová kronika",
@@ -107,6 +110,9 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "married": "×",
         "died": "+",
         "living_person": "Personne vivante",
+        "restricted_person": "Personne protégée",
+        "restricted_descendants": "Autres descendants protégés ({n}) — données personnelles omises.",
+        "restricted_note": "Les données des personnes dont la fiche porte une restriction de diffusion sont aussi omises.",
         "living_privacy": "privé",
         "living_descendants": "Autres descendants vivants ({n}) — données personnelles omises.",
         "book_kicker": "Chronique familiale",
@@ -174,6 +180,9 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "married": "m.",
         "died": "d.",
         "living_person": "Living person",
+        "restricted_person": "Protected person",
+        "restricted_descendants": "Additional protected descendants ({n}) — personal details omitted.",
+        "restricted_note": "Details of people whose records carry a privacy restriction are also omitted.",
         "living_privacy": "private",
         "living_descendants": "Additional living descendants ({n}) — personal details omitted.",
         "book_kicker": "Family Chronicle",
@@ -506,6 +515,7 @@ class BioEntry:
     is_direct: bool
     source_refs: List[Tuple[int, str]]  # (source_no, url)
     living_children_count: int = 0
+    restricted_children_count: int = 0
     implex_note: str = ""
     kekule: int = 0
 
@@ -577,6 +587,7 @@ class BookModel:
     glossary: Dict[str, str] = field(default_factory=dict)
     opening_geo: Geography = field(default_factory=Geography)
     privacy_warnings: List[str] = field(default_factory=list)
+    restricted_count: int = 0
     registered_children: Dict[str, List[str]] = field(default_factory=dict)
 
 
@@ -875,7 +886,7 @@ def build_book_model(
     living_slugs: Set[str] = set()
 
     for r in con.execute("""
-        SELECT p.id, p.slug, p.given_name, p.surname, p.maiden_surname, p.full_name, p.sex, p.living_override,
+        SELECT p.id, p.slug, p.given_name, p.surname, p.maiden_surname, p.full_name, p.sex, p.living_override, p.privacy,
                pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule, pc.all_kekules_json,
                pc.is_living, pc.derived_status,
                bp.country AS birth_country, bp.admin_code AS birth_admin,
@@ -889,7 +900,11 @@ def build_book_model(
     """):
         d = dict(r)
         persons[d["id"]] = d
-        if d["is_living"]:
+        # A privacy restriction from the source and the living rule are separate facts; either withholds the person.
+        # Any value other than "default" counts as restricted, so an unknown value never publishes anyone.
+        d["restricted"] = (d["privacy"] or "default") != "default"
+        d["withheld"] = bool(d["is_living"]) or d["restricted"]
+        if d["withheld"]:
             if d["full_name"] and " " in str(d["full_name"]).strip():
                 living_names.add(str(d["full_name"]).strip())
             living_slugs.add(str(d["id"]))
@@ -898,7 +913,7 @@ def build_book_model(
         else:
             if d["full_name"]:
                 deceased_names.add(str(d["full_name"]).strip())
-        if not d["is_living"]:
+        if not d["withheld"]:
             d["full_name"] = _print_name(d["full_name"]) or t["unknown_name"]
         k_primary = d["primary_kekule"]
         if k_primary is not None:
@@ -974,7 +989,7 @@ def build_book_model(
     living_only_names = living_names - deceased_names
     root_pid = str(cfg.get("root_person_id") or "")
     proband_given_names: Set[str] = set()
-    if root_pid in persons and persons[root_pid]["is_living"] and persons[root_pid]["given_name"]:
+    if root_pid in persons and persons[root_pid]["withheld"] and persons[root_pid]["given_name"]:
         proband_given_names.update(str(persons[root_pid]["given_name"]).split())
     book_cfg = dict(cfg.get("book") or {})
     book_cfg.update(editorial or {})
@@ -1023,7 +1038,7 @@ def build_book_model(
         JOIN person_records pr ON pr.record_id = rec.id
         JOIN persons p ON p.id = pr.person_id
         JOIN person_computed pc ON pc.person_id = p.id
-        WHERE rec.private = 0 AND pc.is_living = 0
+        WHERE rec.private = 0 AND pc.is_living = 0 AND p.privacy = 'default'
         ORDER BY rec.year, rec.id
     """):
         rid = r["id"]
@@ -1109,7 +1124,7 @@ def build_book_model(
         return (int(y), str(p["full_name"] or ""))
 
     def person_years(p: Dict[str, Any]) -> str:
-        if p["is_living"]:
+        if p["withheld"]:
             return t["living_privacy"]
         b = p["birth_year"] or (f"~{p['est_birth_min']}" if p["est_birth_min"] else "")
         d = p["death_year"] or ""
@@ -1122,7 +1137,7 @@ def build_book_model(
         return ""
 
     def person_place(p: Dict[str, Any]) -> str:
-        if p["is_living"]:
+        if p["withheld"]:
             return ""
         return str(p["birth_place"] or p["death_place"] or "")
 
@@ -1286,7 +1301,7 @@ def build_book_model(
         book_subtitle = str(active_branch.get("description") or (active_lineage["name"] if active_lineage else t["book_kicker"]))
 
     # Non-living persons in scope
-    non_living_in_scope = sorted(pid for pid in scoped_person_ids if pid in persons and not persons[pid]["is_living"])
+    non_living_in_scope = sorted(pid for pid in scoped_person_ids if pid in persons and not persons[pid]["withheld"])
 
     # Chronological public source register for scoped persons
     scoped_rec_ids: Set[str] = set()
@@ -1403,19 +1418,20 @@ def build_book_model(
                 p = by_k.get(k)
                 col = color_for_k(k)
                 if p:
-                    nm = t["living_person"] if p["is_living"] else str(p["full_name"] or "")
+                    nm = (t["living_person"] if p["is_living"] else t["restricted_person"]) if p["withheld"] \
+                        else str(p["full_name"] or "")
                     lbl, href = ("", "")
                     if depth == 3 and outer_links and k in outer_links:
                         lbl, href = outer_links[k]
                     col_slots.append(
                         PedigreeSlot(
                             kekule=k,
-                            person_id=None if p["is_living"] else p["id"],
+                            person_id=None if p["withheld"] else p["id"],
                             name=nm,
                             years=person_years(p),
                             place=person_place(p),
                             color=col,
-                            is_living=bool(p["is_living"]),
+                            is_living=bool(p["withheld"]),
                             is_empty=False,
                             link_label=lbl,
                             link_href=href,
@@ -1451,7 +1467,7 @@ def build_book_model(
         place_years: Dict[str, List[int]] = defaultdict(list)
         for pid in pids:
             p = persons.get(pid)
-            if not p or p["is_living"]:
+            if not p or p["withheld"]:
                 continue
             pl = p["birth_place"] or p["death_place"]
             yr = p["birth_year"] if p["birth_place"] else p["death_year"]
@@ -1462,6 +1478,9 @@ def build_book_model(
 
     # Parse stories and map to lineages/branches
     privacy_warnings: List[str] = []
+    restricted_count = sum(1 for pid in scoped_person_ids if pid in persons and persons[pid]["restricted"])
+    if restricted_count:
+        privacy_warnings.append(f"Withheld {restricted_count} people whose records carry a privacy restriction.")
     story_maps = dict(book_cfg.get("maps", {}))
     for path, meta in catalogue.items():
         if meta.get("map_headings"):
@@ -1579,7 +1598,7 @@ def build_book_model(
             if pid in visited or depth > 12 or pid not in scoped_person_ids:
                 return
             p = persons[pid]
-            if p["is_living"]:
+            if p["withheld"]:
                 return
             visited.add(pid)
             anchor = f"p-{pid}"
@@ -1592,7 +1611,7 @@ def build_book_model(
                 vital_parts.append(b_str)
             if p["death_date"] or p["death_year"] or p["death_place"]:
                 vital_parts.append(d_str)
-            sps = [persons[s]["full_name"] for s in spouses_of.get(pid, []) if s in persons and not persons[s]["is_living"] and (scope_norm not in ("lineage", "surname") or s in scoped_person_ids)]
+            sps = [persons[s]["full_name"] for s in spouses_of.get(pid, []) if s in persons and not persons[s]["withheld"] and (scope_norm not in ("lineage", "surname") or s in scoped_person_ids)]
             det_parts = []
             if sps:
                 det_parts.append(f"{t['married']}\u00a0" + ", ".join(sps))
@@ -1606,7 +1625,8 @@ def build_book_model(
                 key=person_sort_key,
             )
             living_kids = sum(1 for c in kids if persons[c]["is_living"])
-            non_living_kids = [c for c in kids if not persons[c]["is_living"]]
+            restricted_kids = sum(1 for c in kids if persons[c]["withheld"] and not persons[c]["is_living"])
+            non_living_kids = [c for c in kids if not persons[c]["withheld"]]
 
             entries.append(
                 BioEntry(
@@ -1620,6 +1640,7 @@ def build_book_model(
                     is_direct=not neutral_branches and bool(p["is_direct_ancestor"]),
                     source_refs=person_source_refs(pid),
                     living_children_count=living_kids,
+                    restricted_children_count=restricted_kids,
                 )
             )
             for cid in non_living_kids:
@@ -1637,7 +1658,7 @@ def build_book_model(
             for i in range(n):
                 k = n + i
                 person = by_k.get(k)
-                public = person and not person["is_living"]
+                public = person and not person["withheld"]
                 fan_wedges.append(
                     FanWedge(
                         gen=g_idx + 1,
@@ -1654,7 +1675,7 @@ def build_book_model(
             grp = by_gen.get(g, [])
             known = len(grp)
             doc = sum(1 for x in grp if x["derived_status"] == "doc")
-            non_liv = [x for x in grp if not x["is_living"]]
+            non_liv = [x for x in grp if not x["withheld"]]
             ys = [x["birth_year"] or x["est_birth_min"] for x in non_liv if (x["birth_year"] or x["est_birth_min"])]
             era = f"~{min(ys)}" if ys else (t["living_privacy"] if g <= 2 else "—")
             ms = ""
@@ -1688,7 +1709,7 @@ def build_book_model(
                 p = by_k.get(ck)
                 if not p:
                     continue
-                y = p["birth_year"] or p["est_birth_min"] or p["death_year"]
+                y = None if p["withheld"] else p["birth_year"] or p["est_birth_min"] or p["death_year"]
                 if y and int(y) < ey:
                     ey = int(y)
                 if 2 * ck in by_k:
@@ -1749,7 +1770,7 @@ def build_book_model(
 
             lin_ys = [
                 persons[pid]["birth_year"] or persons[pid]["est_birth_min"] or persons[pid]["death_year"]
-                for pid in lin_pids if pid in persons and not persons[pid]["is_living"]
+                for pid in lin_pids if pid in persons and not persons[pid]["withheld"]
             ]
             lin_ys = [int(y) for y in lin_ys if y]
             yspan = f"{min(lin_ys)}–{max(lin_ys)}" if lin_ys else ""
@@ -1802,7 +1823,7 @@ def build_book_model(
                     ck = stk.pop(0)
                     if ck in by_k:
                         ap = by_k[ck]
-                        if not ap["is_living"]:
+                        if not ap["withheld"]:
                             ancs.append((ck, str(ap["full_name"] or ""), person_years(ap), person_place(ap)))
                         stk.extend([2 * ck, 2 * ck + 1])
                 if ancs:
@@ -1819,7 +1840,7 @@ def build_book_model(
         vyvod_entries: List[BioEntry] = []
         for g in range(1, max_generation + 1):
             for p in sorted(by_gen.get(g, []), key=lambda x: int(x["primary_kekule"])):
-                if p["is_living"]:
+                if p["withheld"]:
                     continue
                 pid = p["id"]
                 anchor = f"p-{pid}"
@@ -1912,7 +1933,7 @@ def build_book_model(
                 ys = []
                 for pid in collect_descendants(fids):
                     p = persons.get(pid)
-                    if p and not p["is_living"] and (p["birth_year"] or p["death_year"]):
+                    if p and not p["withheld"] and (p["birth_year"] or p["death_year"]):
                         ys.append(int(p["birth_year"] or p["death_year"]))
                 earliest = min(ys) if ys else 9999
                 return (tier, earliest, slug_f)
@@ -1938,7 +1959,7 @@ def build_book_model(
             ]
             main_stories.sort(key=lambda sb: story_order(sb, active_lineage, origin))
             direct_pids = [pid for pid in site_line(active_lineage)
-                           if pid in scoped_person_ids and not persons[pid]["is_living"]]
+                           if pid in scoped_person_ids and not persons[pid]["withheld"]]
             direct_title = branch_heading(origin.get("direct_title") or book_title)
             if main_stories or direct_pids:
                 ch_ord += 1
@@ -1988,7 +2009,7 @@ def build_book_model(
                 fids = []
             fids = [pid for pid in fids if pid in scoped_person_ids]
             bpids = [pid for pid in collect_descendants(fids)
-                     if pid in scoped_person_ids and not persons[pid]["is_living"]]
+                     if pid in scoped_person_ids and not persons[pid]["withheld"]]
             if not bpids:
                 continue
             ch_ord += 1
@@ -2170,7 +2191,7 @@ def build_book_model(
     for grp in register_groups:
         for entry in grp.entries:
             pid = entry.anchor_id[2:] if entry.anchor_id.startswith("p-") else ""
-            if pid in seen_idx_pids or pid not in persons or persons[pid]["is_living"]:
+            if pid in seen_idx_pids or pid not in persons or persons[pid]["withheld"]:
                 continue
             seen_idx_pids.add(pid)
             p = persons[pid]
@@ -2259,4 +2280,5 @@ def build_book_model(
         person_index=person_index,
         place_index=place_index,
         privacy_warnings=privacy_warnings,
+        restricted_count=restricted_count,
     )
