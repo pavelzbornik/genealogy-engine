@@ -142,15 +142,17 @@ The edition id is `<YYYYMMDD>-<first 12 hex digits of content_sha256>`. `content
 **Reader package**, `editions/<id>/reader/`. It is for optional hosting by any static host:
 
 ```
-manifest.json   {"format": "genealogy-reader-package", "version": 1, "edition": {...}, "build": {settings, input_sha256}, "files": [{path, sha256, bytes, role}]}
-index.html      static page, no scripts, links the files below
-book.pdf        the same bytes as the print artwork
-previews/*.jpg  page thumbnails
-tree.json       people printed in this edition only: id, display name, years, parent ids, Ahnentafel number, first page
-contents.json   chapters with page numbers
+manifest.json            {"format": "genealogy-reader-package", "version": 1, "edition": {...}, "files": [{path, sha256, bytes, role}]}
+people.json              people in this edition: id, display_name, years_label, parents, partners, children, first_page, ahnentafel
+contents.json            chapters with first page and featured people
+stories/<slug>.md        approved stories, plain Markdown with front matter (people, book_pages, media ids), no raw HTML
+media.json, media/*      owner-permitted images only, WebP or JPEG, referenced by id, with caption and size
+book.pdf                 optional: only when the owner lets readers download the book, the same bytes as the print artwork
 ```
 
-Withheld and living people never appear in `tree.json`. The private reader thread is reviewing this shape.
+Restricted and living people appear only as placeholders (`"display_name": "Protected person"`, empty `years_label`) that keep the tree connected. The package holds no scripts, HTML or SVG. A host must reject files the manifest does not list.
+
+**Edition index**, `editions/<id>/manifest.json`: `{"format": "family-edition", "version": 1, "edition": {...}, "parts": {"reader": {"manifest", "sha256"} | null, "print": {"manifest", "sha256"} | null}}`. The shared `edition` block holds `publication_id` (stable across editions of one publication), `edition_version`, `title`, `edition_label`, `language`, `created_at`, `approved_at` and `engine_version`. Each part validates from its own manifest, so a host never needs the print part and a printer never needs the reader part. The private reader thread built its fixture from a hand-made example of this shape.
 
 ## The skill
 
