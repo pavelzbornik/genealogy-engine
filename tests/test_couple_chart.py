@@ -425,6 +425,7 @@ def small(tmp_path_factory):
     for (h, w), f in fams.items():
         lines += [f"0 {f} FAM", f"1 HUSB {ids[h]}", f"1 WIFE {ids[w]}"]
         lines += [f"1 CHIL {ids[n]}" for n, v in _SMALL.items() if (v[2], v[3]) == (h, w)]
+        lines += ["1 MARR", f"2 DATE {_SMALL[w][1] + 20}"]
     lines.append("0 TRLR")
     root = base / "ws"
     init_workspace(str(root), project_id="small", name="Small", locale="en")
@@ -457,23 +458,31 @@ def test_small_proof_choosing_the_other_union_changes_partner_and_children(small
 
 
 def test_other_union_notes_hide_withheld_children_and_dates(small):
-    # Lena's union with Adam: make Max restricted, then Lena herself.
     con = small
-    max_id, lena = _sid(con, "Max"), _sid(con, "Lena")
+    max_id, lena, bea = _sid(con, "Max"), _sid(con, "Lena"), _sid(con, "Bea")
+    adam = _sid(con, "Adam")
     try:
+        # Control: public spouses keep their marriage year (Lena born 1905, married 1925) and child count.
+        chart = build_couple_chart(con, adam, bea, generations=1)
+        assert chart.other_unions["a"] == [("Lena Test", 1925, 1)]
+        assert chart.other_unions["b"] == [("Nils Test", 1922, 1)]
+        # A withheld child neither counts nor hides the public note.
         con.execute("UPDATE persons SET privacy = 'restricted' WHERE id = ?", (max_id,))
-        chart = build_couple_chart(con, _sid(con, "Adam"), _sid(con, "Bea"), generations=1)
-        # Max is withheld: the note keeps Lena and drops the child count.
-        assert [(label, n) for label, _, n in chart.other_unions["a"]] == [("Lena Test", 0)]
+        chart = build_couple_chart(con, adam, bea, generations=1)
+        assert chart.other_unions["a"] == [("Lena Test", 1925, 0)]
+        # A withheld other spouse loses the year; the other side's public note keeps its year.
         con.execute("UPDATE persons SET privacy = 'restricted' WHERE id = ?", (lena,))
-        chart = build_couple_chart(con, _sid(con, "Adam"), _sid(con, "Bea"), generations=1)
-        label, year, n = chart.other_unions["a"][0]
-        assert (label, year, n) == ("Protected person", None, 0)
-        # A withheld central partner's other marriages print no year either.
-        chart = build_couple_chart(con, lena, _sid(con, "Adam"), generations=1)
-        assert all(year is None for _, year, _ in chart.other_unions["a"] + chart.other_unions["b"])
+        chart = build_couple_chart(con, adam, bea, generations=1)
+        assert chart.other_unions["a"] == [("Protected person", None, 0)]
+        assert chart.other_unions["b"] == [("Nils Test", 1922, 1)]
+        con.execute("UPDATE persons SET privacy = 'default' WHERE id = ?", (lena,))
+        # A withheld central partner's other marriage loses its year too.
+        con.execute("UPDATE persons SET privacy = 'restricted' WHERE id = ?", (bea,))
+        chart = build_couple_chart(con, adam, bea, generations=1)
+        assert chart.other_unions["b"] == [("Nils Test", None, 1)]
+        assert chart.other_unions["a"] == [("Lena Test", 1925, 0)]
     finally:
-        con.execute("UPDATE persons SET privacy = 'default' WHERE id IN (?, ?)", (max_id, lena))
+        con.execute("UPDATE persons SET privacy = 'default' WHERE id IN (?, ?, ?)", (max_id, lena, bea))
 
 
 def test_every_card_text_fits_inside_its_card(tmp_path):
