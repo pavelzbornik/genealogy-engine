@@ -1,4 +1,5 @@
 ---
+import { printOnly } from '../lib/bookLibrary.ts';
 import Base from '../layouts/Base.astro';
 import FamilyMap from '../components/FamilyMap.astro';
 import { getProjectConfig, getStats } from '../lib/db.ts';
@@ -45,7 +46,7 @@ const explore = [
   { href: routes.map, title: t.home.exploreMapTitle, text: tpl(t.home.exploreMapDesc, { places: mapData.places.length, houses: mapData.houses.length }) },
   { href: routes.records, title: t.home.exploreRecordsTitle, text: tpl(t.home.exploreRecordsDesc, { count: stats.records }) },
   stats.openResearch > 0 ? { href: routes.research, title: t.home.exploreResearchTitle, text: tpl(t.home.exploreResearchDesc, { count: stats.openResearch }) } : null,
-  { href: routes.book, title: Astro.isPrerendered ? t.home.exploreBookTitle : t.downloads.title, text: Astro.isPrerendered ? t.home.exploreBookDesc : t.downloads.home },
+  { href: routes.book, title: printOnly(Astro.isPrerendered, cfg.site?.auth_mode) ? t.home.exploreBookTitle : t.downloads.title, text: printOnly(Astro.isPrerendered, cfg.site?.auth_mode) ? t.home.exploreBookDesc : t.downloads.home },
 ].filter(Boolean) as Array<{ href: string; title: string; text: string }>;
 ---
 <Base title="" wide>

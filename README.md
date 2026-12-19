@@ -10,7 +10,7 @@ Canonical Git-friendly genealogy data engine with an ontological reasoner, regio
 - **Dual-mode Astro web (`engine/web/`)** backed by built-in `node:sqlite` (`Node >= 22.12`):
   - **SSR mode (`npm run build:ssr`)** for local preview (< 1 s sync after edits).
   - **Static SSG mode (`npm run build:static`)** with Pagefind search and a Netlify Edge gate for personal invite links (`invites add|list|rename|renew|revoke`).
-  - **`deploy netlify`** publishes the static build with `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID` from the workspace `.env` (run under `op run --env-file .env -- ...` when `.env` holds `op://` references), so each family site on one machine deploys to its own Netlify account.
+  - **`deploy netlify`** rebuilds invite-only sites and their [PDF books](docs/book-export.md#netlify-deployments) on each draft or production deployment. Open sites use the existing static build. The command authenticates with `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID` from the workspace `.env` (run under `op run --env-file .env -- ...` when `.env` holds `op://` references), so each family site on one machine deploys to its own Netlify account.
   - Multi-locale i18n (`cs`, `fr`, `en`) and the French Republican calendar (1792–1805).
 - **Shared browser-access queue (`engine access`)** (`status`, `take`, `next`, `done`, `block`, `check-env`) coordinates browser-based archive sources through one FIFO ticket queue (`sources.py` / `access.py`) and checks that workspace `.env` files hold only `op://` references.
 - **Pluggable regional adapters (`engine/adapters/{cz,fr,it}/`)**:

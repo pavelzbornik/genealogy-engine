@@ -1,4 +1,5 @@
 ---
+import { printOnly } from '../lib/bookLibrary.ts';
 import '../styles/global.css';
 import { getProjectConfig } from '../lib/db.ts';
 import { getDictionary, getRoutes } from '../i18n/index.ts';
@@ -8,13 +9,13 @@ const t = getDictionary(cfg.locale);
 const r = getRoutes(cfg.locale);
 const siteName = cfg.name || 'Genealogy';
 const { title, description = siteName, wide = false, wider = false, full = false } = Astro.props;
-const path = Astro.originPathname.replace(/\/?$/, '/');
+const path = (Astro.originPathname === '/book/' ? r.book : Astro.originPathname).replace(/\/?$/, '/');
 
 const navPrimary = [
   [r.home, t.nav.home],
   [r.news, t.nav.news],
   [r.stories, cfg.site?.story?.menu || t.nav.stories],
-  [r.book, Astro.isPrerendered ? t.home.exploreBookTitle : t.downloads.title],
+  [r.book, printOnly(Astro.isPrerendered, cfg.site?.auth_mode) ? t.home.exploreBookTitle : t.downloads.title],
   [r.highlights, t.nav.curiosities],
   [r.overview, t.nav.overview],
 ];

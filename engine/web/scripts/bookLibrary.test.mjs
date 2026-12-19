@@ -31,3 +31,11 @@ test('SSR exposes only current listed books and previews, never working files', 
   assert.equal(asset(id+'/0.pdf',path).status,404);
   db.close();
 });
+
+test('only an invite-only deployment can replace the static print view', async () => {
+  const { printOnly } = await import('../src/lib/bookLibrary.ts');
+  assert.equal(printOnly(false, undefined, undefined), false);
+  assert.equal(printOnly(true, undefined, '1'), true);
+  assert.equal(printOnly(true, 'netlify-invites', undefined), true);
+  assert.equal(printOnly(true, 'netlify-invites', '1'), false);
+});

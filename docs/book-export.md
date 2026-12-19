@@ -163,6 +163,14 @@ uv run --script engine/web/scripts/publish-books.py /path/to/workspace --jobs 2
 
 The command uses the synchronized database. It produces PDFs and JPEG previews in the workspace work directory under `books/`. Run it again after sync or schedule it on a timer. It skips unchanged input. Use `--force` after replacing scans, changing fonts or updating the renderer. Keep the whole directory outside the web root and version control. Review stories and images before enabling downloads for an audience. Anyone with site access can save a copy.
 
-For basemaps the publisher requests a rounded geographic extent from ArcGIS. It draws names and pins locally.
+For basemaps the publisher requests the map bounds from ArcGIS. It draws names and pins locally.
 
-The publisher switches the catalog only after all volumes finish. SSR checks the synchronized source revision on each request. When inputs change, old links return 404 until a new set is ready. Remove `books/catalog.json` and disable any timer to withdraw the library. Already downloaded PDFs remain with their readers. Static builds retain browser printing and never bundle these downloads.
+The publisher switches the catalog only after all volumes finish. SSR checks the synchronized source revision on each request. When inputs change, old links return 404 until a new set is ready. Remove `books/catalog.json` and disable any timer to withdraw the library. Already downloaded PDFs remain with their readers.
+
+## Netlify deployments
+
+Run `python -I -X utf8 vendor/engine/cli.py deploy netlify` from the workspace. Add `--draft` to check a preview. Both commands rebuild every volume when `site.auth_mode` is `netlify-invites`, even if the previous books are current. Install Node.js, npm, uv and the WeasyPrint system libraries first. Allow space in the workspace work directory for the database, media, books and static site.
+
+The command creates a fresh database and uses it for the PDFs and the website. It copies only catalog PDFs and previews into the download directory. It checks the draft homepage and every download and preview for the invite login response before publication. A failed build leaves the current site in place. The command removes its temporary files when it exits. The SSR catalog and its refresh schedule stay independent.
+
+Netlify serves a snapshot until the next deployment. An older deployment URL keeps its original books and invite list. A manual `npm run build:static` produces the print view. Open sites use that build and refuse a bundle containing a books directory.
