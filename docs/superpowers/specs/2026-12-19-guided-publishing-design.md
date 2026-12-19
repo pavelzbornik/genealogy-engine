@@ -6,6 +6,23 @@ Status: draft for review, 19 December 2026.
 
 Someone who has only a GEDCOM file, or a native engine workspace, can make a book they trust without moving their research into the engine. One command builds a private preview in a fresh folder. A report shows what the book contains and what it leaves out, and the command refuses to package anything for sharing until the owner approves those exact files. An optional agent skill runs the same command. Everything runs locally and free, with no sign-in, hosted service or particular agent.
 
+# Part 1: what the historian does
+
+This part describes the experience only. Part 2 says how it is built. The example throughout is the shared one for the Family publishing group: the chapter "The wedding in Montfleury" in *Lavergne & Morel*, from the couple chart's invented French fixture.
+
+1. **Start from what they have.** The historian runs one command, or asks an agent to run it, and picks a GEDCOM file or their engine workspace. They can add their own story and the photos they may reproduce. The engine works on copies, so their research files stay untouched.
+2. **One local preview, opened where it matters.** A page opens on their own computer at the spread that needs checking, here the wedding chapter, at full size. They can leaf through the whole book and see the matching poster. The pages on screen are the same pages a printer would receive.
+3. **A question appears only when one remains.** It sits beside the page it affects and says what each answer does. Example: "This photo has no permission recorded. It stays out unless you confirm you may reproduce it." Restricted and living people stay protected whatever the historian clicks, and the preview never offers to show them. Counts, the full report and technical identifiers sit behind a details toggle.
+4. **Keep the free PDF.** They can download the full-quality PDF at any point and stop there, or take it to any printer. That needs no approval, account or service.
+5. **Approve this exact edition, if they want to share or print through someone else.** Approving fixes these exact files. It uploads nothing. Changing anything later produces a new edition that needs a new approval.
+6. **Two separate, optional choices after approval.** "Share with family" prepares a read-only reader package. "Order prints" prepares a print package containing the artwork and the measurements a quote needs. Each choice first shows what leaves the computer and what stays. Nothing is sent by the engine. A hosting or print service, if the historian uses one, takes the package from there.
+
+The opening view passes a simple test: the historian can tell which family and edition this is, see that nobody else can see it yet, and find the next step.
+
+Intended UI: a shared mock built from genuine engine pages of the Montfleury chapter is being prepared with the chart and reader threads. It replaces the two earlier mocks, which were rejected.
+
+# Part 2: how it is built
+
 ## What exists today
 
 On `main` at 12b30d9, a GEDCOM reaches a book in three manual steps: `init`, `import gedcom`, `export book`. With an invented 12-person fixture, this produced an 18-page A4 PDF in 5 seconds. Gaps for a newcomer:
@@ -86,10 +103,6 @@ python -m engine publish            # guided mode: asks for each choice in the t
 Exit codes: 0 done, 1 input or settings error, 2 blocked (unresolved decisions, missing approval, or files changed since approval).
 
 ## The report
-
-Intended UI, low tier (extends the book's Heirloom look, no concept round): [mock.html](2026-12-19-guided-publishing/mock.html)
-
-![Report mock](2026-12-19-guided-publishing/mock.png)
 
 `preview/report.json` is the record. `report.html` shows the same data next to the page previews. The terminal prints a short version. The report is private: it names withheld people so the owner can check them, and it never goes into a package.
 
@@ -179,5 +192,4 @@ Two PRs, each with a cross-family review:
 5. `approve` without a terminal and without `--confirm` exits 2. With the right code it writes `approval.json`.
 6. Changing one byte of `preview/book.pdf` after approval makes `package` exit 2.
 7. `package --reader` writes both manifests. `content_sha256` matches a recomputation, and no file in either package contains a withheld person's name, the GEDCOM or the report.
-8. One real agent run: Claude Code in headless mode, given only the skill and the fixture, produces the preview and stops at approval without inventing a code. The transcript is checked by hand.
-9. `--couple` on two partners with a shared child gives a book whose Ahnentafel 2 and 3 are those partners.
+8. `--couple` on two partners with a shared child gives a book whose Ahnentafel 2 and 3 are those partners.
