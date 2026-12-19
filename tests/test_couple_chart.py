@@ -271,6 +271,17 @@ def test_poster_fits_with_legible_type(cs):
     _assert_sheet_is_clean(sheet, 10)
 
 
+def test_long_names_wrap_between_words_never_inside_them(cs):
+    _, con = cs
+    sheet = layout_chart(build_couple_chart(con, pid(con, "A"), generations=6), "poster")
+    words = set("Marie Magdalena Kristýna Holubová- Dvořáková".split())
+    lines = [t.text for p in sheet.pages for t in p.texts if t.font == "serif"]
+    long_name = [line for line in lines if set(line.split()) & words or line in words]
+    assert long_name
+    for line in long_name:
+        assert all(w in words or w in ("Holubová-Dvořáková",) for w in line.split()), line
+
+
 def test_spread_keeps_text_out_of_the_gutter(cs):
     _, con = cs
     chart = build_couple_chart(con, pid(con, "A"), generations=6)

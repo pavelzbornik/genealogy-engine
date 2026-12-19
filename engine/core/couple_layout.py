@@ -207,8 +207,12 @@ class _Builder:
         lines = wrap(text, fam, size, width, style, max_lines)
         if lines is None:
             if size > self.fmt.min_name + EPS:
-                raise _Fit()   # try smaller type before breaking a word
-            # A single word wider than the column at the minimum size: break it rather than shrink further.
+                raise _Fit()   # try smaller type before taking more lines
+            # At the minimum size a long name may take extra lines; a word is broken only when it alone is wider
+            # than the card.
+            lines = wrap(text, fam, size, width, style, max_lines + 3)
+            if lines is not None:
+                return lines
             lines, current = [], ""
             for ch in text:
                 if current and width_mm(current + ch, fam, size, style) > width:
