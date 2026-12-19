@@ -122,13 +122,13 @@ The edition id is `<YYYYMMDD>-<first 12 hex digits of content_sha256>`. `content
 
 ```json
 {"format": "genealogy-print-handoff", "version": 1,
- "edition": {"id", "title", "edition_label", "created_at", "approved_at", "engine_version", "content_sha256"},
+ "edition": {"id", "publication_id", "edition_version", "title", "edition_label", "created_at", "approved_at", "engine_version", "content_sha256"},
  "items": [{"id": "book", "product": "book",
    "quote": {"trim_mm": [210, 297], "bleed_mm": 0, "pages": 18, "color": "4/4", "paper_hint": "uncoated 100 gsm", "binding_hint": "perfect"},
    "artwork": [{"path": "book-interior.pdf", "sha256", "bytes", "role": "interior"}]}]}
 ```
 
-`approved_at` is never null in a written package. A poster becomes a second item when the poster branch lands. The print thread has accepted this shape.
+Print and reader both key an edition as `"<publication_id>@v<edition_version>"`. `publication_id` is created once per publishing folder and kept in `publish.json`. `edition_version` goes up by one with each new approval. `title` comes from `publish.json` and is also the book's cover title. `approved_at` is never null in a written package. A poster becomes a second item when the poster branch lands. The print thread has accepted this shape.
 
 **Reader package**, `editions/<id>/reader/`. It is for optional hosting. A host renders its own reader from this data:
 
