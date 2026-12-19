@@ -1,6 +1,6 @@
 # Guided local publishing
 
-Status: draft for review, 19 December 2026.
+Status: draft, revised after review on 19 December 2026. Not approved.
 
 ## Goal
 
@@ -8,18 +8,18 @@ Someone who has only a GEDCOM file, or a native engine workspace, can make a boo
 
 # Part 1: what the historian does
 
-This part describes the experience only. Part 2 says how it is built. The example throughout is the shared one for the Family publishing group: the chapter "The wedding in Montfleury" in *Lavergne & Morel*, from the couple chart's invented French fixture.
+This part describes the experience only. Part 2 says how it is built. Every demo uses the group's shared example: *Lavergne & Morel*, Edition 2, chapter "The wedding in Montfleury" (Jean-Baptiste Lavergne and Marie-Thérèse Morel, married in Montfleury in 1921), from the couple chart's invented French fixture. Demo page numbers are illustrative until the engine generates the real book. Mocks label them as such.
 
-1. **Start from what they have.** The historian runs one command, or asks an agent to run it, and picks a GEDCOM file or their engine workspace. They can add their own story and the photos they may reproduce. The engine works on copies, so their research files stay untouched.
-2. **One local preview, opened where it matters.** A page opens on their own computer at the spread that needs checking, here the wedding chapter, at full size. They can leaf through the whole book and see the matching poster. The pages on screen are the same pages a printer would receive.
-3. **A question appears only when one remains.** It sits beside the page it affects and says what each answer does. Example: "This photo has no permission recorded. It stays out unless you confirm you may reproduce it." Restricted and living people stay protected whatever the historian clicks, and the preview never offers to show them. Counts, the full report and technical identifiers sit behind a details toggle.
-4. **Keep the free PDF.** They can download the full-quality PDF at any point and stop there, or take it to any printer. That needs no approval, account or service.
-5. **Approve this exact edition, if they want to share or print through someone else.** Approving fixes these exact files. It uploads nothing. Changing anything later produces a new edition that needs a new approval.
-6. **Two separate, optional choices after approval.** "Share with family" prepares a read-only reader package. "Order prints" prepares a print package containing the artwork and the measurements a quote needs. Each choice first shows what leaves the computer and what stays. Nothing is sent by the engine. A hosting or print service, if the historian uses one, takes the package from there.
+1. **Start from what they have.** The historian runs one command and picks a GEDCOM file or their engine workspace. An agent can run the command for them. They can add their own story and the photos they may reproduce. The engine works on copies, so their research stays untouched.
+2. **See the book itself.** A private preview opens in their browser on their own computer, at the spread that needs checking, here the wedding chapter, at full size. They can leaf through the whole book and see the matching poster. The pages are the engine's Heirloom pages, the same files a printer would receive. The preview never recolours or restyles them, and puts no controls inside the artwork.
+3. **One decision at a time, beside the page it affects.** Example: "This photo of the wedding has no permission recorded. Leave it out, or confirm you may reproduce it." Each answer says what it does to the page. Restricted and living people stay hidden whatever is clicked, and the preview never offers to show them. Counts, checks and the full list of what was left out sit behind a details link.
+4. **Keep the free PDF.** A download button is always there. The full-quality PDF is free, needs no approval, account or service, and works at any printer.
+5. **Approve this exact edition when they are happy with it.** One click on "Approve this edition" fixes these exact files. It uploads nothing. The page then shows a clean approved state: the edition name, "Approved, still only on your computer", and the next steps. Changing anything later makes a new edition that needs a new approval.
+6. **Then, only if they want, share or order prints, as separate choices.** "Share with family" prepares a read-only package for a reader site. "Prepare for printing" prepares the artwork and the measurements a printer needs. Permission for relatives to buy prints is off until the historian turns it on, and that happens where the edition is hosted, not here. Before either package is written, the page says what would leave the computer and what stays. The engine sends nothing itself.
 
 The opening view passes a simple test: the historian can tell which family and edition this is, see that nobody else can see it yet, and find the next step.
 
-Intended UI: a shared mock built from genuine engine pages of the Montfleury chapter is being prepared with the chart and reader threads. It replaces the two earlier mocks, which were rejected.
+Intended UI: the group's combined walkthrough, which the strategy thread owns, shows this step on the shared example. It replaces the two earlier mocks, which were rejected as too dense.
 
 # Part 2: how it is built
 
@@ -43,14 +43,14 @@ Until a branch lands, the report says what that branch will add (for example "ci
 
 ## The publishing folder
 
-`publish new` creates one folder that holds everything for one edition. The owner's input files are copied in, never modified, and never written back.
+`publish` creates one folder that holds everything for one edition. The owner's input files are copied in, never modified, and never written back.
 
 ```
 thornbury-book/
   publish.json        settings and decisions the owner edits
   input/              copies of the GEDCOM, story.md and permitted photos
   work/               disposable engine workspace and SQLite (rebuilt each time)
-  preview/            book.pdf, book.html, pages/*.jpg, report.html, report.json
+  preview/            book.pdf, book.html, pages/*.jpg, report.json
   approval.json       written by `publish approve`
   editions/<id>/      written by `publish package`: print/ and reader/
 ```
@@ -87,39 +87,30 @@ Native workspaces are read in place for canonical data. The command copies `proj
 ## Commands
 
 ```
-python -m engine publish new <gedcom|workspace|folder> <publishing-folder> [--root ID | --couple ID ID] [--generations N] [--language L] [--edition general|personal] [--story FILE]
-python -m engine publish build <publishing-folder>
-python -m engine publish approve <publishing-folder> [--confirm CODE]
+python -m engine publish <gedcom|workspace> [<publishing-folder>] [--root ID | --couple ID ID] [--generations N] [--language L] [--edition general|personal] [--story FILE] [--no-browser]
+python -m engine publish approve <publishing-folder>
 python -m engine publish package <publishing-folder> [--print] [--reader]
-python -m engine publish            # guided mode: asks for each choice in the terminal
 ```
 
-- `new` copies the inputs, writes `publish.json`, then runs `build`. Without `--root`, it lists the ten people with the most ancestors and asks which one, or picks the importer's choice when stdin is not a terminal.
-- `build` rebuilds `work/` from `input/` and `publish.json`, exports the book, renders page previews when a PDF rasterizer is available (PyMuPDF through `uvx`, otherwise skipped and reported), and writes the report. It deletes any earlier `approval.json`, because the files changed.
-- `approve` prints the report summary and the approval code: the first 8 hex digits of the content hash of the preview files. It refuses while the report has unresolved decisions. In a terminal it asks the owner to type the code. Outside a terminal it needs `--confirm CODE`, which a person copies from `report.html`. An agent cannot approve without that code, and the skill tells it never to invent one.
-- `package` checks that the preview files still match `approval.json` byte for byte, then writes `editions/<id>/print/` and, with `--reader`, `editions/<id>/reader/`. It never uploads anything.
-- Guided mode asks for the input path (offering a desktop file dialog through `tkinter` when one is available, otherwise a typed path), then the root, generations, language and edition, and then runs `new`.
+- `publish` with an input creates or refreshes the publishing folder, builds the book, and opens the private preview. With no input in a terminal, it asks for one, offering a desktop file dialog through `tkinter` when available. It asks for nothing else: root, generations, language and edition have defaults the preview shows, and the flags change them. Without `--root`, it uses the importer's choice and lists the alternatives in the details panel.
+- The preview is a page served by Python's built-in HTTP server on `127.0.0.1` only, on a random port, with a random token in the URL. It closes when the terminal command ends. The page shows the PDF pages rendered as images (PyMuPDF through `uvx`, or the PDF itself in the browser's viewer when that is unavailable), the current decision, the download button and the approve button. Its own controls use plain neutral styling and never touch the book's pages.
+- Answering a decision on the page writes it to `publish.json`, rebuilds, and moves to the next decision. A rebuild clears any approval.
+- "Approve this edition" is enabled only when no decision remains. Clicking it writes `approval.json` with the SHA-256 of each approved file.
+- `publish approve` is the no-browser route. In a terminal it shows the summary and asks "Approve these exact files? [y/N]". Outside a terminal it refuses with exit 2 and prints the preview path for a person to open. An agent therefore cannot approve from a script. It could still click the local page, so the skill forbids that, and the docs say plainly that approval is a human act the engine cannot fully enforce on a machine the agent controls.
+- `package` checks that the approved files still match `approval.json` byte for byte, then writes `editions/<id>/print/` and, with `--reader`, `editions/<id>/reader/`. It never uploads anything. The preview's two choices after approval call the same code.
 
-Exit codes: 0 done, 1 input or settings error, 2 blocked (unresolved decisions, missing approval, or files changed since approval).
+Exit codes: 0 done, 1 input or settings error, 2 blocked (open decisions, missing approval, files changed since approval, or approval attempted without a terminal).
 
-## The report
+## What the preview knows (details)
 
-`preview/report.json` is the record. `report.html` shows the same data next to the page previews. The terminal prints a short version. The report is private: it names withheld people so the owner can check them, and it never goes into a package.
+`preview/report.json` holds everything the details link shows. It is private, names withheld people so the owner can check them, and never goes into a package. The main page shows only the current decision. The details panel lists:
 
-Sections, in this order:
-
-1. **Edition.** Title, settings, input file name and SHA-256, engine version, build time, pages, trim size, and the approval code.
-2. **Needs your decision** (blocks approval). Each item says why and which `publish.json` line resolves it:
-   - a person with a privacy restriction whose descendants are shown (`decisions.<id>`: `withhold` keeps the current placeholder, and `include` is refused for restricted people)
-   - a person with no dates whose living status the engine cannot decide (`decisions.<id>`: `deceased` or `withhold`)
-   - a photo referenced by the GEDCOM or present in the folder without a `permitted` entry
-   - a name of a withheld person found in the story text
-   - every exporter privacy warning
-3. **Included.** Counts of people in the register, generations, chapters, events, places, sources printed, stories, and photos printed.
-4. **Withheld.** Living people, restricted people, photos without permission, and stories marked private, each with names or file names.
-5. **Inferred.** People shown with estimated, not recorded, birth or death years, and the couple anchor if one was used.
-6. **Read but not printed.** Per GEDCOM category (sources, citations, media, notes, unknown tags): read, printed, skipped, flagged. Counts come from the fidelity branch's `fidelity` key when it is present, otherwise from a raw tag count with the column "not reported by this importer version".
-7. **Print notes.** Trim size, bleed (0 mm today, while printers expect 3 mm), colour, and fonts embedded.
+- **Open decisions**, which block approval: a person with a privacy restriction whose descendants are shown (kept hidden, the owner only confirms), a person with no dates whose living status the engine cannot decide (deceased or keep hidden), a photo without a recorded permission (leave out or confirm permission), a withheld person's name found in the story text, and each exporter privacy warning.
+- **In the book**: people, generations, chapters, stories, photos printed.
+- **Left out**: living people, restricted people, photos without permission, stories marked private.
+- **Estimated**: people shown with estimated, not recorded, years.
+- **Read but not printed**: per GEDCOM category (sources, citations, media, notes, other tags), from the fidelity branch's `fidelity` key when present, otherwise a raw tag count marked "not reported by this importer version".
+- **Print notes**: trim size, bleed, colour, fonts embedded, and the edition's content hash.
 
 ## Shareable packages
 
@@ -161,20 +152,20 @@ Restricted and living people are left out of every reader file. Where a parent i
 
 `engine/skills/genealogy-publish/SKILL.md`, in the `common` group, so `skills sync` installs it in native workspaces. Someone without a workspace copies that one folder into their agent's skills directory. The skill:
 
-- runs `python -m engine publish new|build|package` and nothing else that writes
+- runs `python -m engine publish` and `publish package` and nothing else that writes
 - shows the owner the report's "Needs your decision" items and edits `publish.json` only with the owner's answer
-- never runs `approve --confirm` with a code it did not get from the owner, and never uploads, emails or sends files
+- never answers a decision or approves on the owner's behalf, never opens or clicks the preview's approve control, and never uploads, emails or sends files. It gives the owner the preview link and waits
 - keeps GEDCOM contents, the report and PDFs out of its messages, quoting counts and file paths instead
 
-The no-agent route is the guided mode plus a short section in `docs/publishing.md`.
+The no-agent route is the same `publish` command plus a short section in `docs/publishing.md`.
 
 ## Lifecycle
 
 | Thing | Create | View | Edit | Remove | Notes |
 |---|---|---|---|---|---|
-| Publishing folder | `publish new` or guided mode | `preview/report.html` | `publish.json`, then `publish build` | delete the folder | Holds only copies, so deleting it never touches the original research |
-| Preview | `publish build` | `preview/` | rebuild after editing settings | the next build replaces it | A build deletes the approval |
-| Approval | `publish approve` | `approval.json`, report header | no: approve again after a rebuild | `publish build`, or delete `approval.json` | Only a person with the code can approve |
+| Publishing folder | `publish <input>` | the private preview | answers in the preview, flags, or `publish.json`, then `publish` again | delete the folder | Holds only copies, so deleting it never touches the original research |
+| Preview | `publish` | browser page, `preview/` | rebuilt after each answer or settings change | the next build replaces it | A build deletes the approval |
+| Approval | approve button, or `publish approve` in a terminal | approved state in the preview, `approval.json` | no: approve again after a rebuild | any rebuild, or delete `approval.json` | Refused without a terminal or the local page |
 | Edition package | `publish package` | `editions/<id>/` manifests | no: a change makes a new edition id | delete `editions/<id>/` | Copies already shared or printed cannot be recalled, and the docs say so |
 
 ## Out of scope
@@ -185,16 +176,16 @@ Uploading, quoting, checkout, hosting, invitations and payment. New research, sc
 
 Two PRs, each with a cross-family review:
 
-1. `publish new|build|approve` with guided mode, the report, the skill and the docs, on GEDCOM and native input.
+1. `publish` and `publish approve` with the local preview, its details, the skill and the docs, on GEDCOM and native input.
 2. `publish package` with the print handoff and reader package, plus the poster item once the poster lands.
 
 ## Done when
 
 1. `uvx --from pytest pytest -q` passes.
-2. On the invented fixture, `publish new tests/fixtures/publish/thornbury.ged <tmp>/book --root I1 --generations 4` exits 0 and writes `preview/book.pdf`, `preview/report.json` and `preview/report.html`, and the fixture GEDCOM's SHA-256 is unchanged.
-3. Running `publish new` with a native workspace as input leaves that workspace's `git status` clean and its files' hashes unchanged.
+2. On the shared French fixture, `publish <tmp>/lavergne.ged <tmp>/book --couple <Jean-Baptiste> <Marie-Thérèse> --no-browser` exits 0 and writes `preview/book.pdf` and `preview/report.json`, and the GEDCOM's SHA-256 is unchanged.
+3. Running `publish` with a native workspace as input leaves that workspace's `git status` clean and its files' hashes unchanged.
 4. With the privacy branch merged, the fixture's restricted person appears under "Withheld", not by name in the PDF text, and `approve` exits 2 until `publish.json` has a decision for her.
-5. `approve` without a terminal and without `--confirm` exits 2. With the right code it writes `approval.json`.
+5. `publish approve` without a terminal exits 2. In a terminal with `y` it writes `approval.json`. A request to the preview's approve endpoint without the run's token gets 403, and with open decisions gets 409.
 6. Changing one byte of `preview/book.pdf` after approval makes `package` exit 2.
 7. `package --reader` writes both manifests. `content_sha256` matches a recomputation, and no file in either package contains a withheld person's name, the GEDCOM or the report.
 8. `--couple` on two partners with a shared child gives a book whose Ahnentafel 2 and 3 are those partners.
