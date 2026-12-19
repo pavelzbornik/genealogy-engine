@@ -235,3 +235,120 @@ def test_withheld_rule_keeps_restriction_and_living_apart():
     assert is_withheld({"is_living": 0, "privacy": "restricted"})
     assert is_restricted({"privacy": "something-new"})
     assert not is_restricted({"privacy": None})
+
+
+def _book_text(ws: Path, tmp_path: Path, **kwargs):
+    out = tmp_path / ("book-%s.html" % kwargs.get("scope", "family"))
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        res = export_book(con, str(ws), out_path=str(out), **kwargs)
+    finally:
+        con.close()
+    html = out.read_text(encoding="utf-8")
+    return res, html, _text(html)
+
+
+def test_record_shared_with_a_restricted_person_stays_out(tmp_path):
+    ws, _ = _import(tmp_path)
+    con = connect_db(default_db_path(str(ws)), read_only=False)
+    try:
+        con.execute("INSERT INTO records (id, kind, year, title, url, private, source_file) VALUES "
+                    "('rec_marr', 'marriage', 1956, 'Marriage register Eastmere', 'https://example.org/scan/77', 0, 't')")
+        con.executemany("INSERT INTO person_records (person_id, record_id, via, role) VALUES (?, 'rec_marr', 'test', ?)",
+                        [("I2", "groom"), ("I3", "bride")])
+        con.commit()
+    finally:
+        con.close()
+    _, html, text = _book_text(ws, tmp_path, scope="family")
+    assert "example.org/scan/77" not in html
+    assert "Marriage register" not in text
+
+
+def test_reimport_drops_a_lineage_named_after_a_newly_restricted_anchor(tmp_path):
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="lindqvar", name="Lindqvar Family", locale="en",
+                   root_name="Tomas Lindqvar", build_db=False)
+    open_ged = tmp_path / "open.ged"
+    open_ged.write_text(FIXTURE.replace("1 NAME Ilse /Varnow/\n1 SEX F\n1 RESN confidential\n",
+                                        "1 NAME Ilse /Varnow/\n1 SEX F\n"), encoding="utf-8")
+    import_gedcom_to_workspace(str(open_ged), str(ws), root_person="Tomas Lindqvar")
+    project = json.loads((ws / "project.json").read_text(encoding="utf-8"))
+    assert any(line["anchor_person_id"] == "I7" for line in project["lineages"])
+
+    ged = tmp_path / "fixture.ged"
+    ged.write_text(FIXTURE, encoding="utf-8")
+    import_gedcom_to_workspace(str(ged), str(ws), root_person="Tomas Lindqvar")
+    res, _, text = _book_text(ws, tmp_path, scope="family")
+    assert "Varnow" not in text
+    assert any("lineage" in w for w in res["privacy_warnings"])
+
+
+def test_branch_description_naming_a_restricted_founder_is_dropped(tmp_path):
+    ws, _ = _import(tmp_path)
+    con = connect_db(default_db_path(str(ws)), read_only=False)
+    try:
+        line = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()[0]
+        slug = json.loads(line)["lineages"][0]["slug"]
+        con.execute("INSERT INTO branches (id, line_slug, slug, name, founder_ids_json, relation_type, description, "
+                    "source_file) VALUES ('br_mill', ?, 'mill', 'The mill branch', '[\"I3\"]', 'direct', "
+                    "'Descendants of Ilse Varnow', 't')", (slug,))
+        con.commit()
+    finally:
+        con.close()
+    _, _, text = _book_text(ws, tmp_path, scope="branch", target="br_mill")
+    assert "Varnow" not in text and "Ilse" not in text
+
+
+def _deep_line_gedcom() -> str:
+    """Root, a paternal Brask line of nine generations and a maternal Holm line of six, all dated and dead."""
+    lines = ["0 HEAD", "1 GEDC", "2 VERS 5.5.1", "1 CHAR UTF-8"]
+    people, fams = [], []
+    restricted = {"B5": "Edvin", "H4": "Rurik"}
+
+    def person(pid, given, surname, sex, born, famc=None, fams_id=None):
+        rows = [f"0 @{pid}@ INDI", f"1 NAME {given} /{surname}/", f"1 SEX {sex}"]
+        if pid in restricted:
+            rows.append("1 RESN privacy")
+        rows += ["1 BIRT", f"2 DATE {born}", "1 DEAT", f"2 DATE {born + 60}"]
+        if famc:
+            rows.append(f"1 FAMC @{famc}@")
+        if fams_id:
+            rows.append(f"1 FAMS @{fams_id}@")
+        people.extend(rows)
+
+    person("R", "Tomas", "Brask", "M", 1950, famc="FR")
+    fams.extend(["0 @FR@ FAM", "1 HUSB @B1@", "1 WIFE @M1@", "1 CHIL @R@"])
+    for n in range(1, 10):  # B1 is the father, B9 the oldest
+        person(f"B{n}", restricted.get(f"B{n}", f"Arn{n}"), "Brask", "M", 1950 - 30 * n,
+               famc=f"FB{n}" if n < 9 else None, fams_id="FR" if n == 1 else f"FB{n - 1}")
+        if n < 9:
+            fams.extend([f"0 @FB{n}@ FAM", f"1 HUSB @B{n + 1}@", f"1 CHIL @B{n}@"])
+    person("M1", "Marta", "Holm", "F", 1952, famc="FM1", fams_id="FR")
+    for n in range(1, 6):  # H1 is Marta's father
+        person(f"H{n}", restricted.get(f"H{n}", f"Ole{n}"), "Holm", "M", 1922 - 30 * (n - 1),
+               famc=f"FH{n}" if n < 5 else None, fams_id="FM1" if n == 1 else f"FH{n - 1}")
+        if n < 5:
+            fams.extend([f"0 @FH{n}@ FAM", f"1 HUSB @H{n + 1}@", f"1 CHIL @H{n}@"])
+    fams.extend(["0 @FM1@ FAM", "1 HUSB @H1@", "1 CHIL @M1@"])
+    return "\n".join(lines + people + fams + ["0 TRLR", ""])
+
+
+def test_deep_continuation_headings_use_the_protected_label(tmp_path):
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="brask", name="Brask Family", locale="en", root_name="Tomas Brask",
+                   build_db=False)
+    ged = tmp_path / "deep.ged"
+    ged.write_text(_deep_line_gedcom(), encoding="utf-8")
+    import_gedcom_to_workspace(str(ged), str(ws), root_person="Tomas Brask")
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        from engine.core.book_model import build_book_model
+        model = build_book_model(con, str(ws), scope="family")
+    finally:
+        con.close()
+    assert model.deep_plates and model.deep_tails, "the fixture must reach both continuation paths"
+    headings = [p.title for p in model.deep_plates] + [d.root_name for d in model.deep_tails]
+    assert "Protected person" in " ".join(headings)
+    _, _, text = _book_text(ws, tmp_path, scope="family")
+    assert "Edvin" not in text and "Rurik" not in text
+    assert "Arn6" in text and "Ole5" in text  # permitted ancestors above them stay
