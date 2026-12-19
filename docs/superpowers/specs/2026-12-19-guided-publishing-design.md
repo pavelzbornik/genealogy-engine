@@ -139,20 +139,23 @@ The edition id is `<YYYYMMDD>-<first 12 hex digits of content_sha256>`. `content
 
 `approved_at` is never null in a written package. A poster becomes a second item when the poster branch lands. The print thread has accepted this shape.
 
-**Reader package**, `editions/<id>/reader/`. It is for optional hosting by any static host:
+**Reader package**, `editions/<id>/reader/`. It is for optional hosting. A host renders its own reader from this data:
 
 ```
-manifest.json            {"format": "genealogy-reader-package", "version": 1, "edition": {...}, "files": [{path, sha256, bytes, role}]}
-people.json              people in this edition: id, display_name, years_label, parents, partners, children, first_page, ahnentafel
-contents.json            chapters with first page and featured people
-stories/<slug>.md        approved stories, plain Markdown with front matter (people, book_pages, media ids), no raw HTML
-media.json, media/*      owner-permitted images only, WebP or JPEG, referenced by id, with caption and size
-book.pdf                 optional: only when the owner lets readers download the book, the same bytes as the print artwork
+manifest.json         {"format": "genealogy-reader-package", "version": 1, "edition": {...}, "files": [{path, sha256, bytes, role}]}
+tree.json             role tree: {people, root, selection_note}. Each person: id, display_name, years_label, sex,
+                      parent_ids [father_or_null, mother_or_null], partner_ids (ordered), child_ids,
+                      optional first_page, ahnentafel, story [slugs], portrait, role "root"
+contents.json         role contents: chapters with first page and featured people
+stories/<slug>.md     role story: approved stories, CommonMark with front matter, no raw HTML
+media/<sha256>.jpg|webp  role portrait or cover: owner-permitted images, long edge at most 1600 px
+book.pdf, poster.pdf  role book or poster: only when the owner lets readers download them, byte-identical to the print artwork
+index.html            role selfhost, optional: a static page for self-hosting that hosts skip
 ```
 
-Restricted and living people appear only as placeholders (`"display_name": "Protected person"`, empty `years_label`) that keep the tree connected. The package holds no scripts, HTML or SVG. A host must reject files the manifest does not list.
+Restricted and living people are left out of every reader file. Where a parent is left out, `parent_ids` holds `null`, and the host says "not included in this edition" without guessing. Allowed extensions are json, md, pdf, jpg and webp, plus the optional selfhost page. A host must reject files the manifest does not list.
 
-**Edition index**, `editions/<id>/manifest.json`: `{"format": "family-edition", "version": 1, "edition": {...}, "parts": {"reader": {"manifest", "sha256"} | null, "print": {"manifest", "sha256"} | null}}`. The shared `edition` block holds `publication_id` (stable across editions of one publication), `edition_version`, `title`, `edition_label`, `language`, `created_at`, `approved_at` and `engine_version`. Each part validates from its own manifest, so a host never needs the print part and a printer never needs the reader part. The private reader thread built its fixture from a hand-made example of this shape.
+**Edition index**, `editions/<id>/manifest.json`: `{"format": "family-edition", "version": 1, "edition": {...}, "parts": {"reader": {"manifest", "sha256"} | null, "print": {"manifest", "sha256"} | null}}`. The shared `edition` block holds `publication_id` (stable across editions of one publication), `edition_version`, `title`, `edition_label`, `language`, `created_at`, `approved_at` and `engine_version`. Each part validates from its own manifest, so a host never needs the print part and a printer never needs the reader part. The private reader thread has agreed this shape and keeps a hand-made example of it as a test fixture.
 
 ## The skill
 
