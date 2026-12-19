@@ -1,0 +1,343 @@
+"""Couple chart: selection, privacy, layout limits and output. All people and places are invented."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for path in (ROOT, os.path.dirname(os.path.abspath(__file__))):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+import couple_fixture as fx  # noqa: E402
+from engine.core.couple_chart import (  # noqa: E402
+    SUPPORTED_LAYOUTS,
+    ChartDoesNotFit,
+    build_couple_chart,
+    render_couple_chart,
+)
+from engine.core.couple_layout import layout_chart  # noqa: E402
+from engine.core.chart_text import text_width  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def cs(tmp_path_factory):
+    root, con = fx.build_workspace(tmp_path_factory.mktemp("cs"), "cs")
+    yield root, con
+    con.close()
+
+
+@pytest.fixture(scope="module")
+def fr(tmp_path_factory):
+    root, con = fx.build_workspace(tmp_path_factory.mktemp("fr"), "fr")
+    yield root, con
+    con.close()
+
+
+def pid(con, key, locale="cs"):
+    return fx.person_id(con, locale, key)
+
+
+def card_at(chart, number):
+    found = [c for c in chart.cards() if c.number == number]
+    assert len(found) == 1, (number, found)
+    return found[0]
+
+
+# Selection -------------------------------------------------------------------------------------------------
+
+
+def test_each_partner_has_their_own_ancestor_line_with_book_numbers(cs):
+    _, con = cs
+    chart = build_couple_chart(con, pid(con, "A"), generations=4)
+    # The couple are K4/K5 of the workspace root, so the chart uses the book's numbers.
+    assert chart.numbering == "book"
+    assert (chart.partner_a.number, chart.partner_b.number) == (4, 5)
+    assert card_at(chart, 8).name == "Josef Řezníček"
+    assert card_at(chart, 8).side == "a"
+    assert card_at(chart, 10).name == "Bohumil Šťastný"
+    assert card_at(chart, 10).side == "b"
+    assert chart.prefix == "K"
+
+
+def test_partner_b_defaults_to_the_spouse_with_children_and_can_be_chosen(cs):
+    _, con = cs
+    chart = build_couple_chart(con, pid(con, "A"), generations=2)
+    assert chart.partner_b.person_id == pid(con, "B")
+    first = build_couple_chart(con, pid(con, "A"), pid(con, "A1W"), generations=2)
+    assert first.partner_b.name == "Terezie Malá"
+    assert [c.name for c in first.children] == ["Karel Řezníček"]
+    # She is not a direct ancestor of the root, so the chart counts from the couple's children.
+    assert first.numbering == "chart"
+    assert (first.partner_a.number, first.partner_b.number) == (2, 3)
+
+
+def test_children_are_attributed_to_the_chosen_union(cs):
+    _, con = cs
+    chart = build_couple_chart(con, pid(con, "A"), generations=2)
+    assert [c.name for c in chart.children] == ["Jaroslav Řezníček", "Božena Řezníčková"]
+    assert chart.children_withheld == {"living": 1, "restricted": 1}
+    # The first marriage's child is not a child of this union; it is noted on the husband's card.
+    assert chart.other_unions["a"] == [("Terezie Malá", 1914, 1)]
+    assert chart.union_year == 1921
+    assert chart.union_place == "Horní Vřesová"
+
+
+def test_unknown_parent_gets_a_chip_only_where_the_other_parent_is_known(cs):
+    _, con = cs
+    chart = build_couple_chart(con, pid(con, "A"), generations=3)
+    # The wife's mother (K11) has a recorded mother (K23) and no father (K22).
+    assert card_at(chart, 23).name == "Veronika Veselá"
+    assert card_at(chart, 22).kind == "unknown"
+    assert card_at(chart, 22).name == "otec neznámý"
+    # A person with neither parent recorded ends the line without chips.
+    assert not [c for c in chart.cards() if c.number in (2 * 46, 2 * 46 + 1)]
+
+
+def test_withheld_ancestor_keeps_her_number_and_nothing_else(cs):
+    _, con = cs
+    chart = build_couple_chart(con, pid(con, "A"), generations=3)
+    card = card_at(chart, 21)
+    assert card.kind == "withheld"
+    assert card.name == "Chráněná osoba"
+    assert (card.years, card.place, card.person_id) == ("", "", None)
+    assert chart.privacy["restricted"] >= 1
+
+
+def test_shared_ancestors_are_drawn_once_and_referenced_from_the_other_side(cs):
+    _, con = cs
+    chart = build_couple_chart(con, pid(con, "A"), generations=4)
+    full = card_at(chart, 34)
+    assert (full.kind, full.name, full.side, full.paths) == ("person", "Ignác Veselý", "a", 2)
+    repeat = card_at(chart, 46)
+    assert (repeat.kind, repeat.side, repeat.repeat_of) == ("repeat", "b", 34)
+    assert repeat.name == "Ignác Veselý"
+    # A repeat draws no ancestors of its own.
+    assert not [c for c in chart.cards() if c.number in (92, 93)]
+
+
+def test_pedigree_collapse_within_one_side(cs):
+    _, con = cs
+    chart = build_couple_chart(con, pid(con, "A"), generations=5)
+    assert card_at(chart, 72).kind == "person"
+    assert card_at(chart, 72).paths == 2
+    assert card_at(chart, 78).repeat_of == 72
+
+
+def test_depth_limit_reports_continuations(cs):
+    _, con = cs
+    chart = build_couple_chart(con, pid(con, "A"), generations=4)
+    edge = card_at(chart, 64)
+    assert edge.name == "Jiří Řezníček"
+    # Both parents and the father's father are recorded beyond the edge.
+    assert edge.more == 3
+    assert {"number": 64, "name": "Jiří Řezníček", "more": 3} in chart.continued
+    assert chart.recorded_generations["a"] == 6
+    assert chart.generations == 4
+
+
+def test_evidence_labels_follow_the_derived_status(cs):
+    _, con = cs
+    con.execute("UPDATE person_computed SET derived_status = 'doc' WHERE person_id = ?", (pid(con, "A_F"),))
+    con.execute("UPDATE person_computed SET derived_status = 'prob' WHERE person_id = ?", (pid(con, "A_M"),))
+    try:
+        chart = build_couple_chart(con, pid(con, "A"), generations=2)
+        assert card_at(chart, 8).evidence == "doc"
+        assert card_at(chart, 9).evidence == "prob"
+        assert card_at(chart, 10).evidence == "unverified"
+    finally:
+        con.execute("UPDATE person_computed SET derived_status = 'mh' WHERE person_id IN (?, ?)",
+                    (pid(con, "A_F"), pid(con, "A_M")))
+
+
+def test_unnamed_parent_flag_honours_the_hundred_year_rule(cs):
+    _, con = cs
+    target = pid(con, "B_M")
+    old = con.execute("SELECT extra_json FROM persons WHERE id = ?", (target,)).fetchone()[0]
+    flag = {"unnamed_parents": {"father": {"record_id": "rec_x"}}}
+    con.execute("UPDATE persons SET extra_json = ? WHERE id = ?", (json.dumps(flag), target))
+    try:
+        chart = build_couple_chart(con, pid(con, "A"), generations=3)
+        assert card_at(chart, 22).kind == "unnamed"
+        assert card_at(chart, 22).name == "otec neuveden"
+        # The same flag on someone born within the last hundred years stays a plain unknown slot.
+        con.execute("UPDATE person_computed SET birth_year = 1990 WHERE person_id = ?", (target,))
+        chart = build_couple_chart(con, pid(con, "A"), generations=3)
+        assert card_at(chart, 22).kind == "unknown"
+        assert chart.privacy["unnamed_parents_hidden"] == 1
+    finally:
+        con.execute("UPDATE persons SET extra_json = ? WHERE id = ?", (old, target))
+        con.execute("UPDATE person_computed SET birth_year = 1870 WHERE person_id = ?", (target,))
+
+
+def test_withheld_partners_show_placeholders_and_a_warning(cs):
+    _, con = cs
+    chart = build_couple_chart(con, pid(con, "C1"), generations=2)
+    assert chart.partner_b.kind == "withheld"
+    assert chart.partner_b.name == "Žijící osoba"
+    assert chart.partner_b.years == ""
+    assert any("withheld" in w for w in chart.warnings)
+    assert chart.children_withheld == {"living": 1, "restricted": 0}
+
+
+def test_french_labels_and_accents(fr):
+    _, con = fr
+    chart = build_couple_chart(con, fx.person_id(con, "fr", "A"), generations=3)
+    assert chart.prefix == "Sosa"
+    assert chart.partner_a.name == "Jean-Baptiste Lavergne"
+    assert card_at(chart, 21).name == "Personne protégée"
+    assert card_at(chart, 22).name == "père inconnu"
+    assert card_at(chart, 9).name == "Joséphine Faure"
+
+
+# Layout ----------------------------------------------------------------------------------------------------
+
+
+def test_text_width_uses_real_font_metrics():
+    # Nimbus Sans is metric-compatible with Helvetica: "Hamburgefonstiv" at 10 pt is 75.6 pt wide.
+    assert text_width("Hamburgefonstiv", "Nimbus Sans", 10) == pytest.approx(75.6, abs=0.3)
+    assert text_width("Řehoř", "P052", 10) > text_width("Rehor", "P052", 10) * 0.99
+    assert text_width("Œuvre", "P052", 10) > 0
+
+
+def _assert_sheet_is_clean(sheet, min_pt):
+    texts = [t for page in sheet.pages for t in page.texts]
+    assert texts
+    assert min(t.size_pt for t in texts) >= min_pt
+    for page in sheet.pages:
+        for t in page.texts:
+            assert page.safe.contains(t.box), (t.text, t.box, page.safe)
+        boxes = [t.box for t in page.texts]
+        for i, a in enumerate(boxes):
+            for b in boxes[i + 1:]:
+                assert not a.overlaps(b), (a, b)
+        for card in page.cards:
+            for other in page.cards:
+                if card is not other:
+                    assert not card.box.overlaps(other.box)
+
+
+def test_poster_fits_with_legible_type(cs):
+    _, con = cs
+    chart = build_couple_chart(con, pid(con, "A"), generations=6)
+    sheet = layout_chart(chart, "poster")
+    assert sheet.trim_mm == (700, 500)
+    assert sheet.bleed_mm == 3
+    assert sheet.generations == 6
+    _assert_sheet_is_clean(sheet, sheet.min_pt)
+    assert sheet.min_pt >= 7
+
+
+def test_spread_keeps_text_out_of_the_gutter(cs):
+    _, con = cs
+    chart = build_couple_chart(con, pid(con, "A"), generations=6)
+    sheet = layout_chart(chart, "spread")
+    assert len(sheet.pages) == 2
+    assert sheet.trim_mm == (210, 297)
+    assert sheet.generations <= 4
+    _assert_sheet_is_clean(sheet, 6.5)
+    left, right = sheet.pages
+    assert all(c.side != "b" for c in left.cards if c.side)
+    assert all(c.side != "a" for c in right.cards if c.side)
+
+
+def test_explicit_depth_that_does_not_fit_is_refused_with_choices(tmp_path):
+    root, con = _large(tmp_path)
+    husband = con.execute("SELECT person_id FROM person_computed WHERE primary_kekule = 2").fetchone()[0]
+    chart = build_couple_chart(con, husband, generations=9)
+    with pytest.raises(ChartDoesNotFit) as err:
+        layout_chart(chart, "spread", auto=False)
+    message = str(err.value)
+    assert "generations" in message and "--generations" in message
+
+
+def _large(tmp_path):
+    from engine.core.db import connect_db, default_db_path
+    from engine.core.import_gedcom import import_gedcom_to_workspace
+    from engine.core.scaffold import init_workspace
+
+    root = tmp_path / "big"
+    init_workspace(str(root), project_id="big", name="Synthetic", locale="cs")
+    ged = tmp_path / "big.ged"
+    ged.write_text(fx.large_gedcom_text(3000), encoding="utf-8")
+    import_gedcom_to_workspace(str(ged), str(root), root_person=None)
+    return root, connect_db(default_db_path(str(root)))
+
+
+def test_thousands_of_people_choose_a_legible_depth_and_list_continuations(tmp_path):
+    root, con = _large(tmp_path)
+    assert con.execute("SELECT COUNT(*) FROM persons").fetchone()[0] >= 3000
+    start = time.time()
+    report = render_couple_chart(con, root, str(tmp_path / "big.html"), partner_a=_deepest_husband(con),
+                                 layout="poster")
+    assert time.time() - start < 20
+    assert report["unsupported"] is None
+    assert 4 <= report["generations"] <= 7
+    assert report["continued"], "a deep tree must say where its lines continue"
+    assert report["min_pt"] >= 7
+
+
+def _deepest_husband(con):
+    from engine.core.couple_chart import _ancestor_depth  # noqa: PLC0415
+
+    best = None
+    for (person,) in con.execute("SELECT DISTINCT from_person_id FROM relationships WHERE kind = 'couple'"):
+        depth = _ancestor_depth(con, person, 14)
+        if best is None or depth > best[0]:
+            best = (depth, person)
+    return best[1]
+
+
+# Output ----------------------------------------------------------------------------------------------------
+
+
+def test_unsupported_layout_is_reported_not_raised(cs, tmp_path):
+    root, con = cs
+    report = render_couple_chart(con, root, str(tmp_path / "x.html"), partner_a=pid(con, "A"), layout="fan")
+    assert report["unsupported"]
+    assert "poster" in report["unsupported"] and "spread" in report["unsupported"]
+    assert set(SUPPORTED_LAYOUTS) == {"poster", "spread"}
+
+
+def test_html_output_keeps_withheld_facts_out(cs, tmp_path):
+    root, con = cs
+    out = tmp_path / "poster.html"
+    report = render_couple_chart(con, root, str(out), partner_a=pid(con, "A"), layout="poster")
+    html = out.read_text(encoding="utf-8")
+    assert "size: 706mm 506mm" in html
+    assert "Ludmila Šťastná" in html and "Vojtěch Řezníček" in html
+    # Withheld people: no names, dates or count of the children left out.
+    for hidden in ("Františka", "Zdeňka", "Miroslav", "1840–1910", "1931–2015", "1938", "Další děti", "žijící 1"):
+        assert hidden not in html, hidden
+    assert "Děti uvedené na tomto listu".upper() in html
+    assert report["print"] == {"trim_mm": [700, 500], "bleed_mm": 3, "pages": 1, "pdf": None}
+    assert report["privacy"]["restricted"] >= 2 and report["privacy"]["living"] >= 1
+    assert "Františka" not in json.dumps(report, ensure_ascii=False)
+
+
+def test_spread_html_has_two_facing_pages(cs, tmp_path):
+    root, con = cs
+    out = tmp_path / "spread.html"
+    report = render_couple_chart(con, root, str(out), partner_a=pid(con, "A"), layout="spread")
+    html = out.read_text(encoding="utf-8")
+    assert html.count('class="sheet-page') == 2
+    assert "size: 216mm 303mm" in html
+    assert report["print"]["pages"] == 2
+
+
+def test_cli_exports_a_couple_chart(cs, tmp_path, capsys):
+    from engine.__main__ import main
+
+    root, con = cs
+    out = tmp_path / "cli.html"
+    code = main(["--root", str(root), "export", "chart", "couple", pid(con, "A"), "--layout", "spread", "-o", str(out)])
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["layout"] == "spread"
+    assert out.exists()

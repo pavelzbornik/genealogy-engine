@@ -764,6 +764,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_book.add_argument("--no-sync", action="store_true", help="Read existing engine.sqlite without running sync_db first")
     p_book.add_argument("--cover", choices=("include", "omit", "only"), default="include",
                         help="omit: print interior without the cover; only: the cover alone")
+    p_chart = exp_sub.add_parser("chart", help="Export a privacy-filtered chart as a print-ready poster or book spread")
+    chart_sub = p_chart.add_subparsers(dest="chart_kind", required=True)
+    p_couple = chart_sub.add_parser("couple", help="Both partners' ancestors around one union, with its children")
+    p_couple.add_argument("person", help="One partner's person ID")
+    p_couple.add_argument("--with", dest="partner", default=None, help="The other partner (default: the partner with the most shared children)")
+    p_couple.add_argument("--layout", choices=("poster", "spread"), default="poster",
+                          help="poster: 70 x 50 cm, one page; spread: two facing A4 pages")
+    p_couple.add_argument("--generations", type=int, default=None,
+                          help="Ancestor generations per side (default: as many as stay legible)")
+    p_couple.add_argument("--theme", default="heirloom", help="Book theme name or path to a custom theme JSON")
+    p_couple.add_argument("--locale", choices=("cs", "fr", "en"), default=None, help="Default: the workspace locale")
+    p_couple.add_argument("-o", "--out", required=True, help="Output .pdf (rendered with WeasyPrint) or .html")
+    p_couple.add_argument("--no-sync", action="store_true", help="Read existing engine.sqlite without running sync_db first")
 
     # import gedcom
     p_imp = sub.add_parser("import", help="Import external tree data into a canonical workspace")
@@ -2099,6 +2112,23 @@ def _main(argv: Optional[List[str]] = None) -> int:
         except SharedEditionBlocked as exc:
             print(json.dumps({"rendition": "shared", "clearance": "blocked", "problems": exc.problems},
                              ensure_ascii=False, indent=2))
+            return 2
+        finally:
+            con.close()
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "export" and args.exp_cmd == "chart":
+        from .core.couple_chart import ChartDoesNotFit, render_couple_chart
+        if not args.no_sync:
+            sync_db(root, db_path=db_path)
+        con = connect_db(db_path, read_only=True)
+        try:
+            res = render_couple_chart(con, root, args.out, partner_a=args.person, partner_b=args.partner,
+                                      layout=args.layout, generations=args.generations, theme=args.theme,
+                                      locale=args.locale)
+        except (ChartDoesNotFit, ValueError) as exc:
+            print(json.dumps({"error": str(exc)}, ensure_ascii=False, indent=2))
             return 2
         finally:
             con.close()
