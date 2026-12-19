@@ -993,21 +993,23 @@ def build_book_model(
     book_cfg = dict(cfg.get("book") or {})
     book_cfg.update(editorial or {})
 
-    def names_restricted_person(line):
-        # A line takes its name from its anchor, so a surname that only a restricted person carries would leak.
-        anchor = persons.get(line.get("anchor_person_id")) or by_k.get(line.get("legacy_k") or line.get("root_kekule"))
-        if not anchor or not anchor["restricted"]:
-            return False
-        forms = {_fold(x) for x in [line.get("name"), anchor["surname"], anchor["maiden_surname"]]
-                 + list(line.get("forms") or []) if x}
-        return not any(not p["withheld"] and _fold(p[key]) in forms
-                       for p in persons.values() for key in ("surname", "maiden_surname") if p[key])
+    # A line takes its name from its anchor, so a restricted anchor's line keeps its printed name only when a
+    # published ancestor carries that exact name. Other forms and people outside the ancestry never vouch for it.
+    published_surnames = {_fold(p[key]).removesuffix(" (?)") for p in persons.values()
+                          if not p["withheld"] and p["primary_kekule"] is not None
+                          for key in ("surname", "maiden_surname") if p[key]}
 
-    hidden_lines = sum(1 for line in lineages if names_restricted_person(line))
-    lineages = [line for line in lineages if not names_restricted_person(line)]
+    def names_restricted_person(line):
+        anchor = persons.get(line.get("anchor_person_id")) or by_k.get(line.get("legacy_k") or line.get("root_kekule"))
+        return bool(anchor and anchor["restricted"] and _fold(line.get("name")) not in published_surnames)
+
+    configured_lineages = lineages
+    hidden_slugs = {line["slug"] for line in configured_lineages if names_restricted_person(line)}
+    lineages = [line for line in configured_lineages if line["slug"] not in hidden_slugs]
     if not lineages and any(r["path"] in ("data/story.md", "data/pribeh.md") for r in stories_rows):
         lineages = [{"slug": "family", "name": cfg.get("name") or t["book_kicker"], "root_kekule": 1}]
-    catalogue = validate_stories(stories_rows, {l["slug"]: l for l in lineages},
+    # Stories are checked against every configured line, so a hidden line's stories are left out, not rejected.
+    catalogue = validate_stories(stories_rows, {l["slug"]: l for l in configured_lineages + lineages},
                                  {b["id"]: b["line_slug"] for b in branches_list}, places={
                                      r[0] for r in con.execute("SELECT id FROM places")})
     paths = {m["id"]: path for path, m in catalogue.items() if m.get("id")}
@@ -1500,8 +1502,9 @@ def build_book_model(
     restricted_count = sum(1 for pid in scoped_person_ids if pid in persons and persons[pid]["restricted"])
     if restricted_count:
         privacy_warnings.append(f"Withheld {restricted_count} people whose records carry a privacy restriction.")
-    if hidden_lines:
-        privacy_warnings.append(f"Left out {hidden_lines} lineage(s) named after a restricted person.")
+    if hidden_slugs:
+        privacy_warnings.append(f"Left out {len(hidden_slugs)} lineage(s) named after a restricted person, "
+                                "with their stories.")
     story_maps = dict(book_cfg.get("maps", {}))
     for path, meta in catalogue.items():
         if meta.get("map_headings"):
@@ -1518,7 +1521,8 @@ def build_book_model(
     parsed_stories: List[Tuple[str, StoryBlock]] = []
     for sr in stories_rows:
         meta = catalogue[sr["path"]]
-        if meta.get("publication", "both") not in ("both", edition) or sr["path"] in book_cfg.get("omit_stories", []):
+        if (meta.get("publication", "both") not in ("both", edition) or sr["path"] in book_cfg.get("omit_stories", [])
+                or meta.get("lineage") in hidden_slugs):
             continue
         sb, warns = _parse_story_markdown(
             edition_text(sr["body"], edition, cfg.get("url_policy") or {}),

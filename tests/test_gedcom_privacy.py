@@ -352,3 +352,39 @@ def test_deep_continuation_headings_use_the_protected_label(tmp_path):
     _, _, text = _book_text(ws, tmp_path, scope="family")
     assert "Edvin" not in text and "Rurik" not in text
     assert "Arn6" in text and "Ole5" in text  # permitted ancestors above them stay
+
+
+def test_only_a_published_ancestor_with_the_printed_name_keeps_a_restricted_line(tmp_path):
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="lindqvar", name="Lindqvar Family", locale="en",
+                   root_name="Tomas Lindqvar", build_db=False)
+    open_ged = tmp_path / "open.ged"
+    open_ged.write_text(FIXTURE.replace("1 NAME Ilse /Varnow/\n1 SEX F\n1 RESN confidential\n",
+                                        "1 NAME Ilse /Varnow/\n1 SEX F\n"), encoding="utf-8")
+    import_gedcom_to_workspace(str(open_ged), str(ws), root_person="Tomas Lindqvar")
+    project = json.loads((ws / "project.json").read_text(encoding="utf-8"))
+    line = next(line for line in project["lineages"] if line["anchor_person_id"] == "I7")
+    line["forms"] = ["Varnow", "Selvane"]  # Selvane is a published ancestor's surname, but not the printed name.
+    (ws / "project.json").write_text(json.dumps(project), encoding="utf-8")
+
+    # A permitted Varnow outside the ancestry must not vouch for the name either.
+    ged = tmp_path / "fixture.ged"
+    ged.write_text(FIXTURE.replace("0 TRLR", "0 @I9@ INDI\n1 NAME Greta /Varnow/\n1 SEX F\n1 BIRT\n2 DATE 1930\n"
+                                   "1 DEAT\n2 DATE 1999\n0 TRLR"), encoding="utf-8")
+    import_gedcom_to_workspace(str(ged), str(ws), root_person="Tomas Lindqvar")
+    con = connect_db(default_db_path(str(ws)), read_only=False)
+    try:
+        con.execute("INSERT INTO stories (path, title, body, source_file) VALUES ('data/stories/varnow.md', "
+                    "'Loom', ?, 't')", ("---\nid: loom\ntype: family_history\nlineage: %s\npublication: private\n"
+                                        "---\n\nThe loom stood by the window.\n" % line["slug"],))
+        con.execute("INSERT INTO stories (path, title, body, source_file) VALUES ('data/stories/varnow2.md', "
+                    "'Weir', ?, 't')", ("---\nid: weir\ntype: family_history\nlineage: %s\n"
+                                        "---\n\nThe weir house had a red door.\n" % line["slug"],))
+        con.commit()
+    finally:
+        con.close()
+    res, _, text = _book_text(ws, tmp_path, scope="family")
+    assert "Varnow" not in text
+    assert "red door" not in text
+    assert any("lineage" in w for w in res["privacy_warnings"])
+    assert "Selvane" in text  # the permitted lines stay
