@@ -115,3 +115,29 @@ def test_rendered_book_prints_every_section_of_a_tight_main_story(tmp_path):
                  "The fire", "The barn burned one dry summer.", "Third farm", "The sons moved to the valley."):
         assert text in html, text
     assert "# Příběh" not in html
+
+
+def test_closing_hash_sequence_is_stripped_once():
+    assert _parse("## Part # #\nText.\n").paragraphs == [("h2", "Part #"), ("p", "Text.")]
+    assert _parse("## ###\nText.\n").paragraphs == [("p", "Text.")]
+
+
+def test_fenced_block_with_blank_lines_holds_no_heading():
+    sb = _parse("Intro.\n\n```\nfirst\n\n### Sample\n\nlast\n```\n\nTail.\n")
+    assert all(kind == "p" for kind, _ in sb.paragraphs)
+    assert any("### Sample" in text for _, text in sb.paragraphs)
+
+
+def test_setext_heading_after_a_fence_takes_only_its_own_line():
+    sb = _parse("```\ncode\n```\nCaption\n---\nBody.\n")
+    assert ("h2", "Caption") in sb.paragraphs
+    assert ("p", "Body.") in sb.paragraphs
+    assert not any(kind == "h2" and "code" in text for kind, text in sb.paragraphs)
+
+
+def test_map_marker_under_a_closed_heading_keeps_its_place():
+    from engine.core.book_metadata import validate_stories
+
+    body = "---\nid: s\n---\n\n## Town ##\n\n<!-- map: pl_town -->\n\nText.\n"
+    meta = validate_stories([{"path": "s.md", "body": body}], {}, {}, {"pl_town": {}})
+    assert meta["s.md"]["map_headings"] == {"pl_town": "Town"}

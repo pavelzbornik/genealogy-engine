@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from .story_markdown import atx_heading
+
 ROLES = {"family_history", "branch_history", "side_story", "historical_context", "biography", "research_note"}
 PUBLICATION = {"both", "web", "general", "personal", "private"}
 
@@ -25,7 +27,7 @@ def validate_stories(rows, lines, branches, places):
         path = row["path"]
         meta = frontmatter(row["body"])
         by_path[path] = meta
-        markers = {pid: title.strip() for title, pid in re.findall(
+        markers = {pid: atx_heading("## " + title)[1] for title, pid in re.findall(
             r"^## (.+)\n\s*<!-- map: ([\w.-]+) -->", row["body"], re.M)}
         if markers:
             if markers.keys() - set(places):

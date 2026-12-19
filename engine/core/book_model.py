@@ -22,7 +22,7 @@ from .book_metadata import PUBLICATION, edition_text, validate_stories
 from .book_geography import Geography, geography
 from .calendars import fold_ascii
 from .layout import find_media
-from .story_markdown import atx_heading, normalize_story_markdown
+from .story_markdown import atx_heading, story_blocks
 
 DEFAULT_SKIP_SECTIONS = {"dnes", "today", "aujourd'hui", "aujourdhui"}
 
@@ -722,7 +722,7 @@ def _parse_story_markdown(
                 chosen_lead = ""
                 break
 
-    blocks = re.split(r"\n\s*\n", normalize_story_markdown(body).strip())
+    blocks = story_blocks(body)
     paragraphs: List[Tuple[str, str]] = []
     pull_quote = ""
     skipping = False
