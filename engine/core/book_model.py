@@ -22,6 +22,7 @@ from .book_metadata import PUBLICATION, edition_text, validate_stories
 from .book_geography import Geography, geography
 from .calendars import fold_ascii
 from .layout import find_media
+from .story_markdown import atx_heading, normalize_story_markdown
 
 DEFAULT_SKIP_SECTIONS = {"dnes", "today", "aujourd'hui", "aujourdhui"}
 
@@ -721,7 +722,7 @@ def _parse_story_markdown(
                 chosen_lead = ""
                 break
 
-    blocks = re.split(r"\n\s*\n", body.strip())
+    blocks = re.split(r"\n\s*\n", normalize_story_markdown(body).strip())
     paragraphs: List[Tuple[str, str]] = []
     pull_quote = ""
     skipping = False
@@ -731,8 +732,12 @@ def _parse_story_markdown(
         blk = blk.strip()
         if not blk:
             continue
-        if blk.startswith("## "):
-            heading = blk[3:].strip()
+        atx = atx_heading(blk) if "\n" not in blk else None
+        if atx and atx[0] == 1 and not paragraphs and (not title or _fold(atx[1]) == _fold(title)):
+            title = title or atx[1]  # the document title, printed as the story heading
+            continue
+        if atx:
+            heading = atx[1]
             if _fold(heading) in skip_sections:
                 skipping = True
                 continue
