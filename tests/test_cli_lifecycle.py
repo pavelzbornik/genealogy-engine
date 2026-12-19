@@ -88,6 +88,7 @@ OTHER = {
         'consistency import',
         'export gedcom|engine-package|book',
         'publish',
+        'export chart couple',
         'import gedcom',
         'init',
         'migrate',
