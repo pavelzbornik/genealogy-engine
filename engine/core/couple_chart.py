@@ -496,6 +496,8 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
     for side, pid, other in (("a", partner_a, partner_b), ("b", partner_b, partner_a)):
         groups: Dict[Optional[str], int] = defaultdict(int)
         for kid in tree.children.get(pid, set()) - union_kids:
+            if is_withheld(tree.row(kid) or {}):
+                continue   # never counted, and never the reason a union is listed
             co = [p for p in tree.parents.get(kid, {}).values() if p != pid]
             groups[co[0] if co else None] += 1
         for partner in tree.partners.get(pid, set()) - {other}:
@@ -512,9 +514,11 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
             if prow is None:
                 entries.append((s["other_parent_unrecorded"], None, n))
                 continue
+            hidden = is_withheld(prow) or is_withheld(rows[side])
             label = (t["living_person"] if prow["is_living"] else t.get("restricted_person", "")) \
                 if is_withheld(prow) else (_print_name(prow["full_name"]) or t["unknown_name"])
-            entries.append((label, _union(con, pid, partner)[0], n))
+            # A marriage date belongs to both spouses, so it is left out when either is withheld.
+            entries.append((label, None if hidden else _union(con, pid, partner)[0], n))
         other_unions[side] = sorted(entries, key=lambda e: (e[1] or 9999, e[0]))
 
     union_year, union_place = _union(con, partner_a, partner_b)

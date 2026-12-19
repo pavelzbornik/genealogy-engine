@@ -295,7 +295,9 @@ class _Builder:
         y = box.y + self.fmt.pad
         inner = box.w - 2 * self.fmt.pad - self.fmt.bar
         for font, size, style, color, text, _, tag in rows:
-            self.add_text(text, x, y, font, size, color, style)
+            placed = self.add_text(text, x, y, font, size, color, style)
+            if placed.box.right > box.right - self.fmt.pad + EPS:
+                raise _Fit()   # a line wider than its card: try smaller type or fewer generations
             if tag:
                 tagged = self.add_text(tag, box.right - self.fmt.pad, y, "sans", size, "accent", "bold", "end")
                 if tagged.x < x + self.measure(text, font, size) + 0.8:

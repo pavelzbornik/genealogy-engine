@@ -454,3 +454,62 @@ def test_small_proof_choosing_the_other_union_changes_partner_and_children(small
     chart = build_couple_chart(small, _sid(small, "Adam"), _sid(small, "Lena"), generations=2)
     assert chart.partner_b.name == "Lena Test"
     assert [c.name for c in chart.children] == ["Max Test"]
+
+
+def test_other_union_notes_hide_withheld_children_and_dates(small):
+    # Lena's union with Adam: make Max restricted, then Lena herself.
+    con = small
+    max_id, lena = _sid(con, "Max"), _sid(con, "Lena")
+    try:
+        con.execute("UPDATE persons SET privacy = 'restricted' WHERE id = ?", (max_id,))
+        chart = build_couple_chart(con, _sid(con, "Adam"), _sid(con, "Bea"), generations=1)
+        # Max is withheld: the note keeps Lena and drops the child count.
+        assert [(label, n) for label, _, n in chart.other_unions["a"]] == [("Lena Test", 0)]
+        con.execute("UPDATE persons SET privacy = 'restricted' WHERE id = ?", (lena,))
+        chart = build_couple_chart(con, _sid(con, "Adam"), _sid(con, "Bea"), generations=1)
+        label, year, n = chart.other_unions["a"][0]
+        assert (label, year, n) == ("Protected person", None, 0)
+        # A withheld central partner's other marriages print no year either.
+        chart = build_couple_chart(con, lena, _sid(con, "Adam"), generations=1)
+        assert all(year is None for _, year, _ in chart.other_unions["a"] + chart.other_unions["b"])
+    finally:
+        con.execute("UPDATE persons SET privacy = 'default' WHERE id IN (?, ?)", (max_id, lena))
+
+
+def test_every_card_text_fits_inside_its_card(tmp_path):
+    root, con = fx.build_workspace(tmp_path, "en")
+    for layout in ("poster", "spread"):
+        sheet = layout_chart(build_couple_chart(con, fx.person_id(con, "en", "A"), generations=6), layout)
+        for page in sheet.pages:
+            for card in page.cards:
+                inside = [t for t in page.texts if card.box.x - 0.01 <= t.x < card.box.right
+                          and card.box.y - 0.01 <= t.y < card.box.bottom]
+                for t in inside:
+                    assert t.box.right <= card.box.right + 0.01, (layout, t.text, card.box)
+
+
+def test_long_number_labels_fit_a_sparse_chart_with_short_names():
+    from engine.core.couple_chart import Card, CoupleChart
+
+    def line(side, root):
+        cards, pos = [], root
+        for gen in range(1, 7):
+            pos *= 2
+            cards.append(Card(kind="person", side=side, gen=gen, pos=pos, number=pos * 4 + 3, name="Al Bo",
+                              years="1800\u20131860"))
+        return cards
+
+    chart = CoupleChart(
+        locale="en", prefix="Ahnentafel", numbering="book", title="Al Bo and Cy Do",
+        partner_a=Card(kind="partner", side="a", gen=0, pos=2, number=12, name="Al Bo"),
+        partner_b=Card(kind="partner", side="b", gen=0, pos=3, number=13, name="Cy Do"),
+        ancestors=line("a", 2) + line("b", 3), children=[], children_withheld={"living": 0, "restricted": 0},
+        other_unions={"a": [], "b": []}, union_year=None, union_place="", generations=6,
+        recorded_generations={"a": 6, "b": 6}, privacy={"withheld": 0}, project_name="x")
+    for layout in ("poster", "spread"):
+        sheet = layout_chart(chart, layout)
+        for page in sheet.pages:
+            for card in page.cards:
+                for t in page.texts:
+                    if card.box.x - 0.01 <= t.x < card.box.right and card.box.y - 0.01 <= t.y < card.box.bottom:
+                        assert t.box.right <= card.box.right + 0.01, (layout, t.text, card.box)
