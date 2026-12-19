@@ -494,6 +494,10 @@ def _render_bio_entry(entry: BioEntry, t: Dict[str, str], is_vyvod: bool = False
         f'<div class="living-omit">{_esc(t["living_descendants"].format(n=entry.living_children_count))}</div>'
         if entry.living_children_count > 0
         else ""
+    ) + (
+        f'<div class="living-omit">{_esc(t["restricted_descendants"].format(n=entry.restricted_children_count))}</div>'
+        if entry.restricted_children_count > 0
+        else ""
     )
     return (
         f'<div class="bio-entry{" direct" if highlight_direct else ""}" id="{_esc(entry.anchor_id)}" style="margin-left:{indent}px">'
@@ -1015,7 +1019,9 @@ def build_book_html(
         + (f'<div class="toc-part">{_esc(t["act_opening"])}</div><ul class="toc-list">{"".join(toc_open)}</ul>' if toc_open else "")
         + (f'<div class="toc-part">{_esc(t["act_chronicle"])}</div><ul class="toc-list">{"".join(toc_chaps)}</ul>' if toc_chaps else "")
         + (f'<div class="toc-part">{_esc(t["act_archive"])}</div><ul class="toc-list">{"".join(toc_arch)}</ul>' if toc_arch else "")
-        + f'<div class="privacy-box">{_esc(t["privacy_note"])}</div>'
+        + f'<div class="privacy-box">{_esc(t["privacy_note"])}'
+        + (f' {_esc(t["restricted_note"])}' if model.restricted_count else "")
+        + '</div>'
         f"</section>"
     )
 
@@ -1413,4 +1419,5 @@ def export_book(
         "html_path": html_abs,
         "pdf_path": pdf_abs,
         "privacy_warnings": model.privacy_warnings,
+        "restricted": model.restricted_count,
     }
