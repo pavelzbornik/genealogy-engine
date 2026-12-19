@@ -992,6 +992,19 @@ def build_book_model(
         proband_given_names.update(str(persons[root_pid]["given_name"]).split())
     book_cfg = dict(cfg.get("book") or {})
     book_cfg.update(editorial or {})
+
+    def names_restricted_person(line):
+        # A line takes its name from its anchor, so a surname that only a restricted person carries would leak.
+        anchor = persons.get(line.get("anchor_person_id")) or by_k.get(line.get("legacy_k") or line.get("root_kekule"))
+        if not anchor or not anchor["restricted"]:
+            return False
+        forms = {_fold(x) for x in [line.get("name"), anchor["surname"], anchor["maiden_surname"]]
+                 + list(line.get("forms") or []) if x}
+        return not any(not p["withheld"] and _fold(p[key]) in forms
+                       for p in persons.values() for key in ("surname", "maiden_surname") if p[key])
+
+    hidden_lines = sum(1 for line in lineages if names_restricted_person(line))
+    lineages = [line for line in lineages if not names_restricted_person(line)]
     if not lineages and any(r["path"] in ("data/story.md", "data/pribeh.md") for r in stories_rows):
         lineages = [{"slug": "family", "name": cfg.get("name") or t["book_kicker"], "root_kekule": 1}]
     catalogue = validate_stories(stories_rows, {l["slug"]: l for l in lineages},
@@ -1037,7 +1050,9 @@ def build_book_model(
         JOIN person_records pr ON pr.record_id = rec.id
         JOIN persons p ON p.id = pr.person_id
         JOIN person_computed pc ON pc.person_id = p.id
-        WHERE rec.private = 0 AND pc.is_living = 0 AND p.privacy = 'default'
+        WHERE rec.private = 0 AND pc.is_living = 0
+          AND rec.id NOT IN (SELECT r2.record_id FROM person_records r2 JOIN persons p2 ON p2.id = r2.person_id
+                             WHERE p2.privacy <> 'default')
         ORDER BY rec.year, rec.id
     """):
         rid = r["id"]
@@ -1134,6 +1149,11 @@ def build_book_model(
         if d:
             return f"{t['died']}\u00a0{d}"
         return ""
+
+    def public_name(p: Dict[str, Any]) -> str:
+        if p["withheld"]:
+            return t["living_person"] if p["is_living"] else t["restricted_person"]
+        return str(p["full_name"] or "")
 
     def person_place(p: Dict[str, Any]) -> str:
         if p["withheld"]:
@@ -1297,7 +1317,8 @@ def build_book_model(
             fids = []
         scoped_person_ids.update(collect_descendants(fids))
         book_title = str(active_branch["name"])
-        book_subtitle = str(active_branch.get("description") or (active_lineage["name"] if active_lineage else t["book_kicker"]))
+        book_subtitle = (safe_text(str(active_branch.get("description") or ""))
+                         or (active_lineage["name"] if active_lineage else t["book_kicker"]))
 
     # Non-living persons in scope
     non_living_in_scope = sorted(pid for pid in scoped_person_ids if pid in persons and not persons[pid]["withheld"])
@@ -1417,8 +1438,7 @@ def build_book_model(
                 p = by_k.get(k)
                 col = color_for_k(k)
                 if p:
-                    nm = (t["living_person"] if p["is_living"] else t["restricted_person"]) if p["withheld"] \
-                        else str(p["full_name"] or "")
+                    nm = public_name(p)
                     lbl, href = ("", "")
                     if depth == 3 and outer_links and k in outer_links:
                         lbl, href = outer_links[k]
@@ -1480,6 +1500,8 @@ def build_book_model(
     restricted_count = sum(1 for pid in scoped_person_ids if pid in persons and persons[pid]["restricted"])
     if restricted_count:
         privacy_warnings.append(f"Withheld {restricted_count} people whose records carry a privacy restriction.")
+    if hidden_lines:
+        privacy_warnings.append(f"Left out {hidden_lines} lineage(s) named after a restricted person.")
     story_maps = dict(book_cfg.get("maps", {}))
     for path, meta in catalogue.items():
         if meta.get("map_headings"):
@@ -1810,7 +1832,7 @@ def build_book_model(
             if cnt >= 4:
                 dp = build_4gen_plate(
                     dk,
-                    f"{p_root['full_name']} ({prefix} {dk})",
+                    f"{public_name(p_root)} ({prefix} {dk})",
                     f"{prefix} {dk}–{dk * 8 + 7}",
                     f"← {from_lbl}",
                 )
@@ -1829,7 +1851,7 @@ def build_book_model(
                     deep_tails.append(
                         DeepTailItem(
                             root_kekule=dk,
-                            root_name=str(p_root["full_name"] or ""),
+                            root_name=public_name(p_root),
                             root_years=person_years(p_root),
                             ancestors=sorted(ancs, key=lambda x: x[0]),
                         )
@@ -2027,7 +2049,7 @@ def build_book_model(
                     chapter_id=f"chap-{ch_ord}",
                     ordinal=ch_ord,
                     title=str(b["name"]),
-                    subtitle=str(b.get("description") or ", ".join(pl for pl, _ in mig_b[:3])),
+                    subtitle=safe_text(str(b.get("description") or "")) or ", ".join(pl for pl, _ in mig_b[:3]),
                     years_span=f"{min(bys)}–{max(bys)}" if bys else "",
                     places_summary=", ".join(pl for pl, _ in mig_b[:3]),
                     color=_darken_hex(active_lineage.get("color", "#B08D57"), 0.8) if active_lineage else "#9E3B2B",
