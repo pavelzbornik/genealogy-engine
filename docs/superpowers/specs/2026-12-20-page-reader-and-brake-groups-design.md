@@ -66,6 +66,10 @@ The same as `trawl`: one page at a time, never search sweeps or scan downloads. 
 - Using the page reader on ticketed portals, for sign-in, or for scan downloads.
 - nodriver or other Chromium-based stealth browsers (they overlap with `trawl`).
 
+## Rollout and rollback
+
+New code waits for a ticket granted in an older per-host record (the group's budget reads those queues), but an older engine command still running cannot see a grant in `arkotheque.json`. So the switch happens drained: merge and roll out only when `engine access status ad38`, `ad04` and `ad83` show no granted or waiting ticket on the machine, and no `fr arko` download is running. A rollback to the old code needs the same check, since the old code does not read `arkotheque.json`.
+
 ## Lifecycle
 
 No user-owned records are created. `optional_tools` is edited in `project.json` by hand, and `engine page setup` installs into a folder the user can delete.
@@ -79,7 +83,7 @@ No user-owned records are created. `optional_tools` is edited in `project.json` 
 - With Camoufox set up on ser8, `engine page read "https://gw.geneanet.org/garric?lang=en&n=hugo&oc=0&p=victor"` in a workspace with `optional_tools: ["camoufox"]` prints `challenge: false` and text that names Victor Hugo's parents.
 - The budgeted `SKILL.md` files are not larger than before; the docs go to `trawl.md`.
 - With `GENEALOGY_PAGE_PROXY` set, the runner starts Camoufox with that proxy and the output has `via_proxy: true`; with `page_proxy_brake` unset, a host stopped before the proxy was set still exits 3; with `"separate"`, it is read through the proxy and a stop recorded there leaves the direct route open (tests with a fake runner).
-- Live: with the gluetun container up, `engine page read` through `GENEALOGY_PAGE_PROXY=http://127.0.0.1:8888` loads the Victor Hugo page, and a check page shows a Surfshark exit IP rather than ser8's own.
+- Live: with the gluetun container up, `engine page read` through `GENEALOGY_PAGE_PROXY=http://127.0.0.1:8888` loads the Victor Hugo page, and a check page shows a Surfshark exit IP rather than ser8's own. Result (20 Dec 2026): the check page showed the Surfshark exit (AS39486 HostRoyale instead of AS12322 Free SAS), but Geneanet kept its Cloudflare check up through that exit even with `--wait 60`. The reader exited 1 and recorded no stop, as specified. This item is not met: the proxy route works, and Geneanet does not accept this VPN exit.
 
 ## Build
 
