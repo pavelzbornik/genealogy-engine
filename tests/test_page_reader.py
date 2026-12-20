@@ -32,7 +32,8 @@ def ws(tmp_path, monkeypatch):
     monkeypatch.setattr(brake, "_other_state_dirs", lambda: [])
     monkeypatch.setattr(brake, "_announced", set())
     monkeypatch.setattr(brake.time, "sleep", lambda s: None)
-    monkeypatch.delenv("GENEALOGY_PAGE_PROXY", raising=False)
+    for var in ("GENEALOGY_PAGE_PROXY", "GENEALOGY_PAGE_SOLVER", "GENEALOGY_PAGE_PROXY_SOLVER"):
+        monkeypatch.delenv(var, raising=False)
     root = tmp_path / "ws"
     root.mkdir()
     (root / "project.json").write_text(json.dumps({"optional_tools": ["camoufox"]}), encoding="utf-8")
@@ -641,3 +642,22 @@ def test_check_env_accepts_plain_solver_settings(tmp_path):
     env.write_text("GENEALOGY_PAGE_SOLVER=http://127.0.0.1:8191\nGENEALOGY_PAGE_PROXY_SOLVER=http://vpn:8888\n",
                    encoding="utf-8")
     assert credentials.check_env(env) == []
+
+
+def test_an_unreadable_vpn_reference_does_not_block_a_direct_read(ws, monkeypatch):
+    monkeypatch.setenv("GENEALOGY_PAGE_PROXY", "op://Vault/missing/url")
+    monkeypatch.setenv("GENEALOGY_PAGE_SOLVER", "op://Vault/missing/solver")
+    monkeypatch.setenv("PATH", "")   # no op CLI: resolving either reference would fail
+    assert _read(ws, route="direct").code == 0
+    res = _read(ws, route="vpn")
+    assert res.code == 2 and "GENEALOGY_PAGE_PROXY" in res.message
+
+
+def test_a_solver_page_is_judged_with_the_whole_robots_file(ws, monkeypatch):
+    _solver_env(monkeypatch)
+    body = "User-agent: *\n" + "".join(f"Allow: /keep{i}\n" for i in range(20000)) + "Disallow: /*m=A\n"
+    assert len(body) > 200000
+    page = dict(CHALLENGED, robots_body=body)
+    res = _read(ws, runner=FakeRunner(page), route="direct",
+                solver_fetch=FakeSolver(url="https://gw.geneanet.org/garric?m=A&p=victor"))
+    assert res.code == 2 and "robots.txt" in res.message

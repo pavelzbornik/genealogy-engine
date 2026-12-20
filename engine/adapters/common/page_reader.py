@@ -170,7 +170,7 @@ def _stopped(call: Callable[[], Any]) -> bool:
 ROUTES = ("direct", "vpn")
 
 
-def _route_for(routes: Any, host: str, proxy: Optional[str]):
+def _route_for(routes: Any, host: str, proxy: bool):
     """(route, error) for a read without --route: the longest `page_routes.sites` match, else its default, else vpn
     when a proxy is set (the first version's behaviour), else direct."""
     if routes is None:
@@ -202,23 +202,21 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
     if src is not None and not src.automated_browser:
         return ReadResult(2, f"{src.name} does not allow automated browsers: {src.ban_message or src.note}")
     env_path = os.path.join(root, ".env")
-    try:
-        proxy = credentials.resolve_var(PROXY_VAR, env_path, required=False).strip() or None
-        solver_url = (credentials.resolve_var(SOLVER_VAR, env_path, required=False).strip() or None) if solver else None
-        solver_proxy = (credentials.resolve_var(SOLVER_PROXY_VAR, env_path, required=False).strip() or proxy
-                        if solver_url else None)
-    except credentials.CredentialError as exc:
-        return ReadResult(2, str(exc))
+    has_proxy = credentials.is_set(PROXY_VAR, env_path)   # values are resolved (op read) only when a read needs them
     project = _project(root)
     if route is None:
-        route, error = _route_for(project.get("page_routes"), host, proxy)
+        route, error = _route_for(project.get("page_routes"), host, has_proxy)
         if error:
             return ReadResult(2, error)
     if route not in ROUTES:
         return ReadResult(2, "the route is direct or vpn")
-    if route == "vpn" and not proxy:
+    if route == "vpn" and not has_proxy:
         return ReadResult(2, f"the vpn route needs {PROXY_VAR} in the workspace .env; the workspace owner sets it")
-    proxy = proxy if route == "vpn" else None
+    try:
+        proxy = credentials.resolve_var(PROXY_VAR, env_path).strip() if route == "vpn" else None
+    except credentials.CredentialError as exc:
+        return ReadResult(2, str(exc))
+    solver_on = solver and credentials.is_set(SOLVER_VAR, env_path)
     choice = project.get("page_proxy_brake", "shared")
     if choice not in ("shared", "separate"):
         return ReadResult(2, 'page_proxy_brake in project.json must be "shared" or "separate"')
@@ -246,9 +244,16 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
     try:
         page = (runner or subprocess_runner)(config, turn)
         res = _judge(url, host, src, key, group_name, page, stopped, want_html, route, brake_route)
-        if res.code == 1 and res.accepted and solver_url:
-            res = _hand_off(url, host, src, key, group_name, page, res, turn, stopped, want_html, route, brake_route,
-                            solver_url, solver_proxy if route == "vpn" else None, wait, solver_fetch or solver_request)
+        if res.code == 1 and res.accepted and solver_on:
+            try:
+                base = credentials.resolve_var(SOLVER_VAR, env_path).strip()
+                via = ((credentials.resolve_var(SOLVER_PROXY_VAR, env_path, required=False).strip() or proxy)
+                       if route == "vpn" else None)
+            except credentials.CredentialError as exc:
+                res.message = f"{res.message} The challenge solver is not available ({exc})."
+            else:
+                res = _hand_off(url, host, src, key, group_name, page, res, turn, stopped, want_html, route,
+                                brake_route, base, via, wait, solver_fetch or solver_request)
         if partial and res.accepted and not res.output.get("solver") and os.path.getsize(partial) > 0:
             os.replace(partial, screenshot)
             res.output["screenshot"] = screenshot

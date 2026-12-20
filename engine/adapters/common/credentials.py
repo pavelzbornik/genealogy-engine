@@ -81,12 +81,22 @@ def resolve(source: str, field: str, env_path: Optional[Union[str, Path]]) -> st
     return resolve_var(_slot(source, field), env_path)
 
 
-def resolve_var(var_name: str, env_path: Optional[Union[str, Path]], *, required: bool = True) -> str:
-    """Read `var_name` from the environment, else from the `.env` file, and resolve an `op://` value with `op read`.
-    With required=False an unset variable gives an empty string instead of CredentialError."""
+def _raw_var(var_name: str, env_path: Optional[Union[str, Path]]) -> str:
     value = os.environ.get(var_name, "")
     if not value.strip() and env_path is not None and Path(env_path).is_file():
         value = next((v for _, k, v in _iter_env(env_path) if k == var_name), "")
+    return value
+
+
+def is_set(var_name: str, env_path: Optional[Union[str, Path]]) -> bool:
+    """True when `var_name` has a value in the environment or `.env`, without resolving an `op://` reference."""
+    return bool(_raw_var(var_name, env_path).strip())
+
+
+def resolve_var(var_name: str, env_path: Optional[Union[str, Path]], *, required: bool = True) -> str:
+    """Read `var_name` from the environment, else from the `.env` file, and resolve an `op://` value with `op read`.
+    With required=False an unset variable gives an empty string instead of CredentialError."""
+    value = _raw_var(var_name, env_path)
     if not value.strip():
         if not required:
             return ""

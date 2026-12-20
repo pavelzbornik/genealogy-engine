@@ -186,7 +186,7 @@ def main():
         out = {"robots": "allowed", "final_url": final, "status": last.get("status", resp.status if resp is not None else None),
                "title": page.title(), "text": page.inner_text("body"), "html": page.content(), "hops": hops,
                "hops_robots_ok": all(robots_allows(groups, a, h) for h in visited for a in agents),
-               "robots_body": robots_body[:200000]}   # for judging a solver's page on the same host
+               "robots_body": robots_body}   # for judging a solver's page on the same host
         if config.get("screenshot"):
             page.screenshot(path=config["screenshot"], full_page=True)
             out["screenshot"] = config["screenshot"]
