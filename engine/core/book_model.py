@@ -866,9 +866,9 @@ def _build_surname_profile(
 
 
 def coverage_cohort(people: Iterable[Dict[str, Any]], shared: bool) -> List[Dict[str, Any]]:
-    """People a surname statistic may count. A shared book leaves out restricted people and the ancestors it left
-    out, so its counts reveal no one it withholds. Living people stay: the statistic estimates survivors."""
-    return [p for p in people if not (shared and (p.get("restricted") or p.get("left_out")))]
+    """People a surname statistic may count. A shared book counts only people it prints, so its counts reveal no
+    one it withholds, living people included. The proof keeps the full calculation."""
+    return [p for p in people if not (shared and p.get("withheld"))]
 
 
 def build_book_model(
@@ -2298,7 +2298,7 @@ def build_book_model(
             cohort = [p for p in survivors if p["id"] not in omitted and p["slug"] not in slugs]
             married = {wife: name for wife, (pid, slug, name) in husbands.items()
                        if pid not in omitted and slug not in slugs
-                       and not (shared and pid in persons and (persons[pid]["restricted"] or persons[pid].get("left_out")))}
+                       and not (shared and pid in persons and persons[pid]["withheld"])}
             profile.coverage = coverage(profile, cohort, residents, surname_forms(line) if line else (), married)
         else:
             profile.coverage = coverage(profile, connected, set())

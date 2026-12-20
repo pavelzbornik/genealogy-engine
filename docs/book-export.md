@@ -21,7 +21,7 @@ The importer cannot store a restriction on a single event or family. It leaves s
 
 `--rendition proof` (the default) is the author's private review. It labels withheld slots, counts withheld descendants and notes that restricted people were omitted, so the author can see what is missing.
 
-`--rendition shared` is the file for other readers. Withheld people leave an empty slot that looks like an unknown one, with no label, count or note. The ancestors of a restricted person are left out too, because a known grandparent above an empty slot shows that it hides someone. The ancestors of a living person stay. A lineage whose anchor is not published is left out with its stories.
+`--rendition shared` is the file for other readers. Withheld people leave an empty slot that looks like an unknown one, with no label, count or note. The ancestors of a restricted person are left out too, because a known grandparent above an empty slot shows that it hides someone. The ancestors of a living person stay. A lineage whose anchor is not published is left out with its stories. Surname statistics in a shared file count only the people it prints.
 
 Before writing a shared file, the exporter checks the generated HTML. It refuses when a withheld person's name (one no published person shares), anchor or a proof-only label appears. A refused export writes no HTML or PDF, prints the reasons by GEDCOM id and exits with status 2. In Python it raises `SharedEditionBlocked`. The check covers what the engine generates. It cannot tell whether free text, a scan or an image is safe, so the result lists those under `needs_owner_review`.
 
