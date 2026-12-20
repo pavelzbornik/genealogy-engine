@@ -118,7 +118,7 @@ class _Pedigree:
         return line_height_mm(self.num_pt) + tallest + 2 * self.pad
 
     def build(self, cw: float):
-        chart, plate, fmt = self.chart, self.plate, self.fmt
+        chart, plate = self.chart, self.plate
         title, subtitle = self.header_text
         caption, surnames, note_lines = self.footer_text
         body_top = plate.header(title, subtitle)
