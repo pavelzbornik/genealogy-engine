@@ -36,5 +36,5 @@ description: "Genealogy workflow for SQLite sync, search, archival record bundle
 When you repeat a helper, learn an archive portal's rules, or hit a misleading engine error:
 1. Check existing PRs/branches on the engine repo (`git -C vendor/engine remote get-url origin`).
 2. Work in a separate worktree from `origin/main` (never edit `vendor/engine` in place).
-3. Write a failing test first; route scripted network calls via `brake.py` (`sources.py`), browser downloads and FS viewing via `engine access take` / `access done` (`access status`), and credentials via `.env` (`op://` only, `engine access check-env`, `op run --env-file .env`; optional agent sign-in slots may also hold plain values, see `signin.md`). Record browser-only portals; never bypass blocks (bot checks: `trawl.md`).
+3. Write a failing test first; route scripted network calls via `brake.py` (`sources.py`), browser downloads and FS viewing via `engine access take` / `access done` (`access status`), and credentials via `.env` (`op://` only, `engine access check-env`, `op run --env-file .env`; sign-in slots: `signin.md`). Record browser-only portals; never bypass blocks (bot checks: `trawl.md`).
 4. Run full `pytest`, commit with Conventional Commits, push, and open a PR.
