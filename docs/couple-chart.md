@@ -15,7 +15,7 @@ The engine prints family charts as a 70 × 50 cm landscape poster, as one A4 lan
 | Family bowtie | Who are one person's ancestors, and who descends from one of their marriages? | `export chart family-bowtie` | poster, page |
 | Pedigree | Who are one person's ancestors, read left to right? | `export chart pedigree` | poster, page |
 
-The [chart catalogue spec](superpowers/specs/2026-12-20-chart-catalogue-design.md) lists the kinds still to come.
+The [chart catalogue spec](superpowers/specs/2026-12-20-chart-catalogue-design.md) describes each kind, and the [catalogue](#catalogue) below has a proof of each.
 
 ## The couple chart
 
@@ -184,21 +184,21 @@ A person reached on several lines is drawn once and the other places refer to th
 
 ## Catalogue
 
-The earlier standalone chart tool had ten styles. Each one maps to an engine kind and its options.
+The earlier standalone chart tool had ten styles. Each one maps to an engine kind and its options, and all of them are built. Each proof is the shared rendition of the invented Lavergne–Morel family from the tests, on one A4 page (the couple chart as a spread).
 
-| Earlier style | Engine kind and options | Layouts | Status |
+| Earlier style | Engine kind and options | Layouts | Proof |
 | --- | --- | --- | --- |
-| Two-partner butterfly (the couple chart) | `couple` | poster, spread | built |
-| Two-partner butterfly with descendants | `couple --descendants N` | poster, page | built |
-| Descendant tree | `descendants` (`--variant person` for one person's unions, `--continue` for more sheets) | poster, page | built |
-| Descendant fan | `descendant-fan` | poster, page | built |
-| Ancestor fan | `fan` | poster, page | built |
-| Lifelines | `lifelines` (`--scope ancestors\|descendants`) | poster, page | built |
-| Hourglass | `hourglass` | poster, page | built |
-| Butterfly | `bowtie --variant curved` | poster, page | built |
-| Bowtie | `bowtie` (`--variant rect`, the default) | poster, page | built |
-| Family bowtie | `family-bowtie` (`--with`, `--descendants N`) | poster, page | built |
-| Pedigree | `pedigree` | poster, page | built |
+| Two-partner butterfly (the couple chart) | `couple` | poster, spread | [proof](superpowers/specs/2026-12-20-chart-catalogue/couple.png) |
+| Two-partner butterfly with descendants | `couple --descendants N` | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/extended-couple.png) |
+| Descendant tree | `descendants` (`--variant person` for one person's unions, `--continue` for more sheets) | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/descendants.png) |
+| Descendant fan | `descendant-fan` | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/descendant-fan.png) |
+| Ancestor fan | `fan` | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/fan.png) |
+| Lifelines | `lifelines` (`--scope ancestors\|descendants`) | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/lifelines.png) |
+| Hourglass | `hourglass` | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/hourglass.png) |
+| Butterfly | `bowtie --variant curved` | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/butterfly.png) |
+| Bowtie | `bowtie` (`--variant rect`, the default) | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/bowtie.png) |
+| Family bowtie | `family-bowtie` (`--with`, `--descendants N`) | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/family-bowtie.png) |
+| Pedigree | `pedigree` | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/pedigree.png) |
 
 ## From Python
 
