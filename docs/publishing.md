@@ -26,7 +26,25 @@ The folder (by default `<input name>-publication` beside the input) holds:
 
 The PDFs are full quality and free to keep or print anywhere. The terminal prints a short summary: page count, hidden people, left-out photo links, and the decisions to make before approving.
 
-`work/` holds the temporary copy of your tree. Delete the whole folder when you are done; nothing outside it changes.
+`proof/shared/` holds the book made for sharing, and `proof/poster.pdf` the matching 70 × 50 cm poster when the tree has a couple to draw. `work/` holds the temporary copy of your tree. Delete the whole folder when you are done; nothing outside it changes.
+
+## Checking, approving and packaging
+
+`publish` opens a private proof page in your browser, served from your own computer for as long as the command runs. Add `--no-browser` to skip it. The page shows the book the way others would receive it, a free PDF download, and the questions left before approval, each with the answers it allows. People marked private can only stay hidden. A picture prints only when you confirm you may reproduce it. Reading the stories and looking at the pictures yourself are questions too, because no automatic check can judge them.
+
+Without the page, answer from the terminal:
+
+```sh
+python -m engine publish answer ./our-book --decision review:stories --choice reviewed
+python -m engine publish approve ./our-book
+python -m engine publish package ./our-book
+```
+
+- Approving fixes the exact files others may receive: the book made for sharing, and the poster when it is cleared. It uploads nothing. `publish approve` asks at the terminal, and refuses while a question is open or when no person is at the terminal.
+- Any rebuild deletes the approval, and the next approval is a new edition.
+- `publish package` writes `editions/<id>-v<N>/` with `manifest.json`, `print/` (the artwork and the measurements a printer needs to quote, with no names) and `reader/` (the people, chapters and pictures the shared book prints, for a private family reading site). It refuses without a valid approval. Sharing the packages and ordering prints are separate choices you make elsewhere. Copies you share or print cannot be recalled.
+
+An agent can do all of this with the `genealogy-publish` skill, which `skills sync` installs in an engine workspace. The skill never approves, shares or orders for you.
 
 ## Choosing what the book covers
 
