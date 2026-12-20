@@ -7,6 +7,8 @@ The engine prints family charts as a 70 × 50 cm landscape poster, as one A4 lan
 | Couple chart | Who were both partners' ancestors, and which children belong to this marriage? | `export chart couple` | poster, spread |
 | Extended couple | Who are the couple's parents, and who descends from their union? | `export chart couple --descendants N` | poster, page |
 | Descendant tree | Who descends from this couple, family by family? | `export chart descendants` | poster, page |
+| Lifelines | When did these people live, side by side? | `export chart lifelines` | poster, page |
+| Hourglass | Who came before one person, and who came after them, marriage by marriage? | `export chart hourglass` | poster, page |
 
 The [chart catalogue spec](superpowers/specs/2026-12-20-chart-catalogue-design.md) lists the kinds still to come.
 
@@ -98,6 +100,29 @@ Without `--continue`, the sheet shows the generations that fit. The cut points c
 
 A private draft keeps a withheld person's position with a "Living person" or "Protected person" label and does not draw their descendants. A shared rendition leaves no trace: a withheld person, their descendants and their unions are omitted, and nothing on the sheet counts them. A union with a withheld partner then looks like one with an unrecorded partner, with no partner card. A shared chart whose root person is withheld is refused. Restricted events read as unknown in both audiences, and sort order uses only dates the chart may print. Shared output passes the same clearance check as the couple chart before anything is written.
 
+## Lifelines
+
+`lifelines` draws one row per person, with a bar from the birth year to the death year on a shared decade axis. A dashed vertical line marks the couple's marriage ("Mariage · 1921"). By default the rows are the couple's parents, the couple in bold and the union's children, each group in tree order with a little space between groups. The left partner's side has terracotta bars, the right partner's side gold bars and the descendants a third, quieter colour. `--scope ancestors` adds the couple's ancestors generation by generation, oldest first, the left partner's line before the right partner's. `--scope descendants` adds the union's descendants family by family, in d'Aboville order. `--generations` sets how far either scope reaches, 2 by default, and needs `--scope`.
+
+```sh
+python -I -X utf8 -m engine --root ./tree export chart lifelines I12 --layout page -o lifelines.pdf
+python -I -X utf8 -m engine --root ./tree export chart lifelines I12 --scope ancestors --generations 3 --shared -o lifelines-shared.pdf
+python -I -X utf8 -m engine --root ./tree export chart lifelines I12 --scope descendants --generations 6 --continue -o lifelines-all.pdf
+```
+
+Only dates the chart may print take part in the drawing. The axis runs from the earliest to the latest printable year, marriage included, rounded out to the decade. A restricted birth or death reads as unknown, with no estimate. A person with only one printable year gets a dot at that year, and a person with none gets a name row with no bar. An estimated birth draws a dashed start marked "~1864", but never for a restricted birth. A withheld person's dates are never read. A private draft shows their row with a label and no bar, and a shared rendition leaves the row out. When a wider scope does not fit at the minimum type size, the chart keeps fewer generations and says so in the report. With `--continue`, the rows go onto further sheets with the same axis.
+
+## Hourglass
+
+`hourglass` puts one person in the middle, their ancestors above and their descendants below. `--generations` sets the ancestor generations and `--descendants` the descendant generations, both 2 by default. Ancestors go up in generation rows, with the father's line on the left in terracotta and the mother's on the right in gold, joined by connectors with a dot. Each of the person's marriages is a band in serif italic on the deeper paper tone ("1914 × Léonie Chabert"), and that marriage's children sit under it in boxes. The children are grouped by the exact union, as in the descendant views. The last generation is drawn as first names without boxes, under their parents. The footer shows the surnames of the person's father and mother.
+
+```sh
+python -I -X utf8 -m engine --root ./tree export chart hourglass I12 --layout page -o hourglass.pdf
+python -I -X utf8 -m engine --root ./tree export chart hourglass I12 --generations 3 --descendants 1 --shared -o hourglass-shared.pdf
+```
+
+Above the person, privacy follows the couple chart. A shared rendition draws a hidden or unknown parent as the same blank slot, leaves out the line above a restricted ancestor and keeps the line above a living one. Below the person, it follows the descendant views. A repeated ancestor carries the book's or the chart's number ("= Sosa 12"). When the generations do not fit at the minimum type size, the chart drops descendant generations first, then ancestor generations, and the report's warnings say so.
+
 ## From Python
 
 ```python
@@ -117,4 +142,4 @@ report = render_couple_chart(con, workspace_root, "poster.pdf", partner_a="I12",
                              layout="poster", generations=None, theme=None, locale=None, audience="private")
 ```
 
-`report["report_version"]` is 1. It changes when a key changes meaning or is removed. `report["generations"]` is the number of ancestor generations drawn and `report["requested_generations"]` the depth that was asked for, or the layout's default. `render_chart` adds `kind`. `report["print"]` holds `trim_mm`, `bleed_mm`, `pages` and the PDF path. `report["privacy"]` holds the withheld, restricted, living and hidden unnamed-parent counts. A kind, layout or option the engine cannot draw returns a report whose `unsupported` field explains it instead of raising. Descendant views add `cycles` and `merged_unions`, the extended couple adds `descendant_generations`, and the descendant tree adds `sheets`. Both also give `requested_generations`, the depth asked for or selected by default, and the extended couple `requested_descendant_generations`. `generations` is always the depth drawn. A small tree's type grows past the sizes a full tree uses, and a poster the tree barely fills says so in the warnings. `warnings` holds every fit decision as a plain sentence (generations dropped to keep the type legible, a small tree on a poster, the people whose lines continue beyond the sheet, as listed in `continued`). None of these sentences is printed on the sheet. `CHART_KINDS` lists each kind's layouts and options.
+`report["report_version"]` is 1. It changes when a key changes meaning or is removed. `report["generations"]` is the number of ancestor generations drawn and `report["requested_generations"]` the depth that was asked for, or the layout's default. `render_chart` adds `kind`. `report["print"]` holds `trim_mm`, `bleed_mm`, `pages` and the PDF path. `report["privacy"]` holds the withheld, restricted, living and hidden unnamed-parent counts. A kind, layout or option the engine cannot draw returns a report whose `unsupported` field explains it instead of raising. Descendant views add `cycles` and `merged_unions`, the extended couple adds `descendant_generations`, and the descendant tree adds `sheets`. Both also give `requested_generations`, the depth asked for or selected by default, and the extended couple `requested_descendant_generations`. `generations` is always the depth drawn. A small tree's type grows past the sizes a full tree uses, and a poster the tree barely fills says so in the warnings. `warnings` holds every fit decision as a plain sentence (generations dropped to keep the type legible, a small tree on a poster, the people whose lines continue beyond the sheet, as listed in `continued`). None of these sentences is printed on the sheet. Lifelines add `scope` (`scope="ancestors"` or `"descendants"` in Python) and the hourglass adds `descendant_generations` and `descendant_numbering`. `CHART_KINDS` lists each kind's layouts and options.
