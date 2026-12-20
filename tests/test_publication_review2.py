@@ -398,3 +398,11 @@ def test_malformed_publication_json_values_are_refused_not_raised(where, value):
                  "gedcom_media": {"media/tom-1950.jpg"}}
     refusals = validate_manifest(manifest, inventory, pf.FIXTURE)
     assert refusals and all(r["reason"] for r in refusals)
+
+
+def test_a_tree_with_no_more_generations_is_not_reported_as_limited():
+    """generations_limited means the chart cut generations to fit, not that the tree records no more."""
+    shallow = {"generations": 1, "requested_generations": 6, "recorded_generations": {"a": 1, "b": 1}, "warnings": []}
+    assert publication.chart_warning_codes(shallow) == []
+    cut = dict(shallow, recorded_generations={"a": 5, "b": 2})
+    assert publication.chart_warning_codes(cut) == ["generations_limited"]

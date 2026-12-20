@@ -441,14 +441,16 @@ def _shared_clearance(renderer_report: Dict[str, Any]) -> Dict[str, Any]:
 
 def chart_warning_codes(chart_report: Dict[str, Any]) -> List[str]:
     """Stable codes for the chart's warnings: its own `warning_codes` when it states them, else codes read from its
-    wording, plus generations_limited whenever it drew fewer generations than requested."""
+    wording, plus generations_limited when it drew fewer generations than both the request and the deepest side of
+    the tree allow."""
     if chart_report.get("warning_codes") is not None:
         codes = [str(c) for c in chart_report["warning_codes"]]
     else:
         codes = [next((code for phrase, code in CHART_WARNINGS if phrase in str(note)), "chart_note")
                  for note in chart_report.get("warnings") or []]
     drawn, wanted = chart_report.get("generations"), chart_report.get("requested_generations")
-    if isinstance(drawn, int) and isinstance(wanted, int) and drawn < wanted:
+    recorded = [v for v in (chart_report.get("recorded_generations") or {}).values() if isinstance(v, int)]
+    if isinstance(drawn, int) and isinstance(wanted, int) and drawn < min([wanted] + ([max(recorded)] if recorded else [])):
         codes.append("generations_limited")
     return list(dict.fromkeys(codes))
 
