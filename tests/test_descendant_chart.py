@@ -569,3 +569,29 @@ def test_continuation_report_keeps_cut_points_without_a_sheet(tmp_path):
                           layout="page", generations=1, continue_sheets=True)
     assert report["print"]["pages"] == 1
     assert [c["number"] for c in report["continued"]] == ["1.1", "1.2", "1.3", "1.4"]
+
+
+def test_shared_partner_known_only_through_a_withheld_child_leaves_no_trace(small):
+    """Pete is Cara's partner only through their child Quinn. When Quinn is withheld, a shared chart must look
+    as if Quinn were never recorded, at the depth limit and below it."""
+    con = small
+    cara, pete, quinn = _sid(con, "Cara"), _sid(con, "Pete"), _sid(con, "Quinn")
+    couple = con.execute("SELECT id FROM relationships WHERE kind = 'couple' AND ? IN (from_person_id, to_person_id) "
+                         "AND ? IN (from_person_id, to_person_id)", (cara, pete)).fetchone()[0]
+    parent = con.execute("SELECT id FROM relationships WHERE from_person_id = ? AND to_person_id = ?",
+                         (pete, quinn)).fetchone()[0]
+    con.execute("UPDATE relationships SET status = 'rejected' WHERE id = ?", (couple,))
+    con.execute("UPDATE person_computed SET is_living = 1 WHERE person_id = ?", (quinn,))
+    try:
+        for generations in (1, 2):
+            hidden = build_descendants(con, _sid(con, "Adam"), _sid(con, "Bea"), generations=generations,
+                                       audience="shared")
+            assert unions(child(hidden.root, "Cara Test")) == []
+        con.execute("UPDATE relationships SET status = 'rejected' WHERE id = ?", (parent,))
+        con.execute("UPDATE relationships SET status = 'rejected' WHERE from_person_id = ? AND to_person_id = ?",
+                    (cara, quinn))
+        absent = build_descendants(con, _sid(con, "Adam"), _sid(con, "Bea"), audience="shared")
+        assert unions(child(absent.root, "Cara Test")) == []
+    finally:
+        con.execute("UPDATE relationships SET status = 'accepted' WHERE id = ? OR to_person_id = ?", (couple, quinn))
+        con.execute("UPDATE person_computed SET is_living = 0 WHERE person_id = ?", (quinn,))

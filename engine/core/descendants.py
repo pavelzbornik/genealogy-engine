@@ -219,6 +219,9 @@ def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[st
     def unions_of(pid: str, only: Optional[str]) -> List[Tuple[Optional[str], List[str]]]:
         groups: Dict[Optional[str], List[str]] = defaultdict(list)
         for kid in tree.children.get(pid, set()):
+            if not visible(kid):
+                count(tree.row(kid) or {})
+                continue   # a hidden child never makes its other parent a partner, nor holds a union open
             co = sorted(all_parents[kid] - {pid})
             if len(co) > 1:
                 # More parents than a union holds (a data error or a cycle): keep the one married to `pid`.
@@ -238,9 +241,6 @@ def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[st
                     groups.setdefault(p, [])
                 else:
                     count(tree.row(p) or {})
-        if shared:
-            # A group of only hidden children and no partner card would be an empty trace.
-            groups = {k: v for k, v in groups.items() if k is not None or any(visible(c) for c in v)}
         return list(groups.items())
 
     drawn: Dict[str, str] = {}            # person id -> number of the full card
