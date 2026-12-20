@@ -740,7 +740,9 @@ def layout_descendants(chart: DescendantChart, layout: str = "poster", theme: Op
             raise ChartDoesNotFit(f"Sheet {i + 1} no longer fits after numbering; use the poster layout.")
         pages.append(page)
     sheet = _finish(ctx, pages, want, PlateChart(chart.title, loc, chart.project_name, chart.audience), warnings)
-    sheet.continued = []
+    # Cut points no later sheet draws (their descendants lie beyond the selected generations) stay in the report.
+    sheet.continued = [{"number": n.card.number, "name": n.card.name, "more": _beyond(n)}
+                       for roots, d, _ in plan for n in _cut_nodes(roots, d) if id(n) not in sheet_of]
     sheet.plan = [{"roots": [r.card.number for r in roots], "generations": d} for roots, d, _ in plan]
     return sheet
 
@@ -750,11 +752,16 @@ def layout_extended_couple(con: Any, partner_a: str, partner_b: Optional[str], l
                            locale: Optional[str] = None, audience: str = "private") -> Sheet:
     """The couple framed by each partner's parents (or `generations` of ancestors), with the union's descendants
     below for up to `descendants` generations. Keeps fewer descendant generations when they do not fit."""
-    from .couple_chart import build_couple_chart
-    from .descendants import build_descendants
+    from .couple_chart import _Tree, build_couple_chart
+    from .descendants import build_descendants, choose_partner
 
     if layout not in PLATE_FORMATS:
         raise ValueError(f"Unknown layout {layout!r}")
+    if partner_b is None and audience == "shared":
+        # Choose among publishable partners by publishable children only (the couple chart counts everyone).
+        partner_b = choose_partner(_Tree(con), partner_a, shared=True)
+        if partner_b is None:
+            raise ValueError(f"{partner_a} has no publishable partner. Pass the partner explicitly.")
     couple = build_couple_chart(con, partner_a, partner_b, generations=generations, locale=locale,
                                 audience=audience)
     left, right = couple.partner_ids
@@ -762,7 +769,8 @@ def layout_extended_couple(con: Any, partner_a: str, partner_b: Optional[str], l
                               keep_order=True)
     ctx = _Ctx(chart, PLATE_FORMATS[layout], _fonts(theme), extended=couple)
     s, cs = desc_strings(couple.locale), chart_strings(couple.locale)
-    bits = [couple.union_place, cs["union"].format(year=couple.union_year) if couple.union_year else ""]
+    # The union's date and place come from the descendant selection, which reads a restricted marriage as unknown.
+    bits = [chart.union_place, cs["union"].format(year=chart.union_year) if chart.union_year else ""]
     header = (couple.title, " \u00b7 ".join(b for b in bits if b))
     surnames = _surnames(chart)
     want = min(descendants, chart.generations) if chart.generations else 0

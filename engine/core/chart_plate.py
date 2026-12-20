@@ -135,7 +135,9 @@ class Plate:
             self.add_text(title, cx, y, "serif", size, "ink", anchor="middle")
             y += line_height_mm(size)
         if subtitle:
-            lines = self.wrap(subtitle, "sans", f.subtitle_pt, limit, max_lines=2) or [subtitle]
+            lines = self.wrap(subtitle, "sans", f.subtitle_pt, limit, max_lines=2)
+            if lines is None:
+                raise Fit()
             for line in lines:
                 self.add_text(line, cx, y + 0.5, "sans", f.subtitle_pt, "ink-soft", anchor="middle")
                 y += line_height_mm(f.subtitle_pt)

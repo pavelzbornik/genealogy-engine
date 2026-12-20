@@ -509,3 +509,63 @@ def test_page_pdf_trim_box_is_a4_landscape_with_bleed(fr, tmp_path, kind, extra)
     for (tx0, ty0, tx1, ty1), (mx0, my0, mx1, my1) in zip(boxes["TrimBox"], boxes["MediaBox"]):
         assert (round(tx1 - tx0, 1), round(ty1 - ty0, 1)) == (297, 210)
         assert [round(v, 1) for v in (tx0 - mx0, ty0 - my0, mx1 - tx1, my1 - ty1)] == [3.0] * 4
+
+
+# Review round 1 -------------------------------------------------------------------------------------------------
+
+
+def test_restricted_marriage_reads_unknown_in_both_audiences(fr, tmp_path):
+    root, con = fr
+    colette, bride = fid(con, "D1W"), fid(con, "B")
+    old = {p: con.execute("SELECT extra_json FROM persons WHERE id = ?", (p,)).fetchone()[0] for p in (colette, bride)}
+    marker = json.dumps({"restricted_events": ["marriage"]})
+    con.execute("UPDATE persons SET extra_json = ? WHERE id IN (?, ?)", (marker, colette, bride))
+    try:
+        for audience in ("private", "shared"):
+            chart = build_descendants(con, fid(con, "A"), generations=2, audience=audience)
+            assert (chart.union_year, chart.union_place) == (None, "")
+            assert child(chart.root, "René Lavergne").unions[0].year is None
+            control = tmp_path / f"c-{audience}.html"
+            if audience == "private":
+                con.execute("UPDATE persons SET extra_json = ? WHERE id IN (?, ?)", (old[colette], colette, bride))
+                render_chart(con, root, str(control), kind="couple", person=fid(con, "A"), descendants=1,
+                             layout="page")
+                assert "mariage 1921" in control.read_text(encoding="utf-8")
+                con.execute("UPDATE persons SET extra_json = ? WHERE id IN (?, ?)", (marker, colette, bride))
+            out = tmp_path / f"e-{audience}.html"
+            render_chart(con, root, str(out), kind="couple", person=fid(con, "A"), descendants=1, layout="page",
+                         audience=audience)
+            assert "mariage 1921" not in out.read_text(encoding="utf-8")   # Marcel Vidal was born in 1921
+    finally:
+        for p, value in old.items():
+            con.execute("UPDATE persons SET extra_json = ? WHERE id = ?", (value, p))
+
+
+def test_shared_default_partner_counts_only_publishable_children(small, tmp_path):
+    con = small
+    adam, kids = _sid(con, "Adam"), [_sid(con, "Cara"), _sid(con, "Dan")]
+    con.execute("UPDATE person_computed SET is_living = 1 WHERE person_id IN (?, ?)", kids)
+    try:
+        assert build_descendants(con, adam).root_partner.name == "Bea Test"
+        assert build_descendants(con, adam, audience="shared").root_partner.name == "Lena Test"
+        sheet = layout_extended_couple(con, adam, None, "page", descendants=1, audience="shared")
+        assert "Lena Test" in joined(sheet) and "Bea Test" not in joined(sheet)
+    finally:
+        con.execute("UPDATE person_computed SET is_living = 0 WHERE person_id IN (?, ?)", kids)
+
+
+def test_partners_stay_beside_the_last_generation_drawn(small):
+    chart = build_descendants(small, _sid(small, "Adam"), _sid(small, "Bea"), generations=1)
+    cara = child(chart.root, "Cara Test")
+    assert unions(cara) == [("Pete Test", [])]
+    assert cara.card.more == 1
+    sheet = layout_extended_couple(small, _sid(small, "Adam"), _sid(small, "Bea"), "page", descendants=1)
+    assert below(sheet) == {"Cara Test", "Dan Test", "Pete Test"}
+
+
+def test_continuation_report_keeps_cut_points_without_a_sheet(tmp_path):
+    root, con = _wide(tmp_path, width=4, depth=3)
+    report = render_chart(con, root, str(tmp_path / "w.html"), kind="descendants", person="W1", partner="W2",
+                          layout="page", generations=1, continue_sheets=True)
+    assert report["print"]["pages"] == 1
+    assert [c["number"] for c in report["continued"]] == ["1.1", "1.2", "1.3", "1.4"]

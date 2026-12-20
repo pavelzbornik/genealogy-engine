@@ -26,7 +26,7 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
 from .couple_chart import AUDIENCES, _Tree, _choose_partner, _hidden_events, _years, chart_strings
-from .publication_privacy import is_restricted, is_withheld
+from .publication_privacy import is_restricted, is_withheld, restricted_events
 
 MAX_GENERATIONS = 40
 
@@ -149,7 +149,7 @@ def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[st
         raise ValueError(f"Unknown person {person!r}")
     if not all_unions:
         if partner is None:
-            partner = _choose_partner(tree, person)
+            partner = choose_partner(tree, person, shared)
             if partner is None:
                 all_unions = True
         elif tree.row(partner) is None:
@@ -208,8 +208,8 @@ def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[st
             pair = sorted((a, b))
             if pair not in merged:
                 merged.append(pair)
-        if any(is_withheld(tree.row(p) or {}) for p in (a, b)):
-            return None, ""   # a marriage date belongs to both spouses
+        if any(is_withheld(tree.row(p) or {}) or "marriage" in restricted_events(tree.row(p) or {}) for p in (a, b)):
+            return None, ""   # a marriage date belongs to both spouses; a restricted marriage reads as unknown
         return found[0] if found else (None, "")
 
     def visible(pid: str) -> bool:
@@ -253,13 +253,18 @@ def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[st
         drawn[pid] = card.number or ""
         full_cards[pid] = card
         groups = unions_of(pid, only)
-        if gen >= limit:
+        edge = gen >= limit
+        if edge:
+            # The last generation drawn keeps its partners; their children are counted, not drawn.
             node.hidden = len(_descendants(tree, pid, shared))
             card.more = node.hidden
-            return node
         prepared = []
         for other, kids in groups:
             prow = tree.row(other) if other else None
+            if edge:
+                if prow is None:
+                    continue
+                kids = []
             year, _ = marriage(pid, other)
             kid_cards = []
             for kid in kids:
@@ -352,6 +357,25 @@ def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[st
         privacy=privacy, audience=audience, project_name=str(cfg.get("name") or ""), cycles=cycles,
         merged_unions=merged, withheld_people=withheld_people,
     )
+
+
+def choose_partner(tree: _Tree, person: str, shared: bool) -> Optional[str]:
+    """The partner with the most shared children. A shared rendition counts only publishable partners and
+    children, so withheld people never decide whose family is printed."""
+    if not shared:
+        return _choose_partner(tree, person)
+    candidates = {p for p in tree.partners.get(person, ()) if not is_withheld(tree.row(p) or {})}
+    for kid in tree.children.get(person, ()):
+        if is_withheld(tree.row(kid) or {}):
+            continue   # a hidden child never makes its other parent a candidate
+        candidates |= {p for p in tree.parents.get(kid, {}).values()
+                       if p != person and not is_withheld(tree.row(p) or {})}
+
+    def shown(b: str) -> int:
+        return sum(1 for k in tree.children.get(person, set()) & tree.children.get(b, set())
+                   if not is_withheld(tree.row(k) or {}))
+
+    return max(sorted(candidates), key=shown) if candidates else None
 
 
 def _descendants(tree: _Tree, pid: str, shared: bool) -> Set[str]:
