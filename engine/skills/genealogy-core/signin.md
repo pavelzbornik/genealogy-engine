@@ -1,0 +1,14 @@
+# Agent sign-in to browser-only sources (`engine signin`)
+Some sources need an account and work only in the browser. An agent may sign in to one in a preview tab, but only when both of these hold:
+- The source has a `SigninPolicy` in `sources.py`. `python -I -X utf8 -m engine signin status <source>` exits 2 for a source without one. Add a policy only after checking that the site's terms allow an automated sign-in.
+- The workspace `.env` sets the source's `GENEALOGY_<SOURCE>_USERNAME` and `GENEALOGY_<SOURCE>_PASSWORD`. Each value is either an `op://` reference, which the engine resolves with `op read`, or a plain value in the git-ignored `.env`. The workspace owner chooses. The private workspace's notes name the 1Password item; this public repository never names accounts, vaults or items.
+
+Otherwise the user signs in, as the source's skill says.
+
+## Steps
+1. Open a page of the site in a preview tab you own (T3 Code: `preview_open` with `reuseExistingTab: false`) and look at it. If it shows the account menu, you are signed in. Another thread may have signed in for the same browser profile.
+2. Run `engine signin status <source>`. All threads and workspaces on the machine share one record per source. If `may_start` is false, follow its `reason`: wait for the other agent, check your tab, or ask the user. Never retry in a loop.
+3. Open the `login_url` from the status in your tab. Start `engine signin start <source>` as a background command. It prints one JSON line. Pass its `js` value unchanged to `preview_evaluate` on that tab. The script opens a loopback popup, which hands the credentials to the page and fills the form. It returns only `{ok, filled}`. The credentials never pass through your tool calls, so never read them with `op` and never type them yourself.
+4. Click the sign-in button with `preview_act`, wait for the page to load, and check it for the account menu.
+5. Record the result with `engine signin report <source> ok` or `report <source> failed`. A failure holds every agent off for the source's cooldown, and the source caps attempts per hour. On a failure, a CAPTCHA or a two-step prompt, stop and ask the user.
+6. `start --force` signs in again although another agent reported a success. Use it only when your own tab shows you signed out.
