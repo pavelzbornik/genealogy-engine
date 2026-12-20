@@ -1173,3 +1173,36 @@ def test_publisher_isolates_image_caches_per_volume(tmp_path, monkeypatch):
         with pytest.raises(RuntimeError, match="stop before PDF generation"):
             library._render((root, db, tmp_path / f"{i}.pdf", None, "general"))
     assert all(caches) and caches[0] != caches[1]
+
+
+def test_cover_can_be_omitted_or_rendered_alone(tmp_path):
+    """Print interiors exclude the cover; the cover is separate artwork (guided publishing: layout facts)."""
+    root, db_path = _seed_book_workspace(tmp_path)
+    con = sqlite3.connect(str(db_path))
+    try:
+        model = build_book_model(con, root, scope="family")
+    finally:
+        con.close()
+    full = build_book_html(model, theme_name="heirloom", profile="print")
+    interior = build_book_html(model, theme_name="heirloom", profile="print", cover="omit")
+    cover = build_book_html(model, theme_name="heirloom", profile="print", cover="only")
+    assert 'class="cover-page"' in full
+    assert 'class="cover-page"' not in interior
+    assert 'id="sec-guide"' in interior or "sec-guide" in interior
+    assert 'class="cover-page"' in cover
+    assert "sec-guide" not in cover and "register" not in cover.split("<body>", 1)[1]
+    with pytest.raises(ValueError):
+        build_book_html(model, theme_name="heirloom", profile="print", cover="sometimes")
+
+
+def test_export_book_passes_the_cover_choice_and_reports_it(tmp_path):
+    root, db_path = _seed_book_workspace(tmp_path)
+    con = sqlite3.connect(str(db_path))
+    try:
+        res = export_book(con, root, out_path=str(tmp_path / "interior.html"), scope="family", cover="omit")
+        cov = export_book(con, root, out_path=str(tmp_path / "cover.html"), scope="family", cover="only")
+    finally:
+        con.close()
+    assert res["cover"] == "omit" and cov["cover"] == "only"
+    assert 'class="cover-page"' not in (tmp_path / "interior.html").read_text(encoding="utf-8")
+    assert 'class="cover-page"' in (tmp_path / "cover.html").read_text(encoding="utf-8")

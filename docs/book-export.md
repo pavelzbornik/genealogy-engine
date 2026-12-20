@@ -7,6 +7,8 @@ python -m engine --root ./tree export book --scope family -o family.pdf
 python -m engine --root ./tree export book --scope lineage --target kovar --edition personal -o lineage.pdf
 ```
 
+Printers take the cover and the interior as separate files. Add `--cover omit` for the interior alone and `--cover only` for the cover page alone. The default keeps the cover as the first page.
+
 The general edition is the default. Write the shared story in a neutral voice. Use the optional Markdown front matter field `personal_lead` for a reader-specific introduction. An existing website story can keep its introduction and supply `book_lead` for the general edition. Personal editions use the website wording when no personal introduction is supplied.
 
 Both editions filter living people from the register and check story text against known living-only names and links. Review unlinked prose, photographs, scans and captions before sharing. A first name alone can refer to several people. The exporter cannot reliably identify every reference to the reader.

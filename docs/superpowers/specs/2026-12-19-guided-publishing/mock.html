@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Publishing report</title>
+<style>
+:root {
+  --paper: #FBF9F5; --paper-deep: #F3EFE7; --ink: #1C1917; --ink-soft: #6B635B; --ink-faint: #736A60;
+  --line: #D8D0C4; --accent: #9E3B2B; --accent-soft: #F7ECE9; --gold: #B08D57;
+  --dark-bg: #1A1714; --dark-fg: #FAF6EE; --dark-muted: #BEB3A6;
+  --ok: #4E6B4A; --ok-soft: #EBF0E8;
+  --serif: 'P052', 'Nimbus Roman', 'Liberation Serif', Georgia, serif;
+  --sans: 'Nimbus Sans', 'Liberation Sans', Helvetica, Arial, sans-serif;
+  --mono: 'Noto Sans Mono', 'Liberation Mono', monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper-deep); color: var(--ink); font: 15px/1.5 var(--sans); }
+.state-label { max-width: 1080px; margin: 28px auto 8px; padding: 0 16px; font: 600 11px/1 var(--sans);
+  letter-spacing: .14em; text-transform: uppercase; color: var(--ink-faint); }
+.sheet { max-width: 1080px; margin: 0 auto 40px; background: var(--paper); border: 1px solid var(--line); }
+header.top { background: var(--dark-bg); color: var(--dark-fg); padding: 28px 32px 24px; display: flex; gap: 24px;
+  justify-content: space-between; align-items: flex-end; flex-wrap: wrap; }
+.eyebrow { font: 600 11px/1 var(--sans); letter-spacing: .16em; text-transform: uppercase; color: var(--gold); }
+h1 { font: 400 32px/1.15 var(--serif); margin: 10px 0 6px; letter-spacing: .01em; }
+.meta { color: var(--dark-muted); font-size: 13px; }
+.code { text-align: right; }
+.code .lbl { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--dark-muted); }
+.code .val { font: 500 26px/1.2 var(--mono); letter-spacing: .08em; color: var(--dark-fg); }
+.code .val.dim { color: #6f665c; text-decoration: line-through; text-decoration-color: #6f665c; }
+.banner { display: flex; gap: 14px; align-items: flex-start; padding: 16px 32px; border-bottom: 1px solid var(--line); }
+.banner.block { background: var(--accent-soft); color: #6E2419; }
+.banner.ready { background: var(--ok-soft); color: #2F4A2C; }
+.banner strong { display: block; font-size: 16px; }
+.banner .mark { font: 700 18px/1 var(--serif); width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  flex: none; color: var(--paper); }
+.banner.block .mark { background: var(--accent); }
+.banner.ready .mark { background: var(--ok); }
+.banner code { font: 13px var(--mono); background: rgba(255,255,255,.6); padding: 1px 5px; border-radius: 3px; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; }
+main { padding: 8px 32px 32px; border-right: 1px solid var(--line); min-width: 0; }
+aside { padding: 24px 24px 32px; background: #F8F5EF; }
+section { padding-top: 22px; }
+h2 { font: 400 21px/1.2 var(--serif); margin: 0 0 4px; display: flex; align-items: baseline; gap: 10px; }
+h2 .n { font: 600 12px/1 var(--sans); color: var(--ink-faint); letter-spacing: .08em; }
+h2 .count { margin-left: auto; font: 600 12px/1 var(--sans); color: var(--ink-soft); }
+.lead { color: var(--ink-soft); margin: 0 0 12px; font-size: 13.5px; }
+.decision { border: 1px solid #E6C9C2; border-left: 3px solid var(--accent); background: #FFFDFB; padding: 12px 14px; margin: 0 0 10px; }
+.decision .what { font-weight: 600; }
+.decision .why { color: var(--ink-soft); font-size: 13.5px; margin: 2px 0 8px; }
+.decision pre { margin: 0; font: 12.5px/1.5 var(--mono); background: var(--paper-deep); padding: 6px 10px; overflow-x: auto; }
+.resolved { border-left-color: var(--ok); border-color: #CFDCCB; }
+.resolved .what::after { content: "  resolved"; font: 600 11px var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--ok); }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+.stat { padding: 10px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.stat b { display: block; font: 400 24px/1.1 var(--serif); }
+.stat span { font-size: 12px; color: var(--ink-soft); }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font: 600 11px/1.2 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-faint); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+td .tag { font: 600 10.5px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; padding: 3px 6px; border-radius: 2px;
+  background: var(--paper-deep); color: var(--ink-soft); white-space: nowrap; }
+td .tag.warn { background: var(--accent-soft); color: var(--accent); }
+.na { color: var(--ink-faint); font-style: italic; }
+.pages { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.pages figure { margin: 0; }
+.pages img { width: 100%; display: block; border: 1px solid var(--line); background: #fff; box-shadow: 0 1px 2px rgba(28,25,23,.08); }
+.pages figcaption { font-size: 11px; color: var(--ink-faint); margin-top: 3px; }
+.files { margin: 18px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.files li { padding: 6px 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+.files code { font: 12px var(--mono); color: var(--ink-soft); }
+.side-h { font: 600 11px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-faint); margin: 0 0 10px; }
+.next { margin-top: 20px; font-size: 13px; }
+.next pre { font: 12px/1.5 var(--mono); background: var(--dark-bg); color: var(--dark-fg); padding: 10px 12px; white-space: pre-wrap; margin: 6px 0 0; }
+.private { margin-top: 18px; font-size: 12px; color: var(--ink-soft); border-top: 1px solid var(--line); padding-top: 10px; }
+@media (max-width: 820px) {
+  .layout { grid-template-columns: 1fr; }
+  main { border-right: 0; padding: 4px 16px 24px; }
+  aside { border-top: 1px solid var(--line); padding: 20px 16px; }
+  header.top, .banner { padding-left: 16px; padding-right: 16px; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pages { grid-template-columns: repeat(4, 1fr); }
+  .code { text-align: left; }
+  table { font-size: 12.5px; }
+}
+</style>
+</head>
+<body>
+
+<div class="state-label">State 1 · built, two decisions open</div>
+<div class="sheet">
+  <header class="top">
+    <div>
+      <div class="eyebrow">Private publishing report · not for sharing</div>
+      <h1>The Thornburys of Millbrook</h1>
+      <div class="meta">Family book · general edition · English · root Elsie Thornbury · 4 generations · Heirloom theme<br>
+        Built 19 Dec 2026, 20:41 from <code>thornbury.ged</code> (sha256 3f9c…e21a) · engine 0.1.0</div>
+    </div>
+    <div class="code">
+      <div class="lbl">Approval code</div>
+      <div class="val dim">7c41 a09e</div>
+      <div class="meta">unavailable until decisions are made</div>
+    </div>
+  </header>
+  <div class="banner block">
+    <div class="mark">!</div>
+    <div><strong>Two decisions before this book can be approved</strong>
+      Add each answer to <code>publish.json</code>, then run <code>publish build</code> again. Nothing has been shared.</div>
+  </div>
+  <div class="layout">
+    <main>
+      <section>
+        <h2><span class="n">01</span>Needs your decision <span class="count">2 open</span></h2>
+        <p class="lead">Each item blocks approval until you choose. The book already shows these people as placeholders.</p>
+        <div class="decision">
+          <div class="what">Rose Harrow (I7) carries a privacy restriction</div>
+          <div class="why">Her daughter Agnes Pell and granddaughter Elsie are in the book. She prints as “Protected person” with no dates. Keep it that way?</div>
+          <pre>"decisions": {"I7": "withhold"}</pre>
+        </div>
+        <div class="decision">
+          <div class="what">Photo “Elsie at the mill, 1950” has no permission entry</div>
+          <div class="why">The GEDCOM references <code>media/elsie-1950.jpg</code>. Photos are printed only when you list them as permitted.</div>
+          <pre>"photos": [{"file": "input/photos/elsie-1950.jpg", "caption": "Elsie at the mill, 1950", "permitted": true}]</pre>
+        </div>
+      </section>
+
+      <section>
+        <h2><span class="n">02</span>Included</h2>
+        <div class="stats">
+          <div class="stat"><b>18</b><span>pages, A4</span></div>
+          <div class="stat"><b>8</b><span>people in the register</span></div>
+          <div class="stat"><b>4</b><span>generations</span></div>
+          <div class="stat"><b>4</b><span>chapters</span></div>
+          <div class="stat"><b>22</b><span>events</span></div>
+          <div class="stat"><b>4</b><span>places</span></div>
+          <div class="stat"><b>1</b><span>story, 4 sections</span></div>
+          <div class="stat"><b>0</b><span>photos printed</span></div>
+        </div>
+      </section>
+
+      <section>
+        <h2><span class="n">03</span>Withheld <span class="count">4</span></h2>
+        <table>
+          <tr><th>Who or what</th><th>Reason</th><th>In the book as</th></tr>
+          <tr><td>Nora Ashgrove</td><td><span class="tag">living</span></td><td>“private”, no dates</td></tr>
+          <tr><td>Rose Harrow</td><td><span class="tag warn">restricted</span></td><td>“Protected person”, no dates</td></tr>
+          <tr><td><code>media/elsie-1950.jpg</code></td><td><span class="tag warn">no permission</span></td><td>not printed</td></tr>
+          <tr><td>Arthur Thornbury’s line</td><td><span class="tag">outside 4 generations</span></td><td>not printed</td></tr>
+        </table>
+      </section>
+
+      <section>
+        <h2><span class="n">04</span>Inferred <span class="count">1</span></h2>
+        <p class="lead">Shown in the book with an estimate, not a recorded date.</p>
+        <table>
+          <tr><th>Person</th><th>Shown as</th><th>Based on</th></tr>
+          <tr><td>Henry Thornbury</td><td>born c. 1870</td><td>“ABT 1870” in the GEDCOM</td></tr>
+        </table>
+      </section>
+
+      <section>
+        <h2><span class="n">05</span>Read but not printed</h2>
+        <table>
+          <tr><th>GEDCOM category</th><th class="num">Read</th><th class="num">Printed</th><th class="num">Skipped</th><th>Note</th></tr>
+          <tr><td>Sources</td><td class="num">1</td><td class="num">0</td><td class="num">1</td><td class="na">not reported by this importer version</td></tr>
+          <tr><td>Citations</td><td class="num">1</td><td class="num">0</td><td class="num">1</td><td class="na">not reported by this importer version</td></tr>
+          <tr><td>Media</td><td class="num">1</td><td class="num">0</td><td class="num">1</td><td>needs permission (see 01)</td></tr>
+          <tr><td>Notes</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td></td></tr>
+          <tr><td>Other tags</td><td class="num">2</td><td class="num">0</td><td class="num">2</td><td><code>GEDC</code>, <code>VERS</code></td></tr>
+        </table>
+      </section>
+
+      <section>
+        <h2><span class="n">06</span>Print notes</h2>
+        <table>
+          <tr><td>Trim</td><td>210 × 297 mm, 18 pages, colour</td></tr>
+          <tr><td>Bleed</td><td><span class="tag warn">0 mm</span> most printers ask for 3 mm on pages printed to the edge (cover, chapter plates)</td></tr>
+          <tr><td>Fonts</td><td>all embedded</td></tr>
+        </table>
+      </section>
+    </main>
+    <aside>
+      <div class="side-h">Preview</div>
+      <div class="pages">
+        <figure><img src="page-01.png" alt="Page 1, cover"><figcaption>1 · cover</figcaption></figure>
+        <figure><img src="page-04.png" alt="Page 4, ancestor fan"><figcaption>4 · fan</figcaption></figure>
+        <figure><img src="page-05.png" alt="Page 5"><figcaption>5 · pedigree</figcaption></figure>
+        <figure><img src="page-15.png" alt="Page 15"><figcaption>15 · register</figcaption></figure>
+      </div>
+      <ul class="files">
+        <li><span>book.pdf</span><code>18 pp · 485 KB</code></li>
+        <li><span>book.html</span><code>private, has local paths</code></li>
+        <li><span>pages/</span><code>18 previews</code></li>
+      </ul>
+      <div class="next">Next
+        <pre>edit publish.json
+python -m engine publish build thornbury-book</pre></div>
+      <div class="private">This report names withheld people so you can check them. It stays in <code>preview/</code> and is never packaged.</div>
+    </aside>
+  </div>
+</div>
+
+<div class="state-label">State 2 · decisions made, ready for the owner's approval</div>
+<div class="sheet">
+  <header class="top">
+    <div>
+      <div class="eyebrow">Private publishing report · not for sharing</div>
+      <h1>The Thornburys of Millbrook</h1>
+      <div class="meta">Family book · general edition · English · root Elsie Thornbury · 4 generations · Heirloom theme<br>
+        Built 19 Dec 2026, 20:46 from <code>thornbury.ged</code> (sha256 3f9c…e21a) · engine 0.1.0</div>
+    </div>
+    <div class="code">
+      <div class="lbl">Approval code</div>
+      <div class="val">b2d8 15f0</div>
+      <div class="meta">type it to approve these exact files</div>
+    </div>
+  </header>
+  <div class="banner ready">
+    <div class="mark">✓</div>
+    <div><strong>Ready for your approval</strong>
+      Read the PDF first. Approving records the exact bytes of <code>book.pdf</code>. Any later rebuild clears the approval.</div>
+  </div>
+  <div class="layout">
+    <main>
+      <section>
+        <h2><span class="n">01</span>Needs your decision <span class="count">none open</span></h2>
+        <div class="decision resolved">
+          <div class="what">Rose Harrow (I7) carries a privacy restriction</div>
+          <div class="why">Withheld by your decision. Prints as “Protected person”.</div>
+        </div>
+        <div class="decision resolved">
+          <div class="what">Photo “Elsie at the mill, 1950”</div>
+          <div class="why">Permitted by you. Listed, not yet printed by this engine version.</div>
+        </div>
+      </section>
+      <section>
+        <h2><span class="n">02</span>Included</h2>
+        <div class="stats">
+          <div class="stat"><b>18</b><span>pages, A4</span></div>
+          <div class="stat"><b>8</b><span>people in the register</span></div>
+          <div class="stat"><b>4</b><span>generations</span></div>
+          <div class="stat"><b>4</b><span>chapters</span></div>
+        </div>
+      </section>
+      <p class="lead" style="margin-top:16px">Sections 03 to 06 as in state 1.</p>
+    </main>
+    <aside>
+      <div class="side-h">Approve</div>
+      <div class="next" style="margin-top:0">In a terminal
+        <pre>python -m engine publish approve thornbury-book
+Type the approval code: b2d815f0</pre></div>
+      <div class="next">Then make the shareable files
+        <pre>python -m engine publish package thornbury-book --print --reader</pre></div>
+      <div class="private">Packaging writes local folders only. Nothing is uploaded. Copies you share or print cannot be recalled.</div>
+    </aside>
+  </div>
+</div>
+
+</body>
+</html>
