@@ -556,3 +556,29 @@ def test_hourglass_counts_a_repeat_whose_full_card_is_cropped(small):
     finally:
         con.execute("DELETE FROM relationships WHERE id IN ('rel_h_dm', 'rel_h_qm')")
         con.execute("UPDATE relationships SET status = 'accepted' WHERE id IN (%s)" % ",".join("?" * len(old)), old)
+
+
+# Depth labels --------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory):
+    root, con, ids = fx.build_tiny_workspace(tmp_path_factory.mktemp("tiny"))
+    yield root, con, ids
+    con.close()
+
+
+@pytest.mark.parametrize("scope", ["ancestors", "descendants"])
+def test_lifelines_subtitle_states_the_generations_drawn_not_requested(tiny, scope):
+    """A one-generation family asked for three generations: the subtitle and the report say one."""
+    from engine.core.descendant_layout import generations_label
+
+    root, con, ids = tiny
+    for audience in ("private", "shared"):
+        chart = build_lifelines(con, ids["Jean"], scope=scope, generations=3, locale="fr", audience=audience)
+        assert chart.generations == 1
+        assert chart.subtitle.endswith(generations_label(1, "fr")), chart.subtitle
+        assert generations_label(3, "fr") not in chart.subtitle
+        report = render_chart(con, root, str(root / f"l-{scope}-{audience}.html"), kind="lifelines",
+                              person=ids["Jean"], layout="page", scope=scope, generations=3, audience=audience)
+        assert report["generations"] == 1
