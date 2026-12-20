@@ -335,6 +335,11 @@ def _choose_partner(tree: _Tree, a: str) -> Optional[str]:
     return max(sorted(candidates), key=shared) if candidates else None
 
 
+# Roles of the two people marrying, as book_coverage reads weddings. Witnesses and parents at someone else's
+# wedding are not that wedding's couple.
+_MARRYING_ROLES = "('bride', 'groom', 'principal', 'spouse')"
+
+
 def _union(con: sqlite3.Connection, a: str, b: str) -> Tuple[Optional[int], str]:
     """Year and place of the marriage of `a` and `b`. A spouse whose source restricts marriage events (GEDCOM
     RESN on MARR) makes it read as unknown, with no year or place."""
@@ -344,10 +349,11 @@ def _union(con: sqlite3.Connection, a: str, b: str) -> Tuple[Optional[int], str]
             return None, ""
     row = con.execute("""
         SELECT e.year, pl.name FROM events e
-        JOIN event_participants x ON x.event_id = e.id AND x.person_id = ?
-        JOIN event_participants y ON y.event_id = e.id AND y.person_id = ?
+        JOIN event_participants x ON x.event_id = e.id AND x.person_id = ? AND x.role IN {roles}
+        JOIN event_participants y ON y.event_id = e.id AND y.person_id = ? AND y.role IN {roles}
         LEFT JOIN places pl ON pl.id = e.place_id
-        WHERE e.kind = 'marriage' AND e.status = 'accepted' ORDER BY e.year LIMIT 1""", (a, b)).fetchone()
+        WHERE e.kind = 'marriage' AND e.status = 'accepted' ORDER BY e.year LIMIT 1""".format(roles=_MARRYING_ROLES),
+                      (a, b)).fetchone()
     return (row[0], row[1] or "") if row else (None, "")
 
 

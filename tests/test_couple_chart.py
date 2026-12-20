@@ -725,3 +725,22 @@ def test_default_partner_counts_only_publishable_children(small):
     finally:
         con.executemany("UPDATE persons SET privacy = 'default' WHERE id = ?", [(k,) for k in kids])
     assert build_couple_chart(con, adam, generations=1).partner_b.name == "Bea Test"
+
+
+def test_union_ignores_weddings_where_the_couple_were_only_witnesses(small):
+    con = small
+    adam, bea, lena = _sid(con, "Adam"), _sid(con, "Bea"), _sid(con, "Lena")
+    con.execute("INSERT INTO places (id, name, source_file) VALUES ('pl_witness', 'Elsewhere', 't')")
+    con.execute("INSERT INTO events (id, kind, status, year, place_id, source_file) "
+                "VALUES ('ev_witness', 'marriage', 'accepted', 1900, 'pl_witness', 't')")
+    con.executemany("INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES (?, ?, ?, 't')",
+                    [("ev_witness", adam, "witness"), ("ev_witness", bea, "witness"), ("ev_witness", lena, "witness")])
+    try:
+        chart = build_couple_chart(con, adam, bea, generations=1)
+        assert (chart.union_year, chart.union_place) == (1922, "Wellmoor")
+        # Adam's other union with Lena keeps its own date, not the wedding they both witnessed.
+        assert chart.other_unions["a"][0][1] == 1925
+    finally:
+        con.execute("DELETE FROM event_participants WHERE event_id = 'ev_witness'")
+        con.execute("DELETE FROM events WHERE id = 'ev_witness'")
+        con.execute("DELETE FROM places WHERE id = 'pl_witness'")
