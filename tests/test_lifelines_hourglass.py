@@ -513,3 +513,26 @@ def test_report_counts_drawn_people_and_carries_diagnostics(fr, tmp_path):
     report = render_chart(con, root, str(tmp_path / "l.html"), kind="lifelines", person=fid(con, "A"),
                           layout="page", scope="descendants", generations=3, audience="shared")
     assert report["merged_unions"]
+
+
+def test_hourglass_counts_a_repeat_whose_full_card_is_cropped(small):
+    """Max as the child of Dan (generation 2) and of Quinn (generation 3): with two generations drawn, only the
+    repeat under Dan is on the page, and the count still includes Max."""
+    from test_descendant_chart import _rel
+
+    con = small
+    mx, dan, quinn = _sid(con, "Max"), _sid(con, "Dan"), _sid(con, "Quinn")
+    old = [r[0] for r in con.execute("SELECT id FROM relationships WHERE to_person_id = ? AND status = 'accepted'",
+                                     (mx,))]
+    con.execute("UPDATE relationships SET status = 'rejected' WHERE to_person_id = ?", (mx,))
+    _rel(con, "rel_h_dm", "parent_child", dan, mx, "father")
+    _rel(con, "rel_h_qm", "parent_child", quinn, mx, "mother")
+    try:
+        chart = build_hourglass(con, _sid(con, "Adam"), down=3)
+        chart.down = 2
+        sheet = layout_hourglass(chart, "poster")
+        assert any(t.text.startswith("Max") for p in sheet.pages for t in p.texts)
+        assert mx in sheet.people_ids
+    finally:
+        con.execute("DELETE FROM relationships WHERE id IN ('rel_h_dm', 'rel_h_qm')")
+        con.execute("UPDATE relationships SET status = 'accepted' WHERE id IN (%s)" % ",".join("?" * len(old)), old)
