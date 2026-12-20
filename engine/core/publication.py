@@ -416,13 +416,13 @@ def _privacy(con: Any, restrictions_supported: bool) -> Dict[str, Any]:
 
 
 def _shared_clearance(renderer_report: Dict[str, Any]) -> Dict[str, Any]:
-    """Clear an item for sharing only when its renderer states a shared rendering with no placeholder slots and no
-    inferred or replacement values. Missing statements fail closed: absent names are not proof of safety."""
-    privacy = renderer_report.get("privacy") or {}
-    stated = (renderer_report.get("audience") == "shared" and privacy.get("placeholder_slots") == 0
-              and privacy.get("inferred_replacements") == 0)
+    """Clear an item for sharing only when its renderer states, in report version 1, a shared rendering whose
+    privacy clearance ran and found nothing (`clearance == []`). The renderer raises SharedEditionBlocked instead of
+    writing a file when clearance fails. Anything else fails closed: absent names are not proof of safety."""
+    stated = (renderer_report.get("report_version") == 1 and renderer_report.get("audience") == "shared"
+              and renderer_report.get("clearance") == [])
     if stated:
-        return {"shared_clear": True, "audience": "shared", "placeholder_slots": 0, "inferred_replacements": 0}
+        return {"shared_clear": True, "audience": "shared", "clearance": "passed"}
     return {"shared_clear": False, "reason": "renderer_unverified"}
 
 
@@ -557,9 +557,20 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
                                                      layout="poster", locale=language, audience="shared")
         except ValueError as exc:
             chart_report = {"unsupported": str(exc)}
+        except Exception as exc:  # SharedEditionBlocked, from the privacy module, carries `problems`
+            if type(exc).__name__ != "SharedEditionBlocked":
+                raise
+            chart_report = {"blocked": list(getattr(exc, "problems", []) or [])}
         finally:
             con.close()
-        if chart_report.get("unsupported") or not (proof / "poster.pdf").exists():
+        if "blocked" in chart_report:
+            report["layouts"].append({"id": "poster", "product": "poster", "available": False,
+                                      "reason": "chart_blocked"})
+            report["decisions"].append({"id": "poster:shared", "kind": "shared_edition_blocked", "blocking": True,
+                                        "problems": chart_report["blocked"],
+                                        "message": "The poster for sharing would give away something about a "
+                                                   "withheld person, so it was not drawn."})
+        elif chart_report.get("unsupported") or not (proof / "poster.pdf").exists():
             report["layouts"].append({"id": "poster", "product": "poster", "available": False,
                                       "reason": "chart_refused"})
             report["decisions"].append({"id": "poster", "kind": "chart_refused", "blocking": False,

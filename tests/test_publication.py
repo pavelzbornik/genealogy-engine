@@ -502,8 +502,9 @@ class _FakeChart:
         return dict(self.report, path=out_path)
 
 
-_STATED = {"audience": "shared", "print": {"trim_mm": [700, 500], "bleed_mm": 3, "pages": 1},
-           "privacy": {"withheld": 2, "placeholder_slots": 0, "inferred_replacements": 0}}
+_STATED = {"report_version": 1, "audience": "shared", "clearance": [],
+           "print": {"trim_mm": [700, 500], "bleed_mm": 3, "pages": 1},
+           "privacy": {"withheld": 2, "restricted": 1, "living": 1, "unnamed_parents_hidden": 0}}
 
 
 def _unrestricted_gedcom(tmp_path):
@@ -522,13 +523,14 @@ def test_a_poster_that_states_a_shared_rendering_is_clear(tmp_path, fake_rendere
     monkeypatch.setattr(publication, "_couple_chart", lambda: chart)
     report = build_proof(_unrestricted_gedcom(tmp_path), tmp_path / "p", {"focus": {"family": "@F1@"}, "language": "fr"})
     assert chart.calls == [("I1", "I2", "poster", "fr", "shared")]
-    assert report["privacy"]["items"]["poster"]["shared_clear"] is True
+    assert report["privacy"]["items"]["poster"] == {"shared_clear": True, "audience": "shared", "clearance": "passed"}
     assert _poster(report) == {"id": "poster", "product": "poster", "trim_mm": [700, 500], "bleed_mm": 3, "sheets": 1}
     assert any(f["role"] == "poster" for f in report["files"])
 
 
 def test_a_poster_without_explicit_privacy_statements_fails_closed(tmp_path, fake_renderer, monkeypatch):
-    chart = _FakeChart({"audience": "shared", "print": _STATED["print"], "privacy": {"withheld": 2}})
+    chart = _FakeChart({"report_version": 1, "audience": "shared", "clearance": None, "print": _STATED["print"],
+                        "privacy": {"withheld": 2}})
     monkeypatch.setattr(publication, "_couple_chart", lambda: chart)
     report = build_proof(_unrestricted_gedcom(tmp_path), tmp_path / "p", {"focus": {"family": "@F1@"}})
     assert report["privacy"]["items"]["poster"] == {"shared_clear": False, "reason": "renderer_unverified"}
@@ -767,3 +769,31 @@ def test_a_package_folder_is_snapshotted_whole(tmp_path):
     assert _tree_hash(copy) == _tree_hash(folder)
     (copy / "family.ged").write_text("changed", encoding="utf-8")
     assert (folder / "family.ged").read_text(encoding="utf-8") != "changed"
+
+
+
+@pytest.mark.parametrize("changed", [
+    {"report_version": 2}, {"audience": "private"}, {"clearance": ["living_name:I4"]}, {"clearance": None},
+])
+def test_a_poster_clears_only_on_the_pinned_shared_contract(tmp_path, fake_renderer, monkeypatch, changed):
+    chart = _FakeChart(dict(_STATED, **changed))
+    monkeypatch.setattr(publication, "_couple_chart", lambda: chart)
+    report = build_proof(_unrestricted_gedcom(tmp_path), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    assert report["privacy"]["items"]["poster"] == {"shared_clear": False, "reason": "renderer_unverified"}
+
+
+def test_a_blocked_shared_poster_becomes_a_blocking_decision(tmp_path, fake_renderer, monkeypatch):
+    class SharedEditionBlocked(Exception):
+        def __init__(self, problems):
+            super().__init__("blocked")
+            self.problems = problems
+
+    class Blocking(_FakeChart):
+        def render_couple_chart(self, *args, **kwargs):
+            raise SharedEditionBlocked(["inferred_year:I8", "placeholder:sosa-21"])
+    monkeypatch.setattr(publication, "_couple_chart", lambda: Blocking())
+    report = build_proof(_unrestricted_gedcom(tmp_path), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    assert _poster(report)["reason"] == "chart_blocked"
+    blocked = next(d for d in report["decisions"] if d["kind"] == "shared_edition_blocked")
+    assert blocked["blocking"] is True and blocked["problems"] == ["inferred_year:I8", "placeholder:sosa-21"]
+    assert "poster" not in report["privacy"]["items"]
