@@ -492,16 +492,36 @@ def test_hourglass_unnamed_parent_slot_ignores_a_restricted_birth_year(small, tm
     assert outputs[0] == outputs[1]
 
 
-def test_hourglass_child_unions_hang_from_separate_connectors(fr):
+def _bars_under(page, name):
+    """Horizontal connector bars hanging below `name`'s card, as {height: (left, right)}."""
+    box = next(s.box for s in page.cards if getattr(s.card, "name", "") == name)
+    cx = box.x + box.w / 2
+    return {round(ln.points[0][1], 2): (min(ln.points[0][0], ln.points[1][0]), max(ln.points[0][0], ln.points[1][0]))
+            for ln in page.lines if len(ln.points) == 2 and abs(ln.points[0][1] - ln.points[1][1]) < 0.01
+            and box.bottom < ln.points[0][1] < box.bottom + 20
+            and min(ln.points[0][0], ln.points[1][0]) - 0.01 <= cx <= max(ln.points[0][0], ln.points[1][0]) + 0.01}
+
+
+@pytest.mark.parametrize("audience", ["private", "shared"])
+def test_hourglass_child_unions_hang_from_separate_connectors(fr, audience):
     _, con = fr
-    sheet = layout_hourglass(build_hourglass(con, fid(con, "A")), "page")
+    sheet = layout_hourglass(build_hourglass(con, fid(con, "A"), audience=audience), "page")
     page = sheet.pages[0]
-    rene = next(s.box for s in page.cards if getattr(s.card, "name", "") == "René Lavergne")
-    # René's children by Colette and his child by his second partner hang from two bars below his card.
-    bars = {round(ln.points[0][1], 2) for ln in page.lines if len(ln.points) == 2
-            and abs(ln.points[0][1] - ln.points[1][1]) < 0.01 and ln.points[0][1] > rene.bottom
-            and rene.x - 40 < ln.points[0][0] < rene.right + 40}
-    assert len(bars) >= 2
+    texts = {t.text: t for t in page.texts}
+
+    def centre(name):
+        return texts[name].x + texts[name].w / 2
+
+    # Hélène's children by Marcel Vidal and by Lucien Garnier hang from two bars at different heights.
+    bars = _bars_under(page, "Hélène Lavergne")
+    assert len(bars) == 2, bars
+    upper, lower = (bars[y] for y in sorted(bars))
+    vidal, garnier = [centre("Jacqueline"), centre("Yves")], [centre("Danielle")]
+    assert lower[0] <= min(vidal) + 0.01 and max(vidal) <= lower[1] + 0.01
+    assert upper[1] >= garnier[0] - 0.01 and not lower[0] <= garnier[0] <= lower[1]
+    if audience == "private":
+        # René's union with Colette and his union with a living partner, likewise.
+        assert len(_bars_under(page, "René Lavergne")) == 2
 
 
 def test_report_counts_drawn_people_and_carries_diagnostics(fr, tmp_path):
