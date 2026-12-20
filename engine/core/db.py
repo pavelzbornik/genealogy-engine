@@ -559,14 +559,17 @@ def _split_private_records(con: sqlite3.Connection) -> None:
     # A record whose volume is missing counts as private too, so a deleted family volume never publishes its text,
     # even after a full rebuild. `record apply` refuses unknown volumes, so ordinary records always have one.
     stashed = {r[0] for r in con.execute("SELECT record_id FROM private_record_texts")}
+    known_volumes = {vid for vid, _, _ in volume_rows}
     for rec_id, volume_id, summary, orig, trans, title, date_iso, year, date_text, src in con.execute(
         "SELECT id, volume_id, summary, orig_text, translation_text, title, date_iso, year, date_text, source_file "
-        "FROM records WHERE summary != '' OR orig_text != '' OR translation_text != '' OR volume_id IN "
-        "(SELECT id FROM volumes WHERE portal = 'gedcom')"
+        "FROM records WHERE summary != '' OR orig_text != '' OR translation_text != '' OR volume_id IS NULL "
+        "OR volume_id IN (SELECT id FROM volumes WHERE portal = 'gedcom') "
+        "OR volume_id NOT IN (SELECT id FROM volumes)"
     ).fetchall():
         if volume_id in published_volumes or rec_id in stashed:
             continue
-        if volume_id in unreviewed:
+        # Without its volume entry nobody can tell a record was reviewed, so its title and dates stay back too.
+        if volume_id in unreviewed or volume_id not in known_volumes:
             con.execute("INSERT OR REPLACE INTO private_record_texts(record_id, summary, orig_text, translation_text, "
                         "title, date_iso, year, date_text, source_file) VALUES (?,?,?,?,?,?,?,?,?)",
                         (rec_id, summary, orig, trans, title, date_iso, year, date_text, src))
