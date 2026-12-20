@@ -582,3 +582,50 @@ def test_m1_privacy_block_counts_restricted_event_markers(tmp_path):
     ws, _ = _import(tmp_path)
     res, _, _ = _book_text(ws, tmp_path, scope="family", rendition="proof")
     assert res["privacy"]["restricted_events"] == 1
+
+
+def test_p1_stories_tied_to_a_hidden_lineage_by_path_stay_out(tmp_path):
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="lindqvar", name="Lindqvar Family", locale="en",
+                   root_name="Tomas Lindqvar", build_db=False)
+    open_ged = tmp_path / "open.ged"
+    open_ged.write_text(FIXTURE.replace("1 NAME Ilse /Varnow/\n1 SEX F\n1 RESN confidential\n",
+                                        "1 NAME Ilse /Varnow/\n1 SEX F\n"), encoding="utf-8")
+    import_gedcom_to_workspace(str(open_ged), str(ws), root_person="Tomas Lindqvar")
+    ged = tmp_path / "fixture.ged"
+    ged.write_text(FIXTURE, encoding="utf-8")
+    import_gedcom_to_workspace(str(ged), str(ws), root_person="Tomas Lindqvar")
+    project = json.loads((ws / "project.json").read_text(encoding="utf-8"))
+    hidden = next(line["slug"] for line in project["lineages"] if line["anchor_person_id"] == "I7")
+    kept = next(line["slug"] for line in project["lineages"] if line["anchor_person_id"] == "I6")
+
+    con = connect_db(default_db_path(str(ws)), read_only=False)
+    try:
+        con.executemany("INSERT INTO branches (id, line_slug, slug, name, founder_ids_json, relation_type, "
+                        "source_file) VALUES (?, ?, ?, ?, ?, 'direct', 't')",
+                        [("br_mill", hidden, "mill", "The mill branch", '["I3"]'),
+                         ("br_weir", kept, "weir", "The weir branch", '["I3"]')])
+        stories = [  # untagged: tied to a lineage or branch by path alone
+            (f"data/stories/{hidden}/mill.md", "Mill", "The loom house had a red door."),
+            (f"data/stories/{hidden}.md", "Line", "The weaving shed stood by the ford."),
+            (f"data/stories/{kept}/weir.md", "Weir", "The weir keeper rang a bell at dusk."),
+        ]
+        con.executemany("INSERT INTO stories (path, title, body, source_file) VALUES (?, ?, ?, 't')", stories)
+        con.commit()
+    finally:
+        con.close()
+
+    for scope, target in (("family", None), ("branch", "br_weir")):
+        res, _, text = _book_text(ws, tmp_path, scope=scope, target=target, rendition="proof")
+        assert "red door" not in text and "weaving shed" not in text, scope
+    # An unrelated story in a published lineage stays.
+    _, _, text = _book_text(ws, tmp_path, scope="branch", target="br_weir", rendition="proof")
+    assert "bell at dusk" in text
+    # A branch of the hidden lineage is not offered as a book of its own.
+    import pytest
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        with pytest.raises(ValueError, match="Branch not found"):
+            export_book(con, str(ws), out_path=str(tmp_path / "mill.html"), scope="branch", target="br_mill")
+    finally:
+        con.close()

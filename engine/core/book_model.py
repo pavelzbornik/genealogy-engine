@@ -1059,10 +1059,22 @@ def build_book_model(
     if not lineages and any(r["path"] in ("data/story.md", "data/pribeh.md") for r in stories_rows):
         lineages = [{"slug": "family", "name": cfg.get("name") or t["book_kicker"], "root_kekule": 1}]
     # Stories are checked against every configured line, so a hidden line's stories are left out, not rejected.
+    validated_branches = {b["id"]: b["line_slug"] for b in branches_list}
     catalogue = validate_stories(stories_rows, {l["slug"]: l for l in configured_lineages + lineages},
-                                 {b["id"]: b["line_slug"] for b in branches_list}, places={
+                                 validated_branches, places={
                                      r[0] for r in con.execute("SELECT id FROM places")})
     paths = {m["id"]: path for path, m in catalogue.items() if m.get("id")}
+    # A hidden line's branches go with it; they carry its name and stories.
+    branches_list = [b for b in branches_list if b["line_slug"] not in hidden_slugs]
+    hidden_branches = {b_id for b_id, line in validated_branches.items() if line in hidden_slugs}
+
+    def tied_to_hidden_line(path, meta):
+        """Front matter, a branch or the file path (the legacy association) ties a story to a hidden line."""
+        if meta.get("lineage"):
+            return meta["lineage"] in hidden_slugs
+        if meta.get("branch") in hidden_branches:
+            return True
+        return any(f"/{slug}/" in f"/{path}" or path.endswith(f"/{slug}.md") for slug in hidden_slugs)
     origins = {}
     for line in lineages:
         origin = dict(line.get("origin") or {})
@@ -1575,7 +1587,7 @@ def build_book_model(
     for sr in stories_rows:
         meta = catalogue[sr["path"]]
         if (meta.get("publication", "both") not in ("both", edition) or sr["path"] in book_cfg.get("omit_stories", [])
-                or meta.get("lineage") in hidden_slugs):
+                or tied_to_hidden_line(sr["path"], meta)):
             continue
         sb, warns = _parse_story_markdown(
             edition_text(sr["body"], edition, cfg.get("url_policy") or {}),
