@@ -199,6 +199,8 @@ class CoupleChart:
     audience: str = "private"
     # Withheld people the chart met ({id, full_name}); used only for the clearance check, never printed.
     withheld_people: List[Dict[str, Any]] = field(default_factory=list, repr=False)
+    # The left and right partners' person ids, never printed (a withheld partner's card has no person_id).
+    partner_ids: Tuple[str, str] = field(default=("", ""), repr=False)
 
     def cards(self) -> List[Card]:
         return [self.partner_a, self.partner_b] + self.ancestors + self.children
@@ -609,7 +611,7 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
         union_place=union_place, generations=generations,
         recorded_generations={"a": tree.depth(partner_a, shared), "b": tree.depth(partner_b, shared)},
         privacy=privacy, warnings=warnings, project_name=str(cfg.get("name") or ""), audience=audience,
-        withheld_people=withheld_people,
+        withheld_people=withheld_people, partner_ids=(partner_a, partner_b),
     )
 
 
