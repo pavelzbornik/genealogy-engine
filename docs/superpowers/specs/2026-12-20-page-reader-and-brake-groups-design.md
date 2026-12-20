@@ -46,9 +46,20 @@ After it loads the page:
 
 The same as `trawl`: one page at a time, never search sweeps or scan downloads. Every tool on the machine shares one IP and so one per-site view budget. The Geneanet rule in `sources.py` and `trawl.md` names `trawl` and `engine page read` as the two allowed readers for single pages.
 
+### Optional proxy (for example a VPN)
+
+- The workspace owner may route the page reader through a proxy by setting `GENEALOGY_PAGE_PROXY` in the workspace `.env`: a proxy URL such as `socks5://127.0.0.1:1080` or `http://user:pass@host:port`, as an `op://` reference or a plain value (it may hold credentials). Unset means a direct connection.
+- A typical setup is a VPN client in a container (such as gluetun with a Surfshark WireGuard key) that exposes a local proxy, so only the page reader's traffic uses the VPN and the rest of the machine keeps its own route. Setting that container up is machine configuration, outside this repository.
+- The proxy is a standing choice, not a response to a block:
+  - brake stops, spacing and budgets are keyed by site, not by IP, so a stop recorded on the direct route also holds through the proxy, and the other way round;
+  - the engine never picks, switches or rotates a proxy, and never retries a refused request through one;
+  - `engine page read` prints `"via_proxy": true` when it used one, so a reader of the output knows the route.
+- `check-env` accepts a plain value for `GENEALOGY_PAGE_PROXY`, as it does for the sign-in slots.
+
 ## Out of scope
 
-- VPNs or other IP rotation to get past a per-IP view cap. That would evade Geneanet's limit and its terms.
+- Automatic IP rotation, proxy pools, or switching to a proxy after a block.
+- Setting up the VPN container itself (machine configuration).
 - Using the page reader on ticketed portals, for sign-in, or for scan downloads.
 - nodriver or other Chromium-based stealth browsers (they overlap with `trawl`).
 
@@ -64,9 +75,10 @@ No user-owned records are created. `optional_tools` is edited in `project.json` 
 - `engine page read` on a FamilySearch URL exits 2, on a stopped host exits 3, on a robots-disallowed path exits 2 (tests with a fake reader).
 - With Camoufox set up on ser8, `engine page read "https://gw.geneanet.org/garric?lang=en&n=hugo&oc=0&p=victor"` in a workspace with `optional_tools: ["camoufox"]` prints `challenge: false` and text that names Victor Hugo's parents.
 - The budgeted `SKILL.md` files are not larger than before; the docs go to `trawl.md`.
+- With `GENEALOGY_PAGE_PROXY` set, the runner starts Camoufox with that proxy and the output has `via_proxy: true`; a host stopped before the proxy was set still exits 3 (test with a fake runner).
 
 ## Build
 
 1. **Brake groups.** `sources.py` (`group` field, Arkothèque sources), `brake.py` (`_site_group`), `access.py` (state key from `_site_group`), tests in `tests/test_sources_registry.py` and a new `tests/test_brake_groups.py`. Depends on: none.
-2. **Page reader.** New `engine/adapters/common/page_reader.py` (gating, robots, brake, result handling) and `engine/adapters/common/page_reader_runner.py` (the script run inside the Camoufox virtualenv), CLI `engine page setup|read` in `engine/__main__.py`, `tests/test_page_reader.py` with an injected fake runner, `tests/test_cli_lifecycle.py` classification. Depends on: 1 (uses `_site_group` for the stop key).
+2. **Page reader.** New `engine/adapters/common/page_reader.py` (gating, robots, brake, proxy setting, result handling) and `engine/adapters/common/page_reader_runner.py` (the script run inside the Camoufox virtualenv), CLI `engine page setup|read` in `engine/__main__.py`, `tests/test_page_reader.py` with an injected fake runner, `tests/test_cli_lifecycle.py` classification. Depends on: 1 (uses `_site_group` for the stop key).
 3. **Docs.** `engine/skills/genealogy-core/trawl.md` (when to use the page reader, opt-in, limits), the Geneanet `ban_message` in `sources.py`, `engine/skills/archives-fr/SKILL.md` only if it stays within budget, README. Depends on: 2.
