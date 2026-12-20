@@ -4,14 +4,14 @@ Some sources need an account and work only in the browser. An agent may sign in 
 - The shared record lives in the brake's state folder (`GENEALOGY_BRAKE_STATE`, default `~/.cache/genealogy_brake`). When an agent cannot write there, as in a sandbox, it does not sign in.
 - The workspace `.env` sets the source's `GENEALOGY_<SOURCE>_USERNAME` and `GENEALOGY_<SOURCE>_PASSWORD`. Each value is either an `op://` reference, which the engine resolves with `op read`, or a plain value in the git-ignored `.env`. The workspace owner chooses. The private workspace's notes name the 1Password item; this public repository never names accounts, vaults or items.
 
-Otherwise the user signs in (see the end of this file).
+Otherwise, check the tab as in step 1 below. Only if it is signed out does the user sign in (see the end of this file).
 
 ## Steps
 1. Open a page of the site in a preview tab you own (T3 Code: `preview_open` with `reuseExistingTab: false`) and look at it. If it shows the account menu, you are signed in. Another thread may have signed in for the same browser profile.
 2. Run `engine signin status <source>`. All threads and workspaces on the machine share one record per source. If `may_start` is false, follow its `reason`: wait for the other agent, check your tab, or ask the user. Never retry in a loop.
 3. Open the `login_url` from the status in your tab. Start `engine signin start <source>` as a background command. It prints one JSON line. Keep its `attempt` id. Pass its `js` value unchanged to `preview_evaluate` on that tab. The script opens a loopback popup, which hands the credentials to the page and fills the form. It returns only `{ok, filled}`. The credentials never pass through your tool calls, so never read them with `op` and never type them yourself.
 4. Click the sign-in button with `preview_act`, wait for the page to load, and check it for the account menu.
-5. Record the result with `engine signin report <source> ok --attempt <id>` or `report <source> failed --attempt <id>`. A report for an attempt that is no longer current exits 3. A failure holds every agent off for the source's cooldown, and the source caps attempts per hour. On a failure, a CAPTCHA or a two-step prompt, stop and ask the user.
+5. Record the result with `engine signin report <source> ok --attempt <id>` or `report <source> failed --attempt <id>`. A report for an attempt that is no longer current exits 3. A failure holds every agent off for the source's cooldown, and the source caps attempts per hour (FamilySearch: 15 minutes, three attempts). On a failure, a CAPTCHA or a two-step prompt, stop and ask the user.
 6. `start --force` signs in again although another agent reported a success. Use it only when your own tab shows you signed out.
 
 ## When the user signs in
