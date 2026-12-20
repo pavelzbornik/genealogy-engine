@@ -114,14 +114,14 @@ Only dates the chart may print take part in the drawing. The axis runs from the 
 
 ## Hourglass
 
-`hourglass` puts one person in the middle, their ancestors above and their descendants below. `--generations` sets the ancestor generations and `--descendants` the descendant generations, both 2 by default. Ancestors go up in generation rows, with the father's line on the left in terracotta and the mother's on the right in gold, joined by connectors with a dot. Each of the person's marriages is a band in serif italic on the deeper paper tone ("1914 × Léonie Chabert"), and that marriage's children sit under it in boxes. The children are grouped by the exact union, as in the descendant views. The last generation is drawn as first names without boxes, under their parents. The footer shows the surnames of the person's father and mother.
+`hourglass` puts one person in the middle, their ancestors above and their descendants below. `--generations` sets the ancestor generations and `--descendants` the descendant generations, both 2 by default. Ancestors go up in generation rows, with the father's line on the left in terracotta and the mother's on the right in gold, joined by connectors with a dot. Each of the person's marriages is a band in serif italic on the deeper paper tone ("1914 × Léonie Chabert"), and that marriage's children sit under it in boxes. The children are grouped by the exact union, as in the descendant views. Further down, each of a child's unions has its own connector bar, without a band. The last generation is drawn as first names without boxes, under their parents. The footer shows the surnames of the person's father and mother.
 
 ```sh
 python -I -X utf8 -m engine --root ./tree export chart hourglass I12 --layout page -o hourglass.pdf
 python -I -X utf8 -m engine --root ./tree export chart hourglass I12 --generations 3 --descendants 1 --shared -o hourglass-shared.pdf
 ```
 
-Above the person, privacy follows the couple chart. A shared rendition draws a hidden or unknown parent as the same blank slot, leaves out the line above a restricted ancestor and keeps the line above a living one. Below the person, it follows the descendant views. A repeated ancestor carries the book's or the chart's number ("= Sosa 12"). When the generations do not fit at the minimum type size, the chart drops descendant generations first, then ancestor generations, and the report's warnings say so.
+Above the person, privacy follows the couple chart. A shared rendition draws a hidden or unknown parent as the same blank slot, leaves out the line above a restricted ancestor and keeps the line above a living one. As on the couple chart, slots appear only for a person with at least one recorded parent, the exception the maintainer accepted. Below the person, it follows the descendant views. A repeated ancestor carries the book's or the chart's number ("= Sosa 12"). When the generations do not fit at the minimum type size, the chart drops descendant generations first, then ancestor generations, and the report's warnings say so.
 
 ## From Python
 
