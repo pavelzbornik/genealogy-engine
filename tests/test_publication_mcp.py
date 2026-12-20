@@ -183,12 +183,16 @@ def test_nothing_the_agent_sees_names_a_person_file_path_url_or_token(host, tmp_
     replies.append(_call(connector, "select_and_send", {"draft_id": draft, "input_handle": handle}))
     connector2_replies = replies
     seen = json.dumps(replies) + log.getvalue()
-    forbidden = [n for n in pf.PEOPLE.values()] + [n.split()[0] for n in pf.PEOPLE.values()]
-    forbidden += ["brockmere", "tom-1950", "wedding", "family.ged", ".jpg", "publication.json", str(tmp_path),
-                  "/upload/", "127.0.0.1", "http", "?t="] + list(host.tokens) + list(host.slots)
+    names = [n for n in pf.PEOPLE.values()] + [n.split()[0] for n in pf.PEOPLE.values()]
+    forbidden = ["brockmere", "tom-1950", "wedding", "family.ged", ".jpg", "publication.json", str(tmp_path),
+                 "/upload/", "127.0.0.1", "http", "?t="] + list(host.tokens) + list(host.slots)
     assert connector2_replies[-1]["result"]["structuredContent"]["result"] == "sent"
-    leaks = [f for f in forbidden if f and f.lower() in seen.lower()]
+    import re
+    # Names as whole words: random hex ids can spell "ada" inside a longer run of digits and letters.
+    leaks = [n for n in names if re.search(rf"(?<![0-9a-z]){re.escape(n.lower())}(?![0-9a-z])", seen.lower())]
+    leaks += [f for f in forbidden if f and f.lower() in seen.lower()]
     assert leaks == []
+    assert not re.search(r"(?<![0-9a-z])ada(?![0-9a-z])", "in_3ada9f d_00ada1")       # the false positive is gone
 
 
 def test_the_cli_starts_the_connector_on_stdio_and_needs_a_host(monkeypatch, capsys, tmp_path):
