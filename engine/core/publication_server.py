@@ -33,6 +33,9 @@ h1 { margin:0; font:600 26px/1.2 Georgia,"P052",serif; }
 .grow { flex:1; }
 .card { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
 .book { width:100%; height:78vh; border:1px solid var(--line); border-radius:6px; background:#E9E4DC; }
+.proof { display:grid; gap:16px; }
+@media (min-width: 960px) { .proof { grid-template-columns: minmax(0, 1fr) 340px; align-items:start; }
+  .side { position:sticky; top:16px; } }
 .decision { border-top:1px solid var(--line); padding:12px 0; }
 .decision:first-of-type { border-top:0; }
 .decision p { margin:0 0 8px; }
@@ -62,14 +65,16 @@ def _page(out: Path, token: str) -> str:
     parts = [f"<header><div><h1>{title}</h1><div class='sub'>Private proof, only on this computer"
              f"{' · ' + str(pages) + ' pages' if pages else ''}</div></div><div class='grow'></div>"
              f"<a class='pdf' href='file/{book}{q}' download>Free PDF</a></header>"]
-    parts.append(f"<div class='card'><object class='book' data='file/{book}{q}' type='application/pdf'>"
-                 f"<a class='pdf' href='file/{book}{q}'>Open the book</a></object></div>")
-    if (out / "proof" / "poster.pdf").is_file():
-        parts.append(f"<p><a class='pdf' href='file/proof/poster.pdf{q}'>Poster</a></p>")
+    viewer = (f"<div class='card'><object class='book' data='file/{book}{q}' type='application/pdf'>"
+              f"<a class='pdf' href='file/{book}{q}'>Open the book</a></object>"
+              + (f"<p><a class='pdf' href='file/proof/poster.pdf{q}'>Poster, 70 × 50 cm</a></p>"
+                 if (out / "proof" / "poster.pdf").is_file() else "") + "</div>")
+    side: list = []
     if status.get("valid"):
-        parts.append(f"<div class='card'><p class='done'>Approved on this device. Nothing uploaded.</p>"
+        side.append(f"<div class='card'><p class='done'>Approved on this device. Nothing uploaded.</p>"
                      f"<p class='facts'>Edition {status['edition_version']}. Sharing with family and ordering prints "
-                     "are separate choices.</p></div>")
+                     "are separate choices. To write the files for a printer and a family reading site on this "
+                     "computer, run <code>publish package</code>.</p></div>")
     else:
         decisions = []
         for d in open_decisions:
@@ -83,9 +88,10 @@ def _page(out: Path, token: str) -> str:
         disabled = " disabled" if open_decisions else ""
         note = (f"{len(open_decisions)} question{'s' if len(open_decisions) != 1 else ''} left before approval."
                 if open_decisions else "Approving fixes these exact files. It uploads nothing.")
-        parts.append(f"<div class='card'>{''.join(decisions)}<form method='post' action='approve{q}'>"
+        side.append(f"<div class='card'>{''.join(decisions)}<form method='post' action='approve{q}'>"
                      f"<input type='hidden' name='hashes' value='{hashes}'><p class='facts'>{note}</p>"
                      f"<button class='primary'{disabled}>Approve edition</button></form></div>")
+    parts.append(f"<div class='proof'>{viewer}<div class='side'>{''.join(side)}</div></div>")
     return (f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' "
             f"content='width=device-width,initial-scale=1'><title>{title}: private proof</title>"
             f"<style>{PAGE_CSS}</style></head><body><main>{''.join(parts)}</main></body></html>")

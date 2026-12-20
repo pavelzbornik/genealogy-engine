@@ -562,11 +562,15 @@ def _shared_book(export_book: Any, con: Any, ws: Path, proof: Path, work: Path, 
         result["item"] = {"shared_clear": True, "rendition": "shared", "clearance": "passed"}
     result["files"] = [(shared / "book-interior.pdf", "shared_interior"), (shared / "book-cover.pdf", "shared_cover")]
     result["left_out_ancestors"] = privacy[0].get("left_out_ancestors")
+    review_messages = {
+        "stories": "Read the stories in the book yourself. The automatic check cannot judge free text.",
+        "images": "Look at every picture in the book yourself. The automatic check cannot judge what a picture shows.",
+    }
     for subject in privacy[0].get("needs_owner_review") or []:
         result["decisions"].append({"id": f"review:{subject}", "kind": "owner_review", "blocking": True,
                                     "subject": subject,
-                                    "message": f"Read the {subject} in the shared book yourself. The automatic check "
-                                               "cannot judge free text, scans or pictures."})
+                                    "message": review_messages.get(subject, f"Check the {subject} in the book "
+                                                                            "yourself before approving.")})
     return result
 
 
@@ -828,7 +832,8 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
                                     "files": [m["file"] for m in manifest["permitted"]],
                                     "message": "Confirm you may reproduce this picture." if len(manifest["permitted"]) == 1
                                     else f"Confirm you may reproduce these {len(manifest['permitted'])} pictures."})
-    report["settings"] = {"focus": focus, "language": language, "edition": settings.get("edition", "general"),
+    report["settings"] = {"title": title or "Family book", "focus": focus, "language": language,
+                          "edition": settings.get("edition", "general"),
                           "profile": settings.get("profile", "publication"),
                           "generations": settings.get("generations"), "anchor": selection["anchor"],
                           "partners": selection["partners"], "kept_people": int(kept_people),
