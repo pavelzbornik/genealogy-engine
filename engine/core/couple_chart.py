@@ -368,7 +368,7 @@ def _unnamed_visible(row: Dict[str, Any], role: str, today: int) -> Optional[boo
         return None
     if flag.get("public") is True:
         return True
-    born = row.get("birth_year")
+    born = None if _hidden_events(row)[0] else row.get("birth_year")   # a restricted birth reads as unknown
     if born:
         return int(born) <= today - 100
     return int(row.get("primary_kekule") or 0) >= 16

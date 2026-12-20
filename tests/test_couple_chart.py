@@ -744,3 +744,21 @@ def test_union_ignores_weddings_where_the_couple_were_only_witnesses(small):
         con.execute("DELETE FROM event_participants WHERE event_id = 'ev_witness'")
         con.execute("DELETE FROM events WHERE id = 'ev_witness'")
         con.execute("DELETE FROM places WHERE id = 'pl_witness'")
+
+
+def test_restricted_birth_cannot_reveal_an_unnamed_parent(cs):
+    """The 100-year rule for unnamed-parent labels must not read a birth year the source restricted."""
+    _, con = cs
+    target = pid(con, "B_M")   # born 1870, K11
+    old = con.execute("SELECT extra_json FROM persons WHERE id = ?", (target,)).fetchone()[0]
+    flag = {"unnamed_parents": {"father": {"record_id": "rec_x"}}}
+    try:
+        con.execute("UPDATE persons SET extra_json = ? WHERE id = ?", (json.dumps(flag), target))
+        assert card_at(build_couple_chart(con, pid(con, "A"), generations=3), 22).kind == "unnamed"
+        flag["restricted_events"] = ["birth"]
+        con.execute("UPDATE persons SET extra_json = ? WHERE id = ?", (json.dumps(flag), target))
+        for audience in ("private", "shared"):
+            chart = build_couple_chart(con, pid(con, "A"), generations=3, audience=audience)
+            assert not [c for c in chart.ancestors if c.kind == "unnamed"], audience
+    finally:
+        con.execute("UPDATE persons SET extra_json = ? WHERE id = ?", (old, target))
