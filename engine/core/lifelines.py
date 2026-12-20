@@ -256,18 +256,20 @@ def build_lifelines(con: sqlite3.Connection, person: str, partner: Optional[str]
             names=chart_strings(loc)["title_pair"].format(a=names[0], b=names[1]) if len(names) == 2 else names[0])
     else:
         subtitle = ""
-    if scope:
-        subtitle += (" \u00b7 " if subtitle else "") + ls[f"scope_{scope}"].format(gens=generations_label(gens, loc))
-    surnames = " / ".join(str(tree.row(pid)["surname"] or "").upper() for pid, r in zip(roots, couple)
-                          if not r.withheld and tree.row(pid)["surname"])
     if scope == "ancestors":
         recorded = max((tree.depth(pid, shared) for pid in roots), default=0)
     elif scope == "descendants":
         recorded = desc.recorded_generations
     else:
         recorded = 1
+    drawn = min(gens, max(recorded, 1))
+    if scope:
+        # The depth drawn, not the depth asked for: a small family asked for three generations shows one.
+        subtitle += (" \u00b7 " if subtitle else "") + ls[f"scope_{scope}"].format(gens=generations_label(drawn, loc))
+    surnames = " / ".join(str(tree.row(pid)["surname"] or "").upper() for pid, r in zip(roots, couple)
+                          if not r.withheld and tree.row(pid)["surname"])
     return Lifelines(locale=loc, title=ls["title"], subtitle=subtitle, groups=groups,
-                     marriage_year=desc.union_year, scope=scope, generations=min(gens, max(recorded, 1)),
+                     marriage_year=desc.union_year, scope=scope, generations=drawn,
                      recorded_generations=recorded, privacy=privacy, surnames=surnames, audience=audience,
                      project_name=str(cfg.get("name") or ""), cycles=desc.cycles,
                      merged_unions=desc.merged_unions, withheld_people=withheld_people)
