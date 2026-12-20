@@ -26,6 +26,7 @@ _WORDS = re.compile(r"\S+?-(?=\S)|\S+")   # the units chart_text.wrap breaks bet
 DESC_STRINGS: Dict[str, Dict[str, str]] = {
     "cs": {
         "caption_extended": "Rodiče obou partnerů a {gens} potomků",
+        "caption_extended_none": "Rodiče obou partnerů",
         "caption_tree": "Potomci páru \u00b7 {gens}",
         "caption_person": "Potomci ze všech svazků \u00b7 {gens}",
         "subtitle_tree": "Potomci ze sňatku roku {year}",
@@ -44,6 +45,7 @@ DESC_STRINGS: Dict[str, Dict[str, str]] = {
     },
     "fr": {
         "caption_extended": "Les parents de chaque époux et {gens} de descendants",
+        "caption_extended_none": "Les parents de chaque époux",
         "caption_tree": "Descendance du couple \u00b7 {gens}",
         "caption_person": "Descendance de toutes ses unions \u00b7 {gens}",
         "subtitle_tree": "Descendance issue du mariage de {year}",
@@ -64,6 +66,7 @@ DESC_STRINGS: Dict[str, Dict[str, str]] = {
     },
     "en": {
         "caption_extended": "Each partner\u2019s parents and {gens} of descendants",
+        "caption_extended_none": "Each partner\u2019s parents",
         "caption_tree": "Descendants of the couple \u00b7 {gens}",
         "caption_person": "Descendants from every union \u00b7 {gens}",
         "subtitle_tree": "Descendants of the {year} marriage",
@@ -855,7 +858,9 @@ def layout_extended_couple(con: Any, partner_a: str, partner_b: Optional[str], l
             ctx.numbered.add(id(n.card))
             ctx.marks[id(n.card)] = [cs["more"].format(n=_beyond(n))]
         refs = [n.card.number or "" for n in cuts]
-        footer = (s["caption_extended"].format(gens=generations_label(max(d, 1), couple.locale)), surnames,
+        caption = s["caption_extended"].format(gens=generations_label(d, couple.locale)) if d else \
+            s["caption_extended_none"]
+        footer = (caption, surnames,
                   _notes(ctx, refs, True))
         page = _attempt(ctx, [chart.root], d, True, header, footer)
         if page is None:

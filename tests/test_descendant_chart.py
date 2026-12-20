@@ -838,3 +838,23 @@ def test_cut_points_are_named_in_the_warnings(fr, kind, layout, extra):
     for item in report["continued"]:
         assert item["name"] in notes[0]
     assert notes[0] not in out.read_text(encoding="utf-8")
+
+
+def test_extended_couple_without_children_says_no_generation_of_descendants(tiny):
+    """Review M1: a childless union's extended couple named one generation of descendants."""
+    root, con, ids = tiny
+    rows = con.execute("SELECT * FROM relationships WHERE kind = 'parent_child' AND to_person_id = ?",
+                       (ids["Luc"],)).fetchall()
+    con.execute("DELETE FROM relationships WHERE kind = 'parent_child' AND to_person_id = ?", (ids["Luc"],))
+    try:
+        out = root / "childless.html"
+        report = render_chart(con, root, str(out), kind="couple", person=ids["Jean"], partner=ids["Marie"],
+                              layout="page", descendants=2, audience="shared")
+        assert report["unsupported"] is None and report["descendant_generations"] == 0
+        page = out.read_text(encoding="utf-8")
+        assert "génération de descendants" not in page and "générations de descendants" not in page
+        assert "Les parents de chaque époux" in page
+    finally:
+        for row in rows:
+            con.execute(f"INSERT INTO relationships ({', '.join(row.keys())}) VALUES ({', '.join('?' * len(row))})",
+                        tuple(row))
