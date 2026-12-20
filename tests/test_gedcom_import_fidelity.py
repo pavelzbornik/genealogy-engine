@@ -259,6 +259,7 @@ def test_restricted_people_and_events_contribute_nothing(tmp_path):
     assert fid["categories"]["citations"] == {"read": 9, "mapped": 6, "skipped": 2, "flagged": 1}
     inv = dict(fid["inventory"])
     assert inv.pop("restricted_individuals") == ["@I4@"]          # the author's own view: who is withheld
+    assert "@I4@" in inv.pop("individuals")                       # every record id, as agreed with publishing
     entries = inv.pop("entries")
     assert [e["role"] for e in entries if "edmund" in e["path"]] == ["withheld"]
     text = json.dumps({"issues": fid["issues"], "unsupported": fid["unsupported"], "inventory": inv})
