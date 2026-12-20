@@ -656,6 +656,8 @@ def _import_tree(
         person_objs[pid]["restricted_events"] = sorted(kinds)
 
     with workspace_lock(workspace_root):
+        if not replace_existing:
+            _refuse_planned_collisions(store, workspace_root, plan)   # before anything is written
         if replace_existing:
             for rel_dir in ("data/persons", "data/relationships", "data/events/unlinked"):
                 abs_dir = os.path.join(workspace_root, *rel_dir.split("/"))
@@ -772,6 +774,22 @@ def _remove_earlier_import(store: CanonicalStore, workspace_root: str) -> None:
                 os.unlink(os.path.join(doc_dir, fn))
 
 
+def _refuse_planned_collisions(store: CanonicalStore, workspace_root: str, plan: Any) -> None:
+    """With --merge, refuse an import whose volumes, record files or documents already exist."""
+    from .layout import folder
+
+    clash = sorted(set(plan.volumes) & set(read_json(store.volumes_path(), {}) or {}))
+    clash += sorted(v for v in {r["volume_id"] for r in plan.records.values()}
+                    if os.path.exists(store.record_shard_path(v)) and v not in clash)
+    docs = read_json(store.documents_path(), {}) or {}
+    doc_dir = folder(workspace_root, "documents")
+    clash += [d["id"] for d in plan.documents
+              if (isinstance(docs, dict) and d["id"] in docs) or os.path.exists(os.path.join(doc_dir, d["id"] + d["ext"]))]
+    if clash:
+        raise ValueError(f"Material from an earlier GEDCOM import exists: {', '.join(clash[:5])}. "
+                         "Import again without --merge to replace it.")
+
+
 def _write_planned_sources(store: CanonicalStore, workspace_root: str, plan: Any, replace_existing: bool) -> None:
     """Write the planned volumes, cited records, person links, documents and the import report."""
     import shutil
@@ -779,10 +797,6 @@ def _write_planned_sources(store: CanonicalStore, workspace_root: str, plan: Any
     from .layout import folder
 
     volumes = read_json(store.volumes_path(), {}) or {}
-    clash = sorted(set(plan.volumes) & set(volumes))
-    if clash and not replace_existing:
-        raise ValueError(f"Volumes from an earlier GEDCOM import exist: {', '.join(clash[:5])}. "
-                         "Import again without --merge to replace them.")
     if plan.volumes:
         volumes.update(plan.volumes)
         write_json_atomic(store.volumes_path(), volumes)

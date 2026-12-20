@@ -341,3 +341,105 @@ def test_cli_accepts_packages_and_approvals(tmp_path, capsys):
     assert main(["--root", str(ws), "import", "gedcom", str(folder), "--approve-media", "media/mill.jpg"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["fidelity"]["categories"]["media"]["mapped"] == 1
+
+
+# --- Review round 1 ----------------------------------------------------------------------------------------
+
+def test_a_restricted_family_contributes_no_citations_or_photos(tmp_path):
+    text = FIXTURE.read_text(encoding="utf-8").replace(
+        "0 @F1@ FAM\n1 HUSB @I1@\n", "0 @F1@ FAM\n1 RESN privacy\n1 SOUR @S3@\n2 PAGE roll 2\n1 HUSB @I1@\n")
+    ws = _ws(tmp_path)
+    res = import_gedcom_to_workspace(str(_folder(tmp_path, text)), str(ws), approved_media=[
+        {"path": "media/wedding.jpg", "rights": "permitted"}])
+    assert not any(r["title"] in ("roll 2", "fol. 33") for r in _records(ws).values())
+    assert not any(d["source"]["path"] == "media/wedding.jpg" for d in _json(ws, "data/documents.json").values())
+    fid = res["fidelity"]
+    assert "@F1@" not in json.dumps({k: fid[k] for k in ("issues", "unsupported")})
+    assert "@F1@" not in json.dumps(fid["inventory"]["media_links"])
+
+
+def test_unreviewed_citations_show_no_text_on_the_website(tmp_path):
+    ws = _ws(tmp_path)
+    import_gedcom_to_workspace(str(_folder(tmp_path)), str(ws))
+    db = default_db_path(str(ws))
+    with sqlite3.connect(db) as con:
+        rows = con.execute("SELECT title, summary, orig_text, date_iso, year, date_text FROM records "
+                           "WHERE id LIKE 'ged_%'").fetchall()
+        assert rows and all(r == ("", "", "", None, None, "") for r in rows)
+        vols = con.execute("SELECT id, title, archive, description, extra_json FROM volumes "
+                           "WHERE id LIKE 'ged_%'").fetchall()
+        assert all(v[1] == v[0] and v[2] == "" and "Ashgrove" not in v[4] for v in vols)
+        hits = con.execute("SELECT entity_type FROM search_fts WHERE search_fts MATCH 'Recollection'").fetchall()
+        assert hits and {h[0] for h in hits} == {"private_record"}
+    vols = _json(ws, "data/volumes.json")
+    vols[f"ged_{SLUG}_s1"]["extra"]["public"] = True
+    (ws / "data" / "volumes.json").write_text(json.dumps(vols), encoding="utf-8")
+    sync_db(str(ws), db_path=db)
+    with sqlite3.connect(db) as con:
+        titles = {r[0] for r in con.execute(f"SELECT title FROM records WHERE volume_id = 'ged_{SLUG}_s1'")}
+        assert "fol. 12, entry 4" in titles
+        assert con.execute(f"SELECT title FROM volumes WHERE id = 'ged_{SLUG}_s1'").fetchone()[0].startswith("Ashgrove")
+        still = con.execute(f"SELECT title FROM records WHERE volume_id = 'ged_{SLUG}_notes'").fetchone()[0]
+        assert still == ""
+
+
+def test_a_refused_merge_changes_nothing(tmp_path):
+    ws = _ws(tmp_path)
+    folder = _folder(tmp_path)
+    import_gedcom_to_workspace(str(folder), str(ws))
+    shard = next((ws / "data" / "persons").glob("*.json"))
+    people = json.loads(shard.read_text(encoding="utf-8"))
+    for person in people.values():
+        person["given_name"] = "Edited by hand"
+    shard.write_text(json.dumps(people), encoding="utf-8")
+    before = _hash_tree(ws / "data")
+    with pytest.raises(ValueError, match="earlier GEDCOM import"):
+        import_gedcom_to_workspace(str(folder), str(ws), replace_existing=False)
+    assert _hash_tree(ws / "data") == before
+
+
+def test_a_photo_only_merge_never_overwrites_documents(tmp_path):
+    ws = _ws(tmp_path)
+    jpeg, _ = _images()
+    folder = tmp_path / "photos"
+    (folder / "media").mkdir(parents=True)
+    (folder / "media" / "a.jpg").write_bytes(jpeg)
+    (folder / "t.ged").write_text(
+        "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n1 CHAR UTF-8\n0 @I1@ INDI\n1 NAME Wren /Ashby/\n1 BIRT\n2 DATE 1801\n"
+        "1 OBJE\n2 FILE media/a.jpg\n3 FORM jpg\n0 TRLR\n", encoding="utf-8")
+    import_gedcom_to_workspace(str(folder), str(ws), approved_media=[
+        {"path": "media/a.jpg", "rights": "permitted", "caption": "First"}])
+    with pytest.raises(ValueError, match="earlier GEDCOM import"):
+        import_gedcom_to_workspace(str(folder), str(ws), replace_existing=False, approved_media=[
+            {"path": "media/a.jpg", "rights": "permitted", "caption": "Second"}])
+    assert [d["caption"] for d in _json(ws, "data/documents.json").values()] == ["First"]
+
+
+def test_sources_differing_only_in_case_stay_apart(tmp_path):
+    text = ("0 HEAD\n1 GEDC\n2 VERS 5.5.1\n1 CHAR UTF-8\n0 @S1@ SOUR\n1 TITL Upper\n0 @s1@ SOUR\n1 TITL Lower\n"
+            "0 @notes@ SOUR\n1 TITL Called notes\n"
+            "0 @I1@ INDI\n1 NAME Wren /Ashby/\n1 BIRT\n2 DATE 1801\n2 SOUR @S1@\n2 SOUR @s1@\n2 SOUR Hearsay\n"
+            "2 SOUR @notes@\n0 TRLR\n")
+    ws = _ws(tmp_path)
+    p = tmp_path / "case.ged"
+    p.write_text(text, encoding="utf-8")
+    import_gedcom_to_workspace(str(p), str(ws))
+    vols = {k: v for k, v in _json(ws, "data/volumes.json").items() if k.startswith("ged_")}
+    assert sorted(v["title"] for v in vols.values()) == sorted(
+        ["Upper", "Lower", "Called notes", "Citations without a source record"])
+    assert len({r["volume_id"] for r in _records(ws).values()}) == 4
+
+
+def test_the_author_still_reads_unreviewed_citations_locally(tmp_path):
+    from engine.core.db import connect_db
+    from engine.core.reports import record_report
+
+    ws = _ws(tmp_path)
+    import_gedcom_to_workspace(str(_folder(tmp_path)), str(ws))
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        rid = next(k for k, v in _records(ws).items() if v["title"] == "fol. 12, entry 4")
+        rec = record_report(con, rid)[0]
+        assert rec["title"] == "fol. 12, entry 4" and "Edmund Fenwick" in rec["orig_text"]
+    finally:
+        con.close()
