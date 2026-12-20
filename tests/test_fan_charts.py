@@ -116,8 +116,16 @@ def test_descendant_fan_centre_and_generation_key(fr):
     for numeral, title in (("I", "Les enfants"), ("II", "Les petits-enfants"), ("III", "Les arrière-petits-enfants")):
         assert numeral in words and title in words
     assert any(t.startswith("René et Hélène") for t in words)
+    assert "Du centre vers le bord \u00b7 Enfants, petits-enfants et arrière-petits-enfants" in words
     # Names in the wedges are first names only.
     assert "René" in words and "René Lavergne" not in words
+
+
+def test_deep_descendant_fan_subtitle_counts_generations():
+    from engine.core.descendant_fan import _subtitle
+
+    assert _subtitle(6, "fr") == "Du centre vers le bord \u00b7 6 générations"
+    assert _subtitle(2, "cs") == "Od středu k okraji \u00b7 Děti a vnoučata"
 
 
 def test_descendant_fan_key_counts_only_drawn_people(fr):

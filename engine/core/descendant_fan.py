@@ -23,7 +23,7 @@ from .chart_plate import PLATE_FORMATS, Fit, Plate, PlateFormat, em
 from .chart_text import line_height_mm
 from .couple_chart import ChartDoesNotFit, chart_strings
 from .couple_layout import Line, Page, Sheet, _fonts
-from .descendant_layout import PlateChart, desc_strings
+from .descendant_layout import PlateChart, desc_strings, generations_label
 from .descendants import DCard, DescendantChart, DNode
 from .radial import EPS, LabelRow, Wedge, allocate, fit_label, min_span, text_polygon
 
@@ -112,10 +112,12 @@ def join_names(names: Sequence[str], locale: str) -> str:
 
 def _subtitle(depth: int, locale: str) -> str:
     s = fan_strings(locale)
-    nouns = [(_plural_noun(g, s)[1]) for g in range(1, depth + 1)]
-    if not nouns:
+    if not depth:
         return ""
-    gens = join_names(nouns, locale)
+    if depth > len(s["nouns"]):
+        # Beyond the named generations a list would repeat itself: say how many generations the rings hold.
+        return s["subtitle"].format(gens=generations_label(depth, locale))
+    gens = join_names([_plural_noun(g, s)[1] for g in range(1, depth + 1)], locale)
     return s["subtitle"].format(gens=gens[0].upper() + gens[1:])
 
 
