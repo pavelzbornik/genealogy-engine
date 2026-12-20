@@ -41,6 +41,9 @@ python -I -X utf8 -m engine --root ./my-family-tree export gedcom -o tree.ged
 # Make a private book proof from any GEDCOM, without touching your research
 python -I -X utf8 -m engine publish family.ged
 
+# Import another program's GEDCOM, a folder or a ZIP with its photos (replaces people and relationships)
+python -I -X utf8 -m engine --root ./my-family-tree import gedcom export.zip --approve-media media/mill.jpg
+
 # Assemble a family book from the same stories, records and media as the website
 python -I -X utf8 -m engine --root ./my-family-tree export book --scope family -o family.pdf
 ```

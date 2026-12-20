@@ -83,21 +83,21 @@ def _invariants(report):
     assert lines["total"] == lines["consumed"] + lines["reported"]
 
 
-def test_fixture_is_fully_accounted_on_current_importer(tmp_path):
+def test_fixture_is_fully_accounted(tmp_path):
     rep = _account(FIXTURE, tmp_path, profile="local")
     _invariants(rep)
     assert rep["verdict"] == "accepted"
     assert rep["lines"]["total"] == 126
     cats = rep["categories"]
-    assert cats["sources"] == {"read": 4, "mapped": 0, "skipped": 0, "flagged": 4}
-    assert cats["citations"] == {"read": 9, "mapped": 0, "skipped": 0, "flagged": 9}
-    assert cats["notes"] == {"read": 1, "mapped": 0, "skipped": 0, "flagged": 1}
+    assert cats["sources"] == {"read": 4, "mapped": 4, "skipped": 0, "flagged": 0}
+    assert cats["citations"] == {"read": 9, "mapped": 8, "skipped": 0, "flagged": 1}
+    assert cats["notes"] == {"read": 1, "mapped": 1, "skipped": 0, "flagged": 0}
     assert cats["media"] == {"read": 7, "mapped": 0, "skipped": 0, "flagged": 7}
-    assert cats["other"] == {"read": 5, "mapped": 0, "skipped": 0, "flagged": 5}
+    assert cats["other"] == {"read": 4, "mapped": 0, "skipped": 0, "flagged": 4}
     assert [i["refs"] for i in _issue(rep, "unresolved_xref") if i["category"] == "citations"] == [["@I2@"]]
-    paths = {u["path"] for u in rep["unsupported"]}
-    assert {"INDI._MILT", "HEAD.SUBM", "HEAD.NOTE", "SUBM", "REPO", "SOUR", "NOTE", "OBJE",
-            "INDI.BIRT.SOUR", "INDI.SOUR", "INDI.NOTE", "INDI.OBJE", "FAM.OBJE"} <= paths
+    assert {u["path"] for u in rep["unsupported"]} == {"INDI._MILT", "HEAD.SUBM", "HEAD.NOTE", "SUBM"}
+    assert rep["lines"]["reported"] == 5            # the four above, with the submitter's NAME line
+    assert _issue(rep, "awaiting_review")[0]["count"] == 7
     outcomes = sorted(link["outcome"] for link in rep["inventory"]["media_links"])
     # a standalone tree has no package, so no file is opened
     assert outcomes == ["missing_file"] * 5 + ["remote_not_fetched", "unsafe_path"]
@@ -351,7 +351,8 @@ def test_pedigree_restriction_and_dangling_links_are_reported(tmp_path):
     rep = _account(_tree(tmp_path, extra), tmp_path)
     assert rep["verdict"] == "accepted"
     paths = {u["path"] for u in rep["unsupported"]}
-    assert {"INDI.RESN", "INDI.FAMC"} <= paths          # the dangling link and its PEDI are reported together
+    assert "INDI.FAMC" in paths                         # the dangling link and its PEDI are reported together
+    assert "INDI.RESN" not in paths                     # the importer keeps the restriction
     unresolved = {i["category"]: i["count"] for i in _issue(rep, "unresolved_xref")}
     assert unresolved == {"tree": 2, "citations": 1, "notes": 1, "media": 1}
 
