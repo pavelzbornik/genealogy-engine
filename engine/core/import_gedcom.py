@@ -3,6 +3,8 @@
 Supports Geneanet/GeneWeb, Gramps, Heredis, and MyHeritage exports:
 - Parses INDI, FAM, BIRT, CHR/BAPM, MARR, DEAT (including `1 DEAT Y`), BURI, RESI, OCCU, NOTE (CONC/CONT).
 - Supports French Republican calendar dates (`@#DFRENCH R@`).
+- Keeps individual `RESN privacy`/`RESN confidential` as `privacy: restricted`, which books withhold whatever the
+  living rule says. Event- and family-level restrictions have no canonical field: those events are left out.
 - Parses Geneanet 5-part French `PLAC` strings (`Commune, INSEE, Departement, Region, France`) into canonical `places.json` with `admin_code`.
 - Auto-selects or resolves `--root-person` and can seed `project.json -> lineages` from grandparents/great-grandparents.
 """
@@ -50,6 +52,9 @@ _LINEAGE_COLORS = [
     "#EFB45F", "#C86D51", "#6D9DC5", "#7EA172",
     "#B57BA6", "#D49A6A", "#5B8E7D", "#9B7EBD",
 ]
+
+# GEDCOM 5.5.1 RESN values. `locked` only guards against editing; any other value counts as a privacy restriction.
+_RESN_EDIT_ONLY = {"locked"}
 
 _GED_REP_MONTHS = {
     "VEND": "Vendemiaire", "BRUM": "Brumaire", "FRIM": "Frimaire",
@@ -110,6 +115,14 @@ def _parse_ged_date(raw: str) -> Dict[str, Any]:
     if m and m.group(2).upper() in _GED_REP_MONTHS:
         val = f"{m.group(1)} {_GED_REP_MONTHS[m.group(2).upper()]} an {m.group(3)}"
     return parse_date(val)
+
+
+def _resn(val: str) -> Set[str]:
+    return {tok.strip().lower() for tok in (val or "").split(",") if tok.strip()}
+
+
+def _restricts(resn: Set[str]) -> bool:
+    return bool(resn - _RESN_EDIT_ONLY)
 
 
 def _parse_place(raw_plac: str, places: Dict[str, Dict[str, Any]], default_country: str = "FR") -> Optional[str]:
@@ -212,6 +225,7 @@ def parse_gedcom(gedcom_path: str) -> Dict[str, Any]:
                     "notes": [],
                     "famc": [],
                     "fams": [],
+                    "resn": set(),
                 }
                 individuals[xref] = cur_obj
             elif tag == "FAM" and xref:
@@ -222,6 +236,7 @@ def parse_gedcom(gedcom_path: str) -> Dict[str, Any]:
                     "wife": None,
                     "children": [],
                     "events": [],
+                    "resn": set(),
                 }
                 families[xref] = cur_obj
             else:
@@ -242,6 +257,8 @@ def parse_gedcom(gedcom_path: str) -> Dict[str, Any]:
                     cur_obj["surname"] = s
                 elif tag == "SEX" and val in ("M", "F"):
                     cur_obj["sex"] = val
+                elif tag == "RESN":
+                    cur_obj["resn"] |= _resn(val)
                 elif tag in ("BIRT", "CHR", "BAPM", "DEAT", "BURI", "RESI"):
                     kind_map = {
                         "BIRT": "birth", "CHR": "baptism", "BAPM": "baptism",
@@ -249,10 +266,10 @@ def parse_gedcom(gedcom_path: str) -> Dict[str, Any]:
                     }
                     if tag in ("DEAT", "BURI"):
                         cur_obj["dead_flag"] = True
-                    cur_sub = {"kind": kind_map[tag], "date": None, "place": None, "note": ""}
+                    cur_sub = {"kind": kind_map[tag], "date": None, "place": None, "note": "", "tag": tag}
                     cur_obj["events"].append(cur_sub)
                 elif tag == "OCCU":
-                    cur_sub = {"kind": "occupation", "date": None, "place": None, "detail": val}
+                    cur_sub = {"kind": "occupation", "date": None, "place": None, "detail": val, "tag": tag}
                     if val:
                         cur_obj["occupations"].append(val)
                     cur_obj["events"].append(cur_sub)
@@ -277,6 +294,8 @@ def parse_gedcom(gedcom_path: str) -> Dict[str, Any]:
                         cur_sub["place"] = val
                     elif tag == "NOTE" and val:
                         cur_sub["note"] = val
+                    elif tag == "RESN":
+                        cur_sub["resn"] = _resn(val)
         elif cur_kind == "FAM":
             if level == 1:
                 cur_sub = None
@@ -286,14 +305,18 @@ def parse_gedcom(gedcom_path: str) -> Dict[str, Any]:
                     cur_obj["wife"] = val.strip("@")
                 elif tag == "CHIL" and val:
                     cur_obj["children"].append(val.strip("@"))
+                elif tag == "RESN":
+                    cur_obj["resn"] |= _resn(val)
                 elif tag in ("MARR", "DIV"):
-                    cur_sub = {"kind": "marriage" if tag == "MARR" else "divorce", "date": None, "place": None}
+                    cur_sub = {"kind": "marriage" if tag == "MARR" else "divorce", "date": None, "place": None, "tag": tag}
                     cur_obj["events"].append(cur_sub)
             elif level == 2 and cur_sub is not None:
                 if tag == "DATE" and val:
                     cur_sub["date"] = _parse_ged_date(val)
                 elif tag == "PLAC" and val:
                     cur_sub["place"] = val
+                elif tag == "RESN":
+                    cur_sub["resn"] = _resn(val)
 
     return {"individuals": individuals, "families": families}
 
@@ -356,6 +379,7 @@ def _build_auto_lineages(con: Any, root_pid: str) -> List[Dict[str, Any]]:
         FROM persons p
         JOIN person_computed pc ON pc.person_id = p.id
         WHERE pc.is_direct_ancestor = 1 AND pc.primary_kekule BETWEEN 4 AND 15
+          AND p.privacy = 'default' -- a lineage named after a restricted person would print their surname
         ORDER BY pc.primary_kekule
         """
     ).fetchall()
@@ -421,6 +445,12 @@ def import_gedcom_to_workspace(
     used_slugs: Set[str] = set()
     ev_seq = 0
     rel_count = 0
+    restricted_count = 0
+    # Messages name GEDCOM ids and tags only, never the withheld facts.
+    privacy_warnings: List[str] = []
+    person_objs: Dict[str, Dict[str, Any]] = {}
+    # Kinds of left-out events per person: a marker without a value, so books show no estimate in their place.
+    restricted_kinds: Dict[str, Set[str]] = {}
 
     for pid, ind in indis.items():
         by = None
@@ -450,12 +480,27 @@ def import_gedcom_to_workspace(
         }
         if ind["dead_flag"]:
             person_obj["living_override"] = False
+        if _restricts(ind["resn"]):
+            # Kept apart from living_override: a restriction holds whether the person is living or not.
+            person_obj["privacy"] = "restricted"
+            restricted_count += 1
+            privacy_warnings.append(f"{pid}: individual privacy restriction kept; books withhold this person.")
+        elif ind["resn"]:
+            privacy_warnings.append(f"{pid}: RESN {', '.join(sorted(ind['resn']))} is an edit lock, not a privacy "
+                                    "restriction; imported without one.")
         persons_by_shard.setdefault(store.person_shard_path(pid), {})[pid] = person_obj
+        person_objs[pid] = person_obj
 
         for ev in ind["events"]:
             has_date = bool(ev.get("date") and (ev["date"].get("year") or ev["date"].get("orig_text")))
             has_place = bool(ev.get("place"))
             has_detail = bool(ev.get("detail"))
+            # Checked before the empty-event test: a source may mask a restricted event's values entirely.
+            if _restricts(ev.get("resn") or set()):
+                privacy_warnings.append(f"{pid}: restricted {ev['tag']} event left out; event-level restrictions "
+                                        "are not supported.")
+                restricted_kinds.setdefault(pid, set()).add(ev["kind"])
+                continue
             if not (has_date or has_place or has_detail):
                 continue
             ev_seq += 1
@@ -529,6 +574,12 @@ def import_gedcom_to_workspace(
                     }
 
         for ev in fam.get("events") or []:
+            if _restricts(fam["resn"] | (ev.get("resn") or set())):
+                privacy_warnings.append(f"{fid}: restricted {ev['tag']} event left out; family-level restrictions "
+                                        "are not supported.")
+                for spouse in (x for x in (husb, wife) if x):
+                    restricted_kinds.setdefault(spouse, set()).add(ev["kind"])
+                continue
             has_date = bool(ev.get("date") and (ev["date"].get("year") or ev["date"].get("orig_text")))
             has_place = bool(ev.get("place"))
             if not (has_date or has_place):
@@ -559,6 +610,9 @@ def import_gedcom_to_workspace(
                 "status": "accepted",
             }
             events_by_shard.setdefault(store.event_shard_path(ev_obj), {})[ev_id] = ev_obj
+
+    for pid, kinds in restricted_kinds.items():
+        person_objs[pid]["restricted_events"] = sorted(kinds)
 
     with workspace_lock(workspace_root):
         if replace_existing:
@@ -627,7 +681,9 @@ def import_gedcom_to_workspace(
             "direct_ancestors": int(stats["direct_ancestors"] or 0),
             "living": int(stats["living"] or 0),
             "inferred_windows": int(stats["inferred_windows"] or 0),
+            "restricted": restricted_count,
         },
+        "privacy_warnings": privacy_warnings,
         "reasoner": {
             "hard": reasoner["hard_count"],
             "soft": reasoner["soft_count"],

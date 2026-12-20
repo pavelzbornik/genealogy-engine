@@ -752,6 +752,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_book.add_argument("--scope", choices=("family", "lineage", "surname", "branch"), default="family")
     p_book.add_argument("--target", default=None, help="Lineage slug, surname, or branch id/slug (required unless --scope family)")
     p_book.add_argument("--edition", choices=("general", "personal"), default="general")
+    p_book.add_argument("--rendition", choices=("proof", "shared"), default="proof",
+                        help="proof: private review that labels what was withheld; shared: for other readers, "
+                             "refused when clearance fails")
     p_book.add_argument("--basemap", action="store_true", help="Fetch and cache Esri topographic map backgrounds by geographical extent")
     p_book.add_argument("--editorial", help="Private JSON file with book origins and story settings")
     p_book.add_argument("--theme", default="heirloom", help="Design adapter name (heirloom, nocturne, atlas) or path to custom theme JSON")
@@ -2060,6 +2063,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "export" and args.exp_cmd == "book":
         from .core.export_book import export_book
         from pathlib import Path
+        from .core.publication_privacy import SharedEditionBlocked
         if args.scope != "family" and not args.target:
             parser.error(f"--target is required for --scope {args.scope}")
         if not args.no_sync:
@@ -2077,10 +2081,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 duplex=args.duplex,
                 html_out=args.html_out,
                 edition=args.edition,
+                rendition=args.rendition,
                 basemap=args.basemap,
                 editorial=json.loads(Path(args.editorial).read_text(encoding="utf-8")) if args.editorial else None,
                 cover=args.cover,
             )
+        except SharedEditionBlocked as exc:
+            print(json.dumps({"rendition": "shared", "clearance": "blocked", "problems": exc.problems},
+                             ensure_ascii=False, indent=2))
+            return 2
         finally:
             con.close()
         print(json.dumps(res, ensure_ascii=False, indent=2))

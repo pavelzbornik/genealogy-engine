@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from .publication_privacy import PRIVACY_API_VERSION, SharedEditionBlocked, clearance_problems
 from .book_coverage import coverage_text
 from .book_reader import reader_pages
 from .book_register import REGISTER_CSS, generation_label, render_register
@@ -493,6 +494,10 @@ def _render_bio_entry(entry: BioEntry, t: Dict[str, str], is_vyvod: bool = False
     liv_note = (
         f'<div class="living-omit">{_esc(t["living_descendants"].format(n=entry.living_children_count))}</div>'
         if entry.living_children_count > 0
+        else ""
+    ) + (
+        f'<div class="living-omit">{_esc(t["restricted_descendants"].format(n=entry.restricted_children_count))}</div>'
+        if entry.restricted_children_count > 0
         else ""
     )
     return (
@@ -1031,7 +1036,9 @@ def build_book_html(
         + (f'<div class="toc-part">{_esc(t["act_opening"])}</div><ul class="toc-list">{"".join(toc_open)}</ul>' if toc_open else "")
         + (f'<div class="toc-part">{_esc(t["act_chronicle"])}</div><ul class="toc-list">{"".join(toc_chaps)}</ul>' if toc_chaps else "")
         + (f'<div class="toc-part">{_esc(t["act_archive"])}</div><ul class="toc-list">{"".join(toc_arch)}</ul>' if toc_arch else "")
-        + f'<div class="privacy-box">{_esc(t["privacy_note"])}</div>'
+        + f'<div class="privacy-box">{_esc(t["privacy_note"])}'
+        + (f' {_esc(t["restricted_note"])}' if model.restricted_count and model.rendition == "proof" else "")
+        + '</div>'
         f"</section>"
     )
 
@@ -1392,9 +1399,14 @@ def export_book(
     editorial: Optional[Dict[str, Any]] = None,
     basemap: bool = False,
     cover: str = "include",
+    rendition: str = "proof",
 ) -> Dict[str, Any]:
-    """Build the BookModel, write HTML, and render PDF when out_path ends with .pdf."""
-    model = build_book_model(con, workspace_root, scope=scope, target=target, edition=edition, editorial=editorial)
+    """Build the BookModel, write HTML, and render PDF when out_path ends with .pdf.
+
+    `rendition="shared"` builds the file for other readers and writes nothing when clearance fails.
+    """
+    model = build_book_model(con, workspace_root, scope=scope, target=target, edition=edition, editorial=editorial,
+                             rendition=rendition)
     out_abs = os.path.abspath(out_path)
     os.makedirs(os.path.dirname(out_abs) or ".", exist_ok=True)
     wants_pdf = out_abs.lower().endswith(".pdf")
@@ -1411,6 +1423,14 @@ def export_book(
 
     html_doc = build_book_html(model, theme_name=theme, profile=profile, duplex=duplex, thumb_dir=thumb_dir,
                                basemap=basemap, measure_register=wants_pdf, cover=cover)
+    if model.rendition == "shared":
+        t = strings_for(model.locale)
+        labels = [t["restricted_person"], t["living_person"], t["restricted_note"],
+                  t["restricted_descendants"].split("{")[0].strip(), t["living_descendants"].split("{")[0].strip(),
+                  f'>{_esc(t["living_privacy"])}<']
+        problems = clearance_problems(html_doc, model.withheld_people, model.published_names, labels)
+        if problems:
+            raise SharedEditionBlocked(problems)
     os.makedirs(os.path.dirname(html_abs) or ".", exist_ok=True)
     with open(html_abs, "w", encoding="utf-8", newline="\n") as f:
         f.write(html_doc)
@@ -1435,4 +1455,14 @@ def export_book(
         "html_path": html_abs,
         "pdf_path": pdf_abs,
         "privacy_warnings": model.privacy_warnings,
+        "restricted": model.restricted_count,
+        "privacy": {
+            "version": PRIVACY_API_VERSION,
+            "rendition": model.rendition,
+            "restricted": model.restricted_count,
+            "left_out_ancestors": model.left_out_ancestors,
+            "restricted_events": model.restricted_event_count,
+            "clearance": "passed" if model.rendition == "shared" else "not_checked",
+            "needs_owner_review": ["stories", "images"],
+        },
     }
