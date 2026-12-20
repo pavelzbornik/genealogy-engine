@@ -507,10 +507,10 @@ def test_winged_charts_state_the_generations_drawn(tiny, kind, variant, generati
                 assert generations_label(n, "fr") not in html, (layout, audience, n)
 
 
-@pytest.mark.parametrize("kind", ["family-bowtie"])
+@pytest.mark.parametrize("kind", ["bowtie", "family-bowtie", "pedigree"])
 def test_winged_charts_of_a_person_without_parents_report_no_ancestor_generation(tiny, kind):
-    """Marie has no recorded parents: whatever depth is asked for, the family bowtie's report gives no ancestor
-    generation. (The bowtie of a person without parents is refused, as before.)"""
+    """Marie has no recorded parents: whatever depth is asked for, the chart draws her and its report gives no
+    ancestor generation. The bowtie used to be refused, since nothing measured her box."""
     root, con, ids = tiny
     for generations in (None, 4):
         for audience in ("private", "shared"):
@@ -559,3 +559,25 @@ def test_small_winged_charts_grow_on_the_poster(tiny, kind):
     if kind == "pedigree":
         assert any("small part of the poster" in w for w in report["warnings"]), report["warnings"]
 
+
+def test_family_bowtie_reselects_descendants_at_the_depth_it_draws(tmp_path):
+    """The second child of the couple is also the partner of the first child's child. When the page keeps one
+    descendant generation, no repeat may point to the grandchild, who is no longer drawn."""
+    import re
+
+    from engine.core.descendants import build_descendants
+    from test_descendant_chart import _wide
+
+    root, con = _wide(tmp_path, width=4, depth=3)
+    number = {n.card.number: n.card.person_id for n in build_descendants(con, "W1", "W2").root.walk()
+              if n.card.person_id}
+    con.execute("INSERT INTO relationships (id, kind, from_person_id, to_person_id, role, status, source_file) "
+                "VALUES ('rel_test_partner', 'couple', ?, ?, 'marriage', 'accepted', 'test')",
+                (number["1.2"], number["1.1.1"]))
+    for layout in ("page", "poster"):
+        sheet = layout_family_bowtie(con, "W1", "W2", layout, descendants=3, locale="en")
+        texts = [t.text for p in sheet.pages for t in p.texts]
+        refs = {m for t in texts for m in re.findall(r"= ?(\d+(?:\.\d+)+)", t)}
+        shown = {w for t in texts if not t.lstrip().startswith("=") for w in t.split()}
+        assert refs <= shown, (layout, sheet.descendant_generations, refs - shown)
+    con.close()

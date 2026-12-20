@@ -214,6 +214,16 @@ def _natural(plate: Plate, chart: AncestorChart, cards: Sequence[Card], name_pt:
     return max(longest, extra), max(word, extra)
 
 
+def _focus_width(plate: Plate, chart: AncestorChart, name_pt: float, det_pt: float) -> Tuple[float, float]:
+    """(natural, narrowest) width for the focus card alone, whose name prints bold at 1.22 times the name size."""
+    focus, size = chart.focus, round(name_pt * 1.22, 2)
+    style = "italic" if focus.kind == "withheld" else "bold"
+    longest = plate.measure(focus.name, "serif", size, style) if focus.name else 0.0
+    word = max((plate.measure(w, "serif", size, style) for w in _WORDS.findall(focus.name or "")), default=0.0)
+    extra = max((plate.measure(t, "sans", det_pt) for t in (focus.years, focus.place) if t), default=0.0)
+    return max(longest, extra), max(word, extra)
+
+
 def _finish(fmt: PlateFormat, plate_pages, generations: int, chart_like: Any, fonts, warnings) -> Sheet:
     min_pt = min(t.size_pt for p in plate_pages for t in p.texts)
     return Sheet(fmt.name, plate_pages, (int(fmt.width), int(fmt.height)), fmt.bleed, generations, min_pt,
@@ -460,7 +470,10 @@ def layout_bowtie(chart: AncestorChart, layout: str = "poster", variant: str = "
 
         def widths(name_pt: float) -> Tuple[float, float]:
             cards = [c for c in shown.ancestors if c.gen >= 2]
-            return _natural(probe, shown, cards or shown.ancestors, name_pt, detail_pt(fmt, name_pt))
+            if cards or shown.ancestors:
+                return _natural(probe, shown, cards or shown.ancestors, name_pt, detail_pt(fmt, name_pt))
+            # A person without recorded parents: the focus box alone sets the width, at the focus's larger size.
+            return _focus_width(probe, shown, name_pt, detail_pt(fmt, name_pt))
 
         built: Dict[str, Any] = {}
 
@@ -684,13 +697,17 @@ def layout_family_bowtie(con, person: str, partner: Optional[str] = None, layout
         title, subtitle = chart.title, s["subtitle_family_noname"]
     surnames = footer_surnames(chart, partner_card.surname if partner_card is not None and partner_card.person_id
                                else "")
-    union_kids = dchart.root.unions[0].children if dchart.root.unions else []
     want_d = min(descendants, dchart.generations) if dchart.generations else 0
     want_a = _drawable(chart)
     for a in range(want_a, 0, -1) if generations is None else [want_a]:
         shown = chart.limited(a)
         for d in range(want_d, -1, -1):
-            kids_d = union_kids
+            # Below the depth selected, select again at the depth drawn, as the extended couple does, so repeat
+            # cards point to full cards on the sheet.
+            dsel = dchart if not 1 <= d < want_d else build_descendants(
+                con, person, partner, generations=d, locale=chart.locale, audience=audience, keep_order=True)
+            ctx.chart = dsel
+            kids_d = dsel.root.unions[0].children if dsel.root.unions else []
             ctx.marks, ctx.numbered = {}, set()
             from .descendant_layout import _beyond, _cut_nodes, desc_strings
             cuts = [n for k in kids_d for n in _cut_nodes([k], d - 1)] if d else []
