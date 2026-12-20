@@ -935,3 +935,49 @@ def test_without_the_rendition_parameter_no_shared_book_is_attempted(tmp_path, f
     report = build_proof(_unrestricted_gedcom(tmp_path), out, {"focus": {"family": "@F1@"}})
     assert not (out / "proof" / "shared").exists()
     assert report["privacy"]["items"]["book"] == {"shared_clear": False, "reason": "renderer_unverified"}
+
+
+def test_an_importer_that_takes_media_gets_the_package_and_permitted_pictures(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    import engine.core.import_gedcom as ig
+    original = ig.import_gedcom_to_workspace
+    seen = {}
+
+    def import_with_media(gedcom_path, workspace_root, *, root_person=None, approved_media=None, extra_media=None,
+                          **kwargs):
+        seen.update(path=Path(gedcom_path), approved=approved_media, extra=extra_media)
+        ged = Path(gedcom_path)
+        tree = ged if ged.is_file() else next(ged.glob("*.ged"))
+        return original(str(tree), workspace_root, root_person=root_person, **kwargs)
+    monkeypatch.setattr(ig, "import_gedcom_to_workspace", import_with_media)
+    report = build_proof(_with_reader(monkeypatch, tmp_path), tmp_path / "p", {"generations": 1})
+    assert report["verdict"] == "accepted", report["refusals"]
+    assert seen["path"].is_dir() and (seen["path"] / "media" / "tom-1950.jpg").is_file()
+    assert [m["path"] for m in seen["approved"]] == ["media/tom-1950.jpg"]
+    assert seen["approved"][0]["rights"] == "permitted" and seen["approved"][0]["caption"] == "Tom Ashwell, 1950"
+    assert seen["extra"] == []          # brockmere.jpg is review_required, so it is not passed
+    ged_text = next(seen["path"].glob("*.ged")).read_text(encoding="utf-8")
+    assert "@I5@" not in ged_text       # the generation limit was applied to the package's own tree
+    assert len(list(seen["path"].glob("*.ged"))) == 1
+
+
+def test_a_permitted_manifest_only_picture_goes_in_as_extra_media(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    package = _with_reader(monkeypatch, tmp_path)
+    folder = tmp_path / "unpacked"
+    manifest = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
+    manifest["media"][0]["rights"] = "permitted"
+    manifest["media"][0]["person"] = "@I2@"
+    (folder / "publication.json").write_text(json.dumps(manifest), encoding="utf-8")
+    import engine.core.import_gedcom as ig
+    original = ig.import_gedcom_to_workspace
+    seen = {}
+
+    def import_with_media(gedcom_path, workspace_root, *, root_person=None, approved_media=None, extra_media=None,
+                          **kwargs):
+        seen.update(extra=extra_media)
+        return original(str(next(Path(gedcom_path).glob("*.ged"))), workspace_root, root_person=root_person, **kwargs)
+    monkeypatch.setattr(ig, "import_gedcom_to_workspace", import_with_media)
+    build_proof(package, tmp_path / "p")
+    assert seen["extra"] == [{"path": "media/brockmere.jpg", "caption": "Brockmere, an imagined view",
+                              "kind": "illustration", "rights": "permitted", "person": "@I2@"}]

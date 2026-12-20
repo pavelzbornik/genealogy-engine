@@ -407,6 +407,24 @@ def _shared_clearance(renderer_report: Dict[str, Any]) -> Dict[str, Any]:
     return {"shared_clear": False, "reason": "renderer_unverified"}
 
 
+def _media_arguments(manifest: Dict[str, Any], summary: Dict[str, Any]) -> Dict[str, Any]:
+    """approved_media for permitted pictures the GEDCOM links, extra_media for permitted manifest-only pictures.
+    Anything not permitted stays out; the owner's confirmation is a separate blocking decision."""
+    linked = {link["path"] for link in ((summary.get("fidelity") or {}).get("inventory") or {}).get("media_links", [])
+              if link.get("outcome") == "present" and link.get("path")}
+    approved, extra = [], []
+    for item in manifest.get("permitted") or []:
+        entry = {"path": item["file"], "caption": item.get("caption", ""), "kind": item.get("kind", "photo"),
+                 "rights": "permitted"}
+        if item["file"] in linked:
+            approved.append(entry)
+        else:
+            if item.get("person"):
+                entry["person"] = item["person"]
+            extra.append(entry)
+    return {"approved_media": approved, "extra_media": extra}
+
+
 def _shared_book(export_book: Any, con: Any, ws: Path, proof: Path, work: Path, edition: str) -> Dict[str, Any]:
     """Render the book a second time for other readers, when the exporter offers a shared rendition (privacy API
     version 1). Its PDFs go to proof/shared/ and its HTML and thumbnails to work/shared/, so a package can never pick
@@ -511,13 +529,24 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
                 return _write_report(out, report)
         text = tree["gedcom"].read_text(encoding="utf-8-sig", errors="replace")
         if selection["keep"] is not None:
-            filtered = work / "input" / "selected.ged"
-            filtered.parent.mkdir(parents=True, exist_ok=True)
-            filtered.write_text(filter_gedcom(text, selection["keep"]), encoding="utf-8")
-            tree["gedcom"] = filtered
+            if tree["root"] is not None:
+                # The package is our own extracted copy: filter its tree in place so photo paths still resolve.
+                tree["gedcom"].write_text(filter_gedcom(text, selection["keep"]), encoding="utf-8")
+            else:
+                filtered = work / "input" / "selected.ged"
+                filtered.parent.mkdir(parents=True, exist_ok=True)
+                filtered.write_text(filter_gedcom(text, selection["keep"]), encoding="utf-8")
+                tree["gedcom"] = filtered
         init_workspace(str(ws), project_id="publication", name=title or "Family book", locale=language,
                        build_db=False, merge_drivers=False)
-        imported = import_gedcom_to_workspace(str(tree["gedcom"]), str(ws), root_person=selection["anchor"])
+        import inspect
+        media_args: Dict[str, Any] = {}
+        source = tree["gedcom"]
+        if tree["root"] is not None and "approved_media" in inspect.signature(import_gedcom_to_workspace).parameters:
+            # The importer reads the whole package and copies in only the pictures passed here.
+            source = tree["root"]
+            media_args = _media_arguments(manifest, summary)
+        imported = import_gedcom_to_workspace(str(source), str(ws), root_person=selection["anchor"], **media_args)
         restrictions_supported = "restricted" in imported.get("counts", {})
         has_resn = bool(re.search(r"^1 RESN\b", text, re.M))
     else:
