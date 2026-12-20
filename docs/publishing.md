@@ -133,4 +133,11 @@ A host that accepts selections publishes `/.well-known/genealogy-upload.json` (f
 
 Draft statuses are `awaiting_confirmation`, `awaiting_upload`, `processing`, `ready`, `expired`, `cancelled` and `failed`; the connector reports anything else as `unknown`. A status never carries the reason; the host's review page does.
 
+A few response rules the connector relies on:
+
+- Any 2xx answer to the `PUT` means the upload arrived. Its body is not read, so object storage may answer XML or nothing.
+- If the answer to a slot request is lost, the connector reads the draft status and asks for a new slot while the draft still awaits upload, at most three slots in all. It never uses a slot whose URL it did not receive, so a host may expire unused slots.
+- A 401 on any draft call makes the connector forget its session and sign in again through the browser once before it gives up.
+- Contract URLs answer directly; the connector refuses redirects.
+
 Only HTTPS hosts are accepted, apart from hosts on your own computer, which tests use.

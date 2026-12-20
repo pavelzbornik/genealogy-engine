@@ -346,3 +346,14 @@ def test_a_disconnect_during_an_unanswered_sign_in_ends_promptly(host, tmp_path)
     reply = json.loads(out.getvalue().splitlines()[0])
     assert reply["result"]["structuredContent"]["reason"] == "sign_in_cancelled"
     assert not work.exists()                                             # removed after the worker finished
+
+
+def test_after_the_host_drops_the_session_the_next_send_signs_in_again(host, tmp_path):
+    person = Person(upload=pf.build(tmp_path, "publication_zip").read_bytes())
+    connector, _ = _connector(host, tmp_path, person)
+    connector.client().sign_in(open_url=person, timeout=10)
+    host.tokens.clear()                                   # revoked before its recorded expiry
+    handle = connector.choose_input()["input_handle"]
+    first = connector.select_and_send(host.create_draft(), handle)
+    assert first["result"] == "sent", first                # signed in again through the browser, then sent
+    assert sum(1 for r in host.requests if r["path"].startswith("/authorize")) == 2

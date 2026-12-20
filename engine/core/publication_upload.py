@@ -81,7 +81,9 @@ def check_url(url: str) -> str:
     raise UploadError("insecure_url")
 
 
-def _open(request: urllib.request.Request, timeout: float = 30) -> Dict[str, Any]:
+def _open(request: urllib.request.Request, timeout: float = 30, json_body: bool = True) -> Dict[str, Any]:
+    """Send a request without following redirects. Contract calls answer JSON; an upload's body is not read
+    as JSON (object storage answers XML or nothing), so any 2xx is success."""
     try:
         with _OPENER.open(request, timeout=timeout) as response:
             body = response.read()
@@ -94,6 +96,8 @@ def _open(request: urllib.request.Request, timeout: float = 30) -> Dict[str, Any
         if exc.code == 401:
             raise UploadError("sign_in_required") from None
         raise UploadError(f"http_{int(exc.code)}", known_status(detail.get("status"))) from None
+    if not json_body:
+        return {}
     return json.loads(body or b"{}")
 
 
@@ -135,6 +139,13 @@ class HostClient:
 
     def signed_in(self) -> bool:
         return bool(self._token())
+
+    def forget(self) -> None:
+        """Drop the stored session, so the next call signs in again (the host rejected it)."""
+        try:
+            self._token_file.unlink()
+        except OSError:
+            pass
 
     def sign_in(self, open_url: Callable[[str], Any] = webbrowser.open, timeout: float = 300,
                 cancelled: Any = None) -> None:
@@ -205,7 +216,12 @@ class HostClient:
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
         if data is not None:
             headers["Content-Type"] = "application/json"
-        return _open(urllib.request.Request(url, data=data, method=method, headers=headers))
+        try:
+            return _open(urllib.request.Request(url, data=data, method=method, headers=headers))
+        except UploadError as exc:
+            if exc.code == "sign_in_required":
+                self.forget()
+            raise
 
     def status(self, draft_id: str) -> str:
         return known_status(self._call("draft_url", draft_id).get("status"))
@@ -221,7 +237,7 @@ class HostClient:
 
     def put(self, slot_url: str, data: bytes, sha256: str) -> None:
         _open(urllib.request.Request(check_url(slot_url), data=data, method="PUT", headers={
-            "Content-Type": "application/zip", "Content-SHA256": sha256}), timeout=300)
+            "Content-Type": "application/zip", "Content-SHA256": sha256}), timeout=300, json_body=False)
 
 
 def send_selection(client: HostClient, draft_id: str, data: bytes, sha256: str, attempts: int = 3,
@@ -247,6 +263,11 @@ def send_selection(client: HostClient, draft_id: str, data: bytes, sha256: str, 
         except UploadError as exc:
             return {"result": "failed", "reason": exc.code if exc.code == "sign_in_required" else "no_slot",
                     "status": exc.status or _safe_status(client, draft_id)}
+        except LOST:
+            status = _safe_status(client, draft_id)       # a slot may have been issued; it is never used
+            if status == "awaiting_upload":
+                continue
+            return {"result": "failed", "reason": "no_slot", "status": status}
         try:
             client.put(slot, data, sha256)
             return {"result": "sent", "status": _safe_status(client, draft_id)}

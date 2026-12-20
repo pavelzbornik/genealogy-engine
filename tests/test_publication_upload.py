@@ -162,3 +162,42 @@ def test_a_failed_draft_is_reported_as_failed_and_not_retried(host, tmp_path):
     host.drafts[draft]["status"] = "failed"
     result = up.send_selection(client, draft, DATA, SHA)
     assert result["result"] == "failed" and result["status"] == "failed" and not host.slots
+
+
+# PR #197 review threads ------------------------------------------------------------------------------------------
+
+def test_a_rejected_session_is_forgotten_so_the_next_call_signs_in_again(host, tmp_path):
+    client = _client(host, tmp_path)
+    draft = host.create_draft()
+    host.tokens.clear()                                   # the host revoked the session early
+    with pytest.raises(up.UploadError) as err:
+        client.status(draft)
+    assert err.value.code == "sign_in_required"
+    assert not client.signed_in()
+    assert not up.HostClient(host.url(), store_dir=tmp_path / "tokens").signed_in()
+
+
+def test_a_successful_upload_without_a_json_body_counts_as_sent(host, tmp_path):
+    client = _client(host, tmp_path)
+    draft = host.create_draft()
+    host.put_body = b"<?xml version='1.0'?><PostResponse/>"
+    assert up.send_selection(client, draft, DATA, SHA) == {"result": "sent", "status": "processing"}
+    assert len([r for r in host.requests if r["method"] == "PUT"]) == 1
+
+
+def test_a_lost_slot_response_gets_one_fresh_slot_while_the_draft_awaits_upload(host, tmp_path):
+    client = _client(host, tmp_path)
+    draft = host.create_draft()
+    host.drop_slot_responses = 1
+    assert up.send_selection(client, draft, DATA, SHA) == {"result": "sent", "status": "processing"}
+    assert len(host.slots) == 2 and sum(s["used"] for s in host.slots.values()) == 1
+    assert len([r for r in host.requests if r["method"] == "PUT"]) == 1 and len(host.drafts) == 1
+
+
+def test_lost_slot_responses_stop_after_the_attempt_limit(host, tmp_path):
+    client = _client(host, tmp_path)
+    draft = host.create_draft()
+    host.drop_slot_responses = 5
+    result = up.send_selection(client, draft, DATA, SHA)
+    assert result == {"result": "failed", "reason": "upload_retries_exhausted", "status": "awaiting_upload"}
+    assert len(host.slots) == 3 and not host.received

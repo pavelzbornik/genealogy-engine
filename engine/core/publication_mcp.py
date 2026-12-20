@@ -201,7 +201,13 @@ class Connector:
             client = self.client()
             if not client.signed_in():
                 client.sign_in(open_url=self.open_url, cancelled=stop)
-            status = client.status(draft_id)
+            try:
+                status = client.status(draft_id)
+            except UploadError as exc:
+                if exc.code != "sign_in_required":   # the host dropped the session early: sign in once more
+                    raise
+                client.sign_in(open_url=self.open_url, cancelled=stop)
+                status = client.status(draft_id)
         except UploadError as exc:
             self._note("select_and_send", result="failed", reason=exc.code)
             return {"result": "failed", "reason": exc.code, "status": "unknown"}

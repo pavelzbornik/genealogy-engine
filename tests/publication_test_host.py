@@ -28,6 +28,8 @@ class LocalHost:
         self.lose_puts = 0                   # drop this many uploads before storing anything
         self.redirect_drafts_to = None       # answer draft status with a redirect to this URL
         self.status_override = None          # report this status text instead of the real one
+        self.drop_slot_responses = 0         # issue this many slots but lose the responses
+        self.put_body = None                 # answer a successful upload with these bytes (not JSON)
         host = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -129,6 +131,10 @@ class LocalHost:
                             return self._json(409, {"error": "not_awaiting_upload", "status": draft["status"]})
                         slot = secrets.token_urlsafe(12)
                         host.slots[slot] = {"draft": parts[2], "used": False}
+                        if host.drop_slot_responses:
+                            host.drop_slot_responses -= 1
+                            self.close_connection = True
+                            return                            # slot issued, response lost
                         return self._json(200, {"url": host.url(f"/upload/{slot}"), "expires_in": 600})
                 self._json(404, {"error": "not_found"})
 
@@ -155,6 +161,12 @@ class LocalHost:
                     host.drop_put_responses -= 1
                     self.close_connection = True
                     return                                    # bytes stored, response lost
+                if host.put_body is not None:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/xml")
+                    self.send_header("Content-Length", str(len(host.put_body)))
+                    self.end_headers()
+                    return self.wfile.write(host.put_body)
                 self._json(200, {"status": draft["status"]})
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
