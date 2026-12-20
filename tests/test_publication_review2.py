@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -425,6 +426,7 @@ def test_reader_stories_with_the_same_file_name_each_keep_their_own_file(tmp_pat
     chapters, files = _reader_stories(tmp_path, model, ["I1"])
     slugs = [c["story"] for c in chapters]
     assert len(set(slugs)) == 3 and len(files) == 3
+    assert all(re.fullmatch(r"[a-z0-9-]+", s) for s in slugs), slugs     # a reading site routes on URL slugs
     texts = [(tmp_path / "stories" / f"{s}.md").read_text(encoding="utf-8") for s in slugs]
     assert "Tom ran the mill." in texts[0] and "Ada kept the farm." in texts[1] and "A third story." in texts[2]
 
