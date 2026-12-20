@@ -541,13 +541,13 @@ def test_s4_shared_surname_coverage_leaves_out_restricted_and_left_out_people():
     from engine.core.book_model import coverage_cohort
 
     people = [
-        {"id": "I1", "restricted": False, "left_out": False},
-        {"id": "I2", "restricted": True, "left_out": False},
-        {"id": "I4", "restricted": False, "left_out": True},
-        {"id": "I9", "restricted": False, "left_out": False, "is_living": 1},
+        {"id": "I1", "withheld": False},
+        {"id": "I2", "withheld": True, "restricted": True},
+        {"id": "I4", "withheld": True, "left_out": True},
+        {"id": "I9", "withheld": True, "is_living": 1},
     ]
-    # Living people stay in the statistic as before: it estimates survivors, not printed people.
-    assert {p["id"] for p in coverage_cohort(people, shared=True)} == {"I1", "I9"}
+    # A shared count holds only people the book prints, so it reveals no one it withholds.
+    assert {p["id"] for p in coverage_cohort(people, shared=True)} == {"I1"}
     assert len(coverage_cohort(people, shared=False)) == 4
 
 
