@@ -220,7 +220,8 @@ def _focus_width(plate: Plate, chart: AncestorChart, name_pt: float, det_pt: flo
     style = "italic" if focus.kind == "withheld" else "bold"
     longest = plate.measure(focus.name, "serif", size, style) if focus.name else 0.0
     word = max((plate.measure(w, "serif", size, style) for w in _WORDS.findall(focus.name or "")), default=0.0)
-    extra = max((plate.measure(t, "sans", det_pt) for t in (focus.years, focus.place) if t), default=0.0)
+    # The place is optional on the focus card (printed on the poster only when it fits), so it sets no width.
+    extra = plate.measure(focus.years, "sans", det_pt) if focus.years else 0.0
     return max(longest, extra), max(word, extra)
 
 

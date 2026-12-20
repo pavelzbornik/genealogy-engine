@@ -581,3 +581,20 @@ def test_family_bowtie_reselects_descendants_at_the_depth_it_draws(tmp_path):
         shown = {w for t in texts if not t.lstrip().startswith("=") for w in t.split()}
         assert refs <= shown, (layout, sheet.descendant_generations, refs - shown)
     con.close()
+
+
+def test_a_long_birthplace_does_not_stop_a_parentless_bowtie(tiny):
+    """Review M2: the place is optional on the focus card, so it must not set the card's minimum width."""
+    root, con, ids = tiny
+    old = con.execute("SELECT birth_place_id FROM person_computed WHERE person_id = ?", (ids["Marie"],)).fetchone()[0]
+    con.execute("INSERT INTO places (id, name, source_file) VALUES ('place_test_long', ?, 'test')",
+                (" ".join(["Saint-Barthélemy-de-Séchilienne-sur-Romanche-et-Vallée-de-la-Haute-Durance"] * 6),))
+    con.execute("UPDATE person_computed SET birth_place_id = 'place_test_long' WHERE person_id = ?", (ids["Marie"],))
+    try:
+        for layout in ("page", "poster"):
+            report = render_chart(con, root, str(root / f"place-{layout}.html"), kind="bowtie", person=ids["Marie"],
+                                  layout=layout, audience="shared")
+            assert report["unsupported"] is None and report["generations"] == 0
+    finally:
+        con.execute("UPDATE person_computed SET birth_place_id = ? WHERE person_id = ?", (old, ids["Marie"]))
+        con.execute("DELETE FROM places WHERE id = 'place_test_long'")
