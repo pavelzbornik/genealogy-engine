@@ -330,10 +330,10 @@ def test_a_gedcom_proof_has_interior_cover_facts_and_a_report(tmp_path, fake_ren
     assert report["settings"]["partners"] == ["I1", "I2"]
 
 
-def test_the_book_is_never_shared_clear_and_the_poster_waits_for_the_chart(tmp_path, fake_renderer, monkeypatch):
+def test_the_poster_waits_for_the_chart(tmp_path, fake_renderer, monkeypatch):
     monkeypatch.setattr(publication, "_couple_chart", lambda: None)
     report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
-    assert report["privacy"]["items"]["book"] == {"shared_clear": False, "reason": "renderer_unverified"}
+    assert "poster" not in report["privacy"]["items"]
     poster = next(layout for layout in report["layouts"] if layout["id"] == "poster")
     assert poster == {"id": "poster", "product": "poster", "available": False, "reason": "chart_unavailable"}
 
@@ -930,7 +930,18 @@ def test_a_shared_book_without_a_passed_clearance_fails_closed(tmp_path, fake_re
 
 
 def test_without_the_rendition_parameter_no_shared_book_is_attempted(tmp_path, fake_renderer, monkeypatch):
+    """An exporter from before the shared book API: the book stays private."""
     monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    import engine.core.export_book as eb
+    original = eb.export_book
+
+    def old_export_book(con, root, out_path, scope="family", target=None, theme=None, profile="print", duplex=False,
+                        html_out=None, thumb_dir=None, edition="general", editorial=None, basemap=False,
+                        cover="include", photos=None):
+        return original(con, root, out_path, scope=scope, target=target, theme=theme, profile=profile, duplex=duplex,
+                        html_out=html_out, thumb_dir=thumb_dir, edition=edition, editorial=editorial,
+                        basemap=basemap, cover=cover, photos=photos)
+    monkeypatch.setattr(eb, "export_book", old_export_book)
     out = tmp_path / "p"
     report = build_proof(_unrestricted_gedcom(tmp_path), out, {"focus": {"family": "@F1@"}})
     assert not (out / "proof" / "shared").exists()
