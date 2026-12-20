@@ -11,15 +11,14 @@ boundary and drawn on a later sheet of the same PDF, with the same d'Aboville nu
 from __future__ import annotations
 
 import re
-from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .chart_plate import (PLATE_FORMATS, WIDTH_FACTORS, Fit, Plate, PlateFormat, Row, branch_color, branch_side,
                           detail_pt, em)
 from .chart_text import line_height_mm
 from .couple_chart import Card, ChartDoesNotFit, CoupleChart, chart_strings
-from .couple_layout import EPS, Box, Page, Sheet, _fonts
+from .couple_layout import EPS, Box, Line, Page, Sheet, _fonts
 from .descendants import DCard, DescendantChart, DNode
 
 _WORDS = re.compile(r"\S+?-(?=\S)|\S+")   # the units chart_text.wrap breaks between
@@ -42,6 +41,7 @@ DESC_STRINGS: Dict[str, Dict[str, str]] = {
         "cut": "Linie se značkou +N pokračují za okraj listu: {refs}.",
         "branch": "Větev \u2013 {name}",
         "family": "Rodina {surname}",
+        "family_2": "Rodiny {a} a {b}",
     },
     "fr": {
         "gens_1": "{n} génération", "gens_2": "{n} générations", "gens_5": "{n} générations",
@@ -60,7 +60,9 @@ DESC_STRINGS: Dict[str, Dict[str, str]] = {
         "see_tree": "Un tableau de descendance montre la suite\u00a0: {refs}.",
         "cut": "Les lignes marquées +N continuent au-delà de la feuille\u00a0: {refs}.",
         "branch": "Branche de {name}",
+        "branch_elided": "Branche d\u2019{name}",
         "family": "Famille {surname}",
+        "family_2": "Familles {a} et {b}",
     },
     "en": {
         "gens_1": "{n} generation", "gens_2": "{n} generations", "gens_5": "{n} generations",
@@ -80,12 +82,46 @@ DESC_STRINGS: Dict[str, Dict[str, str]] = {
         "cut": "Lines marked +N continue beyond this sheet: {refs}.",
         "branch": "Branch of {name}",
         "family": "The {surname} family",
+        "family_2": "The {a} and {b} families",
     },
 }
 
 
 def desc_strings(locale: str) -> Dict[str, str]:
     return DESC_STRINGS.get((locale or "en").lower().split("-")[0], DESC_STRINGS["en"])
+
+
+_ELIDE = set("AEIOUYHÀÂÄÆÉÈÊËÎÏÔÖŒÙÛÜŸ")
+
+
+def branch_text(given: str, locale: str) -> str:
+    """The branch label for a child of the root couple. French elides "de" before a vowel or a mute h (given names
+    with an h are read as mute), as in "Branche d’Hélène"."""
+    s = desc_strings(locale)
+    if "branch_elided" in s and given[:1].upper() in _ELIDE:
+        return s["branch_elided"].format(name=given)
+    return s["branch"].format(name=given)
+
+
+def family_text(surnames: Sequence[str], locale: str) -> Optional[str]:
+    """A branch's closing family label from the surnames of its children, in order: one family or two, else None
+    (a label naming only some families would mislead). Czech feminine forms count with a masculine form present."""
+    s = desc_strings(locale)
+    names: List[str] = []
+    present = set(surnames)
+    for name in surnames:
+        if locale.startswith("cs"):
+            if name.endswith("ová") and name[:-3] in present:
+                name = name[:-3]
+            elif name.endswith("á") and name[:-1] + "ý" in present:
+                name = name[:-1] + "ý"
+        if name and name not in names:
+            names.append(name)
+    if len(names) == 1:
+        return s["family"].format(surname=names[0])
+    if len(names) == 2:
+        return s["family_2"].format(a=names[0], b=names[1])
+    return None
 
 
 def generations_label(n: int, locale: str) -> str:
@@ -356,11 +392,14 @@ class _Composer:
         self.self_box[id(node)] = boxes[me]
         starts: Dict[int, Tuple[float, float]] = {}
         size = max(self.fmt.min_pt, round(p.name_pt * 1.1, 2))
+        lanes = [j for j, (_, ui) in enumerate(arr) if ui is not None and abs(j - me) > 1]
         for j, (card, ui) in enumerate(arr):
-            if ui is None:
+            if ui is None or j in lanes:
                 continue
-            a, b = (j - 1, j) if j > me or abs(j - me) > 1 else (j, j + 1)
+            a, b = (j - 1, j) if j > me else (j, j + 1)
             starts[ui] = plate.union_mark(boxes[a].right, boxes[b].x, mid, size)
+        if lanes:
+            self.union_lanes(boxes, me, lanes, arr, starts, size)
         blocks = []
         for ui, (u, kids) in enumerate(zip(node.unions, self.shown(node, g))):
             if not kids:
@@ -393,12 +432,34 @@ class _Composer:
                 for c, (tx, ty) in zip(kids, targets):
                     self.branch_label(c, tx, ty)
 
+    def union_lanes(self, boxes: List[Box], me: int, lanes: List[int], arr, starts, size: float) -> None:
+        """Third and later partners stand to the right, past the first partner. Each is joined to the person by its
+        own dashed lane above the row, with its own "×": a farther partner takes a higher lane that leaves the
+        person's card nearer its centre, so no two lanes cross. That union's children hang from the partner."""
+        p, plate, f = self.p, self.plate, self.fmt
+        person = boxes[me]
+        top = person.y
+        step = min(em(p.name_pt) * 0.32, self.rg_used * 0.3 / (len(lanes) + 0.5))
+        w = plate.measure("\u00d7", "sans", size)
+        gap = em(size) * 0.25
+        for t, j in enumerate(lanes, start=1):
+            partner = boxes[j]
+            x0 = person.right - (person.w / 2) * t / (len(lanes) + 1)
+            y = top - step * t
+            px = partner.x + partner.w / 2
+            cx = partner.x - p.ug / 2
+            lh = line_height_mm(size)
+            plate.add_text("\u00d7", cx, y - lh / 2, "sans", size, "gold", anchor="middle")
+            plate.lines.append(Line([(x0, top), (x0, y), (cx - w / 2 - gap, y)], "gold", f.line_pt, dashed=True))
+            plate.lines.append(Line([(cx + w / 2 + gap, y), (px, y), (px, top)], "gold", f.line_pt, dashed=True))
+            starts[arr[j][1]] = (px, partner.bottom)
+
     def branch_label(self, node: DNode, drop_x: float, card_top: float) -> None:
         card = node.card
         if card.kind != "descendant":
             return
         name = card.given.split()[0] if card.given else card.name
-        text = self.s["branch"].format(name=name).upper()
+        text = branch_text(name, self.ctx.chart.locale).upper()
         size = self.label_pt()
         tracking = size * 0.035
         w = self.plate.measure(text, "sans", size, "bold", tracking)
@@ -406,13 +467,13 @@ class _Composer:
         node_right = node_left + self.memo[id(node)][0]
         gap = em(size) * 0.8
         y = card_top - line_height_mm(size) - em(self.p.name_pt) * 0.25
-        if drop_x + gap + w <= node_right + EPS:
-            x = drop_x + gap
-        elif drop_x - gap - w >= node_left - EPS:
-            x = drop_x - gap - w
-        else:
+        h = line_height_mm(size)
+        for x in (drop_x + gap, drop_x - gap - w):
+            box = Box(x, y, w, h)
+            if x < node_left - EPS or x + w > node_right + EPS or any(box.overlaps(t.box) for t in self.plate.texts):
+                continue
+            self.plate.add_text(text, x, y, "sans", size, branch_color(card.branch), "bold", tracking=tracking)
             return
-        self.plate.add_text(text, x, y, "sans", size, branch_color(card.branch), "bold", tracking=tracking)
 
     def _node_left(self, node: DNode) -> float:
         w, row, _ = self.memo[id(node)]
@@ -427,11 +488,12 @@ class _Composer:
                 for c in u.children:
                     if c.card.kind != "descendant" or id(c) not in self.self_box:
                         continue
-                    names = Counter(n.card.surname for n in c.walk() if n is not c and n.card.kind == "descendant"
-                                    and n.card.surname and id(n) in self.self_box)
-                    if not names:
+                    # The surnames of the branch root's drawn children name the families of the branch.
+                    names = [k.card.surname for ku in c.unions for k in ku.children
+                             if k.card.kind == "descendant" and k.card.surname and id(k) in self.self_box]
+                    text = family_text(names, self.ctx.chart.locale)
+                    if text is None:
                         continue
-                    text = self.s["family"].format(surname=names.most_common(1)[0][0])
                     size = self.family_pt()
                     w = self.plate.measure(text, "serif", size, "italic")
                     left = self._node_left(c)
@@ -609,10 +671,15 @@ def _notes(ctx: _Ctx, cut_refs: List[str], see_tree: bool) -> List[str]:
 
 
 def layout_descendants(chart: DescendantChart, layout: str = "poster", theme: Optional[str] = None,
-                       auto: bool = True, continue_sheets: bool = False) -> Sheet:
+                       auto: bool = True, continue_sheets: bool = False,
+                       reselect: Optional[Callable[[int], DescendantChart]] = None) -> Sheet:
     """Lay the descendant tree out at final size. Without `continue_sheets` the sheet shows as many generations as
     fit (or exactly the chart's with `auto=False`, else ChartDoesNotFit). With it, subtrees that do not fit are cut
-    at a generation boundary and continue on later sheets."""
+    at a generation boundary and continue on later sheets.
+
+    `reselect(d)` returns the same selection limited to `d` generations. When the sheet keeps fewer generations
+    than the chart has, the layout draws that selection instead, so every repeat card points to a full card on the
+    sheet: a person whose first place is cut off is drawn in full where they do appear."""
     if layout not in PLATE_FORMATS:
         raise ValueError(f"Unknown layout {layout!r}")
     ctx = _Ctx(chart, PLATE_FORMATS[layout], _fonts(theme))
@@ -672,6 +739,16 @@ def layout_descendants(chart: DescendantChart, layout: str = "poster", theme: Op
             f"{want} generations of descendants do not fit the {layout} at {ctx.fmt.min_pt} pt or larger. "
             + (f"It holds {fitting} here: use --generations {fitting}, " if fitting else "")
             + "use --continue to carry the rest on further sheets, or chart one branch from its own couple.")
+    if not continue_sheets and reselect is not None and found[0] < want:
+        for d in range(found[0], 0, -1):
+            ctx.chart = reselect(d)
+            got = fit([ctx.chart.root], True, [d], False, header(1, 1))
+            if got is not None:
+                found = got
+                break
+        else:
+            raise ChartDoesNotFit(f"The descendants do not fit the {layout} at {ctx.fmt.min_pt} pt or larger. "
+                                  "Use --continue or the poster layout.")
     depth1, cuts1, page1 = found
     warnings: List[str] = []
     if not continue_sheets:
@@ -775,6 +852,11 @@ def layout_extended_couple(con: Any, partner_a: str, partner_b: Optional[str], l
     surnames = _surnames(chart)
     want = min(descendants, chart.generations) if chart.generations else 0
     for d in range(want, -1, -1):
+        if 1 <= d < want:
+            # Select again at the depth drawn, so repeat cards point to full cards on the sheet.
+            chart = build_descendants(con, left, right, generations=d, locale=couple.locale, audience=audience,
+                                      keep_order=True)
+            ctx.chart = chart
         ctx.marks, ctx.numbered = {}, set()
         cuts = _cut_nodes([chart.root], d)
         for n in cuts:

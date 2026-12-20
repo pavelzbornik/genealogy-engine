@@ -596,3 +596,123 @@ def test_shared_partner_known_only_through_a_withheld_child_leaves_no_trace(smal
     finally:
         con.execute("UPDATE relationships SET status = 'accepted' WHERE id = ? OR to_person_id = ?", (couple, quinn))
         con.execute("UPDATE person_computed SET is_living = 0 WHERE person_id = ?", (quinn,))
+
+
+# Review threads on #183 -----------------------------------------------------------------------------------------
+
+
+def _rel(con, rid, kind, frm, to, role):
+    con.execute("INSERT INTO relationships (id, kind, from_person_id, to_person_id, role, status, source_file) "
+                "VALUES (?, ?, ?, ?, ?, 'accepted', 'test')", (rid, kind, frm, to, role))
+
+
+def test_depth_follows_the_selected_tree_where_branches_converge(small):
+    """Max becomes the child of Dan (generation 1) and Quinn (generation 2). The tree draws Max in full under
+    Quinn, at generation 3, so the chart has three generations, not the shortest path's two."""
+    con = small
+    mx, dan, quinn = _sid(con, "Max"), _sid(con, "Dan"), _sid(con, "Quinn")
+    old = [r[0] for r in con.execute("SELECT id FROM relationships WHERE to_person_id = ? AND status = 'accepted'",
+                                     (mx,))]
+    con.execute("UPDATE relationships SET status = 'rejected' WHERE to_person_id = ?", (mx,))
+    _rel(con, "rel_t_dm", "parent_child", dan, mx, "father")
+    _rel(con, "rel_t_qm", "parent_child", quinn, mx, "mother")
+    try:
+        for generations in (None, 3):
+            chart = build_descendants(con, _sid(con, "Adam"), _sid(con, "Bea"), generations=generations)
+            assert (chart.generations, chart.recorded_generations) == (3, 3)
+            sheet = layout_descendants(chart, "poster", auto=generations is None)
+            full = [s.card for p in sheet.pages for s in p.cards if isinstance(s.card, DCard)
+                    and s.card.name == "Max Test" and s.card.kind == "descendant"]
+            assert [c.gen for c in full] == [3]
+    finally:
+        con.execute("DELETE FROM relationships WHERE id IN ('rel_t_dm', 'rel_t_qm')")
+        con.execute("UPDATE relationships SET status = 'accepted' WHERE id IN (%s)" % ",".join("?" * len(old)), old)
+
+
+def test_repeat_cards_point_to_a_card_on_the_sheet(tmp_path):
+    """The second root child marries the first child's child. When the page keeps one generation, that partner's
+    full card is off the sheet, so the partner card must be the full one."""
+    root, con = _wide(tmp_path, width=4, depth=3)
+    full = build_descendants(con, "W1", "W2")
+    first, second = full.root.unions[0].children[:2]
+    grandchild = first.unions[0].children[0].card.person_id
+    _rel(con, "rel_t_cousin", "couple", second.card.person_id, grandchild, "marriage")
+    report = render_chart(con, root, str(tmp_path / "r.html"), kind="descendants", person="W1", partner="W2",
+                          layout="page")
+    assert report["generations"] < 2
+    html = (tmp_path / "r.html").read_text(encoding="utf-8")
+    texts = re.findall(r">([^<>]+)</span>", html)
+    refs = [t[2:] for t in texts if t.startswith("= ")]
+    numbers = set(texts)
+    assert all(ref in numbers for ref in refs), (refs, sorted(n for n in numbers if n[:1].isdigit()))
+
+
+def _links(page):
+    """Partner links on a page: for each card, the set of other cards a dashed union line (through its "×") joins
+    it to."""
+    eps = 0.05
+    dashed = [ln for ln in page.lines if ln.dashed]
+    marks = [t.box for t in page.texts if t.text == "\u00d7"]
+    parent = list(range(len(dashed)))
+
+    def find(i):
+        while parent[i] != i:
+            i = parent[i]
+        return i
+
+    def near(pt, box, pad):
+        return box.x - pad <= pt[0] <= box.right + pad and box.y - pad <= pt[1] <= box.bottom + pad
+
+    for m in marks:
+        touching = [i for i, ln in enumerate(dashed) if any(near(p, m, m.h) for p in (ln.points[0], ln.points[-1]))]
+        for i in touching[1:]:
+            parent[find(i)] = find(touching[0])
+    groups = {}
+    for i, ln in enumerate(dashed):
+        for s in page.cards:
+            if any(near(p, s.box, eps) for p in (ln.points[0], ln.points[-1])):
+                groups.setdefault(find(i), set()).add(id(s))
+    return list(groups.values())
+
+
+def test_three_marriages_link_each_partner_to_the_person(small):
+    con = small
+    cara = _sid(con, "Cara")
+    _rel(con, "rel_t_c2", "couple", _sid(con, "Jon"), cara, "marriage")
+    _rel(con, "rel_t_c3", "couple", _sid(con, "Hugo"), cara, "marriage")
+    try:
+        chart = build_descendants(con, _sid(con, "Adam"), _sid(con, "Bea"))
+        cara_node = child(chart.root, "Cara Test")
+        assert len(cara_node.unions) == 3
+        for layout in ("page", "poster"):
+            sheet = layout_descendants(chart, layout)
+            _assert_clean(sheet, 7 if layout == "page" else 10)
+            page = sheet.pages[0]
+            by_card = {id(s): s for s in page.cards}
+            cara_shape = next(s for s in page.cards if s.card is cara_node.card)
+            partners = {id(s) for s in page.cards for u in cara_node.unions if s.card is u.partner}
+            assert len(partners) == 3
+            links = _links(page)
+            for pid in partners:
+                joined_to = [g for g in links if pid in g]
+                assert joined_to and all(g == {pid, id(cara_shape)} for g in joined_to), \
+                    (by_card[pid].card.name, [[by_card[i].card.name for i in g] for g in joined_to])
+    finally:
+        con.execute("DELETE FROM relationships WHERE id IN ('rel_t_c2', 'rel_t_c3')")
+
+
+def test_branch_and_family_labels_read_correctly(fr):
+    from engine.core.descendant_layout import branch_text, family_text
+
+    _, con = fr
+    sheet = layout_descendants(build_descendants(con, fid(con, "A"), audience="shared"), "page")
+    texts = [t.text for p in sheet.pages for t in p.texts]
+    assert "BRANCHE D\u2019HÉLÈNE" in texts and "BRANCHE DE RENÉ" in texts
+    assert "Familles Vidal et Garnier" in texts and "Famille Lavergne" in texts
+    assert [branch_text(n, "fr") for n in ("Émile", "Yves", "Hugues", "René")] == [
+        "Branche d\u2019Émile", "Branche d\u2019Yves", "Branche d\u2019Hugues", "Branche de René"]
+    assert branch_text("Oldřich", "cs") == "Větev \u2013 Oldřich" and branch_text("Ada", "en") == "Branch of Ada"
+    assert family_text(["Vidal"], "fr") == "Famille Vidal"
+    assert family_text(["Vidal", "Garnier"], "en") == "The Vidal and Garnier families"
+    assert family_text(["Kosová", "Kos", "Hrubá"], "cs") == "Rodiny Kos a Hrubá"
+    assert family_text(["A", "B", "C"], "fr") is None

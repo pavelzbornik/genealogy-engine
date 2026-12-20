@@ -102,10 +102,13 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
                                           "descendants": chart.recorded_generations},
                  "numbering": couple.numbering}
     else:
-        chart = build_descendants(con, person, partner, generations=generations, locale=locale, audience=audience,
-                                  all_unions=variant == "person")
+        def select(limit: Optional[int]) -> Any:
+            return build_descendants(con, person, partner, generations=limit, locale=locale, audience=audience,
+                                     all_unions=variant == "person")
+
+        chart = select(generations)
         sheet = layout_descendants(chart, layout, theme=theme, auto=generations is None,
-                                   continue_sheets=continue_sheets)
+                                   continue_sheets=continue_sheets, reselect=select)
         withheld = chart.withheld_people
         privacy = dict(chart.privacy)
         extra = {"generations": sheet.generations,

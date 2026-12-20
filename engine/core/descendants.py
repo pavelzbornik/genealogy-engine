@@ -346,14 +346,17 @@ def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[st
         title = root_card.name
     else:
         title = s["title_pair"].format(a=root_card.name, b=root_partner.name if root_partner else "")
-    if all_unions:
-        recorded = _depth_below(tree, [person], shared, expand_start=True)
-    else:
-        kids = {k for k in tree.children.get(person, set()) & tree.children.get(partner, set()) if visible(k)}
-        recorded = 1 + _depth_below(tree, kids, shared) if kids else 0
+    # Depth is the selected tree's: where branches converge, a full card sits where the drawing order put it,
+    # which can be deeper than the shortest path. Below a depth limit, an unlimited selection gives the recorded
+    # depth.
+    drawn_depth = root.depth()
+    recorded = drawn_depth
+    if limit < MAX_GENERATIONS and any(n.hidden for n in root.walk()):
+        recorded = build_descendants(con, person, None if all_unions else partner, locale=loc, audience=audience,
+                                     all_unions=all_unions, keep_order=True).recorded_generations
     return DescendantChart(
         locale=loc, title=title, root=root, root_partner=root_partner, union_year=union_year,
-        union_place=union_place, generations=min(limit, recorded), recorded_generations=recorded,
+        union_place=union_place, generations=drawn_depth, recorded_generations=recorded,
         privacy=privacy, audience=audience, project_name=str(cfg.get("name") or ""), cycles=cycles,
         merged_unions=merged, withheld_people=withheld_people,
     )
@@ -390,17 +393,3 @@ def _descendants(tree: _Tree, pid: str, shared: bool) -> Set[str]:
             seen.add(kid)
             stack.append(kid)
     return seen
-
-
-def _depth_below(tree: _Tree, start: Any, shared: bool, expand_start: bool = False) -> int:
-    """Generations of drawable descendants below the people in `start`. A withheld person counts in a private draft
-    but is not traversed; a shared rendition skips them. `expand_start` traverses below a withheld root."""
-    level, frontier, seen = 0, set(start), set(start)
-    while frontier and level < MAX_GENERATIONS:
-        frontier = {k for p in frontier if (expand_start and level == 0) or not is_withheld(tree.row(p) or {})
-                    for k in tree.children.get(p, set())
-                    if k not in seen and not (shared and is_withheld(tree.row(k) or {}))}
-        seen |= frontier
-        if frontier:
-            level += 1
-    return level
