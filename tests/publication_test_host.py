@@ -30,6 +30,7 @@ class LocalHost:
         self.status_override = None          # report this status text instead of the real one
         self.drop_slot_responses = 0         # issue this many slots but lose the responses
         self.put_body = None                 # answer a successful upload with these bytes (not JSON)
+        self.truncate_put_body = False       # promise a longer body than is sent, then close
         host = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -161,6 +162,13 @@ class LocalHost:
                     host.drop_put_responses -= 1
                     self.close_connection = True
                     return                                    # bytes stored, response lost
+                if host.truncate_put_body:
+                    self.send_response(200)
+                    self.send_header("Content-Length", "100")
+                    self.end_headers()
+                    self.wfile.write(b"<ok")
+                    self.close_connection = True
+                    return
                 if host.put_body is not None:
                     self.send_response(200)
                     self.send_header("Content-Type", "application/xml")

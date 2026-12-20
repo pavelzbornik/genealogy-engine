@@ -86,6 +86,8 @@ def _open(request: urllib.request.Request, timeout: float = 30, json_body: bool 
     as JSON (object storage answers XML or nothing), so any 2xx is success."""
     try:
         with _OPENER.open(request, timeout=timeout) as response:
+            if not json_body:
+                return {}                             # the 2xx status is the answer; the body is never read
             body = response.read()
     except urllib.error.HTTPError as exc:
         detail = {}
@@ -96,8 +98,6 @@ def _open(request: urllib.request.Request, timeout: float = 30, json_body: bool 
         if exc.code == 401:
             raise UploadError("sign_in_required") from None
         raise UploadError(f"http_{int(exc.code)}", known_status(detail.get("status"))) from None
-    if not json_body:
-        return {}
     return json.loads(body or b"{}")
 
 

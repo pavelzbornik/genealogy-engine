@@ -201,3 +201,12 @@ def test_lost_slot_responses_stop_after_the_attempt_limit(host, tmp_path):
     result = up.send_selection(client, draft, DATA, SHA)
     assert result == {"result": "failed", "reason": "upload_retries_exhausted", "status": "awaiting_upload"}
     assert len(host.slots) == 3 and not host.received
+
+
+def test_a_2xx_upload_whose_body_breaks_off_still_counts_as_sent(host, tmp_path, monkeypatch):
+    client = _client(host, tmp_path)
+    draft = host.create_draft()
+    host.truncate_put_body = True
+    monkeypatch.setattr(up, "_safe_status", lambda client, draft_id: "unknown")   # no status to fall back on
+    assert up.send_selection(client, draft, DATA, SHA) == {"result": "sent", "status": "unknown"}
+    assert len([r for r in host.requests if r["method"] == "PUT"]) == 1
