@@ -563,10 +563,9 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
                 tree["gedcom"] = filtered
         init_workspace(str(ws), project_id="publication", name=title or "Family book", locale=language,
                        build_db=False, merge_drivers=False)
-        import inspect
         media_args: Dict[str, Any] = {}
         source = tree["gedcom"]
-        if tree["root"] is not None and "approved_media" in inspect.signature(import_gedcom_to_workspace).parameters:
+        if tree["root"] is not None:
             # The importer reads the whole package and copies in only the pictures passed here.
             source = tree["root"]
             media_args = _media_arguments(manifest, summary)
