@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from .publication_privacy import PRIVACY_API_VERSION
 from .book_coverage import coverage_text
 from .book_reader import reader_pages
 from .book_register import REGISTER_CSS, generation_label, render_register
@@ -1036,7 +1037,7 @@ def build_book_html(
         + (f'<div class="toc-part">{_esc(t["act_chronicle"])}</div><ul class="toc-list">{"".join(toc_chaps)}</ul>' if toc_chaps else "")
         + (f'<div class="toc-part">{_esc(t["act_archive"])}</div><ul class="toc-list">{"".join(toc_arch)}</ul>' if toc_arch else "")
         + f'<div class="privacy-box">{_esc(t["privacy_note"])}'
-        + (f' {_esc(t["restricted_note"])}' if model.restricted_count else "")
+        + (f' {_esc(t["restricted_note"])}' if model.restricted_count and model.rendition == "proof" else "")
         + '</div>'
         f"</section>"
     )
@@ -1398,9 +1399,14 @@ def export_book(
     editorial: Optional[Dict[str, Any]] = None,
     basemap: bool = False,
     cover: str = "include",
+    rendition: str = "proof",
 ) -> Dict[str, Any]:
-    """Build the BookModel, write HTML, and render PDF when out_path ends with .pdf."""
-    model = build_book_model(con, workspace_root, scope=scope, target=target, edition=edition, editorial=editorial)
+    """Build the BookModel, write HTML, and render PDF when out_path ends with .pdf.
+
+    `rendition="shared"` builds the file for other readers and writes nothing when clearance fails.
+    """
+    model = build_book_model(con, workspace_root, scope=scope, target=target, edition=edition, editorial=editorial,
+                             rendition=rendition)
     out_abs = os.path.abspath(out_path)
     os.makedirs(os.path.dirname(out_abs) or ".", exist_ok=True)
     wants_pdf = out_abs.lower().endswith(".pdf")
@@ -1442,4 +1448,12 @@ def export_book(
         "pdf_path": pdf_abs,
         "privacy_warnings": model.privacy_warnings,
         "restricted": model.restricted_count,
+        "privacy": {
+            "version": PRIVACY_API_VERSION,
+            "rendition": model.rendition,
+            "restricted": model.restricted_count,
+            "left_out_ancestors": model.left_out_ancestors,
+            "clearance": "passed" if model.rendition == "shared" else "not_checked",
+            "needs_owner_review": ["stories", "images"],
+        },
     }

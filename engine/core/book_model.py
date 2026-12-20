@@ -589,6 +589,8 @@ class BookModel:
     opening_geo: Geography = field(default_factory=Geography)
     privacy_warnings: List[str] = field(default_factory=list)
     restricted_count: int = 0
+    rendition: str = "proof"
+    left_out_ancestors: int = 0
     registered_children: Dict[str, List[str]] = field(default_factory=dict)
 
 
@@ -866,10 +868,17 @@ def build_book_model(
     target: Optional[str] = None,
     edition: str = "general",
     editorial: Optional[Dict[str, Any]] = None,
+    rendition: str = "proof",
 ) -> BookModel:
-    """Build the complete canonical BookModel from engine.sqlite and workspace media."""
+    """Build the complete canonical BookModel from engine.sqlite and workspace media.
+
+    `rendition="proof"` is the author's private review, which labels and counts what was withheld. `"shared"` is
+    for other readers: withheld people and the ancestors of restricted people leave no slot, count or note.
+    """
     if edition not in ("general", "personal"):
         raise ValueError("Invalid book edition")
+    if rendition not in ("proof", "shared"):
+        raise ValueError("Invalid book rendition")
     con.row_factory = sqlite3.Row
     root_str = os.fspath(workspace_root)
     cfg = _load_project_config(con)
@@ -941,6 +950,24 @@ def build_book_model(
         else:
             d["_all_kekules"] = []
 
+    # Ancestors above a restricted person: a known grandparent above an empty slot shows that it hides someone.
+    above_restricted: Set[str] = set()
+    stack = [2 * k + i for k, p in by_k.items() if p["restricted"] for i in (0, 1)]
+    while stack:
+        k = stack.pop()
+        if k in by_k:
+            above_restricted.add(by_k[k]["id"])
+            stack += [2 * k, 2 * k + 1]
+    left_out_ancestors = sum(1 for pid in above_restricted if not persons[pid]["withheld"])
+    slots_before = dict(by_k)
+    shared = rendition == "shared"
+    if shared:
+        for pid in above_restricted:
+            persons[pid]["withheld"] = True
+        by_k = {k: p for k, p in by_k.items() if not p["withheld"]}
+        for g in list(by_gen):
+            by_gen[g] = [p for p in by_gen[g] if not p["withheld"]]
+
     # 2. Load occupations, addresses, marriages, relationships
     occ_by_p: Dict[str, List[str]] = defaultdict(list)
     addr_by_p: Dict[str, List[str]] = defaultdict(list)
@@ -1008,7 +1035,9 @@ def build_book_model(
                           for key in ("surname", "maiden_surname") if p[key]}
 
     def names_restricted_person(line):
-        anchor = persons.get(line.get("anchor_person_id")) or by_k.get(line.get("legacy_k") or line.get("root_kekule"))
+        anchor = persons.get(line.get("anchor_person_id")) or slots_before.get(line.get("legacy_k") or line.get("root_kekule"))
+        if anchor and shared and anchor["withheld"]:
+            return True
         return bool(anchor and anchor["restricted"] and _fold(line.get("name")) not in published_surnames)
 
     configured_lineages = lineages
@@ -1511,8 +1540,11 @@ def build_book_model(
     if restricted_count:
         privacy_warnings.append(f"Withheld {restricted_count} people whose records carry a privacy restriction.")
     if hidden_slugs:
-        privacy_warnings.append(f"Left out {len(hidden_slugs)} lineage(s) named after a restricted person, "
-                                "with their stories.")
+        privacy_warnings.append(f"Left out {len(hidden_slugs)} lineage(s) whose anchor is withheld or named after "
+                                "a restricted person, with their stories.")
+    if left_out_ancestors:
+        privacy_warnings.append(f"{'Left out' if shared else 'A shared rendition leaves out'} {left_out_ancestors} "
+                                "ancestor(s) of restricted people.")
     story_maps = dict(book_cfg.get("maps", {}))
     for path, meta in catalogue.items():
         if meta.get("map_headings"):
@@ -1672,8 +1704,8 @@ def build_book_model(
                     status=str(p["derived_status"] or "unk"),
                     is_direct=not neutral_branches and bool(p["is_direct_ancestor"]),
                     source_refs=person_source_refs(pid),
-                    living_children_count=living_kids,
-                    restricted_children_count=restricted_kids,
+                    living_children_count=0 if shared else living_kids,
+                    restricted_children_count=0 if shared else restricted_kids,
                 )
             )
             for cid in non_living_kids:
@@ -1710,7 +1742,7 @@ def build_book_model(
             doc = sum(1 for x in grp if x["derived_status"] == "doc")
             non_liv = [x for x in grp if not x["withheld"]]
             ys = [x["birth_year"] or x["est_birth_min"] for x in non_liv if (x["birth_year"] or x["est_birth_min"])]
-            era = f"~{min(ys)}" if ys else (t["living_privacy"] if g <= 2 else "—")
+            era = f"~{min(ys)}" if ys else (t["living_privacy"] if g <= 2 and not shared else "—")
             ms = ""
             if g >= 8 and non_liv:
                 for x in sorted(non_liv, key=lambda r: r["birth_year"] or 9999):
@@ -2314,4 +2346,6 @@ def build_book_model(
         place_index=place_index,
         privacy_warnings=privacy_warnings,
         restricted_count=restricted_count,
+        rendition=rendition,
+        left_out_ancestors=left_out_ancestors,
     )

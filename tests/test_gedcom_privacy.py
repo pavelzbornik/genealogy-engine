@@ -420,3 +420,22 @@ def test_family_event_restriction_marks_both_spouses(tmp_path):
     persons = _persons(ws)
     assert persons["I2"]["restricted_events"] == ["marriage"]
     assert persons["I3"]["restricted_events"] == ["marriage"]
+
+
+def test_shared_rendition_has_no_protected_slots_counts_or_ancestors_above_them(tmp_path):
+    ws, _ = _import(tmp_path)
+    proof, proof_html, proof_text = _book_text(ws, tmp_path, scope="family", rendition="proof")
+    assert proof["privacy"]["version"] == 1 and proof["privacy"]["rendition"] == "proof"
+    assert proof["privacy"]["left_out_ancestors"] == 2  # Oskar and Hedda sit above the restricted father
+    assert "Protected person" in proof_text and "privacy restriction" in proof_text
+
+    res, html, text = _book_text(ws, tmp_path, scope="family", rendition="shared")
+    assert res["privacy"]["rendition"] == "shared" and res["privacy"]["clearance"] == "passed"
+    for clue in ("Protected person", "Living person", "privacy restriction", "protected descendants",
+                 "Oskar", "Hedda", "Pirelle", "Varnow", "Private Lindqvar"):
+        assert clue not in text, clue
+    assert ">private<" not in html
+    assert 'id="p-I4"' not in html and 'id="p-I5"' not in html
+    # Permitted relatives who stay keep their details.
+    for kept in ("Tomas Lindqvar", "1958–2019", "Marta Selvane", "1934–2001", "Anton Selvane", "1902–1975"):
+        assert kept in text, kept
