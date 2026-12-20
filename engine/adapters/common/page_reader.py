@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,6 +47,7 @@ class ReadResult:
     code: int
     message: str = ""
     output: Dict[str, Any] = field(default_factory=dict)
+    accepted: bool = False   # the page passed every check (a lingering bot check included), so a screenshot may be kept
 
 
 def _project(root: str) -> Dict[str, Any]:
@@ -194,13 +196,16 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
             return False
         return True
 
-    partial = screenshot + ".partial.png" if screenshot else None   # moved into place only for a page that is kept
+    partial = None   # this read's own temporary file, moved into place only for an accepted page
+    if screenshot:
+        fd, partial = tempfile.mkstemp(suffix=".partial.png", dir=os.path.dirname(screenshot) or ".")
+        os.close(fd)
     config = {"url": url, "wait": float(wait), "screenshot": partial, "proxy": proxy,
               "robots_agents": list(ROBOTS_AGENTS)}
     try:
         res = _judge(url, host, src, key, group_name, (runner or subprocess_runner)(config, turn), stopped, want_html,
                      bool(proxy), route)
-        if partial and os.path.exists(partial) and res.code in (0, 1):
+        if partial and res.accepted and os.path.getsize(partial) > 0:
             os.replace(partial, screenshot)
             res.output["screenshot"] = screenshot
         return res
@@ -255,5 +260,5 @@ def _judge(url: str, host: str, src: Optional[sources.Source], key: str, group_n
         return ReadResult(2, f"the page redirected to a path robots.txt of {host} disallows; nothing was read")
     if challenge:
         return ReadResult(1, "a bot check is still showing after the wait; no stop recorded. Leave the page to the user",
-                          output)
-    return ReadResult(0, "", output)
+                          output, accepted=True)
+    return ReadResult(0, "", output, accepted=True)

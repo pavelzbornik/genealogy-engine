@@ -57,7 +57,7 @@ def normalize(text):
 
 
 def _matches(pattern, path):
-    pattern = normalize(pattern)
+    """`pattern` and `path` are both in normalized form."""
     anchored = pattern.endswith("$")
     body = pattern[:-1] if anchored else pattern
     regex = ".*".join(re.escape(part) for part in body.split("*"))
@@ -71,8 +71,8 @@ def robots_allows(groups, agent, url):
     agent = agent.lower()
     chosen = [g for g in groups if agent in g["agents"]] or [g for g in groups if "*" in g["agents"]]
     best = None
-    for allow, pattern in (r for g in chosen for r in g["rules"]):
-        if _matches(pattern, path):
+    for allow, pattern in ((a, normalize(p)) for g in chosen for a, p in g["rules"]):
+        if _matches(pattern, path):   # precedence by the normalized length too
             length = len(pattern)
             if best is None or length > best[0] or (length == best[0] and allow):
                 best = (length, allow)

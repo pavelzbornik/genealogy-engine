@@ -377,6 +377,14 @@ Disallow: /tie
     assert r.robots_allows(groups, "other", "https://x.org/tie")            # Allow wins a tie
 
 
+def test_robots_precedence_uses_the_normalized_rule_length():
+    from engine.adapters.common import page_reader_runner as r
+
+    groups = r.parse_robots("User-agent: *\nDisallow: /ab\nAllow: /%61\n")
+    assert not r.robots_allows(groups, "*", "https://x.org/ab")   # /ab (2) is longer than /a (1), so Disallow wins
+    assert r.robots_allows(groups, "*", "https://x.org/ac")
+
+
 def test_robots_compares_normalized_paths():
     from engine.adapters.common import page_reader_runner as r
 
@@ -404,3 +412,31 @@ def test_cli_page_read_not_enabled_exits_2(tmp_path):
     done = subprocess.run([sys.executable, "-X", "utf8", "-m", "engine", "--root", str(tmp_path), "page", "read", URL],
                           capture_output=True, text=True, cwd=ROOT)
     assert done.returncode == 2 and "not enabled" in done.stderr
+
+
+def test_runner_error_does_not_publish_its_screenshot(ws, tmp_path):
+    shot = tmp_path / "err.png"
+
+    def runner(config, turn):
+        turn("robots")
+        Path(config["screenshot"]).write_bytes(b"png")
+        return {"error": "browser crashed while closing"}
+    assert _read(ws, runner=runner, screenshot=str(shot)).code == 1
+    assert not shot.exists() and list(tmp_path.glob("*.partial.png")) == []
+
+
+def test_partial_screenshots_are_private_to_each_read(ws, tmp_path):
+    shot = tmp_path / "s.png"
+    neighbour = tmp_path / "s.png.partial.png"
+    neighbour.write_bytes(b"keep")
+    seen = []
+
+    class Recording(ShotRunner):
+        def __call__(self, config, turn):
+            seen.append(config["screenshot"])
+            return super().__call__(config, turn)
+    page = dict(PAGE, hops=[URL, "https://elsewhere.example/x"], final_url="https://elsewhere.example/x")
+    assert _read(ws, runner=Recording(page), screenshot=str(shot)).code == 2
+    assert _read(ws, runner=Recording(), screenshot=str(shot)).code == 0
+    assert neighbour.read_bytes() == b"keep"            # a file this read did not create is never touched
+    assert len(set(seen)) == 2 and str(neighbour) not in seen
