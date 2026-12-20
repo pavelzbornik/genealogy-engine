@@ -1,4 +1,16 @@
-# Couple charts
+# Charts
+
+The engine prints family charts as a 70 × 50 cm landscape poster, as one A4 landscape page or, for the couple chart, as two facing A4 pages for a book. Every chart follows the same privacy rules as the book and keeps its type at a legible size. This guide starts with the couple chart, the first kind, and then covers the kinds that share its plate.
+
+| Kind | Question it answers | Command | Layouts |
+| --- | --- | --- | --- |
+| Couple chart | Who were both partners' ancestors, and which children belong to this marriage? | `export chart couple` | poster, spread |
+| Extended couple | Who are the couple's parents, and who descends from their union? | `export chart couple --descendants N` | poster, page |
+| Descendant tree | Who descends from this couple, family by family? | `export chart descendants` | poster, page |
+
+The [chart catalogue spec](superpowers/specs/2026-12-20-chart-catalogue-design.md) lists the kinds still to come.
+
+## The couple chart
 
 A couple chart puts one couple in the middle of the sheet. The left partner's ancestors spread to the left in generation columns, and the right partner's ancestors spread to the right. The children of that union are listed under the couple. The same composition prints as a 70 × 50 cm landscape poster or as two facing A4 pages for a book.
 
@@ -8,7 +20,7 @@ python -I -X utf8 -m engine --root ./tree export chart couple I12 --with I13 --l
 python -I -X utf8 -m engine --root ./tree export chart couple I12 --layout spread --shared -o couple-shared.pdf
 ```
 
-A `.pdf` output renders through WeasyPrint, like the book. Any other extension writes the HTML only, which is useful as a quick preview. The command prints a JSON report. It lists the generations shown, the lines that continue beyond the sheet, the smallest type size, the print trim and bleed, and privacy counts. The report is for the author. The artwork itself never prints the counts.
+A `.pdf` output renders through WeasyPrint, like the book. Any other extension writes the HTML only, which is useful as a quick preview. The command prints a JSON report. It lists the generations shown, the lines that continue beyond the sheet, the smallest type size, the print trim and bleed, and privacy counts. The report is for the author. The artwork itself never prints the counts. A kind, layout or option that does not apply returns a report with an `unsupported` reason and exit code 2.
 
 ## Choosing the couple
 
@@ -47,10 +59,56 @@ Review the chart before sharing it, as you would a book.
 | --- | --- | --- | --- | --- |
 | `poster` | 700 × 500 mm, landscape | 3 mm | 1 | 14 mm |
 | `spread` | 210 × 297 mm per page | 3 mm | 2, a left and a right page | 13 mm outside, 14 mm each side of the fold |
+| `page` | 297 × 210 mm, landscape | 3 mm | 1, or one per continuation sheet | 10 mm |
 
 The paper colour fills the bleed. Lines may cross the fold of a spread, but text stays out of the 14 mm zone on each side of it. Fonts are embedded in the PDF. The chart uses the book themes (`--theme heirloom`, `nocturne`, `atlas` or a custom theme file). The language follows the workspace locale unless you pass `--locale cs`, `fr` or `en`.
 
+## Descendant views
+
+The extended couple and the descendant tree draw a family downwards. Both use the plate of the approved designs: a centred serif title with a sans subtitle and a gold rule, cards with the name centred in serif and the years below it, and a gold rule at the foot with a caption and the couple's surnames ("LAVERGNE / MOREL"). The bar on a card's left edge shows its branch. The first child's branch is terracotta, the second gold, and so on in turn. People who married into the family have a grey bar, and the couple at the root have a deeper paper tone and bold names. A dashed gold line with a "×" joins partners, and each union's children hang from a dot below the "×".
+
+```sh
+python -I -X utf8 -m engine --root ./tree export chart couple I12 --descendants 2 --layout page -o family-page.pdf
+python -I -X utf8 -m engine --root ./tree export chart descendants I12 --layout poster -o descendants.pdf
+python -I -X utf8 -m engine --root ./tree export chart descendants I12 --layout page --continue -o descendants-book.pdf
+python -I -X utf8 -m engine --root ./tree export chart descendants I30 --variant person --shared -o one-person.pdf
+```
+
+### Who is drawn
+
+Children sit under the exact union they belong to, at every generation. A child of both recorded parents sits under that pair. A child with one recorded parent sits under that parent with an unrecorded partner, which a private draft labels "other parent unrecorded". A person's partners stand beside them in the order of the marriages: one partner on the right, two partners on either side, and more partners to the right in order. Siblings follow their printable birth year and then their name. A person whose dates are withheld, restricted or unknown comes after the dated siblings, by name. Two records of the same pair, such as a civil and a religious marriage, are one union, and the report lists the pair under `merged_unions`.
+
+A person reached twice, for example a descendant who marries another descendant, is drawn once. The other place holds a repeat card such as "= 1.2.1". A cycle in the recorded parentage, where a person is their own ancestor, ends at the second visit with a repeat card, and the report lists it under `cycles` by person IDs.
+
+### Numbers
+
+Descendant views use d'Aboville numbers counted from the couple at the root: the couple is 1, their children are 1.1, 1.2 and so on, and the children of 1.2 are 1.2.1, 1.2.2. A person's children are numbered across all their unions in drawing order. Numbers count only the people the chart draws, so a shared rendition has no gaps. A card prints its number only when the reader needs it: on a repeated person, on a line that continues elsewhere and on a continuation sheet's root. The footer then says where the numbers start.
+
+### The extended couple
+
+`couple --descendants N` frames the couple with each partner's parents and draws the union's descendants below for `N` generations, 1 to 4. `--generations` sets the ancestor depth, one generation by default. The couple and their parents form the top band and the descendant tree fills the width below it. When the descendants do not fit at the minimum type size, the chart keeps fewer descendant generations. The person at the edge then carries a "+N" mark, the footer names those numbers and points to a descendant chart, and the report lists them under `continued`. The extended couple prints as a poster or one page, never as a spread.
+
+### The descendant tree
+
+`descendants` draws a top-down tree with one row per generation. Without `--with`, the root is the person and the partner with the most shared children. `--with` chooses another partner. `--variant person` starts from the person alone and draws every union. `--generations` limits the generations below the root. Each subtree gets the width it needs, so siblings with very different numbers of descendants never overlap. Each child of the root couple gets a branch label in small capitals ("BRANCHE DE RENÉ"), and the branch closes with the family name its descendants carry most often, in italic ("Famille Lavergne").
+
+Without `--continue`, the sheet shows the generations that fit. The cut points carry a "+N" mark and are listed in the footer and in the report. An explicit `--generations` that does not fit is refused, and the message names the depth that does. With `--continue`, a subtree that does not fit is cut at a generation boundary. Its root on the first sheet says "continued on sheet 2", and sheet 2 of the same PDF draws that subtree with "continued from sheet 1" and the same numbers. Small subtrees from the same generation share a continuation sheet. The report's `sheets` list gives each sheet's root numbers and depth.
+
+### Privacy in descendant views
+
+A private draft keeps a withheld person's position with a "Living person" or "Protected person" label and does not draw their descendants. A shared rendition leaves no trace: a withheld person, their descendants and their unions are omitted, and nothing on the sheet counts them. A union with a withheld partner then looks like one with an unrecorded partner, with no partner card. A shared chart whose root person is withheld is refused. Restricted events read as unknown in both audiences, and sort order uses only dates the chart may print. Shared output passes the same clearance check as the couple chart before anything is written.
+
 ## From Python
+
+```python
+from engine.core.charts import render_chart, CHART_KINDS
+
+report = render_chart(con, workspace_root, "family.pdf", kind="descendants", person="I12", partner=None,
+                      layout="page", generations=None, descendants=None, variant=None, audience="private",
+                      theme=None, locale=None, continue_sheets=False)
+```
+
+`render_chart(kind="couple")` without `descendants` is the couple chart, and `render_couple_chart` keeps its signature:
 
 ```python
 from engine.core.couple_chart import render_couple_chart, SUPPORTED_LAYOUTS
@@ -59,4 +117,4 @@ report = render_couple_chart(con, workspace_root, "poster.pdf", partner_a="I12",
                              layout="poster", generations=None, theme=None, locale=None, audience="private")
 ```
 
-`report["report_version"]` is 1. `report["generations"]` is the number of ancestor generations drawn and `report["requested_generations"]` the depth that was asked for, or the layout's default. It changes when a key changes meaning or is removed. `report["print"]` holds `trim_mm`, `bleed_mm`, `pages` and the PDF path. `report["privacy"]` holds the withheld, restricted, living and hidden unnamed-parent counts. A layout name outside `SUPPORTED_LAYOUTS` returns a report whose `unsupported` field explains it instead of raising.
+`report["report_version"]` is 1. It changes when a key changes meaning or is removed. `report["generations"]` is the number of ancestor generations drawn and `report["requested_generations"]` the depth that was asked for, or the layout's default. `render_chart` adds `kind`. `report["print"]` holds `trim_mm`, `bleed_mm`, `pages` and the PDF path. `report["privacy"]` holds the withheld, restricted, living and hidden unnamed-parent counts. A kind, layout or option the engine cannot draw returns a report whose `unsupported` field explains it instead of raising. Descendant views add `cycles` and `merged_unions`, the extended couple adds `descendant_generations`, and the descendant tree adds `sheets`. `CHART_KINDS` lists each kind's layouts and options.

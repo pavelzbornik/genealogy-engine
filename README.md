@@ -61,7 +61,7 @@ Run `sync` to refresh an existing SQLite database after upgrading the engine.
 | Guide | What it covers |
 | --- | --- |
 | [Publishing a family book](docs/publishing.md) | A private book proof from a GEDCOM, ZIP or workspace without changing it: what it covers, privacy, chapters and pictures |
-| [Couple charts](docs/couple-chart.md) | Poster and book-spread charts of a couple's ancestors and children, depth and legibility limits, private drafts and shared renditions |
+| [Charts](docs/couple-chart.md) | Couple charts, the extended couple and descendant trees as posters, A4 pages and book spreads, depth and legibility limits, private drafts and shared renditions |
 | [Records, events, and canonical data CLI](docs/cli-records-and-events.md) | Editing records, events, participants, relationships, registries, and exceptions; age backfill; cross-record consistency; batch rehearsal; vital-date projection |
 | [Research tracking, logs, and cases](docs/research-tracking.md) | Session handoffs, outbound requests, research items and sources, visitor privacy testing, search log corrections, and homonymous-couple cases |
 | [Surname origins and distribution](docs/surnames.md) | Lineage surname commands, French INSEE coverage, offline Italian lookup, and Czech lookup via Kotík (1897) |
