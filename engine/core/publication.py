@@ -213,7 +213,7 @@ def _inspect_with_reader(reader: Any, path: Path, sha: str, profile: str) -> Dic
         if not refusals and root is not None:
             # account() already decoded the images the GEDCOM links; decode the ones only the manifest declares.
             for i, entry in enumerate((manifest or {}).get("media", [])):
-                rel = entry.get("file", "")
+                rel = entry.get("file", "") if isinstance(entry, dict) else ""
                 if rel in inventory["gedcom_media"] or not rel.lower().endswith(IMAGE_SUFFIXES):
                     continue
                 result = reader.check_image(str(root / rel), profile) or {}
@@ -437,6 +437,9 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
 
     settings = dict(settings or {})
     src, out = Path(path).resolve(), Path(out_dir).resolve()
+    if not src.exists():
+        return {**_base_report(_refused("unknown", "", _refusal(
+            "input", "not_found", "The chosen file or folder does not exist."))), "written": False}
 
     # Never touch anything this command did not create, and never let the output overlap the input.
     output_problem = _check_output(src, out)
@@ -557,10 +560,13 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
                                                      layout="poster", locale=language, audience="shared")
         except ValueError as exc:
             chart_report = {"unsupported": str(exc)}
-        except Exception as exc:  # SharedEditionBlocked, from the privacy module, carries `problems`
-            if type(exc).__name__ != "SharedEditionBlocked":
+        except Exception as exc:  # the chart's own exceptions, matched by name so neither module imports the other
+            if type(exc).__name__ == "SharedEditionBlocked":
+                chart_report = {"blocked": list(getattr(exc, "problems", []) or [])}
+            elif type(exc).__name__ == "ChartDoesNotFit":
+                chart_report = {"unsupported": str(exc)}
+            else:
                 raise
-            chart_report = {"blocked": list(getattr(exc, "problems", []) or [])}
         finally:
             con.close()
         if "blocked" in chart_report:
@@ -640,8 +646,12 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
 
 
 def cleanup(out_dir: Any) -> None:
-    """Remove the temporary workspace and input copies. The proof and its report stay."""
-    shutil.rmtree(Path(out_dir) / "work", ignore_errors=True)
+    """Remove the temporary workspace and input copies of a publishing folder. The proof and its report stay.
+    Refuses (ValueError) a folder this command did not create."""
+    out = Path(out_dir)
+    if not (out / MARKER).is_file():
+        raise ValueError(f"{out} is not a publishing folder made by `publish`; nothing was removed.")
+    shutil.rmtree(out / "work", ignore_errors=True)
 
 
 def print_summary(report: Dict[str, Any], out_dir: Any) -> None:

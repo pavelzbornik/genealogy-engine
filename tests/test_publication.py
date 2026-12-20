@@ -797,3 +797,45 @@ def test_a_blocked_shared_poster_becomes_a_blocking_decision(tmp_path, fake_rend
     blocked = next(d for d in report["decisions"] if d["kind"] == "shared_edition_blocked")
     assert blocked["blocking"] is True and blocked["problems"] == ["inferred_year:I8", "placeholder:sosa-21"]
     assert "poster" not in report["privacy"]["items"]
+
+
+# --- review round 2 -----------------------------------------------------------------------------------------------
+
+def test_cleanup_leaves_a_folder_it_did_not_create(tmp_path):
+    other = tmp_path / "ws"
+    (other / "work").mkdir(parents=True)
+    (other / "work" / "engine.sqlite").write_text("keep", encoding="utf-8")
+    with pytest.raises(ValueError):
+        cleanup(other)
+    assert (other / "work" / "engine.sqlite").read_text(encoding="utf-8") == "keep"
+
+
+@pytest.mark.parametrize("change", [{"media": 1}, {"chapters": True}, {"media": [1]}, {"chapters": ["x"]}])
+def test_malformed_declarations_are_refused_not_raised(tmp_path, monkeypatch, change):
+    package = _with_reader(monkeypatch, tmp_path)
+    folder = tmp_path / "unpacked"
+    manifest = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
+    manifest.update(change)
+    (folder / "publication.json").write_text(json.dumps(manifest), encoding="utf-8")
+    summary = inspect_input(package)
+    assert summary["verdict"] == "refused"
+    assert summary["refusals"][0]["reason"] in ("unassigned", "media_invalid", "chapters_invalid", "chapter_invalid")
+
+
+def test_a_missing_input_is_refused_before_any_copy(tmp_path):
+    report = build_proof(tmp_path / "nowhere.ged", tmp_path / "p")
+    assert report["refusals"][0]["reason"] == "not_found"
+
+
+def test_a_chart_that_does_not_fit_becomes_a_note(tmp_path, fake_renderer, monkeypatch):
+    class ChartDoesNotFit(Exception):
+        pass
+
+    class TooBig(_FakeChart):
+        def render_couple_chart(self, *args, **kwargs):
+            raise ChartDoesNotFit("Too many generations to stay legible at 10 pt.")
+    monkeypatch.setattr(publication, "_couple_chart", lambda: TooBig())
+    report = build_proof(_unrestricted_gedcom(tmp_path), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    assert _poster(report)["reason"] == "chart_refused"
+    note = next(d for d in report["decisions"] if d["kind"] == "chart_refused")
+    assert "legible" in note["message"]

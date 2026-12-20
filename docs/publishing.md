@@ -32,6 +32,7 @@ The PDFs are full quality and free to keep or print anywhere. The terminal print
 
 - `--focus @F1@` builds the book around one couple from the GEDCOM. The book is numbered from one of that couple's own children, so both partners' ancestor lines appear. A couple with no child in the tree is refused; choose one partner with `--focus @I3@` instead.
 - `--generations N` keeps N generations, counting the focus as 1, and leaves older ancestors out.
+- For an engine workspace, `--focus` and `--generations` are refused in this version. Export the workspace with `export gedcom` to choose them. `--title` and `--language` work for every input.
 - `--language` picks Czech, French or English for headings and labels. `--edition personal` keeps reader-specific wording (see [book export](book-export.md)).
 
 ## Privacy
@@ -58,6 +59,6 @@ A publication ZIP holds one GEDCOM, a `publication.json` at the root, chapter Ma
 }
 ```
 
-Chapters print in the order listed. Each chapter names the family it is about. A picture is shown with a person (`person`), in a chapter (`illustrations`), or wherever the GEDCOM already links it. Every file in the ZIP must be the GEDCOM, `publication.json`, a chapter, or a picture used one of those ways; anything else stops the check with the file's name. A picture without `"rights": "permitted"` waits for your decision and never prints until you confirm it.
+This engine version prints one chapter and does not print pictures yet. A package with more than one chapter is refused with that reason, and accepted pictures are listed in the report as not printed. Chapters will print in the order listed. Each chapter names the family it is about. A picture is shown with a person (`person`), in a chapter (`illustrations`), or wherever the GEDCOM already links it. Every file in the ZIP must be the GEDCOM, `publication.json`, a chapter, or a picture used one of those ways; anything else stops the check with the file's name. A picture without `"rights": "permitted"` waits for your decision and never prints until you confirm it.
 
 The full rules, including every check and its message, are in the [guided publishing spec](superpowers/specs/2026-12-19-guided-publishing-design.md). A synthetic example lives in `tests/fixtures/publication/ashwell/`.

@@ -154,8 +154,10 @@ def check_assignment(inventory: Dict[str, Any], manifest: Optional[Dict[str, Any
     allowed = {inventory["gedcom"]} | set(inventory["gedcom_media"])
     if manifest:
         allowed.add("publication.json")
-        allowed |= {c.get("file") for c in manifest.get("chapters") or [] if isinstance(c, dict)}
-        allowed |= {m.get("file") for m in manifest.get("media") or [] if isinstance(m, dict)}
+        for key in ("chapters", "media"):
+            entries = manifest.get(key)
+            if isinstance(entries, list):   # malformed declarations are refused by validate_manifest, not here
+                allowed |= {e.get("file") for e in entries if isinstance(e, dict)}
     return [_refusal(rel, "unassigned",
                      f"{rel} is not used by the family tree or publication.json. "
                      "Send the tree alone, or link the pictures and paste the story in the selection screen.")
