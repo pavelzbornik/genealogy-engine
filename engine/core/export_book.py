@@ -17,7 +17,7 @@ import sqlite3
 import subprocess
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from .publication_privacy import PRIVACY_API_VERSION
+from .publication_privacy import PRIVACY_API_VERSION, SharedEditionBlocked, clearance_problems
 from .book_coverage import coverage_text
 from .book_reader import reader_pages
 from .book_register import REGISTER_CSS, generation_label, render_register
@@ -1423,6 +1423,14 @@ def export_book(
 
     html_doc = build_book_html(model, theme_name=theme, profile=profile, duplex=duplex, thumb_dir=thumb_dir,
                                basemap=basemap, measure_register=wants_pdf, cover=cover)
+    if model.rendition == "shared":
+        t = strings_for(model.locale)
+        labels = [t["restricted_person"], t["living_person"], t["restricted_note"],
+                  t["restricted_descendants"].split("{")[0].strip(), t["living_descendants"].split("{")[0].strip(),
+                  f'>{_esc(t["living_privacy"])}<']
+        problems = clearance_problems(html_doc, model.withheld_people, model.published_names, labels)
+        if problems:
+            raise SharedEditionBlocked(problems)
     os.makedirs(os.path.dirname(html_abs) or ".", exist_ok=True)
     with open(html_abs, "w", encoding="utf-8", newline="\n") as f:
         f.write(html_doc)

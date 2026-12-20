@@ -4,8 +4,10 @@ A privacy restriction from the source and the living rule are separate facts. Ei
 """
 from __future__ import annotations
 
+import html
 import json
-from typing import Any, FrozenSet, Mapping
+import re
+from typing import Any, Collection, FrozenSet, Iterable, List, Mapping, Sequence
 
 PRIVACY_API_VERSION = 1
 
@@ -30,3 +32,39 @@ def restricted_events(person: Mapping[str, Any]) -> FrozenSet[str]:
 def is_withheld(person: Mapping[str, Any]) -> bool:
     """True when the person is living (`is_living`) or restricted."""
     return bool(person.get("is_living")) or is_restricted(person)
+
+
+class SharedEditionBlocked(Exception):
+    """A shared rendition failed clearance. `problems` name ids and rules, never the withheld values."""
+
+    def __init__(self, problems: Sequence[str]):
+        self.problems = list(problems)
+        super().__init__("Shared edition blocked: " + "; ".join(self.problems))
+
+
+def _plain(markup: str) -> str:
+    text = re.sub(r"<(style|script)\b.*?</\1>", " ", markup, flags=re.S | re.I)
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text)))
+
+
+def clearance_problems(markup: str, withheld: Iterable[Mapping[str, Any]], published_names: Collection[str],
+                       labels: Iterable[str]) -> List[str]:
+    """Clues to withheld people in generated shared output; an empty list means clearance passed.
+
+    `withheld` are mappings with `id` and `full_name`. A name that a published person shares is no clue.
+    `labels` are proof-only wordings; each is looked for in the text and in the markup.
+    This covers what a renderer generates. It cannot establish that free text, a scan or an image is safe.
+    """
+    text = _plain(markup)
+    problems: List[str] = []
+    for person in withheld:
+        pid = str(person.get("id") or "")
+        name = str(person.get("full_name") or "").strip()
+        if pid and re.search(r'(?:id="|#)p-%s"' % re.escape(pid), markup):
+            problems.append(f"{pid}: anchor present in the shared file")
+        if name and " " in name and name not in published_names and name in text:
+            problems.append(f"{pid}: name appears in the shared file")
+    for label in labels:
+        if label and (label in text or label in markup):
+            problems.append(f"proof-only label present: {label!r}")
+    return problems

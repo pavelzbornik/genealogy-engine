@@ -439,3 +439,50 @@ def test_shared_rendition_has_no_protected_slots_counts_or_ancestors_above_them(
     # Permitted relatives who stay keep their details.
     for kept in ("Tomas Lindqvar", "1958–2019", "Marta Selvane", "1934–2001", "Anton Selvane", "1902–1975"):
         assert kept in text, kept
+
+
+def test_shared_export_is_blocked_when_clearance_fails_and_writes_nothing(tmp_path):
+    ws, _ = _import(tmp_path)
+    project = json.loads((ws / "project.json").read_text(encoding="utf-8"))
+    project["name"] = "Ilse Varnow and her kin"
+    (ws / "project.json").write_text(json.dumps(project), encoding="utf-8")
+    sync_db(str(ws), db_path=default_db_path(str(ws)))
+    from engine.core.publication_privacy import SharedEditionBlocked
+    out = tmp_path / "shared.html"
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        import pytest
+        with pytest.raises(SharedEditionBlocked) as err:
+            export_book(con, str(ws), out_path=str(out), scope="family", rendition="shared")
+    finally:
+        con.close()
+    assert not out.exists()
+    assert any("I7" in p for p in err.value.problems)
+    assert not any("Varnow" in p or "Ilse" in p for p in err.value.problems)
+
+
+def test_clearance_problems_flags_labels_anchors_and_unshared_names():
+    from engine.core.publication_privacy import clearance_problems
+
+    withheld = [{"id": "I7", "full_name": "Ilse Varnow"}, {"id": "I9", "full_name": "Anna Selvane"}]
+    html = '<p>Ilse Varnow</p><a href="#p-I9">x</a><span>Protected person</span><p>Anna Selvane</p>'
+    problems = clearance_problems(html, withheld, published_names={"Anna Selvane"}, labels=["Protected person"])
+    assert any(p.startswith("I7:") for p in problems)
+    assert any(p.startswith("I9:") and "anchor" in p for p in problems)
+    assert any("label" in p for p in problems)
+    assert not any("I9" in p and "name" in p for p in problems)  # a name a published person shares is not a clue
+    assert clearance_problems("<p>Tomas</p>", withheld, set(), ["Protected person"]) == []
+
+
+def test_cli_shared_export_reports_a_block_and_exits_2(tmp_path):
+    import subprocess
+    ws, _ = _import(tmp_path)
+    project = json.loads((ws / "project.json").read_text(encoding="utf-8"))
+    project["name"] = "Ilse Varnow and her kin"
+    (ws / "project.json").write_text(json.dumps(project), encoding="utf-8")
+    out = tmp_path / "shared.html"
+    run = subprocess.run([sys.executable, "-m", "engine", "--root", str(ws), "export", "book", "--rendition", "shared",
+                          "-o", str(out)], cwd=str(ROOT), capture_output=True, text=True)
+    assert run.returncode == 2, run.stderr
+    assert json.loads(run.stdout)["clearance"] == "blocked"
+    assert "Varnow" not in run.stdout and not out.exists()
