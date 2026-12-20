@@ -149,3 +149,37 @@ def test_every_reader_image_is_a_referenced_portrait(tmp_path, renderer, monkeyp
     portraits = {p["portrait"] for p in tree["people"] if p.get("portrait")}
     media = {p.relative_to(edition / "reader").as_posix() for p in (edition / "reader" / "media").glob("*")}
     assert media == portraits and len(media) == 1
+
+
+@pytest.mark.skipif(__import__("shutil").which("magick") is None, reason="needs ImageMagick")
+def test_reader_portraits_are_no_larger_than_1600_px(tmp_path, renderer, monkeypatch):
+    import subprocess
+    from engine.core import publication
+    from engine.core.gedcom_package import check_image
+    from test_publication import _with_reader
+    import engine.core.import_gedcom as ig
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    big = tmp_path / "big.jpg"
+    subprocess.run(["magick", "-size", "1800x2400", "gradient:white-gray", str(big)], check=True)
+    original = ig.import_gedcom_to_workspace
+
+    def import_with_big_photo(gedcom_path, ws, *, root_person=None, approved_media=None, extra_media=None, **kw):
+        g = Path(gedcom_path)
+        result = original(str(g if g.is_file() else next(g.glob("*.ged"))), ws, root_person=root_person, **kw)
+        (Path(ws) / "documents").mkdir(exist_ok=True)
+        (Path(ws) / "documents" / "doc_big.jpg").write_bytes(big.read_bytes())
+        (Path(ws) / "data" / "documents.json").write_text(json.dumps({"doc_big": {
+            "caption": "Tom, large scan", "person_ids": ["I1"], "private": True, "approved_for_book": True,
+            "source": {"path": "media/tom-1950.jpg"}}}), encoding="utf-8")
+        return result
+    monkeypatch.setattr(ig, "import_gedcom_to_workspace", import_with_big_photo)
+    out = tmp_path / "book"
+    report = publication.build_proof(_with_reader(monkeypatch, tmp_path), out)
+    report = _answer_all(out, report)
+    assert approve(out, _shared_hashes(report))["approved"]
+    edition = Path(package(out, tmp_path / "editions")["path"])
+    (portrait,) = list((edition / "reader" / "media").glob("*.jpg"))
+    info = check_image(str(portrait), profile="local")
+    assert max(info["width"], info["height"]) == 1600
+    reader = json.loads((edition / "reader" / "manifest.json").read_text(encoding="utf-8"))
+    assert any(f["path"] == portrait.relative_to(edition / "reader").as_posix() for f in reader["files"])

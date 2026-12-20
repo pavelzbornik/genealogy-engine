@@ -22,6 +22,7 @@ from .. import __version__ as ENGINE_VERSION
 from .publication_approval import approval_status
 
 EDITION_FORMAT = "family-edition"
+READER_MAX_PX = 1600
 PRINT_FORMAT = "genealogy-print-handoff"
 READER_FORMAT = "genealogy-reader-package"
 
@@ -71,6 +72,29 @@ def strip_image_metadata(data: bytes, suffix: str) -> bytes:
             i += 12 + length
         return bytes(out)
     return data
+
+
+def _reader_image(path: Path, suffix: str) -> Optional[bytes]:
+    """The picture for a family reading site: at most 1600 px on its long edge, without metadata. A larger picture
+    is downscaled with ImageMagick; without it the picture is left out rather than passed on too large."""
+    import subprocess
+    import tempfile
+    from .gedcom_package import check_image
+
+    info = check_image(str(path), profile="local")
+    if not info.get("width") or not info.get("height"):
+        return None
+    if max(info["width"], info["height"]) <= READER_MAX_PX:
+        return strip_image_metadata(path.read_bytes(), suffix)
+    if not shutil.which("magick"):
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        dst = Path(tmp) / "reader.jpg"
+        res = subprocess.run(["magick", str(path), "-strip", "-resize", f"{READER_MAX_PX}x{READER_MAX_PX}>",
+                              "-quality", "88", str(dst)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if res.returncode != 0 or not dst.is_file():
+            return None
+        return strip_image_metadata(dst.read_bytes(), ".jpg")
 
 
 def _shared_model(out: Path) -> Any:
@@ -202,13 +226,17 @@ def package(out_dir: Any, dest_dir: Any) -> Dict[str, Any]:
     _write_json(reader / "contents.json", {"chapters": _stories(model, report, reader, printed)})
     files = [_entry(reader, "tree.json", "tree"), _entry(reader, "contents.json", "contents")]
     files += [_entry(reader, p.relative_to(reader).as_posix(), "story") for p in sorted((reader / "stories").glob("*.md"))]
+    skipped_portraits = 0
     for photo in _printed_photos(out):
         owners = [pid for pid in photo.get("person_ids", []) if pid in printed
                   and not next(p for p in tree["people"] if p["id"] == pid).get("portrait")]
         suffix = Path(photo["path"]).suffix.lower()
         if not owners or suffix not in (".jpg", ".jpeg"):
             continue                               # the reader takes jpg and webp; PNG portraits are left out
-        data = strip_image_metadata(Path(photo["path"]).read_bytes(), suffix)
+        data = _reader_image(Path(photo["path"]), suffix)
+        if data is None:
+            skipped_portraits += 1
+            continue
         rel = f"media/{_sha(data)}.jpg"
         (reader / "media").mkdir(exist_ok=True)
         (reader / rel).write_bytes(data)
@@ -232,7 +260,8 @@ def package(out_dir: Any, dest_dir: Any) -> Dict[str, Any]:
         "parts": {"print": {"manifest": "print/manifest.json", "sha256": _sha(print_raw)},
                   "reader": {"manifest": "reader/manifest.json", "sha256": _sha(reader_raw)}}})
     return {"packaged": True, "path": str(edition_dir), "publication_id": status["publication_id"],
-            "edition_version": status["edition_version"], "print_items": [i["id"] for i in items]}
+            "edition_version": status["edition_version"], "print_items": [i["id"] for i in items],
+            "portraits_left_out": skipped_portraits}
 
 
 def _printed_photos(out: Path) -> List[Dict[str, Any]]:
