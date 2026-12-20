@@ -147,8 +147,14 @@ class Stopped(SystemExit):
     """The site is stopped. Inherits from SystemExit so that `except Exception` / `except OSError` loops don't swallow it."""
 
 
+PROXY_ROUTE = "@proxy"   # suffix of a site's separate record for the page reader's proxy (page_proxy_brake "separate")
+
+
 def _site_group(host):
     host = (host or "").lower().strip("[]").rstrip(".")
+    if host.endswith(PROXY_ROUTE):
+        group_name, limits = _site_group(host[:-len(PROXY_ROUTE)])
+        return (group_name + PROXY_ROUTE, limits) if group_name else (None, None)
     if not host or any(host == v or host.endswith("." + v) for v in UNBRAKED):
         return None, None
     if host in GROUPS.values():   # a group name itself (brake.py unblock arkotheque, a state file name)
@@ -207,7 +213,7 @@ class _FileLock:
 
 
 def _state_file(group_name):
-    return re.sub(r"[^a-z0-9.-]", "_", group_name) + ".json"
+    return re.sub(r"[^a-z0-9.@-]", "_", group_name) + ".json"
 
 
 def _state_path(group_name):

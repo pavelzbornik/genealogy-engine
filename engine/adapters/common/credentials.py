@@ -64,17 +64,30 @@ def _iter_env(path: Union[str, Path]) -> Iterator[Tuple[int, str, str]]:
         yield lineno, key.strip(), _strip_quotes(raw_val.strip())   # spaces inside quotes are part of the value
 
 
+# Engine settings that are not tied to one source; each may hold an op:// reference or a plain value.
+SETTINGS = {
+    "GENEALOGY_PAGE_PROXY": "optional proxy URL for `engine page read`, such as a local VPN container's proxy",
+}
+
+
 def _plain_ok_slots() -> set:
-    return {var for src in sources.SOURCES.values() if src.credentials_plain_ok for var in src.credentials}
+    return {var for src in sources.SOURCES.values() if src.credentials_plain_ok for var in src.credentials} | set(SETTINGS)
 
 
 def resolve(source: str, field: str, env_path: Optional[Union[str, Path]]) -> str:
     """Like `get`, but falls back to the `.env` file and resolves an `op://` value with `op read`."""
-    var_name = _slot(source, field)
+    return resolve_var(_slot(source, field), env_path)
+
+
+def resolve_var(var_name: str, env_path: Optional[Union[str, Path]], *, required: bool = True) -> str:
+    """Read `var_name` from the environment, else from the `.env` file, and resolve an `op://` value with `op read`.
+    With required=False an unset variable gives an empty string instead of CredentialError."""
     value = os.environ.get(var_name, "")
     if not value.strip() and env_path is not None and Path(env_path).is_file():
         value = next((v for _, k, v in _iter_env(env_path) if k == var_name), "")
     if not value.strip():
+        if not required:
+            return ""
         raise CredentialError(f"{var_name} is not set in the environment or .env")
     if not value.strip().startswith("op://"):
         return value
@@ -136,5 +149,8 @@ def render_env_example() -> str:
             lines.append(f"# {var}=op://Vault/Item/field")
     else:
         lines.append("# No source credential slots are declared yet.")
+    for var, what in SETTINGS.items():
+        lines.append(f"# {var}: {what}; optional, an op:// reference or a plain value")
+        lines.append(f"# {var}=")
     lines.append("")
     return "\n".join(lines)

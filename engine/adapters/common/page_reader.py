@@ -1,0 +1,193 @@
+"""Optional page reader: one public page in Camoufox, a Firefox build that bot checks rarely stop.
+
+Off unless the workspace lists it: `"optional_tools": ["camoufox"]` in project.json, then `engine page setup` installs
+Camoufox into its own virtualenv (about 700 MB) at ~/.local/share/genealogy-engine/camoufox or $GENEALOGY_CAMOUFOX_HOME.
+
+Every read goes through the shared brake (stops, spacing) and robots.txt, loaded in the same browser. A refusal (a
+"blocked" page, a view-limit redirect, HTTP 403/429/503 without a bot check) records a brake stop and exits 3. A bot
+check still showing after the wait exits 1 without a stop. Sources with a browser policy (access tickets) or an agent
+sign-in are refused: they have their own route.
+
+The workspace owner may set GENEALOGY_PAGE_PROXY in .env (an op:// reference or a plain value) to route the reader
+through a proxy, such as a local VPN container. Brake records stay keyed by site; with `"page_proxy_brake": "separate"`
+in project.json the proxy route keeps its own records under <site>@proxy. The engine never picks or switches a proxy.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional
+from urllib.parse import urlsplit
+
+from . import brake, credentials, sources
+
+TOOL = "camoufox"
+CAMOUFOX_PACKAGE = "camoufox[geoip]==0.5.11"
+PROXY_VAR = "GENEALOGY_PAGE_PROXY"
+ROBOTS_AGENTS = ("*", "rodokmen")   # the brake's tool name too: SOA Praha bans it by name in robots.txt
+CHALLENGE = re.compile(r"just a moment|un instant|verifying you are human|verify you are human|making sure you.re not a bot|"
+                       r"cf-turnstile|cf-browser-verification|challenges\.cloudflare\.com", re.I)
+REFUSAL = re.compile(r"Attack detected|Your request has been blocked|Access denied|Too many requests", re.I)
+VIEW_LIMIT = "view_limit_redirect"
+RUN_TIMEOUT = 240
+
+
+@dataclass
+class ReadResult:
+    code: int
+    message: str = ""
+    output: Dict[str, Any] = field(default_factory=dict)
+
+
+def _project(root: str) -> Dict[str, Any]:
+    try:
+        with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def enabled(root: str) -> bool:
+    tools = _project(root).get("optional_tools") or []
+    return isinstance(tools, list) and TOOL in tools
+
+
+NOT_ENABLED = ('the page reader is not enabled in this workspace. The workspace owner turns it on by adding "camoufox" '
+               'to "optional_tools" in project.json and running `engine page setup`; until then use trawl or ask the user')
+
+
+def home() -> Path:
+    env = os.environ.get("GENEALOGY_CAMOUFOX_HOME")
+    return Path(env) if env else Path.home() / ".local" / "share" / "genealogy-engine" / "camoufox"
+
+
+def _venv_python(venv: Path) -> Path:
+    return venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def setup(root: str, run: Callable[..., Any] = subprocess.run):
+    """Install Camoufox into its own virtualenv. Returns (exit code, message)."""
+    if not enabled(root):
+        return 2, NOT_ENABLED
+    venv = home()
+    py = _venv_python(venv)
+    uv = shutil.which("uv")
+    steps = ([[uv, "venv", "--python", "3.12", str(venv)], [uv, "pip", "install", "--python", str(py), CAMOUFOX_PACKAGE]]
+             if uv else [[sys.executable, "-m", "venv", str(venv)], [str(py), "-m", "pip", "install", CAMOUFOX_PACKAGE]])
+    if py.exists():
+        steps = steps[1:]
+    steps.append([str(py), "-m", "camoufox", "fetch"])
+    for cmd in steps:
+        done = run(cmd)
+        if getattr(done, "returncode", 1) != 0:
+            return 1, f"page setup: {' '.join(cmd[:3])} ... failed"
+    return 0, f"page setup: Camoufox is installed in {venv}"
+
+
+def subprocess_runner(config: Dict[str, Any], run: Callable[..., Any] = subprocess.run) -> Dict[str, Any]:
+    """Run page_reader_runner.py in the Camoufox virtualenv. The config (it may hold the proxy's credentials) goes on
+    stdin, never on the command line."""
+    py = _venv_python(home())
+    if not py.exists():
+        return {"error": f"Camoufox is not installed at {home()}; run `engine page setup`"}
+    cmd = [str(py), "-I", str(Path(__file__).with_name("page_reader_runner.py"))]
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        xvfb = shutil.which("xvfb-run")
+        if not xvfb:
+            return {"error": "no display: install xvfb (xvfb-run) so Camoufox can run headed"}
+        cmd = [xvfb, "-a"] + cmd
+    try:
+        done = run(cmd, input=json.dumps(config), capture_output=True, text=True, timeout=RUN_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"error": f"the Camoufox runner did not finish ({type(exc).__name__})"}
+    try:
+        out = json.loads((done.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        tail = (done.stderr or "").strip().splitlines()[-1:] or ["no output"]
+        return {"error": f"the Camoufox runner failed: {tail[0][:300]}"}
+    return out if isinstance(out, dict) else {"error": "the Camoufox runner returned no result"}
+
+
+def _stopped(call: Callable[[], Any]) -> bool:
+    try:
+        call()
+    except brake.Stopped:
+        return True
+    return False
+
+
+def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] = None, want_html: bool = False,
+         runner: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None) -> ReadResult:
+    if not enabled(root):
+        return ReadResult(2, NOT_ENABLED)
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in ("http", "https") or not host:
+        return ReadResult(2, "give an http(s) address")
+    src = sources.source_for(url)
+    if src is not None and (src.browser is not None or src.signin is not None):
+        return ReadResult(2, f"{src.name} has its own browser route (access tickets or sign-in); "
+                             f"the page reader does not read it")
+    try:
+        proxy = credentials.resolve_var(PROXY_VAR, os.path.join(root, ".env"), required=False).strip() or None
+    except credentials.CredentialError as exc:
+        return ReadResult(2, str(exc))
+    choice = _project(root).get("page_proxy_brake", "shared")
+    if choice not in ("shared", "separate"):
+        return ReadResult(2, 'page_proxy_brake in project.json must be "shared" or "separate"')
+    route = "proxy" if proxy and choice == "separate" else "direct"
+    site = sources.brake_key(src) if src is not None else host   # geneanet.org covers gw. and en.geneanet.org
+    key = site + brake.PROXY_ROUTE if route == "proxy" else site
+    group_name, limits = brake._site_group(key)
+
+    # two turns: robots.txt, then the page
+    if group_name and (_stopped(lambda: brake.wait_turn(key)) or _stopped(lambda: brake.wait_turn(key))):
+        return ReadResult(3, f"{group_name} is stopped in the brake; do other work and tell the user")
+    config = {"url": url, "wait": float(wait), "screenshot": screenshot, "html": True, "proxy": proxy,
+              "robots_agents": list(ROBOTS_AGENTS), "gap": limits[0] if limits else 0.0}
+    page = (runner or subprocess_runner)(config)
+    if page.get("error"):
+        return ReadResult(1, f"page read: {page['error']}")
+    robots = page.get("robots")
+    if robots == "disallowed":
+        return ReadResult(2, f"robots.txt of {host} disallows this address; do not read it")
+    if robots == "unreachable":
+        return ReadResult(2, f"robots.txt of {host} could not be loaded (server error), so the site counts as closed "
+                             "to tools for now (RFC 9309)")
+    html = page.get("html") or ""
+    title, text = page.get("title") or "", page.get("text") or ""
+    status, final_url = page.get("status"), page.get("final_url") or url
+    challenge = bool(CHALLENGE.search(title) or CHALLENGE.search(html[:200000]))
+    output: Dict[str, Any] = {"url": url, "final_url": final_url, "status": status, "title": title,
+                              "challenge": challenge, "text": text, "via_proxy": bool(proxy), "brake_route": route}
+    if want_html:
+        output["html"] = html
+    if screenshot and page.get("screenshot"):
+        output["screenshot"] = page["screenshot"]
+
+    reason = None
+    if VIEW_LIMIT in final_url:
+        reason = "view limit redirect"
+    elif not challenge:
+        block_text = src.block_text if src is not None else None
+        if REFUSAL.search(title) or REFUSAL.search(text[:5000]):
+            reason = "the page reports a block"
+        elif block_text is not None and block_text.search(html.encode("utf-8", "replace")):
+            reason = "the page reports a block"
+        elif status in (403, 429, 503):
+            reason = f"HTTP {status}"
+    if reason and group_name:
+        if _stopped(lambda: brake.stop_site(key, f"page reader: {reason}")):
+            return ReadResult(3, f"{host} refused the page ({reason}); the brake stopped it. Do not retry; tell the user",
+                              output)
+    if challenge:
+        return ReadResult(1, "a bot check is still showing after the wait; no stop recorded. Leave the page to the user",
+                          output)
+    return ReadResult(0, "", output)
