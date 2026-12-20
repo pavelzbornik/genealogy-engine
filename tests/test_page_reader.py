@@ -661,3 +661,188 @@ def test_a_solver_page_is_judged_with_the_whole_robots_file(ws, monkeypatch):
     res = _read(ws, runner=FakeRunner(page), route="direct",
                 solver_fetch=FakeSolver(url="https://gw.geneanet.org/garric?m=A&p=victor"))
     assert res.code == 2 and "robots.txt" in res.message
+
+
+# --- user-confirmed VPN override for one site -----------------------------------------------------------------------
+
+def _override_ws(ws, monkeypatch, allow=True):
+    _project_json(ws, page_routes={"default": "direct"}, **({"vpn_override": "ask"} if allow else {}))
+    monkeypatch.setenv("GENEALOGY_PAGE_PROXY", "http://127.0.0.1:8888")
+
+
+def _stop_geneanet():
+    from engine.adapters.common import brake
+
+    with pytest.raises(brake.Stopped):
+        brake.stop_site("geneanet.org", "view limit")
+
+
+def test_brake_override_record_set_read_list_clear(ws):
+    from engine.adapters.common import brake
+
+    now = brake.time.time()
+    brake.set_override("gw.geneanet.org", "vpn", now + 3600, "user confirmed: yes")
+    ov = brake.override_for("en.geneanet.org")
+    assert ov["route"] == "vpn" and ov["reason"] == "user confirmed: yes" and ov["until"] == pytest.approx(now + 3600)
+    assert [site for site, _ in brake.list_overrides()] == ["geneanet.org"]
+    assert brake.clear_override("geneanet.org") is True
+    assert brake.override_for("geneanet.org") is None and brake.clear_override("geneanet.org") is False
+
+
+def test_an_expired_override_is_ignored(ws):
+    from engine.adapters.common import brake
+
+    brake.set_override("geneanet.org", "vpn", brake.time.time() - 1, "old")
+    assert brake.override_for("geneanet.org") is None and brake.list_overrides() == []
+
+
+def test_override_opens_the_vpn_route_for_a_stopped_site_only(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _override_ws(ws, monkeypatch)
+    _stop_geneanet()
+    assert _read(ws, route="vpn").code == 3                       # no override yet: the shared stop holds
+    brake.set_override("geneanet.org", "vpn", brake.time.time() + 3600, "user confirmed: go")
+    res = _read(ws, route="vpn")
+    assert res.code == 0 and res.output["brake_route"] == "proxy"
+    assert res.output["override"]["reason"] == "user confirmed: go"
+    assert _read(ws, route="direct").code == 3                    # the direct route stays stopped
+    assert _read(ws, "https://example.org/x", route="vpn",
+                 runner=FakeRunner(dict(PAGE, final_url="https://example.org/x"))).output.get("override") is None
+
+
+def test_a_refusal_during_the_override_stops_the_vpn_route(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _override_ws(ws, monkeypatch)
+    brake.set_override("geneanet.org", "vpn", brake.time.time() + 3600, "user confirmed")
+    assert _read(ws, route="vpn", runner=FakeRunner(dict(PAGE, status=429))).code == 3
+    assert brake.stopped_until("geneanet.org@proxy")
+    assert _read(ws, route="vpn").code == 3                       # the override does not lift a VPN stop
+
+
+def test_after_the_override_ends_the_shared_stop_holds_again(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _override_ws(ws, monkeypatch)
+    _stop_geneanet()
+    brake.set_override("geneanet.org", "vpn", brake.time.time() + 3600, "user confirmed")
+    assert _read(ws, route="vpn").code == 0
+    brake.clear_override("geneanet.org")
+    assert _read(ws, route="vpn").code == 3
+
+
+def test_brake_status_shows_a_live_override(ws, capsys):
+    from engine.adapters.common import brake
+
+    brake.set_override("geneanet.org", "vpn", brake.time.time() + 3600, "user confirmed: two hours")
+    brake._status()
+    out = capsys.readouterr().out
+    assert "geneanet.org" in out and "VPN override" in out and "user confirmed: two hours" in out
+
+
+def test_override_command_needs_the_owner_setting_and_a_proxy(ws, monkeypatch):
+    from engine.adapters.common import page_reader
+
+    _override_ws(ws, monkeypatch, allow=False)
+    code, msg, _ = page_reader.override(str(ws), "geneanet.org", hours=2, reason="user confirmed")
+    assert code == 2 and "vpn_override" in msg
+    _override_ws(ws, monkeypatch)
+    monkeypatch.delenv("GENEALOGY_PAGE_PROXY")
+    code, msg, _ = page_reader.override(str(ws), "geneanet.org", hours=2, reason="user confirmed")
+    assert code == 2 and "GENEALOGY_PAGE_PROXY" in msg
+
+
+@pytest.mark.parametrize("site", ["https://www.familysearch.org/ark:/x", "findagrave.com", "localhost"])
+def test_override_refuses_sources_the_reader_refuses(ws, monkeypatch, site):
+    from engine.adapters.common import page_reader
+
+    _override_ws(ws, monkeypatch)
+    code, _, _ = page_reader.override(str(ws), site, hours=2, reason="user confirmed")
+    assert code == 2
+
+
+@pytest.mark.parametrize("hours,reason", [(0, "x"), (25, "x"), (2, ""), (2, "   ")])
+def test_override_checks_hours_and_reason(ws, monkeypatch, hours, reason):
+    from engine.adapters.common import page_reader
+
+    _override_ws(ws, monkeypatch)
+    assert page_reader.override(str(ws), "geneanet.org", hours=hours, reason=reason)[0] == 2
+
+
+def test_override_set_replace_list_clear(ws, monkeypatch):
+    from engine.adapters.common import brake, page_reader
+
+    _override_ws(ws, monkeypatch)
+    code, _, out = page_reader.override(str(ws), "https://gw.geneanet.org/garric", hours=2, reason="user confirmed: 2h")
+    assert code == 0 and out["site"] == "geneanet.org" and out["reason"] == "user confirmed: 2h"
+    first_until = out["until"]
+    code, _, out = page_reader.override(str(ws), "geneanet.org", hours=5, reason="user confirmed: 5h")
+    assert code == 0 and out["until"] > first_until
+    code, _, out = page_reader.override(str(ws), None, list_only=True)
+    assert code == 0 and [o["site"] for o in out["overrides"]] == ["geneanet.org"]
+    assert out["overrides"][0]["reason"] == "user confirmed: 5h"
+    code, _, out = page_reader.override(str(ws), "geneanet.org", clear=True)
+    assert code == 0 and out["cleared"] is True and brake.override_for("geneanet.org") is None
+
+
+def test_cli_page_override_without_the_setting_exits_2(tmp_path):
+    import subprocess
+
+    (tmp_path / "project.json").write_text(json.dumps({"optional_tools": ["camoufox"]}), encoding="utf-8")
+    done = subprocess.run([sys.executable, "-X", "utf8", "-m", "engine", "--root", str(tmp_path), "page", "override",
+                           "geneanet.org", "--reason", "user confirmed"], capture_output=True, text=True, cwd=ROOT)
+    assert done.returncode == 2 and "vpn_override" in done.stderr
+
+
+def test_an_override_applies_only_where_the_workspace_allows_it(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _override_ws(ws, monkeypatch, allow=False)            # this workspace never allowed overrides
+    _stop_geneanet()
+    brake.set_override("geneanet.org", "vpn", brake.time.time() + 3600, "set from another workspace")
+    res = _read(ws, route="vpn")
+    assert res.code == 3 and "override" not in res.output
+
+
+def test_an_override_that_ends_between_turns_stops_the_read(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _override_ws(ws, monkeypatch)
+    _stop_geneanet()
+    brake.set_override("geneanet.org", "vpn", brake.time.time() + 3600, "user confirmed")
+    runner = FakeRunner(between=lambda: brake.clear_override("geneanet.org"))
+    assert _read(ws, route="vpn", runner=runner).code == 3
+    assert runner.turns == ["robots", "page"]             # the page turn was refused
+
+
+def test_an_override_that_ends_before_the_solver_stops_the_hand_off(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _override_ws(ws, monkeypatch)
+    monkeypatch.setenv("GENEALOGY_PAGE_SOLVER", "http://127.0.0.1:8191")
+    _stop_geneanet()
+    brake.set_override("geneanet.org", "vpn", brake.time.time() + 3600, "user confirmed")
+    solver = FakeSolver()
+    runner = FakeRunner(CHALLENGED, after=lambda: brake.clear_override("geneanet.org"))
+    assert _read(ws, route="vpn", runner=runner, solver_fetch=solver).code == 3
+    assert solver.calls == []
+
+
+def test_an_override_that_ends_during_the_brake_wait_stops_the_read(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _override_ws(ws, monkeypatch)
+    _stop_geneanet()
+    brake.set_override("geneanet.org", "vpn", brake.time.time() + 3600, "user confirmed")
+    real, calls = brake.wait_turn, []
+
+    def waiting(key, image=None):   # another process clears the override while this read sleeps for its slot
+        calls.append(key)
+        real(key)
+        if len(calls) == 2:
+            brake.clear_override("geneanet.org")
+    monkeypatch.setattr(brake, "wait_turn", waiting)
+    runner = FakeRunner()
+    assert _read(ws, route="vpn", runner=runner).code == 3
+    assert len(calls) == 2 and runner.turns == ["robots", "page"]

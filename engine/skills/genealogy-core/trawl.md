@@ -17,4 +17,13 @@ Some workspaces turn on a second reader: `"optional_tools": ["camoufox"]` in `pr
   - use `vpn` where the owner set it, or for a site that limits views per IP when the owner gave the VPN route its own brake records (`"page_proxy_brake": "separate"`);
   - never switch routes to get past a stop. Exit 3 ends the work on that site; tell the user.
 - When the owner set a challenge solver (`GENEALOGY_PAGE_SOLVER`), a bot check that Camoufox could not clear goes to the solver once, on the same route, under its own brake turn, and the output says `"solver": true`. It counts as a page view.
-- `.env`, `project.json` (`optional_tools`, `page_routes`, `page_proxy_brake`) and brake stops belong to the owner. Never edit them, and never run `engine brake unblock` yourself.
+- `.env`, `project.json` (`optional_tools`, `page_routes`, `page_proxy_brake`, `vpn_override`) and brake stops belong to the owner. Never edit them, and never run `engine brake unblock` yourself.
+
+### When a site blocked the machine's IP and the user wants to go on
+Only where `project.json` has `"vpn_override": "ask"`; otherwise report the stop and offer nothing. After `engine page read` exits 3:
+1. Tell the user which site stopped, when and why (`engine brake status`).
+2. Say plainly that reading it through the VPN goes around the site's own limit, may break its terms of use, and can lead to a wider ban.
+3. Ask with the question tool whether to open the VPN route for that site, offering a duration (default 2 hours). Never decide yourself, and after a "no" don't ask again in the same session.
+4. Only after an explicit yes, run `engine page override <site> --hours N --reason "user confirmed: <the user's words>"`, then read with `--route vpn`.
+5. The VPN route keeps its own brake: one page at a time and the site's view budget. A refusal there stops the VPN route too (exit 3); the override does not lift it. Stop and report.
+- The direct route stays stopped throughout. `engine page override --list` shows live overrides, `--clear` ends one. Never run `engine page override` without the user's yes in the same conversation.

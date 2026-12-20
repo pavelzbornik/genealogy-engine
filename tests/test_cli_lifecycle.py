@@ -105,7 +105,7 @@ OTHER = {
         'brake',
         'access status|take|next|done|block|check-env',
         'signin status|start|report',
-        'page setup|read',
+        'page setup|read|override',
         'downloads list|ingest',
         'fr td|military|classe|mairie|iiif|geneanet-diff|geocode|cgd',
         'fr ligeo search|record|views',

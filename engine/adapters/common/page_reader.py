@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.request
 from dataclasses import dataclass, field
 from html import unescape as html_unescape
@@ -220,8 +221,10 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
     choice = project.get("page_proxy_brake", "shared")
     if choice not in ("shared", "separate"):
         return ReadResult(2, 'page_proxy_brake in project.json must be "shared" or "separate"')
-    brake_route = "proxy" if proxy and choice == "separate" else "direct"
     site = sources.brake_key(src) if src is not None else host   # geneanet.org covers gw. and en.geneanet.org
+    # a user-confirmed override opens this site's vpn route, where this workspace allows overrides at all
+    override = brake.override_for(site) if proxy and project.get("vpn_override") == "ask" else None
+    brake_route = "proxy" if proxy and (choice == "separate" or override) else "direct"
     key = site + brake.PROXY_ROUTE if brake_route == "proxy" else site
     group_name, _ = brake._site_group(key)
     if brake.stopped_until(key):   # before starting a browser for nothing
@@ -231,6 +234,9 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
     def turn(_url: str) -> bool:
         """The brake turn right before each navigation (robots.txt, then the page), with a fresh stop check."""
         if group_name and _stopped(lambda: brake.wait_turn(key)):
+            stopped.append(True)
+            return False
+        if override and not brake.override_for(site):   # ended or cleared during this read, the slot wait included
             stopped.append(True)
             return False
         return True
@@ -254,6 +260,8 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
             else:
                 res = _hand_off(url, host, src, key, group_name, page, res, turn, stopped, want_html, route,
                                 brake_route, base, via, wait, solver_fetch or solver_request)
+        if override and res.output:
+            res.output["override"] = {"until": override["until"], "reason": override.get("reason", "")}
         if partial and res.accepted and not res.output.get("solver") and os.path.getsize(partial) > 0:
             os.replace(partial, screenshot)
             res.output["screenshot"] = screenshot
@@ -394,3 +402,35 @@ def _hand_off(url: str, host: str, src: Optional[sources.Source], key: str, grou
     if res.output:
         res.output["solver"] = True
     return res
+
+
+def override(root: str, site: Optional[str], *, hours: float = 2.0, reason: str = "", clear: bool = False,
+             list_only: bool = False):
+    """`engine page override`: open the vpn route for one site after the user confirmed it, end it, or list the live
+    ones. Returns (exit code, message, output)."""
+    if list_only:
+        return 0, "", {"overrides": [dict(o, site=s) for s, o in brake.list_overrides()]}
+    if not site:
+        return 2, "give a site (a host or an address)", {}
+    if clear:
+        cleared = brake.clear_override(site)
+        return 0, "", {"site": brake._override_site(site), "cleared": cleared}
+    if _project(root).get("vpn_override") != "ask":
+        return 2, ('a VPN override is not allowed in this workspace; the workspace owner allows it with '
+                   '"vpn_override": "ask" in project.json'), {}
+    if not credentials.is_set(PROXY_VAR, os.path.join(root, ".env")):
+        return 2, f"a VPN override needs {PROXY_VAR} in the workspace .env; the workspace owner sets it", {}
+    if not 1 <= hours <= 24:
+        return 2, "--hours is 1 to 24", {}
+    if not (reason or "").strip():
+        return 2, '--reason is required: quote the user\'s confirmation ("user confirmed: ...")', {}
+    host = (urlsplit(site).hostname if "://" in site else site).lower()
+    src = sources.source_for(host)
+    if src is not None and (src.browser is not None or src.signin is not None or not src.automated_browser):
+        return 2, f"{src.name} is not read by the page reader, so it has no VPN route to open", {}
+    key = brake._override_site(host)
+    if not key:
+        return 2, f"{host} is not a braked site", {}
+    until = time.time() + hours * 3600
+    brake.set_override(host, "vpn", until, reason.strip())
+    return 0, "", {"site": key, "route": "vpn", "until": until, "reason": reason.strip()}
