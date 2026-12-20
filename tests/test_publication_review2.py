@@ -348,6 +348,36 @@ def test_a_utf16_tree_keeps_a_restricted_owner_of_a_shared_photo(tmp_path, rende
     assert calls and all(e["path"] != "media/tom-1950.jpg" for e in calls[-1]["approved"] + calls[-1]["extra"])
 
 
+# intake: the poster layout carries the chart's depth and fit facts as stable codes -------------------------------
+
+def test_the_poster_layout_carries_depth_fit_facts_and_warning_codes(tmp_path, renderer, monkeypatch):
+    from test_publication import _FakeChart, _STATED, _unrestricted_gedcom
+    notes = ["This tree fills a small part of the poster at the largest type the chart uses. The A4 spread uses "
+             "the space better.", "Compact cards: places are left out so the names stay legible at this depth.",
+             "Something new the chart says."]
+    chart = _FakeChart(dict(_STATED, generations=4, requested_generations=6, recorded_generations={"a": 5, "b": 7},
+                            min_pt=10.0, warnings=notes))
+    monkeypatch.setattr(publication, "_couple_chart", lambda: chart)
+    report = build_proof(_unrestricted_gedcom(tmp_path), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    poster = next(l for l in report["layouts"] if l["id"] == "poster")
+    assert poster["generations"] == 4 and poster["requested_generations"] == 6
+    assert poster["recorded_generations"] == {"a": 5, "b": 7} and poster["min_pt"] == 10.0
+    assert poster["warnings"] == ["poster_underfilled", "compact_cards", "chart_note", "generations_limited"]
+    assert poster["notes"] == notes
+
+
+def test_codes_the_chart_supplies_pass_through_and_a_full_poster_has_no_warnings(tmp_path, renderer, monkeypatch):
+    from test_publication import _FakeChart, _STATED, _unrestricted_gedcom
+    monkeypatch.setattr(publication, "_couple_chart", lambda: _FakeChart(dict(
+        _STATED, generations=6, requested_generations=6, warnings=[])))
+    report = build_proof(_unrestricted_gedcom(tmp_path), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    poster = next(l for l in report["layouts"] if l["id"] == "poster")
+    assert poster["warnings"] == [] and poster["notes"] == []
+    assert publication.chart_warning_codes({"warning_codes": ["poster_underfilled"],
+                                            "warnings": ["This tree fills a small part of the poster."]}) == \
+        ["poster_underfilled"]
+
+
 @pytest.mark.parametrize("where,value", [
     ("illustrations", 3), ("illustrations", "media/tom-1950.jpg"), ("family", ["@F1@"]), ("family", {"id": "@F1@"}),
     ("person", ["@I1@"]), ("person", {"id": "@I1@"}), ("focus.family", ["@F1@"]), ("focus.person", {"x": 1}),

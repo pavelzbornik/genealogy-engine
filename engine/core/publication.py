@@ -295,6 +295,10 @@ def inspect_input(path: Any, *, profile: str = "publication") -> Dict[str, Any]:
 REPORT_FORMAT = "genealogy-proof-report"
 REPORT_VERSION = 1
 SETTINGS_FORMAT = "genealogy-publish-settings"
+# The chart words its warnings for people. Until it states codes itself (`warning_codes`), these phrases, pinned by
+# the chart's own tests, map them to codes a host can rely on. Anything else is "chart_note".
+CHART_WARNINGS = (("small part of the poster", "poster_underfilled"), ("requested generations", "generations_limited"),
+                  ("Compact cards", "compact_cards"), ("partner is withheld", "partner_withheld"))
 REPRODUCIBLE_EPOCH = "946684800"   # 2000-01-01; any fixed value makes repeated builds byte-identical
 
 # What an owner may answer to each kind of decision. Restricted people can only stay hidden; a blocked shared
@@ -433,6 +437,20 @@ def _shared_clearance(renderer_report: Dict[str, Any]) -> Dict[str, Any]:
     if stated:
         return {"shared_clear": True, "audience": "shared", "clearance": "passed"}
     return {"shared_clear": False, "reason": "renderer_unverified"}
+
+
+def chart_warning_codes(chart_report: Dict[str, Any]) -> List[str]:
+    """Stable codes for the chart's warnings: its own `warning_codes` when it states them, else codes read from its
+    wording, plus generations_limited whenever it drew fewer generations than requested."""
+    if chart_report.get("warning_codes") is not None:
+        codes = [str(c) for c in chart_report["warning_codes"]]
+    else:
+        codes = [next((code for phrase, code in CHART_WARNINGS if phrase in str(note)), "chart_note")
+                 for note in chart_report.get("warnings") or []]
+    drawn, wanted = chart_report.get("generations"), chart_report.get("requested_generations")
+    if isinstance(drawn, int) and isinstance(wanted, int) and drawn < wanted:
+        codes.append("generations_limited")
+    return list(dict.fromkeys(codes))
 
 
 def media_key(path: str) -> str:
@@ -862,15 +880,17 @@ def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any]) -> Dict[str,
             printed = chart_report.get("print") or {}
             layout = {"id": "poster", "product": "poster", "trim_mm": printed.get("trim_mm") or facts.get("trim_mm"),
                       "bleed_mm": printed.get("bleed_mm", 0), "sheets": facts.get("pages", 1)}
-            for key in ("generations", "requested_generations"):
+            for key in ("generations", "requested_generations", "recorded_generations", "min_pt"):
                 if chart_report.get(key) is not None:
                     layout[key] = chart_report[key]
+            layout["warnings"] = chart_warning_codes(chart_report)
+            layout["notes"] = list(dict.fromkeys(chart_report.get("warnings") or []))
             for n, note in enumerate(dict.fromkeys(chart_report.get("warnings") or [])):
                 report["decisions"].append({"id": f"poster:note:{n}", "kind": "chart_note", "blocking": False,
                                             "message": note})
             if printed.get("trim_mm") and facts.get("trim_mm") and \
                     [round(v) for v in facts["trim_mm"]] != [round(v) for v in printed["trim_mm"]]:
-                layout["warnings"] = ["trim_box_mismatch"]
+                layout["warnings"].append("trim_box_mismatch")
                 report["decisions"].append({
                     "id": "poster:trim", "kind": "trim_box_mismatch", "blocking": False, "blocks": ["print"],
                     "message": f"The poster file's trim box is {facts['trim_mm'][0]:g} x {facts['trim_mm'][1]:g} mm, but "

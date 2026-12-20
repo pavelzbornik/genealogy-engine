@@ -513,7 +513,8 @@ def test_a_poster_that_states_a_shared_rendering_is_clear(tmp_path, fake_rendere
     assert chart.calls == [("I1", "I2", "poster", "fr", "shared")]
     assert sorted(p.name for p in (tmp_path / "p" / "proof").glob("poster*")) == ["poster.pdf"]
     assert report["privacy"]["items"]["poster"] == {"shared_clear": True, "audience": "shared", "clearance": "passed"}
-    assert _poster(report) == {"id": "poster", "product": "poster", "trim_mm": [700, 500], "bleed_mm": 3, "sheets": 1}
+    assert _poster(report) == {"id": "poster", "product": "poster", "trim_mm": [700, 500], "bleed_mm": 3, "sheets": 1,
+                               "warnings": [], "notes": []}
     assert any(f["role"] == "poster" for f in report["files"])
 
 
@@ -623,7 +624,7 @@ def test_a_chart_pdf_with_a_correct_trim_box_passes(tmp_path, fake_renderer, mon
                        trim_box=(8.503937, 8.503937, 1992.755906, 1425.826772))
     monkeypatch.setattr(publication, "_couple_chart", lambda: chart)
     report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
-    assert "warnings" not in _poster(report)
+    assert _poster(report)["warnings"] == []
     assert not [d for d in report["decisions"] if d["kind"] == "trim_box_mismatch"]
 
 
