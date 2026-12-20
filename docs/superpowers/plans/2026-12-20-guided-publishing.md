@@ -47,6 +47,7 @@ Agreed inputs for slice 2:
 - A chart item whose PDF trim box disagrees with its report (`trim_box_mismatch`) is refused for the print handoff.
 - Reader stories have front matter with exactly `title`, `people` (inline list) and `book_pages` (inline list). `contents.json` chapters carry `story: <slug>`.
 - Manifest paths go through the import layer's `resolve_path(package, value, base="root")` once it is pushed.
+- The shared book export writes to its own folders (`proof/shared/` for the PDFs, `work/shared/` for the HTML and thumbnails). Packages take only the shared PDFs, never HTML or thumbnails, which can contain local paths.
 
 ### Slice 3: local connector and skill (PR C)
 
