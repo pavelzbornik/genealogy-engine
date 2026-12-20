@@ -222,7 +222,8 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
     if choice not in ("shared", "separate"):
         return ReadResult(2, 'page_proxy_brake in project.json must be "shared" or "separate"')
     site = sources.brake_key(src) if src is not None else host   # geneanet.org covers gw. and en.geneanet.org
-    override = brake.override_for(site) if proxy else None   # a user-confirmed override opens this site's vpn route
+    # a user-confirmed override opens this site's vpn route, where this workspace allows overrides at all
+    override = brake.override_for(site) if proxy and project.get("vpn_override") == "ask" else None
     brake_route = "proxy" if proxy and (choice == "separate" or override) else "direct"
     key = site + brake.PROXY_ROUTE if brake_route == "proxy" else site
     group_name, _ = brake._site_group(key)
@@ -232,6 +233,9 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
 
     def turn(_url: str) -> bool:
         """The brake turn right before each navigation (robots.txt, then the page), with a fresh stop check."""
+        if override and not brake.override_for(site):   # the override ended or was cleared during this read
+            stopped.append(True)
+            return False
         if group_name and _stopped(lambda: brake.wait_turn(key)):
             stopped.append(True)
             return False

@@ -20,10 +20,11 @@ The engine cannot tell the user from the agent: both type into the same terminal
   - for unbraked hosts.
 - Running it again for the same site replaces the override, with the new end time and reason.
 - `engine page override <site> --clear` ends it early. `engine page override --list` prints the live overrides.
-- The override is stored in the site's brake record, in the state folder the brake uses (`override: {"route": "vpn", "until": ..., "reason": ..., "set": ...}`), so every workspace on the machine sees it. `engine brake status` shows a live override next to the site's stop.
+- The override is stored in the site's brake record, in the state folder the brake uses (`override: {"route": "vpn", "until": ..., "reason": ..., "set": ...}`), so every workspace using that folder (normally all of them on the machine) sees it. Unlike stops, overrides are not copied into the legacy or fallback folders. `engine brake status` shows a live override next to the site's stop.
 
 ## 3. What the override changes, and what it does not
 
+- A read applies an override only where its own workspace has `"vpn_override": "ask"`. The check happens again before each navigation (robots.txt, the page, a solver hand-off), so an override that ends or is cleared mid-read stops the read (exit 3).
 - While an override is live and the read uses the `vpn` route, the page reader keeps that site's brake record under `<site>@proxy`, as `page_proxy_brake: separate` does, but for this site only:
   - the direct route's stop stays in place;
   - the VPN route has its own spacing and view budget;

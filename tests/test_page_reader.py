@@ -793,3 +793,37 @@ def test_cli_page_override_without_the_setting_exits_2(tmp_path):
     done = subprocess.run([sys.executable, "-X", "utf8", "-m", "engine", "--root", str(tmp_path), "page", "override",
                            "geneanet.org", "--reason", "user confirmed"], capture_output=True, text=True, cwd=ROOT)
     assert done.returncode == 2 and "vpn_override" in done.stderr
+
+
+def test_an_override_applies_only_where_the_workspace_allows_it(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _override_ws(ws, monkeypatch, allow=False)            # this workspace never allowed overrides
+    _stop_geneanet()
+    brake.set_override("geneanet.org", "vpn", brake.time.time() + 3600, "set from another workspace")
+    res = _read(ws, route="vpn")
+    assert res.code == 3 and "override" not in res.output
+
+
+def test_an_override_that_ends_between_turns_stops_the_read(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _override_ws(ws, monkeypatch)
+    _stop_geneanet()
+    brake.set_override("geneanet.org", "vpn", brake.time.time() + 3600, "user confirmed")
+    runner = FakeRunner(between=lambda: brake.clear_override("geneanet.org"))
+    assert _read(ws, route="vpn", runner=runner).code == 3
+    assert runner.turns == ["robots", "page"]             # the page turn was refused
+
+
+def test_an_override_that_ends_before_the_solver_stops_the_hand_off(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _override_ws(ws, monkeypatch)
+    monkeypatch.setenv("GENEALOGY_PAGE_SOLVER", "http://127.0.0.1:8191")
+    _stop_geneanet()
+    brake.set_override("geneanet.org", "vpn", brake.time.time() + 3600, "user confirmed")
+    solver = FakeSolver()
+    runner = FakeRunner(CHALLENGED, after=lambda: brake.clear_override("geneanet.org"))
+    assert _read(ws, route="vpn", runner=runner, solver_fetch=solver).code == 3
+    assert solver.calls == []
