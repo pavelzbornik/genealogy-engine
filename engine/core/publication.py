@@ -498,6 +498,11 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
             if printed.get("trim_mm") and facts.get("trim_mm") and \
                     [round(v) for v in facts["trim_mm"]] != [round(v) for v in printed["trim_mm"]]:
                 layout["warnings"] = ["trim_box_mismatch"]
+                report["decisions"].append({
+                    "id": "poster:trim", "kind": "trim_box_mismatch", "blocking": False, "blocks": ["print"],
+                    "message": f"The poster file's trim box is {facts['trim_mm'][0]:g} x {facts['trim_mm'][1]:g} mm, but "
+                               f"the chart reports {printed['trim_mm'][0]:g} x {printed['trim_mm'][1]:g} mm with "
+                               f"{printed.get('bleed_mm', 0):g} mm bleed. It cannot go to a printer until they agree."})
             report["layouts"].append(layout)
             report["files"].append(_file_entry(out, proof / "poster.pdf", "poster"))
             items["poster"] = _shared_clearance(chart_report)

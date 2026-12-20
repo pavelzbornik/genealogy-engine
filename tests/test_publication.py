@@ -476,15 +476,18 @@ def test_workspace_children_belong_only_to_their_own_parents_union(tmp_path):
 
 
 class _FakeChart:
-    def __init__(self, report=None, error=None, media_box=(0, 0, 1984.25, 1417.32)):
-        self.report, self.error, self.box, self.calls = report or {}, error, media_box, []
+    def __init__(self, report=None, error=None, media_box=(0, 0, 1984.25, 1417.32), trim_box=None):
+        self.report, self.error, self.box, self.trim, self.calls = report or {}, error, media_box, trim_box, []
 
     def render_couple_chart(self, con, root, out_path, partner_a, partner_b=None, layout="poster", generations=None,
                             theme=None, locale=None, audience="private"):
         self.calls.append((partner_a, partner_b, layout, locale, audience))
         if self.error:
             raise ValueError(self.error)
-        pdf = _fake_pdf(1).replace(b"/MediaBox [0 0 595.28 841.89]", f"/MediaBox [{' '.join(map(str, self.box))}]".encode())
+        boxes = f"/MediaBox [{' '.join(map(str, self.box))}]"
+        if self.trim:
+            boxes = f"/TrimBox [{' '.join(map(str, self.trim))}] " + boxes
+        pdf = _fake_pdf(1).replace(b"/MediaBox [0 0 595.28 841.89]", boxes.encode())
         Path(out_path).write_bytes(pdf)
         return dict(self.report, path=out_path)
 
@@ -590,3 +593,26 @@ def test_the_summary_reports_a_drawn_poster(tmp_path, fake_renderer, monkeypatch
     monkeypatch.setattr(publication, "_package_reader", lambda: _FakeReader(tmp_path, plain=True))
     assert cli_main(["publish", str(pf.build(tmp_path, "gedcom")), str(tmp_path / "b"), "--focus", "@F1@"]) == 0
     assert "Poster: 700 x 500 mm, bleed 3 mm" in capsys.readouterr().out
+
+
+
+def test_a_chart_pdf_whose_trim_box_is_the_whole_sheet_is_held_back_from_print(tmp_path, fake_renderer, monkeypatch):
+    """The couple chart's draft output: TrimBox = MediaBox = 706 x 506 mm while the report says 700 x 500 + 3 mm."""
+    sheet = (0, 0, 2001.259843, 1434.330709)
+    chart = _FakeChart(_STATED, media_box=sheet, trim_box=sheet)
+    monkeypatch.setattr(publication, "_couple_chart", lambda: chart)
+    report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    poster = _poster(report)
+    assert poster["trim_mm"] == [700, 500] and poster["bleed_mm"] == 3     # bleed is not added twice
+    assert poster["warnings"] == ["trim_box_mismatch"]
+    decision = next(d for d in report["decisions"] if d["kind"] == "trim_box_mismatch")
+    assert decision["blocks"] == ["print"] and "706 x 506" in decision["message"]
+
+
+def test_a_chart_pdf_with_a_correct_trim_box_passes(tmp_path, fake_renderer, monkeypatch):
+    chart = _FakeChart(_STATED, media_box=(0, 0, 2001.259843, 1434.330709),
+                       trim_box=(8.503937, 8.503937, 1992.755906, 1425.826772))
+    monkeypatch.setattr(publication, "_couple_chart", lambda: chart)
+    report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    assert "warnings" not in _poster(report)
+    assert not [d for d in report["decisions"] if d["kind"] == "trim_box_mismatch"]
