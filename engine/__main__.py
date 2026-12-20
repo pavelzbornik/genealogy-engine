@@ -769,7 +769,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp = sub.add_parser("import", help="Import external tree data into a canonical workspace")
     imp_sub = p_imp.add_subparsers(dest="imp_cmd", required=True)
     p_imp_ged = imp_sub.add_parser("gedcom", help="Import a GEDCOM 5.5/5.5.1 file into this workspace")
-    p_imp_ged.add_argument("gedcom_path", help="Path to local .ged file")
+    p_imp_ged.add_argument("gedcom_path", help="Path to a local .ged file, a folder holding one, or a ZIP of one")
+    p_imp_ged.add_argument("--approve-media", action="append", default=[], metavar="PATH",
+                           help="Copy in this photo, given by its path in the folder or ZIP (repeatable). "
+                                "Approved photos stay off the website until reviewed")
     p_imp_ged.add_argument("--root-person", default=None, help="Root person GEDCOM ID or full name (default: auto)")
     p_imp_ged.add_argument("--confidence", choices=("mh", "fam", "prob"), default="mh")
     p_imp_ged.add_argument("--no-auto-lineages", action="store_true")
@@ -2037,6 +2040,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             confidence=args.confidence,
             auto_lineages=not args.no_auto_lineages,
             replace_existing=not args.merge,
+            approved_media=[{"path": p, "rights": "permitted"} for p in args.approve_media],
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0

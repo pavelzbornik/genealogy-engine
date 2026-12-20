@@ -182,98 +182,6 @@ def _last(node: Node, tag: str, nonempty: bool = False) -> Optional[Node]:
     return found
 
 
-def kept_nodes(records: List[Node]) -> Set[int]:
-    """Ids of the nodes whose content the importer keeps, following import_gedcom line by line.
-
-    A record the importer reads twice keeps only its last copy; a family event needs both partners; an event
-    needs a date, a place or (for an occupation) a value; FAMC/FAMS count when the family lists the person back."""
-    kept: Set[int] = set()
-    last: Dict[Tuple[str, str], Node] = {}
-    for r in records:
-        if r.xref and r.tag in ("INDI", "FAM"):
-            last[(r.tag, r.xref)] = r
-    indis = {x for t, x in last if t == "INDI"}
-
-    def partner(fam: Node, tag: str) -> Optional[Node]:
-        node = _last(fam, tag, nonempty=True)
-        return node if node is not None and node.pointer in indis else None
-
-    def keep(node: Optional[Node]) -> None:
-        if node is not None:
-            kept.add(id(node))
-
-    for r in records:
-        if r.tag == "TRLR":
-            keep(r)
-        elif r.tag == "HEAD":
-            keep(r)
-            for c in r.children:
-                if c.tag in ("GEDC", "SOUR", "CHAR"):
-                    keep(c)
-                    for g in c.children:
-                        if (c.tag, g.tag) in (("GEDC", "VERS"), ("GEDC", "FORM"), ("SOUR", "VERS"), ("SOUR", "NAME")):
-                            keep(g)
-        elif r.tag == "INDI" and r.xref and last.get(("INDI", r.xref)) is r:
-            keep(r)
-            name_seen = False
-            has_note = False
-            for c in r.children:
-                if c.tag == "NAME" and not name_seen and any(_name_parts(c.value)):
-                    name_seen = True
-                    keep(c)
-                    given, surname = _name_parts(c.value)
-                    for g in c.children:
-                        if (g.tag == "GIVN" and _same(g.value, given)) or (g.tag == "SURN" and _same(g.value, surname)):
-                            keep(g)   # repeats part of the NAME value the importer reads
-                elif c.tag == "SEX" and c.value in ("M", "F", "U"):
-                    keep(c)
-                elif c.tag == "NOTE" and c.pointer is None and (c.value or has_note):
-                    has_note = True
-                    keep(c)
-                    for g in c.children:
-                        if g.tag in ("CONT", "CONC"):
-                            keep(g)
-                elif c.tag in ("FAMC", "FAMS"):
-                    fam = last.get(("FAM", c.value))
-                    if fam is not None:
-                        if c.tag == "FAMC":
-                            linked = any(ch.pointer == r.xref for ch in fam.children if ch.tag == "CHIL") and \
-                                (partner(fam, "HUSB") is not None or partner(fam, "WIFE") is not None)
-                        else:
-                            linked = any(p is not None and p.pointer == r.xref
-                                         for p in (partner(fam, "HUSB"), partner(fam, "WIFE")))
-                        if linked:
-                            keep(c)
-                elif c.tag in INDI_EVENTS or c.tag == "OCCU":
-                    date, place = _last(c, "DATE", True), _last(c, "PLAC", True)
-                    detail = c.tag == "OCCU" and bool(c.value)
-                    if date is None and place is None and not detail:
-                        if c.tag in ("DEAT", "BURI"):
-                            keep(c)   # still marks the person as dead
-                        continue
-                    keep(c)
-                    keep(date)
-                    keep(place)
-                    note = _last(c, "NOTE", True)
-                    if note is not None and note.pointer is None and not detail:
-                        keep(note)
-        elif r.tag == "FAM" and r.xref and last.get(("FAM", r.xref)) is r:
-            keep(r)
-            husb, wife = partner(r, "HUSB"), partner(r, "WIFE")
-            keep(husb)
-            keep(wife)
-            for c in r.children:
-                if c.tag == "CHIL" and c.pointer in indis and (husb or wife):
-                    keep(c)
-                elif c.tag in FAM_EVENTS and husb and wife:
-                    date, place = _last(c, "DATE", True), _last(c, "PLAC", True)
-                    if date is not None or place is not None:
-                        keep(c)
-                        keep(date)
-                        keep(place)
-    return kept
-
-
 # --- Path resolution --------------------------------------------------------------------------------------
 
 def resolve_path(package: Package, value: Optional[str], base: str = "root") -> Dict[str, Any]:
@@ -333,8 +241,8 @@ class _Tally:
         if ref:
             item["refs"].add(ref)
 
-    def issue_list(self) -> List[Dict[str, Any]]:
-        return [{**v, "refs": sorted(v["refs"])} for _, v in sorted(self.issues.items())]
+    def issue_list(self, hidden: Set[str] = frozenset()) -> List[Dict[str, Any]]:
+        return [{**v, "refs": sorted(r for r in v["refs"] if r not in hidden)} for _, v in sorted(self.issues.items())]
 
 
 def _refusal(code: str, message: str, correction: str = "", entry: Optional[str] = None,
@@ -342,8 +250,603 @@ def _refusal(code: str, message: str, correction: str = "", entry: Optional[str]
     return gp.Refusal(code, message, correction, entry, line).as_dict()
 
 
+QUAY = {"3": "doc", "2": "prob", "1": "fam", "0": "mh"}
+EVENT_TAGS = {"INDI": INDI_EVENTS | {"OCCU"}, "FAM": FAM_EVENTS}
+EVENT_KINDS = {"BIRT": "birth", "CHR": "baptism", "BAPM": "baptism", "DEAT": "death", "BURI": "burial",
+               "RESI": "residence", "OCCU": "occupation", "MARR": "marriage", "DIV": "divorce"}
+NOTES_VOLUME_TITLE = "Citations without a source record"
+
+
+def _text(node: Optional[Node]) -> str:
+    """A value with its CONT/CONC continuation lines."""
+    if node is None:
+        return ""
+    out = node.value or ""
+    for c in node.children:
+        if c.tag == "CONT":
+            out += "\n" + c.value
+        elif c.tag == "CONC":
+            out += c.value
+    return out
+
+
+def _bare(xref: Optional[str]) -> str:
+    return (xref or "").strip("@")
+
+
+def _slug(text: str) -> str:
+    from .import_gedcom import _slugify
+    return _slugify(text)
+
+
+@dataclass
+class Plan:
+    """What an import writes, decided once so the report and the workspace can never disagree."""
+    source_name: str
+    volumes: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    records: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    record_volume: Dict[str, str] = field(default_factory=dict)
+    evidence_by_event: Dict[Tuple[str, str, int], List[Dict[str, Any]]] = field(default_factory=dict)
+    person_links: List[Dict[str, str]] = field(default_factory=list)
+    note_texts: Dict[str, str] = field(default_factory=dict)
+    documents: List[Dict[str, Any]] = field(default_factory=list)   # {"id", "source", "ext", "entry"}
+    report: Dict[str, Any] = field(default_factory=dict)
+
+    def evidence(self, kind: str, owner: str, index: int, confidence: str) -> List[Dict[str, Any]]:
+        """Evidence for the importer's `index`-th event of record `owner` (bare id, INDI or FAM)."""
+        return [dict(e) for e in self.evidence_by_event.get((kind, owner, index), ())] or [
+            {"record_id": None, "confidence": confidence, "note": self.source_name}]
+
+    def note_text(self, value: Optional[str]) -> str:
+        """A note as the importer should keep it: a shared note's text, or the text as written."""
+        v = value or ""
+        if _POINTER_RE.match(v):
+            return self.note_texts.get(v, "")
+        return v
+
+    def notes(self, values: List[str]) -> List[str]:
+        return [t for t in (self.note_text(v) for v in values) if t]
+
+
+class _Planner:
+    def __init__(self, package: Package, records: List[Node], by_xref: Dict[str, Node], profile: str, decoder,
+                 tally: "_Tally", refusals: List[Dict[str, Any]], approved_media, extra_media) -> None:
+        self.package = package
+        self.records = records
+        self.by_xref = by_xref
+        self.profile = profile
+        self.strict = profile == "publication"
+        self.decoder = decoder
+        self.tally = tally
+        self.refusals = refusals
+        self.approved = list(approved_media or [])
+        self.extra = list(extra_media or [])
+        name = posixpath.basename(package.gedcom or "tree.ged")
+        self.plan = Plan(source_name=name)
+        self.slug = _slug(posixpath.splitext(name)[0])
+        self.kept: Set[int] = set()
+        self.hidden: Set[str] = set()          # xrefs of restricted people: never named in the report
+        self.links: List[Dict[str, Any]] = []
+        self.images: Dict[str, Dict[str, Any]] = {}
+
+    # -- index ----------------------------------------------------------------------------------------------
+
+    def index(self) -> None:
+        from .import_gedcom import _resn, _restricts
+
+        self.last: Dict[Tuple[str, str], Node] = {}
+        for r in self.records:
+            if r.xref and r.tag in ("INDI", "FAM"):
+                self.last[(r.tag, r.xref)] = r
+        self.indis = {x for t, x in self.last if t == "INDI"}
+
+        def resn_of(node: Node) -> Set[str]:
+            out: Set[str] = set()
+            for c in node.children:
+                if c.tag == "RESN":
+                    out |= _resn(c.value)
+            return out
+
+        self.restricted_people = {x for (t, x), r in self.last.items() if t == "INDI" and _restricts(resn_of(r))}
+        self.hidden = set(self.restricted_people)
+        # Event status, mirroring the importer: the restriction check comes before the empty-event check.
+        self.event_status: Dict[int, Tuple[str, int]] = {}
+        self.partners: Dict[int, Tuple[Optional[Node], Optional[Node]]] = {}
+        for (t, x), r in self.last.items():
+            fam_resn = resn_of(r) if t == "FAM" else set()
+            husb = wife = None
+            if t == "FAM":
+                husb, wife = self.partner(r, "HUSB"), self.partner(r, "WIFE")
+                self.partners[id(r)] = (husb, wife)
+            idx = 0
+            for c in r.children:
+                if c.tag not in EVENT_TAGS[t]:
+                    continue
+                date, place = _last(c, "DATE", True), _last(c, "PLAC", True)
+                if _restricts(fam_resn | resn_of(c)):
+                    status = "restricted"
+                elif t == "INDI":
+                    status = "created" if (date or place or (c.tag == "OCCU" and c.value)) else "dropped"
+                else:
+                    status = "created" if (husb and wife and (date or place)) else "dropped"
+                self.event_status[id(c)] = (status, idx)
+                idx += 1
+
+    def partner(self, fam: Node, tag: str) -> Optional[Node]:
+        node = _last(fam, tag, nonempty=True)
+        return node if node is not None and node.pointer in self.indis else None
+
+    def keep(self, node: Optional[Node], subtree: bool = False) -> None:
+        if node is None:
+            return
+        self.kept.add(id(node))
+        if subtree:
+            for c in node.children:
+                self.keep(c, True)
+
+    def people_of(self, record: Node) -> List[str]:
+        """The importer's people a record's material belongs to (bare ids), restricted ones left out."""
+        if record.tag == "INDI":
+            return [] if record.xref in self.restricted_people else [_bare(record.xref)]
+        if record.tag == "FAM":
+            husb, wife = self.partners.get(id(record), (None, None))
+            return [_bare(p.pointer) for p in (husb, wife) if p is not None and p.pointer not in self.restricted_people]
+        return []
+
+    def owner_restricted(self, node: Node) -> bool:
+        """True when material under `node` belongs to a restricted person or to an event or family left out."""
+        record = node.record
+        if record.tag == "INDI" and record.xref in self.restricted_people:
+            return True
+        if record.tag == "FAM":
+            husb, wife = self.partners.get(id(record), (None, None))
+            if any(p is not None and p.pointer in self.restricted_people for p in (husb, wife)):
+                return True
+        event = self.event_of(node)
+        return event is not None and self.event_status.get(id(event), ("", 0))[0] == "restricted"
+
+    def event_of(self, node: Node) -> Optional[Node]:
+        current = node
+        while current.parent is not None and current.parent.parent is not None:
+            current = current.parent
+        if current.parent is not None and current.tag in EVENT_TAGS.get(current.parent.tag, ()):
+            return current
+        return None
+
+    # -- what the importer keeps ----------------------------------------------------------------------------
+
+    def base_rules(self) -> None:
+        for r in self.records:
+            if r.tag == "TRLR":
+                self.keep(r)
+            elif r.tag == "HEAD":
+                self.keep(r)
+                for c in r.children:
+                    if c.tag in ("GEDC", "SOUR", "CHAR"):
+                        self.keep(c)
+                        for g in c.children:
+                            if (c.tag, g.tag) in (("GEDC", "VERS"), ("GEDC", "FORM"), ("SOUR", "VERS"),
+                                                  ("SOUR", "NAME")):
+                                self.keep(g)
+            elif r.tag == "INDI" and r.xref and self.last.get(("INDI", r.xref)) is r:
+                self.indi_rules(r)
+            elif r.tag == "FAM" and r.xref and self.last.get(("FAM", r.xref)) is r:
+                self.fam_rules(r)
+
+    def indi_rules(self, r: Node) -> None:
+        self.keep(r)
+        name_seen = False
+        has_note = False
+        for c in r.children:
+            if c.tag == "NAME" and not name_seen and any(_name_parts(c.value)):
+                name_seen = True
+                self.keep(c)
+                given, surname = _name_parts(c.value)
+                for g in c.children:
+                    if (g.tag == "GIVN" and _same(g.value, given)) or (g.tag == "SURN" and _same(g.value, surname)):
+                        self.keep(g)   # repeats part of the NAME value the importer reads
+            elif c.tag == "SEX" and c.value in ("M", "F", "U"):
+                self.keep(c)
+            elif c.tag == "RESN":
+                self.keep(c)
+            elif c.tag == "NOTE":
+                if c.pointer is not None:
+                    if self.note_target(c) is not None:
+                        has_note = True
+                        self.keep(c)
+                elif c.value or has_note:
+                    has_note = True
+                    self.keep(c)
+                    for g in c.children:
+                        if g.tag in ("CONT", "CONC"):
+                            self.keep(g)
+            elif c.tag in ("FAMC", "FAMS"):
+                fam = self.last.get(("FAM", c.value))
+                if fam is not None:
+                    husb, wife = self.partners.get(id(fam), (None, None))
+                    if c.tag == "FAMC":
+                        linked = any(ch.pointer == r.xref for ch in fam.children if ch.tag == "CHIL") and \
+                            (husb is not None or wife is not None)
+                    else:
+                        linked = any(p is not None and p.pointer == r.xref for p in (husb, wife))
+                    if linked:
+                        self.keep(c)
+            elif c.tag in EVENT_TAGS["INDI"]:
+                self.event_rules(c, detail=c.tag == "OCCU" and bool(c.value))
+
+    def fam_rules(self, r: Node) -> None:
+        self.keep(r)
+        husb, wife = self.partners.get(id(r), (None, None))
+        self.keep(husb)
+        self.keep(wife)
+        for c in r.children:
+            if c.tag == "CHIL" and c.pointer in self.indis and (husb or wife):
+                self.keep(c)
+            elif c.tag == "RESN":
+                self.keep(c)
+            elif c.tag in FAM_EVENTS:
+                self.event_rules(c, detail=False)
+
+    def event_rules(self, c: Node, detail: bool) -> None:
+        status = self.event_status[id(c)][0]
+        if status == "restricted":
+            self.keep(c, subtree=True)   # left out on purpose and reported only as a count
+            return
+        if status == "dropped":
+            if c.tag in ("DEAT", "BURI"):
+                self.keep(c)             # still marks the person as dead
+            return
+        self.keep(c)
+        self.keep(_last(c, "DATE", True))
+        self.keep(_last(c, "PLAC", True))
+        for g in c.children:
+            if g.tag == "RESN":
+                self.keep(g)
+        note = _last(c, "NOTE", True)
+        if note is not None and not detail and c.parent is not None and c.parent.tag == "INDI":
+            if note.pointer is None or self.note_target(note) is not None:
+                self.keep(note)
+
+    def note_target(self, node: Node) -> Optional[Node]:
+        target = self.by_xref.get(node.pointer or "")
+        return target if target is not None and target.tag == "NOTE" else None
+
+    # -- sources and citations ------------------------------------------------------------------------------
+
+    def volume_id(self, xref: str) -> str:
+        return f"ged_{self.slug}_{_slug(_bare(xref))}"
+
+    def sources(self) -> None:
+        for r in self.records:
+            if r.tag != "SOUR" or r.level != 0 or not r.xref:
+                continue
+            self.keep(r)
+            extra: Dict[str, Any] = {"cited_by": {"file": self.plan.source_name, "xref": r.xref}}
+            title = archive = ""
+            for c in r.children:
+                if c.tag in ("TITL", "AUTH", "PUBL"):
+                    self.keep(c, subtree=True)
+                    value = _text(c)
+                    if c.tag == "TITL":
+                        title = value
+                    else:
+                        extra["author" if c.tag == "AUTH" else "publication"] = value
+                elif c.tag == "NOTE":
+                    target = self.note_target(c) if c.pointer else None
+                    if c.pointer is None or target is not None:
+                        self.keep(c, subtree=c.pointer is None)
+                        extra["note"] = _text(target) if target is not None else _text(c)
+                elif c.tag == "REPO":
+                    repo = self.by_xref.get(c.pointer or "")
+                    if c.pointer and (repo is None or repo.tag != "REPO"):
+                        self.tally.note("sources", "unresolved_xref", r.xref)
+                        continue
+                    self.keep(c)
+                    calls = [g for g in c.children if g.tag == "CALN"]
+                    for g in calls:
+                        self.keep(g)
+                    if calls:
+                        extra["call_number"] = calls[-1].value
+                    if repo is not None:
+                        self.keep(repo)
+                        name = _last(repo, "NAME", True)
+                        self.keep(name)
+                        archive = name.value if name is not None else ""
+            self.plan.volumes[self.volume_id(r.xref)] = {
+                "title": title or r.xref, "archive": archive, "portal": "gedcom", "kind": "external_tree",
+                "extra": extra}
+            self.tally.add("sources", "mapped", None, r.xref)
+
+    def citations(self) -> None:
+        from .import_gedcom import _parse_ged_date
+
+        keys: Dict[Tuple[str, str], str] = {}
+        counters: Dict[str, int] = defaultdict(int)
+        kinds: Dict[str, Set[str]] = defaultdict(set)
+        for rec in self.records:
+            if rec.tag in ("HEAD", "TRLR"):
+                continue
+            for node in _descendants(rec):
+                if node.level == 0 or node.tag != "SOUR":
+                    continue
+                owner = rec.xref if rec.xref not in self.hidden else None
+                ptr = node.pointer
+                if rec.tag not in ("INDI", "FAM") or self.last.get((rec.tag, rec.xref or "")) is not rec:
+                    self.keep(node, subtree=True)   # counted under citations, not lost silently
+                    self.tally.add("citations", "flagged", "no_target", owner)
+                    continue
+                if ptr is not None and (ptr not in self.by_xref or self.by_xref[ptr].tag != "SOUR"):
+                    self.keep(node, subtree=True)
+                    self.tally.add("citations", "flagged", "unresolved_xref", owner)
+                    continue
+                if self.owner_restricted(node):
+                    self.keep(node, subtree=True)
+                    self.tally.add("citations", "skipped", "restricted", owner)
+                    continue
+                event = self.event_of(node)
+                status, index = self.event_status.get(id(event), ("", 0)) if event is not None else ("", 0)
+                people = self.people_of(rec)
+                if status != "created" and not people:
+                    self.keep(node, subtree=True)
+                    self.tally.add("citations", "flagged", "no_target", owner)
+                    continue
+                page_node = _last(node, "PAGE", True)
+                data = _last(node, "DATA")
+                text_node = _last(data, "TEXT", True) if data is not None else _last(node, "TEXT", True)
+                date_node = _last(data, "DATE", True) if data is not None else None
+                if ptr is None:
+                    page = _text(node).strip()
+                    key = ("", page)
+                    vol = f"ged_{self.slug}_notes"
+                    title = page
+                else:
+                    page = _text(page_node).strip()
+                    key = (ptr, page)
+                    vol = self.volume_id(ptr)
+                    title = page or self.plan.volumes[vol]["title"]
+                rid = keys.get(key)
+                if rid is None:
+                    counters[vol] += 1
+                    rid = f"{vol}_{counters[vol]}"
+                    keys[key] = rid
+                    rec_json: Dict[str, Any] = {"id": rid, "volume_id": vol, "kind": "other", "title": title, "summary": "",
+                                                "url": "", "extraction_state": "cited", "read_by": "GEDCOM import"}
+                    if text_node is not None:
+                        rec_json["transcription"] = {"orig": _text(text_node)}
+                    if date_node is not None:
+                        rec_json["date"] = _parse_ged_date(date_node.value)
+                    self.plan.records[rid] = rec_json
+                    self.plan.record_volume[rid] = vol
+                    if vol not in self.plan.volumes:
+                        self.plan.volumes[vol] = {"title": NOTES_VOLUME_TITLE, "archive": "", "portal": "gedcom",
+                                                  "kind": "external_tree",
+                                                  "extra": {"cited_by": {"file": self.plan.source_name}}}
+                # The citation's own lines are kept; its NOTE and other extras are reported.
+                self.keep(node)
+                if ptr is None:
+                    for g in node.children:
+                        if g.tag in ("CONT", "CONC"):
+                            self.keep(g)
+                for g in (page_node, _last(node, "QUAY", True), data, text_node, date_node):
+                    self.keep(g)
+                if text_node is not None:
+                    for g in text_node.children:
+                        if g.tag in ("CONT", "CONC"):
+                            self.keep(g)
+                quay = _last(node, "QUAY", True)
+                confidence = QUAY.get((quay.value if quay is not None else "").strip(), "mh")
+                if status == "created":
+                    kind = rec.tag
+                    self.plan.evidence_by_event.setdefault((kind, _bare(rec.xref), index), []).append(
+                        {"record_id": rid, "confidence": confidence, "note": self.plan.source_name})
+                    kinds[rid].add(EVENT_KINDS.get(event.tag, "other"))
+                else:
+                    for pid in people:
+                        link = {"person_id": pid, "record_id": rid, "origin": "gedcom"}
+                        if link not in self.plan.person_links:
+                            self.plan.person_links.append(link)
+                    kinds[rid].add("other")
+                self.tally.add("citations", "mapped", None, owner)
+        for rid, ks in kinds.items():
+            if len(ks) == 1:
+                self.plan.records[rid]["kind"] = next(iter(ks))
+
+    # -- shared notes ---------------------------------------------------------------------------------------
+
+    def notes(self) -> None:
+        for rec in self.records:
+            if rec.tag in ("HEAD", "TRLR"):
+                continue
+            for node in _descendants(rec):
+                if node.level == 0 or node.tag != "NOTE" or node.pointer is None:
+                    continue
+                owner = rec.xref if rec.xref not in self.hidden else None
+                target = self.note_target(node)
+                if target is None:
+                    self.keep(node, subtree=True)
+                    self.tally.add("notes", "flagged", "unresolved_xref", owner)
+                elif id(node) in self.kept:
+                    self.plan.note_texts[node.pointer] = _text(target)
+                    self.keep(target)
+                    for g in target.children:
+                        if g.tag in ("CONT", "CONC"):
+                            self.keep(g)
+                    self.tally.add("notes", "mapped", None, owner)
+                else:
+                    self.tally.add("notes", "flagged", "unsupported_tag", owner)
+
+    # -- media ----------------------------------------------------------------------------------------------
+
+    def media(self) -> None:
+        file_lines: List[Tuple[Node, List[Node], Optional[str]]] = []   # (FILE, owner nodes, OBJE record xref)
+        pointed: Dict[str, List[Node]] = defaultdict(list)
+        restricted_files: Set[str] = set()
+        for rec in self.records:
+            if rec.tag in ("HEAD", "TRLR") or (rec.tag == "OBJE" and rec.level == 0):
+                continue
+            for node in _descendants(rec):
+                if node.level == 0 or node.tag != "OBJE":
+                    continue
+                if node.pointer is not None:
+                    target = self.by_xref.get(node.pointer)
+                    if target is None or target.tag != "OBJE":
+                        owner = rec.xref if rec.xref not in self.hidden else None
+                        self.keep(node, subtree=True)
+                        self.tally.add("media", "flagged", "unresolved_xref", owner)
+                        continue
+                    pointed[node.pointer].append(node)
+                    continue
+                self.keep_obje(node)
+                for f in node.children:
+                    if f.tag == "FILE":
+                        file_lines.append((f, [node], None))
+        for rec in self.records:
+            if rec.tag == "OBJE" and rec.level == 0 and rec.xref:
+                self.keep_obje(rec)
+                for f in rec.children:
+                    if f.tag == "FILE":
+                        file_lines.append((f, pointed.get(rec.xref, []), rec.xref))
+                for node in pointed.get(rec.xref, []):
+                    self.keep(node)
+        file_lines.sort(key=lambda t: t[0].line)
+
+        approvals: Dict[str, Dict[str, Any]] = {}
+        for item in self.approved:
+            res = resolve_path(self.package, item.get("path"), base="root")
+            if res["outcome"] == "present":
+                approvals[res["path"]] = item
+            else:
+                self.tally.note("media", "approval_refused", None)
+
+        counted: Set[str] = set()
+        docs_seen: Set[str] = set()
+        for f, owners, record in file_lines:
+            res = resolve_path(self.package, f.value, base="gedcom")
+            open_owners = [o for o in owners if not self.owner_restricted(o)]
+            key = ("file:" + res["path"]) if res["outcome"] == "present" else ("value:" + gp._fold(f.value))
+            if owners and not open_owners:
+                if key not in counted:
+                    counted.add(key)
+                    self.tally.add("media", "skipped", "restricted", None)
+                if res["outcome"] == "present":
+                    restricted_files.add(res["path"])
+                continue
+            refs = sorted({o.record.xref for o in open_owners if o.record.xref})
+            self.links.append({"refs": refs, "record": record, "value": f.value,
+                               "path": res["path"] if res["outcome"] in ("present", "missing_file") else None,
+                               "outcome": res["outcome"], "normalised": res["normalised"]})
+            if key in counted:
+                continue
+            counted.add(key)
+            owner = refs[0] if refs else record
+            if res["outcome"] != "present":
+                self.tally.add("media", "flagged", res["outcome"], owner)
+                continue
+            path = res["path"]
+            status = self.check(path)
+            if status != "ok":
+                self.tally.add("media", "flagged", status, owner)
+                if path in approvals:
+                    self.tally.note("media", "approval_refused", None)
+                continue
+            item = approvals.get(path)
+            if item is None or item.get("rights") != "permitted":
+                self.tally.add("media", "skipped", "not_approved", owner)
+                continue
+            people = sorted({p for o in open_owners for p in self.people_of(o.record)})
+            title = _text(_last(f, "TITL", True)) or (_text(_last(f.parent, "TITL", True)) if f.parent else "")
+            self.document(path, item, people, {"xref": record, "title": title or None, "supplied_by": "gedcom"},
+                          title)
+            docs_seen.add(path)
+            self.tally.add("media", "mapped", None, owner)
+        for path in approvals:
+            if path in restricted_files and path not in docs_seen:
+                self.tally.note("media", "approval_refused", None)
+        linked = {link["path"] for link in self.links if link["outcome"] == "present"} | restricted_files
+        for item in self.extra:
+            res = resolve_path(self.package, item.get("path"), base="root")
+            if res["outcome"] == "present" and res["path"] in linked:
+                continue   # a GEDCOM file: its approval comes through approved_media
+            if res["outcome"] != "present":
+                self.tally.add("media", "flagged", res["outcome"], None)
+                self.tally.note("media", "approval_refused", None)
+                continue
+            path = res["path"]
+            given = list(item.get("person_ids") or ([item["person"]] if item.get("person") else []))
+            xrefs = {f"@{_bare(str(x))}@" for x in given}
+            if xrefs & self.restricted_people:
+                self.tally.add("media", "skipped", "restricted", None)
+                self.tally.note("media", "approval_refused", None)
+                continue
+            status = self.check(path)
+            if status != "ok":
+                self.tally.add("media", "flagged", status, None)
+                continue
+            if item.get("rights") != "permitted":
+                self.tally.add("media", "skipped", "not_approved", None)
+                continue
+            people = sorted(_bare(x) for x in xrefs if x in self.indis)
+            self.document(path, item, people, {"xref": None, "title": None, "supplied_by": "author"}, "")
+            self.tally.add("media", "mapped", None, None)
+        self.restricted_files = restricted_files
+
+    def keep_obje(self, node: Node) -> None:
+        self.keep(node)
+        for c in node.children:
+            if c.tag in ("FORM", "TITL"):
+                self.keep(c)
+            elif c.tag == "FILE":
+                self.keep(c)
+                for g in c.children:
+                    if g.tag in ("FORM", "TITL"):
+                        self.keep(g)
+                        for t in g.children:
+                            if t.tag in ("TYPE", "MEDI"):
+                                self.keep(t)
+
+    def check(self, path: str) -> str:
+        if path not in self.images:
+            self.images[path] = check_image(_abs(self.package, path), profile=self.profile, decoder=self.decoder)
+            status = self.images[path]["status"]
+            if status != "ok" and self.strict:
+                self.refusals.append(_refusal(
+                    status, str(self.images[path].get("message") or "The photo cannot be used."),
+                    FIX_TREE_ALONE if status == "unsupported_format" else gp.FIX_DECODER, entry=path))
+        return str(self.images[path]["status"])
+
+    def document(self, path: str, item: Dict[str, Any], people: List[str], source: Dict[str, Any],
+                 title: str) -> None:
+        n = len(self.plan.documents) + 1
+        doc_id = f"ged_{self.slug}_m{n}"
+        entry: Dict[str, Any] = {
+            "caption": item.get("caption") or title or "",
+            "person_ids": people,
+            "private": True,            # off the website until the author reviews it
+            "approved_for_book": True,  # the author approved it for a book draft
+            "source": {"file": self.plan.source_name, "path": path, **source},
+        }
+        if item.get("kind"):
+            entry["kind"] = item["kind"]
+        self.plan.documents.append({"id": doc_id, "source": _abs(self.package, path),
+                                    "ext": posixpath.splitext(path)[1].lower(), "entry": entry})
+
+
+def _descendants(node: Node):
+    todo = [node]
+    while todo:
+        current = todo.pop()
+        yield current
+        todo.extend(reversed(current.children))
+
+
 def account(package: Package, profile: str = "publication", decoder=None) -> Dict[str, Any]:
     """Account for one opened input. Read-only; `profile` is "publication" (strict, default) or "local"."""
+    return plan_import(package, profile=profile, decoder=decoder)[0]
+
+
+def plan_import(package: Package, profile: str = "publication", decoder=None, approved_media=None,
+                extra_media=None) -> Tuple[Dict[str, Any], Plan]:
+    """The report and the plan of what an import writes. Read-only."""
     if profile not in PROFILES:
         raise ValueError(f"unknown profile {profile!r}")
     strict = profile == "publication"
@@ -362,14 +865,17 @@ def account(package: Package, profile: str = "publication", decoder=None) -> Dic
         "categories": tally.cats,
         "issues": [],
         "unsupported": [],
-        "inventory": {"gedcom": package.gedcom, "files": files, "individuals": [], "families": [],
-                      "media_links": [], "entries": [], "unassigned": 0},
+        "inventory": {"gedcom": package.gedcom, "files": files, "individuals": [], "restricted_individuals": [],
+                      "families": [], "media_links": [], "entries": [], "unassigned": 0},
     }
+    plan = Plan(source_name=posixpath.basename(package.gedcom or "tree.ged"), report=report)
+    hidden: Set[str] = set()
 
-    def finish() -> Dict[str, Any]:
-        report["issues"] = tally.issue_list()
+    def finish() -> Tuple[Dict[str, Any], Plan]:
+        report["issues"] = tally.issue_list(hidden)
         report["verdict"] = "refused" if refusals else "accepted"
-        return report
+        plan.report = report
+        return report, plan
 
     if refusals:
         return finish()
@@ -443,14 +949,36 @@ def account(package: Package, profile: str = "publication", decoder=None) -> Dic
         elif not strict and version not in ("5.5", "5.5.1"):
             tally.note("tree", "version_unsupported", None)
 
-    # Mark what the importer keeps, then group the rest by the first line its parent kept.
-    kept = kept_nodes(records)
+    planner = _Planner(package, records, by_xref, profile, decoder, tally, refusals, approved_media, extra_media)
+    planner.index()
+    hidden |= planner.hidden
+    planner.base_rules()
+    planner.sources()
+    planner.citations()
+    planner.notes()
+    planner.media()
+    plan.volumes, plan.records, plan.record_volume = (planner.plan.volumes, planner.plan.records,
+                                                      planner.plan.record_volume)
+    plan.evidence_by_event, plan.person_links = planner.plan.evidence_by_event, planner.plan.person_links
+    plan.note_texts, plan.documents = planner.plan.note_texts, planner.plan.documents
+
+    for rec in records:
+        if rec.tag in ("HEAD", "TRLR"):
+            continue
+        for node in _descendants(rec):
+            ptr = node.pointer
+            if node.tag in ("FAMC", "FAMS", "HUSB", "WIFE", "CHIL") and node.level == 1 and ptr:
+                want = "FAM" if node.tag in ("FAMC", "FAMS") else "INDI"
+                if ptr not in by_xref or by_xref[ptr].tag != want:
+                    tally.note("tree", "unresolved_xref", rec.xref if rec.xref not in hidden else None)
+
+    # Every line the importer does not keep is reported under the path of the first line its parent kept.
     consumed = 0
     reported_roots: List[Node] = []
     todo: List[Tuple[Node, bool]] = [(rec, True) for rec in reversed(records)]
     while todo:   # iterative, so no nesting depth can exhaust the stack
         node, parent_kept = todo.pop()
-        node.consumed = parent_kept and id(node) in kept
+        node.consumed = parent_kept and id(node) in planner.kept
         if node.consumed:
             consumed += 1
         elif parent_kept:
@@ -464,126 +992,48 @@ def account(package: Package, profile: str = "publication", decoder=None) -> Dic
         key = ".".join(node.path)
         item = unsupported.setdefault(key, {"path": key, "count": 0, "refs": set()})
         item["count"] += 1
-        if node.record.xref:
+        if node.record.xref and node.record.xref not in hidden:
             item["refs"].add(node.record.xref)
+        # Citations, notes and media count in their own categories; everything else counts here.
+        if not (node.tag in ("SOUR", "OBJE") or (node.tag == "NOTE" and node.pointer)):
+            tally.add("other", "flagged", "unsupported_tag",
+                      node.record.xref if node.record.xref not in hidden else None)
     report["unsupported"] = [{**v, "refs": sorted(v["refs"])} for _, v in sorted(unsupported.items())]
-
-    # Categories that do not depend on the photo checks.
-    def walk_all(node: Node):
-        todo = [node]
-        while todo:
-            current = todo.pop()
-            yield current
-            todo.extend(reversed(current.children))
-
-    media_nodes: List[Node] = []
-    for rec in records:
-        if rec.tag == "SOUR" and rec.level == 0:
-            tally.add("sources", "flagged", "unsupported_tag", rec.xref)
-        if rec.tag == "HEAD":
-            continue
-        for node in walk_all(rec):
-            if node.level == 0:
-                continue
-            ptr = node.pointer
-            if node.tag == "SOUR":
-                missing = ptr is not None and (ptr not in by_xref or by_xref[ptr].tag != "SOUR")
-                tally.add("citations", "flagged", "unresolved_xref" if missing else "unsupported_tag", rec.xref)
-            elif node.tag == "NOTE" and ptr is not None:
-                missing = ptr not in by_xref or by_xref[ptr].tag != "NOTE"
-                tally.add("notes", "flagged", "unresolved_xref" if missing else "unsupported_tag", rec.xref)
-            elif node.tag == "OBJE":
-                media_nodes.append(node)
-            elif node.tag in ("FAMC", "FAMS", "HUSB", "WIFE", "CHIL") and node.level == 1 and ptr:
-                want = "FAM" if node.tag in ("FAMC", "FAMS") else "INDI"
-                if ptr not in by_xref or by_xref[ptr].tag != want:
-                    tally.note("tree", "unresolved_xref", rec.xref)
-    for node in reported_roots:
-        tag = node.tag
-        if node.level == 0 and tag in ("SOUR", "NOTE", "OBJE"):
-            continue
-        if tag in ("SOUR", "OBJE") or (tag == "NOTE" and node.pointer):
-            continue
-        tally.add("other", "flagged", "unsupported_tag", node.record.xref)
-
-    # Media links: one per FILE line, owners merged across pointers to one OBJE record.
-    owners_of: Dict[str, Set[str]] = defaultdict(set)
-    for node in media_nodes:
-        ptr = node.pointer
-        if ptr is not None:
-            if ptr in by_xref and by_xref[ptr].tag == "OBJE":
-                owners_of[ptr].add(node.record.xref or "")
-            else:
-                tally.add("media", "flagged", "unresolved_xref", node.record.xref)
-    links: List[Dict[str, Any]] = []
-    file_lines: List[Tuple[Node, List[str], Optional[str]]] = []
-    for node in media_nodes:
-        if node.pointer is None:
-            for f in (c for c in node.children if c.tag == "FILE"):
-                file_lines.append((f, [node.record.xref] if node.record.xref else [], None))
-    for rec in records:
-        if rec.tag == "OBJE" and rec.xref:
-            for f in (c for c in rec.children if c.tag == "FILE"):
-                file_lines.append((f, sorted(o for o in owners_of.get(rec.xref, ()) if o), rec.xref))
-    file_lines.sort(key=lambda t: t[0].line)
-    for f, refs, record in file_lines:
-        res = resolve_path(package, f.value, base="gedcom")
-        links.append({"refs": refs, "record": record, "value": f.value,
-                      "path": res["path"] if res["outcome"] in ("present", "missing_file") else None,
-                      "outcome": res["outcome"], "normalised": res["normalised"]})
-
-    images: Dict[str, Dict[str, Any]] = {}
-    counted: Set[str] = set()
-    for link in links:
-        key = ("file:" + link["path"]) if link["outcome"] == "present" else ("value:" + gp._fold(link["value"]))
-        owner = link["refs"][0] if link["refs"] else link["record"]
-        if key in counted:
-            continue
-        counted.add(key)
-        if link["outcome"] != "present":
-            tally.add("media", "flagged", link["outcome"], owner)
-            continue
-        path = link["path"]
-        if path not in images:
-            images[path] = check_image(_abs(package, path), profile=profile, decoder=decoder)
-        status = images[path]["status"]
-        if status == "ok":
-            tally.add("media", "skipped", "not_approved", owner)
-            continue
-        tally.add("media", "flagged", status, owner)
-        if strict:
-            refusals.append(_refusal(status, str(images[path].get("message") or "The photo cannot be used."),
-                                     FIX_TREE_ALONE if status == "unsupported_format" else gp.FIX_DECODER,
-                                     entry=path))
+    if plan.records:
+        tally.note("citations", "awaiting_review", None, len(plan.records))
 
     # Inventory for the publishing layer.
     refs_by_path: Dict[str, Set[str]] = defaultdict(set)
-    for link in links:
+    for link in planner.links:
         if link["outcome"] == "present":
             refs_by_path[link["path"]].update(link["refs"])
     entries = []
     unassigned = 0
     for e in package.entries:
-        item: Dict[str, Any] = {"path": e.path, "size": e.size}
+        item2: Dict[str, Any] = {"path": e.path, "size": e.size}
         if e.kind == "dir":
-            item["role"] = "directory"
+            item2["role"] = "directory"
         elif e.path == package.gedcom:
-            item["role"] = "gedcom"
+            item2["role"] = "gedcom"
         elif e.path in refs_by_path:
-            item.update(role="gedcom_media", refs=sorted(refs_by_path[e.path]), image=images.get(e.path))
+            item2.update(role="gedcom_media", refs=sorted(refs_by_path[e.path]), image=planner.images.get(e.path))
+        elif e.path in planner.restricted_files:
+            item2["role"] = "withheld"   # linked only from restricted people: never offered, never named
         elif e.path == "publication.json":
-            item["role"] = "manifest_candidate"
+            item2["role"] = "manifest_candidate"
         else:
-            item["role"] = "unassigned"
+            item2["role"] = "unassigned"
             unassigned += 1
-        entries.append(item)
+        entries.append(item2)
     if unassigned:
         tally.note("package", "unassigned", None, unassigned)
     report["inventory"].update(
-        individuals=sorted(r.xref for r in records if r.tag == "INDI" and r.xref),
+        individuals=sorted(r.xref for r in records if r.tag == "INDI" and r.xref and r.xref not in hidden),
+        restricted_individuals=sorted(hidden),
         families=sorted(r.xref for r in records if r.tag == "FAM" and r.xref),
-        media_links=links, entries=sorted(entries, key=lambda x: x["path"]), unassigned=unassigned)
+        media_links=planner.links, entries=sorted(entries, key=lambda x: x["path"]), unassigned=unassigned)
     return finish()
+
 
 
 def _abs(package: Package, rel: str) -> str:
@@ -616,5 +1066,6 @@ def redact(report: Dict[str, Any]) -> Dict[str, Any]:
             "photos_in_package": media_by_reason["not_approved"],
             "unassigned_files": report.get("inventory", {}).get("unassigned", 0),
             "unsupported_tags": sum(u["count"] for u in report.get("unsupported", [])),
+            "restricted_people": len(report.get("inventory", {}).get("restricted_individuals", [])),
         },
     }
