@@ -10,8 +10,10 @@ after the wait exits 1 without a stop. The browser follows redirects by itself, 
 passed a disallowed path is discarded (exit 2). Sources with a browser policy (access tickets), an agent sign-in, or
 automated_browser=False are refused.
 
-The workspace owner may set GENEALOGY_PAGE_PROXY in .env (an op:// reference or a plain value) to route the reader
-through a proxy, such as a local VPN container. Brake records stay keyed by site; with `"page_proxy_brake": "separate"`
+The workspace owner may set GENEALOGY_PAGE_PROXY in .env (an op:// reference or a plain value) to add a "vpn" route
+through a proxy, such as a local VPN container; each read picks direct or vpn (--route, else project.json page_routes).
+With GENEALOGY_PAGE_SOLVER set, a bot check Camoufox cannot clear goes once to that FlareSolverr-compatible service,
+on the same route. Brake records stay keyed by site; with `"page_proxy_brake": "separate"`
 in project.json the proxy route keeps its own records under <site>@proxy. The engine never picks or switches a proxy.
 """
 from __future__ import annotations
@@ -24,16 +26,21 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.request
 from dataclasses import dataclass, field
+from html import unescape as html_unescape
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 from urllib.parse import urlsplit
 
-from . import brake, credentials, sources
+from . import brake, credentials, page_reader_runner, sources
 
 TOOL = "camoufox"
 CAMOUFOX_PACKAGE = "camoufox[geoip]==0.5.11"
 PROXY_VAR = "GENEALOGY_PAGE_PROXY"
+SOLVER_VAR = "GENEALOGY_PAGE_SOLVER"                 # base URL of a FlareSolverr-compatible service (/v1)
+SOLVER_PROXY_VAR = "GENEALOGY_PAGE_PROXY_SOLVER"     # the vpn proxy as the solver's container reaches it
 ROBOTS_AGENTS = ("*", "rodokmen", "Claude-User")   # the brake's tool name (SOA Praha bans it) and the agent's
 CHALLENGE = re.compile(r"just a moment|un instant|verifying you are human|verify you are human|making sure you.re not a bot|"
                        r"cf-turnstile|cf-browser-verification|challenges\.cloudflare\.com", re.I)
@@ -160,8 +167,28 @@ def _stopped(call: Callable[[], Any]) -> bool:
 
 
 
+ROUTES = ("direct", "vpn")
+
+
+def _route_for(routes: Any, host: str, proxy: bool):
+    """(route, error) for a read without --route: the longest `page_routes.sites` match, else its default, else vpn
+    when a proxy is set (the first version's behaviour), else direct."""
+    if routes is None:
+        return ("vpn" if proxy else "direct"), None
+    bad = 'page_routes in project.json must look like {"default": "direct"|"vpn", "sites": {"<host>": "direct"|"vpn"}}'
+    if not isinstance(routes, dict) or not isinstance(routes.get("sites", {}), dict):
+        return None, bad
+    sites = routes.get("sites", {})
+    if routes.get("default", "direct") not in ROUTES or any(v not in ROUTES for v in sites.values()):
+        return None, bad
+    matches = [s for s in sites if host == s.lower() or host.endswith("." + s.lower())]
+    return (sites[max(matches, key=len)] if matches else routes.get("default", "direct")), None
+
+
 def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] = None, want_html: bool = False,
-         runner: Optional[Callable[[Dict[str, Any], Turn], Dict[str, Any]]] = None) -> ReadResult:
+         route: Optional[str] = None, solver: bool = True,
+         runner: Optional[Callable[[Dict[str, Any], Turn], Dict[str, Any]]] = None,
+         solver_fetch: Optional[Callable[[str, Dict[str, Any]], Dict[str, Any]]] = None) -> ReadResult:
     if not enabled(root):
         return ReadResult(2, NOT_ENABLED)
     parts = urlsplit(url)
@@ -174,16 +201,28 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
                              f"the page reader does not read it")
     if src is not None and not src.automated_browser:
         return ReadResult(2, f"{src.name} does not allow automated browsers: {src.ban_message or src.note}")
+    env_path = os.path.join(root, ".env")
+    has_proxy = credentials.is_set(PROXY_VAR, env_path)   # values are resolved (op read) only when a read needs them
+    project = _project(root)
+    if route is None:
+        route, error = _route_for(project.get("page_routes"), host, has_proxy)
+        if error:
+            return ReadResult(2, error)
+    if route not in ROUTES:
+        return ReadResult(2, "the route is direct or vpn")
+    if route == "vpn" and not has_proxy:
+        return ReadResult(2, f"the vpn route needs {PROXY_VAR} in the workspace .env; the workspace owner sets it")
     try:
-        proxy = credentials.resolve_var(PROXY_VAR, os.path.join(root, ".env"), required=False).strip() or None
+        proxy = credentials.resolve_var(PROXY_VAR, env_path).strip() if route == "vpn" else None
     except credentials.CredentialError as exc:
         return ReadResult(2, str(exc))
-    choice = _project(root).get("page_proxy_brake", "shared")
+    solver_on = solver and credentials.is_set(SOLVER_VAR, env_path)
+    choice = project.get("page_proxy_brake", "shared")
     if choice not in ("shared", "separate"):
         return ReadResult(2, 'page_proxy_brake in project.json must be "shared" or "separate"')
-    route = "proxy" if proxy and choice == "separate" else "direct"
+    brake_route = "proxy" if proxy and choice == "separate" else "direct"
     site = sources.brake_key(src) if src is not None else host   # geneanet.org covers gw. and en.geneanet.org
-    key = site + brake.PROXY_ROUTE if route == "proxy" else site
+    key = site + brake.PROXY_ROUTE if brake_route == "proxy" else site
     group_name, _ = brake._site_group(key)
     if brake.stopped_until(key):   # before starting a browser for nothing
         return ReadResult(3, f"{group_name} is stopped in the brake; do other work and tell the user")
@@ -203,9 +242,19 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
     config = {"url": url, "wait": float(wait), "screenshot": partial, "proxy": proxy,
               "robots_agents": list(ROBOTS_AGENTS)}
     try:
-        res = _judge(url, host, src, key, group_name, (runner or subprocess_runner)(config, turn), stopped, want_html,
-                     bool(proxy), route)
-        if partial and res.accepted and os.path.getsize(partial) > 0:
+        page = (runner or subprocess_runner)(config, turn)
+        res = _judge(url, host, src, key, group_name, page, stopped, want_html, route, brake_route)
+        if res.code == 1 and res.accepted and solver_on:
+            try:
+                base = credentials.resolve_var(SOLVER_VAR, env_path).strip()
+                via = ((credentials.resolve_var(SOLVER_PROXY_VAR, env_path, required=False).strip() or proxy)
+                       if route == "vpn" else None)
+            except credentials.CredentialError as exc:
+                res.message = f"{res.message} The challenge solver is not available ({exc})."
+            else:
+                res = _hand_off(url, host, src, key, group_name, page, res, turn, stopped, want_html, route,
+                                brake_route, base, via, wait, solver_fetch or solver_request)
+        if partial and res.accepted and not res.output.get("solver") and os.path.getsize(partial) > 0:
             os.replace(partial, screenshot)
             res.output["screenshot"] = screenshot
         return res
@@ -215,7 +264,7 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
 
 
 def _judge(url: str, host: str, src: Optional[sources.Source], key: str, group_name: Optional[str],
-           page: Dict[str, Any], stopped: list, want_html: bool, via_proxy: bool, route: str) -> ReadResult:
+           page: Dict[str, Any], stopped: list, want_html: bool, route: str, brake_route: str) -> ReadResult:
     if stopped or page.get("stopped"):
         return ReadResult(3, f"{group_name or host} is stopped in the brake; do other work and tell the user")
     if page.get("error"):
@@ -231,7 +280,8 @@ def _judge(url: str, host: str, src: Optional[sources.Source], key: str, group_n
     status, final_url = page.get("status"), page.get("final_url") or url
     challenge = bool(CHALLENGE.search(title) or CHALLENGE.search(html[:200000]))
     output: Dict[str, Any] = {"url": url, "final_url": final_url, "status": status, "title": title,
-                              "challenge": challenge, "text": text, "via_proxy": via_proxy, "brake_route": route}
+                              "challenge": challenge, "text": text, "route": route, "via_proxy": route == "vpn",
+                              "brake_route": brake_route}
     if want_html:
         output["html"] = html
 
@@ -249,7 +299,7 @@ def _judge(url: str, host: str, src: Optional[sources.Source], key: str, group_n
     if reason and group_name:
         if _stopped(lambda: brake.stop_site(key, f"page reader: {reason}")):   # the refusal page itself is not returned
             return ReadResult(3, f"{host} refused the page ({reason}); the brake stopped it. Do not retry; tell the user",
-                              {k: output[k] for k in ("url", "final_url", "status", "via_proxy", "brake_route")})
+                              {k: output[k] for k in ("url", "final_url", "status", "route", "via_proxy", "brake_route")})
     # The browser follows redirects on its own (Camoufox does not let them be stopped first). Only this host's
     # robots.txt is known, so a page that left the host, or passed a path robots.txt disallows, is discarded.
     away = next((h for h in [*(page.get("hops") or []), final_url] if (urlsplit(h).hostname or "").lower() != host), None)
@@ -262,3 +312,85 @@ def _judge(url: str, host: str, src: Optional[sources.Source], key: str, group_n
         return ReadResult(1, "a bot check is still showing after the wait; no stop recorded. Leave the page to the user",
                           output, accepted=True)
     return ReadResult(0, "", output, accepted=True)
+
+
+class _Text(HTMLParser):
+    """Visible text of an HTML page: scripts, styles and templates dropped, one line per block element."""
+    SKIP = {"script", "style", "noscript", "template", "svg"}
+    BLOCK = {"p", "div", "li", "ul", "ol", "tr", "table", "section", "article", "header", "footer", "h1", "h2", "h3",
+             "h4", "h5", "h6", "br", "dt", "dd", "dl", "title", "nav", "main", "aside", "form", "blockquote", "pre"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts, self.skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skip += 1
+        elif tag in self.BLOCK:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP:
+            self.skip = max(0, self.skip - 1)
+        elif tag in self.BLOCK:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+
+def html_to_text(html: str) -> str:
+    parser = _Text()
+    parser.feed(html)
+    parser.close()
+    lines = (re.sub(r"[ \t\r\f\v]+", " ", line).strip() for line in "".join(parser.parts).split("\n"))
+    return "\n".join(line for line in lines if line)
+
+
+def solver_request(base_url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """POST one command to a FlareSolverr-compatible /v1, without any proxy from the environment."""
+    req = urllib.request.Request(base_url.rstrip("/") + "/v1", data=json.dumps(payload).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=payload.get("maxTimeout", 60000) / 1000 + 30) as resp:
+            reply = json.loads(resp.read().decode("utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"status": "error", "message": type(exc).__name__}
+    return reply if isinstance(reply, dict) else {"status": "error", "message": "no result"}
+
+
+def _hand_off(url: str, host: str, src: Optional[sources.Source], key: str, group_name: Optional[str],
+              page: Dict[str, Any], first: ReadResult, turn: Turn, stopped: list, want_html: bool, route: str,
+              brake_route: str, solver_url: str, solver_proxy: Optional[str], wait: float,
+              fetch: Callable[[str, Dict[str, Any]], Dict[str, Any]]) -> ReadResult:
+    """Camoufox ended on a bot check: ask the solver for the same URL once, on the same route, under its own brake
+    turn, and judge its page like Camoufox's."""
+    if not turn(url):
+        return ReadResult(3, f"{group_name or host} is stopped in the brake; do other work and tell the user")
+    payload: Dict[str, Any] = {"cmd": "request.get", "url": url, "maxTimeout": int(max(wait, 30) * 1000) + 30000}
+    if solver_proxy:
+        payload["proxy"] = {"url": solver_proxy}
+    reply = fetch(solver_url, payload)
+    solution = reply.get("solution") if isinstance(reply.get("solution"), dict) else {}
+    if reply.get("status") != "ok" or not solution:
+        first.message = (f"{first.message} The challenge solver did not return a page "
+                         f"({str(reply.get('message') or 'no answer')[:120]}).")
+        first.output["solver"] = False
+        return first
+    html = solution.get("response") or ""
+    final_url = solution.get("url") or url
+    groups = page_reader_runner.parse_robots(page.get("robots_body") or "")
+    same_host = (urlsplit(final_url).hostname or "").lower() == host
+    title = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
+    solved = {"robots": "allowed", "final_url": final_url, "status": solution.get("status"),
+              "title": html_unescape(re.sub(r"\s+", " ", title.group(1)).strip()) if title else "",
+              "text": html_to_text(html), "html": html, "hops": [final_url],
+              "hops_robots_ok": (not same_host) or all(page_reader_runner.robots_allows(groups, a, final_url)
+                                                       for a in ROBOTS_AGENTS)}
+    res = _judge(url, host, src, key, group_name, solved, stopped, want_html, route, brake_route)
+    if res.output:
+        res.output["solver"] = True
+    return res

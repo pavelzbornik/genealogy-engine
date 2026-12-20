@@ -32,7 +32,8 @@ def ws(tmp_path, monkeypatch):
     monkeypatch.setattr(brake, "_other_state_dirs", lambda: [])
     monkeypatch.setattr(brake, "_announced", set())
     monkeypatch.setattr(brake.time, "sleep", lambda s: None)
-    monkeypatch.delenv("GENEALOGY_PAGE_PROXY", raising=False)
+    for var in ("GENEALOGY_PAGE_PROXY", "GENEALOGY_PAGE_SOLVER", "GENEALOGY_PAGE_PROXY_SOLVER"):
+        monkeypatch.delenv(var, raising=False)
     root = tmp_path / "ws"
     root.mkdir()
     (root / "project.json").write_text(json.dumps({"optional_tools": ["camoufox"]}), encoding="utf-8")
@@ -42,9 +43,9 @@ def ws(tmp_path, monkeypatch):
 class FakeRunner:
     """Asks for the robots.txt turn, then (when robots allows) the page turn, like the real runner."""
 
-    def __init__(self, result=None, between=None):
+    def __init__(self, result=None, between=None, after=None):
         self.result = dict(PAGE if result is None else result)
-        self.calls, self.turns, self.between = [], [], between
+        self.calls, self.turns, self.between, self.after = [], [], between, after
 
     def __call__(self, config, turn):
         self.calls.append(config)
@@ -58,6 +59,8 @@ class FakeRunner:
         self.turns.append("page")
         if not turn(config["url"]):
             return {"stopped": True}
+        if self.after:
+            self.after()
         return dict(self.result)
 
 
@@ -440,3 +443,221 @@ def test_partial_screenshots_are_private_to_each_read(ws, tmp_path):
     assert _read(ws, runner=Recording(), screenshot=str(shot)).code == 0
     assert neighbour.read_bytes() == b"keep"            # a file this read did not create is never touched
     assert len(set(seen)) == 2 and str(neighbour) not in seen
+
+
+# --- routes (direct / vpn), chosen per read ---------------------------------------------------------------------
+
+def _project_json(ws, **extra):
+    (ws / "project.json").write_text(json.dumps({"optional_tools": ["camoufox"], **extra}), encoding="utf-8")
+
+
+def test_route_vpn_by_default_when_a_proxy_is_set_and_no_page_routes(ws, monkeypatch):
+    monkeypatch.setenv("GENEALOGY_PAGE_PROXY", "http://127.0.0.1:8888")
+    runner = FakeRunner()
+    out = _read(ws, runner=runner).output
+    assert out["route"] == "vpn" and out["via_proxy"] is True and runner.calls[0]["proxy"] == "http://127.0.0.1:8888"
+
+
+def test_route_flag_overrides_the_default(ws, monkeypatch):
+    monkeypatch.setenv("GENEALOGY_PAGE_PROXY", "http://127.0.0.1:8888")
+    runner = FakeRunner()
+    out = _read(ws, runner=runner, route="direct").output
+    assert out["route"] == "direct" and out["via_proxy"] is False and runner.calls[0]["proxy"] is None
+
+
+def test_page_routes_default_and_longest_site_match(ws, monkeypatch):
+    monkeypatch.setenv("GENEALOGY_PAGE_PROXY", "http://127.0.0.1:8888")
+    _project_json(ws, page_routes={"default": "vpn", "sites": {"geneanet.org": "direct", "gw.geneanet.org": "vpn",
+                                                                "example.org": "direct"}})
+    assert _read(ws).output["route"] == "vpn"                                     # gw.geneanet.org beats geneanet.org
+    for url, route in (("https://en.geneanet.org/x", "direct"), ("https://other.example/x", "vpn")):   # vpn: default
+        assert _read(ws, url, runner=FakeRunner(dict(PAGE, final_url=url))).output["route"] == route
+
+
+def test_route_vpn_without_a_proxy_exits_2(ws):
+    runner = FakeRunner()
+    res = _read(ws, runner=runner, route="vpn")
+    assert res.code == 2 and "GENEALOGY_PAGE_PROXY" in res.message and runner.calls == []
+
+
+@pytest.mark.parametrize("routes", [{"default": "tor"}, {"sites": {"x.org": "fast"}}, ["direct"]])
+def test_bad_page_routes_exit_2(ws, routes):
+    _project_json(ws, page_routes=routes)
+    res = _read(ws)
+    assert res.code == 2 and "page_routes" in res.message
+
+
+def test_a_shared_stop_holds_on_both_routes(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    monkeypatch.setenv("GENEALOGY_PAGE_PROXY", "http://127.0.0.1:8888")
+    with pytest.raises(brake.Stopped):
+        brake.stop_site("geneanet.org", "HTTP 403")
+    assert _read(ws, route="vpn").code == 3
+    assert _read(ws, route="direct").code == 3
+
+
+# --- challenge solver hand-off ------------------------------------------------------------------------------------
+
+CHALLENGED = dict(PAGE, title="Un instant…", status=403, text="Vérification de sécurité en cours",
+                  html="<html><title>Un instant…</title><body>challenges.cloudflare.com</body></html>")
+SOLVED_HTML = ("<html><head><title>Victor HUGO : Family tree</title><style>.x{}</style><script>var a=1;</script></head>"
+               "<body><h1>Victor HUGO</h1><p>Parents</p><ul><li>Léopold HUGO</li><li>Sophie TRÉBUCHET</li></ul></body></html>")
+
+
+class FakeSolver:
+    def __init__(self, status=200, url=URL, html=SOLVED_HTML, ok=True):
+        self.reply = {"status": "ok" if ok else "error", "message": "" if ok else "Timeout",
+                      "solution": {"url": url, "status": status, "response": html}}
+        self.calls = []
+
+    def __call__(self, base_url, payload):
+        self.calls.append((base_url, payload))
+        return self.reply
+
+
+def _solver_env(monkeypatch, proxy=True):
+    monkeypatch.setenv("GENEALOGY_PAGE_SOLVER", "http://127.0.0.1:8191")
+    if proxy:
+        monkeypatch.setenv("GENEALOGY_PAGE_PROXY", "http://127.0.0.1:8888")
+        monkeypatch.setenv("GENEALOGY_PAGE_PROXY_SOLVER", "http://genealogy-vpn:8888")
+
+
+def test_a_lingering_check_is_handed_to_the_solver_on_the_same_route(ws, monkeypatch):
+    _solver_env(monkeypatch)
+    solver = FakeSolver()
+    res = _read(ws, runner=FakeRunner(CHALLENGED), route="vpn", solver_fetch=solver)
+    assert res.code == 0 and res.output["solver"] is True and res.output["route"] == "vpn"
+    assert "TRÉBUCHET" in res.output["text"] and "var a" not in res.output["text"]
+    assert res.output["title"] == "Victor HUGO : Family tree" and res.output["challenge"] is False
+    (base, payload), = solver.calls
+    assert base == "http://127.0.0.1:8191"
+    assert payload["cmd"] == "request.get" and payload["url"] == URL
+    assert payload["proxy"] == {"url": "http://genealogy-vpn:8888"}
+
+
+def test_direct_route_hands_off_without_a_proxy(ws, monkeypatch):
+    _solver_env(monkeypatch)
+    solver = FakeSolver()
+    assert _read(ws, runner=FakeRunner(CHALLENGED), route="direct", solver_fetch=solver).code == 0
+    assert "proxy" not in solver.calls[0][1]
+
+
+def test_solver_proxy_falls_back_to_the_page_proxy(ws, monkeypatch):
+    _solver_env(monkeypatch)
+    monkeypatch.delenv("GENEALOGY_PAGE_PROXY_SOLVER")
+    solver = FakeSolver()
+    _read(ws, runner=FakeRunner(CHALLENGED), route="vpn", solver_fetch=solver)
+    assert solver.calls[0][1]["proxy"] == {"url": "http://127.0.0.1:8888"}
+
+
+def test_the_solver_takes_its_own_brake_turn(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _solver_env(monkeypatch)
+    taken = []
+    real = brake.wait_turn
+    monkeypatch.setattr(brake, "wait_turn", lambda key, image=None: taken.append(key) or real(key))
+    _read(ws, runner=FakeRunner(CHALLENGED), route="direct", solver_fetch=FakeSolver())
+    assert taken == ["geneanet.org"] * 3   # robots.txt, the page, the solver's request
+
+
+def test_a_stop_before_the_solver_prevents_it(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _solver_env(monkeypatch)
+
+    def stop():
+        with pytest.raises(brake.Stopped):
+            brake.stop_site("geneanet.org", "another thread was refused")
+    solver = FakeSolver()
+    assert _read(ws, runner=FakeRunner(CHALLENGED, after=stop), route="direct", solver_fetch=solver).code == 3
+    assert solver.calls == []
+
+
+def test_a_refusal_from_the_solver_records_a_stop(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _solver_env(monkeypatch)
+    res = _read(ws, runner=FakeRunner(CHALLENGED), route="direct", solver_fetch=FakeSolver(status=429))
+    assert res.code == 3 and "text" not in res.output
+    with pytest.raises(brake.Stopped):
+        brake.wait_turn("geneanet.org")
+
+
+def test_a_solver_redirect_to_another_host_is_discarded(ws, monkeypatch):
+    _solver_env(monkeypatch)
+    res = _read(ws, runner=FakeRunner(CHALLENGED), route="direct",
+                solver_fetch=FakeSolver(url="https://elsewhere.example/x"))
+    assert res.code == 2 and not res.output
+
+
+def test_a_solver_page_on_a_disallowed_path_is_discarded(ws, monkeypatch):
+    _solver_env(monkeypatch)
+    page = dict(CHALLENGED, robots_body="User-agent: *\nDisallow: /*m=A\n")
+    res = _read(ws, runner=FakeRunner(page), route="direct",
+                solver_fetch=FakeSolver(url="https://gw.geneanet.org/garric?m=A&p=victor"))
+    assert res.code == 2 and "robots.txt" in res.message
+
+
+def test_a_check_that_survives_the_solver_exits_1(ws, monkeypatch):
+    _solver_env(monkeypatch)
+    res = _read(ws, runner=FakeRunner(CHALLENGED), route="direct",
+                solver_fetch=FakeSolver(status=403, html=CHALLENGED["html"]))
+    assert res.code == 1 and res.output["challenge"] is True and res.output["solver"] is True
+
+
+def test_solver_error_keeps_the_bot_check_result(ws, monkeypatch):
+    _solver_env(monkeypatch)
+    res = _read(ws, runner=FakeRunner(CHALLENGED), route="direct", solver_fetch=FakeSolver(ok=False))
+    assert res.code == 1 and "solver" in res.message and res.output["challenge"] is True
+
+
+def test_without_a_solver_or_with_no_solver_exit_1(ws, monkeypatch):
+    solver = FakeSolver()
+    assert _read(ws, runner=FakeRunner(CHALLENGED), solver_fetch=solver).code == 1   # GENEALOGY_PAGE_SOLVER not set
+    _solver_env(monkeypatch, proxy=False)
+    assert _read(ws, runner=FakeRunner(CHALLENGED), solver_fetch=solver, solver=False).code == 1
+    assert solver.calls == []
+
+
+def test_a_clean_page_never_calls_the_solver(ws, monkeypatch):
+    _solver_env(monkeypatch)
+    solver = FakeSolver()
+    assert _read(ws, solver_fetch=solver, route="direct").code == 0 and solver.calls == []
+
+
+def test_html_to_text_drops_scripts_and_keeps_blocks():
+    from engine.adapters.common import page_reader
+
+    text = page_reader.html_to_text(SOLVED_HTML)
+    assert "var a" not in text and ".x{}" not in text
+    assert "Léopold HUGO\nSophie TRÉBUCHET" in text
+
+
+def test_check_env_accepts_plain_solver_settings(tmp_path):
+    from engine.adapters.common import credentials
+
+    env = tmp_path / ".env"
+    env.write_text("GENEALOGY_PAGE_SOLVER=http://127.0.0.1:8191\nGENEALOGY_PAGE_PROXY_SOLVER=http://vpn:8888\n",
+                   encoding="utf-8")
+    assert credentials.check_env(env) == []
+
+
+def test_an_unreadable_vpn_reference_does_not_block_a_direct_read(ws, monkeypatch):
+    monkeypatch.setenv("GENEALOGY_PAGE_PROXY", "op://Vault/missing/url")
+    monkeypatch.setenv("GENEALOGY_PAGE_SOLVER", "op://Vault/missing/solver")
+    monkeypatch.setenv("PATH", "")   # no op CLI: resolving either reference would fail
+    assert _read(ws, route="direct").code == 0
+    res = _read(ws, route="vpn")
+    assert res.code == 2 and "GENEALOGY_PAGE_PROXY" in res.message
+
+
+def test_a_solver_page_is_judged_with_the_whole_robots_file(ws, monkeypatch):
+    _solver_env(monkeypatch)
+    body = "User-agent: *\n" + "".join(f"Allow: /keep{i}\n" for i in range(20000)) + "Disallow: /*m=A\n"
+    assert len(body) > 200000
+    page = dict(CHALLENGED, robots_body=body)
+    res = _read(ws, runner=FakeRunner(page), route="direct",
+                solver_fetch=FakeSolver(url="https://gw.geneanet.org/garric?m=A&p=victor"))
+    assert res.code == 2 and "robots.txt" in res.message
