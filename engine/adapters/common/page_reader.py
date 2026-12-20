@@ -3,10 +3,12 @@
 Off unless the workspace lists it: `"optional_tools": ["camoufox"]` in project.json, then `engine page setup` installs
 Camoufox into its own virtualenv (about 700 MB) at ~/.local/share/genealogy-engine/camoufox or $GENEALOGY_CAMOUFOX_HOME.
 
-Every read goes through the shared brake (stops, spacing) and robots.txt, loaded in the same browser. A refusal (a
-"blocked" page, a view-limit redirect, HTTP 403/429/503 without a bot check) records a brake stop and exits 3. A bot
-check still showing after the wait exits 1 without a stop. Sources with a browser policy (access tickets) or an agent
-sign-in are refused: they have their own route.
+Every read takes a brake turn right before each navigation (robots.txt, then the page) and obeys robots.txt (RFC 9309
+matching, for *, the brake's tool name and Claude-User), loaded in the same browser. A refusal (a "blocked" page, a
+view-limit redirect, HTTP 403/429/503 without a bot check) records a brake stop and exits 3. A bot check still showing
+after the wait exits 1 without a stop. The browser follows redirects by itself, so a page that ends on another site or
+on a disallowed path is discarded (exit 2). Sources with a browser policy (access tickets), an agent sign-in, or
+automated_browser=False are refused.
 
 The workspace owner may set GENEALOGY_PAGE_PROXY in .env (an op:// reference or a plain value) to route the reader
 through a proxy, such as a local VPN container. Brake records stay keyed by site; with `"page_proxy_brake": "separate"`
@@ -20,9 +22,10 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.parse import urlsplit
 
 from . import brake, credentials, sources
@@ -30,12 +33,12 @@ from . import brake, credentials, sources
 TOOL = "camoufox"
 CAMOUFOX_PACKAGE = "camoufox[geoip]==0.5.11"
 PROXY_VAR = "GENEALOGY_PAGE_PROXY"
-ROBOTS_AGENTS = ("*", "rodokmen")   # the brake's tool name too: SOA Praha bans it by name in robots.txt
+ROBOTS_AGENTS = ("*", "rodokmen", "Claude-User")   # the brake's tool name (SOA Praha bans it) and the agent's
 CHALLENGE = re.compile(r"just a moment|un instant|verifying you are human|verify you are human|making sure you.re not a bot|"
                        r"cf-turnstile|cf-browser-verification|challenges\.cloudflare\.com", re.I)
 REFUSAL = re.compile(r"Attack detected|Your request has been blocked|Access denied|Too many requests", re.I)
 VIEW_LIMIT = "view_limit_redirect"
-RUN_TIMEOUT = 240
+RUN_TIMEOUT = 300
 
 
 @dataclass
@@ -91,9 +94,13 @@ def setup(root: str, run: Callable[..., Any] = subprocess.run):
     return 0, f"page setup: Camoufox is installed in {venv}"
 
 
-def subprocess_runner(config: Dict[str, Any], run: Callable[..., Any] = subprocess.run) -> Dict[str, Any]:
+Turn = Callable[[str], bool]
+
+
+def subprocess_runner(config: Dict[str, Any], turn: Turn, popen: Callable[..., Any] = subprocess.Popen) -> Dict[str, Any]:
     """Run page_reader_runner.py in the Camoufox virtualenv. The config (it may hold the proxy's credentials) goes on
-    stdin, never on the command line."""
+    stdin, never on the command line. Before each navigation the runner asks for a turn; `turn(url)` takes the brake
+    turn and answers False when the site is stopped."""
     py = _venv_python(home())
     if not py.exists():
         return {"error": f"Camoufox is not installed at {home()}; run `engine page setup`"}
@@ -104,15 +111,42 @@ def subprocess_runner(config: Dict[str, Any], run: Callable[..., Any] = subproce
             return {"error": "no display: install xvfb (xvfb-run) so Camoufox can run headed"}
         cmd = [xvfb, "-a"] + cmd
     try:
-        done = run(cmd, input=json.dumps(config), capture_output=True, text=True, timeout=RUN_TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"error": f"the Camoufox runner did not finish ({type(exc).__name__})"}
+        proc = popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                     encoding="utf-8", bufsize=1)
+    except OSError as exc:
+        return {"error": f"the Camoufox runner did not start ({type(exc).__name__})"}
+    timer = threading.Timer(RUN_TIMEOUT, proc.kill)
+    timer.start()
     try:
-        out = json.loads((done.stdout or "").strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        tail = (done.stderr or "").strip().splitlines()[-1:] or ["no output"]
-        return {"error": f"the Camoufox runner failed: {tail[0][:300]}"}
-    return out if isinstance(out, dict) else {"error": "the Camoufox runner returned no result"}
+        proc.stdin.write(json.dumps(config) + "\n")
+        proc.stdin.flush()
+        for line in proc.stdout:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue   # stray output from the browser
+            if not isinstance(msg, dict):
+                continue
+            if "turn" in msg:
+                proc.stdin.write(json.dumps({"go": bool(turn(str(msg["turn"])))}) + "\n")
+                proc.stdin.flush()
+            elif "result" in msg:
+                out = msg["result"]
+                return out if isinstance(out, dict) else {"error": "the Camoufox runner returned no result"}
+        return {"error": "the Camoufox runner ended without a result (timed out or crashed)"}
+    except (OSError, ValueError) as exc:
+        return {"error": f"the Camoufox runner failed ({type(exc).__name__})"}
+    finally:
+        timer.cancel()
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
 
 def _stopped(call: Callable[[], Any]) -> bool:
@@ -123,8 +157,13 @@ def _stopped(call: Callable[[], Any]) -> bool:
     return False
 
 
+def _within(host: str, suffixes: Tuple[str, ...]) -> bool:
+    host = (host or "").lower()
+    return any(host == s or host.endswith("." + s) for s in suffixes)
+
+
 def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] = None, want_html: bool = False,
-         runner: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None) -> ReadResult:
+         runner: Optional[Callable[[Dict[str, Any], Turn], Dict[str, Any]]] = None) -> ReadResult:
     if not enabled(root):
         return ReadResult(2, NOT_ENABLED)
     parts = urlsplit(url)
@@ -135,6 +174,8 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
     if src is not None and (src.browser is not None or src.signin is not None):
         return ReadResult(2, f"{src.name} has its own browser route (access tickets or sign-in); "
                              f"the page reader does not read it")
+    if src is not None and not src.automated_browser:
+        return ReadResult(2, f"{src.name} does not allow automated browsers: {src.ban_message or src.note}")
     try:
         proxy = credentials.resolve_var(PROXY_VAR, os.path.join(root, ".env"), required=False).strip() or None
     except credentials.CredentialError as exc:
@@ -145,22 +186,31 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
     route = "proxy" if proxy and choice == "separate" else "direct"
     site = sources.brake_key(src) if src is not None else host   # geneanet.org covers gw. and en.geneanet.org
     key = site + brake.PROXY_ROUTE if route == "proxy" else site
-    group_name, limits = brake._site_group(key)
-
-    # two turns: robots.txt, then the page
-    if group_name and (_stopped(lambda: brake.wait_turn(key)) or _stopped(lambda: brake.wait_turn(key))):
+    group_name, _ = brake._site_group(key)
+    if brake.stopped_until(key):   # before starting a browser for nothing
         return ReadResult(3, f"{group_name} is stopped in the brake; do other work and tell the user")
-    config = {"url": url, "wait": float(wait), "screenshot": screenshot, "html": True, "proxy": proxy,
-              "robots_agents": list(ROBOTS_AGENTS), "gap": limits[0] if limits else 0.0}
-    page = (runner or subprocess_runner)(config)
+    stopped = []
+
+    def turn(_url: str) -> bool:
+        """The brake turn right before each navigation (robots.txt, then the page), with a fresh stop check."""
+        if group_name and _stopped(lambda: brake.wait_turn(key)):
+            stopped.append(True)
+            return False
+        return True
+
+    config = {"url": url, "wait": float(wait), "screenshot": screenshot, "proxy": proxy,
+              "robots_agents": list(ROBOTS_AGENTS)}
+    page = (runner or subprocess_runner)(config, turn)
+    if stopped or page.get("stopped"):
+        return ReadResult(3, f"{group_name or host} is stopped in the brake; do other work and tell the user")
     if page.get("error"):
         return ReadResult(1, f"page read: {page['error']}")
     robots = page.get("robots")
     if robots == "disallowed":
         return ReadResult(2, f"robots.txt of {host} disallows this address; do not read it")
     if robots == "unreachable":
-        return ReadResult(2, f"robots.txt of {host} could not be loaded (server error), so the site counts as closed "
-                             "to tools for now (RFC 9309)")
+        return ReadResult(2, f"robots.txt of {host} could not be read (a server error, or a bot check in front of it), "
+                             "so the site counts as closed to tools for now (RFC 9309)")
     html = page.get("html") or ""
     title, text = page.get("title") or "", page.get("text") or ""
     status, final_url = page.get("status"), page.get("final_url") or url
@@ -187,6 +237,16 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
         if _stopped(lambda: brake.stop_site(key, f"page reader: {reason}")):
             return ReadResult(3, f"{host} refused the page ({reason}); the brake stopped it. Do not retry; tell the user",
                               output)
+    # The browser follows redirects on its own (Camoufox does not let them be stopped first), so a page that ended up
+    # on another site, or on a path robots.txt disallows, is discarded instead of returned.
+    suffixes = src.hosts if src is not None else (host, host[4:] if host.startswith("www.") else "www." + host)
+    away = next((h for h in [*(page.get("hops") or []), final_url] if not _within(urlsplit(h).hostname or "", suffixes)),
+                None)
+    if away:
+        return ReadResult(2, f"the page redirected to another site ({urlsplit(away).hostname}); nothing was read. "
+                             "Check that site's rules before reading it")
+    if page.get("final_robots_ok") is False:
+        return ReadResult(2, f"the page redirected to a path robots.txt of {host} disallows; nothing was read")
     if challenge:
         return ReadResult(1, "a bot check is still showing after the wait; no stop recorded. Leave the page to the user",
                           output)

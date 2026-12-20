@@ -1,20 +1,68 @@
 """Runs inside the Camoufox virtualenv (engine page setup); started by page_reader.subprocess_runner.
 
-Reads a JSON config on stdin: url, wait (seconds), screenshot (path or null), html, proxy (URL or null),
-robots_agents. Loads robots.txt first in the same browser, then the page, and prints one JSON line:
-{"robots": "allowed"|"disallowed"|"unreachable", "final_url", "status", "title", "text", "html", "screenshot"}
-or {"error": "..."}. It records nothing itself: page_reader decides about refusals and the brake.
-Standard library and camoufox only, since it runs outside the engine's package.
+Protocol on stdin and stdout, one JSON object per line:
+- the first stdin line is the config: url, wait (seconds), screenshot (path or null), proxy (URL or null), robots_agents;
+- before each navigation (robots.txt, then the page) the runner prints {"turn": <url>} and reads {"go": true|false}
+  back, so the engine takes the brake turn and checks for a stop right before the request;
+- the last stdout line is {"result": {...}}: robots ("allowed"|"disallowed"|"unreachable"), stopped, final_url,
+  status, title, text, html, hops (main-frame URLs the browser visited, redirects included), final_robots_ok,
+  screenshot; or {"result": {"error": "..."}}.
+It records nothing itself: page_reader decides about refusals and the brake. Standard library and camoufox only.
 """
 import json
 import re
 import sys
 import time
-import urllib.robotparser
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 CHALLENGE = re.compile(r"just a moment|un instant|verifying you are human|verify you are human|making sure you.re not a bot|"
                        r"cf-turnstile|challenges\.cloudflare\.com", re.I)
+
+
+# --- robots.txt (RFC 9309): groups by product token, longest match wins, Allow wins a tie, * and $ patterns ----------
+def parse_robots(body):
+    groups, cur, in_agents = [], None, False
+    for raw in body.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if ":" not in line:
+            continue
+        key, value = (x.strip() for x in line.split(":", 1))
+        key = key.lower()
+        if key == "user-agent":
+            if not in_agents:
+                cur = {"agents": [], "rules": []}
+                groups.append(cur)
+            cur["agents"].append(value.lower())
+            in_agents = True
+        elif key in ("allow", "disallow"):
+            in_agents = False
+            if cur is not None and value:
+                cur["rules"].append((key == "allow", value))
+        else:
+            in_agents = False
+    return groups
+
+
+def _matches(pattern, path):
+    anchored = pattern.endswith("$")
+    body = pattern[:-1] if anchored else pattern
+    regex = ".*".join(re.escape(part) for part in body.split("*"))
+    return re.match(regex + ("$" if anchored else ""), path) is not None
+
+
+def robots_allows(groups, agent, url):
+    """True when the rules for `agent` (its own groups, else the * groups) allow the URL's path and query."""
+    p = urlsplit(url)
+    path = (p.path or "/") + (f"?{p.query}" if p.query else "")
+    agent = agent.lower()
+    chosen = [g for g in groups if agent in g["agents"]] or [g for g in groups if "*" in g["agents"]]
+    best = None
+    for allow, pattern in (r for g in chosen for r in g["rules"]):
+        if _matches(pattern, path):
+            length = len(pattern)
+            if best is None or length > best[0] or (length == best[0] and allow):
+                best = (length, allow)
+    return True if best is None else best[1]
 
 
 def _proxy(url):
@@ -30,44 +78,75 @@ def _proxy(url):
     return out
 
 
-def _robots(page, url, agents):
+def _turn(url):
+    print(json.dumps({"turn": url}), flush=True)
+    reply = sys.stdin.readline()
+    return bool(reply and json.loads(reply).get("go"))
+
+
+def _wait_clear(page, wait):
+    end = time.time() + wait
+    while time.time() < end:
+        if not CHALLENGE.search(page.title()) and len(page.inner_text("body")) > 0:
+            return
+        page.wait_for_timeout(2000)
+
+
+def _robots(page, url, wait):
+    """(verdict, parsed groups). A bot check in front of robots.txt is waited out, not taken for a 4xx."""
     p = urlsplit(url)
     robots_url = urlunsplit((p.scheme, p.netloc, "/robots.txt", "", ""))
+    if not _turn(robots_url):
+        return "stopped", []
     try:
         resp = page.goto(robots_url, wait_until="domcontentloaded", timeout=30000)
     except Exception:
-        return "unreachable"
+        return "unreachable", []
     status = resp.status if resp is not None else 0
-    if status >= 500 or status == 0:
-        return "unreachable"
-    if status >= 400:
-        return "allowed"   # RFC 9309: no robots.txt (4xx) means no rules
+    body = ""
     try:
-        body = resp.text()
+        body = resp.text() if resp is not None else ""
     except Exception:
-        body = ""
-    rp = urllib.robotparser.RobotFileParser()
-    rp.parse(body.splitlines())
-    return "allowed" if all(rp.can_fetch(a, url) for a in agents) else "disallowed"
+        pass
+    if CHALLENGE.search(body[:20000]) or CHALLENGE.search(page.title()):
+        _wait_clear(page, wait)
+        if CHALLENGE.search(page.title()) or CHALLENGE.search(page.content()[:20000]):
+            return "unreachable", []
+        status, body = 200, page.inner_text("body")
+    if status >= 500 or status == 0:
+        return "unreachable", []
+    if status >= 400:
+        return "allowed", []   # RFC 9309: no robots.txt (4xx) means no rules
+    return "parsed", parse_robots(body)
 
 
 def main():
-    config = json.loads(sys.stdin.read())
+    config = json.loads(sys.stdin.readline())
     from camoufox.sync_api import Camoufox
 
     url, wait = config["url"], float(config.get("wait") or 30)
+    agents = config.get("robots_agents") or ["*"]
     proxy = _proxy(config.get("proxy"))
     opts = {"headless": False, "humanize": True, "os": "linux"}
     if proxy:
         opts.update(proxy=proxy, geoip=True)
     with Camoufox(**opts) as browser:
         page = browser.new_page()
-        robots = _robots(page, url, config.get("robots_agents") or ["*"])
-        if robots != "allowed":
-            print(json.dumps({"robots": robots}))
-            return
-        time.sleep(float(config.get("gap") or 0))
-        last = {}   # the latest main-frame document response: a bot check that clears reloads the page
+        verdict, groups = _robots(page, url, wait)
+        if verdict == "stopped":
+            return {"stopped": True}
+        if verdict == "unreachable":
+            return {"robots": "unreachable"}
+        if not all(robots_allows(groups, a, url) for a in agents):
+            return {"robots": "disallowed"}
+        hops, last = [], {}   # main-frame documents, redirects included; the latest status (a cleared check reloads)
+
+        def on_request(r):
+            try:
+                if r.is_navigation_request() and r.frame == page.main_frame:
+                    hops.append(r.url)
+            except Exception:
+                pass
 
         def on_response(r):
             try:
@@ -75,7 +154,10 @@ def main():
                     last["status"] = r.status
             except Exception:
                 pass
+        page.on("request", on_request)
         page.on("response", on_response)
+        if not _turn(url):
+            return {"stopped": True}
         resp = page.goto(url, wait_until="domcontentloaded", timeout=60000)
         end = time.time() + wait
         while time.time() < end:
@@ -83,16 +165,20 @@ def main():
                 break
             page.wait_for_timeout(2000)
         page.wait_for_timeout(1000)
-        out = {"robots": "allowed", "final_url": page.url, "status": last.get("status", resp.status if resp is not None else None),
-               "title": page.title(), "text": page.inner_text("body"), "html": page.content()}
+        final = page.url
+        same_host = urlsplit(final).hostname == urlsplit(url).hostname
+        out = {"robots": "allowed", "final_url": final, "status": last.get("status", resp.status if resp is not None else None),
+               "title": page.title(), "text": page.inner_text("body"), "html": page.content(), "hops": hops,
+               "final_robots_ok": (not same_host) or all(robots_allows(groups, a, final) for a in agents)}
         if config.get("screenshot"):
             page.screenshot(path=config["screenshot"], full_page=True)
             out["screenshot"] = config["screenshot"]
-    print(json.dumps(out, ensure_ascii=False))
+    return out
 
 
 if __name__ == "__main__":
     try:
-        main()
+        result = main()
     except Exception as exc:   # one JSON line either way, without the config (it may hold proxy credentials)
-        print(json.dumps({"error": f"{type(exc).__name__}: {str(exc)[:300]}"}))
+        result = {"error": f"{type(exc).__name__}: {str(exc)[:300]}"}
+    print(json.dumps({"result": result}, ensure_ascii=False), flush=True)

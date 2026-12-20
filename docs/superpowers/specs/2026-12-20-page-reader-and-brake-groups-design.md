@@ -15,7 +15,7 @@ Two changes that came out of a review of the blocks agents hit in the family wor
   - `wait_turn` spaces requests across the group;
   - `engine access take` uses the same key, so the group has one FIFO queue and one hourly view budget (30 views an hour in batches of 20 with a 10-minute pause, today's `_ARKOTHEQUE_BROWSER`, now shared instead of per portal).
 - Sources in one group must share one `BrowserPolicy`, request spacing and block text; a test enforces it. AD04 and AD83 take AD38's block text ("Attack detected", "Your request has been blocked").
-- Existing per-host records (`archives04.fr.json` and others) are still read: a live stop there stops the group, and views booked there count towards the group's budget, so the upgrade loses nothing. New bookings and stops go to `arkotheque.json` only.
+- Existing per-host records (`archives04.fr.json` and others) are still read: a live stop there stops the group, and views booked there count towards the group's budget, so the upgrade loses nothing. A new stop is also copied into every member's per-host record, so an older engine copy still running during the rollout stops too. New bookings and tickets go to `arkotheque.json` only: every `engine` command is a new process and the rollout updates both workspaces at once, so only a command already running sees the old records, and a ticket granted before the upgrade expires within its 15-minute lease.
 
 ## 2. Optional page reader (`engine page`)
 
@@ -33,13 +33,14 @@ Runs the bundled reader script in the Camoufox virtualenv under Xvfb (`xvfb-run`
 
 Before it opens the page:
 
-1. Refuses a source with a browser policy or a sign-in policy in `sources.py` (FamilySearch, the Arkothèque portals and other ticketed portals): those are read in the preview tab under `engine access`. Exit 2.
-2. Refuses a site the brake has stopped (exit 3), and takes two turns, one for robots.txt and one for the page (`brake.wait_turn` on the site, so the script ban in `check_banned` does not apply, as with `trawl`). The site is the source's brake key when `sources.py` knows it (`geneanet.org` covers `gw.` and `en.geneanet.org`), else the host.
-3. Loads `/robots.txt` in the same browser and refuses a path it disallows for `*` or for the brake's tool name `rodokmen` (exit 2). As RFC 9309 says, a 4xx answer means no rules, and a 5xx answer or no answer means the site is closed for now (exit 2).
+1. Refuses a source with a browser policy, a sign-in policy or `automated_browser=False` (Libra Memoria, BillionGraves, Find a Grave) in `sources.py` (FamilySearch, the Arkothèque portals and other ticketed portals): those are read in the preview tab under `engine access`. Exit 2.
+2. Refuses a site the brake has stopped (exit 3) before it starts the browser. The runner then asks the engine for a brake turn right before each navigation, robots.txt and then the page, so a stop recorded in between still prevents the page (`brake.wait_turn` on the site, so the script ban in `check_banned` does not apply, as with `trawl`). The site is the source's brake key when `sources.py` knows it (`geneanet.org` covers `gw.` and `en.geneanet.org`), else the host.
+3. Loads `/robots.txt` in the same browser and refuses a path it disallows for `*`, the brake's tool name `rodokmen` or `Claude-User` (exit 2), with RFC 9309 matching (`*` and `$` patterns, longest match, Allow wins a tie). A bot check in front of robots.txt is waited out; if it stays, robots.txt counts as unreachable. As RFC 9309 says, a 4xx answer means no rules, and a 5xx answer or no answer means the site is closed for now (exit 2).
 
 After it loads the page:
 
 - A refusal, meaning a redirect to Geneanet's `view_limit_redirect`, a title or body of "Attack detected", "Your request has been blocked" or the source's block text, or HTTP 403, 429 or 503 without a bot check, records a brake stop for the site and exits 3.
+- Camoufox follows redirects without letting the engine stop them first (`page.route` does not see redirect hops). So a page whose redirects left the source's hosts, or ended on a path robots.txt disallows, is discarded with exit 2 instead of returned.
 - A bot check still showing after `--wait` seconds (default 30) exits 1 with `challenge: true` and records no stop. A check is not a refusal.
 
 ### Limits

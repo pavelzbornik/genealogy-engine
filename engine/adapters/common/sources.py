@@ -53,6 +53,7 @@ class Source:
     credentials_plain_ok: bool = False   # .env may hold these slots as plain values, not only op:// references
     signin: Optional[SigninPolicy] = None
     group: Optional[str] = None   # brake group: members share one stop, spacing, access queue and hourly budget
+    automated_browser: bool = True   # False: no automated browser either (engine page read refuses the source)
     note: str = ""
 
 
@@ -443,6 +444,7 @@ _SOURCE_LIST: Tuple[Source, ...] = (
     ),
     Source(
         name="libramemoria",
+        automated_browser=False,
         hosts=("libramemoria.com",),
         script_paths=_NO_SCRIPTS,
         ban_message=(
@@ -455,6 +457,7 @@ _SOURCE_LIST: Tuple[Source, ...] = (
     ),
     Source(
         name="billiongraves",
+        automated_browser=False,
         hosts=("billiongraves.com",),
         script_paths=_NO_SCRIPTS,
         ban_message=(
@@ -470,6 +473,7 @@ _SOURCE_LIST: Tuple[Source, ...] = (
     ),
     Source(
         name="findagrave",
+        automated_browser=False,
         hosts=("findagrave.com",),
         script_paths=_NO_SCRIPTS,
         ban_message=(

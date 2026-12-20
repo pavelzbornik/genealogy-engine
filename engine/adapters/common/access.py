@@ -345,6 +345,8 @@ def require_granted(
     src = _require_browser_source(source)
     policy = src.browser
     assert policy is not None
+    if _source_from_ticket(ticket) is not src:   # sources in one group share a queue, so check the ticket's own source
+        raise TicketError(f"Ticket {ticket} was not issued for {src.name}")
     t = time.time() if now is None else float(now)
     group_name = sources.brake_key(src)
     path = brake._state_path(group_name)

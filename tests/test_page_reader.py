@@ -40,12 +40,24 @@ def ws(tmp_path, monkeypatch):
 
 
 class FakeRunner:
-    def __init__(self, result=None):
-        self.result = dict(PAGE if result is None else result)
-        self.calls = []
+    """Asks for the robots.txt turn, then (when robots allows) the page turn, like the real runner."""
 
-    def __call__(self, config):
+    def __init__(self, result=None, between=None):
+        self.result = dict(PAGE if result is None else result)
+        self.calls, self.turns, self.between = [], [], between
+
+    def __call__(self, config, turn):
         self.calls.append(config)
+        self.turns.append("robots")
+        if not turn("robots"):
+            return {"stopped": True}
+        if self.result.get("robots") != "allowed":
+            return dict(self.result)
+        if self.between:
+            self.between()
+        self.turns.append("page")
+        if not turn(config["url"]):
+            return {"stopped": True}
         return dict(self.result)
 
 
@@ -200,35 +212,145 @@ def test_check_env_accepts_a_plain_proxy(tmp_path):
     assert credentials.check_env(env) == []
 
 
-def test_runner_gets_config_on_stdin_not_argv(ws, monkeypatch, tmp_path):
+def test_runner_protocol_turns_and_stdin(ws, monkeypatch, tmp_path):
     from engine.adapters.common import page_reader
 
-    seen = {}
+    class FakeProc:
+        def __init__(self, cmd, **kw):
+            self.cmd, self.written = cmd, []
+            self.stdin = self
+            self.stdout = iter([json.dumps({"turn": "https://gw.geneanet.org/robots.txt"}) + "\n", "noise\n",
+                                json.dumps({"turn": URL}) + "\n", json.dumps({"result": PAGE}) + "\n"])
 
-    def fake_run(cmd, input=None, **kw):
-        seen["cmd"], seen["input"] = cmd, input
+        def write(self, text):
+            self.written.append(text)
 
-        class Done:
-            returncode = 0
-            stdout = json.dumps(PAGE)
-            stderr = ""
-        return Done()
+        def flush(self):
+            pass
+
+        def close(self):
+            pass
+
+        def poll(self):
+            return 0
+
+        def kill(self):
+            pass
+
+    procs, turns = [], []
+
+    def popen(cmd, **kw):
+        procs.append(FakeProc(cmd, **kw))
+        return procs[-1]
 
     py = tmp_path / "venv" / "bin" / "python"
     py.parent.mkdir(parents=True)
     py.write_text("", encoding="utf-8")
     monkeypatch.setenv("GENEALOGY_CAMOUFOX_HOME", str(tmp_path / "venv"))
-    out = page_reader.subprocess_runner({"url": URL, "proxy": "http://u:secret@127.0.0.1:8888"}, run=fake_run)
+    out = page_reader.subprocess_runner({"url": URL, "proxy": "http://u:secret@127.0.0.1:8888"},
+                                        lambda u: turns.append(u) or True, popen=popen)
     assert out["title"] == PAGE["title"]
-    assert "secret" not in " ".join(map(str, seen["cmd"]))
-    assert json.loads(seen["input"])["proxy"].endswith("@127.0.0.1:8888")
+    assert turns == ["https://gw.geneanet.org/robots.txt", URL]
+    proc = procs[0]
+    assert "secret" not in " ".join(map(str, proc.cmd))
+    assert json.loads(proc.written[0])["proxy"].endswith("@127.0.0.1:8888")
+    assert [json.loads(w) for w in proc.written[1:]] == [{"go": True}, {"go": True}]
+
+
+def test_a_stop_between_robots_and_page_prevents_the_page(ws):
+    from engine.adapters.common import brake
+
+    def stop():
+        with pytest.raises(brake.Stopped):
+            brake.stop_site("geneanet.org", "another thread was refused")
+    runner = FakeRunner(between=stop)
+    assert _read(ws, runner=runner).code == 3
+    assert runner.turns == ["robots", "page"]   # the page turn was refused, so the runner never loads the page
+
+
+def test_source_without_automated_browsers_exits_2(ws):
+    runner = FakeRunner()
+    res = _read(ws, "https://www.findagrave.com/memorial/1/someone", runner=runner)
+    assert res.code == 2 and "automated" in res.message
+    assert runner.calls == []
+
+
+def test_redirect_to_another_site_is_discarded(ws):
+    page = dict(PAGE, hops=[URL, "https://elsewhere.example/landing"], final_url="https://elsewhere.example/landing")
+    res = _read(ws, runner=FakeRunner(page))
+    assert res.code == 2 and "elsewhere.example" in res.message and not res.output
+
+
+def test_redirect_within_the_site_is_kept(ws):
+    page = dict(PAGE, hops=[URL, "https://en.geneanet.org/x"], final_url="https://en.geneanet.org/x")
+    assert _read(ws, runner=FakeRunner(page)).code == 0
+
+
+def test_redirect_to_a_robots_disallowed_path_is_discarded(ws):
+    res = _read(ws, runner=FakeRunner(dict(PAGE, final_robots_ok=False)))
+    assert res.code == 2 and "robots.txt" in res.message and not res.output
+
+
+GENEANET_ROBOTS = """User-Agent: *
+
+Disallow: /pdf/
+Disallow: /*m=
+Disallow: /*m=NG
+Allow: /*m=N
+Allow: /*m=P
+Disallow: /*type=graph
+
+User-agent: bingbot
+Crawl-delay: 5
+"""
+
+
+@pytest.mark.parametrize("path,allowed", [
+    ("/garric?lang=en&n=hugo&oc=0&p=victor", True),
+    ("/garric?lang=en&m=N&v=HUGO", True),
+    ("/garric?lang=en&m=A&p=victor&n=hugo", False),
+    ("/garric?lang=en&m=NG&n=hugo", False),
+    ("/pdf/garric", False),
+    ("/garric?type=graph", False),
+])
+def test_robots_wildcards_and_longest_match(path, allowed):
+    from engine.adapters.common import page_reader_runner as r
+
+    groups = r.parse_robots(GENEANET_ROBOTS)
+    assert all(r.robots_allows(groups, a, "https://gw.geneanet.org" + path) for a in ("*", "rodokmen")) is allowed
+
+
+def test_robots_agent_groups_end_anchor_and_ties():
+    from engine.adapters.common import page_reader_runner as r
+
+    body = """User-agent: *
+Allow: /
+Disallow: /private
+Disallow: /*.pdf$
+
+User-agent: Claude-User
+User-agent: rodokmen
+Disallow: /
+
+User-agent: other
+Allow: /tie
+Disallow: /tie
+"""
+    groups = r.parse_robots(body)
+    assert r.robots_allows(groups, "*", "https://x.org/page")
+    assert not r.robots_allows(groups, "*", "https://x.org/private/a")      # longer Disallow beats an earlier Allow: /
+    assert not r.robots_allows(groups, "*", "https://x.org/a/b.pdf")
+    assert r.robots_allows(groups, "*", "https://x.org/a/b.pdf?x=1")       # $ anchors the end
+    assert not r.robots_allows(groups, "claude-user", "https://x.org/page")  # its own group, case-insensitive
+    assert not r.robots_allows(groups, "rodokmen", "https://x.org/page")
+    assert r.robots_allows(groups, "other", "https://x.org/tie")            # Allow wins a tie
 
 
 def test_runner_missing_says_run_setup(ws, monkeypatch, tmp_path):
     from engine.adapters.common import page_reader
 
     monkeypatch.setenv("GENEALOGY_CAMOUFOX_HOME", str(tmp_path / "nothing"))
-    out = page_reader.subprocess_runner({"url": URL}, run=lambda *a, **k: pytest.fail("must not run"))
+    out = page_reader.subprocess_runner({"url": URL}, lambda u: True, popen=lambda *a, **k: pytest.fail("must not run"))
     assert "engine page setup" in out["error"]
 
 

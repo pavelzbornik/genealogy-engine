@@ -91,3 +91,24 @@ def test_block_text_applies_to_every_member():
     from engine.adapters.common import brake
 
     assert brake.BAN_TEXT["arkotheque"].search(b"<title>Attack detected</title>")
+
+
+def test_group_stop_is_copied_to_member_records_for_older_copies(isolated_brake):
+    from engine.adapters.common import brake
+
+    with pytest.raises(brake.Stopped):
+        brake.stop_site("archives04.fr", "HTTP 403")
+    for member in ("archives-isere.fr", "archives04.fr", "archives.var.fr"):
+        st = json.loads((isolated_brake / f"{member}.json").read_text(encoding="utf-8"))
+        assert st["stop"] > brake.time.time()
+    brake._unblock("archives.var.fr")
+    brake.wait_turn("archives04.fr")
+
+
+def test_a_ticket_validates_only_for_its_own_source(isolated_brake):
+    from engine.adapters.common import access
+
+    g = access.take("ad04", count=5, owner="a", now=1_000_000.0)
+    with pytest.raises(access.TicketError):
+        access.require_granted(g.ticket, "ad38", now=1_000_001.0)
+    assert access.require_granted(g.ticket, "ad04", now=1_000_001.0).ticket == g.ticket

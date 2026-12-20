@@ -295,11 +295,14 @@ def _mirror_stop(group_name, st):
     are the other way round (an env override). So an unblock in between can be undone until the stop expires, and two
     processes using different folders that are refused at the same moment both count a refusal."""
     now = time.time()
-    targets = list(dict.fromkeys(_other_state_dirs() + [_legacy_counterpart()]))
-    for d in targets:
-        if d == _state_dir():
-            continue
-        path = os.path.join(d, _state_file(group_name))
+    own = _state_dir()
+    targets = [os.path.join(d, _state_file(group_name))
+               for d in dict.fromkeys(_other_state_dirs() + [_legacy_counterpart()]) if d != own]
+    # older engine copies still read the per-site records of a group's members (<host>.json), so they get the stop too
+    members = [_state_file(m) for m, g in GROUPS.items() if g == group_name]
+    targets += [os.path.join(d, f) for d in dict.fromkeys(([own] if own else []) + _other_state_dirs()) for f in members]
+    for path in targets:
+        d = os.path.dirname(path)
         try:
             os.makedirs(d, exist_ok=True)
             with _FileLock(path + ".lock"):
@@ -401,6 +404,17 @@ def wait_turn(url_or_host, image=None):
         _save(path, st)
     if slot > now:
         time.sleep(slot - now)
+
+
+def stopped_until(host):
+    """When the site's stop ends (in any state folder or older per-host record), or None. Reserves no turn."""
+    group_name, _ = _site_group(host)
+    if not group_name:
+        return None
+    now = time.time()
+    st = _load(_state_path(group_name))
+    live = st if st.get("stop", 0) > now else _stop_elsewhere(group_name, now)
+    return live["stop"] if live else None
 
 
 @_old_kwargs(duvod="reason")
