@@ -390,6 +390,117 @@ def _unnamed_visible(row: Dict[str, Any], role: str, today: int) -> Optional[boo
     return int(row.get("primary_kekule") or 0) >= 16
 
 
+def walk_ancestors(tree: _Tree, seeds: Sequence[Tuple[int, str, str]], generations: int, shared: bool, number,
+                   person_card, count, privacy: Dict[str, int], t: Dict[str, str], s: Dict[str, str], today: int,
+                   drawn: Optional[Dict[str, Card]] = None) -> Tuple[List[Card], Dict[str, int], List[List[str]]]:
+    """Ancestor cards above `seeds` [(position, person, side)], up to `generations` above each seed, breadth first
+    by position so the lowest number of a repeated person is drawn in full and other paths hold a repeat card.
+
+    A seed with side "" (one focus person) gives its father's line side "a" and its mother's side "b". `drawn` maps
+    people already drawn (the focus) to their cards, so a path back to them is a repeat. A parent who is already on
+    the path below (a person recorded as their own ancestor) is a cycle: it ends there with a repeat card and is
+    listed, from the earlier place upward, as person ids. Returns (cards, paths per person, cycles)."""
+    ancestors: List[Card] = []
+    first_pos: Dict[str, int] = {}
+    at: Dict[int, str] = {}
+    paths: Dict[str, int] = defaultdict(int)
+    cycles: List[List[str]] = []
+    queue: List[Tuple[int, str, str, int]] = []   # (pos, person, side, gen)
+    for pos, pid, side in seeds:
+        first_pos[pid] = pos
+        at[pos] = pid
+        paths[pid] += 1
+        queue.append((pos, pid, side, 0))
+    full_cards: Dict[str, Card] = dict(drawn or {})
+    head = 0
+    while head < len(queue):
+        pos, pid, side, gen = queue[head]
+        head += 1
+        if gen >= generations:
+            continue
+        row = tree.row(pid)
+        known = tree.parents.get(pid, {})
+        for offset, role in ((0, "father"), (1, "mother")):
+            ppos, parent = 2 * pos + offset, known.get(role)
+            pside = side or ("a" if role == "father" else "b")
+            if parent is None:
+                visible = _unnamed_visible(row, role, today) if row else None
+                if shared and not visible:
+                    if visible is False:
+                        privacy["unnamed_parents_hidden"] += 1
+                    if known:
+                        # Same blank slot as a living or restricted parent, so the reader cannot tell them apart.
+                        ancestors.append(Card(kind="blank", side=pside, gen=gen + 1, pos=ppos, role=role,
+                                              evidence="none"))
+                    continue
+                if visible:
+                    ancestors.append(Card(kind="unnamed", side=pside, gen=gen + 1, pos=ppos, number=number(ppos),
+                                          name=s[f"{role}_unnamed"], role=role, evidence="none"))
+                    continue
+                if visible is False:
+                    privacy["unnamed_parents_hidden"] += 1
+                if known:
+                    ancestors.append(Card(kind="unknown", side=pside, gen=gen + 1, pos=ppos, number=number(ppos),
+                                          name=s[f"{role}_unknown"], role=role, evidence="none"))
+                continue
+            prow = tree.row(parent)
+            blank = False
+            if shared and is_withheld(prow):
+                count(prow)
+                if is_restricted(prow):
+                    # A blank slot like an unknown parent's; the restricted person's ancestors are left out.
+                    ancestors.append(Card(kind="blank", side=pside, gen=gen + 1, pos=ppos, role=role,
+                                          evidence="none"))
+                    continue
+                blank = True   # a living person's slot looks unknown; their ancestors stay
+            paths[parent] += 1
+            if parent in first_pos:
+                q, below = pos, []
+                while q in at:
+                    below.append(at[q])
+                    if at[q] == parent:
+                        cycle = below[::-1] + [parent]
+                        if cycle not in cycles:
+                            cycles.append(cycle)
+                        break
+                    q //= 2
+            if blank:
+                ancestors.append(Card(kind="blank", side=pside, gen=gen + 1, pos=ppos, role=role, evidence="none"))
+                if parent not in first_pos:
+                    first_pos[parent] = ppos
+                    at[ppos] = parent
+                    queue.append((ppos, parent, pside, gen + 1))
+                continue
+            if parent in first_pos:
+                ref = full_cards.get(parent)
+                card = Card(kind="repeat", side=pside, gen=gen + 1, pos=ppos, number=number(ppos), role=role,
+                            repeat_of=number(first_pos[parent]),
+                            name=ref.name if ref else (t["living_person"] if prow["is_living"] else
+                                                       t.get("restricted_person", "")),
+                            evidence="repeat",
+                            uncertain_link=(parent, pid) in tree.uncertain)
+                ancestors.append(card)
+                continue
+            first_pos[parent] = ppos
+            at[ppos] = parent
+            card = person_card(prow, "person", pside, gen + 1, ppos)
+            card.role = role
+            card.uncertain_link = (parent, pid) in tree.uncertain
+            ancestors.append(card)
+            full_cards[parent] = card
+            queue.append((ppos, parent, pside, gen + 1))
+    at_pos = {q: p for p, q in first_pos.items()}
+    for card in ancestors:
+        if card.kind in ("person", "withheld"):
+            pid = at_pos.get(card.pos)
+            if pid:
+                card.paths = paths[pid]
+                card.known_ancestors = len(tree.ancestors(pid, skip_withheld=shared))
+                if card.gen == generations:
+                    card.more = card.known_ancestors
+    return ancestors, paths, cycles
+
+
 def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optional[str] = None,
                        generations: int = 6, locale: Optional[str] = None, audience: str = "private") -> CoupleChart:
     """Select the couple, their ancestors up to `generations` per side, and the children of their union."""
@@ -470,90 +581,9 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
         warnings.append("A partner is withheld (living or restricted); the chart shows their place without "
                         "name or dates.")
 
-    # Ancestors, breadth first by position so that the lowest number of a repeated person is drawn in full.
-    ancestors: List[Card] = []
-    first_pos: Dict[str, int] = {}
-    paths: Dict[str, int] = defaultdict(int)
-    queue: List[Tuple[int, str, str, int]] = []   # (pos, person, side, gen)
-    for side, pos, pid in (("a", 2, partner_a), ("b", 3, partner_b)):
-        first_pos[pid] = pos
-        paths[pid] += 1
-        queue.append((pos, pid, side, 0))
-    full_cards: Dict[str, Card] = {}
-    head = 0
-    while head < len(queue):
-        pos, pid, side, gen = queue[head]
-        head += 1
-        if gen >= generations:
-            continue
-        row = tree.row(pid)
-        known = tree.parents.get(pid, {})
-        for offset, role in ((0, "father"), (1, "mother")):
-            ppos, parent = 2 * pos + offset, known.get(role)
-            if parent is None:
-                visible = _unnamed_visible(row, role, today) if row else None
-                if shared and not visible:
-                    if visible is False:
-                        privacy["unnamed_parents_hidden"] += 1
-                    if known:
-                        # Same blank slot as a living or restricted parent, so the reader cannot tell them apart.
-                        ancestors.append(Card(kind="blank", side=side, gen=gen + 1, pos=ppos, role=role,
-                                              evidence="none"))
-                    continue
-                if visible:
-                    ancestors.append(Card(kind="unnamed", side=side, gen=gen + 1, pos=ppos, number=number(ppos),
-                                          name=s[f"{role}_unnamed"], role=role, evidence="none"))
-                    continue
-                if visible is False:
-                    privacy["unnamed_parents_hidden"] += 1
-                if known:
-                    ancestors.append(Card(kind="unknown", side=side, gen=gen + 1, pos=ppos, number=number(ppos),
-                                          name=s[f"{role}_unknown"], role=role, evidence="none"))
-                continue
-            prow = tree.row(parent)
-            blank = False
-            if shared and is_withheld(prow):
-                count(prow)
-                if is_restricted(prow):
-                    # A blank slot like an unknown parent's; the restricted person's ancestors are left out.
-                    ancestors.append(Card(kind="blank", side=side, gen=gen + 1, pos=ppos, role=role,
-                                          evidence="none"))
-                    continue
-                blank = True   # a living person's slot looks unknown; their ancestors stay
-            paths[parent] += 1
-            if blank:
-                card = Card(kind="blank", side=side, gen=gen + 1, pos=ppos, role=role, evidence="none")
-                ancestors.append(card)
-                if parent not in first_pos:
-                    first_pos[parent] = ppos
-                    queue.append((ppos, parent, side, gen + 1))
-                continue
-            if parent in first_pos:
-                ref = full_cards.get(parent)
-                card = Card(kind="repeat", side=side, gen=gen + 1, pos=ppos, number=number(ppos), role=role,
-                            repeat_of=number(first_pos[parent]),
-                            name=ref.name if ref else (t["living_person"] if prow["is_living"] else
-                                                       t.get("restricted_person", "")),
-                            evidence="repeat",
-                            uncertain_link=(parent, pid) in tree.uncertain)
-                ancestors.append(card)
-                continue
-            first_pos[parent] = ppos
-            card = person_card(prow, "person", side, gen + 1, ppos)
-            card.role = role
-            card.uncertain_link = (parent, pid) in tree.uncertain
-            ancestors.append(card)
-            full_cards[parent] = card
-            queue.append((ppos, parent, side, gen + 1))
-    at_pos = {q: p for p, q in first_pos.items()}
-    for card in ancestors:
-        if card.kind in ("person", "withheld"):
-            pid = at_pos.get(card.pos)
-            if pid:
-                card.paths = paths[pid]
-                card.known_ancestors = len(tree.ancestors(pid, skip_withheld=shared))
-                if card.gen == generations:
-                    card.more = card.known_ancestors
+    ancestors, paths, _ = walk_ancestors(
+        tree, [(2, partner_a, "a"), (3, partner_b, "b")], generations, shared, number, person_card, count, privacy,
+        t, s, today)
     for side, pid in (("a", partner_a), ("b", partner_b)):
         partner_cards[side].paths = paths[pid]
 
