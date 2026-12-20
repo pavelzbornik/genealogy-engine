@@ -214,3 +214,64 @@ def test_a_cancellation_is_not_held_up_by_a_slow_preparation(source, tmp_path, m
     finally:
         release.set()
         screen.stop()
+
+
+# review round 3 --------------------------------------------------------------------------------------------------
+
+def _slow_build(monkeypatch):
+    import threading
+    import engine.core.publication_selection as sel
+    release, entered = threading.Event(), threading.Event()
+    real = sel.build_zip
+
+    def slow(*args, **kwargs):
+        entered.set()
+        release.wait(10)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(sel, "build_zip", slow)
+    return release, entered
+
+
+def test_a_selection_being_replaced_cannot_be_sent(source, tmp_path, monkeypatch):
+    import threading
+    screen = SelectionScreen(source, "host.example", "d_1", tmp_path / "screen")
+    try:
+        _post(screen.endpoint("prepare"), {"focus": "@F1@", "chapter": ["0"]})
+        old = screen.prepared["sha256"]
+        release, entered = _slow_build(monkeypatch)
+        rebuild = threading.Thread(target=_post, args=(screen.endpoint("prepare"), {
+            "focus": "@F1@", "chapter": ["0"], "right:media/tom-1950.jpg": "withheld"}), daemon=True)
+        rebuild.start()
+        assert entered.wait(5)
+        assert _post(screen.endpoint("send"), {"sha256": old}) == 409      # the old selection is no longer on offer
+        release.set()
+        rebuild.join(10)
+        assert screen.decision is None and screen.prepared["sha256"] != old
+    finally:
+        screen.stop()
+
+
+def test_stopping_the_screen_waits_for_a_running_preparation_to_clean_up(source, tmp_path, monkeypatch):
+    import threading
+    import time
+    release, entered = _slow_build(monkeypatch)
+    screen = SelectionScreen(source, "host.example", "d_1", tmp_path / "screen")
+
+    def prepare():
+        try:
+            _post(screen.endpoint("prepare"), {"focus": "@F1@"})
+        except OSError:
+            pass                                  # the page is gone by the time its redirect is followed
+    poster = threading.Thread(target=prepare, daemon=True)
+    poster.start()
+    assert entered.wait(5)
+    cancelled = threading.Event()
+    cancelled.set()
+    assert screen.wait(30, cancelled)["decision"] == "timeout"
+    stopper = threading.Thread(target=screen.stop, daemon=True)
+    stopper.start()
+    time.sleep(0.5)
+    assert stopper.is_alive()                     # still waiting for the build that is using the input
+    release.set()
+    stopper.join(10)
+    assert not stopper.is_alive() and not list((tmp_path / "screen").rglob("*.zip"))

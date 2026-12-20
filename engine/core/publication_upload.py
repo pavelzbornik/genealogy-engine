@@ -64,6 +64,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Connector requests never follow a redirect, so a URL check cannot be bypassed and no token changes origin."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        fp.close()
         raise UploadError("redirect_refused")
 
 

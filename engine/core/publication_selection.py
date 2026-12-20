@@ -216,6 +216,8 @@ class SelectionScreen:
         self.data: Optional[bytes] = None          # the confirmed bytes, frozen when the person presses Send
         self.lock = threading.Lock()
         self._versions = 0
+        self._building = 0                         # preparations still running; stop() waits for them
+        self._idle = threading.Condition(self.lock)
         self._done = threading.Event()
         screen = self
 
@@ -264,15 +266,22 @@ class SelectionScreen:
                             return self._back()
                         screen._versions += 1
                         generation = screen._versions
+                        screen._discard()              # the previous selection is off offer until this one is built
+                        screen.prepared = None
+                        screen._building += 1
+                    prepared = None
                     try:                               # built outside the lock: a decision never waits for it
                         prepared = build_zip(screen.source, choices, screen.work / f"selection-{generation}")
                     except Exception:                  # the page says so; no detail reaches any log
-                        return self._send(500, b"This selection could not be prepared.")
+                        pass
                     with screen.lock:                  # publish only if nothing was decided or prepared since
+                        screen._building -= 1
+                        screen._idle.notify_all()
+                        if prepared is None:
+                            return self._send(500, b"This selection could not be prepared.")
                         if screen.decision or generation != screen._versions:
                             Path(prepared["path"]).unlink(missing_ok=True)
                             return self._back()
-                        screen._discard()
                         screen.choices, screen.prepared = choices, prepared
                     return self._back()
                 with screen.lock:                      # one decision, once; nothing changes after it
@@ -328,8 +337,13 @@ class SelectionScreen:
         return {"decision": self.decision, "prepared": self.prepared, "choices": self.choices, "data": self.data}
 
     def stop(self) -> None:
+        """Stop serving, then wait for any preparation still running, so nothing uses the input after this."""
         self.httpd.shutdown()
         self.httpd.server_close()
+        with self.lock:
+            while self._building:
+                self._idle.wait()
+            self._decide("timeout")
 
 
 def new_workdir() -> Path:

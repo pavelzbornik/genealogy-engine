@@ -239,6 +239,7 @@ def test_a_ping_is_answered_while_the_person_is_still_choosing(host, tmp_path):
             time.sleep(0.05)
         assert '"id": 2' in out.getvalue() and '"id": 1' not in out.getvalue()
     thread.join(10)
+    reader.close()
     replies = {r["id"]: r for r in map(json.loads, out.getvalue().splitlines())}
     assert replies[1]["result"]["structuredContent"] == {"result": "no_input"}
 
