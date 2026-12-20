@@ -691,8 +691,10 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
                                                "hide them yet. Do not approve this proof."})
     elif privacy["restricted"]:
         report["decisions"].append({"id": "restricted", "kind": "restricted_confirm", "blocking": True,
-                                    "message": f"{privacy['restricted']} people are marked private and stay hidden. "
-                                               "Confirm before approving."})
+                                    "message": ("1 person is marked private and stays hidden."
+                                                if privacy["restricted"] == 1 else
+                                                f"{privacy['restricted']} people are marked private and stay hidden.")
+                                               + " Confirm before approving."})
     warnings: List[str] = []
     for result in exported:
         for warning in result.get("privacy_warnings") or []:

@@ -1043,3 +1043,10 @@ def test_printed_pictures_always_need_the_owners_own_look(tmp_path, fake_rendere
     report = build_proof(_with_reader(monkeypatch, tmp_path), tmp_path / "p")
     review = [d for d in report["decisions"] if d["kind"] == "owner_review" and d["subject"] == "images"]
     assert len(review) == 1 and review[0]["blocking"] is True
+
+
+def test_one_restricted_person_reads_naturally(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    confirm = next(d for d in report["decisions"] if d["kind"] == "restricted_confirm")
+    assert confirm["message"] == "1 person is marked private and stays hidden. Confirm before approving."
