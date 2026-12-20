@@ -926,6 +926,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_page_read.add_argument("--html", action="store_true", help="Include the page HTML in the output")
     p_page_read.add_argument("--route", choices=("direct", "vpn"), default=None,
                              help="Route for this read (default: project.json page_routes, else vpn when GENEALOGY_PAGE_PROXY is set)")
+    p_page_ov = page_sub.add_parser("override", help="Open the vpn route for one stopped site for a while, only after "
+                                                     "the user confirmed it (project.json vpn_override: ask)")
+    p_page_ov.add_argument("site", nargs="?", help="Host or address of the site")
+    p_page_ov.add_argument("--hours", type=float, default=2.0, help="How long, 1 to 24 hours (default 2)")
+    p_page_ov.add_argument("--reason", default="", help='Required: the user\'s confirmation ("user confirmed: ...")')
+    p_page_ov.add_argument("--clear", action="store_true", help="End the site's override now")
+    p_page_ov.add_argument("--list", action="store_true", help="List the live overrides")
     p_page_read.add_argument("--no-solver", action="store_true",
                              help="Do not hand a lingering bot check to the GENEALOGY_PAGE_SOLVER service")
 
@@ -2305,6 +2312,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.page_cmd == "setup":
             code, message = page_reader.setup(root)
             print(f"page setup: {message}" if code == 2 else message, file=sys.stderr if code else sys.stdout)
+            return code
+        if args.page_cmd == "override":
+            code, message, output = page_reader.override(root, args.site, hours=args.hours, reason=args.reason,
+                                                         clear=args.clear, list_only=args.list)
+            if output:
+                print(json.dumps(output, ensure_ascii=False))
+            if message:
+                print(f"page override: {message}", file=sys.stderr)
             return code
         shot = os.path.abspath(args.screenshot) if args.screenshot else None
         res = page_reader.read(root, args.url, wait=args.wait, screenshot=shot, want_html=args.html, route=args.route,

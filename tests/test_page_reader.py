@@ -739,3 +739,57 @@ def test_brake_status_shows_a_live_override(ws, capsys):
     brake._status()
     out = capsys.readouterr().out
     assert "geneanet.org" in out and "VPN override" in out and "user confirmed: two hours" in out
+
+
+def test_override_command_needs_the_owner_setting_and_a_proxy(ws, monkeypatch):
+    from engine.adapters.common import page_reader
+
+    _override_ws(ws, monkeypatch, allow=False)
+    code, msg, _ = page_reader.override(str(ws), "geneanet.org", hours=2, reason="user confirmed")
+    assert code == 2 and "vpn_override" in msg
+    _override_ws(ws, monkeypatch)
+    monkeypatch.delenv("GENEALOGY_PAGE_PROXY")
+    code, msg, _ = page_reader.override(str(ws), "geneanet.org", hours=2, reason="user confirmed")
+    assert code == 2 and "GENEALOGY_PAGE_PROXY" in msg
+
+
+@pytest.mark.parametrize("site", ["https://www.familysearch.org/ark:/x", "findagrave.com", "localhost"])
+def test_override_refuses_sources_the_reader_refuses(ws, monkeypatch, site):
+    from engine.adapters.common import page_reader
+
+    _override_ws(ws, monkeypatch)
+    code, _, _ = page_reader.override(str(ws), site, hours=2, reason="user confirmed")
+    assert code == 2
+
+
+@pytest.mark.parametrize("hours,reason", [(0, "x"), (25, "x"), (2, ""), (2, "   ")])
+def test_override_checks_hours_and_reason(ws, monkeypatch, hours, reason):
+    from engine.adapters.common import page_reader
+
+    _override_ws(ws, monkeypatch)
+    assert page_reader.override(str(ws), "geneanet.org", hours=hours, reason=reason)[0] == 2
+
+
+def test_override_set_replace_list_clear(ws, monkeypatch):
+    from engine.adapters.common import brake, page_reader
+
+    _override_ws(ws, monkeypatch)
+    code, _, out = page_reader.override(str(ws), "https://gw.geneanet.org/garric", hours=2, reason="user confirmed: 2h")
+    assert code == 0 and out["site"] == "geneanet.org" and out["reason"] == "user confirmed: 2h"
+    first_until = out["until"]
+    code, _, out = page_reader.override(str(ws), "geneanet.org", hours=5, reason="user confirmed: 5h")
+    assert code == 0 and out["until"] > first_until
+    code, _, out = page_reader.override(str(ws), None, list_only=True)
+    assert code == 0 and [o["site"] for o in out["overrides"]] == ["geneanet.org"]
+    assert out["overrides"][0]["reason"] == "user confirmed: 5h"
+    code, _, out = page_reader.override(str(ws), "geneanet.org", clear=True)
+    assert code == 0 and out["cleared"] is True and brake.override_for("geneanet.org") is None
+
+
+def test_cli_page_override_without_the_setting_exits_2(tmp_path):
+    import subprocess
+
+    (tmp_path / "project.json").write_text(json.dumps({"optional_tools": ["camoufox"]}), encoding="utf-8")
+    done = subprocess.run([sys.executable, "-X", "utf8", "-m", "engine", "--root", str(tmp_path), "page", "override",
+                           "geneanet.org", "--reason", "user confirmed"], capture_output=True, text=True, cwd=ROOT)
+    assert done.returncode == 2 and "vpn_override" in done.stderr
