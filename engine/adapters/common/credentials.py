@@ -67,6 +67,8 @@ def _iter_env(path: Union[str, Path]) -> Iterator[Tuple[int, str, str]]:
 # Engine settings that are not tied to one source; each may hold an op:// reference or a plain value.
 SETTINGS = {
     "GENEALOGY_PAGE_PROXY": "optional proxy URL for `engine page read`, such as a local VPN container's proxy",
+    "GENEALOGY_PAGE_SOLVER": "optional FlareSolverr-compatible service for pages the page reader leaves on a bot check",
+    "GENEALOGY_PAGE_PROXY_SOLVER": "the page proxy's address as the solver's container reaches it (default: the page proxy)",
 }
 
 

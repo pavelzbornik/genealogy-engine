@@ -911,6 +911,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_page_read.add_argument("--html", action="store_true", help="Include the page HTML in the output")
     p_page_read.add_argument("--route", choices=("direct", "vpn"), default=None,
                              help="Route for this read (default: project.json page_routes, else vpn when GENEALOGY_PAGE_PROXY is set)")
+    p_page_read.add_argument("--no-solver", action="store_true",
+                             help="Do not hand a lingering bot check to the GENEALOGY_PAGE_SOLVER service")
 
     # init (scaffold new canonical workspace)
     p_pub = sub.add_parser(
@@ -2273,7 +2275,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(f"page setup: {message}" if code == 2 else message, file=sys.stderr if code else sys.stdout)
             return code
         shot = os.path.abspath(args.screenshot) if args.screenshot else None
-        res = page_reader.read(root, args.url, wait=args.wait, screenshot=shot, want_html=args.html, route=args.route)
+        res = page_reader.read(root, args.url, wait=args.wait, screenshot=shot, want_html=args.html, route=args.route,
+                               solver=not args.no_solver)
         if res.output:
             print(json.dumps(res.output, ensure_ascii=False))
         if res.message:

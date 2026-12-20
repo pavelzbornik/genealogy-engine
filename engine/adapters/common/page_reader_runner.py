@@ -107,15 +107,15 @@ def _wait_clear(page, wait):
 
 
 def _robots(page, url, wait):
-    """(verdict, parsed groups). A bot check in front of robots.txt is waited out, not taken for a 4xx."""
+    """(verdict, parsed groups, robots.txt text). A bot check in front of robots.txt is waited out, not taken for a 4xx."""
     p = urlsplit(url)
     robots_url = urlunsplit((p.scheme, p.netloc, "/robots.txt", "", ""))
     if not _turn(robots_url):
-        return "stopped", []
+        return "stopped", [], ""
     try:
         resp = page.goto(robots_url, wait_until="domcontentloaded", timeout=30000)
     except Exception:
-        return "unreachable", []
+        return "unreachable", [], ""
     status = resp.status if resp is not None else 0
     body = ""
     try:
@@ -125,13 +125,13 @@ def _robots(page, url, wait):
     if CHALLENGE.search(body[:20000]) or CHALLENGE.search(page.title()):
         _wait_clear(page, wait)
         if CHALLENGE.search(page.title()) or CHALLENGE.search(page.content()[:20000]):
-            return "unreachable", []
+            return "unreachable", [], ""
         status, body = 200, page.inner_text("body")
     if status >= 500 or status == 0:
-        return "unreachable", []
+        return "unreachable", [], ""
     if status >= 400:
-        return "allowed", []   # RFC 9309: no robots.txt (4xx) means no rules
-    return "parsed", parse_robots(body)
+        return "allowed", [], ""   # RFC 9309: no robots.txt (4xx) means no rules
+    return "parsed", parse_robots(body), body
 
 
 def main():
@@ -146,7 +146,7 @@ def main():
         opts.update(proxy=proxy, geoip=True)
     with Camoufox(**opts) as browser:
         page = browser.new_page()
-        verdict, groups = _robots(page, url, wait)
+        verdict, groups, robots_body = _robots(page, url, wait)
         if verdict == "stopped":
             return {"stopped": True}
         if verdict == "unreachable":
@@ -185,7 +185,8 @@ def main():
         visited = [h for h in hops + [final] if urlsplit(h).hostname == host]
         out = {"robots": "allowed", "final_url": final, "status": last.get("status", resp.status if resp is not None else None),
                "title": page.title(), "text": page.inner_text("body"), "html": page.content(), "hops": hops,
-               "hops_robots_ok": all(robots_allows(groups, a, h) for h in visited for a in agents)}
+               "hops_robots_ok": all(robots_allows(groups, a, h) for h in visited for a in agents),
+               "robots_body": robots_body[:200000]}   # for judging a solver's page on the same host
         if config.get("screenshot"):
             page.screenshot(path=config["screenshot"], full_page=True)
             out["screenshot"] = config["screenshot"]
