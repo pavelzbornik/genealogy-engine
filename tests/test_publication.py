@@ -527,3 +527,66 @@ def test_a_withheld_partner_turns_the_poster_into_a_note(tmp_path, fake_renderer
     report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
     assert _poster(report)["reason"] == "chart_refused"
     assert {"kind": "chart_refused", "blocking": False} in report["redacted"]["decisions"]
+
+
+# --- command line -------------------------------------------------------------------------------------------------
+
+from engine.__main__ import main as cli_main  # noqa: E402
+
+
+def test_publish_builds_a_proof_and_prints_its_summary(tmp_path, fake_renderer, monkeypatch, capsys):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    monkeypatch.setattr(publication, "_package_reader", lambda: _FakeReader(tmp_path, plain=True))
+    out = tmp_path / "book"
+    code = cli_main(["publish", str(pf.build(tmp_path, "gedcom")), str(out), "--focus", "@F1@", "--no-browser"])
+    printed = capsys.readouterr().out
+    assert code == 0
+    assert (out / "proof" / "report.json").is_file()
+    assert "Private proof" in printed and "interior pages" in printed
+    assert str(out / "proof" / "book-interior.pdf") in printed
+
+
+def test_publish_json_prints_the_report(tmp_path, fake_renderer, monkeypatch, capsys):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    monkeypatch.setattr(publication, "_package_reader", lambda: _FakeReader(tmp_path, plain=True))
+    code = cli_main(["publish", str(pf.build(tmp_path, "gedcom")), str(tmp_path / "b"), "--json",
+                     "--focus", "@I3@", "--generations", "2", "--language", "fr"])
+    report = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert report["settings"]["focus"] == {"person": "@I3@"}
+    assert report["settings"]["generations"] == 2 and report["settings"]["language"] == "fr"
+
+
+def test_publish_refuses_an_unreadable_input_with_exit_1(tmp_path, capsys):
+    bad = tmp_path / "notes.txt"
+    bad.write_text("Dear cousin", encoding="utf-8")
+    code = cli_main(["publish", str(bad), str(tmp_path / "b")])
+    printed = capsys.readouterr().out
+    assert code == 1
+    assert "not_a_tree" in printed and "We need your family tree" in printed
+
+
+def test_publish_defaults_the_folder_next_to_the_input(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    monkeypatch.setattr(publication, "_package_reader", lambda: _FakeReader(tmp_path, plain=True))
+    ged = pf.build(tmp_path, "gedcom")
+    assert cli_main(["publish", str(ged), "--focus", "@F1@"]) == 0
+    assert (tmp_path / "family-publication" / "proof" / "report.json").is_file()
+
+
+def test_the_profile_reaches_the_import_reader(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    reader = _FakeReader(tmp_path, plain=True)
+    seen = []
+    original = reader.account
+    reader.account = lambda package, profile="publication": seen.append(profile) or original(package, profile)
+    monkeypatch.setattr(publication, "_package_reader", lambda: reader)
+    report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}, "profile": "local"})
+    assert seen == ["local"] and report["settings"]["profile"] == "local"
+
+
+def test_the_summary_reports_a_drawn_poster(tmp_path, fake_renderer, monkeypatch, capsys):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: _FakeChart(_STATED))
+    monkeypatch.setattr(publication, "_package_reader", lambda: _FakeReader(tmp_path, plain=True))
+    assert cli_main(["publish", str(pf.build(tmp_path, "gedcom")), str(tmp_path / "b"), "--focus", "@F1@"]) == 0
+    assert "Poster: 700 x 500 mm, bleed 3 mm" in capsys.readouterr().out

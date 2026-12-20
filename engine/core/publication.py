@@ -397,7 +397,7 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
     shutil.rmtree(out / "proof", ignore_errors=True)
     shutil.rmtree(out / "work", ignore_errors=True)
 
-    summary = inspect_input(src)
+    summary = inspect_input(src, profile=settings.get("profile", "publication"))
     report = _base_report(summary)
     if summary["verdict"] == "refused":
         return _write_report(out, report)
@@ -525,6 +525,7 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
                                     "files": [m["file"] for m in manifest["permitted"]],
                                     "message": f"Confirm you may reproduce these {len(manifest['permitted'])} pictures."})
     report["settings"] = {"focus": focus, "language": language, "edition": settings.get("edition", "general"),
+                          "profile": settings.get("profile", "publication"),
                           "generations": settings.get("generations"), "anchor": selection["anchor"],
                           "partners": selection["partners"], "kept_people": int(kept_people),
                           "repeated_ancestors": selection["repeated_ancestors"]}
@@ -535,3 +536,35 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
 def cleanup(out_dir: Any) -> None:
     """Remove the temporary workspace and input copies. The proof and its report stay."""
     shutil.rmtree(Path(out_dir) / "work", ignore_errors=True)
+
+
+def print_summary(report: Dict[str, Any], out_dir: Any) -> None:
+    """A short private summary for the terminal. Names stay in the proof; the summary lists counts and next steps."""
+    out = Path(out_dir)
+    if report["verdict"] == "refused":
+        print("This input cannot be used yet:")
+        for r in report["refusals"]:
+            print(f"  {r['reason']}: {r['message']} ({r['field']})")
+        return
+    print(f"Private proof in {out / 'proof'} (only on this computer)")
+    for layout in report["layouts"]:
+        if layout["id"] == "book":
+            vol = layout["volumes"][0]
+            print(f"  Book: {vol['interior_pages']} interior pages, {layout['trim_mm'][0]:g} x {layout['trim_mm'][1]:g} mm,"
+                  f" cover separate")
+            print(f"    {out / 'proof' / 'book-interior.pdf'}")
+        elif layout.get("available") is False:
+            print(f"  Poster: not drawn ({layout['reason']})")
+        else:
+            print(f"  Poster: {layout['trim_mm'][0]:g} x {layout['trim_mm'][1]:g} mm, bleed {layout['bleed_mm']:g} mm")
+    privacy = report["privacy"]
+    restricted = "unknown" if privacy.get("restricted") is None else privacy["restricted"]
+    print(f"  Hidden: {privacy.get('living', 0)} living, {restricted} restricted")
+    for line in report["omissions"]:
+        print(f"  Left out: {line}")
+    blocking = [d for d in report["decisions"] if d["blocking"]]
+    if blocking:
+        print(f"Before approving, {len(blocking)} decision{'s' if len(blocking) != 1 else ''}:")
+        for d in blocking:
+            print(f"  - {d['message']}")
+    print(f"Full report: {out / 'proof' / 'report.json'}")

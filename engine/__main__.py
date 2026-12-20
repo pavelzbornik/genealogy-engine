@@ -895,6 +895,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_si_rep.add_argument("--attempt", required=True, help="The attempt id that signin start printed")
 
     # init (scaffold new canonical workspace)
+    p_pub = sub.add_parser(
+        "publish", help="Build a private book proof from a GEDCOM, ZIP or workspace without changing it",
+        description="Builds a private proof in a new folder: the book interior and cover as PDFs, and a report of "
+                    "what is included, left out, estimated and withheld. The input is never changed.")
+    p_pub.add_argument("input", help="A .ged file, a ZIP exported by a genealogy program, or an engine workspace")
+    p_pub.add_argument("folder", nargs="?", help="Publishing folder (default: <input name>-publication beside it)")
+    p_pub.add_argument("--focus", help="A family (@F1@) or a person (@I3@) from the GEDCOM")
+    p_pub.add_argument("--generations", type=int, help="Generations to keep, counting the focus as 1")
+    p_pub.add_argument("--language", choices=("cs", "fr", "en"))
+    p_pub.add_argument("--edition", choices=("general", "personal"), default="general")
+    p_pub.add_argument("--title")
+    p_pub.add_argument("--profile", choices=("publication", "local"), default="publication",
+                       help="local: tolerant checks for your own use; publication: the strict checks for sharing")
+    p_pub.add_argument("--no-browser", action="store_true", help="Do not open the proof in a browser")
+    p_pub.add_argument("--json", action="store_true", help="Print the full report as JSON")
+
     p_init = sub.add_parser("init", help="Scaffold a new canonical family repository")
     p_init.add_argument("target_dir", help="Target directory for the new workspace")
     p_init.add_argument("--id", dest="project_id", required=True, help="Short project slug (e.g. famille-dupont)")
@@ -2247,6 +2263,25 @@ def _main(argv: Optional[List[str]] = None) -> int:
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
+
+    if args.cmd == "publish":
+        from .core.publication import build_proof, print_summary
+        source = os.path.abspath(args.input)
+        folder = args.folder or os.path.join(os.path.dirname(source),
+                                             os.path.splitext(os.path.basename(source.rstrip(os.sep)))[0]
+                                             + "-publication")
+        settings = {"edition": args.edition, "profile": args.profile}
+        if args.focus:
+            settings["focus"] = {"family" if args.focus.strip("@").upper().startswith("F") else "person": args.focus}
+        for key in ("generations", "language", "title"):
+            if getattr(args, key) is not None:
+                settings[key] = getattr(args, key)
+        report = build_proof(source, folder, settings)
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        else:
+            print_summary(report, folder)
+        return 1 if report["verdict"] == "refused" else 0
 
     if args.cmd == "init":
         from .core.scaffold import init_workspace
