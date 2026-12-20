@@ -108,7 +108,7 @@ class _Picker:
     def url(self) -> str:
         return f"http://127.0.0.1:{self.httpd.server_address[1]}/?t={self.token}"
 
-    def wait(self, timeout: float, cancelled: threading.Event) -> None:
+    def wait(self, timeout: float, cancelled: Any) -> None:
         deadline = time.monotonic() + timeout
         while not self.done.wait(0.2):
             if time.monotonic() >= deadline or cancelled.is_set():
@@ -119,6 +119,16 @@ class _Picker:
         self.httpd.server_close()
 
 
+class _Stop:
+    """Set when any of its events is: the request's own cancellation, or the client disconnecting."""
+
+    def __init__(self, *events: threading.Event):
+        self.events = events
+
+    def is_set(self) -> bool:
+        return any(e.is_set() for e in self.events)
+
+
 class Connector:
     def __init__(self, host: str, *, workspace: Optional[Path] = None, open_url: Callable[[str], Any] = webbrowser.open,
                  store_dir: Optional[Path] = None, wait_seconds: float = 900, log: Optional[TextIO] = None):
@@ -126,8 +136,10 @@ class Connector:
         self.store_dir, self.wait_seconds, self.log = store_dir, wait_seconds, log or sys.stderr
         self.handles: Dict[str, Dict[str, Any]] = {}
         self._client: Optional[HostClient] = None
-        self.cancelled = threading.Event()             # set when the client cancels or disconnects
+        self.disconnected = threading.Event()          # the client is gone: every wait ends
+        self._cancels: Dict[Any, threading.Event] = {}  # one per running tool call, by request id
         self._out_lock = threading.Lock()
+        self._writable = True
 
     def _note(self, event: str, **codes: Any) -> None:
         """One log line on stderr: an event name and codes or counts only."""
@@ -141,7 +153,8 @@ class Connector:
 
     # --- tools -------------------------------------------------------------------------------------------------
 
-    def choose_input(self) -> Dict[str, Any]:
+    def choose_input(self, stop: Optional[_Stop] = None) -> Dict[str, Any]:
+        stop = stop or _Stop(self.disconnected)
         work = new_workdir()
         if self.workspace is not None:
             path: Optional[Path] = self.workspace
@@ -149,7 +162,7 @@ class Connector:
             picker = _Picker(work)
             try:
                 self.open_url(picker.url)
-                picker.wait(self.wait_seconds, self.cancelled)
+                picker.wait(self.wait_seconds, stop)
                 path = picker.path if picker.done.is_set() else None
             finally:
                 picker.stop()
@@ -177,7 +190,8 @@ class Connector:
             return {"result": "failed", "reason": "unknown_input"}
         return {"result": "described", **counts(entry["source"])}
 
-    def select_and_send(self, draft_id: str, input_handle: str) -> Dict[str, Any]:
+    def select_and_send(self, draft_id: str, input_handle: str, stop: Optional[_Stop] = None) -> Dict[str, Any]:
+        stop = stop or _Stop(self.disconnected)
         entry = self.handles.get(input_handle)
         if entry is None:
             return {"result": "failed", "reason": "unknown_input", "status": "unknown"}
@@ -186,18 +200,20 @@ class Connector:
         try:
             client = self.client()
             if not client.signed_in():
-                client.sign_in(open_url=self.open_url)
+                client.sign_in(open_url=self.open_url, cancelled=stop)
             status = client.status(draft_id)
         except UploadError as exc:
             self._note("select_and_send", result="failed", reason=exc.code)
             return {"result": "failed", "reason": exc.code, "status": "unknown"}
         if status != "awaiting_confirmation":
             return {"result": "failed", "reason": "draft_not_awaiting_confirmation", "status": status}
+        if stop.is_set():
+            return {"result": "failed", "reason": "cancelled", "status": status}
         screen = SelectionScreen(entry["source"], urllib.parse.urlsplit(client.host).netloc, draft_id,
                                  entry["work"] / f"screen-{secrets.token_hex(4)}")
         try:
             self.open_url(screen.url)
-            outcome = screen.wait(self.wait_seconds, self.cancelled)
+            outcome = screen.wait(self.wait_seconds, stop)
         finally:
             screen.stop()
         if outcome["decision"] != "send":
@@ -217,10 +233,14 @@ class Connector:
 
     # --- JSON-RPC ----------------------------------------------------------------------------------------------
 
-    def handle(self, message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def handle(self, message: Dict[str, Any], stop: Optional[_Stop] = None) -> Optional[Dict[str, Any]]:
         method, mid = message.get("method"), message.get("id")
         if method == "notifications/cancelled":
-            self.cancelled.set()
+            params = message.get("params") if isinstance(message.get("params"), dict) else {}
+            event = self._cancels.get(params.get("requestId")) if isinstance(params.get("requestId"), (str, int)) \
+                else None
+            if event is not None:
+                event.set()
             return None
         if mid is None:                                       # a notification: nothing to answer
             return None
@@ -244,10 +264,10 @@ class Connector:
             name, args = params["name"], params.get("arguments", {})
             if not isinstance(args, dict):
                 return error(-32602, "invalid_params")
-            tools = {"choose_input": lambda: self.choose_input(),
+            tools = {"choose_input": lambda: self.choose_input(stop),
                      "describe_input": lambda: self.describe_input(str(args.get("input_handle", ""))),
                      "select_and_send": lambda: self.select_and_send(args.get("draft_id"),
-                                                                     str(args.get("input_handle", "")))}
+                                                                     str(args.get("input_handle", "")), stop)}
             if name not in tools:
                 return error(-32602, "unknown_tool")
             try:
@@ -262,10 +282,24 @@ class Connector:
         return {"jsonrpc": "2.0", "id": mid, "result": result}
 
     def _reply(self, stdout: TextIO, reply: Optional[Dict[str, Any]]) -> None:
-        if reply is not None:
-            with self._out_lock:
+        """Write one reply. If the client has closed its end, stop writing and end every wait quietly."""
+        if reply is None:
+            return
+        with self._out_lock:
+            if not self._writable:
+                return
+            try:
                 stdout.write(json.dumps(reply) + "\n")
                 stdout.flush()
+            except (OSError, ValueError):
+                self._writable = False
+                self.disconnected.set()
+
+    def _work(self, stdout: TextIO, message: Dict[str, Any], event: threading.Event) -> None:
+        try:
+            self._reply(stdout, self.handle(message, _Stop(event, self.disconnected)))
+        finally:
+            self._cancels.pop(message.get("id"), None)
 
     def serve(self, stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None) -> None:
         """Read requests until the client disconnects. Tool calls run on their own threads, so pings and
@@ -287,15 +321,16 @@ class Connector:
                                          "error": {"code": -32600, "message": "invalid_request"}})
                     continue
                 if message.get("method") == "tools/call" and message.get("id") is not None:
-                    self.cancelled.clear()
-                    worker = threading.Thread(target=lambda m=message: self._reply(stdout, self.handle(m)),
-                                              daemon=True)
+                    event = threading.Event()
+                    if isinstance(message["id"], (str, int)):
+                        self._cancels[message["id"]] = event
+                    worker = threading.Thread(target=self._work, args=(stdout, message, event), daemon=True)
                     worker.start()
                     workers.append(worker)
                 else:
                     self._reply(stdout, self.handle(message))
         finally:
-            self.cancelled.set()                              # the client is gone: stop waiting for the person
-            for worker in workers:
-                worker.join(60)
+            self.disconnected.set()                           # the client is gone: every wait ends
+            for worker in workers:                            # their inputs are deleted only after they stop
+                worker.join()
             self.close()

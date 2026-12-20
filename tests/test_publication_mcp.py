@@ -261,3 +261,87 @@ def test_an_input_that_fails_to_open_leaves_no_temporary_folder(host, tmp_path, 
     reply = _call(connector, "choose_input", {})
     assert reply["result"]["structuredContent"] == {"result": "failed", "reason": "internal_error"}
     assert made and not any(d.exists() for d in made)
+
+
+# review round 2 --------------------------------------------------------------------------------------------------
+
+class _Pipe:
+    """A stdin the test feeds line by line, and closes to disconnect."""
+
+    def __init__(self):
+        import queue
+        self.q = queue.Queue()
+
+    def send(self, message):
+        self.q.put(json.dumps(message) + "\n")
+
+    def close(self):
+        self.q.put(None)
+
+    def __iter__(self):
+        while True:
+            line = self.q.get()
+            if line is None:
+                return
+            yield line
+
+
+def _wait_for(out, needle, seconds=5):
+    import time
+    deadline = time.time() + seconds
+    while needle not in out.getvalue() and time.time() < deadline:
+        time.sleep(0.05)
+    return needle in out.getvalue()
+
+
+def test_a_cancellation_stops_only_the_request_it_names(host, tmp_path):
+    connector, _ = _connector(host, tmp_path, lambda url: None)        # the person never answers
+    connector.wait_seconds = 30
+    pipe, out = _Pipe(), io.StringIO()
+    thread = threading.Thread(target=connector.serve, args=(pipe, out), daemon=True)
+    thread.start()
+    pipe.send({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "choose_input", "arguments": {}}})
+    pipe.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 99}})
+    assert not _wait_for(out, '"id": 1', 1.0)                          # another request's cancel left it running
+    pipe.send({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+               "params": {"name": "describe_input", "arguments": {"input_handle": "in_x"}}})
+    assert _wait_for(out, '"id": 2')
+    pipe.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})
+    assert _wait_for(out, '"id": 1')
+    pipe.close()
+    thread.join(10)
+
+
+def test_a_closed_output_pipe_prints_no_traceback(host, tmp_path, capfd):
+    class Closed(io.StringIO):
+        def write(self, text):
+            raise BrokenPipeError(32, "Broken pipe")
+    connector, _ = _connector(host, tmp_path, Person())
+    pipe = _Pipe()
+    pipe.send({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "describe_input", "arguments": {"input_handle": "in_x"}}})
+    pipe.send({"jsonrpc": "2.0", "id": 2, "method": "ping"})
+    pipe.close()
+    connector.serve(pipe, Closed())
+    err = capfd.readouterr().err
+    assert "Traceback" not in err and "BrokenPipe" not in err
+
+
+def test_a_disconnect_during_an_unanswered_sign_in_ends_promptly(host, tmp_path):
+    import time
+    from engine.core.publication_selection import open_source
+    connector, _ = _connector(host, tmp_path, lambda url: None)        # the sign-in page is never answered
+    work = tmp_path / "input-work"
+    source = open_source(pf.build(tmp_path, "gedcom"), work)
+    connector.handles["in_1"] = {"source": source, "work": work}
+    pipe, out = _Pipe(), io.StringIO()
+    pipe.send({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "select_and_send", "arguments": {"draft_id": host.create_draft(),
+                                                                   "input_handle": "in_1"}}})
+    started = time.time()
+    threading.Timer(0.5, pipe.close).start()
+    connector.serve(pipe, out)
+    assert time.time() - started < 10
+    reply = json.loads(out.getvalue().splitlines()[0])
+    assert reply["result"]["structuredContent"]["reason"] == "sign_in_cancelled"
+    assert not work.exists()                                             # removed after the worker finished

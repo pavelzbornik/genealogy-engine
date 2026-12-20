@@ -255,21 +255,28 @@ class SelectionScreen:
                 length = int(self.headers.get("Content-Length") or 0)
                 form = urllib.parse.parse_qs(self.rfile.read(length).decode(), keep_blank_values=True)
                 path = urllib.parse.urlsplit(self.path).path
-                with screen.lock:                      # one change at a time; nothing changes after a decision
-                    if screen.decision:
-                        return self._back()
-                    if path == "/prepare":
-                        choices = {"focus": (form.get("focus") or [""])[0] or None,
-                                   "chapters": form.get("chapter", []),
-                                   "rights": {k[6:]: v[0] for k, v in form.items() if k.startswith("right:")}}
+                if path == "/prepare":
+                    choices = {"focus": (form.get("focus") or [""])[0] or None,
+                               "chapters": form.get("chapter", []),
+                               "rights": {k[6:]: v[0] for k, v in form.items() if k.startswith("right:")}}
+                    with screen.lock:
+                        if screen.decision:
+                            return self._back()
                         screen._versions += 1
-                        try:
-                            prepared = build_zip(screen.source, choices,
-                                                 screen.work / f"selection-{screen._versions}")
-                        except Exception:              # the page says so; no detail reaches any log
-                            return self._send(500, b"This selection could not be prepared.")
+                        generation = screen._versions
+                    try:                               # built outside the lock: a decision never waits for it
+                        prepared = build_zip(screen.source, choices, screen.work / f"selection-{generation}")
+                    except Exception:                  # the page says so; no detail reaches any log
+                        return self._send(500, b"This selection could not be prepared.")
+                    with screen.lock:                  # publish only if nothing was decided or prepared since
+                        if screen.decision or generation != screen._versions:
+                            Path(prepared["path"]).unlink(missing_ok=True)
+                            return self._back()
                         screen._discard()
                         screen.choices, screen.prepared = choices, prepared
+                    return self._back()
+                with screen.lock:                      # one decision, once; nothing changes after it
+                    if screen.decision:
                         return self._back()
                     if path == "/send":
                         prepared = screen.prepared

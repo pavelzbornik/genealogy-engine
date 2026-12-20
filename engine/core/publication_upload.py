@@ -135,8 +135,10 @@ class HostClient:
     def signed_in(self) -> bool:
         return bool(self._token())
 
-    def sign_in(self, open_url: Callable[[str], Any] = webbrowser.open, timeout: float = 300) -> None:
-        """Authorization code with PKCE (S256) and a loopback redirect to 127.0.0.1 on a random port."""
+    def sign_in(self, open_url: Callable[[str], Any] = webbrowser.open, timeout: float = 300,
+                cancelled: Any = None) -> None:
+        """Authorization code with PKCE (S256) and a loopback redirect to 127.0.0.1 on a random port.
+        `cancelled` (anything with is_set()) ends the wait early with sign_in_cancelled."""
         verifier = secrets.token_urlsafe(48)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         state = secrets.token_urlsafe(16)
@@ -170,8 +172,12 @@ class HostClient:
                                                     "code_challenge_method": "S256"},
                                                    **({"scope": self.contract["scope"]}
                                                       if isinstance(self.contract.get("scope"), str) else {}))))
-            if not done.wait(timeout):
-                raise UploadError("sign_in_timed_out")
+            deadline = time.monotonic() + timeout
+            while not done.wait(0.2):
+                if cancelled is not None and cancelled.is_set():
+                    raise UploadError("sign_in_cancelled")
+                if time.monotonic() >= deadline:
+                    raise UploadError("sign_in_timed_out")
         finally:
             server.shutdown()
             server.server_close()

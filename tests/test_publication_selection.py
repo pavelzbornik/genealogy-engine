@@ -184,3 +184,33 @@ def test_a_failure_on_the_page_prints_no_path_or_traceback(source, tmp_path, cap
         screen.stop()
     err = capfd.readouterr().err
     assert str(tmp_path) not in err and "wedding" not in err and "Traceback" not in err
+
+
+def test_a_cancellation_is_not_held_up_by_a_slow_preparation(source, tmp_path, monkeypatch):
+    import threading
+    import time
+    import engine.core.publication_selection as sel
+    release, entered = threading.Event(), threading.Event()
+    real = sel.build_zip
+
+    def slow(*args, **kwargs):
+        entered.set()
+        release.wait(10)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(sel, "build_zip", slow)
+    screen = SelectionScreen(source, "host.example", "d_1", tmp_path / "screen")
+    try:
+        poster = threading.Thread(target=_post, args=(screen.endpoint("prepare"), {"focus": "@F1@"}), daemon=True)
+        poster.start()
+        assert entered.wait(5)
+        cancelled = threading.Event()
+        cancelled.set()
+        started = time.time()
+        result = screen.wait(30, cancelled)
+        assert time.time() - started < 2 and result["decision"] == "timeout"
+        release.set()
+        poster.join(10)
+        assert screen.prepared is None and not list((tmp_path / "screen").rglob("*.zip"))
+    finally:
+        release.set()
+        screen.stop()
