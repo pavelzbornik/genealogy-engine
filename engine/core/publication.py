@@ -410,7 +410,8 @@ def _prepare_tree(path: Path, summary: Dict[str, Any], work: Path) -> Dict[str, 
         return {"gedcom": target, "root": None, "workspace": None}
     reader = _package_reader()
     package = reader.open_package(str(path), str(work / "input"))
-    return {"gedcom": Path(_attr(package, "gedcom_path")), "root": Path(_attr(package, "root")), "workspace": None}
+    return {"gedcom": Path(_attr(package, "gedcom_path")), "root": Path(_attr(package, "root")), "workspace": None,
+            "package": package}
 
 
 def _privacy(con: Any, restrictions_supported: bool) -> Dict[str, Any]:
@@ -434,47 +435,44 @@ def _shared_clearance(renderer_report: Dict[str, Any]) -> Dict[str, Any]:
     return {"shared_clear": False, "reason": "renderer_unverified"}
 
 
-def gedcom_media_owners(text: str, gedcom_dir: str = "") -> Dict[str, set]:
-    """Every person each linked media file belongs to, read from the original GEDCOM before any restriction is
-    applied: OBJE under an INDI or FAM (inline FILE or a pointer to an OBJE record). A family's file belongs to both
-    partners. Paths are resolved against the GEDCOM's folder and compared case-insensitively."""
-    import posixpath
-    records: List[List[str]] = []
-    for line in text.splitlines():
-        if line.startswith("0 ") or not records:
-            records.append([line])
-        else:
-            records[-1].append(line)
-    files_of: Dict[str, List[str]] = {}
-    for rec in records:
-        head = re.match(r"^0 @([^@]+)@ OBJE\b", rec[0])
-        if head:
-            files_of[head.group(1)] = [m.group(1).strip() for m in map(re.compile(r"^1 FILE (.+)$").match, rec) if m]
+def media_key(path: str) -> str:
+    """A package path folded the way the package reader matches names (NFC, casefold)."""
+    import unicodedata
+    return unicodedata.normalize("NFC", path).casefold()
+
+
+def gedcom_media_owners(raw: bytes, resolve: Any) -> Dict[str, set]:
+    """Every person each linked media file belongs to, read from the original GEDCOM before any restriction or
+    generation limit applies. The tree is decoded and parsed as the importer does, and every OBJE below an INDI or
+    FAM record counts, at any depth, inline or as a pointer. A family's file belongs to both partners. `resolve`
+    maps a FILE value to its package path (the package reader's resolve_path); keys are media_key(path)."""
+    from .gedcom_fidelity import import_text, parse_lines
+
+    def walk(node: Any) -> Iterable[Any]:
+        todo = [node]
+        while todo:
+            current = todo.pop()
+            yield current
+            todo.extend(current.children)
+
+    def files(node: Any) -> List[str]:
+        return [d.value for d in walk(node) if d.tag == "FILE" and d.value]
+
+    records = parse_lines(import_text(raw)[0]).records
+    objects = {r.xref.strip("@"): files(r) for r in records if r.tag == "OBJE" and r.xref}
     owners: Dict[str, set] = {}
     for rec in records:
-        head = re.match(r"^0 @([^@]+)@ (INDI|FAM)\b", rec[0])
-        if not head:
+        if rec.tag not in ("INDI", "FAM") or not rec.xref:
             continue
-        people = {head.group(1)} if head.group(2) == "INDI" else {
-            m.group(2) for m in map(re.compile(r"^1 (HUSB|WIFE) @([^@]+)@").match, rec) if m}
-        values: List[str] = []
-        in_obje = False
-        for line in rec[1:]:
-            pointer = re.match(r"^1 OBJE @([^@]+)@", line)
-            if pointer:
-                values += files_of.get(pointer.group(1), [])
-                in_obje = False
-            elif re.match(r"^1 OBJE\s*$", line):
-                in_obje = True
-            elif line.startswith("1 "):
-                in_obje = False
-            elif in_obje and re.match(r"^2 FILE (.+)$", line):
-                values.append(line[7:].strip())
-        for value in values:
-            if re.match(r"(?i)^[a-z][a-z0-9+.-]*://", value):
+        people = ({rec.xref.strip("@")} if rec.tag == "INDI" else
+                  {c.value.strip("@") for c in rec.children if c.tag in ("HUSB", "WIFE") and c.value})
+        for node in walk(rec):
+            if node is rec or node.tag != "OBJE":
                 continue
-            path = posixpath.normpath(posixpath.join(gedcom_dir, value.replace("\\", "/"))).lower()
-            owners.setdefault(path, set()).update(people)
+            for value in (objects.get(node.value.strip("@"), []) if node.pointer else files(node)):
+                path = resolve(value)
+                if path:
+                    owners.setdefault(media_key(path), set()).update(people)
     return owners
 
 
@@ -494,7 +492,7 @@ def _media_arguments(manifest: Dict[str, Any], summary: Dict[str, Any], answers:
         if path not in permitted and answers.get(f"media:{path}") == "permit":
             permitted[path] = {"file": path, "caption": "", "kind": "photo"}
     for item in permitted.values():
-        people = set(owners.get(item["file"], set())) | (original_owners or {}).get(item["file"].lower(), set())
+        people = set(owners.get(item["file"], set())) | (original_owners or {}).get(media_key(item["file"]), set())
         if item.get("person"):
             people.add(item["person"].strip("@"))
         if people & excluded:
@@ -719,18 +717,18 @@ def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any]) -> Dict[str,
     selection: Dict[str, Any] = {"partners": [], "anchor": None, "keep": None, "repeated_ancestors": []}
     if tree["gedcom"] is not None:
         language = settings.get("language") or manifest.get("language") or "en"
+        from .gedcom_fidelity import import_text
         parsed = parse_gedcom(str(tree["gedcom"]))
-        original_text = tree["gedcom"].read_text(encoding="utf-8-sig", errors="replace")
+        original_raw = tree["gedcom"].read_bytes()
+        text = import_text(original_raw)[0]          # decoded as the importer decodes it, UTF-16 included
         restricted_ids = {pid for pid, ind in parsed["individuals"].items()
                           if (ind.get("privacy") or "default") != "default"}
-        restricted_ids |= set(re.findall(r"^0 @([^@]+)@ INDI\b(?:(?!^0 ).)*?^1 RESN\b", tree["gedcom"].read_text(
-            encoding="utf-8-sig", errors="replace"), re.M | re.S))
+        restricted_ids |= set(re.findall(r"^0 @([^@]+)@ INDI\b(?:(?!^0 ).)*?^1 RESN\b", text, re.M | re.S))
         if focus:
             selection = select_people(parsed, focus, settings.get("generations"))
             if selection["refusals"]:
                 report["verdict"], report["refusals"] = "refused", selection["refusals"]
                 return _write_report(out, report)
-        text = tree["gedcom"].read_text(encoding="utf-8-sig", errors="replace")
         if selection["keep"] is not None:
             if tree["root"] is not None:
                 # The package is our own extracted copy: filter its tree in place so photo paths still resolve.
@@ -748,8 +746,9 @@ def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any]) -> Dict[str,
             # The importer reads the whole package and copies in only the pictures passed here.
             source = tree["root"]
             cut = set(parsed["individuals"]) - selection["keep"] if selection["keep"] is not None else set()
-            gedcom_dir = tree["gedcom"].parent.relative_to(tree["root"]).as_posix() if tree["root"] else ""
-            original_owners = gedcom_media_owners(original_text, "" if gedcom_dir == "." else gedcom_dir)
+            reader, package = _package_reader(), tree["package"]
+            original_owners = gedcom_media_owners(
+                original_raw, lambda value: (reader.resolve_path(package, value, base="gedcom") or {}).get("path"))
             media_args = _media_arguments(manifest, summary, answers, restricted_ids | cut, original_owners)
         imported = import_gedcom_to_workspace(str(source), str(ws), root_person=selection["anchor"], **media_args)
         restrictions_supported = "restricted" in imported.get("counts", {})

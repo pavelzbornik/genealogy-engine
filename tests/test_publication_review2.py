@@ -245,11 +245,9 @@ def test_a_shared_photo_of_a_restricted_and_an_open_person_stays_out(tmp_path, r
     text = text.replace("1 NAME Jane /Hale/\n", "1 NAME Jane /Hale/\n1 OBJE @M1@\n")
     text = text.replace("0 TRLR", "0 @M1@ OBJE\n1 FILE media/tom-1950.jpg\n2 FORM jpeg\n1 TITL Two at the mill\n0 TRLR")
     ged.write_text(text, encoding="utf-8")
-    reader_inventory_refs = ["@I1@"]                      # what the import layer reports after dropping Jane
-    calls = _spy_import(monkeypatch)
+    calls = _spy_import(monkeypatch)        # the import layer's refs name only Tom, as after dropping Jane
     build_proof(package_zip, tmp_path / "p")
     assert all(e["path"] != "media/tom-1950.jpg" for e in calls[-1]["approved"] + calls[-1]["extra"])
-    assert reader_inventory_refs
 
 
 def test_a_stuffed_byte_at_the_start_of_a_scan_does_not_hide_metadata():
@@ -286,3 +284,66 @@ def test_builds_render_with_a_fixed_date_and_leave_the_environment_as_it_was(mon
     monkeypatch.setenv("SOURCE_DATE_EPOCH", "1234")
     publication.build_proof(tmp_path / "x.ged", tmp_path / "out")
     assert seen[-1] == "1234" and os.environ["SOURCE_DATE_EPOCH"] == "1234"
+
+
+# round 3 --------------------------------------------------------------------------------------------------------
+
+_OWNERS_GED = """0 HEAD
+1 CHAR {char}
+0 @I1@ INDI
+1 NAME Tom /Ashwell/
+1 OBJE @M1@
+0 @I2@ INDI
+  1  NAME Jane /Hale/
+  1  BIRT
+    2  OBJE @M1@
+0 @I3@ INDI
+1 NAME Ann /Corran/
+1 DEAT
+2 OBJE
+3 FILE media/Cafe\u0301.jpg
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 MARR
+2 OBJE
+3 FILE MEDIA/WED.JPG
+0 @M1@ OBJE
+1 FILE media/two.jpg
+0 TRLR
+"""
+
+
+@pytest.mark.parametrize("encoding,char", [("utf-8", "UTF-8"), ("utf-16", "UNICODE")])
+def test_media_owners_follow_the_importer_parser_resolver_and_decoding(tmp_path, encoding, char):
+    """Event-level and indented OBJE links count, file names match as the package reader matches them (NFC,
+    casefold), and a UTF-16 tree is read like a UTF-8 one."""
+    import unicodedata
+    import zipfile
+    from engine.core.gedcom_package import open_package, resolve_path
+    from engine.core.publication import gedcom_media_owners
+    archive = tmp_path / "tree.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("family.ged", _OWNERS_GED.format(char=char).encode(encoding))
+        for name in ("media/two.jpg", unicodedata.normalize("NFC", "media/Caf\u00e9.jpg"), "media/wed.jpg"):
+            z.writestr(name, (pf.FIXTURE / "media" / "tom-1950.jpg").read_bytes())
+    package = open_package(str(archive), str(tmp_path / "x"))
+    raw = Path(package.gedcom_path).read_bytes()
+    owners = gedcom_media_owners(raw, lambda v: resolve_path(package, v, base="gedcom").get("path"))
+    key = publication.media_key
+    assert owners[key("media/two.jpg")] == {"I1", "I2"}
+    assert owners[key("media/Caf\u00e9.jpg")] == {"I3"}
+    assert owners[key("media/wed.jpg")] == {"I1", "I2"}
+
+
+def test_a_utf16_tree_keeps_a_restricted_owner_of_a_shared_photo(tmp_path, renderer, monkeypatch):
+    package_zip = _with_reader(monkeypatch, tmp_path)
+    ged = tmp_path / "unpacked" / "family.ged"
+    text = ged.read_text(encoding="utf-8")
+    text = text.replace("1 NAME Jane /Hale/\n", "1 NAME Jane /Hale/\n1 BIRT\n2 OBJE\n3 FILE media/tom-1950.jpg\n")
+    text = text.replace("1 CHAR UTF-8", "1 CHAR UNICODE")
+    ged.write_bytes(text.encode("utf-16"))
+    calls = _spy_import(monkeypatch)
+    build_proof(package_zip, tmp_path / "p")
+    assert calls and all(e["path"] != "media/tom-1950.jpg" for e in calls[-1]["approved"] + calls[-1]["extra"])
+
