@@ -302,14 +302,18 @@ class _Tree:
         return seen
 
     def depth(self, pid: str, skip_withheld: bool = False) -> int:
-        level, frontier, seen = 0, {pid}, {pid}
+        """Generations of recorded ancestors. With `skip_withheld`, restricted branches are left out and a generation
+        counts only when it holds someone publishable, so living people at the top add no depth."""
+        level, deepest, frontier, seen = 0, 0, {pid}, {pid}
         while frontier and level < _MAX_DEPTH:
             frontier = {q for p in frontier for q in self.parents.get(p, {}).values() if q not in seen
                         and not (skip_withheld and is_restricted(self.row(q) or {}))}
             seen |= frontier
             if frontier:
                 level += 1
-        return level
+                if not skip_withheld or any(not is_withheld(self.row(q) or {}) for q in frontier):
+                    deepest = level
+        return deepest
 
 
 def _ancestor_depth(con: sqlite3.Connection, pid: str, limit: int = _MAX_DEPTH) -> int:
@@ -460,6 +464,10 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
                 if shared and not visible:
                     if visible is False:
                         privacy["unnamed_parents_hidden"] += 1
+                    if known:
+                        # Same blank slot as a living or restricted parent, so the reader cannot tell them apart.
+                        ancestors.append(Card(kind="blank", side=side, gen=gen + 1, pos=ppos, role=role,
+                                              evidence="none"))
                     continue
                 if visible:
                     ancestors.append(Card(kind="unnamed", side=side, gen=gen + 1, pos=ppos, number=number(ppos),
@@ -476,7 +484,10 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
             if shared and is_withheld(prow):
                 count(prow)
                 if is_restricted(prow):
-                    continue   # a restricted person's ancestors are left out with them
+                    # A blank slot like an unknown parent's; the restricted person's ancestors are left out.
+                    ancestors.append(Card(kind="blank", side=side, gen=gen + 1, pos=ppos, role=role,
+                                          evidence="none"))
+                    continue
                 blank = True   # a living person's slot looks unknown; their ancestors stay
             paths[parent] += 1
             if blank:

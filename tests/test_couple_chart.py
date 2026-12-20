@@ -656,3 +656,38 @@ def test_shared_living_ancestor_is_a_blank_slot_and_keeps_their_ancestors(cs):
         assert card_at(private, 8).name == "Žijící osoba"
     finally:
         con.execute("UPDATE person_computed SET is_living = 0 WHERE person_id = ?", (father,))
+
+
+def test_shared_blank_slots_look_the_same_whatever_hides_the_parent(cs):
+    """A living, restricted or unknown parent of a drawn person is the same blank slot in a shared chart."""
+    _, con = cs
+    father = pid(con, "A_F")   # K8, made living
+    con.execute("UPDATE person_computed SET is_living = 1 WHERE person_id = ?", (father,))
+    try:
+        chart = build_couple_chart(con, pid(con, "A"), generations=3, audience="shared")
+        slots = {c.pos: c for c in chart.ancestors}
+        # K8 is living, K21 restricted and K22 unknown: all three are blank, with no number or name.
+        blanks = [c for c in chart.ancestors if c.kind == "blank"]
+        assert {c.number for c in blanks} == {None}
+        assert all((c.name, c.years, c.place, c.person_id) == ("", "", "", None) for c in blanks)
+        assert len(blanks) >= 3
+        # A living slot keeps its ancestors; restricted and unknown slots have none above them.
+        assert card_at(chart, 16).name == "František Řezníček"
+        above = {c.pos // 2 for c in chart.ancestors}
+        living_pos = next(p for p, c in slots.items() if c.kind == "blank" and p in above)
+        assert sum(1 for c in blanks if c.pos in above) == 1 and living_pos
+    finally:
+        con.execute("UPDATE person_computed SET is_living = 0 WHERE person_id = ?", (father,))
+
+
+def test_shared_recorded_depth_ignores_generations_of_only_withheld_people(cs):
+    _, con = cs
+    top = pid(con, "A_FFFFFF")   # the deepest ancestor, alone in his generation
+    con.execute("UPDATE person_computed SET is_living = 1 WHERE person_id = ?", (top,))
+    try:
+        private = build_couple_chart(con, pid(con, "A"), generations=2)
+        shared = build_couple_chart(con, pid(con, "A"), generations=2, audience="shared")
+        assert private.recorded_generations["a"] == 6
+        assert shared.recorded_generations["a"] == 5
+    finally:
+        con.execute("UPDATE person_computed SET is_living = 0 WHERE person_id = ?", (top,))
