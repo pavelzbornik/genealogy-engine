@@ -104,7 +104,6 @@ class Sheet:
     chart: CoupleChart
     fonts: Dict[str, str]
     warnings: List[str] = field(default_factory=list)
-    requested: int = 0          # the generations asked for (the sheet's capacity)
 
 
 def _figure_height(page: "Page") -> float:
@@ -664,8 +663,7 @@ def _attempt(chart: CoupleChart, fmt: Format, fonts: Dict[str, str]) -> Optional
             if fmt.name == "poster" and used < 0.5:
                 warnings.append("This tree fills a small part of the poster at the largest type the chart uses. "
                                 "The A4 spread, or the extended couple with descendants, uses the space better.")
-            return Sheet(fmt.name, pages, trim, fmt.bleed, drawn_depth(chart), min_pt, chart, fonts, warnings,
-                         requested=chart.generations)
+            return Sheet(fmt.name, pages, trim, fmt.bleed, drawn_depth(chart), min_pt, chart, fonts, warnings)
     return None
 
 

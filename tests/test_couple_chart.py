@@ -329,6 +329,9 @@ def test_thousands_of_people_choose_a_legible_depth_and_list_continuations(tmp_p
     assert report["unsupported"] is None
     assert 3 <= report["generations"] <= 6
     assert report["continued"], "a deep tree must say where its lines continue"
+    # The layout dropped generations to stay legible; the report keeps what was asked for.
+    assert report["requested_generations"] == 6
+    assert report["generations"] < 6
     assert report["min_pt"] >= 10
 
 
