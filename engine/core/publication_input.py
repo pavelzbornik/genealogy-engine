@@ -105,6 +105,11 @@ def _check_placement(spot: str, item: Dict[str, Any], sections: Dict[Optional[st
     return []
 
 
+def _known(value: Any, known: Any) -> bool:
+    """True when value is text naming one of `known`; any other JSON value is simply unknown."""
+    return isinstance(value, str) and value in known
+
+
 def validate_manifest(manifest: Any, inventory: Dict[str, Any], root: Optional[Path] = None) -> List[Dict[str, str]]:
     """Check publication.json against the inventory. `root` is the unpacked package, used to read chapter files."""
     if not isinstance(manifest, dict):
@@ -134,7 +139,8 @@ def validate_manifest(manifest: Any, inventory: Dict[str, Any], root: Optional[P
     focus = manifest.get("focus")
     if focus is not None:
         ok = (isinstance(focus, dict) and len(focus) == 1
-              and (focus.get("family") in inventory["families"] or focus.get("person") in inventory["individuals"]))
+              and (_known(focus.get("family"), inventory["families"])
+                   or _known(focus.get("person"), inventory["individuals"])))
         if not ok:
             out.append(_refusal("focus", "focus_unknown", "The focus must name one family or one person in the tree."))
 
@@ -156,10 +162,14 @@ def validate_manifest(manifest: Any, inventory: Dict[str, Any], root: Optional[P
             out.append(refusal)
         if "family" not in chapter:
             out.append(_refusal(f"{field}.family", "family_required", "Each chapter needs the family it is about."))
-        elif chapter["family"] not in inventory["families"]:
+        elif not _known(chapter["family"], inventory["families"]):
             out.append(_refusal(f"{field}.family", "family_unknown", f'{chapter["family"]} is not a family in the tree.'))
         sections = _chapter_sections(root, chapter.get("file")) if root is not None else None
-        for j, item in enumerate(chapter.get("illustrations") or []):
+        illustrations = chapter.get("illustrations") or []
+        if not isinstance(illustrations, list):
+            out.append(_refusal(f"{field}.illustrations", "illustrations_invalid", '"illustrations" must be a list.'))
+            illustrations = []
+        for j, item in enumerate(illustrations):
             spot = f"{field}.illustrations[{j}]"
             if isinstance(item, dict) and set(item) - PLACEMENT_KEYS:
                 out.append(_refusal(spot, "placement_invalid",
@@ -198,7 +208,7 @@ def validate_manifest(manifest: Any, inventory: Dict[str, Any], root: Optional[P
         if "rights" in entry and entry["rights"] not in RIGHTS:
             out.append(_refusal(f"{field}.rights", "rights_invalid",
                                 '"rights" must be permitted, review_required or withheld.'))
-        if "person" in entry and entry["person"] not in inventory["individuals"]:
+        if "person" in entry and not _known(entry["person"], inventory["individuals"]):
             out.append(_refusal(f"{field}.person", "person_unknown", f'{entry["person"]} is not a person in the tree.'))
         elif "person" not in entry and rel not in inventory["gedcom_media"] and rel not in illustrated:
             out.append(_refusal(field, "media_unplaced",

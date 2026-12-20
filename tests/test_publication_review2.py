@@ -347,3 +347,24 @@ def test_a_utf16_tree_keeps_a_restricted_owner_of_a_shared_photo(tmp_path, rende
     build_proof(package_zip, tmp_path / "p")
     assert calls and all(e["path"] != "media/tom-1950.jpg" for e in calls[-1]["approved"] + calls[-1]["extra"])
 
+
+@pytest.mark.parametrize("where,value", [
+    ("illustrations", 3), ("illustrations", "media/tom-1950.jpg"), ("family", ["@F1@"]), ("family", {"id": "@F1@"}),
+    ("person", ["@I1@"]), ("person", {"id": "@I1@"}), ("focus.family", ["@F1@"]), ("focus.person", {"x": 1}),
+])
+def test_malformed_publication_json_values_are_refused_not_raised(where, value):
+    """Any JSON value in any field gives a named refusal; an exception would cost the owner the field message."""
+    from engine.core.publication_input import validate_manifest
+    manifest = json.loads((pf.FIXTURE / "publication.json").read_text(encoding="utf-8"))
+    if where in ("illustrations", "family"):
+        manifest["chapters"][0][where] = value
+    elif where == "person":
+        manifest["media"][0]["person"] = value
+    else:
+        manifest["focus"] = {where.split(".")[1]: value}
+    inventory = {"gedcom": "family.ged", "files": {"family.ged", "stories/wedding.md", "media/brockmere.jpg",
+                                                   "media/tom-1950.jpg"},
+                 "individuals": set(pf.PEOPLE), "families": {"@F1@", "@F2@", "@F3@"},
+                 "gedcom_media": {"media/tom-1950.jpg"}}
+    refusals = validate_manifest(manifest, inventory, pf.FIXTURE)
+    assert refusals and all(r["reason"] for r in refusals)
