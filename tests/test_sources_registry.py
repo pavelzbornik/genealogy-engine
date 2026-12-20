@@ -40,9 +40,7 @@ FROZEN_LIMITS = {
 }
 
 FROZEN_BROWSER_LIMITS = {
-    "archives-isere.fr": (30, 600),
-    "archives04.fr": (30, 600),
-    "archives.var.fr": (30, 600),
+    "arkotheque": (30, 600),
     "familysearch.org": (60, 120),
 }
 
@@ -71,7 +69,7 @@ FROZEN_BANNED_PATTERNS = {
 
 FROZEN_BAN_TEXT_PATTERNS = {
     "archives.cz": (rb"zablokov[a\xc3\xa1]n|byl[a ]+zablokov|blocked", re.I),
-    "archives-isere.fr": (rb"Attack detected|Your request has been blocked", re.I),
+    "arkotheque": (rb"Attack detected|Your request has been blocked", re.I),
     "geneanet.org": (rb"Just a moment|Verifying you are human|cf-browser-verification|challenges\.cloudflare\.com", re.I),
     "archives.ain.fr": (rb"Making sure you're not a bot!", re.I),
     "archives.haute-garonne.fr": (rb"Making sure you're not a bot!", re.I),
