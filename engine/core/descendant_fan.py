@@ -229,6 +229,27 @@ class _Fan:
 
     # Composition -------------------------------------------------------------------------------------------------
 
+    def empty_bands(self, layout: Sequence[Tuple[DNode, int, float, float]], cx: float,
+                    cy: float) -> List[Wedge]:
+        """Every ring is closed: beyond a person with no drawn children, each further ring gets an empty segment
+        over their span. Neighbouring empty segments in a ring are joined, so they read as one empty band."""
+        gaps: Dict[int, List[Tuple[float, float]]] = {}
+        for node, g, a0, a1 in layout:
+            if not _kids(node, g, self.depth):
+                for outer in range(g + 1, self.depth + 1):
+                    gaps.setdefault(outer, []).append((a0, a1))
+        out = []
+        for g, spans in sorted(gaps.items()):
+            r0, r1 = self.ring(g)
+            merged: List[List[float]] = []
+            for a0, a1 in sorted(spans):
+                if merged and abs(merged[-1][1] - a0) < 1e-6:
+                    merged[-1][1] = a1
+                else:
+                    merged.append([a0, a1])
+            out += [Wedge(cx, cy, r0, r1, a0, a1, "empty", "paper-deep", 1.0, gen=g) for a0, a1 in merged]
+        return out
+
     def centre_rows(self, size: float) -> List[LabelRow]:
         chart = self.chart
         root, partner = chart.root.card, chart.root_partner
@@ -290,6 +311,7 @@ class _Fan:
             w = Wedge(cx, cy, r0, r1, a0, a1, kind, color, tint, card=card, gen=g, dashed=kind == "repeat")
             wedges.append(w)
             by_gen.setdefault(g, []).append(w)
+        wedges += self.empty_bands(layout or [], cx, cy)
 
         numbered: Dict[int, List[Wedge]] = {}
         for g, ring in by_gen.items():

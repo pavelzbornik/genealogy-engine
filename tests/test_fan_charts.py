@@ -438,3 +438,32 @@ def test_number_only_repeat_keeps_its_reference_in_the_key():
 def test_ancestor_fan_caps_the_positions_it_builds(small):
     fan = build_ancestor_fan(small, _sid(small, "Lena"), generations=20)
     assert fan.generations <= 12 and len(fan.slots) < 2 ** 13
+
+
+# Concentric rings -----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("layout", ["poster", "page"])
+@pytest.mark.parametrize("audience", ["private", "shared"])
+def test_descendant_fan_rings_are_concentric_and_closed(fr, layout, audience):
+    """Every generation is one ring: the same radii all the way round, and its wedges (people and empty
+    segments) cover the full circle, so a childless person's span stays an empty band, never a gap."""
+    _, con = fr
+    sheet = layout_descendant_fan(build_descendants(con, fid(con, "A"), audience=audience), layout)
+    rings = {}
+    for w in sheet.pages[0].wedges:
+        if w.gen:
+            rings.setdefault(w.gen, []).append(w)
+    assert sorted(rings) == list(range(1, sheet.generations + 1))
+    for g, ring in rings.items():
+        assert len({(round(w.r0, 6), round(w.r1, 6)) for w in ring}) == 1, g
+        spans = sorted((w.a0, w.a1) for w in ring)
+        assert spans[0][0] == pytest.approx(-90) and spans[-1][1] == pytest.approx(270)
+        for (_, end), (start, _) in zip(spans, spans[1:]):
+            assert start == pytest.approx(end)
+    empty = [w for w in sheet.pages[0].wedges if w.kind == "empty"]
+    assert empty and all(not w.labels and w.card is None for w in empty)
+    # Monique has no drawn children: the ring beyond her is empty over her span (joined with a childless
+    # neighbour's empty segment when there is one).
+    monique = wedge(sheet, "Monique Lavergne")
+    assert any(w.gen == 3 and w.a0 <= monique.a0 + 1e-6 and w.a1 >= monique.a1 - 1e-6 for w in empty)
