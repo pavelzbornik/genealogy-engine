@@ -172,11 +172,10 @@ def _parse_place(raw_plac: str, places: Dict[str, Dict[str, Any]], default_count
 
 def parse_gedcom(gedcom_path: str) -> Dict[str, Any]:
     """Parse a full GEDCOM 5.5/5.5.1 file into structured individuals and families."""
-    raw = open(gedcom_path, "rb").read()
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = raw.decode("latin-1")
+    from .gedcom_fidelity import import_text   # UTF-16 by byte order mark, else UTF-8, else Latin-1
+
+    with open(gedcom_path, "rb") as f:
+        text, _ = import_text(f.read())
 
     individuals: Dict[str, Dict[str, Any]] = {}
     families: Dict[str, Dict[str, Any]] = {}

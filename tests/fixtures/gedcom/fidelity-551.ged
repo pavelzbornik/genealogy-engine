@@ -1,0 +1,126 @@
+0 HEAD
+1 SOUR InventedTreeApp
+2 VERS 3.1
+1 GEDC
+2 VERS 5.5.1
+2 FORM LINEAGE-LINKED
+1 CHAR UTF-8
+1 SUBM @U1@
+1 NOTE Invented family for import tests.
+0 @U1@ SUBM
+1 NAME Test author
+0 @R1@ REPO
+1 NAME Ashgrove County Record Office
+0 @S1@ SOUR
+1 TITL Ashgrove parish register, baptisms 1770-1812
+1 AUTH Parish of St Brannoc, Ashgrove
+1 REPO @R1@
+2 CALN PR/ASH/1
+0 @S2@ SOUR
+1 TITL Fenwick family Bible
+1 NOTE Kept by the Lorne branch of the family.
+0 @S3@ SOUR
+1 TITL Ashgrove manor court rolls 1790-1820
+1 REPO @R1@
+2 CALN MC/ASH/4
+0 @N1@ NOTE Tobias kept the mill accounts in a green ledger.
+1 CONT The ledger is lost.
+0 @M1@ OBJE
+1 FILE media/mill.jpg
+2 FORM jpg
+2 TITL The Ashgrove mill about 1890
+0 @I1@ INDI
+1 NAME Tobias /Fenwick/
+1 SEX M
+1 BIRT
+2 DATE 3 MAR 1781
+2 PLAC Ashgrove, Wexmoor, England
+2 SOUR @S1@
+3 PAGE fol. 12, entry 4
+3 QUAY 3
+3 DATA
+4 TEXT Tobias son of Edmund Fenwick miller and Mirela his wife
+1 DEAT
+2 DATE 9 NOV 1840
+2 PLAC Ashgrove, Wexmoor, England
+2 SOUR @S2@
+3 QUAY 1
+2 SOUR Recollection of his granddaughter
+1 SOUR @S2@
+2 PAGE flyleaf
+1 NOTE @N1@
+1 OBJE @M1@
+1 OBJE
+2 FILE media/tobias.png
+3 FORM png
+3 TITL Tobias Fenwick, pencil sketch
+1 FAMS @F1@
+1 FAMC @F0@
+0 @I2@ INDI
+1 NAME Hester /Lorne/
+1 SEX F
+1 BIRT
+2 DATE 1785
+2 PLAC Brindle Cross, Wexmoor, England
+2 SOUR @S9@
+3 PAGE p. 3
+1 DEAT
+2 DATE 1852
+1 OBJE
+2 FILE media/missing-portrait.jpg
+3 FORM jpg
+1 OBJE
+2 FILE ../outside.jpg
+3 FORM jpg
+1 OBJE
+2 FILE https://photos.example.org/hester.jpg
+3 FORM jpg
+1 OBJE
+2 FILE media/hester-letter.pdf
+3 FORM pdf
+1 _MILT Wexmoor yeomanry
+1 FAMS @F1@
+0 @I3@ INDI
+1 NAME Ansel /Fenwick/
+1 SEX M
+1 BIRT
+2 DATE 14 JUN 1810
+2 PLAC Ashgrove, Wexmoor, England
+2 SOUR @S1@
+3 PAGE fol. 40, entry 2
+3 QUAY 2
+1 DEAT
+2 DATE 1871
+2 SOUR @S4@
+3 PAGE item 7
+1 FAMC @F1@
+0 @I4@ INDI
+1 NAME Edmund /Fenwick/
+1 SEX M
+1 BIRT
+2 DATE 1750
+2 SOUR @S1@
+3 PAGE fol. 12, entry 4
+1 DEAT
+2 DATE 1820
+1 FAMS @F0@
+0 @F0@ FAM
+1 HUSB @I4@
+1 CHIL @I1@
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 CHIL @I3@
+1 MARR
+2 DATE 12 MAY 1808
+2 PLAC Ashgrove, Wexmoor, England
+2 SOUR @S1@
+3 PAGE fol. 33
+3 QUAY 3
+1 OBJE
+2 FILE media/wedding.jpg
+3 FORM jpg
+3 TITL Wedding day, invented sketch
+0 @S4@ SOUR
+1 TITL Wexmoor burial index
+0 TRLR
