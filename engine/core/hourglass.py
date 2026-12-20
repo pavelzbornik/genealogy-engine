@@ -301,6 +301,11 @@ class _Composer:
             return card.name
         return card.given.split()[0]
 
+    def unboxed_label(self, card: Any) -> str:
+        """The first name in the unboxed last generation, with the person's number when a repeat refers to it."""
+        name = self.first_name(card)
+        return f"{name} {card.number}" if card.show_number and card.number and card.kind != "repeat" else name
+
     # Widths -------------------------------------------------------------------------------------------------------
 
     def parents(self, pos: int) -> List[int]:
@@ -324,7 +329,7 @@ class _Composer:
 
     def name_w(self, node: DNode) -> float:
         style = "italic" if node.card.kind in ("withheld", "unrecorded") else "regular"
-        return self.plate.measure(self.first_name(node.card), "serif", self.p.name_pt, style)
+        return self.plate.measure(self.unboxed_label(node.card), "serif", self.p.name_pt, style)
 
     def dw(self, node: DNode, g: int) -> float:
         p = self.p
@@ -565,7 +570,7 @@ class _Composer:
                 cx = x + w / 2
                 if self.unboxed(g):
                     style = "italic" if c.card.kind in ("withheld", "unrecorded") else "regular"
-                    t = plate.add_text(self.first_name(c.card), cx, top, "serif", p.name_pt,
+                    t = plate.add_text(self.unboxed_label(c.card), cx, top, "serif", p.name_pt,
                                        "ink-soft" if style == "italic" else "ink", style, "middle")
                     targets.append((cx, t.y))
                 else:
@@ -635,8 +640,10 @@ def layout_hourglass(chart: Hourglass, layout: str = "poster", theme: Optional[s
         [(u, 0) for u in range(chart.up - 1, -1, -1)]
     tries = [(u, d) for u, d in tries if u + d >= 1] or [(0, 0)]
     for up, down in tries:
+        # Only the people this attempt draws set the card width: a long name further down must not stop a
+        # shallower attempt from fitting.
         cards = [chart.focus] + [c for c in chart.ancestors if c.gen <= up] + \
-            [n.card for n in chart.descendants.root.walk() if n is not chart.descendants.root]
+            [n.card for n in chart.descendants.root.walk() if n is not chart.descendants.root and n.card.gen <= down]
         probe = Plate(fmt, fonts)
         for name_pt in sizes:
             natural, narrow = _natural(probe, cards, name_pt, detail_pt(fmt, name_pt))

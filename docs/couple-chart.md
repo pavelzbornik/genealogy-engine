@@ -121,7 +121,7 @@ python -I -X utf8 -m engine --root ./tree export chart hourglass I12 --layout pa
 python -I -X utf8 -m engine --root ./tree export chart hourglass I12 --generations 3 --descendants 1 --shared -o hourglass-shared.pdf
 ```
 
-Above the person, privacy follows the couple chart. A shared rendition draws a hidden or unknown parent as the same blank slot, leaves out the line above a restricted ancestor and keeps the line above a living one. As on the couple chart, slots appear only for a person with at least one recorded parent, the exception the maintainer accepted. Below the person, it follows the descendant views. A repeated ancestor carries the book's or the chart's number ("= Sosa 12"). When the generations do not fit at the minimum type size, the chart drops descendant generations first, then ancestor generations, and the report's warnings say so.
+Above the person, privacy follows the couple chart. A shared rendition draws a hidden or unknown parent as the same blank slot, leaves out the line above a restricted ancestor and keeps the line above a living one. As on the couple chart, slots appear only for a person with at least one recorded parent, the exception the maintainer accepted. Below the person, it follows the descendant views. A repeated ancestor carries the book's or the chart's number ("= Sosa 12"). When the generations do not fit at the minimum type size, the chart drops descendant generations first, then ancestor generations, and the report's warnings say so. In the last generation, drawn as first names, a person that a repeat elsewhere refers to carries their number after the name.
 
 ## From Python
 
