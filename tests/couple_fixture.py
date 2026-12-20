@@ -268,6 +268,44 @@ def build_workspace(tmp_path: Path, locale: str = "cs", name: str = "ws", extend
     return root, con
 
 
+# A one-generation family: Jean's parents, Jean and Marie (no recorded parents), and their son Luc. Every chart
+# kind drawn from it has at most one generation of ancestors and one of descendants.
+_TINY = {"Paul": ("M", 1880, None, None), "Anne": ("F", 1884, None, None), "Jean": ("M", 1910, "Paul", "Anne"),
+         "Marie": ("F", 1912, None, None), "Luc": ("M", 1938, "Jean", "Marie")}
+_TINY_UNIONS = [("Paul", "Anne"), ("Jean", "Marie")]
+
+
+def build_tiny_workspace(tmp_path: Path, locale: str = "fr"):
+    """Init a workspace holding the one-generation family (surname Petit) and return (root, connection, ids by
+    given name)."""
+    from engine.core.db import connect_db, default_db_path
+    from engine.core.import_gedcom import import_gedcom_to_workspace
+    from engine.core.scaffold import init_workspace
+
+    xref = {n: f"@I{i + 1}@" for i, n in enumerate(_TINY)}
+    fams = {u: f"@F{i + 1}@" for i, u in enumerate(_TINY_UNIONS)}
+    lines = ["0 HEAD", "1 GEDC", "2 VERS 5.5.1", "1 CHAR UTF-8"]
+    for n, (sex, born, father, mother) in _TINY.items():
+        lines += [f"0 {xref[n]} INDI", f"1 NAME {n} /Petit/", f"1 SEX {sex}", "1 BIRT", f"2 DATE {born}", "1 DEAT",
+                  f"2 DATE {born + 60}"]
+        lines += [f"1 FAMS {f}" for u, f in fams.items() if n in u]
+        if father or mother:
+            lines.append(f"1 FAMC {fams[(father, mother)]}")
+    for (h, w), f in fams.items():
+        lines += [f"0 {f} FAM", f"1 HUSB {xref[h]}", f"1 WIFE {xref[w]}"]
+        lines += [f"1 CHIL {xref[n]}" for n, v in _TINY.items() if (v[2], v[3]) == (h, w)]
+        lines += ["1 MARR", f"2 DATE {_TINY[w][1] + 20}"]
+    lines.append("0 TRLR")
+    root = tmp_path / "tiny"
+    init_workspace(str(root), project_id="tiny", name="Famille Petit", locale=locale)
+    ged = tmp_path / "tiny.ged"
+    ged.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    import_gedcom_to_workspace(str(ged), str(root), root_person="Jean Petit")
+    con = connect_db(default_db_path(str(root)))
+    ids = {n: con.execute("SELECT id FROM persons WHERE given_name = ?", (n,)).fetchone()[0] for n in _TINY}
+    return root, con, ids
+
+
 def large_gedcom_text(people: int = 3000, seed: int = 7) -> str:
     """A synthetic tree of about `people` invented people: a deep pedigree for a couple, with cousin marriages
     that make ancestors repeat, and many collateral descendants."""

@@ -97,7 +97,9 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
         withheld = _merge_people(couple.withheld_people, chart.withheld_people)
         privacy = _privacy(con, withheld)
         privacy["unnamed_parents_hidden"] = couple.privacy.get("unnamed_parents_hidden", 0)
-        extra = {"generations": sheet.generations, "descendant_generations": sheet.descendant_generations,
+        extra = {"generations": sheet.generations, "requested_generations": generations or 1,
+                 "descendant_generations": sheet.descendant_generations,
+                 "requested_descendant_generations": descendants or 1,
                  "recorded_generations": {**couple.recorded_generations,
                                           "descendants": chart.recorded_generations},
                  "numbering": couple.numbering}
@@ -112,6 +114,8 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
         withheld = chart.withheld_people
         privacy = dict(chart.privacy)
         extra = {"generations": sheet.generations,
+                 # The depth asked for, or the depth selected by default (every recorded generation).
+                 "requested_generations": generations if generations is not None else chart.generations,
                  "recorded_generations": {"descendants": chart.recorded_generations},
                  "numbering": "daboville", "sheets": sheet.plan}
     published = _published(sheet)

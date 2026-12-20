@@ -54,6 +54,12 @@ class PlateFormat:
     line_pt: float
     rule_pt: float
     dot_r: float
+    # Larger name sizes, tried first by kinds that let a small tree grow (as the couple chart does) instead of
+    # floating in white space. A full tree does not fit them and keeps names_pt.
+    grow_pt: Tuple[float, ...] = ()
+
+    def sizes(self, grow: bool = True) -> Tuple[float, ...]:
+        return (self.grow_pt if grow else ()) + self.names_pt
 
 
 PLATE_FORMATS: Dict[str, PlateFormat] = {
@@ -61,13 +67,46 @@ PLATE_FORMATS: Dict[str, PlateFormat] = {
     "poster": PlateFormat(name="poster", width=700, height=500, bleed=3, margin=16, min_pt=10, title_pt=58,
                           title_min=28, subtitle_pt=18, caption_pt=14, label_pt=13, family_pt=19,
                           names_pt=(32, 29, 26, 23.5, 21, 19, 17, 15.5, 14, 13, 12, 11, 10.5),
-                          line_pt=1.3, rule_pt=1.0, dot_r=1.3),
+                          line_pt=1.3, rule_pt=1.0, dot_r=1.3, grow_pt=(48, 44, 40, 36)),
     # One A4 landscape page, the proportions of the approved designs.
     "page": PlateFormat(name="page", width=297, height=210, bleed=3, margin=10, min_pt=7, title_pt=22,
                         title_min=12, subtitle_pt=9.5, caption_pt=8, label_pt=7, family_pt=9.5,
                         names_pt=(14, 13, 12, 11, 10.2, 9.5, 9, 8.5, 8, 7.5),
-                        line_pt=0.7, rule_pt=0.55, dot_r=0.6),
+                        line_pt=0.7, rule_pt=0.55, dot_r=0.6, grow_pt=(21, 19, 17, 15.5)),
 }
+
+
+SMALL_TREE_NOTE = ("This tree fills a small part of the poster at the largest type the chart uses. The A4 page, or a "
+                   "chart with more generations, uses the space better.")
+
+
+def body_share(page: Any) -> Tuple[float, float]:
+    """The figure's share of the plate body, between the header and footer rules: (width, height). The figure is
+    the cards and the texts inside the body."""
+    ys = sorted(r.points[0][1] for r in page.rules if len(r.points) == 2 and abs(r.points[0][1] - r.points[1][1]) < 1e-6
+                and abs(r.points[1][0] - r.points[0][0]) > page.safe.w * 0.5)
+    if len(ys) < 2:
+        return 1.0, 1.0
+    top, bottom = ys[0], ys[-1]
+    xs: List[float] = []
+    yy: List[float] = []
+    for c in page.cards:
+        xs += [c.box.x, c.box.x + c.box.w]
+        yy += [c.box.y, c.box.y + c.box.h]
+    for t in page.texts:
+        if top < t.y + t.h / 2 < bottom:
+            xs += [t.x, t.x + t.w]
+            yy += [t.y, t.y + t.h]
+    if not xs:
+        return 0.0, 0.0
+    return (max(xs) - min(xs)) / page.safe.w, (max(yy) - min(yy)) / (bottom - top)
+
+
+def small_tree_warnings(fmt: PlateFormat, pages: Sequence[Any]) -> List[str]:
+    """The couple chart's warning for a poster its tree barely fills, for the plate kinds."""
+    if fmt.name != "poster" or len(pages) != 1 or max(body_share(pages[0])) >= 0.5:
+        return []
+    return [SMALL_TREE_NOTE]
 
 # Narrower cards wrap names onto more lines before the type gets smaller.
 WIDTH_FACTORS = (1.0, 0.84, 0.7, 0.58)

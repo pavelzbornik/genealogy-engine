@@ -15,10 +15,10 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .chart_plate import (PLATE_FORMATS, WIDTH_FACTORS, Fit, Plate, PlateFormat, Row, branch_color, branch_side,
-                          detail_pt, em)
+                          detail_pt, em, small_tree_warnings)
 from .chart_text import line_height_mm
 from .couple_chart import Card, ChartDoesNotFit, CoupleChart, chart_strings, generations_label
-from .couple_layout import EPS, Box, Line, Page, Sheet, _fonts
+from .couple_layout import EPS, Box, Line, Page, Sheet, _fonts, drawn_depth
 from .descendants import DCard, DescendantChart, DNode
 
 _WORDS = re.compile(r"\S+?-(?=\S)|\S+")   # the units chart_text.wrap breaks between
@@ -609,7 +609,7 @@ def _natural_width(ctx: _Ctx, cards: Sequence[Any], name_pt: float) -> Tuple[flo
 def _attempt(ctx: _Ctx, roots: Sequence[DNode], depth: int, first: bool, header, footer) -> Optional[Page]:
     probe = _Composer(ctx, roots, depth, _params(ctx, ctx.fmt.names_pt[0], 50), first, header, footer)
     cards = probe.cards_drawn() + (list(ctx.extended.ancestors) if ctx.extended is not None and first else [])
-    for name_pt in ctx.fmt.names_pt:
+    for name_pt in ctx.fmt.sizes():
         natural, narrow = _natural_width(ctx, cards, name_pt)
         tried = set()
         for factor in WIDTH_FACTORS:
@@ -633,7 +633,7 @@ def _finish(ctx: _Ctx, pages: List[Page], generations: int, chart_like: Any, war
     f = ctx.fmt
     min_pt = min(t.size_pt for p in pages for t in p.texts)
     return Sheet(f.name, pages, (int(f.width), int(f.height)), f.bleed, generations, min_pt, chart_like, ctx.fonts,
-                 warnings)
+                 list(warnings) + small_tree_warnings(f, pages))
 
 
 def _surnames(chart: DescendantChart) -> str:
@@ -864,7 +864,7 @@ def layout_extended_couple(con: Any, partner_a: str, partner_b: Optional[str], l
         if d < want:
             warnings.append(f"Showing {d} of the {want} requested generations of descendants so the type stays at "
                             f"{ctx.fmt.min_pt} pt or larger; a descendants chart shows the rest.")
-        sheet = _finish(ctx, [page], couple.generations, PlateChart(couple.title, couple.locale,
+        sheet = _finish(ctx, [page], drawn_depth(couple), PlateChart(couple.title, couple.locale,
                                                                     couple.project_name, audience), warnings)
         sheet.descendant_generations = d
         sheet.continued = [{"number": n.card.number, "name": n.card.name, "more": _beyond(n)} for n in cuts]

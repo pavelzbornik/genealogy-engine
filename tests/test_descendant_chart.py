@@ -749,3 +749,70 @@ def test_marriages_count_only_the_marrying_couple(fr):
         for pid, role in roles.items():
             con.execute("UPDATE event_participants SET role = ? WHERE event_id = ? AND person_id = ?",
                         (role, wedding, pid))
+
+
+# Small trees ----------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory):
+    root, con, ids = fx.build_tiny_workspace(tmp_path_factory.mktemp("tiny"))
+    yield root, con, ids
+    con.close()
+
+
+def _body_share(page):
+    """The figure's share of the body between the header and footer rules: (width, height)."""
+    ys = sorted(r.points[0][1] for r in page.rules if len(r.points) == 2 and abs(r.points[0][1] - r.points[1][1]) < 1e-6
+                and abs(r.points[1][0] - r.points[0][0]) > page.safe.w * 0.5)
+    top, bottom = ys[0], ys[-1]
+    xs = [v for c in page.cards for v in (c.box.x, c.box.x + c.box.w)]
+    yy = [v for c in page.cards for v in (c.box.y, c.box.y + c.box.h)]
+    return (max(xs) - min(xs)) / page.safe.w, (max(yy) - min(yy)) / (bottom - top)
+
+
+@pytest.mark.parametrize("kind,extra", [("descendants", {}), ("couple", {"descendants": 2})])
+def test_small_tree_states_its_depth_and_grows(tiny, kind, extra):
+    """A one-generation family: the report and the caption give the generations drawn and the depth asked for,
+    and the poster's type grows well past the largest size a full tree uses."""
+    from engine.core import couple_render
+    from engine.core.chart_plate import PLATE_FORMATS
+    from engine.core.couple_chart import generations_label
+
+    root, con, ids = tiny
+    seen = {}
+    original = couple_render.write_chart
+
+    def spy(sheet, *a, **k):
+        seen["sheet"] = sheet
+        return original(sheet, *a, **k)
+
+    couple_render.write_chart = spy
+    try:
+        for generations in (None, 3):
+            report = render_chart(con, root, str(root / f"{kind}-{generations}.html"), kind=kind, person=ids["Jean"],
+                                  layout="poster", audience="shared", generations=generations, **extra)
+            assert report["unsupported"] is None
+            if kind == "descendants":
+                assert report["generations"] == 1
+                assert report["requested_generations"] == (generations or 1)
+            else:
+                assert report["generations"] == 1 and report["descendant_generations"] == 1
+                assert report["requested_generations"] == (generations or 1)
+            html = (root / f"{kind}-{generations}.html").read_text(encoding="utf-8")
+            assert generations_label(4, "fr") not in html
+    finally:
+        couple_render.write_chart = original
+    page = seen["sheet"].pages[0]
+    names = [t.size_pt for t in page.texts if t.font == "serif" and t.style == "bold"]
+    assert max(names) >= 3.5 * PLATE_FORMATS["poster"].min_pt, names
+    width, height = _body_share(page)
+    assert max(width, height) >= 0.5, (width, height)
+
+
+def test_a_poster_the_tree_barely_fills_says_so(tiny):
+    root, con, ids = tiny
+    report = render_chart(con, root, str(root / "luc.html"), kind="descendants", person=ids["Luc"], layout="poster",
+                          audience="shared")
+    assert report["unsupported"] is None
+    assert any("small part of the poster" in w for w in report["warnings"]), report["warnings"]
