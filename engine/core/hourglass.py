@@ -629,7 +629,8 @@ def layout_hourglass(chart: Hourglass, layout: str = "poster", theme: Optional[s
         raise ValueError(f"Unknown layout {layout!r}")
     fmt = PLATE_FORMATS[layout]
     fonts = _fonts(theme)
-    sizes = [s for s in fmt.names_pt if s <= NAME_CAP.get(layout, 99)] or [fmt.min_pt]
+    # A small tree may grow past the cap into the plate's larger sizes; a full tree does not fit them.
+    sizes = list(fmt.grow_pt) + ([s for s in fmt.names_pt if s <= NAME_CAP.get(layout, 99)] or [fmt.min_pt])
     tries = [(chart.up, d) for d in range(chart.down, -1, -1)] + \
         [(u, 0) for u in range(chart.up - 1, -1, -1)]
     tries = [(u, d) for u, d in tries if u + d >= 1] or [(0, 0)]

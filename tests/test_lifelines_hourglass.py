@@ -582,3 +582,28 @@ def test_lifelines_subtitle_states_the_generations_drawn_not_requested(tiny, sco
         report = render_chart(con, root, str(root / f"l-{scope}-{audience}.html"), kind="lifelines",
                               person=ids["Jean"], layout="page", scope=scope, generations=3, audience=audience)
         assert report["generations"] == 1
+
+
+def test_time_charts_report_the_depth_asked_for(tiny):
+    root, con, ids = tiny
+    cases = [("lifelines", {}, 1, None), ("lifelines", {"scope": "ancestors"}, 2, None),
+             ("lifelines", {"scope": "descendants", "generations": 3}, 3, None),
+             ("hourglass", {}, 2, 2), ("hourglass", {"generations": 4, "descendants": 3}, 4, 3)]
+    for kind, extra, requested, requested_down in cases:
+        report = render_chart(con, root, str(root / f"r-{kind}.html"), kind=kind, person=ids["Jean"], layout="page",
+                              audience="shared", **extra)
+        assert report["generations"] == 1, (kind, extra)
+        assert report["requested_generations"] == requested, (kind, extra)
+        if requested_down is not None:
+            assert report["descendant_generations"] == 1
+            assert report["requested_descendant_generations"] == requested_down
+
+
+def test_small_hourglass_grows_on_the_poster(tiny):
+    from engine.core.chart_plate import PLATE_FORMATS
+
+    root, con, ids = tiny
+    sheet = layout_hourglass(build_hourglass(con, ids["Jean"], locale="fr", audience="shared"), "poster")
+    names = [t.size_pt for t in sheet.pages[0].texts if t.font == "serif" and t.style == "bold"]
+    assert max(names) >= 3.5 * PLATE_FORMATS["poster"].min_pt, names
+

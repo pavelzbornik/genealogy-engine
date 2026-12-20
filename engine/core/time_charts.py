@@ -20,7 +20,11 @@ def render_time_chart(con: sqlite3.Connection, out_path: str, kind: str, person:
                                        theme=theme, locale=locale, audience=audience,
                                        continue_sheets=continue_sheets)
         published = [r.name for r in chart.rows() if r.person_id]
+        from .lifelines import DEFAULT_GENERATIONS
+
         extra: Dict[str, Any] = {"scope": scope, "generations": chart.generations,
+                                 "requested_generations": generations if generations is not None else
+                                 (DEFAULT_GENERATIONS if scope else 1),
                                  "recorded_generations": {scope or "family": chart.recorded_generations},
                                  "numbering": "none", "cycles": chart.cycles,
                                  "merged_unions": chart.merged_unions}
@@ -33,7 +37,11 @@ def render_time_chart(con: sqlite3.Connection, out_path: str, kind: str, person:
         cards = [chart.focus] + list(chart.ancestors) + drawn + [
             u.partner for u in chart.descendants.root.unions if u.partner is not None]
         published = [c.name for c in cards if getattr(c, "person_id", None)]
+        from .hourglass import DEFAULT_DOWN, DEFAULT_UP
+
         extra = {"generations": sheet.generations, "descendant_generations": sheet.descendant_generations,
+                 "requested_generations": DEFAULT_UP if generations is None else generations,
+                 "requested_descendant_generations": DEFAULT_DOWN if descendants is None else descendants,
                  "recorded_generations": {"ancestors": chart.recorded_up,
                                           "descendants": chart.descendants.recorded_generations},
                  "numbering": chart.numbering, "descendant_numbering": "daboville",
