@@ -711,6 +711,11 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
                                     "message": "This picture has no recorded permission. Leave it out, or confirm "
                                                "you may reproduce it."})
     report["counts"]["photos_printed"] = len(photos)
+    if photos and not any(d["kind"] == "owner_review" and d.get("subject") == "images" for d in report["decisions"]):
+        report["decisions"].append({"id": "review:images", "kind": "owner_review", "blocking": True,
+                                    "subject": "images",
+                                    "message": "Look at every picture in the book yourself. The automatic check "
+                                               "cannot judge what a picture shows."})
     if hidden_photos:
         report["omissions"].append(f"{hidden_photos} picture{' shows' if hidden_photos == 1 else 's show'} someone "
                                    "who is hidden, so " + ("it was" if hidden_photos == 1 else "they were") + " left out.")

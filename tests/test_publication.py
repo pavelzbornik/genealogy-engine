@@ -1022,3 +1022,13 @@ def test_approved_photos_reach_the_book_and_photos_of_withheld_people_do_not(tmp
     assert report["counts"]["photos_printed"] == 1
     assert "1 picture shows someone who is hidden, so it was left out." in report["omissions"]
     assert not any("cannot print photos yet" in line for line in report["omissions"])
+
+
+def test_printed_pictures_always_need_the_owners_own_look(tmp_path, fake_renderer, monkeypatch):
+    """The automatic check cannot judge an image, so a printed picture is an owner confirmation even when the
+    exporter's report does not ask for one."""
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    _with_imported_photos(monkeypatch, [("ged_family_m1", "Tom Ashwell, 1950", ["I1"])])
+    report = build_proof(_with_reader(monkeypatch, tmp_path), tmp_path / "p")
+    review = [d for d in report["decisions"] if d["kind"] == "owner_review" and d["subject"] == "images"]
+    assert len(review) == 1 and review[0]["blocking"] is True
