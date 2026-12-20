@@ -220,8 +220,9 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
     choice = project.get("page_proxy_brake", "shared")
     if choice not in ("shared", "separate"):
         return ReadResult(2, 'page_proxy_brake in project.json must be "shared" or "separate"')
-    brake_route = "proxy" if proxy and choice == "separate" else "direct"
     site = sources.brake_key(src) if src is not None else host   # geneanet.org covers gw. and en.geneanet.org
+    override = brake.override_for(site) if proxy else None   # a user-confirmed override opens this site's vpn route
+    brake_route = "proxy" if proxy and (choice == "separate" or override) else "direct"
     key = site + brake.PROXY_ROUTE if brake_route == "proxy" else site
     group_name, _ = brake._site_group(key)
     if brake.stopped_until(key):   # before starting a browser for nothing
@@ -254,6 +255,8 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
             else:
                 res = _hand_off(url, host, src, key, group_name, page, res, turn, stopped, want_html, route,
                                 brake_route, base, via, wait, solver_fetch or solver_request)
+        if override and res.output:
+            res.output["override"] = {"until": override["until"], "reason": override.get("reason", "")}
         if partial and res.accepted and not res.output.get("solver") and os.path.getsize(partial) > 0:
             os.replace(partial, screenshot)
             res.output["screenshot"] = screenshot

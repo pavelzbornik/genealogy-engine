@@ -406,6 +406,66 @@ def wait_turn(url_or_host, image=None):
         time.sleep(slot - now)
 
 
+def _override_site(host):
+    """The brake record a page-reader override belongs to: the source's key (geneanet.org for gw. and en.), else the
+    host's group."""
+    host = (urlsplit(host).hostname if "://" in (host or "") else host or "").lower()
+    src = _sources.source_for(host)
+    return _site_group(_sources.brake_key(src) if src is not None else host)[0]
+
+
+def set_override(host, route, until, reason):
+    """Record a user-confirmed override for one site: page reads on `route` use the site's own <site>@proxy record
+    until `until`. Replaces an earlier override. Returns the site's brake key."""
+    site = _override_site(host)
+    if not site:
+        raise ValueError(f"{host} is not a braked site")
+    path = _state_path(site)
+    with _FileLock(path + ".lock"):
+        st = _load(path)
+        st["override"] = {"route": route, "until": float(until), "reason": reason, "set": time.time(),
+                          "kdy": time.strftime("%Y-%m-%d %H:%M")}
+        _save(path, st)
+    return site
+
+
+def clear_override(host):
+    """End a site's override early. True when there was one."""
+    site = _override_site(host)
+    if not site:
+        return False
+    path = _state_path(site)
+    with _FileLock(path + ".lock"):
+        st = _load(path)
+        had = st.pop("override", None)
+        if had is not None:
+            _save(path, st)
+    return bool(had) and had.get("until", 0) > time.time()
+
+
+def override_for(host, now=None):
+    """The site's live override (route, until, reason, set), or None."""
+    site = _override_site(host)
+    if not site:
+        return None
+    ov = _load(_state_path(site)).get("override")
+    t = time.time() if now is None else now
+    return dict(ov) if isinstance(ov, dict) and ov.get("until", 0) > t else None
+
+
+def list_overrides(now=None):
+    """[(site, override)] for every live override in this process's state folder."""
+    d = _state_dir()
+    t = time.time() if now is None else now
+    out = []
+    for f in sorted(os.listdir(d)) if d else []:
+        if f.endswith(".json"):
+            ov = _load(os.path.join(d, f)).get("override")
+            if isinstance(ov, dict) and ov.get("until", 0) > t:
+                out.append((f[:-5], dict(ov)))
+    return out
+
+
 def stopped_until(host):
     """When the site's stop ends (in any state folder or older per-host record), or None. Reserves no turn."""
     group_name, _ = _site_group(host)
@@ -956,6 +1016,11 @@ def _status():
                   f"the next stop would last {next_stop_text}")
         if booked:
             print(f"  {f[:-5]}: {len(booked)} browser views booked in the last hour (limit {browser_limits(f[:-5])[0]})")
+        ov = next((s.get("override") for s in states if isinstance(s.get("override"), dict)
+                   and s["override"].get("until", 0) > now), None)
+        if ov:
+            print(f"  {f[:-5]}: VPN override for the page reader until {_fmt_time(ov['until'])} "
+                  f"(set {ov.get('kdy', '?')}): {ov.get('reason', '')}")
     if none_stopped:
         print("  no site is stopped")
     _cache_status(d)
