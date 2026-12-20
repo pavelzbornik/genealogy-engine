@@ -444,3 +444,33 @@ def test_the_author_still_reads_unreviewed_citations_locally(tmp_path):
         assert rec["title"] == "fol. 12, entry 4" and "Edmund Fenwick" in rec["orig_text"]
     finally:
         con.close()
+
+
+def test_citations_stay_withheld_when_their_volume_entry_is_gone(tmp_path):
+    ws = _ws(tmp_path)
+    import_gedcom_to_workspace(str(_folder(tmp_path)), str(ws))
+    vols = _json(ws, "data/volumes.json")
+    for vid in [k for k in vols if k.startswith("ged_")]:
+        del vols[vid]
+    (ws / "data" / "volumes.json").write_text(json.dumps(vols), encoding="utf-8")
+    db = default_db_path(str(ws))
+    sync_db(str(ws), db_path=db, force=True)
+    with sqlite3.connect(db) as con:
+        rows = con.execute("SELECT title, date_iso, year, date_text FROM records WHERE id LIKE 'ged_%'").fetchall()
+        assert rows and all(r == ("", None, None, "") for r in rows)
+        types = {r[0] for r in con.execute("SELECT entity_type FROM search_fts WHERE entity_id LIKE 'ged_%'")}
+        assert types == {"private_record"}
+
+
+def test_a_broad_record_query_still_shows_withheld_titles_to_the_author(tmp_path):
+    from engine.core.db import connect_db
+    from engine.core.reports import record_report
+
+    ws = _ws(tmp_path)
+    import_gedcom_to_workspace(str(_folder(tmp_path)), str(ws))
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        rows = record_report(con, "ged_")
+        assert len(rows) > 5 and "fol. 12, entry 4" in {r["title"] for r in rows}
+    finally:
+        con.close()
