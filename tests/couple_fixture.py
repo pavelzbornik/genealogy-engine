@@ -123,6 +123,62 @@ NAMES = {
 }
 NAMES["en"] = NAMES["cs"]
 
+# Descendants of the couple, added only by `build_workspace(..., extended=True)` so the couple chart tests keep the
+# family above. Gerard and Odette stay as they are (living and restricted children of the union).
+#
+# * René married twice: Colette (three children) and the existing Sylvie (Thierry, living).
+# * Hélène married twice: Marcel (two children) and Lucien (one child, the lone grandchild Danielle).
+# * Uneven subtrees: Bernard has three children, his sisters none.
+# * Pascal is a restricted grandchild, Monique's birth is a restricted event, Margaux a living great-grandchild.
+# * Bernard and Annick have two family records (two marriages of the same pair), drawn as one union.
+# * `cycle=True` also records Hugues as Bernard's father, so Bernard is his own grandparent.
+_EXT_PEOPLE: Dict[str, Tuple[str, Optional[int], Optional[int], str, bool]] = {
+    "D1W": ("F", 1924, 2003, "p4", False),
+    "D11": ("M", 1948, 2016, "p4", False),
+    "D12": ("F", 1950, 2019, "p4", False),
+    "D13": ("M", 1955, None, "p4", True),
+    "D2H": ("M", 1921, 1950, "p2", False),
+    "D2H2": ("M", 1920, 1995, "p3", False),
+    "D21": ("F", 1947, 2020, "p2", False),
+    "D22": ("M", 1949, 2018, "p2", False),
+    "D23": ("F", 1954, 2017, "p3", False),
+    "D11W": ("F", 1950, 2021, "p7", False),
+    "E111": ("M", 1972, 2015, "p7", False),
+    "E112": ("F", 1975, 2019, "p7", False),
+    "E113": ("M", 1978, 2020, "p7", False),
+    "D21H": ("M", 1945, 2010, "p8", False),
+    "E211": ("F", 1970, 2018, "p8", False),
+    "E212": ("F", 1985, None, "p8", False),
+}
+_EXT_RESTRICTED_BIRTH = {"D12"}
+_EXT_FAMILIES: List[Tuple[Optional[str], Optional[str], Sequence[str], Optional[int], str]] = [
+    ("C1", "D1W", ["D11", "D12", "D13"], 1947, "p4"),
+    ("D2H", "C2", ["D21", "D22"], 1946, "p2"),
+    ("D2H2", "C2", ["D23"], 1952, "p3"),
+    ("D11", "D11W", ["E111", "E112"], 1971, "p7"),
+    ("D11", "D11W", ["E113"], 1977, "p7"),
+    ("D21H", "D21", ["E211", "E212"], 1968, "p8"),
+]
+_CYCLE_FAMILIES: List[Tuple[Optional[str], Optional[str], Sequence[str], Optional[int], str]] = [
+    ("E113", None, ["D11"], None, ""),
+]
+NAMES["cs"].update({
+    "D1W": ("Věra", "Benešová"), "D11": ("Bedřich", "Řezníček"), "D12": ("Marta", "Řezníčková"),
+    "D13": ("Pavel", "Řezníček"), "D2H": ("Rudolf", "Kos"), "D2H2": ("Ladislav", "Hrubý"),
+    "D21": ("Jiřina", "Kosová"), "D22": ("Oldřich", "Kos"), "D23": ("Dagmar", "Hrubá"),
+    "D11W": ("Alena", "Kučerová"), "E111": ("Ondřej", "Řezníček"), "E112": ("Lenka", "Řezníčková"),
+    "E113": ("Tomáš", "Řezníček"), "D21H": ("Zdeněk", "Pokorný"), "E211": ("Ivana", "Pokorná"),
+    "E212": ("Klára", "Pokorná"),
+})
+NAMES["fr"].update({
+    "D1W": ("Colette", "Arnaud"), "D11": ("Bernard", "Lavergne"), "D12": ("Monique", "Lavergne"),
+    "D13": ("Pascal", "Lavergne"), "D2H": ("Marcel", "Vidal"), "D2H2": ("Lucien", "Garnier"),
+    "D21": ("Jacqueline", "Vidal"), "D22": ("Yves", "Vidal"), "D23": ("Danielle", "Garnier"),
+    "D11W": ("Annick", "Le Gall"), "E111": ("Olivier", "Lavergne"), "E112": ("Nathalie", "Lavergne"),
+    "E113": ("Hugues", "Lavergne"), "D21H": ("Alain", "Moreau"), "E211": ("Cécile", "Moreau"),
+    "E212": ("Margaux", "Moreau"),
+})
+
 PLACES = {
     "cs": {
         "p1": "Lučany nad Zlatnou", "p2": "Horní Vřesová", "p3": "Dolní Kamenec", "p4": "Ostrůvek",
@@ -140,18 +196,17 @@ PLACES["en"] = PLACES["cs"]
 ROOT = "G1"
 
 
-def _indi_ids() -> Dict[str, str]:
-    return {key: f"@I{i + 1}@" for i, key in enumerate(_PEOPLE)}
-
-
-def gedcom_text(locale: str = "cs") -> str:
-    """The invented family as GEDCOM 5.5.1 text."""
-    ids = _indi_ids()
+def gedcom_text(locale: str = "cs", extended: bool = False, cycle: bool = False) -> str:
+    """The invented family as GEDCOM 5.5.1 text. `extended` adds the couple's descendants, `cycle` a parentage
+    cycle among them."""
+    people = {**_PEOPLE, **(_EXT_PEOPLE if extended else {})}
+    ids = {key: f"@I{i + 1}@" for i, key in enumerate(people)}
     names, places = NAMES[locale], PLACES[locale]
-    fams = [f for f in _FAMILIES if f[0] or f[1]]
+    families = _FAMILIES + (_EXT_FAMILIES if extended else []) + (_CYCLE_FAMILIES if extended and cycle else [])
+    fams = [f for f in families if f[0] or f[1]]
     fam_ids = {i: f"@F{i + 1}@" for i in range(len(fams))}
-    fams_of: Dict[str, List[str]] = {k: [] for k in _PEOPLE}
-    famc_of: Dict[str, List[str]] = {k: [] for k in _PEOPLE}
+    fams_of: Dict[str, List[str]] = {k: [] for k in people}
+    famc_of: Dict[str, List[str]] = {k: [] for k in people}
     for i, (h, w, kids, _, _) in enumerate(fams):
         for spouse in (h, w):
             if spouse:
@@ -159,13 +214,15 @@ def gedcom_text(locale: str = "cs") -> str:
         for kid in kids:
             famc_of[kid].append(fam_ids[i])
     lines = ["0 HEAD", "1 SOUR INVENTED", "1 GEDC", "2 VERS 5.5.1", "1 CHAR UTF-8"]
-    for key, (sex, birth, death, place, restricted) in _PEOPLE.items():
+    for key, (sex, birth, death, place, restricted) in people.items():
         given, surname = names[key]
         lines += [f"0 {ids[key]} INDI", f"1 NAME {given} /{surname}/", f"1 SEX {sex}"]
         if restricted:
             lines.append("1 RESN privacy")
         if birth:
             lines += ["1 BIRT", f"2 DATE {birth}", f"2 PLAC {places[place]}"]
+            if extended and key in _EXT_RESTRICTED_BIRTH:
+                lines.append("2 RESN confidential")
         if death:
             lines += ["1 DEAT", f"2 DATE {death}", f"2 PLAC {places[place]}"]
         lines += [f"1 FAMS {f}" for f in fams_of[key]] + [f"1 FAMC {f}" for f in famc_of[key]]
@@ -191,8 +248,10 @@ def person_id(con, locale: str, key: str) -> str:
     return row[0]
 
 
-def build_workspace(tmp_path: Path, locale: str = "cs", name: str = "ws"):
-    """Init a workspace, import the invented GEDCOM, sync, and return (root, connection)."""
+def build_workspace(tmp_path: Path, locale: str = "cs", name: str = "ws", extended: bool = False,
+                    cycle: bool = False):
+    """Init a workspace, import the invented GEDCOM, sync, and return (root, connection). `extended` and `cycle`
+    are passed to `gedcom_text`."""
     from engine.core.db import connect_db, default_db_path
     from engine.core.import_gedcom import import_gedcom_to_workspace
     from engine.core.scaffold import init_workspace
@@ -202,7 +261,7 @@ def build_workspace(tmp_path: Path, locale: str = "cs", name: str = "ws"):
                                                                     "en": "The Řezníček family"}[locale],
                    locale=locale)
     ged = tmp_path / f"{name}.ged"
-    ged.write_text(gedcom_text(locale), encoding="utf-8")
+    ged.write_text(gedcom_text(locale, extended, cycle), encoding="utf-8")
     given, surname = NAMES[locale][ROOT]
     import_gedcom_to_workspace(str(ged), str(root), root_person=f"{given} {surname}")
     con = connect_db(default_db_path(str(root)))
