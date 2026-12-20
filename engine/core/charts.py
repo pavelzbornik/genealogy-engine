@@ -17,6 +17,10 @@ plain reason, never raised. `CHART_KINDS` lists each kind's layouts and the opti
   (`descendants` down, default 2), each marriage a labelled band with its children under it.
 * `descendant-fan`: a couple's descendants as rings around them, with a generation key (poster or page).
 * `fan`: one person's ancestors as a 360° fan, the print export of the book's fan (poster or page).
+* `bowtie`: one person's paternal and maternal lines as two wings, `variant="rect"` (bracket connectors, the
+  default) or `"curved"` (the butterfly). `family-bowtie`: the same person's boxed wings with the chosen partner
+  below and their shared descendants. `pedigree`: one person's ancestors as a horizontal tree for print. These
+  live in wing_charts, wing_layout and pedigree_layout.
 """
 from __future__ import annotations
 
@@ -56,6 +60,22 @@ CHART_KINDS: Dict[str, Dict[str, Any]] = {
     },
     "fan": {
         "summary": "One person's ancestors as a 360° fan, father above and mother below",
+        "layouts": ("poster", "page"),
+        "options": ("generations",),
+    },
+    "bowtie": {
+        "summary": "One person's paternal and maternal lines as two wings, rectangular or curved",
+        "layouts": ("poster", "page"),
+        "options": ("generations", "variant"),
+        "variants": ("rect", "curved"),
+    },
+    "family-bowtie": {
+        "summary": "One person's ancestry, plus a partner and their shared descendants",
+        "layouts": ("poster", "page"),
+        "options": ("partner", "generations", "descendants"),
+    },
+    "pedigree": {
+        "summary": "One person's ancestors as a horizontal tree",
         "layouts": ("poster", "page"),
         "options": ("generations",),
     },
@@ -99,6 +119,10 @@ def _validate(kind: str, layout: str, descendants: Optional[int], variant: Optio
         return "--descendants takes 0 to 4 generations below the person on the hourglass."
     if kind == "descendants" and variant is not None and variant not in spec["variants"]:
         return f"The descendants chart has no {variant!r} variant. Its variants: {', '.join(spec['variants'])}."
+    if kind == "bowtie" and variant is not None and variant not in spec["variants"]:
+        return f"The bowtie chart has no {variant!r} variant. Its variants: {', '.join(spec['variants'])}."
+    if kind == "family-bowtie" and descendants is not None and not 1 <= descendants <= 4:
+        return "--descendants takes 1 to 4 generations below the couple."
     return None
 
 
@@ -138,6 +162,11 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
         return report
     if person is None:
         raise ValueError("A chart needs a person.")
+    from .wing_charts import WING_KINDS, render_wing_chart
+
+    if kind in WING_KINDS:
+        return render_wing_chart(con, out_path, kind, person, partner, layout, generations, descendants, variant,
+                                 audience, theme, locale, report)
     if kind == "couple" and descendants is None:
         result = render_couple_chart(con, workspace_root, out_path, partner_a=person, partner_b=partner,
                                      layout=layout, generations=generations, theme=theme, locale=locale,
