@@ -73,6 +73,7 @@ FAULTS: Dict[str, Callable[[Path], None]] = {
     "corrupt_image": lambda f: (f / "media" / "brockmere.jpg").write_bytes(
         (f / "media" / "brockmere.jpg").read_bytes()[:300]),
     "unassigned_docx": lambda f: (f / "notes.docx").write_bytes(b"PK\x03\x04 not a real document"),
+    "unassigned_text": lambda f: (f / "notes.txt").write_text("Remember to ask Aunt Ada.", encoding="utf-8"),
     "two_trees": lambda f: shutil.copy(f / "family.ged", f / "second.ged"),
     "no_tree": lambda f: (f / "family.ged").unlink(),
 }
