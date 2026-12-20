@@ -390,6 +390,32 @@ def _unnamed_visible(row: Dict[str, Any], role: str, today: int) -> Optional[boo
     return int(row.get("primary_kekule") or 0) >= 16
 
 
+def _parent_path(tree: _Tree, start: str, goal: str) -> Optional[List[str]]:
+    """The recorded parentage from `start` up to `goal` ([start, ..., goal]), or None when `goal` is not an ancestor
+    of `start` (or `start` itself). A repeat whose person lies below the place it repeats at closes a cycle."""
+    if start == goal:
+        return [start]
+    came: Dict[str, str] = {start: ""}
+    frontier = [start]
+    for _ in range(_MAX_DEPTH):
+        nxt = []
+        for p in frontier:
+            for q in tree.parents.get(p, {}).values():
+                if q in came:
+                    continue
+                came[q] = p
+                if q == goal:
+                    path = [q]
+                    while came[path[-1]]:
+                        path.append(came[path[-1]])
+                    return path[::-1]
+                nxt.append(q)
+        if not nxt:
+            break
+        frontier = nxt
+    return None
+
+
 def walk_ancestors(tree: _Tree, seeds: Sequence[Tuple[int, str, str]], generations: int, shared: bool, number,
                    person_card, count, privacy: Dict[str, int], t: Dict[str, str], s: Dict[str, str], today: int,
                    drawn: Optional[Dict[str, Card]] = None) -> Tuple[List[Card], Dict[str, int], List[List[str]]]:
@@ -402,13 +428,11 @@ def walk_ancestors(tree: _Tree, seeds: Sequence[Tuple[int, str, str]], generatio
     listed, from the earlier place upward, as person ids. Returns (cards, paths per person, cycles)."""
     ancestors: List[Card] = []
     first_pos: Dict[str, int] = {}
-    at: Dict[int, str] = {}
     paths: Dict[str, int] = defaultdict(int)
     cycles: List[List[str]] = []
     queue: List[Tuple[int, str, str, int]] = []   # (pos, person, side, gen)
     for pos, pid, side in seeds:
         first_pos[pid] = pos
-        at[pos] = pid
         paths[pid] += 1
         queue.append((pos, pid, side, 0))
     full_cards: Dict[str, Card] = dict(drawn or {})
@@ -455,20 +479,15 @@ def walk_ancestors(tree: _Tree, seeds: Sequence[Tuple[int, str, str]], generatio
                 blank = True   # a living person's slot looks unknown; their ancestors stay
             paths[parent] += 1
             if parent in first_pos:
-                q, below = pos, []
-                while q in at:
-                    below.append(at[q])
-                    if at[q] == parent:
-                        cycle = below[::-1] + [parent]
-                        if cycle not in cycles:
-                            cycles.append(cycle)
-                        break
-                    q //= 2
+                cycle = _parent_path(tree, parent, pid)
+                if cycle is not None:
+                    cycle.append(parent)
+                    if cycle not in cycles:
+                        cycles.append(cycle)
             if blank:
                 ancestors.append(Card(kind="blank", side=pside, gen=gen + 1, pos=ppos, role=role, evidence="none"))
                 if parent not in first_pos:
                     first_pos[parent] = ppos
-                    at[ppos] = parent
                     queue.append((ppos, parent, pside, gen + 1))
                 continue
             if parent in first_pos:
@@ -482,7 +501,6 @@ def walk_ancestors(tree: _Tree, seeds: Sequence[Tuple[int, str, str]], generatio
                 ancestors.append(card)
                 continue
             first_pos[parent] = ppos
-            at[ppos] = parent
             card = person_card(prow, "person", pside, gen + 1, ppos)
             card.role = role
             card.uncertain_link = (parent, pid) in tree.uncertain

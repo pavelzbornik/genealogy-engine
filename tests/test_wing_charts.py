@@ -413,3 +413,49 @@ def test_wing_page_pdf_trim_box_is_a4_landscape_with_bleed(fr, tmp_path, kind):
     for (tx0, ty0, tx1, ty1), (mx0, my0, mx1, my1) in zip(boxes["TrimBox"], boxes["MediaBox"]):
         assert (round(tx1 - tx0, 1), round(ty1 - ty0, 1)) == (297, 210)
         assert [round(v, 1) for v in (tx0 - mx0, ty0 - my0, mx1 - tx1, my1 - ty1)] == [3.0] * 4
+
+
+# Review round 1 -------------------------------------------------------------------------------------------------
+
+
+def test_restricted_birth_never_decides_whether_an_unnamed_parent_shows(small, tmp_path):
+    """Gwen's birth is restricted and her mother is flagged as not named in the record. Moving the hidden year
+    across the hundred-year line must not change the shared bowtie."""
+    con = small
+    adam, gwen = _sid(con, "Adam"), _sid(con, "Gwen")
+    old_extra = con.execute("SELECT extra_json FROM persons WHERE id = ?", (gwen,)).fetchone()[0]
+    old_year = con.execute("SELECT birth_year FROM person_computed WHERE person_id = ?", (gwen,)).fetchone()[0]
+    con.execute("UPDATE persons SET extra_json = ? WHERE id = ?",
+                (json.dumps({"unnamed_parents": {"mother": {}}, "restricted_events": ["birth"]}), gwen))
+    try:
+        pages = []
+        for year in (1872, 1990):
+            con.execute("UPDATE person_computed SET birth_year = ? WHERE person_id = ?", (year, gwen))
+            out = tmp_path / f"{year}.html"
+            render_chart(con, tmp_path, str(out), kind="bowtie", person=adam, generations=2, audience="shared")
+            pages.append(out.read_text(encoding="utf-8"))
+        assert pages[0] == pages[1]
+    finally:
+        con.execute("UPDATE persons SET extra_json = ? WHERE id = ?", (old_extra, gwen))
+        con.execute("UPDATE person_computed SET birth_year = ? WHERE person_id = ?", (old_year, gwen))
+
+
+def test_cycle_between_two_branches_is_reported(small):
+    """Hugo is recorded as Jon's father and Jon as Hugo's father: Bea's and Adam's lines meet in a loop."""
+    con = small
+    hugo, jon = _sid(con, "Hugo"), _sid(con, "Jon")
+    con.executemany("INSERT INTO relationships (id, kind, from_person_id, to_person_id, role, status, source_file) "
+                    "VALUES (?, 'parent_child', ?, ?, 'father', 'accepted', 'test')",
+                    [("rel_test_c1", hugo, jon), ("rel_test_c2", jon, hugo)])
+    try:
+        chart = build_ancestry(con, _sid(con, "Cara"), generations=6)
+        assert chart.cycles and all(c[0] == c[-1] and {hugo, jon} <= set(c) for c in chart.cycles)
+    finally:
+        con.execute("DELETE FROM relationships WHERE id IN ('rel_test_c1', 'rel_test_c2')")
+
+
+def test_pedigree_of_a_person_without_recorded_parents_draws_them_alone(small, tmp_path):
+    report = render_chart(small, tmp_path, str(tmp_path / "p.html"), kind="pedigree", person=_sid(small, "Hugo"),
+                          layout="page")
+    assert report["unsupported"] is None and report["generations"] == 0
+    assert "Hugo Test" in (tmp_path / "p.html").read_text(encoding="utf-8")

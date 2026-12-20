@@ -230,7 +230,7 @@ def layout_pedigree(chart: AncestorChart, layout: str = "poster", theme: Optiona
         return None
 
     want = min(want, max(c.gen for c in chart.cards()))   # no deeper than the recorded ancestors reach
-    for d in range(want, 0, -1) if auto else [want]:
+    for d in range(want, -1, -1) if auto else [want]:
         found = attempt(d)
         if found is None:
             continue
