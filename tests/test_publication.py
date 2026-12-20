@@ -1150,3 +1150,30 @@ def test_a_low_resolution_photo_is_flagged_for_the_owner(tmp_path, fake_renderer
     assert report["photos"][0]["low_resolution"] is True
     note = next(d for d in report["decisions"] if d["kind"] == "low_resolution")
     assert note["blocking"] is False and "Small scan" in note["message"]
+
+
+def test_a_short_paragraph_stays_on_the_page_with_its_pictures(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    package = _placed_package(monkeypatch, tmp_path,
+                              [{"file": "media/brockmere.jpg", "section": "After the wedding", "paragraph": 1}])
+    _imported_as_documents(monkeypatch, [("doc_b", "media/brockmere.jpg", "Brockmere view", ["I1"])])
+    build_proof(package, tmp_path / "p")
+    html = (tmp_path / "p" / "work" / "book-interior.html").read_text(encoding="utf-8")
+    keep = html[html.index('<div class="photo-keep">'):]
+    keep = keep[:keep.index('</figure></div></div>') + len('</figure></div></div>')]
+    assert "Their son Ned was born the following year." in keep and "Brockmere view" in keep
+
+
+def test_a_long_paragraph_flows_and_its_pictures_follow(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    package = _placed_package(monkeypatch, tmp_path,
+                              [{"file": "media/brockmere.jpg", "section": "After the wedding", "paragraph": 1}])
+    story = tmp_path / "unpacked" / "stories" / "wedding.md"
+    story.write_text(story.read_text(encoding="utf-8").replace(
+        "Their son Ned was born the following year.",
+        "Their son Ned was born the following year. " + "The mill kept them busy through every season. " * 30),
+        encoding="utf-8")
+    _imported_as_documents(monkeypatch, [("doc_b", "media/brockmere.jpg", "Brockmere view", ["I1"])])
+    build_proof(package, tmp_path / "p")
+    html = (tmp_path / "p" / "work" / "book-interior.html").read_text(encoding="utf-8")
+    assert '<div class="photo-keep">' not in html and "Brockmere view" in html

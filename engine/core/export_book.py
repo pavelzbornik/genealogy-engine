@@ -425,6 +425,9 @@ PHOTO_MAX_ROW_MM = 95.0
 PHOTO_MIN_MM = 50.0
 PHOTO_TARGET_PPI = 300
 PHOTO_LOW_PPI = 200
+# A paragraph this short (about eight lines of print) moves to the next page with the pictures attached to it,
+# rather than being left at the foot of a page. Longer prose keeps flowing.
+PHOTO_KEEP_CHARS = 700
 
 
 def photo_layout(photos: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -865,7 +868,7 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   .side-story h3 {{ font-size: {"16pt" if is_mobile else "21pt"}; line-height: 1.15;
     font-weight: normal; font-style: italic; margin: 2mm 0; bookmark-level: 2; }}
   .story-opening {{ break-inside: avoid; }}
-  .story-opening > .prose-p, .story-wrap > .prose-p {{ margin-left: {gutter}; position: relative; }}
+  .story-opening > .prose-p, .story-wrap > .prose-p, .photo-keep > .prose-p {{ margin-left: {gutter}; position: relative; }}
   .prose-p .story-cue {{ font-size: 11pt; border: 0; padding: 0; }}
   /* Keep the two columns together when the page ends inside a diagram. */
   .story-tree-block {{ break-before: avoid; break-inside: avoid; margin: 5mm 0; }}
@@ -887,6 +890,7 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   .story-photo {{ margin: 0; break-inside: avoid; }}
   .story-photo img {{ display: block; max-width: 100%; height: auto; }}
   .story-photo figcaption {{ margin-top: 2mm; }}
+  .photo-keep {{ break-inside: avoid; }}
   .story-wrap > .ped-plate {{ break-before: auto; margin: 6mm 0; }}
   .archive-sec[id^="reg-"] + .archive-sec[id^="reg-"] {{ break-before: auto; margin-top: 9mm; }}
   .archive-sec[id^="reg-"] .kicker {{ break-after: avoid; }}
@@ -1219,12 +1223,19 @@ def build_book_html(
             section: Optional[str] = None
             in_section = 0
 
-            def emit(at_section: Optional[str], at_paragraph: Optional[int]) -> None:
+            def emit(at_section: Optional[str], at_paragraph: Optional[int], prose: str = "") -> None:
                 row = [p for p in placed_here if p.get("section") == at_section and p.get("paragraph") == at_paragraph
                        and id(p) not in used_photos]
-                if row:
-                    used_photos.update(id(p) for p in row)
-                    story_html_parts.append(_render_story_photos(row, thumb_dir, profile))
+                if not row:
+                    return
+                used_photos.update(id(p) for p in row)
+                html_row = _render_story_photos(row, thumb_dir, profile)
+                last = story_html_parts[-1] if story_html_parts else ""
+                if prose and len(prose) <= PHOTO_KEEP_CHARS and last.startswith('<p class="prose-p"'):
+                    # Keep a short introducing paragraph on the same page as its pictures and captions.
+                    story_html_parts[-1] = f'<div class="photo-keep">{last}{html_row}</div>'
+                else:
+                    story_html_parts.append(html_row)
             if sb.side_key:
                 if side_start is None:
                     side_start = len(story_html_parts)
@@ -1280,7 +1291,7 @@ def build_book_html(
                         paragraph = f'<div class="story-opening">{heading}{paragraph}</div>'
                     story_html_parts.append(paragraph)
                     in_section += 1
-                    emit(section, in_section)
+                    emit(section, in_section, raw_txt)
                     if idx_b in trees:
                         story_html_parts.append(trees[idx_b])
                     for rid in cited_records(raw_txt):
