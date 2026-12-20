@@ -37,15 +37,11 @@ def _no_private_detail(view) -> None:
 
 # --- plain GEDCOM -------------------------------------------------------------------------------------------------
 
-@pytest.fixture
-def no_reader(monkeypatch):
-    monkeypatch.setattr(publication, "_package_reader", lambda: None)
-
-
-def test_without_the_import_reader_a_plain_gedcom_is_only_unchecked(tmp_path, no_reader):
+def test_a_plain_gedcom_is_accounted_by_the_import_reader(tmp_path):
     ged = pf.build(tmp_path, "gedcom")
     summary = inspect_input(ged)
-    assert summary["verdict"] == "unchecked", summary["refusals"]
+    assert summary["verdict"] == "accepted", summary["refusals"]
+    assert summary["fidelity"]["schema"] == 1 and summary["fidelity"]["profile"] == "publication"
     assert summary["input"]["kind"] == "gedcom"
     assert summary["input"]["sha256"] == hashlib.sha256(ged.read_bytes()).hexdigest()
     assert summary["counts"]["people"] == 8
@@ -54,21 +50,21 @@ def test_without_the_import_reader_a_plain_gedcom_is_only_unchecked(tmp_path, no
     assert summary["omissions"] == ["1 photo link not fetched. 1 linked file not included."]
 
 
-def test_focus_candidates_name_the_couples(no_reader, tmp_path):
+def test_focus_candidates_name_the_couples(tmp_path):
     summary = inspect_input(pf.build(tmp_path, "gedcom"))
     first = summary["focus_candidates"][0]
     assert first == {"family": "@F1@", "label": "Tom Ashwell & Ada Corran", "year": 1947}
     assert summary["focus"] == {"family": "@F1@"}
 
 
-def test_the_redacted_view_holds_counts_and_codes_only(no_reader, tmp_path):
+def test_the_redacted_view_holds_counts_and_codes_only(tmp_path):
     summary = inspect_input(pf.build(tmp_path, "gedcom"))
     redacted = summary["redacted"]
     assert redacted["counts"]["people"] == 8
     _no_private_detail(redacted)
 
 
-def test_inspecting_reads_nothing_from_the_network(no_reader, tmp_path, monkeypatch):
+def test_inspecting_reads_nothing_from_the_network(tmp_path, monkeypatch):
     import socket
 
     def refuse(*args, **kwargs):
@@ -84,7 +80,7 @@ def test_inspecting_reads_nothing_from_the_network(no_reader, tmp_path, monkeypa
     (b"Dear cousin, here is the family.", "notes.txt", "not_a_tree"),
     (b"0 HEAD\n1 GEDC\n2 VERS 5.5.1\n1 CHAR UTF-8\n0 TRLR\n", "empty.ged", "structure_invalid"),
 ])
-def test_unreadable_inputs_get_a_named_reason(no_reader, tmp_path, content, name, reason):
+def test_unreadable_inputs_get_a_named_reason(tmp_path, content, name, reason):
     path = tmp_path / name
     path.write_bytes(content)
     summary = inspect_input(path)
@@ -100,19 +96,10 @@ def test_inputs_over_50_mb_are_refused_before_reading(tmp_path, monkeypatch):
     assert "50 MB" in summary["refusals"][0]["message"]
 
 
-def test_a_utf8_byte_order_mark_is_accepted(no_reader, tmp_path):
+def test_a_utf8_byte_order_mark_is_accepted(tmp_path):
     ged = pf.build(tmp_path, "gedcom")
     ged.write_bytes(b"\xef\xbb\xbf" + ged.read_bytes())
-    assert inspect_input(ged)["verdict"] == "unchecked"
-
-
-# --- packages -----------------------------------------------------------------------------------------------------
-
-@pytest.mark.parametrize("kind", ["publication_zip", "tree_zip", "folder"])
-def test_packages_wait_for_the_package_reader(tmp_path, no_reader, kind):
-    summary = inspect_input(pf.build(tmp_path, kind))
-    assert summary["verdict"] == "refused"
-    assert summary["refusals"][0]["reason"] == "package_reader_unavailable"
+    assert inspect_input(ged)["verdict"] == "accepted"
 
 
 class _FakeReader:
@@ -146,6 +133,14 @@ class _FakeReader:
 
     def check_image(self, path, profile="publication"):
         return {"status": "ok", "format": "jpeg", "width": 480, "height": 320, "decoded": True}
+
+    def resolve_path(self, package, value, base="root"):
+        """Like the import layer's: backslashes are normalised, and a path leaving the package is unsafe."""
+        path = value.replace("\\", "/")
+        if path.startswith("/") or ".." in path.split("/"):
+            return {"outcome": "unsafe_path", "path": None, "normalised": False}
+        present = (self.folder / path).is_file()
+        return {"outcome": "present" if present else "missing_file", "path": path, "normalised": path != value}
 
 
 def _with_reader(monkeypatch, tmp_path, kind="publication_zip", fault=None, **kwargs):
@@ -450,13 +445,6 @@ def test_a_reader_refusal_of_a_plain_gedcom_keeps_its_code(tmp_path, monkeypatch
 def test_a_good_image_status_is_not_a_refusal(tmp_path, monkeypatch):
     package = _with_reader(monkeypatch, tmp_path)
     assert inspect_input(package)["verdict"] == "accepted"
-
-
-def test_an_unchecked_proof_cannot_be_approved(tmp_path, fake_renderer, no_reader, monkeypatch):
-    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
-    report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
-    assert report["verdict"] == "unchecked"
-    assert {"kind": "input_unchecked", "blocking": True} in report["redacted"]["decisions"]
 
 
 def test_workspace_children_belong_only_to_their_own_parents_union(tmp_path):
@@ -839,3 +827,25 @@ def test_a_chart_that_does_not_fit_becomes_a_note(tmp_path, fake_renderer, monke
     assert _poster(report)["reason"] == "chart_refused"
     note = next(d for d in report["decisions"] if d["kind"] == "chart_refused")
     assert "legible" in note["message"]
+
+
+
+def test_manifest_paths_are_resolved_by_the_import_layer(tmp_path, monkeypatch):
+    package = _with_reader(monkeypatch, tmp_path)
+    folder = tmp_path / "unpacked"
+    manifest = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
+    manifest["chapters"][0]["file"] = "stories\\wedding.md"
+    (folder / "publication.json").write_text(json.dumps(manifest), encoding="utf-8")
+    summary = inspect_input(package)
+    assert summary["verdict"] == "accepted", summary["refusals"]
+    assert summary["manifest"]["chapters"][0]["file"] == "stories/wedding.md"
+
+
+def test_a_manifest_path_leaving_the_package_is_refused(tmp_path, monkeypatch):
+    package = _with_reader(monkeypatch, tmp_path)
+    folder = tmp_path / "unpacked"
+    manifest = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
+    manifest["media"][0]["file"] = "../outside.jpg"
+    (folder / "publication.json").write_text(json.dumps(manifest), encoding="utf-8")
+    summary = inspect_input(package)
+    assert (summary["refusals"][0]["field"], summary["refusals"][0]["reason"]) == ("media[0].file", "unsafe_path")

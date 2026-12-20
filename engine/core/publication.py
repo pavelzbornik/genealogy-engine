@@ -3,9 +3,8 @@
 inspect_input(path)                  what an input holds, with named refusals, before anything is imported
 build_proof(path, out_dir, settings) a private proof in a fresh temporary workspace (added in the next step)
 
-ZIP and folder packages are read by the import layer's package reader (engine.core.gedcom_package: open_package,
-account and check_image). Until that module exists, packages are refused with `package_reader_unavailable`. A plain
-GEDCOM is read with the existing parser. Nothing here touches the network.
+Every file input goes through the import layer's package reader (engine.core.gedcom_package: open_package,
+account, check_image and resolve_path). Nothing here touches the network.
 """
 from __future__ import annotations
 
@@ -26,12 +25,6 @@ MAX_INPUT_BYTES = 50 * 1024 * 1024
 MAX_FOCUS_CANDIDATES = 10
 PROTECTED_LABEL = "Protected person"
 
-_VERSION = re.compile(r"^1 GEDC\s*$.*?^2 VERS\s+(\S+)", re.M | re.S)
-_FILE = re.compile(r"^\s*\d+\s+FILE\s+(.+?)\s*$", re.M)
-_HEAD = re.compile(r"^\s*0\s+HEAD\b")
-
-NOT_A_TREE = "We need your family tree. Choose the .ged file exported by your genealogy program."
-VERSION_UNSUPPORTED = "GEDCOM 7 and GEDZIP are not supported yet. Export GEDCOM 5.5.1 from your genealogy program."
 
 
 def _refusal(field: str, reason: str, message: str) -> Dict[str, str]:
@@ -39,13 +32,10 @@ def _refusal(field: str, reason: str, message: str) -> Dict[str, str]:
 
 
 def _package_reader():
-    """The import layer's reader: open_package and check_image (gedcom_package), account (gedcom_fidelity)."""
-    try:
-        from . import gedcom_fidelity, gedcom_package  # type: ignore
-    except ImportError:
-        return None
+    """The import layer's reader. A seam for tests; the engine always has it."""
+    from . import gedcom_package
     return SimpleNamespace(open_package=gedcom_package.open_package, check_image=gedcom_package.check_image,
-                           account=gedcom_fidelity.account)
+                           account=gedcom_package.account, resolve_path=gedcom_package.resolve_path)
 
 
 def _attr(package: Any, name: str) -> Any:
@@ -139,11 +129,10 @@ def _default_focus(candidate: Dict[str, Any]) -> Dict[str, Any]:
 
 def _summary(kind: str, sha: str, refusals: List[Dict[str, str]], counts: Dict[str, Any],
              candidates: List[Dict[str, Any]], focus: Optional[Dict[str, str]],
-             manifest: Optional[Dict[str, Any]] = None, fidelity: Optional[Dict[str, Any]] = None,
-             checked: bool = True) -> Dict[str, Any]:
+             manifest: Optional[Dict[str, Any]] = None, fidelity: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     links = counts.get("media_links", {})
     summary = {
-        "verdict": "refused" if refusals else ("accepted" if checked else "unchecked"),
+        "verdict": "refused" if refusals else "accepted",
         "input": {"kind": kind, "sha256": sha},
         "refusals": refusals,
         "counts": counts,
@@ -166,22 +155,31 @@ def _refused(kind: str, sha: str, refusal: Dict[str, str]) -> Dict[str, Any]:
     return _summary(kind, sha, [refusal], {}, [], None)
 
 
-def _inspect_gedcom(path: Path, sha: str) -> Dict[str, Any]:
-    raw = path.read_bytes()
-    text = raw.decode("utf-8-sig", errors="replace")
-    version = _VERSION.search(text)
-    if version and version.group(1).startswith("7"):
-        return _refused("gedcom", sha, _refusal("input", "version_unsupported", VERSION_UNSUPPORTED))
-    parsed = parse_gedcom(str(path))
-    if not parsed["individuals"]:
-        return _refused("gedcom", sha, _refusal("input", "structure_invalid",
-                                                "The family tree has no people in it. Export it again."))
-    links = ["remote_not_fetched" if re.match(r"(?i)^[a-z][a-z0-9+.-]*://", f) else "missing_file"
-             for f in _FILE.findall(text)]
-    counts = {"people": len(parsed["individuals"]), "families": len(parsed["families"]), "chapters": 0,
-              "media_links": _link_counts(links)}
-    candidates = _focus_candidates(parsed)
-    return _summary("gedcom", sha, [], counts, candidates, None, checked=False)
+def _resolve_manifest_paths(reader: Any, package: Any, manifest: Dict[str, Any]):
+    """Resolve every path publication.json names through the import layer, so path rules have one owner.
+    Returns a copy with normalised paths, and refusals for unsafe or ambiguous ones."""
+    out = json.loads(json.dumps(manifest))
+    refusals: List[Dict[str, str]] = []
+
+    def fix(field: str, value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        res = reader.resolve_path(package, value, base="root")
+        if res.get("outcome") in ("unsafe_path", "ambiguous_path"):
+            refusals.append(_refusal(field, res["outcome"], f"{value} cannot be used as a path in the package."))
+            return value
+        return res.get("path") or value
+
+    for i, chapter in enumerate(out.get("chapters") if isinstance(out.get("chapters"), list) else []):
+        if isinstance(chapter, dict):
+            chapter["file"] = fix(f"chapters[{i}].file", chapter.get("file"))
+            if isinstance(chapter.get("illustrations"), list):
+                chapter["illustrations"] = [fix(f"chapters[{i}].illustrations[{j}]", v)
+                                            for j, v in enumerate(chapter["illustrations"])]
+    for i, entry in enumerate(out.get("media") if isinstance(out.get("media"), list) else []):
+        if isinstance(entry, dict):
+            entry["file"] = fix(f"media[{i}].file", entry.get("file"))
+    return out, refusals
 
 
 def _inspect_with_reader(reader: Any, path: Path, sha: str, profile: str) -> Dict[str, Any]:
@@ -205,6 +203,9 @@ def _inspect_with_reader(reader: Any, path: Path, sha: str, profile: str) -> Dic
                 manifest = json.loads((root / "publication.json").read_text(encoding="utf-8"))
             except (ValueError, UnicodeDecodeError):
                 refusals.append(_refusal("publication.json", "manifest_invalid", "publication.json is not valid JSON."))
+        if isinstance(manifest, dict) and hasattr(reader, "resolve_path"):
+            manifest, path_refusals = _resolve_manifest_paths(reader, package, manifest)
+            refusals.extend(path_refusals)
         # The published order: assignment (check 4), then the manifest (check 5), then images (check 6).
         if not refusals:
             refusals.extend(check_assignment(inventory, manifest if isinstance(manifest, dict) else None))
@@ -270,9 +271,7 @@ def _inspect_workspace(path: Path) -> Dict[str, Any]:
 def inspect_input(path: Any, *, profile: str = "publication") -> Dict[str, Any]:
     """Describe a GEDCOM, ZIP, package folder or engine workspace without importing it or writing anything.
 
-    With the import layer's reader installed, every file input goes through open_package and account under
-    `profile`. Without it, a plain GEDCOM is read by the existing parser and reported as "unchecked", which a proof
-    may use privately but never approve; ZIP and folder packages are refused.
+    Every file input goes through open_package and account under `profile`, a plain GEDCOM included.
     """
     p = Path(path)
     if not p.exists():
@@ -283,26 +282,7 @@ def inspect_input(path: Any, *, profile: str = "publication") -> Dict[str, Any]:
         return _refused("unknown", "", _refusal("input", "input_too_large",
                                                 "The file is larger than 50 MB. Export the tree without media, "
                                                 "or choose fewer pictures."))
-    sha = _sha256(p) if p.is_file() else ""
-    reader = _package_reader()
-    if reader is not None:
-        return _inspect_with_reader(reader, p, sha, profile)
-    if p.is_dir():
-        return _refused("tree_folder", sha, _package_unavailable())
-    if p.suffix.lower() == ".gdz":
-        return _refused("unknown", sha, _refusal("input", "version_unsupported", VERSION_UNSUPPORTED))
-    with open(p, "rb") as f:
-        head = f.read(64)
-    if head.startswith(b"PK\x03\x04"):
-        return _refused("tree_zip", sha, _package_unavailable())
-    if _HEAD.match(head.decode("utf-8-sig", errors="replace")):
-        return _inspect_gedcom(p, sha)
-    return _refused("unknown", sha, _refusal("input", "not_a_tree", NOT_A_TREE))
-
-
-def _package_unavailable() -> Dict[str, str]:
-    return _refusal("input", "package_reader_unavailable",
-                    "This engine version cannot read ZIP or folder packages yet. Choose the .ged file instead.")
+    return _inspect_with_reader(_package_reader(), p, _sha256(p) if p.is_file() else "", profile)
 
 
 # --- build_proof --------------------------------------------------------------------------------------------------
@@ -600,10 +580,6 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
                                else {"shared_clear": False, "reason": "restrictions_not_preserved"})
 
     report["privacy"] = dict(privacy, items=items)
-    if summary["verdict"] == "unchecked":
-        report["decisions"].append({"id": "input", "kind": "input_unchecked", "blocking": True,
-                                    "message": "This engine version cannot fully check the input file. The private "
-                                               "proof is for your eyes only and cannot be approved."})
     if privacy["restricted"] is None and has_resn:
         report["decisions"].append({"id": "restrictions", "kind": "restrictions_not_enforced", "blocking": True,
                                     "message": "The tree marks some people as private, and this engine version cannot "

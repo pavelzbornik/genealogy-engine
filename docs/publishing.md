@@ -14,7 +14,7 @@ The input can be:
 - a publication ZIP, which adds your own chapters and pictures through a `publication.json` file (see below);
 - an engine workspace folder.
 
-ZIP inputs need the engine's package reader. An engine version without it says so and asks for the `.ged` file instead. Without the package reader, a plain GEDCOM is read but marked "unchecked": you can look at the proof, but it cannot be approved for sharing.
+Every input goes through the same checks, whether it is a plain GEDCOM or a ZIP. Pictures in a ZIP are fully decoded before they are accepted, which needs the Pillow image library. Without it, a ZIP with pictures is refused, and the tree alone still works.
 
 ## What you get
 
