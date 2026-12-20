@@ -35,6 +35,7 @@ from .descendant_layout import PlateChart
 from .publication_privacy import is_restricted, is_withheld
 from .radial import EPS, LabelRow, Wedge, fit_label
 
+MAX_GENERATIONS = 12
 FAN_LINEAGES = ("accent", "gold", "branch-3", "branch-4", "branch-5", "branch-6", "branch-7", "branch-8")
 # Share of the colour over the paper: the inner rings, then the lineage rings outward.
 INNER_TINT = 0.3
@@ -129,6 +130,8 @@ def build_ancestor_fan(con: Any, person: str, generations: int = 5, locale: Opti
         raise ValueError(f"audience must be one of {', '.join(AUDIENCES)}")
     if generations < 1:
         raise ValueError("generations must be at least 1")
+    # No format prints a twelfth ring at the minimum type size (2,048 wedges), so deeper positions are not built.
+    generations = min(generations, MAX_GENERATIONS)
     shared = audience == "shared"
     cfg = _load_project_config(con)
     loc = (locale or str(cfg.get("locale") or "cs")).lower().split("-")[0]

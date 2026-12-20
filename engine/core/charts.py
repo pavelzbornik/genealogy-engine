@@ -242,6 +242,10 @@ def _render_radial(con: sqlite3.Connection, out_path: str, report: Dict[str, Any
     wedges = [w for p in sheet.pages for w in p.wedges]
     shown = [w.card for w in wedges if w.card is not None and w.kind in ("centre", "person")
              and getattr(w.card, "person_id", None)]
+    # The descendant fan's centre names both partners of the couple.
+    partner_card = getattr(model, "root_partner", None)
+    if partner_card is not None and partner_card.person_id:
+        shown.append(partner_card)
     published = [c.name for c in shown]
     check = clearance_check(model.withheld_people, published, model.locale) if audience == "shared" else None
     paths = write_chart(sheet, out_path, theme=theme, check=check)

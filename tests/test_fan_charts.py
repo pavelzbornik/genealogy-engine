@@ -415,3 +415,26 @@ def test_radial_pdf_trim_box_is_a4_landscape_with_bleed(fr, tmp_path, kind):
     (tx0, ty0, tx1, ty1), (mx0, my0, mx1, my1) = boxes["TrimBox"][0], boxes["MediaBox"][0]
     assert (round(tx1 - tx0, 1), round(ty1 - ty0, 1)) == (297, 210)
     assert [round(v, 1) for v in (tx0 - mx0, ty0 - my0, mx1 - tx1, my1 - ty1)] == [3.0] * 4
+
+
+# Review round 1 -------------------------------------------------------------------------------------------------
+
+
+def test_descendant_fan_report_counts_both_partners_in_the_centre(small, tmp_path):
+    report = render_chart(small, tmp_path, str(tmp_path / "f.html"), kind="descendant-fan",
+                          person=_sid(small, "Adam"), partner=_sid(small, "Bea"), layout="page")
+    assert report["people_shown"] == 5   # Adam, Bea, Cara, Dan and Quinn
+
+
+def test_number_only_repeat_keeps_its_reference_in_the_key():
+    from engine.core.descendant_fan import _key_entry
+    from engine.core.descendants import DCard
+    from engine.core.radial import Wedge
+
+    card = DCard(kind="repeat", gen=2, number="1.2.1", name="Maximilienne-Albertine Many", repeat_of="1.1.3")
+    assert _key_entry(Wedge(0, 0, 1, 2, 0, 10, "repeat", card=card)) == "1.2.1\u00a0= 1.1.3"
+
+
+def test_ancestor_fan_caps_the_positions_it_builds(small):
+    fan = build_ancestor_fan(small, _sid(small, "Lena"), generations=20)
+    assert fan.generations <= 12 and len(fan.slots) < 2 ** 13

@@ -347,8 +347,7 @@ class _Fan:
                     text = join_names(listed, loc) if named else ""
                     wrapped = plate.wrap(text, "sans", people_pt, width - indent, max_lines=2) if text else None
                     lines = wrapped or [count_phrase(len(people), g, loc)]
-                refs = [f"{w.card.number}\u00a0{first_name(w.card) if w.kind != 'withheld' else w.card.name}"
-                        for w in numbered.get(g, [])]
+                refs = [_key_entry(w) for w in numbered.get(g, [])]
                 ref_lines = _pack(refs, lambda t: plate.measure(t, "sans", people_pt), width - indent)
                 entries.append((g, lines + ref_lines))
             lh_title, lh_people = line_height_mm(title_pt), line_height_mm(people_pt)
@@ -374,6 +373,14 @@ class _Fan:
             rule_y = yy + gap * 0.6
             plate.lines.append(Line([(x, rule_y), (x + width, rule_y)], "line", f.rule_pt * 0.8))
             y = rule_y + gap * 1.4
+
+
+def _key_entry(w: Wedge) -> str:
+    """How the key resolves a wedge that shows only its number: the name, or the reference of a repeat."""
+    card = w.card
+    if w.kind == "repeat" and card.repeat_of:
+        return f"{card.number}\u00a0= {card.repeat_of}"
+    return f"{card.number}\u00a0{first_name(card) if w.kind != 'withheld' else card.name}"
 
 
 def _pack(items: Sequence[str], measure, width: float, sep: str = " \u00b7 ") -> List[str]:
