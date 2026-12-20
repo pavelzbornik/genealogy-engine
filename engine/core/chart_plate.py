@@ -287,6 +287,17 @@ class Plate:
         for x, y in targets:
             self.lines.append(Line([(x0, y0), (mid_x, y0), (mid_x, y), (x, y)], color, self.fmt.line_pt))
 
+    def curve(self, start: Tuple[float, float], end: Tuple[float, float], bend_x: float, color: str,
+              steps: int = 24) -> None:
+        """A cubic curve from `start` to `end` that leaves and arrives horizontally, turning around `bend_x`."""
+        (x0, y0), (x1, y1) = start, end
+        pts = []
+        for i in range(steps + 1):
+            u = i / steps
+            a, b, c, d = (1 - u) ** 3, 3 * u * (1 - u) ** 2, 3 * u * u * (1 - u), u ** 3
+            pts.append((a * x0 + b * bend_x + c * bend_x + d * x1, a * y0 + b * y0 + c * y1 + d * y1))
+        self.lines.append(Line(pts, color, self.fmt.line_pt))
+
     def page(self) -> Page:
         f = self.fmt
         return Page(f.width, f.height, self.safe, self.texts, self.shapes, [], self.lines, self.rules, list(self.dots))
