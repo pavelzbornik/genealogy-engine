@@ -112,3 +112,35 @@ def test_a_ticket_validates_only_for_its_own_source(isolated_brake):
     with pytest.raises(access.TicketError):
         access.require_granted(g.ticket, "ad38", now=1_000_001.0)
     assert access.require_granted(g.ticket, "ad04", now=1_000_001.0).ticket == g.ticket
+
+
+def test_a_source_without_spacing_keeps_one_record_for_all_its_hosts(isolated_brake):
+    """AD01 and Geneanet have no LIMITS entry: a stop recorded on www. or gw. must hold for the whole source."""
+    from engine.adapters.common import brake
+
+    assert brake._site_group("www.archives.ain.fr")[0] == "archives.ain.fr"
+    assert brake._site_group("gw.geneanet.org")[0] == "geneanet.org"
+    with pytest.raises(brake.Stopped):
+        brake.stop_site("www.archives.ain.fr", "simulated block")
+    with pytest.raises(brake.Stopped):
+        brake.wait_turn("archives.ain.fr")
+    with pytest.raises(brake.Stopped):
+        brake.wait_turn("https://other.archives.ain.fr/x".split("//")[1].split("/")[0])
+    assert (isolated_brake / "archives.ain.fr.json").is_file()
+
+
+def test_an_old_per_host_stop_still_holds_its_source(isolated_brake):
+    from engine.adapters.common import brake
+
+    (isolated_brake / "www.archives.ain.fr.json").write_text(
+        json.dumps({"stop": brake.time.time() + 600, "duvod": "recorded before the fix"}), encoding="utf-8")
+    with pytest.raises(brake.Stopped):
+        brake.wait_turn("archives.ain.fr")
+    brake._unblock("www.archives.ain.fr")
+    brake.wait_turn("archives.ain.fr")
+
+
+def test_unknown_hosts_keep_their_own_record():
+    from engine.adapters.common import brake
+
+    assert brake._site_group("www.example.org")[0] == "www.example.org"
