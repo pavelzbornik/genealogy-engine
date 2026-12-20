@@ -52,19 +52,24 @@ def clearance_problems(markup: str, withheld: Iterable[Mapping[str, Any]], publi
     """Clues to withheld people in generated shared output; an empty list means clearance passed.
 
     `withheld` are mappings with `id` and `full_name`. A name that a published person shares is no clue.
+    Names are compared ignoring case and spacing.
     `labels` are proof-only wordings; each is looked for in the text and in the markup.
     This covers what a renderer generates. It cannot establish that free text, a scan or an image is safe.
     """
-    text = _plain(markup)
-    published_words = {w for n in published_names for w in str(n).split()}
+    def norm(value: Any) -> str:
+        return " ".join(str(value or "").split()).casefold()
+
+    text = norm(_plain(markup))
+    published = {norm(n) for n in published_names}
+    published_words = {w for n in published for w in n.split()}
     problems: List[str] = []
     for person in withheld:
         pid = str(person.get("id") or "")
-        name = str(person.get("full_name") or "").strip()
+        name = norm(person.get("full_name"))
         if pid and re.search(r'(?:id="|#)p-%s"' % re.escape(pid), markup):
             problems.append(f"{pid}: anchor present in the shared file")
         # A one-word name (a surname-only record, say) counts unless a published name contains that word.
-        if name and name not in published_names and (" " in name or name not in published_words) \
+        if name and name not in published and (" " in name or name not in published_words) \
                 and re.search(r"(?<!\w)%s(?!\w)" % re.escape(name), text):
             problems.append(f"{pid}: name appears in the shared file")
     for label in labels:

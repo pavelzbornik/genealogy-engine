@@ -549,3 +549,36 @@ def test_s4_shared_surname_coverage_leaves_out_restricted_and_left_out_people():
     # Living people stay in the statistic as before: it estimates survivors, not printed people.
     assert {p["id"] for p in coverage_cohort(people, shared=True)} == {"I1", "I9"}
     assert len(coverage_cohort(people, shared=False)) == 4
+
+
+def test_i2_clearance_ignores_case_and_spacing():
+    from engine.core.publication_privacy import clearance_problems
+
+    withheld = [{"id": "I7", "full_name": "Ilse  Varnow"}]
+    assert clearance_problems("<h1>ILSE\nVARNOW and her kin</h1>", withheld, set(), [])
+    assert clearance_problems("<h1>Ilse Varnow</h1>", withheld, {"ilse varnow"}, []) == []
+
+
+def test_i4_shared_horizon_stops_at_the_last_published_generation(tmp_path):
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="brask", name="Brask Family", locale="en", root_name="Tomas Brask",
+                   build_db=False)
+    ged = tmp_path / "deep.ged"
+    ged.write_text(_deep_line_gedcom(), encoding="utf-8")
+    import_gedcom_to_workspace(str(ged), str(ws), root_person="Tomas Brask")
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        from engine.core.book_model import build_book_model
+        proof = build_book_model(con, str(ws), scope="family", rendition="proof")
+        shared = build_book_model(con, str(ws), scope="family", rendition="shared")
+    finally:
+        con.close()
+    assert max(r.gen for r in proof.horizon_rows) == 10
+    assert max(r.gen for r in shared.horizon_rows) == 5  # B4 and H3 are the deepest published ancestors
+    assert all(r.known for r in shared.horizon_rows)
+
+
+def test_m1_privacy_block_counts_restricted_event_markers(tmp_path):
+    ws, _ = _import(tmp_path)
+    res, _, _ = _book_text(ws, tmp_path, scope="family", rendition="proof")
+    assert res["privacy"]["restricted_events"] == 1

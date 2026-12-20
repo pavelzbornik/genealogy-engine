@@ -1439,6 +1439,7 @@ def export_book(
             "rendition": model.rendition,
             "restricted": model.restricted_count,
             "left_out_ancestors": model.left_out_ancestors,
+            "restricted_events": model.restricted_event_count,
             "clearance": "passed" if model.rendition == "shared" else "not_checked",
             "needs_owner_review": ["stories", "images"],
         },

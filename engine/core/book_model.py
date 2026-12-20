@@ -591,6 +591,7 @@ class BookModel:
     restricted_count: int = 0
     rendition: str = "proof"
     left_out_ancestors: int = 0
+    restricted_event_count: int = 0  # event kinds the source restricted, summed over people in scope
     # For the shared rendition's clearance check: who must leave no trace, and names published people carry.
     withheld_people: List[Dict[str, str]] = field(default_factory=list)
     published_names: Set[str] = field(default_factory=set)
@@ -923,7 +924,7 @@ def build_book_model(
         d["restricted"] = is_restricted(d)
         d["withheld"] = is_withheld(d)
         # A restricted event is unknown here, so nothing derived from it (an estimate, an era) can stand in for it.
-        kinds = restricted_events(d)
+        kinds = d["restricted_kinds"] = restricted_events(d)
         if kinds & {"birth", "baptism"}:
             d.update(birth_year=None, birth_date=None, birth_place=None, birth_place_id=None, birth_country=None,
                      birth_admin=None, est_birth_min=None, est_birth_max=None)
@@ -977,6 +978,8 @@ def build_book_model(
         by_k = {k: p for k, p in by_k.items() if not p["withheld"]}
         for g in list(by_gen):
             by_gen[g] = [p for p in by_gen[g] if not p["withheld"]]
+            if not by_gen[g]:
+                del by_gen[g]  # an empty generation would still show how deep the hidden ancestry goes
 
     # 2. Load occupations, addresses, marriages, relationships
     occ_by_p: Dict[str, List[str]] = defaultdict(list)
@@ -2294,7 +2297,8 @@ def build_book_model(
                      for slug in json.loads(b["extra_json"]).get("member_slugs", [])}
             cohort = [p for p in survivors if p["id"] not in omitted and p["slug"] not in slugs]
             married = {wife: name for wife, (pid, slug, name) in husbands.items()
-                       if pid not in omitted and slug not in slugs}
+                       if pid not in omitted and slug not in slugs
+                       and not (shared and pid in persons and (persons[pid]["restricted"] or persons[pid].get("left_out")))}
             profile.coverage = coverage(profile, cohort, residents, surname_forms(line) if line else (), married)
         else:
             profile.coverage = coverage(profile, connected, set())
@@ -2361,5 +2365,7 @@ def build_book_model(
         left_out_ancestors=left_out_ancestors,
         withheld_people=[{"id": p["id"], "full_name": str(p["full_name"] or "")}
                          for p in persons.values() if p["withheld"]],
-        published_names={str(p["full_name"]) for p in persons.values() if p["full_name"] and not p["withheld"]},
+        published_names={str(p["full_name"]) for pid, p in persons.items()
+                         if p["full_name"] and not p["withheld"] and pid in scoped_person_ids},
+        restricted_event_count=sum(len(persons[pid]["restricted_kinds"]) for pid in scoped_person_ids if pid in persons),
     )
