@@ -544,7 +544,8 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
     # Children of this union, and the partners' other unions.
     union_kids = tree.children.get(partner_a, set()) & tree.children.get(partner_b, set())
     kid_rows = sorted((tree.row(k) for k in union_kids),
-                      key=lambda r: (r["birth_year"] or 9999, str(r["full_name"] or "")))
+                      key=lambda r: ((None if _hidden_events(r)[0] else r["birth_year"]) or 9999,
+                                     str(r["full_name"] or "")))   # a restricted birth sorts as unknown
     children, kids_withheld = [], {"living": 0, "restricted": 0}
     for r in kid_rows:
         if is_withheld(r):

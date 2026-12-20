@@ -762,3 +762,22 @@ def test_restricted_birth_cannot_reveal_an_unnamed_parent(cs):
             assert not [c for c in chart.ancestors if c.kind == "unnamed"], audience
     finally:
         con.execute("UPDATE persons SET extra_json = ? WHERE id = ?", (old, target))
+
+
+def test_child_order_ignores_a_restricted_birth_year(cs):
+    _, con = cs
+    rene = pid(con, "C1")   # born 1922; his sister Božena 1925
+    old = con.execute("SELECT extra_json FROM persons WHERE id = ?", (rene,)).fetchone()[0]
+    try:
+        con.execute("UPDATE persons SET extra_json = ? WHERE id = ?",
+                    (json.dumps({"restricted_events": ["birth"]}), rene))
+        orders = []
+        for hidden_year in (1910, 1930):
+            con.execute("UPDATE person_computed SET birth_year = ? WHERE person_id = ?", (hidden_year, rene))
+            for audience in ("private", "shared"):
+                chart = build_couple_chart(con, pid(con, "A"), generations=1, audience=audience)
+                orders.append([c.name for c in chart.children])
+        assert all(order == orders[0] for order in orders), orders
+    finally:
+        con.execute("UPDATE persons SET extra_json = ? WHERE id = ?", (old, rene))
+        con.execute("UPDATE person_computed SET birth_year = 1922 WHERE person_id = ?", (rene,))
