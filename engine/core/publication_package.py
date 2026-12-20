@@ -136,6 +136,35 @@ def _plain(text: str) -> str:
     return _URL.sub("", re.sub(r"<[^>]+>", "", _LINK.sub(r"\1", text))).replace("  ", " ").strip()
 
 
+def _reader_stories(reader: Path, model: Any, story_people: List[str]) -> Tuple[List[Dict[str, Any]],
+                                                                             List[Tuple[Path, str]]]:
+    """One Markdown file per story the shared book prints: its lead (as the book prints it) and its paragraphs,
+    under a slug that stays unique when two stories share a file name."""
+    chapters: List[Dict[str, Any]] = []
+    files: List[Tuple[Path, str]] = []
+    used: set = set()
+    for ch in model.chapters:
+        for sb in ch.stories:
+            if not sb.paragraphs and not sb.lead:
+                continue
+            base = re.sub(r"[^a-z0-9]+", "-", Path(sb.path).stem.lower()).strip("-") or "story"
+            slug, n = base, 1
+            while slug in used:
+                n += 1
+                slug = f"{base}-{n}"
+            used.add(slug)
+            title = _plain(sb.title).replace("\n", " ")
+            blocks = ([_plain(sb.lead)] if sb.lead else []) + [
+                f"## {_plain(text)}" if kind == "h2" else _plain(text) for kind, text in sb.paragraphs]
+            (reader / "stories").mkdir(exist_ok=True)
+            (reader / "stories" / f"{slug}.md").write_text(
+                f"---\ntitle: {title}\npeople: [{', '.join(story_people)}]\nbook_pages: []\n---\n\n"
+                + "\n\n".join(blocks) + "\n", encoding="utf-8")
+            files.append((reader / "stories" / f"{slug}.md", "reader_story"))
+            chapters.append({"title": title, "story": slug, "first_page": None, "people": story_people})
+    return chapters, files
+
+
 def prepare_reader(out: Path, con: Any, ws: Path, edition: str, photos: List[Dict[str, Any]],
                    partners: List[str]) -> List[Tuple[Path, str]]:
     """Write tree.json, contents.json, stories and portraits for the shared book to proof/shared/reader/.
@@ -192,21 +221,8 @@ def prepare_reader(out: Path, con: Any, ws: Path, edition: str, photos: List[Dic
     root = next((p["id"] for p in people if p.get("role") == "root"), people[0]["id"] if people else None)
     _write_json(reader / "tree.json", {"people": people, "root": root, "selection_note":
                                        "Only people printed in this edition are listed; others are not included."})
-    chapters = []
-    story_people = [pid for pid in partners if pid in printed]
-    for ch in model.chapters:
-        for sb in ch.stories:
-            if not sb.paragraphs:
-                continue
-            slug = re.sub(r"[^a-z0-9]+", "-", Path(sb.path).stem.lower()).strip("-") or "story"
-            title = _plain(sb.title).replace("\n", " ")
-            body = "\n\n".join(f"## {_plain(text)}" if kind == "h2" else _plain(text) for kind, text in sb.paragraphs)
-            (reader / "stories").mkdir(exist_ok=True)
-            (reader / "stories" / f"{slug}.md").write_text(
-                f"---\ntitle: {title}\npeople: [{', '.join(story_people)}]\nbook_pages: []\n---\n\n{body}\n",
-                encoding="utf-8")
-            files.append((reader / "stories" / f"{slug}.md", "reader_story"))
-            chapters.append({"title": title, "story": slug, "first_page": None, "people": story_people})
+    chapters, story_files = _reader_stories(reader, model, [pid for pid in partners if pid in printed])
+    files += story_files
     _write_json(reader / "contents.json", {"chapters": chapters})
     return [(reader / "tree.json", "reader_tree"), (reader / "contents.json", "reader_contents")] + files
 

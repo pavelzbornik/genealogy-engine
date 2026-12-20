@@ -406,3 +406,53 @@ def test_a_tree_with_no_more_generations_is_not_reported_as_limited():
     assert publication.chart_warning_codes(shallow) == []
     cut = dict(shallow, recorded_generations={"a": 5, "b": 2})
     assert publication.chart_warning_codes(cut) == ["generations_limited"]
+
+
+# PR #195 review threads ------------------------------------------------------------------------------------------
+
+def _story(path, title, paragraphs, lead=None):
+    from types import SimpleNamespace
+    return SimpleNamespace(path=path, title=title, paragraphs=paragraphs, lead=lead)
+
+
+def test_reader_stories_with_the_same_file_name_each_keep_their_own_file(tmp_path):
+    from types import SimpleNamespace
+    from engine.core.publication_package import _reader_stories
+    model = SimpleNamespace(chapters=[SimpleNamespace(stories=[
+        _story("stories/ashwell/story.md", "The mill", [("p", "Tom ran the mill.")]),
+        _story("stories/corran/story.md", "The farm", [("p", "Ada kept the farm.")]),
+        _story("stories/Story!.md", "A third", [("p", "A third story.")])])])
+    chapters, files = _reader_stories(tmp_path, model, ["I1"])
+    slugs = [c["story"] for c in chapters]
+    assert len(set(slugs)) == 3 and len(files) == 3
+    texts = [(tmp_path / "stories" / f"{s}.md").read_text(encoding="utf-8") for s in slugs]
+    assert "Tom ran the mill." in texts[0] and "Ada kept the farm." in texts[1] and "A third story." in texts[2]
+
+
+def test_reader_stories_keep_the_lead_the_book_prints_and_lead_only_stories(tmp_path):
+    from types import SimpleNamespace
+    from engine.core.publication_package import _reader_stories
+    model = SimpleNamespace(chapters=[SimpleNamespace(stories=[
+        _story("stories/a.md", "With a lead", [("p", "The body.")], lead="The opening line."),
+        _story("stories/b.md", "Lead only", [], lead="Only this."),
+        _story("stories/c.md", "Empty", [], lead=None)])])
+    chapters, _ = _reader_stories(tmp_path, model, [])
+    assert [c["title"] for c in chapters] == ["With a lead", "Lead only"]
+    first = (tmp_path / "stories" / "a.md").read_text(encoding="utf-8")
+    assert first.index("The opening line.") < first.index("The body.")
+    assert "Only this." in (tmp_path / "stories" / "b.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("field,value", [("section", ["x"]), ("section", {"a": 1}), ("section", 3),
+                                         ("paragraph", [1]), ("paragraph", {"n": 1}), ("file", ["a"])])
+def test_a_placement_with_a_wrong_type_is_refused_not_raised(field, value):
+    from engine.core.publication_input import validate_manifest
+    manifest = json.loads((pf.FIXTURE / "publication.json").read_text(encoding="utf-8"))
+    placement = {"file": "media/tom-1950.jpg", "section": "The two families", "paragraph": 1, field: value}
+    manifest["chapters"][0]["illustrations"] = [placement]
+    inventory = {"gedcom": "family.ged", "files": {"family.ged", "stories/wedding.md", "media/brockmere.jpg",
+                                                   "media/tom-1950.jpg"},
+                 "individuals": set(pf.PEOPLE), "families": {"@F1@", "@F2@", "@F3@"},
+                 "gedcom_media": {"media/tom-1950.jpg"}}
+    refusals = validate_manifest(manifest, inventory, pf.FIXTURE)
+    assert any(r["field"].startswith("chapters[0].illustrations[0]") for r in refusals), refusals

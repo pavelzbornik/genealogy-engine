@@ -92,6 +92,8 @@ def _chapter_sections(root: Path, rel: Any) -> Optional[Dict[Optional[str], int]
 
 def _check_placement(spot: str, item: Dict[str, Any], sections: Dict[Optional[str], int]) -> List[Dict[str, str]]:
     section = item.get("section")
+    if section is not None and not isinstance(section, str):
+        return [_refusal(f"{spot}.section", "placement_invalid", "A section must be the text of a heading.")]
     if section is not None and section not in sections:
         return [_refusal(f"{spot}.section", "section_unknown",
                          f'The chapter has no section headed "{section}".')]
