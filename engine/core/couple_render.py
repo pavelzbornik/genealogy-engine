@@ -34,7 +34,31 @@ def _colors(theme) -> Dict[str, str]:
         "line-strong": v.get("--ink-faint", "#9E958A"), "accent": v.get("--accent", "#9E3B2B"),
         "gold": v.get("--gold", "#B08D57"),
         "quiet": quiet_color(theme),
+        # Further branch and lineage colours of the radial charts, after the accent and gold.
+        **{f"branch-{i}": v.get(f"--branch-{i}", d) for i, d in enumerate(_BRANCHES, start=3)},
     }
+
+
+# Muted companions to the Heirloom terracotta and gold; a theme may set --branch-3 to --branch-8.
+_BRANCHES = ("#5F7480", "#6F8466", "#7D5A78", "#A0763A", "#4F7C7A", "#A8656A")
+
+
+def _mix(color: str, paper: str, share: float) -> str:
+    """`share` of `color` over `paper`, as a solid colour for print."""
+    if share >= 1 or not (color.startswith("#") and paper.startswith("#") and len(color) == len(paper) == 7):
+        return color
+    a = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(paper[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(q + (p - q) * share):02X}" for p, q in zip(a, b))
+
+
+def _wedge_svg(w, c: Dict[str, str], sep: float) -> str:
+    fill = _mix(c.get(w.color, c["paper-deep"]), c["paper"], w.tint)
+    out = f'<path d="{w.path()}" fill="{fill}" fill-rule="evenodd" stroke="{c["paper"]}" stroke-width="{_f(sep)}"/>'
+    if w.dashed:
+        out += (f'<path d="{w.path()}" fill="none" stroke="{c["accent"]}" stroke-width="{_f(sep * 0.45)}" '
+                f'stroke-dasharray="{_f(sep * 2)} {_f(sep * 1.5)}"/>')
+    return out
 
 
 def _side_color(side: str, c: Dict[str, str]) -> str:
@@ -92,6 +116,8 @@ def _page_html(page: Page, sheet: Sheet, c: Dict[str, str], index: int) -> str:
            'patternTransform="rotate(45)"><rect width="1.6" height="1.6" fill="#EFE9DF"/>'
            '<line x1="0" y1="0" x2="0" y2="1.6" stroke="#A89B86" stroke-width="0.5"/></pattern></defs>',
            f'<rect x="{_f(-bleed)}" y="{_f(-bleed)}" width="{_f(w)}" height="{_f(h)}" fill="{c["paper"]}"/>']
+    sep = 0.9 if sheet.layout == "poster" else 0.45
+    svg += [_wedge_svg(wd, c, sep) for wd in getattr(page, "wedges", [])]
     svg += [_line_svg(ln, c) for ln in page.rules]
     svg += [_line_svg(ln, c) for ln in page.lines]
     svg += [f'<circle cx="{_f(x)}" cy="{_f(y)}" r="{_f(r)}" fill="{c.get(color, c["gold"])}"/>'
@@ -108,6 +134,10 @@ def _page_html(page: Page, sheet: Sheet, c: Dict[str, str], index: int) -> str:
             style += ";font-style:italic"
         if t.tracking:
             style += f";letter-spacing:{_f(t.tracking)}mm"
+        if t.rotate:
+            # The box is the measured width, centred, so the rotation turns about the centre the layout measured.
+            style += (f";width:{_f(t.w)}mm;text-align:center;transform-origin:50% 50%;"
+                      f"transform:rotate({_f(t.rotate)}deg)")
         spans.append(f'<span style="{style}">{_esc(t.text)}</span>')
     side = " left" if sheet.layout == "spread" and index == 0 else (" right" if sheet.layout == "spread" else "")
     return (f'<section class="sheet-page{side}"><div class="sheet-bleed">' + "".join(svg) + "".join(spans)
