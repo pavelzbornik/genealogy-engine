@@ -1,0 +1,159 @@
+"""The chart catalogue: one entry point for every printed chart kind.
+
+`render_chart(kind=...)` builds, lays out and writes a chart and returns the report the couple chart introduced
+(`report_version` 1) plus `kind`. A kind, layout or option the engine cannot draw is reported in `unsupported` with a
+plain reason, never raised. `CHART_KINDS` lists each kind's layouts and the options it uses.
+
+* `couple`: the couple chart (`couple_chart.render_couple_chart`, poster or spread). With `descendants=N` (1 to 4)
+  it becomes the extended couple: each partner's parents frame the couple and the union's descendants fill the
+  sheet below (poster or page).
+* `descendants`: a top-down descendant tree from a couple, or from one person across all their unions
+  (`variant="person"`), as a poster or one page; `continue_sheets` carries subtrees that do not fit onto further
+  sheets of the same PDF.
+"""
+from __future__ import annotations
+
+import sqlite3
+from typing import Any, Dict, Iterable, List, Optional
+
+from .couple_chart import REPORT_VERSION, render_couple_chart
+
+CHART_KINDS: Dict[str, Dict[str, Any]] = {
+    "couple": {
+        "summary": "Both partners' ancestors around one union; with descendants, the union's family below",
+        "layouts": ("poster", "spread", "page"),
+        "options": ("partner", "generations", "descendants"),
+    },
+    "descendants": {
+        "summary": "A couple's or one person's descendants, family by family",
+        "layouts": ("poster", "page"),
+        "options": ("partner", "generations", "variant", "continue"),
+        "variants": ("couple", "person"),
+    },
+}
+
+_OPTION_FLAGS = {"descendants": "--descendants", "variant": "--variant", "continue": "--continue"}
+
+
+def _users(option: str) -> str:
+    return ", ".join(k for k, spec in CHART_KINDS.items() if option in spec["options"])
+
+
+def _validate(kind: str, layout: str, descendants: Optional[int], variant: Optional[str],
+              continue_sheets: bool) -> Optional[str]:
+    if kind not in CHART_KINDS:
+        return f"The {kind!r} chart is not available yet. Available kinds: {', '.join(CHART_KINDS)}."
+    spec = CHART_KINDS[kind]
+    for option, given in (("descendants", descendants is not None), ("variant", variant is not None),
+                          ("continue", continue_sheets)):
+        if given and option not in spec["options"]:
+            return f"{_OPTION_FLAGS[option]} does not apply to the {kind} chart. It is used by: {_users(option)}."
+    if layout not in spec["layouts"]:
+        return (f"The {kind} chart has no {layout!r} layout. Its layouts: {', '.join(spec['layouts'])}.")
+    if kind == "couple":
+        if descendants is None and layout == "page":
+            return ("The couple chart prints as a poster or a book spread. The page layout is for the extended "
+                    "couple: add --descendants N.")
+        if descendants is not None:
+            if not 1 <= descendants <= 4:
+                return "--descendants takes 1 to 4 generations below the couple."
+            if layout not in ("poster", "page"):
+                return "The extended couple (--descendants) prints as a poster or one page, not a spread."
+    if kind == "descendants" and variant is not None and variant not in spec["variants"]:
+        return f"The descendants chart has no {variant!r} variant. Its variants: {', '.join(spec['variants'])}."
+    return None
+
+
+def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, kind: str = "couple",
+                 person: Optional[str] = None, partner: Optional[str] = None, layout: str = "poster",
+                 generations: Optional[int] = None, descendants: Optional[int] = None, variant: Optional[str] = None,
+                 audience: str = "private", theme: Optional[str] = None, locale: Optional[str] = None,
+                 continue_sheets: bool = False) -> Dict[str, Any]:
+    """Build, lay out and write one chart. `out_path` ending in .pdf renders through WeasyPrint; anything else
+    writes the HTML only. Returns the author's report."""
+    report: Dict[str, Any] = {"report_version": REPORT_VERSION, "kind": kind, "layout": layout, "unsupported": None,
+                              "path": None, "warnings": []}
+    problem = _validate(kind, layout, descendants, variant, continue_sheets)
+    if problem:
+        report["unsupported"] = problem
+        return report
+    if person is None:
+        raise ValueError("A chart needs a person.")
+    if kind == "couple" and descendants is None:
+        result = render_couple_chart(con, workspace_root, out_path, partner_a=person, partner_b=partner,
+                                     layout=layout, generations=generations, theme=theme, locale=locale,
+                                     audience=audience)
+        return {"report_version": result.pop("report_version"), "kind": kind, **result}
+
+    from .couple_render import write_chart
+    from .chart_plate import clearance_check
+    from .descendant_layout import layout_descendants, layout_extended_couple
+    from .descendants import build_descendants
+
+    if kind == "couple":
+        sheet = layout_extended_couple(con, person, partner, layout, descendants=descendants or 1,
+                                       generations=generations or 1, theme=theme, locale=locale, audience=audience)
+        couple, chart = sheet.couple, sheet.descendants
+        withheld = _merge_people(couple.withheld_people, chart.withheld_people)
+        privacy = _privacy(con, withheld)
+        privacy["unnamed_parents_hidden"] = couple.privacy.get("unnamed_parents_hidden", 0)
+        extra = {"generations": sheet.generations, "descendant_generations": sheet.descendant_generations,
+                 "recorded_generations": {**couple.recorded_generations,
+                                          "descendants": chart.recorded_generations},
+                 "numbering": couple.numbering}
+    else:
+        chart = build_descendants(con, person, partner, generations=generations, locale=locale, audience=audience,
+                                  all_unions=variant == "person")
+        sheet = layout_descendants(chart, layout, theme=theme, auto=generations is None,
+                                   continue_sheets=continue_sheets)
+        withheld = chart.withheld_people
+        privacy = dict(chart.privacy)
+        extra = {"generations": sheet.generations,
+                 "recorded_generations": {"descendants": chart.recorded_generations},
+                 "numbering": "daboville", "sheets": sheet.plan}
+    published = _published(sheet)
+    check = clearance_check(withheld, published, chart.locale) if audience == "shared" else None
+    paths = write_chart(sheet, out_path, theme=theme, check=check)
+    report.update({
+        "path": paths["pdf"] or paths["html"],
+        "html_path": paths["html"],
+        "pdf_path": paths["pdf"],
+        **extra,
+        "audience": audience,
+        "clearance": [] if audience == "shared" else None,
+        "people_shown": len({s.card.person_id for p in sheet.pages for s in p.cards
+                             if s.card is not None and getattr(s.card, "person_id", None)}),
+        "continued": sheet.continued,
+        "withheld": privacy["withheld"],
+        "privacy": privacy,
+        "warnings": list(chart.warnings) + list(sheet.warnings),
+        "min_pt": sheet.min_pt,
+        "print": {"trim_mm": list(sheet.trim_mm), "bleed_mm": sheet.bleed_mm, "pages": len(sheet.pages),
+                  "pdf": paths["pdf"]},
+        "cycles": chart.cycles,
+        "merged_unions": chart.merged_unions,
+    })
+    return report
+
+
+def _published(sheet: Any) -> List[str]:
+    return [s.card.name for p in sheet.pages for s in p.cards
+            if s.card is not None and getattr(s.card, "person_id", None)]
+
+
+def _merge_people(*groups: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    seen: Dict[str, Dict[str, Any]] = {}
+    for group in groups:
+        for person in group:
+            seen.setdefault(str(person["id"]), person)
+    return list(seen.values())
+
+
+def _privacy(con: sqlite3.Connection, people: List[Dict[str, Any]]) -> Dict[str, int]:
+    from .publication_privacy import is_restricted
+
+    privacy = {"withheld": len(people), "restricted": 0, "living": 0, "unnamed_parents_hidden": 0}
+    for person in people:
+        row = con.execute("SELECT privacy FROM persons WHERE id = ?", (person["id"],)).fetchone()
+        privacy["restricted" if row is not None and is_restricted({"privacy": row[0]}) else "living"] += 1
+    return privacy

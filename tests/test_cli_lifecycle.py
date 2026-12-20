@@ -89,6 +89,7 @@ OTHER = {
         'export gedcom|engine-package|book',
         'publish',
         'export chart couple',
+        'export chart descendants',
         'import gedcom',
         'init',
         'migrate',
