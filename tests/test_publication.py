@@ -37,15 +37,11 @@ def _no_private_detail(view) -> None:
 
 # --- plain GEDCOM -------------------------------------------------------------------------------------------------
 
-@pytest.fixture
-def no_reader(monkeypatch):
-    monkeypatch.setattr(publication, "_package_reader", lambda: None)
-
-
-def test_without_the_import_reader_a_plain_gedcom_is_only_unchecked(tmp_path, no_reader):
+def test_a_plain_gedcom_is_accounted_by_the_import_reader(tmp_path):
     ged = pf.build(tmp_path, "gedcom")
     summary = inspect_input(ged)
-    assert summary["verdict"] == "unchecked", summary["refusals"]
+    assert summary["verdict"] == "accepted", summary["refusals"]
+    assert summary["fidelity"]["schema"] == 1 and summary["fidelity"]["profile"] == "publication"
     assert summary["input"]["kind"] == "gedcom"
     assert summary["input"]["sha256"] == hashlib.sha256(ged.read_bytes()).hexdigest()
     assert summary["counts"]["people"] == 8
@@ -54,21 +50,21 @@ def test_without_the_import_reader_a_plain_gedcom_is_only_unchecked(tmp_path, no
     assert summary["omissions"] == ["1 photo link not fetched. 1 linked file not included."]
 
 
-def test_focus_candidates_name_the_couples(no_reader, tmp_path):
+def test_focus_candidates_name_the_couples(tmp_path):
     summary = inspect_input(pf.build(tmp_path, "gedcom"))
     first = summary["focus_candidates"][0]
     assert first == {"family": "@F1@", "label": "Tom Ashwell & Ada Corran", "year": 1947}
     assert summary["focus"] == {"family": "@F1@"}
 
 
-def test_the_redacted_view_holds_counts_and_codes_only(no_reader, tmp_path):
+def test_the_redacted_view_holds_counts_and_codes_only(tmp_path):
     summary = inspect_input(pf.build(tmp_path, "gedcom"))
     redacted = summary["redacted"]
     assert redacted["counts"]["people"] == 8
     _no_private_detail(redacted)
 
 
-def test_inspecting_reads_nothing_from_the_network(no_reader, tmp_path, monkeypatch):
+def test_inspecting_reads_nothing_from_the_network(tmp_path, monkeypatch):
     import socket
 
     def refuse(*args, **kwargs):
@@ -84,7 +80,7 @@ def test_inspecting_reads_nothing_from_the_network(no_reader, tmp_path, monkeypa
     (b"Dear cousin, here is the family.", "notes.txt", "not_a_tree"),
     (b"0 HEAD\n1 GEDC\n2 VERS 5.5.1\n1 CHAR UTF-8\n0 TRLR\n", "empty.ged", "structure_invalid"),
 ])
-def test_unreadable_inputs_get_a_named_reason(no_reader, tmp_path, content, name, reason):
+def test_unreadable_inputs_get_a_named_reason(tmp_path, content, name, reason):
     path = tmp_path / name
     path.write_bytes(content)
     summary = inspect_input(path)
@@ -100,19 +96,10 @@ def test_inputs_over_50_mb_are_refused_before_reading(tmp_path, monkeypatch):
     assert "50 MB" in summary["refusals"][0]["message"]
 
 
-def test_a_utf8_byte_order_mark_is_accepted(no_reader, tmp_path):
+def test_a_utf8_byte_order_mark_is_accepted(tmp_path):
     ged = pf.build(tmp_path, "gedcom")
     ged.write_bytes(b"\xef\xbb\xbf" + ged.read_bytes())
-    assert inspect_input(ged)["verdict"] == "unchecked"
-
-
-# --- packages -----------------------------------------------------------------------------------------------------
-
-@pytest.mark.parametrize("kind", ["publication_zip", "tree_zip", "folder"])
-def test_packages_wait_for_the_package_reader(tmp_path, no_reader, kind):
-    summary = inspect_input(pf.build(tmp_path, kind))
-    assert summary["verdict"] == "refused"
-    assert summary["refusals"][0]["reason"] == "package_reader_unavailable"
+    assert inspect_input(ged)["verdict"] == "accepted"
 
 
 class _FakeReader:
@@ -146,6 +133,14 @@ class _FakeReader:
 
     def check_image(self, path, profile="publication"):
         return {"status": "ok", "format": "jpeg", "width": 480, "height": 320, "decoded": True}
+
+    def resolve_path(self, package, value, base="root"):
+        """Like the import layer's: backslashes are normalised, and a path leaving the package is unsafe."""
+        path = value.replace("\\", "/")
+        if path.startswith("/") or ".." in path.split("/"):
+            return {"outcome": "unsafe_path", "path": None, "normalised": False}
+        present = (self.folder / path).is_file()
+        return {"outcome": "present" if present else "missing_file", "path": path, "normalised": path != value}
 
 
 def _with_reader(monkeypatch, tmp_path, kind="publication_zip", fault=None, **kwargs):
@@ -335,10 +330,10 @@ def test_a_gedcom_proof_has_interior_cover_facts_and_a_report(tmp_path, fake_ren
     assert report["settings"]["partners"] == ["I1", "I2"]
 
 
-def test_the_book_is_never_shared_clear_and_the_poster_waits_for_the_chart(tmp_path, fake_renderer, monkeypatch):
+def test_the_poster_waits_for_the_chart(tmp_path, fake_renderer, monkeypatch):
     monkeypatch.setattr(publication, "_couple_chart", lambda: None)
     report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
-    assert report["privacy"]["items"]["book"] == {"shared_clear": False, "reason": "renderer_unverified"}
+    assert "poster" not in report["privacy"]["items"]
     poster = next(layout for layout in report["layouts"] if layout["id"] == "poster")
     assert poster == {"id": "poster", "product": "poster", "available": False, "reason": "chart_unavailable"}
 
@@ -452,13 +447,6 @@ def test_a_good_image_status_is_not_a_refusal(tmp_path, monkeypatch):
     assert inspect_input(package)["verdict"] == "accepted"
 
 
-def test_an_unchecked_proof_cannot_be_approved(tmp_path, fake_renderer, no_reader, monkeypatch):
-    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
-    report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
-    assert report["verdict"] == "unchecked"
-    assert {"kind": "input_unchecked", "blocking": True} in report["redacted"]["decisions"]
-
-
 def test_workspace_children_belong_only_to_their_own_parents_union(tmp_path):
     ws = tmp_path / "remarried"
     (ws / "data" / "persons").mkdir(parents=True)
@@ -523,8 +511,10 @@ def test_a_poster_that_states_a_shared_rendering_is_clear(tmp_path, fake_rendere
     monkeypatch.setattr(publication, "_couple_chart", lambda: chart)
     report = build_proof(_unrestricted_gedcom(tmp_path), tmp_path / "p", {"focus": {"family": "@F1@"}, "language": "fr"})
     assert chart.calls == [("I1", "I2", "poster", "fr", "shared")]
+    assert sorted(p.name for p in (tmp_path / "p" / "proof").glob("poster*")) == ["poster.pdf"]
     assert report["privacy"]["items"]["poster"] == {"shared_clear": True, "audience": "shared", "clearance": "passed"}
-    assert _poster(report) == {"id": "poster", "product": "poster", "trim_mm": [700, 500], "bleed_mm": 3, "sheets": 1}
+    assert _poster(report) == {"id": "poster", "product": "poster", "trim_mm": [700, 500], "bleed_mm": 3, "sheets": 1,
+                               "warnings": [], "notes": []}
     assert any(f["role"] == "poster" for f in report["files"])
 
 
@@ -592,7 +582,7 @@ def test_publish_defaults_the_folder_next_to_the_input(tmp_path, fake_renderer, 
     monkeypatch.setattr(publication, "_couple_chart", lambda: None)
     monkeypatch.setattr(publication, "_package_reader", lambda: _FakeReader(tmp_path, plain=True))
     ged = pf.build(tmp_path, "gedcom")
-    assert cli_main(["publish", str(ged), "--focus", "@F1@"]) == 0
+    assert cli_main(["publish", str(ged), "--focus", "@F1@", "--no-browser"]) == 0
     assert (tmp_path / "family-publication" / "proof" / "report.json").is_file()
 
 
@@ -610,7 +600,8 @@ def test_the_profile_reaches_the_import_reader(tmp_path, fake_renderer, monkeypa
 def test_the_summary_reports_a_drawn_poster(tmp_path, fake_renderer, monkeypatch, capsys):
     monkeypatch.setattr(publication, "_couple_chart", lambda: _FakeChart(_STATED))
     monkeypatch.setattr(publication, "_package_reader", lambda: _FakeReader(tmp_path, plain=True))
-    assert cli_main(["publish", str(pf.build(tmp_path, "gedcom")), str(tmp_path / "b"), "--focus", "@F1@"]) == 0
+    assert cli_main(["publish", str(pf.build(tmp_path, "gedcom")), str(tmp_path / "b"), "--focus", "@F1@",
+                     "--no-browser"]) == 0
     assert "Poster: 700 x 500 mm, bleed 3 mm" in capsys.readouterr().out
 
 
@@ -633,7 +624,7 @@ def test_a_chart_pdf_with_a_correct_trim_box_passes(tmp_path, fake_renderer, mon
                        trim_box=(8.503937, 8.503937, 1992.755906, 1425.826772))
     monkeypatch.setattr(publication, "_couple_chart", lambda: chart)
     report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
-    assert "warnings" not in _poster(report)
+    assert _poster(report)["warnings"] == []
     assert not [d for d in report["decisions"] if d["kind"] == "trim_box_mismatch"]
 
 
@@ -731,7 +722,7 @@ def test_photos_are_reported_as_not_printed_and_tree_photos_need_review(tmp_path
     assert report["verdict"] == "accepted", report["refusals"]
     media = [d for d in report["decisions"] if d["kind"] == "media_rights"]
     assert [d["file"] for d in media] == ["media/tom-1950.jpg"]
-    assert any("cannot print photos yet" in line for line in report["omissions"])
+    assert "1 picture accepted, but none is printed until you confirm you may reproduce it." in report["omissions"]
 
 
 def test_workspace_title_and_language_reach_the_book(tmp_path, fake_renderer, monkeypatch):
@@ -839,3 +830,353 @@ def test_a_chart_that_does_not_fit_becomes_a_note(tmp_path, fake_renderer, monke
     assert _poster(report)["reason"] == "chart_refused"
     note = next(d for d in report["decisions"] if d["kind"] == "chart_refused")
     assert "legible" in note["message"]
+
+
+
+def test_manifest_paths_are_resolved_by_the_import_layer(tmp_path, monkeypatch):
+    package = _with_reader(monkeypatch, tmp_path)
+    folder = tmp_path / "unpacked"
+    manifest = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
+    manifest["chapters"][0]["file"] = "stories\\wedding.md"
+    (folder / "publication.json").write_text(json.dumps(manifest), encoding="utf-8")
+    summary = inspect_input(package)
+    assert summary["verdict"] == "accepted", summary["refusals"]
+    assert summary["manifest"]["chapters"][0]["file"] == "stories/wedding.md"
+
+
+def test_a_manifest_path_leaving_the_package_is_refused(tmp_path, monkeypatch):
+    package = _with_reader(monkeypatch, tmp_path)
+    folder = tmp_path / "unpacked"
+    manifest = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
+    manifest["media"][0]["file"] = "../outside.jpg"
+    (folder / "publication.json").write_text(json.dumps(manifest), encoding="utf-8")
+    summary = inspect_input(package)
+    assert (summary["refusals"][0]["field"], summary["refusals"][0]["reason"]) == ("media[0].file", "unsafe_path")
+
+
+
+def test_a_repeated_importer_message_is_shown_once(tmp_path, monkeypatch):
+    same = "Install Pillow to include these photos, or retry with the tree alone."
+    refusal = {"code": "image_decoder_unavailable", "message": same, "correction": same, "entry": "media/tom-1950.jpg"}
+    reader = _FakeReader(tmp_path, verdict="refused", refusals=[refusal], plain=True)
+    monkeypatch.setattr(publication, "_package_reader", lambda: reader)
+    assert inspect_input(pf.build(tmp_path, "gedcom"))["refusals"][0]["message"] == same
+
+
+def test_one_permitted_picture_reads_naturally(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    report = build_proof(_with_reader(monkeypatch, tmp_path), tmp_path / "p")
+    confirm = next(d for d in report["decisions"] if d["kind"] == "media_permission_confirm")
+    assert confirm["message"] == "Confirm you may reproduce this picture."
+
+
+# --- slice 2, task 8: the shared book rendition -------------------------------------------------------------------
+
+def _with_shared_book(monkeypatch, clearance="passed", blocked=None, review=("stories", "images")):
+    """An export_book that accepts `rendition`, shaped like the privacy branch's shared book API version 1."""
+    import engine.core.export_book as eb
+    original = eb.export_book
+    calls = []
+
+    class SharedEditionBlocked(Exception):
+        def __init__(self, problems):
+            super().__init__("blocked")
+            self.problems = problems
+
+    def export_book(con, root, out_path, *args, rendition="proof", **kwargs):
+        calls.append((Path(out_path).parent.name, rendition, kwargs.get("cover")))
+        if rendition == "shared" and blocked:
+            raise SharedEditionBlocked(blocked)
+        result = original(con, root, out_path, *args, **kwargs)
+        result["privacy"] = {"version": 1, "rendition": rendition, "restricted": 1, "left_out_ancestors": 2,
+                             "clearance": clearance if rendition == "shared" else "not_checked",
+                             "needs_owner_review": list(review)}
+        return result
+    monkeypatch.setattr(eb, "export_book", export_book)
+    return calls
+
+
+def test_the_shared_book_is_rendered_apart_and_cleared_on_passed(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    calls = _with_shared_book(monkeypatch)
+    out = tmp_path / "p"
+    report = build_proof(_unrestricted_gedcom(tmp_path), out, {"focus": {"family": "@F1@"}})
+    assert ("shared", "shared", "omit") in calls and ("shared", "shared", "only") in calls
+    assert (out / "proof" / "shared" / "book-interior.pdf").is_file()
+    assert not list((out / "proof").rglob("*.html")) and not (out / "proof" / "shared" / ".book_thumbs").exists()
+    assert report["privacy"]["items"]["book"] == {"shared_clear": True, "rendition": "shared", "clearance": "passed"}
+    roles = {f["role"]: f["path"] for f in report["files"]}
+    assert roles["shared_interior"] == "proof/shared/book-interior.pdf"
+    assert roles["shared_cover"] == "proof/shared/book-cover.pdf"
+    review = [d for d in report["decisions"] if d["kind"] == "owner_review"]
+    assert [d["subject"] for d in review] == ["stories", "images"] and all(d["blocking"] for d in review)
+    assert report["privacy"]["left_out_ancestors"] == 2
+
+
+def test_a_blocked_shared_book_stays_private_with_its_problems(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    _with_shared_book(monkeypatch, blocked=["living_name:I4"])
+    out = tmp_path / "p"
+    report = build_proof(_unrestricted_gedcom(tmp_path), out, {"focus": {"family": "@F1@"}})
+    assert report["privacy"]["items"]["book"] == {"shared_clear": False, "reason": "shared_edition_blocked"}
+    blocked = next(d for d in report["decisions"] if d["kind"] == "shared_edition_blocked" and d["id"] == "book:shared")
+    assert blocked["problems"] == ["living_name:I4"] and blocked["blocking"] is True
+    assert not (out / "proof" / "shared" / "book-interior.pdf").exists()
+    assert (out / "proof" / "book-interior.pdf").is_file()
+
+
+def test_a_shared_book_without_a_passed_clearance_fails_closed(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    _with_shared_book(monkeypatch, clearance="not_checked")
+    report = build_proof(_unrestricted_gedcom(tmp_path), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    assert report["privacy"]["items"]["book"] == {"shared_clear": False, "reason": "renderer_unverified"}
+
+
+def test_without_the_rendition_parameter_no_shared_book_is_attempted(tmp_path, fake_renderer, monkeypatch):
+    """An exporter from before the shared book API: the book stays private."""
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    import engine.core.export_book as eb
+    original = eb.export_book
+
+    def old_export_book(con, root, out_path, scope="family", target=None, theme=None, profile="print", duplex=False,
+                        html_out=None, thumb_dir=None, edition="general", editorial=None, basemap=False,
+                        cover="include", photos=None):
+        return original(con, root, out_path, scope=scope, target=target, theme=theme, profile=profile, duplex=duplex,
+                        html_out=html_out, thumb_dir=thumb_dir, edition=edition, editorial=editorial,
+                        basemap=basemap, cover=cover, photos=photos)
+    monkeypatch.setattr(eb, "export_book", old_export_book)
+    out = tmp_path / "p"
+    report = build_proof(_unrestricted_gedcom(tmp_path), out, {"focus": {"family": "@F1@"}})
+    assert not (out / "proof" / "shared").exists()
+    assert report["privacy"]["items"]["book"] == {"shared_clear": False, "reason": "renderer_unverified"}
+
+
+def test_an_importer_that_takes_media_gets_the_package_and_permitted_pictures(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    import engine.core.import_gedcom as ig
+    original = ig.import_gedcom_to_workspace
+    seen = {}
+
+    def import_with_media(gedcom_path, workspace_root, *, root_person=None, approved_media=None, extra_media=None,
+                          **kwargs):
+        seen.update(path=Path(gedcom_path), approved=approved_media, extra=extra_media)
+        ged = Path(gedcom_path)
+        tree = ged if ged.is_file() else next(ged.glob("*.ged"))
+        return original(str(tree), workspace_root, root_person=root_person, **kwargs)
+    monkeypatch.setattr(ig, "import_gedcom_to_workspace", import_with_media)
+    report = build_proof(_with_reader(monkeypatch, tmp_path), tmp_path / "p", {"generations": 1})
+    assert report["verdict"] == "accepted", report["refusals"]
+    assert seen["path"].is_dir() and (seen["path"] / "media" / "tom-1950.jpg").is_file()
+    assert [m["path"] for m in seen["approved"]] == ["media/tom-1950.jpg"]
+    assert seen["approved"][0]["rights"] == "permitted" and seen["approved"][0]["caption"] == "Tom Ashwell, 1950"
+    assert seen["extra"] == []          # brockmere.jpg is review_required, so it is not passed
+    ged_text = next(seen["path"].glob("*.ged")).read_text(encoding="utf-8")
+    assert "@I5@" not in ged_text       # the generation limit was applied to the package's own tree
+    assert len(list(seen["path"].glob("*.ged"))) == 1
+
+
+def test_a_permitted_manifest_only_picture_goes_in_as_extra_media(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    package = _with_reader(monkeypatch, tmp_path)
+    folder = tmp_path / "unpacked"
+    manifest = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
+    manifest["media"][0]["rights"] = "permitted"
+    manifest["media"][0]["person"] = "@I2@"
+    (folder / "publication.json").write_text(json.dumps(manifest), encoding="utf-8")
+    import engine.core.import_gedcom as ig
+    original = ig.import_gedcom_to_workspace
+    seen = {}
+
+    def import_with_media(gedcom_path, workspace_root, *, root_person=None, approved_media=None, extra_media=None,
+                          **kwargs):
+        seen.update(extra=extra_media)
+        return original(str(next(Path(gedcom_path).glob("*.ged"))), workspace_root, root_person=root_person, **kwargs)
+    monkeypatch.setattr(ig, "import_gedcom_to_workspace", import_with_media)
+    build_proof(package, tmp_path / "p")
+    assert seen["extra"] == [{"path": "media/brockmere.jpg", "caption": "Brockmere, an imagined view",
+                              "kind": "illustration", "rights": "permitted", "person": "@I2@"}]
+
+
+# --- approved photos ----------------------------------------------------------------------------------------------
+
+def _with_imported_photos(monkeypatch, documents):
+    """An importer that copies approved pictures into documents/, as the import layer's media hand-off does."""
+    import engine.core.import_gedcom as ig
+    original = ig.import_gedcom_to_workspace
+
+    def import_with_media(gedcom_path, workspace_root, *, root_person=None, approved_media=None, extra_media=None,
+                          **kwargs):
+        ged = Path(gedcom_path)
+        result = original(str(ged if ged.is_file() else next(ged.glob("*.ged"))), workspace_root,
+                          root_person=root_person, **kwargs)
+        ws = Path(workspace_root)
+        (ws / "documents").mkdir(exist_ok=True)
+        entries = {}
+        for doc_id, caption, people in documents:
+            (ws / "documents" / f"{doc_id}.jpg").write_bytes((pf.FIXTURE / "media" / "tom-1950.jpg").read_bytes())
+            entries[doc_id] = {"caption": caption, "person_ids": people, "private": True, "approved_for_book": True,
+                               "source": {"file": "x.zip", "path": "media/tom-1950.jpg", "supplied_by": "gedcom"}}
+        (ws / "data" / "documents.json").write_text(json.dumps(entries), encoding="utf-8")
+        return result
+    monkeypatch.setattr(ig, "import_gedcom_to_workspace", import_with_media)
+
+
+def test_approved_photos_reach_the_book_and_photos_of_withheld_people_do_not(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    _with_imported_photos(monkeypatch, [("ged_family_m1", "Tom Ashwell, 1950", ["I1"]),
+                                        ("ged_family_m2", "Mary at school", ["I4"])])
+    import engine.core.export_book as eb
+    seen = []
+    original = eb.export_book
+    monkeypatch.setattr(eb, "export_book", lambda *a, photos=None, **k: seen.append(photos) or original(*a, photos=photos, **k))
+    report = build_proof(_with_reader(monkeypatch, tmp_path), tmp_path / "p")
+    assert [p["caption"] for p in seen[0]] == ["Tom Ashwell, 1950"]
+    html = (tmp_path / "p" / "work" / "book-interior.html").read_text(encoding="utf-8")
+    assert "Tom Ashwell, 1950" in html and "Mary at school" not in html
+    assert report["counts"]["photos_printed"] == 1
+    assert "1 picture shows someone who is hidden, so it was left out." in report["omissions"]
+    assert not any("cannot print photos yet" in line for line in report["omissions"])
+
+
+def test_printed_pictures_always_need_the_owners_own_look(tmp_path, fake_renderer, monkeypatch):
+    """The automatic check cannot judge an image, so a printed picture is an owner confirmation even when the
+    exporter's report does not ask for one."""
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    _with_imported_photos(monkeypatch, [("ged_family_m1", "Tom Ashwell, 1950", ["I1"])])
+    report = build_proof(_with_reader(monkeypatch, tmp_path), tmp_path / "p")
+    review = [d for d in report["decisions"] if d["kind"] == "owner_review" and d["subject"] == "images"]
+    assert len(review) == 1 and review[0]["blocking"] is True
+
+
+def test_one_restricted_person_reads_naturally(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    confirm = next(d for d in report["decisions"] if d["kind"] == "restricted_confirm")
+    assert confirm["message"] == "1 person is marked private and stays hidden. Confirm before approving."
+
+
+# --- photographs placed in stories --------------------------------------------------------------------------------
+
+def _placed_package(monkeypatch, tmp_path, illustrations, permit_brockmere=True):
+    package = _with_reader(monkeypatch, tmp_path)
+    folder = tmp_path / "unpacked"
+    manifest = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
+    manifest["chapters"][0]["illustrations"] = illustrations
+    if permit_brockmere:
+        manifest["media"][0]["rights"] = "permitted"
+    (folder / "publication.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return package
+
+
+def _imported_as_documents(monkeypatch, entries):
+    """entries: (doc_id, package path, caption, person_ids)."""
+    import engine.core.import_gedcom as ig
+    original = ig.import_gedcom_to_workspace
+
+    def import_with_media(gedcom_path, workspace_root, *, root_person=None, approved_media=None, extra_media=None,
+                          **kwargs):
+        ged = Path(gedcom_path)
+        result = original(str(ged if ged.is_file() else next(ged.glob("*.ged"))), workspace_root,
+                          root_person=root_person, **kwargs)
+        ws = Path(workspace_root)
+        (ws / "documents").mkdir(exist_ok=True)
+        docs = {}
+        for doc_id, rel, caption, people in entries:
+            (ws / "documents" / f"{doc_id}.jpg").write_bytes((pf.FIXTURE / rel).read_bytes())
+            docs[doc_id] = {"caption": caption, "person_ids": people, "private": True, "approved_for_book": True,
+                            "source": {"file": "family.ged", "path": rel, "supplied_by": "author"}}
+        (ws / "data" / "documents.json").write_text(json.dumps(docs), encoding="utf-8")
+        return result
+    monkeypatch.setattr(ig, "import_gedcom_to_workspace", import_with_media)
+
+
+def _order(html, *needles):
+    return [html.index(n) for n in needles]
+
+
+def test_a_placed_photo_prints_after_its_paragraph_not_in_the_gallery(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    package = _placed_package(monkeypatch, tmp_path,
+                              [{"file": "media/brockmere.jpg", "section": "The two families", "paragraph": 1}])
+    _imported_as_documents(monkeypatch, [("doc_b", "media/brockmere.jpg", "Brockmere, an imagined view", ["I1"]),
+                                         ("doc_t", "media/tom-1950.jpg", "Tom Ashwell, 1950", ["I1"])])
+    report = build_proof(package, tmp_path / "p")
+    html = (tmp_path / "p" / "work" / "book-interior.html").read_text(encoding="utf-8")
+    para, photo, after = _order(html, "Tom was the son of John Ashwell", "Brockmere, an imagined view",
+                                "After the wedding")
+    assert para < photo < after
+    assert html.count("Brockmere, an imagined view</") == 1                 # printed once, not again in the gallery
+    gallery = html[html.index("photos-section"):]
+    gallery = gallery[:gallery.index("</section>")]
+    assert "Tom Ashwell, 1950" in gallery and "Brockmere" not in gallery     # unplaced permitted photo: gallery
+    facts = {f["caption"]: f for f in report["photos"]}
+    assert facts["Brockmere, an imagined view"]["placement"] == {"section": "The two families", "paragraph": 1}
+    assert facts["Tom Ashwell, 1950"]["placement"] is None
+    assert facts["Brockmere, an imagined view"]["effective_ppi"] > 0
+
+
+def test_two_photos_at_one_paragraph_share_a_row(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    spot = {"section": "The two families", "paragraph": 1}
+    package = _placed_package(monkeypatch, tmp_path, [dict(spot, file="media/brockmere.jpg"),
+                                                      dict(spot, file="media/tom-1950.jpg")])
+    _imported_as_documents(monkeypatch, [("doc_b", "media/brockmere.jpg", "Brockmere view", ["I1"]),
+                                         ("doc_t", "media/tom-1950.jpg", "Tom in 1950", ["I1"])])
+    build_proof(package, tmp_path / "p")
+    html = (tmp_path / "p" / "work" / "book-interior.html").read_text(encoding="utf-8")
+    row = html[html.index('class="story-photos"'):]
+    row = row[:row.index("</div>")]
+    assert "Brockmere view" in row and "Tom in 1950" in row
+    assert "photos-section" not in html                                       # nothing left for the gallery
+
+
+def test_a_withheld_persons_photo_and_caption_never_print_through_a_placement(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    package = _placed_package(monkeypatch, tmp_path,
+                              [{"file": "media/brockmere.jpg", "section": "The two families", "paragraph": 1}])
+    _imported_as_documents(monkeypatch, [("doc_b", "media/brockmere.jpg", "Mary at the mill", ["I4"])])   # I4 living
+    report = build_proof(package, tmp_path / "p")
+    for rel in ("work/book-interior.html", "work/shared/book-interior.html"):
+        path = tmp_path / "p" / rel
+        if path.exists():
+            assert "Mary at the mill" not in path.read_text(encoding="utf-8")
+    assert report["photos"] == []
+    assert "1 picture shows someone who is hidden, so it was left out." in report["omissions"]
+
+
+def test_a_low_resolution_photo_is_flagged_for_the_owner(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    monkeypatch.setattr(publication, "_image_size", lambda path: (200, 300))
+    package = _placed_package(monkeypatch, tmp_path, [{"file": "media/brockmere.jpg", "section": "The two families"}])
+    _imported_as_documents(monkeypatch, [("doc_b", "media/brockmere.jpg", "Small scan", ["I1"])])
+    report = build_proof(package, tmp_path / "p")
+    assert report["photos"][0]["low_resolution"] is True
+    note = next(d for d in report["decisions"] if d["kind"] == "low_resolution")
+    assert note["blocking"] is False and "Small scan" in note["message"]
+
+
+def test_a_short_paragraph_stays_on_the_page_with_its_pictures(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    package = _placed_package(monkeypatch, tmp_path,
+                              [{"file": "media/brockmere.jpg", "section": "After the wedding", "paragraph": 1}])
+    _imported_as_documents(monkeypatch, [("doc_b", "media/brockmere.jpg", "Brockmere view", ["I1"])])
+    build_proof(package, tmp_path / "p")
+    html = (tmp_path / "p" / "work" / "book-interior.html").read_text(encoding="utf-8")
+    keep = html[html.index('<div class="photo-keep">'):]
+    keep = keep[:keep.index('</figure></div></div>') + len('</figure></div></div>')]
+    assert "Their son Ned was born the following year." in keep and "Brockmere view" in keep
+
+
+def test_a_long_paragraph_flows_and_its_pictures_follow(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    package = _placed_package(monkeypatch, tmp_path,
+                              [{"file": "media/brockmere.jpg", "section": "After the wedding", "paragraph": 1}])
+    story = tmp_path / "unpacked" / "stories" / "wedding.md"
+    story.write_text(story.read_text(encoding="utf-8").replace(
+        "Their son Ned was born the following year.",
+        "Their son Ned was born the following year. " + "The mill kept them busy through every season. " * 30),
+        encoding="utf-8")
+    _imported_as_documents(monkeypatch, [("doc_b", "media/brockmere.jpg", "Brockmere view", ["I1"])])
+    build_proof(package, tmp_path / "p")
+    html = (tmp_path / "p" / "work" / "book-interior.html").read_text(encoding="utf-8")
+    assert '<div class="photo-keep">' not in html and "Brockmere view" in html
