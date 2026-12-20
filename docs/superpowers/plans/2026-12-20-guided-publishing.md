@@ -39,7 +39,16 @@ cleanup(out_dir)
 
 ### Slice 2: local proof page, approval and packages (PR B)
 
-Covers the local proof page (127.0.0.1, token, current decision, Free PDF, Approve edition), `answer`, `approve`, `publish approve` in a terminal, and `package` writing the print handoff and reader package with the shared-clear gate. Tasks are detailed when slice 1 lands.
+Covers the local proof page (127.0.0.1, token, current decision, Free PDF, Approve edition), `answer`, `approve`, `publish approve` in a terminal, and `package` writing the print handoff and reader package with the shared-clear gate. Branch `feat/publish-approve-package` from main at 12ddbab (#181).
+
+| # | Task | Files | Depends on |
+|---|---|---|---|
+| 8 | Shared book rendition when `export_book` accepts `rendition`: separate `proof/shared/` and `work/shared/`, `clearance == "passed"` (version 1) clears the book, `SharedEditionBlocked` becomes a blocking decision, `needs_owner_review` becomes owner confirmations. Fail closed without the parameter. | `engine/core/publication.py`, `tests/test_publication.py` | none |
+| 9 | `answer(out_dir, decision_id, choice)`: records owner choices in `publish.json` and rebuilds. Restricted people can only be confirmed hidden. | `engine/core/publication.py`, tests | 8 |
+| 10 | `approve(out_dir, expected_hashes)` and `publish approve` in a terminal: refuses open decisions, `input_unchecked`, mismatched hashes and missing terminals; writes `approval.json` bound to the shared files' hashes; assigns `publication_id` and `edition_version`. | `engine/core/publication.py`, `engine/__main__.py`, tests | 9 |
+| 11 | `package(out_dir, dest, parts)`: edition index, `genealogy-print-handoff` v1 and `genealogy-reader-package` v1 (tree.json, contents.json with story slugs, stories with the three-key front matter, metadata-stripped media, optional book.pdf). Only `shared_clear` items, never proof files, HTML or thumbnails. Refuses `trim_box_mismatch` items for print and owner-only renditions. | `engine/core/publication_package.py`, tests | 10 |
+| 12 | Local proof page: stdlib HTTP server on 127.0.0.1 with a run token, page images, the current decision, Free PDF and Approve edition, 403 without the token and 409 with open decisions. | `engine/core/publication_server.py`, `engine/__main__.py`, tests | 9, 10 |
+| 13 | Docs and a generated reader and print example for the other threads. | `docs/publishing.md`, `tests/fixtures/` | 11 |
 
 Agreed inputs for slice 2:
 
