@@ -101,7 +101,8 @@ def _page_html(page: Page, sheet: Sheet, c: Dict[str, str], index: int) -> str:
             style += f";letter-spacing:{_f(t.tracking)}mm"
         spans.append(f'<span style="{style}">{_esc(t.text)}</span>')
     side = " left" if sheet.layout == "spread" and index == 0 else (" right" if sheet.layout == "spread" else "")
-    return f'<section class="sheet-page{side}">' + "".join(svg) + "".join(spans) + "</section>"
+    return (f'<section class="sheet-page{side}"><div class="sheet-bleed">' + "".join(svg) + "".join(spans)
+            + "</div></section>")
 
 
 def chart_html(sheet: Sheet, theme: Optional[str] = None) -> str:
@@ -109,19 +110,25 @@ def chart_html(sheet: Sheet, theme: Optional[str] = None) -> str:
     c = _colors(th)
     page = sheet.pages[0]
     bleed = sheet.bleed_mm
-    size = f"{_f(page.trim_w + 2 * bleed)}mm {_f(page.trim_h + 2 * bleed)}mm"
+    trim_w, trim_h = _f(page.trim_w), _f(page.trim_h)
+    full_w, full_h = _f(page.trim_w + 2 * bleed), _f(page.trim_h + 2 * bleed)
     chart = sheet.chart
     title = chart.title or chart.project_name
+    # The page box is the trim, so the PDF's TrimBox is the trim and its MediaBox and BleedBox add the bleed. The
+    # artwork is drawn at trim plus bleed and shifted out into the bleed.
     css = f"""
-  @page {{ size: {size}; margin: 0; }}
+  @page {{ size: {trim_w}mm {trim_h}mm; margin: 0; bleed: {_f(bleed)}mm; }}
   :root {{ --serif: {sheet.fonts['serif']}; --sans: {sheet.fonts['sans']}; --mono: {sheet.fonts['mono']}; }}
   html, body {{ margin: 0; padding: 0; background: {c['paper']}; }}
-  .sheet-page {{ position: relative; width: {_f(page.trim_w + 2 * bleed)}mm; height: {_f(page.trim_h + 2 * bleed)}mm;
-    overflow: hidden; page-break-after: always; break-after: page; }}
+  .sheet-page {{ position: relative; width: {trim_w}mm; height: {trim_h}mm; page-break-after: always;
+    break-after: page; }}
   .sheet-page:last-child {{ page-break-after: auto; break-after: auto; }}
+  .sheet-bleed {{ position: absolute; left: -{_f(bleed)}mm; top: -{_f(bleed)}mm; width: {full_w}mm; height: {full_h}mm;
+    overflow: hidden; }}
   .sheet-art {{ position: absolute; left: 0; top: 0; }}
   .sheet-page span {{ position: absolute; white-space: pre; font-kerning: none; }}
-  @media screen {{ body {{ background: #ddd; }} .sheet-page {{ margin: 8mm auto; box-shadow: 0 1mm 4mm #0003; }} }}
+  @media screen {{ body {{ background: #ddd; }} .sheet-page {{ width: {full_w}mm; height: {full_h}mm; margin: 8mm auto;
+    box-shadow: 0 1mm 4mm #0003; }} .sheet-bleed {{ left: 0; top: 0; }} }}
 """
     pages: List[str] = [_page_html(p, sheet, c, i) for i, p in enumerate(sheet.pages)]
     return (f'<!doctype html><html lang="{_esc(chart.locale)}"><head><meta charset="utf-8">'

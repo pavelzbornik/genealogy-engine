@@ -359,7 +359,7 @@ def test_html_output_keeps_withheld_facts_out(cs, tmp_path):
     out = tmp_path / "poster.html"
     report = render_couple_chart(con, root, str(out), partner_a=pid(con, "A"), layout="poster")
     html = out.read_text(encoding="utf-8")
-    assert "size: 706mm 506mm" in html
+    assert "size: 700mm 500mm; margin: 0; bleed: 3mm" in html
     assert "Ludmila Šťastná" in html and "Vojtěch Řezníček" in html
     # Withheld people: no names, dates or count of the children left out.
     for hidden in ("Františka", "Zdeňka", "Miroslav", "1840–1910", "1931–2015", "1938", "Další děti", "žijící 1"):
@@ -376,7 +376,7 @@ def test_spread_html_has_two_facing_pages(cs, tmp_path):
     report = render_couple_chart(con, root, str(out), partner_a=pid(con, "A"), layout="spread")
     html = out.read_text(encoding="utf-8")
     assert html.count('class="sheet-page') == 2
-    assert "size: 216mm 303mm" in html
+    assert "size: 210mm 297mm; margin: 0; bleed: 3mm" in html
     assert report["print"]["pages"] == 2
 
 
@@ -538,3 +538,50 @@ def test_report_contract_version_1(cs, tmp_path):
     assert set(report["privacy"]) == {"withheld", "restricted", "living", "unnamed_parents_hidden"}
     unsupported = render_couple_chart(con, root, str(tmp_path / "u.html"), partner_a=pid(con, "A"), layout="fan")
     assert unsupported["report_version"] == 1 and unsupported["unsupported"]
+
+
+def _pdf_boxes(path):
+    """Page boxes of a PDF in millimetres, read with zlib only: {box name: [(x0, y0, x1, y1), ...]}."""
+    import zlib
+
+    data = Path(path).read_bytes()
+    texts = [data]
+    for m in re.finditer(rb"stream\r?\n", data):
+        end = data.find(b"endstream", m.end())
+        try:
+            texts.append(zlib.decompress(data[m.end():end]))
+        except zlib.error:
+            continue
+    boxes = {}
+    for chunk in texts:
+        for name, nums in re.findall(rb"/(MediaBox|TrimBox|BleedBox)\s*\[([^\]]*)\]", chunk):
+            mm = tuple(round(float(n) * 25.4 / 72, 1) for n in nums.split())
+            boxes.setdefault(name.decode(), []).append(mm)
+    return boxes
+
+
+def _can_render_pdf():
+    import shutil
+
+    try:
+        import weasyprint  # noqa: F401
+        return True
+    except ImportError:
+        return bool(shutil.which("uvx") or shutil.which("weasyprint"))
+
+
+@pytest.mark.skipif(not _can_render_pdf(), reason="WeasyPrint is not available")
+@pytest.mark.parametrize("layout,trim,pages", [("poster", (700, 500), 1), ("spread", (210, 297), 2)])
+def test_pdf_trim_box_is_the_trim_and_bleed_surrounds_it(cs, tmp_path, layout, trim, pages):
+    root, con = cs
+    out = tmp_path / f"{layout}.pdf"
+    report = render_couple_chart(con, root, str(out), partner_a=pid(con, "A"), layout=layout, generations=2)
+    boxes = _pdf_boxes(out)
+    w, h = trim
+    assert len(boxes["TrimBox"]) == len(boxes["MediaBox"]) == pages
+    for (tx0, ty0, tx1, ty1), (mx0, my0, mx1, my1) in zip(boxes["TrimBox"], boxes["MediaBox"]):
+        # Compare boxes with each other, not with an origin: the trim is the page size, 3 mm inside the sheet.
+        assert (round(tx1 - tx0, 1), round(ty1 - ty0, 1)) == (w, h)
+        assert [round(v, 1) for v in (tx0 - mx0, ty0 - my0, mx1 - tx1, my1 - ty1)] == [3.0] * 4
+    assert boxes.get("BleedBox", boxes["MediaBox"]) == boxes["MediaBox"]
+    assert report["print"]["trim_mm"] == [w, h] and report["print"]["bleed_mm"] == 3
