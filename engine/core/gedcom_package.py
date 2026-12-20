@@ -312,3 +312,129 @@ def _open_folder(path: str, gedcom: Optional[str], limit: Optional[int]) -> Pack
         return Package(root, "folder", total, None, root, None, None, tuple(entries), (refusal,), tuple(trees), limit)
     return Package(root, "folder", total, None, root, chosen, os.path.join(root, *chosen.split("/")),
                    tuple(entries), (), tuple(trees), limit)
+
+
+# --- Image checks -----------------------------------------------------------------------------------------
+
+MAX_IMAGE_SIDE = 12_000
+MAX_IMAGE_PIXELS = 50_000_000
+_EXTENSIONS = {".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".webp": "webp"}
+FIX_DECODER = "Install Pillow to include these photos, or retry with the tree alone."
+
+
+def _sniff_image(head: bytes) -> Optional[str]:
+    if head[:3] == b"\xff\xd8\xff":
+        return "jpeg"
+    if head[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def _jpeg_size(data: bytes) -> Optional[Tuple[int, int]]:
+    i = 2
+    while i + 4 <= len(data):
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        if marker == 0xFF:
+            i += 1
+            continue
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            i += 2
+            continue
+        length = int.from_bytes(data[i + 2:i + 4], "big")
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            if i + 9 > len(data):
+                return None
+            return int.from_bytes(data[i + 7:i + 9], "big"), int.from_bytes(data[i + 5:i + 7], "big")
+        if length < 2:
+            return None
+        i += 2 + length
+    return None
+
+
+def _png_size(data: bytes) -> Optional[Tuple[int, int]]:
+    if len(data) < 24 or data[12:16] != b"IHDR":
+        return None
+    return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+
+
+def _webp_size(data: bytes) -> Optional[Tuple[int, int]]:
+    kind = data[12:16]
+    if kind == b"VP8 " and len(data) >= 30 and data[23:26] == b"\x9d\x01\x2a":
+        return (int.from_bytes(data[26:28], "little") & 0x3FFF, int.from_bytes(data[28:30], "little") & 0x3FFF)
+    if kind == b"VP8L" and len(data) >= 25 and data[20] == 0x2F:
+        bits = int.from_bytes(data[21:25], "little")
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    if kind == b"VP8X" and len(data) >= 30:
+        return int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1
+    return None
+
+
+def _pillow_decoder():
+    try:
+        from PIL import Image  # optional: never a mandatory dependency of the engine
+    except ImportError:
+        return None
+
+    def decode(path: str) -> Tuple[str, int, int]:
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+            with Image.open(path) as im:
+                im.load()   # reads every pixel; a header alone proves nothing
+                return str(im.format or "").lower(), im.size[0], im.size[1]
+    return decode
+
+
+def check_image(path: str, profile: str = "publication", decoder=None) -> Dict[str, object]:
+    """Check one image offline. Publication needs a full decode; local reads the header and decodes when it can.
+
+    `decoder(path) -> (format, width, height)` raises when the image does not decode. It defaults to Pillow when
+    installed. Returns {"status", "format", "width", "height", "decoded"} and, unless ok, "message".
+    """
+    def result(status: str, fmt: Optional[str] = None, size: Optional[Tuple[int, int]] = None,
+               decoded: bool = False, message: str = "") -> Dict[str, object]:
+        out: Dict[str, object] = {"status": status, "format": fmt, "width": size[0] if size else None,
+                                  "height": size[1] if size else None, "decoded": decoded}
+        if message:
+            out["message"] = message
+        return out
+
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return result("unsupported_format", message="The file is missing.")
+    if not stat.S_ISREG(st.st_mode):
+        return result("unsupported_format", message="Only regular files can be photos.")
+    if st.st_size > MAX_ENTRY_BYTES:
+        return result("unsupported_format", message=f"The photo is larger than {MAX_ENTRY_BYTES // (1024 * 1024)} MB.")
+    with open(path, "rb") as f:
+        head = f.read(64 * 1024)
+    fmt = _sniff_image(head)
+    expected = _EXTENSIONS.get(os.path.splitext(path)[1].lower())
+    if fmt is None or expected is None:
+        return result("unsupported_format", fmt, message="Only JPEG, PNG and WebP photos are supported.")
+    if fmt != expected:
+        return result("unsupported_format", fmt, message="The file's content does not match its name.")
+    size = {"jpeg": _jpeg_size, "png": _png_size, "webp": _webp_size}[fmt](head)
+    if not size or not all(size):
+        return result("unsupported_format", fmt, message="The photo's header cannot be read.")
+    if max(size) > MAX_IMAGE_SIDE or size[0] * size[1] > MAX_IMAGE_PIXELS:
+        return result("unsupported_format", fmt, size, message="The photo has too many pixels.")
+
+    decode = decoder or _pillow_decoder()
+    if decode is None:
+        if profile == "publication":
+            return result("image_decoder_unavailable", fmt, size, message=FIX_DECODER)
+        return result("ok", fmt, size)
+    try:
+        dfmt, width, height = decode(path)
+    except Exception:  # noqa: BLE001 - any decoder failure means the photo will not print
+        return result("unsupported_format", fmt, size, message="The photo is damaged and cannot be read.")
+    if dfmt != fmt or (width, height) != size:
+        return result("unsupported_format", fmt, size, message="The photo's content does not match its header.")
+    return result("ok", fmt, size, decoded=True)
