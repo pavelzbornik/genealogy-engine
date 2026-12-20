@@ -607,3 +607,56 @@ def test_small_hourglass_grows_on_the_poster(tiny):
     names = [t.size_pt for t in sheet.pages[0].texts if t.font == "serif" and t.style == "bold"]
     assert max(names) >= 3.5 * PLATE_FORMATS["poster"].min_pt, names
 
+
+def _converging(tmp_path):
+    """X and Y's son Abel; Abel and Zoe's son Basile; Abel and Basile's daughter Cora. Cora descends from Abel in
+    the first descendant generation and from Basile in the second, so one place is a repeat of the other."""
+    from engine.core.db import connect_db, default_db_path
+    from engine.core.import_gedcom import import_gedcom_to_workspace
+    from engine.core.scaffold import init_workspace
+
+    people = {"X": ("M", 1800), "Y": ("F", 1802), "Abel": ("M", 1830), "Zoe": ("F", 1832), "Basile": ("M", 1855),
+              "Cora": ("F", 1880)}
+    fams = [("F1", "X", "Y", ["Abel"]), ("F2", "Abel", "Zoe", ["Basile"]), ("F3", "Basile", "Abel", ["Cora"])]
+    lines = ["0 HEAD", "1 GEDC", "2 VERS 5.5.1", "1 CHAR UTF-8"]
+    for n, (sex, born) in people.items():
+        lines += [f"0 @{n}@ INDI", f"1 NAME {n} /Conv/", f"1 SEX {sex}", "1 BIRT", f"2 DATE {born}", "1 DEAT",
+                  f"2 DATE {born + 60}"]
+        lines += [f"1 FAMS @{f}@" for f, h, w, _ in fams if n in (h, w)]
+        lines += [f"1 FAMC @{f}@" for f, _, _, kids in fams if n in kids]
+    for f, h, w, kids in fams:
+        lines += [f"0 @{f}@ FAM", f"1 HUSB @{h}@", f"1 WIFE @{w}@"] + [f"1 CHIL @{k}@" for k in kids]
+    lines.append("0 TRLR")
+    root = tmp_path / "conv"
+    init_workspace(str(root), project_id="conv", name="Conv", locale="en")
+    (tmp_path / "c.ged").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    import_gedcom_to_workspace(str(tmp_path / "c.ged"), str(root), root_person=None)
+    return root, connect_db(default_db_path(str(root)))
+
+
+def test_hourglass_prints_the_number_a_repeat_refers_to_in_the_unboxed_generation(tmp_path):
+    root, con = _converging(tmp_path)
+    for layout in ("page", "poster"):
+        sheet = layout_hourglass(build_hourglass(con, "X", up=0, down=3, locale="en"), layout)
+        texts = [t.text for t in sheet.pages[0].texts]
+        refs = {m for t in texts for m in re.findall(r"= ?(\d+(?:\.\d+)+)", t)}
+        assert refs, texts
+        for ref in refs:
+            assert any(ref in t.split() for t in texts if not t.startswith("=")), (ref, texts)
+    con.close()
+
+
+def test_hourglass_fallback_measures_only_the_descendants_it_draws(tmp_path):
+    """A long name three generations down must not stop the page from showing the two generations that fit."""
+    from engine.core.descendants import build_descendants
+    from test_descendant_chart import _wide
+
+    root, con = _wide(tmp_path, width=4, depth=3)
+    deep = [n.card.person_id for n in build_descendants(con, "W1", "W2").root.walk()
+            if (n.card.number or "").count(".") == 3 and n.card.person_id]
+    con.execute("UPDATE persons SET full_name = ?, surname = ? WHERE id = ?",
+                ("Gus Wortheringtonfeatherstonehaughcholmondeleymarjoribanks",
+                 "Wortheringtonfeatherstonehaughcholmondeleymarjoribanks", deep[0]))
+    sheet = layout_hourglass(build_hourglass(con, "W1", up=0, down=3, locale="en"), "page")
+    assert sheet.descendant_generations < 3
+    con.close()
