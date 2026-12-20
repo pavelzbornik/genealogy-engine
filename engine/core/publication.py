@@ -726,8 +726,12 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
     else:
         con = connect_db(db_path, read_only=True)
         try:
-            chart_report = chart.render_couple_chart(con, str(ws), str(proof / "poster.pdf"), partners[0], partners[1],
-                                                     layout="poster", locale=language, audience="shared")
+            # The chart writes its HTML beside the PDF, and HTML can hold local paths: render in work/, keep the PDF.
+            (work / "poster").mkdir(parents=True, exist_ok=True)
+            chart_report = chart.render_couple_chart(con, str(ws), str(work / "poster" / "poster.pdf"), partners[0],
+                                                     partners[1], layout="poster", locale=language, audience="shared")
+            if (work / "poster" / "poster.pdf").is_file():
+                shutil.copyfile(work / "poster" / "poster.pdf", proof / "poster.pdf")
         except ValueError as exc:
             chart_report = {"unsupported": str(exc)}
         except Exception as exc:  # the chart's own exceptions, matched by name so neither module imports the other
