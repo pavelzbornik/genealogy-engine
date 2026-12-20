@@ -849,3 +849,19 @@ def test_a_manifest_path_leaving_the_package_is_refused(tmp_path, monkeypatch):
     (folder / "publication.json").write_text(json.dumps(manifest), encoding="utf-8")
     summary = inspect_input(package)
     assert (summary["refusals"][0]["field"], summary["refusals"][0]["reason"]) == ("media[0].file", "unsafe_path")
+
+
+
+def test_a_repeated_importer_message_is_shown_once(tmp_path, monkeypatch):
+    same = "Install Pillow to include these photos, or retry with the tree alone."
+    refusal = {"code": "image_decoder_unavailable", "message": same, "correction": same, "entry": "media/tom-1950.jpg"}
+    reader = _FakeReader(tmp_path, verdict="refused", refusals=[refusal], plain=True)
+    monkeypatch.setattr(publication, "_package_reader", lambda: reader)
+    assert inspect_input(pf.build(tmp_path, "gedcom"))["refusals"][0]["message"] == same
+
+
+def test_one_permitted_picture_reads_naturally(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    report = build_proof(_with_reader(monkeypatch, tmp_path), tmp_path / "p")
+    confirm = next(d for d in report["decisions"] if d["kind"] == "media_permission_confirm")
+    assert confirm["message"] == "Confirm you may reproduce this picture."

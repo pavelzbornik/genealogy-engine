@@ -44,7 +44,8 @@ def _attr(package: Any, name: str) -> Any:
 
 def _reader_refusal(r: Dict[str, Any]) -> Dict[str, str]:
     field = r.get("entry") or (f"line {r['line']}" if r.get("line") else "input")
-    text = " ".join(part.strip() for part in (r.get("message") or "", r.get("correction") or "") if part.strip())
+    parts = [part.strip() for part in (r.get("message") or "", r.get("correction") or "") if part and part.strip()]
+    text = " ".join(dict.fromkeys(parts))   # the importer sometimes repeats its message as the correction
     return _refusal(str(field), r.get("code") or r.get("reason") or "refused", text)
 
 
@@ -611,7 +612,8 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
     if manifest.get("permitted"):
         report["decisions"].append({"id": "media:permitted", "kind": "media_permission_confirm", "blocking": True,
                                     "files": [m["file"] for m in manifest["permitted"]],
-                                    "message": f"Confirm you may reproduce these {len(manifest['permitted'])} pictures."})
+                                    "message": "Confirm you may reproduce this picture." if len(manifest["permitted"]) == 1
+                                    else f"Confirm you may reproduce these {len(manifest['permitted'])} pictures."})
     report["settings"] = {"focus": focus, "language": language, "edition": settings.get("edition", "general"),
                           "profile": settings.get("profile", "publication"),
                           "generations": settings.get("generations"), "anchor": selection["anchor"],
