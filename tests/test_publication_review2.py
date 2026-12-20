@@ -214,3 +214,19 @@ def test_an_opening_paragraph_after_a_heading_stays_with_its_photos(tmp_path, re
     html = (tmp_path / "p" / "work" / "book-interior.html").read_text(encoding="utf-8")
     keep = html[html.index('<div class="photo-keep">'):]
     assert keep.index("om was the son of John Ashwell") < keep.index("Tom in 1950") < keep.index("Ada came from")
+
+
+# #192: the poster states the generations it draws ----------------------------------------------------------------
+
+def test_the_poster_reports_drawn_and_requested_generations_and_its_notes(tmp_path, renderer, monkeypatch):
+    from test_publication import _FakeChart, _STATED, _unrestricted_gedcom
+    note = "This tree fills a small part of the poster at the largest type the chart uses."
+    chart = _FakeChart(dict(_STATED, generations=2, requested_generations=6,
+                            warnings=[note, "Showing 2 of the 6 requested generations so the type stays legible.", note]))
+    monkeypatch.setattr(publication, "_couple_chart", lambda: chart)
+    report = build_proof(_unrestricted_gedcom(tmp_path), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    poster = next(l for l in report["layouts"] if l["id"] == "poster")
+    assert poster["generations"] == 2 and poster["requested_generations"] == 6
+    notes = [d for d in report["decisions"] if d["kind"] == "chart_note"]
+    assert [d["message"] for d in notes] == [note, "Showing 2 of the 6 requested generations so the type stays legible."]
+    assert all(d["blocking"] is False for d in notes)

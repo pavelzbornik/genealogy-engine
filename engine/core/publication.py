@@ -804,6 +804,12 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
             printed = chart_report.get("print") or {}
             layout = {"id": "poster", "product": "poster", "trim_mm": printed.get("trim_mm") or facts.get("trim_mm"),
                       "bleed_mm": printed.get("bleed_mm", 0), "sheets": facts.get("pages", 1)}
+            for key in ("generations", "requested_generations"):
+                if chart_report.get(key) is not None:
+                    layout[key] = chart_report[key]
+            for n, note in enumerate(dict.fromkeys(chart_report.get("warnings") or [])):
+                report["decisions"].append({"id": f"poster:note:{n}", "kind": "chart_note", "blocking": False,
+                                            "message": note})
             if printed.get("trim_mm") and facts.get("trim_mm") and \
                     [round(v) for v in facts["trim_mm"]] != [round(v) for v in printed["trim_mm"]]:
                 layout["warnings"] = ["trim_box_mismatch"]
