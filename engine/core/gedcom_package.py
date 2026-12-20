@@ -5,6 +5,9 @@ into a folder the caller owns, and finds the one family tree. It never opens a n
 writes outside `tmp_dir`. Problems with the input come back as `Refusal`s on the returned `Package`, so a
 caller can show them; only a misuse by the caller (a `tmp_dir` that is a file) raises.
 
+The caller owns `tmp_dir` and must keep it private to this process: the reader trusts that nobody else writes
+into it while it works. Each call extracts into a new folder inside it, and the caller deletes `tmp_dir`.
+
 See docs/superpowers/specs/2026-12-19-gedcom-source-media-fidelity-design.md, "Package checks".
 """
 from __future__ import annotations
@@ -13,6 +16,7 @@ import hashlib
 import os
 import re
 import stat
+import tempfile
 import unicodedata
 import zipfile
 import zlib
@@ -187,6 +191,7 @@ def _open_zip(path: str, tmp_dir: str, gedcom: Optional[str], size: int, digest:
             return refuse("archive_limit", f"The ZIP holds more than {MAX_ENTRIES} entries.")
         seen: Dict[str, str] = {}
         total = 0
+        file_names = {_fold(i.filename) for i in infos if not i.filename.endswith("/")}
         for info in infos:
             name = info.filename
             why = _unsafe_name(name)
@@ -197,6 +202,9 @@ def _open_zip(path: str, tmp_dir: str, gedcom: Optional[str], size: int, digest:
                 return refuse("archive_entry_unsafe", "Two entries have the same name.", name,
                               "Rename one of the files.")
             seen[folded] = name
+            parts = folded.split("/")
+            if any("/".join(parts[:i]) in file_names for i in range(1, len(parts))):
+                return refuse("archive_entry_unsafe", "A file and a folder have the same name.", name)
             if info.flag_bits & 0x1:
                 return refuse("archive_entry_unsafe", "The entry is encrypted.", name, "Create the ZIP without a password.")
             kind = stat.S_IFMT(info.external_attr >> 16)   # 0 when the archiver stored no type
@@ -205,6 +213,10 @@ def _open_zip(path: str, tmp_dir: str, gedcom: Optional[str], size: int, digest:
                 return refuse("archive_entry_unsafe", "Only regular files and folders are allowed.", name)
             if is_dir:
                 continue
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                # Other methods cannot be read with a bounded amount of memory.
+                return refuse("archive_entry_unsafe", "The entry uses a compression method that is not supported.",
+                              name, "Create the ZIP again with ordinary (deflate) compression.")
             if name.lower().endswith(_ARCHIVE_SUFFIXES):
                 return refuse("archive_entry_unsafe", "Archives inside the package are not allowed.", name)
             total += info.file_size
@@ -216,8 +228,7 @@ def _open_zip(path: str, tmp_dir: str, gedcom: Optional[str], size: int, digest:
             if info.file_size > MAX_RATIO * max(info.compress_size, 1):
                 return refuse("archive_limit", "The file expands too much to be a photo or a tree.", name)
 
-        root = os.path.join(tmp_dir, "package")
-        os.makedirs(root, exist_ok=True)
+        root = tempfile.mkdtemp(prefix="package-", dir=tmp_dir)   # a new folder for every call
         entries: List[Entry] = []
         trees: List[str] = []
         nested: Optional[str] = None
@@ -228,12 +239,14 @@ def _open_zip(path: str, tmp_dir: str, gedcom: Optional[str], size: int, digest:
                 os.makedirs(target, exist_ok=True)
                 entries.append(Entry(name, "dir", 0))
                 continue
-            os.makedirs(os.path.dirname(target), exist_ok=True)
             cap = info.file_size if name.lower().endswith(".ged") else min(info.file_size, MAX_ENTRY_BYTES)
             written = 0
             head = b""
+            created = False
             try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
                 fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                created = True
                 with os.fdopen(fd, "wb") as out, zf.open(info) as src:
                     for chunk in iter(lambda: src.read(_CHUNK), b""):
                         written += len(chunk)
@@ -243,11 +256,11 @@ def _open_zip(path: str, tmp_dir: str, gedcom: Optional[str], size: int, digest:
                             head += chunk[:512 - len(head)]
                         out.write(chunk)
             except OverflowError:
-                os.unlink(target)
+                os.unlink(target)   # created by this call
                 return refuse("archive_damaged", "The file does not match the size the ZIP declares.", name,
                               "Create the ZIP again.")
-            except (zipfile.BadZipFile, zlib.error, EOFError, OSError):
-                if os.path.exists(target):
+            except (zipfile.BadZipFile, zlib.error, EOFError, OSError, NotImplementedError):
+                if created:
                     os.unlink(target)
                 return refuse("archive_damaged", "The ZIP file is damaged.", name, "Create the ZIP again.")
             if _is_zip(head):
@@ -282,30 +295,33 @@ def _open_folder(path: str, gedcom: Optional[str], limit: Optional[int]) -> Pack
     stack = [""]
     while stack:
         rel_dir = stack.pop()
+        listing = []
         with os.scandir(os.path.join(root, *rel_dir.split("/")) if rel_dir else root) as it:
-            for de in sorted(it, key=lambda d: d.name):
-                rel = f"{rel_dir}/{de.name}" if rel_dir else de.name
-                if _fold(rel) in seen:
-                    return refuse("archive_entry_unsafe", "Two files have the same name.", rel)
-                seen[_fold(rel)] = rel
-                if de.is_symlink():
-                    return refuse("archive_entry_unsafe", "Links are not allowed.", rel)
-                if de.is_dir(follow_symlinks=False):
-                    entries.append(Entry(rel + "/", "dir", 0))
-                    stack.append(rel)
-                    continue
-                if not de.is_file(follow_symlinks=False):
-                    return refuse("archive_entry_unsafe", "Only regular files and folders are allowed.", rel)
-                size = de.stat(follow_symlinks=False).st_size
-                total += size
-                if len(entries) >= MAX_ENTRIES:
-                    return refuse("archive_limit", f"The folder holds more than {MAX_ENTRIES} files.")
-                if total > MAX_EXPANDED_BYTES:
-                    return refuse("archive_limit", "The folder is too large.")
-                entries.append(Entry(rel, "file", size))
-                with open(de.path, "rb") as f:
-                    if looks_like_gedcom(f.read(512)):
-                        trees.append(rel)
+            for de in it:   # bounded before sorting, so a huge folder is never read in full
+                listing.append(de)
+                if len(entries) + len(listing) > MAX_ENTRIES:
+                    return refuse("archive_limit", f"The folder holds more than {MAX_ENTRIES} entries.")
+        for de in sorted(listing, key=lambda d: d.name):
+            rel = f"{rel_dir}/{de.name}" if rel_dir else de.name
+            if _fold(rel) in seen:
+                return refuse("archive_entry_unsafe", "Two files have the same name.", rel)
+            seen[_fold(rel)] = rel
+            if de.is_symlink():
+                return refuse("archive_entry_unsafe", "Links are not allowed.", rel)
+            if de.is_dir(follow_symlinks=False):
+                entries.append(Entry(rel + "/", "dir", 0))
+                stack.append(rel)
+                continue
+            if not de.is_file(follow_symlinks=False):
+                return refuse("archive_entry_unsafe", "Only regular files and folders are allowed.", rel)
+            size = de.stat(follow_symlinks=False).st_size
+            total += size
+            if total > MAX_EXPANDED_BYTES:
+                return refuse("archive_limit", "The folder is too large.")
+            entries.append(Entry(rel, "file", size))
+            with open(de.path, "rb") as f:
+                if looks_like_gedcom(f.read(512)):
+                    trees.append(rel)
     trees.sort()
     chosen, refusal = _pick_tree(trees, gedcom)
     if refusal:
@@ -332,26 +348,35 @@ def _sniff_image(head: bytes) -> Optional[str]:
     return None
 
 
-def _jpeg_size(data: bytes) -> Optional[Tuple[int, int]]:
-    i = 2
-    while i + 4 <= len(data):
-        if data[i] != 0xFF:
+def _jpeg_size_file(path: str) -> Optional[Tuple[int, int]]:
+    """Walk the JPEG's segments from the file, so metadata of any size before the frame header is skipped."""
+    with open(path, "rb") as f:
+        if f.read(2) != b"\xff\xd8":
             return None
-        marker = data[i + 1]
-        if marker == 0xFF:
-            i += 1
-            continue
-        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
-            i += 2
-            continue
-        length = int.from_bytes(data[i + 2:i + 4], "big")
-        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-            if i + 9 > len(data):
+        for _ in range(10_000):                     # far more segments than any real photo has
+            pair = f.read(2)
+            if len(pair) < 2 or pair[0] != 0xFF:
                 return None
-            return int.from_bytes(data[i + 7:i + 9], "big"), int.from_bytes(data[i + 5:i + 7], "big")
-        if length < 2:
-            return None
-        i += 2 + length
+            marker = pair[1]
+            while marker == 0xFF:                   # fill bytes
+                nxt = f.read(1)
+                if not nxt:
+                    return None
+                marker = nxt[0]
+            if marker == 0x01 or 0xD0 <= marker <= 0xD7:
+                continue
+            raw = f.read(2)
+            if len(raw) < 2:
+                return None
+            length = int.from_bytes(raw, "big")
+            if length < 2:
+                return None
+            if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                frame = f.read(5)
+                if len(frame) < 5:
+                    return None
+                return int.from_bytes(frame[3:5], "big"), int.from_bytes(frame[1:3], "big")
+            f.seek(length - 2, os.SEEK_CUR)
     return None
 
 
@@ -420,7 +445,7 @@ def check_image(path: str, profile: str = "publication", decoder=None) -> Dict[s
         return result("unsupported_format", fmt, message="Only JPEG, PNG and WebP photos are supported.")
     if fmt != expected:
         return result("unsupported_format", fmt, message="The file's content does not match its name.")
-    size = {"jpeg": _jpeg_size, "png": _png_size, "webp": _webp_size}[fmt](head)
+    size = _jpeg_size_file(path) if fmt == "jpeg" else {"png": _png_size, "webp": _webp_size}[fmt](head)
     if not size or not all(size):
         return result("unsupported_format", fmt, message="The photo's header cannot be read.")
     if max(size) > MAX_IMAGE_SIDE or size[0] * size[1] > MAX_IMAGE_PIXELS:

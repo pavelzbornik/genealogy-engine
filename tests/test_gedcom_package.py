@@ -227,3 +227,40 @@ def test_tmp_dir_is_created_but_must_not_be_a_file(tmp_path):
     assert open_package(str(ged), str(tmp_path / "new" / "dir")).refusals == ()
     with pytest.raises(ValueError):
         open_package(str(ged), str(ged))
+
+
+# --- Review round 1 ----------------------------------------------------------------------------------------
+
+def test_each_open_extracts_into_its_own_folder(tmp_path):
+    z = _zip(tmp_path / "in.zip", {"tree.ged": TREE, "media/a.jpg": b"\xff\xd8\xff\xd9"})
+    work = _tmp(tmp_path)
+    first = open_package(str(z), str(work))
+    second = open_package(str(z), str(work))
+    assert first.ok and second.ok and first.root != second.root
+    assert Path(first.gedcom_path).is_file() and Path(second.gedcom_path).is_file()
+
+
+def test_only_stored_and_deflated_entries_are_read(tmp_path):
+    z = tmp_path / "bz.zip"
+    with zipfile.ZipFile(str(z), "w") as zz:
+        zz.writestr("tree.ged", TREE)
+        zz.writestr("media/a.jpg", b"\xff\xd8" + b"x" * 100, compress_type=zipfile.ZIP_BZIP2)
+    pkg = open_package(str(z), str(_tmp(tmp_path)))
+    assert _codes(pkg) == ["archive_entry_unsafe"] and pkg.refusals[0].entry == "media/a.jpg"
+
+
+def test_a_file_and_a_folder_with_one_name_refuse_cleanly(tmp_path):
+    z = _zip(tmp_path / "p.zip", {"tree.ged": TREE, "media": b"x", "media/a.jpg": b"\xff\xd8"})
+    assert _codes(open_package(str(z), str(_tmp(tmp_path)))) == ["archive_entry_unsafe"]
+
+
+def test_folder_directories_count_toward_the_entry_limit(tmp_path, monkeypatch):
+    import engine.core.gedcom_package as gp
+
+    folder = tmp_path / "export"
+    folder.mkdir()
+    (folder / "tree.ged").write_text(TREE, encoding="utf-8")
+    for i in range(12):
+        (folder / f"d{i}").mkdir()
+    monkeypatch.setattr(gp, "MAX_ENTRIES", 10)
+    assert _codes(open_package(str(folder), str(_tmp(tmp_path)))) == ["archive_limit"]

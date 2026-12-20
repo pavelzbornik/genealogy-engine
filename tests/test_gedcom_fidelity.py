@@ -351,6 +351,72 @@ def test_pedigree_restriction_and_dangling_links_are_reported(tmp_path):
     rep = _account(_tree(tmp_path, extra), tmp_path)
     assert rep["verdict"] == "accepted"
     paths = {u["path"] for u in rep["unsupported"]}
-    assert {"INDI.RESN", "INDI.FAMC.PEDI"} <= paths
+    assert {"INDI.RESN", "INDI.FAMC"} <= paths          # the dangling link and its PEDI are reported together
     unresolved = {i["category"]: i["count"] for i in _issue(rep, "unresolved_xref")}
     assert unresolved == {"tree": 2, "citations": 1, "notes": 1, "media": 1}
+
+
+# --- Review round 1 ----------------------------------------------------------------------------------------
+
+def _paths(rep):
+    return {u["path"] for u in rep["unsupported"]}
+
+
+def test_utf16_trees_are_read_by_the_importer_too(tmp_path):
+    from engine.core.import_gedcom import parse_gedcom
+    text = TREE.format(extra="").replace("1 CHAR UTF-8\n", "1 CHAR UNICODE\n")
+    p = _tree(tmp_path, text=text, encoding="utf-16")
+    assert list(parse_gedcom(str(p))["individuals"]) == ["I1"]
+    assert _account(p, tmp_path)["lines"]["reported"] == 0
+
+
+def test_lowercase_tags_the_importer_skips_are_reported(tmp_path):
+    rep = _account(_tree(tmp_path, "1 occu miller\n"), tmp_path, profile="local")
+    assert "INDI.occu" in _paths(rep)
+
+
+def test_name_parts_count_only_when_the_name_keeps_them(tmp_path):
+    same = _account(_tree(tmp_path, "", text=TREE.format(extra="").replace(
+        "1 NAME Wren /Ashby/\n", "1 NAME Wren /Ashby/\n2 GIVN Wren\n2 SURN Ashby\n")), tmp_path)
+    assert same["lines"]["reported"] == 0
+    other = _account(_tree(tmp_path, "", name="b.ged", text=TREE.format(extra="").replace(
+        "1 NAME Wren /Ashby/\n", "1 NAME Wren /Ashby/\n2 GIVN Wren Amelia\n2 NICK Wee\n")), tmp_path / "2")
+    assert {"INDI.NAME.GIVN", "INDI.NAME.NICK"} <= _paths(other)
+
+
+def test_events_the_importer_drops_are_reported(tmp_path):
+    rep = _account(_tree(tmp_path, "1 BAPM\n2 NOTE At sea\n1 DEAT\n2 NOTE Lost in the flood\n"), tmp_path)
+    assert {"INDI.BAPM", "INDI.DEAT.NOTE"} <= _paths(rep)
+    assert "INDI.DEAT" not in _paths(rep)          # still marks the person as dead
+
+
+def test_family_links_count_only_when_they_make_relationships(tmp_path):
+    fams = ("0 @I2@ INDI\n1 NAME Ivo /Ashby/\n1 FAMC @F2@\n"
+            "0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I9@\n1 MARR\n2 DATE 1820\n"
+            "0 @F2@ FAM\n1 HUSB @I1@\n")
+    text = TREE.format(extra="1 FAMS @F1@\n").replace("0 TRLR\n", fams + "0 TRLR\n")
+    rep = _account(_tree(tmp_path, text=text), tmp_path, profile="local")
+    assert {"FAM.WIFE", "FAM.MARR", "INDI.FAMC"} <= _paths(rep)
+    assert "INDI.FAMS" not in _paths(rep) and "FAM.HUSB" not in _paths(rep)
+
+
+def test_redacted_version_is_a_version_number_or_other(tmp_path):
+    rep = _account(_tree(tmp_path, text=TREE.format(extra="").replace("5.5.1", "Wren Ashby 1801")), tmp_path)
+    assert redact(rep)["input"]["version"] == "other"
+    assert redact(_account(FIXTURE, tmp_path / "2"))["input"]["version"] == "5.5.1"
+
+
+def test_deep_nesting_is_a_structure_error_not_a_crash(tmp_path):
+    deep = "".join(f"{i} _X{i} v\n" for i in range(2, 160))
+    rep = _account(_tree(tmp_path, "1 _X1 v\n" + deep), tmp_path)
+    assert _codes(rep) == ["structure_invalid"]
+    local = _account(_tree(tmp_path, "1 _X1 v\n" + deep, name="b.ged"), tmp_path / "2", profile="local")
+    assert local["verdict"] == "accepted"
+
+
+def test_byte_order_mark_does_not_override_the_declared_charset(tmp_path):
+    ansel = TREE.format(extra="").replace("UTF-8", "ANSEL")
+    assert _codes(_account(_tree(tmp_path, text=ansel, encoding="utf-8-sig"), tmp_path)) == ["charset_unsupported"]
+    bare = TREE.format(extra="").replace("1 CHAR UTF-8\n", "")
+    rep = _account(_tree(tmp_path, text=bare, encoding="utf-8-sig", name="b.ged"), tmp_path / "2")
+    assert rep["verdict"] == "accepted" and _issue(rep, "charset_missing")
