@@ -438,3 +438,19 @@ def check_image(path: str, profile: str = "publication", decoder=None) -> Dict[s
     if dfmt != fmt or (width, height) != size:
         return result("unsupported_format", fmt, size, message="The photo's content does not match its header.")
     return result("ok", fmt, size, decoded=True)
+
+
+# --- Accounting entry points ------------------------------------------------------------------------------
+# The report lives in gedcom_fidelity, which imports this module; these wrappers import it lazily so callers can
+# reach open_package, account and resolve_path through one module.
+
+def account(package: Package, profile: str = "publication", decoder=None) -> Dict[str, object]:
+    """See gedcom_fidelity.account."""
+    from .gedcom_fidelity import account as _account
+    return _account(package, profile=profile, decoder=decoder)
+
+
+def resolve_path(package: Package, value: Optional[str], base: str = "root") -> Dict[str, object]:
+    """See gedcom_fidelity.resolve_path."""
+    from .gedcom_fidelity import resolve_path as _resolve
+    return _resolve(package, value, base=base)
