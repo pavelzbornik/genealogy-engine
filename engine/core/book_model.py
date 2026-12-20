@@ -1567,13 +1567,16 @@ def build_book_model(
     privacy_warnings: List[str] = []
     restricted_count = sum(1 for pid in scoped_person_ids if pid in persons and persons[pid]["restricted"])
     if restricted_count:
-        privacy_warnings.append(f"Withheld {restricted_count} people whose records carry a privacy restriction.")
+        privacy_warnings.append(f"Withheld {restricted_count} " + ("person whose record carries" if restricted_count == 1
+                                else "people whose records carry") + " a privacy restriction.")
     if hidden_slugs:
-        privacy_warnings.append(f"Left out {len(hidden_slugs)} lineage(s) whose anchor is withheld or named after "
-                                "a restricted person, with their stories.")
+        lines_left = len(hidden_slugs)
+        privacy_warnings.append(f"Left out {lines_left} " + ("lineage whose anchor is" if lines_left == 1
+                                else "lineages whose anchors are") + " withheld or named after a restricted person, "
+                                "with their stories.")
     if left_out_ancestors:
         privacy_warnings.append(f"{'Left out' if shared else 'A shared rendition leaves out'} {left_out_ancestors} "
-                                "ancestor(s) of restricted people.")
+                                + ("ancestor" if left_out_ancestors == 1 else "ancestors") + " of restricted people.")
     story_maps = dict(book_cfg.get("maps", {}))
     for path, meta in catalogue.items():
         if meta.get("map_headings"):
