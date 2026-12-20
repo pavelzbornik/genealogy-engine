@@ -10,8 +10,10 @@ after the wait exits 1 without a stop. The browser follows redirects by itself, 
 passed a disallowed path is discarded (exit 2). Sources with a browser policy (access tickets), an agent sign-in, or
 automated_browser=False are refused.
 
-The workspace owner may set GENEALOGY_PAGE_PROXY in .env (an op:// reference or a plain value) to route the reader
-through a proxy, such as a local VPN container. Brake records stay keyed by site; with `"page_proxy_brake": "separate"`
+The workspace owner may set GENEALOGY_PAGE_PROXY in .env (an op:// reference or a plain value) to add a "vpn" route
+through a proxy, such as a local VPN container; each read picks direct or vpn (--route, else project.json page_routes).
+With GENEALOGY_PAGE_SOLVER set, a bot check Camoufox cannot clear goes once to that FlareSolverr-compatible service,
+on the same route. Brake records stay keyed by site; with `"page_proxy_brake": "separate"`
 in project.json the proxy route keeps its own records under <site>@proxy. The engine never picks or switches a proxy.
 """
 from __future__ import annotations
