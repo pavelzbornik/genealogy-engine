@@ -546,7 +546,8 @@ def test_shared_default_partner_counts_only_publishable_children(small, tmp_path
     adam, kids = _sid(con, "Adam"), [_sid(con, "Cara"), _sid(con, "Dan")]
     con.execute("UPDATE person_computed SET is_living = 1 WHERE person_id IN (?, ?)", kids)
     try:
-        assert build_descendants(con, adam).root_partner.name == "Bea Test"
+        # Both audiences ignore withheld children when choosing, so neither prints a hidden family.
+        assert build_descendants(con, adam).root_partner.name == "Lena Test"
         assert build_descendants(con, adam, audience="shared").root_partner.name == "Lena Test"
         sheet = layout_extended_couple(con, adam, None, "page", descendants=1, audience="shared")
         assert "Lena Test" in joined(sheet) and "Bea Test" not in joined(sheet)
