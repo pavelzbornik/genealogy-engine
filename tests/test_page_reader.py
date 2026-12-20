@@ -440,3 +440,55 @@ def test_partial_screenshots_are_private_to_each_read(ws, tmp_path):
     assert _read(ws, runner=Recording(), screenshot=str(shot)).code == 0
     assert neighbour.read_bytes() == b"keep"            # a file this read did not create is never touched
     assert len(set(seen)) == 2 and str(neighbour) not in seen
+
+
+# --- routes (direct / vpn), chosen per read ---------------------------------------------------------------------
+
+def _project_json(ws, **extra):
+    (ws / "project.json").write_text(json.dumps({"optional_tools": ["camoufox"], **extra}), encoding="utf-8")
+
+
+def test_route_vpn_by_default_when_a_proxy_is_set_and_no_page_routes(ws, monkeypatch):
+    monkeypatch.setenv("GENEALOGY_PAGE_PROXY", "http://127.0.0.1:8888")
+    runner = FakeRunner()
+    out = _read(ws, runner=runner).output
+    assert out["route"] == "vpn" and out["via_proxy"] is True and runner.calls[0]["proxy"] == "http://127.0.0.1:8888"
+
+
+def test_route_flag_overrides_the_default(ws, monkeypatch):
+    monkeypatch.setenv("GENEALOGY_PAGE_PROXY", "http://127.0.0.1:8888")
+    runner = FakeRunner()
+    out = _read(ws, runner=runner, route="direct").output
+    assert out["route"] == "direct" and out["via_proxy"] is False and runner.calls[0]["proxy"] is None
+
+
+def test_page_routes_default_and_longest_site_match(ws, monkeypatch):
+    monkeypatch.setenv("GENEALOGY_PAGE_PROXY", "http://127.0.0.1:8888")
+    _project_json(ws, page_routes={"default": "vpn", "sites": {"geneanet.org": "direct", "gw.geneanet.org": "vpn",
+                                                                "example.org": "direct"}})
+    assert _read(ws).output["route"] == "vpn"                                     # gw.geneanet.org beats geneanet.org
+    for url, route in (("https://en.geneanet.org/x", "direct"), ("https://other.example/x", "vpn")):   # vpn: default
+        assert _read(ws, url, runner=FakeRunner(dict(PAGE, final_url=url))).output["route"] == route
+
+
+def test_route_vpn_without_a_proxy_exits_2(ws):
+    runner = FakeRunner()
+    res = _read(ws, runner=runner, route="vpn")
+    assert res.code == 2 and "GENEALOGY_PAGE_PROXY" in res.message and runner.calls == []
+
+
+@pytest.mark.parametrize("routes", [{"default": "tor"}, {"sites": {"x.org": "fast"}}, ["direct"]])
+def test_bad_page_routes_exit_2(ws, routes):
+    _project_json(ws, page_routes=routes)
+    res = _read(ws)
+    assert res.code == 2 and "page_routes" in res.message
+
+
+def test_a_shared_stop_holds_on_both_routes(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    monkeypatch.setenv("GENEALOGY_PAGE_PROXY", "http://127.0.0.1:8888")
+    with pytest.raises(brake.Stopped):
+        brake.stop_site("geneanet.org", "HTTP 403")
+    assert _read(ws, route="vpn").code == 3
+    assert _read(ws, route="direct").code == 3

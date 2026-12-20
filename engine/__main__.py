@@ -909,6 +909,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_page_read.add_argument("--wait", type=float, default=30.0, help="Seconds to wait for a bot check to clear (default 30)")
     p_page_read.add_argument("--screenshot", default=None, help="Save a full-page screenshot to this path")
     p_page_read.add_argument("--html", action="store_true", help="Include the page HTML in the output")
+    p_page_read.add_argument("--route", choices=("direct", "vpn"), default=None,
+                             help="Route for this read (default: project.json page_routes, else vpn when GENEALOGY_PAGE_PROXY is set)")
 
     # init (scaffold new canonical workspace)
     p_pub = sub.add_parser(
@@ -2271,7 +2273,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(f"page setup: {message}" if code == 2 else message, file=sys.stderr if code else sys.stdout)
             return code
         shot = os.path.abspath(args.screenshot) if args.screenshot else None
-        res = page_reader.read(root, args.url, wait=args.wait, screenshot=shot, want_html=args.html)
+        res = page_reader.read(root, args.url, wait=args.wait, screenshot=shot, want_html=args.html, route=args.route)
         if res.output:
             print(json.dumps(res.output, ensure_ascii=False))
         if res.message:

@@ -160,7 +160,26 @@ def _stopped(call: Callable[[], Any]) -> bool:
 
 
 
+ROUTES = ("direct", "vpn")
+
+
+def _route_for(routes: Any, host: str, proxy: Optional[str]):
+    """(route, error) for a read without --route: the longest `page_routes.sites` match, else its default, else vpn
+    when a proxy is set (the first version's behaviour), else direct."""
+    if routes is None:
+        return ("vpn" if proxy else "direct"), None
+    bad = 'page_routes in project.json must look like {"default": "direct"|"vpn", "sites": {"<host>": "direct"|"vpn"}}'
+    if not isinstance(routes, dict) or not isinstance(routes.get("sites", {}), dict):
+        return None, bad
+    sites = routes.get("sites", {})
+    if routes.get("default", "direct") not in ROUTES or any(v not in ROUTES for v in sites.values()):
+        return None, bad
+    matches = [s for s in sites if host == s.lower() or host.endswith("." + s.lower())]
+    return (sites[max(matches, key=len)] if matches else routes.get("default", "direct")), None
+
+
 def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] = None, want_html: bool = False,
+         route: Optional[str] = None,
          runner: Optional[Callable[[Dict[str, Any], Turn], Dict[str, Any]]] = None) -> ReadResult:
     if not enabled(root):
         return ReadResult(2, NOT_ENABLED)
@@ -178,12 +197,22 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
         proxy = credentials.resolve_var(PROXY_VAR, os.path.join(root, ".env"), required=False).strip() or None
     except credentials.CredentialError as exc:
         return ReadResult(2, str(exc))
-    choice = _project(root).get("page_proxy_brake", "shared")
+    project = _project(root)
+    if route is None:
+        route, error = _route_for(project.get("page_routes"), host, proxy)
+        if error:
+            return ReadResult(2, error)
+    if route not in ROUTES:
+        return ReadResult(2, "the route is direct or vpn")
+    if route == "vpn" and not proxy:
+        return ReadResult(2, f"the vpn route needs {PROXY_VAR} in the workspace .env; the workspace owner sets it")
+    proxy = proxy if route == "vpn" else None
+    choice = project.get("page_proxy_brake", "shared")
     if choice not in ("shared", "separate"):
         return ReadResult(2, 'page_proxy_brake in project.json must be "shared" or "separate"')
-    route = "proxy" if proxy and choice == "separate" else "direct"
+    brake_route = "proxy" if proxy and choice == "separate" else "direct"
     site = sources.brake_key(src) if src is not None else host   # geneanet.org covers gw. and en.geneanet.org
-    key = site + brake.PROXY_ROUTE if route == "proxy" else site
+    key = site + brake.PROXY_ROUTE if brake_route == "proxy" else site
     group_name, _ = brake._site_group(key)
     if brake.stopped_until(key):   # before starting a browser for nothing
         return ReadResult(3, f"{group_name} is stopped in the brake; do other work and tell the user")
@@ -204,7 +233,7 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
               "robots_agents": list(ROBOTS_AGENTS)}
     try:
         res = _judge(url, host, src, key, group_name, (runner or subprocess_runner)(config, turn), stopped, want_html,
-                     bool(proxy), route)
+                     route, brake_route)
         if partial and res.accepted and os.path.getsize(partial) > 0:
             os.replace(partial, screenshot)
             res.output["screenshot"] = screenshot
@@ -215,7 +244,7 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
 
 
 def _judge(url: str, host: str, src: Optional[sources.Source], key: str, group_name: Optional[str],
-           page: Dict[str, Any], stopped: list, want_html: bool, via_proxy: bool, route: str) -> ReadResult:
+           page: Dict[str, Any], stopped: list, want_html: bool, route: str, brake_route: str) -> ReadResult:
     if stopped or page.get("stopped"):
         return ReadResult(3, f"{group_name or host} is stopped in the brake; do other work and tell the user")
     if page.get("error"):
@@ -231,7 +260,8 @@ def _judge(url: str, host: str, src: Optional[sources.Source], key: str, group_n
     status, final_url = page.get("status"), page.get("final_url") or url
     challenge = bool(CHALLENGE.search(title) or CHALLENGE.search(html[:200000]))
     output: Dict[str, Any] = {"url": url, "final_url": final_url, "status": status, "title": title,
-                              "challenge": challenge, "text": text, "via_proxy": via_proxy, "brake_route": route}
+                              "challenge": challenge, "text": text, "route": route, "via_proxy": route == "vpn",
+                              "brake_route": brake_route}
     if want_html:
         output["html"] = html
 
@@ -249,7 +279,7 @@ def _judge(url: str, host: str, src: Optional[sources.Source], key: str, group_n
     if reason and group_name:
         if _stopped(lambda: brake.stop_site(key, f"page reader: {reason}")):   # the refusal page itself is not returned
             return ReadResult(3, f"{host} refused the page ({reason}); the brake stopped it. Do not retry; tell the user",
-                              {k: output[k] for k in ("url", "final_url", "status", "via_proxy", "brake_route")})
+                              {k: output[k] for k in ("url", "final_url", "status", "route", "via_proxy", "brake_route")})
     # The browser follows redirects on its own (Camoufox does not let them be stopped first). Only this host's
     # robots.txt is known, so a page that left the host, or passed a path robots.txt disallows, is discarded.
     away = next((h for h in [*(page.get("hops") or []), final_url] if (urlsplit(h).hostname or "").lower() != host), None)
