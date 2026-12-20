@@ -87,6 +87,7 @@ OTHER = {
         'batch',
         'consistency import',
         'export gedcom|engine-package|book',
+        'publish',
         'import gedcom',
         'init',
         'migrate',

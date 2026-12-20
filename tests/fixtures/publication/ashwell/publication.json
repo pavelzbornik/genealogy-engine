@@ -1,0 +1,17 @@
+{
+  "format": "genealogy-publication-input",
+  "version": 1,
+  "tree": "family.ged",
+  "audience": "private-draft",
+  "example": true,
+  "language": "en",
+  "title": "Ashwell & Corran",
+  "focus": {"family": "@F1@"},
+  "chapters": [
+    {"file": "stories/wedding.md", "title": "The wedding at Brockmere", "family": "@F1@", "illustrations": ["media/brockmere.jpg"]}
+  ],
+  "media": [
+    {"file": "media/brockmere.jpg", "kind": "illustration", "caption": "Brockmere, an imagined view", "rights": "review_required"},
+    {"file": "media/tom-1950.jpg", "kind": "photo", "caption": "Tom Ashwell, 1950", "rights": "permitted", "person": "@I1@"}
+  ]
+}

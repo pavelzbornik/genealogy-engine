@@ -932,8 +932,14 @@ def build_book_html(
     thumb_dir: Optional[str] = None,
     basemap: bool = False,
     measure_register: bool = False,
+    cover: str = "include",
 ) -> str:
-    """Render a BookModel into a complete self-contained HTML/CSS Paged Media document."""
+    """Render a BookModel into a complete self-contained HTML/CSS Paged Media document.
+
+    `cover` is "include" (default), "omit" for a print interior without the cover, or "only" for the cover alone.
+    """
+    if cover not in COVER_CHOICES:
+        raise ValueError(f"cover must be one of {', '.join(COVER_CHOICES)}")
     theme = get_theme(theme_name)
     t = strings_for(model.locale)
     prefix = t["ancestor_prefix"]
@@ -958,6 +964,16 @@ def build_book_html(
         f'<div class="cover-foot">{_esc(model.cover_crop_caption or model.title)}</div>'
         f"</div></section>"
     )
+    if cover == "only":
+        return (
+            f'<!DOCTYPE html>\n<html lang="{_esc(model.locale)}">\n<head>\n'
+            f'<meta charset="utf-8"/>\n'
+            f"<title>{_esc(model.title)}</title>\n"
+            f"<style>{css}</style>\n"
+            f"</head>\n<body>\n{cover_html}\n</body>\n</html>\n"
+        )
+    if cover == "omit":
+        cover_html = ""
 
     # Front Matter: Epigraph + Interactive TOC
     guide_title, guide, glossary_title, glossary, reader_css = reader_pages(model, profile == "mobile")
@@ -1332,6 +1348,9 @@ def build_book_html(
     )
 
 
+COVER_CHOICES = ("include", "omit", "only")
+
+
 def render_pdf_from_html(html_path: str, pdf_path: str) -> None:
     """Render an HTML file to PDF via WeasyPrint (library, CLI, or uvx fallback)."""
     try:
@@ -1372,6 +1391,7 @@ def export_book(
     edition: str = "general",
     editorial: Optional[Dict[str, Any]] = None,
     basemap: bool = False,
+    cover: str = "include",
 ) -> Dict[str, Any]:
     """Build the BookModel, write HTML, and render PDF when out_path ends with .pdf."""
     model = build_book_model(con, workspace_root, scope=scope, target=target, edition=edition, editorial=editorial)
@@ -1389,7 +1409,8 @@ def export_book(
     if thumb_dir is None:
         thumb_dir = os.path.join(os.path.dirname(html_abs), ".book_thumbs")
 
-    html_doc = build_book_html(model, theme_name=theme, profile=profile, duplex=duplex, thumb_dir=thumb_dir, basemap=basemap, measure_register=wants_pdf)
+    html_doc = build_book_html(model, theme_name=theme, profile=profile, duplex=duplex, thumb_dir=thumb_dir,
+                               basemap=basemap, measure_register=wants_pdf, cover=cover)
     os.makedirs(os.path.dirname(html_abs) or ".", exist_ok=True)
     with open(html_abs, "w", encoding="utf-8", newline="\n") as f:
         f.write(html_doc)
@@ -1405,6 +1426,7 @@ def export_book(
         "target": model.target,
         "theme": get_theme(theme).name,
         "profile": profile,
+        "cover": cover,
         "persons": model.total_persons_in_scope,
         "years": model.years_span,
         "direct": any(g.group_id == "reg-direct" for g in model.register_groups),
