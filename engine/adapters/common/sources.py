@@ -25,6 +25,20 @@ class BrowserPolicy:
 
 
 @dataclass(frozen=True)
+class SigninPolicy:
+    """Optional agent sign-in (`engine signin`). The workspace turns it on by setting the source's
+    USERNAME and PASSWORD credential slots; without them the user signs in by hand."""
+
+    origin: str                 # origin of the sign-in form page; the credentials are posted only to it
+    login_url: str              # page the agent opens before `engine signin start`
+    username_selector: str      # CSS selector of the username field
+    password_selector: str = 'input[type="password"]'
+    signed_in_fresh: float = 4 * 3600   # after a reported success, others check their tab instead of signing in
+    failure_cooldown: float = 900.0     # after a failed sign-in nobody tries again for this long
+    attempts_per_hour: int = 3
+
+
+@dataclass(frozen=True)
 class Source:
     name: str
     hosts: Tuple[str, ...]
@@ -36,6 +50,8 @@ class Source:
     block_sizes: Tuple[int, ...] = ()
     browser: Optional[BrowserPolicy] = None
     credentials: Tuple[str, ...] = ()
+    credentials_plain_ok: bool = False   # .env may hold these slots as plain values, not only op:// references
+    signin: Optional[SigninPolicy] = None
     note: str = ""
 
 
@@ -380,6 +396,13 @@ _SOURCE_LIST: Tuple[Source, ...] = (
             batch_pause=120,
             item_gap=20,
             lease=1800,
+        ),
+        credentials=("GENEALOGY_FAMILYSEARCH_USERNAME", "GENEALOGY_FAMILYSEARCH_PASSWORD"),
+        credentials_plain_ok=True,
+        signin=SigninPolicy(
+            origin="https://ident.familysearch.org",
+            login_url="https://www.familysearch.org/auth/familysearch/login",
+            username_selector='input[autocomplete="username"], input[name="userName"], #userName',
         ),
         note="FamilySearch: browser only (terms of use prohibit bulk downloading/scraping); view-only lease.",
     ),

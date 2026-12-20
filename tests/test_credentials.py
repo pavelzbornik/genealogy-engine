@@ -79,6 +79,90 @@ def test_get_refuses_undeclared_missing_and_unresolved_without_leaking(monkeypat
     assert credentials.get("demo", "password") == "resolved-token"
 
 
+def test_check_env_accepts_plain_values_only_for_plain_ok_slots(tmp_path: Path):
+    from engine.adapters.common import credentials
+
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "GENEALOGY_FAMILYSEARCH_USERNAME=someone\n"
+        "GENEALOGY_FAMILYSEARCH_PASSWORD=plain-pass\n"
+        "NETLIFY_AUTH_TOKEN=plain-token\n",
+        encoding="utf-8",
+    )
+    assert credentials.check_env(env_file) == ["NETLIFY_AUTH_TOKEN"]
+
+
+def _fake_op(tmp_path: Path, monkeypatch, value: str) -> Path:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "op.log"
+    op = bin_dir / "op"
+    op.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\nprintf %s "{value}"\n', encoding="utf-8")
+    op.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    return log
+
+
+def test_resolve_prefers_environment_then_env_file(tmp_path: Path, monkeypatch):
+    from engine.adapters.common import credentials
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("GENEALOGY_FAMILYSEARCH_USERNAME='file-user'\n", encoding="utf-8")
+    monkeypatch.delenv("GENEALOGY_FAMILYSEARCH_USERNAME", raising=False)
+    assert credentials.resolve("familysearch", "username", env_file) == "file-user"
+    monkeypatch.setenv("GENEALOGY_FAMILYSEARCH_USERNAME", "env-user")
+    assert credentials.resolve("familysearch", "username", env_file) == "env-user"
+
+
+def test_resolve_keeps_spaces_inside_quotes_and_the_environment(tmp_path: Path, monkeypatch):
+    from engine.adapters.common import credentials
+
+    env_file = tmp_path / ".env"
+    env_file.write_text('GENEALOGY_FAMILYSEARCH_PASSWORD=" pass word "\n', encoding="utf-8")
+    monkeypatch.delenv("GENEALOGY_FAMILYSEARCH_PASSWORD", raising=False)
+    assert credentials.resolve("familysearch", "password", env_file) == " pass word "
+    monkeypatch.setenv("GENEALOGY_FAMILYSEARCH_PASSWORD", " env pass ")
+    assert credentials.resolve("familysearch", "password", env_file) == " env pass "
+
+
+def test_env_example_notes_stay_off_the_value_lines():
+    from engine.adapters.common import credentials
+
+    lines = credentials.render_env_example().splitlines()
+    for line in lines:
+        if "=op://" in line:
+            assert line.endswith("op://Vault/Item/field"), line
+    assert any("plain value" in line for line in lines)
+
+
+def test_resolve_reads_op_references_with_op_read(tmp_path: Path, monkeypatch):
+    from engine.adapters.common import credentials
+
+    log = _fake_op(tmp_path, monkeypatch, "from-op")
+    env_file = tmp_path / ".env"
+    env_file.write_text("GENEALOGY_FAMILYSEARCH_PASSWORD=op://Vault/Item/password\n", encoding="utf-8")
+    monkeypatch.delenv("GENEALOGY_FAMILYSEARCH_PASSWORD", raising=False)
+    assert credentials.resolve("familysearch", "password", env_file) == "from-op"
+    assert log.read_text(encoding="utf-8").split() == ["read", "--no-newline", "op://Vault/Item/password"]
+
+
+def test_resolve_refuses_missing_and_failed_op_without_leaking(tmp_path: Path, monkeypatch):
+    from engine.adapters.common import credentials
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("GENEALOGY_FAMILYSEARCH_PASSWORD=op://SecretVault/Item/password\n", encoding="utf-8")
+    monkeypatch.delenv("GENEALOGY_FAMILYSEARCH_USERNAME", raising=False)
+    monkeypatch.delenv("GENEALOGY_FAMILYSEARCH_PASSWORD", raising=False)
+    with pytest.raises(credentials.CredentialError, match="GENEALOGY_FAMILYSEARCH_USERNAME is not set"):
+        credentials.resolve("familysearch", "username", env_file)
+    monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
+    with pytest.raises(credentials.CredentialError) as exc:
+        credentials.resolve("familysearch", "password", env_file)
+    assert "SecretVault" not in str(exc.value)
+    with pytest.raises(credentials.CredentialError, match="not a declared credential slot"):
+        credentials.resolve("ad38", "password", env_file)
+
+
 def test_access_check_env_cli(tmp_path: Path, capsys):
     from engine.__main__ import main
 
