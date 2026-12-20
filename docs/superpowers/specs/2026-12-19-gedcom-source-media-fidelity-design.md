@@ -52,11 +52,12 @@ A tree-and-media ZIP needs no manifest, so exports from genealogy programs that 
 
 ## Package checks
 
-Three functions, all in the import layer:
+Two entry points in the import layer, plus `check_image` (see Image checks), which the publishing layer also calls:
 
 - `open_package(path, tmp_dir, gedcom=None) -> Package` identifies the input, applies the size and archive rules, extracts a ZIP into `tmp_dir`, and finds the GEDCOM (or the one the caller names). It writes nothing outside `tmp_dir`.
 - `account(package, profile="publication") -> report` is read-only. It runs the decoding, structure, path and image checks, builds the inventory and returns the report described below. It never writes to a workspace. The publication profile is the default; the local command passes `profile="local"`.
-- `inspect_input(path, tmp_dir, profile="publication")` is a thin wrapper that calls the two in turn. The publishing layer and any other caller use it, or the two functions directly, and get the same result either way.
+
+The import layer defines no wrapper of its own. The publishing layer's `inspect_input(path)` (in `engine/core/publication.py`) calls `open_package` and then `account`, so there is one function of that name.
 
 A caller runs the checks before asking the author to confirm a selection, and must run them again on the copy it renders from. None of them opens a network connection, resolves a URL or asks for credentials.
 
@@ -437,7 +438,7 @@ To be confirmed at approval:
 
 Write the failing test first, then the code, and commit after each task. New logic goes in `engine/core/gedcom_package.py` and `engine/core/gedcom_fidelity.py`. `import_gedcom.py` gets small hooks only.
 
-1. Package reader: `open_package`, `account` and the `inspect_input` wrapper; content sniffing, size and archive rules, decoding, structure and version checks, path resolver, `check_image` with the optional full decode, inventory, digest of the input bytes, redacted view.
+1. Package reader: `open_package` and `account`; content sniffing, size and archive rules, decoding, structure and version checks, path resolver, `check_image` with the optional full decode, inventory, digest of the input bytes, redacted view.
 2. Line accounting and report, shared notes, unsupported paths.
 3. Sources and citations: volumes, cited records, evidence, `extraction_state: "cited"` in the audits, the chosen visibility option, re-import cleanup.
 4. Media: candidates, approvals, documents, privacy refusals.
