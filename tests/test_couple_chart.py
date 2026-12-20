@@ -425,7 +425,7 @@ def small(tmp_path_factory):
     for (h, w), f in fams.items():
         lines += [f"0 {f} FAM", f"1 HUSB {ids[h]}", f"1 WIFE {ids[w]}"]
         lines += [f"1 CHIL {ids[n]}" for n, v in _SMALL.items() if (v[2], v[3]) == (h, w)]
-        lines += ["1 MARR", f"2 DATE {_SMALL[w][1] + 20}"]
+        lines += ["1 MARR", f"2 DATE {_SMALL[w][1] + 20}", "2 PLAC Wellmoor"]
     lines.append("0 TRLR")
     root = base / "ws"
     init_workspace(str(root), project_id="small", name="Small", locale="en")
@@ -699,7 +699,7 @@ def test_restricted_marriage_event_hides_union_and_other_union_dates(small):
     old = con.execute("SELECT extra_json FROM persons WHERE id = ?", (bea,)).fetchone()[0]
     try:
         chart = build_couple_chart(con, adam, bea, generations=1)
-        assert chart.union_year == 1922
+        assert (chart.union_year, chart.union_place) == (1922, "Wellmoor")
         assert chart.other_unions["b"] == [("Nils Test", 1922, 1)]
         con.execute("UPDATE persons SET extra_json = ? WHERE id = ?",
                     (json.dumps({"restricted_events": ["marriage"]}), bea))
