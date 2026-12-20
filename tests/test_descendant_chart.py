@@ -429,6 +429,12 @@ def test_couple_kind_without_descendants_is_the_couple_chart(fr, tmp_path):
     assert new.pop("kind") == "couple"
     for key in ("path", "html_path", "pdf_path"):
         new.pop(key), old.pop(key)
+    # render_chart adds one sentence naming the cut points; everything else is the couple chart's report.
+    from engine.core.charts import continuation_warning
+
+    expected = old["warnings"] + ([continuation_warning(old["continued"])] if old["continued"] else [])
+    assert new.pop("warnings") == expected
+    old.pop("warnings")
     assert new == old
 
 
@@ -816,3 +822,19 @@ def test_a_poster_the_tree_barely_fills_says_so(tiny):
                           audience="shared")
     assert report["unsupported"] is None
     assert any("small part of the poster" in w for w in report["warnings"]), report["warnings"]
+
+
+@pytest.mark.parametrize("kind,layout,extra", [("couple", "spread", {}), ("couple", "page", {"descendants": 2})])
+def test_cut_points_are_named_in_the_warnings(fr, kind, layout, extra):
+    """Where lines continue beyond the sheet, the report's warnings say so in a plain sentence naming each person,
+    and the sentence is not printed on the sheet."""
+    root, con = fr
+    out = root / f"cut-{kind}-{layout}.html"
+    report = render_chart(con, root, str(out), kind=kind, person=fx.person_id(con, "fr", "A"), layout=layout,
+                          audience="shared", **extra)
+    assert report["continued"], report
+    notes = [w for w in report["warnings"] if "beyond the sheet" in w]
+    assert len(notes) == 1, report["warnings"]
+    for item in report["continued"]:
+        assert item["name"] in notes[0]
+    assert notes[0] not in out.read_text(encoding="utf-8")

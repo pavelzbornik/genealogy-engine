@@ -13,8 +13,9 @@ plain reason, never raised. `CHART_KINDS` lists each kind's layouts and the opti
 """
 from __future__ import annotations
 
+import functools
 import sqlite3
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from .couple_chart import REPORT_VERSION, render_couple_chart
 
@@ -64,6 +65,27 @@ def _validate(kind: str, layout: str, descendants: Optional[int], variant: Optio
     return None
 
 
+def continuation_warning(continued: Sequence[Dict[str, Any]]) -> str:
+    """A plain sentence for the report naming each person whose line continues beyond the sheet."""
+    people = ", ".join(f"{c['name']} ({c['number']}, +{c['more']})" if c.get("more") else f"{c['name']} ({c['number']})"
+                       for c in continued)
+    return f"The lines of {len(continued)} people continue beyond the sheet: {people}." if len(continued) > 1 else \
+        f"The line of 1 person continues beyond the sheet: {people}."
+
+
+def _report_contract(render: Callable[..., Dict[str, Any]]) -> Callable[..., Dict[str, Any]]:
+    """Every kind's report states its fit decisions in `warnings` as sentences: this adds the cut points that a
+    kind lists in `continued`."""
+    @functools.wraps(render)
+    def wrapped(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        report = render(*args, **kwargs)
+        if report.get("continued"):
+            report["warnings"] = list(report.get("warnings") or []) + [continuation_warning(report["continued"])]
+        return report
+    return wrapped
+
+
+@_report_contract
 def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, kind: str = "couple",
                  person: Optional[str] = None, partner: Optional[str] = None, layout: str = "poster",
                  generations: Optional[int] = None, descendants: Optional[int] = None, variant: Optional[str] = None,
