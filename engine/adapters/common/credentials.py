@@ -61,7 +61,7 @@ def _iter_env(path: Union[str, Path]) -> Iterator[Tuple[int, str, str]]:
         if "=" not in line:
             continue
         key, raw_val = line.split("=", 1)
-        yield lineno, key.strip(), _strip_quotes(raw_val.strip()).strip()
+        yield lineno, key.strip(), _strip_quotes(raw_val.strip())   # spaces inside quotes are part of the value
 
 
 def _plain_ok_slots() -> set:
@@ -71,13 +71,14 @@ def _plain_ok_slots() -> set:
 def resolve(source: str, field: str, env_path: Optional[Union[str, Path]]) -> str:
     """Like `get`, but falls back to the `.env` file and resolves an `op://` value with `op read`."""
     var_name = _slot(source, field)
-    value = os.environ.get(var_name, "").strip()
-    if not value and env_path is not None and Path(env_path).is_file():
+    value = os.environ.get(var_name, "")
+    if not value.strip() and env_path is not None and Path(env_path).is_file():
         value = next((v for _, k, v in _iter_env(env_path) if k == var_name), "")
-    if not value:
+    if not value.strip():
         raise CredentialError(f"{var_name} is not set in the environment or .env")
-    if not value.startswith("op://"):
+    if not value.strip().startswith("op://"):
         return value
+    value = value.strip()
     op = shutil.which("op")
     if op is None:
         raise CredentialError(f"{var_name} is a 1Password reference and the op CLI is not installed")
@@ -112,7 +113,7 @@ def check_env(path: Union[str, Path]) -> List[str]:
         if not _ENV_KEY_RE.fullmatch(key):
             bad.append(f"line {lineno} (invalid key)")
             continue
-        if val == "" or _is_op_reference(val) or key in plain_ok:
+        if val.strip() == "" or _is_op_reference(val.strip()) or key in plain_ok:
             continue
         bad.append(key)
     return bad
@@ -122,15 +123,17 @@ def render_env_example() -> str:
     """Render `.env.example` with commented `op://` placeholders for declared source slots."""
     lines = [
         "# Workspace secrets come from 1Password only (op://vault/item/field references).",
-        "# Never put plain credentials in .env; verify with: python -I -X utf8 -m engine access check-env",
+        "# Never put plain credentials in .env, except in slots marked optional below;",
+        "# verify with: python -I -X utf8 -m engine access check-env",
         "# Run commands that need credentials with: op run --env-file .env -- python -I -X utf8 -m engine ...",
         "",
     ]
     slots = [(var, src.credentials_plain_ok) for src in sources.SOURCES.values() for var in src.credentials]
     if slots:
         for var, plain_ok in slots:
-            note = "   # optional; an op:// reference or a plain value" if plain_ok else ""
-            lines.append(f"# {var}=op://Vault/Item/field{note}")
+            if plain_ok:
+                lines.append(f"# {var}: optional; an op:// reference or a plain value")
+            lines.append(f"# {var}=op://Vault/Item/field")
     else:
         lines.append("# No source credential slots are declared yet.")
     lines.append("")

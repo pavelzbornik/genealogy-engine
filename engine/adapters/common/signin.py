@@ -95,8 +95,16 @@ def render_page(origin: str, username: str, password: str) -> str:
 
 
 def _state_path(source: str) -> Optional[str]:
-    folder = brake._state_dir()
-    return os.path.join(folder, f"signin_{_name(source)}.json") if folder else None
+    """The record lives only in the brake's canonical folder. The brake's temp-folder fallback
+    would give a sandboxed agent a record of its own, so agent sign-in refuses instead."""
+    folder = brake.STATE_DIR
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError:
+        return None
+    if not os.access(folder, os.W_OK):
+        return None
+    return os.path.join(folder, f"signin_{_name(source)}.json")
 
 
 def _read(source: str) -> Dict[str, Any]:
@@ -153,9 +161,11 @@ def status(source: str, now: Optional[float] = None) -> Dict[str, Any]:
 
 
 def begin(source: str, owner: str, timeout: float = DEFAULT_TIMEOUT, force: bool = False,
-          now: Optional[float] = None) -> None:
+          now: Optional[float] = None) -> str:
+    """Record a new attempt and return its id, which `finish` needs."""
     pol = policy(source)
     now = time.time() if now is None else now
+    attempt = secrets.token_hex(8)
     refusal: list = []
 
     def change(d: Dict[str, Any]) -> None:
@@ -163,21 +173,34 @@ def begin(source: str, owner: str, timeout: float = DEFAULT_TIMEOUT, force: bool
         if reason:
             refusal.append(reason)
             return
-        d.update(state="in_progress", at=now, owner=owner, timeout=timeout,
+        d.update(state="in_progress", at=now, owner=owner, timeout=timeout, attempt=attempt,
                  attempts=[t for t in d.get("attempts", []) if now - t < 3600] + [now])
 
     _update(source, change)
     if refusal:
         raise SigninBusy(refusal[0])
+    return attempt
 
 
-def finish(source: str, owner: str, outcome: str, now: Optional[float] = None) -> None:
+def finish(source: str, attempt: str, outcome: str, now: Optional[float] = None) -> None:
+    """Record the outcome of the attempt `begin` returned. A report for any other attempt is refused,
+    so a late report cannot overwrite a newer attempt."""
     policy(source)
     if outcome not in OUTCOMES:
         raise ValueError(f"outcome must be one of {', '.join(OUTCOMES)}")
     now = time.time() if now is None else now
     state = {"ok": "signed_in", "failed": "failed", "abandoned": "abandoned"}[outcome]
-    _update(source, lambda d: d.update(state=state, at=now, owner=owner))
+    refusal: list = []
+
+    def change(d: Dict[str, Any]) -> None:
+        if d.get("attempt") != attempt or d.get("state") != "in_progress":
+            refusal.append("stale report: that attempt is not the current one; run signin status")
+            return
+        d.update(state=state, at=now)
+
+    _update(source, change)
+    if refusal:
+        raise SigninBusy(refusal[0])
 
 
 # Hand-off
@@ -193,12 +216,15 @@ class Handoff:
         self._password = credentials.resolve(source, "password", env_path)
         self.token = secrets.token_urlsafe(16)
         self.timeout = timeout
+        self.deadline = time.monotonic() + timeout
         self.served = False
         handoff = self
 
         class _Handler(http.server.BaseHTTPRequestHandler):
+            timeout = 2   # socket timeout per request, so a stalled client cannot hold the server open
+
             def do_GET(self) -> None:
-                if handoff.served or self.path != f"/{handoff.token}":
+                if handoff.served or time.monotonic() > handoff.deadline or self.path != f"/{handoff.token}":
                     self.send_response(404)
                     self.end_headers()
                     return
@@ -230,7 +256,7 @@ class Handoff:
                 "login_url": self.policy.login_url, "js": js}
 
     def serve(self) -> None:
-        timer = threading.Timer(self.timeout, self._server.shutdown)
+        timer = threading.Timer(max(0.0, self.deadline - time.monotonic()), self._server.shutdown)
         timer.daemon = True
         timer.start()
         try:

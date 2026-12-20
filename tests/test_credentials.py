@@ -114,6 +114,27 @@ def test_resolve_prefers_environment_then_env_file(tmp_path: Path, monkeypatch):
     assert credentials.resolve("familysearch", "username", env_file) == "env-user"
 
 
+def test_resolve_keeps_spaces_inside_quotes_and_the_environment(tmp_path: Path, monkeypatch):
+    from engine.adapters.common import credentials
+
+    env_file = tmp_path / ".env"
+    env_file.write_text('GENEALOGY_FAMILYSEARCH_PASSWORD=" pass word "\n', encoding="utf-8")
+    monkeypatch.delenv("GENEALOGY_FAMILYSEARCH_PASSWORD", raising=False)
+    assert credentials.resolve("familysearch", "password", env_file) == " pass word "
+    monkeypatch.setenv("GENEALOGY_FAMILYSEARCH_PASSWORD", " env pass ")
+    assert credentials.resolve("familysearch", "password", env_file) == " env pass "
+
+
+def test_env_example_notes_stay_off_the_value_lines():
+    from engine.adapters.common import credentials
+
+    lines = credentials.render_env_example().splitlines()
+    for line in lines:
+        if "=op://" in line:
+            assert line.endswith("op://Vault/Item/field"), line
+    assert any("plain value" in line for line in lines)
+
+
 def test_resolve_reads_op_references_with_op_read(tmp_path: Path, monkeypatch):
     from engine.adapters.common import credentials
 

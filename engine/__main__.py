@@ -890,7 +890,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_si_rep = si_sub.add_parser("report", help="Record how the sign-in went after checking the tab")
     p_si_rep.add_argument("source", help="Source name from sources.py (e.g. familysearch)")
     p_si_rep.add_argument("outcome", choices=("ok", "failed", "abandoned"))
-    p_si_rep.add_argument("--owner", default=None, help="Who signed in (default: workspace folder name)")
+    p_si_rep.add_argument("--attempt", required=True, help="The attempt id that signin start printed")
 
     # init (scaffold new canonical workspace)
     p_init = sub.add_parser("init", help="Scaffold a new canonical family repository")
@@ -2199,24 +2199,27 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(json.dumps(signin_mod.status(args.source), ensure_ascii=False))
                 return 0
             if args.si_cmd == "report":
-                signin_mod.finish(args.source, owner, args.outcome)
+                signin_mod.finish(args.source, args.attempt, args.outcome)
                 print(json.dumps(signin_mod.status(args.source), ensure_ascii=False))
                 return 0
             handoff = signin_mod.Handoff(args.source, os.path.join(root, ".env"), timeout=args.timeout)
-            signin_mod.begin(args.source, owner, timeout=args.timeout, force=args.force)
+            attempt = signin_mod.begin(args.source, owner, timeout=args.timeout, force=args.force)
         except (ValueError, cred_mod.CredentialError) as exc:
             print(f"signin: {exc}. Without both slots, the user signs in by hand.", file=sys.stderr)
             return 2
         except signin_mod.SigninBusy as exc:
             print(f"signin: {exc}", file=sys.stderr)
             return 3
-        print(json.dumps(handoff.info(), ensure_ascii=False), flush=True)
+        print(json.dumps(dict(handoff.info(), attempt=attempt), ensure_ascii=False), flush=True)
         handoff.serve()
         if not handoff.served:
-            signin_mod.finish(args.source, owner, "abandoned")
+            try:
+                signin_mod.finish(args.source, attempt, "abandoned")
+            except signin_mod.SigninBusy:
+                pass   # a newer attempt already replaced this one
         print(json.dumps({"served": handoff.served,
-                          "next": f"check the tab, then run: engine signin report {args.source} ok|failed" if handoff.served
-                          else "the tab never asked; nothing was sent"}), flush=True)
+                          "next": f"check the tab, then run: engine signin report {args.source} ok|failed --attempt {attempt}"
+                          if handoff.served else "the tab never asked; nothing was sent"}), flush=True)
         return 0 if handoff.served else 1
 
     if args.cmd == "fs-local":

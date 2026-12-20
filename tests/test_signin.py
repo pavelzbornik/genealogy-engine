@@ -140,7 +140,7 @@ def test_cli_start_prints_the_tab_script_and_records_an_abandoned_try(monkeypatc
     out = capsys.readouterr().out
     assert rc == 1
     first = json.loads(out.splitlines()[0])
-    assert {"port", "token", "url", "js", "login_url"} <= set(first)
+    assert {"port", "token", "url", "js", "login_url", "attempt"} <= set(first)
     assert PASSWORD not in out and USER not in out
     assert signin.status(FS)["state"] == "abandoned"
 
@@ -172,8 +172,8 @@ def test_a_running_sign_in_blocks_others_until_it_goes_stale():
 
 
 def test_success_blocks_a_second_sign_in_unless_forced():
-    signin.begin(FS, "a", timeout=60, now=T0)
-    signin.finish(FS, "a", "ok", now=T0 + 20)
+    a = signin.begin(FS, "a", timeout=60, now=T0)
+    signin.finish(FS, a, "ok", now=T0 + 20)
     st = signin.status(FS, now=T0 + 60)
     assert st["state"] == "signed_in" and st["may_start"] is False and "--force" in st["reason"]
     with pytest.raises(signin.SigninBusy):
@@ -183,8 +183,8 @@ def test_success_blocks_a_second_sign_in_unless_forced():
 
 def test_a_failure_holds_everyone_off_even_with_force():
     cooldown = sources.SOURCES[FS].signin.failure_cooldown
-    signin.begin(FS, "a", timeout=60, now=T0)
-    signin.finish(FS, "a", "failed", now=T0 + 20)
+    a = signin.begin(FS, "a", timeout=60, now=T0)
+    signin.finish(FS, a, "failed", now=T0 + 20)
     with pytest.raises(signin.SigninBusy, match="failed"):
         signin.begin(FS, "b", timeout=60, force=True, now=T0 + 60)
     signin.begin(FS, "b", timeout=60, now=T0 + 20 + cooldown + 1)
@@ -194,8 +194,8 @@ def test_attempts_per_hour_are_capped():
     cap = sources.SOURCES[FS].signin.attempts_per_hour
     t = T0
     for _ in range(cap):
-        signin.begin(FS, "a", timeout=60, force=True, now=t)
-        signin.finish(FS, "a", "abandoned", now=t + 1)
+        a = signin.begin(FS, "a", timeout=60, force=True, now=t)
+        signin.finish(FS, a, "abandoned", now=t + 1)
         t += 10
     with pytest.raises(signin.SigninBusy, match="per hour"):
         signin.begin(FS, "a", timeout=60, force=True, now=t)
@@ -203,9 +203,9 @@ def test_attempts_per_hour_are_capped():
 
 
 def test_each_source_has_its_own_record_and_limits(demo):
-    signin.begin(demo, "a", timeout=60, now=T0)
+    a = signin.begin(demo, "a", timeout=60, now=T0)
     assert signin.status(FS, now=T0)["state"] == "none"
-    signin.finish(demo, "a", "abandoned", now=T0 + 1)
+    signin.finish(demo, a, "abandoned", now=T0 + 1)
     with pytest.raises(signin.SigninBusy, match="cap is 1 per hour"):
         signin.begin(demo, "a", timeout=60, now=T0 + 2)
 
@@ -213,7 +213,67 @@ def test_each_source_has_its_own_record_and_limits(demo):
 def test_report_and_status_cli(capsys, tmp_path):
     from engine.__main__ import main
 
-    assert main(["--root", str(tmp_path), "signin", "report", FS, "ok", "--owner", "x"]) == 0
+    attempt = signin.begin(FS, "x", timeout=60)
+    assert main(["--root", str(tmp_path), "signin", "report", FS, "ok", "--attempt", "nope"]) == 3
+    assert signin.status(FS)["state"] == "in_progress"
+    assert main(["--root", str(tmp_path), "signin", "report", FS, "ok", "--attempt", attempt]) == 0
     assert signin.status(FS)["state"] == "signed_in"
     assert main(["--root", str(tmp_path), "signin", "status", FS]) == 0
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["owner"] == "x"
+
+
+def test_a_stale_report_cannot_overwrite_a_newer_attempt():
+    a = signin.begin(FS, "ws", timeout=60, now=T0)
+    stale = T0 + 60 + signin.REPORT_GRACE + 1
+    b = signin.begin(FS, "ws", timeout=60, now=stale)
+    with pytest.raises(signin.SigninBusy, match="stale"):
+        signin.finish(FS, a, "abandoned", now=stale + 1)
+    with pytest.raises(signin.SigninBusy, match="is signing in"):
+        signin.begin(FS, "other", timeout=60, now=stale + 2)
+    signin.finish(FS, b, "ok", now=stale + 3)
+    assert signin.status(FS, now=stale + 4)["state"] == "signed_in"
+
+
+def test_no_temp_fallback_for_the_shared_record(monkeypatch, tmp_path):
+    from engine.adapters.common import brake
+
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(brake, "STATE_DIR", str(blocker / "state"))
+    with pytest.raises(signin.SigninBusy, match="shared state folder"):
+        signin.begin(FS, "a", timeout=60, now=T0)
+
+
+def test_a_stalled_connection_does_not_outlive_the_deadline(monkeypatch):
+    import socket
+    import time as _time
+
+    _env(monkeypatch)
+    handoff = signin.Handoff(FS, None, timeout=0.5)
+    info = handoff.info()
+    worker = threading.Thread(target=handoff.serve)
+    worker.start()
+    stalled = socket.create_connection(("127.0.0.1", info["port"]))
+    stalled.sendall(b"GET /")   # never finishes the request line
+    started = _time.monotonic()
+    worker.join(timeout=10)
+    stalled.close()
+    assert not worker.is_alive()
+    assert _time.monotonic() - started < 5
+    assert handoff.served is False
+
+
+def test_the_token_expires_at_the_deadline(monkeypatch):
+    _env(monkeypatch)
+    handoff = signin.Handoff(FS, None, timeout=30)
+    worker = threading.Thread(target=handoff.serve)
+    worker.start()
+    handoff.deadline = 0   # past, while the server still runs
+    try:
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(handoff.info()["url"], timeout=5)
+        assert exc.value.code == 404
+        assert handoff.served is False
+    finally:
+        handoff._server.shutdown()
+        worker.join(timeout=5)
