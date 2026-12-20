@@ -9,6 +9,8 @@ The engine prints family charts as a 70 × 50 cm landscape poster, as one A4 lan
 | Descendant tree | Who descends from this couple, family by family? | `export chart descendants` | poster, page |
 | Lifelines | When did these people live, side by side? | `export chart lifelines` | poster, page |
 | Hourglass | Who came before one person, and who came after them, marriage by marriage? | `export chart hourglass` | poster, page |
+| Descendant fan | The same descendants as rings around the couple | `export chart descendant-fan` | poster, page |
+| Ancestor fan | One person's ancestors as rings | `export chart fan` | poster, page |
 
 The [chart catalogue spec](superpowers/specs/2026-12-20-chart-catalogue-design.md) lists the kinds still to come.
 
@@ -123,6 +125,31 @@ python -I -X utf8 -m engine --root ./tree export chart hourglass I12 --generatio
 
 Above the person, privacy follows the couple chart. A shared rendition draws a hidden or unknown parent as the same blank slot, leaves out the line above a restricted ancestor and keeps the line above a living one. As on the couple chart, slots appear only for a person with at least one recorded parent, the exception the maintainer accepted. Below the person, it follows the descendant views. A repeated ancestor carries the book's or the chart's number ("= Sosa 12"). When the generations do not fit at the minimum type size, the chart drops descendant generations first, then ancestor generations, and the report's warnings say so. In the last generation, drawn as first names, a person that a repeat elsewhere refers to carries their number after the name.
 
+## Radial views
+
+The descendant fan and the ancestor fan draw rings around a centre, one ring per generation. They use the same plate as the descendant views. Names are measured against each wedge at final size: a label runs level, along the ring or across it, whichever fits at the larger size, and it never runs over the wedge's edges. Type stays at 10 pt or larger on the poster and 7 pt on a page.
+
+```sh
+python -I -X utf8 -m engine --root ./tree export chart descendant-fan I12 --layout page -o branches.pdf
+python -I -X utf8 -m engine --root ./tree export chart fan I12 --layout poster --shared -o ancestors.pdf
+```
+
+### The descendant fan
+
+`descendant-fan` puts the couple's surnames in the centre ("Lavergne & Morel") and their descendants in rings around them, read outwards. The first child's branch starts at the top and the branches follow clockwise. Each branch keeps one colour in tints that lighten outward: the first child's branch takes the terracotta accent, the second gold, and later branches the theme's other branch colours. Partners are not drawn. Without `--with`, the couple is the person and the partner with the most shared children.
+
+A person's angle follows the number of drawn descendants they lead to, and is never smaller than their label needs. Children fill their parent's angle, grouped by union in marriage order and then by printable birth year and name. The wedges carry first names. A wedge too narrow for its name at the minimum size shows its d'Aboville number, and the key beside the fan resolves it ("1.17 Kid17"). A person drawn twice prints a dashed wedge with "= 1.2".
+
+The key lists each generation with a roman numeral and its name ("III Les arrière-petits-enfants"), followed by the first names of the people drawn, or a count of them in words ("Huit arrière-petits-enfants") when the list is too long. The key never names or counts a withheld person. A page shows three descendant generations by default and the poster shows as many as fit. With an explicit `--generations` that does not fit, the command refuses.
+
+### The ancestor fan
+
+`fan` is the print version of the book's fan for one person. The person sits in the centre, the father's half of the circle is above and the mother's below, and each ring goes back one generation. Each wedge carries the person's number, name and years. The inner rings share the terracotta tint. From the great-grandparents outward, each of the eight lineages has its own colour, lighter in each further ring. When the person has a number in the workspace's ancestor numbering, the fan prints the book's numbers (K, Sosa or Ahnentafel). Otherwise it numbers from the person (1). The footer says which. The book's own fan in the PDF book is unchanged.
+
+The fan shows five generations on the poster and four on a page by default, fewer when the type would go below the minimum. A wedge too narrow for the name shows the number, and a list beside the fan resolves it. A person reached on several lines is drawn once at the lowest number. The other wedges refer to it ("= Sosa 72"), and the positions above a reference stay open.
+
+In a private draft every position is drawn. An unknown parent's position is a pale wedge with its number and a dash, and a withheld person's wedge shows a "Living person" or "Protected person" label. In a shared rendition every position without a printable person is the same blank wedge, with no number, name, date, label or colour. This covers unknown, living and restricted people alike. A restricted person's ancestors are left out, a living person's ancestors stay, and a fan whose centre person is withheld is refused.
+
 ## From Python
 
 ```python
@@ -142,4 +169,4 @@ report = render_couple_chart(con, workspace_root, "poster.pdf", partner_a="I12",
                              layout="poster", generations=None, theme=None, locale=None, audience="private")
 ```
 
-`report["report_version"]` is 1. It changes when a key changes meaning or is removed. `report["generations"]` is the number of ancestor generations drawn and `report["requested_generations"]` the depth that was asked for, or the layout's default. `render_chart` adds `kind`. `report["print"]` holds `trim_mm`, `bleed_mm`, `pages` and the PDF path. `report["privacy"]` holds the withheld, restricted, living and hidden unnamed-parent counts. A kind, layout or option the engine cannot draw returns a report whose `unsupported` field explains it instead of raising. Descendant views add `cycles` and `merged_unions`, the extended couple adds `descendant_generations`, and the descendant tree adds `sheets`. Both also give `requested_generations`, the depth asked for or selected by default, and the extended couple `requested_descendant_generations`. `generations` is always the depth drawn. A small tree's type grows past the sizes a full tree uses, and a poster the tree barely fills says so in the warnings. `warnings` holds every fit decision as a plain sentence (generations dropped to keep the type legible, a small tree on a poster, the people whose lines continue beyond the sheet, as listed in `continued`). None of these sentences is printed on the sheet. Lifelines add `scope` (`scope="ancestors"` or `"descendants"` in Python) and the hourglass adds `descendant_generations` and `descendant_numbering`. Both give `requested_generations`, and the hourglass also `requested_descendant_generations`. `CHART_KINDS` lists each kind's layouts and options.
+`report["report_version"]` is 1. It changes when a key changes meaning or is removed. `report["generations"]` is the number of ancestor generations drawn and `report["requested_generations"]` the depth that was asked for, or the layout's default. `render_chart` adds `kind`. `report["print"]` holds `trim_mm`, `bleed_mm`, `pages` and the PDF path. `report["privacy"]` holds the withheld, restricted, living and hidden unnamed-parent counts. A kind, layout or option the engine cannot draw returns a report whose `unsupported` field explains it instead of raising. Descendant views add `cycles` and `merged_unions`, the extended couple adds `descendant_generations`, and the descendant tree adds `sheets`. Both also give `requested_generations`, the depth asked for or selected by default, and the extended couple `requested_descendant_generations`. `generations` is always the depth drawn. A small tree's type grows past the sizes a full tree uses, and a poster the tree barely fills says so in the warnings. `warnings` holds every fit decision as a plain sentence (generations dropped to keep the type legible, a small tree on a poster, the people whose lines continue beyond the sheet, as listed in `continued`). None of these sentences is printed on the sheet. Lifelines add `scope` (`scope="ancestors"` or `"descendants"` in Python) and the hourglass adds `descendant_generations` and `descendant_numbering`. Both give `requested_generations`, and the hourglass also `requested_descendant_generations`. The ancestor fan adds `cycles`, with each listed cycle running from a person to their parent and onwards. `CHART_KINDS` lists each kind's layouts and options.
