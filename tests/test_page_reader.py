@@ -846,3 +846,13 @@ def test_an_override_that_ends_during_the_brake_wait_stops_the_read(ws, monkeypa
     runner = FakeRunner()
     assert _read(ws, route="vpn", runner=runner).code == 3
     assert len(calls) == 2 and runner.turns == ["robots", "page"]
+
+
+def test_a_stop_recorded_on_another_host_of_the_source_stops_the_reader(ws):
+    from engine.adapters.common import brake
+
+    with pytest.raises(brake.Stopped):
+        brake.stop_site("www.archives.ain.fr", "simulated block")
+    url = "https://archives.ain.fr/x"
+    runner = FakeRunner(dict(PAGE, final_url=url))
+    assert _read(ws, url, runner=runner).code == 3 and runner.calls == []

@@ -1206,3 +1206,53 @@ def test_export_book_passes_the_cover_choice_and_reports_it(tmp_path):
     assert res["cover"] == "omit" and cov["cover"] == "only"
     assert 'class="cover-page"' not in (tmp_path / "interior.html").read_text(encoding="utf-8")
     assert 'class="cover-page"' in (tmp_path / "cover.html").read_text(encoding="utf-8")
+
+
+def test_approved_photos_render_as_a_gallery(tmp_path):
+    """Guided publishing passes owner-approved pictures; the book shows them with their captions."""
+    root, db_path = _seed_book_workspace(tmp_path)
+    photo = tmp_path / "mill.jpg"
+    photo.write_bytes((Path(ROOT) / "tests" / "fixtures" / "publication" / "ashwell" / "media" / "tom-1950.jpg").read_bytes())
+    con = sqlite3.connect(str(db_path))
+    try:
+        model = build_book_model(con, root, scope="family")
+    finally:
+        con.close()
+    html = build_book_html(model, theme_name="heirloom", profile="print",
+                           photos=[{"path": str(photo), "caption": "The mill, 1950"}])
+    assert 'photos-section' in html and "The mill, 1950" in html and "Fotografie" in html
+    assert 'photos-section' not in build_book_html(model, theme_name="heirloom", profile="print")
+
+
+# --- photographs inside stories (guided publishing) ---------------------------------------------------------------
+
+from engine.core.export_book import photo_layout  # noqa: E402
+
+
+def test_photo_layout_keeps_aspect_and_aims_for_300_ppi():
+    # A 741 x 1024 px portrait: at 300 ppi it is 86.7 mm tall, smaller than the single-photo cap.
+    (single,) = photo_layout([{"width_px": 741, "height_px": 1024}])
+    assert round(single["height_mm"], 1) == 86.7 and abs(single["width_mm"] / single["height_mm"] - 741 / 1024) < 0.002
+    assert single["effective_ppi"] == 300 and single["low_resolution"] is False
+
+
+def test_photo_layout_puts_a_pair_on_one_row_at_one_height():
+    pair = photo_layout([{"width_px": 741, "height_px": 1024}, {"width_px": 1550, "height_px": 2400}])
+    assert pair[0]["height_mm"] == pair[1]["height_mm"]
+    assert pair[0]["width_mm"] + pair[1]["width_mm"] + 6 <= 140.01
+    assert all(p["effective_ppi"] >= 300 for p in pair)
+
+
+def test_photo_layout_never_prints_below_the_minimum_and_flags_low_resolution():
+    (tiny,) = photo_layout([{"width_px": 200, "height_px": 300}])
+    assert tiny["height_mm"] == 50 and tiny["low_resolution"] is True and tiny["effective_ppi"] < 200
+
+
+def test_a_big_landscape_photo_stays_inside_the_column():
+    (wide,) = photo_layout([{"width_px": 6000, "height_px": 2000}])
+    assert wide["width_mm"] <= 140.01 and wide["effective_ppi"] >= 300
+
+
+def test_photos_without_pixel_sizes_still_render():
+    (unknown,) = photo_layout([{}])
+    assert unknown["width_mm"] is None and unknown["effective_ppi"] is None

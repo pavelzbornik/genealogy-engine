@@ -57,6 +57,61 @@ def _check_chapter_file(field: str, rel: Any, inventory: Dict[str, Any], root: O
     return None
 
 
+PLACEMENT_KEYS = {"file", "section", "paragraph"}
+
+
+def _chapter_sections(root: Path, rel: Any) -> Optional[Dict[Optional[str], int]]:
+    """Paragraph counts per second-level section of a chapter, as the book splits it. None = before any section."""
+    from .story_markdown import atx_heading, story_blocks
+
+    if not isinstance(rel, str) or not (root / rel).is_file():
+        return None
+    try:
+        body = (root / rel).read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return None
+    if body.startswith("---"):
+        parts = body.split("---", 2)
+        body = parts[2] if len(parts) == 3 else body
+    counts: Dict[Optional[str], int] = {None: 0}
+    current: Optional[str] = None
+    seen_text = False
+    for block in story_blocks(body):
+        heading = atx_heading(block) if "\n" not in block else None
+        if heading:
+            if heading[0] == 1 and not seen_text and current is None:
+                continue                                  # the chapter title
+            current = heading[1]
+            counts.setdefault(current, 0)
+            continue
+        if block.strip():
+            seen_text = True
+            counts[current] = counts.get(current, 0) + 1
+    return counts
+
+
+def _check_placement(spot: str, item: Dict[str, Any], sections: Dict[Optional[str], int]) -> List[Dict[str, str]]:
+    section = item.get("section")
+    if section is not None and not isinstance(section, str):
+        return [_refusal(f"{spot}.section", "placement_invalid", "A section must be the text of a heading.")]
+    if section is not None and section not in sections:
+        return [_refusal(f"{spot}.section", "section_unknown",
+                         f'The chapter has no section headed "{section}".')]
+    paragraph = item.get("paragraph")
+    if paragraph is not None:
+        count = sections.get(section, 0)
+        if not isinstance(paragraph, int) or isinstance(paragraph, bool) or not 1 <= paragraph <= count:
+            where = f'section "{section}"' if section is not None else "the opening of the chapter"
+            return [_refusal(f"{spot}.paragraph", "paragraph_out_of_range",
+                             f"{where} has {count} paragraph{'s' if count != 1 else ''}; choose 1 to {count}.")]
+    return []
+
+
+def _known(value: Any, known: Any) -> bool:
+    """True when value is text naming one of `known`; any other JSON value is simply unknown."""
+    return isinstance(value, str) and value in known
+
+
 def validate_manifest(manifest: Any, inventory: Dict[str, Any], root: Optional[Path] = None) -> List[Dict[str, str]]:
     """Check publication.json against the inventory. `root` is the unpacked package, used to read chapter files."""
     if not isinstance(manifest, dict):
@@ -86,7 +141,8 @@ def validate_manifest(manifest: Any, inventory: Dict[str, Any], root: Optional[P
     focus = manifest.get("focus")
     if focus is not None:
         ok = (isinstance(focus, dict) and len(focus) == 1
-              and (focus.get("family") in inventory["families"] or focus.get("person") in inventory["individuals"]))
+              and (_known(focus.get("family"), inventory["families"])
+                   or _known(focus.get("person"), inventory["individuals"])))
         if not ok:
             out.append(_refusal("focus", "focus_unknown", "The focus must name one family or one person in the tree."))
 
@@ -108,13 +164,26 @@ def validate_manifest(manifest: Any, inventory: Dict[str, Any], root: Optional[P
             out.append(refusal)
         if "family" not in chapter:
             out.append(_refusal(f"{field}.family", "family_required", "Each chapter needs the family it is about."))
-        elif chapter["family"] not in inventory["families"]:
+        elif not _known(chapter["family"], inventory["families"]):
             out.append(_refusal(f"{field}.family", "family_unknown", f'{chapter["family"]} is not a family in the tree.'))
-        for j, path in enumerate(chapter.get("illustrations") or []):
+        sections = _chapter_sections(root, chapter.get("file")) if root is not None else None
+        illustrations = chapter.get("illustrations") or []
+        if not isinstance(illustrations, list):
+            out.append(_refusal(f"{field}.illustrations", "illustrations_invalid", '"illustrations" must be a list.'))
+            illustrations = []
+        for j, item in enumerate(illustrations):
+            spot = f"{field}.illustrations[{j}]"
+            if isinstance(item, dict) and set(item) - PLACEMENT_KEYS:
+                out.append(_refusal(spot, "placement_invalid",
+                                    "A placement takes only file, section and paragraph."))
+                continue
+            path = item.get("file") if isinstance(item, dict) else item
             if path not in media_files:
-                out.append(_refusal(f"{field}.illustrations[{j}]", "illustration_undeclared",
-                                    f"{path} is not declared in media."))
+                out.append(_refusal(spot, "illustration_undeclared", f"{path} is not declared in media."))
+                continue
             illustrated.add(path)
+            if isinstance(item, dict) and sections is not None:
+                out.extend(_check_placement(spot, item, sections))
 
     if not isinstance(media, list):
         out.append(_refusal("media", "media_invalid", '"media" must be a list.'))
@@ -141,7 +210,7 @@ def validate_manifest(manifest: Any, inventory: Dict[str, Any], root: Optional[P
         if "rights" in entry and entry["rights"] not in RIGHTS:
             out.append(_refusal(f"{field}.rights", "rights_invalid",
                                 '"rights" must be permitted, review_required or withheld.'))
-        if "person" in entry and entry["person"] not in inventory["individuals"]:
+        if "person" in entry and not _known(entry["person"], inventory["individuals"]):
             out.append(_refusal(f"{field}.person", "person_unknown", f'{entry["person"]} is not a person in the tree.'))
         elif "person" not in entry and rel not in inventory["gedcom_media"] and rel not in illustrated:
             out.append(_refusal(field, "media_unplaced",
@@ -167,9 +236,13 @@ def check_assignment(inventory: Dict[str, Any], manifest: Optional[Dict[str, Any
 def resolve_manifest(manifest: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Turn a checked manifest into the settings the publisher passes on."""
     manifest = manifest or {}
-    chapters = [{"name": f"chapter-{n}", "file": c["file"], "title": c.get("title"), "family": c.get("family"),
-                 "illustrations": list(c.get("illustrations") or [])}
-                for n, c in enumerate(manifest.get("chapters") or [], 1)]
+    chapters = []
+    for n, c in enumerate(manifest.get("chapters") or [], 1):
+        placements = [{"file": i, "section": None, "paragraph": None} if isinstance(i, str)
+                      else {"file": i["file"], "section": i.get("section"), "paragraph": i.get("paragraph")}
+                      for i in c.get("illustrations") or []]
+        chapters.append({"name": f"chapter-{n}", "file": c["file"], "title": c.get("title"), "family": c.get("family"),
+                         "illustrations": [p["file"] for p in placements], "placements": placements})
     by_rights: Dict[str, List[Dict[str, Any]]] = {r: [] for r in RIGHTS}
     for entry in manifest.get("media") or []:
         item = {"file": entry["file"], "caption": entry.get("caption", ""), "kind": entry.get("kind", "photo"),

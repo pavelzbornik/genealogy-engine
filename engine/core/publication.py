@@ -3,15 +3,15 @@
 inspect_input(path)                  what an input holds, with named refusals, before anything is imported
 build_proof(path, out_dir, settings) a private proof in a fresh temporary workspace (added in the next step)
 
-ZIP and folder packages are read by the import layer's package reader (engine.core.gedcom_package: open_package,
-account and check_image). Until that module exists, packages are refused with `package_reader_unavailable`. A plain
-GEDCOM is read with the existing parser. Nothing here touches the network.
+Every file input goes through the import layer's package reader (engine.core.gedcom_package: open_package,
+account, check_image and resolve_path). Nothing here touches the network.
 """
 from __future__ import annotations
 
 import glob
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -26,12 +26,6 @@ MAX_INPUT_BYTES = 50 * 1024 * 1024
 MAX_FOCUS_CANDIDATES = 10
 PROTECTED_LABEL = "Protected person"
 
-_VERSION = re.compile(r"^1 GEDC\s*$.*?^2 VERS\s+(\S+)", re.M | re.S)
-_FILE = re.compile(r"^\s*\d+\s+FILE\s+(.+?)\s*$", re.M)
-_HEAD = re.compile(r"^\s*0\s+HEAD\b")
-
-NOT_A_TREE = "We need your family tree. Choose the .ged file exported by your genealogy program."
-VERSION_UNSUPPORTED = "GEDCOM 7 and GEDZIP are not supported yet. Export GEDCOM 5.5.1 from your genealogy program."
 
 
 def _refusal(field: str, reason: str, message: str) -> Dict[str, str]:
@@ -39,13 +33,10 @@ def _refusal(field: str, reason: str, message: str) -> Dict[str, str]:
 
 
 def _package_reader():
-    """The import layer's reader: open_package and check_image (gedcom_package), account (gedcom_fidelity)."""
-    try:
-        from . import gedcom_fidelity, gedcom_package  # type: ignore
-    except ImportError:
-        return None
+    """The import layer's reader. A seam for tests; the engine always has it."""
+    from . import gedcom_package
     return SimpleNamespace(open_package=gedcom_package.open_package, check_image=gedcom_package.check_image,
-                           account=gedcom_fidelity.account)
+                           account=gedcom_package.account, resolve_path=gedcom_package.resolve_path)
 
 
 def _attr(package: Any, name: str) -> Any:
@@ -54,7 +45,8 @@ def _attr(package: Any, name: str) -> Any:
 
 def _reader_refusal(r: Dict[str, Any]) -> Dict[str, str]:
     field = r.get("entry") or (f"line {r['line']}" if r.get("line") else "input")
-    text = " ".join(part.strip() for part in (r.get("message") or "", r.get("correction") or "") if part.strip())
+    parts = [part.strip() for part in (r.get("message") or "", r.get("correction") or "") if part and part.strip()]
+    text = " ".join(dict.fromkeys(parts))   # the importer sometimes repeats its message as the correction
     return _refusal(str(field), r.get("code") or r.get("reason") or "refused", text)
 
 
@@ -139,11 +131,10 @@ def _default_focus(candidate: Dict[str, Any]) -> Dict[str, Any]:
 
 def _summary(kind: str, sha: str, refusals: List[Dict[str, str]], counts: Dict[str, Any],
              candidates: List[Dict[str, Any]], focus: Optional[Dict[str, str]],
-             manifest: Optional[Dict[str, Any]] = None, fidelity: Optional[Dict[str, Any]] = None,
-             checked: bool = True) -> Dict[str, Any]:
+             manifest: Optional[Dict[str, Any]] = None, fidelity: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     links = counts.get("media_links", {})
     summary = {
-        "verdict": "refused" if refusals else ("accepted" if checked else "unchecked"),
+        "verdict": "refused" if refusals else "accepted",
         "input": {"kind": kind, "sha256": sha},
         "refusals": refusals,
         "counts": counts,
@@ -166,22 +157,34 @@ def _refused(kind: str, sha: str, refusal: Dict[str, str]) -> Dict[str, Any]:
     return _summary(kind, sha, [refusal], {}, [], None)
 
 
-def _inspect_gedcom(path: Path, sha: str) -> Dict[str, Any]:
-    raw = path.read_bytes()
-    text = raw.decode("utf-8-sig", errors="replace")
-    version = _VERSION.search(text)
-    if version and version.group(1).startswith("7"):
-        return _refused("gedcom", sha, _refusal("input", "version_unsupported", VERSION_UNSUPPORTED))
-    parsed = parse_gedcom(str(path))
-    if not parsed["individuals"]:
-        return _refused("gedcom", sha, _refusal("input", "structure_invalid",
-                                                "The family tree has no people in it. Export it again."))
-    links = ["remote_not_fetched" if re.match(r"(?i)^[a-z][a-z0-9+.-]*://", f) else "missing_file"
-             for f in _FILE.findall(text)]
-    counts = {"people": len(parsed["individuals"]), "families": len(parsed["families"]), "chapters": 0,
-              "media_links": _link_counts(links)}
-    candidates = _focus_candidates(parsed)
-    return _summary("gedcom", sha, [], counts, candidates, None, checked=False)
+def _resolve_manifest_paths(reader: Any, package: Any, manifest: Dict[str, Any]):
+    """Resolve every path publication.json names through the import layer, so path rules have one owner.
+    Returns a copy with normalised paths, and refusals for unsafe or ambiguous ones."""
+    out = json.loads(json.dumps(manifest))
+    refusals: List[Dict[str, str]] = []
+
+    def fix(field: str, value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        res = reader.resolve_path(package, value, base="root")
+        if res.get("outcome") in ("unsafe_path", "ambiguous_path"):
+            refusals.append(_refusal(field, res["outcome"], f"{value} cannot be used as a path in the package."))
+            return value
+        return res.get("path") or value
+
+    for i, chapter in enumerate(out.get("chapters") if isinstance(out.get("chapters"), list) else []):
+        if isinstance(chapter, dict):
+            chapter["file"] = fix(f"chapters[{i}].file", chapter.get("file"))
+            if isinstance(chapter.get("illustrations"), list):
+                for j, v in enumerate(chapter["illustrations"]):
+                    if isinstance(v, dict):
+                        v["file"] = fix(f"chapters[{i}].illustrations[{j}].file", v.get("file"))
+                    else:
+                        chapter["illustrations"][j] = fix(f"chapters[{i}].illustrations[{j}]", v)
+    for i, entry in enumerate(out.get("media") if isinstance(out.get("media"), list) else []):
+        if isinstance(entry, dict):
+            entry["file"] = fix(f"media[{i}].file", entry.get("file"))
+    return out, refusals
 
 
 def _inspect_with_reader(reader: Any, path: Path, sha: str, profile: str) -> Dict[str, Any]:
@@ -205,6 +208,9 @@ def _inspect_with_reader(reader: Any, path: Path, sha: str, profile: str) -> Dic
                 manifest = json.loads((root / "publication.json").read_text(encoding="utf-8"))
             except (ValueError, UnicodeDecodeError):
                 refusals.append(_refusal("publication.json", "manifest_invalid", "publication.json is not valid JSON."))
+        if isinstance(manifest, dict) and hasattr(reader, "resolve_path"):
+            manifest, path_refusals = _resolve_manifest_paths(reader, package, manifest)
+            refusals.extend(path_refusals)
         # The published order: assignment (check 4), then the manifest (check 5), then images (check 6).
         if not refusals:
             refusals.extend(check_assignment(inventory, manifest if isinstance(manifest, dict) else None))
@@ -270,9 +276,7 @@ def _inspect_workspace(path: Path) -> Dict[str, Any]:
 def inspect_input(path: Any, *, profile: str = "publication") -> Dict[str, Any]:
     """Describe a GEDCOM, ZIP, package folder or engine workspace without importing it or writing anything.
 
-    With the import layer's reader installed, every file input goes through open_package and account under
-    `profile`. Without it, a plain GEDCOM is read by the existing parser and reported as "unchecked", which a proof
-    may use privately but never approve; ZIP and folder packages are refused.
+    Every file input goes through open_package and account under `profile`, a plain GEDCOM included.
     """
     p = Path(path)
     if not p.exists():
@@ -283,32 +287,40 @@ def inspect_input(path: Any, *, profile: str = "publication") -> Dict[str, Any]:
         return _refused("unknown", "", _refusal("input", "input_too_large",
                                                 "The file is larger than 50 MB. Export the tree without media, "
                                                 "or choose fewer pictures."))
-    sha = _sha256(p) if p.is_file() else ""
-    reader = _package_reader()
-    if reader is not None:
-        return _inspect_with_reader(reader, p, sha, profile)
-    if p.is_dir():
-        return _refused("tree_folder", sha, _package_unavailable())
-    if p.suffix.lower() == ".gdz":
-        return _refused("unknown", sha, _refusal("input", "version_unsupported", VERSION_UNSUPPORTED))
-    with open(p, "rb") as f:
-        head = f.read(64)
-    if head.startswith(b"PK\x03\x04"):
-        return _refused("tree_zip", sha, _package_unavailable())
-    if _HEAD.match(head.decode("utf-8-sig", errors="replace")):
-        return _inspect_gedcom(p, sha)
-    return _refused("unknown", sha, _refusal("input", "not_a_tree", NOT_A_TREE))
-
-
-def _package_unavailable() -> Dict[str, str]:
-    return _refusal("input", "package_reader_unavailable",
-                    "This engine version cannot read ZIP or folder packages yet. Choose the .ged file instead.")
+    return _inspect_with_reader(_package_reader(), p, _sha256(p) if p.is_file() else "", profile)
 
 
 # --- build_proof --------------------------------------------------------------------------------------------------
 
 REPORT_FORMAT = "genealogy-proof-report"
 REPORT_VERSION = 1
+SETTINGS_FORMAT = "genealogy-publish-settings"
+# The chart words its warnings for people. Until it states codes itself (`warning_codes`), these phrases, pinned by
+# the chart's own tests, map them to codes a host can rely on. Anything else is "chart_note".
+CHART_WARNINGS = (("small part of the poster", "poster_underfilled"), ("requested generations", "generations_limited"),
+                  ("Compact cards", "compact_cards"), ("partner is withheld", "partner_withheld"))
+REPRODUCIBLE_EPOCH = "946684800"   # 2000-01-01; any fixed value makes repeated builds byte-identical
+
+# What an owner may answer to each kind of decision. Restricted people can only stay hidden; a blocked shared
+# edition or a refused chart needs a change to the data, not an answer.
+CHOICES: Dict[str, tuple] = {
+    "restricted_confirm": ("keep_hidden",),
+    "owner_review": ("reviewed",),
+    "privacy_warning": ("acknowledged",),
+    "media_rights": ("permit", "leave_out"),
+    "media_permission_confirm": ("confirm", "leave_out"),
+}
+
+
+def load_publishing_settings(out_dir: Any) -> Dict[str, Any]:
+    path = Path(out_dir) / "publish.json"
+    if path.is_file():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return {}
+
+
+def save_publishing_settings(out_dir: Any, saved: Dict[str, Any]) -> None:
+    (Path(out_dir) / "publish.json").write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _couple_chart():
@@ -402,7 +414,8 @@ def _prepare_tree(path: Path, summary: Dict[str, Any], work: Path) -> Dict[str, 
         return {"gedcom": target, "root": None, "workspace": None}
     reader = _package_reader()
     package = reader.open_package(str(path), str(work / "input"))
-    return {"gedcom": Path(_attr(package, "gedcom_path")), "root": Path(_attr(package, "root")), "workspace": None}
+    return {"gedcom": Path(_attr(package, "gedcom_path")), "root": Path(_attr(package, "root")), "workspace": None,
+            "package": package}
 
 
 def _privacy(con: Any, restrictions_supported: bool) -> Dict[str, Any]:
@@ -426,16 +439,251 @@ def _shared_clearance(renderer_report: Dict[str, Any]) -> Dict[str, Any]:
     return {"shared_clear": False, "reason": "renderer_unverified"}
 
 
+def chart_warning_codes(chart_report: Dict[str, Any]) -> List[str]:
+    """Stable codes for the chart's warnings: its own `warning_codes` when it states them, else codes read from its
+    wording, plus generations_limited when it drew fewer generations than both the request and the deepest side of
+    the tree allow."""
+    if chart_report.get("warning_codes") is not None:
+        codes = [str(c) for c in chart_report["warning_codes"]]
+    else:
+        codes = [next((code for phrase, code in CHART_WARNINGS if phrase in str(note)), "chart_note")
+                 for note in chart_report.get("warnings") or []]
+    drawn, wanted = chart_report.get("generations"), chart_report.get("requested_generations")
+    recorded = [v for v in (chart_report.get("recorded_generations") or {}).values() if isinstance(v, int)]
+    if isinstance(drawn, int) and isinstance(wanted, int) and drawn < min([wanted] + ([max(recorded)] if recorded else [])):
+        codes.append("generations_limited")
+    return list(dict.fromkeys(codes))
+
+
+def media_key(path: str) -> str:
+    """A package path folded the way the package reader matches names (NFC, casefold)."""
+    import unicodedata
+    return unicodedata.normalize("NFC", path).casefold()
+
+
+def gedcom_media_owners(raw: bytes, resolve: Any) -> Dict[str, set]:
+    """Every person each linked media file belongs to, read from the original GEDCOM before any restriction or
+    generation limit applies. The tree is decoded and parsed as the importer does, and every OBJE below an INDI or
+    FAM record counts, at any depth, inline or as a pointer. A family's file belongs to both partners. `resolve`
+    maps a FILE value to its package path (the package reader's resolve_path); keys are media_key(path)."""
+    from .gedcom_fidelity import import_text, parse_lines
+
+    def walk(node: Any) -> Iterable[Any]:
+        todo = [node]
+        while todo:
+            current = todo.pop()
+            yield current
+            todo.extend(current.children)
+
+    def files(node: Any) -> List[str]:
+        return [d.value for d in walk(node) if d.tag == "FILE" and d.value]
+
+    records = parse_lines(import_text(raw)[0]).records
+    objects = {r.xref.strip("@"): files(r) for r in records if r.tag == "OBJE" and r.xref}
+    owners: Dict[str, set] = {}
+    for rec in records:
+        if rec.tag not in ("INDI", "FAM") or not rec.xref:
+            continue
+        people = ({rec.xref.strip("@")} if rec.tag == "INDI" else
+                  {c.value.strip("@") for c in rec.children if c.tag in ("HUSB", "WIFE") and c.value})
+        for node in walk(rec):
+            if node is rec or node.tag != "OBJE":
+                continue
+            for value in (objects.get(node.value.strip("@"), []) if node.pointer else files(node)):
+                path = resolve(value)
+                if path:
+                    owners.setdefault(media_key(path), set()).update(people)
+    return owners
+
+
+def _media_arguments(manifest: Dict[str, Any], summary: Dict[str, Any], answers: Dict[str, str],
+                     excluded: set, original_owners: Optional[Dict[str, set]] = None) -> Dict[str, Any]:
+    """approved_media for permitted pictures the GEDCOM links (declared in publication.json, or permitted by the
+    owner's answer), extra_media for permitted manifest-only pictures. A picture of anyone in `excluded` (restricted
+    in the original tree, or cut by the generation limit) never reaches the importer, whatever its rights say."""
+    links = [link for link in ((summary.get("fidelity") or {}).get("inventory") or {}).get("media_links", [])
+             if link.get("outcome") == "present" and link.get("path")]
+    owners: Dict[str, set] = {}
+    for link in links:
+        owners.setdefault(link["path"], set()).update(ref.strip("@") for ref in link.get("refs") or [])
+    approved, extra = [], []
+    permitted = {m["file"]: m for m in manifest.get("permitted") or []}
+    for path in sorted(owners):
+        if path not in permitted and answers.get(f"media:{path}") == "permit":
+            permitted[path] = {"file": path, "caption": "", "kind": "photo"}
+    for item in permitted.values():
+        people = set(owners.get(item["file"], set())) | (original_owners or {}).get(media_key(item["file"]), set())
+        if item.get("person"):
+            people.add(item["person"].strip("@"))
+        if people & excluded:
+            continue
+        entry = {"path": item["file"], "caption": item.get("caption", ""), "kind": item.get("kind", "photo"),
+                 "rights": "permitted"}
+        if item["file"] in owners:
+            approved.append(entry)
+        else:
+            if item.get("person"):
+                entry["person"] = item["person"]
+            extra.append(entry)
+    return {"approved_media": approved, "extra_media": extra}
+
+
+def _apply_media_answers(manifest: Dict[str, Any], answers: Dict[str, str]) -> Dict[str, Any]:
+    """The owner's answers on pictures override publication.json: "permit" makes a picture permitted, "leave_out"
+    withholds it, and leaving the permitted pictures out withholds all of them."""
+    if not manifest:
+        return manifest
+    out = json.loads(json.dumps(manifest))
+    entries = {m["file"]: m for key in ("permitted", "review_required", "withheld") for m in out.get(key) or []}
+    for file, entry in entries.items():
+        choice = answers.get(f"media:{file}")
+        if choice == "permit":
+            entry["rights"] = "permitted"
+        elif choice == "leave_out" or (answers.get("media:permitted") == "leave_out" and entry["rights"] == "permitted"):
+            entry["rights"] = "withheld"
+    for key in ("permitted", "review_required", "withheld"):
+        out[key] = [e for e in entries.values() if e["rights"] == key]
+    return out
+
+
+def _image_size(path: str) -> Optional[tuple]:
+    """Pixel size from the image header, through the import layer (no decoder needed)."""
+    from .gedcom_package import check_image
+    info = check_image(path, profile="local")
+    return (info["width"], info["height"]) if info.get("width") and info.get("height") else None
+
+
+def _approved_photos(ws: Path, con: Any, manifest: Optional[Dict[str, Any]] = None) -> tuple:
+    """Pictures the importer copied in with approved_for_book, minus any that show a withheld person, each with
+    its placement from publication.json (matched by package path, never guessed). Returns (photos, left out)."""
+    path = ws / "data" / "documents.json"
+    if not path.is_file():
+        return [], 0
+    placements: Dict[str, Dict[str, Any]] = {}
+    for n, chapter in enumerate((manifest or {}).get("chapters") or []):
+        story = "data/story.md" if n == 0 else f"data/stories/{chapter['name']}.md"
+        for spot in chapter.get("placements") or []:
+            placements.setdefault(spot["file"], {"story": story, "section": spot["section"],
+                                                 "paragraph": spot["paragraph"]})
+    withheld = {row[0] for row in con.execute(
+        "SELECT p.id FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id "
+        "WHERE COALESCE(pc.is_living, 0) = 1 OR COALESCE(p.privacy, 'default') <> 'default'")}
+    photos, hidden = [], 0
+    for doc_id, doc in sorted(json.loads(path.read_text(encoding="utf-8")).items()):
+        if not doc.get("approved_for_book"):
+            continue
+        files = sorted((ws / "documents").glob(f"{doc_id}.*"))
+        if not files:
+            continue
+        if set(doc.get("person_ids") or []) & withheld:
+            hidden += 1
+            continue
+        photo: Dict[str, Any] = {"path": str(files[0]), "caption": doc.get("caption") or "",
+                                 "person_ids": list(doc.get("person_ids") or [])}
+        size = _image_size(str(files[0]))
+        if size:
+            photo["width_px"], photo["height_px"] = size
+        photo.update(placements.get((doc.get("source") or {}).get("path"), {}))
+        photos.append(photo)
+    return photos, hidden
+
+
+def _photo_facts(photos: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Printed size and effective resolution of each picture, grouped as the book prints them."""
+    from .export_book import photo_layout
+
+    groups: Dict[Any, List[Dict[str, Any]]] = {}
+    for n, p in enumerate(photos):
+        key = (p.get("story"), p.get("section"), p.get("paragraph")) if p.get("story") else ("gallery", n)
+        groups.setdefault(key, []).append(p)
+    facts = []
+    for group in groups.values():
+        for p, size in zip(group, photo_layout(group)):
+            placement = ({"section": p.get("section"), "paragraph": p.get("paragraph")} if p.get("story") else None)
+            facts.append({"caption": p["caption"], "placement": placement, "width_px": p.get("width_px"),
+                          "height_px": p.get("height_px"), **size})
+    return facts
+
+
+def _shared_photos(con: Any, ws: Path, edition: str, photos: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Pictures for the shared book: only those whose people the shared book itself prints, so ancestors it leaves
+    out above restricted people cannot appear in a picture either."""
+    import inspect
+    from .book_model import build_book_model
+    if not photos or "rendition" not in inspect.signature(build_book_model).parameters:
+        return [p for p in photos if not p.get("person_ids")]
+    model = build_book_model(con, str(ws), scope="family", edition=edition, rendition="shared")
+    printed = {e.anchor_id[2:] for g in model.register_groups for e in g.entries if e.anchor_id.startswith("p-")}
+    return [p for p in photos if set(p.get("person_ids") or []) <= printed]
+
+
+def _shared_book(export_book: Any, con: Any, ws: Path, proof: Path, work: Path, edition: str,
+                 photos: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """Render the book a second time for other readers, when the exporter offers a shared rendition (privacy API
+    version 1). Its PDFs go to proof/shared/ and its HTML and thumbnails to work/shared/, so a package can never pick
+    up the proof's files. The book clears only on clearance "passed"; a refusal keeps it private with its problems."""
+    import inspect
+
+    result: Dict[str, Any] = {"item": {"shared_clear": False, "reason": "renderer_unverified"}, "files": [],
+                              "decisions": [], "left_out_ancestors": None}
+    if "rendition" not in inspect.signature(export_book).parameters:
+        return result
+    shared, scratch = proof / "shared", work / "shared"
+    shared.mkdir(parents=True, exist_ok=True)
+    scratch.mkdir(parents=True, exist_ok=True)
+    try:
+        exports = [export_book(con, str(ws), out_path=str(shared / f"book-{part}.pdf"), edition=edition,
+                               cover=cover, rendition="shared", html_out=str(scratch / f"book-{part}.html"),
+                               thumb_dir=str(scratch / "thumbs"), photos=photos if cover == "omit" else None)
+                   for part, cover in (("interior", "omit"), ("cover", "only"))]
+    except Exception as exc:  # SharedEditionBlocked from the privacy module, matched by name
+        if type(exc).__name__ != "SharedEditionBlocked":
+            raise
+        shutil.rmtree(shared, ignore_errors=True)
+        result["item"] = {"shared_clear": False, "reason": "shared_edition_blocked"}
+        result["decisions"].append({"id": "book:shared", "kind": "shared_edition_blocked", "blocking": True,
+                                    "problems": list(getattr(exc, "problems", []) or []),
+                                    "message": "The book for other readers would give away something about a "
+                                               "withheld person, so it was not made."})
+        return result
+    privacy = [e.get("privacy") or {} for e in exports]
+    if all(p.get("version") == 1 and p.get("clearance") == "passed" for p in privacy):
+        result["item"] = {"shared_clear": True, "rendition": "shared", "clearance": "passed"}
+    result["files"] = [(shared / "book-interior.pdf", "shared_interior"), (shared / "book-cover.pdf", "shared_cover")]
+    result["left_out_ancestors"] = privacy[0].get("left_out_ancestors")
+    review_messages = {
+        "stories": "Read the stories in the book yourself. The automatic check cannot judge free text.",
+        "images": "Look at every picture in the book yourself. The automatic check cannot judge what a picture shows.",
+    }
+    for subject in privacy[0].get("needs_owner_review") or []:
+        result["decisions"].append({"id": f"review:{subject}", "kind": "owner_review", "blocking": True,
+                                    "subject": subject,
+                                    "message": review_messages.get(subject, f"Check the {subject} in the book "
+                                                                            "yourself before approving.")})
+    return result
+
+
 def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Build a private proof from a GEDCOM, package or workspace in out_dir/work, writing out_dir/proof/."""
-    from .db import connect_db, default_db_path, sync_db
+    settings = dict(settings or {})
+    # Fonts are subset with a timestamp; a fixed one makes the same input give the same PDF bytes.
+    previous_epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    os.environ.setdefault("SOURCE_DATE_EPOCH", REPRODUCIBLE_EPOCH)
+    try:
+        return _build_proof(path, out_dir, settings)
+    finally:
+        if previous_epoch is None:
+            os.environ.pop("SOURCE_DATE_EPOCH", None)
+
+
+def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any]) -> Dict[str, Any]:
+    from .db import connect_db, sync_db
     from .export_book import export_book
     from .import_gedcom import import_gedcom_to_workspace
     from .pdf_facts import pdf_facts
     from .publication_select import filter_gedcom, select_people
     from .scaffold import init_workspace
 
-    settings = dict(settings or {})
     src, out = Path(path).resolve(), Path(out_dir).resolve()
     if not src.exists():
         return {**_base_report(_refused("unknown", "", _refusal(
@@ -447,6 +695,14 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
         return {**_base_report(_refused("unknown", "", output_problem)), "written": False}
     out.mkdir(parents=True, exist_ok=True)
     (out / MARKER).write_text("genealogy-engine publishing folder\n", encoding="utf-8")
+    saved = load_publishing_settings(out)
+    answers: Dict[str, str] = dict(saved.get("answers") or {})
+    saved.update({"format": SETTINGS_FORMAT, "version": 1, "input": str(src),
+                  "settings": {k: v for k, v in settings.items()},
+                  "publication_id": saved.get("publication_id") or hashlib.sha256(os.urandom(16)).hexdigest()[:12],
+                  "answers": answers})
+    saved.setdefault("edition_version", 0)
+    save_publishing_settings(out, saved)
     for name in ("approval.json",):
         if (out / name).exists():
             (out / name).unlink()
@@ -462,7 +718,7 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
         return _write_report(out, report)
     kind = summary["input"]["kind"]
 
-    manifest = summary.get("manifest") or {}
+    manifest = _apply_media_answers(summary.get("manifest") or {}, answers)
     if len(manifest.get("chapters") or []) > 1:
         return _refuse(out, report, _refusal(
             "chapters[1]", "chapters_unsupported",
@@ -481,21 +737,40 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
     selection: Dict[str, Any] = {"partners": [], "anchor": None, "keep": None, "repeated_ancestors": []}
     if tree["gedcom"] is not None:
         language = settings.get("language") or manifest.get("language") or "en"
+        from .gedcom_fidelity import import_text
         parsed = parse_gedcom(str(tree["gedcom"]))
+        original_raw = tree["gedcom"].read_bytes()
+        text = import_text(original_raw)[0]          # decoded as the importer decodes it, UTF-16 included
+        restricted_ids = {pid for pid, ind in parsed["individuals"].items()
+                          if (ind.get("privacy") or "default") != "default"}
+        restricted_ids |= set(re.findall(r"^0 @([^@]+)@ INDI\b(?:(?!^0 ).)*?^1 RESN\b", text, re.M | re.S))
         if focus:
             selection = select_people(parsed, focus, settings.get("generations"))
             if selection["refusals"]:
                 report["verdict"], report["refusals"] = "refused", selection["refusals"]
                 return _write_report(out, report)
-        text = tree["gedcom"].read_text(encoding="utf-8-sig", errors="replace")
         if selection["keep"] is not None:
-            filtered = work / "input" / "selected.ged"
-            filtered.parent.mkdir(parents=True, exist_ok=True)
-            filtered.write_text(filter_gedcom(text, selection["keep"]), encoding="utf-8")
-            tree["gedcom"] = filtered
+            if tree["root"] is not None:
+                # The package is our own extracted copy: filter its tree in place so photo paths still resolve.
+                tree["gedcom"].write_text(filter_gedcom(text, selection["keep"]), encoding="utf-8")
+            else:
+                filtered = work / "input" / "selected.ged"
+                filtered.parent.mkdir(parents=True, exist_ok=True)
+                filtered.write_text(filter_gedcom(text, selection["keep"]), encoding="utf-8")
+                tree["gedcom"] = filtered
         init_workspace(str(ws), project_id="publication", name=title or "Family book", locale=language,
                        build_db=False, merge_drivers=False)
-        imported = import_gedcom_to_workspace(str(tree["gedcom"]), str(ws), root_person=selection["anchor"])
+        media_args: Dict[str, Any] = {}
+        source = tree["gedcom"]
+        if tree["root"] is not None:
+            # The importer reads the whole package and copies in only the pictures passed here.
+            source = tree["root"]
+            cut = set(parsed["individuals"]) - selection["keep"] if selection["keep"] is not None else set()
+            reader, package = _package_reader(), tree["package"]
+            original_owners = gedcom_media_owners(
+                original_raw, lambda value: (reader.resolve_path(package, value, base="gedcom") or {}).get("path"))
+            media_args = _media_arguments(manifest, summary, answers, restricted_ids | cut, original_owners)
+        imported = import_gedcom_to_workspace(str(source), str(ws), root_person=selection["anchor"], **media_args)
         restrictions_supported = "restricted" in imported.get("counts", {})
         has_resn = bool(re.search(r"^1 RESN\b", text, re.M))
     else:
@@ -522,6 +797,11 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
 
     db_path = str(work / "engine.sqlite")
     sync_db(str(ws), db_path=db_path, force=True)
+    con = connect_db(db_path, read_only=True)
+    try:
+        photos, hidden_photos = _approved_photos(ws, con, manifest)
+    finally:
+        con.close()
     proof = out / "proof"
     proof.mkdir(parents=True, exist_ok=True)
     con = connect_db(db_path, read_only=True)
@@ -529,24 +809,36 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
         edition = settings.get("edition", "general")
         exported = [
             export_book(con, str(ws), out_path=str(proof / "book-interior.pdf"), edition=edition, cover="omit",
-                        html_out=str(work / "book-interior.html"), thumb_dir=str(work / "thumbs")),
+                        html_out=str(work / "book-interior.html"), thumb_dir=str(work / "thumbs"), photos=photos),
             export_book(con, str(ws), out_path=str(proof / "book-cover.pdf"), edition=edition, cover="only",
                         html_out=str(work / "book-cover.html"), thumb_dir=str(work / "thumbs")),
         ]
+        shared_photos = _shared_photos(con, ws, edition, photos)
+        shared_book = _shared_book(export_book, con, ws, proof, work, edition, shared_photos)
+        if shared_book["item"].get("shared_clear"):
+            from .publication_package import prepare_reader
+            shared_book["files"] += prepare_reader(out, con, ws, edition, shared_photos, selection["partners"])
         privacy = _privacy(con, restrictions_supported)
         kept_people = con.execute("SELECT COUNT(*) FROM persons").fetchone()[0]
     finally:
         con.close()
 
     interior = pdf_facts((proof / "book-interior.pdf").read_bytes()) or {"pages": 0, "trim_mm": []}
+    shared_pdf = proof / "shared" / "book-interior.pdf"
+    shared = pdf_facts(shared_pdf.read_bytes()) if shared_pdf.is_file() else None
+    facts = shared or interior          # a printer and a reader receive the shared book, so its pages are quoted
     report["layouts"].append({
-        "id": "book", "product": "book", "trim_mm": interior["trim_mm"], "bleed_mm": 0,
-        "volumes": [{"volume": 1, "interior_pages": interior["pages"],
+        "id": "book", "product": "book", "trim_mm": facts["trim_mm"], "bleed_mm": 0,
+        "volumes": [{"volume": 1, "interior_pages": facts["pages"],
                      "chapters": [c["name"] for c in chapters], "cover": "separate"}],
+        "proof_interior_pages": interior["pages"],
     })
     report["files"] += [_file_entry(out, proof / "book-interior.pdf", "interior"),
                         _file_entry(out, proof / "book-cover.pdf", "cover")]
-    items: Dict[str, Any] = {"book": {"shared_clear": False, "reason": "renderer_unverified"}}
+    items: Dict[str, Any] = {"book": shared_book["item"]}
+    for path, role in shared_book["files"]:
+        report["files"].append(_file_entry(out, path, role))
+    report["decisions"].extend(shared_book["decisions"])
 
     chart = _couple_chart()
     partners = selection["partners"] or (focus.get("couple") or [])
@@ -556,8 +848,12 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
     else:
         con = connect_db(db_path, read_only=True)
         try:
-            chart_report = chart.render_couple_chart(con, str(ws), str(proof / "poster.pdf"), partners[0], partners[1],
-                                                     layout="poster", locale=language, audience="shared")
+            # The chart writes its HTML beside the PDF, and HTML can hold local paths: render in work/, keep the PDF.
+            (work / "poster").mkdir(parents=True, exist_ok=True)
+            chart_report = chart.render_couple_chart(con, str(ws), str(work / "poster" / "poster.pdf"), partners[0],
+                                                     partners[1], layout="poster", locale=language, audience="shared")
+            if (work / "poster" / "poster.pdf").is_file():
+                shutil.copyfile(work / "poster" / "poster.pdf", proof / "poster.pdf")
         except ValueError as exc:
             chart_report = {"unsupported": str(exc)}
         except Exception as exc:  # the chart's own exceptions, matched by name so neither module imports the other
@@ -586,9 +882,17 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
             printed = chart_report.get("print") or {}
             layout = {"id": "poster", "product": "poster", "trim_mm": printed.get("trim_mm") or facts.get("trim_mm"),
                       "bleed_mm": printed.get("bleed_mm", 0), "sheets": facts.get("pages", 1)}
+            for key in ("generations", "requested_generations", "recorded_generations", "min_pt"):
+                if chart_report.get(key) is not None:
+                    layout[key] = chart_report[key]
+            layout["warnings"] = chart_warning_codes(chart_report)
+            layout["notes"] = list(dict.fromkeys(chart_report.get("warnings") or []))
+            for n, note in enumerate(dict.fromkeys(chart_report.get("warnings") or [])):
+                report["decisions"].append({"id": f"poster:note:{n}", "kind": "chart_note", "blocking": False,
+                                            "message": note})
             if printed.get("trim_mm") and facts.get("trim_mm") and \
                     [round(v) for v in facts["trim_mm"]] != [round(v) for v in printed["trim_mm"]]:
-                layout["warnings"] = ["trim_box_mismatch"]
+                layout["warnings"].append("trim_box_mismatch")
                 report["decisions"].append({
                     "id": "poster:trim", "kind": "trim_box_mismatch", "blocking": False, "blocks": ["print"],
                     "message": f"The poster file's trim box is {facts['trim_mm'][0]:g} x {facts['trim_mm'][1]:g} mm, but "
@@ -600,18 +904,18 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
                                else {"shared_clear": False, "reason": "restrictions_not_preserved"})
 
     report["privacy"] = dict(privacy, items=items)
-    if summary["verdict"] == "unchecked":
-        report["decisions"].append({"id": "input", "kind": "input_unchecked", "blocking": True,
-                                    "message": "This engine version cannot fully check the input file. The private "
-                                               "proof is for your eyes only and cannot be approved."})
+    if shared_book.get("left_out_ancestors") is not None:
+        report["privacy"]["left_out_ancestors"] = shared_book["left_out_ancestors"]
     if privacy["restricted"] is None and has_resn:
         report["decisions"].append({"id": "restrictions", "kind": "restrictions_not_enforced", "blocking": True,
                                     "message": "The tree marks some people as private, and this engine version cannot "
                                                "hide them yet. Do not approve this proof."})
     elif privacy["restricted"]:
         report["decisions"].append({"id": "restricted", "kind": "restricted_confirm", "blocking": True,
-                                    "message": f"{privacy['restricted']} people are marked private and stay hidden. "
-                                               "Confirm before approving."})
+                                    "message": ("1 person is marked private and stays hidden."
+                                                if privacy["restricted"] == 1 else
+                                                f"{privacy['restricted']} people are marked private and stay hidden.")
+                                               + " Confirm before approving."})
     warnings: List[str] = []
     for result in exported:
         for warning in result.get("privacy_warnings") or []:
@@ -628,19 +932,41 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
         report["decisions"].append({"id": f"media:{rel}", "kind": "media_rights", "blocking": True, "file": rel,
                                     "message": "This picture has no recorded permission. Leave it out, or confirm "
                                                "you may reproduce it."})
-    photos = len(set(linked) | {m["file"] for key in ("permitted", "review_required") for m in manifest.get(key) or []})
-    if photos:
-        report["omissions"].append(f"{photos} picture{'s' if photos != 1 else ''} accepted, but this engine version "
-                                   "cannot print photos yet.")
+    report["counts"]["photos_printed"] = len(photos)
+    report["photos"] = _photo_facts(photos)
+    for fact in report["photos"]:
+        if fact["low_resolution"]:
+            report["decisions"].append({
+                "id": f"photo:{fact['caption']}", "kind": "low_resolution", "blocking": False,
+                "message": f'"{fact["caption"]}" prints at {fact["effective_ppi"]} ppi, below the 200 ppi most printers '
+                           "need. Use a larger scan if you have one."})
+    if photos and not any(d["kind"] == "owner_review" and d.get("subject") == "images" for d in report["decisions"]):
+        report["decisions"].append({"id": "review:images", "kind": "owner_review", "blocking": True,
+                                    "subject": "images",
+                                    "message": "Look at every picture in the book yourself. The automatic check "
+                                               "cannot judge what a picture shows."})
+    if hidden_photos:
+        report["omissions"].append(f"{hidden_photos} picture{' shows' if hidden_photos == 1 else 's show'} someone "
+                                   "who is hidden, so " + ("it was" if hidden_photos == 1 else "they were") + " left out.")
+    accepted = len(set(linked) | {m["file"] for key in ("permitted", "review_required") for m in manifest.get(key) or []})
+    if accepted and not photos and not hidden_photos:
+        report["omissions"].append(f"{accepted} picture{'s' if accepted != 1 else ''} accepted, but none is printed "
+                                   "until you confirm you may reproduce it.")
     if manifest.get("permitted"):
         report["decisions"].append({"id": "media:permitted", "kind": "media_permission_confirm", "blocking": True,
                                     "files": [m["file"] for m in manifest["permitted"]],
-                                    "message": f"Confirm you may reproduce these {len(manifest['permitted'])} pictures."})
-    report["settings"] = {"focus": focus, "language": language, "edition": settings.get("edition", "general"),
+                                    "message": "Confirm you may reproduce this picture." if len(manifest["permitted"]) == 1
+                                    else f"Confirm you may reproduce these {len(manifest['permitted'])} pictures."})
+    report["settings"] = {"title": title or "Family book", "focus": focus, "language": language,
+                          "edition": settings.get("edition", "general"),
                           "profile": settings.get("profile", "publication"),
                           "generations": settings.get("generations"), "anchor": selection["anchor"],
                           "partners": selection["partners"], "kept_people": int(kept_people),
                           "repeated_ancestors": selection["repeated_ancestors"]}
+    for decision in report["decisions"]:
+        choice = answers.get(decision["id"])
+        if choice and choice in CHOICES.get(decision["kind"], ()):
+            decision["answer"], decision["blocking"] = choice, False
     report["redacted"]["decisions"] = [{"kind": d["kind"], "blocking": d["blocking"]} for d in report["decisions"]]
     return _write_report(out, report)
 
@@ -678,6 +1004,8 @@ def print_summary(report: Dict[str, Any], out_dir: Any) -> None:
     print(f"  Hidden: {privacy.get('living', 0)} living, {restricted} restricted")
     for line in report["omissions"]:
         print(f"  Left out: {line}")
+    for note in (d for d in report["decisions"] if not d["blocking"] and not d.get("answer")):
+        print(f"  Note: {note['message']}")
     blocking = [d for d in report["decisions"] if d["blocking"]]
     if blocking:
         print(f"Before approving, {len(blocking)} decision{'s' if len(blocking) != 1 else ''}:")

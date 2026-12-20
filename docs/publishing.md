@@ -14,7 +14,7 @@ The input can be:
 - a publication ZIP, which adds your own chapters and pictures through a `publication.json` file (see below);
 - an engine workspace folder.
 
-ZIP inputs need the engine's package reader. An engine version without it says so and asks for the `.ged` file instead. Without the package reader, a plain GEDCOM is read but marked "unchecked": you can look at the proof, but it cannot be approved for sharing.
+Every input goes through the same checks, whether it is a plain GEDCOM or a ZIP. Pictures in a ZIP are fully decoded before they are accepted, which needs the Pillow image library. Without it, a ZIP with pictures is refused, and the tree alone still works.
 
 ## What you get
 
@@ -26,7 +26,27 @@ The folder (by default `<input name>-publication` beside the input) holds:
 
 The PDFs are full quality and free to keep or print anywhere. The terminal prints a short summary: page count, hidden people, left-out photo links, and the decisions to make before approving.
 
-`work/` holds the temporary copy of your tree. Delete the whole folder when you are done; nothing outside it changes.
+`proof/shared/` holds the book made for sharing, and `proof/poster.pdf` the matching 70 × 50 cm poster when the tree has a couple to draw. `work/` holds the temporary copy of your tree. Delete the whole folder when you are done; nothing outside it changes.
+
+Rebuilding the same input in the same folder gives byte-identical PDFs and report, so a printer quote or a checksum stays valid. The build stamps a fixed date unless `SOURCE_DATE_EPOCH` is already set. A build in another folder looks the same but can differ in internal image names.
+
+## Checking, approving and packaging
+
+`publish` opens a private proof page in your browser, served from your own computer for as long as the command runs. Add `--no-browser` to skip it. The page shows the book the way others would receive it, a free PDF download, and the questions left before approval, each with the answers it allows. People marked private can only stay hidden. A picture prints only when you confirm you may reproduce it. Reading the stories and looking at the pictures yourself are questions too, because no automatic check can judge them.
+
+Without the page, answer from the terminal:
+
+```sh
+python -m engine publish answer ./our-book --decision review:stories --choice reviewed
+python -m engine publish approve ./our-book
+python -m engine publish package ./our-book
+```
+
+- Approving fixes the exact files others may receive: the book made for sharing, and the poster when it is cleared. It uploads nothing. `publish approve` asks at the terminal, and refuses while a question is open or when no person is at the terminal.
+- Any rebuild deletes the approval, and the next approval is a new edition.
+- `publish package` writes `editions/<id>-v<N>/` with `manifest.json`, `print/` (the artwork and the measurements a printer needs to quote, with no names) and `reader/` (the people, chapters and pictures the shared book prints, for a private family reading site). It refuses without a valid approval. Sharing the packages and ordering prints are separate choices you make elsewhere. Copies you share or print cannot be recalled.
+
+An agent can do all of this with the `genealogy-publish` skill, which `skills sync` installs in an engine workspace. The skill never approves, shares or orders for you.
 
 ## Choosing what the book covers
 
@@ -59,6 +79,28 @@ A publication ZIP holds one GEDCOM, a `publication.json` at the root, chapter Ma
 }
 ```
 
-This engine version prints one chapter and does not print pictures yet. A package with more than one chapter is refused with that reason, and accepted pictures are listed in the report as not printed. Chapters will print in the order listed. Each chapter names the family it is about. A picture is shown with a person (`person`), in a chapter (`illustrations`), or wherever the GEDCOM already links it. Every file in the ZIP must be the GEDCOM, `publication.json`, a chapter, or a picture used one of those ways; anything else stops the check with the file's name. A picture without `"rights": "permitted"` waits for your decision and never prints until you confirm it.
+This engine version prints one chapter. A package with more than one chapter is refused with that reason. Each chapter names the family it is about. A picture is shown with a person (`person`), in a chapter (`illustrations`), or wherever the GEDCOM already links it.
+
+### Placing pictures in a story
+
+To print a picture beside the paragraph it belongs to, give the chapter's `illustrations` entry as an object instead of a plain path:
+
+```json
+"illustrations": [
+  {"file": "media/portrait-1846.jpg", "section": "In Springfield", "paragraph": 1},
+  {"file": "media/portrait-mary.jpg", "section": "In Springfield", "paragraph": 1},
+  {"file": "media/album-1864.jpg", "section": "The boy beside the chair", "paragraph": 2}
+]
+```
+
+- `section` is the exact text of a `##` heading in the chapter. Leave it out for the paragraphs before the first heading.
+- `paragraph` counts the paragraphs of that section from 1. The picture prints after that paragraph. Leave it out to print the picture at the end of the section.
+- A plain path, as before, prints the picture at the end of the chapter.
+- Pictures given the same section and paragraph print side by side in one row at one height.
+- The check refuses an unknown section, a paragraph number the section does not have, or a key other than `file`, `section` and `paragraph`, and names the field.
+
+The placement is explicit: the engine never guesses where a picture goes from names or words in the story. Permitted pictures without a placement print in a "Photographs" gallery after the chapters, and no picture prints twice. Placement only decides where a picture goes. A picture still needs `"rights": "permitted"` and your confirmation, and a picture of someone who is hidden never prints, wherever it is placed.
+
+Each picture keeps its proportions and its caption, and stays in the text column. It prints no larger than 300 pixels per inch allows, up to 120 mm tall on its own or 95 mm in a row. A picture too small for 50 mm at 200 pixels per inch is flagged in the report as low resolution. `report.json` lists the printed size and effective resolution of every picture under `photos`. Every file in the ZIP must be the GEDCOM, `publication.json`, a chapter, or a picture used one of those ways; anything else stops the check with the file's name. A picture without `"rights": "permitted"` waits for your decision and never prints until you confirm it.
 
 The full rules, including every check and its message, are in the [guided publishing spec](superpowers/specs/2026-12-19-guided-publishing-design.md). A synthetic example lives in `tests/fixtures/publication/ashwell/`.
