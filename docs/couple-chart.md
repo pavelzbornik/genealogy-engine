@@ -55,4 +55,4 @@ report = render_couple_chart(con, workspace_root, "poster.pdf", partner_a="I12",
                              layout="poster", generations=None, theme=None, locale=None, audience="private")
 ```
 
-`report["print"]` holds `trim_mm`, `bleed_mm`, `pages` and the PDF path. `report["privacy"]` holds the withheld, restricted, living and hidden unnamed-parent counts. A layout name outside `SUPPORTED_LAYOUTS` returns a report whose `unsupported` field explains it instead of raising.
+`report["report_version"]` is 1. It changes when a key changes meaning or is removed. `report["print"]` holds `trim_mm`, `bleed_mm`, `pages` and the PDF path. `report["privacy"]` holds the withheld, restricted, living and hidden unnamed-parent counts. A layout name outside `SUPPORTED_LAYOUTS` returns a report whose `unsupported` field explains it instead of raising.

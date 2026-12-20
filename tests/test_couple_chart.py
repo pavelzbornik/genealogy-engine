@@ -522,3 +522,19 @@ def test_long_number_labels_fit_a_sparse_chart_with_short_names():
                 for t in page.texts:
                     if card.box.x - 0.01 <= t.x < card.box.right and card.box.y - 0.01 <= t.y < card.box.bottom:
                         assert t.box.right <= card.box.right + 0.01, (layout, t.text, card.box)
+
+
+def test_report_contract_version_1(cs, tmp_path):
+    """Callers (the guided publisher, upload and agent tools) rely on these keys; change them only with a new
+    report_version."""
+    root, con = cs
+    report = render_couple_chart(con, root, str(tmp_path / "c.html"), partner_a=pid(con, "A"), layout="spread",
+                                 generations=2, audience="shared")
+    assert report["report_version"] == 1
+    assert {"layout", "unsupported", "path", "html_path", "pdf_path", "generations", "recorded_generations",
+            "numbering", "audience", "people_shown", "continued", "withheld", "privacy", "warnings", "min_pt",
+            "print"} <= report.keys()
+    assert set(report["print"]) == {"trim_mm", "bleed_mm", "pages", "pdf"}
+    assert set(report["privacy"]) == {"withheld", "restricted", "living", "unnamed_parents_hidden"}
+    unsupported = render_couple_chart(con, root, str(tmp_path / "u.html"), partner_a=pid(con, "A"), layout="fan")
+    assert unsupported["report_version"] == 1 and unsupported["unsupported"]

@@ -33,6 +33,8 @@ from .publication_privacy import is_restricted, is_withheld
 
 SUPPORTED_LAYOUTS = ("poster", "spread")
 AUDIENCES = ("private", "shared")
+# Bump when a report key changes meaning or disappears; callers check it.
+REPORT_VERSION = 1
 
 CHART_STRINGS: Dict[str, Dict[str, str]] = {
     "cs": {
@@ -544,7 +546,8 @@ def render_couple_chart(con: sqlite3.Connection, workspace_root: Any, out_path: 
                         audience: str = "private") -> Dict[str, Any]:
     """Build, lay out and write a couple chart. `out_path` ending in .pdf renders through WeasyPrint; anything
     else writes the HTML only. Returns a report for the author; an unsupported layout is reported, not raised."""
-    report: Dict[str, Any] = {"layout": layout, "unsupported": None, "path": None, "warnings": []}
+    report: Dict[str, Any] = {"report_version": REPORT_VERSION, "layout": layout, "unsupported": None, "path": None,
+                              "warnings": []}
     if layout not in SUPPORTED_LAYOUTS:
         report["unsupported"] = (f"The {layout!r} chart layout is not available yet. "
                                  f"Supported couple chart layouts: {', '.join(SUPPORTED_LAYOUTS)}.")
