@@ -407,6 +407,47 @@ def _shared_clearance(renderer_report: Dict[str, Any]) -> Dict[str, Any]:
     return {"shared_clear": False, "reason": "renderer_unverified"}
 
 
+def _shared_book(export_book: Any, con: Any, ws: Path, proof: Path, work: Path, edition: str) -> Dict[str, Any]:
+    """Render the book a second time for other readers, when the exporter offers a shared rendition (privacy API
+    version 1). Its PDFs go to proof/shared/ and its HTML and thumbnails to work/shared/, so a package can never pick
+    up the proof's files. The book clears only on clearance "passed"; a refusal keeps it private with its problems."""
+    import inspect
+
+    result: Dict[str, Any] = {"item": {"shared_clear": False, "reason": "renderer_unverified"}, "files": [],
+                              "decisions": [], "left_out_ancestors": None}
+    if "rendition" not in inspect.signature(export_book).parameters:
+        return result
+    shared, scratch = proof / "shared", work / "shared"
+    shared.mkdir(parents=True, exist_ok=True)
+    scratch.mkdir(parents=True, exist_ok=True)
+    try:
+        exports = [export_book(con, str(ws), out_path=str(shared / f"book-{part}.pdf"), edition=edition,
+                               cover=cover, rendition="shared", html_out=str(scratch / f"book-{part}.html"),
+                               thumb_dir=str(scratch / "thumbs"))
+                   for part, cover in (("interior", "omit"), ("cover", "only"))]
+    except Exception as exc:  # SharedEditionBlocked from the privacy module, matched by name
+        if type(exc).__name__ != "SharedEditionBlocked":
+            raise
+        shutil.rmtree(shared, ignore_errors=True)
+        result["item"] = {"shared_clear": False, "reason": "shared_edition_blocked"}
+        result["decisions"].append({"id": "book:shared", "kind": "shared_edition_blocked", "blocking": True,
+                                    "problems": list(getattr(exc, "problems", []) or []),
+                                    "message": "The book for other readers would give away something about a "
+                                               "withheld person, so it was not made."})
+        return result
+    privacy = [e.get("privacy") or {} for e in exports]
+    if all(p.get("version") == 1 and p.get("clearance") == "passed" for p in privacy):
+        result["item"] = {"shared_clear": True, "rendition": "shared", "clearance": "passed"}
+    result["files"] = [(shared / "book-interior.pdf", "shared_interior"), (shared / "book-cover.pdf", "shared_cover")]
+    result["left_out_ancestors"] = privacy[0].get("left_out_ancestors")
+    for subject in privacy[0].get("needs_owner_review") or []:
+        result["decisions"].append({"id": f"review:{subject}", "kind": "owner_review", "blocking": True,
+                                    "subject": subject,
+                                    "message": f"Read the {subject} in the shared book yourself. The automatic check "
+                                               "cannot judge free text, scans or pictures."})
+    return result
+
+
 def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Build a private proof from a GEDCOM, package or workspace in out_dir/work, writing out_dir/proof/."""
     from .db import connect_db, default_db_path, sync_db
@@ -514,6 +555,7 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
             export_book(con, str(ws), out_path=str(proof / "book-cover.pdf"), edition=edition, cover="only",
                         html_out=str(work / "book-cover.html"), thumb_dir=str(work / "thumbs")),
         ]
+        shared_book = _shared_book(export_book, con, ws, proof, work, edition)
         privacy = _privacy(con, restrictions_supported)
         kept_people = con.execute("SELECT COUNT(*) FROM persons").fetchone()[0]
     finally:
@@ -527,7 +569,10 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
     })
     report["files"] += [_file_entry(out, proof / "book-interior.pdf", "interior"),
                         _file_entry(out, proof / "book-cover.pdf", "cover")]
-    items: Dict[str, Any] = {"book": {"shared_clear": False, "reason": "renderer_unverified"}}
+    items: Dict[str, Any] = {"book": shared_book["item"]}
+    for path, role in shared_book["files"]:
+        report["files"].append(_file_entry(out, path, role))
+    report["decisions"].extend(shared_book["decisions"])
 
     chart = _couple_chart()
     partners = selection["partners"] or (focus.get("couple") or [])
@@ -581,6 +626,8 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
                                else {"shared_clear": False, "reason": "restrictions_not_preserved"})
 
     report["privacy"] = dict(privacy, items=items)
+    if shared_book.get("left_out_ancestors") is not None:
+        report["privacy"]["left_out_ancestors"] = shared_book["left_out_ancestors"]
     if privacy["restricted"] is None and has_resn:
         report["decisions"].append({"id": "restrictions", "kind": "restrictions_not_enforced", "blocking": True,
                                     "message": "The tree marks some people as private, and this engine version cannot "

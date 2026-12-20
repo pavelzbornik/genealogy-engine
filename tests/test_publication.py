@@ -865,3 +865,73 @@ def test_one_permitted_picture_reads_naturally(tmp_path, fake_renderer, monkeypa
     report = build_proof(_with_reader(monkeypatch, tmp_path), tmp_path / "p")
     confirm = next(d for d in report["decisions"] if d["kind"] == "media_permission_confirm")
     assert confirm["message"] == "Confirm you may reproduce this picture."
+
+
+# --- slice 2, task 8: the shared book rendition -------------------------------------------------------------------
+
+def _with_shared_book(monkeypatch, clearance="passed", blocked=None, review=("stories", "images")):
+    """An export_book that accepts `rendition`, shaped like the privacy branch's shared book API version 1."""
+    import engine.core.export_book as eb
+    original = eb.export_book
+    calls = []
+
+    class SharedEditionBlocked(Exception):
+        def __init__(self, problems):
+            super().__init__("blocked")
+            self.problems = problems
+
+    def export_book(con, root, out_path, *args, rendition="proof", **kwargs):
+        calls.append((Path(out_path).parent.name, rendition, kwargs.get("cover")))
+        if rendition == "shared" and blocked:
+            raise SharedEditionBlocked(blocked)
+        result = original(con, root, out_path, *args, **kwargs)
+        result["privacy"] = {"version": 1, "rendition": rendition, "restricted": 1, "left_out_ancestors": 2,
+                             "clearance": clearance if rendition == "shared" else "not_checked",
+                             "needs_owner_review": list(review)}
+        return result
+    monkeypatch.setattr(eb, "export_book", export_book)
+    return calls
+
+
+def test_the_shared_book_is_rendered_apart_and_cleared_on_passed(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    calls = _with_shared_book(monkeypatch)
+    out = tmp_path / "p"
+    report = build_proof(_unrestricted_gedcom(tmp_path), out, {"focus": {"family": "@F1@"}})
+    assert ("shared", "shared", "omit") in calls and ("shared", "shared", "only") in calls
+    assert (out / "proof" / "shared" / "book-interior.pdf").is_file()
+    assert not list((out / "proof").rglob("*.html")) and not (out / "proof" / "shared" / ".book_thumbs").exists()
+    assert report["privacy"]["items"]["book"] == {"shared_clear": True, "rendition": "shared", "clearance": "passed"}
+    roles = {f["role"]: f["path"] for f in report["files"]}
+    assert roles["shared_interior"] == "proof/shared/book-interior.pdf"
+    assert roles["shared_cover"] == "proof/shared/book-cover.pdf"
+    review = [d for d in report["decisions"] if d["kind"] == "owner_review"]
+    assert [d["subject"] for d in review] == ["stories", "images"] and all(d["blocking"] for d in review)
+    assert report["privacy"]["left_out_ancestors"] == 2
+
+
+def test_a_blocked_shared_book_stays_private_with_its_problems(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    _with_shared_book(monkeypatch, blocked=["living_name:I4"])
+    out = tmp_path / "p"
+    report = build_proof(_unrestricted_gedcom(tmp_path), out, {"focus": {"family": "@F1@"}})
+    assert report["privacy"]["items"]["book"] == {"shared_clear": False, "reason": "shared_edition_blocked"}
+    blocked = next(d for d in report["decisions"] if d["kind"] == "shared_edition_blocked" and d["id"] == "book:shared")
+    assert blocked["problems"] == ["living_name:I4"] and blocked["blocking"] is True
+    assert not (out / "proof" / "shared" / "book-interior.pdf").exists()
+    assert (out / "proof" / "book-interior.pdf").is_file()
+
+
+def test_a_shared_book_without_a_passed_clearance_fails_closed(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    _with_shared_book(monkeypatch, clearance="not_checked")
+    report = build_proof(_unrestricted_gedcom(tmp_path), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    assert report["privacy"]["items"]["book"] == {"shared_clear": False, "reason": "renderer_unverified"}
+
+
+def test_without_the_rendition_parameter_no_shared_book_is_attempted(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    out = tmp_path / "p"
+    report = build_proof(_unrestricted_gedcom(tmp_path), out, {"focus": {"family": "@F1@"}})
+    assert not (out / "proof" / "shared").exists()
+    assert report["privacy"]["items"]["book"] == {"shared_clear": False, "reason": "renderer_unverified"}
