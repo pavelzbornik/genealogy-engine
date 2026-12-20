@@ -11,6 +11,20 @@ The general edition is the default. Write the shared story in a neutral voice. U
 
 Both editions filter living people from the register and check story text against known living-only names and links. Review unlinked prose, photographs, scans and captions before sharing. A first name alone can refer to several people. The exporter cannot reliably identify every reference to the reader.
 
+A person whose canonical record has a `privacy` value other than `default` is withheld the same way, whether or not the living rule counts them as living. The GEDCOM importer sets `privacy: restricted` for an individual `RESN privacy` or `RESN confidential`. The book prints no name, dates, estimated birth window, place or occupation for them. Charts and continuation headings label them "Protected person" or "private". A source record linked to a restricted person stays out even when it also names permitted relatives. Branch descriptions that name a withheld person are dropped. A lineage anchored on a restricted person is left out, with its stories, unless a published ancestor carries the lineage's exact name. The front matter says such people were omitted. The export result gives their number as `restricted` and adds a line to `privacy_warnings`.
+
+The importer cannot store a restriction on a single event or family. It leaves such events out, records their kind on each person concerned as `restricted_events` (for example `["birth"]`, with no date, place or text), and reports each one under `privacy_warnings`, naming the GEDCOM id and tag only. The book treats a restricted kind as unknown for that person, so no estimated year or era stands in for it. `RESN locked` guards against editing, not publication, so it is reported and imported without a restriction. Lineages seeded at import skip restricted ancestors, because a lineage takes its name from its anchor's surname.
+
+## Proof and shared renditions
+
+`--rendition proof` (the default) is the author's private review. It labels withheld slots, counts withheld descendants and notes that restricted people were omitted, so the author can see what is missing.
+
+`--rendition shared` is the file for other readers. Withheld people leave an empty slot that looks like an unknown one, with no label, count or note. The ancestors of a restricted person are left out too, because a known grandparent above an empty slot shows that it hides someone. The ancestors of a living person stay. A lineage whose anchor is not published is left out with its stories. Surname statistics in a shared file count only the people it prints.
+
+Before writing a shared file, the exporter checks the generated HTML. It refuses when a withheld person's name (one no published person shares), anchor or a proof-only label appears. A refused export writes no HTML or PDF, prints the reasons by GEDCOM id and exits with status 2. In Python it raises `SharedEditionBlocked`. The check covers what the engine generates. It cannot tell whether free text, a scan or an image is safe, so the result lists those under `needs_owner_review`.
+
+The export result carries a `privacy` block (`version`, `rendition`, `restricted`, `left_out_ancestors`, `clearance`, `needs_owner_review`). `engine/core/publication_privacy.py` holds the same rules for other renderers: `is_restricted`, `is_withheld`, `restricted_events` and `clearance_problems`.
+
 ## Shared story metadata
 
 Keep each account in its website Markdown file. These optional single-line fields associate it with the genealogy even if the filename changes.
