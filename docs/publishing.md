@@ -59,6 +59,28 @@ A publication ZIP holds one GEDCOM, a `publication.json` at the root, chapter Ma
 }
 ```
 
-This engine version prints one chapter and does not print pictures yet. A package with more than one chapter is refused with that reason, and accepted pictures are listed in the report as not printed. Chapters will print in the order listed. Each chapter names the family it is about. A picture is shown with a person (`person`), in a chapter (`illustrations`), or wherever the GEDCOM already links it. Every file in the ZIP must be the GEDCOM, `publication.json`, a chapter, or a picture used one of those ways; anything else stops the check with the file's name. A picture without `"rights": "permitted"` waits for your decision and never prints until you confirm it.
+This engine version prints one chapter. A package with more than one chapter is refused with that reason. Each chapter names the family it is about. A picture is shown with a person (`person`), in a chapter (`illustrations`), or wherever the GEDCOM already links it.
+
+### Placing pictures in a story
+
+To print a picture beside the paragraph it belongs to, give the chapter's `illustrations` entry as an object instead of a plain path:
+
+```json
+"illustrations": [
+  {"file": "media/portrait-1846.jpg", "section": "In Springfield", "paragraph": 1},
+  {"file": "media/portrait-mary.jpg", "section": "In Springfield", "paragraph": 1},
+  {"file": "media/album-1864.jpg", "section": "The boy beside the chair", "paragraph": 2}
+]
+```
+
+- `section` is the exact text of a `##` heading in the chapter. Leave it out for the paragraphs before the first heading.
+- `paragraph` counts the paragraphs of that section from 1. The picture prints after that paragraph. Leave it out to print the picture at the end of the section.
+- A plain path, as before, prints the picture at the end of the chapter.
+- Pictures given the same section and paragraph print side by side in one row at one height.
+- The check refuses an unknown section, a paragraph number the section does not have, or a key other than `file`, `section` and `paragraph`, and names the field.
+
+The placement is explicit: the engine never guesses where a picture goes from names or words in the story. Permitted pictures without a placement print in a "Photographs" gallery after the chapters, and no picture prints twice. Placement only decides where a picture goes. A picture still needs `"rights": "permitted"` and your confirmation, and a picture of someone who is hidden never prints, wherever it is placed.
+
+Each picture keeps its proportions and its caption, and stays in the text column. It prints no larger than 300 pixels per inch allows, up to 120 mm tall on its own or 95 mm in a row. A picture too small for 50 mm at 200 pixels per inch is flagged in the report as low resolution. `report.json` lists the printed size and effective resolution of every picture under `photos`. Every file in the ZIP must be the GEDCOM, `publication.json`, a chapter, or a picture used one of those ways; anything else stops the check with the file's name. A picture without `"rights": "permitted"` waits for your decision and never prints until you confirm it.
 
 The full rules, including every check and its message, are in the [guided publishing spec](superpowers/specs/2026-12-19-guided-publishing-design.md). A synthetic example lives in `tests/fixtures/publication/ashwell/`.
