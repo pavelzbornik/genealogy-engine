@@ -421,7 +421,9 @@ _SOURCE_LIST: Tuple[Source, ...] = (
             "Geneanet Terms of Service prohibit scraping and automated requests, and Cloudflare Turnstile blocks "
             "scripts and automated browsers on geneanet.org and gw.geneanet.org. Have the user search in a normal "
             "browser, or batch gw.geneanet.org/<user>?lang=en&m=N&v=<Surname> tabs for user confirmation; for a "
-            "local GEDCOM export, run `engine fr geneanet-diff`. Do not work around this (another User-Agent, tool or headers)."
+            "local GEDCOM export, run `engine fr geneanet-diff`. Single public pages may be read with the trawl MCP server or, "
+            "where the workspace turned it on, `engine page read`, within the limits in genealogy-core trawl.md. "
+            "Do not work around this (another User-Agent, tool or headers)."
         ),
         block_text=re.compile(
             rb"Just a moment|Verifying you are human|cf-browser-verification|challenges\.cloudflare\.com",
