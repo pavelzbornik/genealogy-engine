@@ -634,3 +634,22 @@ def test_p1_stories_tied_to_a_hidden_lineage_by_path_stay_out(tmp_path):
             export_book(con, str(ws), out_path=str(tmp_path / "mill.html"), scope="branch", target="br_mill")
     finally:
         con.close()
+
+
+def test_privacy_warnings_read_naturally_for_one_and_many(tmp_path):
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="lindqvar", name="Lindqvar Family", locale="en",
+                   root_name="Tomas Lindqvar", build_db=False)
+    ged = tmp_path / "one.ged"
+    ged.write_text(FIXTURE.replace("1 NAME Ilse /Varnow/\n1 SEX F\n1 RESN confidential\n",
+                                   "1 NAME Ilse /Varnow/\n1 SEX F\n"), encoding="utf-8")
+    import_gedcom_to_workspace(str(ged), str(ws), root_person="Tomas Lindqvar")
+    one, _, _ = _book_text(ws, tmp_path, scope="family", rendition="shared")
+    assert "Withheld 1 person whose record carries a privacy restriction." in one["privacy_warnings"]
+    assert "Left out 2 ancestors of restricted people." in one["privacy_warnings"]
+
+    ws2, _ = _import(tmp_path / "many")
+    many, _, _ = _book_text(ws2, tmp_path, scope="family", rendition="proof")
+    assert "Withheld 2 people whose records carry a privacy restriction." in many["privacy_warnings"]
+    for warning in one["privacy_warnings"] + many["privacy_warnings"]:
+        assert "(s)" not in warning
