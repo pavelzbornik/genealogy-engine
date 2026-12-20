@@ -11,6 +11,7 @@ from __future__ import annotations
 import glob
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -293,6 +294,28 @@ def inspect_input(path: Any, *, profile: str = "publication") -> Dict[str, Any]:
 
 REPORT_FORMAT = "genealogy-proof-report"
 REPORT_VERSION = 1
+SETTINGS_FORMAT = "genealogy-publish-settings"
+
+# What an owner may answer to each kind of decision. Restricted people can only stay hidden; a blocked shared
+# edition or a refused chart needs a change to the data, not an answer.
+CHOICES: Dict[str, tuple] = {
+    "restricted_confirm": ("keep_hidden",),
+    "owner_review": ("reviewed",),
+    "privacy_warning": ("acknowledged",),
+    "media_rights": ("permit", "leave_out"),
+    "media_permission_confirm": ("confirm", "leave_out"),
+}
+
+
+def load_publishing_settings(out_dir: Any) -> Dict[str, Any]:
+    path = Path(out_dir) / "publish.json"
+    if path.is_file():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return {}
+
+
+def save_publishing_settings(out_dir: Any, saved: Dict[str, Any]) -> None:
+    (Path(out_dir) / "publish.json").write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _couple_chart():
@@ -428,6 +451,24 @@ def _media_arguments(manifest: Dict[str, Any], summary: Dict[str, Any]) -> Dict[
     return {"approved_media": approved, "extra_media": extra}
 
 
+def _apply_media_answers(manifest: Dict[str, Any], answers: Dict[str, str]) -> Dict[str, Any]:
+    """The owner's answers on pictures override publication.json: "permit" makes a picture permitted, "leave_out"
+    withholds it, and leaving the permitted pictures out withholds all of them."""
+    if not manifest:
+        return manifest
+    out = json.loads(json.dumps(manifest))
+    entries = {m["file"]: m for key in ("permitted", "review_required", "withheld") for m in out.get(key) or []}
+    for file, entry in entries.items():
+        choice = answers.get(f"media:{file}")
+        if choice == "permit":
+            entry["rights"] = "permitted"
+        elif choice == "leave_out" or (answers.get("media:permitted") == "leave_out" and entry["rights"] == "permitted"):
+            entry["rights"] = "withheld"
+    for key in ("permitted", "review_required", "withheld"):
+        out[key] = [e for e in entries.values() if e["rights"] == key]
+    return out
+
+
 def _image_size(path: str) -> Optional[tuple]:
     """Pixel size from the image header, through the import layer (no decoder needed)."""
     from .gedcom_package import check_image
@@ -549,6 +590,14 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
         return {**_base_report(_refused("unknown", "", output_problem)), "written": False}
     out.mkdir(parents=True, exist_ok=True)
     (out / MARKER).write_text("genealogy-engine publishing folder\n", encoding="utf-8")
+    saved = load_publishing_settings(out)
+    answers: Dict[str, str] = dict(saved.get("answers") or {})
+    saved.update({"format": SETTINGS_FORMAT, "version": 1, "input": str(src),
+                  "settings": {k: v for k, v in settings.items()},
+                  "publication_id": saved.get("publication_id") or hashlib.sha256(os.urandom(16)).hexdigest()[:12],
+                  "answers": answers})
+    saved.setdefault("edition_version", 0)
+    save_publishing_settings(out, saved)
     for name in ("approval.json",):
         if (out / name).exists():
             (out / name).unlink()
@@ -564,7 +613,7 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
         return _write_report(out, report)
     kind = summary["input"]["kind"]
 
-    manifest = summary.get("manifest") or {}
+    manifest = _apply_media_answers(summary.get("manifest") or {}, answers)
     if len(manifest.get("chapters") or []) > 1:
         return _refuse(out, report, _refusal(
             "chapters[1]", "chapters_unsupported",
@@ -779,6 +828,10 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
                           "generations": settings.get("generations"), "anchor": selection["anchor"],
                           "partners": selection["partners"], "kept_people": int(kept_people),
                           "repeated_ancestors": selection["repeated_ancestors"]}
+    for decision in report["decisions"]:
+        choice = answers.get(decision["id"])
+        if choice and choice in CHOICES.get(decision["kind"], ()):
+            decision["answer"], decision["blocking"] = choice, False
     report["redacted"]["decisions"] = [{"kind": d["kind"], "blocking": d["blocking"]} for d in report["decisions"]]
     return _write_report(out, report)
 
