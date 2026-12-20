@@ -179,5 +179,10 @@ def test_browser_policies():
     assert fs.item_gap == 20
     assert fs.lease == 1800
 
-    # No source declares credential slots yet
-    assert all(src.credentials == () for src in sources.SOURCES.values())
+    # Only sources with an agent sign-in policy declare credential slots, and those are a username and a password
+    for src in sources.SOURCES.values():
+        if src.signin is None:
+            assert src.credentials == (), src.name
+        else:
+            slot = "GENEALOGY_" + src.name.upper().replace("-", "_")
+            assert src.credentials == (f"{slot}_USERNAME", f"{slot}_PASSWORD"), src.name

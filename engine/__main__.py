@@ -877,6 +877,20 @@ def build_parser() -> argparse.ArgumentParser:
     # fs-local bridge
     p_fs = sub.add_parser("fs-local", help="FamilySearch canonical local view and duplicate FS ID check")
     p_fs.add_argument("--duplicates-only", action="store_true", help="Print only duplicate FS IDs")
+    # signin (optional agent sign-in to browser-only sources)
+    p_si = sub.add_parser("signin", help="Optional agent sign-in to a browser-only source, shared across threads on this machine")
+    si_sub = p_si.add_subparsers(dest="si_cmd", required=True)
+    p_si_status = si_sub.add_parser("status", help="Show the shared sign-in record and whether a new sign-in may start")
+    p_si_status.add_argument("source", help="Source name from sources.py (e.g. familysearch)")
+    p_si_start = si_sub.add_parser("start", help="Hand the .env credentials to an open sign-in tab once, over loopback")
+    p_si_start.add_argument("source", help="Source name from sources.py (e.g. familysearch)")
+    p_si_start.add_argument("--timeout", type=float, default=120.0, help="Seconds to wait for the tab (default 120)")
+    p_si_start.add_argument("--force", action="store_true", help="Sign in although another agent reported a recent success")
+    p_si_start.add_argument("--owner", default=None, help="Who signs in (default: workspace folder name)")
+    p_si_rep = si_sub.add_parser("report", help="Record how the sign-in went after checking the tab")
+    p_si_rep.add_argument("source", help="Source name from sources.py (e.g. familysearch)")
+    p_si_rep.add_argument("outcome", choices=("ok", "failed", "abandoned"))
+    p_si_rep.add_argument("--owner", default=None, help="Who signed in (default: workspace folder name)")
 
     # init (scaffold new canonical workspace)
     p_init = sub.add_parser("init", help="Scaffold a new canonical family repository")
@@ -2176,6 +2190,34 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(str(exc), file=sys.stderr)
             return 2
         return 0
+
+    if args.cmd == "signin":
+        from .adapters.common import credentials as cred_mod, signin as signin_mod
+        owner = getattr(args, "owner", None) or os.path.basename(root)
+        try:
+            if args.si_cmd == "status":
+                print(json.dumps(signin_mod.status(args.source), ensure_ascii=False))
+                return 0
+            if args.si_cmd == "report":
+                signin_mod.finish(args.source, owner, args.outcome)
+                print(json.dumps(signin_mod.status(args.source), ensure_ascii=False))
+                return 0
+            handoff = signin_mod.Handoff(args.source, os.path.join(root, ".env"), timeout=args.timeout)
+            signin_mod.begin(args.source, owner, timeout=args.timeout, force=args.force)
+        except (ValueError, cred_mod.CredentialError) as exc:
+            print(f"signin: {exc}. Without both slots, the user signs in by hand.", file=sys.stderr)
+            return 2
+        except signin_mod.SigninBusy as exc:
+            print(f"signin: {exc}", file=sys.stderr)
+            return 3
+        print(json.dumps(handoff.info(), ensure_ascii=False), flush=True)
+        handoff.serve()
+        if not handoff.served:
+            signin_mod.finish(args.source, owner, "abandoned")
+        print(json.dumps({"served": handoff.served,
+                          "next": f"check the tab, then run: engine signin report {args.source} ok|failed" if handoff.served
+                          else "the tab never asked; nothing was sent"}), flush=True)
+        return 0 if handoff.served else 1
 
     if args.cmd == "fs-local":
         sync_db(root, db_path=db_path)
