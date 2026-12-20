@@ -44,7 +44,9 @@ which shares its hourly budget with "brake.py book" (BROWSER_LIMITS, default 120
 cannot add up to a block. Sources on one platform form a source group in sources.py (the Arkotheque portals AD38,
 AD04 and AD83 are "arkotheque"): one record, so a stop on one stops them all, and they share spacing, queue and hourly
 budget. A stop recorded under a single host name (<host>.json, from before the site had a LIMITS entry or joined a
-group) stops the whole site group too, and the views booked there count towards the group's budget.
+group) stops the whole site group too, and the views booked there count towards the group's budget. A host of a source
+listed in sources.py without its own spacing (AD01, Geneanet...) also shares that source's record, so a stop recorded
+on www. or gw. holds for every host of the source.
 State lives in ~/.cache/genealogy_brake/ (Windows %LOCALAPPDATA%\\genealogy_brake), small JSON files only; GENEALOGY_BRAKE_STATE
 sets another folder. A machine that still has the older ~/.cache/rodokmen_slusne/ keeps using it (and SLUSNE_STAV still
 works), and a stop recorded in either folder stops every process.
@@ -162,6 +164,9 @@ def _site_group(host):
     for suffix, limits in LIMITS.items():
         if host == suffix or host.endswith("." + suffix):
             return GROUPS.get(suffix, suffix), limits
+    src = _sources.source_for(host) if "." in host else None   # a host (not a registry name) of a known source
+    if src is not None:   # without its own spacing: one record for all its hosts
+        return _sources.brake_key(src), (REQUEST_GAP, IMAGE_GAP)
     return host, (REQUEST_GAP, IMAGE_GAP)
 
 
@@ -263,7 +268,9 @@ def _budget_paths(group_name):
     paths = [os.path.join(d, _state_file(group_name)) for d in _other_state_dirs()]
     members = [_state_file(m) for m, g in GROUPS.items() if g == group_name]
     paths += [os.path.join(d, f) for d in ([own] if own else []) + _other_state_dirs() for f in members]
-    return paths
+    # older per-host records of the group (gw.geneanet.org.json before hosts shared their source's record)
+    paths += [p for d in ([own] if own else []) + _other_state_dirs() for p in _stray_files(d, group_name)]
+    return list(dict.fromkeys(paths))
 
 
 def _other_states(group_name):

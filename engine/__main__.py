@@ -967,8 +967,12 @@ def build_parser() -> argparse.ArgumentParser:
         "publish", help="Build a private book proof from a GEDCOM, ZIP or workspace without changing it",
         description="Builds a private proof in a new folder: the book interior and cover as PDFs, and a report of "
                     "what is included, left out, estimated and withheld. The input is never changed.")
-    p_pub.add_argument("input", help="A .ged file, a ZIP exported by a genealogy program, or an engine workspace")
+    p_pub.add_argument("input", help="A .ged file, a ZIP exported by a genealogy program or an engine workspace; "
+                                     "or answer, approve or package followed by a publishing folder")
     p_pub.add_argument("folder", nargs="?", help="Publishing folder (default: <input name>-publication beside it)")
+    p_pub.add_argument("--decision", help="answer: the decision id from the report")
+    p_pub.add_argument("--choice", help="answer: one of the answers the decision allows")
+    p_pub.add_argument("--dest", help="package: where to write the edition (default: <folder>/editions)")
     p_pub.add_argument("--focus", help="A family (@F1@) or a person (@I3@) from the GEDCOM")
     p_pub.add_argument("--generations", type=int, help="Generations to keep, counting the focus as 1")
     p_pub.add_argument("--language", choices=("cs", "fr", "en"))
@@ -1277,6 +1281,72 @@ def build_parser() -> argparse.ArgumentParser:
     p_sp_geo.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON output")
 
     return parser
+
+
+def _serve_proof(folder: str) -> None:
+    """Open the private proof page and keep it running until Ctrl-C."""
+    import time
+    import webbrowser
+    from .core.publication_server import start_proof_server
+    server = start_proof_server(folder)
+    print(f"Private proof page: {server.url}")
+    print("It runs on this computer only. Press Ctrl-C to stop it.")
+    webbrowser.open(server.url)
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.stop()
+
+
+def _publish_step(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    from .core.publication_approval import answer, approve, shared_files
+    from .core.publication_package import package
+    if not args.folder:
+        parser.error(f"publish {args.input} needs a publishing folder")
+    folder = os.path.abspath(args.folder)
+    report = json.loads(open(os.path.join(folder, "proof", "report.json"), encoding="utf-8").read())
+    if args.input == "answer":
+        if not (args.decision and args.choice):
+            parser.error("publish answer needs --decision and --choice")
+        try:
+            report = answer(folder, args.decision, args.choice)
+        except ValueError as exc:
+            print(str(exc))
+            return 1
+        left = [d for d in report["decisions"] if d["blocking"]]
+        print(f"Recorded. {len(left)} question{'s' if len(left) != 1 else ''} left before approval.")
+        return 0
+    if args.input == "approve":
+        open_ = [d for d in report["decisions"] if d["blocking"]]
+        if open_:
+            print(f"{len(open_)} question{'s are' if len(open_) != 1 else ' is'} still open. Answer them first:")
+            for d in open_:
+                print(f"  {d['id']}: {d['message']}")
+            return 2
+        if not sys.stdin.isatty():
+            print("Approval needs a person at a terminal, or the Approve edition button on the proof page.")
+            return 2
+        files = shared_files(report)
+        for path in sorted(files):
+            print(f"  {path}  {files[path][:12]}")
+        if input("Approve these exact files? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Not approved.")
+            return 2
+        result = approve(folder, files)
+        if not result["approved"]:
+            print(f"Not approved: {result['reason']}")
+            return 2
+        print(f"Approved on this device as edition {result['edition_version']}. Nothing uploaded.")
+        return 0
+    result = package(folder, args.dest or os.path.join(folder, "editions"))
+    if not result["packaged"]:
+        print(f"Not packaged: {result['reason']}. Approve the edition first.")
+        return 2
+    print(f"Edition written to {result['path']} ({', '.join(result['print_items'])}). Nothing uploaded.")
+    return 0
 
 
 def _main(argv: Optional[List[str]] = None) -> int:
@@ -2382,6 +2452,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
+    if args.cmd == "publish" and args.input in ("answer", "approve", "package"):
+        return _publish_step(args, parser)
+
     if args.cmd == "publish":
         from .core.publication import build_proof, print_summary
         source = os.path.abspath(args.input)
@@ -2399,7 +2472,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(report, ensure_ascii=False, indent=2))
         else:
             print_summary(report, folder)
-        return 1 if report["verdict"] == "refused" else 0
+        if report["verdict"] == "refused":
+            return 1
+        if not (args.json or args.no_browser):
+            _serve_proof(folder)
+        return 0
 
     if args.cmd == "init":
         from .core.scaffold import init_workspace
