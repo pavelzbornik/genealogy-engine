@@ -388,3 +388,35 @@ def test_only_a_published_ancestor_with_the_printed_name_keeps_a_restricted_line
     assert "red door" not in text
     assert any("lineage" in w for w in res["privacy_warnings"])
     assert "Selvane" in text  # the permitted lines stay
+
+
+def test_restricted_event_leaves_a_marker_and_no_substitute_estimate(tmp_path):
+    ws, _ = _import(tmp_path)
+    assert _persons(ws)["I5"]["restricted_events"] == ["birth"]
+    from engine.core.publication_privacy import restricted_events
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        row = dict(con.execute("SELECT extra_json FROM persons WHERE id='I5'").fetchone())
+        est = con.execute("SELECT est_birth_min FROM person_computed WHERE person_id='I5'").fetchone()[0]
+    finally:
+        con.close()
+    assert restricted_events(row) == frozenset({"birth"})
+    assert est, "the fixture must give the reasoner an estimate to suppress"
+    for rendition in ("proof", "shared"):
+        _, _, text = _book_text(ws, tmp_path, scope="family", rendition=rendition)
+        assert f"~{est}" not in text and f"· {est}" not in text and f"{est}–" not in text, rendition
+        assert "Hedda Pirelle" in text or rendition == "shared"
+        assert "1980" in text or rendition == "shared"  # her unrestricted death stays
+
+
+def test_family_event_restriction_marks_both_spouses(tmp_path):
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="lindqvar", name="Lindqvar Family", locale="en",
+                   root_name="Tomas Lindqvar", build_db=False)
+    ged = tmp_path / "fam.ged"
+    ged.write_text(FIXTURE.replace("1 MARR\n2 DATE 1956\n2 PLAC Eastmere\n",
+                                   "1 MARR\n2 DATE 1956\n2 PLAC Eastmere\n2 RESN privacy\n"), encoding="utf-8")
+    import_gedcom_to_workspace(str(ged), str(ws), root_person="Tomas Lindqvar")
+    persons = _persons(ws)
+    assert persons["I2"]["restricted_events"] == ["marriage"]
+    assert persons["I3"]["restricted_events"] == ["marriage"]
