@@ -245,6 +245,8 @@ class _Builder:
         compact = self.drop_places and not partner
         if compact and card.more:
             tag = (tag + " " if tag else "") + f"+{card.more}"
+        if card.kind == "blank":
+            return [("sans", det, "regular", "ink-soft", "", "start", "")]   # a slot with nothing to say
         if card.kind in ("unknown", "unnamed"):
             if compact:
                 rows.append(("sans", det, "italic", "ink-soft", f"{self.ref(card.number)} \u00b7 {card.name}", "start",

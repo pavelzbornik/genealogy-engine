@@ -31,7 +31,11 @@ Use two generations (`--generations 2`) for a family view at the start of a chap
 A chart follows the same rule as the book. A person is withheld if they are living or carry a privacy restriction, such as a GEDCOM `RESN`.
 
 - The default private draft keeps a withheld person's position with a "Living person" or "Protected person" label and nothing else. It shows no name, dates, place or inferred year. A withheld partner keeps their place on the chart. The chart then uses the workspace name as its title and leaves out the marriage year and place.
-- `--shared` is for a rendition that other people will see. It leaves no trace of withheld people. Their cards and the branches above them are omitted. Slots for unknown parents are not drawn either, so a gap looks the same whatever its cause. Continuation marks and the recorded depth leave out withheld branches. Other unions show the spouse's name without a child count. A couple with a withheld partner has no shared chart, and the command refuses it.
+- `--shared` is for a rendition that other people will see. It leaves no trace of withheld people. A restricted person's card and the branch above them are omitted. A living ancestor's slot is drawn empty, like an unknown slot, and their own ancestors stay. Slots for unknown parents are not drawn either, so a gap looks the same whatever its cause. Continuation marks and the recorded depth leave out withheld branches. Other unions show the spouse's name without a child count. A couple with a withheld partner has no shared chart, and the command refuses it.
+
+Before a shared file is written, the chart runs the engine's clearance check (`publication_privacy.clearance_problems`) on its HTML. If a withheld person's name or a proof-only label is found, the export raises `SharedEditionBlocked` and writes nothing. The report's `clearance` field is an empty list when the check passed.
+
+An event the source restricted, such as a birth marked `RESN` in GEDCOM, reads as unknown in both audiences. The chart shows neither its year nor its place, and no estimated year stands in for it.
 
 Withheld children are never drawn or counted on the artwork. The children's heading says "Children named on this chart", so readers don't take the list as complete. An unnamed-parent flag shows as a hatched "father not named" slot only under the fan chart's 100-year rule.
 

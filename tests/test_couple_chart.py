@@ -585,3 +585,74 @@ def test_pdf_trim_box_is_the_trim_and_bleed_surrounds_it(cs, tmp_path, layout, t
         assert [round(v, 1) for v in (tx0 - mx0, ty0 - my0, mx1 - tx1, my1 - ty1)] == [3.0] * 4
     assert boxes.get("BleedBox", boxes["MediaBox"]) == boxes["MediaBox"]
     assert report["print"]["trim_mm"] == [w, h] and report["print"]["bleed_mm"] == 3
+
+
+# Integration with the shared privacy API (publication_privacy v1), on the privacy thread's contract fixture.
+
+
+@pytest.fixture(scope="module")
+def lindqvar(tmp_path_factory):
+    from engine.core.db import connect_db, default_db_path
+    from engine.core.import_gedcom import import_gedcom_to_workspace
+    from engine.core.scaffold import init_workspace
+    from test_gedcom_privacy import FIXTURE
+
+    base = tmp_path_factory.mktemp("lindqvar")
+    ws = base / "ws"
+    init_workspace(str(ws), project_id="lindqvar", name="Lindqvar Family", locale="en", root_name="Tomas Lindqvar")
+    (base / "f.ged").write_text(FIXTURE, encoding="utf-8")
+    import_gedcom_to_workspace(str(base / "f.ged"), str(ws), root_person="Tomas Lindqvar")
+    con = connect_db(default_db_path(str(ws)))
+    yield ws, con
+    con.close()
+
+
+def test_restricted_birth_is_unknown_in_both_audiences(lindqvar):
+    _, con = lindqvar
+    for audience in ("private", "shared"):
+        chart = build_couple_chart(con, "I4", "I5", generations=1, audience=audience)
+        hedda = chart.partner_b
+        assert hedda.name == "Hedda Pirelle"
+        # Her birth carries its own restriction: no year, no estimate, no birth place. Her death stays.
+        assert hedda.years == "d.\u00a01980"
+        assert hedda.place == ""
+        # Their only child is restricted: not drawn, not counted on the chart.
+        assert chart.children == []
+
+
+def test_shared_chart_passes_clearance_and_blocks_a_leak(lindqvar, tmp_path, monkeypatch):
+    from engine.core import couple_render
+    from engine.core.publication_privacy import SharedEditionBlocked
+
+    ws, con = lindqvar
+    out = tmp_path / "ok.html"
+    report = render_couple_chart(con, ws, str(out), partner_a="I4", partner_b="I5", layout="spread",
+                                 generations=1, audience="shared")
+    assert report["clearance"] == []
+    html = out.read_text(encoding="utf-8")
+    for clue in ("Private Lindqvar", "Protected person", "Living person", "Coldwater", "1904"):
+        assert clue not in html, clue
+
+    original = couple_render.chart_html
+    monkeypatch.setattr(couple_render, "chart_html", lambda *a, **k: original(*a, **k) + "Private Lindqvar")
+    blocked = tmp_path / "leak.html"
+    with pytest.raises(SharedEditionBlocked) as err:
+        render_couple_chart(con, ws, str(blocked), partner_a="I4", partner_b="I5", layout="spread",
+                            generations=1, audience="shared")
+    assert any("I2" in p for p in err.value.problems)
+    assert not blocked.exists()
+
+
+def test_shared_living_ancestor_is_a_blank_slot_and_keeps_their_ancestors(cs):
+    _, con = cs
+    father = pid(con, "A_F")   # K8
+    con.execute("UPDATE person_computed SET is_living = 1 WHERE person_id = ?", (father,))
+    try:
+        chart = build_couple_chart(con, pid(con, "A"), generations=2, audience="shared")
+        slot = next(c for c in chart.ancestors if c.pos == 4)
+        assert (slot.kind, slot.name, slot.years, slot.number, slot.person_id) == ("blank", "", "", None, None)
+        assert card_at(chart, 16).name == "František Řezníček"
+        private = build_couple_chart(con, pid(con, "A"), generations=2)
+        assert card_at(private, 8).name == "Žijící osoba"
+    finally:
+        con.execute("UPDATE person_computed SET is_living = 0 WHERE person_id = ?", (father,))

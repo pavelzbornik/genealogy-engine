@@ -29,7 +29,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
-from .publication_privacy import is_restricted, is_withheld
+from .publication_privacy import is_restricted, is_withheld, restricted_events
 
 SUPPORTED_LAYOUTS = ("poster", "spread")
 AUDIENCES = ("private", "shared")
@@ -187,6 +187,8 @@ class CoupleChart:
     warnings: List[str] = field(default_factory=list)
     project_name: str = ""
     audience: str = "private"
+    # Withheld people the chart met ({id, full_name}); used only for the clearance check, never printed.
+    withheld_people: List[Dict[str, Any]] = field(default_factory=list, repr=False)
 
     def cards(self) -> List[Card]:
         return [self.partner_a, self.partner_b] + self.ancestors + self.children
@@ -206,10 +208,21 @@ class CoupleChart:
         return replace(self, ancestors=cards, generations=min(generations, self.generations))
 
 
+_BIRTH_EVENTS = frozenset({"birth", "baptism", "christening"})
+_DEATH_EVENTS = frozenset({"death", "burial"})
+
+
+def _hidden_events(p: Dict[str, Any]) -> Tuple[bool, bool]:
+    """(birth hidden, death hidden) for events the source restricted. Such an event reads as unknown."""
+    kinds = restricted_events(p)
+    return bool(kinds & _BIRTH_EVENTS), bool(kinds & _DEATH_EVENTS)
+
+
 def _years(p: Dict[str, Any], t: Dict[str, str]) -> str:
-    b, d = p.get("birth_year"), p.get("death_year")
-    if not b and p.get("est_birth_min"):
-        b = f"~{p['est_birth_min']}"
+    no_birth, no_death = _hidden_events(p)
+    b, d = (None if no_birth else p.get("birth_year")), (None if no_death else p.get("death_year"))
+    if not b and not no_birth and p.get("est_birth_min"):
+        b = f"~{p['est_birth_min']}"   # an estimate never stands in for a restricted birth
     if b and d:
         return f"{b}\u2013{d}"
     if b:
@@ -267,14 +280,16 @@ class _Tree:
         return self._rows[pid]
 
     def ancestors(self, pid: str, skip_withheld: bool = False) -> Set[str]:
-        """Distinct recorded ancestors; with `skip_withheld`, a withheld person and everyone above them are left out."""
+        """Distinct recorded ancestors. With `skip_withheld` (shared renditions), a restricted person and everyone
+        above them are left out, and a living person is passed through without being counted."""
         seen: Set[str] = set()
         frontier = [pid]
         for _ in range(_MAX_DEPTH):
             nxt = []
             for p in frontier:
                 for parent in self.parents.get(p, {}).values():
-                    if skip_withheld and is_withheld(self.row(parent) or {}):
+                    prow = self.row(parent) or {}
+                    if skip_withheld and is_restricted(prow):
                         continue
                     if parent not in seen:
                         seen.add(parent)
@@ -282,13 +297,15 @@ class _Tree:
             if not nxt:
                 break
             frontier = nxt
+        if skip_withheld:
+            seen = {p for p in seen if not is_withheld(self.row(p) or {})}
         return seen
 
     def depth(self, pid: str, skip_withheld: bool = False) -> int:
         level, frontier, seen = 0, {pid}, {pid}
         while frontier and level < _MAX_DEPTH:
             frontier = {q for p in frontier for q in self.parents.get(p, {}).values() if q not in seen
-                        and not (skip_withheld and is_withheld(self.row(q) or {}))}
+                        and not (skip_withheld and is_restricted(self.row(q) or {}))}
             seen |= frontier
             if frontier:
                 level += 1
@@ -383,10 +400,13 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
     counted: Set[str] = set()
     today = datetime.date.today().year
 
+    withheld_people: List[Dict[str, Any]] = []
+
     def count(row: Dict[str, Any]) -> None:
         if row["id"] in counted or not is_withheld(row):
             return
         counted.add(row["id"])
+        withheld_people.append({"id": row["id"], "full_name": row["full_name"]})
         privacy["withheld"] += 1
         privacy["restricted" if is_restricted(row) else "living"] += 1
 
@@ -401,7 +421,9 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
         card.person_id = row["id"]
         card.name = _print_name(row["full_name"]) or t["unknown_name"]
         card.years = _years(row, t)
-        card.place = str(row["birth_place"] or row["death_place"] or "")
+        no_birth, no_death = _hidden_events(row)
+        card.place = str((None if no_birth else row["birth_place"]) or (None if no_death else row["death_place"])
+                         or "")
         card.evidence = _EVIDENCE.get(row["derived_status"] or "", "unverified")
         return card
 
@@ -450,10 +472,20 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
                                           name=s[f"{role}_unknown"], role=role, evidence="none"))
                 continue
             prow = tree.row(parent)
+            blank = False
             if shared and is_withheld(prow):
                 count(prow)
-                continue
+                if is_restricted(prow):
+                    continue   # a restricted person's ancestors are left out with them
+                blank = True   # a living person's slot looks unknown; their ancestors stay
             paths[parent] += 1
+            if blank:
+                card = Card(kind="blank", side=side, gen=gen + 1, pos=ppos, role=role, evidence="none")
+                ancestors.append(card)
+                if parent not in first_pos:
+                    first_pos[parent] = ppos
+                    queue.append((ppos, parent, side, gen + 1))
+                continue
             if parent in first_pos:
                 ref = full_cards.get(parent)
                 card = Card(kind="repeat", side=side, gen=gen + 1, pos=ppos, number=number(ppos), role=role,
@@ -508,6 +540,8 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
         for partner, n in groups.items():
             prow = tree.row(partner)
             if shared:
+                if prow is not None and is_withheld(prow):
+                    count(prow)
                 # Only a public spouse, and no count that could include a withheld child.
                 if prow is not None and not is_withheld(prow):
                     entries.append((_print_name(prow["full_name"]) or t["unknown_name"],
@@ -516,6 +550,7 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
             if prow is None:
                 entries.append((s["other_parent_unrecorded"], None, n))
                 continue
+            count(prow)
             hidden = is_withheld(prow) or is_withheld(rows[side])
             label = (t["living_person"] if prow["is_living"] else t.get("restricted_person", "")) \
                 if is_withheld(prow) else (_print_name(prow["full_name"]) or t["unknown_name"])
@@ -537,6 +572,7 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
         union_place=union_place, generations=generations,
         recorded_generations={"a": tree.depth(partner_a, shared), "b": tree.depth(partner_b, shared)},
         privacy=privacy, warnings=warnings, project_name=str(cfg.get("name") or ""), audience=audience,
+        withheld_people=withheld_people,
     )
 
 
@@ -559,7 +595,10 @@ def render_couple_chart(con: sqlite3.Connection, workspace_root: Any, out_path: 
     chart = build_couple_chart(con, partner_a, partner_b, generations=requested, locale=locale, audience=audience)
     sheet = layout_chart(chart, layout, theme=theme, auto=generations is None)
     shown = sheet.chart
-    paths = write_chart(sheet, out_path, theme=theme)
+    check = None
+    if audience == "shared":
+        check = _clearance(shown, loc_strings=(strings_for(shown.locale), chart_strings(shown.locale)))
+    paths = write_chart(sheet, out_path, theme=theme, check=check)
     report.update({
         "path": paths["pdf"] or paths["html"],
         "html_path": paths["html"],
@@ -568,6 +607,7 @@ def render_couple_chart(con: sqlite3.Connection, workspace_root: Any, out_path: 
         "recorded_generations": shown.recorded_generations,
         "numbering": shown.numbering,
         "audience": shown.audience,
+        "clearance": [] if audience == "shared" else None,
         "people_shown": sum(1 for c in shown.cards() if c.kind in ("partner", "person", "child")
                             and c.person_id),
         "continued": shown.continued,
@@ -579,6 +619,23 @@ def render_couple_chart(con: sqlite3.Connection, workspace_root: Any, out_path: 
                   "pdf": paths["pdf"]},
     })
     return report
+
+
+def _clearance(chart: CoupleChart, loc_strings):
+    """A check for the shared HTML: raise SharedEditionBlocked before anything is written if a withheld person's
+    name, anchor or a proof-only label is in it."""
+    from .publication_privacy import SharedEditionBlocked, clearance_problems
+
+    t, s = loc_strings
+    published = {c.name for c in chart.cards() if c.person_id}
+    labels = [t["living_person"], t.get("restricted_person", ""), s["legend_withheld"], s["privacy"]]
+
+    def check(markup: str) -> None:
+        problems = clearance_problems(markup, chart.withheld_people, published, labels)
+        if problems:
+            raise SharedEditionBlocked(problems)
+
+    return check
 
 
 def iter_text(chart: CoupleChart) -> Iterable[str]:

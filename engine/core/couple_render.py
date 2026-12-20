@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import html
 import os
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from .book_themes import get_theme
 from .couple_layout import Line, Page, Shape, Sheet
@@ -50,7 +50,7 @@ def _shape_svg(sh: Shape, c: Dict[str, str], sw: float) -> str:
         stroke, width, dash = c["ink-soft"], sw, _DASH[ev]
     elif kind == "repeat" or ev == "repeat":
         stroke, width, dash = c["accent"], sw, _DASH["repeat"]
-    elif kind in ("unknown",) or ev == "unknown":
+    elif kind in ("unknown", "blank") or ev == "unknown":
         stroke, dash = c["ink-faint"], _DASH["unknown"]
     out = [f'<rect x="{_f(b.x)}" y="{_f(b.y)}" width="{_f(b.w)}" height="{_f(b.h)}" rx="{_f(min(0.8, b.h / 6))}" '
            f'fill="{fill}" stroke="{stroke}" stroke-width="{_f(width)}"'
@@ -135,14 +135,19 @@ def chart_html(sheet: Sheet, theme: Optional[str] = None) -> str:
             f"<title>{_esc(title)}</title><style>{css}</style></head><body>" + "".join(pages) + "</body></html>")
 
 
-def write_chart(sheet: Sheet, out_path: str, theme: Optional[str] = None) -> Dict[str, Optional[str]]:
-    """Write HTML next to (or as) `out_path`, then a PDF when `out_path` ends in .pdf."""
+def write_chart(sheet: Sheet, out_path: str, theme: Optional[str] = None,
+                check: Optional[Callable[[str], None]] = None) -> Dict[str, Optional[str]]:
+    """Write HTML next to (or as) `out_path`, then a PDF when `out_path` ends in .pdf. `check` sees the markup
+    first and may raise to stop the export before anything is written."""
+    markup = chart_html(sheet, theme)
+    if check is not None:
+        check(markup)
     out_abs = os.path.abspath(out_path)
     wants_pdf = out_abs.lower().endswith(".pdf")
     html_path = os.path.splitext(out_abs)[0] + ".html" if wants_pdf else out_abs
     os.makedirs(os.path.dirname(html_path) or ".", exist_ok=True)
     with open(html_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(chart_html(sheet, theme))
+        f.write(markup)
     if not wants_pdf:
         return {"html": html_path, "pdf": None}
     from .export_book import render_pdf_from_html
