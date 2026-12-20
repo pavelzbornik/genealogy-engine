@@ -5,7 +5,7 @@ Two changes that came out of a review of the blocks agents hit in the family wor
 ## Why
 
 - **Geneanet family trees.** On `gw.geneanet.org`, the T3 preview got Cloudflare's "Just a moment..." page with a 403 (7 Dec). `trawl` loads person pages, but its `read` returns only the tree owner's notes and drops the parents, spouses and children (`trawl.md`). On 20 Dec, Camoufox (a Firefox build that presents a normal browser fingerprint) loaded a public person page and a search page with no check, and its rendered text held the whole profile.
-- **Arkothèque portals.** On 5 Dec, AD38's firewall blocked ser8 at 15:48 after about 290 views in 20 minutes from two threads. At 19:06 AD04, another Arkothèque portal, answered "Attack detected" on its homepage, the first request of that session. It reopened the next day and has worked under the brake's pacing since. The likely cause is a firewall shared across the platform's portals. The brake gives each portal its own queue, budget and stop, so it could not hold the other portals off.
+- **Arkothèque portals.** On 5 Dec, AD38's firewall blocked the agent machine at 15:48 after about 290 views in 20 minutes from two threads. At 19:06 AD04, another Arkothèque portal, answered "Attack detected" on its homepage, the first request of that session. It reopened the next day and has worked under the brake's pacing since. The likely cause is a firewall shared across the platform's portals. The brake gives each portal its own queue, budget and stop, so it could not hold the other portals off.
 
 ## 1. Brake source groups
 
@@ -50,7 +50,7 @@ The same as `trawl`: one page at a time, never search sweeps or scan downloads. 
 ### Optional proxy (for example a VPN)
 
 - The workspace owner may route the page reader through a proxy by setting `GENEALOGY_PAGE_PROXY` in the workspace `.env`: a proxy URL such as `socks5://127.0.0.1:1080` or `http://user:pass@host:port`, as an `op://` reference or a plain value (it may hold credentials). Unset means a direct connection.
-- A typical setup is a VPN client in a container (such as gluetun with a Surfshark WireGuard key) that exposes a local proxy, so only the page reader's traffic uses the VPN and the rest of the machine keeps its own route. Setting that container up is machine configuration, outside this repository.
+- A typical setup is a VPN client in a container (such as gluetun with a commercial VPN's WireGuard key) that exposes a local proxy, so only the page reader's traffic uses the VPN and the rest of the machine keeps its own route. Setting that container up is machine configuration, outside this repository.
 - Whether a proxy may be used to get past a block is the workspace owner's call, set in `project.json`:
   - `"page_proxy_brake": "shared"` (the default): stops, spacing and budgets are keyed by site, so a stop recorded on the direct route also holds through the proxy, and the other way round;
   - `"page_proxy_brake": "separate"`: while `GENEALOGY_PAGE_PROXY` is set, the page reader keeps its brake records under `<site group>@proxy`, so a stop on the direct route does not hold through the proxy and a stop through the proxy does not hold on the direct route. Within each route the brake works as usual.
@@ -62,7 +62,7 @@ The same as `trawl`: one page at a time, never search sweeps or scan downloads. 
 ## Out of scope
 
 - Automatic IP rotation, proxy pools, or the engine switching to a proxy after a block.
-- The VPN container's configuration in this repository. It is machine configuration; this work sets up one gluetun container on ser8 for the live test (Surfshark WireGuard, key from 1Password through `op run`, proxy bound to `127.0.0.1:8888`), documented outside the engine repo.
+- The VPN container's configuration in this repository. It is machine configuration; this work sets up one gluetun container on the agent machine for the live test (WireGuard, key from 1Password through `op run`, proxy bound to `127.0.0.1:8888`), documented outside the engine repo.
 - Using the page reader on ticketed portals, for sign-in, or for scan downloads.
 - nodriver or other Chromium-based stealth browsers (they overlap with `trawl`).
 
@@ -80,10 +80,10 @@ No user-owned records are created. `optional_tools` is edited in `project.json` 
 - A test shows a stop recorded on `archivesenligne1.archives-isere.fr` makes `wait_turn("archives04.fr")` raise `Stopped`, and `access take ad04` reads the budget AD38 used.
 - `engine page read <url>` in a workspace without `optional_tools` exits 2 with "not enabled".
 - `engine page read` on a FamilySearch URL exits 2, on a stopped host exits 3, on a robots-disallowed path exits 2 (tests with a fake reader).
-- With Camoufox set up on ser8, `engine page read "https://gw.geneanet.org/garric?lang=en&n=hugo&oc=0&p=victor"` in a workspace with `optional_tools: ["camoufox"]` prints `challenge: false` and text that names Victor Hugo's parents.
+- With Camoufox set up on the agent machine, `engine page read "https://gw.geneanet.org/garric?lang=en&n=hugo&oc=0&p=victor"` in a workspace with `optional_tools: ["camoufox"]` prints `challenge: false` and text that names Victor Hugo's parents.
 - The budgeted `SKILL.md` files are not larger than before; the docs go to `trawl.md`.
 - With `GENEALOGY_PAGE_PROXY` set, the runner starts Camoufox with that proxy and the output has `via_proxy: true`; with `page_proxy_brake` unset, a host stopped before the proxy was set still exits 3; with `"separate"`, it is read through the proxy and a stop recorded there leaves the direct route open (tests with a fake runner).
-- Live: with the gluetun container up, `engine page read` through `GENEALOGY_PAGE_PROXY=http://127.0.0.1:8888` loads the Victor Hugo page, and a check page shows a Surfshark exit IP rather than ser8's own. Result (20 Dec 2026): the check page showed the Surfshark exit (AS39486 HostRoyale instead of AS12322 Free SAS), but Geneanet kept its Cloudflare check up through that exit even with `--wait 60`. The reader exited 1 and recorded no stop, as specified. This item is not met: the proxy route works, and Geneanet does not accept this VPN exit.
+- Live: with the gluetun container up, `engine page read` through `GENEALOGY_PAGE_PROXY=http://127.0.0.1:8888` loads the Victor Hugo page, and a check page shows the VPN's exit IP rather than the machine's own. Result (20 Dec 2026): the check page showed the VPN's exit network instead of the machine's own provider, but Geneanet kept its Cloudflare check up through that exit even with `--wait 60`. The reader exited 1 and recorded no stop, as specified. This item is not met: the proxy route works, and Geneanet does not accept this VPN exit.
 
 ## Build
 
