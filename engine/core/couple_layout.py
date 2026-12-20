@@ -91,6 +91,7 @@ class Page:
     swatches: List[Shape] = field(default_factory=list)
     lines: List[Line] = field(default_factory=list)
     rules: List[Line] = field(default_factory=list)
+    dots: List[Tuple[float, float, float, str]] = field(default_factory=list)   # (x, y, radius, colour)
 
 
 @dataclass

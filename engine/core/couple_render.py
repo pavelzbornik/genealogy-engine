@@ -87,6 +87,8 @@ def _page_html(page: Page, sheet: Sheet, c: Dict[str, str], index: int) -> str:
            f'<rect x="{_f(-bleed)}" y="{_f(-bleed)}" width="{_f(w)}" height="{_f(h)}" fill="{c["paper"]}"/>']
     svg += [_line_svg(ln, c) for ln in page.rules]
     svg += [_line_svg(ln, c) for ln in page.lines]
+    svg += [f'<circle cx="{_f(x)}" cy="{_f(y)}" r="{_f(r)}" fill="{c.get(color, c["gold"])}"/>'
+            for x, y, r, color in page.dots]
     svg += [_shape_svg(sh, c, sw) for sh in page.cards + page.swatches]
     svg.append("</svg>")
     spans = []
