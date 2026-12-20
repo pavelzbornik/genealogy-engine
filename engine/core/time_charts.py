@@ -3,7 +3,7 @@ kind-specific part of the report (report_version 1)."""
 from __future__ import annotations
 
 import sqlite3
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from .chart_plate import clearance_check
 from .couple_render import write_chart
@@ -22,7 +22,8 @@ def render_time_chart(con: sqlite3.Connection, out_path: str, kind: str, person:
         published = [r.name for r in chart.rows() if r.person_id]
         extra: Dict[str, Any] = {"scope": scope, "generations": chart.generations,
                                  "recorded_generations": {scope or "family": chart.recorded_generations},
-                                 "numbering": "none", "cycles": [], "merged_unions": []}
+                                 "numbering": "none", "cycles": chart.cycles,
+                                 "merged_unions": chart.merged_unions}
     else:
         from .hourglass import build_hourglass, layout_hourglass
 
@@ -47,7 +48,8 @@ def render_time_chart(con: sqlite3.Connection, out_path: str, kind: str, person:
         **extra,
         "audience": audience,
         "clearance": [] if audience == "shared" else None,
-        "people_shown": len(set(_ids(chart, kind))),
+        "people_shown": len(set(r.person_id for r in chart.rows() if r.person_id)) if kind == "lifelines"
+        else len(sheet.people_ids),
         "continued": [],
         "withheld": privacy["withheld"],
         "privacy": privacy,
@@ -58,12 +60,3 @@ def render_time_chart(con: sqlite3.Connection, out_path: str, kind: str, person:
     }
     return report
 
-
-def _ids(chart: Any, kind: str) -> List[str]:
-    if kind == "lifelines":
-        return [r.person_id for r in chart.rows() if r.person_id]
-    out = [c.person_id for c in [chart.focus] + list(chart.ancestors) if c.person_id]
-    for node in chart.descendants.root.walk():
-        if node.card.person_id and node is not chart.descendants.root:
-            out.append(node.card.person_id)
-    return out
