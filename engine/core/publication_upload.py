@@ -37,7 +37,7 @@ FORMAT = "genealogy-upload"
 VERSION = 1
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 LOST = (urllib.error.URLError, http.client.HTTPException, ConnectionError, socket.timeout, TimeoutError)
-STATUSES = ("awaiting_confirmation", "awaiting_upload", "processing", "ready", "expired", "cancelled")
+STATUSES = ("awaiting_confirmation", "awaiting_upload", "processing", "ready", "expired", "cancelled", "failed")
 
 
 class UploadError(Exception):

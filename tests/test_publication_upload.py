@@ -152,3 +152,13 @@ def test_an_upload_lost_before_it_arrived_gets_one_fresh_slot(host, tmp_path):
     assert up.send_selection(client, draft, DATA, SHA) == {"result": "sent", "status": "processing"}
     assert len(host.slots) == 2 and all(s["used"] for s in host.slots.values())
     assert host.received[draft] == DATA and len(host.drafts) == 1
+
+
+def test_a_failed_draft_is_reported_as_failed_and_not_retried(host, tmp_path):
+    client = _client(host, tmp_path)
+    draft = host.create_draft()
+    host.status_override = "failed"
+    assert client.status(draft) == "failed"
+    host.drafts[draft]["status"] = "failed"
+    result = up.send_selection(client, draft, DATA, SHA)
+    assert result["result"] == "failed" and result["status"] == "failed" and not host.slots

@@ -131,4 +131,6 @@ A host that accepts selections publishes `/.well-known/genealogy-upload.json` (f
 3. asks the slot URL for a single-use upload URL and sends the ZIP with `PUT`, `Content-Type: application/zip` and `Content-SHA256`;
 4. after a lost response, reads the draft status and asks for a fresh slot only while the draft still awaits upload. It never sends to a slot twice and never makes a second draft.
 
+Draft statuses are `awaiting_confirmation`, `awaiting_upload`, `processing`, `ready`, `expired`, `cancelled` and `failed`; the connector reports anything else as `unknown`. A status never carries the reason; the host's review page does.
+
 Only HTTPS hosts are accepted, apart from hosts on your own computer, which tests use.

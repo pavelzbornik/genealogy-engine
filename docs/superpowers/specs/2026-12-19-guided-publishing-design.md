@@ -199,7 +199,7 @@ A hosted MCP endpoint cannot read files on the historian's computer. The engine 
 | local | `choose_input()` | an opaque `input_handle`. Inside an engine workspace, or when the skill runs where the research lives, the handle is that workspace and no file is shown. Otherwise the person picks the GEDCOM, ZIP or workspace in a trusted local picker (desktop file dialog or local page). |
 | local | `describe_input(input_handle)` | counts per category (people, families, chapters, media by rights) and whether a focus can be chosen |
 | local | `select_and_send(draft_id, input_handle)` | `sent`, `declined` or `failed` with a reason code, plus `status` |
-| host | `draft_status(draft_id)`, `cancel_draft(draft_id)` | status (`awaiting_confirmation`, `awaiting_upload`, `processing`, `ready`, `expired`, `cancelled`), counts-only omission report, review link |
+| host | `draft_status(draft_id)`, `cancel_draft(draft_id)` | status (`awaiting_confirmation`, `awaiting_upload`, `processing`, `ready`, `expired`, `cancelled`, `failed`), counts-only omission report, review link |
 
 The CLI still takes a plain path, because a person typing a command is not a model message.
 
