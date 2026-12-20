@@ -18,7 +18,8 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .ancestry import AncestorChart, build_ancestry
-from .chart_plate import PLATE_FORMATS, WIDTH_FACTORS, Fit, Plate, PlateFormat, Row, detail_pt, em
+from .chart_plate import (PLATE_FORMATS, WIDTH_FACTORS, Fit, Plate, PlateFormat, Row, detail_pt, em,
+                          small_tree_warnings)
 from .chart_text import line_height_mm
 from .couple_chart import Card, ChartDoesNotFit, chart_strings
 from .couple_layout import EPS, Box, Line, Sheet, _fonts
@@ -216,7 +217,7 @@ def _natural(plate: Plate, chart: AncestorChart, cards: Sequence[Card], name_pt:
 def _finish(fmt: PlateFormat, plate_pages, generations: int, chart_like: Any, fonts, warnings) -> Sheet:
     min_pt = min(t.size_pt for p in plate_pages for t in p.texts)
     return Sheet(fmt.name, plate_pages, (int(fmt.width), int(fmt.height)), fmt.bleed, generations, min_pt,
-                 chart_like, fonts, warnings)
+                 chart_like, fonts, list(warnings) + small_tree_warnings(fmt, plate_pages))
 
 
 def _label(plate: Plate, text: str, cx: float, y: float, size: float, color: str) -> None:
@@ -397,7 +398,7 @@ class _Bowtie:
 
 def _search(make: Callable[[float, float], Any], cards_for_width: Callable[[float], Tuple[float, float]],
             fmt: PlateFormat):
-    for name_pt in fmt.names_pt:
+    for name_pt in fmt.sizes():
         natural, narrow = cards_for_width(name_pt)
         tried = set()
         # Narrower columns wrap names onto more lines before the type gets smaller.
@@ -451,7 +452,8 @@ def layout_bowtie(chart: AncestorChart, layout: str = "poster", variant: str = "
     for d in range(want, 0, -1) if auto else [want]:
         shown = chart.limited(d)
         title = s["title_bowtie"].format(given=shown.given) if shown.given else shown.title
-        caption = s["caption_bowtie"].format(gens=generations_label(d + 1, shown.locale))
+        drawn = min(d, _deepest(chart))
+        caption = s["caption_bowtie"].format(gens=generations_label(drawn + 1, shown.locale))
         numbered = any(c.kind == "repeat" or (c.paths > 1 and c.kind != "withheld") for c in shown.cards())
         footer = (caption, footer_surnames(shown), notes(shown, numbered))
         probe = Plate(fmt, fonts)
@@ -475,8 +477,8 @@ def layout_bowtie(chart: AncestorChart, layout: str = "poster", variant: str = "
         if d < want:
             warnings.append(f"Showing {d} of the {want} ancestor generations so the type stays at {fmt.min_pt} pt "
                             "or larger.")
-        sheet = _finish(fmt, [page], d, PlateChart(title, shown.locale, shown.project_name, shown.audience), fonts,
-                        warnings)
+        sheet = _finish(fmt, [page], drawn, PlateChart(title, shown.locale, shown.project_name, shown.audience),
+                        fonts, warnings)
         sheet.people = built["b"].people
         sheet.continued = shown.continued
         sheet.ancestry = shown
@@ -670,7 +672,6 @@ def layout_family_bowtie(con, person: str, partner: Optional[str] = None, layout
                              "explicitly.")
     dchart = build_descendants(con, person, partner, generations=descendants, locale=chart.locale,
                                audience=audience, keep_order=True)
-    union_kids = dchart.root.unions[0].children if dchart.root.unions else []
     partner_card = dchart.root_partner
     fmt, fonts = PLATE_FORMATS[layout], _fonts(theme)
     ctx = _Ctx(dchart, fmt, fonts)
@@ -683,26 +684,28 @@ def layout_family_bowtie(con, person: str, partner: Optional[str] = None, layout
         title, subtitle = chart.title, s["subtitle_family_noname"]
     surnames = footer_surnames(chart, partner_card.surname if partner_card is not None and partner_card.person_id
                                else "")
+    union_kids = dchart.root.unions[0].children if dchart.root.unions else []
     want_d = min(descendants, dchart.generations) if dchart.generations else 0
     want_a = _drawable(chart)
     for a in range(want_a, 0, -1) if generations is None else [want_a]:
         shown = chart.limited(a)
         for d in range(want_d, -1, -1):
+            kids_d = union_kids
             ctx.marks, ctx.numbered = {}, set()
             from .descendant_layout import _beyond, _cut_nodes, desc_strings
-            cuts = [n for k in union_kids for n in _cut_nodes([k], d - 1)] if d else []
+            cuts = [n for k in kids_d for n in _cut_nodes([k], d - 1)] if d else []
             for n in cuts:
                 ctx.numbered.add(id(n.card))
                 ctx.marks[id(n.card)] = [chart_strings(chart.locale)["more"].format(n=_beyond(n))]
             numbered = any(c.kind == "repeat" or (c.paths > 1 and c.kind != "withheld") for c in shown.cards())
             note_list = notes(shown, numbered)
-            if cuts or any(c.kind == "repeat" or c.show_number for n in union_kids for c in
+            if cuts or any(c.kind == "repeat" or c.show_number for n in kids_d for c in
                            [x.card for x in n.walk()]):
                 note_list.append(desc_strings(chart.locale)["numbers"])
             caption = s["partner_note"].format(partner=partner_given) if partner_given else \
                 s["caption_family"].format(gens=generations_label(min(a, _deepest(chart)) + 1 + d, chart.locale))
             footer = (caption, surnames, note_list)
-            kids_shown = union_kids if d else []
+            kids_shown = kids_d if d else []
             probe = Plate(fmt, fonts)
             built: Dict[str, Any] = {}
 

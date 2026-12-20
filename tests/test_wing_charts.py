@@ -518,3 +518,44 @@ def test_winged_charts_of_a_person_without_parents_report_no_ancestor_generation
                                   person=ids["Marie"], layout="page", generations=generations, audience=audience)
             assert report["unsupported"] is None
             assert report["generations"] == 0, (generations, audience)
+
+
+@pytest.mark.parametrize("kind,extra,requested,requested_down", [
+    ("bowtie", {}, 3, None), ("bowtie", {"generations": 4}, 4, None), ("family-bowtie", {}, 2, 2),
+    ("family-bowtie", {"generations": 3, "descendants": 3}, 3, 3), ("pedigree", {}, 1, None),
+    ("pedigree", {"generations": 4}, 4, None)])
+def test_winged_charts_report_the_depth_asked_for(tiny, kind, extra, requested, requested_down):
+    """The pedigree's default is as many generations as are recorded, here one."""
+    root, con, ids = tiny
+    report = render_chart(con, root, str(root / f"q-{kind}.html"), kind=kind, person=ids["Jean"], layout="page",
+                          audience="shared", **extra)
+    assert report["generations"] == 1
+    assert report["requested_generations"] == requested
+    if requested_down is not None:
+        assert report["requested_descendant_generations"] == requested_down
+
+
+@pytest.mark.parametrize("kind", ["bowtie", "pedigree"])
+def test_small_winged_charts_grow_on_the_poster(tiny, kind):
+    from engine.core import couple_render
+    from engine.core.chart_plate import PLATE_FORMATS
+
+    root, con, ids = tiny
+    seen = {}
+    original = couple_render.write_chart
+
+    def spy(sheet, *a, **k):
+        seen["sheet"] = sheet
+        return original(sheet, *a, **k)
+
+    couple_render.write_chart = spy
+    try:
+        report = render_chart(con, root, str(root / f"g-{kind}.html"), kind=kind, person=ids["Jean"],
+                              layout="poster", audience="shared")
+    finally:
+        couple_render.write_chart = original
+    names = [t.size_pt for t in seen["sheet"].pages[0].texts if t.font == "serif"]
+    assert max(names) >= 3.5 * PLATE_FORMATS["poster"].min_pt, names
+    if kind == "pedigree":
+        assert any("small part of the poster" in w for w in report["warnings"]), report["warnings"]
+

@@ -32,10 +32,14 @@ def render_wing_chart(con: sqlite3.Connection, out_path: str, kind: str, person:
         sheet = layout_bowtie(chart, layout, variant=variant or "rect", theme=theme, auto=generations is None)
         withheld = chart.withheld_people
         extra["variant"] = variant or "rect"
+        extra["requested_generations"] = generations or 3
         merged: List[List[str]] = []
     elif kind == "pedigree":
         chart = build_ancestry(con, person, generations=generations or MAX_SELECTED, locale=locale,
                                audience=audience)
+        # As many as fit by default: every recorded generation, up to MAX_SELECTED.
+        extra["requested_generations"] = generations if generations is not None else \
+            min(chart.recorded_generations, MAX_SELECTED)
         sheet = layout_pedigree(chart, layout, theme=theme, auto=generations is None,
                                 colors=lineage_colors(con, chart))
         withheld = chart.withheld_people
@@ -45,7 +49,9 @@ def render_wing_chart(con: sqlite3.Connection, out_path: str, kind: str, person:
                                      generations=generations, theme=theme, locale=locale, audience=audience)
         chart, dchart = sheet.ancestry, sheet.descendants
         withheld = _merge_people(chart.withheld_people, dchart.withheld_people)
+        extra["requested_generations"] = generations or 2
         extra["descendant_generations"] = sheet.descendant_generations
+        extra["requested_descendant_generations"] = descendants or 2
         extra["recorded_descendant_generations"] = dchart.recorded_generations
         merged = dchart.merged_unions
         chart.cycles = chart.cycles + [c for c in dchart.cycles if c not in chart.cycles]

@@ -215,7 +215,7 @@ def layout_pedigree(chart: AncestorChart, layout: str = "poster", theme: Optiona
                   s["subtitle_pedigree"].format(gens=gens, prefix=shown.prefix))
         footer = (s["caption_pedigree"].format(gens=gens), footer_surnames(shown), notes(shown, True))
         for compact in (False, True):
-            for name_pt in fmt.names_pt:
+            for name_pt in fmt.sizes():
                 probe = _Pedigree(shown, fmt, fonts, name_pt, compact, colors or {}, header, footer)
                 natural, narrow = probe.natural()
                 room = (fmt.width - 2 * fmt.margin - d * probe.gx) / (d + 1)
