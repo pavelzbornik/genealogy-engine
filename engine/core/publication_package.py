@@ -203,7 +203,8 @@ def package(out_dir: Any, dest_dir: Any) -> Dict[str, Any]:
     files = [_entry(reader, "tree.json", "tree"), _entry(reader, "contents.json", "contents")]
     files += [_entry(reader, p.relative_to(reader).as_posix(), "story") for p in sorted((reader / "stories").glob("*.md"))]
     for photo in _printed_photos(out):
-        owners = [pid for pid in photo.get("person_ids", []) if pid in printed]
+        owners = [pid for pid in photo.get("person_ids", []) if pid in printed
+                  and not next(p for p in tree["people"] if p["id"] == pid).get("portrait")]
         suffix = Path(photo["path"]).suffix.lower()
         if not owners or suffix not in (".jpg", ".jpeg"):
             continue                               # the reader takes jpg and webp; PNG portraits are left out
@@ -212,7 +213,7 @@ def package(out_dir: Any, dest_dir: Any) -> Dict[str, Any]:
         (reader / "media").mkdir(exist_ok=True)
         (reader / rel).write_bytes(data)
         person = next(p for p in tree["people"] if p["id"] == owners[0])
-        person.setdefault("portrait", rel)
+        person["portrait"] = rel
         files.append(_entry(reader, rel, "portrait"))
     _write_json(reader / "tree.json", tree)
     files[0] = _entry(reader, "tree.json", "tree")

@@ -131,3 +131,21 @@ def test_image_metadata_is_stripped_without_reencoding():
 def _png_chunk(kind, data):
     import zlib
     return len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+
+
+
+def test_every_reader_image_is_a_referenced_portrait(tmp_path, renderer, monkeypatch):
+    from engine.core import publication
+    from test_publication import _imported_as_documents, _with_reader
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    _imported_as_documents(monkeypatch, [("doc_a", "media/tom-1950.jpg", "Tom, 1950", ["I1"]),
+                                         ("doc_b", "media/brockmere.jpg", "Tom at the mill", ["I1"])])
+    out = tmp_path / "book"
+    report = publication.build_proof(_with_reader(monkeypatch, tmp_path), out)
+    report = _answer_all(out, report)
+    assert approve(out, _shared_hashes(report))["approved"]
+    edition = Path(package(out, tmp_path / "editions")["path"])
+    tree = json.loads((edition / "reader" / "tree.json").read_text(encoding="utf-8"))
+    portraits = {p["portrait"] for p in tree["people"] if p.get("portrait")}
+    media = {p.relative_to(edition / "reader").as_posix() for p in (edition / "reader" / "media").glob("*")}
+    assert media == portraits and len(media) == 1
