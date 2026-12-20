@@ -467,3 +467,27 @@ def test_descendant_fan_rings_are_concentric_and_closed(fr, layout, audience):
     # neighbour's empty segment when there is one).
     monique = wedge(sheet, "Monique Lavergne")
     assert any(w.gen == 3 and w.a0 <= monique.a0 + 1e-6 and w.a1 >= monique.a1 - 1e-6 for w in empty)
+
+
+# Depth labels --------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory):
+    root, con, ids = fx.build_tiny_workspace(tmp_path_factory.mktemp("tiny"))
+    yield root, con, ids
+    con.close()
+
+
+@pytest.mark.parametrize("kind,layout,generations,requested", [
+    ("fan", "poster", None, 5), ("fan", "page", None, 4), ("fan", "page", 3, 3),
+    ("descendant-fan", "page", None, 3), ("descendant-fan", "page", 2, 2), ("descendant-fan", "poster", None, 1)])
+def test_fans_report_the_depth_drawn_and_the_depth_asked_for(tiny, kind, layout, generations, requested):
+    """A one-generation family: one ring is drawn whatever the depth asked for. The descendant fan's poster
+    default is every recorded generation, here one."""
+    root, con, ids = tiny
+    report = render_chart(con, root, str(root / f"{kind}-{layout}-{generations}.html"), kind=kind,
+                          person=ids["Jean"], layout=layout, generations=generations, audience="shared")
+    assert report["unsupported"] is None
+    assert report["generations"] == 1
+    assert report["requested_generations"] == requested

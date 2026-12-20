@@ -228,6 +228,7 @@ def _render_radial(con: sqlite3.Connection, out_path: str, report: Dict[str, Any
         model = build_descendants(con, person, partner, generations=wanted, locale=locale, audience=audience)
         sheet = layout_descendant_fan(model, layout, theme=theme, auto=generations is None)
         extra = {"generations": sheet.generations,
+                 "requested_generations": wanted if wanted is not None else model.generations,
                  "recorded_generations": {"descendants": model.recorded_generations},
                  "numbering": "daboville", "merged_unions": model.merged_unions}
     else:
@@ -236,7 +237,7 @@ def _render_radial(con: sqlite3.Connection, out_path: str, report: Dict[str, Any
         wanted = generations if generations is not None else (5 if layout == "poster" else 4)
         model = build_ancestor_fan(con, person, generations=wanted, locale=locale, audience=audience)
         sheet = layout_fan(model, layout, theme=theme, auto=generations is None)
-        extra = {"generations": sheet.generations,
+        extra = {"generations": sheet.generations, "requested_generations": wanted,
                  "recorded_generations": {"ancestors": model.recorded_generations},
                  "numbering": model.numbering}
     wedges = [w for p in sheet.pages for w in p.wedges]
