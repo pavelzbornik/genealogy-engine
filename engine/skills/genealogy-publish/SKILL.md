@@ -1,6 +1,6 @@
 ---
 name: genealogy-publish
-description: "Family book publishing. Use when someone wants a printable family book or poster from a GEDCOM file, a ZIP exported by a genealogy program, or an engine workspace: build the private proof, help the owner answer its questions, and stop at the approval that only the owner gives."
+description: "Family book publishing. Use when someone wants a printable family book or poster from a GEDCOM file, a ZIP exported by a genealogy program, or an engine workspace: build the private proof, help the owner answer its questions, stop at the approval that only the owner gives, and, when they ask, hand a selection to a host through the local connector, which only they confirm."
 ---
 
 # Publishing a family book
@@ -40,8 +40,19 @@ Approval fixes the exact files others may receive. Never approve on the person's
 python -I -X utf8 -m engine publish approve <folder>
 ```
 
-After approval, `publish package <folder>` writes the print handoff and the reader package into `<folder>/editions/`. Sharing them, ordering prints and paying are separate choices the person makes elsewhere. This skill never uploads, emails, shares, orders or pays.
+After approval, `publish package <folder>` writes the print handoff and the reader package into `<folder>/editions/`. Sharing them, ordering prints and paying are separate choices the person makes elsewhere. Apart from the connector step below, which only the person confirms, this skill never uploads. It never emails, shares, orders or pays.
 
-## 4. What stays out of your messages
+## 4. Sending to a host, only when the person asks
+
+Some hosts make the book or a reading site. When the person wants that and their client runs the engine's `genealogy-publish` connector (`publish mcp --host <url>`, configured by them):
+
+1. Create the draft with the host's own tool, passing only an idempotency key and counts.
+2. Call `choose_input`, then `describe_input` to tell the person the counts.
+3. Call `select_and_send` with the draft id and the input handle. The person chooses and presses Send on their own screen. You cannot confirm, and you never press Send for them.
+4. Report the result and the draft status. `declined` means nothing was sent.
+
+Never pick or change the host, never retry a send the person declined, and never share, order or pay. The host's own review and approval come next, in the host's pages.
+
+## 5. What stays out of your messages
 
 Quote counts, page numbers, decision ids and file paths. Do not paste GEDCOM content, story text, names of people the proof hides, `report.json`, or PDF contents into the conversation.

@@ -209,6 +209,8 @@ The CLI still takes a plain path, because a person typing a command is not a mod
 3. The connector records the confirmation with the host, outside model messages, using the person's signed-in session. That moves the draft to `awaiting_upload`. Declining sends no family data, requests no upload slot and deletes the ZIP, and the empty draft expires.
 4. While the draft is `awaiting_upload`, the connector asks the host's slot endpoint for that draft (for example `POST /drafts/<draft_id>/slot`, with an upload-scoped sign-in) for a short-lived, single-use slot. It sends the ZIP with HTTPS `PUT`, `Content-Type: application/zip` and `Content-SHA256`, then deletes the ZIP. `create_draft` never returns a slot, and slots never leave the connector.
 
+**Version 1 limits.** The first connector shows the selection as a local browser page in every client; MCP elicitation is left for later because clients differ in whether their forms are trusted. A workspace sends its tree only, exported as GEDCOM; its stories and pictures need a family per chapter, so they travel through a publication ZIP for now. The host is fixed by `--host` in the client's configuration, so a tool argument can never change the destination.
+
 **Sign-in.** The connector signs in through the person's browser: an authorization-code flow with a loopback redirect to `127.0.0.1`. It stores the session outside model context. It does not depend on the device authorization grant.
 
 The selection details go to the host only, never to the agent. The host's report back to the agent holds counts and reason codes. Detailed names stay in the private proof.

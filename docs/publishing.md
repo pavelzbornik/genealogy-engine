@@ -104,3 +104,31 @@ The placement is explicit: the engine never guesses where a picture goes from na
 Each picture keeps its proportions and its caption, and stays in the text column. It prints no larger than 300 pixels per inch allows, up to 120 mm tall on its own or 95 mm in a row. A picture too small for 50 mm at 200 pixels per inch is flagged in the report as low resolution. `report.json` lists the printed size and effective resolution of every picture under `photos`. Every file in the ZIP must be the GEDCOM, `publication.json`, a chapter, or a picture used one of those ways; anything else stops the check with the file's name. A picture without `"rights": "permitted"` waits for your decision and never prints until you confirm it.
 
 The full rules, including every check and its message, are in the [guided publishing spec](superpowers/specs/2026-12-19-guided-publishing-design.md). A synthetic example lives in `tests/fixtures/publication/ashwell/`.
+
+## Sending a selection to a host
+
+Some hosts make the book or a family reading site for you. The engine sends them nothing on its own. When you want an agent to help with the transfer, run the local connector, an MCP server on your own computer:
+
+```json
+{"mcpServers": {"genealogy-publish": {"command": "python",
+  "args": ["-I", "-X", "utf8", "-m", "engine", "publish", "mcp", "--host", "https://host.example"]}}}
+```
+
+You set `--host` in your client's configuration, so the agent cannot choose where your files go. Started inside an engine workspace, or with the workspace path after `mcp`, the connector uses that workspace. The agent then has three tools:
+
+- `choose_input` opens a page on your computer where you pick the GEDCOM or ZIP, unless a workspace is already set.
+- `describe_input` gives counts only: people, families, chapters, and pictures by rights.
+- `select_and_send` takes the draft the host's own tools created. It signs you in through your browser the first time and opens the selection screen. There you choose who the book is about, the chapters and each picture's rights, and prepare the file. The screen shows the file's SHA-256, the host and the draft. Nothing leaves your computer until you press "Send this selection". "Do not send" deletes the file.
+
+The agent sees counts, reason codes, opaque handles and the draft's status. It never sees names, file names, paths, file contents, upload links or your sign-in. Names and files appear only on the pages served on your computer. A workspace sends its tree only for now; to send chapters and pictures, choose a publication ZIP. The connector never shares, invites, orders or pays.
+
+### The upload contract
+
+A host that accepts selections publishes `/.well-known/genealogy-upload.json` (format `genealogy-upload`, version 1). It lists `authorize_url`, `token_url`, `client_id`, the templates `draft_url`, `confirm_url` and `slot_url` (each with `{draft_id}`), and `max_bytes`. The connector:
+
+1. signs in with an authorization code and PKCE through a loopback redirect, and keeps the token in a file only you can read;
+2. posts `{"sha256", "bytes"}` to the confirmation URL once you press Send, which moves the draft to `awaiting_upload`;
+3. asks the slot URL for a single-use upload URL and sends the ZIP with `PUT`, `Content-Type: application/zip` and `Content-SHA256`;
+4. after a lost response, reads the draft status and asks for a fresh slot only while the draft still awaits upload. It never sends to a slot twice and never makes a second draft.
+
+Only HTTPS hosts are accepted, apart from hosts on your own computer, which tests use.
