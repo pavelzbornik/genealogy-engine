@@ -233,10 +233,10 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
 
     def turn(_url: str) -> bool:
         """The brake turn right before each navigation (robots.txt, then the page), with a fresh stop check."""
-        if override and not brake.override_for(site):   # the override ended or was cleared during this read
+        if group_name and _stopped(lambda: brake.wait_turn(key)):
             stopped.append(True)
             return False
-        if group_name and _stopped(lambda: brake.wait_turn(key)):
+        if override and not brake.override_for(site):   # ended or cleared during this read, the slot wait included
             stopped.append(True)
             return False
         return True

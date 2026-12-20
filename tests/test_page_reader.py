@@ -827,3 +827,22 @@ def test_an_override_that_ends_before_the_solver_stops_the_hand_off(ws, monkeypa
     runner = FakeRunner(CHALLENGED, after=lambda: brake.clear_override("geneanet.org"))
     assert _read(ws, route="vpn", runner=runner, solver_fetch=solver).code == 3
     assert solver.calls == []
+
+
+def test_an_override_that_ends_during_the_brake_wait_stops_the_read(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _override_ws(ws, monkeypatch)
+    _stop_geneanet()
+    brake.set_override("geneanet.org", "vpn", brake.time.time() + 3600, "user confirmed")
+    real, calls = brake.wait_turn, []
+
+    def waiting(key, image=None):   # another process clears the override while this read sleeps for its slot
+        calls.append(key)
+        real(key)
+        if len(calls) == 2:
+            brake.clear_override("geneanet.org")
+    monkeypatch.setattr(brake, "wait_turn", waiting)
+    runner = FakeRunner()
+    assert _read(ws, route="vpn", runner=runner).code == 3
+    assert len(calls) == 2 and runner.turns == ["robots", "page"]
