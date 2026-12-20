@@ -295,6 +295,7 @@ def inspect_input(path: Any, *, profile: str = "publication") -> Dict[str, Any]:
 REPORT_FORMAT = "genealogy-proof-report"
 REPORT_VERSION = 1
 SETTINGS_FORMAT = "genealogy-publish-settings"
+REPRODUCIBLE_EPOCH = "946684800"   # 2000-01-01; any fixed value makes repeated builds byte-identical
 
 # What an owner may answer to each kind of decision. Restricted people can only stay hidden; a blocked shared
 # edition or a refused chart needs a change to the data, not an answer.
@@ -433,8 +434,52 @@ def _shared_clearance(renderer_report: Dict[str, Any]) -> Dict[str, Any]:
     return {"shared_clear": False, "reason": "renderer_unverified"}
 
 
+def gedcom_media_owners(text: str, gedcom_dir: str = "") -> Dict[str, set]:
+    """Every person each linked media file belongs to, read from the original GEDCOM before any restriction is
+    applied: OBJE under an INDI or FAM (inline FILE or a pointer to an OBJE record). A family's file belongs to both
+    partners. Paths are resolved against the GEDCOM's folder and compared case-insensitively."""
+    import posixpath
+    records: List[List[str]] = []
+    for line in text.splitlines():
+        if line.startswith("0 ") or not records:
+            records.append([line])
+        else:
+            records[-1].append(line)
+    files_of: Dict[str, List[str]] = {}
+    for rec in records:
+        head = re.match(r"^0 @([^@]+)@ OBJE\b", rec[0])
+        if head:
+            files_of[head.group(1)] = [m.group(1).strip() for m in map(re.compile(r"^1 FILE (.+)$").match, rec) if m]
+    owners: Dict[str, set] = {}
+    for rec in records:
+        head = re.match(r"^0 @([^@]+)@ (INDI|FAM)\b", rec[0])
+        if not head:
+            continue
+        people = {head.group(1)} if head.group(2) == "INDI" else {
+            m.group(2) for m in map(re.compile(r"^1 (HUSB|WIFE) @([^@]+)@").match, rec) if m}
+        values: List[str] = []
+        in_obje = False
+        for line in rec[1:]:
+            pointer = re.match(r"^1 OBJE @([^@]+)@", line)
+            if pointer:
+                values += files_of.get(pointer.group(1), [])
+                in_obje = False
+            elif re.match(r"^1 OBJE\s*$", line):
+                in_obje = True
+            elif line.startswith("1 "):
+                in_obje = False
+            elif in_obje and re.match(r"^2 FILE (.+)$", line):
+                values.append(line[7:].strip())
+        for value in values:
+            if re.match(r"(?i)^[a-z][a-z0-9+.-]*://", value):
+                continue
+            path = posixpath.normpath(posixpath.join(gedcom_dir, value.replace("\\", "/"))).lower()
+            owners.setdefault(path, set()).update(people)
+    return owners
+
+
 def _media_arguments(manifest: Dict[str, Any], summary: Dict[str, Any], answers: Dict[str, str],
-                     excluded: set) -> Dict[str, Any]:
+                     excluded: set, original_owners: Optional[Dict[str, set]] = None) -> Dict[str, Any]:
     """approved_media for permitted pictures the GEDCOM links (declared in publication.json, or permitted by the
     owner's answer), extra_media for permitted manifest-only pictures. A picture of anyone in `excluded` (restricted
     in the original tree, or cut by the generation limit) never reaches the importer, whatever its rights say."""
@@ -449,7 +494,7 @@ def _media_arguments(manifest: Dict[str, Any], summary: Dict[str, Any], answers:
         if path not in permitted and answers.get(f"media:{path}") == "permit":
             permitted[path] = {"file": path, "caption": "", "kind": "photo"}
     for item in permitted.values():
-        people = set(owners.get(item["file"], set()))
+        people = set(owners.get(item["file"], set())) | (original_owners or {}).get(item["file"].lower(), set())
         if item.get("person"):
             people.add(item["person"].strip("@"))
         if people & excluded:
@@ -602,14 +647,25 @@ def _shared_book(export_book: Any, con: Any, ws: Path, proof: Path, work: Path, 
 
 def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Build a private proof from a GEDCOM, package or workspace in out_dir/work, writing out_dir/proof/."""
-    from .db import connect_db, default_db_path, sync_db
+    settings = dict(settings or {})
+    # Fonts are subset with a timestamp; a fixed one makes the same input give the same PDF bytes.
+    previous_epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    os.environ.setdefault("SOURCE_DATE_EPOCH", REPRODUCIBLE_EPOCH)
+    try:
+        return _build_proof(path, out_dir, settings)
+    finally:
+        if previous_epoch is None:
+            os.environ.pop("SOURCE_DATE_EPOCH", None)
+
+
+def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any]) -> Dict[str, Any]:
+    from .db import connect_db, sync_db
     from .export_book import export_book
     from .import_gedcom import import_gedcom_to_workspace
     from .pdf_facts import pdf_facts
     from .publication_select import filter_gedcom, select_people
     from .scaffold import init_workspace
 
-    settings = dict(settings or {})
     src, out = Path(path).resolve(), Path(out_dir).resolve()
     if not src.exists():
         return {**_base_report(_refused("unknown", "", _refusal(
@@ -664,6 +720,7 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
     if tree["gedcom"] is not None:
         language = settings.get("language") or manifest.get("language") or "en"
         parsed = parse_gedcom(str(tree["gedcom"]))
+        original_text = tree["gedcom"].read_text(encoding="utf-8-sig", errors="replace")
         restricted_ids = {pid for pid, ind in parsed["individuals"].items()
                           if (ind.get("privacy") or "default") != "default"}
         restricted_ids |= set(re.findall(r"^0 @([^@]+)@ INDI\b(?:(?!^0 ).)*?^1 RESN\b", tree["gedcom"].read_text(
@@ -691,7 +748,9 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
             # The importer reads the whole package and copies in only the pictures passed here.
             source = tree["root"]
             cut = set(parsed["individuals"]) - selection["keep"] if selection["keep"] is not None else set()
-            media_args = _media_arguments(manifest, summary, answers, restricted_ids | cut)
+            gedcom_dir = tree["gedcom"].parent.relative_to(tree["root"]).as_posix() if tree["root"] else ""
+            original_owners = gedcom_media_owners(original_text, "" if gedcom_dir == "." else gedcom_dir)
+            media_args = _media_arguments(manifest, summary, answers, restricted_ids | cut, original_owners)
         imported = import_gedcom_to_workspace(str(source), str(ws), root_person=selection["anchor"], **media_args)
         restrictions_supported = "restricted" in imported.get("counts", {})
         has_resn = bool(re.search(r"^1 RESN\b", text, re.M))
@@ -924,6 +983,8 @@ def print_summary(report: Dict[str, Any], out_dir: Any) -> None:
     print(f"  Hidden: {privacy.get('living', 0)} living, {restricted} restricted")
     for line in report["omissions"]:
         print(f"  Left out: {line}")
+    for note in (d for d in report["decisions"] if not d["blocking"] and not d.get("answer")):
+        print(f"  Note: {note['message']}")
     blocking = [d for d in report["decisions"] if d["blocking"]]
     if blocking:
         print(f"Before approving, {len(blocking)} decision{'s' if len(blocking) != 1 else ''}:")

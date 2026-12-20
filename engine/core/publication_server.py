@@ -68,7 +68,10 @@ def _page(out: Path, token: str) -> str:
     viewer = (f"<div class='card'><object class='book' data='file/{book}{q}' type='application/pdf'>"
               f"<a class='pdf' href='file/{book}{q}'>Open the book</a></object>"
               + (f"<p><a class='pdf' href='file/proof/poster.pdf{q}'>Poster, 70 × 50 cm</a></p>"
-                 if (out / "proof" / "poster.pdf").is_file() else "") + "</div>")
+                 if (out / "proof" / "poster.pdf").is_file() else "")
+              + "".join(f"<p class='facts'>{html.escape(d['message'])}</p>" for d in report.get("decisions", [])
+                        if not d["blocking"] and not d.get("answer"))
+              + "</div>")
     side: list = []
     if status.get("valid"):
         side.append(f"<div class='card'><p class='done'>Approved on this device. Nothing uploaded.</p>"

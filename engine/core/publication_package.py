@@ -54,32 +54,39 @@ def _write_json(path: Path, data: Any) -> bytes:
 # --- images -------------------------------------------------------------------------------------------------------
 
 def _strip_jpeg(data: bytes) -> bytes:
-    """Drop APP1-APP15 and COM segments everywhere in the stream, keeping entropy-coded scan data intact."""
+    """Drop APP1-APP15 and COM segments everywhere in the stream. After each SOS header the bytes are scan data,
+    including stuffed FF 00 and restart markers, up to the next real marker."""
     out, i, n = bytearray(b"\xff\xd8"), 2, len(data)
+    in_scan = False
     while i < n:
-        if data[i] != 0xFF:                          # inside scan data: copy up to the next real marker
+        if in_scan:
             j = i
-            while j + 1 < n and not (data[j] == 0xFF and data[j + 1] not in (0x00, 0xFF) and not 0xD0 <= data[j + 1] <= 0xD7):
+            while j + 1 < n and not (data[j] == 0xFF and data[j + 1] not in (0x00, 0xFF)
+                                     and not 0xD0 <= data[j + 1] <= 0xD7):
                 j += 1
-            out += data[i:j]
-            i = j
-            if i + 1 >= n:
+            if j + 1 >= n:
                 out += data[i:]
                 break
+            out += data[i:j]
+            i, in_scan = j, False
+            continue
+        if data[i] != 0xFF:                          # stray byte between segments: keep it
+            out.append(data[i])
+            i += 1
             continue
         marker = data[i + 1] if i + 1 < n else 0xD9
         if marker == 0xFF:                           # fill byte
             i += 1
             continue
-        if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:   # markers without a length
+        if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
             out += data[i:i + 2]
             i += 2
             continue
         length = int.from_bytes(data[i + 2:i + 4], "big")
-        segment = data[i:i + 2 + length]
         if not (0xE1 <= marker <= 0xEF or marker == 0xFE):
-            out += segment
+            out += data[i:i + 2 + length]
         i += 2 + length
+        in_scan = marker == 0xDA
     return bytes(out)
 
 

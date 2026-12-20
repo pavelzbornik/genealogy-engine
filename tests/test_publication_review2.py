@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -230,3 +231,58 @@ def test_the_poster_reports_drawn_and_requested_generations_and_its_notes(tmp_pa
     notes = [d for d in report["decisions"] if d["kind"] == "chart_note"]
     assert [d["message"] for d in notes] == [note, "Showing 2 of the 6 requested generations so the type stays legible."]
     assert all(d["blocking"] is False for d in notes)
+
+
+# round 2 --------------------------------------------------------------------------------------------------------
+
+def test_a_shared_photo_of_a_restricted_and_an_open_person_stays_out(tmp_path, renderer, monkeypatch):
+    """One OBJE record linked from Tom (open) and Jane (restricted): the importer's refs drop Jane, the publisher
+    must still see her from the original tree."""
+    package_zip = _with_reader(monkeypatch, tmp_path)
+    ged = tmp_path / "unpacked" / "family.ged"
+    text = ged.read_text(encoding="utf-8")
+    text = text.replace("1 OBJE\n2 FILE media/tom-1950.jpg\n3 FORM jpeg\n2 TITL Tom Ashwell, 1950\n", "1 OBJE @M1@\n")
+    text = text.replace("1 NAME Jane /Hale/\n", "1 NAME Jane /Hale/\n1 OBJE @M1@\n")
+    text = text.replace("0 TRLR", "0 @M1@ OBJE\n1 FILE media/tom-1950.jpg\n2 FORM jpeg\n1 TITL Two at the mill\n0 TRLR")
+    ged.write_text(text, encoding="utf-8")
+    reader_inventory_refs = ["@I1@"]                      # what the import layer reports after dropping Jane
+    calls = _spy_import(monkeypatch)
+    build_proof(package_zip, tmp_path / "p")
+    assert all(e["path"] != "media/tom-1950.jpg" for e in calls[-1]["approved"] + calls[-1]["extra"])
+    assert reader_inventory_refs
+
+
+def test_a_stuffed_byte_at_the_start_of_a_scan_does_not_hide_metadata():
+    soi, eoi = bytes.fromhex("ffd8"), bytes.fromhex("ffd9")
+    sos = bytes.fromhex("ffda0002")
+    com = bytes.fromhex("fffe") + (13).to_bytes(2, "big") + b"secret-gps!"
+    jpeg = soi + sos + b"\xff\x00\x10\x20scan" + com + sos + b"\xff\x00more" + eoi
+    clean = strip_image_metadata(jpeg, ".jpg")
+    assert b"secret-gps" not in clean
+    assert b"\xff\x00\x10\x20scan" in clean and b"\xff\x00more" in clean and clean.endswith(eoi)
+
+
+def test_poster_notes_show_on_the_page_and_in_the_summary(tmp_path, renderer, monkeypatch, capsys):
+    from test_publication import _FakeChart, _STATED, _unrestricted_gedcom
+    from engine.core.publication import print_summary
+    from engine.core.publication_server import _page
+    note = "Showing 4 of the 6 requested generations so the type stays at 10.0 pt or larger."
+    monkeypatch.setattr(publication, "_couple_chart",
+                        lambda: _FakeChart(dict(_STATED, generations=4, requested_generations=6, warnings=[note])))
+    out = tmp_path / "p"
+    report = build_proof(_unrestricted_gedcom(tmp_path), out, {"focus": {"family": "@F1@"}})
+    assert note in _page(out, "tok")
+    print_summary(report, out)
+    assert note in capsys.readouterr().out
+
+
+def test_builds_render_with_a_fixed_date_and_leave_the_environment_as_it_was(monkeypatch, tmp_path):
+    import engine.core.publication as publication
+    seen = []
+    monkeypatch.setattr(publication, "_build_proof", lambda *a: seen.append(os.environ.get("SOURCE_DATE_EPOCH")) or {})
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+    publication.build_proof(tmp_path / "x.ged", tmp_path / "out")
+    assert seen == [publication.REPRODUCIBLE_EPOCH] and "SOURCE_DATE_EPOCH" not in os.environ
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1234")
+    publication.build_proof(tmp_path / "x.ged", tmp_path / "out")
+    assert seen[-1] == "1234" and os.environ["SOURCE_DATE_EPOCH"] == "1234"

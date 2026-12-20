@@ -28,6 +28,8 @@ The PDFs are full quality and free to keep or print anywhere. The terminal print
 
 `proof/shared/` holds the book made for sharing, and `proof/poster.pdf` the matching 70 × 50 cm poster when the tree has a couple to draw. `work/` holds the temporary copy of your tree. Delete the whole folder when you are done; nothing outside it changes.
 
+Rebuilding the same input in the same folder gives byte-identical PDFs and report, so a printer quote or a checksum stays valid. The build stamps a fixed date unless `SOURCE_DATE_EPOCH` is already set. A build in another folder looks the same but can differ in internal image names.
+
 ## Checking, approving and packaging
 
 `publish` opens a private proof page in your browser, served from your own computer for as long as the command runs. Add `--no-browser` to skip it. The page shows the book the way others would receive it, a free PDF download, and the questions left before approval, each with the answers it allows. People marked private can only stay hidden. A picture prints only when you confirm you may reproduce it. Reading the stories and looking at the pictures yourself are questions too, because no automatic check can judge them.
