@@ -99,12 +99,12 @@ Unknown fields are reported in the details and ignored. Markdown may not contain
 
 The local route, the connector and any host run the same checks. The first failure stops the build before rendering, and its message names the field or entry.
 
-1. **Package** (`open_package`, fidelity branch). Unsafe names are refused: absolute paths, `..`, symlinks, devices, encrypted or nested archives, and directory or regular-file entries only. So are packages over 2,000 entries, 500 MB expanded, 25 MB for one image, or 100:1 expansion. Content is checked, not just the file extension. Two GEDCOMs stop with "This package holds two family trees. Choose one." The engine never guesses or combines.
+1. **Package** (`open_package`, fidelity branch, with the publication profile). Any upload, including a plain GEDCOM, is at most 50 MB. Unsafe names are refused: absolute paths, `..`, symlinks, devices, encrypted or nested archives, and directory or regular-file entries only. So are packages over 2,000 entries, 500 MB expanded, 25 MB for one image, or 100:1 expansion. Content is checked, not just the file extension. Two GEDCOMs stop with "This package holds two family trees. Choose one." The engine never guesses or combines.
 2. **Tree.** The existing importer detects the version and encoding. It refuses a broken structure or a tree with no usable person. It lists unsupported fields, unresolved links and records it cannot place. It drops nothing silently. A privacy or family restriction it cannot interpret keeps the affected material out of sharing.
-3. **Inventory.** The importer's accounting resolves every GEDCOM media reference: present locally, missing, or remote. Remote links are counted and never requested ("12 photo links found. No photos included.").
+3. **Inventory.** The importer's accounting resolves every GEDCOM media reference: present locally, missing, or remote. Remote links are counted and never requested ("12 photo links found. No photos included."). A GEDCOM link to a file that is not in the package is an omission: the proof lists it and continues. A broken `publication.json` is an error that stops the build (check 5).
 4. **Assignment.** Every file other than the GEDCOM and `publication.json` must be either a supported image referenced by the GEDCOM or declared in `publication.json`. Anything else is unassigned: a Word document, a loose photo, an unsupported format. An unassigned file refuses the whole package with a correction. The selection screen and the host offer two ways forward: send the tree alone, or link the photos and paste the story there. A partial submission is never accepted silently.
 5. **Manifest**, when present. The checks run in this order: `format`, `version`, `tree`, `audience`, `focus`, each chapter (file, family, illustrations), each media entry (file, kind, rights, person, placement). The message names the first failing field with its JSON path, for example `chapters[0].file: stories/wedding.md is missing`.
-6. **Images.** JPEG, PNG and WebP only. The fidelity layer decodes every image completely, because a header check cannot show that a corrupt file will print. Decoding uses an optional image decoder. The core has no mandatory dependency, so the engine runs it through `uvx` when no decoder is installed. If no decoder is available, the check fails with "Images cannot be checked on this computer" and offers to continue with the tree alone. A file whose content disagrees with its name is refused. A file referenced by both the GEDCOM and the manifest counts once.
+6. **Images.** JPEG, PNG and WebP only. The fidelity layer decodes every image completely, because a header check cannot show that a corrupt file will print. The fidelity branch's `check_image(path, profile)` does this with an optional decoder that must already be installed locally. Validation never downloads anything and never reaches the network. If no decoder is installed, or an included image does not decode, the package is blocked from publication with a named reason. The owner can explicitly retry with the tree alone. A file whose content disagrees with its name is refused. A file referenced by both the GEDCOM and the manifest counts once.
 7. **Rights.** A missing value means `review_required`. A file's `permitted` is the author's statement. In the proof, the owner still confirms once for all permitted pictures ("I may reproduce these 3 pictures"). Media of restricted people stay withheld, whatever the file says. Unapproved media never reach print or sharing.
 
 Temporary source files are deleted after the run, a refusal, a cancellation or expiry. A new selection needs a new confirmation.
@@ -120,7 +120,7 @@ Each action writes the file into the selection and updates `publication.json`. T
 
 ### Division of work with the fidelity branch (proposed in both specs)
 
-- The fidelity branch owns extraction: `engine.core.gedcom_package.open_package(path, tmp_dir, gedcom=None) -> Package`. It also owns the read-only accounting, `account(package) -> fidelity`, which provides the inventory in check 3.
+- The fidelity branch owns extraction: `engine.core.gedcom_package.open_package(path, tmp_dir, gedcom=None) -> Package`. It also owns the read-only accounting, `account(package) -> fidelity`, run with the publication profile, which provides the inventory in check 3. Image decoding is the same branch's `check_image(path, profile)`.
 - This work owns `publication.json` and checks 4 to 7. It passes the importer plain arguments: `approved_media=[{path, caption, kind, rights}]`, and `extra_media=[...]` for declared files no GEDCOM record references. `review_required` counts as not approved.
 - This work copies chapters in, in array order: the first as `data/story.md`, the rest as `data/stories/chapter-<n>.md` with front matter.
 
@@ -156,7 +156,7 @@ The engine reports what it rendered. Pricing, supplier products, minimums and pa
 {"id": "branch+sources", "label": "Ashwell branch with the source register", "product": "book",
  "settings": {"focus": "@F1@", "generations": 5, "include": ["stories", "register", "sources", "index"]},
  "trim_mm": [210, 297], "bleed_mm": 3,
- "volumes": [{"volume": 1, "interior_pages": 48, "chapters": ["wedding"], "cover": "separate"}]}
+ "volumes": [{"volume": 1, "interior_pages": 48, "chapters": ["chapter-1"], "cover": "separate"}]}
 ```
 
 - `interior_pages` counts the pages of the interior PDF and excludes covers. The book's cover becomes separate artwork, through a `cover=False` option this work adds to the book export, so supplier pages are never counted. A poster reports `sheets` and `trim_mm` instead.
@@ -216,7 +216,7 @@ The selection details go to the host only, never to the agent. The host's report
 
 **Declining** sends nothing and deletes the temporary ZIP.
 
-**After transfer.** The host deletes the raw input after processing, cancellation or expiry, and keeps only the derived draft artifacts needed for review and approval. Changing the selection after that cleanup needs a new transfer and a new confirmation. The browser route needs no install: the person uploads the GEDCOM or ZIP, makes the same choices, confirms and reviews in the host's own pages. The connector is only for agents.
+**After transfer.** The host deletes the raw input after processing, cancellation or expiry, and keeps only the derived draft artifacts needed for review and approval. Changing the selection after that cleanup needs a new transfer and a new confirmation. The browser route needs no install. The person chooses the GEDCOM or ZIP, the host's page runs the same checks and shows the selection and destination, and the person confirms before the browser uploads anything. They then review in the host's own pages. The connector is only for agents.
 
 The connector never shares, invites, orders or pays.
 
@@ -326,7 +326,7 @@ Feature: Publishing input
     Given a ZIP holding one GEDCOM and the three images its media records reference, one of them missing
     When the proof is built
     Then the two present images are review decisions
-    And the missing one is listed as an omission
+    And the missing one is listed as an omission, not as a package error
 
   Scenario: A publication ZIP
     Given the synthetic package "Ashwell & Corran": eight people, one chapter on family @F1@ and one illustration with rights "review_required"
@@ -347,6 +347,18 @@ Feature: Publishing input
       | "family": "@F9@", which is not in the tree | chapters[0].family |
       | a media entry with no GEDCOM reference, person or chapter | media[0] |
       | an image that does not decode completely | media[0].file |
+
+  Scenario: No image decoder installed
+    Given a publication ZIP with one image and no local image decoder
+    When the package is checked
+    Then publication of that package is blocked with "Images cannot be checked on this computer"
+    And no download is attempted
+    And the owner can explicitly retry with the tree alone
+
+  Scenario: An upload over 50 MB
+    Given a plain GEDCOM file of 51 MB
+    When it is chosen
+    Then it is refused with the 50 MB limit named, before any upload
 
   Scenario: The same selection by browser and by connector
     Given one selection made once in the browser upload and once through the connector
