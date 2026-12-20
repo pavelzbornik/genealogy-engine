@@ -420,3 +420,14 @@ def test_byte_order_mark_does_not_override_the_declared_charset(tmp_path):
     bare = TREE.format(extra="").replace("1 CHAR UTF-8\n", "")
     rep = _account(_tree(tmp_path, text=bare, encoding="utf-8-sig", name="b.ged"), tmp_path / "2")
     assert rep["verdict"] == "accepted" and _issue(rep, "charset_missing")
+
+
+def test_name_parts_follow_the_importer_for_names_without_slashes(tmp_path):
+    text = TREE.format(extra="").replace("1 NAME Wren /Ashby/\n", "1 NAME Wren Ashby\n2 GIVN Wren\n2 SURN Ashby\n")
+    assert _account(_tree(tmp_path, text=text), tmp_path)["lines"]["reported"] == 0
+
+
+def test_char_is_found_after_a_long_header_note(tmp_path):
+    note = "1 NOTE " + "x" * 9000 + "\n"
+    text = TREE.format(extra="").replace("1 CHAR UTF-8\n", note + "1 CHAR ANSEL\n")
+    assert _codes(_account(_tree(tmp_path, text=text), tmp_path)) == ["charset_unsupported"]

@@ -89,7 +89,9 @@ def decode_gedcom(raw: bytes) -> Tuple[str, Dict[str, Any]]:
     `problem` is "charset_unsupported" when the declaration and the bytes disagree, or the declared set is one the
     engine does not decode (ANSEL ...), and "charset_missing" when there is no CHAR line."""
     text, used = import_text(raw)
-    m = re.search(r"(?m)^\s*1\s+CHAR\s+(\S+)", text[:8192])
+    head_end = re.search(r"(?m)^\s*0\s", text[1:])   # the header runs to the next level-0 record
+    header = text[: head_end.start() + 1] if head_end else text
+    m = re.search(r"(?m)^\s*1\s+CHAR\s+(\S+)", header)
     declared = m.group(1) if m else None
     want = (declared or "").upper().replace("-", "")
     info: Dict[str, Any] = {"declared": declared, "charset": used, "problem": None}
@@ -163,10 +165,9 @@ def parse_lines(text: str) -> Parsed:
 # --- What the importer keeps ------------------------------------------------------------------------------
 
 def _name_parts(value: str) -> Tuple[str, str]:
-    m = re.search(r"/([^/]*)/", value)
-    if m:
-        return " ".join((value[:m.start()] + " " + value[m.end():]).split()), m.group(1).strip()
-    return " ".join(value.split()), ""
+    """Given name and surname exactly as the importer splits them."""
+    from .import_gedcom import _split_ged_name
+    return _split_ged_name(value)
 
 
 def _same(a: str, b: str) -> bool:
