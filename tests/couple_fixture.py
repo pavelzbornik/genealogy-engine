@@ -325,15 +325,18 @@ def large_gedcom_text(people: int = 3000, seed: int = 7) -> str:
     husband, wife = add("M", 1880), add("F", 1884)
     fams.append((husband, wife, [], 1905))
     frontier = [(husband, 1880), (wife, 1884)]
-    pool: List[Tuple[str, str]] = []
     generation = 0
     while len(indis) < people * 0.45 and frontier and generation < 14:
         nxt = []
+        # Couples created in this round, for other children of the same generation. Collapsing only onto them
+        # makes the two children siblings, so their ancestors repeat on two lines but nobody becomes their own
+        # ancestor (a couple from an earlier round can be the child's own descendants).
+        pool: List[Tuple[str, str]] = []
         for child, birth in frontier:
             if rng.random() < 0.08:
                 continue   # line ends
             if pool and rng.random() < 0.06:
-                # Give the child an ancestor couple already in the tree: pedigree collapse.
+                # Give the child a couple already in the tree: pedigree collapse.
                 f, m = rng.choice(pool)
                 fams.append((f, m, [child], 0))
                 continue
