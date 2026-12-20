@@ -67,7 +67,12 @@ Agreed inputs for slice 2:
 
 ### Slice 3: local connector and skill (PR C)
 
-Covers `choose_input`, `describe_input`, `select_and_send` with the trusted selection screen, the upload against a local test host, and `engine/skills/genealogy-publish/SKILL.md`.
+Covers `choose_input`, `describe_input`, `select_and_send` with the trusted selection screen, the upload against a local test host, and `engine/skills/genealogy-publish/SKILL.md`. Standard library only: JSON-RPC over stdio, `urllib` for the host, `http.server` for the local screens.
+
+1. **Upload contract and host client** (`engine/core/publication_upload.py`). The host publishes `/.well-known/genealogy-upload.json` (`genealogy-upload` v1): `authorize_url`, `token_url`, `client_id`, and URL templates for draft status, confirmation and slots, plus `max_bytes`. Sign-in is an authorization-code flow with PKCE and a loopback redirect; the token is stored in the user's config folder with mode 0600, never in model context. HTTPS only, except loopback hosts for tests. Upload: confirm (digest and size), request a single-use slot, `PUT` with `Content-Type: application/zip` and `Content-SHA256`. After a lost response, read the draft status and ask for a fresh slot only while it is `awaiting_upload`; never reuse a slot. Check: tests against a local test host for sign-in, confirmation, a dropped `PUT` and a reused slot.
+2. **Selection screen** (`engine/core/publication_selection.py`). A token-protected page on 127.0.0.1 shows names and files: the focus, the chapters and each picture's rights. It builds the input ZIP in a temporary folder, runs the input checks on it, and shows its SHA-256, the host and the draft. Only "Send this selection" on the page confirms; declining deletes the ZIP. Check: the ZIP passes `inspect_input`, its digest equals the one shown, and no tool argument can confirm.
+3. **MCP server** (`engine/core/publication_mcp.py`, `python -m engine publish mcp --host <url>`). `initialize`, `tools/list` and `tools/call` for `choose_input`, `describe_input` and `select_and_send`. The person sets the host in the client configuration, so the model never picks the destination. Results hold only counts, reason codes, opaque handles and statuses. Check: spec checks 9 and 10, including a scan of every tool result and log line for the fixture's names, file names, paths and the slot URL.
+4. **Skill and docs.** The skill gains the transfer steps and keeps the approval and no-sharing rules; `docs/publishing.md` documents `publish mcp` and the upload contract.
 
 ## Integration still needed
 
