@@ -496,12 +496,13 @@ def import_gedcom_to_workspace(
             has_date = bool(ev.get("date") and (ev["date"].get("year") or ev["date"].get("orig_text")))
             has_place = bool(ev.get("place"))
             has_detail = bool(ev.get("detail"))
-            if not (has_date or has_place or has_detail):
-                continue
+            # Checked before the empty-event test: a source may mask a restricted event's values entirely.
             if _restricts(ev.get("resn") or set()):
                 privacy_warnings.append(f"{pid}: restricted {ev['tag']} event left out; event-level restrictions "
                                         "are not supported.")
                 restricted_kinds.setdefault(pid, set()).add(ev["kind"])
+                continue
+            if not (has_date or has_place or has_detail):
                 continue
             ev_seq += 1
             ev_id = f"ev_ged_{ev_seq:06d}"
@@ -574,17 +575,17 @@ def import_gedcom_to_workspace(
                     }
 
         for ev in fam.get("events") or []:
+            if _restricts(fam["resn"] | (ev.get("resn") or set())):
+                privacy_warnings.append(f"{fid}: restricted {ev['tag']} event left out; family-level restrictions "
+                                        "are not supported.")
+                for spouse in (x for x in (husb, wife) if x):
+                    restricted_kinds.setdefault(spouse, set()).add(ev["kind"])
+                continue
             has_date = bool(ev.get("date") and (ev["date"].get("year") or ev["date"].get("orig_text")))
             has_place = bool(ev.get("place"))
             if not (has_date or has_place):
                 continue
             if not (husb and wife):
-                continue
-            if _restricts(fam["resn"] | (ev.get("resn") or set())):
-                privacy_warnings.append(f"{fid}: restricted {ev['tag']} event left out; family-level restrictions "
-                                        "are not supported.")
-                for spouse in (husb, wife):
-                    restricted_kinds.setdefault(spouse, set()).add(ev["kind"])
                 continue
             ev_seq += 1
             ev_id = f"ev_ged_{ev_seq:06d}"

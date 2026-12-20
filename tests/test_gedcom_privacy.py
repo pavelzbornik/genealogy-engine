@@ -486,3 +486,66 @@ def test_cli_shared_export_reports_a_block_and_exits_2(tmp_path):
     assert run.returncode == 2, run.stderr
     assert json.loads(run.stdout)["clearance"] == "blocked"
     assert "Varnow" not in run.stdout and not out.exists()
+
+
+def _shared_blocked(ws, tmp_path):
+    from engine.core.publication_privacy import SharedEditionBlocked
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        export_book(con, str(ws), out_path=str(tmp_path / "s.html"), scope="family", rendition="shared")
+        return None
+    except SharedEditionBlocked as exc:
+        return exc.problems
+    finally:
+        con.close()
+
+
+def test_s1_a_left_out_ancestor_name_in_a_shared_file_is_blocked(tmp_path):
+    ws, _ = _import(tmp_path)
+    project = json.loads((ws / "project.json").read_text(encoding="utf-8"))
+    project["name"] = "Oskar Lindqvar remembered"
+    (ws / "project.json").write_text(json.dumps(project), encoding="utf-8")
+    sync_db(str(ws), db_path=default_db_path(str(ws)))
+    problems = _shared_blocked(ws, tmp_path)
+    assert problems and any(p.startswith("I4:") for p in problems)
+
+
+def test_s2_an_undated_restricted_event_still_leaves_a_marker_and_no_estimate(tmp_path):
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="lindqvar", name="Lindqvar Family", locale="en",
+                   root_name="Tomas Lindqvar", build_db=False)
+    ged = tmp_path / "masked.ged"
+    ged.write_text(FIXTURE.replace("1 BIRT\n2 DATE 1904\n2 PLAC Coldwater\n2 RESN confidential\n",
+                                   "1 BIRT\n2 RESN confidential\n"), encoding="utf-8")
+    import_gedcom_to_workspace(str(ged), str(ws), root_person="Tomas Lindqvar")
+    assert _persons(ws)["I5"]["restricted_events"] == ["birth"]
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        est = con.execute("SELECT est_birth_min FROM person_computed WHERE person_id='I5'").fetchone()[0]
+    finally:
+        con.close()
+    _, _, text = _book_text(ws, tmp_path, scope="family", rendition="proof")
+    assert est and f"~{est}" not in text
+
+
+def test_s3_single_word_names_are_checked_without_flagging_parts_of_published_names():
+    from engine.core.publication_privacy import clearance_problems
+
+    withheld = [{"id": "I8", "full_name": "Varnow"}, {"id": "I9", "full_name": "Marta"}]
+    published = {"Marta Selvane"}
+    assert any(p.startswith("I8:") for p in clearance_problems("<h1>Varnow</h1>", withheld, published, []))
+    assert clearance_problems("<h1>Varnowski</h1><p>Marta Selvane</p>", withheld, published, []) == []
+
+
+def test_s4_shared_surname_coverage_leaves_out_restricted_and_left_out_people():
+    from engine.core.book_model import coverage_cohort
+
+    people = [
+        {"id": "I1", "restricted": False, "left_out": False},
+        {"id": "I2", "restricted": True, "left_out": False},
+        {"id": "I4", "restricted": False, "left_out": True},
+        {"id": "I9", "restricted": False, "left_out": False, "is_living": 1},
+    ]
+    # Living people stay in the statistic as before: it estimates survivors, not printed people.
+    assert {p["id"] for p in coverage_cohort(people, shared=True)} == {"I1", "I9"}
+    assert len(coverage_cohort(people, shared=False)) == 4

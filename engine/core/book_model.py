@@ -864,6 +864,12 @@ def _build_surname_profile(
     )
 
 
+def coverage_cohort(people: Iterable[Dict[str, Any]], shared: bool) -> List[Dict[str, Any]]:
+    """People a surname statistic may count. A shared book leaves out restricted people and the ancestors it left
+    out, so its counts reveal no one it withholds. Living people stay: the statistic estimates survivors."""
+    return [p for p in people if not (shared and (p.get("restricted") or p.get("left_out")))]
+
+
 def build_book_model(
     con: sqlite3.Connection,
     workspace_root: Any,
@@ -967,6 +973,7 @@ def build_book_model(
     if shared:
         for pid in above_restricted:
             persons[pid]["withheld"] = True
+            persons[pid]["left_out"] = True
         by_k = {k: p for k, p in by_k.items() if not p["withheld"]}
         for g in list(by_gen):
             by_gen[g] = [p for p in by_gen[g] if not p["withheld"]]
@@ -2272,11 +2279,12 @@ def build_book_model(
                     place_anchors[pl].append(entry.anchor_id)
 
     profiles = [sp for sp in [opening_surname, *(ch.surname_profile for ch in chapters)] if sp]
-    connected = [p for p in persons.values() if p["in_main_component"]]
+    counted = coverage_cohort(persons.values(), shared)
+    connected = [p for p in counted if p["in_main_component"]]
     if any(sp.provider == "cz-mvcr" for sp in profiles):
         years = int((cfg.get("living_policy") or {}).get("presumed_dead_after_years", 100))
         husbands = snapshot_husbands(con)
-        survivors, residents = snapshot_people(con, persons.values(), years)
+        survivors, residents = snapshot_people(con, counted, years)
     for profile in profiles:
         if profile.provider == "cz-mvcr":
             line = next((l for l in lineages if l["slug"] == profile.line_slug), None)
@@ -2353,6 +2361,5 @@ def build_book_model(
         left_out_ancestors=left_out_ancestors,
         withheld_people=[{"id": p["id"], "full_name": str(p["full_name"] or "")}
                          for p in persons.values() if p["withheld"]],
-        published_names={str(p["full_name"]) for p in persons.values()
-                         if p["full_name"] and not (p["is_living"] or p["restricted"])},
+        published_names={str(p["full_name"]) for p in persons.values() if p["full_name"] and not p["withheld"]},
     )
