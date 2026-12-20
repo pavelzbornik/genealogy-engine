@@ -114,9 +114,9 @@ class _Picker:
 
 class Connector:
     def __init__(self, host: str, *, workspace: Optional[Path] = None, open_url: Callable[[str], Any] = webbrowser.open,
-                 store_dir: Optional[Path] = None, wait_seconds: float = 900, log: TextIO = sys.stderr):
+                 store_dir: Optional[Path] = None, wait_seconds: float = 900, log: Optional[TextIO] = None):
         self.host, self.workspace, self.open_url = host, workspace, open_url
-        self.store_dir, self.wait_seconds, self.log = store_dir, wait_seconds, log
+        self.store_dir, self.wait_seconds, self.log = store_dir, wait_seconds, log or sys.stderr
         self.handles: Dict[str, Dict[str, Any]] = {}
         self._client: Optional[HostClient] = None
 
@@ -238,7 +238,8 @@ class Connector:
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "method_not_found"}}
         return {"jsonrpc": "2.0", "id": mid, "result": result}
 
-    def serve(self, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> None:
+    def serve(self, stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None) -> None:
+        stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
         try:
             for line in stdin:
                 if not line.strip():

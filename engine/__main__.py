@@ -992,11 +992,12 @@ def build_parser() -> argparse.ArgumentParser:
         description="Builds a private proof in a new folder: the book interior and cover as PDFs, and a report of "
                     "what is included, left out, estimated and withheld. The input is never changed.")
     p_pub.add_argument("input", help="A .ged file, a ZIP exported by a genealogy program or an engine workspace; "
-                                     "or answer, approve or package followed by a publishing folder")
+                                     "or answer, approve or package followed by a publishing folder, or mcp to run the local connector")
     p_pub.add_argument("folder", nargs="?", help="Publishing folder (default: <input name>-publication beside it)")
     p_pub.add_argument("--decision", help="answer: the decision id from the report")
     p_pub.add_argument("--choice", help="answer: one of the answers the decision allows")
     p_pub.add_argument("--dest", help="package: where to write the edition (default: <folder>/editions)")
+    p_pub.add_argument("--host", help="mcp: the host that receives selections (set by the person, not the agent)")
     p_pub.add_argument("--focus", help="A family (@F1@) or a person (@I3@) from the GEDCOM")
     p_pub.add_argument("--generations", type=int, help="Generations to keep, counting the focus as 1")
     p_pub.add_argument("--language", choices=("cs", "fr", "en"))
@@ -2520,6 +2521,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "publish" and args.input in ("answer", "approve", "package"):
         return _publish_step(args, parser)
+
+    if args.cmd == "publish" and args.input == "mcp":
+        if not args.host:
+            parser.error("publish mcp needs --host <url>, the host that receives selections")
+        from pathlib import Path as _Path
+        from .core.publication_mcp import Connector
+        workspace = _Path(args.folder or os.getcwd()).resolve()
+        Connector(args.host, workspace=workspace if (workspace / "project.json").is_file() else None).serve()
+        return 0
 
     if args.cmd == "publish":
         from .core.publication import build_proof, print_summary

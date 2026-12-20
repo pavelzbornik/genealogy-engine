@@ -188,3 +188,15 @@ def test_nothing_the_agent_sees_names_a_person_file_path_url_or_token(host, tmp_
     assert connector2_replies[-1]["result"]["structuredContent"]["result"] == "sent"
     leaks = [f for f in forbidden if f and f.lower() in seen.lower()]
     assert leaks == []
+
+
+def test_the_cli_starts_the_connector_on_stdio_and_needs_a_host(monkeypatch, capsys, tmp_path):
+    from engine.__main__ import main
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit):
+        main(["publish", "mcp"])
+    assert "--host" in capsys.readouterr().err
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"))
+    assert main(["publish", "mcp", "--host", "https://host.invalid"]) == 0
+    reply = json.loads(capsys.readouterr().out.splitlines()[0])
+    assert len(reply["result"]["tools"]) == 3
