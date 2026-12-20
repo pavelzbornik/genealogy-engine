@@ -449,6 +449,9 @@ def import_gedcom_to_workspace(
     restricted_count = 0
     # Messages name GEDCOM ids and tags only, never the withheld facts.
     privacy_warnings: List[str] = []
+    person_objs: Dict[str, Dict[str, Any]] = {}
+    # Kinds of left-out events per person: a marker without a value, so books show no estimate in their place.
+    restricted_kinds: Dict[str, Set[str]] = {}
 
     for pid, ind in indis.items():
         by = None
@@ -487,6 +490,7 @@ def import_gedcom_to_workspace(
             privacy_warnings.append(f"{pid}: RESN {', '.join(sorted(ind['resn']))} is an edit lock, not a privacy "
                                     "restriction; imported without one.")
         persons_by_shard.setdefault(store.person_shard_path(pid), {})[pid] = person_obj
+        person_objs[pid] = person_obj
 
         for ev in ind["events"]:
             has_date = bool(ev.get("date") and (ev["date"].get("year") or ev["date"].get("orig_text")))
@@ -497,6 +501,7 @@ def import_gedcom_to_workspace(
             if _restricts(ev.get("resn") or set()):
                 privacy_warnings.append(f"{pid}: restricted {ev['tag']} event left out; event-level restrictions "
                                         "are not supported.")
+                restricted_kinds.setdefault(pid, set()).add(ev["kind"])
                 continue
             ev_seq += 1
             ev_id = f"ev_ged_{ev_seq:06d}"
@@ -578,6 +583,8 @@ def import_gedcom_to_workspace(
             if _restricts(fam["resn"] | (ev.get("resn") or set())):
                 privacy_warnings.append(f"{fid}: restricted {ev['tag']} event left out; family-level restrictions "
                                         "are not supported.")
+                for spouse in (husb, wife):
+                    restricted_kinds.setdefault(spouse, set()).add(ev["kind"])
                 continue
             ev_seq += 1
             ev_id = f"ev_ged_{ev_seq:06d}"
@@ -603,6 +610,9 @@ def import_gedcom_to_workspace(
                 "status": "accepted",
             }
             events_by_shard.setdefault(store.event_shard_path(ev_obj), {})[ev_id] = ev_obj
+
+    for pid, kinds in restricted_kinds.items():
+        person_objs[pid]["restricted_events"] = sorted(kinds)
 
     with workspace_lock(workspace_root):
         if replace_existing:

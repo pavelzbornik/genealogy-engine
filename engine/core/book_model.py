@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote
 
-from .publication_privacy import is_restricted, is_withheld
+from .publication_privacy import is_restricted, is_withheld, restricted_events
 from .book_coverage import Coverage, coverage, snapshot_husbands, snapshot_people
 from .book_metadata import PUBLICATION, edition_text, validate_stories
 from .book_geography import Geography, geography
@@ -888,6 +888,7 @@ def build_book_model(
 
     for r in con.execute("""
         SELECT p.id, p.slug, p.given_name, p.surname, p.maiden_surname, p.full_name, p.sex, p.living_override, p.privacy,
+               p.extra_json,
                pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule, pc.all_kekules_json,
                pc.is_living, pc.derived_status,
                bp.country AS birth_country, bp.admin_code AS birth_admin,
@@ -903,6 +904,13 @@ def build_book_model(
         persons[d["id"]] = d
         d["restricted"] = is_restricted(d)
         d["withheld"] = is_withheld(d)
+        # A restricted event is unknown here, so nothing derived from it (an estimate, an era) can stand in for it.
+        kinds = restricted_events(d)
+        if kinds & {"birth", "baptism"}:
+            d.update(birth_year=None, birth_date=None, birth_place=None, birth_place_id=None, birth_country=None,
+                     birth_admin=None, est_birth_min=None, est_birth_max=None)
+        if kinds & {"death", "burial"}:
+            d.update(death_year=None, death_date=None, death_place=None, death_place_id=None)
         if d["withheld"]:
             if d["full_name"] and " " in str(d["full_name"]).strip():
                 living_names.add(str(d["full_name"]).strip())
