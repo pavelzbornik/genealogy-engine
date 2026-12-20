@@ -15,15 +15,16 @@ import secrets
 import shutil
 import sys
 import threading
+import time
 import urllib.parse
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, TextIO
 
 from .publication_selection import SelectionScreen, counts, new_workdir, open_source
 from .publication_server import PAGE_CSS
-from .publication_upload import HostClient, UploadError, send_selection
+from .publication_upload import HostClient, QuietServer, UploadError, send_selection
 
 PROTOCOL = "2025-06-18"
 DRAFT_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
@@ -100,12 +101,18 @@ class _Picker:
                 picker.done.set()
                 self._send(200, b"ok", "text/plain")
 
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd = QuietServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.httpd.server_address[1]}/?t={self.token}"
+
+    def wait(self, timeout: float, cancelled: threading.Event) -> None:
+        deadline = time.monotonic() + timeout
+        while not self.done.wait(0.2):
+            if time.monotonic() >= deadline or cancelled.is_set():
+                return
 
     def stop(self) -> None:
         self.httpd.shutdown()
@@ -119,6 +126,8 @@ class Connector:
         self.store_dir, self.wait_seconds, self.log = store_dir, wait_seconds, log or sys.stderr
         self.handles: Dict[str, Dict[str, Any]] = {}
         self._client: Optional[HostClient] = None
+        self.cancelled = threading.Event()             # set when the client cancels or disconnects
+        self._out_lock = threading.Lock()
 
     def _note(self, event: str, **codes: Any) -> None:
         """One log line on stderr: an event name and codes or counts only."""
@@ -140,15 +149,19 @@ class Connector:
             picker = _Picker(work)
             try:
                 self.open_url(picker.url)
-                picker.done.wait(self.wait_seconds)
-                path = picker.path
+                picker.wait(self.wait_seconds, self.cancelled)
+                path = picker.path if picker.done.is_set() else None
             finally:
                 picker.stop()
             if path is None:
                 shutil.rmtree(work, ignore_errors=True)
                 self._note("choose_input", result="no_input")
                 return {"result": "no_input"}
-        source = open_source(path, work)
+        try:
+            source = open_source(path, work)
+        except Exception:
+            shutil.rmtree(work, ignore_errors=True)
+            raise
         if source.get("refused"):
             shutil.rmtree(work, ignore_errors=True)
             self._note("choose_input", result="refused", reasons=source["refused"])
@@ -184,21 +197,16 @@ class Connector:
                                  entry["work"] / f"screen-{secrets.token_hex(4)}")
         try:
             self.open_url(screen.url)
-            outcome = screen.wait(self.wait_seconds)
+            outcome = screen.wait(self.wait_seconds, self.cancelled)
         finally:
             screen.stop()
         if outcome["decision"] != "send":
             self._note("select_and_send", result="declined")
             return {"result": "declined", "status": client.status(draft_id) if client.signed_in() else "unknown"}
-        prepared = outcome["prepared"]
-        path = Path(prepared["path"])
-        try:
-            chosen = counts(entry["source"], outcome["choices"])
-            summary = {"chapters": chosen["chapters"], "media": chosen["media"]["permitted"]
-                       + chosen["media"]["review_required"]}
-            result = send_selection(client, draft_id, path.read_bytes(), prepared["sha256"], summary=summary)
-        finally:
-            path.unlink(missing_ok=True)
+        chosen = counts(entry["source"], outcome["choices"])
+        summary = {"chapters": chosen["chapters"], "media": chosen["media"]["permitted"]
+                   + chosen["media"]["review_required"]}
+        result = send_selection(client, draft_id, outcome["data"], outcome["prepared"]["sha256"], summary=summary)
         self._note("select_and_send", **{k: v for k, v in result.items() if k in ("result", "reason", "status")})
         return result
 
@@ -211,10 +219,18 @@ class Connector:
 
     def handle(self, message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         method, mid = message.get("method"), message.get("id")
+        if method == "notifications/cancelled":
+            self.cancelled.set()
+            return None
         if mid is None:                                       # a notification: nothing to answer
             return None
+
+        def error(code: int, text: str) -> Dict[str, Any]:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": text}}
         if method == "initialize":
-            result: Any = {"protocolVersion": (message.get("params") or {}).get("protocolVersion") or PROTOCOL,
+            params = message.get("params") if isinstance(message.get("params"), dict) else {}
+            version = params.get("protocolVersion")
+            result: Any = {"protocolVersion": version if isinstance(version, str) else PROTOCOL,
                            "capabilities": {"tools": {}},
                            "serverInfo": {"name": "genealogy-engine-publish", "version": "1"}}
         elif method == "ping":
@@ -222,14 +238,18 @@ class Connector:
         elif method == "tools/list":
             result = {"tools": TOOLS}
         elif method == "tools/call":
-            params = message.get("params") or {}
-            name, args = params.get("name"), params.get("arguments") or {}
+            params = message.get("params")
+            if not isinstance(params, dict) or not isinstance(params.get("name"), str):
+                return error(-32602, "invalid_params")
+            name, args = params["name"], params.get("arguments", {})
+            if not isinstance(args, dict):
+                return error(-32602, "invalid_params")
             tools = {"choose_input": lambda: self.choose_input(),
                      "describe_input": lambda: self.describe_input(str(args.get("input_handle", ""))),
                      "select_and_send": lambda: self.select_and_send(args.get("draft_id"),
                                                                      str(args.get("input_handle", "")))}
             if name not in tools:
-                return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "unknown_tool"}}
+                return error(-32602, "unknown_tool")
             try:
                 data = tools[name]()
             except Exception as exc:  # report a code, never a message that could hold a path
@@ -238,11 +258,20 @@ class Connector:
             result = {"content": [{"type": "text", "text": json.dumps(data)}], "structuredContent": data,
                       "isError": data.get("result") == "failed"}
         else:
-            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "method_not_found"}}
+            return error(-32601, "method_not_found")
         return {"jsonrpc": "2.0", "id": mid, "result": result}
 
+    def _reply(self, stdout: TextIO, reply: Optional[Dict[str, Any]]) -> None:
+        if reply is not None:
+            with self._out_lock:
+                stdout.write(json.dumps(reply) + "\n")
+                stdout.flush()
+
     def serve(self, stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None) -> None:
+        """Read requests until the client disconnects. Tool calls run on their own threads, so pings and
+        cancellations are answered while a person is still choosing on their screen."""
         stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
+        workers = []
         try:
             for line in stdin:
                 if not line.strip():
@@ -250,12 +279,23 @@ class Connector:
                 try:
                     message = json.loads(line)
                 except ValueError:
-                    reply: Optional[Dict[str, Any]] = {"jsonrpc": "2.0", "id": None,
-                                                       "error": {"code": -32700, "message": "parse_error"}}
+                    self._reply(stdout, {"jsonrpc": "2.0", "id": None,
+                                         "error": {"code": -32700, "message": "parse_error"}})
+                    continue
+                if not isinstance(message, dict):
+                    self._reply(stdout, {"jsonrpc": "2.0", "id": None,
+                                         "error": {"code": -32600, "message": "invalid_request"}})
+                    continue
+                if message.get("method") == "tools/call" and message.get("id") is not None:
+                    self.cancelled.clear()
+                    worker = threading.Thread(target=lambda m=message: self._reply(stdout, self.handle(m)),
+                                              daemon=True)
+                    worker.start()
+                    workers.append(worker)
                 else:
-                    reply = self.handle(message) if isinstance(message, dict) else None
-                if reply is not None:
-                    stdout.write(json.dumps(reply) + "\n")
-                    stdout.flush()
+                    self._reply(stdout, self.handle(message))
         finally:
+            self.cancelled.set()                              # the client is gone: stop waiting for the person
+            for worker in workers:
+                worker.join(60)
             self.close()

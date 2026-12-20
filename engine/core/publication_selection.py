@@ -21,13 +21,14 @@ import tempfile
 import threading
 import urllib.parse
 import zipfile
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from .import_gedcom import parse_gedcom
 from .publication_input import FORMAT, RIGHTS, VERSION
 from .publication_server import PAGE_CSS
+from .publication_upload import QuietServer
 
 ZIP_DATE = (2000, 1, 1, 0, 0, 0)
 RIGHT_LABELS = {"permitted": "I may reproduce it", "review_required": "Ask me again in the proof",
@@ -58,12 +59,13 @@ def open_source(path: Any, work: Path) -> Dict[str, Any]:
     elif summary["verdict"] == "refused":
         return {"refused": [r.get("reason") for r in summary["refusals"]], "kind": kind}
     else:
-        from .gedcom_package import open_package
+        from .gedcom_package import open_package, resolve_path
         package = open_package(str(src), str(work / "unpacked"))
         root = Path(package.root)
         gedcom = Path(package.gedcom_path).relative_to(root).as_posix()
         if (root / "publication.json").is_file():
-            manifest = json.loads((root / "publication.json").read_text(encoding="utf-8"))
+            manifest = _normalised(json.loads((root / "publication.json").read_text(encoding="utf-8")),
+                                   lambda v: resolve_path(package, v, base="root").get("path") or v)
     parsed = parse_gedcom(str(root / gedcom))
     people = {f"@{pid}@": " ".join(f"{ind.get('given_name') or ''} {ind.get('surname') or ''}".split()) or f"@{pid}@"
               for pid, ind in parsed["individuals"].items()}
@@ -73,12 +75,32 @@ def open_source(path: Any, work: Path) -> Dict[str, Any]:
         families[f"@{fid}@"] = " & ".join(n for n in names if n) or f"@{fid}@"
     files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
     media = [f for f in files if Path(f).suffix.lower() in (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".gif", ".webp")]
-    declared = {m["file"]: m for m in (manifest or {}).get("media") or [] if isinstance(m, dict)}
+    declared = {m["file"]: dict(m, rights=m.get("rights") if m.get("rights") in RIGHTS else "review_required")
+                for m in (manifest or {}).get("media") or [] if isinstance(m, dict) and isinstance(m.get("file"), str)}
     return {"kind": kind, "root": root, "gedcom": gedcom, "people": people, "families": families,
             "chapters": [c for c in (manifest or {}).get("chapters") or [] if isinstance(c, dict)],
             "media": [declared.get(f) or {"file": f, "kind": "photo", "caption": "", "rights": "review_required"}
                       for f in media],
             "manifest": manifest or {}, "focus": (manifest or {}).get("focus")}
+
+
+def _normalised(manifest: Any, resolve: Any) -> Dict[str, Any]:
+    """The manifest with every path as the package reader resolves it, as the input checks see it."""
+    if not isinstance(manifest, dict):
+        return {}
+    out = json.loads(json.dumps(manifest))
+
+    def fix(value: Any) -> Any:
+        return resolve(value) if isinstance(value, str) else value
+    for m in out.get("media") or []:
+        if isinstance(m, dict):
+            m["file"] = fix(m.get("file"))
+    for c in out.get("chapters") or []:
+        if isinstance(c, dict):
+            c["file"] = fix(c.get("file"))
+            c["illustrations"] = [dict(i, file=fix(i.get("file"))) if isinstance(i, dict) else fix(i)
+                                  for i in c.get("illustrations") or []]
+    return out
 
 
 def counts(source: Dict[str, Any], choices: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -153,7 +175,7 @@ def _page(screen: "SelectionScreen") -> str:
             f"{html.escape(str(c.get('title') or c.get('file')))}</label><br>" for i, c in enumerate(s["chapters"]))
         media_rows = "".join(
             f"<p><span>{html.escape(m['file'])}</span><br><select name='right:{html.escape(m['file'])}'>"
-            + "".join(f"<option value='{r}'{' selected' if (choices.get('rights') or {}).get(m['file'], m.get('rights')) == r else ''}>"
+            + "".join(f"<option value='{r}'{' selected' if (choices.get('rights') or {}).get(m['file'], m.get('rights') or 'review_required') == r else ''}>"
                       f"{RIGHT_LABELS[r]}</option>" for r in RIGHTS) + "</select></p>" for m in s["media"])
         form = (f"<form method='post' action='prepare{q}'><div class='card'><h2>Who the book is about</h2>"
                 f"<select name='focus'><option value=''>Choose in the proof</option>{opts}</select></div>"
@@ -191,6 +213,9 @@ class SelectionScreen:
         self.choices: Dict[str, Any] = {}
         self.prepared: Optional[Dict[str, Any]] = None
         self.decision: Optional[str] = None
+        self.data: Optional[bytes] = None          # the confirmed bytes, frozen when the person presses Send
+        self.lock = threading.Lock()
+        self._versions = 0
         self._done = threading.Event()
         screen = self
 
@@ -230,32 +255,51 @@ class SelectionScreen:
                 length = int(self.headers.get("Content-Length") or 0)
                 form = urllib.parse.parse_qs(self.rfile.read(length).decode(), keep_blank_values=True)
                 path = urllib.parse.urlsplit(self.path).path
-                if screen.decision:
-                    return self._back()
-                if path == "/prepare":
-                    screen.choices = {"focus": (form.get("focus") or [""])[0] or None,
-                                      "chapters": form.get("chapter", []),
-                                      "rights": {k[6:]: v[0] for k, v in form.items() if k.startswith("right:")}}
-                    screen.prepared = build_zip(screen.source, screen.choices, screen.work / "selection")
-                    return self._back()
-                if path == "/send":
-                    if not screen.prepared or screen.prepared["verdict"] == "refused" or \
-                            (form.get("sha256") or [""])[0] != screen.prepared["sha256"]:
-                        return self._send(409, b"Prepare the selection again before sending.")
-                    screen._decide("send")
-                    return self._back()
-                if path == "/decline":
-                    screen._decide("declined")
-                    return self._back()
+                with screen.lock:                      # one change at a time; nothing changes after a decision
+                    if screen.decision:
+                        return self._back()
+                    if path == "/prepare":
+                        choices = {"focus": (form.get("focus") or [""])[0] or None,
+                                   "chapters": form.get("chapter", []),
+                                   "rights": {k[6:]: v[0] for k, v in form.items() if k.startswith("right:")}}
+                        screen._versions += 1
+                        try:
+                            prepared = build_zip(screen.source, choices,
+                                                 screen.work / f"selection-{screen._versions}")
+                        except Exception:              # the page says so; no detail reaches any log
+                            return self._send(500, b"This selection could not be prepared.")
+                        screen._discard()
+                        screen.choices, screen.prepared = choices, prepared
+                        return self._back()
+                    if path == "/send":
+                        prepared = screen.prepared
+                        if not prepared or prepared["verdict"] == "refused" or \
+                                (form.get("sha256") or [""])[0] != prepared["sha256"]:
+                            return self._send(409, b"Prepare the selection again before sending.")
+                        data = Path(prepared["path"]).read_bytes()
+                        if hashlib.sha256(data).hexdigest() != prepared["sha256"]:
+                            return self._send(409, b"Prepare the selection again before sending.")
+                        screen.data = data
+                        screen._decide("send")
+                        return self._back()
+                    if path == "/decline":
+                        screen._decide("declined")
+                        return self._back()
                 self.send_error(404)
 
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd = QuietServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
-    def _decide(self, decision: str) -> None:
-        self.decision = decision
-        if decision != "send" and self.prepared:
+    def _discard(self) -> None:
+        if self.prepared:
             Path(self.prepared["path"]).unlink(missing_ok=True)
+
+    def _decide(self, decision: str) -> None:
+        """Record the decision once. The prepared file goes; sent bytes live on only in self.data."""
+        if self.decision:
+            return
+        self.decision = decision
+        self._discard()
         self._done.set()
 
     @property
@@ -265,10 +309,16 @@ class SelectionScreen:
     def endpoint(self, path: str) -> str:
         return f"http://127.0.0.1:{self.httpd.server_address[1]}/{path}?t={self.token}"
 
-    def wait(self, timeout: float) -> Dict[str, Any]:
-        if not self._done.wait(timeout):
+    def wait(self, timeout: float, cancelled: Optional[threading.Event] = None) -> Dict[str, Any]:
+        """Wait for the person, until `timeout` or until `cancelled` is set; then nothing more can change."""
+        import time
+        deadline = time.monotonic() + timeout
+        while not self._done.wait(min(0.2, max(0.0, deadline - time.monotonic()))):
+            if time.monotonic() >= deadline or (cancelled is not None and cancelled.is_set()):
+                break
+        with self.lock:
             self._decide("timeout")
-        return {"decision": self.decision, "prepared": self.prepared, "choices": self.choices}
+        return {"decision": self.decision, "prepared": self.prepared, "choices": self.choices, "data": self.data}
 
     def stop(self) -> None:
         self.httpd.shutdown()

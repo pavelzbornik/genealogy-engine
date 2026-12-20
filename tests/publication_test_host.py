@@ -25,6 +25,9 @@ class LocalHost:
         self.requests: List[Dict[str, Any]] = []
         self.received: Dict[str, bytes] = {}
         self.drop_put_responses = 0          # drop this many upload responses after storing the bytes
+        self.lose_puts = 0                   # drop this many uploads before storing anything
+        self.redirect_drafts_to = None       # answer draft status with a redirect to this URL
+        self.status_override = None          # report this status text instead of the real one
         host = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -83,7 +86,13 @@ class LocalHost:
                     draft = self._draft(parts)
                     if draft is None:
                         return self._json(404, {"error": "unknown_draft"})
-                    return self._json(200, {"status": draft["status"], "review_url": host.url(f"/review/{parts[2]}")})
+                    if host.redirect_drafts_to:
+                        self.send_response(302)
+                        self.send_header("Location", host.redirect_drafts_to)
+                        self.send_header("Content-Length", "0")
+                        return self.end_headers()
+                    return self._json(200, {"status": host.status_override or draft["status"],
+                                            "review_url": host.url(f"/review/{parts[2]}")})
                 self._json(404, {"error": "not_found"})
 
             def do_POST(self) -> None:  # noqa: N802
@@ -132,6 +141,10 @@ class LocalHost:
                     return self._json(410, {"error": "slot_used_or_unknown"})
                 slot["used"] = True
                 draft = host.drafts[slot["draft"]]
+                if host.lose_puts:
+                    host.lose_puts -= 1
+                    self.close_connection = True
+                    return                                    # nothing stored, response lost
                 if self.headers.get("Content-Type") != "application/zip" or \
                         self.headers.get("Content-SHA256") != hashlib.sha256(body).hexdigest() or \
                         draft.get("sha256") != hashlib.sha256(body).hexdigest():

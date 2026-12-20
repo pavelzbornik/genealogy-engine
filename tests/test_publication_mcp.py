@@ -201,3 +201,63 @@ def test_the_cli_starts_the_connector_on_stdio_and_needs_a_host(monkeypatch, cap
     assert main(["publish", "mcp", "--host", "https://host.invalid"]) == 0
     reply = json.loads(capsys.readouterr().out.splitlines()[0])
     assert len(reply["result"]["tools"]) == 3
+
+
+# review round 1 --------------------------------------------------------------------------------------------------
+
+def test_malformed_requests_get_protocol_errors_and_the_server_keeps_going(host, tmp_path):
+    connector, _ = _connector(host, tmp_path, Person())
+    out = io.StringIO()
+    lines = [{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": "x"},
+             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": ["x"]}},
+             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "describe_input", "arguments": 5}},
+             {"jsonrpc": "2.0", "id": 4, "method": "ping"}]
+    connector.serve(io.StringIO("".join(json.dumps(l) + "\n" for l in lines)), out)
+    replies = {r["id"]: r for r in map(json.loads, out.getvalue().splitlines())}
+    assert replies[1]["error"]["code"] == -32602 and replies[2]["error"]["code"] == -32602
+    assert replies[3]["error"]["code"] == -32602 and replies[4]["result"] == {}
+
+
+def test_a_ping_is_answered_while_the_person_is_still_choosing(host, tmp_path):
+    import os
+    import time
+    connector, _ = _connector(host, tmp_path, lambda url: None)       # the person never answers
+    connector.wait_seconds = 3
+    r, w = os.pipe()
+    out = io.StringIO()
+    reader = os.fdopen(r, "r")
+    thread = threading.Thread(target=connector.serve, args=(reader, out), daemon=True)
+    thread.start()
+    with os.fdopen(w, "w") as writer:
+        writer.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                 "params": {"name": "choose_input", "arguments": {}}}) + "\n")
+        writer.flush()
+        writer.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}) + "\n")
+        writer.flush()
+        deadline = time.time() + 2
+        while '"id": 2' not in out.getvalue() and time.time() < deadline:
+            time.sleep(0.05)
+        assert '"id": 2' in out.getvalue() and '"id": 1' not in out.getvalue()
+    thread.join(10)
+    replies = {r["id"]: r for r in map(json.loads, out.getvalue().splitlines())}
+    assert replies[1]["result"]["structuredContent"] == {"result": "no_input"}
+
+
+def test_an_input_that_fails_to_open_leaves_no_temporary_folder(host, tmp_path, monkeypatch):
+    import engine.core.publication_mcp as mcp
+    made = []
+
+    def workdir():
+        d = tmp_path / f"w{len(made)}"
+        d.mkdir()
+        made.append(d)
+        return d
+
+    def broken(path, work):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(mcp, "new_workdir", workdir)
+    monkeypatch.setattr(mcp, "open_source", broken)
+    connector, _ = _connector(host, tmp_path, Person(), workspace=tmp_path)
+    reply = _call(connector, "choose_input", {})
+    assert reply["result"]["structuredContent"] == {"result": "failed", "reason": "internal_error"}
+    assert made and not any(d.exists() for d in made)

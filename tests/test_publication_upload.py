@@ -120,3 +120,35 @@ def test_errors_and_results_name_no_url_token_or_path(host, tmp_path):
     assert "http" not in text and "upload" not in text.replace('"result"', "") and str(tmp_path) not in text
     token = next(iter(host.tokens))
     assert token not in text
+
+
+# review round 1 --------------------------------------------------------------------------------------------------
+
+def test_a_redirect_is_refused_and_the_token_goes_nowhere_else(host, tmp_path):
+    other = LocalHost()
+    try:
+        client = _client(host, tmp_path)
+        draft = host.create_draft()
+        host.redirect_drafts_to = other.url("/api/drafts/" + draft)
+        with pytest.raises(up.UploadError) as err:
+            client.status(draft)
+        assert err.value.code == "redirect_refused"
+        assert other.requests == []
+    finally:
+        other.stop()
+
+
+def test_a_host_status_outside_the_contract_is_reported_as_unknown(host, tmp_path):
+    client = _client(host, tmp_path)
+    draft = host.create_draft()
+    host.status_override = "Jane Hale /home/someone/tree.ged"
+    assert client.status(draft) == "unknown"
+
+
+def test_an_upload_lost_before_it_arrived_gets_one_fresh_slot(host, tmp_path):
+    client = _client(host, tmp_path)
+    draft = host.create_draft()
+    host.lose_puts = 1
+    assert up.send_selection(client, draft, DATA, SHA) == {"result": "sent", "status": "processing"}
+    assert len(host.slots) == 2 and all(s["used"] for s in host.slots.values())
+    assert host.received[draft] == DATA and len(host.drafts) == 1

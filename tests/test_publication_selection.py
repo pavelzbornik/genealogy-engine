@@ -89,8 +89,8 @@ def test_only_the_page_with_its_token_confirms_and_only_the_digest_shown(source,
         assert screen.decision is None
         assert _post(screen.endpoint("send"), {"sha256": sha}) == 200
         result = screen.wait(1)
-        assert result["decision"] == "send" and result["prepared"]["sha256"] == sha
-        assert Path(result["prepared"]["path"]).is_file()
+        assert result["decision"] == "send" and hashlib.sha256(result["data"]).hexdigest() == sha
+        assert not Path(result["prepared"]["path"]).exists()        # the confirmed bytes are held in memory
     finally:
         screen.stop()
 
@@ -114,3 +114,73 @@ def test_no_answer_in_time_sends_nothing(source, tmp_path):
         assert screen.wait(0.1)["decision"] == "timeout" and not Path(screen.prepared["path"]).exists()
     finally:
         screen.stop()
+
+
+# review round 1 --------------------------------------------------------------------------------------------------
+
+def _zip_with_manifest(tmp_path, change):
+    package = pf.build(tmp_path, "publication_zip")
+    with zipfile.ZipFile(package) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    manifest = json.loads(files["publication.json"])
+    change(manifest)
+    files["publication.json"] = json.dumps(manifest).encode()
+    out = tmp_path / "changed.zip"
+    with zipfile.ZipFile(out, "w") as z:
+        for n, data in files.items():
+            z.writestr(n, data)
+    return out
+
+
+def test_declared_rights_survive_path_normalisation(tmp_path):
+    def change(m):
+        m["media"][1].update(file="MEDIA\\\\Tom-1950.JPG", rights="withheld")
+    source = open_source(_zip_with_manifest(tmp_path, change), tmp_path / "work")
+    rights = {m["file"]: m["rights"] for m in source["media"]}
+    assert rights["media/tom-1950.jpg"] == "withheld"
+    built = build_zip(source, {"focus": "@F1@", "chapters": ["0"]}, tmp_path / "out")
+    with zipfile.ZipFile(built["path"]) as z:
+        assert "media/tom-1950.jpg" not in z.namelist()
+
+
+def test_a_picture_without_rights_is_shown_as_ask_me_again(tmp_path):
+    def change(m):
+        del m["media"][0]["rights"]
+    source = open_source(_zip_with_manifest(tmp_path, change), tmp_path / "work")
+    screen = SelectionScreen(source, "host.example", "d_1", tmp_path / "screen")
+    try:
+        page = urllib.request.urlopen(screen.url, timeout=30).read().decode()
+        block = page.split("right:media/brockmere.jpg")[1].split("</select>")[0]
+        assert "<option value='review_required' selected>" in block and "permitted' selected" not in block
+    finally:
+        screen.stop()
+
+
+def test_the_bytes_sent_are_the_bytes_confirmed_even_if_preparing_runs_again(source, tmp_path):
+    screen = SelectionScreen(source, "host.example", "d_1", tmp_path / "screen")
+    try:
+        _post(screen.endpoint("prepare"), {"focus": "@F1@", "chapter": ["0"]})
+        sha = screen.prepared["sha256"]
+        assert _post(screen.endpoint("send"), {"sha256": sha}) == 200
+        _post(screen.endpoint("prepare"), {"focus": "@F2@", "chapter": ["0"]})   # too late: the decision is made
+        result = screen.wait(1)
+        assert result["decision"] == "send" and hashlib.sha256(result["data"]).hexdigest() == sha
+        assert not list((tmp_path / "screen").rglob("*.zip"))           # nothing left on disk
+    finally:
+        screen.stop()
+
+
+def test_a_failure_on_the_page_prints_no_path_or_traceback(source, tmp_path, capfd, monkeypatch):
+    import engine.core.publication_selection as sel
+
+    def broken(*args, **kwargs):
+        raise RuntimeError(f"cannot read {tmp_path}/stories/wedding.md")
+    monkeypatch.setattr(sel, "build_zip", broken)
+    screen = SelectionScreen(source, "host.example", "d_1", tmp_path / "screen")
+    try:
+        status = _post(screen.endpoint("prepare"), {"focus": "@F1@"})
+        assert status == 500
+    finally:
+        screen.stop()
+    err = capfd.readouterr().err
+    assert str(tmp_path) not in err and "wedding" not in err and "Traceback" not in err

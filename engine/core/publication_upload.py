@@ -37,6 +37,7 @@ FORMAT = "genealogy-upload"
 VERSION = 1
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 LOST = (urllib.error.URLError, http.client.HTTPException, ConnectionError, socket.timeout, TimeoutError)
+STATUSES = ("awaiting_confirmation", "awaiting_upload", "processing", "ready", "expired", "cancelled")
 
 
 class UploadError(Exception):
@@ -45,6 +46,28 @@ class UploadError(Exception):
     def __init__(self, code: str, status: Optional[str] = None):
         super().__init__(code)
         self.code, self.status = code, status
+
+
+def known_status(value: Any) -> str:
+    """A draft status from the contract's vocabulary; anything else a host sends becomes "unknown"."""
+    return value if isinstance(value, str) and value in STATUSES else "unknown"
+
+
+class QuietServer(ThreadingHTTPServer):
+    """A local server that never prints a traceback: its stderr is the connector's, which an agent may read."""
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        return
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Connector requests never follow a redirect, so a URL check cannot be bypassed and no token changes origin."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        raise UploadError("redirect_refused")
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def check_url(url: str) -> str:
@@ -59,7 +82,7 @@ def check_url(url: str) -> str:
 
 def _open(request: urllib.request.Request, timeout: float = 30) -> Dict[str, Any]:
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _OPENER.open(request, timeout=timeout) as response:
             body = response.read()
     except urllib.error.HTTPError as exc:
         detail = {}
@@ -69,7 +92,7 @@ def _open(request: urllib.request.Request, timeout: float = 30) -> Dict[str, Any
             pass
         if exc.code == 401:
             raise UploadError("sign_in_required") from None
-        raise UploadError(f"http_{exc.code}", detail.get("status")) from None
+        raise UploadError(f"http_{int(exc.code)}", known_status(detail.get("status"))) from None
     return json.loads(body or b"{}")
 
 
@@ -137,7 +160,7 @@ class HostClient:
                 self.end_headers()
                 self.wfile.write(body)
 
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Callback)
+        server = QuietServer(("127.0.0.1", 0), Callback)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         redirect = f"http://127.0.0.1:{server.server_address[1]}/callback"
         try:
@@ -178,13 +201,13 @@ class HostClient:
         return _open(urllib.request.Request(url, data=data, method=method, headers=headers))
 
     def status(self, draft_id: str) -> str:
-        return str(self._call("draft_url", draft_id).get("status") or "unknown")
+        return known_status(self._call("draft_url", draft_id).get("status"))
 
     def confirm(self, draft_id: str, sha256: str, size: int, summary: Optional[Dict[str, int]] = None) -> str:
         body: Dict[str, Any] = {"sha256": sha256, "bytes": size}
         if summary:
             body["summary"] = {k: int(v) for k, v in summary.items() if k in ("chapters", "media")}
-        return str(self._call("confirm_url", draft_id, "POST", body).get("status"))
+        return known_status(self._call("confirm_url", draft_id, "POST", body).get("status"))
 
     def slot(self, draft_id: str) -> str:
         return check_url(str(self._call("slot_url", draft_id, "POST", {}).get("url") or ""))
