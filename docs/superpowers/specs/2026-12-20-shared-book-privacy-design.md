@@ -69,7 +69,7 @@ The website, GEDCOM export, an edit command for `privacy`, the guided publisher,
 
 1. `pytest -q tests/test_gedcom_privacy.py` passes. It includes a regression that fails on a9a305c: no "~" estimate or year for a person whose birth event was restricted, in any rendition.
 2. A shared export of the invented fixture passes clearance. Its rendered pages show no "Protected person", "private" slot label, withheld count, restriction note, restricted name, or ancestor of a restricted person. Permitted relatives who stay keep their dates.
-3. A shared export with a planted withheld name in a branch description is blocked, and no file is written.
+3. A shared export whose project title names a restricted person (a path the text filters do not cover) is blocked, and no HTML or PDF is written.
 4. The proof export of the same fixture still shows the labels, the note and `left_out_ancestors`.
 5. `uvx --from pytest pytest -q` passes.
 

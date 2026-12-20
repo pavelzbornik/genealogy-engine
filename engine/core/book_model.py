@@ -591,6 +591,9 @@ class BookModel:
     restricted_count: int = 0
     rendition: str = "proof"
     left_out_ancestors: int = 0
+    # For the shared rendition's clearance check: who must leave no trace, and names published people carry.
+    withheld_people: List[Dict[str, str]] = field(default_factory=list)
+    published_names: Set[str] = field(default_factory=set)
     registered_children: Dict[str, List[str]] = field(default_factory=dict)
 
 
@@ -2348,4 +2351,8 @@ def build_book_model(
         restricted_count=restricted_count,
         rendition=rendition,
         left_out_ancestors=left_out_ancestors,
+        withheld_people=[{"id": p["id"], "full_name": str(p["full_name"] or "")}
+                         for p in persons.values() if p["withheld"]],
+        published_names={str(p["full_name"]) for p in persons.values()
+                         if p["full_name"] and not (p["is_living"] or p["restricted"])},
     )

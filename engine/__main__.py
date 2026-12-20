@@ -2045,6 +2045,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "export" and args.exp_cmd == "book":
         from .core.export_book import export_book
         from pathlib import Path
+        from .core.publication_privacy import SharedEditionBlocked
         if args.scope != "family" and not args.target:
             parser.error(f"--target is required for --scope {args.scope}")
         if not args.no_sync:
@@ -2066,6 +2067,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 basemap=args.basemap,
                 editorial=json.loads(Path(args.editorial).read_text(encoding="utf-8")) if args.editorial else None,
             )
+        except SharedEditionBlocked as exc:
+            print(json.dumps({"rendition": "shared", "clearance": "blocked", "problems": exc.problems},
+                             ensure_ascii=False, indent=2))
+            return 2
         finally:
             con.close()
         print(json.dumps(res, ensure_ascii=False, indent=2))
