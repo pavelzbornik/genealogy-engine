@@ -337,7 +337,7 @@ def _choose_partner(tree: _Tree, a: str) -> Optional[str]:
 
 # Roles of the two people marrying, as book_coverage reads weddings. Witnesses and parents at someone else's
 # wedding are not that wedding's couple.
-_MARRYING_ROLES = "('bride', 'groom', 'principal', 'spouse')"
+_MARRYING_ROLES = "('bride', 'groom', 'principal')"
 
 
 def _union(con: sqlite3.Connection, a: str, b: str) -> Tuple[Optional[int], str]:
