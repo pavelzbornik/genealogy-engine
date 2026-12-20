@@ -581,7 +581,7 @@ def test_publish_defaults_the_folder_next_to_the_input(tmp_path, fake_renderer, 
     monkeypatch.setattr(publication, "_couple_chart", lambda: None)
     monkeypatch.setattr(publication, "_package_reader", lambda: _FakeReader(tmp_path, plain=True))
     ged = pf.build(tmp_path, "gedcom")
-    assert cli_main(["publish", str(ged), "--focus", "@F1@"]) == 0
+    assert cli_main(["publish", str(ged), "--focus", "@F1@", "--no-browser"]) == 0
     assert (tmp_path / "family-publication" / "proof" / "report.json").is_file()
 
 
@@ -599,7 +599,8 @@ def test_the_profile_reaches_the_import_reader(tmp_path, fake_renderer, monkeypa
 def test_the_summary_reports_a_drawn_poster(tmp_path, fake_renderer, monkeypatch, capsys):
     monkeypatch.setattr(publication, "_couple_chart", lambda: _FakeChart(_STATED))
     monkeypatch.setattr(publication, "_package_reader", lambda: _FakeReader(tmp_path, plain=True))
-    assert cli_main(["publish", str(pf.build(tmp_path, "gedcom")), str(tmp_path / "b"), "--focus", "@F1@"]) == 0
+    assert cli_main(["publish", str(pf.build(tmp_path, "gedcom")), str(tmp_path / "b"), "--focus", "@F1@",
+                     "--no-browser"]) == 0
     assert "Poster: 700 x 500 mm, bleed 3 mm" in capsys.readouterr().out
 
 

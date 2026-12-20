@@ -175,3 +175,49 @@ def test_permitting_a_picture_brings_it_into_the_next_build(tmp_path, renderer, 
     review = next(d for d in report["decisions"] if d["kind"] == "media_rights")
     answer(out, review["id"], "permit")
     assert seen[-1] == ["media/brockmere.jpg", "media/tom-1950.jpg"]
+
+
+# --- command line -------------------------------------------------------------------------------------------------
+
+from engine.__main__ import main as cli_main  # noqa: E402
+
+
+def test_publish_approve_without_a_terminal_refuses(tmp_path, renderer, monkeypatch, capsys):
+    out, report = _proof(tmp_path)
+    _answer_all(out, report)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    assert cli_main(["publish", "approve", str(out)]) == 2
+    assert not (out / "approval.json").exists()
+    assert "needs a person at a terminal" in capsys.readouterr().out
+
+
+def test_publish_approve_in_a_terminal_asks_and_approves(tmp_path, renderer, monkeypatch, capsys):
+    out, report = _proof(tmp_path)
+    _answer_all(out, report)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+    assert cli_main(["publish", "approve", str(out)]) == 0
+    assert json.loads((out / "approval.json").read_text(encoding="utf-8"))["edition_version"] == 1
+
+
+def test_publish_approve_with_open_decisions_exits_2(tmp_path, renderer, monkeypatch, capsys):
+    out, _ = _proof(tmp_path)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+    assert cli_main(["publish", "approve", str(out)]) == 2
+    assert "still open" in capsys.readouterr().out
+
+
+def test_publish_answer_and_package_from_the_command_line(tmp_path, renderer, monkeypatch, capsys):
+    out, report = _proof(tmp_path)
+    decision = next(d for d in report["decisions"] if d["kind"] == "restricted_confirm")
+    assert cli_main(["publish", "answer", str(out), "--decision", decision["id"], "--choice", "keep_hidden"]) == 0
+    assert cli_main(["publish", "answer", str(out), "--decision", decision["id"], "--choice", "show"]) == 1
+    assert cli_main(["publish", "package", str(out)]) == 2
+    report = json.loads((out / "proof" / "report.json").read_text(encoding="utf-8"))
+    _answer_all(out, report)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+    assert cli_main(["publish", "approve", str(out)]) == 0
+    assert cli_main(["publish", "package", str(out), "--dest", str(tmp_path / "eds")]) == 0
+    assert list((tmp_path / "eds").glob("*-v1/manifest.json"))
