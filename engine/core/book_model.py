@@ -1074,7 +1074,11 @@ def build_book_model(
             return meta["lineage"] in hidden_slugs
         if meta.get("branch") in hidden_branches:
             return True
-        return any(f"/{slug}/" in f"/{path}" or path.endswith(f"/{slug}.md") for slug in hidden_slugs)
+        if any(f"/{slug}/" in f"/{path}" or path.endswith(f"/{slug}.md") for slug in hidden_slugs):
+            return True
+        # A side story goes with its parent; validation allows only one level.
+        parent = paths.get(meta.get("parent_story", ""))
+        return bool(parent and parent != path and tied_to_hidden_line(parent, catalogue[parent]))
     origins = {}
     for line in lineages:
         origin = dict(line.get("origin") or {})

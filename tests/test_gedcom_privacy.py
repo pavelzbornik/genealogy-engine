@@ -609,6 +609,10 @@ def test_p1_stories_tied_to_a_hidden_lineage_by_path_stay_out(tmp_path):
             (f"data/stories/{hidden}/mill.md", "Mill", "The loom house had a red door."),
             (f"data/stories/{hidden}.md", "Line", "The weaving shed stood by the ford."),
             (f"data/stories/{kept}/weir.md", "Weir", "The weir keeper rang a bell at dusk."),
+            # A side story under a kept path goes with its parent's hidden line.
+            (f"data/stories/{hidden}/history.md", "History", "---\nid: loomhist\n---\n\nThe looms came first."),
+            (f"data/stories/{kept}/mill.md", "Child", "---\nid: loomchild\ntype: side_story\nparent_story: loomhist\n"
+                                                     "---\n\nThe dye vats stood behind the loom house."),
         ]
         con.executemany("INSERT INTO stories (path, title, body, source_file) VALUES (?, ?, ?, 't')", stories)
         con.commit()
@@ -617,7 +621,8 @@ def test_p1_stories_tied_to_a_hidden_lineage_by_path_stay_out(tmp_path):
 
     for scope, target in (("family", None), ("branch", "br_weir")):
         res, _, text = _book_text(ws, tmp_path, scope=scope, target=target, rendition="proof")
-        assert "red door" not in text and "weaving shed" not in text, scope
+        for clue in ("red door", "weaving shed", "looms came first", "dye vats"):
+            assert clue not in text, (scope, clue)
     # An unrelated story in a published lineage stays.
     _, _, text = _book_text(ws, tmp_path, scope="branch", target="br_weir", rendition="proof")
     assert "bell at dusk" in text
