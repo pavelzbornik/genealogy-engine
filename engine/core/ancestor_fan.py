@@ -10,9 +10,11 @@ plate's header and footer, trim and bleed, and a shared rendition.
 Numbers. When the person has a number in the workspace's ancestor numbering, every wedge carries the book's number
 (the person k, their parents 2k and 2k+1). Otherwise the chart numbers from the person (1).
 
-A person reached on several lines is drawn once, at the lowest number; the other wedges refer to it ("= Sosa 72"),
-and the positions above a reference stay open. A cycle in the recorded parentage ends at the second visit with
-such a reference and is listed in `cycles`.
+The ancestors are selected by the couple chart's walk (`couple_chart.walk_ancestors`), as for the bowtie and the
+pedigree. A person reached on several lines is drawn once, at the lowest number; the other wedges refer to it
+("= Sosa 72"), and the positions above a reference stay open. A cycle in the recorded parentage ends at the second
+visit with such a reference and is listed in `cycles`, including a loop between the father's and the mother's
+lines.
 
 Privacy. A private draft keeps every position: a withheld person's wedge is hatched with a "living" or "protected"
 label, and an unknown parent's position is an empty wedge with its number. A shared rendition follows the couple
@@ -22,13 +24,15 @@ a living person's ancestors stay. Restricted events read as unknown in both audi
 """
 from __future__ import annotations
 
+import datetime
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
 from .chart_plate import PLATE_FORMATS, Fit, Plate, PlateFormat, em
 from .chart_text import line_height_mm
-from .couple_chart import AUDIENCES, ChartDoesNotFit, _hidden_events, _Tree, _years, chart_strings
+from .couple_chart import (AUDIENCES, ChartDoesNotFit, _hidden_events, _Tree, _years, chart_strings,
+                           walk_ancestors)
 from .couple_layout import Page, Sheet, _fonts
 from .descendant_fan import _pack
 from .descendant_layout import PlateChart
@@ -175,62 +179,36 @@ def build_ancestor_fan(con: Any, person: str, generations: int = 5, locale: Opti
 
     root = person_slot(row, 1, 0)
     root.kind = "root" if root.kind == "person" else root.kind
+    # The couple chart's walk selects the ancestors, so repeats, privacy and cycles follow the same rules. Its
+    # unknown and unnamed parents are the fan's empty wedge (blank when shared), and the unnamed-parent count stays
+    # out of the fan's report because the fan draws every unknown position the same way.
+    cards, _, cycles = walk_ancestors(tree, [(1, person, "")], generations, shared, number,
+                                      lambda r, _kind, _side, gen, pos: person_slot(r, pos, gen), count,
+                                      dict(privacy), t, s, datetime.date.today().year, drawn={person: root})
+    full = {root.number: root}
+    full.update((c.number, c) for c in cards if isinstance(c, FanSlot))
     slots: Dict[int, FanSlot] = {}
-    first: Dict[str, int] = {person: 1}
-    full: Dict[str, FanSlot] = {person: root}
-    paths: Dict[str, List[str]] = {person: [person]}
-    cycles: List[List[str]] = []
-    queue: List[Tuple[int, Optional[str], List[str], bool]] = [(1, person, [person], True)]   # pos, id, chain, open
-    head = 0
-    while head < len(queue):
-        pos, pid, chain, traverse = queue[head]
-        head += 1
-        gen = pos.bit_length() - 1
-        if gen >= generations:
-            continue
-        known = tree.parents.get(pid, {}) if (pid and traverse) else {}
-        for offset, role in ((0, "father"), (1, "mother")):
-            ppos = 2 * pos + offset
-            parent = known.get(role)
-            if not traverse:
-                # Above a reference or a left-out branch: open in a private draft after a reference, else empty.
-                kind = "open" if pid == "__open__" else ("blank" if shared else "empty")
-                slots[ppos] = FanSlot(ppos, gen + 1, kind, None if kind != "empty" else number(ppos))
-                queue.append((ppos, "__open__" if kind == "open" else None, chain, False))
-                continue
-            if parent is None:
-                slots[ppos] = FanSlot(ppos, gen + 1, "blank" if shared else "empty",
-                                      None if shared else number(ppos))
-                queue.append((ppos, None, chain, False))
-                continue
-            prow = tree.row(parent) or {}
-            if parent in chain:
-                cycle = chain[chain.index(parent):] + [parent]   # each next person is a parent of the one before
-                if cycle not in cycles:
-                    cycles.append(cycle)
-            if shared and is_withheld(prow):
-                count(prow)
-                slots[ppos] = FanSlot(ppos, gen + 1, "blank")
-                # A restricted person's ancestors are left out; a living person's ancestors stay.
-                living_only = not is_restricted(prow) and parent not in first
-                if living_only:
-                    first[parent] = ppos
-                queue.append((ppos, parent if living_only else None, chain + [parent], living_only))
-                continue
-            if parent in first:
-                ref = full.get(parent)
-                slots[ppos] = FanSlot(ppos, gen + 1, "repeat", number(ppos), name=ref.name if ref else "",
-                                      years=ref.years if ref else "", repeat_of=number(first[parent]))
-                if ref is not None:
-                    ref.paths += 1
-                queue.append((ppos, "__open__", chain, False))
-                continue
-            first[parent] = ppos
-            slot = person_slot(prow, ppos, gen + 1)
-            slots[ppos] = slot
-            full[parent] = slot
-            queue.append((ppos, parent, chain + [parent], True))
-    ordered = [slots[p] for p in range(2, 2 ** (generations + 1)) if p in slots]
+    for c in cards:
+        if isinstance(c, FanSlot):
+            slots[c.pos] = c
+        elif c.kind == "repeat":
+            ref = full.get(c.repeat_of)
+            slots[c.pos] = FanSlot(c.pos, c.gen, "repeat", number(c.pos), name=ref.name if ref else "",
+                                   years=ref.years if ref else "", repeat_of=c.repeat_of)
+        elif c.kind == "blank" or shared:
+            slots[c.pos] = FanSlot(c.pos, c.gen, "blank")
+        else:   # an unknown or unnamed parent in a private draft
+            slots[c.pos] = FanSlot(c.pos, c.gen, "empty", number(c.pos))
+    # Every position is drawn: above a reference it stays open, above an empty or blank wedge it is empty too.
+    for pos in range(2, 2 ** (generations + 1)):
+        if pos not in slots:
+            below = slots.get(pos // 2, root)
+            if below.kind in ("repeat", "open"):
+                slots[pos] = FanSlot(pos, pos.bit_length() - 1, "open")
+            else:
+                slots[pos] = FanSlot(pos, pos.bit_length() - 1, "blank" if shared else "empty",
+                                     None if shared else number(pos))
+    ordered = [slots[p] for p in range(2, 2 ** (generations + 1))]
     recorded = tree.depth(person, shared)
     if any(is_withheld(r) for r in [row]):
         title = str(cfg.get("name") or "")

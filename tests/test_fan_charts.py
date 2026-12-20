@@ -266,6 +266,24 @@ def test_ancestor_fan_ends_a_cycle_with_a_reference(small):
         con.execute("DELETE FROM relationships WHERE id = 'rel_test_cycle'")
 
 
+def test_ancestor_fan_reports_a_cycle_between_two_branches(small):
+    """Hugo recorded as Jon's father and Jon as Hugo's father: Cara's two lines meet in a loop that neither line
+    walks on its own, since each meets the other's person as a reference first."""
+    con = small
+    hugo, jon = _sid(con, "Hugo"), _sid(con, "Jon")
+    con.executemany("INSERT INTO relationships (id, kind, from_person_id, to_person_id, role, status, source_file) "
+                    "VALUES (?, 'parent_child', ?, ?, 'father', 'accepted', 'test')",
+                    [("rel_test_c1", hugo, jon), ("rel_test_c2", jon, hugo)])
+    try:
+        for audience in ("private", "shared"):
+            fan = build_ancestor_fan(con, _sid(con, "Cara"), generations=5, audience=audience)
+            assert fan.cycles and all(c[0] == c[-1] and {hugo, jon} <= set(c) for c in fan.cycles), audience
+            assert (fan.slot(12).kind, fan.slot(16).kind) == ("repeat", "repeat"), audience
+            layout_fan(fan, "page")
+    finally:
+        con.execute("DELETE FROM relationships WHERE id IN ('rel_test_c1', 'rel_test_c2')")
+
+
 # Ancestor fan -----------------------------------------------------------------------------------------------
 
 
