@@ -50,6 +50,13 @@ Covers the local proof page (127.0.0.1, token, current decision, Free PDF, Appro
 | 12 | Local proof page: stdlib HTTP server on 127.0.0.1 with a run token, page images, the current decision, Free PDF and Approve edition, 403 without the token and 409 with open decisions. | `engine/core/publication_server.py`, `engine/__main__.py`, tests | 9, 10 |
 | 13 | Docs and a generated reader and print example for the other threads. | `docs/publishing.md`, `tests/fixtures/` | 11 |
 
+Waiting on the import layer's PR B (`feat/gedcom-source-mapping`, stacked on #176):
+
+- Pass the owner's permitted pictures as `approved_media` and `extra_media` (with `person` xrefs) to `import_gedcom_to_workspace`, which then copies them into `documents/` with `approved_for_book: true`.
+- Render `approved_for_book` documents in the proof. The book does not render documents today, and the import thread leaves that to this work. Until then the report keeps saying pictures are accepted but not printed.
+- Report `awaiting_review` citations, and let the owner mark a volume public, so the source register fills.
+- Use `inventory.restricted_individuals` to tell withheld people from unknown ones.
+
 Agreed inputs for slice 2:
 
 - Book sharing uses #176's shared book privacy API, version 1: `export_book(..., rendition="shared")` returns `privacy.clearance` (`passed` or `not_checked`) and raises `SharedEditionBlocked(.problems)` when clearance fails. The book is `shared_clear` only on `clearance: "passed"`. Blocked problems become a blocking decision. `needs_owner_review` (stories, images) becomes owner confirmations that approval requires. Packages take only the cleared shared files, never the proof.
