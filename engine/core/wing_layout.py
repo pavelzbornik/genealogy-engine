@@ -425,6 +425,12 @@ def footer_surnames(chart: AncestorChart, partner_surname: str = "") -> str:
     return " / ".join(names)
 
 
+def _drawable(chart: AncestorChart) -> int:
+    """The ancestor generations the chart can draw: those asked for, but no deeper than the recorded ancestors,
+    so a small family's captions and report give the depth drawn and leave no empty columns."""
+    return max(1, min(chart.generations, max((c.gen for c in chart.ancestors), default=0)))
+
+
 def layout_bowtie(chart: AncestorChart, layout: str = "poster", variant: str = "rect", theme: Optional[str] = None,
                   auto: bool = True) -> Sheet:
     """Lay the bowtie out at final size. With `auto` it keeps fewer generations when the chart's do not fit;
@@ -435,7 +441,7 @@ def layout_bowtie(chart: AncestorChart, layout: str = "poster", variant: str = "
         raise ValueError(f"Unknown bowtie variant {variant!r}")
     fmt, fonts = PLATE_FORMATS[layout], _fonts(theme)
     s = wing_strings(chart.locale)
-    want = chart.generations
+    want = _drawable(chart)
     for d in range(want, 0, -1) if auto else [want]:
         shown = chart.limited(d)
         title = s["title_bowtie"].format(given=shown.given) if shown.given else shown.title
@@ -672,7 +678,7 @@ def layout_family_bowtie(con, person: str, partner: Optional[str] = None, layout
     surnames = footer_surnames(chart, partner_card.surname if partner_card is not None and partner_card.person_id
                                else "")
     want_d = min(descendants, dchart.generations) if dchart.generations else 0
-    want_a = chart.generations
+    want_a = _drawable(chart)
     for a in range(want_a, 0, -1) if generations is None else [want_a]:
         shown = chart.limited(a)
         for d in range(want_d, -1, -1):

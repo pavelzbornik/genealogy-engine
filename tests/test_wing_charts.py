@@ -473,3 +473,35 @@ def test_pedigree_refuses_rather_than_dropping_parents_that_cannot_fit(small, tm
                          layout="page")
     finally:
         con.execute("UPDATE persons SET full_name = ? WHERE id = ?", (old, eli))
+
+
+# Depth labels --------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory):
+    root, con, ids = fx.build_tiny_workspace(tmp_path_factory.mktemp("tiny"))
+    yield root, con, ids
+    con.close()
+
+
+@pytest.mark.parametrize("generations", [None, 4])
+@pytest.mark.parametrize("kind,variant", [("bowtie", "rect"), ("bowtie", "curved"), ("family-bowtie", None),
+                                          ("pedigree", None)])
+def test_winged_charts_state_the_generations_drawn(tiny, kind, variant, generations):
+    """A one-generation family: the report and the caption give one generation of ancestors (two with the
+    person), whatever depth was asked for or is the default, and no column is left for missing ancestors."""
+    from engine.core.descendant_layout import generations_label
+
+    root, con, ids = tiny
+    for layout in ("poster", "page"):
+        for audience in ("private", "shared"):
+            out = root / f"{kind}-{variant}-{generations}-{layout}-{audience}.html"
+            report = render_chart(con, root, str(out), kind=kind, person=ids["Jean"], layout=layout,
+                                  generations=generations, audience=audience,
+                                  **({"variant": variant} if variant else {}))
+            assert report["unsupported"] is None
+            assert report["generations"] == 1, (layout, audience)
+            html = out.read_text(encoding="utf-8")
+            for n in (3, 4, 5):
+                assert generations_label(n, "fr") not in html, (layout, audience, n)
