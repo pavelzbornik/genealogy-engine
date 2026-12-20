@@ -197,7 +197,7 @@ Version 1 uses option A of the three that were considered:
 | B. Book only | listed | hidden |
 | C. Public | listed | shown |
 
-Sync applies the family-volume rule to `portal: "gedcom"` as well: their records get `records.private = 1` unless the volume sets `extra.public: true`. The author reviews another researcher's references and marks a volume public with `registry upsert volumes <id> '{"extra":{"public":true}}'`. Until then a book from a fresh import has an empty source register, and the import report says how many cited records wait for review. Existing portals are unchanged.
+Sync applies the family-volume rule to `portal: "gedcom"` as well: their records get `records.private = 1` unless the volume sets `extra.public: true`. Because a citation's page or text is the record's title, sync also moves an unreviewed record's title and date into `private_record_texts` and blanks the volume's title, archive and notes in the shared tables, so the website shows none of them. `report record` merges them back for the author. The author reviews another researcher's references and marks a volume public with `registry upsert volumes <id> '{"extra":{"public":true}}'`. Until then a book from a fresh import has an empty source register, and the import report says how many cited records wait for review. Existing portals are unchanged.
 
 ### Shared notes are resolved
 

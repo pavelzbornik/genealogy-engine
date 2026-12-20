@@ -18,7 +18,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.19"
+SCHEMA_VERSION = "1.3.20"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -166,11 +166,17 @@ CREATE INDEX IF NOT EXISTS idx_rec_vol ON records(volume_id);
 CREATE INDEX IF NOT EXISTS idx_rec_state ON records(extraction_state);
 
 -- Text of records in private family volumes (portal "family"): reports and engine search read it, the web never does.
+-- For a cited reference from an imported tree that nobody has reviewed (portal "gedcom"), the title and date go here
+-- too; NULL means they stayed in `records`.
 CREATE TABLE IF NOT EXISTS private_record_texts (
     record_id TEXT PRIMARY KEY,
     summary TEXT NOT NULL DEFAULT '',
     orig_text TEXT NOT NULL DEFAULT '',
     translation_text TEXT NOT NULL DEFAULT '',
+    title TEXT,
+    date_iso TEXT,
+    year INTEGER,
+    date_text TEXT,
     source_file TEXT NOT NULL
 );
 
@@ -523,33 +529,53 @@ def _split_private_records(con: sqlite3.Connection) -> None:
 
     Also sets `records.private`, which the web reads to leave out the media of those records.
     """
+    volume_rows = con.execute("SELECT id, portal, extra_json FROM volumes").fetchall()
     published_volumes = {
-        vid for vid, portal, extra_json in con.execute("SELECT id, portal, extra_json FROM volumes")
+        vid for vid, portal, extra_json in volume_rows
         # Family testimony and references cited by an imported tree stay private until the author marks them public.
         if portal not in ("family", "gedcom") or (json.loads(extra_json or "{}").get("extra") or {}).get("public")
     }
-    for rec_id, volume_id, summary, orig, trans, src in con.execute(
-        "SELECT r.id, r.volume_id, p.summary, p.orig_text, p.translation_text, p.source_file "
-        "FROM private_record_texts p JOIN records r ON r.id = p.record_id"
+    # An unreviewed imported tree's references show nothing on the web: not their titles, dates or source details.
+    unreviewed = {vid for vid, portal, _ in volume_rows if portal == "gedcom" and vid not in published_volumes}
+    for vid in unreviewed:
+        kind = (json.loads(con.execute("SELECT extra_json FROM volumes WHERE id=?", (vid,)).fetchone()[0] or "{}")
+                .get("kind") or "")
+        con.execute("UPDATE volumes SET title=?, archive='', description='', url='', extra_json=? WHERE id=?",
+                    (vid, json.dumps({"kind": kind, "extra": {"public": False}}), vid))
+    for rec_id, volume_id, summary, orig, trans, title, date_iso, year, date_text, src in con.execute(
+        "SELECT r.id, r.volume_id, p.summary, p.orig_text, p.translation_text, p.title, p.date_iso, p.year, "
+        "p.date_text, p.source_file FROM private_record_texts p JOIN records r ON r.id = p.record_id"
     ).fetchall():
         # Fail closed: text goes back only to a volume that exists and is public or not a family volume.
         if volume_id in published_volumes:
             con.execute("UPDATE records SET summary=?, orig_text=?, translation_text=? WHERE id=?",
                         (summary, orig, trans, rec_id))
+            if title is not None:
+                con.execute("UPDATE records SET title=?, date_iso=?, year=?, date_text=? WHERE id=?",
+                            (title, date_iso, year, date_text or "", rec_id))
             con.execute("DELETE FROM private_record_texts WHERE record_id=?", (rec_id,))
             con.execute("UPDATE search_fts SET entity_type='record' WHERE entity_type='private_record' AND entity_id=?",
                         (rec_id,))
     # A record whose volume is missing counts as private too, so a deleted family volume never publishes its text,
     # even after a full rebuild. `record apply` refuses unknown volumes, so ordinary records always have one.
-    for rec_id, volume_id, summary, orig, trans, src in con.execute(
-        "SELECT id, volume_id, summary, orig_text, translation_text, source_file FROM records "
-        "WHERE summary != '' OR orig_text != '' OR translation_text != ''"
+    stashed = {r[0] for r in con.execute("SELECT record_id FROM private_record_texts")}
+    for rec_id, volume_id, summary, orig, trans, title, date_iso, year, date_text, src in con.execute(
+        "SELECT id, volume_id, summary, orig_text, translation_text, title, date_iso, year, date_text, source_file "
+        "FROM records WHERE summary != '' OR orig_text != '' OR translation_text != '' OR volume_id IN "
+        "(SELECT id FROM volumes WHERE portal = 'gedcom')"
     ).fetchall():
-        if volume_id in published_volumes:
+        if volume_id in published_volumes or rec_id in stashed:
             continue
-        con.execute("INSERT OR REPLACE INTO private_record_texts(record_id, summary, orig_text, translation_text, "
-                    "source_file) VALUES (?,?,?,?,?)", (rec_id, summary, orig, trans, src))
-        con.execute("UPDATE records SET summary='', orig_text='', translation_text='' WHERE id=?", (rec_id,))
+        if volume_id in unreviewed:
+            con.execute("INSERT OR REPLACE INTO private_record_texts(record_id, summary, orig_text, translation_text, "
+                        "title, date_iso, year, date_text, source_file) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (rec_id, summary, orig, trans, title, date_iso, year, date_text, src))
+            con.execute("UPDATE records SET summary='', orig_text='', translation_text='', title='', date_iso=NULL, "
+                        "year=NULL, date_text='' WHERE id=?", (rec_id,))
+        else:
+            con.execute("INSERT OR REPLACE INTO private_record_texts(record_id, summary, orig_text, translation_text, "
+                        "source_file) VALUES (?,?,?,?,?)", (rec_id, summary, orig, trans, src))
+            con.execute("UPDATE records SET summary='', orig_text='', translation_text='' WHERE id=?", (rec_id,))
         con.execute("UPDATE search_fts SET entity_type='private_record' WHERE entity_type='record' AND entity_id=?",
                     (rec_id,))
     # The flag covers records without text too, so the web and the static build can leave out their media.

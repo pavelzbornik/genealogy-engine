@@ -432,3 +432,9 @@ def test_char_is_found_after_a_long_header_note(tmp_path):
     note = "1 NOTE " + "x" * 9000 + "\n"
     text = TREE.format(extra="").replace("1 CHAR UTF-8\n", note + "1 CHAR ANSEL\n")
     assert _codes(_account(_tree(tmp_path, text=text), tmp_path)) == ["charset_unsupported"]
+
+
+def test_source_title_extras_are_reported(tmp_path):
+    text = TREE.format(extra="").replace("0 TRLR\n", "0 @S1@ SOUR\n1 TITL Register\n2 _COLOR blue\n0 TRLR\n")
+    rep = _account(_tree(tmp_path, text=text), tmp_path, profile="local")
+    assert "SOUR.TITL._COLOR" in _paths(rep)

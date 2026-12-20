@@ -348,7 +348,20 @@ class _Planner:
             return out
 
         self.restricted_people = {x for (t, x), r in self.last.items() if t == "INDI" and _restricts(resn_of(r))}
-        self.hidden = set(self.restricted_people)
+        self.restricted_families = {x for (t, x), r in self.last.items() if t == "FAM" and _restricts(resn_of(r))}
+        self.hidden = self.restricted_people | self.restricted_families
+        # Volume ids are unique even when two sources differ only in case or match the notes volume.
+        self.notes_volume = f"ged_{self.slug}_notes"
+        taken = {self.notes_volume}
+        self.volume_ids: Dict[str, str] = {}
+        for r in self.records:
+            if r.tag == "SOUR" and r.level == 0 and r.xref and r.xref not in self.volume_ids:
+                base = f"ged_{self.slug}_{_slug(_bare(r.xref))}"
+                vid, n = base, 2
+                while vid in taken:
+                    vid, n = f"{base}-{n}", n + 1
+                taken.add(vid)
+                self.volume_ids[r.xref] = vid
         # Event status, mirroring the importer: the restriction check comes before the empty-event check.
         self.event_status: Dict[int, Tuple[str, int]] = {}
         self.partners: Dict[int, Tuple[Optional[Node], Optional[Node]]] = {}
@@ -384,11 +397,20 @@ class _Planner:
             for c in node.children:
                 self.keep(c, True)
 
+    def keep_text(self, node: Node) -> None:
+        """Keep a text line and its CONT/CONC lines: exactly what _text() reads."""
+        self.keep(node)
+        for c in node.children:
+            if c.tag in ("CONT", "CONC"):
+                self.keep(c)
+
     def people_of(self, record: Node) -> List[str]:
         """The importer's people a record's material belongs to (bare ids), restricted ones left out."""
         if record.tag == "INDI":
             return [] if record.xref in self.restricted_people else [_bare(record.xref)]
         if record.tag == "FAM":
+            if record.xref in self.restricted_families:
+                return []
             husb, wife = self.partners.get(id(record), (None, None))
             return [_bare(p.pointer) for p in (husb, wife) if p is not None and p.pointer not in self.restricted_people]
         return []
@@ -399,6 +421,8 @@ class _Planner:
         if record.tag == "INDI" and record.xref in self.restricted_people:
             return True
         if record.tag == "FAM":
+            if record.xref in self.restricted_families:
+                return True   # a family's own RESN covers all of its material
             husb, wife = self.partners.get(id(record), (None, None))
             if any(p is not None and p.pointer in self.restricted_people for p in (husb, wife)):
                 return True
@@ -514,7 +538,7 @@ class _Planner:
     # -- sources and citations ------------------------------------------------------------------------------
 
     def volume_id(self, xref: str) -> str:
-        return f"ged_{self.slug}_{_slug(_bare(xref))}"
+        return self.volume_ids[xref]
 
     def sources(self) -> None:
         for r in self.records:
@@ -525,7 +549,7 @@ class _Planner:
             title = archive = ""
             for c in r.children:
                 if c.tag in ("TITL", "AUTH", "PUBL"):
-                    self.keep(c, subtree=True)
+                    self.keep_text(c)
                     value = _text(c)
                     if c.tag == "TITL":
                         title = value
@@ -534,7 +558,10 @@ class _Planner:
                 elif c.tag == "NOTE":
                     target = self.note_target(c) if c.pointer else None
                     if c.pointer is None or target is not None:
-                        self.keep(c, subtree=c.pointer is None)
+                        if c.pointer is None:
+                            self.keep_text(c)
+                        else:
+                            self.keep(c)
                         extra["note"] = _text(target) if target is not None else _text(c)
                 elif c.tag == "REPO":
                     repo = self.by_xref.get(c.pointer or "")
@@ -597,7 +624,7 @@ class _Planner:
                 if ptr is None:
                     page = _text(node).strip()
                     key = ("", page)
-                    vol = f"ged_{self.slug}_notes"
+                    vol = self.notes_volume
                     title = page
                 else:
                     page = _text(page_node).strip()
