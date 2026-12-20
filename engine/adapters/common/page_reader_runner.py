@@ -43,7 +43,21 @@ def parse_robots(body):
     return groups
 
 
+_UNRESERVED = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+
+def normalize(text):
+    """RFC 9309 comparison form: percent-encoded unreserved characters decoded, other escapes upper-cased, and
+    non-ASCII characters percent-encoded as UTF-8. Encoded reserved characters (such as %2F) stay encoded."""
+    def unescape(m):
+        ch = chr(int(m.group(1), 16))
+        return ch if ch in _UNRESERVED else "%" + m.group(1).upper()
+    text = re.sub(r"%([0-9A-Fa-f]{2})", unescape, text)
+    return "".join(c if ord(c) < 128 else "".join(f"%{b:02X}" for b in c.encode("utf-8")) for c in text)
+
+
 def _matches(pattern, path):
+    pattern = normalize(pattern)
     anchored = pattern.endswith("$")
     body = pattern[:-1] if anchored else pattern
     regex = ".*".join(re.escape(part) for part in body.split("*"))
@@ -53,7 +67,7 @@ def _matches(pattern, path):
 def robots_allows(groups, agent, url):
     """True when the rules for `agent` (its own groups, else the * groups) allow the URL's path and query."""
     p = urlsplit(url)
-    path = (p.path or "/") + (f"?{p.query}" if p.query else "")
+    path = normalize((p.path or "/") + (f"?{p.query}" if p.query else ""))
     agent = agent.lower()
     chosen = [g for g in groups if agent in g["agents"]] or [g for g in groups if "*" in g["agents"]]
     best = None
@@ -166,10 +180,12 @@ def main():
             page.wait_for_timeout(2000)
         page.wait_for_timeout(1000)
         final = page.url
-        same_host = urlsplit(final).hostname == urlsplit(url).hostname
+        host = urlsplit(url).hostname
+        # only this host's robots.txt is known: page_reader discards a page that left the host
+        visited = [h for h in hops + [final] if urlsplit(h).hostname == host]
         out = {"robots": "allowed", "final_url": final, "status": last.get("status", resp.status if resp is not None else None),
                "title": page.title(), "text": page.inner_text("body"), "html": page.content(), "hops": hops,
-               "final_robots_ok": (not same_host) or all(robots_allows(groups, a, final) for a in agents)}
+               "hops_robots_ok": all(robots_allows(groups, a, h) for h in visited for a in agents)}
         if config.get("screenshot"):
             page.screenshot(path=config["screenshot"], full_page=True)
             out["screenshot"] = config["screenshot"]

@@ -6,8 +6,8 @@ Camoufox into its own virtualenv (about 700 MB) at ~/.local/share/genealogy-engi
 Every read takes a brake turn right before each navigation (robots.txt, then the page) and obeys robots.txt (RFC 9309
 matching, for *, the brake's tool name and Claude-User), loaded in the same browser. A refusal (a "blocked" page, a
 view-limit redirect, HTTP 403/429/503 without a bot check) records a brake stop and exits 3. A bot check still showing
-after the wait exits 1 without a stop. The browser follows redirects by itself, so a page that ends on another site or
-on a disallowed path is discarded (exit 2). Sources with a browser policy (access tickets), an agent sign-in, or
+after the wait exits 1 without a stop. The browser follows redirects by itself, so a page that left the requested host or
+passed a disallowed path is discarded (exit 2). Sources with a browser policy (access tickets), an agent sign-in, or
 automated_browser=False are refused.
 
 The workspace owner may set GENEALOGY_PAGE_PROXY in .env (an op:// reference or a plain value) to route the reader
@@ -25,7 +25,7 @@ import sys
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional
 from urllib.parse import urlsplit
 
 from . import brake, credentials, sources
@@ -157,10 +157,6 @@ def _stopped(call: Callable[[], Any]) -> bool:
     return False
 
 
-def _within(host: str, suffixes: Tuple[str, ...]) -> bool:
-    host = (host or "").lower()
-    return any(host == s or host.endswith("." + s) for s in suffixes)
-
 
 def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] = None, want_html: bool = False,
          runner: Optional[Callable[[Dict[str, Any], Turn], Dict[str, Any]]] = None) -> ReadResult:
@@ -198,9 +194,23 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
             return False
         return True
 
-    config = {"url": url, "wait": float(wait), "screenshot": screenshot, "proxy": proxy,
+    partial = screenshot + ".partial.png" if screenshot else None   # moved into place only for a page that is kept
+    config = {"url": url, "wait": float(wait), "screenshot": partial, "proxy": proxy,
               "robots_agents": list(ROBOTS_AGENTS)}
-    page = (runner or subprocess_runner)(config, turn)
+    try:
+        res = _judge(url, host, src, key, group_name, (runner or subprocess_runner)(config, turn), stopped, want_html,
+                     bool(proxy), route)
+        if partial and os.path.exists(partial) and res.code in (0, 1):
+            os.replace(partial, screenshot)
+            res.output["screenshot"] = screenshot
+        return res
+    finally:
+        if partial and os.path.exists(partial):
+            os.remove(partial)
+
+
+def _judge(url: str, host: str, src: Optional[sources.Source], key: str, group_name: Optional[str],
+           page: Dict[str, Any], stopped: list, want_html: bool, via_proxy: bool, route: str) -> ReadResult:
     if stopped or page.get("stopped"):
         return ReadResult(3, f"{group_name or host} is stopped in the brake; do other work and tell the user")
     if page.get("error"):
@@ -216,11 +226,9 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
     status, final_url = page.get("status"), page.get("final_url") or url
     challenge = bool(CHALLENGE.search(title) or CHALLENGE.search(html[:200000]))
     output: Dict[str, Any] = {"url": url, "final_url": final_url, "status": status, "title": title,
-                              "challenge": challenge, "text": text, "via_proxy": bool(proxy), "brake_route": route}
+                              "challenge": challenge, "text": text, "via_proxy": via_proxy, "brake_route": route}
     if want_html:
         output["html"] = html
-    if screenshot and page.get("screenshot"):
-        output["screenshot"] = page["screenshot"]
 
     reason = None
     if VIEW_LIMIT in final_url:
@@ -234,18 +242,16 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
         elif status in (403, 429, 503):
             reason = f"HTTP {status}"
     if reason and group_name:
-        if _stopped(lambda: brake.stop_site(key, f"page reader: {reason}")):
+        if _stopped(lambda: brake.stop_site(key, f"page reader: {reason}")):   # the refusal page itself is not returned
             return ReadResult(3, f"{host} refused the page ({reason}); the brake stopped it. Do not retry; tell the user",
-                              output)
-    # The browser follows redirects on its own (Camoufox does not let them be stopped first), so a page that ended up
-    # on another site, or on a path robots.txt disallows, is discarded instead of returned.
-    suffixes = src.hosts if src is not None else (host, host[4:] if host.startswith("www.") else "www." + host)
-    away = next((h for h in [*(page.get("hops") or []), final_url] if not _within(urlsplit(h).hostname or "", suffixes)),
-                None)
+                              {k: output[k] for k in ("url", "final_url", "status", "via_proxy", "brake_route")})
+    # The browser follows redirects on its own (Camoufox does not let them be stopped first). Only this host's
+    # robots.txt is known, so a page that left the host, or passed a path robots.txt disallows, is discarded.
+    away = next((h for h in [*(page.get("hops") or []), final_url] if (urlsplit(h).hostname or "").lower() != host), None)
     if away:
-        return ReadResult(2, f"the page redirected to another site ({urlsplit(away).hostname}); nothing was read. "
-                             "Check that site's rules before reading it")
-    if page.get("final_robots_ok") is False:
+        return ReadResult(2, f"the page redirected to another host ({urlsplit(away).hostname}); nothing was read. "
+                             "Read that address directly if its site allows it")
+    if page.get("hops_robots_ok") is False:
         return ReadResult(2, f"the page redirected to a path robots.txt of {host} disallows; nothing was read")
     if challenge:
         return ReadResult(1, "a bot check is still showing after the wait; no stop recorded. Leave the page to the user",

@@ -281,13 +281,44 @@ def test_redirect_to_another_site_is_discarded(ws):
     assert res.code == 2 and "elsewhere.example" in res.message and not res.output
 
 
-def test_redirect_within_the_site_is_kept(ws):
+def test_redirect_to_another_host_of_the_source_is_discarded(ws):
     page = dict(PAGE, hops=[URL, "https://en.geneanet.org/x"], final_url="https://en.geneanet.org/x")
+    res = _read(ws, runner=FakeRunner(page))
+    assert res.code == 2 and "en.geneanet.org" in res.message and not res.output
+
+
+def test_redirect_within_the_host_is_kept(ws):
+    page = dict(PAGE, hops=["http://gw.geneanet.org/garric", URL])
     assert _read(ws, runner=FakeRunner(page)).code == 0
 
 
+def test_a_refusal_after_a_redirect_returns_no_page_content(ws):
+    page = dict(PAGE, title="Attack detected", text="Attack detected secret",
+                hops=[URL, "https://elsewhere.example/x"], final_url="https://elsewhere.example/x")
+    res = _read(ws, runner=FakeRunner(page), want_html=True)
+    assert res.code == 3
+    assert "text" not in res.output and "html" not in res.output and "title" not in res.output
+
+
+class ShotRunner(FakeRunner):
+    def __call__(self, config, turn):
+        out = super().__call__(config, turn)
+        if config.get("screenshot"):
+            Path(config["screenshot"]).write_bytes(b"png")
+        return out
+
+
+def test_screenshot_kept_only_for_a_page_that_is_returned(ws, tmp_path):
+    good, bad = tmp_path / "good.png", tmp_path / "bad.png"
+    res = _read(ws, runner=ShotRunner(), screenshot=str(good))
+    assert res.code == 0 and good.read_bytes() == b"png" and res.output["screenshot"] == str(good)
+    page = dict(PAGE, hops=[URL, "https://elsewhere.example/x"], final_url="https://elsewhere.example/x")
+    assert _read(ws, runner=ShotRunner(page), screenshot=str(bad)).code == 2
+    assert not bad.exists() and list(tmp_path.glob("*.partial.png")) == []
+
+
 def test_redirect_to_a_robots_disallowed_path_is_discarded(ws):
-    res = _read(ws, runner=FakeRunner(dict(PAGE, final_robots_ok=False)))
+    res = _read(ws, runner=FakeRunner(dict(PAGE, hops_robots_ok=False)))
     assert res.code == 2 and "robots.txt" in res.message and not res.output
 
 
@@ -344,6 +375,18 @@ Disallow: /tie
     assert not r.robots_allows(groups, "claude-user", "https://x.org/page")  # its own group, case-insensitive
     assert not r.robots_allows(groups, "rodokmen", "https://x.org/page")
     assert r.robots_allows(groups, "other", "https://x.org/tie")            # Allow wins a tie
+
+
+def test_robots_compares_normalized_paths():
+    from engine.adapters.common import page_reader_runner as r
+
+    groups = r.parse_robots("User-agent: *\nDisallow: /archive\nDisallow: /caf%C3%A9\nDisallow: /a%2Fb\nDisallow: /%7Euser\n")
+    assert not r.robots_allows(groups, "*", "https://x.org/%61rchive/1")    # %61 is "a"
+    assert not r.robots_allows(groups, "*", "https://x.org/café")           # non-ASCII matches its UTF-8 escape
+    assert not r.robots_allows(groups, "*", "https://x.org/caf%c3%a9")      # escapes compare case-insensitively
+    assert not r.robots_allows(groups, "*", "https://x.org/~user")
+    assert r.robots_allows(groups, "*", "https://x.org/a/b")                # an encoded / stays distinct
+    assert not r.robots_allows(groups, "*", "https://x.org/a%2fb")
 
 
 def test_runner_missing_says_run_setup(ws, monkeypatch, tmp_path):
