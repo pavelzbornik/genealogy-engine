@@ -11,6 +11,7 @@ import os
 from typing import Callable, Dict, List, Optional
 
 from .book_themes import get_theme
+from .chart_plate import quiet_color
 from .couple_layout import Line, Page, Shape, Sheet
 
 _DASH = {"prob": "1.6 1.0", "fam": "0.35 0.7", "repeat": "1.2 0.8", "unknown": "0.9 0.9"}
@@ -32,6 +33,7 @@ def _colors(theme) -> Dict[str, str]:
         "ink-faint": v.get("--ink-faint", "#9E958A"), "line": v.get("--line", "#D8D0C4"),
         "line-strong": v.get("--ink-faint", "#9E958A"), "accent": v.get("--accent", "#9E3B2B"),
         "gold": v.get("--gold", "#B08D57"),
+        "quiet": quiet_color(theme),
     }
 
 
@@ -52,6 +54,9 @@ def _shape_svg(sh: Shape, c: Dict[str, str], sw: float) -> str:
         stroke, width, dash = c["accent"], sw, _DASH["repeat"]
     elif kind in ("unknown", "blank") or ev == "unknown":
         stroke, dash = c["ink-faint"], _DASH["unknown"]
+    if kind == "band":
+        return (f'<rect x="{_f(b.x)}" y="{_f(b.y)}" width="{_f(b.w)}" height="{_f(b.h)}" '
+                f'fill="{c.get(sh.fill, c["paper-deep"])}"/>')
     out = [f'<rect x="{_f(b.x)}" y="{_f(b.y)}" width="{_f(b.w)}" height="{_f(b.h)}" rx="{_f(min(0.8, b.h / 6))}" '
            f'fill="{fill}" stroke="{stroke}" stroke-width="{_f(width)}"'
            + (f' stroke-dasharray="{dash}"' if dash else "") + "/>"]
@@ -71,6 +76,8 @@ def _line_svg(ln: Line, c: Dict[str, str]) -> str:
     pts = " ".join(f"{_f(x)},{_f(y)}" for x, y in ln.points)
     width = ln.width_pt * 25.4 / 72
     dash = f' stroke-dasharray="{_f(width * 4)} {_f(width * 3)}"' if ln.dashed else ""
+    if ln.dash:
+        dash = f' stroke-dasharray="{_f(ln.dash[0])} {_f(ln.dash[1])}"'
     return (f'<polyline points="{pts}" fill="none" stroke="{c.get(ln.color, c["line"])}" '
             f'stroke-width="{_f(width)}" stroke-linejoin="round"{dash}/>')
 
