@@ -230,7 +230,8 @@ def layout_pedigree(chart: AncestorChart, layout: str = "poster", theme: Optiona
         return None
 
     want = min(want, max(c.gen for c in chart.cards()))   # no deeper than the recorded ancestors reach
-    for d in range(want, -1, -1) if auto else [want]:
+    # Depth 0 only for a person with no recorded parents; parents that do not fit are refused, not dropped.
+    for d in range(want, 0 if want else -1, -1) if auto else [want]:
         found = attempt(d)
         if found is None:
             continue

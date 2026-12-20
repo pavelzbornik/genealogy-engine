@@ -459,3 +459,17 @@ def test_pedigree_of_a_person_without_recorded_parents_draws_them_alone(small, t
                           layout="page")
     assert report["unsupported"] is None and report["generations"] == 0
     assert "Hugo Test" in (tmp_path / "p.html").read_text(encoding="utf-8")
+
+
+def test_pedigree_refuses_rather_than_dropping_parents_that_cannot_fit(small, tmp_path):
+    """Eli's name is one word too wide for any card: the pedigree refuses instead of drawing Adam alone."""
+    con = small
+    eli = _sid(con, "Eli")
+    old = con.execute("SELECT full_name FROM persons WHERE id = ?", (eli,)).fetchone()[0]
+    con.execute("UPDATE persons SET full_name = ? WHERE id = ?", ("Eli" + "x" * 400, eli))
+    try:
+        with pytest.raises(ChartDoesNotFit):
+            render_chart(con, tmp_path, str(tmp_path / "p.html"), kind="pedigree", person=_sid(con, "Adam"),
+                         layout="page")
+    finally:
+        con.execute("UPDATE persons SET full_name = ? WHERE id = ?", (old, eli))
