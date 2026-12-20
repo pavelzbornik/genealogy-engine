@@ -91,6 +91,7 @@ class Page:
     swatches: List[Shape] = field(default_factory=list)
     lines: List[Line] = field(default_factory=list)
     rules: List[Line] = field(default_factory=list)
+    dots: List[Tuple[float, float, float, str]] = field(default_factory=list)   # (x, y, radius, colour)
 
 
 @dataclass
@@ -349,7 +350,7 @@ class _Builder:
         recorded = max(chart.recorded_generations.values() or [0])
         shown = drawn_depth(chart)   # what the sheet holds, not the capacity that was requested
         gens = s["generations_of"].format(n=shown, total=recorded) if recorded > shown \
-            else generations_label(shown, chart.locale)
+            else generations_label(shown, chart.locale, of="ancestors")
         bits = [s["union"].format(year=chart.union_year) if chart.union_year else "", chart.union_place, gens]
         subtitle = " \u00b7 ".join(b for b in bits if b)
         kicker = s["kicker"].upper()
