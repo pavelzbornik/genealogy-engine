@@ -501,7 +501,8 @@ def _approved_photos(ws: Path, con: Any, manifest: Optional[Dict[str, Any]] = No
         if set(doc.get("person_ids") or []) & withheld:
             hidden += 1
             continue
-        photo: Dict[str, Any] = {"path": str(files[0]), "caption": doc.get("caption") or ""}
+        photo: Dict[str, Any] = {"path": str(files[0]), "caption": doc.get("caption") or "",
+                                 "person_ids": list(doc.get("person_ids") or [])}
         size = _image_size(str(files[0]))
         if size:
             photo["width_px"], photo["height_px"] = size
