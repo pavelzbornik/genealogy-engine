@@ -208,7 +208,7 @@ def layout_pedigree(chart: AncestorChart, layout: str = "poster", theme: Optiona
     s = wing_strings(chart.locale)
     want = chart.generations
 
-    def attempt(d: int) -> Optional[Tuple[Any, AncestorChart]]:
+    def attempt(d: int) -> Optional[Tuple[Any, AncestorChart, bool]]:
         shown = chart.limited(d)
         gens = generations_label(max(c.gen for c in shown.cards()) + 1, shown.locale)
         header = (s["title_pedigree"].format(name=shown.focus.name) if shown.given else shown.title,
@@ -224,7 +224,7 @@ def layout_pedigree(chart: AncestorChart, layout: str = "poster", theme: Optiona
                     continue
                 try:
                     return _Pedigree(shown, fmt, fonts, name_pt, compact, colors or {}, header,
-                                     footer).build(round(cw, 2)), shown
+                                     footer).build(round(cw, 2)), shown, compact
                 except Fit:
                     continue
         return None
@@ -235,8 +235,11 @@ def layout_pedigree(chart: AncestorChart, layout: str = "poster", theme: Optiona
         found = attempt(d)
         if found is None:
             continue
-        page, shown = found
+        page, shown, compact = found
         warnings = list(shown.warnings)
+        if compact:
+            warnings.append(f"Using compact cards (years beside the number, no place) so {d} ancestor generations "
+                            f"fit at {fmt.min_pt} pt or larger.")
         if d < want:
             warnings.append(f"Showing {d} of the {want} ancestor generations so the type stays at {fmt.min_pt} pt "
                             "or larger.")
