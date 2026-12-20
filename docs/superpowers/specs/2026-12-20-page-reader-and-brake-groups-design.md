@@ -50,16 +50,18 @@ The same as `trawl`: one page at a time, never search sweeps or scan downloads. 
 
 - The workspace owner may route the page reader through a proxy by setting `GENEALOGY_PAGE_PROXY` in the workspace `.env`: a proxy URL such as `socks5://127.0.0.1:1080` or `http://user:pass@host:port`, as an `op://` reference or a plain value (it may hold credentials). Unset means a direct connection.
 - A typical setup is a VPN client in a container (such as gluetun with a Surfshark WireGuard key) that exposes a local proxy, so only the page reader's traffic uses the VPN and the rest of the machine keeps its own route. Setting that container up is machine configuration, outside this repository.
-- The proxy is a standing choice, not a response to a block:
-  - brake stops, spacing and budgets are keyed by site, not by IP, so a stop recorded on the direct route also holds through the proxy, and the other way round;
-  - the engine never picks, switches or rotates a proxy, and never retries a refused request through one;
-  - `engine page read` prints `"via_proxy": true` when it used one, so a reader of the output knows the route.
+- Whether a proxy may be used to get past a block is the workspace owner's call, set in `project.json`:
+  - `"page_proxy_brake": "shared"` (the default): stops, spacing and budgets are keyed by site, so a stop recorded on the direct route also holds through the proxy, and the other way round;
+  - `"page_proxy_brake": "separate"`: while `GENEALOGY_PAGE_PROXY` is set, the page reader keeps its brake records under `<site group>@proxy`, so a stop on the direct route does not hold through the proxy and a stop through the proxy does not hold on the direct route. Within each route the brake works as usual.
+- Agents follow the brake on whichever route is active. They never edit `page_proxy_brake` or `GENEALOGY_PAGE_PROXY`, never run `engine brake unblock` on their own, and when stopped they report the stop to the user, who decides. The steering text says so.
+- The engine never picks, switches or rotates a proxy by itself, and never retries a refused request through one.
+- `engine page read` prints `"via_proxy": true` when it used one, and `"brake_route": "proxy"` when the separate records applied, so a reader of the output knows the route.
 - `check-env` accepts a plain value for `GENEALOGY_PAGE_PROXY`, as it does for the sign-in slots.
 
 ## Out of scope
 
-- Automatic IP rotation, proxy pools, or switching to a proxy after a block.
-- Setting up the VPN container itself (machine configuration).
+- Automatic IP rotation, proxy pools, or the engine switching to a proxy after a block.
+- The VPN container's configuration in this repository. It is machine configuration; this work sets up one gluetun container on ser8 for the live test (Surfshark WireGuard, key from 1Password through `op run`, proxy bound to `127.0.0.1:8888`), documented outside the engine repo.
 - Using the page reader on ticketed portals, for sign-in, or for scan downloads.
 - nodriver or other Chromium-based stealth browsers (they overlap with `trawl`).
 
@@ -75,7 +77,8 @@ No user-owned records are created. `optional_tools` is edited in `project.json` 
 - `engine page read` on a FamilySearch URL exits 2, on a stopped host exits 3, on a robots-disallowed path exits 2 (tests with a fake reader).
 - With Camoufox set up on ser8, `engine page read "https://gw.geneanet.org/garric?lang=en&n=hugo&oc=0&p=victor"` in a workspace with `optional_tools: ["camoufox"]` prints `challenge: false` and text that names Victor Hugo's parents.
 - The budgeted `SKILL.md` files are not larger than before; the docs go to `trawl.md`.
-- With `GENEALOGY_PAGE_PROXY` set, the runner starts Camoufox with that proxy and the output has `via_proxy: true`; a host stopped before the proxy was set still exits 3 (test with a fake runner).
+- With `GENEALOGY_PAGE_PROXY` set, the runner starts Camoufox with that proxy and the output has `via_proxy: true`; with `page_proxy_brake` unset, a host stopped before the proxy was set still exits 3; with `"separate"`, it is read through the proxy and a stop recorded there leaves the direct route open (tests with a fake runner).
+- Live: with the gluetun container up, `engine page read` through `GENEALOGY_PAGE_PROXY=http://127.0.0.1:8888` loads the Victor Hugo page, and a check page shows a Surfshark exit IP rather than ser8's own.
 
 ## Build
 
