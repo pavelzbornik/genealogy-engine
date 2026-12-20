@@ -200,6 +200,22 @@ The earlier standalone chart tool had ten styles. Each one maps to an engine kin
 | Family bowtie | `family-bowtie` (`--with`, `--descendants N`) | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/family-bowtie.png) |
 | Pedigree | `pedigree` | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/pedigree.png) |
 
+## Report depths
+
+Every kind's report has one shape (`report_version` 1). `print.trim_mm` is `[700, 500]` for the poster, `[297, 210]` for an A4 page and `[210, 297]` for each page of a spread, `print.bleed_mm` is 3 and `print.pages` counts the PDF's pages. A depth key gives the generations drawn; the `requested_` key next to it gives the depth asked for, or the kind's default. Fit decisions are plain sentences in `warnings`, never printed on the sheet.
+
+| Kind | Generations drawn and asked for | Descendant generations drawn and asked for |
+| --- | --- | --- |
+| `couple` | `generations`, `requested_generations` (ancestors per side) | with `--descendants`: `descendant_generations`, `requested_descendant_generations` |
+| `descendants` | `generations`, `requested_generations` (below the root) | |
+| `descendant-fan` | `generations`, `requested_generations` (rings) | |
+| `fan` | `generations`, `requested_generations` (rings) | |
+| `lifelines` | `generations`, `requested_generations` (how far `--scope` reaches) | |
+| `hourglass` | `generations`, `requested_generations` (ancestors) | `descendant_generations`, `requested_descendant_generations` |
+| `bowtie` | `generations`, `requested_generations` (ancestors) | |
+| `family-bowtie` | `generations`, `requested_generations` (ancestors) | `descendant_generations`, `requested_descendant_generations` |
+| `pedigree` | `generations`, `requested_generations` (ancestors) | |
+
 ## From Python
 
 ```python
