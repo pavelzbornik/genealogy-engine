@@ -173,7 +173,9 @@ def build_hourglass(con: sqlite3.Connection, person: str, up: Optional[int] = No
             ppos, parent = 2 * pos + offset, known.get(role)
             pside = side or ("a" if offset == 0 else "b")
             if parent is None:
-                visible = _unnamed_visible(row, role, today) if row else None
+                # The flag shows by age; a restricted birth must not decide it, so it reads as unknown here too.
+                flag_row = dict(row, birth_year=None) if row and _hidden_events(row)[0] else row
+                visible = _unnamed_visible(flag_row, role, today) if flag_row else None
                 if shared and not visible:
                     if visible is False:
                         privacy["unnamed_parents_hidden"] += 1
@@ -257,6 +259,7 @@ class _Composer:
         self.anc = {c.pos: c for c in chart.ancestors if c.gen <= up}
         self.band_pt = max(fmt.min_pt, round(p.name_pt * 1.0, 2))
         self.memo: Dict[int, float] = {}
+        self.drawn: Set[str] = set()     # person ids the page names
 
     # Cards --------------------------------------------------------------------------------------------------------
 
@@ -428,6 +431,8 @@ class _Composer:
         centres.clear()
         fx = self.place_anc(1, shift, centres, dry=False)
         focus_box = Box(fx - p.cw / 2, self.row_top[self.up], p.cw, ch)
+        if chart.focus.person_id:
+            self.drawn.add(chart.focus.person_id)
         plate.card(focus_box, self.rows(chart.focus, True), "partner" if chart.focus.kind != "withheld"
                    else "withheld", "a", chart.focus, "paper-deep")
         self.anc_connectors(centres, focus_box)
@@ -478,6 +483,8 @@ class _Composer:
                     "blank": "blank"}.get(card.kind, "unknown")
             fill = "paper-deep" if kind == "withheld" else ("hatch" if kind == "unnamed" else "paper")
             self.plate.card(box, self.rows(card), kind, card.side, card, fill)
+            if card.person_id:
+                self.drawn.add(card.person_id)
         return cx
 
     def anc_connectors(self, centres: Dict[int, float], focus_box: Box) -> None:
@@ -522,6 +529,8 @@ class _Composer:
                            "ink", "italic", "middle")
             targets.append((cx, band_top))
             placed.append((u, x, w, cx, box))
+            if u.partner is not None and u.partner.person_id:
+                self.drawn.add(u.partner.person_id)
             x += w + p.gg * 1.5
         bar_y = (focus_box.bottom + band_top) / 2
         plate.descent((focus_box.x + focus_box.w / 2, focus_box.bottom), bar_y, targets, "gold")
@@ -537,9 +546,13 @@ class _Composer:
             + p.gg * max(len(groups) - 1, 0)
         x = left + (width - span) / 2
         top = self.row_top[self.up + 1 + g]
-        targets = []
+        by_union: List[List[Tuple[float, float]]] = []
         for ks in groups:
+            targets: List[Tuple[float, float]] = []
+            by_union.append(targets)
             for c in ks:
+                if c.card.person_id:
+                    self.drawn.add(c.card.person_id)
                 w = self.memo[id(c)]
                 cx = x + w / 2
                 if self.unboxed(g):
@@ -560,10 +573,19 @@ class _Composer:
                                             side)
                 x += w + p.sg
             x += p.gg - p.sg
-        if len(targets) == 1 and abs(targets[0][0] - start[0]) < EPS:
-            plate.lines.append(Line([start, targets[0]], color, self.fmt.line_pt))   # one child straight below
-        elif targets:
-            plate.descent(start, (start[1] + top) / 2, targets, color)
+        # Each union's children hang from their own bar, the unions' bars at different heights.
+        # A union whose drop falls inside another union's bar gets the lower bar, so no drop crosses a bar.
+        by_union = [t for t in by_union if t]
+        spans = [(min([x for x, _ in t] + [start[0]]), max([x for x, _ in t] + [start[0]])) for t in by_union]
+        inside = [sum(1 for j, (lo, hi) in enumerate(spans) if j != i and any(lo < x < hi for x, _ in t))
+                  for i, t in enumerate(by_union)]
+        rank = {i: r for r, i in enumerate(sorted(range(len(by_union)), key=lambda i: (inside[i], i)))}
+        for k, targets in enumerate(by_union):
+            if len(targets) == 1 and len(by_union) == 1 and abs(targets[0][0] - start[0]) < EPS:
+                plate.lines.append(Line([start, targets[0]], color, self.fmt.line_pt))   # one child straight below
+                continue
+            share = 0.5 if len(by_union) == 1 else 0.3 + 0.4 * rank[k] / (len(by_union) - 1)
+            plate.descent(start, start[1] + (top - start[1]) * share, targets, color)
 
 
 def _band_shape(box: Box):
@@ -630,6 +652,7 @@ def layout_hourglass(chart: Hourglass, layout: str = "poster", theme: Optional[s
                               PlateChart(chart.title, chart.locale, chart.project_name, chart.audience), fonts,
                               warnings)
                 sheet.descendant_generations = down
+                sheet.people_ids = sorted(comp.drawn)
                 return sheet
     raise ChartDoesNotFit(f"The hourglass does not fit the {layout} at {fmt.min_pt} pt or larger. "
                           "Use the poster layout or fewer generations.")

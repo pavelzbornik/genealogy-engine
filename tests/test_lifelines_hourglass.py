@@ -461,3 +461,55 @@ def test_cli_exports_lifelines_and_hourglass(fr, tmp_path, capsys):
                  str(tmp_path / "x.html")])
     assert code == 2
     assert "lifelines" in json.loads(capsys.readouterr().out)["unsupported"]
+
+
+# Review round 1 -------------------------------------------------------------------------------------------------
+
+
+def test_hourglass_unnamed_parent_slot_ignores_a_restricted_birth_year(small, tmp_path):
+    """An unnamed-parent flag shows by the person's age. A restricted birth must not decide it."""
+    con = small
+    eli = _sid(con, "Eli")
+    old = con.execute("SELECT extra_json FROM persons WHERE id = ?", (eli,)).fetchone()[0]
+    rel = con.execute("SELECT id FROM relationships WHERE to_person_id = ? AND role = 'father'", (eli,)).fetchone()
+    outputs = []
+    try:
+        con.execute("UPDATE relationships SET status = 'rejected' WHERE to_person_id = ? AND role = 'father'", (eli,))
+        con.execute("UPDATE persons SET extra_json = ? WHERE id = ?", (json.dumps(
+            {"restricted_events": ["birth"], "unnamed_parents": {"father": {"public": False}}}), eli))
+        for year in (1870, 1990):
+            con.execute("UPDATE person_computed SET birth_year = ? WHERE person_id = ?", (year, eli))
+            out = tmp_path / f"h-{year}.html"
+            render_chart(con, tmp_path, str(out), kind="hourglass", person=_sid(con, "Adam"), layout="page",
+                         audience="shared")
+            outputs.append(out.read_text(encoding="utf-8"))
+    finally:
+        con.execute("UPDATE person_computed SET birth_year = 1870 WHERE person_id = ?", (eli,))
+        con.execute("UPDATE persons SET extra_json = ? WHERE id = ?", (old, eli))
+        if rel:
+            con.execute("UPDATE relationships SET status = 'accepted' WHERE id = ?", (rel[0],))
+    assert rel is not None
+    assert outputs[0] == outputs[1]
+
+
+def test_hourglass_child_unions_hang_from_separate_connectors(fr):
+    _, con = fr
+    sheet = layout_hourglass(build_hourglass(con, fid(con, "A")), "page")
+    page = sheet.pages[0]
+    rene = next(s.box for s in page.cards if getattr(s.card, "name", "") == "René Lavergne")
+    # René's children by Colette and his child by his second partner hang from two bars below his card.
+    bars = {round(ln.points[0][1], 2) for ln in page.lines if len(ln.points) == 2
+            and abs(ln.points[0][1] - ln.points[1][1]) < 0.01 and ln.points[0][1] > rene.bottom
+            and rene.x - 40 < ln.points[0][0] < rene.right + 40}
+    assert len(bars) >= 2
+
+
+def test_report_counts_drawn_people_and_carries_diagnostics(fr, tmp_path):
+    root, con = fr
+    report = render_chart(con, root, str(tmp_path / "h.html"), kind="hourglass", person=fid(con, "A"),
+                          layout="page", audience="shared")
+    # Focus, 6 ancestors, both band partners, Émile, René, Hélène and five grandchildren.
+    assert report["people_shown"] == 17
+    report = render_chart(con, root, str(tmp_path / "l.html"), kind="lifelines", person=fid(con, "A"),
+                          layout="page", scope="descendants", generations=3, audience="shared")
+    assert report["merged_unions"]

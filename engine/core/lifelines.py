@@ -112,6 +112,8 @@ class Lifelines:
     audience: str = "private"
     project_name: str = ""
     warnings: List[str] = field(default_factory=list)
+    cycles: List[List[str]] = field(default_factory=list)
+    merged_unions: List[List[str]] = field(default_factory=list)
     withheld_people: List[Dict[str, Any]] = field(default_factory=list, repr=False)
 
     def rows(self) -> List[LifeRow]:
@@ -267,7 +269,8 @@ def build_lifelines(con: sqlite3.Connection, person: str, partner: Optional[str]
     return Lifelines(locale=loc, title=ls["title"], subtitle=subtitle, groups=groups,
                      marriage_year=desc.union_year, scope=scope, generations=min(gens, max(recorded, 1)),
                      recorded_generations=recorded, privacy=privacy, surnames=surnames, audience=audience,
-                     project_name=str(cfg.get("name") or ""), withheld_people=withheld_people)
+                     project_name=str(cfg.get("name") or ""), cycles=desc.cycles,
+                     merged_unions=desc.merged_unions, withheld_people=withheld_people)
 
 
 # Layout ------------------------------------------------------------------------------------------------------------
