@@ -417,25 +417,66 @@ def _render_plates_gallery(
 _PHOTO_HEADINGS = {"cs": "Fotografie", "fr": "Photographies", "en": "Photographs"}
 
 
-def _render_photo_gallery(photos: Sequence[Dict[str, Any]], locale: str, thumb_dir: Optional[str], profile: str) -> str:
-    """Pictures the owner approved for this book, each with its caption, in the archival plate style."""
-    max_dim = "1200x820>" if profile == "print" else "760x540>"
-    cards: List[str] = []
-    for photo in photos:
-        uri = _prepare_image_uri(photo.get("path"), thumb_dir, max_dim=max_dim, quality=82 if profile == "print" else 72)
+# Pictures inside a story sit in the prose column of the print page (A4, 18 mm margins, 34 mm gutter).
+PHOTO_COLUMN_MM = 140.0
+PHOTO_GAP_MM = 6.0
+PHOTO_MAX_SINGLE_MM = 120.0
+PHOTO_MAX_ROW_MM = 95.0
+PHOTO_MIN_MM = 50.0
+PHOTO_TARGET_PPI = 300
+PHOTO_LOW_PPI = 200
+
+
+def photo_layout(photos: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Printed size of pictures shown side by side in one row: one shared height, aspect ratios kept, no wider than
+    the prose column, and no larger than 300 effective ppi allows, so a picture is never enlarged past its pixels.
+    A picture smaller than the minimum height is printed at that height and flagged as low resolution."""
+    known = [p for p in photos if p.get("width_px") and p.get("height_px")]
+    if len(known) != len(photos) or not photos:
+        return [{"width_mm": None, "height_mm": None, "effective_ppi": None, "low_resolution": False} for _ in photos]
+    ratios = [p["width_px"] / p["height_px"] for p in photos]
+    cap = PHOTO_MAX_SINGLE_MM if len(photos) == 1 else PHOTO_MAX_ROW_MM
+    fit = (PHOTO_COLUMN_MM - PHOTO_GAP_MM * (len(photos) - 1)) / sum(ratios)
+    sharp = min(p["height_px"] / PHOTO_TARGET_PPI * 25.4 for p in photos)
+    height = max(min(cap, fit, sharp), min(PHOTO_MIN_MM, fit))
+    out = []
+    for p, ratio in zip(photos, ratios):
+        ppi = int(round(p["height_px"] / (height / 25.4)))
+        out.append({"width_mm": round(height * ratio, 1), "height_mm": round(height, 1),
+                    "effective_ppi": min(ppi, PHOTO_TARGET_PPI), "low_resolution": ppi < PHOTO_LOW_PPI})
+    return out
+
+
+def _render_story_photos(photos: Sequence[Dict[str, Any]], thumb_dir: Optional[str], profile: str) -> str:
+    """One row of pictures, each with its caption, kept together on a page."""
+    sizes = photo_layout(photos) if profile == "print" else [{"width_mm": None}] * len(photos)
+    figures: List[str] = []
+    for photo, size in zip(photos, sizes):
+        if size["width_mm"]:
+            px = int(round(size["width_mm"] / 25.4 * PHOTO_TARGET_PPI))
+            uri = _prepare_image_uri(photo.get("path"), thumb_dir, max_dim=f"{px}x{px * 4}>", quality=90)
+            style = f' style="width:{size["width_mm"]}mm"'
+            img_style = f' style="width:{size["width_mm"]}mm;height:{size["height_mm"]}mm"'
+        else:
+            uri = _prepare_image_uri(photo.get("path"), thumb_dir, max_dim="1600x1600>", quality=88)
+            style = img_style = ""
         if not uri:
             continue
         caption = photo.get("caption") or ""
-        cards.append('<figure class="plate-fig">'
-                     f'<img class="art-plate" src="{_esc(uri)}" alt="{_esc(caption)}"/>'
-                     + (f'<figcaption class="plate-cap"><div class="plate-tag">{_esc(caption)}</div></figcaption>'
-                        if caption else "")
-                     + "</figure>")
-    if not cards:
+        figures.append(f'<figure class="story-photo"{style}><img src="{_esc(uri)}" alt="{_esc(caption)}"{img_style}/>'
+                       + (f'<figcaption class="plate-tag">{_esc(caption)}</figcaption>' if caption else "")
+                       + "</figure>")
+    return f'<div class="story-photos">{"".join(figures)}</div>' if figures else ""
+
+
+def _render_photo_gallery(photos: Sequence[Dict[str, Any]], locale: str, thumb_dir: Optional[str], profile: str) -> str:
+    """Pictures the owner approved but did not place in a story, one per row, sized like placed pictures."""
+    rows = [row for row in (_render_story_photos([photo], thumb_dir, profile) for photo in photos) if row]
+    if not rows:
         return ""
     heading = _PHOTO_HEADINGS.get(locale, _PHOTO_HEADINGS["en"])
-    cards[0] = f'<div class="gallery-start"><div class="kicker">{_esc(heading)}</div>{cards[0]}</div>'
-    return '<section class="photos-section plates-section">' + "".join(cards) + "</section>"
+    return (f'<section class="photos-section"><div class="gallery-start"><div class="kicker">{_esc(heading)}</div>'
+            f'{rows[0]}</div>{"".join(rows[1:])}</section>')
 
 
 def _story_heading(title: str, mobile: bool = False) -> str:
@@ -842,6 +883,10 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   {"#sec-deep-plates > .ped-plate { break-before: auto; margin: 0 0 6mm; break-inside: avoid; }" if not is_mobile else ""}
   {"#sec-deep-plates > .ped-plate:nth-of-type(2n+3) { break-before: page; }" if not is_mobile else ""}
   .story-h4 + .prose-p {{ break-before: avoid; orphans: 3; }}
+  .story-photos {{ display: flex; gap: 6mm; align-items: flex-start; margin: 5mm 0 6mm {gutter}; break-inside: avoid; }}
+  .story-photo {{ margin: 0; break-inside: avoid; }}
+  .story-photo img {{ display: block; max-width: 100%; height: auto; }}
+  .story-photo figcaption {{ margin-top: 2mm; }}
   .story-wrap > .ped-plate {{ break-before: auto; margin: 6mm 0; }}
   .archive-sec[id^="reg-"] + .archive-sec[id^="reg-"] {{ break-before: auto; margin-top: 9mm; }}
   .archive-sec[id^="reg-"] .kicker {{ break-after: avoid; }}
@@ -1139,6 +1184,8 @@ def build_book_html(
     # Act II: Interleaved Chapters
     entries = {e.anchor_id: e for group in model.register_groups for e in group.entries}
     act2_parts: List[str] = []
+    placed = [p for p in (photos or []) if p.get("story")]
+    used_photos: Set[int] = set()
     for ch in model.chapters:
         op_uri = _prepare_image_uri(ch.opener_crop, thumb_dir, max_dim="1400x1000>", quality=75)
         op_bg = f'<img class="chap-opener-bg" src="{_esc(op_uri)}" alt=""/>' if op_uri else ""
@@ -1168,6 +1215,16 @@ def build_book_html(
             if story_html_parts:
                 boundaries.append(len(story_html_parts))
             trees = _story_trees(sb, model, entries, shown_parents)
+            placed_here = [p for p in placed if p.get("story") == sb.path]
+            section: Optional[str] = None
+            in_section = 0
+
+            def emit(at_section: Optional[str], at_paragraph: Optional[int]) -> None:
+                row = [p for p in placed_here if p.get("section") == at_section and p.get("paragraph") == at_paragraph
+                       and id(p) not in used_photos]
+                if row:
+                    used_photos.update(id(p) for p in row)
+                    story_html_parts.append(_render_story_photos(row, thumb_dir, profile))
             if sb.side_key:
                 if side_start is None:
                     side_start = len(story_html_parts)
@@ -1189,6 +1246,9 @@ def build_book_html(
             last_year = ""
             for idx_b, (kind, raw_txt) in enumerate(sb.paragraphs):
                 if kind == "h2":
+                    if section is not None:
+                        emit(section, None)          # pictures placed at the end of the previous section
+                    section, in_section = raw_txt, 0
                     if idx_b and sb.paragraphs[idx_b - 1][0] == "p":
                         boundaries.append(len(story_html_parts))
                     story_html_parts.append(_story_heading(raw_txt, profile == "mobile"))
@@ -1219,6 +1279,8 @@ def build_book_html(
                         heading = story_html_parts.pop()
                         paragraph = f'<div class="story-opening">{heading}{paragraph}</div>'
                     story_html_parts.append(paragraph)
+                    in_section += 1
+                    emit(section, in_section)
                     if idx_b in trees:
                         story_html_parts.append(trees[idx_b])
                     for rid in cited_records(raw_txt):
@@ -1229,6 +1291,10 @@ def build_book_html(
                     if not inserted_quote and idx_b == 1 and sb.pull_quote:
                         story_html_parts.append(f'<div class="pull-quote">{t["quote"].format(_esc(sb.pull_quote))}</div>')
                         inserted_quote = True
+
+            if section is not None:
+                emit(section, None)
+            emit(None, None)                         # pictures placed at the end of the chapter's story
 
         sn_html = _render_surname_spread(ch.surname_profile, theme, t, model) if ch.surname_profile else ""
         ped_html = _render_4gen_plate(ch.pedigree_plate, prefix) if ch.pedigree_plate else ""
@@ -1253,8 +1319,9 @@ def build_book_html(
             opening = f'<div class="wide-origin">{opening}</div>'
         act2_parts.append(opener_html + opening + sn_html + body_html + pl_html)
 
-    if photos:
-        act2_parts.append(_render_photo_gallery(photos, model.locale, thumb_dir, profile))
+    leftover = [p for p in (photos or []) if id(p) not in used_photos]
+    if leftover:
+        act2_parts.append(_render_photo_gallery(leftover, model.locale, thumb_dir, profile))
 
     # Act III: Reference Archive
     act3_parts: List[str] = []

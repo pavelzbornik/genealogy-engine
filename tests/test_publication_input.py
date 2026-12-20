@@ -221,3 +221,46 @@ def test_manifest_checks_chapters_before_media(tmp_path):
     manifest["media"] = {}
     fields = [r["field"] for r in validate_manifest(manifest, _inventory(folder), folder)]
     assert fields.index("chapters[0].family") < fields.index("media")
+
+
+# --- placing illustrations inside a chapter -----------------------------------------------------------------------
+
+def _placed(tmp_path, illustrations):
+    folder = pf.build(tmp_path, "folder")
+    manifest = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
+    manifest["chapters"][0]["illustrations"] = illustrations
+    return manifest, folder
+
+
+def test_an_illustration_can_name_its_section_and_paragraph(tmp_path):
+    manifest, folder = _placed(tmp_path, [{"file": "media/brockmere.jpg", "section": "The two families", "paragraph": 1}])
+    assert validate_manifest(manifest, _inventory(folder), folder) == []
+    placed = resolve_manifest(manifest)["chapters"][0]["placements"]
+    assert placed == [{"file": "media/brockmere.jpg", "section": "The two families", "paragraph": 1}]
+
+
+def test_a_plain_path_still_places_at_the_end_of_the_chapter(tmp_path):
+    manifest, folder = _placed(tmp_path, ["media/brockmere.jpg"])
+    assert validate_manifest(manifest, _inventory(folder), folder) == []
+    assert resolve_manifest(manifest)["chapters"][0]["placements"] == [
+        {"file": "media/brockmere.jpg", "section": None, "paragraph": None}]
+
+
+@pytest.mark.parametrize("entry, field, reason", [
+    ({"file": "media/brockmere.jpg", "section": "Nowhere"}, "chapters[0].illustrations[0].section", "section_unknown"),
+    ({"file": "media/brockmere.jpg", "section": "The two families", "paragraph": 9},
+     "chapters[0].illustrations[0].paragraph", "paragraph_out_of_range"),
+    ({"file": "media/brockmere.jpg", "paragraph": 0}, "chapters[0].illustrations[0].paragraph", "paragraph_out_of_range"),
+    ({"file": "media/nowhere.jpg"}, "chapters[0].illustrations[0]", "illustration_undeclared"),
+    ({"section": "The two families"}, "chapters[0].illustrations[0]", "illustration_undeclared"),
+    ({"file": "media/brockmere.jpg", "where": "left"}, "chapters[0].illustrations[0]", "placement_invalid"),
+])
+def test_placement_faults_name_their_field(tmp_path, entry, field, reason):
+    manifest, folder = _placed(tmp_path, [entry])
+    refusals = validate_manifest(manifest, _inventory(folder), folder)
+    assert (field, reason) in [(r["field"], r["reason"]) for r in refusals]
+
+
+def test_a_paragraph_without_a_section_counts_the_opening_paragraphs(tmp_path):
+    manifest, folder = _placed(tmp_path, [{"file": "media/brockmere.jpg", "paragraph": 1}])
+    assert validate_manifest(manifest, _inventory(folder), folder) == []

@@ -175,8 +175,11 @@ def _resolve_manifest_paths(reader: Any, package: Any, manifest: Dict[str, Any])
         if isinstance(chapter, dict):
             chapter["file"] = fix(f"chapters[{i}].file", chapter.get("file"))
             if isinstance(chapter.get("illustrations"), list):
-                chapter["illustrations"] = [fix(f"chapters[{i}].illustrations[{j}]", v)
-                                            for j, v in enumerate(chapter["illustrations"])]
+                for j, v in enumerate(chapter["illustrations"]):
+                    if isinstance(v, dict):
+                        v["file"] = fix(f"chapters[{i}].illustrations[{j}].file", v.get("file"))
+                    else:
+                        chapter["illustrations"][j] = fix(f"chapters[{i}].illustrations[{j}]", v)
     for i, entry in enumerate(out.get("media") if isinstance(out.get("media"), list) else []):
         if isinstance(entry, dict):
             entry["file"] = fix(f"media[{i}].file", entry.get("file"))
@@ -425,12 +428,25 @@ def _media_arguments(manifest: Dict[str, Any], summary: Dict[str, Any]) -> Dict[
     return {"approved_media": approved, "extra_media": extra}
 
 
-def _approved_photos(ws: Path, con: Any) -> tuple:
-    """Pictures the importer copied in with approved_for_book, minus any that show a withheld person.
-    Returns ([{"path", "caption"}], number left out)."""
+def _image_size(path: str) -> Optional[tuple]:
+    """Pixel size from the image header, through the import layer (no decoder needed)."""
+    from .gedcom_package import check_image
+    info = check_image(path, profile="local")
+    return (info["width"], info["height"]) if info.get("width") and info.get("height") else None
+
+
+def _approved_photos(ws: Path, con: Any, manifest: Optional[Dict[str, Any]] = None) -> tuple:
+    """Pictures the importer copied in with approved_for_book, minus any that show a withheld person, each with
+    its placement from publication.json (matched by package path, never guessed). Returns (photos, left out)."""
     path = ws / "data" / "documents.json"
     if not path.is_file():
         return [], 0
+    placements: Dict[str, Dict[str, Any]] = {}
+    for n, chapter in enumerate((manifest or {}).get("chapters") or []):
+        story = "data/story.md" if n == 0 else f"data/stories/{chapter['name']}.md"
+        for spot in chapter.get("placements") or []:
+            placements.setdefault(spot["file"], {"story": story, "section": spot["section"],
+                                                 "paragraph": spot["paragraph"]})
     withheld = {row[0] for row in con.execute(
         "SELECT p.id FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id "
         "WHERE COALESCE(pc.is_living, 0) = 1 OR COALESCE(p.privacy, 'default') <> 'default'")}
@@ -444,8 +460,30 @@ def _approved_photos(ws: Path, con: Any) -> tuple:
         if set(doc.get("person_ids") or []) & withheld:
             hidden += 1
             continue
-        photos.append({"path": str(files[0]), "caption": doc.get("caption") or ""})
+        photo: Dict[str, Any] = {"path": str(files[0]), "caption": doc.get("caption") or ""}
+        size = _image_size(str(files[0]))
+        if size:
+            photo["width_px"], photo["height_px"] = size
+        photo.update(placements.get((doc.get("source") or {}).get("path"), {}))
+        photos.append(photo)
     return photos, hidden
+
+
+def _photo_facts(photos: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Printed size and effective resolution of each picture, grouped as the book prints them."""
+    from .export_book import photo_layout
+
+    groups: Dict[Any, List[Dict[str, Any]]] = {}
+    for n, p in enumerate(photos):
+        key = (p.get("story"), p.get("section"), p.get("paragraph")) if p.get("story") else ("gallery", n)
+        groups.setdefault(key, []).append(p)
+    facts = []
+    for group in groups.values():
+        for p, size in zip(group, photo_layout(group)):
+            placement = ({"section": p.get("section"), "paragraph": p.get("paragraph")} if p.get("story") else None)
+            facts.append({"caption": p["caption"], "placement": placement, "width_px": p.get("width_px"),
+                          "height_px": p.get("height_px"), **size})
+    return facts
 
 
 def _shared_book(export_book: Any, con: Any, ws: Path, proof: Path, work: Path, edition: str,
@@ -598,7 +636,7 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
     sync_db(str(ws), db_path=db_path, force=True)
     con = connect_db(db_path, read_only=True)
     try:
-        photos, hidden_photos = _approved_photos(ws, con)
+        photos, hidden_photos = _approved_photos(ws, con, manifest)
     finally:
         con.close()
     proof = out / "proof"
@@ -712,6 +750,13 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
                                     "message": "This picture has no recorded permission. Leave it out, or confirm "
                                                "you may reproduce it."})
     report["counts"]["photos_printed"] = len(photos)
+    report["photos"] = _photo_facts(photos)
+    for fact in report["photos"]:
+        if fact["low_resolution"]:
+            report["decisions"].append({
+                "id": f"photo:{fact['caption']}", "kind": "low_resolution", "blocking": False,
+                "message": f'"{fact["caption"]}" prints at {fact["effective_ppi"]} ppi, below the 200 ppi most printers '
+                           "need. Use a larger scan if you have one."})
     if photos and not any(d["kind"] == "owner_review" and d.get("subject") == "images" for d in report["decisions"]):
         report["decisions"].append({"id": "review:images", "kind": "owner_review", "blocking": True,
                                     "subject": "images",

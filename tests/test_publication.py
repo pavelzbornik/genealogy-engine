@@ -1050,3 +1050,103 @@ def test_one_restricted_person_reads_naturally(tmp_path, fake_renderer, monkeypa
     report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
     confirm = next(d for d in report["decisions"] if d["kind"] == "restricted_confirm")
     assert confirm["message"] == "1 person is marked private and stays hidden. Confirm before approving."
+
+
+# --- photographs placed in stories --------------------------------------------------------------------------------
+
+def _placed_package(monkeypatch, tmp_path, illustrations, permit_brockmere=True):
+    package = _with_reader(monkeypatch, tmp_path)
+    folder = tmp_path / "unpacked"
+    manifest = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
+    manifest["chapters"][0]["illustrations"] = illustrations
+    if permit_brockmere:
+        manifest["media"][0]["rights"] = "permitted"
+    (folder / "publication.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return package
+
+
+def _imported_as_documents(monkeypatch, entries):
+    """entries: (doc_id, package path, caption, person_ids)."""
+    import engine.core.import_gedcom as ig
+    original = ig.import_gedcom_to_workspace
+
+    def import_with_media(gedcom_path, workspace_root, *, root_person=None, approved_media=None, extra_media=None,
+                          **kwargs):
+        ged = Path(gedcom_path)
+        result = original(str(ged if ged.is_file() else next(ged.glob("*.ged"))), workspace_root,
+                          root_person=root_person, **kwargs)
+        ws = Path(workspace_root)
+        (ws / "documents").mkdir(exist_ok=True)
+        docs = {}
+        for doc_id, rel, caption, people in entries:
+            (ws / "documents" / f"{doc_id}.jpg").write_bytes((pf.FIXTURE / rel).read_bytes())
+            docs[doc_id] = {"caption": caption, "person_ids": people, "private": True, "approved_for_book": True,
+                            "source": {"file": "family.ged", "path": rel, "supplied_by": "author"}}
+        (ws / "data" / "documents.json").write_text(json.dumps(docs), encoding="utf-8")
+        return result
+    monkeypatch.setattr(ig, "import_gedcom_to_workspace", import_with_media)
+
+
+def _order(html, *needles):
+    return [html.index(n) for n in needles]
+
+
+def test_a_placed_photo_prints_after_its_paragraph_not_in_the_gallery(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    package = _placed_package(monkeypatch, tmp_path,
+                              [{"file": "media/brockmere.jpg", "section": "The two families", "paragraph": 1}])
+    _imported_as_documents(monkeypatch, [("doc_b", "media/brockmere.jpg", "Brockmere, an imagined view", ["I1"]),
+                                         ("doc_t", "media/tom-1950.jpg", "Tom Ashwell, 1950", ["I1"])])
+    report = build_proof(package, tmp_path / "p")
+    html = (tmp_path / "p" / "work" / "book-interior.html").read_text(encoding="utf-8")
+    para, photo, after = _order(html, "Tom was the son of John Ashwell", "Brockmere, an imagined view",
+                                "After the wedding")
+    assert para < photo < after
+    assert html.count("Brockmere, an imagined view</") == 1                 # printed once, not again in the gallery
+    gallery = html[html.index("photos-section"):]
+    gallery = gallery[:gallery.index("</section>")]
+    assert "Tom Ashwell, 1950" in gallery and "Brockmere" not in gallery     # unplaced permitted photo: gallery
+    facts = {f["caption"]: f for f in report["photos"]}
+    assert facts["Brockmere, an imagined view"]["placement"] == {"section": "The two families", "paragraph": 1}
+    assert facts["Tom Ashwell, 1950"]["placement"] is None
+    assert facts["Brockmere, an imagined view"]["effective_ppi"] > 0
+
+
+def test_two_photos_at_one_paragraph_share_a_row(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    spot = {"section": "The two families", "paragraph": 1}
+    package = _placed_package(monkeypatch, tmp_path, [dict(spot, file="media/brockmere.jpg"),
+                                                      dict(spot, file="media/tom-1950.jpg")])
+    _imported_as_documents(monkeypatch, [("doc_b", "media/brockmere.jpg", "Brockmere view", ["I1"]),
+                                         ("doc_t", "media/tom-1950.jpg", "Tom in 1950", ["I1"])])
+    build_proof(package, tmp_path / "p")
+    html = (tmp_path / "p" / "work" / "book-interior.html").read_text(encoding="utf-8")
+    row = html[html.index('class="story-photos"'):]
+    row = row[:row.index("</div>")]
+    assert "Brockmere view" in row and "Tom in 1950" in row
+    assert "photos-section" not in html                                       # nothing left for the gallery
+
+
+def test_a_withheld_persons_photo_and_caption_never_print_through_a_placement(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    package = _placed_package(monkeypatch, tmp_path,
+                              [{"file": "media/brockmere.jpg", "section": "The two families", "paragraph": 1}])
+    _imported_as_documents(monkeypatch, [("doc_b", "media/brockmere.jpg", "Mary at the mill", ["I4"])])   # I4 living
+    report = build_proof(package, tmp_path / "p")
+    for rel in ("work/book-interior.html", "work/shared/book-interior.html"):
+        path = tmp_path / "p" / rel
+        if path.exists():
+            assert "Mary at the mill" not in path.read_text(encoding="utf-8")
+    assert report["photos"] == []
+    assert "1 picture shows someone who is hidden, so it was left out." in report["omissions"]
+
+
+def test_a_low_resolution_photo_is_flagged_for_the_owner(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    monkeypatch.setattr(publication, "_image_size", lambda path: (200, 300))
+    package = _placed_package(monkeypatch, tmp_path, [{"file": "media/brockmere.jpg", "section": "The two families"}])
+    _imported_as_documents(monkeypatch, [("doc_b", "media/brockmere.jpg", "Small scan", ["I1"])])
+    report = build_proof(package, tmp_path / "p")
+    assert report["photos"][0]["low_resolution"] is True
+    note = next(d for d in report["decisions"] if d["kind"] == "low_resolution")
+    assert note["blocking"] is False and "Small scan" in note["message"]
