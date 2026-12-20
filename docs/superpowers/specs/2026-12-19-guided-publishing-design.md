@@ -71,11 +71,11 @@ The engine also reads GEDCOM 5.5 locally. GEDCOM 7 and `.gdz` (GEDZIP) get an ac
   "title": "Ashwell & Corran",
   "focus": {"family": "@F1@"},
   "chapters": [
-    {"id": "wedding", "file": "stories/wedding.md", "title": "The wedding at Brockmere", "family": "@F1@", "illustrations": ["brockmere"]}
+    {"file": "stories/wedding.md", "title": "The wedding at Brockmere", "family": "@F1@", "illustrations": ["media/brockmere.jpg"]}
   ],
   "media": [
-    {"id": "brockmere", "file": "media/brockmere.jpg", "kind": "illustration", "caption": "Brockmere, an imagined view", "rights": "review_required"},
-    {"id": "portrait-tom", "file": "media/tom-1950.jpg", "kind": "photo", "caption": "Tom Ashwell, 1950", "rights": "permitted", "person": "@I1@"}
+    {"file": "media/brockmere.jpg", "kind": "illustration", "caption": "Brockmere, an imagined view", "rights": "review_required"},
+    {"file": "media/tom-1950.jpg", "kind": "photo", "caption": "Tom Ashwell, 1950", "rights": "permitted", "person": "@I1@"}
   ]
 }
 ```
@@ -90,8 +90,8 @@ The engine also reads GEDCOM 5.5 locally. GEDCOM 7 and `.gdz` (GEDZIP) get an ac
 | `title` | Optional. At most 120 characters. Becomes the cover title and `edition.title`. |
 | `example` | Optional boolean. Informational only: it marks a demonstration package and changes nothing. |
 | `focus` | Optional. Exactly one of `{"family": xref}` or `{"person": xref}`, and the record must exist in the tree. Defaults to the importer's choice. |
-| `chapters` | Optional, ordered. The array order is the book order. Each entry has: `id` (required, unique, `[a-z0-9-]{1,40}`); `file` (required, under `stories/`, a UTF-8 Markdown file of at most 1 MB); `title` (optional); at most one of `family` or `person`, an xref in the tree, defaulting to `focus`; and `illustrations` (optional, a list of `media` ids). |
-| `media` | Optional. Each entry has: `id` (required, unique); `file` (required, under `media/`, or the resolved path of a GEDCOM media file to set its caption and rights); `kind` (`photo`, `illustration` or `document`); `caption` (optional); `rights` (`permitted`, `review_required` or `withheld`, defaulting to `review_required`); and `person` (optional, an xref in the tree, which shows the image with that person). The entry must be placed: by `person`, by a chapter's `illustrations`, or both. A chapter is the only way to place an image by family or topic. |
+| `chapters` | Optional, ordered. The array order is the book order. Each entry has: `file` (required, a root-relative path under `stories/` to a UTF-8 Markdown file of at most 1 MB); `family` (required, a family xref in the tree); `title` (optional); and `illustrations` (optional, root-relative file paths, each matching a `media[].file`). Chapters carry no id: the engine derives internal names from the order (`chapter-1`, `chapter-2`, ...). |
+| `media` | Optional. Each entry has: `file` (required, root-relative, unique; either an added image under `media/`, or the resolved path of a GEDCOM media file whose caption or rights it sets); `kind` (optional: `photo`, `illustration` or `document`); `caption` (optional); `rights` (`permitted`, `review_required` or `withheld`, defaulting to `review_required`); and `person` (optional, an individual xref in the tree, for a new photo of that person). Media entries carry no id. An entry must be placed in at least one way: a GEDCOM media record referencing the file, `person`, or a chapter's `illustrations`. |
 
 Unknown fields are reported in the details and ignored. Markdown may not contain raw HTML, scripts, iframes or remote resources. Images in Markdown are not allowed: pictures enter only through `media`.
 
@@ -103,8 +103,8 @@ The local route, the connector and any host run the same checks. The first failu
 2. **Tree.** The existing importer detects the version and encoding. It refuses a broken structure or a tree with no usable person. It lists unsupported fields, unresolved links and records it cannot place. It drops nothing silently. A privacy or family restriction it cannot interpret keeps the affected material out of sharing.
 3. **Inventory.** The importer's accounting resolves every GEDCOM media reference: present locally, missing, or remote. Remote links are counted and never requested ("12 photo links found. No photos included.").
 4. **Assignment.** Every file other than the GEDCOM and `publication.json` must be either a supported image referenced by the GEDCOM or declared in `publication.json`. Anything else is unassigned: a Word document, a loose photo, an unsupported format. An unassigned file refuses the whole package with a correction. The selection screen and the host offer two ways forward: send the tree alone, or link the photos and paste the story there. A partial submission is never accepted silently.
-5. **Manifest**, when present. The checks run in this order: `format`, `version`, `tree`, `audience`, `focus`, each chapter (file, anchor, unique id, illustrations), each media entry (file, kind, rights, person, placement). The message names the first failing field with its JSON path, for example `chapters[0].file: stories/wedding.md is missing`.
-6. **Images.** JPEG, PNG and WebP only, checked with the standard library: signature, header dimensions and structure. A file whose content disagrees with its name is refused. A file referenced by both the GEDCOM and the manifest counts once.
+5. **Manifest**, when present. The checks run in this order: `format`, `version`, `tree`, `audience`, `focus`, each chapter (file, family, illustrations), each media entry (file, kind, rights, person, placement). The message names the first failing field with its JSON path, for example `chapters[0].file: stories/wedding.md is missing`.
+6. **Images.** JPEG, PNG and WebP only. The fidelity layer decodes every image completely, because a header check cannot show that a corrupt file will print. Decoding uses an optional image decoder. The core has no mandatory dependency, so the engine runs it through `uvx` when no decoder is installed. If no decoder is available, the check fails with "Images cannot be checked on this computer" and offers to continue with the tree alone. A file whose content disagrees with its name is refused. A file referenced by both the GEDCOM and the manifest counts once.
 7. **Rights.** A missing value means `review_required`. A file's `permitted` is the author's statement. In the proof, the owner still confirms once for all permitted pictures ("I may reproduce these 3 pictures"). Media of restricted people stay withheld, whatever the file says. Unapproved media never reach print or sharing.
 
 Temporary source files are deleted after the run, a refusal, a cancellation or expiry. A new selection needs a new confirmation.
@@ -112,7 +112,7 @@ Temporary source files are deleted after the run, a refusal, a cancellation or e
 ### Adding photos and stories without editing JSON
 
 The local proof and the connector's selection screen let the owner:
-- attach a photo from their computer to a person (`media[].person`) or to a chapter (`chapters[].illustrations`), with a caption and a rights choice;
+- attach a photo from their computer to a person (`media[].person`) or to a chapter (its path in `chapters[].illustrations`), with a caption and a rights choice;
 - paste or write text into a new or existing chapter and place it in the chapter order;
 - send the tree alone.
 
@@ -122,7 +122,7 @@ Each action writes the file into the selection and updates `publication.json`. T
 
 - The fidelity branch owns extraction: `engine.core.gedcom_package.open_package(path, tmp_dir, gedcom=None) -> Package`. It also owns the read-only accounting, `account(package) -> fidelity`, which provides the inventory in check 3.
 - This work owns `publication.json` and checks 4 to 7. It passes the importer plain arguments: `approved_media=[{path, caption, kind, rights}]`, and `extra_media=[...]` for declared files no GEDCOM record references. `review_required` counts as not approved.
-- This work copies chapters in, in array order: the first as `data/story.md`, the rest as `data/stories/<id>.md` with front matter.
+- This work copies chapters in, in array order: the first as `data/story.md`, the rest as `data/stories/chapter-<n>.md` with front matter.
 
 ## Headless API
 
@@ -329,9 +329,9 @@ Feature: Publishing input
     And the missing one is listed as an omission
 
   Scenario: A publication ZIP
-    Given the synthetic package "Ashwell & Corran": eight people, one chapter "wedding" and one illustration with rights "review_required"
+    Given the synthetic package "Ashwell & Corran": eight people, one chapter on family @F1@ and one illustration with rights "review_required"
     When the proof is built
-    Then the register holds eight people and the chapter appears first in the order of chapters
+    Then the register holds eight people and the chapter appears where the chapters array puts it
     And the illustration is held for one review decision and is printed only after the owner permits it
 
   Scenario Outline: A manifest error stops before rendering
@@ -345,7 +345,8 @@ Feature: Publishing input
       | "version": 2                           | version              |
       | a chapter file that is not in the ZIP  | chapters[0].file     |
       | "family": "@F9@", which is not in the tree | chapters[0].family |
-      | a media entry no chapter or person uses | media[0]            |
+      | a media entry with no GEDCOM reference, person or chapter | media[0] |
+      | an image that does not decode completely | media[0].file |
 
   Scenario: The same selection by browser and by connector
     Given one selection made once in the browser upload and once through the connector
