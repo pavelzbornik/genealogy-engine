@@ -1055,8 +1055,8 @@ def plan_import(package: Package, profile: str = "publication", decoder=None, ap
     if unassigned:
         tally.note("package", "unassigned", None, unassigned)
     report["inventory"].update(
-        individuals=sorted(r.xref for r in records if r.tag == "INDI" and r.xref and r.xref not in hidden),
-        restricted_individuals=sorted(hidden),
+        individuals=sorted(r.xref for r in records if r.tag == "INDI" and r.xref),
+        restricted_individuals=sorted(x for x in hidden if x in planner.restricted_people),
         families=sorted(r.xref for r in records if r.tag == "FAM" and r.xref),
         media_links=planner.links, entries=sorted(entries, key=lambda x: x["path"]), unassigned=unassigned)
     return finish()
