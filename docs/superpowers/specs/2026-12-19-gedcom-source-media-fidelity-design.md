@@ -1,6 +1,6 @@
 # GEDCOM import fidelity: input profiles, packages, sources, citations and media
 
-Status: draft for review, revised 20 December 2026. Not approved. Nothing here is built.
+Status: approved on 20 December 2026 at 16d0b97 for the fictional prototype. Version 1 defaults are under "Decisions for version 1".
 
 The engine already imports GEDCOM 5.5 and 5.5.1 people, families and events (`engine/core/import_gedcom.py`). A file from another program carries more: the sources the researcher used, a citation with page and quality on each fact, shared notes and photos, and it often arrives as a ZIP with its media. Today the importer keeps none of that and does not say so. This spec extends the existing importer and adds a package reader so that:
 
@@ -186,17 +186,17 @@ The event cites the record with `confidence` taken from `QUAY`, using the mappin
 | To a missing source (`@S9@`) | no record; reported `unresolved_xref` |
 | On a restricted person, or an event or family left out for privacy | nothing imported; counted `restricted` |
 
-### Visibility of imported citations (open decision)
+### Visibility of imported citations: private until reviewed
 
-Not decided. Each option changes what readers see:
+Version 1 uses option A of the three that were considered:
 
 | Option | Book source register | Website record pages |
 |---|---|---|
-| A. Private until reviewed (proposal) | not listed until the author marks the volume public | hidden, like family volumes |
+| A. Private until reviewed (chosen) | not listed until the author marks the volume public | hidden, like family volumes |
 | B. Book only | listed | hidden |
 | C. Public | listed | shown |
 
-The proposal is A. It reuses the family-volume rule (`records.private = 1` unless the volume sets `extra.public: true`) and lets the author review another researcher's references before anyone reads them. Under A, a book from a fresh import has an empty source register until the author reviews, and the report must say so. Option A changes nothing for existing portals.
+Sync applies the family-volume rule to `portal: "gedcom"` as well: their records get `records.private = 1` unless the volume sets `extra.public: true`. The author reviews another researcher's references and marks a volume public with `registry upsert volumes <id> '{"extra":{"public":true}}'`. Until then a book from a fresh import has an empty source register, and the import report says how many cited records wait for review. Existing portals are unchanged.
 
 ### Shared notes are resolved
 
@@ -407,14 +407,16 @@ Given a test workspace with records and crops
 When it is exported with the engine's GEDCOM bundle export and imported again
 Then its citations come back as cited records.
 
-## Open decisions
+## Decisions for version 1
 
-1. Visibility of imported citations and approved media: option A, B or C above. A is the proposal.
-2. Whether the publication profile reads `UNICODE` (UTF-16) files in version 1, or only UTF-8 and ASCII. The proposal reads it, since it decodes without guessing.
-3. Archive tool metadata (`__MACOSX/`, `.DS_Store`, `Thumbs.db`): reported as `unassigned` like any other entry, or reported under their own code and ignored. Ignoring them would accept common ZIPs made on macOS or Windows without a correction step. The proposal is their own code, reported and never extracted.
-4. A ZIP whose entries all sit in one top folder: treat that folder as the package root, or refuse it with a correction. The proposal treats it as the root, since many systems wrap a compressed folder this way.
-5. Absolute `FILE` paths written by some exporters (`C:\Users\…\photo.jpg`): reported as `unsafe_path` (the proposal), or matched to a single entry by file name. Matching by name is a guess, so it is left out of version 1.
-6. The pixel caps for a full decode (12,000 pixels a side, 50 megapixels): proposed values, to check against the largest scans families are likely to include.
+Approved on 20 December 2026 for the fictional prototype, with the conservative defaults:
+
+1. Visibility: option A. Imported citations and approved media stay private until the author reviews them.
+2. `UNICODE` (UTF-16 with a byte order mark) is read. It decodes without guessing.
+3. Archive tool metadata (`__MACOSX/`, `.DS_Store`, `Thumbs.db`) gets no special case. It is `unassigned` like any other unexpected entry, so the publishing layer refuses the package with a correction.
+4. The package root is the ZIP root. A ZIP whose entries all sit in one top folder is not unwrapped, and `publication.json` counts only at the root.
+5. Absolute `FILE` paths (`C:\Users\…\photo.jpg`) are `unsafe_path`. Nothing is matched by file name.
+6. Full-decode caps: 12,000 pixels a side and 50 megapixels.
 
 ## Out of scope
 
