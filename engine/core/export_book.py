@@ -414,6 +414,30 @@ def _render_plates_gallery(
     return '<section class="plates-section">' + "".join(cards) + "</section>"
 
 
+_PHOTO_HEADINGS = {"cs": "Fotografie", "fr": "Photographies", "en": "Photographs"}
+
+
+def _render_photo_gallery(photos: Sequence[Dict[str, Any]], locale: str, thumb_dir: Optional[str], profile: str) -> str:
+    """Pictures the owner approved for this book, each with its caption, in the archival plate style."""
+    max_dim = "1200x820>" if profile == "print" else "760x540>"
+    cards: List[str] = []
+    for photo in photos:
+        uri = _prepare_image_uri(photo.get("path"), thumb_dir, max_dim=max_dim, quality=82 if profile == "print" else 72)
+        if not uri:
+            continue
+        caption = photo.get("caption") or ""
+        cards.append('<figure class="plate-fig">'
+                     f'<img class="art-plate" src="{_esc(uri)}" alt="{_esc(caption)}"/>'
+                     + (f'<figcaption class="plate-cap"><div class="plate-tag">{_esc(caption)}</div></figcaption>'
+                        if caption else "")
+                     + "</figure>")
+    if not cards:
+        return ""
+    heading = _PHOTO_HEADINGS.get(locale, _PHOTO_HEADINGS["en"])
+    cards[0] = f'<div class="gallery-start"><div class="kicker">{_esc(heading)}</div>{cards[0]}</div>'
+    return '<section class="photos-section plates-section">' + "".join(cards) + "</section>"
+
+
 def _story_heading(title: str, mobile: bool = False) -> str:
     """Use a marginal locator without duplicating dates in print or bookmarks."""
     cue = re.search(r"\b[12]\d{3}(?:[–-][12]\d{3})?\b|čp\.\s*\d+", title)
@@ -938,10 +962,12 @@ def build_book_html(
     basemap: bool = False,
     measure_register: bool = False,
     cover: str = "include",
+    photos: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> str:
     """Render a BookModel into a complete self-contained HTML/CSS Paged Media document.
 
     `cover` is "include" (default), "omit" for a print interior without the cover, or "only" for the cover alone.
+    `photos` are owner-approved pictures, [{"path", "caption"}], shown in a gallery after the chapters.
     """
     if cover not in COVER_CHOICES:
         raise ValueError(f"cover must be one of {', '.join(COVER_CHOICES)}")
@@ -1227,6 +1253,9 @@ def build_book_html(
             opening = f'<div class="wide-origin">{opening}</div>'
         act2_parts.append(opener_html + opening + sn_html + body_html + pl_html)
 
+    if photos:
+        act2_parts.append(_render_photo_gallery(photos, model.locale, thumb_dir, profile))
+
     # Act III: Reference Archive
     act3_parts: List[str] = []
     for grp in model.register_groups:
@@ -1400,6 +1429,7 @@ def export_book(
     basemap: bool = False,
     cover: str = "include",
     rendition: str = "proof",
+    photos: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Build the BookModel, write HTML, and render PDF when out_path ends with .pdf.
 
@@ -1422,7 +1452,7 @@ def export_book(
         thumb_dir = os.path.join(os.path.dirname(html_abs), ".book_thumbs")
 
     html_doc = build_book_html(model, theme_name=theme, profile=profile, duplex=duplex, thumb_dir=thumb_dir,
-                               basemap=basemap, measure_register=wants_pdf, cover=cover)
+                               basemap=basemap, measure_register=wants_pdf, cover=cover, photos=photos)
     if model.rendition == "shared":
         t = strings_for(model.locale)
         labels = [t["restricted_person"], t["living_person"], t["restricted_note"],

@@ -425,7 +425,31 @@ def _media_arguments(manifest: Dict[str, Any], summary: Dict[str, Any]) -> Dict[
     return {"approved_media": approved, "extra_media": extra}
 
 
-def _shared_book(export_book: Any, con: Any, ws: Path, proof: Path, work: Path, edition: str) -> Dict[str, Any]:
+def _approved_photos(ws: Path, con: Any) -> tuple:
+    """Pictures the importer copied in with approved_for_book, minus any that show a withheld person.
+    Returns ([{"path", "caption"}], number left out)."""
+    path = ws / "data" / "documents.json"
+    if not path.is_file():
+        return [], 0
+    withheld = {row[0] for row in con.execute(
+        "SELECT p.id FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id "
+        "WHERE COALESCE(pc.is_living, 0) = 1 OR COALESCE(p.privacy, 'default') <> 'default'")}
+    photos, hidden = [], 0
+    for doc_id, doc in sorted(json.loads(path.read_text(encoding="utf-8")).items()):
+        if not doc.get("approved_for_book"):
+            continue
+        files = sorted((ws / "documents").glob(f"{doc_id}.*"))
+        if not files:
+            continue
+        if set(doc.get("person_ids") or []) & withheld:
+            hidden += 1
+            continue
+        photos.append({"path": str(files[0]), "caption": doc.get("caption") or ""})
+    return photos, hidden
+
+
+def _shared_book(export_book: Any, con: Any, ws: Path, proof: Path, work: Path, edition: str,
+                 photos: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Render the book a second time for other readers, when the exporter offers a shared rendition (privacy API
     version 1). Its PDFs go to proof/shared/ and its HTML and thumbnails to work/shared/, so a package can never pick
     up the proof's files. The book clears only on clearance "passed"; a refusal keeps it private with its problems."""
@@ -441,7 +465,7 @@ def _shared_book(export_book: Any, con: Any, ws: Path, proof: Path, work: Path, 
     try:
         exports = [export_book(con, str(ws), out_path=str(shared / f"book-{part}.pdf"), edition=edition,
                                cover=cover, rendition="shared", html_out=str(scratch / f"book-{part}.html"),
-                               thumb_dir=str(scratch / "thumbs"))
+                               thumb_dir=str(scratch / "thumbs"), photos=photos if cover == "omit" else None)
                    for part, cover in (("interior", "omit"), ("cover", "only"))]
     except Exception as exc:  # SharedEditionBlocked from the privacy module, matched by name
         if type(exc).__name__ != "SharedEditionBlocked":
@@ -573,6 +597,11 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
 
     db_path = str(work / "engine.sqlite")
     sync_db(str(ws), db_path=db_path, force=True)
+    con = connect_db(db_path, read_only=True)
+    try:
+        photos, hidden_photos = _approved_photos(ws, con)
+    finally:
+        con.close()
     proof = out / "proof"
     proof.mkdir(parents=True, exist_ok=True)
     con = connect_db(db_path, read_only=True)
@@ -580,11 +609,11 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
         edition = settings.get("edition", "general")
         exported = [
             export_book(con, str(ws), out_path=str(proof / "book-interior.pdf"), edition=edition, cover="omit",
-                        html_out=str(work / "book-interior.html"), thumb_dir=str(work / "thumbs")),
+                        html_out=str(work / "book-interior.html"), thumb_dir=str(work / "thumbs"), photos=photos),
             export_book(con, str(ws), out_path=str(proof / "book-cover.pdf"), edition=edition, cover="only",
                         html_out=str(work / "book-cover.html"), thumb_dir=str(work / "thumbs")),
         ]
-        shared_book = _shared_book(export_book, con, ws, proof, work, edition)
+        shared_book = _shared_book(export_book, con, ws, proof, work, edition, photos)
         privacy = _privacy(con, restrictions_supported)
         kept_people = con.execute("SELECT COUNT(*) FROM persons").fetchone()[0]
     finally:
@@ -681,10 +710,14 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
         report["decisions"].append({"id": f"media:{rel}", "kind": "media_rights", "blocking": True, "file": rel,
                                     "message": "This picture has no recorded permission. Leave it out, or confirm "
                                                "you may reproduce it."})
-    photos = len(set(linked) | {m["file"] for key in ("permitted", "review_required") for m in manifest.get(key) or []})
-    if photos:
-        report["omissions"].append(f"{photos} picture{'s' if photos != 1 else ''} accepted, but this engine version "
-                                   "cannot print photos yet.")
+    report["counts"]["photos_printed"] = len(photos)
+    if hidden_photos:
+        report["omissions"].append(f"{hidden_photos} picture{' shows' if hidden_photos == 1 else 's show'} someone "
+                                   "who is hidden, so " + ("it was" if hidden_photos == 1 else "they were") + " left out.")
+    accepted = len(set(linked) | {m["file"] for key in ("permitted", "review_required") for m in manifest.get(key) or []})
+    if accepted and not photos and not hidden_photos:
+        report["omissions"].append(f"{accepted} picture{'s' if accepted != 1 else ''} accepted, but none is printed "
+                                   "until you confirm you may reproduce it.")
     if manifest.get("permitted"):
         report["decisions"].append({"id": "media:permitted", "kind": "media_permission_confirm", "blocking": True,
                                     "files": [m["file"] for m in manifest["permitted"]],

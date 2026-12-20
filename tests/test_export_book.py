@@ -1206,3 +1206,19 @@ def test_export_book_passes_the_cover_choice_and_reports_it(tmp_path):
     assert res["cover"] == "omit" and cov["cover"] == "only"
     assert 'class="cover-page"' not in (tmp_path / "interior.html").read_text(encoding="utf-8")
     assert 'class="cover-page"' in (tmp_path / "cover.html").read_text(encoding="utf-8")
+
+
+def test_approved_photos_render_as_a_gallery(tmp_path):
+    """Guided publishing passes owner-approved pictures; the book shows them with their captions."""
+    root, db_path = _seed_book_workspace(tmp_path)
+    photo = tmp_path / "mill.jpg"
+    photo.write_bytes((Path(ROOT) / "tests" / "fixtures" / "publication" / "ashwell" / "media" / "tom-1950.jpg").read_bytes())
+    con = sqlite3.connect(str(db_path))
+    try:
+        model = build_book_model(con, root, scope="family")
+    finally:
+        con.close()
+    html = build_book_html(model, theme_name="heirloom", profile="print",
+                           photos=[{"path": str(photo), "caption": "The mill, 1950"}])
+    assert 'photos-section' in html and "The mill, 1950" in html and "Fotografie" in html
+    assert 'photos-section' not in build_book_html(model, theme_name="heirloom", profile="print")

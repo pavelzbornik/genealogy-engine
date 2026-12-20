@@ -719,7 +719,7 @@ def test_photos_are_reported_as_not_printed_and_tree_photos_need_review(tmp_path
     assert report["verdict"] == "accepted", report["refusals"]
     media = [d for d in report["decisions"] if d["kind"] == "media_rights"]
     assert [d["file"] for d in media] == ["media/tom-1950.jpg"]
-    assert any("cannot print photos yet" in line for line in report["omissions"])
+    assert "1 picture accepted, but none is printed until you confirm you may reproduce it." in report["omissions"]
 
 
 def test_workspace_title_and_language_reach_the_book(tmp_path, fake_renderer, monkeypatch):
@@ -981,3 +981,44 @@ def test_a_permitted_manifest_only_picture_goes_in_as_extra_media(tmp_path, fake
     build_proof(package, tmp_path / "p")
     assert seen["extra"] == [{"path": "media/brockmere.jpg", "caption": "Brockmere, an imagined view",
                               "kind": "illustration", "rights": "permitted", "person": "@I2@"}]
+
+
+# --- approved photos ----------------------------------------------------------------------------------------------
+
+def _with_imported_photos(monkeypatch, documents):
+    """An importer that copies approved pictures into documents/, as the import layer's media hand-off does."""
+    import engine.core.import_gedcom as ig
+    original = ig.import_gedcom_to_workspace
+
+    def import_with_media(gedcom_path, workspace_root, *, root_person=None, approved_media=None, extra_media=None,
+                          **kwargs):
+        ged = Path(gedcom_path)
+        result = original(str(ged if ged.is_file() else next(ged.glob("*.ged"))), workspace_root,
+                          root_person=root_person, **kwargs)
+        ws = Path(workspace_root)
+        (ws / "documents").mkdir(exist_ok=True)
+        entries = {}
+        for doc_id, caption, people in documents:
+            (ws / "documents" / f"{doc_id}.jpg").write_bytes((pf.FIXTURE / "media" / "tom-1950.jpg").read_bytes())
+            entries[doc_id] = {"caption": caption, "person_ids": people, "private": True, "approved_for_book": True,
+                               "source": {"file": "x.zip", "path": "media/tom-1950.jpg", "supplied_by": "gedcom"}}
+        (ws / "data" / "documents.json").write_text(json.dumps(entries), encoding="utf-8")
+        return result
+    monkeypatch.setattr(ig, "import_gedcom_to_workspace", import_with_media)
+
+
+def test_approved_photos_reach_the_book_and_photos_of_withheld_people_do_not(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    _with_imported_photos(monkeypatch, [("ged_family_m1", "Tom Ashwell, 1950", ["I1"]),
+                                        ("ged_family_m2", "Mary at school", ["I4"])])
+    import engine.core.export_book as eb
+    seen = []
+    original = eb.export_book
+    monkeypatch.setattr(eb, "export_book", lambda *a, photos=None, **k: seen.append(photos) or original(*a, photos=photos, **k))
+    report = build_proof(_with_reader(monkeypatch, tmp_path), tmp_path / "p")
+    assert [p["caption"] for p in seen[0]] == ["Tom Ashwell, 1950"]
+    html = (tmp_path / "p" / "work" / "book-interior.html").read_text(encoding="utf-8")
+    assert "Tom Ashwell, 1950" in html and "Mary at school" not in html
+    assert report["counts"]["photos_printed"] == 1
+    assert "1 picture shows someone who is hidden, so it was left out." in report["omissions"]
+    assert not any("cannot print photos yet" in line for line in report["omissions"])
