@@ -85,9 +85,9 @@ def test_stop_and_unblock_subcommands_and_czech_aliases(stop, unblock, state, ca
         brake.main([stop, "ebadatelna.soapraha.cz", "HTTP 403 in the browser"])
     assert exc.value.code == 3
     brake.main(["status"])
-    assert "STOPPED ebadatelna.soapraha.cz" in capsys.readouterr().out
+    assert "STOPPED soapraha.cz" in capsys.readouterr().out
     brake.main([unblock, "ebadatelna.soapraha.cz"])
-    assert "unblocked: ebadatelna.soapraha.cz" in capsys.readouterr().out
+    assert "unblocked: soapraha.cz" in capsys.readouterr().out
     brake.main(["status"])
     assert "no site is stopped" in capsys.readouterr().out
 
