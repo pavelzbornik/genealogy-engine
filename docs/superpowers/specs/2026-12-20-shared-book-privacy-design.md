@@ -52,7 +52,7 @@ Clearance covers what the engine generates. It cannot establish that free text, 
 - `clearance_problems(html, withheld, published_names, labels) -> List[str]`. Charts and other renderers can run it on their own output.
 - `class SharedEditionBlocked(Exception)` with `.problems`.
 
-`export_book()` gains `rendition` and returns a `privacy` block:
+`export_book()` gains `rendition` and returns a `privacy` block. `restricted_events` counts restricted event kinds summed over the people in scope:
 
 ```json
 {"version": 1, "rendition": "shared", "restricted": 2, "restricted_events": 1,
