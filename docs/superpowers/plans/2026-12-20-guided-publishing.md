@@ -41,6 +41,13 @@ cleanup(out_dir)
 
 Covers the local proof page (127.0.0.1, token, current decision, Free PDF, Approve edition), `answer`, `approve`, `publish approve` in a terminal, and `package` writing the print handoff and reader package with the shared-clear gate. Tasks are detailed when slice 1 lands.
 
+Agreed inputs for slice 2:
+
+- Book sharing uses #176's shared book privacy API, version 1: `export_book(..., rendition="shared")` returns `privacy.clearance` (`passed` or `not_checked`) and raises `SharedEditionBlocked(.problems)` when clearance fails. The book is `shared_clear` only on `clearance: "passed"`. Blocked problems become a blocking decision. `needs_owner_review` (stories, images) becomes owner confirmations that approval requires. Packages take only the cleared shared files, never the proof.
+- A chart item whose PDF trim box disagrees with its report (`trim_box_mismatch`) is refused for the print handoff.
+- Reader stories have front matter with exactly `title`, `people` (inline list) and `book_pages` (inline list). `contents.json` chapters carry `story: <slug>`.
+- Manifest paths go through the import layer's `resolve_path(package, value, base="root")` once it is pushed.
+
 ### Slice 3: local connector and skill (PR C)
 
 Covers `choose_input`, `describe_input`, `select_and_send` with the trusted selection screen, the upload against a local test host, and `engine/skills/genealogy-publish/SKILL.md`.
