@@ -28,11 +28,11 @@ CATEGORIES = ("sources", "citations", "media", "notes", "other")
 _LINE_RE = re.compile(r"^\s*(\d+)\s+(?:(@[^@\s]+@)\s+)?([A-Za-z0-9_]+)(?:\s(.*))?$")
 _POINTER_RE = re.compile(r"^@[^@\s]+@$")
 _SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
-_CHAR_RE = re.compile(rb"(?m)^\s*1\s+CHAR\s+(\S+)")
 
 INDI_EVENTS = {"BIRT", "CHR", "BAPM", "DEAT", "BURI", "RESI"}
 FAM_EVENTS = {"MARR", "DIV"}
 VITAL = {"BIRT", "CHR", "BAPM", "DEAT", "BURI"}
+MAX_LEVEL = 99   # GEDCOM levels have at most two digits
 FIX_TREE_ALONE = "Replace the damaged file, or retry with the tree alone."
 
 
@@ -70,40 +70,45 @@ class Node:
 
 # --- Decoding ---------------------------------------------------------------------------------------------
 
-def decode_gedcom(raw: bytes) -> Tuple[str, Dict[str, Any]]:
-    """Decode a tree by its byte order mark and declared CHAR. Never guesses silently: `problem` says when the
-    bytes did not decode as declared (then Latin-1 is used, as the importer always did) or CHAR was missing."""
-    info: Dict[str, Any] = {"declared": None, "charset": None, "problem": None}
+def import_text(raw: bytes) -> Tuple[str, str]:
+    """The text the importer reads: UTF-16 when a byte order mark says so, else UTF-8, else Latin-1."""
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         try:
-            text = raw.decode("utf-16")
+            return raw.decode("utf-16"), "UTF-16"
         except UnicodeDecodeError:
-            info.update(charset="LATIN-1", problem="charset_unsupported")
-            return raw.decode("latin-1"), info
-        m = re.search(r"(?m)^\s*1\s+CHAR\s+(\S+)", text)
-        info.update(declared=m.group(1) if m else None, charset="UTF-16")
-        return text, info
-    bom = raw.startswith(b"\xef\xbb\xbf")
-    body = raw[3:] if bom else raw
-    head_end = body.find(b"\n0 ", 1)
-    m = _CHAR_RE.search(body[: head_end if head_end > 0 else 8192])
-    declared = m.group(1).decode("ascii", "replace") if m else None
-    info["declared"] = declared
+            return raw.decode("latin-1"), "LATIN-1"
+    try:
+        return raw.decode("utf-8-sig"), "UTF-8"
+    except UnicodeDecodeError:
+        return raw.decode("latin-1"), "LATIN-1"
+
+
+def decode_gedcom(raw: bytes) -> Tuple[str, Dict[str, Any]]:
+    """Decode a tree as the importer does, and say whether that matches its byte order mark and declared CHAR.
+
+    `problem` is "charset_unsupported" when the declaration and the bytes disagree, or the declared set is one the
+    engine does not decode (ANSEL ...), and "charset_missing" when there is no CHAR line."""
+    text, used = import_text(raw)
+    m = re.search(r"(?m)^\s*1\s+CHAR\s+(\S+)", text[:8192])
+    declared = m.group(1) if m else None
     want = (declared or "").upper().replace("-", "")
-    if bom or want in ("UTF8", ""):
-        try:
-            text = body.decode("utf-8")
-            info["charset"] = "UTF-8"
-            if not declared and not bom:
-                info["problem"] = "charset_missing"
-            return text, info
-        except UnicodeDecodeError:
-            pass
-    elif want == "ASCII" and all(b < 0x80 for b in body):
-        info["charset"] = "ASCII"
-        return body.decode("ascii"), info
-    info.update(charset="LATIN-1", problem="charset_unsupported")
-    return body.decode("latin-1"), info
+    info: Dict[str, Any] = {"declared": declared, "charset": used, "problem": None}
+    if used == "LATIN-1":
+        ok = False
+    elif raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        ok = want in ("", "UNICODE", "UTF16")
+    elif raw.startswith(b"\xef\xbb\xbf"):
+        ok = want in ("", "UTF8")
+    elif want == "ASCII":
+        ok = all(b < 0x80 for b in raw)
+        info["charset"] = "ASCII" if ok else used
+    else:
+        ok = want in ("", "UTF8")
+    if not ok:
+        info["problem"] = "charset_unsupported"
+    elif not declared:
+        info["problem"] = "charset_missing"
+    return text, info
 
 
 # --- Parsing ----------------------------------------------------------------------------------------------
@@ -131,7 +136,10 @@ def parse_lines(text: str) -> Parsed:
             unparsed.append(no)
             continue
         level = int(m.group(1))
-        node = Node(level, m.group(2), m.group(3).upper(), (m.group(4) or "").strip(), no)
+        if level > MAX_LEVEL:
+            unparsed.append(no)
+            continue
+        node = Node(level, m.group(2), m.group(3), (m.group(4) or "").strip(), no)
         if level == 0:
             records.append(node)
             stack = [node]
@@ -154,48 +162,115 @@ def parse_lines(text: str) -> Parsed:
 
 # --- What the importer keeps ------------------------------------------------------------------------------
 
-def _consumes(node: Node, seen_name: Set[int]) -> bool:
-    """True when the importer keeps this line, given that its parent is kept."""
-    path = node.path
-    rec, depth = path[0], len(path)
-    if depth == 1:
-        return rec in ("HEAD", "INDI", "FAM", "TRLR")
-    if rec == "HEAD":
-        return path[1:] in {("GEDC",), ("GEDC", "VERS"), ("GEDC", "FORM"), ("CHAR",), ("SOUR",),
-                            ("SOUR", "VERS"), ("SOUR", "NAME")}
-    if rec == "INDI":
-        tag = path[1]
-        if depth == 2:
-            if tag == "NAME":
-                rid = id(node.parent)
-                if rid in seen_name:
-                    return False
-                seen_name.add(rid)
-                return True
-            if tag == "NOTE":
-                return node.pointer is None
-            return tag in ("SEX", "OCCU", "FAMC", "FAMS") or tag in INDI_EVENTS
-        if depth == 3:
-            if tag == "NAME":
-                return path[2] in ("GIVN", "SURN")   # repeat parts of the NAME value the importer reads
-            if tag == "NOTE":
-                return path[2] in ("CONT", "CONC")
-            if tag in INDI_EVENTS or tag == "OCCU":
-                if path[2] == "NOTE":
-                    return tag != "OCCU" and node.pointer is None
-                return path[2] in ("DATE", "PLAC")
-        return False
-    if rec == "FAM":
-        tag = path[1]
-        if depth == 2:
-            if tag in FAM_EVENTS:
-                # The importer keeps a family event only when both partners are known.
-                partners = {c.tag for c in node.parent.children if c.tag in ("HUSB", "WIFE") and c.pointer}
-                return partners == {"HUSB", "WIFE"}
-            return tag in ("HUSB", "WIFE", "CHIL")
-        if depth == 3:
-            return tag in FAM_EVENTS and path[2] in ("DATE", "PLAC")
-    return False
+def _name_parts(value: str) -> Tuple[str, str]:
+    m = re.search(r"/([^/]*)/", value)
+    if m:
+        return " ".join((value[:m.start()] + " " + value[m.end():]).split()), m.group(1).strip()
+    return " ".join(value.split()), ""
+
+
+def _same(a: str, b: str) -> bool:
+    return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+
+
+def _last(node: Node, tag: str, nonempty: bool = False) -> Optional[Node]:
+    found = None
+    for c in node.children:
+        if c.tag == tag and (c.value or not nonempty):
+            found = c
+    return found
+
+
+def kept_nodes(records: List[Node]) -> Set[int]:
+    """Ids of the nodes whose content the importer keeps, following import_gedcom line by line.
+
+    A record the importer reads twice keeps only its last copy; a family event needs both partners; an event
+    needs a date, a place or (for an occupation) a value; FAMC/FAMS count when the family lists the person back."""
+    kept: Set[int] = set()
+    last: Dict[Tuple[str, str], Node] = {}
+    for r in records:
+        if r.xref and r.tag in ("INDI", "FAM"):
+            last[(r.tag, r.xref)] = r
+    indis = {x for t, x in last if t == "INDI"}
+
+    def partner(fam: Node, tag: str) -> Optional[Node]:
+        node = _last(fam, tag, nonempty=True)
+        return node if node is not None and node.pointer in indis else None
+
+    def keep(node: Optional[Node]) -> None:
+        if node is not None:
+            kept.add(id(node))
+
+    for r in records:
+        if r.tag == "TRLR":
+            keep(r)
+        elif r.tag == "HEAD":
+            keep(r)
+            for c in r.children:
+                if c.tag in ("GEDC", "SOUR", "CHAR"):
+                    keep(c)
+                    for g in c.children:
+                        if (c.tag, g.tag) in (("GEDC", "VERS"), ("GEDC", "FORM"), ("SOUR", "VERS"), ("SOUR", "NAME")):
+                            keep(g)
+        elif r.tag == "INDI" and r.xref and last.get(("INDI", r.xref)) is r:
+            keep(r)
+            name_seen = False
+            has_note = False
+            for c in r.children:
+                if c.tag == "NAME" and not name_seen and any(_name_parts(c.value)):
+                    name_seen = True
+                    keep(c)
+                    given, surname = _name_parts(c.value)
+                    for g in c.children:
+                        if (g.tag == "GIVN" and _same(g.value, given)) or (g.tag == "SURN" and _same(g.value, surname)):
+                            keep(g)   # repeats part of the NAME value the importer reads
+                elif c.tag == "SEX" and c.value in ("M", "F", "U"):
+                    keep(c)
+                elif c.tag == "NOTE" and c.pointer is None and (c.value or has_note):
+                    has_note = True
+                    keep(c)
+                    for g in c.children:
+                        if g.tag in ("CONT", "CONC"):
+                            keep(g)
+                elif c.tag in ("FAMC", "FAMS"):
+                    fam = last.get(("FAM", c.value))
+                    if fam is not None:
+                        if c.tag == "FAMC":
+                            linked = any(ch.pointer == r.xref for ch in fam.children if ch.tag == "CHIL") and \
+                                (partner(fam, "HUSB") is not None or partner(fam, "WIFE") is not None)
+                        else:
+                            linked = any(p is not None and p.pointer == r.xref
+                                         for p in (partner(fam, "HUSB"), partner(fam, "WIFE")))
+                        if linked:
+                            keep(c)
+                elif c.tag in INDI_EVENTS or c.tag == "OCCU":
+                    date, place = _last(c, "DATE", True), _last(c, "PLAC", True)
+                    detail = c.tag == "OCCU" and bool(c.value)
+                    if date is None and place is None and not detail:
+                        if c.tag in ("DEAT", "BURI"):
+                            keep(c)   # still marks the person as dead
+                        continue
+                    keep(c)
+                    keep(date)
+                    keep(place)
+                    note = _last(c, "NOTE", True)
+                    if note is not None and note.pointer is None and not detail:
+                        keep(note)
+        elif r.tag == "FAM" and r.xref and last.get(("FAM", r.xref)) is r:
+            keep(r)
+            husb, wife = partner(r, "HUSB"), partner(r, "WIFE")
+            keep(husb)
+            keep(wife)
+            for c in r.children:
+                if c.tag == "CHIL" and c.pointer in indis and (husb or wife):
+                    keep(c)
+                elif c.tag in FAM_EVENTS and husb and wife:
+                    date, place = _last(c, "DATE", True), _last(c, "PLAC", True)
+                    if date is not None or place is not None:
+                        keep(c)
+                        keep(date)
+                        keep(place)
+    return kept
 
 
 # --- Path resolution --------------------------------------------------------------------------------------
@@ -368,23 +443,19 @@ def account(package: Package, profile: str = "publication", decoder=None) -> Dic
             tally.note("tree", "version_unsupported", None)
 
     # Mark what the importer keeps, then group the rest by the first line its parent kept.
-    seen_name: Set[int] = set()
+    kept = kept_nodes(records)
     consumed = 0
     reported_roots: List[Node] = []
-
-    def walk(node: Node, parent_kept: bool) -> None:
-        nonlocal consumed
-        kept = parent_kept and _consumes(node, seen_name)
-        node.consumed = kept
-        if kept:
+    todo: List[Tuple[Node, bool]] = [(rec, True) for rec in reversed(records)]
+    while todo:   # iterative, so no nesting depth can exhaust the stack
+        node, parent_kept = todo.pop()
+        node.consumed = parent_kept and id(node) in kept
+        if node.consumed:
             consumed += 1
         elif parent_kept:
             reported_roots.append(node)
-        for child in node.children:
-            walk(child, kept)
-
-    for rec in records:
-        walk(rec, True)
+        todo.extend((child, node.consumed) for child in reversed(node.children))
+    reported_roots.sort(key=lambda n: n.line)
     report["lines"] = {"total": parsed.total_lines, "consumed": consumed, "reported": parsed.total_lines - consumed}
 
     unsupported: Dict[str, Dict[str, Any]] = {}
@@ -398,9 +469,11 @@ def account(package: Package, profile: str = "publication", decoder=None) -> Dic
 
     # Categories that do not depend on the photo checks.
     def walk_all(node: Node):
-        yield node
-        for child in node.children:
-            yield from walk_all(child)
+        todo = [node]
+        while todo:
+            current = todo.pop()
+            yield current
+            todo.extend(reversed(current.children))
 
     media_nodes: List[Node] = []
     for rec in records:
@@ -420,7 +493,7 @@ def account(package: Package, profile: str = "publication", decoder=None) -> Dic
                 tally.add("notes", "flagged", "unresolved_xref" if missing else "unsupported_tag", rec.xref)
             elif node.tag == "OBJE":
                 media_nodes.append(node)
-            elif node.tag in ("FAMC", "FAMS", "HUSB", "WIFE", "CHIL") and node.consumed and ptr:
+            elif node.tag in ("FAMC", "FAMS", "HUSB", "WIFE", "CHIL") and node.level == 1 and ptr:
                 want = "FAM" if node.tag in ("FAMC", "FAMS") else "INDI"
                 if ptr not in by_xref or by_xref[ptr].tag != want:
                     tally.note("tree", "unresolved_xref", rec.xref)
@@ -528,7 +601,11 @@ def redact(report: Dict[str, Any]) -> Dict[str, Any]:
         "profile": report["profile"],
         "verdict": report["verdict"],
         "refusals": dict(Counter(r["code"] for r in report["refusals"])),
-        "input": {k: report["input"].get(k) for k in ("kind", "version", "charset", "bytes")},
+        "input": {"kind": report["input"].get("kind"), "charset": report["input"].get("charset"),
+                  "bytes": report["input"].get("bytes"),
+                  # the header's text is the author's: only a plain version number passes
+                  "version": (lambda v: v if v and re.fullmatch(r"\d{1,2}(?:\.\d{1,2}){0,2}", v) else
+                              ("other" if v else None))(report["input"].get("version"))},
         "lines": dict(report["lines"]),
         "categories": {k: dict(v) for k, v in report["categories"].items()},
         "issues": {f"{i['category']}.{i['reason']}": i["count"] for i in report.get("issues", [])},

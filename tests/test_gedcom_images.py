@@ -141,3 +141,10 @@ def test_real_decoder_refuses_images_a_header_check_passes(tmp_path, name, data)
     path = _write(tmp_path, name, data)
     assert check_image(path)["status"] == "unsupported_format"
     assert check_image(path, profile="local")["status"] == "unsupported_format"
+
+
+def test_jpeg_frame_header_after_large_metadata_is_found(tmp_path, no_decoder):
+    big_app = b"\xff\xe1" + (65_535).to_bytes(2, "big") + b"\0" * 65_533      # one full-size metadata segment
+    data = JPEG[:2] + big_app * 2 + JPEG[2:]
+    res = check_image(_write(tmp_path, "big.jpg", data), profile="local")
+    assert res["status"] == "ok" and (res["width"], res["height"]) == (3, 2)
