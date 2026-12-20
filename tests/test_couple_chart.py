@@ -781,3 +781,142 @@ def test_child_order_ignores_a_restricted_birth_year(cs):
     finally:
         con.execute("UPDATE persons SET extra_json = ? WHERE id = ?", (old, rene))
         con.execute("UPDATE person_computed SET birth_year = 1922 WHERE person_id = ?", (rene,))
+
+
+# A small tree: one recorded ancestor generation per side, as many family files start.
+_PAIR = """0 HEAD
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Albert /Ostrava/
+1 SEX M
+1 BIRT
+2 DATE 1809
+1 DEAT
+2 DATE 1865
+1 FAMS @F1@
+1 FAMC @F2@
+0 @I2@ INDI
+1 NAME Celestine /Dorn/
+1 SEX F
+1 BIRT
+2 DATE 1818
+1 DEAT
+2 DATE 1882
+1 FAMS @F1@
+1 FAMC @F3@
+0 @I3@ INDI
+1 NAME Tobiah /Ostrava/
+1 SEX M
+1 BIRT
+2 DATE 1778
+1 DEAT
+2 DATE 1851
+1 FAMS @F2@
+0 @I4@ INDI
+1 NAME Nell /Hanko/
+1 SEX F
+1 BIRT
+2 DATE 1784
+1 DEAT
+2 DATE 1818
+1 FAMS @F2@
+0 @I5@ INDI
+1 NAME Rupert /Dorn/
+1 SEX M
+1 BIRT
+2 DATE 1791
+1 DEAT
+2 DATE 1849
+1 FAMS @F3@
+0 @I6@ INDI
+1 NAME Eliza /Parr/
+1 SEX F
+1 BIRT
+2 DATE 1794
+1 DEAT
+2 DATE 1825
+1 FAMS @F3@
+0 @I7@ INDI
+1 NAME Robin /Ostrava/
+1 SEX M
+1 BIRT
+2 DATE 1843
+1 DEAT
+2 DATE 1926
+1 FAMC @F1@
+0 @I8@ INDI
+1 NAME Walt /Ostrava/
+1 SEX M
+1 BIRT
+2 DATE 1850
+1 DEAT
+2 DATE 1862
+1 FAMC @F1@
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 CHIL @I7@
+1 CHIL @I8@
+1 MARR
+2 DATE 1842
+2 PLAC Harrowfield
+0 @F2@ FAM
+1 HUSB @I3@
+1 WIFE @I4@
+1 CHIL @I1@
+0 @F3@ FAM
+1 HUSB @I5@
+1 WIFE @I6@
+1 CHIL @I2@
+0 TRLR
+"""
+
+
+@pytest.fixture(scope="module")
+def pair(tmp_path_factory):
+    from engine.core.db import connect_db, default_db_path
+    from engine.core.import_gedcom import import_gedcom_to_workspace
+    from engine.core.scaffold import init_workspace
+
+    base = tmp_path_factory.mktemp("pair")
+    ws = base / "ws"
+    init_workspace(str(ws), project_id="pair", name="Pair", locale="en")
+    (base / "p.ged").write_text(_PAIR, encoding="utf-8")
+    import_gedcom_to_workspace(str(base / "p.ged"), str(ws), root_person="Robin Ostrava")
+    con = connect_db(default_db_path(str(ws)))
+    yield ws, con
+    con.close()
+
+
+@pytest.mark.parametrize("layout,requested", [("poster", 6), ("spread", 4)])
+def test_depth_label_states_the_generations_drawn_not_the_capacity(pair, tmp_path, layout, requested):
+    ws, con = pair
+    out = tmp_path / f"{layout}.html"
+    report = render_couple_chart(con, ws, str(out), partner_a="I1", partner_b="I2", layout=layout)
+    assert report["generations"] == 1
+    assert report["requested_generations"] == requested
+    html = out.read_text(encoding="utf-8")
+    assert "1 generation of ancestors" in html
+    assert f"{requested} generations" not in html
+
+
+def test_small_tree_fills_the_poster(pair):
+    _, con = pair
+    sheet = layout_chart(build_couple_chart(con, "I1", "I2", generations=6), "poster")
+    from engine.core.couple_layout import FORMATS
+
+    f = FORMATS["poster"]
+    boxes = [c.box for c in sheet.pages[0].cards]
+    width = max(b.right for b in boxes) - min(b.x for b in boxes)
+    height = max(b.bottom for b in boxes) - min(b.y for b in boxes)
+    body_w = f.width - 2 * f.margin
+    body_h = f.height - f.margin - f.header - f.bottom - f.footer
+    assert width >= 0.6 * body_w, width
+    # Bigger type, not stretched boxes: the parents' names print at about four times the poster minimum. Two rows
+    # of people cannot fill a 50 cm height at a sensible size, so the sheet says so instead of inflating the type.
+    names = [t.size_pt for t in sheet.pages[0].texts if t.font == "serif" and t.text.startswith(("Tobiah", "Nell"))]
+    assert min(names) >= 3.5 * f.min_name, names
+    assert height < 0.6 * body_h
+    assert any("small part of the poster" in w for w in sheet.warnings), sheet.warnings

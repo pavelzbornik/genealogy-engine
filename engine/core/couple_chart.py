@@ -139,6 +139,16 @@ def chart_strings(locale: str) -> Dict[str, str]:
     return CHART_STRINGS.get(loc, CHART_STRINGS["en"])
 
 
+def generations_label(n: int, locale: str) -> str:
+    """"{n} generations of ancestors" with the right singular and plural forms."""
+    loc = (locale or "en").lower().split("-")[0]
+    if loc == "cs":
+        return f"{n} generace předků" if 1 <= n <= 4 else f"{n} generací předků"
+    if loc == "fr":
+        return f"{n} génération d\u2019ancêtres" if n == 1 else f"{n} générations d\u2019ancêtres"
+    return f"{n} generation of ancestors" if n == 1 else f"{n} generations of ancestors"
+
+
 def children_label(n: int, locale: str) -> str:
     s = chart_strings(locale)
     key = "child_1" if n == 1 else ("child_2" if 2 <= n <= 4 else "child_5")
@@ -631,6 +641,7 @@ def render_couple_chart(con: sqlite3.Connection, workspace_root: Any, out_path: 
         "html_path": paths["html"],
         "pdf_path": paths["pdf"],
         "generations": sheet.generations,
+        "requested_generations": sheet.requested,
         "recorded_generations": shown.recorded_generations,
         "numbering": shown.numbering,
         "audience": shown.audience,

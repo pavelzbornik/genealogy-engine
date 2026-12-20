@@ -13,7 +13,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from .book_themes import get_theme
 from .chart_text import ellipsize, family_for, line_height_mm, width_mm, wrap
-from .couple_chart import Card, ChartDoesNotFit, CoupleChart, chart_strings, children_label
+from .couple_chart import Card, ChartDoesNotFit, CoupleChart, chart_strings, children_label, generations_label
 
 EPS = 0.01
 
@@ -99,11 +99,22 @@ class Sheet:
     pages: List[Page]
     trim_mm: Tuple[int, int]
     bleed_mm: int
-    generations: int
+    generations: int            # ancestor generations drawn
     min_pt: float
     chart: CoupleChart
     fonts: Dict[str, str]
     warnings: List[str] = field(default_factory=list)
+    requested: int = 0          # the generations asked for (the sheet's capacity)
+
+
+def _figure_height(page: "Page") -> float:
+    boxes = [c.box for c in page.cards]
+    return (max(b.bottom for b in boxes) - min(b.y for b in boxes)) if boxes else 0.0
+
+
+def drawn_depth(chart: CoupleChart) -> int:
+    """Ancestor generations that hold someone on the chart; empty and unknown slots do not count."""
+    return max([c.gen for c in chart.ancestors if c.kind in ("person", "withheld", "repeat")] or [0])
 
 
 @dataclass(frozen=True)
@@ -136,6 +147,11 @@ class Format:
     child_pt: float
     max_generations: int
     line_pt: float
+    # A small tree grows instead of floating in white space: the partners' type may reach this multiple of
+    # partner_pt, their cards widen up to partner_grow times, and a generation column is at most max_col wide.
+    max_partner_scale: float = 1.45
+    partner_grow: float = 1.0
+    max_col: float = 1000.0
 
 
 FORMATS: Dict[str, Format] = {
@@ -144,17 +160,17 @@ FORMATS: Dict[str, Format] = {
         header=54, footer=36, center_gap=20, partner_w=82, col_gap=5.5, vgap=2.4, pad=2.0, bar=1.6,
         partner_pt=19, gen_pt=(16, 14, 12.5, 11.5, 11, 10.5, 10.5), min_name=10.5, min_detail=10.0,
         detail_ratio=0.84, title_pt=54, kicker_pt=12, subtitle_pt=16, note_pt=11, child_pt=13,
-        max_generations=7, line_pt=0.8),
+        max_generations=7, line_pt=0.8, max_partner_scale=2.6, partner_grow=1.7, max_col=130),
     "spread": Format(
         name="spread", width=420, height=297, page_w=210, bleed=3, margin=13, bottom=14, gutter=14,
         header=21, footer=27, center_gap=28, partner_w=41, col_gap=3.4, vgap=1.2, pad=1.1, bar=1.0,
         partner_pt=10.5, gen_pt=(9.2, 8.6, 8.0, 7.6, 7.4), min_name=7.4, min_detail=7.0,
         detail_ratio=0.88, title_pt=19, kicker_pt=7, subtitle_pt=8.5, note_pt=7.0, child_pt=8.8,
-        max_generations=4, line_pt=0.5),
+        max_generations=4, line_pt=0.5, max_partner_scale=1.8, partner_grow=1.3, max_col=62),
 }
 
 # Largest first: a sparse tree gets larger type, a dense one shrinks until the outer generations hit the minimum.
-_SCALES = (1.7, 1.6, 1.5, 1.42, 1.34, 1.26, 1.19, 1.12, 1.06, 1.0, 0.94, 0.88, 0.82, 0.77, 0.72, 0.68, 0.64, 0.6,
+_SCALES = (3.2, 2.9, 2.6, 2.35, 2.1, 1.9, 1.7, 1.6, 1.5, 1.42, 1.34, 1.26, 1.19, 1.12, 1.06, 1.0, 0.94, 0.88, 0.82, 0.77, 0.72, 0.68, 0.64, 0.6,
            0.56, 0.52, 0.48, 0.45)
 
 
@@ -188,7 +204,10 @@ class _Builder:
         return max(self.fmt.min_name, round(min(base * self.scale, cap), 2))
 
     def partner_size(self) -> float:
-        return round(self.fmt.partner_pt * min(max(self.scale, 0.7), 1.45), 2)
+        return round(self.fmt.partner_pt * min(max(self.scale, 0.7), self.fmt.max_partner_scale), 2)
+
+    def partner_w(self) -> float:
+        return self.fmt.partner_w * min(max(self.scale, 1.0), self.fmt.partner_grow)
 
     def detail_pt(self, name_pt: float) -> float:
         return max(self.fmt.min_detail, round(name_pt * self.fmt.detail_ratio, 2))
@@ -314,9 +333,10 @@ class _Builder:
         f, chart = self.fmt, self.chart
         G = max([c.gen for c in chart.ancestors] or [0])
         G = max(G, 1)
-        partner_left_a = self.cx - f.center_gap / 2 - f.partner_w
-        partner_right_b = self.cx + f.center_gap / 2 + f.partner_w
-        col_w = (partner_left_a - f.margin - G * f.col_gap) / G
+        pw = self.partner_w()
+        partner_left_a = self.cx - f.center_gap / 2 - pw
+        partner_right_b = self.cx + f.center_gap / 2 + pw
+        col_w = min((partner_left_a - f.margin - G * f.col_gap) / G, f.max_col)
         if col_w < 18:
             raise _Fit()
         self.header()
@@ -328,8 +348,9 @@ class _Builder:
     def header(self) -> None:
         f, s, chart = self.fmt, self.s, self.chart
         recorded = max(chart.recorded_generations.values() or [0])
-        gens = s["generations_of"].format(n=chart.generations, total=recorded) if recorded > chart.generations \
-            else s["generations"].format(n=chart.generations)
+        shown = drawn_depth(chart)   # what the sheet holds, not the capacity that was requested
+        gens = s["generations_of"].format(n=shown, total=recorded) if recorded > shown \
+            else generations_label(shown, chart.locale)
         bits = [s["union"].format(year=chart.union_year) if chart.union_year else "", chart.union_place, gens]
         subtitle = " \u00b7 ".join(b for b in bits if b)
         kicker = s["kicker"].upper()
@@ -436,12 +457,12 @@ class _Builder:
 
     def center_block(self, left_a: float, right_b: float) -> float:
         f, chart, s = self.fmt, self.chart, self.s
-        pw = f.partner_w
+        pw = self.partner_w()
         size = self.partner_size()
         rows = {side: self.card_lines(card, pw, size, partner=True)
                 for side, card in (("a", chart.partner_a), ("b", chart.partner_b))}
         ph = max(self.card_height(r) for r in rows.values())
-        child_pt = max(f.min_name, round(f.child_pt * min(max(self.scale, 0.75), 1.3), 2))
+        child_pt = max(f.min_name, round(f.child_pt * min(max(self.scale, 0.75), f.max_partner_scale * 0.9), 2))
         child_det = self.detail_pt(child_pt)
         note_rows = {}
         for side in ("a", "b"):
@@ -639,7 +660,12 @@ def _attempt(chart: CoupleChart, fmt: Format, fonts: Dict[str, str]) -> Optional
             warnings = sorted(set(builder.warnings))
             if drop_places:
                 warnings.append("Compact cards: places are left out so the names stay legible at this depth.")
-            return Sheet(fmt.name, pages, trim, fmt.bleed, chart.generations, min_pt, chart, fonts, warnings)
+            used = _figure_height(pages[0]) / (fmt.height - fmt.margin - fmt.header - fmt.bottom - fmt.footer)
+            if fmt.name == "poster" and used < 0.5:
+                warnings.append("This tree fills a small part of the poster at the largest type the chart uses. "
+                                "The A4 spread, or the extended couple with descendants, uses the space better.")
+            return Sheet(fmt.name, pages, trim, fmt.bleed, drawn_depth(chart), min_pt, chart, fonts, warnings,
+                         requested=chart.generations)
     return None
 
 
