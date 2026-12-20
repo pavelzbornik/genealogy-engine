@@ -10,7 +10,7 @@ The shared example in every demo is the invented *Lavergne & Morel*, Edition 2, 
 
 # Part 1: what the historian does
 
-1. **Start from what they have.** A GEDCOM file, a ZIP exported by their genealogy program, or their engine workspace. They can add a story and the photos they may reproduce. Their research files are never changed.
+1. **Start from what they have.** A GEDCOM file, a ZIP exported by their genealogy program, or their engine workspace. They can attach photos they may reproduce to a person or a chapter, and paste their own story into a chapter, without editing any file. Their research files are never changed.
 2. **Pick a route.**
    - *On their own computer, free.* One command opens a private proof in their browser.
    - *Through a service, by file.* They upload the GEDCOM or ZIP on the service's page.
@@ -42,41 +42,87 @@ The group's combined walkthrough, which the strategy thread owns, shows these st
 | Storage, retention, deletion of raw input | deletes its own temporary folders | deletes uploads after processing, cancellation or expiry |
 | Accounts, invitations, payment, printing | no | yes |
 | Approved edition packages (print, reader) | writes them | consumes them |
+| Layout facts: interior pages per layout and volume, trim, bleed | yes, from the rendered files | reads them |
+| Product rules, page minimums and multiples, prices and quotes | no | yes |
 
 ## Input
 
-The engine accepts three inputs. All of them go through the existing importer and the fidelity branch's package reader and accounting. This work adds no second GEDCOM parser or ZIP reader.
+All routes use the existing importer and the fidelity branch's package reader and accounting. This work adds no second GEDCOM parser or ZIP reader. The local route also reads a native engine workspace: its canonical data is copied into a temporary workspace and the original is never written.
 
-1. **A plain GEDCOM** (5.5 or 5.5.1). It gives a reference book with no media.
-2. **A ZIP** holding one GEDCOM and the files it references. This covers ZIPs from genealogy programs and the engine's own `export gedcom --bundle zip`. Media paths are resolved relative to the GEDCOM. A ZIP needs no `publication.json`.
-3. **A native engine workspace.** It is read, never written. Its canonical data is copied into a temporary workspace.
+### Published input contract, version 1
 
-A ZIP may also carry `publication.json`, versioned and optional, which the engine both reads and writes:
+| Input | Required | What the proof can include |
+| --- | --- | --- |
+| Standalone GEDCOM | One readable GEDCOM 5.5.1 file with a header, data records, at least one usable person and a trailer. | Family facts and charts. Remote links and missing images are listed as omissions. |
+| Tree and media ZIP | Exactly one GEDCOM 5.5.1 file. Every other file is a supported local image referenced by a GEDCOM media record. A ZIP holding only the GEDCOM also qualifies. No manifest. | The same, plus the linked photos the owner approves. |
+| Publication ZIP | One GEDCOM plus `publication.json` at the ZIP root. Every chapter and every image not referenced by the GEDCOM is declared in it. | The same, plus authored chapters, placements, captions and permissions. |
+
+The engine also reads GEDCOM 5.5 locally. GEDCOM 7 and `.gdz` (GEDZIP) get an actionable "unsupported version" message. Vendor dialects and encodings are tested one by one before the published list grows. Paths inside the GEDCOM resolve relative to the GEDCOM's folder. Paths in `publication.json` resolve relative to the ZIP root. Every path must resolve inside the package to exactly one regular file. The engine never follows a URL.
+
+### `publication.json` version 1
 
 ```json
 {
-  "format": "genealogy-publication-input", "version": 1,
+  "format": "genealogy-publication-input",
+  "version": 1,
   "tree": "family.ged",
-  "language": "fr",
-  "title": "Lavergne & Morel",
+  "audience": "private-draft",
+  "language": "en",
+  "title": "Ashwell & Corran",
   "focus": {"family": "@F1@"},
-  "chapters": [{"file": "stories/mariage.md", "family": "@F1@", "illustrations": ["media/montfleury.jpg"]}],
-  "media": [{"file": "media/montfleury.jpg", "caption": "Montfleury", "kind": "illustration", "rights": "review_required"}],
-  "audience": "private-draft"
+  "chapters": [
+    {"id": "wedding", "file": "stories/wedding.md", "title": "The wedding at Brockmere", "family": "@F1@", "illustrations": ["brockmere"]}
+  ],
+  "media": [
+    {"id": "brockmere", "file": "media/brockmere.jpg", "kind": "illustration", "caption": "Brockmere, an imagined view", "rights": "review_required"},
+    {"id": "portrait-tom", "file": "media/tom-1950.jpg", "kind": "photo", "caption": "Tom Ashwell, 1950", "rights": "permitted", "person": "@I1@"}
+  ]
 }
 ```
 
-- `focus` names one GEDCOM family (a couple) or one person (`{"person": "@I1@"}`). The book and poster are built around it.
-- `chapters` are author Markdown files placed by family. The first goes in the existing main-story path, `data/story.md`.
-- Each `media` entry is `rights`: `permitted`, `review_required` (the default) or `withheld`. Only `permitted` media can be printed. `review_required` becomes one decision in the proof. Media of restricted people stay withheld whatever the file says.
-- `audience` is always `private-draft` in input. Input never authorizes sharing.
-- Unknown fields are ignored and listed in the details. An unknown `version` is refused.
+| Field | Rule |
+| --- | --- |
+| `format` | Required. Exactly `"genealogy-publication-input"`. |
+| `version` | Required. The integer `1`. Any other value stops with "unsupported publication.json version". |
+| `tree` | Required. Root-relative path of the package's only GEDCOM. |
+| `audience` | Required. Exactly `"private-draft"`. Input never authorizes sharing. |
+| `language` | Optional. `cs`, `fr` or `en`. Defaults to `en`. |
+| `title` | Optional. At most 120 characters. Becomes the cover title and `edition.title`. |
+| `example` | Optional boolean. Informational only: it marks a demonstration package and changes nothing. |
+| `focus` | Optional. Exactly one of `{"family": xref}` or `{"person": xref}`, and the record must exist in the tree. Defaults to the importer's choice. |
+| `chapters` | Optional, ordered. The array order is the book order. Each entry has: `id` (required, unique, `[a-z0-9-]{1,40}`); `file` (required, under `stories/`, a UTF-8 Markdown file of at most 1 MB); `title` (optional); at most one of `family` or `person`, an xref in the tree, defaulting to `focus`; and `illustrations` (optional, a list of `media` ids). |
+| `media` | Optional. Each entry has: `id` (required, unique); `file` (required, under `media/`, or the resolved path of a GEDCOM media file to set its caption and rights); `kind` (`photo`, `illustration` or `document`); `caption` (optional); `rights` (`permitted`, `review_required` or `withheld`, defaulting to `review_required`); and `person` (optional, an xref in the tree, which shows the image with that person). The entry must be placed: by `person`, by a chapter's `illustrations`, or both. A chapter is the only way to place an image by family or topic. |
 
-Division of work with the fidelity branch (proposed in both specs):
+Unknown fields are reported in the details and ignored. Markdown may not contain raw HTML, scripts, iframes or remote resources. Images in Markdown are not allowed: pictures enter only through `media`.
 
-- The fidelity branch owns extraction: `engine.core.gedcom_package.open_package(path, tmp_dir, gedcom=None) -> Package` unpacks a ZIP or folder into a temporary folder the caller provides. It rejects unsafe entries (absolute or `..` names, symlinks, device files, encrypted or nested archives, oversize entries or totals) and finds the single GEDCOM. It also owns the read-only accounting, `account(package) -> fidelity`.
-- This work owns `publication.json`: its schema, versions, focus, chapters, captions, rights and audience. The importer never reads it. The publisher resolves it and passes plain arguments: `approved_media=[{path, caption, kind, rights}]` for media the owner explicitly permitted, and `extra_media=[...]` for author files no GEDCOM record references, such as an illustration. `review_required` counts as not approved.
-- This work copies chapter Markdown in, the first as `data/story.md` and the rest as `data/stories/<name>.md` with front matter.
+### Checks, in order
+
+The local route, the connector and any host run the same checks. The first failure stops the build before rendering, and its message names the field or entry.
+
+1. **Package** (`open_package`, fidelity branch). Unsafe names are refused: absolute paths, `..`, symlinks, devices, encrypted or nested archives, and directory or regular-file entries only. So are packages over 2,000 entries, 500 MB expanded, 25 MB for one image, or 100:1 expansion. Content is checked, not just the file extension. Two GEDCOMs stop with "This package holds two family trees. Choose one." The engine never guesses or combines.
+2. **Tree.** The existing importer detects the version and encoding. It refuses a broken structure or a tree with no usable person. It lists unsupported fields, unresolved links and records it cannot place. It drops nothing silently. A privacy or family restriction it cannot interpret keeps the affected material out of sharing.
+3. **Inventory.** The importer's accounting resolves every GEDCOM media reference: present locally, missing, or remote. Remote links are counted and never requested ("12 photo links found. No photos included.").
+4. **Assignment.** Every file other than the GEDCOM and `publication.json` must be either a supported image referenced by the GEDCOM or declared in `publication.json`. Anything else is unassigned: a Word document, a loose photo, an unsupported format. An unassigned file refuses the whole package with a correction. The selection screen and the host offer two ways forward: send the tree alone, or link the photos and paste the story there. A partial submission is never accepted silently.
+5. **Manifest**, when present. The checks run in this order: `format`, `version`, `tree`, `audience`, `focus`, each chapter (file, anchor, unique id, illustrations), each media entry (file, kind, rights, person, placement). The message names the first failing field with its JSON path, for example `chapters[0].file: stories/wedding.md is missing`.
+6. **Images.** JPEG, PNG and WebP only, checked with the standard library: signature, header dimensions and structure. A file whose content disagrees with its name is refused. A file referenced by both the GEDCOM and the manifest counts once.
+7. **Rights.** A missing value means `review_required`. A file's `permitted` is the author's statement. In the proof, the owner still confirms once for all permitted pictures ("I may reproduce these 3 pictures"). Media of restricted people stay withheld, whatever the file says. Unapproved media never reach print or sharing.
+
+Temporary source files are deleted after the run, a refusal, a cancellation or expiry. A new selection needs a new confirmation.
+
+### Adding photos and stories without editing JSON
+
+The local proof and the connector's selection screen let the owner:
+- attach a photo from their computer to a person (`media[].person`) or to a chapter (`chapters[].illustrations`), with a caption and a rights choice;
+- paste or write text into a new or existing chapter and place it in the chapter order;
+- send the tree alone.
+
+Each action writes the file into the selection and updates `publication.json`. The screen re-runs the checks before it shows "Send this selection", so the connector only ever produces a package that passes them. The connector puts the GEDCOM at the root with its media at their GEDCOM-relative paths, authored chapters under `stories/` and added images under `media/`.
+
+### Division of work with the fidelity branch (proposed in both specs)
+
+- The fidelity branch owns extraction: `engine.core.gedcom_package.open_package(path, tmp_dir, gedcom=None) -> Package`. It also owns the read-only accounting, `account(package) -> fidelity`, which provides the inventory in check 3.
+- This work owns `publication.json` and checks 4 to 7. It passes the importer plain arguments: `approved_media=[{path, caption, kind, rights}]`, and `extra_media=[...]` for declared files no GEDCOM record references. `review_required` counts as not approved.
+- This work copies chapters in, in array order: the first as `data/story.md`, the rest as `data/stories/<id>.md` with front matter.
 
 ## Headless API
 
@@ -99,6 +145,31 @@ cleanup(work_dir)                              # removes the temporary workspace
 - Artwork that anyone other than the owner can receive (reader files, print packages) is always the shared rendition, with no placeholder, count or clue about withheld people. The proof shows exactly that rendition, so the owner approves what others will see. A private-review proof is never packaged. An item goes into a package only when its renderer's report states that it was rendered for a shared audience: no placeholder slots, no counts, and no estimated years derived from or replacing a withheld person's facts (for example a birth year inferred from a permitted death). Absent names are not proof of safety. An item without that statement stays available in the private proof and is refused for packaging, with the reason "not proven safe to share" in the details. Today the chart states it (`audience="shared"`, PR #177). The book does not: with the privacy branch (#176) it withholds restricted people but still prints protected slots and can print an inferred year. So book items are refused until the book export gains such a mode, and this work does not change #176.
 - `approve` takes the hashes the person was shown, so a host page and the local page bind approval to the same bytes.
 - Browser and agent routes match because both hand the same kind of input ZIP to `build_proof`. The same selection gives the same proof whichever route carried it.
+
+## Layout facts
+
+The engine reports what it rendered. Pricing, supplier products, minimums and page multiples belong to the host. The engine contains no prices and estimates nothing from file size, surname counts or numbers of people.
+
+`report.json` has a `layouts` list, with one entry per rendered alternative:
+
+```json
+{"id": "branch+sources", "label": "Ashwell branch with the source register", "product": "book",
+ "settings": {"focus": "@F1@", "generations": 5, "include": ["stories", "register", "sources", "index"]},
+ "trim_mm": [210, 297], "bleed_mm": 3,
+ "volumes": [{"volume": 1, "interior_pages": 48, "chapters": ["wedding"], "cover": "separate"}]}
+```
+
+- `interior_pages` counts the pages of the interior PDF and excludes covers. The book's cover becomes separate artwork, through a `cover=False` option this work adds to the book export, so supplier pages are never counted. A poster reports `sheets` and `trim_mm` instead.
+- **Alternatives are real renders.** In the proof, the owner can ask for alternatives to compare: a branch alone, the branch plus registers or sources, more or fewer generations, with or without a chapter. Each one is rendered and reported with its own facts. The engine labels the differences and never interpolates between them.
+- **No silent changes to length.** The engine never pads, truncates or drops content to meet a page range. If the host says a product cannot take the page count, the proof shows that next to the free PDF, and the owner chooses what to change.
+- **Several volumes: requirements only for now.** The current contracts carry a single book interior: the print handoff's `items[]`, the reader's `book.pdf` and the edition fingerprint. They stay unchanged and compatible. A multi-volume edition must meet these requirements:
+  - It is only made when the owner asks, for volumes of at most N interior pages, where N comes from the host's product.
+  - Splits fall only at chapter boundaries, and a chapter longer than N is reported as unsplittable.
+  - Each volume has fresh pagination and its own contents, index and cover, and reports its own facts.
+  - Nothing is padded or truncated.
+  - The owner approves the set as a whole.
+
+  Ordering a set stays unavailable until a later version of the handoff identifies each approved volume, its covers, the order and the set, and until every consumer can recheck those exact files. This spec defines no set format.
 
 ## The local route
 
@@ -220,6 +291,90 @@ Three PRs, each with a cross-family review, after PRs #176 and #177:
 2. `package` with print and reader parts, using the shared rendition.
 3. The local connector, the selection screen, the upload contract and the skill.
 
+## Examples
+
+These are synthetic cases for the tests. The family, places and pictures are invented.
+
+```gherkin
+Feature: Publishing input
+
+  Scenario: A GEDCOM with photo links and no local images
+    Given a GEDCOM 5.5.1 file with 12 media records pointing at https URLs
+    When the proof is built
+    Then the book is built from the facts alone
+    And the details say "12 photo links found. No photos included."
+    And no network request is made
+
+  Scenario: Documents and loose photos without a tree
+    Given a ZIP holding two .docx files and five .jpg files
+    When the package is checked
+    Then it is refused with "We need your family tree. Choose the .ged file exported by your genealogy program."
+
+  Scenario: A tree with unassigned extras
+    Given a ZIP holding one GEDCOM, one .docx file and 40 images no GEDCOM record references, and no publication.json
+    When the package is checked
+    Then it is refused before rendering, and the unassigned entries are counted
+    And the owner is offered "send the tree alone" or "link the photos and paste the story"
+
+  Scenario: Two trees
+    Given a ZIP holding two GEDCOM files
+    When the package is checked
+    Then it stops with "This package holds two family trees. Choose one."
+    And nothing is imported from either
+
+  Scenario: An export ZIP without a manifest
+    Given a ZIP holding one GEDCOM and the three images its media records reference, one of them missing
+    When the proof is built
+    Then the two present images are review decisions
+    And the missing one is listed as an omission
+
+  Scenario: A publication ZIP
+    Given the synthetic package "Ashwell & Corran": eight people, one chapter "wedding" and one illustration with rights "review_required"
+    When the proof is built
+    Then the register holds eight people and the chapter appears first in the order of chapters
+    And the illustration is held for one review decision and is printed only after the owner permits it
+
+  Scenario Outline: A manifest error stops before rendering
+    Given a publication ZIP whose publication.json has <fault>
+    When the package is checked
+    Then it stops with a message naming <field>
+    And no page is rendered
+
+    Examples:
+      | fault                                  | field                |
+      | "version": 2                           | version              |
+      | a chapter file that is not in the ZIP  | chapters[0].file     |
+      | "family": "@F9@", which is not in the tree | chapters[0].family |
+      | a media entry no chapter or person uses | media[0]            |
+
+  Scenario: The same selection by browser and by connector
+    Given one selection made once in the browser upload and once through the connector
+    When both proofs are built
+    Then they have the same content, omissions, privacy results and interior page counts
+
+  Scenario: Declining in the selection screen
+    Given a draft awaiting confirmation
+    When the person declines
+    Then no family data and no upload slot leave the computer
+
+Feature: Layout facts
+
+  Scenario: Page count follows the chosen content, not the number of people
+    Given one tree rendered once with the chapter and once without it
+    Then each layout reports its own interior page count from its own PDF
+    And neither count includes the cover
+
+  Scenario: A book outside a product's page range
+    Given a rendered book of 19 interior pages and a host product that needs at least 24
+    Then the proof shows the limit next to the free PDF
+    And nothing is padded
+
+  Scenario: Several volumes are requested
+    Given a 500-page book and a requested limit of 200 pages per volume
+    Then the engine proposes splits at chapter boundaries only, each volume freshly paginated with its own contents and index
+    And ordering the set stays unavailable while the handoff carries a single interior
+```
+
 ## Done when
 
 1. `uvx --from pytest pytest -q` passes.
@@ -235,3 +390,6 @@ Three PRs, each with a cross-family review, after PRs #176 and #177:
 11. `package` refuses any item whose renderer report does not state a shared rendering, including today's book, and the details say "not proven safe to share". The same book stays downloadable from the private proof.
 12. `cleanup` leaves no temporary workspace or input copy behind.
 13. An owner-only print package is refused without its own explicit approval, refused while a rights or restriction decision is open, and never has a reader part.
+14. Every scenario under Examples passes as a test on synthetic data, except the multi-volume rendering, which stays a requirement.
+15. `report.json` lists one entry in `layouts` for each rendered alternative, with `interior_pages` equal to the interior PDF's page count, covers excluded. No engine file contains a price.
+16. With remote media links present, the test asserts zero network connections, through a socket guard.
