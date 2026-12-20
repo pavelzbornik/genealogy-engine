@@ -41,8 +41,10 @@ localhost, your own site (Netlify, Cloudflare), GitHub and npm are not braked. T
 requests and do not loop over whole volumes (archives-cz SKILL.md, "Polite traffic limits"). Browser sources with a
 declared policy in sources.py coordinate through the FIFO ticket queue in access.py (`python -I -X utf8 -m engine access take/done/status`),
 which shares its hourly budget with "brake.py book" (BROWSER_LIMITS, default 120 views per hour) so parallel sessions
-cannot add up to a block. A stop recorded under a single host name (<host>.json, from before the site had a LIMITS
-entry) stops the whole site group too.
+cannot add up to a block. Sources on one platform form a source group in sources.py (the Arkotheque portals AD38,
+AD04 and AD83 are "arkotheque"): one record, so a stop on one stops them all, and they share spacing, queue and hourly
+budget. A stop recorded under a single host name (<host>.json, from before the site had a LIMITS entry or joined a
+group) stops the whole site group too, and the views booked there count towards the group's budget.
 State lives in ~/.cache/genealogy_brake/ (Windows %LOCALAPPDATA%\\genealogy_brake), small JSON files only; GENEALOGY_BRAKE_STATE
 sets another folder. A machine that still has the older ~/.cache/rodokmen_slusne/ keeps using it (and SLUSNE_STAV still
 works), and a stop recorded in either folder stops every process.
@@ -82,6 +84,7 @@ LIMITS = _sources.brake_limits()             # end of the host name: (request, i
 # them first with book_views() / "brake.py book" (or `engine access take`): one budget per portal for all sessions.
 BROWSER_PER_HOUR, BROWSER_BATCH_PAUSE = 120, 0   # default: views per rolling hour, seconds between batches
 BROWSER_LIMITS = _sources.brake_browser_limits()  # end of the host name, also in LIMITS: (views/hour, pause s)
+GROUPS = _sources.brake_groups()             # end of the host name: brake group shared by several sources
 BANNED = _sources.brake_banned()             # end of the host name: (paths allowed to scripts, message for the rest)
 UNBRAKED = ("localhost", "127.0.0.1", "::1", "0.0.0.0", "netlify.app", "netlify.com", "workers.dev", "cloudflare.com", "github.com",
          "githubusercontent.com", "npmjs.org", "pypi.org", "pythonhosted.org")
@@ -144,13 +147,21 @@ class Stopped(SystemExit):
     """The site is stopped. Inherits from SystemExit so that `except Exception` / `except OSError` loops don't swallow it."""
 
 
+PROXY_ROUTE = "@proxy"   # suffix of a site's separate record for the page reader's proxy (page_proxy_brake "separate")
+
+
 def _site_group(host):
     host = (host or "").lower().strip("[]").rstrip(".")
+    if host.endswith(PROXY_ROUTE):
+        group_name, limits = _site_group(host[:-len(PROXY_ROUTE)])
+        return (group_name + PROXY_ROUTE, limits) if group_name else (None, None)
     if not host or any(host == v or host.endswith("." + v) for v in UNBRAKED):
         return None, None
+    if host in GROUPS.values():   # a group name itself (brake.py unblock arkotheque, a state file name)
+        return host, next(LIMITS[s] for s, g in GROUPS.items() if g == host)
     for suffix, limits in LIMITS.items():
         if host == suffix or host.endswith("." + suffix):
-            return suffix, limits
+            return GROUPS.get(suffix, suffix), limits
     return host, (REQUEST_GAP, IMAGE_GAP)
 
 
@@ -202,7 +213,7 @@ class _FileLock:
 
 
 def _state_file(group_name):
-    return re.sub(r"[^a-z0-9.-]", "_", group_name) + ".json"
+    return re.sub(r"[^a-z0-9.@-]", "_", group_name) + ".json"
 
 
 def _state_path(group_name):
@@ -235,13 +246,24 @@ def _legacy_counterpart():
 
 
 def _stray_files(d, group_name):
-    """State files in folder d for single hosts of the group (<host>.json), written before the site had a LIMITS entry."""
-    suffix = "." + _state_file(group_name)
+    """Older state files in folder d for single hosts of the group (<host>.json), written before the site had a LIMITS
+    entry or before it joined a source group."""
+    own = _state_file(group_name)
     try:
-        names = [f for f in os.listdir(d) if f.endswith(suffix)]
+        names = [f for f in os.listdir(d) if f.endswith(".json") and f != own]
     except OSError:
         return []
     return [os.path.join(d, f) for f in names if _site_group(f[:-5])[0] == group_name]
+
+
+def _budget_paths(group_name):
+    """State files besides this folder's own record whose bookings and queue count for the group: the group's record in
+    the other folders, and in every folder the records its member sites kept before they joined a source group."""
+    own = _state_dir()
+    paths = [os.path.join(d, _state_file(group_name)) for d in _other_state_dirs()]
+    members = [_state_file(m) for m, g in GROUPS.items() if g == group_name]
+    paths += [os.path.join(d, f) for d in ([own] if own else []) + _other_state_dirs() for f in members]
+    return paths
 
 
 def _other_states(group_name):
@@ -273,11 +295,14 @@ def _mirror_stop(group_name, st):
     are the other way round (an env override). So an unblock in between can be undone until the stop expires, and two
     processes using different folders that are refused at the same moment both count a refusal."""
     now = time.time()
-    targets = list(dict.fromkeys(_other_state_dirs() + [_legacy_counterpart()]))
-    for d in targets:
-        if d == _state_dir():
-            continue
-        path = os.path.join(d, _state_file(group_name))
+    own = _state_dir()
+    targets = [os.path.join(d, _state_file(group_name))
+               for d in dict.fromkeys(_other_state_dirs() + [_legacy_counterpart()]) if d != own]
+    # older engine copies still read the per-site records of a group's members (<host>.json), so they get the stop too
+    members = [_state_file(m) for m, g in GROUPS.items() if g == group_name]
+    targets += [os.path.join(d, f) for d in dict.fromkeys(([own] if own else []) + _other_state_dirs()) for f in members]
+    for path in targets:
+        d = os.path.dirname(path)
         try:
             os.makedirs(d, exist_ok=True)
             with _FileLock(path + ".lock"):
@@ -381,6 +406,17 @@ def wait_turn(url_or_host, image=None):
         time.sleep(slot - now)
 
 
+def stopped_until(host):
+    """When the site's stop ends (in any state folder or older per-host record), or None. Reserves no turn."""
+    group_name, _ = _site_group(host)
+    if not group_name:
+        return None
+    now = time.time()
+    st = _load(_state_path(group_name))
+    live = st if st.get("stop", 0) > now else _stop_elsewhere(group_name, now)
+    return live["stop"] if live else None
+
+
 @_old_kwargs(duvod="reason")
 def stop_site(host, reason):
     group_name, _ = _site_group(host)
@@ -467,7 +503,7 @@ def book_views(host, count, per_hour=None, batch_pause=None, now=None, batch_sec
             raise Stopped(EXIT_CODE)
         last, own, busy = _booked(st, t)
         recent = list(own)
-        for other in (_load(os.path.join(d, _state_file(group_name))) for d in _other_state_dirs()):
+        for other in (_load(p) for p in _budget_paths(group_name)):
             other_last, other_views, other_busy = _booked(other, t)   # a session using another state folder (sandbox fallback)
             last, recent, busy = max(last, other_last), recent + other_views, max(busy, other_busy)
         recent.sort()

@@ -897,6 +897,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_si_rep.add_argument("outcome", choices=("ok", "failed", "abandoned"))
     p_si_rep.add_argument("--attempt", required=True, help="The attempt id that signin start printed")
 
+    # page (optional Camoufox page reader)
+    p_page = sub.add_parser("page", help='Optional Camoufox page reader for public pages (project.json optional_tools: ["camoufox"])')
+    page_sub = p_page.add_subparsers(dest="page_cmd", required=True)
+    page_sub.add_parser("setup", help="Install Camoufox into its own virtualenv (about 700 MB)")
+    p_page_read = page_sub.add_parser("read", help="Read one public page through the brake and robots.txt; prints JSON")
+    p_page_read.add_argument("url", help="Address of the page")
+    p_page_read.add_argument("--wait", type=float, default=30.0, help="Seconds to wait for a bot check to clear (default 30)")
+    p_page_read.add_argument("--screenshot", default=None, help="Save a full-page screenshot to this path")
+    p_page_read.add_argument("--html", action="store_true", help="Include the page HTML in the output")
+
     # init (scaffold new canonical workspace)
     p_pub = sub.add_parser(
         "publish", help="Build a private book proof from a GEDCOM, ZIP or workspace without changing it",
@@ -2249,6 +2259,20 @@ def _main(argv: Optional[List[str]] = None) -> int:
                           "next": f"check the tab, then run: engine signin report {args.source} ok|failed --attempt {attempt}"
                           if handoff.served else "the tab never asked; nothing was sent"}), flush=True)
         return 0 if handoff.served else 1
+
+    if args.cmd == "page":
+        from .adapters.common import page_reader
+        if args.page_cmd == "setup":
+            code, message = page_reader.setup(root)
+            print(f"page setup: {message}" if code == 2 else message, file=sys.stderr if code else sys.stdout)
+            return code
+        shot = os.path.abspath(args.screenshot) if args.screenshot else None
+        res = page_reader.read(root, args.url, wait=args.wait, screenshot=shot, want_html=args.html)
+        if res.output:
+            print(json.dumps(res.output, ensure_ascii=False))
+        if res.message:
+            print(res.message if res.message.startswith("page ") else f"page read: {res.message}", file=sys.stderr)
+        return res.code
 
     if args.cmd == "fs-local":
         sync_db(root, db_path=db_path)

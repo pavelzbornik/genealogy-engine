@@ -64,7 +64,7 @@ def test_refusals_in_an_older_per_host_file_lengthen_the_next_stop(tmp_path, mon
     (tmp_path / f"{AD38}.json").write_text(json.dumps({"stop": now - 3600, "odmitnuti": [now - 8 * 3600]}))
     with pytest.raises(SystemExit):
         brake.stop_site(AD38, "second block")
-    st = json.loads((tmp_path / "archives-isere.fr.json").read_text())
+    st = json.loads((tmp_path / "arkotheque.json").read_text())
     assert st["poradi"] == 2 and st["stop"] - now >= brake.STOP_DURATIONS[1] - 5
 
 
@@ -95,7 +95,7 @@ def test_cli_book_and_status_show_the_shared_budget():
     again = _cli("book", AD38, "1")
     assert again.returncode == 2 and "pause" in again.stderr
     status = _cli("status")
-    assert "archives-isere.fr: 5 browser views booked in the last hour (limit 30)" in status.stdout
+    assert "arkotheque: 5 browser views booked in the last hour (limit 30)" in status.stdout
 
 
 def test_engine_cli_brake_book_works_without_a_tools_folder():
@@ -113,12 +113,12 @@ def test_book_keeps_the_keys_older_fr_arko_copies_read(tmp_path, monkeypatch):
     monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
     now = 1_000_000.0
     brake.book_views(AD38, 5, now=now)
-    st = json.loads((tmp_path / "archives-isere.fr.json").read_text())
+    st = json.loads((tmp_path / "arkotheque.json").read_text())
     assert st["arko_views"] == st["browser_views"] == [now] * 5 and st["arko_last_batch"] == now
     # an older copy then appends to arko_views only; the next booking counts its views
     st["arko_views"] += [now + 700] * 20
     st["arko_last_batch"] = now + 700
-    (tmp_path / "archives-isere.fr.json").write_text(json.dumps(st))
+    (tmp_path / "arkotheque.json").write_text(json.dumps(st))
     with pytest.raises(brake.BookingRefused, match="per hour"):
         brake.book_views(AD38, 6, now=now + 1400)
 
@@ -168,7 +168,7 @@ def test_fr_arko_js_exits_3_on_a_stopped_portal(tmp_path, monkeypatch):
 def test_an_older_copy_that_drops_old_views_is_still_counted(tmp_path, monkeypatch):
     monkeypatch.setattr(brake, "_state_dir", lambda: str(tmp_path))
     brake.book_views(AD38, 25, now=0.0 + 10_000)
-    path = tmp_path / "archives-isere.fr.json"
+    path = tmp_path / "arkotheque.json"
     st = json.loads(path.read_text())
     st["arko_views"], st["arko_last_batch"] = [13_700.0] * 20, 13_700.0   # older copy: keeps the last hour only
     path.write_text(json.dumps(st))
@@ -184,7 +184,7 @@ def test_fr_arko_refuses_a_portal_without_browser_limits(tmp_path, monkeypatch):
 
 
 def test_every_browser_limits_portal_is_one_brake_group():
-    assert all(k in brake.LIMITS for k in brake.BROWSER_LIMITS)
+    assert all(brake._site_group(k)[0] == k for k in brake.BROWSER_LIMITS)
 
 
 def test_status_shows_bookings_kept_only_in_another_folder(tmp_path, monkeypatch, capsys):

@@ -52,13 +52,16 @@ class Source:
     credentials: Tuple[str, ...] = ()
     credentials_plain_ok: bool = False   # .env may hold these slots as plain values, not only op:// references
     signin: Optional[SigninPolicy] = None
+    group: Optional[str] = None   # brake group: members share one stop, spacing, access queue and hourly budget
+    automated_browser: bool = True   # False: no automated browser either (engine page read refuses the source)
     note: str = ""
 
 
 _NO_SCRIPTS = re.compile(r"(?!)")
 
-# AD38's firewall blocked after ~150 views in 20 min (Dec 2026). No other Arkotheque portal is
-# known to be safer, so every listed one shares this browser pacing, each with its own queue.
+# AD38's firewall blocked after ~150 views in 20 min (Dec 2026), and AD04 answered "Attack detected" to its first
+# request the same day. The Arkotheque portals are one brake group: one stop, one queue and one hourly budget.
+_ARKOTHEQUE_BLOCK = re.compile(rb"Attack detected|Your request has been blocked", re.I)
 _ARKOTHEQUE_BROWSER = BrowserPolicy(
     kind="download",
     batch_max=20,
@@ -321,9 +324,10 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         hosts=("archives-isere.fr",),
         request_gap=6.0,
         image_gap=6.0,
-        block_text=re.compile(rb"Attack detected|Your request has been blocked", re.I),
+        block_text=_ARKOTHEQUE_BLOCK,
         block_sizes=(654,),
         browser=_ARKOTHEQUE_BROWSER,
+        group="arkotheque",
         note="AD38 Isere (Arkotheque): firewall blocked IP after ~150 views in 20 min (5 Dec 2026); scans through browser (fr arko).",
     ),
     Source(
@@ -337,7 +341,9 @@ _SOURCE_LIST: Tuple[Source, ...] = (
             "JavaScript cookie redirect. Read and download scans in a browser tab only, under an access ticket "
             "(engine access take ad04). Do not work around this."
         ),
+        block_text=_ARKOTHEQUE_BLOCK,
         browser=_ARKOTHEQUE_BROWSER,
+        group="arkotheque",
         note=(
             "AD04 Alpes-de-Haute-Provence (Arkotheque): JS cookie redirect to scripts; firewall blocked access "
             "on 2026-12-05 and reopened on 2026-12-06; browser only, AD38 pacing (fr arko)."
@@ -354,7 +360,9 @@ _SOURCE_LIST: Tuple[Source, ...] = (
             "redirect. Read and download scans in a browser tab only, under an access ticket (engine access take ad83). "
             "Do not work around this."
         ),
+        block_text=_ARKOTHEQUE_BLOCK,
         browser=_ARKOTHEQUE_BROWSER,
+        group="arkotheque",
         note="AD83 Var (Arkotheque under /arkotheque/): JS cookie redirect to scripts; browser only, AD38 pacing (fr arko).",
     ),
     Source(
@@ -414,7 +422,9 @@ _SOURCE_LIST: Tuple[Source, ...] = (
             "Geneanet Terms of Service prohibit scraping and automated requests, and Cloudflare Turnstile blocks "
             "scripts and automated browsers on geneanet.org and gw.geneanet.org. Have the user search in a normal "
             "browser, or batch gw.geneanet.org/<user>?lang=en&m=N&v=<Surname> tabs for user confirmation; for a "
-            "local GEDCOM export, run `engine fr geneanet-diff`. Do not work around this (another User-Agent, tool or headers)."
+            "local GEDCOM export, run `engine fr geneanet-diff`. Single public pages may be read with the trawl MCP server or, "
+            "where the workspace turned it on, `engine page read`, within the limits in genealogy-core trawl.md. "
+            "Do not work around this (another User-Agent, tool or headers)."
         ),
         block_text=re.compile(
             rb"Just a moment|Verifying you are human|cf-browser-verification|challenges\.cloudflare\.com",
@@ -434,6 +444,7 @@ _SOURCE_LIST: Tuple[Source, ...] = (
     ),
     Source(
         name="libramemoria",
+        automated_browser=False,
         hosts=("libramemoria.com",),
         script_paths=_NO_SCRIPTS,
         ban_message=(
@@ -446,6 +457,7 @@ _SOURCE_LIST: Tuple[Source, ...] = (
     ),
     Source(
         name="billiongraves",
+        automated_browser=False,
         hosts=("billiongraves.com",),
         script_paths=_NO_SCRIPTS,
         ban_message=(
@@ -461,6 +473,7 @@ _SOURCE_LIST: Tuple[Source, ...] = (
     ),
     Source(
         name="findagrave",
+        automated_browser=False,
         hosts=("findagrave.com",),
         script_paths=_NO_SCRIPTS,
         ban_message=(
@@ -520,11 +533,21 @@ def brake_limits() -> Dict[str, Tuple[float, float]]:
     return out
 
 
+def brake_groups() -> Dict[str, str]:
+    """End of the host name -> brake group, for sources that share one brake record."""
+    return {h: src.group for src in SOURCES.values() if src.group for h in src.hosts}
+
+
+def brake_key(src: Source) -> str:
+    """The name a source's brake record is kept under: its group, else its first host."""
+    return src.group or src.hosts[0]
+
+
 def brake_browser_limits() -> Dict[str, Tuple[int, int]]:
     out: Dict[str, Tuple[int, int]] = {}
     for src in SOURCES.values():
         if src.browser is not None:
-            out[src.hosts[0]] = (src.browser.per_hour, int(src.browser.batch_pause))
+            out[brake_key(src)] = (src.browser.per_hour, int(src.browser.batch_pause))
     return out
 
 
@@ -542,5 +565,5 @@ def brake_ban_text() -> Dict[str, re.Pattern[bytes]]:
     out: Dict[str, re.Pattern[bytes]] = {}
     for src in SOURCES.values():
         if src.block_text is not None:
-            out[src.hosts[0]] = src.block_text
+            out[brake_key(src)] = src.block_text
     return out

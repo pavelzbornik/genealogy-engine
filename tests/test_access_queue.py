@@ -169,7 +169,7 @@ def test_budget_counted_across_folders_and_mirrored_to_legacy_keys(tmp_path, mon
     access.done(w.ticket, now=now)
     g = access.take("ad38", count=5, owner="b", ticket=g.ticket, now=now)
     assert isinstance(g, access.Grant)
-    st = json.loads((own / "archives-isere.fr.json").read_text())
+    st = json.loads((own / "arkotheque.json").read_text())
     assert len(st["browser_items"]) == 5
     assert st["browser_views"] == st["browser_items"]
     assert st["arko_views"] == st["browser_items"]
@@ -218,7 +218,7 @@ def test_block_releases_ticket_and_stops_site(isolated_brake):
         access.block(g.ticket, "Attack detected", now=t + 10)
     assert exc.value.code == 3
 
-    st = json.loads((isolated_brake / "archives-isere.fr.json").read_text())
+    st = json.loads((isolated_brake / "arkotheque.json").read_text())
     assert st["queue"] == []
     assert st["stop"] > 0
 
@@ -381,11 +381,11 @@ def test_block_unbraked_host_raises_value_error(isolated_brake):
         access.block("http://127.0.0.1:8080/test", "test", now=1_000_000.0)
 
 
-def test_other_arkotheque_portals_have_their_own_ad38_style_queue(isolated_brake):
+def test_arkotheque_portals_share_one_queue(isolated_brake):
     from engine.adapters.common import access
 
     t = 1_800_000_000.0
-    for name in ("ad04", "ad83"):
-        g = access.take(name, count=20, owner="a", now=t)
-        assert isinstance(g, access.Grant) and g.source == name
+    g = access.take("ad04", count=20, owner="a", now=t)
+    assert isinstance(g, access.Grant) and g.source == "ad04"
+    for name in ("ad04", "ad83", "ad38"):
         assert isinstance(access.take(name, count=1, owner="b", now=t + 1), access.Waiting)

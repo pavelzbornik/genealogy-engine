@@ -23,7 +23,8 @@ MIN_DELAY_SEC = 3.0
 MAX_BATCH = 20
 # AD38 blocked sessions after about 150 views in 20 minutes. Batches are paced by volume as well as
 # by gap through the shared brake budget (brake.BROWSER_LIMITS); list a new Arkothèque portal in both
-# LIMITS and BROWSER_LIMITS before downloading from it (reserve_batch refuses it otherwise).
+# LIMITS and BROWSER_LIMITS, in the "arkotheque" source group, before downloading from it (reserve_batch refuses it
+# otherwise).
 
 _VIEWER_RE = re.compile(
     r"/_recherche-api/visionneuse-infos/(?P<moteur>[\w-]+)/(?P<fiche>[\w-]+)/(?P<field>[\w-]+)/image/(?P<image>\d+)"
@@ -126,7 +127,7 @@ def reserve_batch(host: str, count: int, now: Optional[float] = None) -> None:
         return
     src = sources.source_for(host)
     if src is None or src.browser is None:
-        per_hour, pause = brake.BROWSER_LIMITS["archives-isere.fr"]
+        per_hour, pause = brake.BROWSER_LIMITS["arkotheque"]
         raise ValueError(f"{group}: add this Arkothèque portal to sources.py / BROWSER_LIMITS ({per_hour} views "
                          f"per hour, {pause} s between batches, like AD38) before downloading from it")
     res = access.take(src.name, count=count, owner="arko", wait=0, now=now)

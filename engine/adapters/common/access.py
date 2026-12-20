@@ -122,9 +122,8 @@ def _other_folders_budget(
     busy = 0.0
     other_has_granted = False
     other_queue: List[Dict[str, Any]] = []
-    state_file = brake._state_file(group_name)
-    for folder in brake._other_state_dirs():
-        other = brake._load(os.path.join(folder, state_file))
+    for path in brake._budget_paths(group_name):
+        other = brake._load(path)
         o_last, o_items, o_busy = _read_state_budget(other, t)
         o_queue, o_hk_last = _housekeep(other, t)
         last_end = max(last_end, o_last, o_hk_last)
@@ -198,7 +197,7 @@ def _take_once(
 ) -> Union[Grant, Waiting]:
     policy = src.browser
     assert policy is not None
-    group_name = src.hosts[0]
+    group_name = sources.brake_key(src)
     path = brake._state_path(group_name)
     with brake._FileLock(path + ".lock"):
         st = brake._load(path)
@@ -346,8 +345,10 @@ def require_granted(
     src = _require_browser_source(source)
     policy = src.browser
     assert policy is not None
+    if _source_from_ticket(ticket) is not src:   # sources in one group share a queue, so check the ticket's own source
+        raise TicketError(f"Ticket {ticket} was not issued for {src.name}")
     t = time.time() if now is None else float(now)
-    group_name = src.hosts[0]
+    group_name = sources.brake_key(src)
     path = brake._state_path(group_name)
     with brake._FileLock(path + ".lock"):
         st = brake._load(path)
@@ -403,7 +404,7 @@ def next_item(
     if src is None or src.browser is None:
         raise TicketError(f"Unknown ticket: {ticket}")
     policy = src.browser
-    group_name = src.hosts[0]
+    group_name = sources.brake_key(src)
     path = brake._state_path(group_name)
     t = time.time() if now is None else float(now)
     sleep_fn = time.sleep if sleep is None else sleep
@@ -466,7 +467,7 @@ def done(
     src = _source_from_ticket(ticket)
     if src is None or src.browser is None:
         raise TicketError(f"Unknown ticket: {ticket}")
-    group_name = src.hosts[0]
+    group_name = sources.brake_key(src)
     path = brake._state_path(group_name)
     t = time.time() if now is None else float(now)
 
@@ -529,7 +530,7 @@ def status(source: Optional[str] = None, *, now: Optional[float] = None) -> List
 
     out: List[Dict[str, Any]] = []
     for src in selected:
-        group_name = src.hosts[0]
+        group_name = sources.brake_key(src)
         path = brake._state_path(group_name)
         st = brake._load(path)
         stopped = st if float(st.get("stop", 0.0)) > t else brake._stop_elsewhere(group_name, t)
