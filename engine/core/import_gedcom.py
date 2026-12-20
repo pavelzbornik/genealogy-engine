@@ -420,8 +420,49 @@ def import_gedcom_to_workspace(
     confidence: str = "mh",
     auto_lineages: bool = True,
     replace_existing: bool = True,
+    approved_media: Optional[List[Dict[str, Any]]] = None,
+    extra_media: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Import a GEDCOM 5.5/5.5.1 file into an initialized genealogy-engine workspace."""
+    """Import a GEDCOM 5.5/5.5.1 tree, a folder holding one, or a ZIP of one, into an initialized workspace.
+
+    Sources, citations, shared notes and approved media come in as gedcom_fidelity plans them; the result's
+    `fidelity` key reports what was kept, skipped and flagged. `approved_media` and `extra_media` list files by
+    their path in the package with `rights`; only `"permitted"` copies a file in.
+    """
+    import shutil
+    import tempfile
+
+    from .gedcom_fidelity import plan_import
+    from .gedcom_package import open_package
+
+    tmp = tempfile.mkdtemp(prefix="gedcom-import-")
+    try:
+        package = open_package(gedcom_path, tmp, max_input_bytes=None)
+        if package.refusals:
+            first = package.refusals[0]
+            raise ValueError(f"{first.code}: {first.message} {first.correction}".strip())
+        fidelity, plan = plan_import(package, profile="local", approved_media=approved_media,
+                                     extra_media=extra_media)
+        result = _import_tree(package.gedcom_path, workspace_root, root_person=root_person, confidence=confidence,
+                              auto_lineages=auto_lineages, replace_existing=replace_existing, plan=plan)
+        result["gedcom_path"] = os.path.abspath(gedcom_path)
+        result["fidelity"] = fidelity
+        return result
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _import_tree(
+    gedcom_path: str,
+    workspace_root: str,
+    *,
+    root_person: Optional[str],
+    confidence: str,
+    auto_lineages: bool,
+    replace_existing: bool,
+    plan: Any,
+) -> Dict[str, Any]:
+    """Import one decoded tree, writing what `plan` (gedcom_fidelity.Plan) decided for its sources and media."""
     parsed = parse_gedcom(gedcom_path)
     indis = parsed["individuals"]
     fams = parsed["families"]
@@ -476,7 +517,7 @@ def import_gedcom_to_workspace(
             "legacy_ids": [],
             "name_variants": [],
             "external_ids": {},
-            "notes": "\n\n".join(ind["notes"]).strip(),
+            "notes": "\n\n".join(plan.notes(ind["notes"])).strip(),
         }
         if ind["dead_flag"]:
             person_obj["living_override"] = False
@@ -491,7 +532,7 @@ def import_gedcom_to_workspace(
         persons_by_shard.setdefault(store.person_shard_path(pid), {})[pid] = person_obj
         person_objs[pid] = person_obj
 
-        for ev in ind["events"]:
+        for ev_index, ev in enumerate(ind["events"]):
             has_date = bool(ev.get("date") and (ev["date"].get("year") or ev["date"].get("orig_text")))
             has_place = bool(ev.get("place"))
             has_detail = bool(ev.get("detail"))
@@ -516,12 +557,12 @@ def import_gedcom_to_workspace(
                 "date": date_obj,
                 "place_id": place_id,
                 "address_id": None,
-                "detail": str(ev.get("detail") or ev.get("note") or "").strip(),
+                "detail": str(ev.get("detail") or plan.note_text(ev.get("note")) or "").strip(),
                 "participants": [{"person_id": pid, "role": "principal"}],
-                "evidence": [{"record_id": None, "confidence": confidence, "note": os.path.basename(gedcom_path)}],
+                "evidence": plan.evidence("INDI", pid, ev_index, confidence),
                 "status": "accepted",
             }
-            events_by_shard.setdefault(store.event_shard_path(ev_obj), {})[ev_id] = ev_obj
+            events_by_shard.setdefault(store.event_shard_path(ev_obj, plan.record_volume), {})[ev_id] = ev_obj
 
     seen_rels: Set[str] = set()
     for fid, fam in fams.items():
@@ -573,7 +614,7 @@ def import_gedcom_to_workspace(
                         "status": "accepted",
                     }
 
-        for ev in fam.get("events") or []:
+        for ev_index, ev in enumerate(fam.get("events") or []):
             if _restricts(fam["resn"] | (ev.get("resn") or set())):
                 privacy_warnings.append(f"{fid}: restricted {ev['tag']} event left out; family-level restrictions "
                                         "are not supported.")
@@ -606,15 +647,17 @@ def import_gedcom_to_workspace(
                 "address_id": None,
                 "detail": "",
                 "participants": participants,
-                "evidence": [{"record_id": None, "confidence": confidence, "note": os.path.basename(gedcom_path)}],
+                "evidence": plan.evidence("FAM", fid, ev_index, confidence),
                 "status": "accepted",
             }
-            events_by_shard.setdefault(store.event_shard_path(ev_obj), {})[ev_id] = ev_obj
+            events_by_shard.setdefault(store.event_shard_path(ev_obj, plan.record_volume), {})[ev_id] = ev_obj
 
     for pid, kinds in restricted_kinds.items():
         person_objs[pid]["restricted_events"] = sorted(kinds)
 
     with workspace_lock(workspace_root):
+        if not replace_existing:
+            _refuse_planned_collisions(store, workspace_root, plan)   # before anything is written
         if replace_existing:
             for rel_dir in ("data/persons", "data/relationships", "data/events/unlinked"):
                 abs_dir = os.path.join(workspace_root, *rel_dir.split("/"))
@@ -622,6 +665,7 @@ def import_gedcom_to_workspace(
                     for fn in os.listdir(abs_dir):
                         if fn.endswith(".json"):
                             os.unlink(os.path.join(abs_dir, fn))
+            _remove_earlier_import(store, workspace_root)
 
         for path, shard in persons_by_shard.items():
             write_json_atomic(path, shard)
@@ -630,6 +674,7 @@ def import_gedcom_to_workspace(
         for path, shard in events_by_shard.items():
             write_json_atomic(path, shard)
         write_json_atomic(store.places_path(), places)
+        _write_planned_sources(store, workspace_root, plan, replace_existing)
 
         proj["root_person_id"] = chosen_root
         store.save_project(proj)
@@ -692,3 +737,84 @@ def import_gedcom_to_workspace(
             "soft_sample": reasoner["soft"][:10],
         },
     }
+
+
+# --- Sources, citations and media planned by gedcom_fidelity -----------------------------------------------
+
+_IMPORTED = "ged_"   # every volume, record, event file and document an import writes starts with this
+
+
+def _remove_earlier_import(store: CanonicalStore, workspace_root: str) -> None:
+    """Remove what an earlier GEDCOM import wrote, and nothing else."""
+    from .layout import folder
+
+    volumes = read_json(store.volumes_path(), {}) or {}
+    kept = {k: v for k, v in volumes.items() if not k.startswith(_IMPORTED)}
+    if kept != volumes:
+        write_json_atomic(store.volumes_path(), kept)
+    for rel_dir in ("data/records", "data/events/by-volume"):
+        abs_dir = os.path.join(workspace_root, *rel_dir.split("/"))
+        if os.path.isdir(abs_dir):
+            for fn in os.listdir(abs_dir):
+                if fn.startswith(_IMPORTED) and fn.endswith(".json"):
+                    os.unlink(os.path.join(abs_dir, fn))
+    links = read_json(store.legacy_record_links_path(), []) or []
+    kept_links = [row for row in links if row.get("origin") != "gedcom"]
+    if kept_links != links:
+        write_json_atomic(store.legacy_record_links_path(), kept_links)
+    docs = read_json(store.documents_path(), {}) or {}
+    if isinstance(docs, dict):
+        kept_docs = {k: v for k, v in docs.items() if not k.startswith(_IMPORTED)}
+        if kept_docs != docs:
+            write_json_atomic(store.documents_path(), kept_docs)
+    doc_dir = folder(workspace_root, "documents")
+    if os.path.isdir(doc_dir):
+        for fn in os.listdir(doc_dir):
+            if fn.startswith(_IMPORTED):
+                os.unlink(os.path.join(doc_dir, fn))
+
+
+def _refuse_planned_collisions(store: CanonicalStore, workspace_root: str, plan: Any) -> None:
+    """With --merge, refuse an import whose volumes, record files or documents already exist."""
+    from .layout import folder
+
+    clash = sorted(set(plan.volumes) & set(read_json(store.volumes_path(), {}) or {}))
+    clash += sorted(v for v in {r["volume_id"] for r in plan.records.values()}
+                    if os.path.exists(store.record_shard_path(v)) and v not in clash)
+    docs = read_json(store.documents_path(), {}) or {}
+    doc_dir = folder(workspace_root, "documents")
+    clash += [d["id"] for d in plan.documents
+              if (isinstance(docs, dict) and d["id"] in docs) or os.path.exists(os.path.join(doc_dir, d["id"] + d["ext"]))]
+    if clash:
+        raise ValueError(f"Material from an earlier GEDCOM import exists: {', '.join(clash[:5])}. "
+                         "Import again without --merge to replace it.")
+
+
+def _write_planned_sources(store: CanonicalStore, workspace_root: str, plan: Any, replace_existing: bool) -> None:
+    """Write the planned volumes, cited records, person links, documents and the import report."""
+    import shutil
+
+    from .layout import folder
+
+    volumes = read_json(store.volumes_path(), {}) or {}
+    if plan.volumes:
+        volumes.update(plan.volumes)
+        write_json_atomic(store.volumes_path(), volumes)
+    by_volume: Dict[str, Dict[str, Any]] = {}
+    for rid, rec in plan.records.items():
+        by_volume.setdefault(rec["volume_id"], {})[rid] = rec
+    for vid, shard in by_volume.items():
+        write_json_atomic(store.record_shard_path(vid), shard)
+    if plan.person_links:
+        links = read_json(store.legacy_record_links_path(), []) or []
+        links.extend(row for row in plan.person_links if row not in links)
+        write_json_atomic(store.legacy_record_links_path(), links)
+    if plan.documents:
+        docs = read_json(store.documents_path(), {}) or {}
+        doc_dir = folder(workspace_root, "documents")
+        os.makedirs(doc_dir, exist_ok=True)
+        for doc in plan.documents:
+            shutil.copyfile(doc["source"], os.path.join(doc_dir, doc["id"] + doc["ext"]))   # unchanged copy
+            docs[doc["id"]] = doc["entry"]
+        write_json_atomic(store.documents_path(), docs)
+    write_json_atomic(os.path.join(workspace_root, "data", "gedcom-import.json"), plan.report)

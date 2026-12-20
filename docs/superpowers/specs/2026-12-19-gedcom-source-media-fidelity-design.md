@@ -136,7 +136,8 @@ The reader returns an inventory. The publishing layer uses it to validate the ma
 }
 ```
 
-- `role` is `gedcom`, `gedcom_media` (an image the GEDCOM references, with every pointer that names it, deduplicated), `manifest_candidate` (only `publication.json` at the root), or `unassigned` (everything else). A file referenced by both the GEDCOM and the manifest is `gedcom_media`; the publishing layer adds the manifest's claim.
+- `role` is `gedcom`, `gedcom_media` (an image the GEDCOM references, with every pointer that names it, deduplicated), `withheld` (an image only restricted people link to: never offered, never named elsewhere), `manifest_candidate` (only `publication.json` at the root), `directory`, or `unassigned` (everything else). A file referenced by both the GEDCOM and the manifest is `gedcom_media`; the publishing layer adds the manifest's claim.
+- `individuals` lists every INDI xref; `restricted_individuals` lists the restricted ones among them, so the publishing layer can say a manifest names a withheld person rather than an unknown one. Both stay in the full view on the author's device; the redacted view keeps only the restricted number.
 - `media_links` lists every GEDCOM media link with its outcome. These are **missing GEDCOM links**: omissions the author is told about, which never block a book. A **broken manifest declaration** (a declared chapter, family or illustration that does not resolve) is the publishing layer's error and stops the build before rendering. The two never share a reason code.
 - `selection_digest` is the SHA-256 of the exact bytes of the input as selected: the `.ged` file or the ZIP file, before extraction, not a value rebuilt from entries. The author's confirmation binds to it, and the copy that is rendered must have the same digest. Any change to the selection, including a tree-only retry, gives a new digest and needs a fresh confirmation and transfer. The digest is computed and compared on the author's device and by the receiving side; it never goes through an agent's model.
 - Inventory paths are package entry names. They are for the author's own screen.
@@ -158,7 +159,7 @@ A `0 @Sx@ SOUR` record becomes one volume, `ged_<file-slug>_<xref>`, wherever it
 | `TITL` | `title` |
 | `REPO` → `NAME` | `archive` |
 | `REPO` → `CALN`, `AUTH`, `PUBL`, `NOTE` | `extra.call_number`, `extra.author`, `extra.publication`, `extra.note` |
-| (always) | `portal: "gedcom"`, `kind: "other"`, `extra.cited_by: {"file": "<basename>", "xref": "@S1@"}` |
+| (always) | `portal: "gedcom"`, `kind: "external_tree"` (no jurisdiction or scan is expected, as for other trees), `extra.cited_by: {"file": "<basename>", "xref": "@S1@"}` |
 
 A source nobody cites still becomes a volume, because the researcher listed it. A volume is a referenced source and proves nothing by itself.
 
@@ -196,7 +197,7 @@ Version 1 uses option A of the three that were considered:
 | B. Book only | listed | hidden |
 | C. Public | listed | shown |
 
-Sync applies the family-volume rule to `portal: "gedcom"` as well: their records get `records.private = 1` unless the volume sets `extra.public: true`. The author reviews another researcher's references and marks a volume public with `registry upsert volumes <id> '{"extra":{"public":true}}'`. Until then a book from a fresh import has an empty source register, and the import report says how many cited records wait for review. Existing portals are unchanged.
+Sync applies the family-volume rule to `portal: "gedcom"` as well: their records get `records.private = 1` unless the volume sets `extra.public: true`. Because a citation's page or text is the record's title, sync also moves an unreviewed record's title and date into `private_record_texts` and blanks the volume's title, archive and notes in the shared tables, so the website shows none of them. A record whose volume entry is missing keeps its title and date back the same way, since nothing shows it was reviewed. `report record` merges them back for the author, in the short list for a broad query too. The author reviews another researcher's references and marks a volume public with `registry upsert volumes <id> '{"extra":{"public":true}}'`. Until then a book from a fresh import has an empty source register, and the import report says how many cited records wait for review. Existing portals are unchanged.
 
 ### Shared notes are resolved
 
@@ -208,7 +209,7 @@ The website lists every entry in `documents.json`, so an imported image must nev
 
 The publishing layer resolves the manifest and the author's confirmation, then passes `approved_media`, a list of `{"path", "caption", "kind", "rights"}` with package-root paths (`--approve-media PATH` on the local command line, repeatable). `extra_media` takes author files that no `OBJE` names, such as an illustration, with the same fields and the same checks. Only `rights: "permitted"` together with the author's confirmation counts. `review_required`, `withheld` or missing rights leave the file out, counted `not_approved`. A declaration never overrides a restriction.
 
-An approved file is copied unchanged to `documents/ged_<id><ext>`. The original is never modified. `documents.json` gets the caption (the given one, else `TITL`, else empty), the people it shows (a family's media belongs to both partners), and `source: {"file", "path", "xref", "title", "supplied_by": "gedcom" | "author"}`. An approval for a path that is not a candidate is refused with its reason, and the file is never copied.
+An approved file is copied unchanged to `documents/ged_<id><ext>`. The original is never modified. `documents.json` gets the caption (the given one, else `TITL`, else empty), the people it shows (a family's media belongs to both partners), `source: {"file", "path", "xref", "title", "supplied_by": "gedcom" | "author"}`, `approved_for_book: true` and `private: true`. Sync leaves private documents out of the website's tables until the author sets `"private": false`. An approval for a path that is not a candidate is refused with its reason, and the file is never copied.
 
 Whether approved media appear on the website as well as in the book is part of the open visibility decision. Approving a file for a book draft does not by itself publish it anywhere else.
 
@@ -246,7 +247,7 @@ The numbers above are illustrative. Rules:
 - Under the publication profile, an image **present in the package** that fails `check_image` (`unsupported_format` or `image_decoder_unavailable`) refuses the package, whether the GEDCOM links it or the manifest declares it. The correction offers a fixed package or an explicit retry with the tree alone, which is a new selection. This differs from a GEDCOM link to a file that is **absent** (`missing_file`, `remote_not_fetched`, `unsafe_path`): that is an omission reported to the author and never blocks the book.
 - In every category `read = mapped + skipped + flagged`, and `lines.total = lines.consumed + lines.reported`.
 - `skipped` is material left out on purpose (an unapproved image, a restricted citation), and `flagged` is material the importer could not use.
-- Reason codes: `not_a_tree`, `multiple_trees`, `input_unsupported` (a folder under the publication profile), `archive_limit`, `archive_entry_unsafe`, `archive_damaged`, `structure_invalid`, `version_unsupported`, `charset_unsupported`, `charset_missing`, `unresolved_xref`, `unsafe_path`, `remote_not_fetched`, `missing_file`, `ambiguous_path`, `unsupported_format`, `image_decoder_unavailable`, `not_approved`, `restricted`, `unsupported_tag`, `unassigned`. A media link whose backslashes or letter case had to be normalised carries `normalised: true` instead of a separate code.
+- Reason codes: `not_a_tree`, `multiple_trees`, `input_unsupported` (a folder under the publication profile), `archive_limit`, `archive_entry_unsafe`, `archive_damaged`, `structure_invalid`, `version_unsupported`, `charset_unsupported`, `charset_missing`, `unresolved_xref`, `unsafe_path`, `remote_not_fetched`, `missing_file`, `ambiguous_path`, `unsupported_format`, `image_decoder_unavailable`, `not_approved`, `approval_refused`, `restricted`, `no_target`, `awaiting_review`, `unsupported_tag`, `unassigned`. A media link whose backslashes or letter case had to be normalised carries `normalised: true` instead of a separate code.
 - Issue categories are the five counted ones plus `tree` (decoding, structure, version and dangling family links) and `package` (unassigned entries).
 - Until the importer maps a structure, `account` reports it under `unsupported_tag`, so `mapped` stays honest at every commit. The sources, citations, notes and media mapping moves those counts to `mapped` in the same change.
 - Restricted material appears only as a count, never as a candidate or under its xref, in either view.
