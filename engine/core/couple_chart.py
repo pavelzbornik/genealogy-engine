@@ -139,14 +139,18 @@ def chart_strings(locale: str) -> Dict[str, str]:
     return CHART_STRINGS.get(loc, CHART_STRINGS["en"])
 
 
-def generations_label(n: int, locale: str) -> str:
-    """"{n} generations of ancestors" with the right singular and plural forms."""
+def generations_label(n: int, locale: str, of: Optional[str] = None) -> str:
+    """"{n} generations" with the right singular and plural forms; with `of="ancestors"`, "{n} generations of
+    ancestors"."""
     loc = (locale or "en").lower().split("-")[0]
     if loc == "cs":
-        return f"{n} generace předků" if 1 <= n <= 4 else f"{n} generací předků"
+        text = f"{n} generace" if 1 <= n <= 4 else f"{n} generací"
+        return text + (" předků" if of == "ancestors" else "")
     if loc == "fr":
-        return f"{n} génération d\u2019ancêtres" if n == 1 else f"{n} générations d\u2019ancêtres"
-    return f"{n} generation of ancestors" if n == 1 else f"{n} generations of ancestors"
+        text = f"{n} génération" if n == 1 else f"{n} générations"
+        return text + (" d\u2019ancêtres" if of == "ancestors" else "")
+    text = f"{n} generation" if n == 1 else f"{n} generations"
+    return text + (" of ancestors" if of == "ancestors" else "")
 
 
 def children_label(n: int, locale: str) -> str:

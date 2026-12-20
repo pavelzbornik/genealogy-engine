@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from .chart_plate import (PLATE_FORMATS, WIDTH_FACTORS, Fit, Plate, PlateFormat, Row, branch_color, branch_side,
                           detail_pt, em)
 from .chart_text import line_height_mm
-from .couple_chart import Card, ChartDoesNotFit, CoupleChart, chart_strings
+from .couple_chart import Card, ChartDoesNotFit, CoupleChart, chart_strings, generations_label
 from .couple_layout import EPS, Box, Line, Page, Sheet, _fonts
 from .descendants import DCard, DescendantChart, DNode
 
@@ -25,7 +25,6 @@ _WORDS = re.compile(r"\S+?-(?=\S)|\S+")   # the units chart_text.wrap breaks bet
 
 DESC_STRINGS: Dict[str, Dict[str, str]] = {
     "cs": {
-        "gens_1": "{n} generace", "gens_2": "{n} generace", "gens_5": "{n} generací",
         "caption_extended": "Rodiče obou partnerů a {gens} potomků",
         "caption_tree": "Potomci páru \u00b7 {gens}",
         "caption_person": "Potomci ze všech svazků \u00b7 {gens}",
@@ -44,7 +43,6 @@ DESC_STRINGS: Dict[str, Dict[str, str]] = {
         "family_2": "Rodiny {a} a {b}",
     },
     "fr": {
-        "gens_1": "{n} génération", "gens_2": "{n} générations", "gens_5": "{n} générations",
         "caption_extended": "Les parents de chaque époux et {gens} de descendants",
         "caption_tree": "Descendance du couple \u00b7 {gens}",
         "caption_person": "Descendance de toutes ses unions \u00b7 {gens}",
@@ -65,7 +63,6 @@ DESC_STRINGS: Dict[str, Dict[str, str]] = {
         "family_2": "Familles {a} et {b}",
     },
     "en": {
-        "gens_1": "{n} generation", "gens_2": "{n} generations", "gens_5": "{n} generations",
         "caption_extended": "Each partner\u2019s parents and {gens} of descendants",
         "caption_tree": "Descendants of the couple \u00b7 {gens}",
         "caption_person": "Descendants from every union \u00b7 {gens}",
@@ -122,11 +119,6 @@ def family_text(surnames: Sequence[str], locale: str) -> Optional[str]:
     if len(names) == 2:
         return s["family_2"].format(a=names[0], b=names[1])
     return None
-
-
-def generations_label(n: int, locale: str) -> str:
-    s = desc_strings(locale)
-    return s["gens_1" if n == 1 else ("gens_2" if 2 <= n <= 4 else "gens_5")].format(n=n)
 
 
 @dataclass
