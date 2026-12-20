@@ -538,6 +538,13 @@ class _Composer:
             side = "a" if i % 2 == 0 else "b"
             self.place_children([u.children], x0, w, 1, (cx, box.bottom), "line-strong", side)
 
+    def numbered(self) -> Dict[str, str]:
+        """Person ids by d'Aboville number, for the repeats the page draws."""
+        if not hasattr(self, "_numbered"):
+            self._numbered = {n.card.number: n.card.person_id for n in self.chart.descendants.root.walk()
+                              if n.card.number and n.card.person_id}
+        return self._numbered
+
     def place_children(self, groups: Sequence[Sequence[DNode]], left: float, width: float, g: int,
                        start: Tuple[float, float], color: str, side: str) -> None:
         """Generation `g` under one parent (a band or a card): families side by side, siblings in order."""
@@ -551,8 +558,9 @@ class _Composer:
             targets: List[Tuple[float, float]] = []
             by_union.append(targets)
             for c in ks:
-                if c.card.person_id:
-                    self.drawn.add(c.card.person_id)
+                pid = c.card.person_id or self.numbered().get(c.card.repeat_of or "")
+                if pid:
+                    self.drawn.add(pid)   # a repeat names the person its number points to
                 w = self.memo[id(c)]
                 cx = x + w / 2
                 if self.unboxed(g):
