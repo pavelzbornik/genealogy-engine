@@ -144,3 +144,20 @@ def test_unknown_hosts_keep_their_own_record():
     from engine.adapters.common import brake
 
     assert brake._site_group("www.example.org")[0] == "www.example.org"
+
+
+def test_registry_names_do_not_pick_up_default_spacing():
+    from engine.adapters.common import brake
+
+    assert brake._site_group("ad38") == ("ad38", (brake.REQUEST_GAP, brake.IMAGE_GAP))   # not a host: its own record
+    assert brake._site_group("arkotheque")[1] == (6.0, 6.0)
+
+
+def test_old_per_host_bookings_still_count_for_the_source(isolated_brake):
+    from engine.adapters.common import brake
+
+    now = 1_000_000.0
+    (isolated_brake / "gw.geneanet.org.json").write_text(json.dumps({"browser_views": [now - 60] * 120}),
+                                                         encoding="utf-8")
+    with pytest.raises(brake.BookingRefused, match="per hour"):
+        brake.book_views("gw.geneanet.org", 1, now=now)
