@@ -1,0 +1,314 @@
+"""Open a GEDCOM input safely: a plain tree, a folder or a ZIP package.
+
+`open_package` decides what the input is by its content, applies the size and archive rules, extracts a ZIP
+into a folder the caller owns, and finds the one family tree. It never opens a network connection and never
+writes outside `tmp_dir`. Problems with the input come back as `Refusal`s on the returned `Package`, so a
+caller can show them; only a misuse by the caller (a `tmp_dir` that is a file) raises.
+
+See docs/superpowers/specs/2026-12-19-gedcom-source-media-fidelity-design.md, "Package checks".
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import stat
+import unicodedata
+import zipfile
+import zlib
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+PUBLICATION_MAX_INPUT = 50 * 1024 * 1024   # a plain .ged or a ZIP as selected
+MAX_ENTRIES = 2000
+MAX_EXPANDED_BYTES = 500 * 1024 * 1024
+MAX_ENTRY_BYTES = 25 * 1024 * 1024          # every entry except the tree itself
+MAX_RATIO = 100
+
+_ARCHIVE_SUFFIXES = (".zip", ".gdz", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".xz")
+_BOMS = (b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff")
+_CHUNK = 64 * 1024
+
+MSG_NOT_A_TREE = "We need your family tree."
+FIX_NOT_A_TREE = "Choose the .ged file exported by your genealogy program."
+FIX_VERSION = "GEDCOM 7 and GEDZIP are not supported yet. Export GEDCOM 5.5.1 from your genealogy program."
+
+
+@dataclass(frozen=True)
+class Entry:
+    path: str          # package-relative, "/" separators; directories end with "/"
+    kind: str          # "file" or "dir"
+    size: int          # bytes when expanded
+
+
+@dataclass(frozen=True)
+class Refusal:
+    code: str
+    message: str
+    correction: str = ""
+    entry: Optional[str] = None
+    line: Optional[int] = None
+
+    def as_dict(self) -> Dict[str, object]:
+        out: Dict[str, object] = {"code": self.code, "message": self.message, "correction": self.correction}
+        if self.entry is not None:
+            out["entry"] = self.entry
+        if self.line is not None:
+            out["line"] = self.line
+        return out
+
+
+@dataclass(frozen=True)
+class Package:
+    input_path: str
+    input_kind: str                      # "gedcom", "zip", "folder" or "unknown"
+    input_bytes: int
+    selection_digest: Optional[str]      # "sha256:<hex>" of the input bytes; None for a folder
+    root: Optional[str]                  # folder package paths resolve against; None for a plain tree
+    gedcom: Optional[str]                # package-relative name of the tree
+    gedcom_path: Optional[str]           # absolute path of the tree
+    entries: Tuple[Entry, ...] = ()
+    refusals: Tuple[Refusal, ...] = ()
+    tree_candidates: Tuple[str, ...] = ()
+    max_input_bytes: Optional[int] = field(default=PUBLICATION_MAX_INPUT)
+
+    @property
+    def ok(self) -> bool:
+        return not self.refusals
+
+
+def looks_like_gedcom(head: bytes) -> bool:
+    """True when the bytes start a GEDCOM: `0 HEAD` after an optional byte order mark."""
+    for bom, enc in ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")):
+        if head.startswith(bom):
+            text = head[len(bom):len(bom) + 40].decode(enc, "ignore")
+            return text.lstrip().startswith("0 HEAD")
+    if head.startswith(b"\xef\xbb\xbf"):
+        head = head[3:]
+    return head.lstrip()[:6] == b"0 HEAD"
+
+
+def _is_zip(head: bytes) -> bool:
+    return head[:4] in (b"PK\x03\x04", b"PK\x05\x06")
+
+
+def _digest(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(_CHUNK), b""):
+            h.update(chunk)
+    return "sha256:" + h.hexdigest()
+
+
+def _unsafe_name(name: str) -> Optional[str]:
+    """Why a package entry name is unsafe, or None."""
+    if not name or "\x00" in name:
+        return "empty or NUL in name"
+    if "\\" in name:
+        return "backslash in name"
+    if name.startswith("/") or re.match(r"^[A-Za-z]:", name):
+        return "absolute name"
+    parts = name.rstrip("/").split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return "relative component in name"
+    return None
+
+
+def _fold(name: str) -> str:
+    return unicodedata.normalize("NFC", name.rstrip("/")).casefold()
+
+
+def _refused(path: str, kind: str, size: int, digest: Optional[str], refusal: Refusal,
+             entries: Tuple[Entry, ...] = (), max_input: Optional[int] = PUBLICATION_MAX_INPUT) -> Package:
+    return Package(path, kind, size, digest, None, None, None, entries, (refusal,), (), max_input)
+
+
+_DEFAULT = object()
+
+
+def open_package(path: str, tmp_dir: str, gedcom: Optional[str] = None, *,
+                 max_input_bytes: object = _DEFAULT) -> Package:
+    """Identify, check and (for a ZIP) extract one input. `max_input_bytes` defaults to the publication
+    limit; the local command passes None to lift it."""
+    limit: Optional[int] = PUBLICATION_MAX_INPUT if max_input_bytes is _DEFAULT else max_input_bytes  # type: ignore[assignment]
+    if os.path.exists(tmp_dir) and not os.path.isdir(tmp_dir):
+        raise ValueError(f"tmp_dir is not a folder: {tmp_dir}")
+    os.makedirs(tmp_dir, exist_ok=True)
+
+    if os.path.isdir(path):
+        return _open_folder(path, gedcom, limit)
+    size = os.path.getsize(path)
+    digest = _digest(path)
+    if limit is not None and size > limit:
+        return _refused(path, "unknown", size, digest, Refusal(
+            "archive_limit", f"The selected file is larger than {limit // (1024 * 1024)} MB.",
+            "Export the tree without photos, or choose fewer photos."), max_input=limit)
+    with open(path, "rb") as f:
+        head = f.read(512)
+    if path.lower().endswith(".gdz"):
+        return _refused(path, "zip" if _is_zip(head) else "unknown", size, digest,
+                        Refusal("version_unsupported", "GEDZIP packages are not supported yet.", FIX_VERSION),
+                        max_input=limit)
+    if _is_zip(head):
+        return _open_zip(path, tmp_dir, gedcom, size, digest, limit)
+    if looks_like_gedcom(head):
+        name = os.path.basename(path)
+        return Package(path, "gedcom", size, digest, None, name, os.path.abspath(path),
+                       (Entry(name, "file", size),), (), (name,), limit)
+    return _refused(path, "unknown", size, digest, Refusal("not_a_tree", MSG_NOT_A_TREE, FIX_NOT_A_TREE),
+                    max_input=limit)
+
+
+def _pick_tree(trees: List[str], gedcom: Optional[str]) -> Tuple[Optional[str], Optional[Refusal]]:
+    if gedcom is not None:
+        if gedcom in trees:
+            return gedcom, None
+        return None, Refusal("not_a_tree", f"{gedcom} is not a family tree in this package.", FIX_NOT_A_TREE, gedcom)
+    if not trees:
+        return None, Refusal("not_a_tree", MSG_NOT_A_TREE, FIX_NOT_A_TREE)
+    if len(trees) > 1:
+        return None, Refusal("multiple_trees", "This package holds more than one family tree.",
+                             "Choose one tree. The engine never guesses or combines trees.")
+    return trees[0], None
+
+
+def _open_zip(path: str, tmp_dir: str, gedcom: Optional[str], size: int, digest: str,
+              limit: Optional[int]) -> Package:
+    def refuse(code: str, message: str, entry: Optional[str] = None, correction: str = "") -> Package:
+        return _refused(path, "zip", size, digest, Refusal(code, message, correction, entry), max_input=limit)
+
+    try:
+        zf = zipfile.ZipFile(path)
+    except (zipfile.BadZipFile, OSError):
+        return refuse("archive_damaged", "The ZIP file is damaged.", None, "Create the ZIP again.")
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_ENTRIES:
+            return refuse("archive_limit", f"The ZIP holds more than {MAX_ENTRIES} entries.")
+        seen: Dict[str, str] = {}
+        total = 0
+        for info in infos:
+            name = info.filename
+            why = _unsafe_name(name)
+            if why:
+                return refuse("archive_entry_unsafe", f"Unsafe entry name ({why}).", name, "Create the ZIP again.")
+            folded = _fold(name)
+            if folded in seen:
+                return refuse("archive_entry_unsafe", "Two entries have the same name.", name,
+                              "Rename one of the files.")
+            seen[folded] = name
+            if info.flag_bits & 0x1:
+                return refuse("archive_entry_unsafe", "The entry is encrypted.", name, "Create the ZIP without a password.")
+            kind = stat.S_IFMT(info.external_attr >> 16)   # 0 when the archiver stored no type
+            is_dir = name.endswith("/")
+            if kind and kind != (stat.S_IFDIR if is_dir else stat.S_IFREG):
+                return refuse("archive_entry_unsafe", "Only regular files and folders are allowed.", name)
+            if is_dir:
+                continue
+            if name.lower().endswith(_ARCHIVE_SUFFIXES):
+                return refuse("archive_entry_unsafe", "Archives inside the package are not allowed.", name)
+            total += info.file_size
+            if total > MAX_EXPANDED_BYTES:
+                return refuse("archive_limit", "The ZIP expands to more than "
+                              f"{MAX_EXPANDED_BYTES // (1024 * 1024)} MB.")
+            if info.file_size > MAX_ENTRY_BYTES and not name.lower().endswith(".ged"):
+                return refuse("archive_limit", f"The file is larger than {MAX_ENTRY_BYTES // (1024 * 1024)} MB.", name)
+            if info.file_size > MAX_RATIO * max(info.compress_size, 1):
+                return refuse("archive_limit", "The file expands too much to be a photo or a tree.", name)
+
+        root = os.path.join(tmp_dir, "package")
+        os.makedirs(root, exist_ok=True)
+        entries: List[Entry] = []
+        trees: List[str] = []
+        nested: Optional[str] = None
+        for info in infos:
+            name = info.filename
+            target = os.path.join(root, *name.rstrip("/").split("/"))
+            if name.endswith("/"):
+                os.makedirs(target, exist_ok=True)
+                entries.append(Entry(name, "dir", 0))
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            cap = info.file_size if name.lower().endswith(".ged") else min(info.file_size, MAX_ENTRY_BYTES)
+            written = 0
+            head = b""
+            try:
+                fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                with os.fdopen(fd, "wb") as out, zf.open(info) as src:
+                    for chunk in iter(lambda: src.read(_CHUNK), b""):
+                        written += len(chunk)
+                        if written > cap:
+                            raise OverflowError
+                        if len(head) < 512:
+                            head += chunk[:512 - len(head)]
+                        out.write(chunk)
+            except OverflowError:
+                os.unlink(target)
+                return refuse("archive_damaged", "The file does not match the size the ZIP declares.", name,
+                              "Create the ZIP again.")
+            except (zipfile.BadZipFile, zlib.error, EOFError, OSError):
+                if os.path.exists(target):
+                    os.unlink(target)
+                return refuse("archive_damaged", "The ZIP file is damaged.", name, "Create the ZIP again.")
+            if _is_zip(head):
+                os.unlink(target)   # never read; refused below unless the package has no tree at all
+                nested = nested or name
+                continue
+            entries.append(Entry(name, "file", written))
+            if looks_like_gedcom(head):
+                trees.append(name)
+
+    trees.sort()
+    chosen, refusal = _pick_tree(trees, gedcom)
+    if nested and not (refusal and refusal.code == "not_a_tree"):
+        refusal = Refusal("archive_entry_unsafe", "Archives inside the package are not allowed.",
+                          "Unpack it, or leave it out.", nested)
+    if refusal:
+        return Package(path, "zip", size, digest, root, None, None, tuple(entries), (refusal,), tuple(trees), limit)
+    return Package(path, "zip", size, digest, root, chosen, os.path.join(root, *chosen.split("/")),
+                   tuple(entries), (), tuple(trees), limit)
+
+
+def _open_folder(path: str, gedcom: Optional[str], limit: Optional[int]) -> Package:
+    root = os.path.abspath(path)
+
+    def refuse(code: str, message: str, entry: Optional[str] = None) -> Package:
+        return _refused(root, "folder", 0, None, Refusal(code, message, "", entry), max_input=limit)
+
+    entries: List[Entry] = []
+    trees: List[str] = []
+    seen: Dict[str, str] = {}
+    total = 0
+    stack = [""]
+    while stack:
+        rel_dir = stack.pop()
+        with os.scandir(os.path.join(root, *rel_dir.split("/")) if rel_dir else root) as it:
+            for de in sorted(it, key=lambda d: d.name):
+                rel = f"{rel_dir}/{de.name}" if rel_dir else de.name
+                if _fold(rel) in seen:
+                    return refuse("archive_entry_unsafe", "Two files have the same name.", rel)
+                seen[_fold(rel)] = rel
+                if de.is_symlink():
+                    return refuse("archive_entry_unsafe", "Links are not allowed.", rel)
+                if de.is_dir(follow_symlinks=False):
+                    entries.append(Entry(rel + "/", "dir", 0))
+                    stack.append(rel)
+                    continue
+                if not de.is_file(follow_symlinks=False):
+                    return refuse("archive_entry_unsafe", "Only regular files and folders are allowed.", rel)
+                size = de.stat(follow_symlinks=False).st_size
+                total += size
+                if len(entries) >= MAX_ENTRIES:
+                    return refuse("archive_limit", f"The folder holds more than {MAX_ENTRIES} files.")
+                if total > MAX_EXPANDED_BYTES:
+                    return refuse("archive_limit", "The folder is too large.")
+                entries.append(Entry(rel, "file", size))
+                with open(de.path, "rb") as f:
+                    if looks_like_gedcom(f.read(512)):
+                        trees.append(rel)
+    trees.sort()
+    chosen, refusal = _pick_tree(trees, gedcom)
+    if refusal:
+        return Package(root, "folder", total, None, root, None, None, tuple(entries), (refusal,), tuple(trees), limit)
+    return Package(root, "folder", total, None, root, chosen, os.path.join(root, *chosen.split("/")),
+                   tuple(entries), (), tuple(trees), limit)
