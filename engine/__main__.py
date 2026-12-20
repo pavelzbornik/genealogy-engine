@@ -770,7 +770,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_desc = chart_sub.add_parser("descendants", help="A couple's or one person's descendants, family by family")
     p_life = chart_sub.add_parser("lifelines", help="When the couple's family lived, side by side on one time axis")
     p_hour = chart_sub.add_parser("hourglass", help="One person's ancestors above and descendants below")
-    for p_kind in (p_couple, p_desc, p_life, p_hour):
+    p_dfan = chart_sub.add_parser("descendant-fan", help="A couple's descendants as rings around them")
+    p_afan = chart_sub.add_parser("fan", help="One person's ancestors as a 360-degree fan")
+    for p_kind in (p_couple, p_desc, p_life, p_hour, p_dfan, p_afan):
         p_kind.add_argument("person", help="One partner's person ID")
         p_kind.add_argument("--with", dest="partner", default=None, help="The other partner (default: the partner with the most shared children)")
         p_kind.add_argument("--layout", choices=("poster", "spread", "page"), default="poster",

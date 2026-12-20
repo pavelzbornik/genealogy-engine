@@ -15,6 +15,8 @@ plain reason, never raised. `CHART_KINDS` lists each kind's layouts and the opti
   `scope="descendants"` widens it by `generations`. `continue_sheets` carries rows onto further sheets.
 * `hourglass`: one person between their ancestors (`generations` up, default 2) and their descendants
   (`descendants` down, default 2), each marriage a labelled band with its children under it.
+* `descendant-fan`: a couple's descendants as rings around them, with a generation key (poster or page).
+* `fan`: one person's ancestors as a 360° fan, the print export of the book's fan (poster or page).
 """
 from __future__ import annotations
 
@@ -46,6 +48,16 @@ CHART_KINDS: Dict[str, Dict[str, Any]] = {
         "summary": "One person's ancestors above and descendants below, marriage by marriage",
         "layouts": ("poster", "page"),
         "options": ("generations", "descendants"),
+    },
+    "descendant-fan": {
+        "summary": "A couple's descendants as rings around them, with a generation key",
+        "layouts": ("poster", "page"),
+        "options": ("partner", "generations"),
+    },
+    "fan": {
+        "summary": "One person's ancestors as a 360° fan, father above and mother below",
+        "layouts": ("poster", "page"),
+        "options": ("generations",),
     },
 }
 
@@ -140,6 +152,10 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
 
     from .couple_render import write_chart
     from .chart_plate import clearance_check
+
+    if kind in ("descendant-fan", "fan"):
+        return _render_radial(con, out_path, report, kind, person, partner, layout, generations, audience, theme,
+                              locale)
     from .descendant_layout import layout_descendants, layout_extended_couple
     from .descendants import build_descendants
 
@@ -192,6 +208,59 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
                   "pdf": paths["pdf"]},
         "cycles": chart.cycles,
         "merged_unions": chart.merged_unions,
+    })
+    return report
+
+
+def _render_radial(con: sqlite3.Connection, out_path: str, report: Dict[str, Any], kind: str, person: str,
+                   partner: Optional[str], layout: str, generations: Optional[int], audience: str,
+                   theme: Optional[str], locale: Optional[str]) -> Dict[str, Any]:
+    """The descendant fan and the ancestor fan: the same report, with wedges instead of cards."""
+    from .chart_plate import clearance_check
+    from .couple_render import write_chart
+
+    if kind == "descendant-fan":
+        from .descendant_fan import layout_descendant_fan
+        from .descendants import build_descendants
+
+        # Three descendant generations on a page; as many as fit on the poster.
+        wanted = generations if generations is not None else (3 if layout == "page" else None)
+        model = build_descendants(con, person, partner, generations=wanted, locale=locale, audience=audience)
+        sheet = layout_descendant_fan(model, layout, theme=theme, auto=generations is None)
+        extra = {"generations": sheet.generations,
+                 "recorded_generations": {"descendants": model.recorded_generations},
+                 "numbering": "daboville", "merged_unions": model.merged_unions}
+    else:
+        from .ancestor_fan import build_ancestor_fan, layout_fan
+
+        wanted = generations if generations is not None else (5 if layout == "poster" else 4)
+        model = build_ancestor_fan(con, person, generations=wanted, locale=locale, audience=audience)
+        sheet = layout_fan(model, layout, theme=theme, auto=generations is None)
+        extra = {"generations": sheet.generations,
+                 "recorded_generations": {"ancestors": model.recorded_generations},
+                 "numbering": model.numbering}
+    wedges = [w for p in sheet.pages for w in p.wedges]
+    shown = [w.card for w in wedges if w.card is not None and w.kind in ("centre", "person")
+             and getattr(w.card, "person_id", None)]
+    published = [c.name for c in shown]
+    check = clearance_check(model.withheld_people, published, model.locale) if audience == "shared" else None
+    paths = write_chart(sheet, out_path, theme=theme, check=check)
+    report.update({
+        "path": paths["pdf"] or paths["html"],
+        "html_path": paths["html"],
+        "pdf_path": paths["pdf"],
+        **extra,
+        "audience": audience,
+        "clearance": [] if audience == "shared" else None,
+        "people_shown": len({c.person_id for c in shown}),
+        "continued": [],
+        "withheld": model.privacy["withheld"],
+        "privacy": dict(model.privacy),
+        "warnings": list(model.warnings) + list(sheet.warnings),
+        "min_pt": sheet.min_pt,
+        "print": {"trim_mm": list(sheet.trim_mm), "bleed_mm": sheet.bleed_mm, "pages": len(sheet.pages),
+                  "pdf": paths["pdf"]},
+        "cycles": model.cycles,
     })
     return report
 
