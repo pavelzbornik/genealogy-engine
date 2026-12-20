@@ -759,6 +759,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_book.add_argument("--duplex", action="store_true", help="Mirror margins and start chapters on right-hand pages (print profile)")
     p_book.add_argument("--html-out", default=None, help="Optional explicit path for the generated HTML alongside PDF")
     p_book.add_argument("--no-sync", action="store_true", help="Read existing engine.sqlite without running sync_db first")
+    p_book.add_argument("--cover", choices=("include", "omit", "only"), default="include",
+                        help="omit: print interior without the cover; only: the cover alone")
 
     # import gedcom
     p_imp = sub.add_parser("import", help="Import external tree data into a canonical workspace")
@@ -2061,6 +2063,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 edition=args.edition,
                 basemap=args.basemap,
                 editorial=json.loads(Path(args.editorial).read_text(encoding="utf-8")) if args.editorial else None,
+                cover=args.cover,
             )
         finally:
             con.close()
