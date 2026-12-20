@@ -92,13 +92,10 @@ def validate_manifest(manifest: Any, inventory: Dict[str, Any], root: Optional[P
 
     media = manifest.get("media", [])
     chapters = manifest.get("chapters", [])
-    if not isinstance(media, list):
-        out.append(_refusal("media", "media_invalid", '"media" must be a list.'))
-        media = []
     if not isinstance(chapters, list):
         out.append(_refusal("chapters", "chapters_invalid", '"chapters" must be a list.'))
         chapters = []
-    media_files = [m.get("file") for m in media if isinstance(m, dict)]
+    media_files = [m.get("file") for m in media if isinstance(m, dict)] if isinstance(media, list) else []
 
     illustrated = set()
     for i, chapter in enumerate(chapters):
@@ -119,6 +116,9 @@ def validate_manifest(manifest: Any, inventory: Dict[str, Any], root: Optional[P
                                     f"{path} is not declared in media."))
             illustrated.add(path)
 
+    if not isinstance(media, list):
+        out.append(_refusal("media", "media_invalid", '"media" must be a list.'))
+        media = []
     seen = set()
     for i, entry in enumerate(media):
         field = f"media[{i}]"

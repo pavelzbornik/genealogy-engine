@@ -213,3 +213,11 @@ def test_a_declared_picture_missing_from_the_package_is_refused(tmp_path):
     manifest = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
     refusal = validate_manifest(manifest, _inventory(folder), folder)[0]
     assert (refusal["field"], refusal["reason"]) == ("media[0].file", "missing_file")
+
+
+def test_manifest_checks_chapters_before_media(tmp_path):
+    folder = pf.build(tmp_path, "folder", "bad_family")
+    manifest = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
+    manifest["media"] = {}
+    fields = [r["field"] for r in validate_manifest(manifest, _inventory(folder), folder)]
+    assert fields.index("chapters[0].family") < fields.index("media")

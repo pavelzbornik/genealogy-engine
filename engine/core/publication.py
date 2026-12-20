@@ -54,8 +54,8 @@ def _attr(package: Any, name: str) -> Any:
 
 def _reader_refusal(r: Dict[str, Any]) -> Dict[str, str]:
     field = r.get("entry") or (f"line {r['line']}" if r.get("line") else "input")
-    return _refusal(str(field), r.get("code") or r.get("reason") or "refused",
-                    r.get("correction") or r.get("message") or "")
+    text = " ".join(part.strip() for part in (r.get("message") or "", r.get("correction") or "") if part.strip())
+    return _refusal(str(field), r.get("code") or r.get("reason") or "refused", text)
 
 
 def _sha256(path: Path) -> str:
@@ -205,19 +205,21 @@ def _inspect_with_reader(reader: Any, path: Path, sha: str, profile: str) -> Dic
                 manifest = json.loads((root / "publication.json").read_text(encoding="utf-8"))
             except (ValueError, UnicodeDecodeError):
                 refusals.append(_refusal("publication.json", "manifest_invalid", "publication.json is not valid JSON."))
-            else:
-                refusals.extend(validate_manifest(manifest, inventory, root))
+        # The published order: assignment (check 4), then the manifest (check 5), then images (check 6).
         if not refusals:
-            refusals.extend(check_assignment(inventory, manifest))
+            refusals.extend(check_assignment(inventory, manifest if isinstance(manifest, dict) else None))
+        if not refusals and manifest is not None:
+            refusals.extend(validate_manifest(manifest, inventory, root))
         if not refusals and root is not None:
             # account() already decoded the images the GEDCOM links; decode the ones only the manifest declares.
-            declared = {m["file"] for m in (manifest or {}).get("media", []) if isinstance(m, dict)}
-            for rel in sorted(declared - inventory["gedcom_media"]):
-                if rel.lower().endswith(IMAGE_SUFFIXES):
-                    result = reader.check_image(str(root / rel), profile) or {}
-                    if result.get("status") != "ok":
-                        refusals.append(_refusal(rel, result.get("status") or "image_invalid",
-                                                 result.get("message") or "The picture cannot be used."))
+            for i, entry in enumerate((manifest or {}).get("media", [])):
+                rel = entry.get("file", "")
+                if rel in inventory["gedcom_media"] or not rel.lower().endswith(IMAGE_SUFFIXES):
+                    continue
+                result = reader.check_image(str(root / rel), profile) or {}
+                if result.get("status") != "ok":
+                    refusals.append(_refusal(f"media[{i}].file", result.get("status") or "image_invalid",
+                                             result.get("message") or "The picture cannot be used."))
         kind = "gedcom" if base == "gedcom" else f"{'publication' if manifest is not None else 'tree'}_{base}"
         resolved = resolve_manifest(manifest) if manifest is not None and not refusals else None
         links = [link.get("outcome") for link in report["inventory"].get("media_links", [])]
@@ -345,11 +347,54 @@ def _chapter_markdown(title: Optional[str], body: str) -> str:
     return front + body.replace("\r\n", "\n")
 
 
+MARKER = ".genealogy-publication"
+
+
+def _within(child: Path, parent: Path) -> bool:
+    return child == parent or parent in child.parents
+
+
+def _check_output(src: Path, out: Path) -> Optional[Dict[str, str]]:
+    """The output folder must not overlap the input, and must be new, empty or one this command made."""
+    if _within(src, out) or _within(out, src):
+        return _refusal("output", "output_overlaps_input",
+                        "Choose a publishing folder outside the input and not containing it.")
+    if out.exists() and (not out.is_dir() or (any(out.iterdir()) and not (out / MARKER).is_file())):
+        return _refusal("output", "output_not_empty",
+                        "The publishing folder already holds other files. Choose a new or empty folder.")
+    return None
+
+
+def _snapshot(src: Path, target: Path) -> Path:
+    """Copy the input once. Inspection and rendering both read this copy."""
+    target.mkdir(parents=True, exist_ok=True)
+    if src.is_file():
+        dest = target / src.name
+        shutil.copyfile(src, dest)
+        return dest
+    dest = target / (src.name or "input")
+    if (src / "project.json").is_file():
+        dest.mkdir()
+        shutil.copyfile(src / "project.json", dest / "project.json")
+        shutil.copytree(src / "data", dest / "data")
+        (dest / ".source").write_text(str(src), encoding="utf-8")
+        return dest
+    shutil.copytree(src, dest, symlinks=True)
+    return dest
+
+
+def _refuse(out: Path, report: Dict[str, Any], refusal: Dict[str, str]) -> Dict[str, Any]:
+    report["verdict"], report["refusals"] = "refused", [refusal]
+    report["redacted"]["verdict"], report["redacted"]["refusals"] = "refused", [{"reason": refusal["reason"]}]
+    return _write_report(out, report)
+
+
 def _prepare_tree(path: Path, summary: Dict[str, Any], work: Path) -> Dict[str, Any]:
-    """Put the input's GEDCOM (and, for packages, its root folder) into work/. Returns {gedcom, root, workspace}."""
+    """Put the snapshot's GEDCOM (and, for packages, its root folder) into work/. Returns {gedcom, root, workspace}."""
     kind = summary["input"]["kind"]
     if kind == "workspace":
-        return {"gedcom": None, "root": None, "workspace": path}
+        source = Path((path / ".source").read_text(encoding="utf-8")) if (path / ".source").is_file() else path
+        return {"gedcom": None, "root": None, "workspace": path, "source": source}
     if kind == "gedcom":
         target = work / "input" / "tree.ged"
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -391,26 +436,48 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
     from .scaffold import init_workspace
 
     settings = dict(settings or {})
-    src, out = Path(path), Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "approval.json").unlink() if (out / "approval.json").exists() else None
-    shutil.rmtree(out / "proof", ignore_errors=True)
-    shutil.rmtree(out / "work", ignore_errors=True)
+    src, out = Path(path).resolve(), Path(out_dir).resolve()
 
-    summary = inspect_input(src, profile=settings.get("profile", "publication"))
+    # Never touch anything this command did not create, and never let the output overlap the input.
+    output_problem = _check_output(src, out)
+    if output_problem:
+        return {**_base_report(_refused("unknown", "", output_problem)), "written": False}
+    out.mkdir(parents=True, exist_ok=True)
+    (out / MARKER).write_text("genealogy-engine publishing folder\n", encoding="utf-8")
+    for name in ("approval.json",):
+        if (out / name).exists():
+            (out / name).unlink()
+    for name in ("proof", "work"):
+        shutil.rmtree(out / name, ignore_errors=True)
+
+    # Inspect and render one snapshot, so a file that changes meanwhile cannot slip past the checks.
+    work = out / "work"
+    snapshot = _snapshot(src, work / "snapshot")
+    summary = inspect_input(snapshot, profile=settings.get("profile", "publication"))
     report = _base_report(summary)
     if summary["verdict"] == "refused":
         return _write_report(out, report)
+    kind = summary["input"]["kind"]
 
     manifest = summary.get("manifest") or {}
+    if len(manifest.get("chapters") or []) > 1:
+        return _refuse(out, report, _refusal(
+            "chapters[1]", "chapters_unsupported",
+            "This engine version can print one chapter. Keep one chapter in publication.json, or send the tree "
+            "alone."))
+    if kind == "workspace" and (settings.get("focus") or settings.get("generations")):
+        return _refuse(out, report, _refusal(
+            "settings", "setting_unsupported_for_workspace",
+            "Focus and generations apply to GEDCOM and ZIP inputs in this engine version. Export the workspace "
+            "with `export gedcom` to choose them."))
     focus = settings.get("focus") or summary.get("focus") or {}
-    language = settings.get("language") or manifest.get("language") or "en"
-    work = out / "work"
-    tree = _prepare_tree(src, summary, work)
+    tree = _prepare_tree(snapshot, summary, work)
     ws = work / "ws"
+    title = settings.get("title") or manifest.get("title")
 
     selection: Dict[str, Any] = {"partners": [], "anchor": None, "keep": None, "repeated_ancestors": []}
     if tree["gedcom"] is not None:
+        language = settings.get("language") or manifest.get("language") or "en"
         parsed = parse_gedcom(str(tree["gedcom"]))
         if focus:
             selection = select_people(parsed, focus, settings.get("generations"))
@@ -423,18 +490,23 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
             filtered.parent.mkdir(parents=True, exist_ok=True)
             filtered.write_text(filter_gedcom(text, selection["keep"]), encoding="utf-8")
             tree["gedcom"] = filtered
-        title = settings.get("title") or manifest.get("title") or "Family book"
-        init_workspace(str(ws), project_id="publication", name=title, locale=language, build_db=False)
+        init_workspace(str(ws), project_id="publication", name=title or "Family book", locale=language,
+                       build_db=False, merge_drivers=False)
         imported = import_gedcom_to_workspace(str(tree["gedcom"]), str(ws), root_person=selection["anchor"])
         restrictions_supported = "restricted" in imported.get("counts", {})
         has_resn = bool(re.search(r"^1 RESN\b", text, re.M))
     else:
         ws.mkdir(parents=True)
-        shutil.copyfile(tree["workspace"] / "project.json", ws / "project.json")
+        project = json.loads((tree["workspace"] / "project.json").read_text(encoding="utf-8"))
+        language = settings.get("language") or project.get("locale") or "en"
+        project["locale"] = language
+        if title:
+            project["name"] = title
+        (ws / "project.json").write_text(json.dumps(project, ensure_ascii=False, indent=2), encoding="utf-8")
         shutil.copytree(tree["workspace"] / "data", ws / "data")
         for media_dir in ("crops", "sources", "documents"):
-            if (tree["workspace"] / media_dir).is_dir():
-                (ws / media_dir).symlink_to((tree["workspace"] / media_dir).resolve(), target_is_directory=True)
+            if (tree["source"] / media_dir).is_dir():
+                (ws / media_dir).symlink_to((tree["source"] / media_dir).resolve(), target_is_directory=True)
         (ws / "work").mkdir()
         restrictions_supported, has_resn = True, False
 
@@ -452,10 +524,12 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
     con = connect_db(db_path, read_only=True)
     try:
         edition = settings.get("edition", "general")
-        export_book(con, str(ws), out_path=str(proof / "book-interior.pdf"), edition=edition, cover="omit",
-                    html_out=str(work / "book-interior.html"), thumb_dir=str(work / "thumbs"))
-        export_book(con, str(ws), out_path=str(proof / "book-cover.pdf"), edition=edition, cover="only",
-                    html_out=str(work / "book-cover.html"), thumb_dir=str(work / "thumbs"))
+        exported = [
+            export_book(con, str(ws), out_path=str(proof / "book-interior.pdf"), edition=edition, cover="omit",
+                        html_out=str(work / "book-interior.html"), thumb_dir=str(work / "thumbs")),
+            export_book(con, str(ws), out_path=str(proof / "book-cover.pdf"), edition=edition, cover="only",
+                        html_out=str(work / "book-cover.html"), thumb_dir=str(work / "thumbs")),
+        ]
         privacy = _privacy(con, restrictions_supported)
         kept_people = con.execute("SELECT COUNT(*) FROM persons").fetchone()[0]
     finally:
@@ -505,7 +579,8 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
                                f"{printed.get('bleed_mm', 0):g} mm bleed. It cannot go to a printer until they agree."})
             report["layouts"].append(layout)
             report["files"].append(_file_entry(out, proof / "poster.pdf", "poster"))
-            items["poster"] = _shared_clearance(chart_report)
+            items["poster"] = (_shared_clearance(chart_report) if restrictions_supported or not has_resn
+                               else {"shared_clear": False, "reason": "restrictions_not_preserved"})
 
     report["privacy"] = dict(privacy, items=items)
     if summary["verdict"] == "unchecked":
@@ -520,11 +595,26 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
         report["decisions"].append({"id": "restricted", "kind": "restricted_confirm", "blocking": True,
                                     "message": f"{privacy['restricted']} people are marked private and stay hidden. "
                                                "Confirm before approving."})
-    for item in manifest.get("review_required") or []:
-        report["decisions"].append({"id": f"media:{item['file']}", "kind": "media_rights", "blocking": True,
-                                    "file": item["file"],
+    warnings: List[str] = []
+    for result in exported:
+        for warning in result.get("privacy_warnings") or []:
+            if warning not in warnings:
+                warnings.append(warning)
+    for n, warning in enumerate(warnings):
+        report["decisions"].append({"id": f"privacy:{n}", "kind": "privacy_warning", "blocking": True,
+                                    "message": warning})
+    declared = {m["file"] for key in ("permitted", "review_required", "withheld") for m in manifest.get(key) or []}
+    linked = sorted({link["path"] for link in ((summary.get("fidelity") or {}).get("inventory") or {})
+                     .get("media_links", []) if link.get("outcome") == "present" and link.get("path")})
+    review = [m["file"] for m in manifest.get("review_required") or []] + [p for p in linked if p not in declared]
+    for rel in review:
+        report["decisions"].append({"id": f"media:{rel}", "kind": "media_rights", "blocking": True, "file": rel,
                                     "message": "This picture has no recorded permission. Leave it out, or confirm "
                                                "you may reproduce it."})
+    photos = len(set(linked) | {m["file"] for key in ("permitted", "review_required") for m in manifest.get(key) or []})
+    if photos:
+        report["omissions"].append(f"{photos} picture{'s' if photos != 1 else ''} accepted, but this engine version "
+                                   "cannot print photos yet.")
     if manifest.get("permitted"):
         report["decisions"].append({"id": "media:permitted", "kind": "media_permission_confirm", "blocking": True,
                                     "files": [m["file"] for m in manifest["permitted"]],

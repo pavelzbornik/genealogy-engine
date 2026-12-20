@@ -132,3 +132,14 @@ def test_lines_under_a_removed_link_go_with_it(tmp_path):
     out = filter_gedcom(text, {"C1", "P1", "P2"})
     assert "@C2@" not in out and "_FREL" not in out
     assert "1 CHIL @C1@" in out
+
+
+def test_a_cycle_beyond_the_generation_limit_still_stops(tmp_path):
+    """The focus family's child is also recorded as a parent of a focus partner."""
+    path, _ = _ged(tmp_path, [
+        _indi("H", "Hal /Loop/", famc="F2", fams=["F1"], death="1900"), _indi("W", "Wyn /Loop/", fams=["F1"], death="1905"),
+        _indi("K", "Kip /Loop/", famc="F1", fams=["F2"], death="1950"),
+        _fam("F1", "H", "W", ["K"]), _fam("F2", "K", None, ["H"]),
+    ])
+    chosen = select_people(parse_gedcom(str(path)), {"family": "@F1@"}, generations=1)
+    assert chosen["refusals"][0]["reason"] == "parentage_cycle"

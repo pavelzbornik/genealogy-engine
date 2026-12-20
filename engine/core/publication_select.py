@@ -63,36 +63,62 @@ def select_people(parsed: Dict[str, Any], focus: Dict[str, str], generations: Op
         starts, extra = [pid], set()
 
     parents = _parents(parsed)
+    cycle = _find_cycle(starts, parents)
+    if cycle:
+        result["refusals"].append(_refusal(
+            "tree", "parentage_cycle",
+            "The tree records someone as their own ancestor: " + " → ".join(cycle) + ". Fix the parent links."))
+        return result
+
+    # Breadth first from the focus, so each ancestor is visited once, at its nearest generation.
     keep: Set[str] = set(starts) | extra
-    seen: Set[str] = set(starts)
+    depth: Dict[str, int] = {pid: 0 for pid in starts}
+    queue = list(starts)
     repeated: Set[str] = set()
-
-    def walk(pid: str, depth: int, path: List[str]) -> Optional[List[str]]:
+    reached_from: Dict[str, Set[str]] = {}
+    while queue:
+        pid = queue.pop(0)
+        if generations is not None and depth[pid] + 1 >= generations:
+            continue
         for parent in parents.get(pid, []):
-            if parent in path:
-                return path[path.index(parent):] + [parent]
-            if generations is not None and depth + 1 >= generations:
-                continue
-            if parent in seen:
+            reached_from.setdefault(parent, set()).add(pid)
+            if len(reached_from[parent]) > 1:
                 repeated.add(parent)
-            seen.add(parent)
-            keep.add(parent)
-            cycle = walk(parent, depth + 1, path + [parent])
-            if cycle:
-                return cycle
-        return None
-
-    for start in starts:
-        cycle = walk(start, 0, [start])
-        if cycle:
-            result["refusals"].append(_refusal(
-                "tree", "parentage_cycle",
-                "The tree records someone as their own ancestor: " + " → ".join(cycle) + ". Fix the parent links."))
-            return result
+            if parent not in depth:
+                depth[parent] = depth[pid] + 1
+                keep.add(parent)
+                queue.append(parent)
     result["repeated_ancestors"] = sorted(repeated)
     if generations is not None:
         result["keep"] = keep
     return result
+
+
+def _find_cycle(starts: List[str], parents: Dict[str, List[str]]) -> Optional[List[str]]:
+    """Search the whole ancestry of `starts`, whatever the generation limit, for someone who is their own ancestor.
+    Iterative depth-first search with three colours, so repeated ancestors cost nothing extra."""
+    state: Dict[str, int] = {}   # 1 = on the current line, 2 = done
+    for start in starts:
+        if state.get(start):
+            continue
+        stack: List[tuple] = [(start, iter(parents.get(start, [])))]
+        line = [start]
+        state[start] = 1
+        while stack:
+            node, it = stack[-1]
+            nxt = next(it, None)
+            if nxt is None:
+                state[node] = 2
+                stack.pop()
+                line.pop()
+                continue
+            if state.get(nxt) == 1:
+                return line[line.index(nxt):] + [nxt]
+            if not state.get(nxt):
+                state[nxt] = 1
+                line.append(nxt)
+                stack.append((nxt, iter(parents.get(nxt, []))))
+    return None
 
 
 _RECORD = re.compile(r"^0 @([^@]+)@ (INDI|FAM)\b")

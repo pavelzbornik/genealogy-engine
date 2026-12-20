@@ -202,7 +202,7 @@ def test_a_reader_refusal_is_passed_through(tmp_path, monkeypatch):
                "correction": "Choose one family tree."}
     summary = inspect_input(_with_reader(monkeypatch, tmp_path, verdict="refused", refusals=[refusal]))
     assert summary["refusals"][0]["reason"] == "multiple_trees"
-    assert summary["refusals"][0]["message"] == "Choose one family tree."
+    assert summary["refusals"][0]["message"] == "Two trees. Choose one family tree."
 
 
 def test_an_image_that_fails_the_decoder_refuses_the_package(tmp_path, monkeypatch):
@@ -214,7 +214,16 @@ def test_an_image_that_fails_the_decoder_refuses_the_package(tmp_path, monkeypat
     monkeypatch.setattr(publication, "_package_reader", lambda: reader)
     summary = inspect_input(package)
     assert summary["refusals"][0]["reason"] == "image_decoder_unavailable"
-    assert summary["refusals"][0]["field"].startswith("media/")
+    assert summary["refusals"][0]["field"] == "media[0].file"
+
+
+def test_assignment_is_checked_before_the_manifest(tmp_path, monkeypatch):
+    package = _with_reader(monkeypatch, tmp_path, fault="unassigned_docx")
+    folder = tmp_path / "unpacked"
+    manifest = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
+    manifest["chapters"][0]["family"] = "@F9@"
+    (folder / "publication.json").write_text(json.dumps(manifest), encoding="utf-8")
+    assert inspect_input(package)["refusals"][0]["reason"] == "unassigned"
 
 
 # --- native workspace ---------------------------------------------------------------------------------------------
@@ -434,7 +443,8 @@ def test_a_reader_refusal_of_a_plain_gedcom_keeps_its_code(tmp_path, monkeypatch
     summary = inspect_input(ged)
     assert summary["verdict"] == "refused"
     assert summary["refusals"][0] == {"field": "line 3", "reason": "version_unsupported",
-                                      "message": "Export GEDCOM 5.5.1 from your genealogy program."}
+                                      "message": "GEDCOM 5.5 is not a publication input. "
+                                                 "Export GEDCOM 5.5.1 from your genealogy program."}
 
 
 def test_a_good_image_status_is_not_a_refusal(tmp_path, monkeypatch):
@@ -496,6 +506,13 @@ _STATED = {"audience": "shared", "print": {"trim_mm": [700, 500], "bleed_mm": 3,
            "privacy": {"withheld": 2, "placeholder_slots": 0, "inferred_replacements": 0}}
 
 
+def _unrestricted_gedcom(tmp_path):
+    """The fixture without its RESN line, so poster clearance depends only on the renderer's statements."""
+    ged = pf.build(tmp_path, "gedcom")
+    ged.write_text(ged.read_text(encoding="utf-8").replace("1 RESN privacy\n", ""), encoding="utf-8")
+    return ged
+
+
 def _poster(report):
     return next(layout for layout in report["layouts"] if layout["id"] == "poster")
 
@@ -503,7 +520,7 @@ def _poster(report):
 def test_a_poster_that_states_a_shared_rendering_is_clear(tmp_path, fake_renderer, monkeypatch):
     chart = _FakeChart(_STATED)
     monkeypatch.setattr(publication, "_couple_chart", lambda: chart)
-    report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}, "language": "fr"})
+    report = build_proof(_unrestricted_gedcom(tmp_path), tmp_path / "p", {"focus": {"family": "@F1@"}, "language": "fr"})
     assert chart.calls == [("I1", "I2", "poster", "fr", "shared")]
     assert report["privacy"]["items"]["poster"]["shared_clear"] is True
     assert _poster(report) == {"id": "poster", "product": "poster", "trim_mm": [700, 500], "bleed_mm": 3, "sheets": 1}
@@ -513,7 +530,7 @@ def test_a_poster_that_states_a_shared_rendering_is_clear(tmp_path, fake_rendere
 def test_a_poster_without_explicit_privacy_statements_fails_closed(tmp_path, fake_renderer, monkeypatch):
     chart = _FakeChart({"audience": "shared", "print": _STATED["print"], "privacy": {"withheld": 2}})
     monkeypatch.setattr(publication, "_couple_chart", lambda: chart)
-    report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    report = build_proof(_unrestricted_gedcom(tmp_path), tmp_path / "p", {"focus": {"family": "@F1@"}})
     assert report["privacy"]["items"]["poster"] == {"shared_clear": False, "reason": "renderer_unverified"}
 
 
@@ -616,3 +633,137 @@ def test_a_chart_pdf_with_a_correct_trim_box_passes(tmp_path, fake_renderer, mon
     report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
     assert "warnings" not in _poster(report)
     assert not [d for d in report["decisions"] if d["kind"] == "trim_box_mismatch"]
+
+
+# --- review round 1 -----------------------------------------------------------------------------------------------
+
+def test_output_inside_the_source_folder_is_refused_and_nothing_is_deleted(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    work = tmp_path / "research" / "work"
+    work.mkdir(parents=True)
+    ged = work / "family.ged"
+    ged.write_bytes(pf.FIXTURE.joinpath("family.ged").read_bytes())
+    report = build_proof(ged, tmp_path / "research", {"focus": {"family": "@F1@"}})
+    assert report["refusals"][0]["reason"] == "output_overlaps_input"
+    assert ged.is_file()
+
+
+def test_an_unrelated_existing_folder_is_never_emptied(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    other = tmp_path / "photos"
+    (other / "work").mkdir(parents=True)
+    (other / "work" / "keep.txt").write_text("mine", encoding="utf-8")
+    report = build_proof(pf.build(tmp_path, "gedcom"), other, {"focus": {"family": "@F1@"}})
+    assert report["refusals"][0]["reason"] == "output_not_empty"
+    assert (other / "work" / "keep.txt").read_text(encoding="utf-8") == "mine"
+
+
+def test_a_publishing_folder_can_be_rebuilt(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    ged = pf.build(tmp_path, "gedcom")
+    out = tmp_path / "book"
+    assert build_proof(ged, out, {"focus": {"family": "@F1@"}})["verdict"] != "refused"
+    assert build_proof(ged, out, {"focus": {"family": "@F1@"}})["verdict"] != "refused"
+
+
+def test_building_inside_a_git_checkout_leaves_its_config_alone(tmp_path, fake_renderer, monkeypatch):
+    import subprocess
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    config = (repo / ".git" / "config").read_bytes()
+    ged = pf.build(tmp_path, "gedcom")
+    build_proof(ged, repo / "book", {"focus": {"family": "@F1@"}})
+    assert (repo / ".git" / "config").read_bytes() == config
+
+
+def test_a_poster_is_not_cleared_when_restrictions_were_lost(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: _FakeChart(_STATED))
+    monkeypatch.setattr(publication, "_package_reader", lambda: _FakeReader(tmp_path, plain=True))
+    import engine.core.import_gedcom as ig
+    original = ig.import_gedcom_to_workspace
+
+    def without_restrictions(*args, **kwargs):
+        result = original(*args, **kwargs)
+        result.get("counts", {}).pop("restricted", None)      # an importer that cannot carry RESN
+        return result
+    monkeypatch.setattr(ig, "import_gedcom_to_workspace", without_restrictions)
+    report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    assert report["privacy"]["items"]["poster"] == {"shared_clear": False, "reason": "restrictions_not_preserved"}
+
+
+def test_the_proof_renders_the_snapshot_that_was_inspected(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    ged = pf.build(tmp_path, "gedcom")
+    original = publication.inspect_input
+
+    def inspect_then_change(path, **kwargs):
+        summary = original(path, **kwargs)
+        ged.write_text(ged.read_text(encoding="utf-8").replace("Tom /Ashwell/", "Changed /Afterwards/"), encoding="utf-8")
+        return summary
+    monkeypatch.setattr(publication, "inspect_input", inspect_then_change)
+    report = build_proof(ged, tmp_path / "p", {"focus": {"family": "@F1@"}})
+    html = (tmp_path / "p" / "work" / "book-interior.html").read_text(encoding="utf-8")
+    assert "Changed" not in html and "Tom" in html
+    assert report["input"]["sha256"] != hashlib.sha256(ged.read_bytes()).hexdigest()
+
+
+def test_more_than_one_chapter_is_refused_until_the_book_can_place_them(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    package = _with_reader(monkeypatch, tmp_path)
+    folder = tmp_path / "unpacked"
+    (folder / "stories" / "second.md").write_text("# Later\n\nMore.\n", encoding="utf-8")
+    manifest = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
+    manifest["chapters"].append({"file": "stories/second.md", "family": "@F2@"})
+    (folder / "publication.json").write_text(json.dumps(manifest), encoding="utf-8")
+    report = build_proof(package, tmp_path / "p")
+    assert report["refusals"][0] == {"field": "chapters[1]", "reason": "chapters_unsupported",
+                                     "message": report["refusals"][0]["message"]}
+    assert "one chapter" in report["refusals"][0]["message"]
+
+
+def test_photos_are_reported_as_not_printed_and_tree_photos_need_review(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    report = build_proof(_with_reader(monkeypatch, tmp_path, kind="tree_zip"), tmp_path / "p")
+    assert report["verdict"] == "accepted", report["refusals"]
+    media = [d for d in report["decisions"] if d["kind"] == "media_rights"]
+    assert [d["file"] for d in media] == ["media/tom-1950.jpg"]
+    assert any("cannot print photos yet" in line for line in report["omissions"])
+
+
+def test_workspace_title_and_language_reach_the_book(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    report = build_proof(_workspace(tmp_path), tmp_path / "p", {"language": "fr", "title": "Livre des Ashwell"})
+    html = (tmp_path / "p" / "work" / "book-interior.html").read_text(encoding="utf-8")
+    assert '<html lang="fr">' in html and "Livre des Ashwell" in html
+    assert report["settings"]["language"] == "fr"
+
+
+def test_workspace_focus_and_generations_are_refused_not_ignored(tmp_path, fake_renderer):
+    report = build_proof(_workspace(tmp_path), tmp_path / "p", {"generations": 2})
+    assert report["refusals"][0]["reason"] == "setting_unsupported_for_workspace"
+
+
+def test_exporter_privacy_warnings_become_blocking_decisions(tmp_path, fake_renderer, monkeypatch):
+    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    import engine.core.export_book as eb
+    original = eb.export_book
+
+    def warn(*args, **kwargs):
+        result = original(*args, **kwargs)
+        result["privacy_warnings"] = ["Omitted a paragraph naming a living person."] * 2
+        return result
+    monkeypatch.setattr(eb, "export_book", warn)
+    report = build_proof(pf.build(tmp_path, "gedcom"), tmp_path / "p", {"focus": {"family": "@F1@"}})
+    warnings = [d for d in report["decisions"] if d["kind"] == "privacy_warning"]
+    assert len(warnings) == 1 and warnings[0]["blocking"] is True
+    assert warnings[0]["message"] == "Omitted a paragraph naming a living person."
+
+
+def test_a_package_folder_is_snapshotted_whole(tmp_path):
+    folder = pf.build(tmp_path, "folder")
+    copy = publication._snapshot(folder, tmp_path / "snap")
+    assert _tree_hash(copy) == _tree_hash(folder)
+    (copy / "family.ged").write_text("changed", encoding="utf-8")
+    assert (folder / "family.ged").read_text(encoding="utf-8") != "changed"
