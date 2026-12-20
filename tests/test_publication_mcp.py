@@ -128,6 +128,7 @@ def test_a_confirmed_selection_reaches_the_draft_with_the_digest_shown(host, tmp
     result = connector.select_and_send(draft, handle)
     assert result == {"result": "sent", "status": "processing"}
     assert hashlib.sha256(host.received[draft]).hexdigest() == person.seen_digest
+    assert host.drafts[draft]["summary"] == {"chapters": 1, "media": 1}     # counts only, for the host's review page
     assert len(host.drafts) == 1 and len([r for r in host.requests if r["method"] == "PUT"]) == 1
 
 

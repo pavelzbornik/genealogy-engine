@@ -193,7 +193,10 @@ class Connector:
         prepared = outcome["prepared"]
         path = Path(prepared["path"])
         try:
-            result = send_selection(client, draft_id, path.read_bytes(), prepared["sha256"])
+            chosen = counts(entry["source"], outcome["choices"])
+            summary = {"chapters": chosen["chapters"], "media": chosen["media"]["permitted"]
+                       + chosen["media"]["review_required"]}
+            result = send_selection(client, draft_id, path.read_bytes(), prepared["sha256"], summary=summary)
         finally:
             path.unlink(missing_ok=True)
         self._note("select_and_send", **{k: v for k, v in result.items() if k in ("result", "reason", "status")})

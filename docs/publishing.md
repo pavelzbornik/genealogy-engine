@@ -124,10 +124,10 @@ The agent sees counts, reason codes, opaque handles and the draft's status. It n
 
 ### The upload contract
 
-A host that accepts selections publishes `/.well-known/genealogy-upload.json` (format `genealogy-upload`, version 1). It lists `authorize_url`, `token_url`, `client_id`, the templates `draft_url`, `confirm_url` and `slot_url` (each with `{draft_id}`), and `max_bytes`. The connector:
+A host that accepts selections publishes `/.well-known/genealogy-upload.json` (format `genealogy-upload`, version 1). It lists `authorize_url`, `token_url`, `client_id`, an optional `scope`, the templates `draft_url`, `confirm_url` and `slot_url` (each with `{draft_id}`), and `max_bytes`. The connector:
 
-1. signs in with an authorization code and PKCE through a loopback redirect, and keeps the token in a file only you can read;
-2. posts `{"sha256", "bytes"}` to the confirmation URL once you press Send, which moves the draft to `awaiting_upload`;
+1. signs in with an authorization code and PKCE through a loopback redirect, asking for the advertised `scope`, and keeps the token in a file only you can read. The connector is a public client with no secret, registered with the host under `client_id`;
+2. posts `{"sha256", "bytes", "summary"}` to the confirmation URL once you press Send, which moves the draft to `awaiting_upload`. `summary` holds counts only (`chapters`, `media`) for the host's review page;
 3. asks the slot URL for a single-use upload URL and sends the ZIP with `PUT`, `Content-Type: application/zip` and `Content-SHA256`;
 4. after a lost response, reads the draft status and asks for a fresh slot only while the draft still awaits upload. It never sends to a slot twice and never makes a second draft.
 

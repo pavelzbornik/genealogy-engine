@@ -2,7 +2,7 @@
 
 A host that accepts family-book inputs from the local connector publishes `/.well-known/genealogy-upload.json`:
 
-    {"format": "genealogy-upload", "version": 1, "client_id": "...",
+    {"format": "genealogy-upload", "version": 1, "client_id": "...", "scope": "...",
      "authorize_url": "...", "token_url": "...",
      "draft_url": ".../drafts/{draft_id}", "confirm_url": ".../drafts/{draft_id}/confirm",
      "slot_url": ".../drafts/{draft_id}/slot", "max_bytes": 50000000}
@@ -142,9 +142,11 @@ class HostClient:
         redirect = f"http://127.0.0.1:{server.server_address[1]}/callback"
         try:
             open_url(self.contract["authorize_url"] + ("&" if "?" in self.contract["authorize_url"] else "?")
-                     + urllib.parse.urlencode({"response_type": "code", "client_id": self.contract.get("client_id", ""),
-                                               "redirect_uri": redirect, "state": state, "code_challenge": challenge,
-                                               "code_challenge_method": "S256"}))
+                     + urllib.parse.urlencode(dict({"response_type": "code", "client_id": self.contract.get("client_id", ""),
+                                                    "redirect_uri": redirect, "state": state, "code_challenge": challenge,
+                                                    "code_challenge_method": "S256"},
+                                                   **({"scope": self.contract["scope"]}
+                                                      if isinstance(self.contract.get("scope"), str) else {}))))
             if not done.wait(timeout):
                 raise UploadError("sign_in_timed_out")
         finally:
@@ -178,8 +180,11 @@ class HostClient:
     def status(self, draft_id: str) -> str:
         return str(self._call("draft_url", draft_id).get("status") or "unknown")
 
-    def confirm(self, draft_id: str, sha256: str, size: int) -> str:
-        return str(self._call("confirm_url", draft_id, "POST", {"sha256": sha256, "bytes": size}).get("status"))
+    def confirm(self, draft_id: str, sha256: str, size: int, summary: Optional[Dict[str, int]] = None) -> str:
+        body: Dict[str, Any] = {"sha256": sha256, "bytes": size}
+        if summary:
+            body["summary"] = {k: int(v) for k, v in summary.items() if k in ("chapters", "media")}
+        return str(self._call("confirm_url", draft_id, "POST", body).get("status"))
 
     def slot(self, draft_id: str) -> str:
         return check_url(str(self._call("slot_url", draft_id, "POST", {}).get("url") or ""))
@@ -189,13 +194,15 @@ class HostClient:
             "Content-Type": "application/zip", "Content-SHA256": sha256}), timeout=300)
 
 
-def send_selection(client: HostClient, draft_id: str, data: bytes, sha256: str, attempts: int = 3) -> Dict[str, Any]:
-    """Confirm, then upload through single-use slots. Returns {"result": "sent"|"failed", "status", "reason"?}."""
+def send_selection(client: HostClient, draft_id: str, data: bytes, sha256: str, attempts: int = 3,
+                   summary: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
+    """Confirm, then upload through single-use slots. Returns {"result": "sent"|"failed", "status", "reason"?}.
+    `summary` holds counts only ({"chapters", "media"}); the host may show it beside the digest."""
     limit = client.contract.get("max_bytes")
     if isinstance(limit, int) and len(data) > limit:
         return {"result": "failed", "reason": "too_large", "status": _safe_status(client, draft_id)}
     try:
-        client.confirm(draft_id, sha256, len(data))
+        client.confirm(draft_id, sha256, len(data), summary)
     except UploadError as exc:
         status = exc.status or _safe_status(client, draft_id)
         if exc.code != "http_409" or status != "awaiting_upload":

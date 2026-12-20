@@ -68,6 +68,8 @@ class LocalHost:
                     q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
                     if q.get("code_challenge_method") != "S256" or not q.get("code_challenge"):
                         return self._json(400, {"error": "pkce_required"})
+                    if q.get("scope") != "upload":
+                        return self._json(400, {"error": "invalid_scope"})
                     code = secrets.token_urlsafe(12)
                     host.codes[code] = {"challenge": q["code_challenge"], "redirect_uri": q["redirect_uri"]}
                     self.send_response(302)
@@ -110,7 +112,8 @@ class LocalHost:
                         if draft["status"] != "awaiting_confirmation":
                             return self._json(409, {"error": "not_awaiting_confirmation", "status": draft["status"]})
                         data = json.loads(body or b"{}")
-                        draft.update(status="awaiting_upload", sha256=data.get("sha256"), bytes=data.get("bytes"))
+                        draft.update(status="awaiting_upload", sha256=data.get("sha256"), bytes=data.get("bytes"),
+                                     summary=data.get("summary"))
                         return self._json(200, {"status": draft["status"]})
                     if parts[3] == "slot":
                         if draft["status"] != "awaiting_upload":
@@ -148,7 +151,7 @@ class LocalHost:
         return f"http://127.0.0.1:{self.httpd.server_address[1]}{path}"
 
     def discovery(self) -> Dict[str, Any]:
-        return {"format": "genealogy-upload", "version": 1, "client_id": "genealogy-engine",
+        return {"format": "genealogy-upload", "version": 1, "client_id": "genealogy-engine", "scope": "upload",
                 "authorize_url": self.url("/authorize"), "token_url": self.url("/token"),
                 "draft_url": self.url("/api/drafts/{draft_id}"),
                 "confirm_url": self.url("/api/drafts/{draft_id}/confirm"),
