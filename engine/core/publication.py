@@ -433,16 +433,30 @@ def _shared_clearance(renderer_report: Dict[str, Any]) -> Dict[str, Any]:
     return {"shared_clear": False, "reason": "renderer_unverified"}
 
 
-def _media_arguments(manifest: Dict[str, Any], summary: Dict[str, Any]) -> Dict[str, Any]:
-    """approved_media for permitted pictures the GEDCOM links, extra_media for permitted manifest-only pictures.
-    Anything not permitted stays out; the owner's confirmation is a separate blocking decision."""
-    linked = {link["path"] for link in ((summary.get("fidelity") or {}).get("inventory") or {}).get("media_links", [])
-              if link.get("outcome") == "present" and link.get("path")}
+def _media_arguments(manifest: Dict[str, Any], summary: Dict[str, Any], answers: Dict[str, str],
+                     excluded: set) -> Dict[str, Any]:
+    """approved_media for permitted pictures the GEDCOM links (declared in publication.json, or permitted by the
+    owner's answer), extra_media for permitted manifest-only pictures. A picture of anyone in `excluded` (restricted
+    in the original tree, or cut by the generation limit) never reaches the importer, whatever its rights say."""
+    links = [link for link in ((summary.get("fidelity") or {}).get("inventory") or {}).get("media_links", [])
+             if link.get("outcome") == "present" and link.get("path")]
+    owners: Dict[str, set] = {}
+    for link in links:
+        owners.setdefault(link["path"], set()).update(ref.strip("@") for ref in link.get("refs") or [])
     approved, extra = [], []
-    for item in manifest.get("permitted") or []:
+    permitted = {m["file"]: m for m in manifest.get("permitted") or []}
+    for path in sorted(owners):
+        if path not in permitted and answers.get(f"media:{path}") == "permit":
+            permitted[path] = {"file": path, "caption": "", "kind": "photo"}
+    for item in permitted.values():
+        people = set(owners.get(item["file"], set()))
+        if item.get("person"):
+            people.add(item["person"].strip("@"))
+        if people & excluded:
+            continue
         entry = {"path": item["file"], "caption": item.get("caption", ""), "kind": item.get("kind", "photo"),
                  "rights": "permitted"}
-        if item["file"] in linked:
+        if item["file"] in owners:
             approved.append(entry)
         else:
             if item.get("person"):
@@ -526,6 +540,18 @@ def _photo_facts(photos: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             facts.append({"caption": p["caption"], "placement": placement, "width_px": p.get("width_px"),
                           "height_px": p.get("height_px"), **size})
     return facts
+
+
+def _shared_photos(con: Any, ws: Path, edition: str, photos: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Pictures for the shared book: only those whose people the shared book itself prints, so ancestors it leaves
+    out above restricted people cannot appear in a picture either."""
+    import inspect
+    from .book_model import build_book_model
+    if not photos or "rendition" not in inspect.signature(build_book_model).parameters:
+        return [p for p in photos if not p.get("person_ids")]
+    model = build_book_model(con, str(ws), scope="family", edition=edition, rendition="shared")
+    printed = {e.anchor_id[2:] for g in model.register_groups for e in g.entries if e.anchor_id.startswith("p-")}
+    return [p for p in photos if set(p.get("person_ids") or []) <= printed]
 
 
 def _shared_book(export_book: Any, con: Any, ws: Path, proof: Path, work: Path, edition: str,
@@ -638,6 +664,10 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
     if tree["gedcom"] is not None:
         language = settings.get("language") or manifest.get("language") or "en"
         parsed = parse_gedcom(str(tree["gedcom"]))
+        restricted_ids = {pid for pid, ind in parsed["individuals"].items()
+                          if (ind.get("privacy") or "default") != "default"}
+        restricted_ids |= set(re.findall(r"^0 @([^@]+)@ INDI\b(?:(?!^0 ).)*?^1 RESN\b", tree["gedcom"].read_text(
+            encoding="utf-8-sig", errors="replace"), re.M | re.S))
         if focus:
             selection = select_people(parsed, focus, settings.get("generations"))
             if selection["refusals"]:
@@ -660,7 +690,8 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
         if tree["root"] is not None:
             # The importer reads the whole package and copies in only the pictures passed here.
             source = tree["root"]
-            media_args = _media_arguments(manifest, summary)
+            cut = set(parsed["individuals"]) - selection["keep"] if selection["keep"] is not None else set()
+            media_args = _media_arguments(manifest, summary, answers, restricted_ids | cut)
         imported = import_gedcom_to_workspace(str(source), str(ws), root_person=selection["anchor"], **media_args)
         restrictions_supported = "restricted" in imported.get("counts", {})
         has_resn = bool(re.search(r"^1 RESN\b", text, re.M))
@@ -704,17 +735,25 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
             export_book(con, str(ws), out_path=str(proof / "book-cover.pdf"), edition=edition, cover="only",
                         html_out=str(work / "book-cover.html"), thumb_dir=str(work / "thumbs")),
         ]
-        shared_book = _shared_book(export_book, con, ws, proof, work, edition, photos)
+        shared_photos = _shared_photos(con, ws, edition, photos)
+        shared_book = _shared_book(export_book, con, ws, proof, work, edition, shared_photos)
+        if shared_book["item"].get("shared_clear"):
+            from .publication_package import prepare_reader
+            shared_book["files"] += prepare_reader(out, con, ws, edition, shared_photos, selection["partners"])
         privacy = _privacy(con, restrictions_supported)
         kept_people = con.execute("SELECT COUNT(*) FROM persons").fetchone()[0]
     finally:
         con.close()
 
     interior = pdf_facts((proof / "book-interior.pdf").read_bytes()) or {"pages": 0, "trim_mm": []}
+    shared_pdf = proof / "shared" / "book-interior.pdf"
+    shared = pdf_facts(shared_pdf.read_bytes()) if shared_pdf.is_file() else None
+    facts = shared or interior          # a printer and a reader receive the shared book, so its pages are quoted
     report["layouts"].append({
-        "id": "book", "product": "book", "trim_mm": interior["trim_mm"], "bleed_mm": 0,
-        "volumes": [{"volume": 1, "interior_pages": interior["pages"],
+        "id": "book", "product": "book", "trim_mm": facts["trim_mm"], "bleed_mm": 0,
+        "volumes": [{"volume": 1, "interior_pages": facts["pages"],
                      "chapters": [c["name"] for c in chapters], "cover": "separate"}],
+        "proof_interior_pages": interior["pages"],
     })
     report["files"] += [_file_entry(out, proof / "book-interior.pdf", "interior"),
                         _file_entry(out, proof / "book-cover.pdf", "cover")]

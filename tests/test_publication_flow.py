@@ -41,7 +41,8 @@ def _proof(tmp_path):
 
 
 def _shared_hashes(report):
-    return {f["path"]: f["sha256"] for f in report["files"] if f["role"].startswith("shared_")}
+    from engine.core.publication_approval import shared_files
+    return shared_files(report)
 
 
 def _answer_all(out, report):
@@ -97,7 +98,7 @@ def test_approval_binds_the_exact_shared_files(tmp_path, renderer):
     out, report = _proof(tmp_path)
     report = _answer_all(out, report)
     hashes = _shared_hashes(report)
-    assert set(hashes) == {"proof/shared/book-interior.pdf", "proof/shared/book-cover.pdf"}
+    assert {"proof/shared/book-interior.pdf", "proof/shared/book-cover.pdf", "proof/shared/reader/tree.json"} <= set(hashes)
     result = approve(out, hashes)
     assert result["approved"] is True
     saved = json.loads((out / "approval.json").read_text(encoding="utf-8"))

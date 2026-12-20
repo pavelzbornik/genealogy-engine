@@ -1231,7 +1231,8 @@ def build_book_html(
                 used_photos.update(id(p) for p in row)
                 html_row = _render_story_photos(row, thumb_dir, profile)
                 last = story_html_parts[-1] if story_html_parts else ""
-                if prose and len(prose) <= PHOTO_KEEP_CHARS and last.startswith('<p class="prose-p"'):
+                if prose and len(prose) <= PHOTO_KEEP_CHARS and last.startswith(('<p class="prose-p"',
+                                                                                  '<div class="story-opening">')):
                     # Keep a short introducing paragraph on the same page as its pictures and captions.
                     story_html_parts[-1] = f'<div class="photo-keep">{last}{html_row}</div>'
                 else:

@@ -44,7 +44,8 @@ def shared_files(report: Dict[str, Any]) -> Dict[str, str]:
     items = (report.get("privacy") or {}).get("items") or {}
     files: Dict[str, str] = {}
     if (items.get("book") or {}).get("shared_clear"):
-        files.update({f["path"]: f["sha256"] for f in report.get("files", []) if f["role"].startswith("shared_")})
+        files.update({f["path"]: f["sha256"] for f in report.get("files", [])
+                      if f["role"].startswith(("shared_", "reader_"))})
     poster_ok = (items.get("poster") or {}).get("shared_clear") and not any(
         d["kind"] == "trim_box_mismatch" for d in report.get("decisions", []))
     if poster_ok:

@@ -1,0 +1,216 @@
+"""Slice 2 review round 1: privacy of placed photos, reader integrity and packaging. Invented data."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from engine.core import publication  # noqa: E402
+from engine.core.pdf_facts import pdf_facts  # noqa: E402
+from engine.core.publication import build_proof  # noqa: E402
+from engine.core.publication_approval import answer, approve, shared_files  # noqa: E402
+from engine.core.publication_package import package, strip_image_metadata  # noqa: E402
+from test_publication import _with_reader  # noqa: E402
+from test_publication_flow import _answer_all, renderer  # noqa: E402,F401
+import publication_fixture as pf  # noqa: E402
+
+
+def _manifest(tmp_path, change):
+    folder = tmp_path / "unpacked"
+    data = json.loads((folder / "publication.json").read_text(encoding="utf-8"))
+    change(data)
+    (folder / "publication.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def _spy_import(monkeypatch, documents=None):
+    """Record what the importer is asked to bring in; optionally write documents as the import layer does."""
+    import engine.core.import_gedcom as ig
+    original = ig.import_gedcom_to_workspace
+    calls = []
+
+    def spy(path, ws, *, root_person=None, approved_media=None, extra_media=None, **kwargs):
+        calls.append({"approved": approved_media or [], "extra": extra_media or []})
+        g = Path(path)
+        result = original(str(g if g.is_file() else next(g.glob("*.ged"))), ws, root_person=root_person, **kwargs)
+        if documents:
+            (Path(ws) / "documents").mkdir(exist_ok=True)
+            docs = {}
+            for doc_id, rel, caption, people in documents:
+                (Path(ws) / "documents" / f"{doc_id}.jpg").write_bytes((pf.FIXTURE / rel).read_bytes())
+                docs[doc_id] = {"caption": caption, "person_ids": people, "private": True,
+                                "approved_for_book": True, "source": {"path": rel}}
+            (Path(ws) / "data" / "documents.json").write_text(json.dumps(docs), encoding="utf-8")
+        return result
+    monkeypatch.setattr(ig, "import_gedcom_to_workspace", spy)
+    return calls
+
+
+def _restrict_ada(tmp_path):
+    """Ada (I2) is restricted, so her parents Will (I7) and Jane (I8) are left out of the shared book. The story and
+    the title do not name her family, so the shared book itself can still clear."""
+    ged = tmp_path / "unpacked" / "family.ged"
+    ged.write_text(ged.read_text(encoding="utf-8").replace("1 NAME Ada /Corran/\n", "1 NAME Ada /Corran/\n1 RESN privacy\n"),
+                   encoding="utf-8")
+    (tmp_path / "unpacked" / "stories" / "wedding.md").write_text(
+        "# The wedding at Brockmere\n\nTom Ashwell married at Brockmere in 1947.\n\n## The miller\n\n"
+        "Tom was the son of John Ashwell, the Brockmere miller.\n", encoding="utf-8")
+    _manifest(tmp_path, lambda m: m.update(title="The Ashwells"))
+
+
+# I1 ---------------------------------------------------------------------------------------------------------------
+
+def test_a_restricted_persons_picture_never_reaches_the_importer(tmp_path, renderer, monkeypatch):
+    package_zip = _with_reader(monkeypatch, tmp_path)
+    _manifest(tmp_path, lambda m: m["media"][0].update(rights="permitted", person="@I8@"))   # Jane Hale, RESN
+    calls = _spy_import(monkeypatch)
+    build_proof(package_zip, tmp_path / "p")
+    assert all(e["path"] != "media/brockmere.jpg" for e in calls[-1]["extra"] + calls[-1]["approved"])
+
+
+def test_a_picture_of_someone_cut_by_the_generation_limit_stays_out(tmp_path, renderer, monkeypatch):
+    package_zip = _with_reader(monkeypatch, tmp_path)
+    _manifest(tmp_path, lambda m: m["media"][0].update(rights="permitted", person="@I5@"))   # John, a grandparent
+    calls = _spy_import(monkeypatch)
+    build_proof(package_zip, tmp_path / "p", {"generations": 1})
+    assert all(e["path"] != "media/brockmere.jpg" for e in calls[-1]["extra"] + calls[-1]["approved"])
+
+
+# I2 ---------------------------------------------------------------------------------------------------------------
+
+def test_shared_photos_leave_out_ancestors_of_restricted_people(tmp_path, renderer, monkeypatch):
+    package_zip = _with_reader(monkeypatch, tmp_path)
+    _restrict_ada(tmp_path)
+    _spy_import(monkeypatch, [("doc_w", "media/tom-1950.jpg", "Will at the forge", ["I7"])])
+    build_proof(package_zip, tmp_path / "p")
+    shared = (tmp_path / "p" / "work" / "shared" / "book-interior.html")
+    assert shared.exists()
+    assert "Will at the forge" not in shared.read_text(encoding="utf-8")
+
+
+# I3 ---------------------------------------------------------------------------------------------------------------
+
+def _approved_package(tmp_path, monkeypatch, settings=None, documents=None, story=None):
+    package_zip = _with_reader(monkeypatch, tmp_path)
+    if story:
+        (tmp_path / "unpacked" / "stories" / "wedding.md").write_text(story, encoding="utf-8")
+    _spy_import(monkeypatch, documents)
+    out = tmp_path / "p"
+    report = build_proof(package_zip, out, settings or {})
+    report = _answer_all(out, report)
+    result = approve(out, shared_files(report))
+    assert result["approved"], result
+    return out, report
+
+
+def test_reader_stories_keep_link_labels_but_no_link_targets(tmp_path, renderer, monkeypatch):
+    story = ("# The wedding at Brockmere\n\nTom married [Ada](/person/ada-corran-1924) at "
+             "[the mill](https://example.invalid/mill).\n\n## The two families\n\nTom was the son of John.\n")
+    out, _ = _approved_package(tmp_path, monkeypatch, story=story)
+    edition = Path(package(out, tmp_path / "eds")["path"])
+    text = "".join(p.read_text(encoding="utf-8") for p in (edition / "reader" / "stories").glob("*.md"))
+    assert "Tom married Ada at the mill." in text
+    assert "/person/" not in text and "http" not in text and "](" not in text
+
+
+# I4, I5 -----------------------------------------------------------------------------------------------------------
+
+def test_the_reader_files_are_part_of_the_approval(tmp_path, renderer, monkeypatch):
+    out, report = _approved_package(tmp_path, monkeypatch)
+    approved = json.loads((out / "approval.json").read_text(encoding="utf-8"))["files"]
+    assert "proof/shared/reader/tree.json" in approved and "proof/shared/reader/contents.json" in approved
+    edition = Path(package(out, tmp_path / "eds")["path"])
+    assert (edition / "reader" / "tree.json").read_bytes() == (out / "proof/shared/reader/tree.json").read_bytes()
+
+
+def test_a_changed_reader_file_invalidates_the_approval(tmp_path, renderer, monkeypatch):
+    out, _ = _approved_package(tmp_path, monkeypatch)
+    with open(out / "proof" / "shared" / "reader" / "tree.json", "a", encoding="utf-8") as f:
+        f.write(" ")
+    assert package(out, tmp_path / "eds") == {"packaged": False, "reason": "files_changed"}
+
+
+def test_the_reader_follows_the_edition_that_was_approved(tmp_path, renderer, monkeypatch):
+    import engine.core.book_model as bm
+    seen = []
+    original = bm.build_book_model
+    monkeypatch.setattr(bm, "build_book_model", lambda *a, **k: seen.append(k.get("edition")) or original(*a, **k))
+    _approved_package(tmp_path, monkeypatch, settings={"edition": "personal"})
+    assert "personal" in seen and "general" not in [e for e in seen if e is not None]
+
+
+def test_packaging_never_publishes_bytes_that_differ_from_the_approval(tmp_path, renderer, monkeypatch):
+    out, _ = _approved_package(tmp_path, monkeypatch)
+    import engine.core.publication_package as pp
+    real_copy = pp.shutil.copyfile
+
+    def tampered(src, dst, *a, **k):
+        real_copy(src, dst, *a, **k)
+        if str(dst).endswith("book-interior.pdf"):
+            with open(dst, "ab") as f:
+                f.write(b"%changed")
+    monkeypatch.setattr(pp.shutil, "copyfile", tampered)
+    assert package(out, tmp_path / "eds") == {"packaged": False, "reason": "files_changed"}
+    assert not [p for p in (tmp_path / "eds").glob("*") if p.is_dir()] if (tmp_path / "eds").exists() else True
+
+
+# I6 ---------------------------------------------------------------------------------------------------------------
+
+def test_quoted_pages_come_from_the_shared_interior(tmp_path, renderer, monkeypatch):
+    package_zip = _with_reader(monkeypatch, tmp_path)
+    _restrict_ada(tmp_path)
+    _spy_import(monkeypatch)
+    out = tmp_path / "p"
+    report = build_proof(package_zip, out)
+    shared = pdf_facts((out / "proof" / "shared" / "book-interior.pdf").read_bytes())["pages"]
+    proof = pdf_facts((out / "proof" / "book-interior.pdf").read_bytes())["pages"]
+    assert shared != proof
+    book = next(l for l in report["layouts"] if l["id"] == "book")
+    assert book["volumes"][0]["interior_pages"] == shared and book["proof_interior_pages"] == proof
+
+
+# I7 ---------------------------------------------------------------------------------------------------------------
+
+def test_permitting_a_photo_in_a_plain_tree_zip_imports_it(tmp_path, renderer, monkeypatch):
+    package_zip = _with_reader(monkeypatch, tmp_path, kind="tree_zip")
+    calls = _spy_import(monkeypatch)
+    out = tmp_path / "p"
+    report = build_proof(package_zip, out)
+    decision = next(d for d in report["decisions"] if d["kind"] == "media_rights")
+    answer(out, decision["id"], "permit")
+    assert [e["path"] for e in calls[-1]["approved"]] == ["media/tom-1950.jpg"]
+
+
+# I8 ---------------------------------------------------------------------------------------------------------------
+
+def test_metadata_between_jpeg_scans_is_stripped():
+    soi, eoi = bytes.fromhex("ffd8"), bytes.fromhex("ffd9")
+    sos = bytes.fromhex("ffda0002")
+    com = bytes.fromhex("fffe") + (13).to_bytes(2, "big") + b"secret-gps!"
+    app = bytes.fromhex("ffe1") + (10).to_bytes(2, "big") + b"Exif\x00\x00XY"
+    jpeg = soi + bytes.fromhex("ffdb0004") + b"\x00\x01" + sos + b"scan1\xff\x00data" + com + app + sos + b"scan2" + eoi
+    clean = strip_image_metadata(jpeg, ".jpg")
+    assert b"secret-gps" not in clean and b"Exif" not in clean
+    assert b"scan1\xff\x00data" in clean and b"scan2" in clean and clean.endswith(eoi)
+
+
+# M2 ---------------------------------------------------------------------------------------------------------------
+
+def test_an_opening_paragraph_after_a_heading_stays_with_its_photos(tmp_path, renderer, monkeypatch):
+    story = "## The two families\n\nTom was the son of John Ashwell.\n\nAda came from Fennick.\n"
+    package_zip = _with_reader(monkeypatch, tmp_path)
+    (tmp_path / "unpacked" / "stories" / "wedding.md").write_text(story, encoding="utf-8")
+    _manifest(tmp_path, lambda m: (m["chapters"][0].update(illustrations=[
+        {"file": "media/tom-1950.jpg", "section": "The two families", "paragraph": 1}]),
+        m["media"][0].update(person="@I1@")))
+    _spy_import(monkeypatch, [("doc_t", "media/tom-1950.jpg", "Tom in 1950", ["I1"])])
+    build_proof(package_zip, tmp_path / "p")
+    html = (tmp_path / "p" / "work" / "book-interior.html").read_text(encoding="utf-8")
+    keep = html[html.index('<div class="photo-keep">'):]
+    assert keep.index("om was the son of John Ashwell") < keep.index("Tom in 1950") < keep.index("Ada came from")
