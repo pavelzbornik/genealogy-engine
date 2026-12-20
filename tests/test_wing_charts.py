@@ -505,3 +505,16 @@ def test_winged_charts_state_the_generations_drawn(tiny, kind, variant, generati
             html = out.read_text(encoding="utf-8")
             for n in (3, 4, 5):
                 assert generations_label(n, "fr") not in html, (layout, audience, n)
+
+
+@pytest.mark.parametrize("kind", ["family-bowtie"])
+def test_winged_charts_of_a_person_without_parents_report_no_ancestor_generation(tiny, kind):
+    """Marie has no recorded parents: whatever depth is asked for, the family bowtie's report gives no ancestor
+    generation. (The bowtie of a person without parents is refused, as before.)"""
+    root, con, ids = tiny
+    for generations in (None, 4):
+        for audience in ("private", "shared"):
+            report = render_chart(con, root, str(root / f"m-{kind}-{generations}-{audience}.html"), kind=kind,
+                                  person=ids["Marie"], layout="page", generations=generations, audience=audience)
+            assert report["unsupported"] is None
+            assert report["generations"] == 0, (generations, audience)

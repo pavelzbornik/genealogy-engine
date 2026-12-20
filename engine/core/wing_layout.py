@@ -425,10 +425,16 @@ def footer_surnames(chart: AncestorChart, partner_surname: str = "") -> str:
     return " / ".join(names)
 
 
+def _deepest(chart: AncestorChart) -> int:
+    """The deepest generation that holds an ancestor card (0 for a person without recorded parents)."""
+    return max((c.gen for c in chart.ancestors), default=0)
+
+
 def _drawable(chart: AncestorChart) -> int:
-    """The ancestor generations the chart can draw: those asked for, but no deeper than the recorded ancestors,
-    so a small family's captions and report give the depth drawn and leave no empty columns."""
-    return max(1, min(chart.generations, max((c.gen for c in chart.ancestors), default=0)))
+    """The ancestor generations the layout tries: those asked for, but no deeper than the recorded ancestors, so a
+    small family leaves no empty columns. At least 1, the depth the layouts search from; captions and the report
+    use `_deepest` to state the depth drawn."""
+    return max(1, min(chart.generations, _deepest(chart)))
 
 
 def layout_bowtie(chart: AncestorChart, layout: str = "poster", variant: str = "rect", theme: Optional[str] = None,
@@ -694,7 +700,7 @@ def layout_family_bowtie(con, person: str, partner: Optional[str] = None, layout
                            [x.card for x in n.walk()]):
                 note_list.append(desc_strings(chart.locale)["numbers"])
             caption = s["partner_note"].format(partner=partner_given) if partner_given else \
-                s["caption_family"].format(gens=generations_label(a + 1 + d, chart.locale))
+                s["caption_family"].format(gens=generations_label(min(a, _deepest(chart)) + 1 + d, chart.locale))
             footer = (caption, surnames, note_list)
             kids_shown = union_kids if d else []
             probe = Plate(fmt, fonts)
@@ -721,7 +727,8 @@ def layout_family_bowtie(con, person: str, partner: Optional[str] = None, layout
             if a < want_a:
                 warnings.append(f"Showing {a} of the {want_a} ancestor generations so the type stays at "
                                 f"{fmt.min_pt} pt or larger.")
-            sheet = _finish(fmt, [page], a, PlateChart(title, chart.locale, chart.project_name, audience), fonts,
+            drawn = min(a, _deepest(chart))
+            sheet = _finish(fmt, [page], drawn, PlateChart(title, chart.locale, chart.project_name, audience), fonts,
                             warnings)
             sheet.people = built["b"].people
             sheet.descendant_generations = d
