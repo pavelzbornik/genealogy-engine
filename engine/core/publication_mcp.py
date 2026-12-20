@@ -1,0 +1,257 @@
+"""The local connector: an MCP server over stdio (`python -m engine publish mcp --host <url>`).
+
+Tools: choose_input, describe_input and select_and_send. The person fixes the destination host in the client's
+configuration, so the model never picks it. Everything the agent sees (tool arguments, results and the connector's
+log lines on stderr) is counts, reason codes, opaque handles and statuses: never a name, file name, path, file
+content, upload URL or token. Names and files appear only on pages served on this computer. Only the person's click
+on the selection screen confirms a transfer; no tool argument can. The connector never shares, invites, orders or
+pays. Standard library only.
+"""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import shutil
+import sys
+import threading
+import urllib.parse
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional, TextIO
+
+from .publication_selection import SelectionScreen, counts, new_workdir, open_source
+from .publication_server import PAGE_CSS
+from .publication_upload import HostClient, UploadError, send_selection
+
+PROTOCOL = "2025-06-18"
+DRAFT_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
+TOOLS = [
+    {"name": "choose_input",
+     "description": "Let the person choose the family tree to send: an engine workspace (used as it is) or a GEDCOM or "
+                    "ZIP they pick on their own screen. Returns an opaque input_handle; no file name or path.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "describe_input",
+     "description": "Counts for a chosen input: people, families, chapters, pictures by rights, and whether a focus "
+                    "can be chosen. No names.",
+     "inputSchema": {"type": "object", "properties": {"input_handle": {"type": "string"}},
+                     "required": ["input_handle"], "additionalProperties": False}},
+    {"name": "select_and_send",
+     "description": "Show the person the selection screen for a host draft. They choose what to send and press Send "
+                    "themselves; you cannot confirm. Returns sent, declined or failed with a reason code and the "
+                    "draft status.",
+     "inputSchema": {"type": "object", "properties": {"draft_id": {"type": "string"},
+                                                      "input_handle": {"type": "string"}},
+                     "required": ["draft_id", "input_handle"], "additionalProperties": False}},
+]
+
+
+class _Picker:
+    """A page on 127.0.0.1 where the person picks a GEDCOM or ZIP; the browser posts the file's bytes here."""
+
+    def __init__(self, work: Path):
+        self.work, self.token, self.path = work, secrets.token_urlsafe(16), None
+        self.done = threading.Event()
+        picker = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args: Any) -> None:
+                return
+
+            def _ok(self) -> bool:
+                if urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("t", [""])[0] != picker.token:
+                    self.send_error(403)
+                    return False
+                return True
+
+            def _send(self, code: int, body: bytes, kind: str = "text/html; charset=utf-8") -> None:
+                self.send_response(code)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:  # noqa: N802
+                if self._ok():
+                    self._send(200, (
+                        "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' "
+                        "content='width=device-width,initial-scale=1'><title>Choose the family tree</title>"
+                        f"<style>{PAGE_CSS}</style></head><body><main><h1>Choose the family tree</h1>"
+                        "<div class='card'><p>Pick the GEDCOM file or the ZIP your genealogy program exported. It "
+                        "stays on this computer until you choose what to send.</p>"
+                        "<input type='file' id='f' accept='.ged,.zip'><p><button class='primary' id='go'>Use this "
+                        "file</button></p><p class='facts' id='s'></p></div></main><script>"
+                        "document.getElementById('go').onclick=async()=>{const f=document.getElementById('f').files[0];"
+                        "if(!f)return;const r=await fetch('upload'+location.search,{method:'POST',body:f,headers:"
+                        "{'X-File-Name':encodeURIComponent(f.name)}});document.getElementById('s').textContent="
+                        "r.ok?'Done. You can close this tab.':'This file cannot be used.';};</script></body></html>"
+                    ).encode())
+
+            def do_POST(self) -> None:  # noqa: N802
+                if not self._ok() or picker.done.is_set():
+                    return
+                data = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                suffix = ".zip" if data[:4] == b"PK\x03\x04" else ".ged"
+                target = picker.work / f"input{suffix}"
+                target.write_bytes(data)
+                picker.path = target
+                picker.done.set()
+                self._send(200, b"ok", "text/plain")
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.httpd.server_address[1]}/?t={self.token}"
+
+    def stop(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class Connector:
+    def __init__(self, host: str, *, workspace: Optional[Path] = None, open_url: Callable[[str], Any] = webbrowser.open,
+                 store_dir: Optional[Path] = None, wait_seconds: float = 900, log: TextIO = sys.stderr):
+        self.host, self.workspace, self.open_url = host, workspace, open_url
+        self.store_dir, self.wait_seconds, self.log = store_dir, wait_seconds, log
+        self.handles: Dict[str, Dict[str, Any]] = {}
+        self._client: Optional[HostClient] = None
+
+    def _note(self, event: str, **codes: Any) -> None:
+        """One log line on stderr: an event name and codes or counts only."""
+        self.log.write(json.dumps({"event": event, **codes}) + "\n")
+        self.log.flush()
+
+    def client(self) -> HostClient:
+        if self._client is None:
+            self._client = HostClient(self.host, store_dir=self.store_dir)
+        return self._client
+
+    # --- tools -------------------------------------------------------------------------------------------------
+
+    def choose_input(self) -> Dict[str, Any]:
+        work = new_workdir()
+        if self.workspace is not None:
+            path: Optional[Path] = self.workspace
+        else:
+            picker = _Picker(work)
+            try:
+                self.open_url(picker.url)
+                picker.done.wait(self.wait_seconds)
+                path = picker.path
+            finally:
+                picker.stop()
+            if path is None:
+                shutil.rmtree(work, ignore_errors=True)
+                self._note("choose_input", result="no_input")
+                return {"result": "no_input"}
+        source = open_source(path, work)
+        if source.get("refused"):
+            shutil.rmtree(work, ignore_errors=True)
+            self._note("choose_input", result="refused", reasons=source["refused"])
+            return {"result": "refused", "reasons": source["refused"]}
+        handle = "in_" + secrets.token_hex(8)
+        self.handles[handle] = {"source": source, "work": work}
+        self._note("choose_input", result="chosen", kind=source["kind"])
+        return {"result": "chosen", "input_handle": handle, "kind": source["kind"]}
+
+    def describe_input(self, input_handle: str) -> Dict[str, Any]:
+        entry = self.handles.get(input_handle)
+        if entry is None:
+            return {"result": "failed", "reason": "unknown_input"}
+        return {"result": "described", **counts(entry["source"])}
+
+    def select_and_send(self, draft_id: str, input_handle: str) -> Dict[str, Any]:
+        entry = self.handles.get(input_handle)
+        if entry is None:
+            return {"result": "failed", "reason": "unknown_input", "status": "unknown"}
+        if not isinstance(draft_id, str) or not DRAFT_ID.match(draft_id):
+            return {"result": "failed", "reason": "draft_id_invalid", "status": "unknown"}
+        try:
+            client = self.client()
+            if not client.signed_in():
+                client.sign_in(open_url=self.open_url)
+            status = client.status(draft_id)
+        except UploadError as exc:
+            self._note("select_and_send", result="failed", reason=exc.code)
+            return {"result": "failed", "reason": exc.code, "status": "unknown"}
+        if status != "awaiting_confirmation":
+            return {"result": "failed", "reason": "draft_not_awaiting_confirmation", "status": status}
+        screen = SelectionScreen(entry["source"], urllib.parse.urlsplit(client.host).netloc, draft_id,
+                                 entry["work"] / f"screen-{secrets.token_hex(4)}")
+        try:
+            self.open_url(screen.url)
+            outcome = screen.wait(self.wait_seconds)
+        finally:
+            screen.stop()
+        if outcome["decision"] != "send":
+            self._note("select_and_send", result="declined")
+            return {"result": "declined", "status": client.status(draft_id) if client.signed_in() else "unknown"}
+        prepared = outcome["prepared"]
+        path = Path(prepared["path"])
+        try:
+            result = send_selection(client, draft_id, path.read_bytes(), prepared["sha256"])
+        finally:
+            path.unlink(missing_ok=True)
+        self._note("select_and_send", **{k: v for k, v in result.items() if k in ("result", "reason", "status")})
+        return result
+
+    def close(self) -> None:
+        for entry in self.handles.values():
+            shutil.rmtree(entry["work"], ignore_errors=True)
+        self.handles.clear()
+
+    # --- JSON-RPC ----------------------------------------------------------------------------------------------
+
+    def handle(self, message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        method, mid = message.get("method"), message.get("id")
+        if mid is None:                                       # a notification: nothing to answer
+            return None
+        if method == "initialize":
+            result: Any = {"protocolVersion": (message.get("params") or {}).get("protocolVersion") or PROTOCOL,
+                           "capabilities": {"tools": {}},
+                           "serverInfo": {"name": "genealogy-engine-publish", "version": "1"}}
+        elif method == "ping":
+            result = {}
+        elif method == "tools/list":
+            result = {"tools": TOOLS}
+        elif method == "tools/call":
+            params = message.get("params") or {}
+            name, args = params.get("name"), params.get("arguments") or {}
+            tools = {"choose_input": lambda: self.choose_input(),
+                     "describe_input": lambda: self.describe_input(str(args.get("input_handle", ""))),
+                     "select_and_send": lambda: self.select_and_send(args.get("draft_id"),
+                                                                     str(args.get("input_handle", "")))}
+            if name not in tools:
+                return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "unknown_tool"}}
+            try:
+                data = tools[name]()
+            except Exception as exc:  # report a code, never a message that could hold a path
+                self._note(name, result="failed", reason=type(exc).__name__)
+                data = {"result": "failed", "reason": "internal_error"}
+            result = {"content": [{"type": "text", "text": json.dumps(data)}], "structuredContent": data,
+                      "isError": data.get("result") == "failed"}
+        else:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "method_not_found"}}
+        return {"jsonrpc": "2.0", "id": mid, "result": result}
+
+    def serve(self, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> None:
+        try:
+            for line in stdin:
+                if not line.strip():
+                    continue
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    reply: Optional[Dict[str, Any]] = {"jsonrpc": "2.0", "id": None,
+                                                       "error": {"code": -32700, "message": "parse_error"}}
+                else:
+                    reply = self.handle(message) if isinstance(message, dict) else None
+                if reply is not None:
+                    stdout.write(json.dumps(reply) + "\n")
+                    stdout.flush()
+        finally:
+            self.close()

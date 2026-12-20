@@ -1,0 +1,190 @@
+"""The local connector end to end: MCP over stdio, the person's screens, and a local test host. Invented data."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import sys
+import threading
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import publication_fixture as pf  # noqa: E402
+from engine.core.publication_mcp import Connector  # noqa: E402
+from publication_test_host import LocalHost  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def decoder(monkeypatch):
+    """Stands in for Pillow, which the gate does not install: the size comes from the JPEG header."""
+    from engine.core import gedcom_package as gp
+    monkeypatch.setattr(gp, "_pillow_decoder", lambda: (lambda path: ("jpeg", *gp._jpeg_size_file(path))))
+
+
+@pytest.fixture
+def host():
+    h = LocalHost()
+    yield h
+    h.stop()
+
+
+class Person:
+    """Plays the person at the browser: signs in, picks the file, and answers the selection screen."""
+
+    def __init__(self, upload: bytes = b"", answer: str = "send"):
+        self.upload, self.answer, self.seen_digest = upload, answer, None
+        self.threads = []
+
+    def __call__(self, url: str) -> None:
+        if "/authorize" in url:
+            urllib.request.urlopen(url, timeout=10).read()
+            return
+        thread = threading.Thread(target=self._act, args=(url,), daemon=True)
+        thread.start()
+        self.threads.append(thread)
+
+    def _post(self, url: str, path: str, data: bytes, headers=None) -> None:
+        parts = urllib.parse.urlsplit(url)
+        target = f"{parts.scheme}://{parts.netloc}/{path}?{parts.query}"
+        try:
+            urllib.request.urlopen(urllib.request.Request(target, data=data, method="POST", headers=headers or {}),
+                                   timeout=30).read()
+        except OSError:
+            if path == "prepare":
+                raise          # after a decision the page closes, so following its redirect may find it gone
+
+    def _act(self, url: str) -> None:
+        page = urllib.request.urlopen(url, timeout=30).read().decode()
+        if "Choose the family tree" in page:
+            return self._post(url, "upload", self.upload, {"X-File-Name": "family.zip"})
+        form = urllib.parse.urlencode({"focus": "@F1@", "chapter": "0", "right:media/brockmere.jpg": "withheld",
+                                       "right:media/tom-1950.jpg": "permitted"}).encode()
+        self._post(url, "prepare", form)
+        page = urllib.request.urlopen(url, timeout=30).read().decode()
+        self.seen_digest = page.split("SHA-256 <code>")[1].split("</code>")[0]
+        if self.answer == "send":
+            self._post(url, "send", urllib.parse.urlencode({"sha256": self.seen_digest}).encode())
+        else:
+            self._post(url, "decline", b"")
+
+
+def _rpc(connector: Connector, calls):
+    lines = [json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                         "params": {"protocolVersion": "2025-06-18"}}),
+             json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"})]
+    lines += [json.dumps({"jsonrpc": "2.0", "id": i + 1, "method": "tools/call",
+                          "params": {"name": name, "arguments": args}}) for i, (name, args) in enumerate(calls)]
+    out = io.StringIO()
+    connector.serve(io.StringIO("\n".join(lines) + "\n"), out)
+    return [json.loads(line) for line in out.getvalue().splitlines()]
+
+
+def _call(connector: Connector, name: str, args: dict) -> dict:
+    return connector.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                             "params": {"name": name, "arguments": args}})
+
+
+def _connector(host, tmp_path, person, **kw):
+    log = io.StringIO()
+    return Connector(host.url(), open_url=person, store_dir=tmp_path / "tokens", wait_seconds=20, log=log, **kw), log
+
+
+def test_tools_are_listed_and_unknown_methods_refused(host, tmp_path):
+    connector, _ = _connector(host, tmp_path, Person())
+    out = io.StringIO()
+    connector.serve(io.StringIO(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
+                                + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "nope"}) + "\nnot json\n"), out)
+    replies = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert [t["name"] for t in replies[0]["result"]["tools"]] == ["choose_input", "describe_input", "select_and_send"]
+    assert replies[1]["error"]["code"] == -32601 and replies[2]["error"]["code"] == -32700
+
+
+def test_a_stdio_session_initialises_and_answers_a_tool_call(host, tmp_path):
+    connector, _ = _connector(host, tmp_path, Person())
+    replies = _rpc(connector, [("describe_input", {"input_handle": "in_unknown"})])
+    assert replies[0]["result"]["capabilities"] == {"tools": {}}
+    assert replies[0]["result"]["protocolVersion"] == "2025-06-18"
+    assert len(replies) == 2                              # the notification gets no reply
+    assert replies[1]["result"]["structuredContent"] == {"result": "failed", "reason": "unknown_input"}
+    assert replies[1]["result"]["isError"] is True
+
+
+def test_a_confirmed_selection_reaches_the_draft_with_the_digest_shown(host, tmp_path):
+    package = pf.build(tmp_path, "publication_zip")
+    person = Person(upload=package.read_bytes())
+    connector, log = _connector(host, tmp_path, person)
+    draft = host.create_draft()
+    handle = _call(connector, "choose_input", {})["result"]["structuredContent"]["input_handle"]
+    described = _call(connector, "describe_input", {"input_handle": handle})["result"]["structuredContent"]
+    assert described["media"] == {"permitted": 1, "review_required": 1, "withheld": 0}
+    before = [r for r in host.requests if r["method"] in ("PUT",) or r["path"].endswith(("/confirm", "/slot"))]
+    assert before == []                                   # nothing about the family reached the host yet
+    result = connector.select_and_send(draft, handle)
+    assert result == {"result": "sent", "status": "processing"}
+    assert hashlib.sha256(host.received[draft]).hexdigest() == person.seen_digest
+    assert len(host.drafts) == 1 and len([r for r in host.requests if r["method"] == "PUT"]) == 1
+
+
+def test_declining_sends_no_family_data_and_asks_for_no_slot(host, tmp_path):
+    person = Person(upload=pf.build(tmp_path, "publication_zip").read_bytes(), answer="decline")
+    connector, _ = _connector(host, tmp_path, person)
+    draft = host.create_draft()
+    handle = connector.choose_input()["input_handle"]
+    assert connector.select_and_send(draft, handle) == {"result": "declined", "status": "awaiting_confirmation"}
+    assert not host.slots and not host.received
+    assert not [r for r in host.requests if r["path"].endswith(("/confirm", "/slot")) or r["method"] == "PUT"]
+
+
+def test_a_lost_upload_response_ends_with_one_draft_and_no_reused_slot(host, tmp_path):
+    person = Person(upload=pf.build(tmp_path, "publication_zip").read_bytes())
+    connector, _ = _connector(host, tmp_path, person)
+    draft = host.create_draft()
+    handle = connector.choose_input()["input_handle"]
+    host.drop_put_responses = 1
+    assert connector.select_and_send(draft, handle) == {"result": "sent", "status": "processing"}
+    assert len(host.drafts) == 1 and len(host.slots) == 1
+
+
+def test_a_workspace_is_used_as_it_is_without_a_picker(host, tmp_path):
+    from engine.core.import_gedcom import import_gedcom_to_workspace
+    from engine.core.scaffold import init_workspace
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="t", name="Test", locale="en", build_db=False, merge_drivers=False)
+    import_gedcom_to_workspace(str(pf.build(tmp_path, "gedcom")), str(ws))
+    opened = []
+    connector, _ = _connector(host, tmp_path, opened.append, workspace=ws)
+    result = connector.choose_input()
+    assert result["result"] == "chosen" and result["kind"] == "workspace" and opened == []
+
+
+def test_a_bad_draft_id_or_handle_is_refused_by_code(host, tmp_path):
+    connector, _ = _connector(host, tmp_path, Person())
+    assert connector.select_and_send("../x", "in_0")["reason"] == "unknown_input"
+    connector.handles["in_1"] = {"source": {}, "work": tmp_path}
+    assert connector.select_and_send("../x", "in_1")["reason"] == "draft_id_invalid"
+
+
+def test_nothing_the_agent_sees_names_a_person_file_path_url_or_token(host, tmp_path):
+    package = pf.build(tmp_path, "publication_zip")
+    person = Person(upload=package.read_bytes())
+    connector, log = _connector(host, tmp_path, person)
+    draft = host.create_draft()
+    host.drop_put_responses = 1
+    replies = [_call(connector, "choose_input", {})]
+    handle = replies[0]["result"]["structuredContent"]["input_handle"]
+    replies.append(_call(connector, "describe_input", {"input_handle": handle}))
+    replies.append(_call(connector, "select_and_send", {"draft_id": draft, "input_handle": handle}))
+    connector2_replies = replies
+    seen = json.dumps(replies) + log.getvalue()
+    forbidden = [n for n in pf.PEOPLE.values()] + [n.split()[0] for n in pf.PEOPLE.values()]
+    forbidden += ["brockmere", "tom-1950", "wedding", "family.ged", ".jpg", "publication.json", str(tmp_path),
+                  "/upload/", "127.0.0.1", "http", "?t="] + list(host.tokens) + list(host.slots)
+    assert connector2_replies[-1]["result"]["structuredContent"]["result"] == "sent"
+    leaks = [f for f in forbidden if f and f.lower() in seen.lower()]
+    assert leaks == []
