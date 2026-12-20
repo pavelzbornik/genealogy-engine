@@ -322,17 +322,26 @@ def _ancestor_depth(con: sqlite3.Connection, pid: str, limit: int = _MAX_DEPTH) 
 
 
 def _choose_partner(tree: _Tree, a: str) -> Optional[str]:
+    """The recorded partner sharing the most publishable children with `a`. Withheld children neither count nor
+    make someone a candidate, so the choice does not depend on hidden people."""
+    public = {c for c in tree.children.get(a, ()) if not is_withheld(tree.row(c) or {})}
     candidates = set(tree.partners.get(a, ()))
-    for child in tree.children.get(a, ()):
+    for child in public:
         candidates |= {p for p in tree.parents.get(child, {}).values() if p != a}
 
     def shared(b: str) -> int:
-        return len(tree.children.get(a, set()) & tree.children.get(b, set()))
+        return len(public & tree.children.get(b, set()))
 
     return max(sorted(candidates), key=shared) if candidates else None
 
 
 def _union(con: sqlite3.Connection, a: str, b: str) -> Tuple[Optional[int], str]:
+    """Year and place of the marriage of `a` and `b`. A spouse whose source restricts marriage events (GEDCOM
+    RESN on MARR) makes it read as unknown, with no year or place."""
+    for pid in (a, b):
+        row = con.execute("SELECT extra_json FROM persons WHERE id = ?", (pid,)).fetchone()
+        if row and "marriage" in restricted_events({"extra_json": row[0]}):
+            return None, ""
     row = con.execute("""
         SELECT e.year, pl.name FROM events e
         JOIN event_participants x ON x.event_id = e.id AND x.person_id = ?

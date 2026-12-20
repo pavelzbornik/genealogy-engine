@@ -691,3 +691,37 @@ def test_shared_recorded_depth_ignores_generations_of_only_withheld_people(cs):
         assert shared.recorded_generations["a"] == 5
     finally:
         con.execute("UPDATE person_computed SET is_living = 0 WHERE person_id = ?", (top,))
+
+
+def test_restricted_marriage_event_hides_union_and_other_union_dates(small):
+    con = small
+    adam, bea = _sid(con, "Adam"), _sid(con, "Bea")
+    old = con.execute("SELECT extra_json FROM persons WHERE id = ?", (bea,)).fetchone()[0]
+    try:
+        chart = build_couple_chart(con, adam, bea, generations=1)
+        assert chart.union_year == 1922
+        assert chart.other_unions["b"] == [("Nils Test", 1922, 1)]
+        con.execute("UPDATE persons SET extra_json = ? WHERE id = ?",
+                    (json.dumps({"restricted_events": ["marriage"]}), bea))
+        for audience in ("private", "shared"):
+            chart = build_couple_chart(con, adam, bea, generations=1, audience=audience)
+            # Her marriages read as unknown: no year or place for this union or her other one.
+            assert (chart.union_year, chart.union_place) == (None, "")
+            assert all(year is None for _, year, _ in chart.other_unions["b"])
+            # Adam's other marriage, to Lena, is not hers and keeps its year.
+            assert chart.other_unions["a"][0][1] == 1925
+    finally:
+        con.execute("UPDATE persons SET extra_json = ? WHERE id = ?", (old, bea))
+
+
+def test_default_partner_counts_only_publishable_children(small):
+    con = small
+    adam, lena = _sid(con, "Adam"), _sid(con, "Lena")
+    kids = [_sid(con, n) for n in ("Cara", "Dan")]
+    try:
+        # With Cara and Dan restricted, Adam shares no publishable child with Bea and one (Max) with Lena.
+        con.executemany("UPDATE persons SET privacy = 'restricted' WHERE id = ?", [(k,) for k in kids])
+        assert build_couple_chart(con, adam, generations=1).partner_b.person_id == lena
+    finally:
+        con.executemany("UPDATE persons SET privacy = 'default' WHERE id = ?", [(k,) for k in kids])
+    assert build_couple_chart(con, adam, generations=1).partner_b.name == "Bea Test"
