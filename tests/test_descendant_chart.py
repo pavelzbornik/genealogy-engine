@@ -716,3 +716,36 @@ def test_branch_and_family_labels_read_correctly(fr):
     assert family_text(["Vidal", "Garnier"], "en") == "The Vidal and Garnier families"
     assert family_text(["Kosová", "Kos", "Hrubá"], "cs") == "Rodiny Kos a Hrubá"
     assert family_text(["A", "B", "C"], "fr") is None
+
+
+def test_marriages_count_only_the_marrying_couple(fr):
+    """A wedding that also records witnesses keeps its year and place; a wedding two people only witnessed is not
+    their marriage."""
+    _, con = fr
+    bernard, annick, olivier, nathalie = (fid(con, k) for k in ("D11", "D11W", "E111", "E112"))
+    rene, colette = fid(con, "C1"), fid(con, "D1W")
+    wedding = con.execute("""SELECT e.id FROM events e JOIN event_participants x ON x.event_id = e.id
+                             WHERE e.kind = 'marriage' AND e.year = 1971 AND x.person_id = ?""", (bernard,)).fetchone()[0]
+    roles = dict(con.execute("SELECT person_id, role FROM event_participants WHERE event_id = ?", (wedding,)))
+    con.execute("UPDATE event_participants SET role = 'groom' WHERE event_id = ? AND person_id = ?", (wedding, bernard))
+    con.execute("UPDATE event_participants SET role = 'bride' WHERE event_id = ? AND person_id = ?", (wedding, annick))
+    for pid in (olivier, nathalie):
+        con.execute("INSERT INTO event_participants (event_id, person_id, role, source_file) "
+                    "VALUES (?, ?, 'witness', 'test')", (wedding, pid))
+    con.execute("INSERT INTO events (id, kind, status, year, source_file) "
+                "VALUES ('ev_t_witnessed', 'marriage', 'accepted', 1940, 'test')")
+    for pid in (rene, colette):
+        con.execute("INSERT INTO event_participants (event_id, person_id, role, source_file) "
+                    "VALUES ('ev_t_witnessed', ?, 'witness', 'test')", (pid,))
+    try:
+        chart = build_descendants(con, fid(con, "A"), generations=3)
+        rene_node = child(chart.root, "René Lavergne")
+        assert rene_node.unions[0].year == 1947
+        bernard_node = child(rene_node, "Bernard Lavergne")
+        assert bernard_node.unions[0].year == 1971
+    finally:
+        con.execute("DELETE FROM event_participants WHERE event_id = 'ev_t_witnessed' OR role = 'witness'")
+        con.execute("DELETE FROM events WHERE id = 'ev_t_witnessed'")
+        for pid, role in roles.items():
+            con.execute("UPDATE event_participants SET role = ? WHERE event_id = ? AND person_id = ?",
+                        (role, wedding, pid))

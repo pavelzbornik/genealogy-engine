@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
-from .couple_chart import AUDIENCES, _Tree, _choose_partner, _hidden_events, _years, chart_strings
+from .couple_chart import _MARRYING_ROLES, AUDIENCES, _Tree, _choose_partner, _hidden_events, _years, chart_strings
 from .publication_privacy import is_restricted, is_withheld, restricted_events
 
 MAX_GENERATIONS = 40
@@ -111,11 +111,13 @@ def _sort_key(card: DCard) -> Tuple[int, int, str]:
 
 
 def _marriages(con: sqlite3.Connection) -> Dict[frozenset, List[Tuple[Optional[int], str]]]:
-    """Accepted marriage events by their two participants, earliest first."""
+    """Accepted marriage events by the two people marrying, earliest first. Witnesses, parents and other
+    participants are not the couple: a wedding keeps its date when they are recorded, and a wedding two people
+    only witnessed is not theirs."""
     events: Dict[str, Tuple[Optional[int], str, Set[str]]] = {}
-    for eid, year, place, pid in con.execute("""
+    for eid, year, place, pid in con.execute(f"""
             SELECT e.id, e.year, pl.name, x.person_id FROM events e
-            JOIN event_participants x ON x.event_id = e.id
+            JOIN event_participants x ON x.event_id = e.id AND x.role IN {_MARRYING_ROLES}
             LEFT JOIN places pl ON pl.id = e.place_id
             WHERE e.kind = 'marriage' AND e.status = 'accepted'"""):
         events.setdefault(eid, (year, place or "", set()))[2].add(pid)
