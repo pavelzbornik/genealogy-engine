@@ -525,7 +525,8 @@ def _split_private_records(con: sqlite3.Connection) -> None:
     """
     published_volumes = {
         vid for vid, portal, extra_json in con.execute("SELECT id, portal, extra_json FROM volumes")
-        if portal != "family" or (json.loads(extra_json or "{}").get("extra") or {}).get("public")
+        # Family testimony and references cited by an imported tree stay private until the author marks them public.
+        if portal not in ("family", "gedcom") or (json.loads(extra_json or "{}").get("extra") or {}).get("public")
     }
     for rec_id, volume_id, summary, orig, trans, src in con.execute(
         "SELECT r.id, r.volume_id, p.summary, p.orig_text, p.translation_text, p.source_file "
@@ -874,6 +875,8 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
         data = read_json(abs_path, [])
         items = data.items() if isinstance(data, dict) else ((doc["id"], doc) for doc in data)
         for did, doc in items:
+            if doc.get("private"):
+                continue   # an imported photo the author has not reviewed for the website
             pids = doc.get("person_ids") or []
             con.execute(
                 "INSERT OR REPLACE INTO documents(id, caption, person_ids_json, source_file) VALUES (?,?,?,?)",
