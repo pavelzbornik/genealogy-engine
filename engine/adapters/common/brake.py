@@ -490,7 +490,9 @@ def _valid_gate_allow(a, now):
             return False
     except OverflowError:   # a JSON integer too large for a float
         return False
-    return until > now and 0 < until - made <= GATE_ALLOW_MAX + 60 and isinstance(reason, str) and bool(reason.strip())
+    if not (made <= now + 60 and now < until <= now + GATE_ALLOW_MAX + 60 and 0 < until - made <= GATE_ALLOW_MAX + 60):
+        return False   # also rejects entries dated in the future, which would outlive the 24-hour limit
+    return isinstance(reason, str) and bool(reason.strip())
 
 
 def set_gate_allow(host, source, workspace, until, reason):
