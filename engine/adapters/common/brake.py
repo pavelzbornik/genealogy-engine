@@ -473,6 +473,63 @@ def list_overrides(now=None):
     return out
 
 
+def set_gate_allow(host, source, until, reason):
+    """Record the user's yes to clicking a "click to continue" gate on one source (ad38) until `until`, in the record of
+    the source's brake key. Replaces the source's earlier allowance. Returns the brake key."""
+    site = _override_site(host)
+    if not site:
+        raise ValueError(f"{host} is not a braked site")
+    path = _state_path(site)
+    with _FileLock(path + ".lock"):
+        st = _load(path)
+        allows = st.get("gate_allow") if isinstance(st.get("gate_allow"), dict) else {}
+        allows[source] = {"until": float(until), "reason": reason, "set": time.time(),
+                          "kdy": time.strftime("%Y-%m-%d %H:%M")}
+        st["gate_allow"] = allows
+        _save(path, st)
+    return site
+
+
+def clear_gate_allow(host, source):
+    """End a source's gate allowance early. True when a live one was there."""
+    site = _override_site(host)
+    if not site:
+        return False
+    path = _state_path(site)
+    with _FileLock(path + ".lock"):
+        st = _load(path)
+        allows = st.get("gate_allow") if isinstance(st.get("gate_allow"), dict) else {}
+        had = allows.pop(source, None)
+        if had is not None:
+            st["gate_allow"] = allows
+            _save(path, st)
+    return isinstance(had, dict) and had.get("until", 0) > time.time()
+
+
+def _live_gate_allows(st, now):
+    allows = st.get("gate_allow") if isinstance(st.get("gate_allow"), dict) else {}
+    return {s: dict(a) for s, a in allows.items() if isinstance(a, dict) and a.get("until", 0) > now}
+
+
+def gate_allow_for(host, source, now=None):
+    """The source's live gate allowance (until, reason, set), or None."""
+    site = _override_site(host)
+    if not site:
+        return None
+    return _live_gate_allows(_load(_state_path(site)), time.time() if now is None else now).get(source)
+
+
+def list_gate_allows(now=None):
+    """[(source, allowance)] for every live gate allowance in this process's state folder."""
+    d = _state_dir()
+    t = time.time() if now is None else now
+    out = []
+    for f in sorted(os.listdir(d)) if d else []:
+        if f.endswith(".json"):
+            out.extend(sorted(_live_gate_allows(_load(os.path.join(d, f)), t).items()))
+    return out
+
+
 def stopped_until(host):
     """When the site's stop ends (in any state folder or older per-host record), or None. Reserves no turn."""
     group_name, _ = _site_group(host)
@@ -1028,6 +1085,9 @@ def _status():
         if ov:
             print(f"  {f[:-5]}: VPN override for the page reader until {_fmt_time(ov['until'])} "
                   f"(set {ov.get('kdy', '?')}): {ov.get('reason', '')}")
+        for source, allow in sorted({s: a for st in states for s, a in _live_gate_allows(st, now).items()}.items()):
+            print(f"  {f[:-5]}: gate click allowed on {source} until {_fmt_time(allow['until'])} "
+                  f"(set {allow.get('kdy', '?')}): {allow.get('reason', '')}")
     if none_stopped:
         print("  no site is stopped")
     _cache_status(d)

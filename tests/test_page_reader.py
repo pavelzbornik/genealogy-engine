@@ -912,3 +912,106 @@ def test_one_bot_check_pattern_for_reader_and_runner():
     for text in ("Just a moment...", "cf-browser-verification", "Checking your browser",
                  "Anti-scraping protection. Move the mouse"):
         assert page_reader.CHALLENGE.search(text), text
+
+
+# --- owner-allowed click on "click to continue" gates ---------------------------------------------------------------
+
+AD38 = "https://archivesenligne1.archives-isere.fr/arkotheque/visionneuse/visionneuse.php?arko=x"
+AD04 = "https://www.archives04.fr/arkotheque/visionneuse/visionneuse.php?arko=y"
+
+
+def _gate_ws(ws, allow=True):
+    _project_json(ws, **({"gate_click": "ask"} if allow else {}))
+
+
+def _gate(ws, url, **kw):
+    from engine.adapters.common import page_reader
+
+    return page_reader.gate(str(ws), url, **kw)
+
+
+def test_gate_needs_a_dialog_allowance_in_an_ask_workspace(ws):
+    _gate_ws(ws)
+    code, msg, out = _gate(ws, AD38)
+    assert code == 2 and out["click"] is False and "--allow" in msg
+    code, _, out = _gate(ws, AD38, allow=True, hours=2, reason="user answered: let the agent click it for 2 hours")
+    assert code == 0 and out["source"] == "ad38"
+    code, _, out = _gate(ws, AD38)
+    assert code == 0 and out["click"] is True and out["source"] == "ad38" and out["until"] > 0
+    assert out["reason"] == "user answered: let the agent click it for 2 hours"
+
+
+def test_gate_without_the_owner_setting_refuses_even_a_shared_allowance(ws):
+    _gate_ws(ws)
+    assert _gate(ws, AD38, allow=True, hours=2, reason="user answered: yes")[0] == 0   # another workspace allowed it
+    _gate_ws(ws, allow=False)
+    code, msg, out = _gate(ws, AD38)
+    assert code == 2 and out["click"] is False and "gate_click" in msg
+    assert _gate(ws, AD38, allow=True, hours=2, reason="user answered: yes")[0] == 2
+
+
+def test_a_gate_allowance_covers_one_source_only(ws):
+    _gate_ws(ws)
+    _gate(ws, AD38, allow=True, hours=2, reason="user answered: yes for AD38")
+    code, _, out = _gate(ws, AD04)
+    assert code == 2 and out["click"] is False and out["source"] == "ad04"
+
+
+@pytest.mark.parametrize("url,hours,reason", [(AD38, 0, "x"), (AD38, 25, "x"), (AD38, 2, ""), (AD38, 2, "  "),
+                                              ("https://example.org/x", 2, "x"), ("localhost", 2, "x")])
+def test_gate_allow_checks_hours_reason_and_source(ws, url, hours, reason):
+    _gate_ws(ws)
+    assert _gate(ws, url, allow=True, hours=hours, reason=reason)[0] == 2
+
+
+def test_gate_check_of_an_unknown_host_exits_2(ws):
+    _gate_ws(ws)
+    code, _, out = _gate(ws, "https://example.org/x")
+    assert code == 2 and out["click"] is False
+
+
+def test_gate_clear_and_list(ws):
+    from engine.adapters.common import brake
+
+    _gate_ws(ws)
+    _gate(ws, AD38, allow=True, hours=2, reason="user answered: 2h")
+    _gate(ws, AD04, allow=True, hours=3, reason="user answered: 3h")
+    code, _, out = _gate(ws, None, list_only=True)
+    assert code == 0 and sorted(a["source"] for a in out["allowances"]) == ["ad04", "ad38"]
+    code, _, out = _gate(ws, AD38, clear=True)
+    assert code == 0 and out["cleared"] is True
+    assert _gate(ws, AD38)[0] == 2 and _gate(ws, AD04)[0] == 0
+    assert [a["source"] for a in _gate(ws, None, list_only=True)[2]["allowances"]] == ["ad04"]
+    brake.set_gate_allow(AD04, "ad04", brake.time.time() - 1, "expired")
+    assert _gate(ws, None, list_only=True)[2]["allowances"] == [] and _gate(ws, AD04)[0] == 2
+
+
+def test_a_stopped_portal_blocks_the_gate_without_taking_a_turn(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _gate_ws(ws)
+    _gate(ws, AD38, allow=True, hours=2, reason="user answered: yes")
+    with pytest.raises(brake.Stopped):
+        brake.stop_site("archives04.fr", "Attack detected")          # one Arkotheque group: AD38 stops too
+    monkeypatch.setattr(brake, "wait_turn", lambda *a, **k: pytest.fail("the check took a brake turn"))
+    code, _, out = _gate(ws, AD38)
+    assert code == 3 and out["click"] is False and out["stopped_until"]
+    assert _gate(ws, AD38, allow=True, hours=2, reason="user answered: again")[0] == 3
+
+
+def test_brake_status_shows_a_live_gate_allowance(ws, capsys):
+    from engine.adapters.common import brake
+
+    brake.set_gate_allow(AD38, "ad38", brake.time.time() + 3600, "user answered: click for an hour")
+    brake._status()
+    out = capsys.readouterr().out
+    assert "ad38" in out and "gate click" in out and "user answered: click for an hour" in out
+
+
+def test_cli_page_gate_without_the_setting_exits_2(tmp_path):
+    import subprocess
+
+    (tmp_path / "project.json").write_text(json.dumps({}), encoding="utf-8")
+    done = subprocess.run([sys.executable, "-X", "utf8", "-m", "engine", "--root", str(tmp_path), "page", "gate", AD38],
+                          capture_output=True, text=True, cwd=ROOT)
+    assert done.returncode == 2 and json.loads(done.stdout)["click"] is False and "gate_click" in done.stderr

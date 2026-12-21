@@ -942,6 +942,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_page_ov.add_argument("--reason", default="", help='Required: the user\'s confirmation ("user confirmed: ...")')
     p_page_ov.add_argument("--clear", action="store_true", help="End the site's override now")
     p_page_ov.add_argument("--list", action="store_true", help="List the live overrides")
+    p_page_gate = page_sub.add_parser("gate", help='May the agent click a "click to continue" gate in the browser tab? '
+                                                   "Needs project.json gate_click: ask and the user's yes (--allow)")
+    p_page_gate.add_argument("url", nargs="?", help="Address of the page that shows the gate")
+    p_page_gate.add_argument("--allow", action="store_true", help="Record the user's yes from the question dialog")
+    p_page_gate.add_argument("--hours", type=float, default=2.0, help="How long the yes holds, 1 to 24 hours (default 2)")
+    p_page_gate.add_argument("--reason", default="", help="Required with --allow: the user's answer, quoted")
+    p_page_gate.add_argument("--clear", action="store_true", help="End the source's allowance now")
+    p_page_gate.add_argument("--list", action="store_true", help="List the live allowances")
     p_page_read.add_argument("--no-solver", action="store_true",
                              help="Do not hand a lingering bot check to the GENEALOGY_PAGE_SOLVER service")
 
@@ -2401,6 +2409,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(json.dumps(output, ensure_ascii=False))
             if message:
                 print(f"page override: {message}", file=sys.stderr)
+            return code
+        if args.page_cmd == "gate":
+            code, message, output = page_reader.gate(root, args.url, allow=args.allow, hours=args.hours,
+                                                     reason=args.reason, clear=args.clear, list_only=args.list)
+            if output:
+                print(json.dumps(output, ensure_ascii=False))
+            if message:
+                print(f"page gate: {message}", file=sys.stderr)
             return code
         shot = os.path.abspath(args.screenshot) if args.screenshot else None
         res = page_reader.read(root, args.url, wait=args.wait, screenshot=shot, want_html=args.html, route=args.route,
