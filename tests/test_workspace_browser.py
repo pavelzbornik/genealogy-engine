@@ -685,6 +685,7 @@ def test_the_browser_gets_the_rebuilt_viewer_url(ws):
     assert backend.calls[0] == ("open", VIEWER)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes and unprivileged symlinks")
 def test_an_existing_symlink_is_replaced_not_followed(ws, tmp_path):
     (ws / "scans").mkdir()
     victim = tmp_path / "victim.txt"
@@ -765,6 +766,7 @@ def test_no_view_is_fetched_after_the_lease_ends(ws, how):
     assert backend.images_seen == 1
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes and unprivileged symlinks")
 def test_written_views_get_the_usual_file_mode_not_owner_only(ws):
     import os
     import stat
