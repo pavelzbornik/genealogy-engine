@@ -33,23 +33,23 @@ _COPY = {
            "Suivez les traits vers les parents. Une flèche relie deux mentions de la même personne. "
            "Pour changer de page, suivez le renvoi.", "Actes par personne", "p.",
            "G1 désigne la personne de départ, G2 ses parents et G3 ses grands-parents.",
-           "Chaque arbre part d’une personne en G1. Ses enfants sont en G2 et ses petits-enfants en G3.",
+           "Chaque arbre commence à la génération 1 (G1).",
            "G0 désigne les enfants de la personne de départ.", "Petits-enfants",
-           "Lisez de gauche à droite. Le trait en marge ou le numéro de page indique où la branche continue."),
+           "Suivez les traits depuis les parents vers les enfants, à droite ou en dessous. Le numéro de page indique où la branche continue."),
     "cs": Labels("Výchozí osoba", "Prarodiče", "Sourozenci", "Děti", "Partnerství",
            "Čáry vedou k rodičům. Šipka spojuje dva výskyty téže osoby. "
            "Na další stranu vás odkáže číslo stránky.", "Prameny podle osob", "str.",
            "G1 označuje výchozí osobu, G2 její rodiče a G3 prarodiče.",
-           "Každý strom začíná u zakladatele (G1). Následují děti (G2) a vnoučata (G3).",
+           "Každý strom začíná první generací (G1).",
            "G0 označuje děti výchozí osoby.", "Vnoučata",
-           "Čtěte zleva doprava. Čára na okraji nebo číslo stránky ukazuje, kde větev pokračuje."),
+           "Od rodičů vedou čáry k dětem vpravo nebo níže. Číslo stránky ukazuje, kde větev pokračuje."),
     "en": Labels("Family member", "Grandparents", "Siblings", "Children", "Partner",
            "Follow the lines to the parents. An arrow connects two appearances of the same person. "
            "A page number points to a different page.", "Sources by person", "p.",
            "G1 marks the starting person, G2 their parents and G3 their grandparents.",
-           "Each tree starts with a founder in G1. The founder’s children are in G2.",
+           "Each tree starts with a founder in generation 1 (G1).",
            "G0 marks the starting person’s children.", "Grandchildren",
-           "Read from left to right. Follow the line in the margin or the page number to continue the branch."),
+           "Read from left to right or down the page, following the lines from parents to children. A page number marks a continuation."),
 }
 
 
@@ -170,28 +170,36 @@ class Cell:
     union: bool = False
     peers: list[Cell] = field(default_factory=list)
     repeat: Cell | None = None
+    box: tuple | None = None
+    stretch: float = 0
+    parent_note: str = ""
 
     def markup(self, page, label):
-        x, width = _COLUMNS[self.role]
+        x, width = self.box or _COLUMNS[self.role]
         style = f"left:{x}mm;top:{self.y:.3f}mm;width:{width}mm"
+        if self.stretch:
+            style += f";min-height:{self.stretch:.3f}mm"
         if self.tone:
             style += f";--route:{self.tone}"
         anchor = f' id="{escape(self.anchor)}"' if self.anchor else ""
         link = ""
         if self.target and self.target not in page:
             link = f'<a class="ft-page" href="#{escape(self.target)}">{label} </a>'
+        elif self.target.startswith("tree-"):
+            link = f'<a class="ft-next" href="#{escape(self.target)}"> ↓</a>'
         return (f'<div class="ft-cell ft-{self.role}"{anchor} style="{style}">'
-                + self.content.replace("<!--page-->", link) + '</div>')
+                + self.content.replace("<!--page-->", link) + self.parent_note + '</div>')
 
 
 def _number(entry):
     return str(entry.kekule or entry.number)
 
 
-def _biography(entry, role, first, target, entries, t, highlight_direct, unions):
+def _biography(entry, role, first, target, entries, t, highlight_direct, unions, down=False):
     number = entry.number if role in ("focus", "single") else _number(entry)
-    badge = (f'<span class="ft-no">{escape(number)}<!--page--></span>'
-             f'<span class="ft-gen">G{entry.gen}</span>')
+    badge = f'<span class="ft-no">{escape(number)}<!--page--></span>'
+    if not down:
+        badge += f'<span class="ft-gen">G{entry.gen}</span>'
     if role == "parent" and len(number) >= 15:
         badge += "<br>"
     marker = "" if entry.status == "doc" else ("≈" if entry.status == "prob" else "*")
@@ -255,9 +263,9 @@ def _cells(groups, entries, t, copy, highlight_direct, parents):
                 target = "tree-" + k
             elif k in seen:
                 target = k
-            result = _biography(entries[k], role, k not in seen, target, entries, t, highlight_direct, unions)
+            result = _biography(entries[k], role, k not in seen, target, entries, t, highlight_direct, unions, down)
             if down and role in ("focus", "parent"):
-                result.repeat = _biography(entries[k], role, False, k, entries, t, highlight_direct, unions)
+                result.repeat = _biography(entries[k], role, False, k, entries, t, highlight_direct, unions, down)
             if k not in seen:
                 # A child can be in a different descendant section from a parent.
                 if down:
@@ -266,7 +274,7 @@ def _cells(groups, entries, t, copy, highlight_direct, parents):
                     other = [p for p in parents[k] if p not in local or (group.kind == "lineage" and not entries[p].kekule)]
                 if other:
                     refs = ", ".join(f'<a href="#{escape(p)}">{escape(entries[p].number)}</a>' for p in other)
-                    result.content += f'<span class="ft-info">{t["parents"]} · {refs}</span>'
+                    result.parent_note = f'<span class="ft-info">{t["parents"]} · {refs}</span>'
             seen.add(k)
             return result
 
@@ -400,9 +408,9 @@ def _sibling_forks(focus, parent, grandparents):
     return height, cells, drawing
 
 
-def _descendant_blocks(key, focus, sides, *, first):
+def _descendant_blocks(key, focus, sides, *, first, heading=0):
     """Repeat the parent context when a family spans more than one sheet."""
-    room = 225 if first else 249
+    room = (225 if first else 249) - heading
     rows = []
     height = 0
     focus_ref = focus.repeat
@@ -418,7 +426,7 @@ def _descendant_blocks(key, focus, sides, *, first):
                     child = replace(child_ref)
                     batch, subtotal = [], 0
                 yield from _blocks(key, focus, rows, [], down=True)
-                room = 249
+                room = 249 - heading
                 key, focus = "", replace(focus_ref)
                 height, rows = 0, []
             if person:
@@ -587,7 +595,7 @@ def render_trees(model, css):
     # Only a family that spans sheets needs compact copies of the parents.
     repeats = []
     for _, _, focus, sides, _ in cards:
-        if focus.repeat and sum(max(p.height, sum(g.height for g in gps)) for p, gps in sides) > 225:
+        if focus.repeat and sum(max(p.height, sum(g.height for g in gps)) for p, gps in sides) > 220:
             repeats.append(focus.repeat)
             repeats.extend(p.repeat for p, gps in sides if gps)
     if repeats:
@@ -598,14 +606,12 @@ def render_trees(model, css):
         generations = copy.descendants if down else copy.ancestors
         if any(e.gen == 0 for e in group.entries):
             generations += " " + copy.younger
-        first = copy.focus if group.kind != "unlinked" else {"cs": "Osoba", "fr": "Personne"}.get(lang, "Person")
         if down:
-            legend = (f'<div class="ft-legend ft-down"><b>{first}</b><b>{copy.children}</b>'
-                      f'<b>{copy.grandchildren}</b></div>')
-            blocks = [b for i, (_, k, cell, sides, _) in enumerate(chunk)
-                      for b in _descendant_blocks(k, cell, sides, first=i == 0)]
+            from .book_descendants import descendant_layout
+            legend = ""
+            blocks = descendant_layout(list(chunk), entries, css, lang, copy)
         else:
-            legend = f'<div class="ft-legend"><b>{first}</b><b>{t["parents"]}</b><b>{copy.grandparents}</b></div>'
+            legend = f'<div class="ft-legend"><b>{copy.focus}</b><b>{t["parents"]}</b><b>{copy.grandparents}</b></div>'
             blocks = [b for _, k, cell, sides, relative in chunk for b in _blocks(k, cell, sides, relative)]
         # A rare overlong biography must not prevent publication of every
         # book in the library. Let the text renderer break it across pages.
@@ -628,7 +634,6 @@ TREE_CSS = """
 .ft-legend{font:7.6pt/1.2 var(--sans);text-transform:uppercase;letter-spacing:.08em;color:#253f3b;margin-bottom:2mm}
 .ft-legend b{display:inline-block;padding-left:1.6mm;width:48mm}
 .ft-legend b+b{width:58mm}
-.ft-down b:not(:last-child)::after{content:"→";float:right;margin-right:1.5mm;color:var(--accent);font:10pt/1 "DejaVu Sans"}
 .ft-chart{position:relative;width:174mm}
 .ft-chart svg{position:absolute;left:0;top:0}
 .ft-cell{position:absolute;overflow-wrap:anywhere;hyphens:none;font:10.7pt/1.12 "Liberation Serif",var(--serif);padding:.88mm 1.65mm}
@@ -651,6 +656,28 @@ TREE_CSS = """
 .ft-relation{font:bold 8.3pt/1.2 var(--sans);color:#253f3b}
 .ft-relative{padding-top:.65mm;padding-bottom:.65mm;font-size:10pt}
 .ft-relative .ft-info,.ft-single .ft-info{display:inline;margin-left:2mm}
+.ft-columns{font:bold 7.6pt/1.1 var(--sans);color:#214d46;background:#eef2ed;padding:.7mm 1.65mm}
+.ft-columns b{display:inline-block;width:48mm}
+.ft-columns b+b{width:58mm}
+.ft-household,.ft-origin{background:#174a43;color:#fffaf0;font:bold 13pt/1.18 "Liberation Serif",var(--serif);padding:2mm 3mm}
+.ft-household a,.ft-household .ft-page,.ft-origin a,.ft-origin .ft-info,.ft-origin .ft-no,.ft-origin .ft-page{color:inherit}
+.ft-household small,.ft-origin small{display:block;font:bold 8pt/1.3 var(--sans);margin-bottom:1mm}
+.ft-path{display:block;font:9pt/1.25 var(--sans);margin-bottom:1.5mm;color:#e3ebe5}
+.ft-household+.ft-columns b:first-child{width:53mm;padding-left:7mm}
+.ft-household+.ft-columns b:nth-child(2){width:60mm}
+.ft-household+.ft-columns b:nth-child(3){width:56mm}
+.ft-sibling{font:bold 11.9pt/1.12 "Liberation Serif",var(--serif);background:#f6efe5;border-left:2pt solid var(--route);color:var(--route);padding:2mm 1.65mm}
+.ft-sibling .ft-no,.ft-node .ft-no,.ft-branch .ft-no{float:none;display:block;margin:0 0 .6mm;max-width:none}
+.ft-sibling a{color:inherit}
+.ft-offspring{font:bold 11pt/1.12 "Liberation Serif",var(--serif);color:#253f3b}
+.ft-offspring .ft-no{font-size:7.1pt}
+.ft-node,.ft-branch{background:#eef2ed;border-top:1pt solid #214d46;font:bold 11pt/1.1 "Liberation Serif",var(--serif);padding:1.75mm 1.65mm}
+.ft-branch{color:#983918;background:#f6efe5;border-color:#983918}
+.ft-couple{background:#e5eee7;font:bold 10.5pt/1.15 "Liberation Serif",var(--serif);text-align:center;color:#174a43}
+.ft-list{font:bold 10.7pt/1.15 "Liberation Serif",var(--serif);padding:2.1mm 1.65mm}
+.ft-list .ft-info{display:inline;margin-left:2mm}
+.ft-step{font:bold 7.8pt/1.1 var(--sans);color:#214d46}
+.ft-notice{font:9.5pt/1.18 "Liberation Serif",var(--serif);color:#63381f;background:#f6efe5}
 .ft-key{column-count:4;column-gap:4mm;font:8pt/1.22 var(--sans)}
 .ft-key div{break-inside:avoid;overflow-wrap:anywhere}
 .ft-key div:nth-child(5n){border-bottom:.45pt solid var(--line)}
