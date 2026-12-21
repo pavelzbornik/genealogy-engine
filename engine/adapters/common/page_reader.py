@@ -43,8 +43,7 @@ PROXY_VAR = "GENEALOGY_PAGE_PROXY"
 SOLVER_VAR = "GENEALOGY_PAGE_SOLVER"                 # base URL of a FlareSolverr-compatible service (/v1)
 SOLVER_PROXY_VAR = "GENEALOGY_PAGE_PROXY_SOLVER"     # the vpn proxy as the solver's container reaches it
 ROBOTS_AGENTS = ("*", "rodokmen", "Claude-User")   # the brake's tool name (SOA Praha bans it) and the agent's
-CHALLENGE = re.compile(r"just a moment|un instant|verifying you are human|verify you are human|making sure you.re not a bot|"
-                       r"cf-turnstile|cf-browser-verification|challenges\.cloudflare\.com", re.I)
+CHALLENGE = page_reader_runner.CHALLENGE
 REFUSAL = re.compile(r"Attack detected|Your request has been blocked|Access denied|Too many requests", re.I)
 VIEW_LIMIT = "view_limit_redirect"
 RUN_TIMEOUT = 300
