@@ -1229,7 +1229,7 @@ def test_book_library_is_atomic_and_obeys_visibility(tmp_path, monkeypatch):
     volumes = json.loads(old)["volumes"]
     assert not library.publish(root, db, jobs=1)
     stale = json.loads(old)
-    stale.pop("register_version", None)
+    stale["register_version"] = 3
     manifest.write_text(json.dumps(stale))
     assert library.publish(root, db, jobs=1)
     old = manifest.read_bytes()
@@ -1362,6 +1362,9 @@ def test_print_tree_register_preserves_scope_and_links(tmp_path, monkeypatch, sc
     for e in entries:
         assert html.count(f'id="{e.anchor_id}"') == 1
         assert e.name in html
+        cell = html.split(f'id="{e.anchor_id}"', 1)[1].split('</div>', 1)[0]
+        assert f'<span class="ft-gen">G{e.gen}</span>' in cell
+    assert "G1" in html.split('class="ft-guide">')[1].split("</div>")[0]
     assert set(re.findall(r'href="#([^"]+)"', html)) <= set(re.findall(r' id="([^"]+)"', html))
     assert 'id="p-I102"' not in html and "Lukáš Kovář" not in html
     if scope == "lineage":
@@ -1488,6 +1491,54 @@ def test_descendant_tree_groups_leaf_siblings_and_keeps_their_numbers(tmp_path, 
     monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
     register = build_book_html(model, measure_register=True).split('class="ft-chart"')[1].split("</section>")[0]
     assert register.count('id="tree-p-') == 1
-    assert "Children<br>" in register
+    assert 'class="ft-cell ft-peer-left"' in register
     for entry in model.register_groups[0].entries:
         assert f'id="{entry.anchor_id}"' in register and entry.number in register
+
+
+def test_descendant_print_joins_a_parents_sibling_on_the_same_fork(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(db) as con:
+        # The shorter path comes first in the register. Both paths share a founder.
+        con.execute("INSERT INTO relationships VALUES ('sib','parent_child','I100','I200','father',"
+                    "'accepted',NULL,'','test')")
+        con.execute("INSERT INTO relationships VALUES ('child','parent_child','I101','I6','mother',"
+                    "'accepted',NULL,'','test')")
+        model = build_book_model(con, root, scope="branch", target="kovar-dolni-lhota")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
+    html = build_book_html(model, measure_register=True)
+    register = html.split('class="tree-sheet"')[1].split("</section>")[0]
+    assert register.count('id="tree-p-') == 1
+    assert 'id="tree-p-I6"' in register
+    assert 'class="ft-cell ft-peer-middle" id="p-I200"' in register
+    assert register.count('class="ft-gen">G2<') == 2
+    assert register.count('class="ft-gen">G3<') == 1
+    assert register.count('class="ft-gen">G1<') == 1
+    assert register.count('class="family-fork"') == 2
+    assert "Siblings · G2" in register
+    assert "founder in G1" in register
+
+
+def test_repeated_parent_keeps_generation_and_years(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path, locale="cs")
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT INTO relationships VALUES ('sib','parent_child','I8','I6','father',"
+                    "'accepted',NULL,'','test')")
+        model = build_book_model(con, root)
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
+    register = build_book_html(model, measure_register=True).split('id="reg-vyvod"')[1].split('id="tree-sources"')[0]
+    repeated = register.split('href="#p-I8">Václav Kovář</a>')[1].split('</div>')[0]
+    assert "1900–1972" in repeated
+    assert register.count('class="ft-gen">G4<') >= 3
+
+
+def test_lineage_labels_anchor_children_and_parents(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path, locale="cs")
+    with sqlite3.connect(db) as con:
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
+    html = build_book_html(model, measure_register=True)
+    for pid, generation in (("I4", 0), ("I8", 1), ("I16", 2)):
+        cell = html.split(f'id="p-{pid}"')[1].split('</div>')[0]
+        assert f'class="ft-gen">G{generation}<' in cell
+    assert "G0" in html.split('class="ft-guide">')[1].split("</div>")[0]

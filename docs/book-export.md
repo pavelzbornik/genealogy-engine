@@ -85,7 +85,9 @@ The exporter keeps configured branch stories and the selected origin story in th
 
 ## Ancestor register
 
-In a print PDF, read each family from left to right. The first column identifies the person, the middle column shows their parents and the last column shows each parent's parents. A cross on a fork marks a recorded union. A parent on their own has a single line. Children, siblings and partners listed below the tree have a label naming the person they belong to. A shared ancestor has one full biography and a link wherever the name appears again.
+In a print PDF, read each family from left to right. The first column identifies the person, the middle column shows their parents and the last column shows each parent's parents. A cross on a fork marks a recorded union. Siblings can share a fork leading to a common parent. Larger groups and relatives with different parent links have labelled rows below the tree. Repeated names link to the full biography and show the years when available.
+
+The G label gives the generation of the person's primary number. Family and lineage registers count back from the starting person (G1) to parents (G2) and grandparents (G3). Children of the starting person in a lineage book are G0. Surname and branch registers count forward from each founder (G1) to children (G2) and grandchildren (G3). Each descendant tree starts its own count. Use the full person number to distinguish people in the same generation.
 
 Follow an arrow from a grandparent to the same person at the start of another tree. Up to five overlapping arrows use different colours and stroke patterns so they also work in grayscale. A page reference takes over when a branch continues on another page or the margin is full. Use the person number in the source key to find the corresponding records. The story, name index and place index still point to the full biography.
 
