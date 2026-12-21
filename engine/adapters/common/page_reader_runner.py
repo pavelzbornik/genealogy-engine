@@ -149,7 +149,10 @@ def main():
         opts.update(proxy=proxy, geoip=True)
     with Camoufox(**opts) as browser:
         page = browser.new_page()
-        verdict, groups, robots_body = _robots(page, url, wait)
+        if config.get("ignore_robots"):   # the user confirmed reading this site despite its robots.txt
+            verdict, groups, robots_body = "allowed", [], ""
+        else:
+            verdict, groups, robots_body = _robots(page, url, wait)
         if verdict == "stopped":
             return {"stopped": True}
         if verdict == "unreachable":

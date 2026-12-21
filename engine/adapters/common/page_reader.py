@@ -15,6 +15,8 @@ through a proxy, such as a local VPN container; each read picks direct or vpn (-
 With GENEALOGY_PAGE_SOLVER set, a bot check Camoufox cannot clear goes once to that FlareSolverr-compatible service,
 on the same route. Brake records stay keyed by site; with `"page_proxy_brake": "separate"`
 in project.json the proxy route keeps its own records under <site>@proxy. The engine never picks or switches a proxy.
+With "robots_override": "ask" in project.json, a user-confirmed override (`engine page robots`) lets reads of one site
+skip its robots.txt for a while, from that workspace only; the brake and refusal stops still apply.
 """
 from __future__ import annotations
 
@@ -223,6 +225,9 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
     site = sources.brake_key(src) if src is not None else host   # geneanet.org covers gw. and en.geneanet.org
     # a user-confirmed override opens this site's vpn route, where this workspace allows overrides at all
     override = brake.override_for(site) if proxy and project.get("vpn_override") == "ask" else None
+    # a user-confirmed robots.txt override for this site and workspace, where the workspace allows them at all
+    workspace = os.path.realpath(root)
+    robots_ov = (brake.robots_override_for(site, workspace) if project.get("robots_override") == "ask" else None)
     brake_route = "proxy" if proxy and (choice == "separate" or override) else "direct"
     key = site + brake.PROXY_ROUTE if brake_route == "proxy" else site
     group_name, _ = brake._site_group(key)
@@ -238,6 +243,9 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
         if override and not brake.override_for(site):   # ended or cleared during this read, the slot wait included
             stopped.append(True)
             return False
+        if robots_ov and not brake.robots_override_for(site, workspace):
+            stopped.append(True)
+            return False
         return True
 
     partial = None   # this read's own temporary file, moved into place only for an accepted page
@@ -245,7 +253,7 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
         fd, partial = tempfile.mkstemp(suffix=".partial.png", dir=os.path.dirname(screenshot) or ".")
         os.close(fd)
     config = {"url": url, "wait": float(wait), "screenshot": partial, "proxy": proxy,
-              "robots_agents": list(ROBOTS_AGENTS)}
+              "robots_agents": list(ROBOTS_AGENTS), "ignore_robots": bool(robots_ov)}
     try:
         page = (runner or subprocess_runner)(config, turn)
         res = _judge(url, host, src, key, group_name, page, stopped, want_html, route, brake_route)
@@ -261,6 +269,9 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
                                 brake_route, base, via, wait, solver_fetch or solver_request)
         if override and res.output:
             res.output["override"] = {"until": override["until"], "reason": override.get("reason", "")}
+        if robots_ov and res.output:
+            res.output["robots"] = "overridden"
+            res.output["robots_override"] = {"until": robots_ov["until"], "reason": robots_ov.get("reason", "")}
         if partial and res.accepted and not res.output.get("solver") and os.path.getsize(partial) > 0:
             os.replace(partial, screenshot)
             res.output["screenshot"] = screenshot
@@ -472,3 +483,37 @@ def gate(root: str, url: Optional[str], *, allow: bool = False, hours: float = 2
         return 2, (f"no live allowance for {src.name} in this workspace: ask the user in the question dialog, and only on a yes run "
                    f"`engine page gate <url> --allow --hours N --reason \"<their answer>\"`"), out
     return 0, "", dict(out, click=True, until=live["until"], reason=live.get("reason", ""))
+
+
+def robots_override(root: str, site: Optional[str], *, allow: bool = False, hours: float = 2.0, reason: str = "",
+                    clear: bool = False, list_only: bool = False):
+    """`engine page robots`: let the page reader read one site despite its robots.txt for a while, only after the
+    user said yes in the question dialog; end it; or list this workspace's live ones. Returns (code, message, out)."""
+    workspace = os.path.realpath(root)
+    if list_only:
+        return 0, "", {"overrides": [dict(o, site=s) for s, w, o in brake.list_robots_overrides() if w == workspace]}
+    if not site:
+        return 2, "give a site (a host or an address)", {}
+    host = ((urlsplit(site).hostname if "://" in site else site) or "").lower()
+    if clear:
+        return 0, "", {"site": brake._override_site(host), "cleared": brake.clear_robots_override(host, workspace)}
+    if _project(root).get("robots_override") != "ask":
+        return 2, ('reading against robots.txt is not allowed in this workspace; the workspace owner allows it with '
+                   '"robots_override": "ask" in project.json'), {}
+    if not allow:
+        live = brake.robots_override_for(host, workspace)
+        return (0, "", {"site": brake._override_site(host), **live}) if live else (2, "no live override", {})
+    if not 1 <= hours <= 24:
+        return 2, "--hours is 1 to 24", {}
+    if not (reason or "").strip():
+        return 2, '--reason is required: quote the user\'s answer from the question dialog', {}
+    src = sources.source_for(host) if "." in host else None
+    if src is not None and (src.browser is not None or src.signin is not None or not src.automated_browser):
+        return 2, (f"{src.name} has its own policy (access tickets, sign-in, or no automated browsers), which a "
+                   "robots.txt override does not lift"), {}
+    key = brake._override_site(host) if "." in host else None
+    if not key:
+        return 2, f"{host} is not a braked site", {}
+    until = time.time() + hours * 3600
+    brake.set_robots_override(host, workspace, until, reason.strip())
+    return 0, "", {"site": key, "until": until, "reason": reason.strip()}

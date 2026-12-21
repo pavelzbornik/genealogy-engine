@@ -565,6 +565,65 @@ def list_gate_allows(now=None):
     return out
 
 
+def set_robots_override(host, workspace, until, reason):
+    """Record the user's yes to reading one site despite its robots.txt, from one workspace, until `until`, in the
+    site's brake record. Replaces that workspace's earlier override. Returns the brake key."""
+    site = _override_site(host)
+    if not site:
+        raise ValueError(f"{host} is not a braked site")
+    path = _state_path(site)
+    with _FileLock(path + ".lock"):
+        st = _dict(_load(path))
+        per_ws = _dict(st.get("robots_override"))
+        per_ws[workspace] = {"until": float(until), "reason": reason, "set": time.time(),
+                             "kdy": time.strftime("%Y-%m-%d %H:%M")}
+        st["robots_override"] = per_ws
+        _save(path, st)
+    return site
+
+
+def clear_robots_override(host, workspace):
+    """End a workspace's robots.txt override for a site early. True when a live one was there."""
+    site = _override_site(host)
+    if not site:
+        return False
+    path = _state_path(site)
+    now = time.time()
+    with _FileLock(path + ".lock"):
+        st = _dict(_load(path))
+        per_ws = _dict(st.get("robots_override"))
+        had = per_ws.pop(workspace, None)
+        if had is not None:
+            st["robots_override"] = per_ws
+            _save(path, st)
+    return _valid_gate_allow(had, now)
+
+
+def _live_robots_overrides(st, now):
+    """[(workspace, override)] for the live, well-formed robots.txt overrides in one brake record."""
+    return sorted((w, dict(o)) for w, o in _dict(_dict(st).get("robots_override")).items() if _valid_gate_allow(o, now))
+
+
+def robots_override_for(host, workspace, now=None):
+    """The workspace's live robots.txt override for the site (until, reason, set), or None."""
+    site = _override_site(host)
+    if not site:
+        return None
+    t = time.time() if now is None else now
+    return next((o for w, o in _live_robots_overrides(_load(_state_path(site)), t) if w == workspace), None)
+
+
+def list_robots_overrides(now=None):
+    """[(site, workspace, override)] for every live robots.txt override in this process's state folder."""
+    d = _state_dir()
+    t = time.time() if now is None else now
+    out = []
+    for f in sorted(os.listdir(d)) if d else []:
+        if f.endswith(".json"):
+            out.extend((f[:-5], w, o) for w, o in _live_robots_overrides(_load(os.path.join(d, f)), t))
+    return out
+
+
 def stopped_until(host):
     """When the site's stop ends (in any state folder or older per-host record), or None. Reserves no turn."""
     group_name, _ = _site_group(host)
@@ -1119,6 +1178,10 @@ def _status():
                    and s["override"].get("until", 0) > now), None)
         if ov:
             print(f"  {f[:-5]}: VPN override for the page reader until {_fmt_time(ov['until'])} "
+                  f"(set {ov.get('kdy', '?')}): {ov.get('reason', '')}")
+        live_robots = {w: o for st in states for w, o in _live_robots_overrides(st, now)}
+        for workspace, ov in sorted(live_robots.items()):
+            print(f"  {f[:-5]}: robots.txt override for the page reader, {workspace}, until {_fmt_time(ov['until'])} "
                   f"(set {ov.get('kdy', '?')}): {ov.get('reason', '')}")
         live_allows = {(s, w): a for st in states for s, w, a in _live_gate_allows(st, now)}
         for (source, workspace), allow in sorted(live_allows.items(), key=lambda x: x[0]):

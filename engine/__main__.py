@@ -959,6 +959,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_page_ov.add_argument("--reason", default="", help='Required: the user\'s confirmation ("user confirmed: ...")')
     p_page_ov.add_argument("--clear", action="store_true", help="End the site's override now")
     p_page_ov.add_argument("--list", action="store_true", help="List the live overrides")
+    p_page_robots = page_sub.add_parser("robots", help="Let the page reader read one site despite its robots.txt for a "
+                                                       "while, only after the user said yes (project.json robots_override: ask)")
+    p_page_robots.add_argument("site", nargs="?", help="Host or address of the site")
+    p_page_robots.add_argument("--allow", action="store_true", help="Record the user's yes from the question dialog")
+    p_page_robots.add_argument("--hours", type=float, default=2.0, help="How long, 1 to 24 hours (default 2)")
+    p_page_robots.add_argument("--reason", default="", help="Required with --allow: the user's answer, quoted")
+    p_page_robots.add_argument("--clear", action="store_true", help="End this workspace's override for the site now")
+    p_page_robots.add_argument("--list", action="store_true", help="List this workspace's live overrides")
     p_page_gate = page_sub.add_parser("gate", help='May the agent click a "click to continue" gate in the browser tab? '
                                                    "Needs project.json gate_click: ask and the user's yes (--allow)")
     p_page_gate.add_argument("url", nargs="?", help="Address of the page that shows the gate")
@@ -2457,6 +2465,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(json.dumps(output, ensure_ascii=False))
             if message:
                 print(f"page override: {message}", file=sys.stderr)
+            return code
+        if args.page_cmd == "robots":
+            code, message, output = page_reader.robots_override(root, args.site, allow=args.allow, hours=args.hours,
+                                                                reason=args.reason, clear=args.clear, list_only=args.list)
+            if output:
+                print(json.dumps(output, ensure_ascii=False))
+            if message:
+                print(f"page robots: {message}", file=sys.stderr)
             return code
         if args.page_cmd == "gate":
             code, message, output = page_reader.gate(root, args.url, allow=args.allow, hours=args.hours,
