@@ -167,6 +167,7 @@ def add_item(root, item, db_path=None):
         items = _registry(items_path)
         if item["id"] in items:
             raise ValueError("Item already exists: " + item["id"])
+        # The stored status is only the default before the first event; replay_events derives the current one.
         items[item["id"]] = dict({"status": "k_provereni", "person_ids": [], "public": False, "extra": {}}, **item)
         write_json_atomic(items_path, items)
         sync_db(root, db_path=db_path)
@@ -449,6 +450,112 @@ def status(root, today=None):
     plan, warnings = _request_plan(request_view)
     return {"items": result, "requests": request_view, "overdue_requests": overdue,
             "request_plan": plan, "request_warnings": warnings}
+
+
+_ID_LINE = re.compile(r'^\+\s*"id":\s*"((?:[^"\\]|\\.)*)"')
+_KEY_LINE = re.compile(r'^\+\s*"((?:[^"\\]|\\.)*)":\s*\{')
+
+
+def _first_commits(root, pathspecs):
+    """{path kind: {id: (commit number, commit time)}} from git history, or None when root is not in a git work tree.
+
+    Records and events carry no time of their own, so the commit that first added an id stands in for it.
+    Commits are numbered oldest first, so two commits in the same second still sort in order."""
+    import json
+    import subprocess
+    try:
+        out = subprocess.run(["git", "-C", root, "log", "--reverse", "--no-renames", "--no-color", "-p", "-U0",
+                              "--format=%x01%cI", "--", *pathspecs], capture_output=True, text=True, encoding="utf-8")
+    except OSError:
+        return None
+    if out.returncode != 0:
+        return None
+    seen = {"items": {}, "log": {}, "events": {}, "records": {}}
+    when, kind, number = None, None, 0
+    for line in out.stdout.splitlines():
+        if line.startswith("\x01"):
+            number += 1
+            when = (number, datetime.datetime.fromisoformat(line[1:].strip()))
+        elif line.startswith("+++ "):
+            path = line[4:]
+            kind = ("items" if path.endswith("items.json") else "log" if path.endswith("events.jsonl")
+                    else "records" if "/records/" in path else "events")
+        elif line.startswith("+") and when and kind:
+            if kind == "log":
+                try:
+                    uid = json.loads(line[1:]).get("id")
+                except (ValueError, AttributeError):
+                    continue
+            else:
+                # Keyed item registries may leave out the id field, so their keys count too.
+                match = _ID_LINE.match(line) or (kind == "items" and _KEY_LINE.match(line))
+                uid = match and match.group(1)
+            if isinstance(uid, str):
+                seen[kind].setdefault(uid, when)
+    return seen
+
+
+def stale_items(root):
+    """Open items whose people gained accepted `doc` events after the item last changed. Reports only.
+
+    "After" compares the commits that first added each id. A doc event counts from the newest of its own id
+    and its doc record ids, so an older event that a newly read act documents is listed too. An id not yet
+    committed counts as now, and things added in the same commit count as already seen. Without git every
+    doc event is listed."""
+    store = CanonicalStore(root)
+    items_path, events_path, _, _ = _paths(root)
+    view = status(root)["items"]
+    rows = read_jsonl(events_path)
+    rel = lambda path: os.path.relpath(path, root)
+    history = _first_commits(root, [rel(items_path), rel(events_path), rel(os.path.join(store.data_dir, "events")),
+                                    rel(os.path.join(store.data_dir, "records"))])
+    now = (float("inf"), datetime.datetime.now(datetime.timezone.utc))
+
+    def added(kind, uid):
+        return None if history is None else history[kind].get(uid, now)
+
+    item_times = {key: added("items", key) for key in view}
+    if history is not None:
+        for row in rows:
+            for key in row.get("item_ids") or (row.get("event") or {}).get("item_ids") or []:
+                if key in item_times:
+                    item_times[key] = max(item_times[key], added("log", row.get("id")))
+    by_person = {}
+    for _, path, kind in store.iter_canonical_files():
+        if kind != "events":
+            continue
+        for eid, event in (read_json(path, {}) or {}).items():
+            if not isinstance(event, dict) or (event.get("status") or "accepted") != "accepted":
+                continue
+            records = sorted({e.get("record_id") for e in event.get("evidence") or []
+                              if isinstance(e, dict) and e.get("confidence") == "doc" and e.get("record_id")})
+            if not records:
+                continue
+            for part in event.get("participants") or []:
+                if isinstance(part, dict) and part.get("person_id"):
+                    by_person.setdefault(part["person_id"], {})[eid] = (event, records)
+    found = []
+    for key, item in sorted(view.items()):
+        if item.get("status") == "uzavreno":
+            continue
+        since = item_times[key]
+        hits = {}
+        for pid in item.get("person_ids") or []:
+            for eid, (event, records) in by_person.get(pid, {}).items():
+                when = None if history is None else max([added("events", eid)] +
+                                                        [added("records", rid) for rid in records])
+                if since is None or when is None or when > since:
+                    hit = hits.setdefault(eid, {"event_id": eid, "kind": event.get("kind"),
+                                                "date": (event.get("date") or {}).get("iso"),
+                                                "person_ids": [], "record_ids": records,
+                                                "added": when[1].isoformat() if when else None})
+                    hit["person_ids"].append(pid)
+        if hits:
+            dates = [e.get("date") for e in item["events"] if e.get("date")]
+            found.append({"id": key, "title": item.get("title"), "status": item.get("status"),
+                          "last_event_date": max(dates) if dates else None,
+                          "doc_events": [hits[k] for k in sorted(hits)]})
+    return {"git": history is not None, "items": found}
 
 
 REQUEST_RESULTS = ("vyrizeno", "zamitnuto", "bez_odpovedi", "zruseno")

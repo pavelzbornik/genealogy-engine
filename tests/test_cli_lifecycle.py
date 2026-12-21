@@ -60,6 +60,7 @@ OTHER = {
         'log coverage',
         'case overlap',
         'research mailto',
+        'research stale',
         'ontology describe',
         'date',
         'upstream check',
