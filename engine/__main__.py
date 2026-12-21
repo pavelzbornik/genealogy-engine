@@ -987,6 +987,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_page_layers.add_argument("--note", nargs=2, metavar=("LAYER", "RESULT"),
                                help="Record a layer's result: worked, failed or refused (refused records a brake stop)")
     p_page_layers.add_argument("--why", default="", help="With --note: what happened (tier, status, what showed)")
+    p_page_layers.add_argument("--how", choices=("url", "nav"), default=None,
+                               help="With --note browser: the address opened directly (url), or reached through the "
+                                    "site's own search box and links (nav)")
+    p_page_layers.add_argument("--source", default="dialog",
+                               help="With --allow: dialog (question dialog, default) or chat (the user's own words in "
+                                    "this conversation, quoted in --reason)")
     p_page_layers.add_argument("--clear", metavar="LAYER", help="Forget this workspace's allowance and the site's result")
     p_page_layers.add_argument("--list", action="store_true", help="List this workspace's allowances and dead layers")
     p_page_read.add_argument("--no-solver", action="store_true",
@@ -2503,7 +2509,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             note, result = args.note or (None, None)
             code, message, output = page_reader.layers(root, args.site, check=args.check, allow=args.allow, note=note,
                                                        result=result, why=args.why, hours=args.hours,
-                                                       reason=args.reason, clear=args.clear, list_only=args.list)
+                                                       reason=args.reason, clear=args.clear, list_only=args.list,
+                                                       how=args.how, source=args.source)
             if output:
                 print(json.dumps(output, ensure_ascii=False))
             if message:

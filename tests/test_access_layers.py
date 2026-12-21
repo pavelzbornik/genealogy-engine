@@ -606,3 +606,81 @@ def test_brake_status_shows_how_and_source(state, tmp_path, capsys):
     brake._status()
     out = capsys.readouterr().out
     assert "browser (nav) layer worked" in out and "from the chat" in out
+
+
+def test_a_failed_url_leaves_nav_open_and_next_follows_what_worked(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _read(ws, dict(PAGE, status=403))
+    _layers(ws, note="trawl", result="failed", why="Cloudflare wall at tier 3")
+    assert _layers(ws, note="browser", result="failed", how="url", why="Sorry, you have been blocked")[0] == 0
+    assert _layers(ws, note="browser", result="worked", how="nav", why="home page search box")[0] == 0
+    out = _layers(ws)[2]
+    b = _rung(out, "browser")
+    assert not b["dead"] and b["ways"]["url"]["dead"] and not b["ways"]["nav"]["dead"]
+    real = brake.time.time
+    monkeypatch.setattr(brake.time, "time", lambda: real() + 25 * 3600)   # the stop and trawl's failure are over
+    out = _layers(ws)[2]
+    assert not _rung(out, "trawl")["dead"]
+    assert out["next"]["layer"] == "browser" and out["next"]["how"] == "nav"
+    assert out["next"]["because"].startswith("worked") and out["next"]["ask"] is True
+
+
+def test_a_worked_result_older_than_30_days_no_longer_decides_next(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _layers(ws, note="browser", result="worked", how="nav", why="search box")
+    real = brake.time.time
+    monkeypatch.setattr(brake.time, "time", lambda: real() + 31 * 86400)
+    nxt = _layers(ws)[2]["next"]
+    assert nxt["layer"] == "reader" and "because" not in nxt
+
+
+def test_without_a_worked_layer_next_keeps_the_default_order(ws):
+    nxt = _layers(ws)[2]["next"]
+    assert nxt["layer"] == "reader" and "because" not in nxt
+
+
+def test_allow_records_the_source_of_the_yes(ws):
+    from engine.adapters.common import brake
+
+    code, _, out = _layers(ws, allow="browser", hours=2, reason="if you use it via the browser it works, can you try?",
+                           source="chat")
+    assert code == 0 and out["source"] == "chat"
+    assert brake.layer_allow_for(SITE, "browser", os.path.realpath(ws))["source"] == "chat"
+    assert _layers(ws, allow="browser", hours=2, reason="x", source="relay")[0] == 2
+    listed = _layers(ws, None, list_only=True)[2]["allowances"]
+    assert listed[0]["source"] == "chat"
+
+
+def test_how_only_with_the_browser_layer_and_known_values(ws):
+    assert _layers(ws, note="trawl", result="failed", how="nav", why="x")[0] == 2
+    assert _layers(ws, note="browser", result="failed", how="teleport", why="x")[0] == 2
+
+
+def test_the_user_layer_needs_no_allowance_and_outlasts_a_browser_stop(ws):
+    assert _layers(ws, allow="user", hours=2, reason="x")[0] == 2
+    assert _layers(ws, note="browser", result="refused", how="nav", why="HTTP 403")[0] == 0
+    assert _layers(ws, check="browser")[0] == 3
+    assert _layers(ws, check="user")[0] == 0
+    assert _layers(ws, note="user", result="worked", why="the user found the article")[0] == 0
+
+
+def test_the_table_tells_how_to_navigate(ws):
+    from engine.adapters.common import page_reader
+
+    _layers(ws, note="browser", result="worked", how="nav", why="search box")
+    text = page_reader.layers_table(_layers(ws)[2])
+    assert "browser" in text and "nav" in text and "search box" in text and "don't type the search address" in text
+
+
+def test_cli_page_layers_takes_how_and_source(ws):
+    import subprocess
+
+    env = dict(os.environ, GENEALOGY_BRAKE_STATE=str(ws.parent / "cli-brake3"))
+    run = lambda *a: subprocess.run([sys.executable, "-X", "utf8", "-m", "engine", "--root", str(ws), "page", "layers",
+                                     *a], capture_output=True, text=True, cwd=ROOT, env=env)
+    assert run(SITE, "--note", "browser", "worked", "--how", "nav", "--why", "search box").returncode == 0
+    assert run(SITE, "--allow", "browser", "--source", "chat", "--reason", "can you try?").returncode == 0
+    out = json.loads(run(SITE).stdout)
+    assert out["next"]["layer"] == "browser" and out["next"]["how"] == "nav"
