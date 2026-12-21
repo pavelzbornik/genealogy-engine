@@ -400,8 +400,9 @@ def _sibling_forks(focus, parent, grandparents):
     return height, cells, drawing
 
 
-def _descendant_blocks(key, focus, sides):
+def _descendant_blocks(key, focus, sides, *, first):
     """Repeat the parent context when a family spans more than one sheet."""
+    room = 225 if first else 249
     rows = []
     height = 0
     focus_ref = focus.repeat
@@ -411,12 +412,13 @@ def _descendant_blocks(key, focus, sides):
         subtotal = 0
         for person in grandchildren or [None]:
             extra = person.height if person else 0
-            if height + max(child.height, subtotal + extra) > 225 and (rows or batch):
+            if height + max(child.height, subtotal + extra) > room and (rows or batch):
                 if batch:
                     rows.append((child, batch))
                     child = replace(child_ref)
                     batch, subtotal = [], 0
                 yield from _blocks(key, focus, rows, [], down=True)
+                room = 249
                 key, focus = "", replace(focus_ref)
                 height, rows = 0, []
             if person:
@@ -581,8 +583,15 @@ def render_trees(model, css):
             cells.extend([label, *label.peers, *others])
     if not cells:
         return ""
-    cells.extend([cell.repeat for cell in cells if cell.repeat])
     _measure(cells, css, lang, copy.page)
+    # Only a family that spans sheets needs compact copies of the parents.
+    repeats = []
+    for _, _, focus, sides, _ in cards:
+        if focus.repeat and sum(max(p.height, sum(g.height for g in gps)) for p, gps in sides) > 225:
+            repeats.append(focus.repeat)
+            repeats.extend(p.repeat for p, gps in sides if gps)
+    if repeats:
+        _measure(repeats, css, lang, copy.page)
     out = []
     for group, chunk in groupby(cards, key=lambda row: row[0]):
         down = group.kind in ("rozrod", "unlinked")
@@ -593,7 +602,8 @@ def render_trees(model, css):
         if down:
             legend = (f'<div class="ft-legend ft-down"><b>{first}</b><b>{copy.children}</b>'
                       f'<b>{copy.grandchildren}</b></div>')
-            blocks = [b for _, k, cell, sides, _ in chunk for b in _descendant_blocks(k, cell, sides)]
+            blocks = [b for i, (_, k, cell, sides, _) in enumerate(chunk)
+                      for b in _descendant_blocks(k, cell, sides, first=i == 0)]
         else:
             legend = f'<div class="ft-legend"><b>{first}</b><b>{t["parents"]}</b><b>{copy.grandparents}</b></div>'
             blocks = [b for _, k, cell, sides, relative in chunk for b in _blocks(k, cell, sides, relative)]

@@ -1551,6 +1551,33 @@ def test_print_descendants_continue_at_grandchildren_and_keep_other_parent(tmp_p
     assert 'href="#p-I8"' in register.split('id="p-I4"')[1].split("</div>")[0]
 
 
+def test_descendant_continuations_use_space_above_the_first_page_limit():
+    from engine.core.book_trees import Cell, _descendant_blocks
+
+    def blocks(first):
+        focus = Cell("focus", "", height=10, repeat=Cell("focus", "", height=10))
+        sides = [(Cell("parent", "", height=height), []) for height in (120, 120, 120, 120)]
+        return [b.height for b in _descendant_blocks("a", focus, sides, first=first)]
+
+    assert blocks(False) == [240, 240]
+    assert blocks(True) == [120, 240, 120]
+
+
+def test_small_descendant_tree_only_measures_printed_people(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(db) as con:
+        model = build_book_model(con, root, scope="branch", target="kovar-dolni-lhota")
+    measured = []
+
+    def measure(markup):
+        measured.append(markup.count("data-tree-measure="))
+        return {}
+
+    monkeypatch.setattr("engine.core.book_register._measure", measure)
+    build_book_html(model, measure_register=True)
+    assert sum(measured) == sum(len(g.entries) for g in model.register_groups)
+
+
 def test_descendant_page_split_repeats_context_without_duplicate_biographies(tmp_path, monkeypatch):
     root, db = _seed_book_workspace(tmp_path, locale="en")
     with sqlite3.connect(db) as con:
