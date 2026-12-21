@@ -12,9 +12,11 @@ import json
 import sys
 
 STATE_JS = "() => ({title: document.title, url: location.href, text: document.body ? document.body.innerText.slice(0, 3000) : ''})"
-FETCH_JS = """async (path) => {
-  if (new URL(path, location.href).origin !== location.origin) return {error: 'not same-origin'};
-  const r = await fetch(path, {credentials: 'same-origin', mode: 'same-origin', redirect: 'error'});
+FETCH_JS = """async ([path, origin]) => {
+  if (location.origin !== origin) return {error: 'the tab left the portal'};
+  const target = new URL(path, origin);
+  if (target.origin !== origin) return {error: 'not same-origin'};
+  const r = await fetch(target.href, {credentials: 'same-origin', mode: 'same-origin', redirect: 'error'});
   const b = new Uint8Array(await r.arrayBuffer()); let s = '';
   for (let k = 0; k < b.length; k += 0x8000) s += String.fromCharCode.apply(null, b.subarray(k, k + 0x8000));
   return {status: r.status, type: r.headers.get('content-type') || '', size: b.length, b64: btoa(s)};
@@ -85,6 +87,12 @@ def main():
                     if page.evaluate("location.origin") != req.get("origin"):
                         _say({"id": rid, "result": {"error": "the tab left the portal"}})
                         continue
+                    now = page.evaluate(STATE_JS)
+                    sample = f"{now.get('title', '')}\n{now.get('text', '')}"
+                    if (not re.search(req.get("require") or "(?!)", sample, re.I | re.S)
+                            or re.search(req.get("refuse") or "(?!)", sample, re.I)):
+                        _say({"id": rid, "result": {"error": "the page is no longer the click-to-continue gate"}})
+                        continue
                     try:
                         page.get_by_role("button", name=re.compile(r"^\s*(continue|continuer)\s*$", re.I)).first.click(timeout=10000)
                     except Exception:   # noqa: BLE001 - no button: the engine sees the gate still up
@@ -92,7 +100,7 @@ def main():
                     page.wait_for_timeout(8000)
                     result = state(req["tab"])
                 elif op == "fetch":
-                    result = tabs[req["tab"]].evaluate(FETCH_JS, req["path"])
+                    result = tabs[req["tab"]].evaluate(FETCH_JS, [req["path"], req.get("origin")])
                 elif op == "close":
                     page = tabs.pop(req["tab"], None)
                     if page is not None:

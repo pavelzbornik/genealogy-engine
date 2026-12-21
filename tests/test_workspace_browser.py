@@ -139,7 +139,8 @@ def test_ardia_backend_fetch_decodes_bytes(tmp_path):
     from engine.adapters.common import workspace_browser as wb
 
     run = FakeRun({"status": 200, "type": "image/jpeg", "size": len(JPEG), "b64": base64.b64encode(JPEG).decode()})
-    res = wb.ArdiaBackend(binary="/opt/ardia", run=run, tmpdir=str(tmp_path)).fetch("T1", "/img/full/full/0/default.jpg")
+    res = wb.ArdiaBackend(binary="/opt/ardia", run=run, tmpdir=str(tmp_path)).fetch("T1", "/img/full/full/0/default.jpg",
+                                                                                 "https://a.fr")
     assert res["status"] == 200 and res["body"] == JPEG and "getTabByTargetId(\"T1\")" in run.calls[0][1]["input"]
 
 
@@ -205,11 +206,11 @@ def test_cdp_backend_speaks_one_json_line_per_message(tmp_path, monkeypatch):
 
     backend = wb.CdpBackend("http://127.0.0.1:9222", popen=popen)
     assert backend.open("https://a.fr/")["tab"] == "1"
-    assert backend.fetch("1", "/x.jpg")["body"] == b"\xff\xd8\xff\xe0"
+    assert backend.fetch("1", "/x.jpg", "https://a.fr")["body"] == b"\xff\xd8\xff\xe0"
     lines = [json.loads(x) for x in proc.stdin.getvalue().splitlines()]
     assert lines[0] == {"endpoint": "http://127.0.0.1:9222"}
     assert lines[1] == {"id": 1, "op": "open", "url": "https://a.fr/"}
-    assert lines[2] == {"id": 2, "op": "fetch", "tab": "1", "path": "/x.jpg"}
+    assert lines[2] == {"id": 2, "op": "fetch", "tab": "1", "path": "/x.jpg", "origin": "https://a.fr"}
     assert "https://a.fr/" not in " ".join(map(str, seen["cmd"]))
 
 
@@ -261,7 +262,8 @@ class FakeBackend:
         assert origin == "https://archivesenligne1.archives-isere.fr"
         return self._page(self.after_click, self.url_after_click)
 
-    def fetch(self, tab, path):
+    def fetch(self, tab, path, origin):
+        assert origin == "https://archivesenligne1.archives-isere.fr"
         self.calls.append(("fetch", path))
         if path == INFOS:
             body = json.dumps({"medias": [{"sources": [{"src": x} for x in self.srcs]}]}).encode()
@@ -437,11 +439,11 @@ def test_fetch_refuses_a_browser_source_that_is_not_an_arkotheque_download_porta
 # --- cleanup on every path (review I1, I2) -----------------------------------------------------------------------------
 
 class UnreadableInfos(FakeBackend):
-    def fetch(self, tab, path):
+    def fetch(self, tab, path, origin):
         if path == INFOS:
             self.calls.append(("fetch", path))
             return {"status": 200, "type": "text/html", "body": b"<html>maintenance</html>"}
-        return super().fetch(tab, path)
+        return super().fetch(tab, path, origin)
 
 
 class OpenFails(FakeBackend):
@@ -517,12 +519,16 @@ class _FakePage:
     def wait_for_timeout(self, ms):
         pass
 
+    text = "Anti-scraping protection. Move the mouse, touch the screen, press a key or click to continue."
+
     def evaluate(self, js, arg=None):
         if js == "location.origin":
             return self.origin
         if arg is not None:
+            self.fetched = arg
             return {"status": 200, "type": "image/jpeg", "size": 4, "b64": base64.b64encode(b"\xff\xd8\xff\xe0").decode()}
-        return {"title": "Portal" if self.clicked else "Checking your browser", "url": self.url, "text": "x"}
+        return {"title": "Portal" if self.clicked else "Checking your browser", "url": self.url,
+                "text": "ok" if self.clicked else self.text}
 
     def get_by_role(self, role, name=None):
         page = self
@@ -596,22 +602,36 @@ def _run_runner(monkeypatch, lines, ws_url="ws://127.0.0.1:9222/devtools/browser
     return [json.loads(x) for x in out.getvalue().splitlines()], pages, connected
 
 
+def _gate_rules():
+    from engine.adapters.common import workspace_browser as wb
+
+    return {"require": wb.CLICK_GATE.pattern, "refuse": wb.HUMAN_CHECK.pattern}
+
+
+GATE_RULES = {}
+
+
+@pytest.fixture(autouse=True)
+def _rules():
+    GATE_RULES.update(_gate_rules())
+
+
 def test_runner_protocol_open_click_fetch_close(monkeypatch):
     replies, pages, connected = _run_runner(monkeypatch, [
         {"endpoint": "http://127.0.0.1:9222"},
         {"id": 1, "op": "open", "url": "https://portal.example/v"},
-        {"id": 2, "op": "click_gate", "tab": "1", "origin": "https://elsewhere.example"},
-        {"id": 3, "op": "click_gate", "tab": "1", "origin": "https://portal.example"},
-        {"id": 4, "op": "fetch", "tab": "1", "path": "/img/full/full/0/default.jpg"},
+        {"id": 2, "op": "click_gate", "tab": "1", "origin": "https://elsewhere.example", **GATE_RULES},
+        {"id": 3, "op": "click_gate", "tab": "1", "origin": "https://portal.example", **GATE_RULES},
+        {"id": 4, "op": "fetch", "tab": "1", "path": "/img/full/full/0/default.jpg", "origin": "https://portal.example"},
         {"id": 5, "op": "close", "tab": "1"},
         {"id": 6, "op": "nope"},
     ])
     assert replies[0] == {"ready": True} and connected == ["ws://127.0.0.1:9222/devtools/browser/x"]
-    assert replies[1] == {"id": 1, "result": {"title": "Checking your browser", "url": "https://portal.example/v",
-                                              "text": "x", "tab": "1"}}
+    assert replies[1]["result"]["title"] == "Checking your browser" and replies[1]["result"]["tab"] == "1"
     assert replies[2] == {"id": 2, "result": {"error": "the tab left the portal"}}
     assert replies[3]["result"]["title"] == "Portal" and pages[0].clicked == 1
     assert replies[4]["result"]["status"] == 200
+    assert pages[0].fetched == ["/img/full/full/0/default.jpg", "https://portal.example"]
     assert replies[5] == {"id": 5, "result": {}} and pages[0].closed
     assert "unknown op" in replies[6]["result"]["error"]
 
@@ -620,3 +640,65 @@ def test_runner_refuses_a_non_loopback_websocket(monkeypatch):
     replies, _, connected = _run_runner(monkeypatch, [{"endpoint": "http://127.0.0.1:9222"}],
                                         ws_url="ws://evil.example:9222/devtools/browser/x")
     assert replies[0]["ready"] is False and connected == []
+
+
+def test_runner_does_not_click_a_page_that_stopped_being_the_gate(monkeypatch):
+    _FakePage.text = "Please sign in. Verify you are human."
+    try:
+        replies, pages, _ = _run_runner(monkeypatch, [
+            {"endpoint": "http://127.0.0.1:9222"},
+            {"id": 1, "op": "open", "url": "https://portal.example/v"},
+            {"id": 2, "op": "click_gate", "tab": "1", "origin": "https://portal.example", **GATE_RULES},
+        ])
+    finally:
+        _FakePage.text = "Anti-scraping protection. Move the mouse, touch the screen, press a key or click to continue."
+    assert replies[2]["result"] == {"error": "the page is no longer the click-to-continue gate"} and pages[0].clicked == 0
+
+
+def test_settings_refuse_a_malformed_bracketed_endpoint(tmp_path):
+    from engine.adapters.common import workspace_browser as wb
+
+    _project(tmp_path, {"optional_tools": ["workspace-browser"],
+                        "workspace_browser": {"backend": "cdp", "endpoint": "http://[::1:9222"}})
+    assert wb.settings(str(tmp_path))[0] is None
+
+
+@pytest.mark.parametrize("url", [
+    VIEWER.replace("https://", "http://"),
+    VIEWER.replace("archivesenligne1.archives-isere.fr", "user@archivesenligne1.archives-isere.fr"),
+    VIEWER.replace("archivesenligne1.archives-isere.fr", "archivesenligne1.archives-isere.fr:8443"),
+    VIEWER.replace("/etat", "\\etat"),
+    VIEWER.replace("/etat", "/et at"),
+])
+def test_odd_viewer_urls_never_reach_the_browser(ws, url):
+    from engine.adapters.fr import arko
+
+    backend = FakeBackend()
+    code, out = arko.fetch_views(str(ws), url, [1], str(ws / "scans"), _ticket(1), backend=backend)
+    assert code == 2 and backend.calls == []
+
+
+def test_the_browser_gets_the_rebuilt_viewer_url(ws):
+    backend = FakeBackend()
+    _fetch(ws, backend, views=(1,))
+    assert backend.calls[0] == ("open", VIEWER)
+
+
+def test_an_existing_symlink_is_replaced_not_followed(ws, tmp_path):
+    (ws / "scans").mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me")
+    (ws / "scans" / "vue-1.jpg").symlink_to(victim)
+    code, _ = _fetch(ws, FakeBackend(), views=(1,))
+    assert code == 0 and victim.read_text() == "keep me"
+    assert not (ws / "scans" / "vue-1.jpg").is_symlink() and (ws / "scans" / "vue-1.jpg").read_bytes() == JPEG
+
+
+class CloseExplodes(FakeBackend):
+    def close(self, tab):
+        raise OSError("no temp dir")
+
+
+def test_a_failing_close_still_releases_the_ticket(ws):
+    code, _ = _fetch(ws, CloseExplodes())
+    assert code == 0 and _queue()["queue"] == []

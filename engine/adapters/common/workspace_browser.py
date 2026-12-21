@@ -14,8 +14,9 @@ which `engine browser setup` installs into its own virtualenv; the ardia backend
 $ARDIA_BIN). Every tab of that browser is visible to the agent, so the owner gives it a profile used only for archive
 work.
 
-Both backends offer the same four calls: open(url) -> page state, click_gate(tab) -> page state, fetch(tab, path) ->
-same-origin body fetched inside the tab, close(tab).
+Both backends offer the same calls: open(url) -> page state; click_gate(tab, origin) -> page state, clicking only when
+the tab is still on `origin` and still shows the click-to-continue gate; fetch(tab, path, origin) -> a body fetched
+inside the tab from `origin` only; close(tab); shutdown().
 """
 from __future__ import annotations
 
@@ -96,8 +97,8 @@ def canonical_endpoint(endpoint: str) -> Optional[str]:
     rebuilt string, not the owner's, goes to Playwright, so no parser difference can point it elsewhere."""
     if any(c in endpoint for c in "\\@") or any(ord(c) < 33 or ord(c) == 127 for c in endpoint):
         return None
-    parts = urlsplit(endpoint)
     try:
+        parts = urlsplit(endpoint)
         port = parts.port
     except ValueError:
         return None
@@ -139,9 +140,11 @@ def _body(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # Run inside the tab: fetch a same-origin path with the tab's cookies, return the body as base64.
-FETCH_JS = """async (path) => {
-  if (new URL(path, location.href).origin !== location.origin) return {error: 'not same-origin'};
-  const r = await fetch(path, {credentials: 'same-origin', mode: 'same-origin', redirect: 'error'});
+FETCH_JS = """async ([path, origin]) => {
+  if (location.origin !== origin) return {error: 'the tab left the portal'};
+  const target = new URL(path, origin);
+  if (target.origin !== origin) return {error: 'not same-origin'};
+  const r = await fetch(target.href, {credentials: 'same-origin', mode: 'same-origin', redirect: 'error'});
   const b = new Uint8Array(await r.arrayBuffer()); let s = '';
   for (let k = 0; k < b.length; k += 0x8000) s += String.fromCharCode.apply(null, b.subarray(k, k + 0x8000));
   return {status: r.status, type: r.headers.get('content-type') || '', size: b.length, b64: btoa(s)};
@@ -202,14 +205,19 @@ class ArdiaBackend:
         return _page(self._script(
             f"const p = await getTabByTargetId({json.dumps(tab)});\n"
             f"if (new URL(p.url()).origin !== {json.dumps(origin)}) return {{ error: 'the tab left the portal' }};\n"
+            f"const now = await p.evaluate({STATE_JS});\n"
+            f"const sample = now.title + '\\n' + now.text;\n"
+            f"if (!new RegExp({json.dumps(CLICK_GATE.pattern)}, 'is').test(sample) || "
+            f"new RegExp({json.dumps(HUMAN_CHECK.pattern)}, 'i').test(sample)) "
+            f"return {{ error: 'the page is no longer the click-to-continue gate' }};\n"
             f"try {{ await p.getByRole('button', {{ name: {GATE_BUTTON} }}).first().click({{ timeout: 10000 }}); }} catch (e) {{}}\n"
             "await sleep(8000);\n"
             f"return Object.assign({{ tab: p.targetId }}, await p.evaluate({STATE_JS}));\n"))
 
-    def fetch(self, tab: str, path: str) -> Dict[str, Any]:
+    def fetch(self, tab: str, path: str, origin: str) -> Dict[str, Any]:
         return _body(self._script(
             f"const p = await getTabByTargetId({json.dumps(tab)});\n"
-            f"return await p.evaluate({FETCH_JS}, {json.dumps(path)});\n"))
+            f"return await p.evaluate({FETCH_JS}, {json.dumps([path, origin])});\n"))
 
     def close(self, tab: str) -> None:
         try:
@@ -292,10 +300,11 @@ class CdpBackend:
         return _page(self._call("open", url=url))
 
     def click_gate(self, tab: str, origin: str) -> Dict[str, Any]:
-        return _page(self._call("click_gate", tab=tab, origin=origin))
+        return _page(self._call("click_gate", tab=tab, origin=origin, require=CLICK_GATE.pattern,
+                                refuse=HUMAN_CHECK.pattern))
 
-    def fetch(self, tab: str, path: str) -> Dict[str, Any]:
-        return _body(self._call("fetch", tab=tab, path=path))
+    def fetch(self, tab: str, path: str, origin: str) -> Dict[str, Any]:
+        return _body(self._call("fetch", tab=tab, path=path, origin=origin))
 
     def close(self, tab: str) -> None:
         try:

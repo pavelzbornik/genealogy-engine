@@ -217,6 +217,25 @@ def _is_block(res: Dict[str, Any]) -> bool:
             or bool(re.search(r"attack detected|request has been blocked", head, re.I)))
 
 
+def _write_replacing(folder: Path, name: str, data: bytes) -> None:
+    """Write a new regular file and move it over `folder/name`, so an existing symlink there is replaced, not
+    followed."""
+    import os
+    import tempfile
+
+    fd, tmp = tempfile.mkstemp(prefix=f".{name}.", dir=str(folder))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, str(folder / name))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[str, Path], ticket: str, *,
                 delay: float = 6.0, click_gate: bool = False, backend: Any = None,
                 sleep: Any = time.sleep) -> "tuple[int, Dict[str, Any]]":
@@ -244,7 +263,20 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
     src = sources.source_for(host)
     if src is None or src.browser is None or sources.brake_key(src) != "arkotheque" or src.browser.kind != "download":
         return 2, {"error": f"{host} is not a registered Arkothèque download portal in sources.py"}
-    origin = f"https://{host}"
+    # Only a plain https address on the portal's own host goes to the browser, rebuilt from checked parts.
+    raw = urlsplit(viewer_url)
+    try:
+        port = raw.port
+    except ValueError:
+        port = -1
+    if (any(c in viewer_url for c in "\\@") or any(ord(c) < 33 or ord(c) == 127 for c in viewer_url)
+            or raw.scheme != "https" or raw.username or raw.password or port not in (None, 443)
+            or (raw.hostname or "") != host):
+        return 2, {"error": "the viewer URL must be a plain https address on the portal's host"}
+    authority = host
+    origin = f"https://{authority}"
+    nav_url = (f"{origin}{raw.path or '/'}" + (f"?{raw.query}" if raw.query else "")
+               + (f"#{raw.fragment}" if raw.fragment else ""))
     if brake.stopped_until(host):
         return 3, {"error": f"{src.name} is stopped in brake; don't open it"}
     try:
@@ -281,7 +313,7 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
         """The path of a same-origin reference from the page (relative or absolute), else None."""
         parts = urlsplit(ref)
         if parts.scheme or parts.netloc:
-            if parts.scheme != "https" or parts.netloc.lower() != host:
+            if parts.scheme != "https" or parts.netloc.lower() != authority:
                 return None
         path = parts.path or "/"
         if not path.startswith("/") or path.startswith("//"):
@@ -290,14 +322,14 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
 
     def on_portal(page: Dict[str, Any]) -> bool:
         current = urlsplit(str(page.get("url") or ""))
-        return current.scheme == "https" and (current.hostname or "") == host
+        return current.scheme == "https" and current.netloc.lower() == authority
 
     copied: List[int] = []
     missing: List[int] = []
     tab = None
     out_dir = Path(dest)
     try:
-        page = backend.open(viewer_url)
+        page = backend.open(nav_url)
         tab = page.get("tab")
         if page["blocked"]:
             return blocked("block page when opening the viewer")
@@ -323,7 +355,7 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
                                   "in the workspace browser")
             if not on_portal(page):
                 return needs_user(f"after the click the tab left {host}; nothing fetched: tell the user")
-        info = backend.fetch(tab, str(parsed["infos_path"]))
+        info = backend.fetch(tab, str(parsed["infos_path"]), origin)
         if _is_block(info):
             return blocked(f"image list refused (HTTP {info['status']})")
         try:
@@ -340,7 +372,7 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
                 missing.append(view)   # no source, or one outside the portal's origin: never fetched
                 continue
             brake.wait_turn(host, image=True)
-            res = backend.fetch(tab, path.rstrip("/") + "/full/full/0/default.jpg")
+            res = backend.fetch(tab, path.rstrip("/") + "/full/full/0/default.jpg", origin)
             if _is_block(res):
                 return blocked(f"view {view} refused (HTTP {res['status']})")
             body = res["body"]
@@ -348,7 +380,7 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
                 missing.append(view)
                 continue
             out_dir.mkdir(parents=True, exist_ok=True)
-            (out_dir / f"vue-{view}.jpg").write_bytes(body)
+            _write_replacing(out_dir, f"vue-{view}.jpg", body)
             copied.append(view)
     except brake.Stopped:
         return 3, {"error": f"{src.name} is stopped in brake", "copied": copied}
@@ -358,10 +390,18 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
         return 1, {"error": f"could not write into {out_dir} ({type(exc).__name__})", "copied": copied,
                    "missing": [v for v in views if v not in copied]}
     finally:
-        if tab is not None:
-            backend.close(tab)
-        shutdown = getattr(backend, "shutdown", None)
-        if callable(shutdown):
-            shutdown()
-        release(len(copied))
+        try:
+            try:
+                if tab is not None:
+                    backend.close(tab)
+            except Exception:   # noqa: BLE001 - a failed close must not keep the ticket
+                pass
+            try:
+                shutdown = getattr(backend, "shutdown", None)
+                if callable(shutdown):
+                    shutdown()
+            except Exception:   # noqa: BLE001
+                pass
+        finally:
+            release(len(copied))
     return (1 if missing else 0), {"copied": copied, "missing": missing}
