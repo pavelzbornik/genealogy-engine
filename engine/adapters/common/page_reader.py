@@ -433,3 +433,42 @@ def override(root: str, site: Optional[str], *, hours: float = 2.0, reason: str 
     until = time.time() + hours * 3600
     brake.set_override(host, "vpn", until, reason.strip())
     return 0, "", {"site": key, "route": "vpn", "until": until, "reason": reason.strip()}
+
+
+def gate(root: str, url: Optional[str], *, allow: bool = False, hours: float = 2.0, reason: str = "",
+         clear: bool = False, list_only: bool = False):
+    """`engine page gate`: may the agent click a "click to continue" gate on this source in the browser tab? Also
+    records the user's yes from the question dialog (--allow), ends it (--clear) or lists the live ones. Takes no brake
+    turn. An allowance holds only in the workspace that recorded it. Returns (exit code, message, output)."""
+    workspace = os.path.realpath(root)
+    if list_only:
+        return 0, "", {"allowances": [dict(a, source=s, workspace=w) for s, w, a in brake.list_gate_allows()
+                                      if w == workspace]}
+    if not url:
+        return 2, "give the address of the page that shows the gate", {"click": False}
+    host = ((urlsplit(url).hostname if "://" in url else url) or "").lower()
+    src = sources.source_for(host) if "." in host else None
+    if src is None:
+        return 2, f"{host or url} is not a known source, so the agent never clicks its gate; ask the user", {"click": False}
+    if clear:
+        return 0, "", {"source": src.name, "cleared": brake.clear_gate_allow(host, src.name, workspace)}
+    out: Dict[str, Any] = {"click": False, "source": src.name}
+    if _project(root).get("gate_click") != "ask":
+        return 2, ('clicking gates is not allowed in this workspace (the owner allows it with "gate_click": "ask" in '
+                   'project.json); ask the user to click it'), out
+    stop = brake.stopped_until(host)
+    if stop:
+        return 3, f"{src.name} is stopped in brake; don't open it", dict(out, stopped_until=stop)
+    if allow:
+        if not 1 <= hours <= 24:
+            return 2, "--hours is 1 to 24", out
+        if not (reason or "").strip():
+            return 2, '--reason is required: quote the user\'s answer from the question dialog', out
+        until = time.time() + hours * 3600
+        brake.set_gate_allow(host, src.name, workspace, until, reason.strip())
+        return 0, "", {"source": src.name, "until": until, "reason": reason.strip()}
+    live = brake.gate_allow_for(host, src.name, workspace)
+    if not live:
+        return 2, (f"no live allowance for {src.name} in this workspace: ask the user in the question dialog, and only on a yes run "
+                   f"`engine page gate <url> --allow --hours N --reason \"<their answer>\"`"), out
+    return 0, "", dict(out, click=True, until=live["until"], reason=live.get("reason", ""))
