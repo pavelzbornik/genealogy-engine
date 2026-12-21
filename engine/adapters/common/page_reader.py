@@ -626,7 +626,7 @@ def _next(rungs: list) -> Dict[str, Any]:
             pick["how"] = how
         return pick
     for r in rungs:
-        if r["applies"] and not r["dead"] and not r["stopped"]:
+        if _usable(r) and not r["dead"]:
             return _pick(r)
     return {"layer": None, "ask": False}
 

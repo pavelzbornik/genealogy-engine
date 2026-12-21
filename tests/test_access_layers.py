@@ -684,3 +684,11 @@ def test_cli_page_layers_takes_how_and_source(ws):
     assert run(SITE, "--allow", "browser", "--source", "chat", "--reason", "can you try?").returncode == 0
     out = json.loads(run(SITE).stdout)
     assert out["next"]["layer"] == "browser" and out["next"]["how"] == "nav"
+
+
+def test_without_layer_consent_next_skips_the_agent_browser_for_the_user(ws):
+    _settings(ws)                                       # no layer_consent
+    _read(ws, dict(PAGE, status=403))
+    _layers(ws, note="browser", result="worked", how="nav", why="search box")   # shared from another workspace
+    nxt = _layers(ws)[2]["next"]
+    assert nxt["layer"] == "user" and not nxt["ask"]
