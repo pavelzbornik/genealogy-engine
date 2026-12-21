@@ -493,3 +493,62 @@ def test_stale_lists_open_items_with_newer_doc_events(workspace, same_second):
     assert [e["event_id"] for e in found["D"]["doc_events"]] == ["ev_draft"]
     # The check only reports: no item gains a closing event.
     assert research.status(workspace.root)["items"]["A"]["status"] != "uzavreno"
+
+
+@pytest.mark.parametrize("text, kinds", [
+    ("Décès de Jean Moulin à Valbois", {"death", "burial"}),
+    ("Úmrtí a pohřeb Josefa", {"death", "burial"}),
+    ("Matrimonio di Rosa Verdi", {"banns", "marriage"}),
+    ("Mariage et baptême à Pinsart", {"banns", "marriage", "birth", "baptism"}),
+    ("Narození Anny", {"birth", "baptism"}),
+    ("Ruoli matricolari di Valbosco", {"military"}),
+    ("Where did Rose Moulin live in 1850", set()),
+    ("Marie Moulin, origines", set()),
+])
+def test_item_kinds_come_from_title_and_id(text, kinds):
+    assert research.item_kinds({"id": "x", "title": text}) == kinds
+    assert research.item_kinds({"id": text.lower().replace(" ", "-"), "title": "?"}) == kinds
+
+
+def _kind_event(eid, kind, person, role="principal", record="rec_new"):
+    return dict(_event(eid, person, record=record), kind=kind, participants=[{"person_id": person, "role": role}])
+
+
+def test_stale_counts_only_events_the_item_asks_about(workspace):
+    _git(workspace, "init", "-q")
+    write_json_atomic(os.path.join(workspace.research_dir(), "items.json"), {
+        "deces-jean": {"id": "deces-jean", "title": "Décès de Jean Moulin", "person_ids": ["p_jean", "p_rose"]},
+        "M": {"id": "M", "title": "Mariage de Rose Moulin", "person_ids": ["p_rose"]},
+        "G": {"id": "G", "title": "Origines des Moulin", "person_ids": ["p_jean"]},
+        "N": {"id": "N", "title": "Naissance de Jean Moulin", "person_ids": ["p_jean"]},
+    })
+    _records(workspace, "old", "rec_old")
+    _git(workspace, "add", "-A")
+    _git(workspace, "commit", "-qm", "items", when="2026-01-01T10:00:00+00:00")
+    write_json_atomic(os.path.join(workspace.data_dir, "events", "unlinked", "a.json"), {
+        "ev_res": _kind_event("ev_res", "residence", "p_jean", record="rec_census"),
+        "ev_wit": _kind_event("ev_wit", "death", "p_jean", role="witness", record="rec_neighbour"),
+        "ev_death": _kind_event("ev_death", "death", "p_jean", record="rec_death"),
+        "ev_marr": _kind_event("ev_marr", "marriage", "p_rose", role="bride", record="rec_old"),
+    })
+    _records(workspace, "new", "rec_census", "rec_neighbour", "rec_death")
+    _git(workspace, "add", "-A")
+    _git(workspace, "commit", "-qm", "acts", when="2026-01-03T10:00:00+00:00")
+
+    result = run(workspace, "stale")
+    # The item that asks about a death ranks first; one only rebuilt from an old act follows; no-kind items last.
+    assert [item["id"] for item in result["items"]] == ["deces-jean", "M", "G"]
+    found = {item["id"]: item for item in result["items"]}
+    assert found["deces-jean"]["match"] == "kind" and found["deces-jean"]["asks"] == ["burial", "death"]
+    assert [(e["event_id"], e["role"], e["record_new"]) for e in found["deces-jean"]["doc_events"]] == [
+        ("ev_death", "principal", True)]
+    assert "death of p_jean (principal), record rec_death" in found["deces-jean"]["doc_events"][0]["why"]
+    assert found["deces-jean"]["strength"] == "strong"
+    assert found["M"]["strength"] == "event"
+    assert [e["event_id"] for e in found["M"]["doc_events"]] == ["ev_marr"]
+    assert found["G"]["match"] == "broad"
+    assert [e["event_id"] for e in found["G"]["doc_events"]] == ["ev_death", "ev_res"]
+
+    broad = {item["id"]: item for item in run(workspace, "stale", "--all")["items"]}
+    assert sorted(broad) == ["G", "M", "N", "deces-jean"]
+    assert [e["event_id"] for e in broad["deces-jean"]["doc_events"]] == ["ev_death", "ev_marr", "ev_res", "ev_wit"]

@@ -495,13 +495,45 @@ def _first_commits(root, pathspecs):
     return seen
 
 
-def stale_items(root):
+# What an item asks about, read from its id and title. Stems match at a word start in accent-folded text,
+# in the languages workspaces write items in (fr, cs, it, en).
+_ASKS = (
+    (("death", "burial"), r"deces|decede|deced|death|died|umrti|zemrel|decesso|mort[eaos]?\b|morto|"
+                          r"inhum|sepult|burial|buried|pohreb|seppel"),
+    (("banns", "marriage"), r"mariage|marriage|married|snatek|oddav|matrimon|nozze|sposal|bans\b|banns\b"),
+    (("birth", "baptism"), r"naissance|birth|born\b|bapt|narozen|krest|nascit|battes|nato\b|nata\b"),
+    (("census", "residence"), r"recensement|denombrement|census|scitani|censiment"),
+    (("military",), r"militaire|military|matric[uo]l|leva\b|soldat|conscri|recrut|vojen"),
+    (("property", "succession"), r"succession|testament|inheritance|dedictv|pozustal|eredit|cadast|katastr"),
+    (("legitimation",), r"legitim"),
+)
+# Roles in which a person is the subject of an event rather than a witness, officiant or relative named in it.
+_OWN_ROLES = {"principal", "groom", "bride", "resident", "household_head"}
+_OWN_ROLES_BY_KIND = {"marriage": {"spouse"}, "banns": {"spouse"}, "census": {"spouse"}, "residence": {"spouse"}}
+
+
+def item_kinds(item):
+    """The event kinds an item asks about, from its id, title and public title; empty when none can be told."""
+    import unicodedata
+    text = " ".join(str(item.get(key) or "") for key in ("id", "title", "public_title"))
+    text = unicodedata.normalize("NFKD", text.replace("-", " ").replace("_", " ")).lower()
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    return {kind for kinds, stems in _ASKS if re.search(r"\b(?:%s)" % stems, text) for kind in kinds}
+
+
+def stale_items(root, broad=False):
     """Open items whose people gained accepted `doc` events after the item last changed. Reports only.
 
     "After" compares the commits that first added each id. A doc event counts from the newest of its own id
     and its doc record ids, so an older event that a newly read act documents is listed too. An id not yet
     committed counts as now, and things added in the same commit count as already seen. Without git every
-    doc event is listed."""
+    doc event is listed.
+
+    By default only events the item asks about count: their kind must be one `item_kinds` reads from the
+    item, and the item's person must be the event's subject (not a witness, officiant or relative named in
+    it). Items whose kinds cannot be told match any kind, are marked `"match": "broad"` and rank last. An
+    item is `strong` when one of its events comes from a doc record read after the item last changed, and
+    `event` when only the event id is new. `broad=True` lists every newer doc event of every linked person."""
     store = CanonicalStore(root)
     items_path, events_path, _, _ = _paths(root)
     view = status(root)["items"]
@@ -533,28 +565,47 @@ def stale_items(root):
                 continue
             for part in event.get("participants") or []:
                 if isinstance(part, dict) and part.get("person_id"):
-                    by_person.setdefault(part["person_id"], {})[eid] = (event, records)
+                    roles = by_person.setdefault(part["person_id"], {}).setdefault(eid, (event, records, []))[2]
+                    roles.append(part.get("role") or "")
     found = []
     for key, item in sorted(view.items()):
         if item.get("status") == "uzavreno":
             continue
         since = item_times[key]
+        asks = set() if broad else item_kinds(item)
         hits = {}
         for pid in item.get("person_ids") or []:
-            for eid, (event, records) in by_person.get(pid, {}).items():
+            for eid, (event, records, roles) in by_person.get(pid, {}).items():
+                kind = event.get("kind")
+                own = sorted(r for r in roles if r in _OWN_ROLES | _OWN_ROLES_BY_KIND.get(kind, set()))
+                if not broad and (not own or (asks and kind not in asks)):
+                    continue
                 when = None if history is None else max([added("events", eid)] +
                                                         [added("records", rid) for rid in records])
                 if since is None or when is None or when > since:
-                    hit = hits.setdefault(eid, {"event_id": eid, "kind": event.get("kind"),
+                    fresh = since is None or any(added("records", rid) > since for rid in records)
+                    role = (own or sorted(roles))[0]
+                    hit = hits.setdefault(eid, {"event_id": eid, "kind": kind,
                                                 "date": (event.get("date") or {}).get("iso"),
                                                 "person_ids": [], "record_ids": records,
-                                                "added": when[1].isoformat() if when else None})
+                                                "added": when[1].isoformat() if when else None,
+                                                "role": role, "record_new": fresh, "why": []})
                     hit["person_ids"].append(pid)
+                    hit["why"].append("%s of %s (%s), record %s%s" % (
+                        kind, pid, role, ", ".join(records), " read since the item changed" if fresh
+                        else "; only the event is new"))
         if hits:
+            for hit in hits.values():
+                hit["why"] = "; ".join(hit["why"])
             dates = [e.get("date") for e in item["events"] if e.get("date")]
             found.append({"id": key, "title": item.get("title"), "status": item.get("status"),
                           "last_event_date": max(dates) if dates else None,
+                          "match": "all" if broad else "kind" if asks else "broad", "asks": sorted(asks),
+                          "strength": "strong" if any(h["record_new"] for h in hits.values()) else "event",
                           "doc_events": [hits[k] for k in sorted(hits)]})
+    if not broad:
+        found.sort(key=lambda row: (row["match"] != "kind", row["strength"] != "strong", -len(row["doc_events"]),
+                                    row["id"]))
     return {"git": history is not None, "items": found}
 
 
