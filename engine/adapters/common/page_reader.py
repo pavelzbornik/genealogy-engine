@@ -17,6 +17,8 @@ on the same route. Brake records stay keyed by site; with `"page_proxy_brake": "
 in project.json the proxy route keeps its own records under <site>@proxy. The engine never picks or switches a proxy.
 With "robots_override": "ask" in project.json, a user-confirmed override (`engine page robots`) lets reads of one site
 skip its robots.txt for a while, from that workspace only; the brake and refusal stops still apply.
+Each read records its access layer's result (reader, or robots under an override) in the site's brake record, and
+`engine page layers` shows the site's layers, checks one, records the user's yes for one, or notes a trawl result.
 """
 from __future__ import annotations
 
