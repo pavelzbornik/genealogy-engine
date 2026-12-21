@@ -587,7 +587,7 @@ export const fr: Dictionary = {
     generalFamily: 'Un récit pour toute la famille, sans adresse personnelle.',
     generalLineage: 'Aucune branche n’est mise en avant.',
     personalFamily: 'Le récit suit la famille à partir d’une personne de référence.',
-    direct: 'La lignée directe est présentée à part dans le registre.',
+    direct: 'La lignée directe est surlignée dans le registre.',
     private: 'Pour un usage familial. Vérifiez les données personnelles avant de partager ce livre.',
     share: 'Les tableaux omettent les données personnelles des personnes en vie.',
     download: 'Télécharger le PDF',

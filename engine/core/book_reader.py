@@ -86,8 +86,8 @@ def reader_pages(model, mobile):
     catalog = json.loads((Path(__file__).parents[1] / "ontology/glossary.json").read_text(encoding="utf-8"))
     terms = {}
     groups = model.register_groups
-    ancestor = next((g for g in groups if g.kind == "vyvod"), None)
-    descendants = next((g for g in groups if g.group_id != "reg-direct" and g.kind != "vyvod"), None)
+    ancestor = next((g for g in groups if g.kind in ("vyvod", "lineage")), None)
+    descendants = next((g for g in groups if g.kind in ("rozrod", "unlinked")), None)
     register = ancestor or descendants
     entries = [e for g in groups for e in g.entries]
 
@@ -104,8 +104,10 @@ def reader_pages(model, mobile):
         include(descendants.group_id, "desc", "aboville", "descendants")
     if register:
         include(register.group_id, "generation")
-    if any(g.group_id == "reg-direct" for g in groups):
-        include("reg-direct", "direct")
+    for group in groups:
+        if group.kind != "vyvod" and any(e.is_direct for e in group.entries):
+            include(group.group_id, "direct")
+            break
     if model.fan_wedges:
         include("sec-fan", "fan")
     if model.chapters:
@@ -151,6 +153,8 @@ def reader_pages(model, mobile):
         return f'<a class="read-link" href="#{escape(anchor)}">{escape(text)} {copy["page"]} </a>'
 
     tree = _tree(copy, bool(ancestor), t["ancestor_prefix"]) if register else ""
+    if ancestor and ancestor.kind == "lineage" and any(not e.kekule for e in ancestor.entries):
+        tree += f'<p class="read-note">{t["relatives"]}</p>'
     marks = []
     for key, label in zip(("born", "died", "married"), copy["marks"]):
         if any(t[key] + " " in (e.details if key == "married" else e.vital_line) for e in entries):

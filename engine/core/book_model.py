@@ -78,6 +78,9 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "paternal_side": "Otcova strana",
         "maternal_side": "Matčina strana",
         "register_vyvod": "Vývod z předků (Kekulé)",
+        "lineage_register": "Předci a jejich nejbližší",
+        "relatives": "P označuje další manžele, manželky a děti předků.",
+        "parents": "Rodiče",
         "register_rozrod": "Rozrod (d’Aboville)",
         "unlinked_heading": "Další zmapované rodiny a zmínky téhož příjmení",
         "questions_heading": "Otevřené badatelské otázky",
@@ -148,6 +151,9 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "paternal_side": "Côté paternel",
         "maternal_side": "Côté maternel",
         "register_vyvod": "Table d'ascendance (Sosa-Stradonitz)",
+        "lineage_register": "Ascendance et proches",
+        "relatives": "P désigne les proches sans numéro Sosa (conjoints et enfants).",
+        "parents": "Parents",
         "register_rozrod": "Descendance (d'Aboville)",
         "unlinked_heading": "Autres familles et mentions du même patronyme",
         "questions_heading": "Pistes et questions ouvertes",
@@ -218,6 +224,9 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "paternal_side": "Paternal side",
         "maternal_side": "Maternal side",
         "register_vyvod": "Ancestor register (Ahnentafel)",
+        "lineage_register": "Ancestors and close relatives",
+        "relatives": "P marks partners and children without an ancestor number.",
+        "parents": "Parents",
         "register_rozrod": "Descendant Register (d'Aboville)",
         "unlinked_heading": "Additional Families & Unlinked Mentions",
         "questions_heading": "Open Research Questions",
@@ -519,6 +528,7 @@ class BioEntry:
     restricted_children_count: int = 0
     implex_note: str = ""
     kekule: int = 0
+    parent_links: List[Tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -526,7 +536,7 @@ class RegisterGroup:
     group_id: str
     title: str
     subtitle: str
-    kind: str  # 'vyvod' | 'rozrod' | 'unlinked'
+    kind: str  # 'vyvod' | 'lineage' | 'rozrod' | 'unlinked'
     entries: List[BioEntry]
     families: Dict[int, Tuple[str, str]] = field(default_factory=dict)
     side_names: Dict[int, str] = field(default_factory=dict)
@@ -871,6 +881,33 @@ def coverage_cohort(people: Iterable[Dict[str, Any]], shared: bool) -> List[Dict
     return [p for p in people if not (shared and p.get("withheld"))]
 
 
+def order_lineage(entries, numbers, parents, spouses, person_sort_key, prefix):
+    """Keep ancestors at their local pedigree numbers, close relatives beside their family."""
+    anchors = {pid: slots[0] for pid, slots in numbers.items()}
+    keys = {}
+    for entry in entries:
+        pid = entry.anchor_id[2:]
+        if pid in numbers:
+            entry.kekule = anchors[pid]
+            entry.number = f"{prefix} {entry.kekule}"
+            aliases = ", ".join(f"{prefix} {n}" for n in numbers[pid][1:])
+            if aliases:
+                entry.implex_note = f"(= {aliases})"
+            family = entry.kekule
+        else:
+            # Siblings share the slot immediately below their parents.
+            families = [anchors[p] // 2 for p in parents[pid] if p in anchors]
+            partners = [anchors[p] for p in spouses[pid] if p in anchors]
+            family = min(families or partners)
+        entry.gen = family.bit_length()
+        # Show the anchor first, then any published children, then the parents.
+        keys[pid] = (max(1, family), not family, not entry.kekule, person_sort_key(pid), pid)
+    entries.sort(key=lambda e: keys[e.anchor_id[2:]])
+    relatives = (entry for entry in entries if not entry.kekule)
+    for i, entry in enumerate(relatives, 1):
+        entry.number = f"P{i}"
+
+
 def build_book_model(
     con: sqlite3.Connection,
     workspace_root: Any,
@@ -1180,10 +1217,13 @@ def build_book_model(
         }
 
     # Helpers for Kekule & colors
-    def anchor_number(line):
+    def configured_anchor(line):
         person = persons.get(line.get("anchor_person_id"))
         return int((person and person["primary_kekule"]) or line.get("legacy_k")
-                   or line.get("root_kekule") or (8 + lineages.index(line)))
+                   or line.get("root_kekule") or 0)
+
+    def anchor_number(line):
+        return configured_anchor(line) or (8 + lineages.index(line))
 
     def lineage_for_k(k: int) -> Optional[Dict[str, Any]]:
         if k < 1 or not lineages:
@@ -1331,6 +1371,7 @@ def build_book_model(
         raise ValueError(f"Unsupported book scope: {scope!r}")
 
     scoped_person_ids: Set[str] = set()
+    lineage_numbers = defaultdict(list)
     active_lineage: Optional[Dict[str, Any]] = None
     active_branch: Optional[Dict[str, Any]] = None
 
@@ -1348,10 +1389,26 @@ def build_book_model(
         if not active_lineage:
             raise ValueError(f"Lineage not found: {target!r}")
         slug = active_lineage["slug"]
-        forms = surname_forms(active_lineage)
-        if not forms:
-            raise ValueError("No surname spellings or surname line for this lineage")
-        scoped_person_ids.update(pid for pid, p in persons.items() if bearer(p, forms))
+        # Rebase the website's pedigree at this line's anchor. Each slot still
+        # matters when one person occurs in two branches of the pedigree.
+        anchor_k = configured_anchor(active_lineage)
+        if anchor_k in slots_before:
+            for k, person in sorted(by_k.items()):
+                distance = k.bit_length() - anchor_k.bit_length()
+                if distance >= 0 and k >> distance == anchor_k:
+                    local = (1 << distance) + k - (anchor_k << distance)
+                    lineage_numbers[person["id"]].append(local)
+            for pid in lineage_numbers:
+                scoped_person_ids.add(pid)
+                if not persons[pid]["withheld"]:
+                    scoped_person_ids.update(children_of[pid])
+                    scoped_person_ids.update(spouses_of[pid])
+        else:
+            # Some imported catalogues only name a surname and have no pedigree.
+            forms = surname_forms(active_lineage)
+            if not forms:
+                raise ValueError("No surname spellings or surname line for this lineage")
+            scoped_person_ids.update(pid for pid, p in persons.items() if bearer(p, forms))
         book_title = str(active_lineage["name"])
         book_subtitle = f"{cfg.get('name', '')} · {t['book_kicker']}".strip(" ·")
     elif scope_norm == "surname":
@@ -1390,47 +1447,6 @@ def build_book_model(
 
     # Non-living persons in scope
     non_living_in_scope = sorted(pid for pid in scoped_person_ids if pid in persons and not persons[pid]["withheld"])
-
-    # Chronological public source register for scoped persons
-    scoped_rec_ids: Set[str] = set()
-    for pid in non_living_in_scope:
-        for rid, _role in records_by_person.get(pid, []):
-            scoped_rec_ids.add(rid)
-    sorted_recs = sorted(
-        (records_by_id[rid] for rid in scoped_rec_ids if rid in records_by_id),
-        key=lambda r: (r["year"] or 9999, r["date_iso"] or "", r["title"], r["id"]),
-    )
-    sources: List[SourceEntry] = []
-    source_no_by_record: Dict[str, int] = {}
-    for idx, r in enumerate(sorted_recs, 1):
-        source_no_by_record[r["id"]] = idx
-        sources.append(
-            SourceEntry(
-                source_no=idx,
-                record_id=r["id"],
-                date_str=_fmt_date(r["date_iso"], r["year"], locale) or "—",
-                year=r["year"],
-                title=r["title"],
-                volume=r["vol_title"],
-                archive=r["vol_archive"],
-                url=r["url"],
-                portal=_portal_label(r["url"], locale),
-            )
-        )
-
-    # Years span (prefer documented years over rough estimates)
-    doc_years_all = [
-        int(persons[pid]["birth_year"] or persons[pid]["death_year"])
-        for pid in non_living_in_scope
-        if persons[pid]["birth_year"] or persons[pid]["death_year"]
-    ]
-    rec_years_all = [int(r["year"]) for r in sorted_recs if r.get("year")]
-    years_pool = doc_years_all + rec_years_all
-    if not years_pool:
-        years_pool = [int(persons[pid]["est_birth_min"]) for pid in non_living_in_scope if persons[pid]["est_birth_min"]]
-    min_yr = min(years_pool) if years_pool else 0
-    max_yr = max(years_pool) if years_pool else 0
-    years_span = f"{min_yr}–{max_yr}" if (min_yr and max_yr) else ""
 
     # Helper to curate archival plates for a set of person IDs
     plate_counter = [0]
@@ -1471,7 +1487,7 @@ def build_book_model(
                 ArchivalPlate(
                     plate_no=plate_counter[0],
                     record_id=rid,
-                    source_no=source_no_by_record.get(rid, 0),
+                    source_no=0,  # Assigned once all included stories are known.
                     title=r["title"],
                     date_str=_fmt_date(r["date_iso"], r["year"], locale),
                     volume=r["vol_title"] or r["vol_archive"],
@@ -1667,7 +1683,6 @@ def build_book_model(
     horizon_rows: List[HorizonRow] = []
     lineages_legend: List[Tuple[str, str, int, str, str]] = []
     river_branches: List[RiverBranch] = []
-    river_min_year, river_max_year = min_yr or 1650, max_yr or 1980
     master_plate: Optional[PedigreePlate] = None
     opening_surname: Optional[SurnameProfile] = None
     chapters: List[BookChapter] = []
@@ -1688,62 +1703,58 @@ def build_book_model(
 
     descendant_parents = {}
 
+    def biography(pid: str, depth: int) -> BioEntry:
+        p = persons[pid]
+        anchor = f"p-{pid}"
+        person_anchor_by_slug[p["slug"] or pid] = anchor
+        b_str = f"{t['born']}\u00a0{_fmt_date(p['birth_date'], p['birth_year'], locale)} {p['birth_place'] or ''}".strip()
+        d_str = f"{t['died']}\u00a0{_fmt_date(p['death_date'], p['death_year'], locale)} {p['death_place'] or ''}".strip()
+        vital_parts = []
+        if p["birth_date"] or p["birth_year"] or p["birth_place"]:
+            vital_parts.append(b_str)
+        if p["death_date"] or p["death_year"] or p["death_place"]:
+            vital_parts.append(d_str)
+        sps = [persons[s]["full_name"] for s in spouses_of.get(pid, []) if s in persons and not persons[s]["withheld"] and (scope_norm not in ("lineage", "surname") or s in scoped_person_ids)]
+        det_parts = []
+        if sps:
+            det_parts.append(f"{t['married']}\u00a0" + ", ".join(sps))
+        if occ_by_p.get(pid):
+            det_parts.append(", ".join(occ_by_p[pid][:2]))
+        if addr_by_p.get(pid):
+            det_parts.append(", ".join(addr_by_p[pid][:2]))
+
+        kids = [c for c in children_of[pid] if c in scoped_person_ids]
+        living_kids = sum(1 for c in kids if persons[c]["is_living"])
+        restricted_kids = sum(1 for c in kids if persons[c]["withheld"] and not persons[c]["is_living"])
+
+        return BioEntry(
+            anchor_id=anchor,
+            number="",
+            gen=depth + 1,
+            name=str(p["full_name"] or ""),
+            vital_line=" · ".join(vital_parts),
+            details=" · ".join(det_parts),
+            status=str(p["derived_status"] or "unk"),
+            is_direct=not neutral_branches and bool(p["is_direct_ancestor"]),
+            source_refs=[],
+            living_children_count=0 if shared else living_kids,
+            restricted_children_count=0 if shared else restricted_kids,
+        )
+
     def build_rozrod_entries(root_pid: str, visited: Set[str]) -> List[BioEntry]:
         entries: List[BioEntry] = []
-
-        def rec(pid: str, parent: str, depth: int) -> None:
-            if pid in visited or depth > 12 or pid not in scoped_person_ids:
-                return
-            p = persons[pid]
-            if p["withheld"]:
-                return
+        stack = [(root_pid, "", 0)]
+        while stack:
+            pid, parent, depth = stack.pop()
+            if pid in visited or pid not in scoped_person_ids or persons[pid]["withheld"]:
+                continue
             visited.add(pid)
-            anchor = f"p-{pid}"
-            descendant_parents[anchor] = parent
-            person_anchor_by_slug[p["slug"] or pid] = anchor
-            b_str = f"{t['born']}\u00a0{_fmt_date(p['birth_date'], p['birth_year'], locale)} {p['birth_place'] or ''}".strip()
-            d_str = f"{t['died']}\u00a0{_fmt_date(p['death_date'], p['death_year'], locale)} {p['death_place'] or ''}".strip()
-            vital_parts = []
-            if p["birth_date"] or p["birth_year"] or p["birth_place"]:
-                vital_parts.append(b_str)
-            if p["death_date"] or p["death_year"] or p["death_place"]:
-                vital_parts.append(d_str)
-            sps = [persons[s]["full_name"] for s in spouses_of.get(pid, []) if s in persons and not persons[s]["withheld"] and (scope_norm not in ("lineage", "surname") or s in scoped_person_ids)]
-            det_parts = []
-            if sps:
-                det_parts.append(f"{t['married']}\u00a0" + ", ".join(sps))
-            if occ_by_p.get(pid):
-                det_parts.append(", ".join(occ_by_p[pid][:2]))
-            if addr_by_p.get(pid):
-                det_parts.append(", ".join(addr_by_p[pid][:2]))
-
-            kids = sorted(
-                [c for c in children_of.get(pid, []) if c in scoped_person_ids],
-                key=person_sort_key,
-            )
-            living_kids = sum(1 for c in kids if persons[c]["is_living"])
-            restricted_kids = sum(1 for c in kids if persons[c]["withheld"] and not persons[c]["is_living"])
-            non_living_kids = [c for c in kids if not persons[c]["withheld"]]
-
-            entries.append(
-                BioEntry(
-                    anchor_id=anchor,
-                    number="",
-                    gen=depth + 1,
-                    name=str(p["full_name"] or ""),
-                    vital_line=" · ".join(vital_parts),
-                    details=" · ".join(det_parts),
-                    status=str(p["derived_status"] or "unk"),
-                    is_direct=not neutral_branches and bool(p["is_direct_ancestor"]),
-                    source_refs=person_source_refs(pid),
-                    living_children_count=0 if shared else living_kids,
-                    restricted_children_count=0 if shared else restricted_kids,
-                )
-            )
-            for cid in non_living_kids:
-                rec(cid, anchor, depth + 1)
-
-        rec(root_pid, "", 0)
+            entry = biography(pid, depth)
+            descendant_parents[entry.anchor_id] = parent
+            entries.append(entry)
+            kids = [c for c in children_of[pid] if c in scoped_person_ids]
+            for cid in sorted(kids, key=person_sort_key, reverse=True):
+                stack.append((cid, entry.anchor_id, depth + 1))
         return entries
 
     max_generation = max(by_gen.keys()) if by_gen else 1
@@ -1966,7 +1977,7 @@ def build_book_model(
                         details=det,
                         status=str(p["derived_status"] or "unk"),
                         is_direct=True,
-                        source_refs=person_source_refs(pid),
+                        source_refs=[],
                         implex_note=implex,
                     )
                 )
@@ -2069,7 +2080,7 @@ def build_book_model(
                         ordinal=ch_ord,
                         title=direct_title,
                         subtitle=", ".join(pl for pl, _ in mig_d[:3]),
-                        years_span=f"{min(dys)}–{max(dys)}" if dys else years_span,
+                        years_span=f"{min(dys)}–{max(dys)}" if dys else "",
                         places_summary=", ".join(pl for pl, _ in mig_d[:3]),
                         color=_darken_hex(active_lineage.get("color", "#9E3B2B"), 0.8),
                         opener_crop=ch_plates[0].crop_path if ch_plates else None,
@@ -2156,6 +2167,8 @@ def build_book_model(
                         is_direct=not neutral_branches and b.get("relation_type") == "direct",
                     )
                 )
+            if lineage_numbers:
+                continue  # The single generation register includes branch members.
             b_entries: List[BioEntry] = []
             for fid in fids:
                 b_entries.extend(build_rozrod_entries(fid, visited_rozrod))
@@ -2170,65 +2183,74 @@ def build_book_model(
                     )
                 )
 
-        # Remaining unlinked persons in scope (roots first, then singletons)
-        rem_pids = [pid for pid in non_living_in_scope if pid not in visited_rozrod]
-        rem_set = set(rem_pids)
-        rem_roots = sorted(
-            [pid for pid in rem_pids if not any(par in rem_set for par in parents_of.get(pid, []))],
-            key=person_sort_key,
-        )
-        unlinked_entries: List[BioEntry] = []
-        for rpid in rem_roots:
-            if rpid in visited_rozrod:
-                continue
-            unlinked_entries.extend(build_rozrod_entries(rpid, visited_rozrod))
-        if unlinked_entries:
-            register_groups.append(
-                RegisterGroup(
-                    group_id="reg-unlinked",
-                    title=t["unlinked_heading"] if target_branches else t["register_rozrod"],
-                    subtitle=f"{len(unlinked_entries)} {t['people_unit']}",
-                    kind="unlinked" if target_branches else "rozrod",
-                    entries=unlinked_entries,
-                )
-            )
-
-        # Keep the site's spine in reading order, even when a branch shares a founder.
-        if direct_pids and not neutral_branches:
-            direct = {f"p-{pid}": None for pid in direct_pids}
-            for group in register_groups:
-                for entry in group.entries:
-                    if entry.anchor_id in direct:
-                        direct[entry.anchor_id] = entry
-                group.entries = [e for e in group.entries if e.anchor_id not in direct]
-                group.subtitle = f"{len(group.entries)} {t['people_unit']}"
-            register_groups = [g for g in register_groups if g.entries]
-            entries = [e for e in direct.values() if e is not None]
-            for i, entry in enumerate(entries, 1):
-                entry.number, entry.gen, entry.is_direct = str(i), 1, True
+        if lineage_numbers:
+            entries = []
+            for pid in non_living_in_scope:
+                entry = biography(pid, 0)
+                entries.append(entry)
+                entry.is_direct = not neutral_branches and pid in direct_pids
+            order_lineage(entries, lineage_numbers, parents_of, spouses_of, person_sort_key, prefix)
             if entries:
-                register_groups.insert(0, RegisterGroup(
-                    group_id="reg-direct", title=direct_title, subtitle=f"{len(entries)} {t['people_unit']}",
-                    kind="rozrod", entries=entries,
+                register_groups.append(RegisterGroup(
+                    group_id="reg-lineage", title=t["lineage_register"],
+                    subtitle=f"{len(entries)} {t['people_unit']}", kind="lineage", entries=entries,
                 ))
+        else:
+            remaining = set(non_living_in_scope) - visited_rozrod
+            # A matching surname alone does not establish a connection. Trace
+            # only visible parent-child links, never through withheld relatives.
+            connected = set()
+            pending = list(direct_pids)
+            visible = set(non_living_in_scope)
+            while pending:
+                pid = pending.pop()
+                if pid not in visible or pid in connected:
+                    continue
+                connected.add(pid)
+                pending.extend(parents_of[pid])
+                pending.extend(children_of[pid])
 
-        # Number only printed rows, after the personal edition separates its direct line.
-        descendants = (g for g in register_groups if g.group_id != "reg-direct")
-        for index, group in enumerate(descendants, 1):
-            letters = ""
-            while index:
-                index, digit = divmod(index - 1, 26)
-                letters = chr(65 + digit) + letters
-            group.title = f"{letters} · {group.title}"
-            printed = {}
-            counts = defaultdict(int)
-            for entry in group.entries:
-                parent = printed.get(descendant_parents[entry.anchor_id])
-                stem = parent.number + "." if parent else letters
-                counts[stem] += 1
-                entry.number = f"{stem}{counts[stem]}"
-                entry.gen = parent.gen + 1 if parent else 1
-                printed[entry.anchor_id] = entry
+            def add_trees(members, unlinked):
+                roots = [pid for pid in members if members.isdisjoint(parents_of[pid])]
+                entries = []
+                for pid in sorted(roots, key=person_sort_key):
+                    entries.extend(build_rozrod_entries(pid, visited_rozrod))
+                if entries:
+                    register_groups.append(RegisterGroup(
+                        group_id="reg-unlinked" if unlinked else "reg-descendants",
+                        title=t["unlinked_heading"] if unlinked else t["register_rozrod"],
+                        subtitle=f"{len(entries)} {t['people_unit']}",
+                        kind="unlinked" if unlinked else "rozrod", entries=entries,
+                    ))
+
+            add_trees(remaining & connected, False)
+            add_trees(remaining - connected, bool(connected or target_branches))
+            # Highlight the direct line in place. Removing parents before this
+            # pass would renumber their children as independent founders.
+            for index, group in enumerate(register_groups, 1):
+                letters = ""
+                while index:
+                    index, digit = divmod(index - 1, 26)
+                    letters = chr(65 + digit) + letters
+                group.title = f"{letters} · {group.title}"
+                printed = {}
+                counts = defaultdict(int)
+                for entry in group.entries:
+                    parent = printed.get(descendant_parents[entry.anchor_id])
+                    stem = parent.number + "." if parent else letters
+                    counts[stem] += 1
+                    entry.number = f"{stem}{counts[stem]}"
+                    entry.gen = parent.gen + 1 if parent else 1
+                    printed[entry.anchor_id] = entry
+
+        printed = {e.anchor_id[2:]: e for g in register_groups for e in g.entries}
+        for pid, entry in printed.items():
+            parents = (p for p in parents_of[pid] if p in printed)
+            for parent in sorted(parents, key=lambda p: (printed[p].kekule, printed[p].number)):
+                other = printed[parent]
+                if not lineage_numbers and entry.number.rpartition(".")[0] == other.number:
+                    continue
+                entry.parent_links.append((other.anchor_id, f"{other.name} ({other.number})"))
 
         # Move the documented origin branch without changing register numbering.
         first_branch = origin.get("branch")
@@ -2242,9 +2264,6 @@ def build_book_model(
                 chapter.ordinal = number
             order = {"#" + chapter.chapter_id: chapter.ordinal for chapter in chapters}
             river_branches.sort(key=lambda branch: order[branch.href])
-        if river_branches:
-            river_min_year = min(rb.start_year for rb in river_branches)
-            river_max_year = max(rb.end_year for rb in river_branches)
 
     for chapter in chapters:
         for story in chapter.stories:
@@ -2252,6 +2271,60 @@ def build_book_model(
                 selected = story_maps[story.path]
                 story.map_headings = selected if isinstance(selected, dict) else {}
                 story.maps = geography(places, [], root_str, {"places": list(selected)}, seen_maps, safe_text)
+
+    # Chronological public source register for scoped persons
+    scoped_rec_ids: Set[str] = set()
+    for pid in non_living_in_scope:
+        for rid, _role in records_by_person.get(pid, []):
+            scoped_rec_ids.add(rid)
+    for chapter in chapters:
+        for story in chapter.stories:
+            for text in [story.lead, *(body for _, body in story.paragraphs)]:
+                scoped_rec_ids.update(cited_records(text))
+    sorted_recs = sorted(
+        (records_by_id[rid] for rid in scoped_rec_ids if rid in records_by_id),
+        key=lambda r: (r["year"] or 9999, r["date_iso"] or "", r["title"], r["id"]),
+    )
+    sources: List[SourceEntry] = []
+    source_no_by_record: Dict[str, int] = {}
+    for idx, r in enumerate(sorted_recs, 1):
+        source_no_by_record[r["id"]] = idx
+        sources.append(
+            SourceEntry(
+                source_no=idx,
+                record_id=r["id"],
+                date_str=_fmt_date(r["date_iso"], r["year"], locale) or "—",
+                year=r["year"],
+                title=r["title"],
+                volume=r["vol_title"],
+                archive=r["vol_archive"],
+                url=r["url"],
+                portal=_portal_label(r["url"], locale),
+            )
+        )
+
+    # Years span (prefer documented years over rough estimates)
+    doc_years_all = [
+        int(persons[pid]["birth_year"] or persons[pid]["death_year"])
+        for pid in non_living_in_scope
+        if persons[pid]["birth_year"] or persons[pid]["death_year"]
+    ]
+    rec_years_all = [int(r["year"]) for r in sorted_recs if r.get("year")]
+    years_pool = doc_years_all + rec_years_all
+    if not years_pool:
+        years_pool = [int(persons[pid]["est_birth_min"]) for pid in non_living_in_scope if persons[pid]["est_birth_min"]]
+    min_yr = min(years_pool) if years_pool else 0
+    max_yr = max(years_pool) if years_pool else 0
+    years_span = f"{min_yr}–{max_yr}" if (min_yr and max_yr) else ""
+    river_min_year = min((rb.start_year for rb in river_branches), default=min_yr or 1650)
+    river_max_year = max((rb.end_year for rb in river_branches), default=max_yr or 1980)
+
+    for chapter in chapters:
+        for plate in chapter.archival_plates:
+            plate.source_no = source_no_by_record.get(plate.record_id, 0)
+    for group in register_groups:
+        for entry in group.entries:
+            entry.source_refs = person_source_refs(entry.anchor_id[2:])
 
     # Open research questions linked to scoped persons (or all public items in family scope)
     linked_questions = {qid for pid in non_living_in_scope for qid in research_by_person.get(pid, [])}

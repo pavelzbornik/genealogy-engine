@@ -587,7 +587,7 @@ export const en: Dictionary = {
     generalFamily: 'Written for the whole family without addressing a particular reader.',
     generalLineage: 'All branches appear without direct-line highlighting.',
     personalFamily: 'The family history from the starting person’s perspective.',
-    direct: 'The direct line has a separate section in the register.',
+    direct: 'The direct line is highlighted in the register.',
     private: 'For family use. Check personal details before sharing.',
     share: 'The registers omit personal details of living people.',
     download: 'Download PDF',

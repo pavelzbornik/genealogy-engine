@@ -547,9 +547,12 @@ def _story_trees(
     return diagrams
 
 
-def _render_bio_entry(entry: BioEntry, t: Dict[str, str], is_vyvod: bool = False, compact: bool = False) -> str:
+def _render_bio_entry(entry: BioEntry, t: Dict[str, str], is_vyvod: bool = False, compact: bool = False,
+                      lineage: bool = False) -> str:
     st_cls = "st-doc" if entry.status == "doc" else ("st-prob" if entry.status == "prob" else "st-fam")
     indent = 0 if is_vyvod else min(entry.gen - 1, 6) * 10
+    if lineage:
+        indent = 0 if entry.kekule else 10
     highlight_direct = (entry.is_direct and not is_vyvod)
     refs = ""
     if entry.source_refs:
@@ -559,6 +562,11 @@ def _render_bio_entry(entry: BioEntry, t: Dict[str, str], is_vyvod: bool = False
             parts.append(f'<a class="sup-ref" href="{_esc(href)}"><sup>{sno}</sup></a>')
         refs = " " + ",".join(parts)
     implex = f' <span class="implex">{_esc(entry.implex_note)}</span>' if entry.implex_note else ""
+    parents = ""
+    if entry.parent_links:
+        links = ", ".join(f'<a href="#{_esc(anchor)}">{_esc(label)}</a>'
+                          for anchor, label in entry.parent_links)
+        parents = f'<div class="bio-det">{t["parents"]} · {links}</div>'
     liv_note = (
         f'<div class="living-omit">{_esc(t["living_descendants"].format(n=entry.living_children_count))}</div>'
         if entry.living_children_count > 0
@@ -575,7 +583,7 @@ def _render_bio_entry(entry: BioEntry, t: Dict[str, str], is_vyvod: bool = False
         f'<div class="bio-name"><span class="{st_cls}"></span><span class="sc">{_esc(entry.name)}</span>{implex}{refs}</div>'
         + (f'<div class="bio-vital">{_esc(entry.vital_line)}</div>' if entry.vital_line else "")
         + (f'<div class="bio-det">{_esc(entry.details)}</div>' if entry.details else "")
-        + liv_note
+        + parents + liv_note
         + "</div></div>"
     )
 
@@ -1346,6 +1354,10 @@ def build_book_html(
         row_parts: List[str] = []
         last_gen = -1
         for e in grp.entries:
+            if grp.kind == "lineage" and e.gen != last_gen:
+                heading = generation_label(e.gen, model.locale) if e.gen else t["story_children"]
+                row_parts.append(f'<div class="gen-band">{heading}</div>')
+                last_gen = e.gen
             if is_vyvod and e.gen != last_gen:
                 k_lo = 2 ** (e.gen - 1)
                 k_hi = (2 ** e.gen) - 1
@@ -1353,7 +1365,7 @@ def build_book_html(
                     f'<div class="gen-band">{generation_label(e.gen, model.locale)} · {prefix} {k_lo}–{k_hi}</div>'
                 )
                 last_gen = e.gen
-            row_parts.append(_render_bio_entry(e, t, is_vyvod=is_vyvod))
+            row_parts.append(_render_bio_entry(e, t, is_vyvod=is_vyvod, lineage=grp.kind == "lineage"))
         act3_parts.append(
             f'<section class="archive-sec" id="{_esc(grp.group_id)}">'
             f'<h2 class="sec-h2">{_esc(grp.title)}</h2>'
@@ -1558,7 +1570,7 @@ def export_book(
         "cover": cover,
         "persons": model.total_persons_in_scope,
         "years": model.years_span,
-        "direct": any(g.group_id == "reg-direct" for g in model.register_groups),
+        "direct": model.scope != "family" and any(e.is_direct for g in model.register_groups for e in g.entries),
         "chapters": len(model.chapters),
         "sources": len(model.sources),
         "html_path": html_abs,

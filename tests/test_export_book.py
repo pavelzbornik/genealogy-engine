@@ -271,6 +271,82 @@ def test_family_scope_book_model_and_privacy(tmp_path):
         con.close()
 
 
+def test_lineage_follows_both_parents_plus_one_step_and_keeps_each_person_once(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE persons SET surname='Old', full_name='Josef Old' WHERE id='I32'")
+        con.execute("UPDATE person_computed SET primary_kekule=17, all_kekules_json='[17,33]' "
+                    "WHERE person_id='I7'")
+        con.execute("INSERT INTO relationships VALUES ('R15','parent_child','I7','I8','mother',"
+                    "'accepted',NULL,'','test')")
+        for edition in ("general", "personal"):
+            model = build_book_model(con, root, scope="lineage", target="kovar", edition=edition)
+            rows = [e for group in model.register_groups for e in group.entries]
+            assert sorted(e.anchor_id for e in rows) == sorted(
+                f"p-I{i}" for i in [8, 16, 32, 7, 9, 4, 100])
+            by_id = {e.anchor_id: e for e in rows}
+            assert by_id["p-I8"].kekule == 1
+            assert by_id["p-I7"].kekule == 3 and "5" in by_id["p-I7"].implex_note
+            assert by_id["p-I8"].is_direct == (edition == "personal")
+            assert by_id["p-I100"].gen == by_id["p-I8"].gen
+            html = build_book_html(model)
+            sibling = html.split('id="p-I100"', 1)[1].split('class="bio-entry', 1)[0]
+            assert 'href="#p-I16"' in sibling and "Matěj" in sibling
+            assert 'href="#p-I7"' in html and "Josef Old" in html
+            assert "Jakub Kovář" not in html and "Eliška Kovářová" not in html
+
+
+def test_missing_anchor_never_selects_an_unrelated_pedigree_slot(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        con.execute("""UPDATE _meta SET value=json_set(json_remove(value, '$.lineages[0].root_kekule'),
+                       '$.lineages[0].anchor_person_id','missing') WHERE key='project_json'""")
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+        rows = {e.anchor_id for g in model.register_groups for e in g.entries}
+        assert "p-I200" in rows and "p-I9" not in rows
+
+
+def test_lineage_hides_withheld_partners_parents_and_children(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE persons SET privacy='restricted' WHERE id IN ('I9','I16')")
+        con.execute("UPDATE person_computed SET is_living=1 WHERE person_id='I4'")
+        model = build_book_model(con, root, scope="lineage", target="kovar", rendition="shared")
+        assert [e.anchor_id for g in model.register_groups for e in g.entries] == ["p-I8"]
+        html = build_book_html(model)
+        assert not any(f'p-I{i}"' in html for i in [9, 16, 32, 4, 100])
+        assert "Božena Horáková" not in html
+
+
+def test_personal_surname_keeps_sibling_under_printed_parent_and_separates_namesakes(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        con.execute("DELETE FROM branches")
+        con.execute("DELETE FROM stories WHERE path LIKE '%dolni-lhota%'")
+        def book(edition):
+            return build_book_model(con, root, scope="surname", target="kovar", edition=edition)
+        general, personal = book("general"), book("personal")
+    def numbers(model):
+        return {e.anchor_id: e.number for g in model.register_groups for e in g.entries}
+    assert numbers(general) == numbers(personal)
+    ids = numbers(personal)
+    assert ids["p-I100"].rsplit(".", 1)[0] == ids["p-I16"]
+    assert ids["p-I200"][0] != ids["p-I16"][0]
+    assert personal.register_groups[-1].kind == "unlinked"
+
+
+def test_lineage_keeps_public_story_citations_outside_register(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE person_records SET person_id='I200' WHERE person_id='I32'")
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+        assert model.source_no_by_record == {"rec_1750_bapt": 1, "rec_1780_marr": 2}
+        assert "p-I200" not in {e.anchor_id for g in model.register_groups for e in g.entries}
+        con.execute("UPDATE persons SET privacy='restricted' WHERE id='I200'")
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+        assert model.source_no_by_record == {"rec_1780_marr": 1}
+
+
 def test_lineage_and_surname_scopes_include_rozrod_and_choropleth(tmp_path):
     root, db_path = _seed_book_workspace(tmp_path)
     con = sqlite3.connect(str(db_path))
@@ -278,7 +354,10 @@ def test_lineage_and_surname_scopes_include_rozrod_and_choropleth(tmp_path):
         model = build_book_model(con, root, scope="lineage", target="kovar")
         html = build_book_html(model, theme_name="nocturne", profile="print", duplex=True)
         assert "Kovářové" in html
-        assert "1.1" in html  # d'Aboville numbering present
+        assert "Jakub Kovář" not in html and "Kekulé" in html
+        html = build_book_html(build_book_model(con, root, scope="surname", target="kovar"),
+                               theme_name="nocturne", profile="print", duplex=True)
+        assert "A1.1" in html  # d'Aboville numbering present
         assert "Jakub Kovář" in html  # unlinked surname bearer included
         assert "Větev Dolní Lhota" in html
         assert "@page :left" in html  # duplex mirrored margins
@@ -475,7 +554,7 @@ def test_named_line_uses_site_chain_and_keeps_affines_out_of_book(tmp_path):
         con.execute("UPDATE persons SET surname='Mlynář', full_name='František Mlynář' WHERE id='I100'")
         settings = {"origins": {"kovar": {"direct_title": "Horní Ves a Mlýny"}},
                     "omit_stories": ["data/pribehy/kovar/dolni-lhota.md"]}
-        model = build_book_model(con, root, scope="lineage", target="kovar", editorial=settings)
+        model = build_book_model(con, root, scope="surname", target="kovar", editorial=settings)
         assert model.chapters[0].person_ids == ["I32", "I16"]
         assert model.chapters[0].title == "Horní Ves a Mlýny"
         assert not any(c.branch_id for c in model.chapters)
@@ -531,8 +610,10 @@ def test_personal_direct_register_is_separate_from_unlinked_people(tmp_path):
         model = build_book_model(con, root, scope="lineage", target="kovar", edition="personal",
                                  editorial={"origins": {"kovar": {"direct_title": "Horní Ves"}}})
         group = model.register_groups[0]
-        assert group.title.endswith("Horní Ves")
-        assert [e.anchor_id for e in group.entries] == ["p-" + pid for pid in model.chapters[0].person_ids]
+        assert model.chapters[0].title == "Horní Ves"
+        assert {e.anchor_id for e in group.entries if e.is_direct} == {
+            "p-" + pid for pid in model.chapters[0].person_ids}
+        assert not any(e.anchor_id == "p-I200" for e in group.entries)
         anchors = [e.anchor_id for g in model.register_groups for e in g.entries]
         assert len(anchors) == len(set(anchors)) and "p-I100" in anchors
 
@@ -659,7 +740,7 @@ def test_short_timeline_shares_the_locator_page(tmp_path, count):
 def test_branch_timeline_includes_last_recorded_death(tmp_path):
     root, db = _seed_book_workspace(tmp_path)
     with sqlite3.connect(str(db)) as con:
-        model = build_book_model(con, root, scope="lineage", target="kovar")
+        model = build_book_model(con, root, scope="surname", target="kovar")
     assert model.river_branches[-1].end_year == 1999
     assert model.chapters[-1].years_span.endswith("–1999")
 
@@ -924,8 +1005,9 @@ def test_book_reader_pages_follow_register(tmp_path, locale, heading, system):
             guide = html.split('id="sec-guide">')[1].split('</section>')[0]
             assert heading in guide and 'href="#sec-glossary"' in guide
             assert 'href="#sec-guide"' in html and 'href="#sec-glossary"' in html
-            if scope == "family":
-                assert system in guide and 'href="#reg-vyvod"' in guide
+            if scope in ("family", "lineage"):
+                register_id = "reg-vyvod" if scope == "family" else "reg-lineage"
+                assert system in guide and f'href="#{register_id}"' in guide
                 assert "d’Aboville" not in guide
             else:
                 assert "d’aboville" in guide.lower() and "A1.2.1" in guide and system not in guide
@@ -1103,8 +1185,8 @@ def test_descendant_references_are_unique_across_branches_and_founders(tmp_path,
     with sqlite3.connect(str(db)) as con:
         con.execute("UPDATE persons SET surname='Kovář' WHERE id='I7'")
         con.execute("UPDATE branches SET founder_ids_json='[\"I100\",\"I100\",\"I200\"]'")
-        model = build_book_model(con, root, scope="lineage", target="kovar", edition=edition)
-    groups = [g for g in model.register_groups if g.group_id != "reg-direct"]
+        model = build_book_model(con, root, scope="surname", target="kovar", edition=edition)
+    groups = model.register_groups
     numbers = [e.number for g in model.register_groups for e in g.entries]
     assert len(set(numbers)) == len(numbers)
     assert groups[0].title.startswith("A · Rozrod (d’Aboville) · ")
@@ -1124,7 +1206,7 @@ def test_french_general_register_omits_relationship_label(tmp_path):
     root, db = _seed_book_workspace(tmp_path, locale="fr")
     settings = {"branch_titles": {"kovar-dolni-lhota": "Le Moulin · lien non établi"}}
     with sqlite3.connect(str(db)) as con:
-        model = build_book_model(con, root, scope="lineage", target="kovar", editorial=settings)
+        model = build_book_model(con, root, scope="surname", target="kovar", editorial=settings)
         assert model.register_groups[0].title.endswith(" · Le Moulin")
         assert "lien non établi" not in build_book_html(model)
 
@@ -1145,6 +1227,12 @@ def test_book_library_is_atomic_and_obeys_visibility(tmp_path, monkeypatch):
     manifest = output / "catalog.json"
     old = manifest.read_bytes()
     volumes = json.loads(old)["volumes"]
+    assert not library.publish(root, db, jobs=1)
+    stale = json.loads(old)
+    stale.pop("register_version", None)
+    manifest.write_text(json.dumps(stale))
+    assert library.publish(root, db, jobs=1)
+    old = manifest.read_bytes()
     assert {v["slug"] for v in volumes} == {None, "kovar", "novak"}
     assert {v["edition"] for v in volumes} == {"general"}
     with sqlite3.connect(db) as con:
