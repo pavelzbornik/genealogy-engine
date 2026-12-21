@@ -57,6 +57,8 @@ class ReadResult:
     message: str = ""
     output: Dict[str, Any] = field(default_factory=dict)
     accepted: bool = False   # the page passed every check (a lingering bot check included), so a screenshot may be kept
+    robots_refused: bool = False   # robots.txt disallowed the address (or a redirect hop), or could not be read
+    stopped_here: bool = False     # this read's refusal recorded the brake stop
 
 
 def _project(root: str) -> Dict[str, Any]:
@@ -272,6 +274,7 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
         if robots_ov and res.output:
             res.output["robots"] = "overridden"
             res.output["robots_override"] = {"until": robots_ov["until"], "reason": robots_ov.get("reason", "")}
+        _note_rung(site, "robots" if robots_ov else "reader", res)
         if partial and res.accepted and not res.output.get("solver") and os.path.getsize(partial) > 0:
             os.replace(partial, screenshot)
             res.output["screenshot"] = screenshot
@@ -279,6 +282,23 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
     finally:
         if partial and os.path.exists(partial):
             os.remove(partial)
+
+
+def _note_rung(site: str, rung: str, res: ReadResult) -> None:
+    """Record this read's result on its access layer: 0 worked, 1 failed, 2 from robots.txt failed, 3 refused when this
+    read recorded the stop. Other exits (already stopped, another host, own-route sources) record nothing."""
+    if res.code == 0:
+        result = "worked"
+    elif res.code == 1 or (res.code == 2 and res.robots_refused):
+        result = "failed"
+    elif res.code == 3 and res.stopped_here:
+        result = "refused"
+    else:
+        return
+    try:
+        brake.note_layer(site, rung, result, res.message[:200], "page read", robots=res.robots_refused)
+    except (ValueError, OSError):   # an unbraked host, or a state folder that can't be written: the read still counts
+        pass
 
 
 def _judge(url: str, host: str, src: Optional[sources.Source], key: str, group_name: Optional[str],
@@ -289,10 +309,10 @@ def _judge(url: str, host: str, src: Optional[sources.Source], key: str, group_n
         return ReadResult(1, f"page read: {page['error']}")
     robots = page.get("robots")
     if robots == "disallowed":
-        return ReadResult(2, f"robots.txt of {host} disallows this address; do not read it")
+        return ReadResult(2, f"robots.txt of {host} disallows this address; do not read it", robots_refused=True)
     if robots == "unreachable":
         return ReadResult(2, f"robots.txt of {host} could not be read (a server error, or a bot check in front of it), "
-                             "so the site counts as closed to tools for now (RFC 9309)")
+                             "so the site counts as closed to tools for now (RFC 9309)", robots_refused=True)
     html = page.get("html") or ""
     title, text = page.get("title") or "", page.get("text") or ""
     status, final_url = page.get("status"), page.get("final_url") or url
@@ -317,7 +337,8 @@ def _judge(url: str, host: str, src: Optional[sources.Source], key: str, group_n
     if reason and group_name:
         if _stopped(lambda: brake.stop_site(key, f"page reader: {reason}")):   # the refusal page itself is not returned
             return ReadResult(3, f"{host} refused the page ({reason}); the brake stopped it. Do not retry; tell the user",
-                              {k: output[k] for k in ("url", "final_url", "status", "route", "via_proxy", "brake_route")})
+                              {k: output[k] for k in ("url", "final_url", "status", "route", "via_proxy", "brake_route")},
+                              stopped_here=True)
     # The browser follows redirects on its own (Camoufox does not let them be stopped first). Only this host's
     # robots.txt is known, so a page that left the host, or passed a path robots.txt disallows, is discarded.
     away = next((h for h in [*(page.get("hops") or []), final_url] if (urlsplit(h).hostname or "").lower() != host), None)
@@ -325,7 +346,8 @@ def _judge(url: str, host: str, src: Optional[sources.Source], key: str, group_n
         return ReadResult(2, f"the page redirected to another host ({urlsplit(away).hostname}); nothing was read. "
                              "Read that address directly if its site allows it")
     if page.get("hops_robots_ok") is False:
-        return ReadResult(2, f"the page redirected to a path robots.txt of {host} disallows; nothing was read")
+        return ReadResult(2, f"the page redirected to a path robots.txt of {host} disallows; nothing was read",
+                          robots_refused=True)
     if challenge:
         return ReadResult(1, "a bot check is still showing after the wait; no stop recorded. Leave the page to the user",
                           output, accepted=True)
@@ -517,3 +539,145 @@ def robots_override(root: str, site: Optional[str], *, allow: bool = False, hour
     until = time.time() + hours * 3600
     brake.set_robots_override(host, workspace, until, reason.strip())
     return 0, "", {"site": key, "until": until, "reason": reason.strip()}
+
+
+OWN_ROUTE = ("has its own route (access tickets, sign-in, or no automated browsers), outside the access layers: "
+             "follow the archive skill")
+
+
+def _own_route(src: Optional[sources.Source]) -> bool:
+    return src is not None and (src.browser is not None or src.signin is not None or not src.automated_browser)
+
+
+def _ladder(root: str, key: str, workspace: str) -> list:
+    """Each rung of the site's ladder: whether it applies here (and why not), its last result, whether it is dead or
+    stopped, whether it needs the user's yes, and this workspace's live allowance."""
+    project = _project(root)
+    consent, robots_ok = project.get("layer_consent") == "ask", project.get("robots_override") == "ask"
+    results = brake.layer_results(key)
+    reader = results.get("reader") or {}
+    robots_fail = reader.get("result") == "failed" and reader.get("robots") is True
+    stop = brake.stop_layer(key)
+    rungs = []
+    for name in brake.LAYERS:
+        applies, why_not, needs = True, "", name in ("robots", "browser")
+        if name == "reader" and not enabled(root):
+            applies, why_not = False, "the page reader (Camoufox) is off in this workspace"
+        elif name == "robots":
+            if not robots_fail:
+                applies, why_not = False, "robots.txt has not refused the page reader here"
+            elif not robots_ok:
+                applies, why_not = False, 'the owner has not set "robots_override": "ask" in project.json'
+            elif not enabled(root):
+                applies, why_not = False, "the page reader (Camoufox) is off in this workspace"
+        elif name == "trawl":
+            needs = stop is not None or robots_fail
+            if needs and not consent:
+                applies, why_not = False, ('it needs the user\'s yes here, and the owner has not set "layer_consent": '
+                                           '"ask" in project.json')
+            elif robots_fail and not robots_ok:
+                applies, why_not = False, ('robots.txt disallows the page, and the owner has not set '
+                                           '"robots_override": "ask" in project.json')
+        allowed = brake.layer_allow_for(key, name, workspace) if needs else None
+        rungs.append({"layer": name, "applies": applies, "why_not": why_not, "result": results.get(name),
+                      "dead": brake.layer_dead(key, name), "stopped": brake.stop_holds(key, name),
+                      "needs_consent": needs, "allowed": allowed,
+                      # the browser without a yes is still the user's own: they act, the agent does not click
+                      "can_ask": needs and (consent if name != "robots" else robots_ok)})
+    return rungs
+
+
+def _next(rungs: list) -> Dict[str, Any]:
+    for r in rungs:
+        if r["applies"] and not r["dead"] and not r["stopped"]:
+            return {"layer": r["layer"], "ask": bool(r["needs_consent"] and not r["allowed"] and r["can_ask"])}
+    return {"layer": None, "ask": False}
+
+
+def layers(root: str, site: Optional[str], *, check: Optional[str] = None, allow: Optional[str] = None,
+           note: Optional[str] = None, result: Optional[str] = None, why: str = "", hours: float = 2.0,
+           reason: str = "", clear: Optional[str] = None, list_only: bool = False):
+    """`engine page layers`: the site's access ladder (reader, robots, trawl, browser) with each rung's last result,
+    stops, needed consent and this workspace's allowances, and the rung to try next. --check says whether a rung may be
+    used now, --allow records the user's yes for one, --note records a rung's result, --clear forgets both.
+    Takes no brake turn. Returns (exit code, message, output)."""
+    workspace = os.path.realpath(root)
+    if list_only:
+        dead = []
+        d = brake._state_dir()
+        for f in sorted(os.listdir(d)) if d else []:
+            if f.endswith(".json"):
+                dead.extend({"site": f[:-5], "layer": r, **e} for r, e in brake.layer_results(f[:-5]).items()
+                            if e["result"] in ("failed", "refused"))
+        return 0, "", {"allowances": [dict(a, site=s, layer=r) for s, r, w, a in brake.list_layer_allows()
+                                      if w == workspace], "dead": dead}
+    for flag, rung in (("--check", check), ("--allow", allow), ("--note", note), ("--clear", clear)):
+        if rung is not None and rung not in brake.LAYERS:
+            return 2, f"{flag} takes one of {', '.join(brake.LAYERS)}", {}
+    if not site:
+        return 2, "give a site (a host or an address)", {}
+    host = ((urlsplit(site).hostname if "://" in site else site) or "").lower()
+    src = sources.source_for(host) if "." in host else None
+    key = brake._override_site(host) if "." in host else None
+    if not key:
+        return 2, f"{host or site} is not a braked site, so it has no access layers", {}
+    if _own_route(src):
+        msg = f"{src.name} {OWN_ROUTE}"
+        if check or allow or note:
+            return 2, msg, {"site": key, "own_route": True}
+        return 0, msg, {"site": key, "own_route": True}
+    if clear:
+        return 0, "", {"site": key, "layer": clear, "cleared_allowance": brake.clear_layer_allow(key, clear, workspace),
+                       "cleared_result": brake.clear_layer_result(key, clear)}
+    if note:
+        if result not in brake.LAYER_RESULTS:
+            return 2, f"--note takes a result: {', '.join(brake.LAYER_RESULTS)}", {}
+        brake.note_layer(key, note, result, (why or "").strip(), "noted")
+        out: Dict[str, Any] = {"site": key, "layer": note, "result": result}
+        if result == "refused":
+            try:
+                brake.stop_site(key, f"{note} layer: {(why or '').strip() or 'refused'}", layer=note)
+            except brake.Stopped:
+                pass
+            out["stopped_until"] = brake.stopped_until(key)
+        return 0, "", out
+    if allow:
+        project = _project(root)
+        if allow == "reader":
+            return 2, "the reader layer needs no allowance", {}
+        if not 1 <= hours <= 24:
+            return 2, "--hours is 1 to 24", {}
+        if not (reason or "").strip():
+            return 2, "--reason is required: quote the user's answer from the question dialog", {}
+        if allow == "robots" and project.get("robots_override") != "ask":
+            return 2, ('reading against robots.txt is not allowed in this workspace; the workspace owner allows it with '
+                       '"robots_override": "ask" in project.json'), {}
+        if allow in ("trawl", "browser") and project.get("layer_consent") != "ask":
+            return 2, (f'opening the {allow} layer is not allowed in this workspace; the workspace owner allows it with '
+                       '"layer_consent": "ask" in project.json'), {}
+        reader = brake.layer_results(key).get("reader") or {}
+        if (allow == "trawl" and reader.get("result") == "failed" and reader.get("robots") is True
+                and project.get("robots_override") != "ask"):
+            return 2, ('robots.txt disallows the page, and reading against it is not allowed in this workspace '
+                       '("robots_override": "ask" in project.json is the owner\'s)'), {}
+        until = time.time() + hours * 3600
+        brake.set_layer_allow(key, allow, workspace, until, reason.strip())
+        return 0, "", {"site": key, "layer": allow, "until": until, "reason": reason.strip()}
+    rungs = _ladder(root, key, workspace)
+    if check:
+        r = next(x for x in rungs if x["layer"] == check)
+        out = {"site": key, "layer": check}
+        if r["stopped"]:
+            return 3, f"a stop on {key} holds the {check} layer; do other work and tell the user", \
+                dict(out, stopped_until=brake.stopped_until(key))
+        if not r["applies"]:
+            return 2, f"the {check} layer does not apply: {r['why_not']}", out
+        if r["needs_consent"] and not r["allowed"]:
+            if check == "browser":
+                return 2, ("no live browser allowance: the user opens the page and acts in their browser; the agent "
+                           "clicks a check only after the user's yes in this conversation"), out
+            return 2, (f"the {check} layer needs the user's yes in this conversation: ask in the question dialog, and "
+                       f"only on a yes run `engine page layers {key} --allow {check} --hours N --reason \"<their "
+                       f"answer>\"`"), out
+        return 0, "", dict(out, allowed=r["allowed"])
+    return 0, "", {"site": key, "layers": rungs, "next": _next(rungs), "stopped_until": brake.stopped_until(key)}

@@ -218,3 +218,253 @@ def test_brake_status_shows_rung_results_allowances_and_the_stop_layer(state, tm
     st.update({"layers": "x", "layer_allow": 5, "layer": {}})
     brake._save(path, st)
     brake._status()   # malformed entries crash nothing
+
+
+# --- engine page layers -----------------------------------------------------------------------------------------------
+
+PAGE = {"robots": "allowed", "final_url": URL, "status": 200, "title": "Recherche", "text": "Durand, 1902",
+        "html": "<html><title>Recherche</title></html>"}
+
+
+def _runner(result=None):
+    page = dict(PAGE if result is None else result)
+
+    def run(config, turn):
+        if not turn("robots"):
+            return {"stopped": True}
+        if config.get("ignore_robots"):
+            page["robots"] = "allowed"
+        if page.get("robots") != "allowed":
+            return dict(page)
+        if not turn("page"):
+            return {"stopped": True}
+        return dict(page)
+    return run
+
+
+@pytest.fixture
+def ws(state, tmp_path):
+    root = tmp_path / "ws"
+    root.mkdir()
+    _settings(root, layer_consent="ask")
+    return root
+
+
+def _settings(root, **keys):
+    (root / "project.json").write_text(json.dumps({"optional_tools": ["camoufox"], **keys}), encoding="utf-8")
+
+
+def _read(root, result=None, url=URL):
+    from engine.adapters.common import page_reader
+
+    return page_reader.read(str(root), url, runner=_runner(result))
+
+
+def _layers(root, site=SITE, **kw):
+    from engine.adapters.common import page_reader
+
+    return page_reader.layers(str(root), site, **kw)
+
+
+def _rung(out, name):
+    return next(r for r in out["layers"] if r["layer"] == name)
+
+
+def test_after_a_refusal_the_ladder_suggests_trawl_and_asks(ws):
+    assert _read(ws, dict(PAGE, status=403)).code == 3
+    code, _, out = _layers(ws)
+    assert code == 0
+    assert _rung(out, "reader")["result"]["result"] == "refused" and _rung(out, "reader")["stopped"]
+    assert _rung(out, "robots")["stopped"]
+    assert out["next"] == {"layer": "trawl", "ask": True}
+
+
+def test_a_trawl_allowance_opens_trawl_but_never_the_reader(ws):
+    _read(ws, dict(PAGE, status=403))
+    assert _layers(ws, check="trawl")[0] == 2
+    assert _layers(ws, allow="trawl", hours=2, reason="user answered: use trawl now")[0] == 0
+    assert _layers(ws, check="trawl")[0] == 0
+    code, _, out = _layers(ws, check="reader")
+    assert code == 3 and out["stopped_until"]
+    assert _read(ws).code == 3
+
+
+def test_without_a_stop_or_robots_failure_trawl_needs_no_consent(ws):
+    assert _layers(ws, check="trawl")[0] == 0
+    _settings(ws)                                   # no layer_consent either
+    assert _layers(ws, check="trawl")[0] == 0
+
+
+def test_a_failed_trawl_moves_next_to_the_browser_for_24_hours(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _read(ws, dict(PAGE, status=403))
+    assert _layers(ws, note="trawl", result="failed", why="Cloudflare wall at tier 3")[0] == 0
+    out = _layers(ws)[2]
+    assert _rung(out, "trawl")["dead"] and out["next"]["layer"] == "browser"
+    real = brake.time.time
+    monkeypatch.setattr(brake.time, "time", lambda: real() + 24 * 3600 + 5)
+    assert not _rung(_layers(ws)[2], "trawl")["dead"]
+
+
+def test_a_trawl_refusal_stops_trawl_but_not_the_browser(ws):
+    from engine.adapters.common import brake
+
+    _read(ws, dict(PAGE, status=403))
+    _layers(ws, allow="trawl", hours=2, reason="user answered: use trawl")
+    _layers(ws, allow="browser", hours=2, reason="user answered: click the check")
+    assert _layers(ws, note="trawl", result="refused", why="HTTP 403 at tier 2")[0] == 0
+    assert brake._load(brake._state_path(SITE))["poradi"] == 2
+    assert _layers(ws, check="trawl")[0] == 3
+    assert _layers(ws, check="browser")[0] == 0
+
+
+def test_the_browser_check_needs_an_allowance(ws):
+    assert _layers(ws, check="browser")[0] == 2
+    _layers(ws, allow="browser", hours=1, reason="user answered: click it")
+    assert _layers(ws, check="browser")[0] == 0
+
+
+def test_without_layer_consent_trawl_and_browser_stay_closed(ws):
+    _settings(ws)
+    _read(ws, dict(PAGE, status=403))
+    for rung in ("trawl", "browser"):
+        code, msg, _ = _layers(ws, allow=rung, hours=2, reason="user answered: yes")
+        assert code == 2 and "layer_consent" in msg
+    out = _layers(ws)[2]
+    assert not out["next"].get("ask") and _layers(ws, check="trawl")[0] == 2
+
+
+def test_trawl_against_robots_txt_also_needs_robots_override(ws):
+    res = _read(ws, dict(PAGE, robots="disallowed"))
+    assert res.code == 2
+    out = _layers(ws)[2]
+    assert _rung(out, "reader")["result"]["robots"] is True
+    code, msg, _ = _layers(ws, allow="trawl", hours=2, reason="user answered: yes")
+    assert code == 2 and "robots_override" in msg
+    _settings(ws, layer_consent="ask", robots_override="ask")
+    assert _layers(ws)[2]["next"] == {"layer": "robots", "ask": True}
+    assert _layers(ws, allow="trawl", hours=2, reason="user answered: yes")[0] == 0
+
+
+@pytest.mark.parametrize("site,kw", [
+    ("https://www.familysearch.org/ark:/x", {"allow": "trawl"}), ("findagrave.com", {"allow": "browser"}),
+    ("localhost", {"allow": "trawl"}), (SITE, {"allow": "trawl", "hours": 0}), (SITE, {"allow": "trawl", "hours": 25}),
+    (SITE, {"allow": "trawl", "reason": ""}), (SITE, {"allow": "trawl", "reason": "  "}), (SITE, {"allow": "reader"}),
+    (SITE, {"allow": "ladder"}),
+])
+def test_allow_refusals(ws, site, kw):
+    args = dict({"hours": 2, "reason": "user answered: yes"}, **kw)
+    assert _layers(ws, site, **args)[0] == 2
+
+
+def test_own_route_sources_are_outside_the_ladder(ws):
+    code, msg, out = _layers(ws, "https://www.familysearch.org/ark:/61903/x")
+    assert code == 0 and out["own_route"] is True and "archive skill" in msg
+    assert _layers(ws, "findagrave.com", check="trawl")[0] == 2
+
+
+def test_another_workspace_allowance_does_not_pass(ws, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    _settings(other, layer_consent="ask")
+    _read(ws, dict(PAGE, status=403))
+    _layers(other, allow="trawl", hours=2, reason="user answered: yes")
+    assert _layers(ws, check="trawl")[0] == 2
+
+
+def test_page_robots_and_allow_robots_share_one_record(ws):
+    from engine.adapters.common import page_reader
+
+    _settings(ws, layer_consent="ask", robots_override="ask")
+    assert _layers(ws, allow="robots", hours=2, reason="user answered: read it")[0] == 0
+    assert page_reader.robots_override(str(ws), SITE)[0] == 0
+    page_reader.robots_override(str(ws), SITE, clear=True)
+    assert _layers(ws, check="robots")[0] == 2
+
+
+def test_allow_robots_needs_robots_override(ws):
+    code, msg, _ = _layers(ws, allow="robots", hours=2, reason="user answered: read it")
+    assert code == 2 and "robots_override" in msg
+
+
+def test_page_read_records_its_rung_on_every_exit(ws):
+    from engine.adapters.common import brake
+
+    assert _read(ws).code == 0
+    assert brake.layer_results(SITE)["reader"]["result"] == "worked"
+    assert _read(ws, dict(PAGE, title="Just a moment...", text="Checking your browser")).code == 1
+    assert brake.layer_results(SITE)["reader"]["result"] == "failed"
+    assert _read(ws, dict(PAGE, robots="disallowed")).code == 2
+    assert brake.layer_results(SITE)["reader"]["robots"] is True
+    assert _read(ws, dict(PAGE, status=429)).code == 3
+    first = brake.layer_results(SITE)["reader"]
+    assert first["result"] == "refused"
+    assert _read(ws).code == 3                       # already stopped: writes nothing
+    assert brake.layer_results(SITE)["reader"] == first
+
+
+def test_page_read_under_the_robots_override_records_the_robots_rung(ws):
+    from engine.adapters.common import brake
+
+    _settings(ws, robots_override="ask")
+    _read(ws, dict(PAGE, robots="disallowed"))
+    _layers(ws, allow="robots", hours=2, reason="user answered: read it")
+    assert _read(ws, dict(PAGE, robots="disallowed")).code == 0
+    assert brake.layer_results(SITE)["robots"]["result"] == "worked"
+
+
+def test_page_read_writes_nothing_for_other_exit_2_cases(ws):
+    from engine.adapters.common import brake
+
+    assert _read(ws, dict(PAGE, final_url="https://elsewhere.example.org/x")).code == 2
+    assert _read(ws, url="https://www.familysearch.org/ark:/x").code == 2
+    assert brake.layer_results(SITE) == {}
+
+
+def test_note_refusal_on_the_reader_records_a_reader_stop(ws):
+    from engine.adapters.common import brake
+
+    assert _layers(ws, note="reader", result="refused", why="403 in the browser")[0] == 0
+    assert brake.stop_layer(SITE) == "reader"
+
+
+@pytest.mark.parametrize("kw", [{"note": "ladder", "result": "failed"}, {"note": "trawl", "result": "maybe"},
+                                {"check": "ladder"}, {"clear": "ladder"}])
+def test_unknown_rungs_and_results_exit_2(ws, kw):
+    assert _layers(ws, **kw)[0] == 2
+
+
+def test_clear_and_list(ws):
+    _read(ws, dict(PAGE, status=403))
+    _layers(ws, allow="trawl", hours=2, reason="user answered: yes")
+    _layers(ws, note="trawl", result="failed", why="wall")
+    out = _layers(ws, None, list_only=True)[2]
+    assert [(a["site"], a["layer"]) for a in out["allowances"]] == [(SITE, "trawl")]
+    assert [(d["site"], d["layer"]) for d in out["dead"]] == [(SITE, "reader"), (SITE, "trawl")]
+    code, _, out = _layers(ws, clear="trawl")
+    assert code == 0 and out["cleared_allowance"] and out["cleared_result"]
+    assert _layers(ws, check="trawl")[0] == 2
+
+
+def test_malformed_state_crashes_nothing(ws):
+    from engine.adapters.common import brake
+
+    brake._save(brake._state_path(SITE), {"stop": brake.time.time() + 600, "layer": 7, "layers": {"trawl": "x"},
+                                          "layer_allow": {"trawl": []}})
+    assert _layers(ws)[0] == 0 and _layers(ws, check="trawl")[0] == 2 and _layers(ws, None, list_only=True)[0] == 0
+
+
+def test_cli_page_layers(ws):
+    import subprocess
+
+    env = dict(os.environ, GENEALOGY_BRAKE_STATE=str(ws.parent / "cli-brake"))
+    run = lambda *a: subprocess.run([sys.executable, "-X", "utf8", "-m", "engine", "--root", str(ws), "page", "layers",
+                                     *a], capture_output=True, text=True, cwd=ROOT, env=env)
+    done = run(SITE)
+    assert done.returncode == 0 and json.loads(done.stdout)["next"]["layer"] == "reader"
+    done = run(SITE, "--note", "trawl", "failed", "--why", "wall at tier 3")
+    assert done.returncode == 0
+    assert run(SITE, "--check", "browser").returncode == 2
+    assert run(SITE, "--allow", "browser", "--hours", "1", "--reason", "user answered: yes").returncode == 0
+    assert run(SITE, "--check", "browser").returncode == 0
