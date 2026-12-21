@@ -161,3 +161,17 @@ def test_old_per_host_bookings_still_count_for_the_source(isolated_brake):
                                                          encoding="utf-8")
     with pytest.raises(brake.BookingRefused, match="per hour"):
         brake.book_views("gw.geneanet.org", 1, now=now)
+
+
+def test_mirrored_refusal_number_ignores_an_old_stop_on_a_member_record(isolated_brake):
+    from engine.adapters.common import brake
+
+    old = brake.time.time() - 10 * 86400                  # a stop days ago, outside the 24 h window
+    (isolated_brake / "archives-isere.fr.json").write_text(
+        json.dumps({"stop": old + 1800, "duvod": "old block", "odmitnuti": [old], "poradi": 2}), encoding="utf-8")
+    with pytest.raises(brake.Stopped):
+        brake.stop_site("archives04.fr", "Attack detected")
+    group = json.loads((isolated_brake / "arkotheque.json").read_text(encoding="utf-8"))
+    member = json.loads((isolated_brake / "archives-isere.fr.json").read_text(encoding="utf-8"))
+    assert group["poradi"] == 1 and len(member["odmitnuti"]) == 1
+    assert member["poradi"] == 1
