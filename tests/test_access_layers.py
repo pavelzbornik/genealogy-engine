@@ -532,3 +532,77 @@ def test_cli_page_layers_prints_a_table_with_ages(ws):
     done = run(SITE)
     assert "trawl" in done.stderr and "failed" in done.stderr and "ago" in done.stderr and "next:" in done.stderr
     json.loads(done.stdout)
+
+
+# --- how a layer reached the site, the user layer, consent source, worked memory --------------------------------------
+
+def test_browser_results_keep_url_and_nav_apart(state):
+    from engine.adapters.common import brake
+
+    brake.note_layer(SITE, "browser", "failed", "Sorry, you have been blocked", "noted", how="url")
+    brake.note_layer(SITE, "browser", "worked", "home page search box", "noted", how="nav")
+    assert brake.layer_dead(SITE, "browser") and not brake.layer_dead(SITE, "browser", how="nav")
+    res = brake.layer_results(SITE)
+    assert res["browser"]["result"] == "failed" and res["browser:nav"]["result"] == "worked"
+    assert brake.clear_layer_result(SITE, "browser") is True
+    assert brake.layer_results(SITE) == {}
+
+
+def test_how_is_only_for_the_browser_layer(state):
+    from engine.adapters.common import brake
+
+    with pytest.raises(ValueError):
+        brake.note_layer(SITE, "trawl", "failed", "x", "noted", how="nav")
+    with pytest.raises(ValueError):
+        brake.note_layer(SITE, "browser", "failed", "x", "noted", how="teleport")
+
+
+def test_worked_counts_for_30_days_and_failures_for_24_hours(state):
+    from engine.adapters.common import brake
+
+    now = brake.time.time()
+    brake.note_layer(SITE, "browser", "worked", "nav", "noted", how="nav", now=now)
+    brake.note_layer(SITE, "trawl", "failed", "wall", "noted", now=now)
+    later = now + 25 * 3600
+    res = brake.layer_results(SITE, now=later)
+    assert "browser:nav" in res and "trawl" not in res
+    assert "browser:nav" not in brake.layer_results(SITE, now=now + 31 * 86400)
+
+
+def test_the_user_layer_ranks_above_the_browser(state):
+    from engine.adapters.common import brake
+
+    _stop(SITE, layer="browser")
+    assert brake.stop_holds(SITE, "browser") and not brake.stop_holds(SITE, "user")
+    brake.note_layer(SITE, "user", "worked", "the user found it", "noted")
+    assert brake.layer_results(SITE)["user"]["result"] == "worked"
+
+
+def test_allowances_record_their_source(state, tmp_path):
+    from engine.adapters.common import brake
+
+    ws = str(tmp_path / "ws")
+    brake.set_layer_allow(SITE, "browser", ws, brake.time.time() + 3600, "if you use it via the browser it works",
+                          source="chat")
+    assert brake.layer_allow_for(SITE, "browser", ws)["source"] == "chat"
+    brake.set_layer_allow(SITE, "trawl", ws, brake.time.time() + 3600, "user answered: yes")
+    assert brake.layer_allow_for(SITE, "trawl", ws)["source"] == "dialog"
+    with pytest.raises(ValueError):
+        brake.set_layer_allow(SITE, "trawl", ws, brake.time.time() + 3600, "x", source="relay")
+
+
+def test_the_stop_message_says_another_layer(state, capsys):
+    _stop(SITE)
+    err = capsys.readouterr().err
+    assert "another layer" in err and "higher layer" not in err and "engine page layers" in err
+
+
+def test_brake_status_shows_how_and_source(state, tmp_path, capsys):
+    from engine.adapters.common import brake
+
+    ws = str(tmp_path / "ws")
+    brake.note_layer(SITE, "browser", "worked", "home page search box", "noted", how="nav")
+    brake.set_layer_allow(SITE, "browser", ws, brake.time.time() + 3600, "can you try?", source="chat")
+    brake._status()
+    out = capsys.readouterr().out
+    assert "browser (nav) layer worked" in out and "from the chat" in out

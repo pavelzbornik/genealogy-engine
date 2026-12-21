@@ -366,8 +366,9 @@ def _stop_message(group_name, st):
     until, n = _fmt_time(st["stop"]), st.get("poradi", 1)
     return (f"brake: {group_name} is stopped until {until} ({st.get('duvod', '')}"
             f"{f', refusal no. {n} within 24 h' if n > 1 else ''}). The archive is telling us we are overloading it.\n"
-            f"Do not retry it and do not work around it. Only the user can open a higher layer for this site: run "
-            f"`engine page layers <site>` and follow genealogy-core/trawl.md. Do other work until then.\n"
+            f"Do not retry it and do not work around it on your own. Only the user can open another layer for this "
+            f"site: run `engine page layers <site>`, tell the user, and follow genealogy-core/trawl.md. Do other work "
+            f"until then.\n"
             f"Tell the user what happened. Status: python3 -I tools/brake.py status (tools/slusne.py in older workspaces)")
 
 
@@ -574,7 +575,7 @@ def list_gate_allows(now=None):
     return out
 
 
-def set_robots_override(host, workspace, until, reason):
+def set_robots_override(host, workspace, until, reason, source="dialog"):
     """Record the user's yes to reading one site despite its robots.txt, from one workspace, until `until`, in the
     site's brake record. Replaces that workspace's earlier override. Returns the brake key."""
     site = _override_site(host)
@@ -584,7 +585,7 @@ def set_robots_override(host, workspace, until, reason):
     with _FileLock(path + ".lock"):
         st = _dict(_load(path))
         per_ws = _dict(st.get("robots_override"))
-        per_ws[workspace] = {"until": float(until), "reason": reason, "set": time.time(),
+        per_ws[workspace] = {"until": float(until), "reason": reason, "set": time.time(), "source": source,
                              "kdy": time.strftime("%Y-%m-%d %H:%M")}
         st["robots_override"] = per_ws
         _save(path, st)
@@ -634,10 +635,14 @@ def list_robots_overrides(now=None):
 
 
 # --- access layers: the rungs an agent climbs on one site, each above the first opened only by the user ----------------
-LAYERS = ("reader", "robots", "trawl", "browser")
-LAYER_RANK = {"reader": 0, "robots": 0, "trawl": 1, "browser": 2}   # reader and robots are one tool (the page reader)
+LAYERS = ("reader", "robots", "trawl", "browser", "user")
+# reader and robots are one tool (the page reader); the ranks say what a stop holds, not which layer to try first
+LAYER_RANK = {"reader": 0, "robots": 0, "trawl": 1, "browser": 2, "user": 3}
 LAYER_RESULTS = ("worked", "failed", "refused")
-LAYER_MEMORY = 24 * 3600   # how long a rung's last result counts
+LAYER_MEMORY = 24 * 3600   # how long a failed or refused result counts
+LAYER_WORKED_MEMORY = 30 * 86400   # how long a worked result counts when picking the layer to try
+HOWS = ("url", "nav")   # how the agent's browser reached the site: the address directly, or the site's own navigation
+CONSENT_SOURCES = ("dialog", "chat")   # the question dialog, or the user's own words in the chat
 
 
 def _stop_rank(st):
@@ -673,10 +678,21 @@ def _finite(t):
 
 
 def _valid_result(e, now):
-    """A well-formed rung result from the last LAYER_MEMORY: a known result, a finite time not in the future."""
+    """A well-formed rung result that still counts (failed and refused 24 hours, worked 30 days): a known result, a
+    finite time not in the future."""
     if not isinstance(e, dict) or e.get("result") not in LAYER_RESULTS or not _finite(e.get("at")):
         return False
-    return now - LAYER_MEMORY < e["at"] <= now and isinstance(e.get("why", ""), str)
+    memory = LAYER_WORKED_MEMORY if e["result"] == "worked" else LAYER_MEMORY
+    return now - memory < e["at"] <= now and isinstance(e.get("why", ""), str)
+
+
+def _result_key(rung, how=None):
+    """Where a result is stored: browser results reached through the site's own navigation keep their own entry."""
+    return f"{rung}:nav" if rung == "browser" and how == "nav" else rung
+
+
+def _known_result_key(k):
+    return k in LAYERS or k == "browser:nav"
 
 
 def _layer_key(host):
@@ -686,13 +702,16 @@ def _layer_key(host):
     return site
 
 
-def note_layer(host, rung, result, why, by, robots=False, now=None):
+def note_layer(host, rung, result, why, by, robots=False, now=None, how=None):
     """Record the last result of one rung on a site (shared by every workspace, like stops). Returns the brake key.
-    `robots` marks a reader failure caused by robots.txt, which makes the robots rung apply."""
+    `robots` marks a reader failure caused by robots.txt, which makes the robots rung apply. `how` (browser only) says
+    whether the agent's browser opened the address directly (url) or came through the site's own navigation (nav)."""
     if rung not in LAYERS:
         raise ValueError(f"unknown layer {rung!r}; one of {', '.join(LAYERS)}")
     if result not in LAYER_RESULTS:
         raise ValueError(f"unknown result {result!r}; one of {', '.join(LAYER_RESULTS)}")
+    if how is not None and (rung != "browser" or how not in HOWS):
+        raise ValueError(f"how ({', '.join(HOWS)}) is only for the browser layer")
     site = _layer_key(host)
     path = _state_path(site)
     with _FileLock(path + ".lock"):
@@ -703,21 +722,24 @@ def note_layer(host, rung, result, why, by, robots=False, now=None):
         if robots:
             entry["robots"] = True
             st["robots_denied"] = entry["at"]   # kept apart from the result, which later notes and --clear replace
-        layers[rung] = entry
+        if rung == "browser":
+            entry["how"] = how or "url"
+        layers[_result_key(rung, how)] = entry
         st["layers"] = layers
         _save(path, st)
     return site
 
 
 def layer_results(host, now=None):
-    """{rung: result} for the site's well-formed results from the last 24 hours."""
+    """{key: result} for the site's well-formed results that still count. Keys are layers, plus "browser:nav" for the
+    browser reached through the site's own navigation."""
     try:
         site = _layer_key(host)
     except ValueError:
         return {}
     t = time.time() if now is None else now
     layers = _dict(_dict(_load(_state_path(site))).get("layers"))
-    return {r: dict(e) for r, e in layers.items() if r in LAYERS and _valid_result(e, t)}
+    return {r: dict(e) for r, e in layers.items() if _known_result_key(r) and _valid_result(e, t)}
 
 
 def robots_denied(host, now=None):
@@ -732,9 +754,9 @@ def robots_denied(host, now=None):
     return _finite(at) and t - LAYER_MEMORY < at <= t
 
 
-def layer_dead(host, rung, now=None):
-    """True when the rung failed or was refused on this site in the last 24 hours."""
-    e = layer_results(host, now).get(rung)
+def layer_dead(host, rung, now=None, how=None):
+    """True when the rung (for browser: that way of reaching the site) failed or was refused here in the last 24 h."""
+    e = layer_results(host, now).get(_result_key(rung, how))
     return bool(e) and e["result"] in ("failed", "refused")
 
 
@@ -748,18 +770,20 @@ def clear_layer_result(host, rung):
     with _FileLock(path + ".lock"):
         st = _dict(_load(path))
         layers = _dict(st.get("layers"))
-        had = layers.pop(rung, None)
-        if had is not None:
+        had = [layers.pop(k) for k in (rung, f"{rung}:nav") if k in layers]   # both ways of the browser layer
+        if had:
             st["layers"] = layers
             _save(path, st)
-    return had is not None
+    return bool(had)
 
 
-def set_layer_allow(host, rung, workspace, until, reason):
+def set_layer_allow(host, rung, workspace, until, reason, source="dialog"):
     """Record the user's yes to one rung on one site from one workspace until `until`. The robots rung is the robots.txt
     override. Returns the brake key."""
+    if source not in CONSENT_SOURCES:
+        raise ValueError(f"the source of a yes is one of {', '.join(CONSENT_SOURCES)}")
     if rung == "robots":
-        return set_robots_override(host, workspace, until, reason)
+        return set_robots_override(host, workspace, until, reason, source=source)
     if rung not in ("trawl", "browser"):
         raise ValueError(f"the {rung} layer takes no allowance")
     site = _layer_key(host)
@@ -768,7 +792,7 @@ def set_layer_allow(host, rung, workspace, until, reason):
         st = _dict(_load(path))
         allows = _dict(st.get("layer_allow"))
         per_ws = _dict(allows.get(rung))
-        per_ws[workspace] = {"until": float(until), "reason": reason, "set": time.time(),
+        per_ws[workspace] = {"until": float(until), "reason": reason, "set": time.time(), "source": source,
                              "kdy": time.strftime("%Y-%m-%d %H:%M")}
         allows[rung] = per_ws
         st["layer_allow"] = allows
@@ -1398,12 +1422,14 @@ def _status():
             print(f"  {f[:-5]}: robots.txt override for the page reader, {workspace}, until {_fmt_time(ov['until'])} "
                   f"(set {ov.get('kdy', '?')}): {ov.get('reason', '')}")
         for rung, e in sorted({r: e for st in states for r, e in _dict(_dict(st).get("layers")).items()
-                               if r in LAYERS and _valid_result(e, now)}.items(), key=lambda x: LAYERS.index(x[0])):
-            print(f"  {f[:-5]}: {rung} layer {e['result']} at {_fmt_time(e['at'])}: {e.get('why', '')}")
+                               if _known_result_key(r) and _valid_result(e, now)}.items()):
+            name = f"browser ({e.get('how') if e.get('how') in HOWS else 'url'})" if rung.startswith("browser") else rung
+            print(f"  {f[:-5]}: {name} layer {e['result']} at {_fmt_time(e['at'])}: {e.get('why', '')}")
         layer_allows = {(r, w): a for st in states for r, w, a in _live_layer_allows(st, now) if r != "robots"}
         for (rung, workspace), allow in sorted(layer_allows.items(), key=lambda x: x[0]):
+            src = "from the chat" if allow.get("source") == "chat" else "in the question dialog"
             print(f"  {f[:-5]}: {rung} layer allowed for {workspace} until {_fmt_time(allow['until'])} "
-                  f"(set {allow.get('kdy', '?')}): {allow.get('reason', '')}")
+                  f"(set {allow.get('kdy', '?')}, {src}): {allow.get('reason', '')}")
         live_allows = {(s, w): a for st in states for s, w, a in _live_gate_allows(st, now)}
         for (source, workspace), allow in sorted(live_allows.items(), key=lambda x: x[0]):
             print(f"  {f[:-5]}: gate click allowed on {source} for {workspace} until {_fmt_time(allow['until'])} "
