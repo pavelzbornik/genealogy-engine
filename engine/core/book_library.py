@@ -12,6 +12,8 @@ import uuid
 from .db import connect_db
 from .export_book import export_book
 
+REGISTER_VERSION = 2
+
 
 def revision(db):
     # Same ordered projection as web/src/lib/bookLibrary.ts.
@@ -53,7 +55,7 @@ def publish(root, db_path, jobs=2, force=False):
         stage = Path(temp)
         snapshot = stage / "snapshot.sqlite"
         with closing(connect_db(str(db_path), read_only=True)) as db:
-            if not force and revision(db) == old.get("revision"):
+            if not force and old.get("register_version") == REGISTER_VERSION and revision(db) == old.get("revision"):
                 return False
             with closing(sqlite3.connect(snapshot)) as copy:
                 db.backup(copy)
@@ -77,7 +79,7 @@ def publish(root, db_path, jobs=2, force=False):
         with closing(connect_db(str(db_path), read_only=True)) as db:
             if revision(db) != version:
                 raise RuntimeError("Workspace changed during rendering. Run publication again.")
-        data = {"id": generation, "revision": version, "volumes": volumes}
+        data = {"id": generation, "revision": version, "register_version": REGISTER_VERSION, "volumes": volumes}
         pending = stage / manifest.name
         pending.write_text(json.dumps(data), encoding="utf-8")
         files.rename(output / generation)

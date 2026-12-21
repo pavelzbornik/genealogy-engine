@@ -5,7 +5,12 @@ The exporter builds the book from synchronized stories, records, people, surname
 ```sh
 python -m engine --root ./tree export book --scope family -o family.pdf
 python -m engine --root ./tree export book --scope lineage --target kovar --edition personal -o lineage.pdf
+python -m engine --root ./tree export book --scope surname --target kovar -o surname.pdf
 ```
+
+The website's lineage downloads follow both parents of the configured anchor. The register starts its ancestor numbers at 1 for that anchor and groups people by generation. It includes the partners and children of these ancestors under a P number when they have no ancestor number of their own. A person with several pedigree positions appears once with the other numbers beside their name. The personal edition highlights the direct line in place. Both editions link children to their parents in the register.
+
+Use `--scope surname` for a register of people with the selected surname or one of its configured spellings. It keeps descendant numbering in both editions and separates unlinked namesakes. Lineages without a known pedigree anchor retain surname selection. The source register also includes eligible records cited in the printed stories.
 
 Printers take the cover and the interior as separate files. Add `--cover omit` for the interior alone and `--cover only` for the cover page alone. The default keeps the cover as the first page.
 
