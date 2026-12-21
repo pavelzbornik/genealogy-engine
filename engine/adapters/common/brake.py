@@ -485,7 +485,10 @@ def _valid_gate_allow(a, now):
     if not isinstance(a, dict):
         return False
     until, made, reason = a.get("until"), a.get("set"), a.get("reason")
-    if not all(isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t) for t in (until, made)):
+    try:
+        if not all(isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t) for t in (until, made)):
+            return False
+    except OverflowError:   # a JSON integer too large for a float
         return False
     return until > now and 0 < until - made <= GATE_ALLOW_MAX + 60 and isinstance(reason, str) and bool(reason.strip())
 

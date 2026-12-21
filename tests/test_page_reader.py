@@ -1046,6 +1046,7 @@ def test_an_allowance_holds_only_in_the_workspace_that_recorded_it(ws, tmp_path)
     {"until": None, "set": 0, "reason": "x"},
     {"until": "tomorrow", "set": 0, "reason": "x"},
     {"until": math.inf, "set": 0, "reason": "x"},
+    {"until": 10 ** 400, "set": "NOW", "reason": "x"},
     {"until": "NOW+90000", "set": "NOW", "reason": "x"},     # longer than 24 h
     {"until": "NOW+3600", "set": "NOW", "reason": "  "},
     {"until": "NOW+3600", "set": "NOW"},
