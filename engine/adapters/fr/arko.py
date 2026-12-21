@@ -227,6 +227,9 @@ def _write_replacing(folder: Path, name: str, data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
+        umask = os.umask(0)
+        os.umask(umask)
+        os.chmod(tmp, 0o666 & ~umask)   # mkstemp makes the file owner-only; scans get the usual mode
         os.replace(tmp, str(folder / name))
     except BaseException:
         try:

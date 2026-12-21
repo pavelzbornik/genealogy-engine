@@ -685,6 +685,7 @@ def test_the_browser_gets_the_rebuilt_viewer_url(ws):
     assert backend.calls[0] == ("open", VIEWER)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes and unprivileged symlinks")
 def test_an_existing_symlink_is_replaced_not_followed(ws, tmp_path):
     (ws / "scans").mkdir()
     victim = tmp_path / "victim.txt"
@@ -763,3 +764,16 @@ def test_no_view_is_fetched_after_the_lease_ends(ws, how):
     code, out = _fetch(ws, backend, ticket=ticket)
     assert code == 1 and out["copied"] == [1] and "lease ended" in out["error"]
     assert backend.images_seen == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes and unprivileged symlinks")
+def test_written_views_get_the_usual_file_mode_not_owner_only(ws):
+    import os
+    import stat
+
+    old = os.umask(0o022)
+    try:
+        code, _ = _fetch(ws, FakeBackend(), views=(1,))
+    finally:
+        os.umask(old)
+    assert code == 0 and stat.S_IMODE((ws / "scans" / "vue-1.jpg").stat().st_mode) == 0o644
