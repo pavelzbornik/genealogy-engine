@@ -2504,6 +2504,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(json.dumps(output, ensure_ascii=False))
             if message:
                 print(f"page layers: {message}", file=sys.stderr)
+            if code == 0 and output.get("layers"):
+                print(page_reader.layers_table(output), file=sys.stderr)
             return code
         shot = os.path.abspath(args.screenshot) if args.screenshot else None
         res = page_reader.read(root, args.url, wait=args.wait, screenshot=shot, want_html=args.html, route=args.route,

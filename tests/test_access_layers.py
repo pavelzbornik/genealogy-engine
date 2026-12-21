@@ -488,3 +488,47 @@ def test_clearing_or_overwriting_the_reader_result_keeps_the_robots_denial(ws):
     assert _read(ws).code == 0                         # an allowed page on the same site
     assert _layers(ws, check="trawl")[0] == 2
     assert brake.robots_denied(SITE)
+
+
+def test_the_mirror_never_lowers_a_live_stop_layer(state, tmp_path):
+    from engine.adapters.common import brake
+
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    now = brake.time.time()
+    path = legacy / brake._state_file(SITE)
+    path.write_text(json.dumps({"stop": now + 600, "layer": "trawl", "duvod": "x", "odmitnuti": [now]}), encoding="utf-8")
+    _stop(SITE, layer="reader")                       # a later-ending reader stop from this folder
+    assert json.loads(path.read_text(encoding="utf-8"))["layer"] == "trawl"
+
+
+def test_a_result_dated_in_the_future_counts_as_none(state):
+    from engine.adapters.common import brake
+
+    now = brake.time.time()
+    brake._save(brake._state_path(SITE), {"layers": {"trawl": {"result": "failed", "at": now + 30}},
+                                          "robots_denied": now + 30})
+    assert brake.layer_results(SITE, now=now) == {} and not brake.robots_denied(SITE, now=now)
+
+
+def test_the_ladder_shows_a_live_vpn_override_and_an_own_route_gate_allowance(ws):
+    from engine.adapters.common import brake
+
+    brake.set_override(SITE, "vpn", brake.time.time() + 3600, "user confirmed: vpn")
+    assert _layers(ws)[2]["vpn_override"]["reason"] == "user confirmed: vpn"
+    url = "https://archivesenligne1.archives-isere.fr/x"
+    brake.set_gate_allow(url, "ad38", os.path.realpath(ws), brake.time.time() + 3600, "user answered: click")
+    out = _layers(ws, url)[2]
+    assert out["own_route"] and out["gate_allowance"]["reason"] == "user answered: click"
+
+
+def test_cli_page_layers_prints_a_table_with_ages(ws):
+    import subprocess
+
+    env = dict(os.environ, GENEALOGY_BRAKE_STATE=str(ws.parent / "cli-brake2"))
+    run = lambda *a: subprocess.run([sys.executable, "-X", "utf8", "-m", "engine", "--root", str(ws), "page", "layers",
+                                     *a], capture_output=True, text=True, cwd=ROOT, env=env)
+    run(SITE, "--note", "trawl", "failed", "--why", "wall at tier 3")
+    done = run(SITE)
+    assert "trawl" in done.stderr and "failed" in done.stderr and "ago" in done.stderr and "next:" in done.stderr
+    json.loads(done.stdout)

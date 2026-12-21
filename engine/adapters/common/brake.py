@@ -317,8 +317,14 @@ def _mirror_stop(group_name, st):
             with _FileLock(path + ".lock"):
                 other = _load(path)
                 refusals = _recent_refusals([other, st], now)
+                # a live stop there keeps its layer when it holds more rungs: the mirror never lowers a stop
+                kept = other.get("layer") if other.get("stop", 0) > now and _stop_rank(other) > _stop_rank(st) else None
                 if other.get("stop", 0) <= st["stop"]:
                     other.update({k: st[k] for k in ("stop", "duvod", "kdy", "layer") if k in st})
+                if kept:
+                    other["layer"] = kept
+                elif other.get("stop", 0) > now and _stop_rank(st) > _stop_rank(other):
+                    other["layer"] = st.get("layer")
                 other.update({"odmitnuti": refusals, "poradi": len(refusals)})   # a stale number from an old stop must not stick
                 _save(path, other)
         except OSError as e:   # an unwritable old folder must not hide the stop from this process
@@ -670,7 +676,7 @@ def _valid_result(e, now):
     """A well-formed rung result from the last LAYER_MEMORY: a known result, a finite time not in the future."""
     if not isinstance(e, dict) or e.get("result") not in LAYER_RESULTS or not _finite(e.get("at")):
         return False
-    return now - LAYER_MEMORY < e["at"] <= now + 60 and isinstance(e.get("why", ""), str)
+    return now - LAYER_MEMORY < e["at"] <= now and isinstance(e.get("why", ""), str)
 
 
 def _layer_key(host):
@@ -723,7 +729,7 @@ def robots_denied(host, now=None):
         return False
     t = time.time() if now is None else now
     at = _dict(_load(_state_path(site))).get("robots_denied")
-    return _finite(at) and t - LAYER_MEMORY < at <= t + 60
+    return _finite(at) and t - LAYER_MEMORY < at <= t
 
 
 def layer_dead(host, rung, now=None):

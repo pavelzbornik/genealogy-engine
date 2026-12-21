@@ -628,7 +628,8 @@ def layers(root: str, site: Optional[str], *, check: Optional[str] = None, allow
         msg = f"{src.name} {OWN_ROUTE}"
         if check or allow or note:
             return 2, msg, {"site": key, "own_route": True}
-        return 0, msg, {"site": key, "own_route": True}
+        gate_allow = brake.gate_allow_for(host, src.name, workspace)
+        return 0, msg, {"site": key, "own_route": True, **({"gate_allowance": gate_allow} if gate_allow else {})}
     if clear:
         return 0, "", {"site": key, "layer": clear, "cleared_allowance": brake.clear_layer_allow(key, clear, workspace),
                        "cleared_result": brake.clear_layer_result(key, clear)}
@@ -681,4 +682,27 @@ def layers(root: str, site: Optional[str], *, check: Optional[str] = None, allow
                        f"only on a yes run `engine page layers {key} --allow {check} --hours N --reason \"<their "
                        f"answer>\"`"), out
         return 0, "", dict(out, allowed=r["allowed"])
-    return 0, "", {"site": key, "layers": rungs, "next": _next(rungs), "stopped_until": brake.stopped_until(key)}
+    out = {"site": key, "layers": rungs, "next": _next(rungs), "stopped_until": brake.stopped_until(key)}
+    vpn = brake.override_for(key)
+    if vpn:
+        out["vpn_override"] = vpn   # a route of the reader layer, not a layer of its own
+    return 0, "", out
+
+
+def _age(t: float) -> str:
+    s = max(0, int(time.time() - t))
+    return f"{s // 60} min ago" if s < 3600 else f"{s // 3600} h ago"
+
+
+def layers_table(out: Dict[str, Any]) -> str:
+    """The ladder from `layers()` as a few lines for people: each layer's state, last result and its age, and next."""
+    lines = []
+    for r in out.get("layers", []):
+        state = ("stopped" if r["stopped"] else "dead" if r["dead"] else "n/a" if not r["applies"] else
+                 "allowed" if r["allowed"] else "needs a yes" if r["needs_consent"] else "open")
+        res = r.get("result")
+        last = f"{res['result']} {_age(res['at'])}: {res.get('why', '')}" if res else "no result"
+        lines.append(f"  {r['layer']:<8} {state:<12} {last}" + (f" ({r['why_not']})" if not r["applies"] else ""))
+    nxt = out.get("next") or {}
+    lines.append(f"next: {nxt.get('layer') or 'none, tell the user'}" + (" (ask the user first)" if nxt.get("ask") else ""))
+    return "\n".join(lines)
