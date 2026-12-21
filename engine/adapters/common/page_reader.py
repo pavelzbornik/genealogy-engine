@@ -557,8 +557,7 @@ def _ladder(root: str, key: str, workspace: str) -> list:
     project = _project(root)
     consent, robots_ok = project.get("layer_consent") == "ask", project.get("robots_override") == "ask"
     results = brake.layer_results(key)
-    reader = results.get("reader") or {}
-    robots_fail = reader.get("result") == "failed" and reader.get("robots") is True
+    robots_fail = brake.robots_denied(key)
     stop = brake.stop_layer(key)
     rungs = []
     for name in brake.LAYERS:
@@ -580,7 +579,9 @@ def _ladder(root: str, key: str, workspace: str) -> list:
             elif robots_fail and not robots_ok:
                 applies, why_not = False, ('robots.txt disallows the page, and the owner has not set '
                                            '"robots_override": "ask" in project.json')
-        allowed = brake.layer_allow_for(key, name, workspace) if needs else None
+        # an allowance counts only while the owner's setting for its layer is still there
+        setting = robots_ok if name == "robots" else consent
+        allowed = brake.layer_allow_for(key, name, workspace) if needs and setting else None
         rungs.append({"layer": name, "applies": applies, "why_not": why_not, "result": results.get(name),
                       "dead": brake.layer_dead(key, name), "stopped": brake.stop_holds(key, name),
                       "needs_consent": needs, "allowed": allowed,
@@ -657,9 +658,7 @@ def layers(root: str, site: Optional[str], *, check: Optional[str] = None, allow
         if allow in ("trawl", "browser") and project.get("layer_consent") != "ask":
             return 2, (f'opening the {allow} layer is not allowed in this workspace; the workspace owner allows it with '
                        '"layer_consent": "ask" in project.json'), {}
-        reader = brake.layer_results(key).get("reader") or {}
-        if (allow == "trawl" and reader.get("result") == "failed" and reader.get("robots") is True
-                and project.get("robots_override") != "ask"):
+        if allow == "trawl" and brake.robots_denied(key) and project.get("robots_override") != "ask":
             return 2, ('robots.txt disallows the page, and reading against it is not allowed in this workspace '
                        '("robots_override": "ask" in project.json is the owner\'s)'), {}
         until = time.time() + hours * 3600

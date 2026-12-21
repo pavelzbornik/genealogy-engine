@@ -468,3 +468,23 @@ def test_cli_page_layers(ws):
     assert run(SITE, "--check", "browser").returncode == 2
     assert run(SITE, "--allow", "browser", "--hours", "1", "--reason", "user answered: yes").returncode == 0
     assert run(SITE, "--check", "browser").returncode == 0
+
+
+def test_a_browser_allowance_stops_counting_when_the_owner_removes_layer_consent(ws):
+    _layers(ws, allow="browser", hours=2, reason="user answered: click it")
+    _settings(ws)
+    assert _layers(ws, check="browser")[0] == 2
+
+
+def test_clearing_or_overwriting_the_reader_result_keeps_the_robots_denial(ws):
+    from engine.adapters.common import brake
+
+    _settings(ws, layer_consent="ask")                 # no robots_override
+    _read(ws, dict(PAGE, robots="disallowed"))
+    _layers(ws, clear="reader")
+    assert _layers(ws, check="trawl")[0] == 2
+    _layers(ws, note="reader", result="worked", why="another page")
+    assert _layers(ws, check="trawl")[0] == 2
+    assert _read(ws).code == 0                         # an allowed page on the same site
+    assert _layers(ws, check="trawl")[0] == 2
+    assert brake.robots_denied(SITE)

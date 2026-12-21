@@ -696,6 +696,7 @@ def note_layer(host, rung, result, why, by, robots=False, now=None):
                  "kdy": time.strftime("%Y-%m-%d %H:%M")}
         if robots:
             entry["robots"] = True
+            st["robots_denied"] = entry["at"]   # kept apart from the result, which later notes and --clear replace
         layers[rung] = entry
         st["layers"] = layers
         _save(path, st)
@@ -711,6 +712,18 @@ def layer_results(host, now=None):
     t = time.time() if now is None else now
     layers = _dict(_dict(_load(_state_path(site))).get("layers"))
     return {r: dict(e) for r, e in layers.items() if r in LAYERS and _valid_result(e, t)}
+
+
+def robots_denied(host, now=None):
+    """True when robots.txt refused the page reader on this site in the last 24 hours. A later result or --clear on the
+    reader layer does not end it, so trawl keeps needing the owner's robots_override and the user's yes."""
+    try:
+        site = _layer_key(host)
+    except ValueError:
+        return False
+    t = time.time() if now is None else now
+    at = _dict(_load(_state_path(site))).get("robots_denied")
+    return _finite(at) and t - LAYER_MEMORY < at <= t + 60
 
 
 def layer_dead(host, rung, now=None):

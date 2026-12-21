@@ -47,6 +47,8 @@ Each site's brake record (the source's brake key, as `page robots` resolves it) 
 - `result` is `worked`, `failed` (a bot check stayed up, a robots refusal, a wall) or `refused` (HTTP 403/429, a block page, a view-limit redirect, which also records a brake stop).
 - `engine page read` writes its own rung's result on every exit: 0 worked, 1 failed, 2 for `robots.txt` failed, 3 refused. The `robots` rung gets the result when an override was in force. Exit 2 for other reasons (no Camoufox, another host, own-route source) writes nothing.
 - The agent records `trawl` and `browser` results with `--note` (section 3), because the engine doesn't run them.
+- A `robots.txt` refusal is also kept apart from the result, as `robots_denied`, for 24 hours. A later `reader` result or `--clear reader` doesn't end it, so `trawl` keeps needing the owner's `robots_override` and the user's yes.
+- An allowance counts only while the owner's setting for its rung (`layer_consent`, or `robots_override` for `robots`) is still in `project.json`.
 - A `failed` or `refused` result counts for 24 hours. During that time the rung shows as dead, and `page layers` suggests the next one. A later `worked` replaces it, and `--clear` removes it.
 - The results are facts about the site, so every workspace that shares the brake's state folder sees them, like stops. Consent stays per workspace (section 3).
 - An entry that isn't well formed (non-numeric or future times, an unknown rung or result) counts as no entry and crashes nothing.
