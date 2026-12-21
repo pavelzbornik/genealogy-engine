@@ -107,7 +107,9 @@ The full rules, including every check and its message, are in the [guided publis
 
 ## Sending a selection to a host
 
-Some hosts make the book or a family reading site for you. The engine sends them nothing on its own. When you want an agent to help with the transfer, run the local connector, an MCP server on your own computer:
+This is optional. Building the proof, approving and packaging need no host, no account and no connector.
+
+Some hosts make the book or a family reading site for you. The engine sends them nothing on its own. A host may offer its own agent tools and a page where you upload a GEDCOM or a publication ZIP and finish the draft in your browser; you do not need the engine for that. If you use the engine and want your agent to hand a selection over from your computer, run the optional local connector, an MCP server on your own computer:
 
 ```json
 {"mcpServers": {"genealogy-publish": {"command": "python",
@@ -120,7 +122,9 @@ You set `--host` in your client's configuration, so the agent cannot choose wher
 - `describe_input` gives counts only: people, families, chapters, and pictures by rights.
 - `select_and_send` takes the draft the host's own tools created. It signs you in through your browser the first time and opens the selection screen. There you choose who the book is about, the chapters and each picture's rights, and prepare the file. The screen shows the file's SHA-256, the host and the draft. Nothing leaves your computer until you press "Send this selection". "Do not send" deletes the file.
 
-The agent sees counts, reason codes, opaque handles and the draft's status. It never sees names, file names, paths, file contents, upload links or your sign-in. Names and files appear only on the pages served on your computer. A workspace sends its tree only for now; to send chapters and pictures, choose a publication ZIP. The connector never shares, invites, orders or pays.
+Uploading always needs your explicit consent: the connector sends only the exact file shown on the screen, with its SHA-256, after you press "Send this selection".
+
+The agent sees counts, reason codes, opaque handles and the draft's status. It never sees names, file names, paths, file contents, upload links or your sign-in. Names and files appear only on the pages served on your computer. A workspace sends its tree only; chapters and pictures travel in a publication ZIP that passes the same checks as `publish`. The connector never shares, invites, orders or pays.
 
 ### The upload contract
 

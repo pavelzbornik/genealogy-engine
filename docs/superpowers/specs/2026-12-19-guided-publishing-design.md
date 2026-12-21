@@ -1,10 +1,19 @@
 # Guided publishing
 
-Status: draft, revised on 19 December 2026 after review. Not approved.
+Status: approved for implementation. Revised on 21 December 2026 to keep the free local route independent of any host and to mark the connector as an optional adapter.
 
 ## Goal
 
 A family historian can turn what they already have into a book and poster they trust. They can do this alone and free on their own computer. If they choose, they can also hand a selection to a hosting or print service, either by uploading a file or through an agent. Both routes produce the same private proof from the same engine code, so pages, omissions, privacy and approval agree. The engine stays host-neutral: it names no service, needs no account and runs fully offline.
+
+## What ships and what is planned
+
+- **Ships, free and independent.** The local route (`publish`, `answer`, `approve`, `package`), the private proof page, the approved edition packages and the `genealogy-publish` skill. They need no account, no host and no connector, and they work offline.
+- **Optional, held for review.** The local connector (`publish mcp`), an MCP server over stdio that an engine user may run to hand a selection to a host. It is an adapter on the person's own computer, not a host's remote MCP service. No host may require it, and nobody needs to install the engine to use a host.
+- **Belongs to each host.** Its hosted MCP tools, its own publishing skill, its upload page, and completion of the same draft in the person's browser with no engine. Review, sharing, invitations, ordering and payment are the host's too.
+- **One input format for everyone.** A host accepts a conforming `genealogy-publication-input` v1 package from any producer: the engine, the connector, another program, or a file the person uploads. The upload contract below is the only interface between the connector and a host.
+- **Inputs.** A workspace sends its tree only. Chapters and pictures travel in a conforming publication package (a ZIP with `publication.json`).
+- **Consent.** Nothing is uploaded without the owner's explicit confirmation, on their own screen, of the exact file shown with its digest.
 
 The shared example in every demo is the invented *Lavergne & Morel*, Edition 2, chapter "The wedding in Montfleury" (Jean-Baptiste Lavergne and Marie-Thérèse Morel, married in Montfleury in 1921), from the couple chart's French fixture. Demo page numbers are illustrative. Real ones come from generated output.
 
@@ -14,7 +23,7 @@ The shared example in every demo is the invented *Lavergne & Morel*, Edition 2, 
 2. **Pick a route.**
    - *On their own computer, free.* One command opens a private proof in their browser.
    - *Through a service, by file.* They upload the GEDCOM or ZIP on the service's page.
-   - *Through a service, by agent.* They ask their agent, for example: "a French book and poster about the 1921 wedding". A selection screen opens on their own computer. There they pick the branch, the story and the permitted illustrations, see where it will go, and press "Send this selection". The agent never sees the files or names. They get a private review link back.
+   - *Through a service, by agent.* They ask their agent, for example: "a French book and poster about the 1921 wedding". The agent uses the service's own tools, and the person uploads or completes the draft in the service's browser page, with no engine installed. An engine user can instead run the optional local connector: a selection screen opens on their own computer, where they pick the branch, the story and the permitted illustrations, see where it will go, and press "Send this selection". Either way the agent never sees the files or names, and the person gets a private review link back.
 3. **See the book itself.** The proof opens at the spread that needs checking, at full size, with the matching poster one click away. The pages are the engine's own, and the same files a printer would receive.
 4. **One decision at a time, beside the page it affects.** Example: "This illustration has no recorded permission. Leave it out, or confirm you may reproduce it." Restricted and living people stay hidden, and the proof never offers to show them. Counts and checks sit behind a details link.
 5. **Keep the free PDF.** The full-quality PDF is free to download at any time.
@@ -37,7 +46,7 @@ The group's combined walkthrough, which the strategy thread owns, shows these st
 | Free full-quality PDF | yes | offers the same file for download |
 | Local browser proof and approval | yes | no |
 | Hosted proof page and approval | no | yes, showing the engine's pages unchanged |
-| Ask what to send, confirm, stream the selection | local connector, with a trusted picker and selection screen | `create_draft` (no family data), records the confirmation, issues single-use upload slots to the signed-in connector only, applies its own size limits |
+| Ask what to send, confirm, stream the selection | optional local connector for engine users, with a trusted picker and selection screen; never required by a host | `create_draft` (no family data), records the confirmation, issues single-use upload slots to the signed-in connector only, applies its own size limits; also lets the person upload and complete the same draft in its own browser page with no engine |
 | Hosted MCP tools (create draft, status, quote, order) | no | yes |
 | Storage, retention, deletion of raw input | deletes its own temporary folders | deletes uploads after processing, cancellation or expiry |
 | Accounts, invitations, payment, printing | no | yes |
@@ -189,7 +198,7 @@ Exit codes: 0 done, 1 input or settings error, 2 blocked (open decisions, no app
 
 ## Optional transfer to a host
 
-A hosted MCP endpoint cannot read files on the historian's computer. The engine therefore ships a local connector: an MCP server over stdio (`python -m engine publish mcp`), with the same functions as CLI subcommands. It runs where the research is. The engine defines only the connector and a small upload contract. Hosted tools belong to each host.
+A hosted MCP endpoint cannot read files on the historian's computer. For people who use the engine, it offers an optional local connector: an MCP server over stdio (`python -m engine publish mcp`) that runs where the research is. It is an adapter, not a host's MCP service. A host must not require it: the person can always upload a conforming file or complete the same draft in the host's browser page without the engine. The engine defines only the connector and a small upload contract, which any producer may follow. Hosted tools and a host's own publishing skill belong to that host. The local route works the same whether or not the connector is used.
 
 **What the agent sees.** Model messages and logs carry only counts, reason codes, opaque ids, statuses and the host's signed-in review link. They never carry names, file names, paths, file contents, upload URLs or tokens.
 
@@ -265,9 +274,9 @@ Withheld and living people are absent from every reader file. Only json, md, pdf
 
 ## The skill
 
-`engine/skills/genealogy-publish/SKILL.md` is in the `common` group. Someone without a workspace copies the folder into their agent's skills directory. It wraps the local helper:
+`engine/skills/genealogy-publish/SKILL.md` is in the `common` group. Someone without a workspace copies the folder into their agent's skills directory. It wraps the free local route and depends on no host. A host ships its own skill for its own tools.
 
-- When the person asks to send work to a service, it calls the host's `create_draft`, then `choose_input` (automatic inside a workspace) and `select_and_send`, and lets the person choose and confirm on their own screen.
+- Only when the person asks to send work to a service and runs the optional connector, it calls the host's `create_draft`, then `choose_input` (automatic inside a workspace) and `select_and_send`, and lets the person choose and confirm on their own screen.
 - It gives the person the proof or review link and stops. It never answers decisions, approves, shares, orders or pays.
 - It keeps GEDCOM contents, names, file names, story text, images, reports, PDFs, upload slots and tokens out of messages. It quotes counts, statuses and ids.
 
@@ -284,7 +293,7 @@ Withheld and living people are absent from every reader file. Only json, md, pdf
 
 ## Out of scope
 
-Hosted MCP tools, storage, accounts, invitations, payment and printing, which belong to hosts. New research, scraping or registry access. Changes to the privacy rules, importer fidelity or chart rendering, which belong to their branches. An agent end-to-end run, which the maintainer skipped.
+Hosted MCP tools, a host's own publishing skill and browser completion, storage, accounts, invitations, payment and printing, which belong to hosts. New research, scraping or registry access. Changes to the privacy rules, importer fidelity or chart rendering, which belong to their branches. An agent end-to-end run, which the maintainer skipped.
 
 ## Delivery
 
@@ -292,7 +301,7 @@ Three PRs, each with a cross-family review, after PRs #176 and #177:
 
 1. Input reading (plain GEDCOM, ZIP, optional `publication.json`, native workspace), the headless API through `build_proof`, `answer` and `approve`, the local proof page and its details.
 2. `package` with print and reader parts, using the shared rendition.
-3. The local connector, the selection screen, the upload contract and the skill.
+3. The optional local connector, the selection screen and the upload contract (#197). It stays unmerged until an agent journey that uses only a host's own tools, with no engine installed, has been shown, and the maintainer approves it separately. The skill and the local route ship without it.
 
 ## Examples
 
