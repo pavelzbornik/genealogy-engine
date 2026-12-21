@@ -1,72 +1,101 @@
-# Arkothèque downloads in a browser the user drives
+# Workspace browser: Arkothèque downloads in a real browser the agent drives
 
-On 21 December 2026 AD38's firewall refused the T3 preview browser on its first page load ("Attack detected", HTTP 403). It was one request from an address that had sent only a few during the day. The same address, on the same day, loaded the same viewer page without trouble in an ordinary Chrome driven by a person: once on the user's desktop, and once in Google Chrome on the workspace machine, opened over VNC. The preview browser runs the portal's new anti-scraping check by itself and is refused. Real Chrome gets the "click to continue" gate, and passes when the person clicks it. The preview browser reports no plugins, a common sign of automation, which is the likely reason.
+## Why
 
-AD38 also moved to a new viewer ("changement de visionneuse"). A network log taken in the new viewer shows that what the downloader relies on hasn't changed:
+On 21 December 2026 AD38's firewall refused the T3 preview browser on its first page load ("Attack detected", HTTP 403). The machine had sent only a few requests that day. Later the same day, from the same address, the same viewer page loaded in:
+
+- an ordinary Chrome on the user's desktop;
+- Google Chrome on the workspace machine, driven by the user over VNC;
+- that same Chrome driven by an agent over the DevTools protocol (CDP) on localhost. The portal showed its "click to continue" gate, the agent clicked it under the user's `page gate` allowance (PR #199), and it then fetched full-size views with no block;
+- Ardia, a Chromium-based browser with its own agent CLI, driven by an agent. It also fetched a full-size view with no block.
+
+The preview browser reports no plugins and runs the portal's new check by itself, and it is refused. Real browsers are let through, and get the gate to click when the portal wants it.
+
+AD38 also moved to a new viewer, but nothing the downloader relies on changed:
 
 - the info endpoint `/_recherche-api/visionneuse-infos/<moteur>/<fiche>/<field>/image/<id>`;
 - `medias[0].sources[n].src`;
-- the IIIF level-2 image service under `/_recherche-images/show/...`.
+- the IIIF level-2 image service, where `src + /full/full/0/default.jpg` is the full-size view.
 
-So `fr arko js` still works, and the `url` values in `data/volumes.json` still parse.
+The `url` values in `data/volumes.json` still parse.
 
-What changes is who runs the browser. For the Arkothèque portals, the T3 preview tab is off limits. The downloader runs in a browser the user drives. The agent prepares the batch, takes and releases the ticket, and files the views, but never controls the browser.
+Browser downloads were the weak point in the test. Playwright points them into its own temporary folder and drops them when it disconnects, and the T3 preview keeps only 20 downloads. Fetching the image inside the page (same origin, with the gate's cookie) and handing the bytes to the engine avoids downloads altogether.
 
-## 1. The route
+## 1. The workspace browser (optional tool)
 
-1. The agent takes the access ticket and prints the script, as now (`engine access take`, then `fr arko js ... --ticket`).
-2. The agent shows the user the viewer URL and the script (in T3, with `send_to_user`). The user:
-   - opens the viewer URL in their browser and clicks the gate if it shows;
-   - opens DevTools (F12) → Console and pastes the script. Chrome asks once per profile to type "allow pasting" first. On the first batch, Chrome also asks whether the site may download multiple files; the user allows it once for the portal.
-3. The script downloads the batch one view at a time, as now. At the end it also saves `<prefix>-status.txt`, holding the same line `fr arko status-js` prints ("done 97:1079897 …" or the `BLOCKED` / `ERROR` line). The user doesn't have to copy anything back.
-4. The agent collects from the folder the browser saves into: `fr arko collect --from-dir <folder> <dest> --prefix ... --views ... --ticket <ticket>`. With `--from-dir`, collect:
-   - builds the download list from the folder;
-   - reads `<prefix>-status.txt` for the sizes the server sent, so `--status` isn't needed;
-   - takes Chrome's renamed duplicates (`<prefix>-vue-N (1).jpg`) as later copies, the newest file winning.
+A **workspace browser** is a real browser the owner runs on the workspace machine. Agents may drive it for sources that refuse automated or preview browsers.
 
-   A `BLOCKED` or `ERROR` status makes `collect` exit 1, print the reason, and copy nothing. The agent then runs `fr arko stop` as the skill already says.
+- It is off unless `project.json` lists `"workspace-browser"` in `optional_tools` and says which backend to use:
+  - `"workspace_browser": {"backend": "cdp", "endpoint": "http://127.0.0.1:9222"}` attaches to any Chromium (Google Chrome, Ardia, Chromium) started with `--remote-debugging-port`;
+  - `"workspace_browser": {"backend": "ardia"}` drives Ardia through its own CLI (`ardia browse script`), found on `PATH` or through `$ARDIA_BIN`.
+- The engine never starts, installs, configures or disguises the browser. It doesn't change fingerprints, simulate a person's input, or patch anything. The owner starts the browser. The README shows a generic way to run one on a headless server: Xvfb, a window manager, Chrome with its own profile, and x11vnc on localhost reached through `ssh -L`.
+- The `cdp` backend refuses an endpoint that isn't loopback (`127.0.0.1`, `::1`, `localhost`). That port gives full control of the browser.
+- The `cdp` backend needs Playwright. `engine browser setup` installs it into its own virtualenv (`~/.local/share/genealogy-engine/browser`, or `$GENEALOGY_BROWSER_HOME`), as `engine page setup` does for Camoufox. The engine runs a small runner there and talks to it with one JSON line per message, as the page reader does. The `ardia` backend needs nothing extra.
+- `engine browser status` prints the backend, whether it is reachable, its user agent, and the number of open tabs. It never prints tab URLs or titles.
+- The agent sees and can act on every tab in that browser. The README and skill say to give it a profile used only for archive work, with no personal logins.
 
-The folder is the user's browser download folder. On the same machine as the workspace, the agent reads it directly. Anywhere else, the user copies the files over, or `--from-dir` points at a synced folder. The engine knows no machine-specific paths.
+Both backends implement one small interface (`engine/adapters/common/workspace_browser.py`):
 
-## 2. A browser on the workspace machine (optional)
+- `open(url) -> {title, url, gate, blocked}` opens a new tab and reports what it shows. `gate` is the "click to continue" interstitial (the page reader's `CHALLENGE` patterns), and `blocked` is a block page.
+- `click_gate(tab)` clicks the interstitial's continue button once and reports the state again.
+- `fetch_image(tab, path) -> bytes` fetches a same-origin path inside the tab and returns the body, with the HTTP status and content type.
+- `close(tab)` closes only tabs the engine opened.
 
-When the workspace lives on a headless server, the user can drive a real browser there over VNC, so downloads land where the agent can read them. The README gets a short, generic recipe:
+## 2. `fr arko fetch`
 
-- a virtual display (`Xvfb`), a window manager, Chrome with its own profile and download folder;
-- `x11vnc` listening on localhost only, with a password file, reached through `ssh -L`.
+`fr arko fetch <viewer_url> --views 97-116 --dest <scan folder> --ticket <ticket> [--delay 6]` replaces `fr arko js` + `collect` on the workspace-browser route. It:
 
-The engine doesn't start or manage this session. The browser stays the user's: the agent doesn't automate it, and doesn't attach to it through the DevTools protocol.
+1. refuses without the workspace browser (exit 2, with the next step: "the owner turns on workspace-browser, or the user downloads by hand");
+2. checks the brake and the ticket, as `fr arko js` does;
+3. opens the viewer URL in a new tab. On a block page it runs `fr arko stop` and exits 3. On a gate it runs the `page gate` check:
+   - with a live allowance, it clicks once. If the gate is still there, it exits 4 ("ask the user"), and a block page after the click exits 3 with a stop;
+   - without one, it exits 4 and prints what the agent should ask the user (the PR #199 dialog);
+4. reads the info JSON in the tab and fetches each view's full image, at least `--delay` seconds apart (default 6, minimum 3), taking a brake turn for each. It writes `dest/vue-N.jpg` only when the body is a JPEG, and treats a 403 or 654-byte answer, or "Attack detected" / "request has been blocked", as a block (stop, exit 3);
+5. prints `{"copied": [...], "missing": [...]}` and releases the ticket with the views it fetched, then closes its tab.
 
-## 3. Steering (`archives-fr/SKILL.md`)
+Batches stay at 20 views or fewer, and the existing ticket queue, the 30-per-hour budget and the 10-minute pause apply unchanged. `fr arko js`, `status-js` and `collect` stay for the manual route: a person runs the script in their own browser.
 
-- The Arkothèque section says the T3 preview browser is refused by these portals' firewall (since 21 Dec 2026). Agents don't open them in a preview tab, and `preview_evaluate` no longer runs the downloader there. Step 1's gate-click rule (PR #199) no longer applies to Arkothèque, because the user's browser shows the gate to the user. The rule stays in the engine for other portals.
-- The steps become: take the ticket → print the script → hand the URL and script to the user → wait for the user's "done" → `collect --from-dir`. Batches stay at 20 views or fewer, with the same pacing and the same block handling.
-- The agent never asks the user to reload after a block, or to try another browser or network to get past one.
+## 3. Steering
 
-`genealogy-core/trawl.md` gets one line: a portal that refuses the preview browser is worked in the user's browser, as above.
+- `archives-fr/SKILL.md`, Arkothèque section:
+  - The T3 preview browser is refused by these portals' firewall (since 21 Dec 2026), so agents don't open them in the preview.
+  - With the workspace browser on, they use `fr arko fetch`.
+  - On exit 4 they follow the PR #199 dialog: offer "I'll click it in the workspace browser" first, then "Let the agent click it for N hours in this workspace". They record only that second answer with `page gate --allow`, then run `fetch` again.
+  - Exit 3 is a block: tell the user, no retry, by no route.
+  - Without the workspace browser, the agent tells the user AD38 needs it, or a manual download with `fr arko js`, or FamilySearch microfilm where it covers the register.
+- `trawl.md`: one line saying sources that refuse the preview browser go through the workspace browser where the owner turned it on.
+- An agent never edits `optional_tools` or `workspace_browser`, and never starts or restarts the owner's browser.
 
 ## 4. Docs
 
-The README's Arkothèque line and the `fr arko` help text mention the user's browser and `--from-dir`.
+The README covers the workspace-browser tool: its settings, both backends, `engine browser setup|status`, the VNC recipe, and the dedicated profile. The `fr arko` help text lists `fetch`.
 
 ## Lifecycle
 
-No user-created things. Download files stay in the user's folder; `collect` copies and never deletes, as now.
+No user-created things. The owner's settings live in `project.json`, edited by hand. Fetched views go to the scan folder, and nothing is deleted.
 
 ## Done when
 
-- At the end of a run, `fr arko js` output saves `<prefix>-status.txt` holding the status line (checked by running the script's text through the existing JS-string tests: the status download and its name).
-- `fr arko collect --from-dir <dir>`:
-  - copies `<prefix>-vue-N.jpg` for the wanted views;
-  - takes `<prefix>-vue-N (k).jpg` as later copies, so the newest wins;
-  - checks sizes against `<prefix>-status.txt` when present, and lists mismatches under `size_mismatch`;
-  - exits 1 and copies nothing when the status says `BLOCKED` or `ERROR`;
-  - releases the ticket with `--ticket` as now.
-- `collect` with a JSON download list behaves as before.
-- `archives-fr/SKILL.md`, `trawl.md` and README describe the route as in sections 1 to 4, and no longer tell agents to use the preview tab for Arkothèque.
-- The gate (`TMPDIR=~/.cache/gpr uvx --from pytest pytest -q -p no:cacheprovider`) passes.
-- One live batch of 3 to 5 AD38 views, run by the user in the VNC Chrome and collected with `--from-dir`, lands in a scan folder. This is checked after merge, under a ticket.
+- **Without the tool:** `engine browser status` and `fr arko fetch` exit 2 with the next step when `workspace-browser` isn't in `optional_tools`.
+- **Endpoint check:** the `cdp` backend refuses a non-loopback endpoint (exit 2).
+- **Fake backend tests** (no real browser) for `fr arko fetch`:
+  - **Ticket and spacing:** it checks the ticket, takes a brake turn per view, and keeps the delay.
+  - **Files:** it writes only JPEG bodies, and releases the ticket with the count it fetched.
+  - **Gate, no allowance:** exit 4 with the dialog text, no click.
+  - **Gate, live allowance:** exactly one click.
+  - **Gate after the click:** exit 4.
+  - **Block page:** on open, after the click, or as an image answer (403, 654 bytes, block text), it records a stop and exits 3.
+- **Backend tests:**
+  - the `ardia` backend builds its `ardia browse script` call without shell interpolation of the URL, using `--out` for image bytes;
+  - the `cdp` runner's line protocol is tested with a fake browser.
+- **Docs:** `archives-fr/SKILL.md`, `trawl.md` and README describe the route as in sections 1 to 4.
+- **Gate:** `TMPDIR=~/.cache/gpr uvx --from pytest pytest -q -p no:cacheprovider` passes.
+- **Live, after merge, each under its own ticket:** a 3-view AD38 batch with `fr arko fetch` through each backend (the VNC Chrome over CDP, and Ardia) lands in a scan folder.
 
 ## Build
 
-One task, test first: tests in the existing `fr arko` test file for the status file and `--from-dir`, then `arko_downloader_js`, `collect_arko_downloads` / the CLI, then the docs.
+Test-first throughout; one commit per task.
+
+1. `workspace_browser.py`: the settings, the interface, the loopback check, the `ardia` backend, the `cdp` backend with its runner and `engine browser setup|status`.
+2. `fr arko fetch` in `engine/adapters/fr/arko.py` and the CLI, on a fake backend.
+3. Docs: README, `archives-fr/SKILL.md`, `trawl.md`, and the `fr arko` help.
