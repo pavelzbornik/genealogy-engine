@@ -10,6 +10,11 @@ plain reason, never raised. `CHART_KINDS` lists each kind's layouts and the opti
 * `descendants`: a top-down descendant tree from a couple, or from one person across all their unions
   (`variant="person"`), as a poster or one page; `continue_sheets` carries subtrees that do not fit onto further
   sheets of the same PDF.
+* `lifelines`: one row per person with a bar from birth to death on a shared decade axis and the couple's marriage
+  marked. By default the couple's parents, the couple and their children; `scope="ancestors"` or
+  `scope="descendants"` widens it by `generations`. `continue_sheets` carries rows onto further sheets.
+* `hourglass`: one person between their ancestors (`generations` up, default 2) and their descendants
+  (`descendants` down, default 2), each marriage a labelled band with its children under it.
 """
 from __future__ import annotations
 
@@ -31,9 +36,21 @@ CHART_KINDS: Dict[str, Dict[str, Any]] = {
         "options": ("partner", "generations", "variant", "continue"),
         "variants": ("couple", "person"),
     },
+    "lifelines": {
+        "summary": "When the couple's family lived, side by side on one time axis",
+        "layouts": ("poster", "page"),
+        "options": ("partner", "generations", "scope", "continue"),
+        "scopes": ("ancestors", "descendants"),
+    },
+    "hourglass": {
+        "summary": "One person's ancestors above and descendants below, marriage by marriage",
+        "layouts": ("poster", "page"),
+        "options": ("generations", "descendants"),
+    },
 }
 
-_OPTION_FLAGS = {"descendants": "--descendants", "variant": "--variant", "continue": "--continue"}
+_OPTION_FLAGS = {"descendants": "--descendants", "variant": "--variant", "continue": "--continue", "scope": "--scope",
+                 "partner": "--with"}
 
 
 def _users(option: str) -> str:
@@ -41,12 +58,14 @@ def _users(option: str) -> str:
 
 
 def _validate(kind: str, layout: str, descendants: Optional[int], variant: Optional[str],
-              continue_sheets: bool) -> Optional[str]:
+              continue_sheets: bool, scope: Optional[str] = None, partner: Optional[str] = None,
+              generations: Optional[int] = None) -> Optional[str]:
     if kind not in CHART_KINDS:
         return f"The {kind!r} chart is not available yet. Available kinds: {', '.join(CHART_KINDS)}."
     spec = CHART_KINDS[kind]
     for option, given in (("descendants", descendants is not None), ("variant", variant is not None),
-                          ("continue", continue_sheets)):
+                          ("continue", continue_sheets), ("scope", scope is not None),
+                          ("partner", partner is not None)):
         if given and option not in spec["options"]:
             return f"{_OPTION_FLAGS[option]} does not apply to the {kind} chart. It is used by: {_users(option)}."
     if layout not in spec["layouts"]:
@@ -60,6 +79,12 @@ def _validate(kind: str, layout: str, descendants: Optional[int], variant: Optio
                 return "--descendants takes 1 to 4 generations below the couple."
             if layout not in ("poster", "page"):
                 return "The extended couple (--descendants) prints as a poster or one page, not a spread."
+    if kind == "lifelines" and scope is not None and scope not in spec["scopes"]:
+        return f"The lifelines chart has no {scope!r} scope. Its scopes: {', '.join(spec['scopes'])}."
+    if kind == "lifelines" and generations is not None and scope is None:
+        return "--generations widens lifelines only with --scope ancestors or --scope descendants."
+    if kind == "hourglass" and descendants is not None and not 0 <= descendants <= 4:
+        return "--descendants takes 0 to 4 generations below the person on the hourglass."
     if kind == "descendants" and variant is not None and variant not in spec["variants"]:
         return f"The descendants chart has no {variant!r} variant. Its variants: {', '.join(spec['variants'])}."
     return None
@@ -90,12 +115,12 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
                  person: Optional[str] = None, partner: Optional[str] = None, layout: str = "poster",
                  generations: Optional[int] = None, descendants: Optional[int] = None, variant: Optional[str] = None,
                  audience: str = "private", theme: Optional[str] = None, locale: Optional[str] = None,
-                 continue_sheets: bool = False) -> Dict[str, Any]:
+                 continue_sheets: bool = False, scope: Optional[str] = None) -> Dict[str, Any]:
     """Build, lay out and write one chart. `out_path` ending in .pdf renders through WeasyPrint; anything else
     writes the HTML only. Returns the author's report."""
     report: Dict[str, Any] = {"report_version": REPORT_VERSION, "kind": kind, "layout": layout, "unsupported": None,
                               "path": None, "warnings": []}
-    problem = _validate(kind, layout, descendants, variant, continue_sheets)
+    problem = _validate(kind, layout, descendants, variant, continue_sheets, scope, partner, generations)
     if problem:
         report["unsupported"] = problem
         return report
@@ -106,6 +131,12 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
                                      layout=layout, generations=generations, theme=theme, locale=locale,
                                      audience=audience)
         return {"report_version": result.pop("report_version"), "kind": kind, **result}
+    if kind in ("lifelines", "hourglass"):
+        from .time_charts import render_time_chart
+
+        report.update(render_time_chart(con, out_path, kind, person, partner, layout, generations, descendants,
+                                        audience, theme, locale, continue_sheets, scope))
+        return report
 
     from .couple_render import write_chart
     from .chart_plate import clearance_check

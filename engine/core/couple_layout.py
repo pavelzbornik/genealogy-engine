@@ -79,6 +79,7 @@ class Line:
     color: str = "line-strong"
     width_pt: float = 0.6
     dashed: bool = False
+    dash: Optional[Tuple[float, float]] = None   # explicit dash and gap in mm, for thick bars
 
 
 @dataclass

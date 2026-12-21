@@ -90,6 +90,8 @@ OTHER = {
         'publish',
         'export chart couple',
         'export chart descendants',
+        'export chart lifelines',
+        'export chart hourglass',
         'import gedcom',
         'init',
         'migrate',

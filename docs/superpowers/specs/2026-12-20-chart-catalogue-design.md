@@ -89,7 +89,7 @@ The focus person at the left and ancestors to the right in generation columns, w
 
 ### Lifelines (`lifelines`)
 
-One row per person, with a bar from the visible birth year to the visible death year on a shared year axis. The scope is ancestors (default, up to `--generations`) or descendants. Rows follow the same order as the tree: for descendants, by d'Aboville number; for ancestors, by generation and then by number. The axis runs from the earliest to the latest printable year, rounded to the decade. Dates that are only estimated draw a dashed bar end. A person with no printable dates gets a name row without a bar.
+One row per person, with a bar from the visible birth year to the visible death year on a shared year axis. By default the rows are the couple's parents, the couple and the union's children. `--scope ancestors` or `--scope descendants` widens that by `--generations`. Rows follow the same order as the tree: for descendants, by d'Aboville number; for ancestors, by generation and then by number. The axis runs from the earliest to the latest printable year, rounded to the decade. Dates that are only estimated draw a dashed bar end. A person with no printable dates gets a name row without a bar.
 
 ### Hourglass (`hourglass`)
 
@@ -101,7 +101,7 @@ Each slice is one PR. Slice 1 is stacked on the couple chart PR, and the others 
 
 1. The `charts.py` registry and `render_chart`, the shared plate and card style, descendant selection by union, the extended couple (`couple --descendants N`) and the `descendants` kind with continuation sheets. Status: built in `charts.py`, `chart_plate.py`, `descendants.py` and `descendant_layout.py`. The guide's table covers the slice 1 kinds; the proof image per kind follows with slice 4.
 2. The radial layout and renderer: `descendant-fan` and the print export of the ancestor `fan`.
-3. The time axis and the hourglass: `lifelines` and `hourglass`.
+3. The time axis and the hourglass: `lifelines` and `hourglass`. Status: built in `lifelines.py`, `hourglass.py` and `time_charts.py`, with `--scope` on the CLI. Lifelines default to the couple's parents, the couple and their children, and `--scope` widens that, as the approved design shows. `--continue` carries lifelines onto further sheets. The hourglass takes `--generations` up and `--descendants` down, 2 each by default.
 4. Winged and horizontal kinds: `bowtie` with its `rect` and `curved` (butterfly) variants, `family-bowtie` and the print export of `pedigree`. Then the guide's catalogue table, with a proof of every kind from the Lavergne–Morel family.
 
 Every slice compares each actual render with its approved design at the same size and lists material deviations in its PR.

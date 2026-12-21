@@ -32,6 +32,15 @@ def branch_color(branch: int) -> str:
     return "gold" if branch < 0 else ("accent" if branch % 2 == 0 else "gold")
 
 
+# A third, quieter branch colour per book theme, for descendants next to the two ancestral lines (lifelines). The
+# book themes have no such token, so the charts define it here; a custom theme falls back to its soft ink.
+QUIET_COLORS = {"heirloom": "#4F6656", "nocturne": "#55685F", "atlas": "#5D7457"}
+
+
+def quiet_color(theme: Any) -> str:
+    return QUIET_COLORS.get(getattr(theme, "name", ""), theme.css_vars.get("--ink-soft", "#6B635B"))
+
+
 class Fit(Exception):
     """This attempt does not fit; the caller tries smaller type, narrower cards or fewer generations."""
 
