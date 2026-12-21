@@ -2409,10 +2409,13 @@ def build_book_model(
             pid = entry.anchor_id[2:]
             entry.partners = [f"p-{p}" for p in spouses_of[pid] if f"p-{p}" in registered]
             entry.tree_years = person_years(persons[pid])
-            if scope_norm == "branch" and any(f"p-{p}" not in registered and p in persons
-                                              and not persons[p]["withheld"] for p in spouses_of[pid]):
-                # Branch biographies can mention a spouse outside the descendant list.
-                entry.tree_details = None
+            if scope_norm == "branch":
+                # Keep the original spouse text only for people outside the diagram.
+                outside = [persons[p]["full_name"] for p in spouses_of[pid]
+                           if f"p-{p}" not in registered and p in persons and not persons[p]["withheld"]]
+                if outside:
+                    marriage = t["married"] + "\u00a0" + ", ".join(outside)
+                    entry.tree_details = " · ".join(filter(None, (marriage, entry.tree_details)))
     registered_children = {
         f"p-{parent}": [f"p-{child}" for child in children if f"p-{child}" in registered]
         for parent, children in children_of.items() if f"p-{parent}" in registered

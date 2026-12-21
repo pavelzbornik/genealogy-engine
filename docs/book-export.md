@@ -89,15 +89,15 @@ In a print PDF, read each family from left to right. The first column identifies
 
 Follow an arrow from a grandparent to the same person at the start of another tree. Up to five overlapping arrows use different colours and stroke patterns so they also work in grayscale. A page reference takes over when a branch continues on another page or the margin is full. Use the person number in the source key to find the corresponding records. The story, name index and place index still point to the full biography.
 
-General and personal print PDFs use the same layout for family, lineage, surname and branch books. The latter two keep their descendant numbers and separate registers. Standalone HTML keeps the two-column family register. Mobile books use a single column.
+General and personal print PDFs use the same layout for family, lineage, surname and branch books. The latter two keep their descendant numbers and separate registers. Standalone HTML keeps the two-column family register and the generation bands in lineage registers. Mobile books use a single column.
 
-The same ancestor numbers appear in the fan, pedigree charts, story diagrams and cross-references. Czech uses K, French uses Sosa and English uses Ahnentafel. In print the generation heading gives the prefix and range, and each row shows the number alone. Descendant numbering is unchanged.
+The same ancestor numbers appear in the fan, pedigree charts, story diagrams and cross-references. Czech uses K, French uses Sosa and English uses Ahnentafel. The first column gives the prefix and number. Parents and grandparents show just the number. Descendant numbering is unchanged.
 
-For accurate page breaks, export directly to PDF. The exporter measures rows with WeasyPrint through its Python package or uvx. Standalone HTML and installations with only the WeasyPrint executable use estimated heights.
+For accurate page breaks, export directly to PDF. The exporter measures rows with WeasyPrint through its Python package or uvx. Standalone HTML and installations with only the WeasyPrint executable use estimated heights. If an individual family diagram cannot fit a page, the book uses the flowing text register so that long biographies can continue on the next page.
 
 ## Reference pages
 
-The print edition fits up to two four-generation continuation charts on a page. A chart moves to the next page if it needs more room. Consecutive descendant registers can share a page. The source register orders dated entries by the date shown and keeps undated entries at the end.
+The print edition fits up to two four-generation continuation charts on a page. A chart moves to the next page if it needs more room. Each printed tree register begins on a new page. The source register orders dated entries by the date shown and keeps undated entries at the end.
 
 Unknown people retain their numbers in the ancestor register. The person index omits unnamed entries. When using the WeasyPrint Python package or uvx, the PDF exporter resolves the place index after pagination and links to the first six distinct pages for each place. Standalone HTML and the executable-only fallback list individual references because the exporter cannot inspect their page numbers.
 

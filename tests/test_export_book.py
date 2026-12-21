@@ -1401,8 +1401,8 @@ def test_family_groups_preserve_single_parents_and_pedigree_collapse(tmp_path):
     cards = families(group, parents)
     assert cards[0].focus == "p-I8"
     assert cards[0].sides == [("p-I16", ["p-I32"])]
-    assert (3, ["p-I16"], ["p-I100"]) in cards[0].relatives
-    assert (4, ["p-I8"], ["p-I9"]) in cards[0].relatives
+    assert ("children", ["p-I16"], ["p-I100"]) in cards[0].relatives
+    assert ("partner", ["p-I8"], ["p-I9"]) in cards[0].relatives
     parents["p-I8"].append("p-I32")
     cards = families(group, parents)
     assert cards[0].sides == [("p-I16", ["p-I32"]), ("p-I32", [])]
@@ -1432,3 +1432,62 @@ def test_print_tree_marks_only_recorded_unions(tmp_path, monkeypatch):
         con.execute("DELETE FROM relationships WHERE kind='spouse'")
         model = build_book_model(con, root)
         assert 'class="tree-union"' not in build_book_html(model, measure_register=True)
+
+
+def test_family_print_links_recorded_partners_without_showing_hidden_child(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT INTO relationships VALUES ('union','spouse','I4','I5','spouse',"
+                    "'accepted',NULL,'','test')")
+        model = build_book_model(con, root, rendition="shared")
+    html = build_book_html(model, measure_register=True)
+    register = html.split('id="reg-vyvod"')[1].split('id="tree-sources"')[0]
+    assert 'Partner<br><a href="#p-I4">Jan Kovář</a>' in register
+    assert 'href="#p-I5">Marie Dvořáková</a>' in register
+    assert register.count('id="p-I5"') == 1
+    assert 'p-I2"' not in register and "Petr Kovář" not in register
+    assert 'Partner<br><a href="#p-I6">' not in register
+
+
+def test_print_tree_pagination_and_oversize_fallback(tmp_path, monkeypatch):
+    from engine.core.book_trees import Block, Cell, _blocks, _pages
+    blocks = [Block(str(i), h, [], "") for i, h in enumerate([150, 100, 120])]
+    assert [len(page) for page in _pages(blocks)] == [1, 2]
+    peers = [(Cell("relation", "Children", height=5), [Cell("relative", "A", height=60)])] * 4
+    assert len(list(_blocks("a", Cell("single", "B", height=5), [], peers))) == 2
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(db) as con:
+        model = build_book_model(con, root)
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {"0": 300})
+    html = build_book_html(model, measure_register=True)
+    assert 'class="tree-sheet"' not in html and 'href="#tree-sources"' not in html
+    assert all(html.count(f'id="{e.anchor_id}"') == 1 for g in model.register_groups for e in g.entries)
+
+
+def test_branch_tree_keeps_only_outside_partners_in_extra_details(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE branches SET founder_ids_json = ?", (json.dumps(["I100", "I9"]),))
+        for mate in ("I9", "I5", "I3"):
+            con.execute("INSERT INTO relationships VALUES (?,'spouse','I100',?,'spouse',"
+                        "'accepted',NULL,'','test')", ("union-" + mate, mate))
+        model = build_book_model(con, root, scope="branch", target="kovar-dolni-lhota")
+    entry = next(e for g in model.register_groups for e in g.entries if e.anchor_id == "p-I100")
+    assert entry.partners == ["p-I9"]
+    assert entry.tree_details and "Marie Dvořáková" in entry.tree_details
+    assert "Božena Horáková" not in entry.tree_details and "Eva Nováková" not in entry.tree_details
+
+
+def test_descendant_tree_groups_leaf_siblings_and_keeps_their_numbers(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT INTO relationships VALUES ('sib','parent_child','I100','I200','father',"
+                    "'accepted',NULL,'','test')")
+        model = build_book_model(con, root, scope="branch", target="kovar-dolni-lhota")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
+    register = build_book_html(model, measure_register=True).split('class="ft-chart"')[1].split("</section>")[0]
+    assert register.count('id="tree-p-') == 1
+    assert "Children<br>" in register
+    for entry in model.register_groups[0].entries:
+        assert f'id="{entry.anchor_id}"' in register and entry.number in register

@@ -6,20 +6,31 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from html import escape
 from itertools import groupby
+from typing import NamedTuple
 
 from . import book_register
 from .book_model import strings_for
 
 
-# The relationship labels name exactly the people whose links are recorded.
+class Labels(NamedTuple):
+    focus: str
+    grandparents: str
+    siblings: str
+    children: str
+    partner: str
+    guide: str
+    sources: str
+    page: str
+
+
 _COPY = {
-    "fr": ("Dans la lignée", "Grands-parents", "Fratrie", "Enfants", "Union",
+    "fr": Labels("Dans la lignée", "Grands-parents", "Fratrie", "Enfants", "Union",
            "Suivez les traits vers les parents. Une flèche relie deux mentions de la même personne. "
            "Pour changer de page, suivez le renvoi.", "Actes par personne", "p."),
-    "cs": ("Výchozí osoba", "Prarodiče", "Sourozenci", "Děti", "Partnerství",
+    "cs": Labels("Výchozí osoba", "Prarodiče", "Sourozenci", "Děti", "Partnerství",
            "Čáry vedou k rodičům. Šipka spojuje dva výskyty téže osoby. "
            "Na další stranu vás odkáže číslo stránky.", "Prameny podle osob", "str."),
-    "en": ("Family member", "Grandparents", "Siblings", "Children", "Partner",
+    "en": Labels("Family member", "Grandparents", "Siblings", "Children", "Partner",
            "Follow the lines to the parents. An arrow connects two appearances of the same person. "
            "A page number points to a different page.", "Sources by person", "p."),
 }
@@ -70,7 +81,7 @@ def families(group, parents):
             printed.update(further)
             pending.extend(reversed(further))
 
-    # Attach each non-numbered relative once. Never infer a second parent
+    # Attach each additional relative once. Never infer a second parent
     # from a union, or identify siblings from matching names.
     homes = {card.focus: card for card in groups}
     siblings = {}
@@ -89,11 +100,11 @@ def families(group, parents):
         known = sorted(core.intersection(parents[k]), key=order.get)
         partner = sorted(core.intersection(entry.partners), key=order.get)
         if frozenset(known) in siblings:
-            kind, subjects = 2, [siblings[frozenset(known)]]
+            kind, subjects = "siblings", [siblings[frozenset(known)]]
         elif known:
-            kind, subjects = 3, known
+            kind, subjects = "children", known
         elif partner:
-            kind, subjects = 4, partner
+            kind, subjects = "partner", partner
         else:
             groups.append(Family(k))
             continue
@@ -143,12 +154,12 @@ def _number(entry):
     return str(entry.kekule or entry.number)
 
 
-def _biography(entry, role, first, target, entries, t, personal, unions):
+def _biography(entry, role, first, target, entries, t, highlight_direct, unions):
     number = entry.number if role in ("focus", "single") else _number(entry)
     badge = f'<span class="ft-no">{escape(number)}<!--page--></span>'
     marker = "" if entry.status == "doc" else ("≈" if entry.status == "prob" else "*")
     name = escape(entry.name) + (f"<sup>{marker}</sup>" if marker else "")
-    if personal and entry.is_direct:
+    if highlight_direct and entry.is_direct:
         name = f'<span class="ft-direct">{name}</span>'
     if not first:
         name = f'<a href="#{escape(entry.anchor_id)}">{name}</a>'
@@ -174,7 +185,7 @@ def _biography(entry, role, first, target, entries, t, personal, unions):
     return Cell(role, content, entry.anchor_id if first else "", target)
 
 
-def _cells(groups, entries, t, copy, personal, parents):
+def _cells(groups, entries, t, copy, highlight_direct, parents):
     """Give each biography one destination even when several trees refer to it."""
     seen = set()
     for group, cards in groups:
@@ -194,7 +205,7 @@ def _cells(groups, entries, t, copy, personal, parents):
             for _, gps in card.sides:
                 remember_couple(gps)
             for kind, people, ids in card.relatives:
-                if kind == 4:
+                if kind == "partner":
                     for p in people:
                         for k in ids:
                             remember_couple([p, k])
@@ -205,7 +216,7 @@ def _cells(groups, entries, t, copy, personal, parents):
                 target = "tree-" + k
             elif k in seen:
                 target = k
-            result = _biography(entries[k], role, k not in seen, target, entries, t, personal, unions)
+            result = _biography(entries[k], role, k not in seen, target, entries, t, highlight_direct, unions)
             if k not in seen:
                 # A child can be in a different descendant section from a parent.
                 other = [p for p in parents[k] if p not in local or (group.kind == "lineage" and not entries[p].kekule)]
@@ -224,18 +235,32 @@ def _cells(groups, entries, t, copy, personal, parents):
                 parent.union = len(gps) == 2 and gps[1] in unions[gps[0]]
                 sides.append((parent, [cell(g, "grand") for g in gps]))
             relatives = []
+            # Partners may have separate trees when no shared child is
+            # published. Link them without creating a placeholder child.
+            for person in [focus, *(p for p, _ in sides), *(g for _, gps in sides for g in gps)]:
+                if not person.anchor or group.kind != "vyvod":
+                    continue
+                entry = entries[person.anchor]
+                for mate in entry.partners:
+                    if mate in unions[entry.anchor_id]:
+                        continue
+                    remember_couple([entry.anchor_id, mate])
+                    who = f'<a href="#{escape(entry.anchor_id)}">{escape(entry.name)}</a>'
+                    label = Cell("relation", f"{copy.partner}<br>{who}")
+                    partner = _biography(entries[mate], "relative", False, mate, entries, t, False, unions)
+                    relatives.append((label, [partner]))
             for kind, people, ids in card.relatives:
                 who = " &amp; ".join(f'<a href="#{escape(k)}">{escape(entries[k].name)}</a>' for k in people)
                 for i in range(0, len(ids), 5):
-                    label = Cell("relation", f"{copy[kind]}<br>{who}")
+                    label = Cell("relation", f"{getattr(copy, kind)}<br>{who}")
                     relatives.append((label, [cell(k, "relative") for k in ids[i:i+5]]))
             yield group, card.focus, focus, sides, relatives
 
 
-def _measure(cells, css, locale):
+def _measure(cells, css, locale, page_label):
     sample = []
     for i, cell in enumerate(cells):
-        markup = cell.markup(set(), _COPY.get(locale, _COPY["en"])[7])
+        markup = cell.markup(set(), page_label)
         sample.append(markup.replace('<div class="ft-cell', f'<div data-tree-measure="{i}" class="ft-cell', 1))
     sizes = book_register._measure(
         f'<!doctype html><html lang="{escape(locale)}"><style>{css}'
@@ -336,8 +361,6 @@ def _pages(blocks):
             yield page
             room = 249
             page, top = [], 0
-        if block.height > room:
-            raise ValueError("Family diagram exceeds one print page")
         block.y = top
         page.append(block)
         top += block.height + 3.65
@@ -413,8 +436,10 @@ def _source_key(entries, title):
 
 
 def render_trees(model, css):
+    """Return None if a diagram needs the ordinary flowing register instead."""
+    lang = model.locale.lower().split("-")[0]
     t = strings_for(model.locale)
-    copy = _COPY.get(model.locale.split("-")[0], _COPY["en"])
+    copy = _COPY.get(lang, _COPY["en"])
     entries = {e.anchor_id: e for g in model.register_groups for e in g.entries}
     parents = defaultdict(list)
     for p, children in model.registered_children.items():
@@ -429,20 +454,24 @@ def render_trees(model, css):
             cells.extend([label, *others])
     if not cells:
         return ""
-    _measure(cells, css, model.locale)
+    _measure(cells, css, lang, copy.page)
     out = []
     for group, chunk in groupby(cards, key=lambda row: row[0]):
-        first = copy[0] if group.kind != "unlinked" else {"cs": "Osoba", "fr": "Personne"}.get(model.locale, "Person")
-        legend = f'<div class="ft-legend"><b>{first}</b><b>{t["parents"]}</b><b>{copy[1]}</b></div>'
+        first = copy.focus if group.kind != "unlinked" else {"cs": "Osoba", "fr": "Personne"}.get(lang, "Person")
+        legend = f'<div class="ft-legend"><b>{first}</b><b>{t["parents"]}</b><b>{copy.grandparents}</b></div>'
         blocks = [block for _, k, cell, sides, relative in chunk
                   for block in _blocks(k, cell, sides, relative)]
+        # A rare overlong biography must not prevent publication of every
+        # book in the library. Let the text renderer break it across pages.
+        if any(b.height > (225 if i == 0 else 249) for i, b in enumerate(blocks)):
+            return None
         for i, page in enumerate(_pages(blocks)):
             out.append('<section class="tree-sheet">')
             if not i:
                 out.append(f'<h2 id="{escape(group.group_id)}" class="ft-title">{escape(group.title)}</h2>'
-                           f'<div class="ft-guide">{copy[5]} &nbsp; × {copy[4]} · * {t["unverified_status"]} · ≈ {t["prob_status"]}</div>')
-            out.extend((legend, _sheet(page, copy[7]), "</section>"))
-    out.append(_source_key(entries.values(), copy[6]))
+                           f'<div class="ft-guide">{copy.guide} &nbsp; × {copy.partner} · * {t["unverified_status"]} · ≈ {t["prob_status"]}</div>')
+            out.extend((legend, _sheet(page, copy.page), "</section>"))
+    out.append(_source_key(entries.values(), copy.sources))
     return "".join(out)
 
 
