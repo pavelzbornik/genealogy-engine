@@ -112,7 +112,7 @@ OTHER = {
         'brake',
         'access status|take|next|done|block|check-env',
         'signin status|start|report',
-        'page setup|read|override|gate|robots',
+        'page setup|read|override|gate|robots|layers',
         'browser setup|status',
         'downloads list|ingest',
         'fr td|military|classe|mairie|iiif|geneanet-diff|geocode|cgd',

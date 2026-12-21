@@ -12,6 +12,8 @@ themselves (`import brake`). Run your own scripts, curl and shell scripts throug
   python3 -I tools/brake.py unblock [site]                         -> lift a stop (only when you know why it happened)
   python3 -I tools/brake.py stop <site|url> [reason]               -> record a stop by hand (the archive refused the
                                                                        browser: 403/429/503); it stops scripts and tools too
+                                       [--layer trawl|browser]     -> the access layer that was refused (default reader):
+                                                                       the stop holds that layer and every layer below it
   python3 -I tools/brake.py book <site|url> <views>                -> book a batch of browser downloads in the shared
                                                                        budget (exit 2: not yet, exit 3: site stopped)
   The Czech aliases stav, odblokuj and zastav still work until every known workspace uses the English names.
@@ -315,8 +317,14 @@ def _mirror_stop(group_name, st):
             with _FileLock(path + ".lock"):
                 other = _load(path)
                 refusals = _recent_refusals([other, st], now)
-                if other.get("stop", 0) < st["stop"]:
-                    other.update({k: st[k] for k in ("stop", "duvod", "kdy") if k in st})
+                # a live stop there keeps its layer when it holds more rungs: the mirror never lowers a stop
+                kept = other.get("layer") if other.get("stop", 0) > now and _stop_rank(other) > _stop_rank(st) else None
+                if other.get("stop", 0) <= st["stop"]:
+                    other.update({k: st[k] for k in ("stop", "duvod", "kdy", "layer") if k in st})
+                if kept:
+                    other["layer"] = kept
+                elif other.get("stop", 0) > now and _stop_rank(st) > _stop_rank(other):
+                    other["layer"] = st.get("layer")
                 other.update({"odmitnuti": refusals, "poradi": len(refusals)})   # a stale number from an old stop must not stick
                 _save(path, other)
         except OSError as e:   # an unwritable old folder must not hide the stop from this process
@@ -358,7 +366,8 @@ def _stop_message(group_name, st):
     until, n = _fmt_time(st["stop"]), st.get("poradi", 1)
     return (f"brake: {group_name} is stopped until {until} ({st.get('duvod', '')}"
             f"{f', refusal no. {n} within 24 h' if n > 1 else ''}). The archive is telling us we are overloading it.\n"
-            f"Do not try again before then and do not work around it (another tool, the browser, another method). Do other work until then.\n"
+            f"Do not retry it and do not work around it. Only the user can open a higher layer for this site: run "
+            f"`engine page layers <site>` and follow genealogy-core/trawl.md. Do other work until then.\n"
             f"Tell the user what happened. Status: python3 -I tools/brake.py status (tools/slusne.py in older workspaces)")
 
 
@@ -624,6 +633,202 @@ def list_robots_overrides(now=None):
     return out
 
 
+# --- access layers: the rungs an agent climbs on one site, each above the first opened only by the user ----------------
+LAYERS = ("reader", "robots", "trawl", "browser")
+LAYER_RANK = {"reader": 0, "robots": 0, "trawl": 1, "browser": 2}   # reader and robots are one tool (the page reader)
+LAYER_RESULTS = ("worked", "failed", "refused")
+LAYER_MEMORY = 24 * 3600   # how long a rung's last result counts
+
+
+def _stop_rank(st):
+    layer = _dict(st).get("layer")
+    return LAYER_RANK.get(layer, 0) if isinstance(layer, str) else 0
+
+
+def stop_layer(host, now=None):
+    """The rung a live stop on the site holds up to ("reader" for stops recorded without one), or None."""
+    group_name, _ = _site_group(host)
+    if not group_name:
+        return None
+    t = time.time() if now is None else now
+    live = [s for s in [_dict(_load(_state_path(group_name))), *map(_dict, _other_states(group_name))]
+            if _finite(s.get("stop")) and s["stop"] > t]
+    if not live:
+        return None
+    top = max(live, key=_stop_rank)
+    return top["layer"] if isinstance(top.get("layer"), str) and top["layer"] in LAYER_RANK else "reader"
+
+
+def stop_holds(host, rung, now=None):
+    """True when a live stop on the site holds this rung (the refused rung and every rung below it)."""
+    layer = stop_layer(host, now)
+    return layer is not None and LAYER_RANK[rung] <= LAYER_RANK[layer]
+
+
+def _finite(t):
+    try:
+        return isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)
+    except OverflowError:
+        return False
+
+
+def _valid_result(e, now):
+    """A well-formed rung result from the last LAYER_MEMORY: a known result, a finite time not in the future."""
+    if not isinstance(e, dict) or e.get("result") not in LAYER_RESULTS or not _finite(e.get("at")):
+        return False
+    return now - LAYER_MEMORY < e["at"] <= now and isinstance(e.get("why", ""), str)
+
+
+def _layer_key(host):
+    site = _override_site(host) if "." in (host or "") else None
+    if not site:
+        raise ValueError(f"{host} is not a braked site")
+    return site
+
+
+def note_layer(host, rung, result, why, by, robots=False, now=None):
+    """Record the last result of one rung on a site (shared by every workspace, like stops). Returns the brake key.
+    `robots` marks a reader failure caused by robots.txt, which makes the robots rung apply."""
+    if rung not in LAYERS:
+        raise ValueError(f"unknown layer {rung!r}; one of {', '.join(LAYERS)}")
+    if result not in LAYER_RESULTS:
+        raise ValueError(f"unknown result {result!r}; one of {', '.join(LAYER_RESULTS)}")
+    site = _layer_key(host)
+    path = _state_path(site)
+    with _FileLock(path + ".lock"):
+        st = _dict(_load(path))
+        layers = _dict(st.get("layers"))
+        entry = {"result": result, "at": float(time.time() if now is None else now), "why": why or "", "by": by,
+                 "kdy": time.strftime("%Y-%m-%d %H:%M")}
+        if robots:
+            entry["robots"] = True
+            st["robots_denied"] = entry["at"]   # kept apart from the result, which later notes and --clear replace
+        layers[rung] = entry
+        st["layers"] = layers
+        _save(path, st)
+    return site
+
+
+def layer_results(host, now=None):
+    """{rung: result} for the site's well-formed results from the last 24 hours."""
+    try:
+        site = _layer_key(host)
+    except ValueError:
+        return {}
+    t = time.time() if now is None else now
+    layers = _dict(_dict(_load(_state_path(site))).get("layers"))
+    return {r: dict(e) for r, e in layers.items() if r in LAYERS and _valid_result(e, t)}
+
+
+def robots_denied(host, now=None):
+    """True when robots.txt refused the page reader on this site in the last 24 hours. A later result or --clear on the
+    reader layer does not end it, so trawl keeps needing the owner's robots_override and the user's yes."""
+    try:
+        site = _layer_key(host)
+    except ValueError:
+        return False
+    t = time.time() if now is None else now
+    at = _dict(_load(_state_path(site))).get("robots_denied")
+    return _finite(at) and t - LAYER_MEMORY < at <= t
+
+
+def layer_dead(host, rung, now=None):
+    """True when the rung failed or was refused on this site in the last 24 hours."""
+    e = layer_results(host, now).get(rung)
+    return bool(e) and e["result"] in ("failed", "refused")
+
+
+def clear_layer_result(host, rung):
+    """Forget the site's last result for a rung. True when there was one."""
+    try:
+        site = _layer_key(host)
+    except ValueError:
+        return False
+    path = _state_path(site)
+    with _FileLock(path + ".lock"):
+        st = _dict(_load(path))
+        layers = _dict(st.get("layers"))
+        had = layers.pop(rung, None)
+        if had is not None:
+            st["layers"] = layers
+            _save(path, st)
+    return had is not None
+
+
+def set_layer_allow(host, rung, workspace, until, reason):
+    """Record the user's yes to one rung on one site from one workspace until `until`. The robots rung is the robots.txt
+    override. Returns the brake key."""
+    if rung == "robots":
+        return set_robots_override(host, workspace, until, reason)
+    if rung not in ("trawl", "browser"):
+        raise ValueError(f"the {rung} layer takes no allowance")
+    site = _layer_key(host)
+    path = _state_path(site)
+    with _FileLock(path + ".lock"):
+        st = _dict(_load(path))
+        allows = _dict(st.get("layer_allow"))
+        per_ws = _dict(allows.get(rung))
+        per_ws[workspace] = {"until": float(until), "reason": reason, "set": time.time(),
+                             "kdy": time.strftime("%Y-%m-%d %H:%M")}
+        allows[rung] = per_ws
+        st["layer_allow"] = allows
+        _save(path, st)
+    return site
+
+
+def clear_layer_allow(host, rung, workspace):
+    """End a workspace's allowance for a rung early. True when a live one was there."""
+    if rung == "robots":
+        return clear_robots_override(host, workspace)
+    try:
+        site = _layer_key(host)
+    except ValueError:
+        return False
+    path = _state_path(site)
+    now = time.time()
+    with _FileLock(path + ".lock"):
+        st = _dict(_load(path))
+        allows = _dict(st.get("layer_allow"))
+        per_ws = _dict(allows.get(rung))
+        had = per_ws.pop(workspace, None)
+        if had is not None:
+            allows[rung] = per_ws
+            st["layer_allow"] = allows
+            _save(path, st)
+    return _valid_gate_allow(had, now)
+
+
+def _live_layer_allows(st, now):
+    """[(rung, workspace, allowance)] for the live, well-formed allowances in one brake record, robots included."""
+    out = [("robots", w, o) for w, o in _live_robots_overrides(st, now)]
+    for rung, per_ws in _dict(_dict(st).get("layer_allow")).items():
+        if rung in ("trawl", "browser"):
+            out.extend((rung, w, dict(a)) for w, a in _dict(per_ws).items() if _valid_gate_allow(a, now))
+    return sorted(out, key=lambda x: (LAYERS.index(x[0]), x[1]))
+
+
+def layer_allow_for(host, rung, workspace, now=None):
+    """The workspace's live allowance for the rung on the site (until, reason, set), or None."""
+    try:
+        site = _layer_key(host)
+    except ValueError:
+        return None
+    t = time.time() if now is None else now
+    return next((a for r, w, a in _live_layer_allows(_load(_state_path(site)), t) if r == rung and w == workspace),
+                None)
+
+
+def list_layer_allows(now=None):
+    """[(site, rung, workspace, allowance)] for every live layer allowance in this process's state folder."""
+    d = _state_dir()
+    t = time.time() if now is None else now
+    out = []
+    for f in sorted(os.listdir(d)) if d else []:
+        if f.endswith(".json"):
+            out.extend((f[:-5], r, w, a) for r, w, a in _live_layer_allows(_load(os.path.join(d, f)), t))
+    return out
+
+
 def stopped_until(host):
     """When the site's stop ends (in any state folder or older per-host record), or None. Reserves no turn."""
     group_name, _ = _site_group(host)
@@ -636,7 +841,11 @@ def stopped_until(host):
 
 
 @_old_kwargs(duvod="reason")
-def stop_site(host, reason):
+def stop_site(host, reason, layer="reader"):
+    """Record a refusal and stop the site. `layer` is the access rung that was refused (LAYERS): the stop holds for that
+    rung and every rung below it. Raises Stopped."""
+    if layer not in LAYER_RANK:
+        raise ValueError(f"unknown layer {layer!r}; one of {', '.join(LAYERS)}")
     group_name, _ = _site_group(host)
     if not group_name:
         return
@@ -646,11 +855,15 @@ def stop_site(host, reason):
         st = _load(path)
         now = time.time()
         elsewhere = _stop_elsewhere(group_name, now)
-        # an already stopped site (in any folder) = reply to a concurrent request, not a new refusal
-        if st.get("stop", 0) <= now and not elsewhere:
+        live = st if st.get("stop", 0) > now else elsewhere
+        # an already stopped site (in any folder) = reply to a concurrent request, not a new refusal, unless the
+        # refusal came from a rung above the one the stop holds
+        if not live or _stop_rank(live) < LAYER_RANK[layer]:
             refusals = _recent_refusals([st, *_other_states(group_name)], now) + [now]   # every copy's refusals count
-            st.update({"stop": now + STOP_DURATIONS[min(len(refusals), len(STOP_DURATIONS)) - 1], "duvod": reason,   # state keys: shared on disk
-                       "kdy": time.strftime("%Y-%m-%d %H:%M"), "odmitnuti": refusals, "poradi": len(refusals)})
+            until = now + STOP_DURATIONS[min(len(refusals), len(STOP_DURATIONS)) - 1]
+            st.update({"stop": max(until, live["stop"]) if live else until, "duvod": reason,   # state keys: shared on disk
+                       "kdy": time.strftime("%Y-%m-%d %H:%M"), "odmitnuti": refusals, "poradi": len(refusals),
+                       "layer": layer})
             _save(path, st)
     if st.get("stop", 0) > now:
         _mirror_stop(group_name, st)
@@ -1165,8 +1378,9 @@ def _status():
         refusals = _recent_refusals(states, now)
         if live:
             none_stopped = False
+            layer = st.get("layer") if isinstance(st.get("layer"), str) and st.get("layer") in LAYER_RANK else "reader"
             print(f"  STOPPED {f[:-5]} until {_fmt_time(st['stop'])}: {st.get('duvod', '')} (since {st.get('kdy', '?')}, "
-                  f"refusal no. {st.get('poradi', 1)} within 24 h)")
+                  f"refusal no. {st.get('poradi', 1)} within 24 h; holds the {layer} layer and below)")
         elif refusals:
             next_stop = STOP_DURATIONS[min(len(refusals) + 1, len(STOP_DURATIONS)) - 1]
             next_stop_text = f"{next_stop // 60} min" if next_stop < 3600 else f"{next_stop // 3600} h"
@@ -1183,6 +1397,13 @@ def _status():
         for workspace, ov in sorted(live_robots.items()):
             print(f"  {f[:-5]}: robots.txt override for the page reader, {workspace}, until {_fmt_time(ov['until'])} "
                   f"(set {ov.get('kdy', '?')}): {ov.get('reason', '')}")
+        for rung, e in sorted({r: e for st in states for r, e in _dict(_dict(st).get("layers")).items()
+                               if r in LAYERS and _valid_result(e, now)}.items(), key=lambda x: LAYERS.index(x[0])):
+            print(f"  {f[:-5]}: {rung} layer {e['result']} at {_fmt_time(e['at'])}: {e.get('why', '')}")
+        layer_allows = {(r, w): a for st in states for r, w, a in _live_layer_allows(st, now) if r != "robots"}
+        for (rung, workspace), allow in sorted(layer_allows.items(), key=lambda x: x[0]):
+            print(f"  {f[:-5]}: {rung} layer allowed for {workspace} until {_fmt_time(allow['until'])} "
+                  f"(set {allow.get('kdy', '?')}): {allow.get('reason', '')}")
         live_allows = {(s, w): a for st in states for s, w, a in _live_gate_allows(st, now)}
         for (source, workspace), allow in sorted(live_allows.items(), key=lambda x: x[0]):
             print(f"  {f[:-5]}: gate click allowed on {source} for {workspace} until {_fmt_time(allow['until'])} "
@@ -1261,12 +1482,20 @@ def main(argv):
     if cmd == "unblock":
         return _unblock(rest[0] if rest else None)
     if cmd == "stop":   # a refusal the brake cannot see itself (browser); same stop as for scripts
+        layer = "reader"
+        if "--layer" in rest[1:]:
+            i = rest.index("--layer", 1)
+            layer = rest[i + 1] if i + 1 < len(rest) else ""
+            rest = rest[:i] + rest[i + 2:]
+            if layer not in LAYER_RANK:
+                sys.exit(f"brake: --layer is one of {', '.join(LAYERS)}")
         if not rest:
-            sys.exit("brake.py stop <site or address> [reason], e.g. stop ebadatelna.soapraha.cz \"HTTP 403 in the browser\"")
+            sys.exit("brake.py stop <site or address> [reason] [--layer reader|robots|trawl|browser], "
+                     "e.g. stop ebadatelna.soapraha.cz \"HTTP 403 in the browser\"")
         site = urlsplit(rest[0] if "//" in rest[0] else "//" + rest[0]).hostname
         if not _site_group(site)[0]:
             sys.exit(f"brake: the brake does not watch {rest[0]} (own site, localhost...), so there is nothing to stop")
-        stop_site(site, "by hand: " + (" ".join(rest[1:]) or "the archive refused the browser"))
+        stop_site(site, "by hand: " + (" ".join(rest[1:]) or "the archive refused the browser"), layer=layer)
     if cmd == "book":   # before a batch of downloads in a browser tab
         if len(rest) != 2 or not (rest[1].isascii() and rest[1].isdigit()):
             sys.exit("brake.py book <site or address> <number of views>, e.g. book archivesenligne1.archives-isere.fr 20")

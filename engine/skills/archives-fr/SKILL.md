@@ -176,7 +176,7 @@ Downloaded canvases in `work/scans/` are a local working cache only (not served 
 ```bash
 python -I -X utf8 -m engine record media work/scans/<dir>/<scan.jpg> <record_id> [x0,y0,x1,y1]
 ```
-A CAPTCHA or anti-bot check may be solved through the `trawl` MCP server within the limits in `genealogy-core/trawl.md`; otherwise ask the user. A block page ("Attack detected", "Your request has been blocked") is a refusal, not a check: stop and record it as above, and never retry it by any route, `trawl` included.
+A CAPTCHA or anti-bot check may be solved through the `trawl` MCP server within the limits in `genealogy-core/trawl.md`; otherwise ask the user. A block page ("Attack detected", "Your request has been blocked") is a refusal, not a check: stop and record it as above, and never retry it on the same layer. For a public page, only the user can open a higher layer, as "Climbing the access layers" in `genealogy-core/trawl.md` says; ticketed portals (Arkothèque) follow the steps above.
 
 ## 4. Military Records (*Registres matricules* & *Mémoire des hommes*)
 Calculate the conscription class (*classe de recrutement* = `birth_year + 20`, with WWI early-mobilization notes) and get direct *Mémoire des hommes* + *FranceArchives* links:
