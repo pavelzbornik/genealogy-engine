@@ -37,7 +37,7 @@ A **workspace browser** is a real browser the owner runs on the workspace machin
 Both backends implement one small interface (`engine/adapters/common/workspace_browser.py`):
 
 - `open(url) -> {title, url, gate, blocked}` opens a new tab and reports what it shows. `gate` is the "click to continue" interstitial (the page reader's `CHALLENGE` patterns), and `blocked` is a block page.
-- `click_gate(tab)` clicks the interstitial's continue button once and reports the state again.
+- `click_gate(tab)` clicks the interstitial's continue button once and reports the state again. Ardia sends mouse input only to a shown tab, so its backend first runs `ardia browse tab <id> --show` (the id checked against a strict pattern), and its locators take only literal text, anchors, `|` and `/i`.
 - `fetch_image(tab, path) -> bytes` fetches a same-origin path inside the tab and returns the body, with the HTTP status and content type.
 - `close(tab)` closes only tabs the engine opened.
 

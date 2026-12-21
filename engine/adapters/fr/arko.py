@@ -2,8 +2,9 @@
 
 These portals answer scripted HTTP clients with a JavaScript cookie check, so the engine
 does not fetch from them directly. Instead it generates a small script to run inside an
-already open browser tab on the viewer page (for example through an agent's preview
-browser). The script reads the volume's image list and downloads full-size views one at a
+already open browser tab on the viewer page (a person's own browser; the T3 preview
+browser is refused by these portals since December 2026). `fetch_views` instead drives the
+optional workspace browser (see `common/workspace_browser.py`) and writes views directly. The script reads the volume's image list and downloads full-size views one at a
 time, at least 3 s apart, as `<prefix>-vue-N.jpg`. `collect_arko_downloads` then takes the
 browser's download list (file name and saved path of each download) and copies the
 matching files into a scan folder as `vue-N.jpg`.
