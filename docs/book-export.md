@@ -10,7 +10,7 @@ python -m engine --root ./tree export book --scope surname --target kovar -o sur
 
 The website's lineage downloads follow both parents of the configured anchor. The register starts its ancestor numbers at 1 for that anchor and follows the recorded links to each parent. It includes the partners and children of these ancestors under a P number when they have no ancestor number of their own. A person with several pedigree positions has one full entry listing their other numbers. The personal edition highlights the direct line in place. Both editions link children to their parents in the register.
 
-Use `--scope surname` for a register of people with the selected surname or one of its configured spellings. It keeps descendant numbering in both editions and separates unlinked namesakes. Lineages without a known pedigree anchor retain surname selection. The source register also includes eligible records cited in the printed stories.
+Use `--scope surname` for a register of people with the selected surname or one of its configured spellings. A lineage slug such as `kovar` prints the configured family name on the cover. A literal surname such as `Kovář` keeps its spelling. Both editions use descendant numbering and separate unlinked namesakes. Lineages without a known pedigree anchor retain surname selection. The source register also includes eligible records cited in the printed stories.
 
 Printers take the cover and the interior as separate files. Add `--cover omit` for the interior alone and `--cover only` for the cover page alone. The default keeps the cover as the first page.
 
@@ -83,13 +83,15 @@ Link a companion article from the main family history to include it after the hi
 
 The exporter keeps configured branch stories and the selected origin story in their usual positions. Research lists remain in the text and do not supply pull quotes.
 
-## Ancestor register
+## Reading the printed register
 
-In a print PDF, read each family from left to right. The first column identifies the person, the middle column shows their parents and the last column shows each parent's parents. A cross on a fork marks a recorded union. Siblings can share a fork leading to a common parent. Larger groups and relatives with different parent links have labelled rows below the tree. Repeated names link to the full biography and show the years when available.
+Read each family from left to right. In an ancestor tree, the middle column shows the person's parents and the last column shows each parent's parents. A cross on a fork marks a recorded union. Siblings can share a fork leading to a common parent. Larger groups and relatives with different parent links have labelled rows below the tree.
+
+In a descendant tree, start with the founder. Short arrows lead to children and then grandchildren. A grandchild with children appears again on the left to continue the branch. A second parent has a separate reference by number. If a family spans several pages, each page repeats the parent beside the children. Repeated names link to the full biography and show the years when available.
 
 The G label gives the generation of the person's primary number. Family and lineage registers count back from the starting person (G1) to parents (G2) and grandparents (G3). Children of the starting person in a lineage book are G0. Surname and branch registers count forward from each founder (G1) to children (G2) and grandchildren (G3). Each descendant tree starts its own count. Use the full person number to distinguish people in the same generation.
 
-Follow an arrow from a grandparent to the same person at the start of another tree. Up to five overlapping arrows use different colours and stroke patterns so they also work in grayscale. A page reference takes over when a branch continues on another page or the margin is full. Use the person number in the source key to find the corresponding records. The story, name index and place index still point to the full biography.
+Follow the line in the right margin from a grandparent or grandchild to the same person at the start of another tree. Up to five overlapping arrows use different colours and stroke patterns so they also work in grayscale. A page reference takes over when a branch continues on another page or the margin is full. Use the person number in the source key to find the corresponding records. The story, name index and place index still point to the full biography.
 
 General and personal print PDFs use the same layout for family, lineage, surname and branch books. The latter two keep their descendant numbers and separate registers. Standalone HTML keeps the two-column family register and the generation bands in lineage registers. Mobile books use a single column.
 

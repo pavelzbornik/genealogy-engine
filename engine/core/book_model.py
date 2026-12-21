@@ -1424,7 +1424,10 @@ def build_book_model(
         if active_lineage:
             forms.update(surname_forms(active_lineage))
         scoped_person_ids.update(pid for pid, p in persons.items() if bearer(p, forms))
+        # A catalogue slug selects the book. A literal surname is itself a title.
         book_title = str(target)
+        if active_lineage and book_title.casefold() == active_lineage["slug"].casefold():
+            book_title = active_lineage.get("name") or book_title
         book_subtitle = f"{cfg.get('name', '')} · {t['book_kicker']}".strip(" ·")
     else:  # branch
         if not target:
