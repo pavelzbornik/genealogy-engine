@@ -317,7 +317,7 @@ def _mirror_stop(group_name, st):
                 refusals = _recent_refusals([other, st], now)
                 if other.get("stop", 0) < st["stop"]:
                     other.update({k: st[k] for k in ("stop", "duvod", "kdy") if k in st})
-                other.update({"odmitnuti": refusals, "poradi": max(other.get("poradi", 0), st.get("poradi", 0))})
+                other.update({"odmitnuti": refusals, "poradi": len(refusals)})   # a stale number from an old stop must not stick
                 _save(path, other)
         except OSError as e:   # an unwritable old folder must not hide the stop from this process
             if not _mirror_warned:
