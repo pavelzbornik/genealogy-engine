@@ -1,0 +1,506 @@
+"""Family groups for the printed register. Work only with published biographies."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from html import escape
+from itertools import groupby
+from typing import NamedTuple
+
+from . import book_register
+from .book_model import strings_for
+
+
+class Labels(NamedTuple):
+    focus: str
+    grandparents: str
+    siblings: str
+    children: str
+    partner: str
+    guide: str
+    sources: str
+    page: str
+
+
+_COPY = {
+    "fr": Labels("Dans la lignée", "Grands-parents", "Fratrie", "Enfants", "Union",
+           "Suivez les traits vers les parents. Une flèche relie deux mentions de la même personne. "
+           "Pour changer de page, suivez le renvoi.", "Actes par personne", "p."),
+    "cs": Labels("Výchozí osoba", "Prarodiče", "Sourozenci", "Děti", "Partnerství",
+           "Čáry vedou k rodičům. Šipka spojuje dva výskyty téže osoby. "
+           "Na další stranu vás odkáže číslo stránky.", "Prameny podle osob", "str."),
+    "en": Labels("Family member", "Grandparents", "Siblings", "Children", "Partner",
+           "Follow the lines to the parents. An arrow connects two appearances of the same person. "
+           "A page number points to a different page.", "Sources by person", "p."),
+}
+
+
+@dataclass
+class Family:
+    focus: str
+    sides: list = field(default_factory=list)  # (parent, grandparents)
+    relatives: list = field(default_factory=list)  # (relationship, subjects, people)
+
+
+def families(group, parents):
+    """Walk two generations at a time, continuing at each grandparent.
+
+    Start a new tree at every visible boundary, including disconnected relatives.
+    A shared ancestor can appear on several paths but expands only once.
+    """
+    entries = {e.anchor_id: e for e in group.entries}
+    core = {k for k, e in entries.items() if group.kind != "lineage" or e.kekule}
+    order = {k: i for i, k in enumerate(entries)}
+    up = {k: sorted(core.intersection(parents[k]), key=order.get) for k in core}
+    has_child = {p for ids in up.values() for p in ids}
+    roots = [k for k in entries if k in core and k not in has_child]
+    # Leaf siblings share a tree in descendant books. Preserve their complete
+    # numbers and never coalesce unrelated founders with no known parents.
+    if group.kind in ("rozrod", "unlinked"):
+        by_parents = {}
+        for k in roots:
+            if up[k] and by_parents.setdefault(tuple(up[k]), k) != k:
+                core.remove(k)
+    expanded, printed = set(), set()
+    groups = []
+    # The second pass covers components without a leaf and isolated entries.
+    for seed in roots + list(entries):
+        if seed not in core or seed in printed:
+            continue
+        pending = [seed]
+        while pending:
+            k = pending.pop()
+            if k in expanded or (k in printed and not up[k]):
+                continue
+            card = Family(k, [(p, up[p]) for p in up[k]])
+            groups.append(card)
+            expanded.update([k, *up[k]])
+            printed.update([k, *up[k]])
+            further = [g for _, gps in card.sides for g in gps]
+            printed.update(further)
+            pending.extend(reversed(further))
+
+    # Attach each additional relative once. Never infer a second parent
+    # from a union, or identify siblings from matching names.
+    homes = {card.focus: card for card in groups}
+    siblings = {}
+    for card in groups:
+        for person in [card.focus, *(p for p, _ in card.sides)]:
+            homes.setdefault(person, card)
+            if len(up[person]) == 2:
+                siblings.setdefault(frozenset(up[person]), person)
+    for card in groups:
+        for _, gps in card.sides:
+            for g in gps:
+                homes.setdefault(g, card)
+    for k, entry in entries.items():
+        if k in core:
+            continue
+        known = sorted(core.intersection(parents[k]), key=order.get)
+        partner = sorted(core.intersection(entry.partners), key=order.get)
+        if frozenset(known) in siblings:
+            kind, subjects = "siblings", [siblings[frozenset(known)]]
+        elif known:
+            kind, subjects = "children", known
+        elif partner:
+            kind, subjects = "partner", partner
+        else:
+            groups.append(Family(k))
+            continue
+        card = homes[subjects[0]]
+        for label, who, relatives in card.relatives:
+            if (label, who) == (kind, subjects):
+                relatives.append(k)
+                break
+        else:
+            card.relatives.append((kind, subjects, [k]))
+    return groups
+
+
+# Coordinates are millimetres in the 174 x 259 mm A4 print area, including
+# duplex. Keep the two wiring gutters out of the measured text columns.
+_COLUMNS = {"focus": (0, 42), "parent": (48, 52), "grand": (106, 68),
+            "relation": (0, 42), "relative": (48, 126), "single": (0, 174)}
+_ROUTES = (("#a23c1c", ""), ("#11669c", "2.4 1.2"), ("#754781", ".18 1.25"),
+           ("#006b60", "2.7 1 .3 1"), ("#945c06", "1 .9 1 1.9"))
+
+
+@dataclass
+class Cell:
+    role: str
+    content: str
+    anchor: str = ""
+    target: str = ""
+    height: float = 0
+    y: float = 0
+    tone: str = ""
+    union: bool = False
+
+    def markup(self, page, label):
+        x, width = _COLUMNS[self.role]
+        style = f"left:{x}mm;top:{self.y:.3f}mm;width:{width}mm"
+        if self.tone:
+            style += f";--route:{self.tone}"
+        anchor = f' id="{escape(self.anchor)}"' if self.anchor else ""
+        link = ""
+        if self.target and self.target not in page:
+            link = f'<a class="ft-page" href="#{escape(self.target)}">{label} </a>'
+        return (f'<div class="ft-cell ft-{self.role}"{anchor} style="{style}">'
+                + self.content.replace("<!--page-->", link) + '</div>')
+
+
+def _number(entry):
+    return str(entry.kekule or entry.number)
+
+
+def _biography(entry, role, first, target, entries, t, highlight_direct, unions):
+    number = entry.number if role in ("focus", "single") else _number(entry)
+    badge = f'<span class="ft-no">{escape(number)}<!--page--></span>'
+    marker = "" if entry.status == "doc" else ("≈" if entry.status == "prob" else "*")
+    name = escape(entry.name) + (f"<sup>{marker}</sup>" if marker else "")
+    if highlight_direct and entry.is_direct:
+        name = f'<span class="ft-direct">{name}</span>'
+    if not first:
+        name = f'<a href="#{escape(entry.anchor_id)}">{name}</a>'
+    content = badge + name
+    if not first and role == "focus" and entry.tree_years:
+        content += f'<span class="ft-info">{escape(entry.tree_years)}</span>'
+    if first:
+        bits = [entry.implex_note, entry.vital_line]
+        if entry.tree_details is None:
+            bits.append(entry.details)
+        else:
+            for p in entry.partners:
+                if p not in unions[entry.anchor_id]:
+                    bits.append(t["married"] + " " + entries[p].name)
+            bits.append(entry.tree_details)
+        for key, n in (("living_descendants", entry.living_children_count),
+                       ("restricted_descendants", entry.restricted_children_count)):
+            if n:
+                bits.append(t[key].format(n=n))
+        info = " · ".join(escape(s) for s in bits if s)
+        if info:
+            content += f'<span class="ft-info">{info}</span>'
+    return Cell(role, content, entry.anchor_id if first else "", target)
+
+
+def _cells(groups, entries, t, copy, highlight_direct, parents):
+    """Give each biography one destination even when several trees refer to it."""
+    seen = set()
+    for group, cards in groups:
+        focuses = {f.focus for f in cards}
+        local = {e.anchor_id for e in group.entries}
+
+        unions = defaultdict(set)
+
+        def remember_couple(ids):
+            if len(ids) == 2 and ids[1] in entries[ids[0]].partners:
+                unions[ids[0]].add(ids[1])
+                unions[ids[1]].add(ids[0])
+
+        # Do not repeat the partner in prose when the diagram names both.
+        for card in cards:
+            remember_couple([p for p, _ in card.sides])
+            for _, gps in card.sides:
+                remember_couple(gps)
+            for kind, people, ids in card.relatives:
+                if kind == "partner":
+                    for p in people:
+                        for k in ids:
+                            remember_couple([p, k])
+
+        def cell(k, role):
+            target = ""
+            if role == "grand" and k in focuses and k not in seen:
+                target = "tree-" + k
+            elif k in seen:
+                target = k
+            result = _biography(entries[k], role, k not in seen, target, entries, t, highlight_direct, unions)
+            if k not in seen:
+                # A child can be in a different descendant section from a parent.
+                other = [p for p in parents[k] if p not in local or (group.kind == "lineage" and not entries[p].kekule)]
+                if other:
+                    refs = ", ".join(f'<a href="#{escape(p)}">{escape(entries[p].number)}</a>' for p in other)
+                    result.content += f'<span class="ft-info">{t["parents"]} · {refs}</span>'
+            seen.add(k)
+            return result
+
+        for card in cards:
+            focus = cell(card.focus, "focus" if card.sides else "single")
+            focus.union = len(card.sides) == 2 and card.sides[1][0] in unions[card.sides[0][0]]
+            sides = []
+            for p, gps in card.sides:
+                parent = cell(p, "parent")
+                parent.union = len(gps) == 2 and gps[1] in unions[gps[0]]
+                sides.append((parent, [cell(g, "grand") for g in gps]))
+            relatives = []
+            # Partners may have separate trees when no shared child is
+            # published. Link them without creating a placeholder child.
+            for person in [focus, *(p for p, _ in sides), *(g for _, gps in sides for g in gps)]:
+                if not person.anchor or group.kind != "vyvod":
+                    continue
+                entry = entries[person.anchor]
+                for mate in entry.partners:
+                    if mate in unions[entry.anchor_id]:
+                        continue
+                    remember_couple([entry.anchor_id, mate])
+                    who = f'<a href="#{escape(entry.anchor_id)}">{escape(entry.name)}</a>'
+                    label = Cell("relation", f"{copy.partner}<br>{who}")
+                    partner = _biography(entries[mate], "relative", False, mate, entries, t, False, unions)
+                    relatives.append((label, [partner]))
+            for kind, people, ids in card.relatives:
+                who = " &amp; ".join(f'<a href="#{escape(k)}">{escape(entries[k].name)}</a>' for k in people)
+                for i in range(0, len(ids), 5):
+                    label = Cell("relation", f"{getattr(copy, kind)}<br>{who}")
+                    relatives.append((label, [cell(k, "relative") for k in ids[i:i+5]]))
+            yield group, card.focus, focus, sides, relatives
+
+
+def _measure(cells, css, locale, page_label):
+    sample = []
+    for i, cell in enumerate(cells):
+        markup = cell.markup(set(), page_label)
+        sample.append(markup.replace('<div class="ft-cell', f'<div data-tree-measure="{i}" class="ft-cell', 1))
+    sizes = book_register._measure(
+        f'<!doctype html><html lang="{escape(locale)}"><style>{css}'
+        '.ft-cell {position:static;break-inside:avoid}.ft-page:after{content:"8888"}'
+        '</style><body>' + "".join(sample) + '</body></html>')
+    for i, cell in enumerate(cells):
+        # Reserve extra space for executable-only installations without a
+        # measurement API. The sample includes a four-digit page placeholder.
+        cell.height = sizes.get(str(i), 12 + len(cell.content) / 20) + .25
+
+
+def _path(d, color, width=.36, dash="", kind="family-fork"):
+    pattern = f' stroke-dasharray="{dash}"' if dash else ""
+    return (f'<path class="{kind}" d="{d}" fill="none" stroke="{color}" stroke-width="{width}"'
+            f' stroke-linecap="round" stroke-linejoin="round"{pattern}/>')
+
+
+def _fork(x, y, ends, color="#415e59", union=False):
+    if not ends:
+        return ""
+    mid = x + 3
+    d = f"M{x} {y:.2f}h3 M{mid} {min(y, *ends):.2f}V{max(y, *ends):.2f}"
+    d += "".join(f"M{mid} {v:.2f}h3" for v in ends)
+    points = [(x, y)] + [(x + 6, v) for v in ends]
+    marker = ""
+    if union:
+        center = (ends[0] + ends[1]) / 2
+        marker = (f'<circle cx="{mid}" cy="{center:.2f}" r="1.5" fill="#fff"/>' +
+                  _path(f"M{mid-0.8} {center-.8:.2f}l1.6 1.6m-1.6 0l1.6-1.6", color, .4, kind="tree-union"))
+    return _path(d, color) + marker + "".join(
+        f'<circle cx="{left}" cy="{top:.2f}" r=".53" fill="{color}"/>' for left, top in points)
+
+
+@dataclass
+class Block:
+    key: str
+    height: float
+    cells: list
+    drawing: str
+    y: float = 0
+
+
+def _blocks(key, focus, sides, relatives):
+    heights = [max(p.height, sum(g.height for g in gps)) for p, gps in sides]
+    height = max(focus.height, sum(heights))
+    cells = [focus]
+    focus.y = (height - focus.height) / 2
+    drawing = ""
+    if sides:
+        drawing = (f'<rect width="42" height="{height:.2f}" fill="#f8f2ea"/>'
+                   f'<rect width=".65" height="{height:.2f}" fill="#883e27"/>')
+        pos, ends = 0, []
+        for (parent, grandparents), size in zip(sides, heights):
+            size += (height - sum(heights)) / len(sides)
+            if pos:
+                drawing += _path(f"M49 {pos:.2f}H172", "#ccc7be", .21)
+            parent.y = pos + (size - parent.height) / 2
+            cells.append(parent)
+            ends.append(pos + size / 2)
+            top = pos
+            tips = []
+            for gp in grandparents:
+                room = gp.height + (size - sum(g.height for g in grandparents)) / len(grandparents)
+                gp.y = top + (room - gp.height) / 2
+                cells.append(gp)
+                tips.append(top + room / 2)
+                top += room
+            drawing += _fork(100, ends[-1], tips, union=parent.union)
+            pos += size
+        drawing += _fork(42, height / 2, ends, union=focus.union)
+    for label, people in relatives:
+        size = max(label.height, sum(p.height for p in people))
+        if height + size > 209:
+            yield Block(key, height, cells, drawing)
+            key, height, cells, drawing = "", 0, [], ""
+        if height:
+            drawing += _path(f"M0 {height:.2f}H174", "#d9d6ce", .22)
+        label.y = height + (size - label.height) / 2
+        cells.append(label)
+        top = height + (size - sum(p.height for p in people)) / 2
+        tips = []
+        for p in people:
+            p.y = top
+            cells.append(p)
+            tips.append(top + p.height / 2)
+            top += p.height
+        drawing += _fork(42, height + size / 2, tips, "#987152")
+        height += size
+    yield Block(key, height, cells, drawing)
+
+
+def _pages(blocks):
+    page = []
+    top = 0
+    room = 225
+    for block in blocks:
+        if page and top + block.height > room:
+            yield page
+            room = 249
+            page, top = [], 0
+        block.y = top
+        page.append(block)
+        top += block.height + 3.65
+    if page:
+        yield page
+
+
+def _routes(page):
+    """Allocate margin lanes only while a route is active. Always leave a
+    printed page reference for a sixth overlap or a backward cross-reference.
+    """
+    starts = {"tree-" + b.key: b for b in page if b.key}
+    here = {cell.anchor for b in page for cell in b.cells if cell.anchor}
+    active, paths, reached = {}, [], set()
+    for block in page:
+        for cell in block.cells:
+            dest = starts.get(cell.target)
+            if not dest or dest.y <= block.y or cell.role != "grand" or cell.target in reached:
+                continue
+            y = block.y + cell.y + 2.95
+            active = {lane: route for lane, route in active.items() if route[0] > y}
+            if len(active) == len(_ROUTES):
+                continue
+            lane = next(i for i in range(len(_ROUTES)) if i not in active)
+            reached.add(cell.target)
+            used = {style for _, style in active.values()}
+            style = next(i % len(_ROUTES) for i in range(len(paths), len(paths) + len(_ROUTES))
+                         if i % len(_ROUTES) not in used)
+            active[lane] = (dest.y, style)
+            color, dash = _ROUTES[style]
+            cell.tone = dest.cells[0].tone = color
+            cell.target = ""
+            x = 176 + lane * 1.65
+            end = dest.y - 1.82
+            d = f"M173 {y:.2f}H{x}V{end:.2f}H8v1.82"
+            paths.append(_path(d, "#fff", 1.05) + _path(d, color, .46, dash, "tree-route")
+                         + _path(f"M7 {end+.82:.2f}l1 1 1-1 M8 {end+.52:.2f}v1.3", color, .45))
+    return here, "".join(paths)
+
+
+def _sheet(page, label):
+    here, routes = _routes(page)
+    height = page[-1].y + page[-1].height
+    drawings, cells = [], []
+    for block in page:
+        top = block.y
+        if block.key:
+            cells.append(f'<span id="tree-{escape(block.key)}" style="position:absolute;top:{top:.2f}mm"></span>')
+        drawings.append(f'<g transform="translate(0 {top:.2f})">{block.drawing}'
+                        f'<rect width="174" height="{block.height:.2f}" fill="none" stroke="#bdb6ac" stroke-width=".23"/></g>')
+        for cell in block.cells:
+            cell.y += top
+            cells.append(cell.markup(here, label))
+    return (f'<div class="ft-chart" style="height:{height:.2f}mm">'
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="184mm" height="{height:.2f}mm" '
+            f'viewBox="0 0 184 {height:.2f}">{"".join(drawings)}{routes}</svg>{"".join(cells)}</div>')
+
+
+def _source_key(entries, title):
+    rows = []
+    for e in sorted(entries, key=lambda e: (not e.kekule, e.kekule)):
+        if not e.source_refs:
+            continue
+        links = []
+        for n, url in e.source_refs:
+            href = url or f"#src-{n}"
+            links.append(f'<a href="{escape(href)}">{n}</a>')
+        rows.append(f'<div><a href="#{escape(e.anchor_id)}">{escape(_number(e))}</a>{", ".join(links)}</div>')
+    if not rows:
+        return ""
+    return (f'<section class="archive-sec" id="tree-sources"><h2 class="sec-h2">{title}</h2>'
+            f'<div class="ft-key">{"".join(rows)}</div></section>')
+
+
+def render_trees(model, css):
+    """Return None if a diagram needs the ordinary flowing register instead."""
+    lang = model.locale.lower().split("-")[0]
+    t = strings_for(model.locale)
+    copy = _COPY.get(lang, _COPY["en"])
+    entries = {e.anchor_id: e for g in model.register_groups for e in g.entries}
+    parents = defaultdict(list)
+    for p, children in model.registered_children.items():
+        for k in children:
+            parents[k].append(p)
+    groups = [(g, families(g, parents)) for g in model.register_groups if g.entries]
+    cards = list(_cells(groups, entries, t, copy, model.scope != "family", parents))
+    cells = []
+    for _, _, focus, sides, relatives in cards:
+        cells.append(focus)
+        for label, others in sides + relatives:
+            cells.extend([label, *others])
+    if not cells:
+        return ""
+    _measure(cells, css, lang, copy.page)
+    out = []
+    for group, chunk in groupby(cards, key=lambda row: row[0]):
+        first = copy.focus if group.kind != "unlinked" else {"cs": "Osoba", "fr": "Personne"}.get(lang, "Person")
+        legend = f'<div class="ft-legend"><b>{first}</b><b>{t["parents"]}</b><b>{copy.grandparents}</b></div>'
+        blocks = [block for _, k, cell, sides, relative in chunk
+                  for block in _blocks(k, cell, sides, relative)]
+        # A rare overlong biography must not prevent publication of every
+        # book in the library. Let the text renderer break it across pages.
+        if any(b.height > (225 if i == 0 else 249) for i, b in enumerate(blocks)):
+            return None
+        for i, page in enumerate(_pages(blocks)):
+            out.append('<section class="tree-sheet">')
+            if not i:
+                out.append(f'<h2 id="{escape(group.group_id)}" class="ft-title">{escape(group.title)}</h2>'
+                           f'<div class="ft-guide">{copy.guide} &nbsp; × {copy.partner} · * {t["unverified_status"]} · ≈ {t["prob_status"]}</div>')
+            out.extend((legend, _sheet(page, copy.page), "</section>"))
+    out.append(_source_key(entries.values(), copy.sources))
+    return "".join(out)
+
+
+TREE_CSS = """
+.tree-sheet {break-before:page}
+.ft-title{font:19pt/1.1 var(--serif);margin:0 0 2mm;string-set:chapter-title content();bookmark-level:1}
+.ft-guide {font:9.5pt/1.25 var(--serif);margin-bottom:3mm}
+.ft-legend{font:7.6pt/1.2 var(--sans);text-transform:uppercase;letter-spacing:.08em;color:#253f3b;margin-bottom:2mm}
+.ft-legend b{display:inline-block;padding-left:1.6mm;width:48mm}
+.ft-legend b+b{width:58mm}
+.ft-chart{position:relative;width:174mm}
+.ft-chart svg{position:absolute;left:0;top:0}
+.ft-cell{position:absolute;overflow-wrap:anywhere;hyphens:none;font:10.7pt/1.12 "Liberation Serif",var(--serif);padding:.88mm 1.65mm}
+.ft-no{float:right;font:7.4pt/1.2 var(--sans);color:var(--route,var(--ink-soft));margin-left:1mm}
+.ft-no:after{content:"";clear:both}
+.ft-cell:after{content:"";display:block;clear:both}
+.ft-page{white-space:nowrap;margin-left:1mm;color:var(--accent)}
+.ft-page:after{content:target-counter(attr(href url),page)}
+.ft-focus,.ft-single{font:bold 12.5pt/1.08 "Liberation Serif",var(--serif);color:var(--accent);padding:1.7mm 2mm}
+.ft-focus .ft-no,.ft-single .ft-no{float:none;display:block;margin:0 0 1mm;font-weight:bold}
+.ft-parent{font:bold 11.4pt/1.12 "Liberation Serif",var(--serif);color:#253f3b}
+.ft-direct{border-bottom:.65pt solid var(--accent)}
+.ft-info{display:block;font:8.2pt/1.16 var(--sans);color:#525853;margin-top:.4mm}
+.ft-cell sup{font:7pt/0 var(--sans);color:var(--accent)}
+.ft-relation{font:bold 8.3pt/1.2 var(--sans);color:#253f3b}
+.ft-relative{padding-top:.65mm;padding-bottom:.65mm;font-size:10pt}
+.ft-relative .ft-info,.ft-single .ft-info{display:inline;margin-left:2mm}
+.ft-key{column-count:4;column-gap:4mm;font:8pt/1.22 var(--sans)}
+.ft-key div{break-inside:avoid;overflow-wrap:anywhere}
+.ft-key div:nth-child(5n){border-bottom:.45pt solid var(--line)}
+.ft-key div a:first-child{display:inline-block;color:var(--accent);font-weight:bold;min-width:10mm;margin-right:1mm}
+"""

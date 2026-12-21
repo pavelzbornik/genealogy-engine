@@ -8,7 +8,7 @@ python -m engine --root ./tree export book --scope lineage --target kovar --edit
 python -m engine --root ./tree export book --scope surname --target kovar -o surname.pdf
 ```
 
-The website's lineage downloads follow both parents of the configured anchor. The register starts its ancestor numbers at 1 for that anchor and groups people by generation. It includes the partners and children of these ancestors under a P number when they have no ancestor number of their own. A person with several pedigree positions appears once with the other numbers beside their name. The personal edition highlights the direct line in place. Both editions link children to their parents in the register.
+The website's lineage downloads follow both parents of the configured anchor. The register starts its ancestor numbers at 1 for that anchor and follows the recorded links to each parent. It includes the partners and children of these ancestors under a P number when they have no ancestor number of their own. A person with several pedigree positions has one full entry listing their other numbers. The personal edition highlights the direct line in place. Both editions link children to their parents in the register.
 
 Use `--scope surname` for a register of people with the selected surname or one of its configured spellings. It keeps descendant numbering in both editions and separates unlinked namesakes. Lineages without a known pedigree anchor retain surname selection. The source register also includes eligible records cited in the printed stories.
 
@@ -85,15 +85,19 @@ The exporter keeps configured branch stories and the selected origin story in th
 
 ## Ancestor register
 
-The print family book starts with the paternal column on the left and the maternal column on the right. Each heading uses the first configured surname form of the corresponding direct line, falling back to its lineage name. The next generation of parents under each lineage anchor uses its name and colour. Parents of the same child stay together. When one side ends, the other can fill both columns. The mobile register follows numerical order in a single column.
+In a print PDF, read each family from left to right. The first column identifies the person, the middle column shows their parents and the last column shows each parent's parents. A cross on a fork marks a recorded union. A parent on their own has a single line. Children, siblings and partners listed below the tree have a label naming the person they belong to. A shared ancestor has one full biography and a link wherever the name appears again.
 
-The same ancestor numbers appear in the fan, pedigree charts, story diagrams and cross-references. Czech uses K, French uses Sosa and English uses Ahnentafel. In print the generation heading gives the prefix and range, and each row shows the number alone. Descendant numbering is unchanged.
+Follow an arrow from a grandparent to the same person at the start of another tree. Up to five overlapping arrows use different colours and stroke patterns so they also work in grayscale. A page reference takes over when a branch continues on another page or the margin is full. Use the person number in the source key to find the corresponding records. The story, name index and place index still point to the full biography.
 
-For accurate page breaks, export directly to PDF. The exporter measures rows with WeasyPrint through its Python package or uvx. Standalone HTML and installations with only the WeasyPrint executable use estimated heights.
+General and personal print PDFs use the same layout for family, lineage, surname and branch books. The latter two keep their descendant numbers and separate registers. Standalone HTML keeps the two-column family register and the generation bands in lineage registers. Mobile books use a single column.
+
+The same ancestor numbers appear in the fan, pedigree charts, story diagrams and cross-references. Czech uses K, French uses Sosa and English uses Ahnentafel. The first column gives the prefix and number. Parents and grandparents show just the number. Descendant numbering is unchanged.
+
+For accurate page breaks, export directly to PDF. The exporter measures rows with WeasyPrint through its Python package or uvx. Standalone HTML and installations with only the WeasyPrint executable use estimated heights. If an individual family diagram cannot fit a page, the book uses the flowing text register so that long biographies can continue on the next page.
 
 ## Reference pages
 
-The print edition fits up to two four-generation continuation charts on a page. A chart moves to the next page if it needs more room. Consecutive descendant registers can share a page. The source register orders dated entries by the date shown and keeps undated entries at the end.
+The print edition fits up to two four-generation continuation charts on a page. A chart moves to the next page if it needs more room. Each printed tree register begins on a new page. The source register orders dated entries by the date shown and keeps undated entries at the end.
 
 Unknown people retain their numbers in the ancestor register. The person index omits unnamed entries. When using the WeasyPrint Python package or uvx, the PDF exporter resolves the place index after pagination and links to the first six distinct pages for each place. Standalone HTML and the executable-only fallback list individual references because the exporter cannot inspect their page numbers.
 
@@ -152,9 +156,9 @@ Use a lineage slug for each origin. The branch ID selects the first chapter of a
 
 `primary_lineage` assigns the main website story to a lineage. Its `direct_title` labels that story in the family book and the opening story chapter in the lineage book. In general lineage, surname and branch books, the register keeps people with their descendants. These editions omit direct-line highlighting and remove standard relationship labels after a middle dot in branch headings. For example, `Hill Farm · probable link` appears as `Hill Farm`. Keep evidence for uncertain connections in the story.
 
-Personal lineage books give the direct line a separate register. The direct line follows the site's `surname_line` list of person slugs, falling back to the paternal chain through the lineage's Kekulé number. The family fan shows five generations, with links to the register for deceased ancestors. Pedigree sheets cover four generations each.
+Personal lineage books highlight the direct line in the family trees. The direct line follows the site's `surname_line` list of person slugs, falling back to the paternal chain through the lineage's Kekulé number. The family fan shows five generations, with links to the register for deceased ancestors. Pedigree sheets cover four generations each.
 
-Lineage and surname books match complete current or birth surnames, ignoring accents and case. Set `names` in the surname data to include historical spellings. Without it the exporter uses the names in the statistics, then the lineage root's surname. The family book still covers all ancestor lines.
+Surname books and lineages without an anchor match complete current or birth surnames, ignoring accents and case. Set `names` in the surname data to include historical spellings. Without it the exporter uses the names in the statistics, then the lineage root's surname. The family book still covers all ancestor lines.
 
 Key branch titles by branch ID and story titles by path. Both editions apply `shared_replacements` to story prose. Omit a story by path and a source by record ID. These settings leave the tree intact. Check cross-references in the remaining prose when omitting material.
 
@@ -168,7 +172,7 @@ Add `--basemap` to embed Esri World Topographic Map backgrounds. On a cache miss
 
 ## Reader guide and glossary
 
-The guide follows the contents. Its three-generation example uses anonymous positions. Family books trace ancestors using Kekulé, Sosa or Ahnentafel numbers. Surname and branch books trace descendants with d’Aboville numbers. Each descendant section gets a letter in register order (A through Z, then AA, AB and so on). A1 and A2 start separate trees. A1.2 is the second listed child of A1. References are unique within the edition and can change when the register changes. The personal edition numbers its separate direct line without letters. The symbol key reflects the entries in the edition.
+The guide follows the contents. Its three-generation example uses anonymous positions. Family books trace ancestors using Kekulé, Sosa or Ahnentafel numbers. Surname and branch books trace descendants with d’Aboville numbers. Each descendant section gets a letter in register order (A through Z, then AA, AB and so on). A1 and A2 start separate trees. A1.2 is the second listed child of A1. References are unique within the edition and can change when the register changes. The symbol key reflects the entries in the edition.
 
 The alphabetical glossary comes before the indexes. Page links lead to the relevant register, chapter or reference section. The exporter selects definitions by section and looks for archival terms and occupations in the included stories, register details and source titles.
 

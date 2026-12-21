@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from .publication_privacy import PRIVACY_API_VERSION, SharedEditionBlocked, clearance_problems
 from .book_coverage import coverage_text
 from .book_reader import reader_pages
+from .book_trees import TREE_CSS, render_trees
 from .book_register import REGISTER_CSS, generation_label, render_register
 from .book_geography import project, static_map
 from .book_model import (
@@ -1034,6 +1035,12 @@ def build_book_html(
     css = _build_css(theme, profile=profile, duplex=duplex, model=model)
     if profile == "print":
         css += REGISTER_CSS
+    tree_print = profile == "print" and measure_register
+    if tree_print:
+        css += TREE_CSS
+        if duplex:
+            # Keep all five continuation lanes clear of the binding margin.
+            css += ".ft-chart {transform-origin:top left;transform:scaleX(.945)}"
 
     # Cover
     cover_uri = _prepare_image_uri(model.cover_crop, thumb_dir, max_dim="1400x1000>", quality=75)
@@ -1064,7 +1071,8 @@ def build_book_html(
         cover_html = ""
 
     # Front Matter: Epigraph + Interactive TOC
-    guide_title, guide, glossary_title, glossary, reader_css = reader_pages(model, profile == "mobile")
+    tree_register = render_trees(model, css) if tree_print else None
+    guide_title, guide, glossary_title, glossary, reader_css = reader_pages(model, profile == "mobile", bool(tree_register))
     css += reader_css
     toc_open = [f'<li><a href="#sec-guide">{guide_title}</a></li>']
     if model.fan_wedges:
@@ -1344,10 +1352,10 @@ def build_book_html(
         act2_parts.append(_render_photo_gallery(leftover, model.locale, thumb_dir, profile))
 
     # Act III: Reference Archive
-    act3_parts: List[str] = []
-    for grp in model.register_groups:
+    act3_parts: List[str] = [tree_register] if tree_register else []
+    for grp in (() if tree_register else model.register_groups):
         is_vyvod = grp.kind == "vyvod"
-        if is_vyvod and profile == "print":
+        if is_vyvod and profile == "print" and not tree_print:
             rows = {e.kekule: _render_bio_entry(e, t, is_vyvod=True, compact=True) for e in grp.entries}
             act3_parts.append(render_register(grp, rows, model.locale, css, measure_register))
             continue

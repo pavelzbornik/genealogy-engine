@@ -79,7 +79,7 @@ def _tree(copy, up, prefix):
     )
 
 
-def reader_pages(model, mobile):
+def reader_pages(model, mobile, trees=False):
     lang = model.locale if model.locale in _COPY else "en"
     copy, t = _COPY[lang], strings_for(lang)
     title, glossary = copy["titles"]
@@ -184,6 +184,13 @@ def reader_pages(model, mobile):
             "fr": "Le petit chiffre près d’un nom renvoie à une source. Pour le chiffre 1, cherchez R 001 dans le répertoire.",
             "en": "The small number beside a name points to a source. For number 1, look up R 001 in the register.",
         }[lang]
+        if trees:
+            note = {
+                "cs": "Číslo osoby najdete v přehledu pramenů podle osob. Číslo pramene 1 označuje R 001.",
+                "fr": "Cherchez le numéro de la personne dans les actes par personne. L’acte 1 correspond à R 001.",
+                "en": "Look up the person’s number in Sources by person. Source 1 means R 001.",
+            }[lang]
+            note = f'<a href="#tree-sources">{note}</a>'
         key_html += f'<div class="read-source"><span><a href="#src-1"><sup>1</sup> → R 001</a></span>{note}</div>'
     guide = (
         f'<section class="overview-sec reader" id="sec-guide"><h2 class="sec-h2">{title}</h2>'

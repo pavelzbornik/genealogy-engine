@@ -294,13 +294,13 @@ def _fake_pdf(pages: int) -> bytes:
 
 @pytest.fixture
 def fake_renderer(monkeypatch):
-    """Stand in for WeasyPrint: one page per register section, so page counts follow the content."""
+    """Stand in for WeasyPrint: one page per unique biography, so page counts follow the content."""
     import engine.core.export_book as eb
     rendered = []
 
     def render(html_path, pdf_path):
         html = Path(html_path).read_text(encoding="utf-8")
-        pages = 1 if 'class="cover-page"' in html and "sec-guide" not in html else 10 + html.count('class="bio-entry')
+        pages = 1 if 'class="cover-page"' in html and "sec-guide" not in html else 10 + html.count(' id="p-')
         Path(pdf_path).write_bytes(_fake_pdf(pages))
         rendered.append((html_path, pages))
     monkeypatch.setattr(eb, "render_pdf_from_html", render)
