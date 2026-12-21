@@ -696,6 +696,7 @@ def render_couple_chart(con: sqlite3.Connection, workspace_root: Any, out_path: 
         "pdf_path": paths["pdf"],
         "generations": sheet.generations,
         "requested_generations": requested,
+        "spacing": sheet.spacing,
         "recorded_generations": shown.recorded_generations,
         "numbering": shown.numbering,
         "audience": shown.audience,

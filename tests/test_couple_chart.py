@@ -908,18 +908,94 @@ def test_depth_label_states_the_generations_drawn_not_the_capacity(pair, tmp_pat
 def test_small_tree_fills_the_poster(pair):
     _, con = pair
     sheet = layout_chart(build_couple_chart(con, "I1", "I2", generations=6), "poster")
-    from engine.core.couple_layout import FORMATS
+    from engine.core.couple_layout import _PROFILES
 
-    f = FORMATS["poster"]
+    # Measure against the spacing profile the sheet used: the airy one reserves a taller footer.
+    f = next(p for p in _PROFILES["poster"] if p.spacing == sheet.spacing)
     boxes = [c.box for c in sheet.pages[0].cards]
     width = max(b.right for b in boxes) - min(b.x for b in boxes)
     height = max(b.bottom for b in boxes) - min(b.y for b in boxes)
     body_w = f.width - 2 * f.margin
     body_h = f.height - f.margin - f.header - f.bottom - f.footer
     assert width >= 0.6 * body_w, width
-    # Bigger type, not stretched boxes: the parents' names print at about four times the poster minimum. Two rows
-    # of people cannot fill a 50 cm height at a sensible size, so the sheet says so instead of inflating the type.
+    # Bigger type, not stretched boxes: the parents' names print at more than three times the poster minimum (the
+    # airy spacing trades a little type size for room). Two rows of people cannot fill a 50 cm height at a sensible
+    # size, so the sheet says so instead of inflating the type.
     names = [t.size_pt for t in sheet.pages[0].texts if t.font == "serif" and t.text.startswith(("Tobiah", "Nell"))]
-    assert min(names) >= 3.5 * f.min_name, names
-    assert height < 0.6 * body_h
-    assert any("small part of the poster" in w for w in sheet.warnings), sheet.warnings
+    assert min(names) >= 3 * f.min_name, names
+    # The warning appears exactly when the figure still uses less than half the body height.
+    used = height / body_h
+    assert (used < 0.5) == any("small part of the poster" in w for w in sheet.warnings), (used, sheet.warnings)
+
+
+# Adaptive poster spacing: a sparse tree gets an airy sheet, a dense one keeps today's compact spacing.
+
+
+def _gaps(sheet):
+    """(generation gap, partner gap, stacked-parent gap, partner padding) measured on the laid-out poster."""
+    page = sheet.pages[0]
+    partners = sorted((c for c in page.cards if c.kind == "partner"), key=lambda c: c.box.x)
+    a, b = partners[0].box, partners[1].box
+    left_parents = sorted((c.box for c in page.cards if c.side == "a" and c.kind != "partner"
+                           and c.box.right <= a.x + 0.01), key=lambda x: x.y)
+    nearest = max(p.right for p in left_parents)
+    gen1 = [p for p in left_parents if abs(p.right - nearest) < 0.01]
+    stacked = gen1[1].y - gen1[0].bottom if len(gen1) > 1 else None
+    first_line = min(t.x for t in page.texts if a.x < t.x < a.right and a.y < t.y < a.bottom)
+    return a.x - nearest, b.x - a.right, stacked, first_line - a.x
+
+
+@pytest.mark.parametrize("locale", ["fr", "cs"])
+def test_sparse_poster_uses_the_airy_spacing(locale, fr, cs):
+    _, con = fr if locale == "fr" else cs
+    sheet = layout_chart(build_couple_chart(con, fx.person_id(con, locale, "A"), generations=1), "poster")
+    gen_gap, partner_gap, stacked, inset = _gaps(sheet)
+    # The approved targets for a sparse 70 x 50 cm sheet: 26 mm between generations, 44 mm between the partners,
+    # 25 mm between stacked parents and 8 mm padding (plus the branch bar).
+    assert gen_gap == pytest.approx(26, abs=0.5)
+    assert partner_gap == pytest.approx(44, abs=0.5)
+    assert stacked == pytest.approx(25, abs=0.5)
+    assert inset >= 8
+    assert sheet.spacing == "airy"
+    # Names lead; register numbers are quieter.
+    texts = sheet.pages[0].texts
+    label = max(t.size_pt for t in texts if t.font == "mono")
+    name = min(t.size_pt for t in texts if t.font == "serif" and t.size_pt > 20)
+    assert label <= 0.8 * name
+    _assert_sheet_is_clean(sheet, 10)
+    # Long place names stay whole.
+    assert not [w for w in sheet.warnings if "Shortened" in w]
+
+
+def test_union_block_breathes_on_an_airy_poster(fr):
+    _, con = fr
+    sheet = layout_chart(build_couple_chart(con, fx.person_id(con, "fr", "A"), generations=1), "poster")
+    page = sheet.pages[0]
+    partner_bottom = max(c.box.bottom for c in page.cards if c.kind == "partner")
+    note = min(t.y for t in page.texts if t.text.startswith("aussi"))
+    child_top = min(c.box.y for c in page.cards if c.kind == "child")
+    assert note - partner_bottom >= 4
+    assert child_top - note >= 25
+    # The heading stands clear of the union rule, and the children's cards clear of the heading.
+    rule_y = max(r.points[0][1] for r in page.rules if r.points[0][1] < child_top)
+    heading = min(t.y for t in page.texts if t.text.startswith("ENFANTS"))
+    assert heading - rule_y >= 8
+    assert child_top - heading >= 14
+
+
+def test_dense_poster_keeps_compact_spacing_and_its_depth(fr):
+    _, con = fr
+    sheet = layout_chart(build_couple_chart(con, fx.person_id(con, "fr", "A"), generations=6), "poster")
+    assert sheet.generations == 6
+    assert sheet.spacing in ("roomy", "compact")
+    _assert_sheet_is_clean(sheet, 10)
+
+
+def test_spread_spacing_is_unchanged(fr):
+    _, con = fr
+    sheet = layout_chart(build_couple_chart(con, fx.person_id(con, "fr", "A"), generations=2), "spread")
+    assert sheet.spacing == "compact"
+    left, right = sheet.pages
+    a = next(c.box for c in left.cards if c.kind == "partner")
+    b = next(c.box for c in right.cards if c.kind == "partner")
+    assert (210 - a.right) + b.x == pytest.approx(28, abs=0.01)

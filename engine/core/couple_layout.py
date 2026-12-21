@@ -8,7 +8,7 @@ layout drops generations (auto) or refuses with the choices (explicit), and neve
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .book_themes import get_theme
@@ -108,6 +108,7 @@ class Sheet:
     chart: CoupleChart
     fonts: Dict[str, str]
     warnings: List[str] = field(default_factory=list)
+    spacing: str = "compact"
 
 
 def _figure_height(page: "Page") -> float:
@@ -155,6 +156,15 @@ class Format:
     max_partner_scale: float = 1.45
     partner_grow: float = 1.0
     max_col: float = 1000.0
+    # Spacing profile. The defaults reproduce the compact layout; a sparse poster tries airier profiles first.
+    spacing: str = "compact"
+    leading: float = 1.0          # line height multiplier
+    label_ratio: float = 1.0      # register-number size against the detail size
+    note_gap: float = 1.2         # partner card to the other-union note
+    section_gap: float = 7.0      # notes to the children's rule
+    head_gap: float = 2.0         # children's heading to their cards
+    head_offset: float = 0.0      # union rule to the children's heading
+    child_row_gap: float = -1.0   # between rows of children; -1 means twice vgap
 
 
 FORMATS: Dict[str, Format] = {
@@ -169,7 +179,25 @@ FORMATS: Dict[str, Format] = {
         header=21, footer=27, center_gap=28, partner_w=41, col_gap=3.4, vgap=1.2, pad=1.1, bar=1.0,
         partner_pt=10.5, gen_pt=(9.2, 8.6, 8.0, 7.6, 7.4), min_name=7.4, min_detail=7.0,
         detail_ratio=0.88, title_pt=19, kicker_pt=7, subtitle_pt=8.5, note_pt=7.0, child_pt=8.8,
-        max_generations=4, line_pt=0.5, max_partner_scale=1.8, partner_grow=1.3, max_col=62),
+        max_generations=4, line_pt=0.5, max_partner_scale=1.8, partner_grow=1.3, max_col=62, section_gap=4.0),
+}
+
+# A sparse poster takes the airiest profile that still fits at standard type size or larger: the airy profile has
+# the approved spacing for a one- or two-generation sheet, the roomy one sits between it and the compact layout.
+# A dense tree falls back to compact, so it keeps its depth and its type floors. The spread has one profile.
+_PROFILES: Dict[str, Tuple[Format, ...]] = {
+    "poster": (
+        replace(FORMATS["poster"], spacing="airy", center_gap=44, col_gap=26, vgap=25, pad=8, bar=1.0,
+                max_partner_scale=2.09, detail_ratio=0.72, child_pt=13.45, footer=61, line_pt=1.5, max_col=135,
+                leading=1.16, label_ratio=0.78, note_gap=5, section_gap=18, head_gap=12, head_offset=8,
+                child_row_gap=6),
+        replace(FORMATS["poster"], spacing="roomy", center_gap=32, col_gap=15, vgap=12, pad=5, bar=1.2,
+                max_partner_scale=2.3, detail_ratio=0.78, footer=48, line_pt=1.1, max_col=132,
+                leading=1.08, label_ratio=0.88, note_gap=3, section_gap=12, head_gap=6, head_offset=4,
+                child_row_gap=5),
+        FORMATS["poster"],
+    ),
+    "spread": (FORMATS["spread"],),
 }
 
 # Largest first: a sparse tree gets larger type, a dense one shrinks until the outer generations hit the minimum.
@@ -205,6 +233,13 @@ class _Builder:
         # never print larger than the couple: each generation stays below the partners' size.
         cap = self.partner_size() * (0.86 ** gen)
         return max(self.fmt.min_name, round(min(base * self.scale, cap), 2))
+
+    def lh(self, size: float) -> float:
+        return line_height_mm(size) * self.fmt.leading
+
+    def label_pt(self, det: float) -> float:
+        """Register numbers sit quieter than names on an airy sheet, never below the detail minimum."""
+        return max(self.fmt.min_detail, round(det * self.fmt.label_ratio, 2))
 
     def partner_size(self) -> float:
         return round(self.fmt.partner_pt * min(max(self.scale, 0.7), self.fmt.max_partner_scale), 2)
@@ -251,7 +286,7 @@ class _Builder:
                  style: str = "regular", anchor: str = "start", tracking: float = 0.0) -> Text:
         w = self.measure(text, font, size, style) + tracking * len(text)
         left = x - w / 2 if anchor == "middle" else (x - w if anchor == "end" else x)
-        t = Text(text, left, y, w, line_height_mm(size), font, size, color, style, tracking)
+        t = Text(text, left, y, w, self.lh(size), font, size, color, style, tracking)
         self.texts.append(t)
         return t
 
@@ -274,7 +309,7 @@ class _Builder:
                 rows.append(("sans", det, "italic", "ink-soft", f"{self.ref(card.number)} \u00b7 {card.name}", "start",
                              ""))
                 return rows
-            rows.append(("mono", det, "regular", "ink-soft", self.ref(card.number), "start", ""))
+            rows.append(("mono", self.label_pt(det), "regular", "ink-soft", self.ref(card.number), "start", ""))
             for line in self.wrapped(card.name, "sans", det, inner, "italic", 2):
                 rows.append(("sans", det, "italic", "ink-soft", line, "start", ""))
             return rows
@@ -283,7 +318,7 @@ class _Builder:
             if compact and card.years and card.kind == "person":
                 rows.append(("sans", det, "regular", "ink-soft", f"{top} \u00b7 {card.years}", "start", tag))
             else:
-                rows.append(("mono", det, "regular", "ink-soft", top, "start", tag))
+                rows.append(("mono", self.label_pt(det), "regular", "ink-soft", top, "start", tag))
         if card.kind == "withheld":
             for line in self.wrapped(card.name, "serif", name_pt, inner, "italic", 2):
                 rows.append(("serif", name_pt, "italic", "ink-soft", line, "start", ""))
@@ -311,7 +346,7 @@ class _Builder:
         return rows
 
     def card_height(self, rows) -> float:
-        return 2 * self.fmt.pad + sum(line_height_mm(r[1]) for r in rows)
+        return 2 * self.fmt.pad + sum(self.lh(r[1]) for r in rows)
 
     def place_card(self, card: Optional[Card], box: Box, rows, kind: str, side: str, fill: str = "paper") -> None:
         self.shapes.append(Shape(box, kind, card.evidence if card else "", side, card, fill))
@@ -326,7 +361,7 @@ class _Builder:
                 tagged = self.add_text(tag, box.right - self.fmt.pad, y, "sans", size, "accent", "bold", "end")
                 if tagged.x < x + self.measure(text, font, size) + 0.8:
                     raise _Fit()
-            y += line_height_mm(size)
+            y += self.lh(size)
         if y > box.bottom - self.fmt.pad + EPS or inner <= 0:
             raise _Fit()
 
@@ -364,7 +399,7 @@ class _Builder:
             while self.measure(chart.title, "serif", size) > f.width - 2 * f.margin - 40 and size > 28:
                 size -= 2
             self.add_text(chart.title, self.cx, top + 7, "serif", size, "ink", anchor="middle")
-            self.add_text(subtitle, self.cx, top + 7 + line_height_mm(size) + 1.5, "sans", f.subtitle_pt, "ink-soft",
+            self.add_text(subtitle, self.cx, top + 7 + self.lh(size) + 1.5, "sans", f.subtitle_pt, "ink-soft",
                           anchor="middle")
             y = f.margin + f.header - 5
             self.rules.append(Line([(f.margin, y), (f.width - f.margin, y)], "gold", 0.6))
@@ -377,7 +412,7 @@ class _Builder:
                 size -= 1
             self.add_text(chart.title, left, top + 4, "serif", size, "ink")
             for line_no, line in enumerate(self.wrapped(subtitle, "sans", f.subtitle_pt, limit, max_lines=2)):
-                self.add_text(line, right_edge, top + 4 + line_no * line_height_mm(f.subtitle_pt) + 3, "sans",
+                self.add_text(line, right_edge, top + 4 + line_no * self.lh(f.subtitle_pt) + 3, "sans",
                               f.subtitle_pt, "ink-soft", anchor="end")
             y = f.margin + f.header - 3
             self.rules.append(Line([(f.margin, y), (f.page_w - f.gutter, y)], "gold", 0.5))
@@ -418,13 +453,13 @@ class _Builder:
         f = self.fmt
         size = f.note_pt
         sw, sh = (9.0, 5.2) if f.name == "poster" else (5.6, 3.4)
-        line_h = max(sh, line_height_mm(size)) + (2.6 if f.name == "poster" else 1.4)
+        line_h = max(sh, self.lh(size)) + (2.6 if f.name == "poster" else 1.4)
         cx, cy = x, y
         for kind, label in self.legend_items():
             need = sw + 1.8 + self.measure(label, "sans", size) + (8 if f.name == "poster" else 4.5)
             if cx + need > max_x and cx > x:
                 cx, cy = x, cy + line_h
-            box = Box(cx, cy + (line_height_mm(size) - sh) / 2, sw, sh)
+            box = Box(cx, cy + (self.lh(size) - sh) / 2, sw, sh)
             if kind == "uncertain":
                 self.rules.append(Line([(cx, box.y + sh / 2), (cx + sw, box.y + sh / 2)], "line-strong",
                                        f.line_pt, dashed=True))
@@ -433,7 +468,7 @@ class _Builder:
                                            "paper"))
             self.add_text(label, cx + sw + 1.8, cy, "sans", size, "ink-soft")
             cx += need
-        return cy + line_height_mm(size)
+        return cy + self.lh(size)
 
     def footer(self) -> None:
         f = self.fmt
@@ -454,7 +489,7 @@ class _Builder:
         for note in self.notes():
             for line in self.wrapped(note, "sans", size, width, max_lines=4):
                 self.add_text(line, notes_x, y, "sans", size, "ink-soft")
-                y += line_height_mm(size)
+                y += self.lh(size)
         if y > f.height - f.bottom + EPS:
             raise _Fit()
 
@@ -476,22 +511,23 @@ class _Builder:
                     text += " \u00b7 " + children_label(n, chart.locale)
                 lines += self.wrapped(text, "sans", child_det, pw, "italic", 3)
             note_rows[side] = lines
-        notes_h = max(len(v) for v in note_rows.values()) * line_height_mm(child_det)
+        notes_h = max(len(v) for v in note_rows.values()) * self.lh(child_det)
         # Children: two columns under the partners, in reading order.
         kid_rows = [self.card_lines(c, pw, child_pt) for c in chart.children]
         kid_rows = [[r for r in rows_ if r[0] != "mono"] for rows_ in kid_rows]
         heights = [self.card_height(r) for r in kid_rows]
         pairs = [heights[i:i + 2] for i in range(0, len(heights), 2)]
-        kids_h = sum(max(p) for p in pairs) + f.vgap * 2 * max(len(pairs) - 1, 0)
+        row_gap = f.child_row_gap if f.child_row_gap >= 0 else 2 * f.vgap
+        kids_h = sum(max(p) for p in pairs) + row_gap * max(len(pairs) - 1, 0)
         head_size = child_det
         union_bits = [s["union"].format(year=chart.union_year) if chart.union_year else "", chart.union_place]
         union_text = " \u00b7 ".join(b for b in union_bits if b)
         head_lines = {"a": self.wrapped(s["children"].upper(), "sans", head_size, pw, "bold", 2),
                       "b": self.wrapped(union_text, "sans", head_size, pw, "regular", 2) if union_text else []}
-        head_h = max(len(v) for v in head_lines.values()) * line_height_mm(head_size) + 2.0
+        head_h = max(len(v) for v in head_lines.values()) * self.lh(head_size) + f.head_gap + f.head_offset
         # Withheld children are neither drawn nor counted on the chart; the author's report has the counts.
         has_kids = bool(chart.children)
-        gap = 7.0 if f.name == "poster" else 4.0
+        gap = f.section_gap + (f.note_gap - 1.2)   # the compact profile keeps its earlier 1.2 mm note offset
         below = notes_h + ((gap + head_h + kids_h) if has_kids else 0)
         block = ph + below
         body = self.body_bottom - self.body_top
@@ -504,13 +540,13 @@ class _Builder:
             self.place_card(card, boxes[side], rows[side], "partner", side, "paper-deep")
         self.lines.append(Line([(boxes["a"].right, union_y), (boxes["b"].x, union_y)], "gold", f.line_pt * 1.6))
         if f.name == "poster":
-            self.add_text("\u00d7", self.cx, union_y - line_height_mm(16) - 0.6, "serif", 16, "gold", anchor="middle")
-        y = top + ph + 1.2
+            self.add_text("\u00d7", self.cx, union_y - self.lh(16) - 0.6, "serif", 16, "gold", anchor="middle")
+        y = top + ph + f.note_gap
         for side in ("a", "b"):
             yy = y
             for line in note_rows[side]:
                 self.add_text(line, boxes[side].x, yy, "sans", child_det, "ink-soft", "italic")
-                yy += line_height_mm(child_det)
+                yy += self.lh(child_det)
         if not has_kids:
             return union_y
         y = top + ph + notes_h + gap
@@ -519,11 +555,11 @@ class _Builder:
             self.lines.append(Line([(self.cx, union_y), (self.cx, y - 1.2)], "gold", f.line_pt))
         self.rules.append(Line([(boxes["a"].x, y - 1.2), (boxes["b"].right, y - 1.2)], "gold", f.line_pt))
         for side in ("a", "b"):
-            yy = y
+            yy = y + f.head_offset
             for line in head_lines[side]:
                 self.add_text(line, boxes[side].x, yy, "sans", head_size, "gold" if side == "a" else "ink-soft",
                               "bold" if side == "a" else "regular")
-                yy += line_height_mm(head_size)
+                yy += self.lh(head_size)
         y += head_h
         for i, pair in enumerate(pairs):
             row_h = max(pair)
@@ -531,7 +567,7 @@ class _Builder:
                 idx = 2 * i + j
                 box = Box(boxes["a" if j == 0 else "b"].x, y, pw, heights[idx])
                 self.place_card(chart.children[idx], box, kid_rows[idx], "child", "")
-            y += row_h + 2 * f.vgap
+            y += row_h + (f.child_row_gap if f.child_row_gap >= 0 else 2 * f.vgap)
         return union_y
 
     def side_tree(self, side: str, col_w: float, left_a: float, right_b: float, union_y: float) -> None:
@@ -648,26 +684,32 @@ def _fonts(theme: Optional[str]) -> Dict[str, str]:
 
 
 def _attempt(chart: CoupleChart, fmt: Format, fonts: Dict[str, str]) -> Optional[Sheet]:
-    for drop_places in (False, True):
-        for scale in _SCALES:
-            builder = _Builder(chart, fmt, fonts, scale, drop_places)
+    profiles = _PROFILES.get(fmt.name, (fmt,)) if FORMATS.get(fmt.name) is fmt else (fmt,)
+    compact = profiles[-1]
+    # Airier profiles only at standard type size or larger: air never costs legibility or depth.
+    candidates = [(p, False, [x for x in _SCALES if x >= 1.0]) for p in profiles[:-1]]
+    candidates += [(compact, False, _SCALES), (compact, True, _SCALES)]
+    for prof, drop_places, scales in candidates:
+        for scale in scales:
+            builder = _Builder(chart, prof, fonts, scale, drop_places)
             try:
                 builder.build()
             except _Fit:
                 continue
-            pages = _paginate(builder, fmt)
-            if fmt.name == "spread" and any(not p.safe.contains(t.box) for p in pages for t in p.texts):
+            pages = _paginate(builder, prof)
+            if prof.name == "spread" and any(not p.safe.contains(t.box) for p in pages for t in p.texts):
                 continue
             min_pt = min(t.size_pt for p in pages for t in p.texts)
-            trim = (int(fmt.width), int(fmt.height)) if fmt.name == "poster" else (int(fmt.page_w), int(fmt.height))
+            trim = (int(prof.width), int(prof.height)) if prof.name == "poster" else (int(prof.page_w), int(prof.height))
             warnings = sorted(set(builder.warnings))
             if drop_places:
                 warnings.append("Compact cards: places are left out so the names stay legible at this depth.")
-            used = _figure_height(pages[0]) / (fmt.height - fmt.margin - fmt.header - fmt.bottom - fmt.footer)
-            if fmt.name == "poster" and used < 0.5:
+            used = _figure_height(pages[0]) / (prof.height - prof.margin - prof.header - prof.bottom - prof.footer)
+            if prof.name == "poster" and used < 0.5:
                 warnings.append("This tree fills a small part of the poster at the largest type the chart uses. "
                                 "The A4 spread, or the extended couple with descendants, uses the space better.")
-            return Sheet(fmt.name, pages, trim, fmt.bleed, drawn_depth(chart), min_pt, chart, fonts, warnings)
+            return Sheet(prof.name, pages, trim, prof.bleed, drawn_depth(chart), min_pt, chart, fonts, warnings,
+                         spacing=prof.spacing)
     return None
 
 
