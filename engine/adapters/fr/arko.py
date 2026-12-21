@@ -204,3 +204,123 @@ def collect_arko_downloads(
     if expected_sizes is not None:
         res["size_mismatch"] = mismatch
     return res
+
+
+BLOCK_PAGE_SIZE = 654   # AD38's "Attack detected" page
+
+
+def _is_block(res: Dict[str, Any]) -> bool:
+    body = res.get("body") or b""
+    head = body[:4000].decode("utf-8", "replace")
+    return (res.get("status") in (403, 429) or (len(body) == BLOCK_PAGE_SIZE and not body.startswith(b"\xff\xd8"))
+            or bool(re.search(r"attack detected|request has been blocked", head, re.I)))
+
+
+def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[str, Path], ticket: str, *,
+                delay: float = 6.0, backend: Any = None, sleep: Any = time.sleep) -> "tuple[int, Dict[str, Any]]":
+    """`fr arko fetch`: download full-size views through the workspace browser, under a granted ticket.
+
+    Opens the viewer in a new tab of the owner's browser, handles a "click to continue" gate only under a live
+    `page gate` allowance (one click), reads the image list and fetches each view inside the tab, at least `delay`
+    seconds apart with a brake turn each, and writes `dest/vue-N.jpg` for JPEG bodies only. A block page or image
+    refusal records a stop. Returns (exit code, output): 0 all copied, 1 some missing, 2 refused (settings, ticket,
+    batch size), 3 stopped or blocked, 4 the gate needs the user.
+    """
+    from ..common import access, brake, page_reader, sources, workspace_browser as wb
+
+    views = list(views)
+    if not views or len(views) > MAX_BATCH:
+        return 2, {"error": f"give 1 to {MAX_BATCH} views per batch"}
+    if backend is None:
+        cfg, message = wb.settings(root)
+        if cfg is None:
+            return 2, {"error": message + "; until then the user downloads by hand (`fr arko js`) or uses FamilySearch"}
+        backend = wb.backend_for(cfg)
+    parsed = parse_arko_viewer_url(viewer_url)
+    host = urlsplit(str(parsed["origin"])).hostname or ""
+    src = sources.source_for(host)
+    if src is None or src.browser is None:
+        return 2, {"error": f"{host} is not a registered Arkothèque portal in sources.py"}
+    if brake.stopped_until(host):
+        return 3, {"error": f"{src.name} is stopped in brake; don't open it"}
+    try:
+        grant = access.require_granted(ticket, src.name, count=len(views))
+    except (access.TicketError, ValueError) as exc:
+        return 2, {"error": str(exc)}
+    except brake.Stopped:
+        return 3, {"error": f"{src.name} is stopped in brake"}
+
+    def blocked(reason: str):
+        try:
+            access.block(grant.ticket, reason)
+        except (SystemExit, brake.Stopped, ValueError):
+            pass
+        return 3, {"error": f"{src.name}: {reason}. Recorded a brake stop: don't retry by any route, tell the user"}
+
+    def needs_user(message: str):
+        try:
+            access.done(grant.ticket, used=0)
+        except (access.TicketError, ValueError):
+            pass
+        return 4, {"error": message}
+
+    copied: List[int] = []
+    missing: List[int] = []
+    tab = None
+    out_dir = Path(dest)
+    try:
+        page = backend.open(viewer_url)
+        tab = page.get("tab")
+        if page["blocked"]:
+            return blocked("block page when opening the viewer")
+        if page["gate"]:
+            code, message, _ = page_reader.gate(root, viewer_url)
+            if code == 3:
+                return 3, {"error": message}
+            if code != 0:
+                return needs_user(f"the portal shows its 'click to continue' gate. {message}")
+            page = backend.click_gate(tab)
+            if page["blocked"]:
+                return blocked("block page after clicking the gate")
+            if page["gate"]:
+                return needs_user("the gate is still up after one click: don't click again; ask the user to click it "
+                                  "in the workspace browser")
+        info = backend.fetch(tab, str(parsed["infos_path"]))
+        if _is_block(info):
+            return blocked(f"image list refused (HTTP {info['status']})")
+        try:
+            media = json.loads(info["body"].decode("utf-8"))["medias"][0]["sources"]
+        except (ValueError, KeyError, IndexError, TypeError):
+            return 1, {"error": "the viewer's image list was not readable", "copied": [], "missing": views}
+        gap = max(float(delay), MIN_DELAY_SEC)
+        for n, view in enumerate(views):
+            if n:
+                sleep(gap)
+            entry = media[view - 1] if 0 < view <= len(media) else None
+            if not entry or not entry.get("src"):
+                missing.append(view)
+                continue
+            brake.wait_turn(host, image=True)
+            res = backend.fetch(tab, str(entry["src"]).rstrip("/") + "/full/full/0/default.jpg")
+            if _is_block(res):
+                return blocked(f"view {view} refused (HTTP {res['status']})")
+            body = res["body"]
+            if res["status"] != 200 or not body.startswith(b"\xff\xd8"):
+                missing.append(view)
+                continue
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / f"vue-{view}.jpg").write_bytes(body)
+            copied.append(view)
+    except brake.Stopped:
+        return 3, {"error": f"{src.name} is stopped in brake", "copied": copied}
+    except wb.BrowserError as exc:
+        try:
+            access.done(grant.ticket, used=len(copied), clamp=True)
+        except (access.TicketError, ValueError):
+            pass
+        return 1, {"error": f"workspace browser: {exc}", "copied": copied, "missing": [v for v in views if v not in copied]}
+    finally:
+        if tab is not None:
+            backend.close(tab)
+    access.done(grant.ticket, used=len(copied), clamp=True)
+    return (1 if missing else 0), {"copied": copied, "missing": missing}

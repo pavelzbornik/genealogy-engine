@@ -970,6 +970,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_page_read.add_argument("--no-solver", action="store_true",
                              help="Do not hand a lingering bot check to the GENEALOGY_PAGE_SOLVER service")
 
+    # browser (optional workspace browser)
+    p_browser = sub.add_parser("browser", help='Optional workspace browser agents may drive (project.json optional_tools: '
+                                               '["workspace-browser"] and workspace_browser)')
+    browser_sub = p_browser.add_subparsers(dest="browser_cmd", required=True)
+    browser_sub.add_parser("setup", help="Install Playwright for the cdp backend into its own virtualenv")
+    browser_sub.add_parser("status", help="Backend, reachability, user agent and tab count (never tab URLs)")
+
     # init (scaffold new canonical workspace)
     p_pub = sub.add_parser(
         "publish", help="Build a private book proof from a GEDCOM, ZIP or workspace without changing it",
@@ -1095,6 +1102,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_arko_stop = arko_sub.add_parser("stop", help="Record a portal block in brake so every process stops (exit 3)")
     p_arko_stop.add_argument("viewer_url", help="Viewer URL or host name of the portal")
     p_arko_stop.add_argument("reason", nargs="?", default="block page in the browser")
+    p_arko_fetch = arko_sub.add_parser("fetch", help="Download full-size views through the workspace browser into a scan "
+                                                     "folder (needs the workspace-browser tool and a granted ticket)")
+    p_arko_fetch.add_argument("viewer_url", help="Viewer URL, e.g. the volume url from data/volumes.json")
+    p_arko_fetch.add_argument("--views", required=True, help="1-based views, at most 20, e.g. 97-116")
+    p_arko_fetch.add_argument("--dest", required=True, help="Scan folder; views are written as vue-N.jpg")
+    p_arko_fetch.add_argument("--ticket", required=True, help="Granted access ticket (engine access take)")
+    p_arko_fetch.add_argument("--delay", type=float, default=6.0, help="Seconds between views (minimum 3)")
     p_arko_col = arko_sub.add_parser("collect", help="Copy <prefix>-vue-N.jpg downloads into a scan folder as vue-N.jpg")
     p_arko_col.add_argument("downloads_json", help="Browser download list as JSON ([{fileName, path}, ...] or {downloads: [...]}); - for stdin")
     p_arko_col.add_argument("dest")
@@ -2414,6 +2428,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
                           if handoff.served else "the tab never asked; nothing was sent"}), flush=True)
         return 0 if handoff.served else 1
 
+    if args.cmd == "browser":
+        from .adapters.common import workspace_browser
+        if args.browser_cmd == "setup":
+            code, message = workspace_browser.setup(root)
+            print(message, file=sys.stderr if code else sys.stdout)
+            return code
+        code, output, message = workspace_browser.status(root)
+        if output:
+            print(json.dumps(output, ensure_ascii=False))
+        if message:
+            print(f"browser status: {message}", file=sys.stderr)
+        return code
+
     if args.cmd == "page":
         from .adapters.common import page_reader
         if args.page_cmd == "setup":
@@ -2812,6 +2839,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         grant = access_mod.require_granted(res_take.ticket, src.name, count=len(views))
                     print(f"ticket: {grant.ticket} (until {brake_mod._fmt_time(grant.expires_at)})", file=sys.stderr)
                     print(js)
+                elif args.arko_cmd == "fetch":
+                    code, output = arko.fetch_views(root, args.viewer_url, arko.parse_view_ranges(args.views), args.dest,
+                                                    args.ticket, delay=args.delay)
+                    error = output.pop("error", None)
+                    if output:
+                        print(json.dumps(output))
+                    if error:
+                        print(f"fr arko fetch: {error}", file=sys.stderr)
+                    return code
                 elif args.arko_cmd == "stop":
                     target = args.viewer_url
                     arko.stop_portal(urlsplit(target).hostname if "://" in target else target, args.reason)
