@@ -21,18 +21,30 @@ class Labels(NamedTuple):
     guide: str
     sources: str
     page: str
+    ancestors: str
+    descendants: str
+    younger: str
 
 
 _COPY = {
     "fr": Labels("Dans la lignée", "Grands-parents", "Fratrie", "Enfants", "Union",
            "Suivez les traits vers les parents. Une flèche relie deux mentions de la même personne. "
-           "Pour changer de page, suivez le renvoi.", "Actes par personne", "p."),
+           "Pour changer de page, suivez le renvoi.", "Actes par personne", "p.",
+           "G1 désigne la personne de départ, G2 ses parents et G3 ses grands-parents.",
+           "Chaque arbre part d’une personne en G1. Ses enfants sont en G2 et ses petits-enfants en G3.",
+           "G0 désigne les enfants de la personne de départ."),
     "cs": Labels("Výchozí osoba", "Prarodiče", "Sourozenci", "Děti", "Partnerství",
            "Čáry vedou k rodičům. Šipka spojuje dva výskyty téže osoby. "
-           "Na další stranu vás odkáže číslo stránky.", "Prameny podle osob", "str."),
+           "Na další stranu vás odkáže číslo stránky.", "Prameny podle osob", "str.",
+           "G1 označuje výchozí osobu, G2 její rodiče a G3 prarodiče.",
+           "Každý strom začíná generací G1. Děti zakladatele patří do G2.",
+           "G0 označuje děti výchozí osoby."),
     "en": Labels("Family member", "Grandparents", "Siblings", "Children", "Partner",
            "Follow the lines to the parents. An arrow connects two appearances of the same person. "
-           "A page number points to a different page.", "Sources by person", "p."),
+           "A page number points to a different page.", "Sources by person", "p.",
+           "G1 marks the starting person, G2 their parents and G3 their grandparents.",
+           "Each tree starts with a founder in G1. The founder’s children are in G2.",
+           "G0 marks the starting person’s children."),
 }
 
 
@@ -55,13 +67,15 @@ def families(group, parents):
     up = {k: sorted(core.intersection(parents[k]), key=order.get) for k in core}
     has_child = {p for ids in up.values() for p in ids}
     roots = [k for k in entries if k in core and k not in has_child]
-    # Leaf siblings share a tree in descendant books. Preserve their complete
-    # numbers and never coalesce unrelated founders with no known parents.
+    # Start at the deepest descendant. A leaf can share a fork with a
+    # sibling whose own children continue the line, even several cards back.
     if group.kind in ("rozrod", "unlinked"):
-        by_parents = {}
+        roots.sort(key=lambda k: -entries[k].gen)
+        by_parents = {tuple(up[k]) for k in has_child}
         for k in roots:
-            if up[k] and by_parents.setdefault(tuple(up[k]), k) != k:
+            if up[k] and tuple(up[k]) in by_parents:
                 core.remove(k)
+            by_parents.add(tuple(up[k]))
     expanded, printed = set(), set()
     groups = []
     # The second pass covers components without a leaf and isolated entries.
@@ -85,11 +99,14 @@ def families(group, parents):
     # from a union, or identify siblings from matching names.
     homes = {card.focus: card for card in groups}
     siblings = {}
+    forks = {}
     for card in groups:
         for person in [card.focus, *(p for p, _ in card.sides)]:
             homes.setdefault(person, card)
             if len(up[person]) == 2:
                 siblings.setdefault(frozenset(up[person]), person)
+            elif len(up[person]) == 1 and len(card.sides) == 1 and len(card.sides[0][1]) <= 1:
+                forks.setdefault(up[person][0], card)
     for card in groups:
         for _, gps in card.sides:
             for g in gps:
@@ -109,6 +126,8 @@ def families(group, parents):
             groups.append(Family(k))
             continue
         card = homes[subjects[0]]
+        if kind == "children" and len(subjects) == 1:
+            card = forks.get(subjects[0], card)
         for label, who, relatives in card.relatives:
             if (label, who) == (kind, subjects):
                 relatives.append(k)
@@ -121,6 +140,7 @@ def families(group, parents):
 # Coordinates are millimetres in the 174 x 259 mm A4 print area, including
 # duplex. Keep the two wiring gutters out of the measured text columns.
 _COLUMNS = {"focus": (0, 42), "parent": (48, 52), "grand": (106, 68),
+            "peer-left": (0, 42), "peer-middle": (48, 52),
             "relation": (0, 42), "relative": (48, 126), "single": (0, 174)}
 _ROUTES = (("#a23c1c", ""), ("#11669c", "2.4 1.2"), ("#754781", ".18 1.25"),
            ("#006b60", "2.7 1 .3 1"), ("#945c06", "1 .9 1 1.9"))
@@ -136,6 +156,7 @@ class Cell:
     y: float = 0
     tone: str = ""
     union: bool = False
+    peers: list[Cell] = field(default_factory=list)
 
     def markup(self, page, label):
         x, width = _COLUMNS[self.role]
@@ -156,7 +177,10 @@ def _number(entry):
 
 def _biography(entry, role, first, target, entries, t, highlight_direct, unions):
     number = entry.number if role in ("focus", "single") else _number(entry)
-    badge = f'<span class="ft-no">{escape(number)}<!--page--></span>'
+    badge = (f'<span class="ft-no">{escape(number)}<!--page--></span>'
+             f'<span class="ft-gen">G{entry.gen}</span>')
+    if role == "parent" and len(number) >= 15:
+        badge += "<br>"
     marker = "" if entry.status == "doc" else ("≈" if entry.status == "prob" else "*")
     name = escape(entry.name) + (f"<sup>{marker}</sup>" if marker else "")
     if highlight_direct and entry.is_direct:
@@ -164,7 +188,7 @@ def _biography(entry, role, first, target, entries, t, highlight_direct, unions)
     if not first:
         name = f'<a href="#{escape(entry.anchor_id)}">{name}</a>'
     content = badge + name
-    if not first and role == "focus" and entry.tree_years:
+    if not first and entry.tree_years:
         content += f'<span class="ft-info">{escape(entry.tree_years)}</span>'
     if first:
         bits = [entry.implex_note, entry.vital_line]
@@ -226,6 +250,11 @@ def _cells(groups, entries, t, copy, highlight_direct, parents):
             seen.add(k)
             return result
 
+        def reference(k):
+            entry = entries[k]
+            years = f" ({escape(entry.tree_years)})" if entry.tree_years else ""
+            return f'<a href="#{escape(k)}">{escape(entry.name)}</a>{years}'
+
         for card in cards:
             focus = cell(card.focus, "focus" if card.sides else "single")
             focus.union = len(card.sides) == 2 and card.sides[1][0] in unions[card.sides[0][0]]
@@ -245,15 +274,28 @@ def _cells(groups, entries, t, copy, highlight_direct, parents):
                     if mate in unions[entry.anchor_id]:
                         continue
                     remember_couple([entry.anchor_id, mate])
-                    who = f'<a href="#{escape(entry.anchor_id)}">{escape(entry.name)}</a>'
+                    who = reference(entry.anchor_id)
                     label = Cell("relation", f"{copy.partner}<br>{who}")
                     partner = _biography(entries[mate], "relative", False, mate, entries, t, False, unions)
                     relatives.append((label, [partner]))
             for kind, people, ids in card.relatives:
-                who = " &amp; ".join(f'<a href="#{escape(k)}">{escape(entries[k].name)}</a>' for k in people)
+                # Stack short sibling lists in the column of the child they
+                # accompany. Multi-parent forks keep explicit labels below.
+                if kind == "children" and len(sides) == 1 and len(sides[0][1]) <= 1:
+                    p, gps = card.sides[0]
+                    if people == [p] or people == gps:
+                        owner, role = (focus, "peer-left") if people == [p] else (sides[0][0], "peer-middle")
+                        owner.peers.extend(cell(k, role) for k in ids[:4])
+                        ids = ids[4:]
+                who = " &amp; ".join(reference(k) for k in people)
                 for i in range(0, len(ids), 5):
                     label = Cell("relation", f"{getattr(copy, kind)}<br>{who}")
                     relatives.append((label, [cell(k, "relative") for k in ids[i:i+5]]))
+            if sides and sides[0][0].peers and not focus.peers:
+                parent = entries[card.sides[0][0]]
+                peers = sides[0][0].peers
+                if all(entries[c.anchor].gen == parent.gen for c in peers):
+                    focus.content += f'<span class="ft-peer-label">{copy.siblings} · G{parent.gen}</span>'
             yield group, card.focus, focus, sides, relatives
 
 
@@ -278,7 +320,7 @@ def _path(d, color, width=.36, dash="", kind="family-fork"):
             f' stroke-linecap="round" stroke-linejoin="round"{pattern}/>')
 
 
-def _fork(x, y, ends, color="#415e59", union=False):
+def _fork(x, y, ends, color="#415e59", union=False, reverse=False):
     if not ends:
         return ""
     mid = x + 3
@@ -290,8 +332,11 @@ def _fork(x, y, ends, color="#415e59", union=False):
         center = (ends[0] + ends[1]) / 2
         marker = (f'<circle cx="{mid}" cy="{center:.2f}" r="1.5" fill="#fff"/>' +
                   _path(f"M{mid-0.8} {center-.8:.2f}l1.6 1.6m-1.6 0l1.6-1.6", color, .4, kind="tree-union"))
-    return _path(d, color) + marker + "".join(
+    drawing = _path(d, color) + marker + "".join(
         f'<circle cx="{left}" cy="{top:.2f}" r=".53" fill="{color}"/>' for left, top in points)
+    if reverse:
+        return f'<g transform="translate({2*mid} 0) scale(-1 1)">{drawing}</g>'
+    return drawing
 
 
 @dataclass
@@ -303,15 +348,43 @@ class Block:
     y: float = 0
 
 
+def _sibling_forks(focus, parent, grandparents):
+    """Only the main person in each stack links to a child on the left."""
+    columns = [[focus, *focus.peers], [parent, *parent.peers]]
+    if grandparents:
+        columns.append(grandparents)
+    height = max(sum(c.height for c in column) for column in columns)
+    drawing = ""
+    cells = []
+    centers = []
+    for column in columns:
+        x, width = _COLUMNS[column[0].role]
+        top = (height - sum(c.height for c in column)) / 2
+        if column[0] is focus and parent.peers and not focus.peers:
+            top = max(0, (parent.height - focus.height) / 2)
+        tips = []
+        for i, c in enumerate(column):
+            if i:
+                drawing += _path(f"M{x+1} {top:.2f}h{width-2}", "#d9d6ce", .22, kind="peer-rule")
+            c.y = top
+            tips.append(top + c.height / 2)
+            cells.append(c)
+            top += c.height
+        if centers:
+            drawing += _fork(x - 6, tips[0], centers, reverse=True)
+        centers = tips
+    return height, cells, drawing
+
+
 def _blocks(key, focus, sides, relatives):
     heights = [max(p.height, sum(g.height for g in gps)) for p, gps in sides]
     height = max(focus.height, sum(heights))
     cells = [focus]
     focus.y = (height - focus.height) / 2
     drawing = ""
-    if sides:
-        drawing = (f'<rect width="42" height="{height:.2f}" fill="#f8f2ea"/>'
-                   f'<rect width=".65" height="{height:.2f}" fill="#883e27"/>')
+    if focus.peers or any(p.peers for p, _ in sides):
+        height, cells, drawing = _sibling_forks(focus, *sides[0])
+    elif sides:
         pos, ends = 0, []
         for (parent, grandparents), size in zip(sides, heights):
             size += (height - sum(heights)) / len(sides)
@@ -331,6 +404,9 @@ def _blocks(key, focus, sides, relatives):
             drawing += _fork(100, ends[-1], tips, union=parent.union)
             pos += size
         drawing += _fork(42, height / 2, ends, union=focus.union)
+    if sides:
+        drawing = (f'<rect width="42" height="{height:.2f}" fill="#f8f2ea"/>'
+                   f'<rect width=".65" height="{height:.2f}" fill="#883e27"/>') + drawing
     for label, people in relatives:
         size = max(label.height, sum(p.height for p in people))
         if height + size > 209:
@@ -449,14 +525,17 @@ def render_trees(model, css):
     cards = list(_cells(groups, entries, t, copy, model.scope != "family", parents))
     cells = []
     for _, _, focus, sides, relatives in cards:
-        cells.append(focus)
+        cells.extend([focus, *focus.peers])
         for label, others in sides + relatives:
-            cells.extend([label, *others])
+            cells.extend([label, *label.peers, *others])
     if not cells:
         return ""
     _measure(cells, css, lang, copy.page)
     out = []
     for group, chunk in groupby(cards, key=lambda row: row[0]):
+        generations = copy.descendants if group.kind in ("rozrod", "unlinked") else copy.ancestors
+        if any(e.gen == 0 for e in group.entries):
+            generations += " " + copy.younger
         first = copy.focus if group.kind != "unlinked" else {"cs": "Osoba", "fr": "Personne"}.get(lang, "Person")
         legend = f'<div class="ft-legend"><b>{first}</b><b>{t["parents"]}</b><b>{copy.grandparents}</b></div>'
         blocks = [block for _, k, cell, sides, relative in chunk
@@ -469,7 +548,7 @@ def render_trees(model, css):
             out.append('<section class="tree-sheet">')
             if not i:
                 out.append(f'<h2 id="{escape(group.group_id)}" class="ft-title">{escape(group.title)}</h2>'
-                           f'<div class="ft-guide">{copy.guide} &nbsp; × {copy.partner} · * {t["unverified_status"]} · ≈ {t["prob_status"]}</div>')
+                           f'<div class="ft-guide">{generations} {copy.guide} &nbsp; × {copy.partner} · * {t["unverified_status"]} · ≈ {t["prob_status"]}</div>')
             out.extend((legend, _sheet(page, copy.page), "</section>"))
     out.append(_source_key(entries.values(), copy.sources))
     return "".join(out)
@@ -485,13 +564,18 @@ TREE_CSS = """
 .ft-chart{position:relative;width:174mm}
 .ft-chart svg{position:absolute;left:0;top:0}
 .ft-cell{position:absolute;overflow-wrap:anywhere;hyphens:none;font:10.7pt/1.12 "Liberation Serif",var(--serif);padding:.88mm 1.65mm}
-.ft-no{float:right;font:7.4pt/1.2 var(--sans);color:var(--route,var(--ink-soft));margin-left:1mm}
+.ft-no{float:right;max-width:72%;font:7.4pt/1.2 var(--sans);color:var(--route,var(--ink-soft));margin-left:1mm}
 .ft-no:after{content:"";clear:both}
 .ft-cell:after{content:"";display:block;clear:both}
 .ft-page{white-space:nowrap;margin-left:1mm;color:var(--accent)}
 .ft-page:after{content:target-counter(attr(href url),page)}
-.ft-focus,.ft-single{font:bold 12.5pt/1.08 "Liberation Serif",var(--serif);color:var(--accent);padding:1.7mm 2mm}
-.ft-focus .ft-no,.ft-single .ft-no{float:none;display:block;margin:0 0 1mm;font-weight:bold}
+.ft-focus,.ft-single{font:bold 12.5pt/1.08 "Liberation Serif",var(--serif);color:var(--accent);padding:1mm 2mm}
+.ft-gen{display:inline-block;background:var(--route,#214d46);color:white;font:bold 8pt/1.18 var(--sans);padding:0 1mm;margin-right:1mm;vertical-align:1pt}
+.ft-focus .ft-gen,.ft-peer-left .ft-gen,.ft-peer-middle .ft-gen{display:block;width:9mm;text-align:center;margin-bottom:.3mm}
+.ft-peer-left,.ft-peer-middle{padding:.55mm 1.65mm;font-weight:bold;font-size:10pt}
+.ft-peer-left .ft-gen,.ft-peer-middle .ft-gen{background:#e2ece9;color:#214d46;font-size:7.6pt}
+.ft-peer-left .ft-info,.ft-peer-middle .ft-info{margin-top:0}
+.ft-peer-label{display:block;font:bold 8.5pt/1.2 var(--sans);color:#214d46;border-top:.5pt solid #ccc7be;margin-top:3mm;padding-top:1.6mm}
 .ft-parent{font:bold 11.4pt/1.12 "Liberation Serif",var(--serif);color:#253f3b}
 .ft-direct{border-bottom:.65pt solid var(--accent)}
 .ft-info{display:block;font:8.2pt/1.16 var(--sans);color:#525853;margin-top:.4mm}
