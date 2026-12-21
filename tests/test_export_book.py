@@ -1344,3 +1344,91 @@ def test_a_big_landscape_photo_stays_inside_the_column():
 def test_photos_without_pixel_sizes_still_render():
     (unknown,) = photo_layout([{}])
     assert unknown["width_mm"] is None and unknown["effective_ppi"] is None
+
+
+@pytest.mark.parametrize("scope,target", [
+    ("family", None), ("lineage", "kovar"), ("surname", "kovar"), ("branch", "kovar-dolni-lhota"),
+])
+def test_print_tree_register_preserves_scope_and_links(tmp_path, monkeypatch, scope, target):
+    root, db = _seed_book_workspace(tmp_path, locale="fr")
+    with sqlite3.connect(db) as con:
+        model = build_book_model(con, root, scope=scope, target=target)
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
+    html = build_book_html(model, measure_register=True)
+    assert 'class="tree-sheet"' in html
+    assert 'class="family-fork"' in html
+    assert 'class="tree-sheet"' not in build_book_html(model, measure_register=True, profile="mobile")
+    entries = [e for g in model.register_groups for e in g.entries]
+    for e in entries:
+        assert html.count(f'id="{e.anchor_id}"') == 1
+        assert e.name in html
+    assert set(re.findall(r'href="#([^"]+)"', html)) <= set(re.findall(r' id="([^"]+)"', html))
+    assert 'id="p-I102"' not in html and "Lukáš Kovář" not in html
+    if scope == "lineage":
+        assert "Matěj Kovář" in html and 'id="p-I100"' in html
+        assert 'id="p-I101"' not in html
+    if scope == "family":
+        assert 'class="tree-route"' in html
+        assert "Grands-parents" in html and "Actes par personne" in html
+    if scope == "surname":
+        assert 'id="reg-unlinked"' in html
+
+
+def test_print_tree_uses_actual_parent_edges_and_hidden_roots(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE persons SET privacy='restricted' WHERE id='I9'")
+        model = build_book_model(con, root, rendition="shared")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
+    html = build_book_html(model, measure_register=True)
+    assert "Grandparents" in html
+    assert 'id="p-I9"' not in html and "Božena Horáková" not in html
+    assert 'id="p-I2"' not in html and "Petr Kovář" not in html
+    assert 'id="p-I4"' in html and 'id="p-I8"' in html
+
+
+def test_family_groups_preserve_single_parents_and_pedigree_collapse(tmp_path):
+    from collections import defaultdict
+    from engine.core.book_trees import families
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(db) as con:
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+    parents = defaultdict(list)
+    for pid, children in model.registered_children.items():
+        for child in children:
+            parents[child].append(pid)
+    group = model.register_groups[0]
+    cards = families(group, parents)
+    assert cards[0].focus == "p-I8"
+    assert cards[0].sides == [("p-I16", ["p-I32"])]
+    assert (3, ["p-I16"], ["p-I100"]) in cards[0].relatives
+    assert (4, ["p-I8"], ["p-I9"]) in cards[0].relatives
+    parents["p-I8"].append("p-I32")
+    cards = families(group, parents)
+    assert cards[0].sides == [("p-I16", ["p-I32"]), ("p-I32", [])]
+    assert len(cards) == 1
+
+
+def test_print_tree_routes_distinguish_five_overlaps_and_keep_sixth_page_link():
+    from engine.core.book_trees import Block, Cell, _routes
+    origins = [Cell("grand", "<!--page-->", target=f"tree-{i}", y=i * 6) for i in range(6)]
+    blocks = [Block("start", 40, origins, "")]
+    for i in range(6):
+        blocks.append(Block(str(i), 10, [Cell("focus", "")], "", y=50 + 15 * i))
+    _, svg = _routes(blocks)
+    assert svg.count('class="tree-route"') == 5
+    assert len({c.tone for c in origins[:5]}) == 5
+    assert len(set(re.findall(r'stroke-dasharray="([^"]+)"', svg))) == 4
+    assert [b.cells[0].tone for b in blocks[1:]] == [c.tone for c in origins]
+    assert 'href="#tree-5"' in origins[5].markup(set(), "p.")
+
+
+def test_print_tree_marks_only_recorded_unions(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
+    with sqlite3.connect(db) as con:
+        model = build_book_model(con, root)
+        assert build_book_html(model, measure_register=True).count('class="tree-union"') == 1
+        con.execute("DELETE FROM relationships WHERE kind='spouse'")
+        model = build_book_model(con, root)
+        assert 'class="tree-union"' not in build_book_html(model, measure_register=True)

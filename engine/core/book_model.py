@@ -529,6 +529,9 @@ class BioEntry:
     implex_note: str = ""
     kekule: int = 0
     parent_links: List[Tuple[str, str]] = field(default_factory=list)
+    partners: List[str] = field(default_factory=list)
+    tree_details: Optional[str] = None
+    tree_years: str = ""
 
 
 @dataclass
@@ -1734,6 +1737,7 @@ def build_book_model(
             name=str(p["full_name"] or ""),
             vital_line=" · ".join(vital_parts),
             details=" · ".join(det_parts),
+            tree_details=" · ".join(det_parts[1:] if sps else det_parts),
             status=str(p["derived_status"] or "unk"),
             is_direct=not neutral_branches and bool(p["is_direct_ancestor"]),
             source_refs=[],
@@ -2400,6 +2404,15 @@ def build_book_model(
 
     # Story diagrams can only refer to people already present in this edition.
     registered = {entry.anchor_id for group in register_groups for entry in group.entries}
+    for group in register_groups:
+        for entry in group.entries:
+            pid = entry.anchor_id[2:]
+            entry.partners = [f"p-{p}" for p in spouses_of[pid] if f"p-{p}" in registered]
+            entry.tree_years = person_years(persons[pid])
+            if scope_norm == "branch" and any(f"p-{p}" not in registered and p in persons
+                                              and not persons[p]["withheld"] for p in spouses_of[pid]):
+                # Branch biographies can mention a spouse outside the descendant list.
+                entry.tree_details = None
     registered_children = {
         f"p-{parent}": [f"p-{child}" for child in children if f"p-{child}" in registered]
         for parent, children in children_of.items() if f"p-{parent}" in registered

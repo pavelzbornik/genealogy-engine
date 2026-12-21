@@ -12,7 +12,7 @@ import uuid
 from .db import connect_db
 from .export_book import export_book
 
-REGISTER_VERSION = 2
+REGISTER_VERSION = 3
 
 
 def revision(db):
