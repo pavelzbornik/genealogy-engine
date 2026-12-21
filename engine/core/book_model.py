@@ -532,6 +532,8 @@ class BioEntry:
     partners: List[str] = field(default_factory=list)
     tree_details: Optional[str] = None
     tree_years: str = ""
+    # Eligible parents may provide context without a biography in a surname book.
+    tree_parents: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -1251,7 +1253,8 @@ def build_book_model(
     def person_years(p: Dict[str, Any]) -> str:
         if p["withheld"]:
             return t["living_privacy"]
-        b = p["birth_year"] or (f"~{p['est_birth_min']}" if p["est_birth_min"] else "")
+        # A constraint's lower bound is not an approximate year of birth.
+        b = p["birth_year"]
         d = p["death_year"] or ""
         if b and d:
             return f"{b}–{d}"
@@ -2412,6 +2415,12 @@ def build_book_model(
             pid = entry.anchor_id[2:]
             entry.partners = [f"p-{p}" for p in spouses_of[pid] if f"p-{p}" in registered]
             entry.tree_years = person_years(persons[pid])
+            if group.kind in ("rozrod", "unlinked"):
+                for parent in parents_of[pid]:
+                    p = persons.get(parent)
+                    if p and not p["withheld"] and p["full_name"] != t["unknown_name"]:
+                        entry.tree_parents[f"p-{parent}"] = " ".join(
+                            filter(None, (p["full_name"], person_years(p))))
             if scope_norm == "branch":
                 # Keep the original spouse text only for people outside the diagram.
                 outside = [persons[p]["full_name"] for p in spouses_of[pid]
