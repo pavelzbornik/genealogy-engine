@@ -696,6 +696,8 @@ def _attempt(chart: CoupleChart, fmt: Format, fonts: Dict[str, str]) -> Optional
                 builder.build()
             except _Fit:
                 continue
+            if prof is not compact and any(w.startswith("Shortened place") for w in builder.warnings):
+                continue   # air never costs content: a shortened place means this profile does not fit
             pages = _paginate(builder, prof)
             if prof.name == "spread" and any(not p.safe.contains(t.box) for p in pages for t in p.texts):
                 continue

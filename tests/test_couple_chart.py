@@ -999,3 +999,29 @@ def test_spread_spacing_is_unchanged(fr):
     a = next(c.box for c in left.cards if c.kind == "partner")
     b = next(c.box for c in right.cards if c.kind == "partner")
     assert (210 - a.right) + b.x == pytest.approx(28, abs=0.01)
+
+
+def test_airy_spacing_never_shortens_a_place_the_compact_layout_keeps():
+    """A long place on a grandparent's card must stay whole: an airy profile that would shorten it does not fit."""
+    from engine.core.couple_chart import Card, CoupleChart
+
+    place = "Little Saint Martin upon the Upper River below the Old Mill"
+
+    def person(side, gen, pos, name, with_place=False):
+        return Card(kind="person", side=side, gen=gen, pos=pos, number=pos, name=name, years="1800\u20131860",
+                    place=place if with_place else "Ash")
+
+    ancestors = [person("a", 1, 4, "Al Bo"), person("a", 1, 5, "Di Fo"), person("b", 1, 6, "Ed Go"),
+                 person("b", 1, 7, "Fa Ho"), person("a", 2, 8, "Gu Io", with_place=True), person("a", 2, 9, "Ha Jo")]
+    chart = CoupleChart(
+        locale="en", prefix="no.", numbering="chart", title="Cy Do and Ev Ko",
+        partner_a=Card(kind="partner", side="a", gen=0, pos=2, number=2, name="Cy Do"),
+        partner_b=Card(kind="partner", side="b", gen=0, pos=3, number=3, name="Ev Ko"),
+        ancestors=ancestors, children=[], children_withheld={"living": 0, "restricted": 0},
+        other_unions={"a": [], "b": []}, union_year=None, union_place="", generations=2,
+        recorded_generations={"a": 2, "b": 1}, privacy={"withheld": 0}, project_name="x")
+    sheet = layout_chart(chart, "poster")
+    assert not [w for w in sheet.warnings if "Shortened" in w], (sheet.spacing, sheet.warnings)
+    printed = " ".join(t.text for t in sheet.pages[0].texts)
+    assert "\u2026" not in printed
+    assert all(word in printed for word in place.split())
