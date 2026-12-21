@@ -92,6 +92,8 @@ OTHER = {
         'export chart descendants',
         'export chart lifelines',
         'export chart hourglass',
+        'export chart descendant-fan',
+        'export chart fan',
         'import gedcom',
         'init',
         'migrate',

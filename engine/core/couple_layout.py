@@ -9,7 +9,7 @@ layout drops generations (auto) or refuses with the choices (explicit), and neve
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .book_themes import get_theme
 from .chart_text import ellipsize, family_for, line_height_mm, width_mm, wrap
@@ -57,6 +57,7 @@ class Text:
     color: str = "ink"
     style: str = "regular"
     tracking: float = 0.0
+    rotate: float = 0.0   # degrees about the box centre; radial charts only
 
     @property
     def box(self) -> Box:
@@ -93,6 +94,7 @@ class Page:
     lines: List[Line] = field(default_factory=list)
     rules: List[Line] = field(default_factory=list)
     dots: List[Tuple[float, float, float, str]] = field(default_factory=list)   # (x, y, radius, colour)
+    wedges: List[Any] = field(default_factory=list)   # radial.Wedge, drawn under the rules
 
 
 @dataclass

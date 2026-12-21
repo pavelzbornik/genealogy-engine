@@ -439,7 +439,7 @@ def test_couple_kind_without_descendants_is_the_couple_chart(fr, tmp_path):
 
 
 @pytest.mark.parametrize("kwargs,needle", [
-    ({"kind": "fan"}, "couple"),
+    ({"kind": "no-such-kind"}, "couple"),
     ({"kind": "couple", "layout": "page"}, "--descendants"),
     ({"kind": "couple", "layout": "spread", "descendants": 2}, "poster"),
     ({"kind": "descendants", "layout": "spread"}, "poster"),

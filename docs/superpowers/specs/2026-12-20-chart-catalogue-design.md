@@ -73,7 +73,7 @@ A top-down tree from a couple (`person` with `--with`, or `person` and their par
 
 ### Descendant fan (`descendant-fan`) and ancestor fan (`fan`)
 
-Rings around a centre. The descendant fan gives each person an angular span proportional to the descendants they lead to, with at least the span its label needs, and groups children by union inside the parent's span. The ancestor fan splits each person's span between father and mother, with the classic 360° layout. Unknown and unnamed parents use the fan chart's hatching on the web. Repeats draw a referencing wedge. Both default to 5 generations on the poster and 4 on a page.
+Rings around a centre. The descendant fan gives each person an angular span proportional to the descendants they lead to, with at least the span its label needs, and groups children by union inside the parent's span. The ancestor fan splits each person's span between father and mother, with the classic 360° layout. Unknown and unnamed parents use the fan chart's hatching on the web. Repeats draw a referencing wedge. The ancestor fan defaults to 5 generations on the poster and 4 on a page. The descendant fan defaults to 3 descendant generations on a page and as many as fit on the poster. Every generation of the descendant fan is one ring of the same radii all the way round, and beyond a person without drawn descendants the further rings stay empty over their span.
 
 ### Bowtie and butterfly (`bowtie`)
 
@@ -100,7 +100,7 @@ The focus person in the middle. Ancestors go up in generation rows, father's lin
 Each slice is one PR. Slice 1 is stacked on the couple chart PR, and the others are stacked on slice 1. Slices 2, 3 and 4 add separate modules. Each touches the shared `charts.py` registry, the CLI choices and the guide in its own section, and conflicts there are resolved at rebase.
 
 1. The `charts.py` registry and `render_chart`, the shared plate and card style, descendant selection by union, the extended couple (`couple --descendants N`) and the `descendants` kind with continuation sheets. Status: built in `charts.py`, `chart_plate.py`, `descendants.py` and `descendant_layout.py`. The guide's table covers the slice 1 kinds; the proof image per kind follows with slice 4.
-2. The radial layout and renderer: `descendant-fan` and the print export of the ancestor `fan`.
+2. The radial layout and renderer: `descendant-fan` and the print export of the ancestor `fan`. Status: built in `radial.py`, `descendant_fan.py` and `ancestor_fan.py`, with wedges and rotated text added to the shared renderer.
 3. The time axis and the hourglass: `lifelines` and `hourglass`. Status: built in `lifelines.py`, `hourglass.py` and `time_charts.py`, with `--scope` on the CLI. Lifelines default to the couple's parents, the couple and their children, and `--scope` widens that, as the approved design shows. `--continue` carries lifelines onto further sheets. The hourglass takes `--generations` up and `--descendants` down, 2 each by default.
 4. Winged and horizontal kinds: `bowtie` with its `rect` and `curved` (butterfly) variants, `family-bowtie` and the print export of `pedigree`. Then the guide's catalogue table, with a proof of every kind from the Lavergne–Morel family.
 
