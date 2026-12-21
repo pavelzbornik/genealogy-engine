@@ -1074,3 +1074,204 @@ def test_malformed_allowances_count_as_none_and_crash_nothing(ws, capsys, entry)
     assert _gate(ws, AD38, clear=True)[2]["cleared"] is False
     brake._status()
     assert "ad04" in capsys.readouterr().out
+
+
+# --- user-confirmed robots.txt override for one site ------------------------------------------------------------------
+
+class RobotsAwareRunner(FakeRunner):
+    """Disallowed by robots.txt unless the engine tells the runner to skip it (a live override)."""
+
+    def __init__(self, result=None):
+        super().__init__(result)
+        self.configs = []
+
+    def __call__(self, config, turn):
+        self.configs.append(config)
+        if not config.get("ignore_robots"):
+            self.result = {"robots": "disallowed"}
+        return super().__call__(config, turn)
+
+
+def _robots_ws(ws, allow=True):
+    _project_json(ws, page_routes={"default": "direct"}, **({"robots_override": "ask"} if allow else {}))
+
+
+def _robots(ws, site="gw.geneanet.org", **kw):
+    from engine.adapters.common import page_reader
+
+    return page_reader.robots_override(str(ws), site, **kw)
+
+
+def test_robots_override_needs_the_owner_setting(ws):
+    from engine.adapters.common import brake
+
+    _robots_ws(ws, allow=False)
+    code, msg, _ = _robots(ws, allow=True, hours=2, reason="user answered: read it")
+    assert code == 2 and "robots_override" in msg
+    import os
+    brake.set_robots_override("geneanet.org", os.path.realpath(ws), brake.time.time() + 3600, "from elsewhere")
+    res = _read(ws, runner=RobotsAwareRunner())
+    assert res.code == 2 and "robots.txt" in res.message          # the key is gone: no override applies
+
+
+def test_a_live_override_skips_robots_txt_but_keeps_the_brake(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _robots_ws(ws)
+    assert _read(ws, runner=RobotsAwareRunner()).code == 2         # no override yet
+    assert _robots(ws, allow=True, hours=2, reason="user answered: read Geneanet anyway")[0] == 0
+    turns = []
+    real = brake.wait_turn
+    monkeypatch.setattr(brake, "wait_turn", lambda k, image=None: (turns.append(k), real(k, image))[1])
+    runner = RobotsAwareRunner()
+    res = _read(ws, runner=runner)
+    assert res.code == 0 and runner.configs[-1]["ignore_robots"] is True
+    assert res.output["robots"] == "overridden" and res.output["robots_override"]["reason"].startswith("user answered")
+    assert turns                                                      # brake turns still taken
+
+
+def test_a_refusal_under_the_override_still_stops_the_site(ws):
+    from engine.adapters.common import brake
+
+    _robots_ws(ws)
+    _robots(ws, allow=True, hours=2, reason="user answered: yes")
+    res = _read(ws, runner=RobotsAwareRunner(dict(PAGE, status=429)))
+    assert res.code == 3 and brake.stopped_until("geneanet.org")
+
+
+@pytest.mark.parametrize("site,hours,reason", [
+    ("https://www.familysearch.org/ark:/x", 2, "x"), ("findagrave.com", 2, "x"), ("localhost", 2, "x"),
+    ("gw.geneanet.org", 0, "x"), ("gw.geneanet.org", 25, "x"), ("gw.geneanet.org", 2, ""), ("gw.geneanet.org", 2, "  "),
+])
+def test_robots_override_refusals(ws, site, hours, reason):
+    _robots_ws(ws)
+    assert _robots(ws, site=site, allow=True, hours=hours, reason=reason)[0] == 2
+
+
+def test_robots_override_list_clear_expiry_and_workspace_scope(ws, tmp_path):
+    import os
+    from engine.adapters.common import brake
+
+    _robots_ws(ws)
+    other = tmp_path / "other"
+    other.mkdir()
+    _robots_ws(other)
+    _robots(ws, allow=True, hours=2, reason="user answered: 2h")
+    assert [o["site"] for o in _robots(ws, None, list_only=True)[2]["overrides"]] == ["geneanet.org"]
+    assert _robots(other, None, list_only=True)[2]["overrides"] == []
+    assert _read(other, runner=RobotsAwareRunner()).code == 2      # another workspace's yes doesn't count here
+    assert _robots(ws, clear=True)[2]["cleared"] is True
+    assert _read(ws, runner=RobotsAwareRunner()).code == 2
+    brake.set_robots_override("geneanet.org", os.path.realpath(ws), brake.time.time() - 1, "expired")
+    assert _read(ws, runner=RobotsAwareRunner()).code == 2
+    path = brake._state_path("geneanet.org")
+    st = json.loads(open(path, encoding="utf-8").read())
+    st["robots_override"] = {os.path.realpath(ws): {"until": float("inf"), "set": 0, "reason": "x"}}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(st, f)
+    assert _read(ws, runner=RobotsAwareRunner()).code == 2           # malformed counts as none
+
+
+def test_brake_status_shows_a_robots_override(ws, capsys):
+    import os
+    from engine.adapters.common import brake
+
+    brake.set_robots_override("geneanet.org", os.path.realpath(ws), brake.time.time() + 3600, "user answered: an hour")
+    brake._status()
+    out = capsys.readouterr().out
+    assert "robots.txt override" in out and "user answered: an hour" in out
+
+
+def test_cli_page_robots_without_the_setting_exits_2(tmp_path):
+    import subprocess
+
+    (tmp_path / "project.json").write_text(json.dumps({"optional_tools": ["camoufox"]}), encoding="utf-8")
+    done = subprocess.run([sys.executable, "-X", "utf8", "-m", "engine", "--root", str(tmp_path), "page", "robots",
+                           "gw.geneanet.org", "--allow", "--reason", "user answered: yes"],
+                          capture_output=True, text=True, cwd=ROOT)
+    assert done.returncode == 2 and "robots_override" in done.stderr
+
+
+def _run_page_runner(monkeypatch, config):
+    """page_reader_runner.main() against a fake Camoufox; returns (result, navigations, turn requests)."""
+    import io
+    import types
+    from engine.adapters.common import page_reader_runner as runner
+
+    gotos = []
+
+    class _Resp:
+        status = 200
+
+        def text(self):
+            return "User-agent: *\nDisallow: /\n"
+
+    class _Page:
+        url = config["url"]
+        main_frame = object()
+
+        def goto(self, url, **kw):
+            gotos.append(url)
+            return _Resp()
+
+        def on(self, *a):
+            pass
+
+        def wait_for_timeout(self, ms):
+            pass
+
+        def title(self):
+            return "A page"
+
+        def inner_text(self, sel):
+            return "x" * 600
+
+        def content(self):
+            return "<html>" + "x" * 600 + "</html>"
+
+    class _Fox:
+        def __init__(self, **kw):
+            pass
+
+        def __enter__(self):
+            return types.SimpleNamespace(new_page=lambda: _Page())
+
+        def __exit__(self, *a):
+            return False
+
+    mod = types.ModuleType("camoufox.sync_api")
+    mod.Camoufox = _Fox
+    monkeypatch.setitem(sys.modules, "camoufox", types.ModuleType("camoufox"))
+    monkeypatch.setitem(sys.modules, "camoufox.sync_api", mod)
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(config) + "\n" + '{"go": true}\n' * 3))
+    monkeypatch.setattr(sys, "stdout", out)
+    result = runner.main()
+    turns = [json.loads(x)["turn"] for x in out.getvalue().splitlines() if x.startswith('{"turn"')]
+    return result, gotos, turns
+
+
+def test_the_real_runner_skips_robots_txt_only_under_an_override(monkeypatch):
+    url = "https://gallica.example/SRU?q=1"
+    result, gotos, turns = _run_page_runner(monkeypatch, {"url": url, "wait": 0, "ignore_robots": True})
+    assert result["robots"] == "allowed" and result["hops_robots_ok"] is True
+    assert gotos == [url] and turns == [url]                     # no robots.txt fetch, the page turn still asked
+    result, gotos, turns = _run_page_runner(monkeypatch, {"url": url, "wait": 0})
+    assert result == {"robots": "disallowed"} and gotos == ["https://gallica.example/robots.txt"]
+
+
+def test_an_override_that_ends_during_the_brake_wait_stops_the_read(ws, monkeypatch):
+    import os
+    from engine.adapters.common import brake
+
+    _robots_ws(ws)
+    _robots(ws, allow=True, hours=2, reason="user answered: yes")
+    real = brake.wait_turn
+
+    def wait_and_clear(key, image=None):
+        real(key, image)
+        brake.clear_robots_override("geneanet.org", os.path.realpath(ws))   # cleared while waiting for the slot
+
+    monkeypatch.setattr(brake, "wait_turn", wait_and_clear)
+    res = _read(ws, runner=RobotsAwareRunner())
+    assert res.code == 3
