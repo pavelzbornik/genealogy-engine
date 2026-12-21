@@ -582,26 +582,62 @@ def _ladder(root: str, key: str, workspace: str) -> list:
         # an allowance counts only while the owner's setting for its layer is still there
         setting = robots_ok if name == "robots" else consent
         allowed = brake.layer_allow_for(key, name, workspace) if needs and setting else None
-        rungs.append({"layer": name, "applies": applies, "why_not": why_not, "result": results.get(name),
-                      "dead": brake.layer_dead(key, name), "stopped": brake.stop_holds(key, name),
-                      "needs_consent": needs, "allowed": allowed,
-                      # the browser without a yes is still the user's own: they act, the agent does not click
-                      "can_ask": needs and (consent if name != "robots" else robots_ok)})
+        rung = {"layer": name, "applies": applies, "why_not": why_not, "result": results.get(name),
+                "dead": brake.layer_dead(key, name), "stopped": brake.stop_holds(key, name),
+                "needs_consent": needs, "allowed": allowed,
+                # the browser without a yes is still the user's own: they act, the agent does not click
+                "can_ask": needs and (consent if name != "robots" else robots_ok)}
+        if name == "browser":
+            # two ways of one layer: the address opened directly, or the site's own search box and links
+            rung["ways"] = {how: {"result": results.get(brake._result_key(name, how)),
+                                  "dead": brake.layer_dead(key, name, how=how)} for how in brake.HOWS}
+            rung["dead"] = all(w["dead"] for w in rung["ways"].values())
+        rungs.append(rung)
     return rungs
 
 
+def _usable(r: Dict[str, Any]) -> bool:
+    return r["applies"] and not r["stopped"] and (not r["needs_consent"] or bool(r["allowed"]) or r["can_ask"])
+
+
+def _pick(r: Dict[str, Any], extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    out = {"layer": r["layer"], "ask": bool(r["needs_consent"] and not r["allowed"] and r["can_ask"])}
+    if r["layer"] == "browser":
+        ways = r["ways"]
+        nav_worked = (ways["nav"]["result"] or {}).get("result") == "worked"
+        out["how"] = "nav" if not ways["nav"]["dead"] and (nav_worked or ways["url"]["dead"]) else "url"
+    return dict(out, **(extra or {}))
+
+
 def _next(rungs: list) -> Dict[str, Any]:
+    """The layer to try: the one that worked on this site most recently (30 days), when it is still usable here;
+    otherwise the first open layer in the default order."""
+    worked = []
     for r in rungs:
-        if r["applies"] and not r["dead"] and not r["stopped"]:
-            return {"layer": r["layer"], "ask": bool(r["needs_consent"] and not r["allowed"] and r["can_ask"])}
+        ways = r.get("ways") or {"url": {"result": r["result"], "dead": r["dead"]}}
+        for how, w in ways.items():
+            res = w["result"] or {}
+            if res.get("result") == "worked" and not w["dead"] and _usable(r):
+                worked.append((res["at"], how, r))
+    if worked:
+        at, how, r = max(worked, key=lambda x: x[0])
+        pick = _pick(r, {"because": f"worked {_age(at)}"})
+        if "how" in pick:
+            pick["how"] = how
+        return pick
+    for r in rungs:
+        if _usable(r) and not r["dead"]:
+            return _pick(r)
     return {"layer": None, "ask": False}
 
 
 def layers(root: str, site: Optional[str], *, check: Optional[str] = None, allow: Optional[str] = None,
            note: Optional[str] = None, result: Optional[str] = None, why: str = "", hours: float = 2.0,
-           reason: str = "", clear: Optional[str] = None, list_only: bool = False):
-    """`engine page layers`: the site's access ladder (reader, robots, trawl, browser) with each rung's last result,
-    stops, needed consent and this workspace's allowances, and the rung to try next. --check says whether a rung may be
+           reason: str = "", clear: Optional[str] = None, list_only: bool = False, how: Optional[str] = None,
+           source: str = "dialog"):
+    """`engine page layers`: the site's access layers (reader, robots, trawl, browser, user) with each layer's last
+    result (the browser's per way: url or nav), stops, needed consent and this workspace's allowances, and the layer to
+    try next: the one that last worked here, else the first open one. --check says whether a rung may be
     used now, --allow records the user's yes for one, --note records a rung's result, --clear forgets both.
     Takes no brake turn. Returns (exit code, message, output)."""
     workspace = os.path.realpath(root)
@@ -636,8 +672,10 @@ def layers(root: str, site: Optional[str], *, check: Optional[str] = None, allow
     if note:
         if result not in brake.LAYER_RESULTS:
             return 2, f"--note takes a result: {', '.join(brake.LAYER_RESULTS)}", {}
-        brake.note_layer(key, note, result, (why or "").strip(), "noted")
-        out: Dict[str, Any] = {"site": key, "layer": note, "result": result}
+        if how is not None and (note != "browser" or how not in brake.HOWS):
+            return 2, f"--how ({', '.join(brake.HOWS)}) goes with the browser layer only", {}
+        brake.note_layer(key, note, result, (why or "").strip(), "noted", how=how)
+        out: Dict[str, Any] = {"site": key, "layer": note, "result": result, **({"how": how} if how else {})}
         if result == "refused":
             try:
                 brake.stop_site(key, f"{note} layer: {(why or '').strip() or 'refused'}", layer=note)
@@ -647,12 +685,15 @@ def layers(root: str, site: Optional[str], *, check: Optional[str] = None, allow
         return 0, "", out
     if allow:
         project = _project(root)
-        if allow == "reader":
-            return 2, "the reader layer needs no allowance", {}
+        if allow in ("reader", "user"):
+            return 2, f"the {allow} layer needs no allowance", {}
+        if source not in brake.CONSENT_SOURCES:
+            return 2, ("--source is dialog (the user's answer in the question dialog) or chat (the user's own words "
+                       "in this conversation)"), {}
         if not 1 <= hours <= 24:
             return 2, "--hours is 1 to 24", {}
         if not (reason or "").strip():
-            return 2, "--reason is required: quote the user's answer from the question dialog", {}
+            return 2, "--reason is required: quote the user's answer from the question dialog or the chat", {}
         if allow == "robots" and project.get("robots_override") != "ask":
             return 2, ('reading against robots.txt is not allowed in this workspace; the workspace owner allows it with '
                        '"robots_override": "ask" in project.json'), {}
@@ -663,8 +704,8 @@ def layers(root: str, site: Optional[str], *, check: Optional[str] = None, allow
             return 2, ('robots.txt disallows the page, and reading against it is not allowed in this workspace '
                        '("robots_override": "ask" in project.json is the owner\'s)'), {}
         until = time.time() + hours * 3600
-        brake.set_layer_allow(key, allow, workspace, until, reason.strip())
-        return 0, "", {"site": key, "layer": allow, "until": until, "reason": reason.strip()}
+        brake.set_layer_allow(key, allow, workspace, until, reason.strip(), source=source)
+        return 0, "", {"site": key, "layer": allow, "until": until, "reason": reason.strip(), "source": source}
     rungs = _ladder(root, key, workspace)
     if check:
         r = next(x for x in rungs if x["layer"] == check)
@@ -676,8 +717,8 @@ def layers(root: str, site: Optional[str], *, check: Optional[str] = None, allow
             return 2, f"the {check} layer does not apply: {r['why_not']}", out
         if r["needs_consent"] and not r["allowed"]:
             if check == "browser":
-                return 2, ("no live browser allowance: the user opens the page and acts in their browser; the agent "
-                           "clicks a check only after the user's yes in this conversation"), out
+                return 2, ("no live browser allowance: the user works the site in their own browser (the user "
+                           "layer); the agent drives a browser there only after the user's yes in this conversation"), out
             return 2, (f"the {check} layer needs the user's yes in this conversation: ask in the question dialog, and "
                        f"only on a yes run `engine page layers {key} --allow {check} --hours N --reason \"<their "
                        f"answer>\"`"), out
@@ -703,6 +744,20 @@ def layers_table(out: Dict[str, Any]) -> str:
         res = r.get("result")
         last = f"{res['result']} {_age(res['at'])}: {res.get('why', '')}" if res else "no result"
         lines.append(f"  {r['layer']:<8} {state:<12} {last}" + (f" ({r['why_not']})" if not r["applies"] else ""))
+        for how, w in (r.get("ways") or {}).items():
+            res = w["result"]
+            if res:
+                lines.append(f"    {how:<6} {'dead' if w['dead'] else res['result']:<12} "
+                             f"{res['result']} {_age(res['at'])}: {res.get('why', '')}")
     nxt = out.get("next") or {}
-    lines.append(f"next: {nxt.get('layer') or 'none, tell the user'}" + (" (ask the user first)" if nxt.get("ask") else ""))
+    line = f"next: {nxt.get('layer') or 'none, tell the user'}"
+    if nxt.get("how"):
+        line += f" ({nxt['how']})"
+    if nxt.get("because"):
+        line += f", because it {nxt['because']}"
+    if nxt.get("ask"):
+        line += " (ask the user first)"
+    lines.append(line)
+    if nxt.get("how") == "nav":
+        lines.append("  open the home page, use the site's search box and follow its links; don't type the search address")
     return "\n".join(lines)
