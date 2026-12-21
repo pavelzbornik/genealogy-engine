@@ -772,7 +772,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_hour = chart_sub.add_parser("hourglass", help="One person's ancestors above and descendants below")
     p_dfan = chart_sub.add_parser("descendant-fan", help="A couple's descendants as rings around them")
     p_afan = chart_sub.add_parser("fan", help="One person's ancestors as a 360-degree fan")
-    for p_kind in (p_couple, p_desc, p_life, p_hour, p_dfan, p_afan):
+    p_bowtie = chart_sub.add_parser("bowtie", help="One person's paternal and maternal lines as two wings")
+    p_fbowtie = chart_sub.add_parser("family-bowtie",
+                                     help="One person's ancestry, plus a partner and their shared descendants")
+    p_pedigree = chart_sub.add_parser("pedigree", help="One person's ancestors as a horizontal tree")
+    for p_kind in (p_couple, p_desc, p_life, p_hour, p_dfan, p_afan, p_bowtie, p_fbowtie, p_pedigree):
         p_kind.add_argument("person", help="One partner's person ID")
         p_kind.add_argument("--with", dest="partner", default=None, help="The other partner (default: the partner with the most shared children)")
         p_kind.add_argument("--layout", choices=("poster", "spread", "page"), default="poster",
@@ -780,12 +784,16 @@ def build_parser() -> argparse.ArgumentParser:
         p_kind.add_argument("--generations", type=int, default=None,
                             help="couple: ancestor generations per side; descendants: generations below the root "
                                  "(default: as many as stay legible); lifelines: how far --scope reaches (default "
-                                 "2); hourglass: ancestor generations (default 2)")
+                                 "2); hourglass: ancestor generations (default 2); bowtie, family-bowtie, pedigree: "
+                                 "ancestor generations above the person (default: as many as stay legible; bowtie "
+                                 "up to 3, family-bowtie up to 2)")
         p_kind.add_argument("--descendants", type=int, default=None,
                             help="couple: draw the union's descendants, 1 to 4 generations (the extended couple); "
-                                 "hourglass: descendant generations, 0 to 4 (default 2)")
+                                 "hourglass: descendant generations, 0 to 4 (default 2); family-bowtie: descendant "
+                                 "generations below the couple (default 2)")
         p_kind.add_argument("--variant", default=None,
-                            help="descendants only: couple (default) or person, one person across all their unions")
+                            help="descendants: couple (default) or person, one person across all their unions; "
+                                 "bowtie: rect (default) or curved, the butterfly")
         p_kind.add_argument("--continue", dest="continue_sheets", action="store_true",
                             help="descendants and lifelines: carry what does not fit onto further sheets")
         p_kind.add_argument("--scope", choices=("ancestors", "descendants"), default=None,

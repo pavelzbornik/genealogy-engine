@@ -62,6 +62,8 @@ def _wedge_svg(w, c: Dict[str, str], sep: float) -> str:
 
 
 def _side_color(side: str, c: Dict[str, str]) -> str:
+    if side.startswith("#"):
+        return side   # a lineage colour (the pedigree's bars)
     return c["accent"] if side == "a" else (c["gold"] if side == "b" else c["ink-faint"])
 
 
