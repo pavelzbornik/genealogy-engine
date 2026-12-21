@@ -51,7 +51,7 @@ State lives in ~/.cache/genealogy_brake/ (Windows %LOCALAPPDATA%\\genealogy_brak
 sets another folder. A machine that still has the older ~/.cache/rodokmen_slusne/ keeps using it (and SLUSNE_STAV still
 works), and a stop recorded in either folder stops every process.
 """
-import functools, http.client, io, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import functools, http.client, io, json, math, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 from urllib.parse import urlsplit
 
 
@@ -470,6 +470,98 @@ def list_overrides(now=None):
             ov = _load(os.path.join(d, f)).get("override")
             if isinstance(ov, dict) and ov.get("until", 0) > t:
                 out.append((f[:-5], dict(ov)))
+    return out
+
+
+GATE_ALLOW_MAX = 24 * 3600
+
+
+def _dict(v):
+    return v if isinstance(v, dict) else {}
+
+
+def _valid_gate_allow(a, now):
+    """A live, well-formed allowance: finite set/until, at most 24 h long, with a reason. Anything else counts as none."""
+    if not isinstance(a, dict):
+        return False
+    until, made, reason = a.get("until"), a.get("set"), a.get("reason")
+    try:
+        if not all(isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t) for t in (until, made)):
+            return False
+    except OverflowError:   # a JSON integer too large for a float
+        return False
+    if not (made <= now + 60 and now < until <= now + GATE_ALLOW_MAX + 60 and 0 < until - made <= GATE_ALLOW_MAX + 60):
+        return False   # also rejects entries dated in the future, which would outlive the 24-hour limit
+    return isinstance(reason, str) and bool(reason.strip())
+
+
+def set_gate_allow(host, source, workspace, until, reason):
+    """Record the user's yes to clicking a "click to continue" gate on one source (ad38) from one workspace until
+    `until`, in the record of the source's brake key. Replaces that workspace's earlier allowance for the source.
+    Returns the brake key."""
+    site = _override_site(host)
+    if not site:
+        raise ValueError(f"{host} is not a braked site")
+    path = _state_path(site)
+    with _FileLock(path + ".lock"):
+        st = _dict(_load(path))
+        allows = _dict(st.get("gate_allow"))
+        per_ws = _dict(allows.get(source))
+        per_ws[workspace] = {"until": float(until), "reason": reason, "set": time.time(),
+                             "kdy": time.strftime("%Y-%m-%d %H:%M")}
+        allows[source] = per_ws
+        st["gate_allow"] = allows
+        _save(path, st)
+    return site
+
+
+def clear_gate_allow(host, source, workspace):
+    """End a workspace's gate allowance for a source early. True when a live one was there."""
+    site = _override_site(host)
+    if not site:
+        return False
+    path = _state_path(site)
+    now = time.time()
+    with _FileLock(path + ".lock"):
+        st = _dict(_load(path))
+        allows = _dict(st.get("gate_allow"))
+        per_ws = _dict(allows.get(source))
+        had = per_ws.pop(workspace, None)
+        if had is not None:
+            allows[source] = per_ws
+            st["gate_allow"] = allows
+            _save(path, st)
+    return _valid_gate_allow(had, now)
+
+
+def _live_gate_allows(st, now):
+    """[(source, workspace, allowance)] for the live, well-formed allowances in one brake record."""
+    out = []
+    for source, per_ws in _dict(_dict(st).get("gate_allow")).items():
+        for workspace, a in _dict(per_ws).items():
+            if _valid_gate_allow(a, now):
+                out.append((source, workspace, dict(a)))
+    return sorted(out, key=lambda x: (x[0], x[1]))
+
+
+def gate_allow_for(host, source, workspace, now=None):
+    """The workspace's live gate allowance for the source (until, reason, set), or None."""
+    site = _override_site(host)
+    if not site:
+        return None
+    t = time.time() if now is None else now
+    return next((a for s, w, a in _live_gate_allows(_load(_state_path(site)), t) if s == source and w == workspace),
+                None)
+
+
+def list_gate_allows(now=None):
+    """[(source, workspace, allowance)] for every live gate allowance in this process's state folder."""
+    d = _state_dir()
+    t = time.time() if now is None else now
+    out = []
+    for f in sorted(os.listdir(d)) if d else []:
+        if f.endswith(".json"):
+            out.extend(_live_gate_allows(_load(os.path.join(d, f)), t))
     return out
 
 
@@ -1028,6 +1120,10 @@ def _status():
         if ov:
             print(f"  {f[:-5]}: VPN override for the page reader until {_fmt_time(ov['until'])} "
                   f"(set {ov.get('kdy', '?')}): {ov.get('reason', '')}")
+        live_allows = {(s, w): a for st in states for s, w, a in _live_gate_allows(st, now)}
+        for (source, workspace), allow in sorted(live_allows.items(), key=lambda x: x[0]):
+            print(f"  {f[:-5]}: gate click allowed on {source} for {workspace} until {_fmt_time(allow['until'])} "
+                  f"(set {allow.get('kdy', '?')}): {allow.get('reason', '')}")
     if none_stopped:
         print("  no site is stopped")
     _cache_status(d)
