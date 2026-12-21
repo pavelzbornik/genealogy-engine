@@ -125,3 +125,18 @@ Also:
 - Malformed `layers` entries and stop `layer` values count as none, or as `reader`, and crash neither `page layers`, `--list`, `--check` nor `brake status`.
 - The brake's stop message names `engine page layers` and no longer says "another tool, the browser". `trawl.md`, `archives-fr`, `genealogy-core/SKILL.md` and README describe the rules as in sections 4 to 7.
 - The gate (`TMPDIR=~/.cache/gpr uvx --from pytest pytest -q -p no:cacheprovider`) passes.
+
+## Build
+
+Test first for every behaviour, one commit per task. Targeted tests during work; the gate once at the end.
+
+Decisions the spec leaves to the build:
+
+- `reader` and `robots` are one tool, so for stops they share a rank: a stop on either holds both. Ranks: `reader` = `robots` = 0, `trawl` = 1, `browser` = 2.
+- `stop_site(host, reason, layer="reader")`. While a stop of lower rank is live, a refusal on a higher rung counts as a new refusal: it appends to `odmitnuti`, sets `stop` to the later of the old end and now plus the escalated duration, and sets `layer`. A refusal at the same or a lower rank keeps today's "reply to a concurrent request" behaviour. `_mirror_stop` copies `layer` with `stop`.
+- `robots` applies only when the site's live `reader` result is a `robots.txt` failure (stored with `"robots": true`). `trawl` needs consent only while a stop holds `reader` or that robots failure is live. `browser --check` exits 0 only with a live allowance, since without one the user acts.
+- `engine page read` writes `refused` only when this read recorded the stop. An exit 3 because the site was already stopped writes nothing.
+
+1. **Brake: per-rung stops, results and allowances.** `engine/adapters/common/brake.py`, tests in `tests/test_access_layers.py`. `LAYERS`, `stop_site(..., layer=)`, `stop_layer(host)`, `note_layer(host, rung, result, why, by, robots=False)`, `layer_results(host, now=None)`, `clear_layer_result`, `set_layer_allow` / `layer_allow_for` / `clear_layer_allow` / `list_layer_allows` (the `robots` rung goes to the existing robots-override functions), `brake stop --layer`, the new stop message, and `brake status` lines. Depends on: none.
+2. **`engine page layers` and result recording in `page read`.** `engine/adapters/common/page_reader.py` (`layers(...)`, `read`), `engine/__main__.py`, tests in `tests/test_access_layers.py`. Depends on: 1.
+3. **Docs and steering.** `engine/skills/genealogy-core/trawl.md`, `genealogy-core/SKILL.md`, `archives-*/SKILL.md` where they say "never retry by any route", README, the `page_reader` and `brake` docstrings. Depends on: 1, 2.
