@@ -856,3 +856,59 @@ def test_a_stop_recorded_on_another_host_of_the_source_stops_the_reader(ws):
     url = "https://archives.ain.fr/x"
     runner = FakeRunner(dict(PAGE, final_url=url))
     assert _read(ws, url, runner=runner).code == 3 and runner.calls == []
+
+
+# --- interactive anti-scraping gates (Arkothèque portals, Dec 2026) ---------------------------------------------------
+
+GATE_TEXT = "indexarchivesitemap\n\nAnti-scraping protection. Move the mouse, touch the screen, press a key or click to continue.\n\nContinue"
+
+
+def test_an_anti_scraping_gate_is_a_bot_check_not_a_page(ws):
+    from engine.adapters.common import brake
+
+    page = dict(PAGE, title="Checking your browser", text=GATE_TEXT, html=f"<title>Checking your browser</title>{GATE_TEXT}")
+    res = _read(ws, runner=FakeRunner(page))
+    assert res.code == 1 and res.output["challenge"] is True
+    brake.wait_turn("geneanet.org")   # no stop recorded
+
+
+class _GatePage:
+    """A browser page stuck on the gate, for the runner's robots.txt check."""
+
+    class _Resp:
+        status = 200
+
+        def text(self):
+            return GATE_TEXT
+
+    def goto(self, url, **kw):
+        return self._Resp()
+
+    def title(self):
+        return "Checking your browser"
+
+    def inner_text(self, selector):
+        return GATE_TEXT
+
+    def content(self):
+        return f"<title>Checking your browser</title>{GATE_TEXT}"
+
+    def wait_for_timeout(self, ms):
+        pass
+
+
+def test_a_gated_robots_txt_is_unreachable_not_allow_all(monkeypatch):
+    from engine.adapters.common import page_reader_runner as r
+
+    monkeypatch.setattr(r, "_turn", lambda url: True)
+    verdict = r._robots(_GatePage(), "https://archivesenligne1.example.fr/x", 0)[0]
+    assert verdict == "unreachable"
+
+
+def test_one_bot_check_pattern_for_reader_and_runner():
+    from engine.adapters.common import page_reader, page_reader_runner
+
+    assert page_reader.CHALLENGE is page_reader_runner.CHALLENGE
+    for text in ("Just a moment...", "cf-browser-verification", "Checking your browser",
+                 "Anti-scraping protection. Move the mouse"):
+        assert page_reader.CHALLENGE.search(text), text
