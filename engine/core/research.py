@@ -453,12 +453,14 @@ def status(root, today=None):
 
 
 _ID_LINE = re.compile(r'^\+\s*"id":\s*"((?:[^"\\]|\\.)*)"')
+_KEY_LINE = re.compile(r'^\+\s*"((?:[^"\\]|\\.)*)":\s*\{')
 
 
 def _first_commits(root, pathspecs):
-    """{path kind: {id: first commit time}} from git history, or None when root is not in a git work tree.
+    """{path kind: {id: (commit number, commit time)}} from git history, or None when root is not in a git work tree.
 
-    Records and events carry no time of their own, so the commit that first added an id stands in for it."""
+    Records and events carry no time of their own, so the commit that first added an id stands in for it.
+    Commits are numbered oldest first, so two commits in the same second still sort in order."""
     import json
     import subprocess
     try:
@@ -468,14 +470,16 @@ def _first_commits(root, pathspecs):
         return None
     if out.returncode != 0:
         return None
-    seen = {"items": {}, "log": {}, "events": {}}
-    when, kind = None, None
+    seen = {"items": {}, "log": {}, "events": {}, "records": {}}
+    when, kind, number = None, None, 0
     for line in out.stdout.splitlines():
         if line.startswith("\x01"):
-            when = datetime.datetime.fromisoformat(line[1:].strip())
+            number += 1
+            when = (number, datetime.datetime.fromisoformat(line[1:].strip()))
         elif line.startswith("+++ "):
             path = line[4:]
-            kind = "items" if path.endswith("items.json") else "log" if path.endswith("events.jsonl") else "events"
+            kind = ("items" if path.endswith("items.json") else "log" if path.endswith("events.jsonl")
+                    else "records" if "/records/" in path else "events")
         elif line.startswith("+") and when and kind:
             if kind == "log":
                 try:
@@ -483,7 +487,8 @@ def _first_commits(root, pathspecs):
                 except (ValueError, AttributeError):
                     continue
             else:
-                match = _ID_LINE.match(line)
+                # Keyed item registries may leave out the id field, so their keys count too.
+                match = _ID_LINE.match(line) or (kind == "items" and _KEY_LINE.match(line))
                 uid = match and match.group(1)
             if isinstance(uid, str):
                 seen[kind].setdefault(uid, when)
@@ -493,15 +498,18 @@ def _first_commits(root, pathspecs):
 def stale_items(root):
     """Open items whose people gained accepted `doc` events after the item last changed. Reports only.
 
-    "After" compares the commits that first added each id; an id not yet committed counts as now, and
-    things added in the same commit count as already seen. Without git every doc event is listed."""
+    "After" compares the commits that first added each id. A doc event counts from the newest of its own id
+    and its doc record ids, so an older event that a newly read act documents is listed too. An id not yet
+    committed counts as now, and things added in the same commit count as already seen. Without git every
+    doc event is listed."""
     store = CanonicalStore(root)
     items_path, events_path, _, _ = _paths(root)
     view = status(root)["items"]
     rows = read_jsonl(events_path)
     rel = lambda path: os.path.relpath(path, root)
-    history = _first_commits(root, [rel(items_path), rel(events_path), rel(os.path.join(store.data_dir, "events"))])
-    now = datetime.datetime.now(datetime.timezone.utc)
+    history = _first_commits(root, [rel(items_path), rel(events_path), rel(os.path.join(store.data_dir, "events")),
+                                    rel(os.path.join(store.data_dir, "records"))])
+    now = (float("inf"), datetime.datetime.now(datetime.timezone.utc))
 
     def added(kind, uid):
         return None if history is None else history[kind].get(uid, now)
@@ -534,12 +542,13 @@ def stale_items(root):
         hits = {}
         for pid in item.get("person_ids") or []:
             for eid, (event, records) in by_person.get(pid, {}).items():
-                when = added("events", eid)
+                when = None if history is None else max([added("events", eid)] +
+                                                        [added("records", rid) for rid in records])
                 if since is None or when is None or when > since:
                     hit = hits.setdefault(eid, {"event_id": eid, "kind": event.get("kind"),
                                                 "date": (event.get("date") or {}).get("iso"),
                                                 "person_ids": [], "record_ids": records,
-                                                "added": when.isoformat() if when else None})
+                                                "added": when[1].isoformat() if when else None})
                     hit["person_ids"].append(pid)
         if hits:
             dates = [e.get("date") for e in item["events"] if e.get("date")]
