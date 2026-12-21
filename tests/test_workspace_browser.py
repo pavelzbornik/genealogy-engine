@@ -628,7 +628,7 @@ def test_runner_protocol_open_click_fetch_close(monkeypatch):
     ])
     assert replies[0] == {"ready": True} and connected == ["ws://127.0.0.1:9222/devtools/browser/x"]
     assert replies[1]["result"]["title"] == "Checking your browser" and replies[1]["result"]["tab"] == "1"
-    assert replies[2] == {"id": 2, "result": {"error": "the tab left the portal"}}
+    assert replies[2]["result"]["refused"] == "the tab left the portal"   # step 3 below makes the one click
     assert replies[3]["result"]["title"] == "Portal" and pages[0].clicked == 1
     assert replies[4]["result"]["status"] == 200
     assert pages[0].fetched == ["/img/full/full/0/default.jpg", "https://portal.example"]
@@ -652,7 +652,8 @@ def test_runner_does_not_click_a_page_that_stopped_being_the_gate(monkeypatch):
         ])
     finally:
         _FakePage.text = "Anti-scraping protection. Move the mouse, touch the screen, press a key or click to continue."
-    assert replies[2]["result"] == {"error": "the page is no longer the click-to-continue gate"} and pages[0].clicked == 0
+    assert replies[2]["result"]["refused"] == "the page is no longer the click-to-continue gate"
+    assert replies[2]["result"]["title"] == "Checking your browser" and pages[0].clicked == 0
 
 
 def test_settings_refuse_a_malformed_bracketed_endpoint(tmp_path):
@@ -702,3 +703,63 @@ class CloseExplodes(FakeBackend):
 def test_a_failing_close_still_releases_the_ticket(ws):
     code, _ = _fetch(ws, CloseExplodes())
     assert code == 0 and _queue()["queue"] == []
+
+
+class GateTurnsToBlock(FakeBackend):
+    """open() shows the gate; by the live re-check at click time the page is a block page (not clicked)."""
+
+    def click_gate(self, tab, origin):
+        self.calls.append(("refused-click", tab))
+        return dict(self._page(BLOCK, self.url), refused="the page is no longer the click-to-continue gate")
+
+
+class GateRefused(FakeBackend):
+    def click_gate(self, tab, origin):
+        self.calls.append(("refused-click", tab))
+        return dict(self._page(GATE, self.url), refused="the tab left the portal")
+
+
+def test_a_block_seen_at_the_click_time_check_records_a_stop(ws):
+    from engine.adapters.common import brake
+
+    _allow(ws)
+    code, out = _fetch(ws, GateTurnsToBlock(opened=GATE), click=True)
+    assert code == 3 and brake.stopped_until("archivesenligne1.archives-isere.fr")
+
+
+def test_any_other_click_time_refusal_is_exit_4_not_a_retryable_error(ws):
+    _allow(ws)
+    code, out = _fetch(ws, GateRefused(opened=GATE), click=True)
+    assert code == 4 and "not clicked" in out["error"] and _queue()["queue"] == []
+
+
+class ReleasesMidBatch(FakeBackend):
+    def __init__(self, ticket_box, how):
+        super().__init__()
+        self.box, self.how, self.images_seen = ticket_box, how, 0
+
+    def fetch(self, tab, path, origin):
+        res = super().fetch(tab, path, origin)
+        if path != INFOS:
+            self.images_seen += 1
+            if self.images_seen == 1:
+                from engine.adapters.common import brake
+                path_ = brake._state_path("arkotheque")
+                st = json.loads(open(path_, encoding="utf-8").read())
+                for e in st["queue"]:
+                    if e["ticket"] == self.box[0]:
+                        e["expires"] = 1.0 if self.how == "expire" else e["expires"]
+                if self.how == "release":
+                    st["queue"] = [e for e in st["queue"] if e["ticket"] != self.box[0]]
+                with open(path_, "w", encoding="utf-8") as f:
+                    json.dump(st, f)
+        return res
+
+
+@pytest.mark.parametrize("how", ["expire", "release"])
+def test_no_view_is_fetched_after_the_lease_ends(ws, how):
+    ticket = _ticket(3)
+    backend = ReleasesMidBatch([ticket], how)
+    code, out = _fetch(ws, backend, ticket=ticket)
+    assert code == 1 and out["copied"] == [1] and "lease ended" in out["error"]
+    assert backend.images_seen == 1

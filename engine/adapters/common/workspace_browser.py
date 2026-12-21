@@ -127,7 +127,7 @@ def classify(title: str, text: str) -> Dict[str, bool]:
 def _page(raw: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(raw, dict) or "error" in raw:
         raise BrowserError(str((raw or {}).get("error", "the browser returned no page")))
-    out = {k: raw.get(k) for k in ("tab", "title", "url", "text")}
+    out = {k: raw.get(k) for k in ("tab", "title", "url", "text", "refused")}
     out.update(classify(str(out["title"] or ""), str(out["text"] or "")))
     return out
 
@@ -204,12 +204,13 @@ class ArdiaBackend:
             raise BrowserError(f"ardia could not show the tab ({type(exc).__name__})") from exc
         return _page(self._script(
             f"const p = await getTabByTargetId({json.dumps(tab)});\n"
-            f"if (new URL(p.url()).origin !== {json.dumps(origin)}) return {{ error: 'the tab left the portal' }};\n"
-            f"const now = await p.evaluate({STATE_JS});\n"
+            f"const now = Object.assign({{ tab: p.targetId }}, await p.evaluate({STATE_JS}));\n"
+            f"if (new URL(p.url()).origin !== {json.dumps(origin)}) "
+            f"return Object.assign(now, {{ refused: 'the tab left the portal' }});\n"
             f"const sample = now.title + '\\n' + now.text;\n"
             f"if (!new RegExp({json.dumps(CLICK_GATE.pattern)}, 'is').test(sample) || "
             f"new RegExp({json.dumps(HUMAN_CHECK.pattern)}, 'i').test(sample)) "
-            f"return {{ error: 'the page is no longer the click-to-continue gate' }};\n"
+            f"return Object.assign(now, {{ refused: 'the page is no longer the click-to-continue gate' }});\n"
             f"try {{ await p.getByRole('button', {{ name: {GATE_BUTTON} }}).first().click({{ timeout: 10000 }}); }} catch (e) {{}}\n"
             "await sleep(8000);\n"
             f"return Object.assign({{ tab: p.targetId }}, await p.evaluate({STATE_JS}));\n"))

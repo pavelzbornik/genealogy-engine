@@ -84,14 +84,15 @@ def main():
                     result = state(tab_id)
                 elif op == "click_gate":
                     page = tabs[req["tab"]]
+                    # Re-check the live page; a refusal returns the fresh state, so the engine still sees a block page.
+                    now = dict(page.evaluate(STATE_JS), tab=req["tab"])
                     if page.evaluate("location.origin") != req.get("origin"):
-                        _say({"id": rid, "result": {"error": "the tab left the portal"}})
+                        _say({"id": rid, "result": dict(now, refused="the tab left the portal")})
                         continue
-                    now = page.evaluate(STATE_JS)
                     sample = f"{now.get('title', '')}\n{now.get('text', '')}"
                     if (not re.search(req.get("require") or "(?!)", sample, re.I | re.S)
                             or re.search(req.get("refuse") or "(?!)", sample, re.I)):
-                        _say({"id": rid, "result": {"error": "the page is no longer the click-to-continue gate"}})
+                        _say({"id": rid, "result": dict(now, refused="the page is no longer the click-to-continue gate")})
                         continue
                     try:
                         page.get_by_role("button", name=re.compile(r"^\s*(continue|continuer)\s*$", re.I)).first.click(timeout=10000)

@@ -309,6 +309,16 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
         release(0)
         return 4, {"error": message}
 
+    def lease_live() -> bool:
+        """Is the ticket still granted and unexpired? Read-only: it doesn't dispatch the ticket again."""
+        try:
+            entries = access.status(src.name)[0]["queue"]
+        except (ValueError, IndexError, KeyError):
+            return False
+        now = time.time()
+        return any(e["ticket"] == grant.ticket and e["state"] == "granted" and float(e.get("expires_at") or 0) > now
+                   for e in entries)
+
     def same_origin_path(ref: str) -> Optional[str]:
         """The path of a same-origin reference from the page (relative or absolute), else None."""
         parts = urlsplit(ref)
@@ -349,7 +359,9 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
                 return needs_user(f"the portal shows its 'click to continue' gate. {hint}")
             page = backend.click_gate(tab, origin)
             if page["blocked"]:
-                return blocked("block page after clicking the gate")
+                return blocked("block page at the gate" if page.get("refused") else "block page after clicking the gate")
+            if page.get("refused"):
+                return needs_user(f"not clicked: {page['refused']}; ask the user")
             if page["gate"]:
                 return needs_user("the gate is still up after one click: don't click again; ask the user to click it "
                                   "in the workspace browser")
@@ -372,6 +384,10 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
                 missing.append(view)   # no source, or one outside the portal's origin: never fetched
                 continue
             brake.wait_turn(host, image=True)
+            if not lease_live():
+                return 1, {"error": f"the ticket's lease ended before view {view}; nothing more fetched. Take a new "
+                                    "ticket for the rest", "copied": copied,
+                           "missing": [v for v in views if v not in copied]}
             res = backend.fetch(tab, path.rstrip("/") + "/full/full/0/default.jpg", origin)
             if _is_block(res):
                 return blocked(f"view {view} refused (HTTP {res['status']})")
