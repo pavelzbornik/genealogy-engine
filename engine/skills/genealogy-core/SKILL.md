@@ -12,7 +12,7 @@ description: "Genealogy workflow for SQLite sync, search, archival record bundle
 - In a fresh clone, install merge drivers and pre-commit guards once: `engine merge-driver install && engine hook install`.
 - Never resolve `data/` conflicts with `git checkout --ours/--theirs` or run `git add .` / `git commit -a`; stage only your own files.
 - Start a round: `sync`, `report handoff` (flag overdue requests), baseline snapshots (`coverage --out ...`, `report backlog --out ...`).
-- End a round: `check --main-only`, `audit --no-sync --section links --section content --section extraction`, `coverage --diff ...`, update `data/news.md` (`data/novinky.md`) if primary records were added, `ideas`, and `research event` (`kind: "dalsi_krok"`) for unfinished threads.
+- End a round: `check --main-only`, `audit --no-sync --section links --section content --section extraction`, `coverage --diff ...`, update `data/news.md` (`data/novinky.md`) if primary records were added, `ideas`, `research stale` (close each listed item that the new acts answer, with `research event` `kind: "uzavreni"`), and `research event` (`kind: "dalsi_krok"`) for unfinished threads.
 
 ## 2. Queries and edits
 - Use `engine report person|volume|backlog|handoff|missing|uncertain`, `engine nearby-parishes`, `engine search`, `engine ontology describe <kind>`, read-only `engine sql`; never grep shards. `birth_place_derived`/`death_place_derived` = 1 (`person_computed`): place from a secondary event; verify before citing.

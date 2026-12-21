@@ -40,6 +40,10 @@ After upgrading or withdrawing a question, run `genealogy-engine sync` in the wo
 
 Use `research item archive Q1` to defer a question and `research item reopen Q1` to resume it. These append `uzavreni` with reason `odlozeno` and `znovuotevreni` respectively. Requests stay intact. Item inspection shows current status and steps derived from events. Use `research fix` to correct an event that overrides stored metadata. All writes under `item` and `source` accept `--dry-run`.
 
+An item's status comes from its events in `events.jsonl`. The `status` field in `items.json` is only the default for an item with no events yet (`k_provereni` for `research add`, or a status kept by migration), and no command updates it later. Read the current status from `research status`, `research item show|list`, `report handoff` or the `research_items` table after `sync`, never from `items.json`.
+
+`record apply` does not touch research items. When an act read through another archive or town answers an open question, the item stays open until someone closes it. At the end of a session, run `research stale`. It lists each open item whose people gained accepted events with `doc` evidence after the item last changed, with the date of the item's last event and those events and records. It never closes an item. Read the listed acts and close the item with `research event` (`kind: "uzavreni"`) or record the next step. Records and events carry no time of their own, so the check compares the commits that first added each id. Anything not yet committed counts as new, and ids added in the same commit as the item's last change count as already seen. Outside a git work tree it lists every matching doc event (`"git": false`).
+
 ### Testing visitor research privacy
 
 Run these checks from the repository root with Python 3.9 or later (`python3`), Node.js 22.18 or later with native TypeScript support, and npm. The browser test needs Playwright's Chromium headless shell. On Linux, add `--with-deps` to the install command if the system libraries are missing.

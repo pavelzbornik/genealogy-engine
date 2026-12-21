@@ -423,3 +423,54 @@ def test_sync_keeps_legacy_last_row_when_publication_is_withdrawn(workspace):
     with sqlite3.connect(db) as con:
         assert con.execute("SELECT public_flag FROM research_items").fetchall() == [(0,)]
         assert con.execute("SELECT COUNT(*) FROM visitor_fts WHERE entity_type = 'research'").fetchone() == (0,)
+
+
+def _git(store, *args, when=None):
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.org",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.org")
+    if when:
+        env.update(GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when)
+    subprocess.run(["git", "-C", store.root, *args], check=True, capture_output=True, env=env)
+
+
+def _event(eid, person, confidence="doc", status="accepted", record="rec_mill_1850"):
+    return {"id": eid, "kind": "birth", "status": status, "date": {"iso": "1850-04-02", "year": 1850},
+            "participants": [{"person_id": person, "role": "principal"}],
+            "evidence": [{"record_id": record, "confidence": confidence}]}
+
+
+def test_stale_lists_open_items_with_newer_doc_events(workspace):
+    _git(workspace, "init", "-q")
+    items = {key: {"id": key, "title": "Question " + key, "person_ids": people}
+             for key, people in {"A": ["p_ada"], "B": ["p_ada"], "C": ["p_bo"], "D": ["p_cy"]}.items()}
+    write_json_atomic(os.path.join(workspace.research_dir(), "items.json"), items)
+    shard = os.path.join(workspace.data_dir, "events", "unlinked", "a.json")
+    write_json_atomic(shard, {"ev_old": _event("ev_old", "p_bo", record="rec_old")})
+    _git(workspace, "add", "-A")
+    _git(workspace, "commit", "-qm", "items", when="2026-01-01T10:00:00+00:00")
+    for item_id in ("A", "B", "C"):
+        run(workspace, "event", entry(workspace, "ev", {"kind": "dalsi_krok", "item_ids": [item_id], "date": "2026-01-02", "next_step": "Read the register"}))
+    run(workspace, "event", entry(workspace, "ev", {"kind": "uzavreni", "item_ids": ["B"], "date": "2026-01-02",
+                                                     "reason": "vyreseno"}))
+    _git(workspace, "add", "-A")
+    _git(workspace, "commit", "-qm", "research", when="2026-01-02T10:00:00+00:00")
+    write_json_atomic(shard, {
+        "ev_old": _event("ev_old", "p_bo", record="rec_old"),
+        "ev_new": _event("ev_new", "p_ada"),
+        "ev_guess": _event("ev_guess", "p_ada", confidence="prob"),
+        "ev_wrong": _event("ev_wrong", "p_ada", status="rejected"),
+    })
+    _git(workspace, "add", "-A")
+    _git(workspace, "commit", "-qm", "acts", when="2026-01-03T10:00:00+00:00")
+    other = os.path.join(workspace.data_dir, "events", "unlinked", "b.json")
+    write_json_atomic(other, {"ev_draft": _event("ev_draft", "p_cy", record="rec_draft")})
+
+    result = run(workspace, "stale")
+    found = {item["id"]: item for item in result["items"]}
+    assert sorted(found) == ["A", "D"]
+    assert found["A"]["last_event_date"] == "2026-01-02"
+    assert [(e["event_id"], e["record_ids"]) for e in found["A"]["doc_events"]] == [("ev_new", ["rec_mill_1850"])]
+    assert found["D"]["last_event_date"] is None
+    assert [e["event_id"] for e in found["D"]["doc_events"]] == ["ev_draft"]
+    # The check only reports: no item gains a closing event.
+    assert research.status(workspace.root)["items"]["A"]["status"] != "uzavreno"

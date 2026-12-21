@@ -358,6 +358,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fix.add_argument("event_id")
     p_fix.add_argument("entry", help='Path to JSON changes or {"cancel": true} in a file')
     research_sub.add_parser("status", help='Show research progress and pending requests').add_argument("--today", help="Reference date YYYY-MM-DD")
+    research_sub.add_parser("stale", help="List open items whose people gained doc events since the item last changed (reports only)")
     p_req = research_sub.add_parser("request", help="Create, change or remove an outbound request")
     req_sub = p_req.add_subparsers(dest="request_cmd", required=True)
     p_req_set = req_sub.add_parser(
@@ -1833,6 +1834,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
         try:
             if args.research_cmd == "status":
                 res = research_status(root, args.today)
+            elif args.research_cmd == "stale":
+                from .core.research import stale_items
+                res = stale_items(root)
             elif args.research_cmd == "add":
                 res = add_item(root, read_json(args.entry), db_path=db_path)
             elif args.research_cmd in ("item", "source"):

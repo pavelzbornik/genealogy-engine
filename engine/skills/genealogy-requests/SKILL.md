@@ -6,6 +6,7 @@ description: "Outbound genealogy inquiries. Use before drafting an archive/regis
 # Outbound Genealogy Inquiries & Research Tracking
 
 Use `data/research/` (`items.json`, `sources.json`, `requests.json`, append-only `events.jsonl`).
+An item's status comes from its events. The `status` in `items.json` is only the default before the first event, so read it from `research status` or `research item show`, never from the file. Run `research stale` at the end of a session to find open items that newly read acts may answer.
 
 ## Rules
 1. Run `research add` immediately for offline blockers, open questions, tree conflicts and unlinked namesakes. Keep them out of notes. Include sources for post-1902 civil registers, mairie and parish letters and archive inquiries.
