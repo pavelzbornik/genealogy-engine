@@ -24,7 +24,7 @@ The click happens in the browser tab the agent already uses for Arkothèque down
   It takes no brake turn and needs no Camoufox, so it works without `optional_tools`.
 - `engine page gate <url> --allow --hours N --reason "<text>"` records an allowance for the URL's source (for example `ad38`) for `N` hours (1 to 24, default 2). `--reason` is required and quotes the user's answer from the dialog. It refuses (exit 2) without `gate_click: "ask"` or for an unknown source, and exits 3 while the source is stopped. Running it again replaces the allowance.
 - `engine page gate <url> --clear` ends it early, and `engine page gate --list` prints the live allowances.
-- The allowance lives in the source's brake record in the brake's state folder, next to the VPN override, so every workspace on the machine sees it, and each workspace applies it only with its own `gate_click: "ask"`. It is per source: a yes for AD38 doesn't cover AD04, though both share one brake group. `engine brake status` shows a live allowance.
+- The allowance lives in the source's brake record in the brake's state folder, next to the VPN override, and holds only for the workspace that recorded it (its real path is stored with it), and only while that workspace has `gate_click: "ask"`. It is per source: a yes for AD38 doesn't cover AD04, though both share one brake group. `engine brake status` shows a live allowance with its workspace. An entry that isn't well formed (non-numeric or infinite times, longer than 24 hours, no reason) counts as no allowance.
 
 ## 3. Steering (`archives-fr/SKILL.md`, `genealogy-core/trawl.md`)
 
@@ -32,8 +32,8 @@ In the Arkothèque section, which already covers tickets, pacing and blocks:
 
 - Take the access ticket before opening the viewer, since the gate shows on the first page load.
 - When the tab shows the "click to continue" gate, run `engine page gate <url>`.
-  - Exit 0: click the gate once in the tab (`preview_act`). If the viewer loads, carry on under the same ticket.
-  - Exit 2 in a workspace with `gate_click: "ask"`: ask the user in the question dialog (`AskUserQuestion` in Claude Code, `request_user_input` in Codex). Name the portal and say the gate is the site's anti-scraping check. Offer "I'll click it myself" first, then "Let the agent click it for N hours". Record only that second answer with `--allow`, quoting it in `--reason`, then check again and click. Any other answer, or no dialog available (a night run), means the user clicks or the work waits.
+  - Exit 0, and the user's yes was given in this conversation (the agent ran `--allow` after it): click the gate once in the tab (`preview_act`). If the viewer loads, carry on under the same ticket. Exit 0 from an allowance recorded in another conversation is not a yes: ask as below. A night run never clicks.
+  - Exit 2 in a workspace with `gate_click: "ask"`: ask the user in the question dialog (`AskUserQuestion` in Claude Code, `request_user_input` in Codex). Name the portal and say the gate is the site's anti-scraping check. Offer "I'll click it myself" first, then "Let the agent click it for N hours in this workspace". Record only that second answer with `--allow`, quoting it in `--reason`, then check again and click. Any other answer, or no dialog available (a night run), means the user clicks or the work waits.
   - Exit 2 without the key: ask the user to click it in the tab, as today, and don't mention the setting as something to turn on.
   - Exit 3: the portal is stopped; release the ticket and tell the user.
 - Never run `--allow` without that dialog answer in this session, never reuse an answer from another conversation, and never edit `gate_click` in `project.json`.
@@ -60,6 +60,8 @@ README's optional-settings list gets `gate_click`. The archives-fr sentence "don
 - With `"gate_click": "ask"` and no allowance, `engine page gate <AD38 viewer URL>` exits 2. After `--allow --hours 2 --reason "..."`, it exits 0 with `"click": true`, `until` and `reason`.
 - Without the key, `--allow` exits 2 and the check exits 2, even when another workspace recorded an allowance in the shared folder.
 - An allowance for `ad38` doesn't make the check pass for `archives04.fr`.
+- An allowance recorded in one workspace doesn't make the check pass in another workspace that also has `gate_click: "ask"`.
+- Malformed allowance entries (null, string or infinite times, longer than 24 hours, no reason) count as none and crash neither the check, `--list`, `--clear` nor `brake status`.
 - `--allow` without `--reason`, with hours outside 1 to 24, or for an unknown host exits 2. `--clear` ends the allowance, and `--list` shows only live allowances.
 - A stop recorded on the Arkothèque group makes the check exit 3 and takes no brake turn.
 - `archives-fr/SKILL.md`, `trawl.md` and README describe the rule as in sections 3 and 4.

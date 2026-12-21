@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import math
+import os
 import sys
 from pathlib import Path
 
@@ -982,8 +984,19 @@ def test_gate_clear_and_list(ws):
     assert code == 0 and out["cleared"] is True
     assert _gate(ws, AD38)[0] == 2 and _gate(ws, AD04)[0] == 0
     assert [a["source"] for a in _gate(ws, None, list_only=True)[2]["allowances"]] == ["ad04"]
-    brake.set_gate_allow(AD04, "ad04", brake.time.time() - 1, "expired")
+    brake.set_gate_allow(AD04, "ad04", os.path.realpath(ws), brake.time.time() - 1, "expired")
     assert _gate(ws, None, list_only=True)[2]["allowances"] == [] and _gate(ws, AD04)[0] == 2
+    _gate(ws, AD38, allow=True, hours=2, reason="user answered: again")
+    _gate_ws(ws, allow=False)                                         # the owner removed the key: clearing still works
+    assert _gate(ws, AD38, clear=True)[2]["cleared"] is True
+
+
+def test_allow_again_replaces_the_allowance(ws):
+    _gate_ws(ws)
+    first = _gate(ws, AD38, allow=True, hours=2, reason="user answered: 2h")[2]["until"]
+    _gate(ws, AD38, allow=True, hours=5, reason="user answered: 5h")
+    out = _gate(ws, None, list_only=True)[2]["allowances"]
+    assert len(out) == 1 and out[0]["until"] > first and out[0]["reason"] == "user answered: 5h"
 
 
 def test_a_stopped_portal_blocks_the_gate_without_taking_a_turn(ws, monkeypatch):
@@ -1002,7 +1015,7 @@ def test_a_stopped_portal_blocks_the_gate_without_taking_a_turn(ws, monkeypatch)
 def test_brake_status_shows_a_live_gate_allowance(ws, capsys):
     from engine.adapters.common import brake
 
-    brake.set_gate_allow(AD38, "ad38", brake.time.time() + 3600, "user answered: click for an hour")
+    brake.set_gate_allow(AD38, "ad38", "/some/workspace", brake.time.time() + 3600, "user answered: click for an hour")
     brake._status()
     out = capsys.readouterr().out
     assert "ad38" in out and "gate click" in out and "user answered: click for an hour" in out
@@ -1015,3 +1028,47 @@ def test_cli_page_gate_without_the_setting_exits_2(tmp_path):
     done = subprocess.run([sys.executable, "-X", "utf8", "-m", "engine", "--root", str(tmp_path), "page", "gate", AD38],
                           capture_output=True, text=True, cwd=ROOT)
     assert done.returncode == 2 and json.loads(done.stdout)["click"] is False and "gate_click" in done.stderr
+
+
+def test_an_allowance_holds_only_in_the_workspace_that_recorded_it(ws, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    _gate_ws(ws)
+    _gate_ws(other)
+    assert _gate(ws, AD38, allow=True, hours=2, reason="user answered: yes in ws")[0] == 0
+    code, _, out = _gate(other, AD38)
+    assert code == 2 and out["click"] is False
+    assert _gate(other, None, list_only=True)[2]["allowances"] == []
+    assert _gate(other, AD38, clear=True)[2]["cleared"] is False and _gate(ws, AD38)[0] == 0
+
+
+@pytest.mark.parametrize("entry", [
+    {"until": None, "set": 0, "reason": "x"},
+    {"until": "tomorrow", "set": 0, "reason": "x"},
+    {"until": math.inf, "set": 0, "reason": "x"},
+    {"until": "NOW+90000", "set": "NOW", "reason": "x"},     # longer than 24 h
+    {"until": "NOW+3600", "set": "NOW", "reason": "  "},
+    {"until": "NOW+3600", "set": "NOW"},
+    "not a dict",
+])
+def test_malformed_allowances_count_as_none_and_crash_nothing(ws, capsys, entry):
+    from engine.adapters.common import brake
+
+    _gate_ws(ws)
+    now = brake.time.time()
+    if isinstance(entry, dict):
+        entry = {k: (now + float(v[4:]) if isinstance(v, str) and v.startswith("NOW+") else now if v == "NOW" else v)
+                 for k, v in entry.items()}
+    ws_key = os.path.realpath(ws)
+    _gate(ws, AD04, allow=True, hours=2, reason="user answered: AD04 yes")
+    path = brake._state_path(brake._override_site(AD38))
+    st = json.loads(open(path, encoding="utf-8").read())
+    st["gate_allow"]["ad38"] = {ws_key: entry}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(st, f)
+    assert _gate(ws, AD38)[0] == 2
+    assert _gate(ws, AD04)[0] == 0                             # one bad entry doesn't break another source
+    assert [a["source"] for a in _gate(ws, None, list_only=True)[2]["allowances"]] == ["ad04"]
+    assert _gate(ws, AD38, clear=True)[2]["cleared"] is False
+    brake._status()
+    assert "ad04" in capsys.readouterr().out
