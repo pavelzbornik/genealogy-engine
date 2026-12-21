@@ -65,14 +65,28 @@ def test_settings_refuse_with_the_next_step(tmp_path, data, needle):
     assert cfg is None and needle in message
 
 
-@pytest.mark.parametrize("endpoint", ["http://127.0.0.1:9222", "http://localhost:9222", "http://[::1]:9222"])
-def test_settings_accept_a_loopback_cdp_endpoint(tmp_path, endpoint):
+@pytest.mark.parametrize("endpoint,canonical", [("http://127.0.0.1:9222", "http://127.0.0.1:9222"),
+                                                ("http://localhost:9222/", "http://127.0.0.1:9222"),
+                                                ("http://[::1]:9222", "http://[::1]:9222")])
+def test_settings_accept_a_loopback_cdp_endpoint_and_rebuild_it(tmp_path, endpoint, canonical):
     from engine.adapters.common import workspace_browser as wb
 
     _project(tmp_path, {"optional_tools": ["workspace-browser"],
                         "workspace_browser": {"backend": "cdp", "endpoint": endpoint}})
     cfg, _ = wb.settings(str(tmp_path))
-    assert cfg == {"backend": "cdp", "endpoint": endpoint}
+    assert cfg == {"backend": "cdp", "endpoint": canonical}
+
+
+@pytest.mark.parametrize("endpoint", ["http://127.0.0.1@evil.example:9222", "http://evil.example\\@127.0.0.1:9222",
+                                      "http://user:pw@127.0.0.1:9222", "http://127.0.0.1:9222/json?x=1",
+                                      "ws://127.0.0.1:9222", "http://127.0.0.1:99999", "http://127.0.0.1",
+                                      "http://127.0.0.1:9222#frag", "http://127.0.0.1:9222 ", "http://127.0.0.2:9222"])
+def test_settings_refuse_endpoints_that_could_leave_loopback(tmp_path, endpoint):
+    from engine.adapters.common import workspace_browser as wb
+
+    _project(tmp_path, {"optional_tools": ["workspace-browser"],
+                        "workspace_browser": {"backend": "cdp", "endpoint": endpoint}})
+    assert wb.settings(str(tmp_path))[0] is None
 
 
 def test_settings_accept_ardia(tmp_path):
@@ -85,9 +99,11 @@ def test_settings_accept_ardia(tmp_path):
 def test_classify_gate_and_block():
     from engine.adapters.common import workspace_browser as wb
 
-    assert wb.classify(GATE["title"], GATE["text"]) == {"gate": True, "blocked": False}
-    assert wb.classify(BLOCK["title"], BLOCK["text"]) == {"gate": False, "blocked": True}
-    assert wb.classify(PORTAL["title"], PORTAL["text"]) == {"gate": False, "blocked": False}
+    assert wb.classify(GATE["title"], GATE["text"]) == {"gate": True, "blocked": False, "clickable": True}
+    assert wb.classify(BLOCK["title"], BLOCK["text"]) == {"gate": False, "blocked": True, "clickable": False}
+    assert wb.classify(PORTAL["title"], PORTAL["text"]) == {"gate": False, "blocked": False, "clickable": False}
+    captcha = wb.classify("Just a moment...", "Verify you are human. cf-turnstile. Anti-scraping protection, click to continue")
+    assert captcha["gate"] is True and captcha["clickable"] is False
 
 
 # --- Ardia backend ----------------------------------------------------------------------------------------------------
@@ -140,10 +156,10 @@ def test_ardia_click_shows_the_tab_first_and_refuses_an_odd_tab_id(tmp_path):
         return type("Done", (), {"returncode": 0})()
 
     backend = wb.ArdiaBackend(binary="/opt/ardia", run=run, tmpdir=str(tmp_path))
-    assert backend.click_gate("ABC123")["gate"] is False
+    assert backend.click_gate("ABC123", "https://a.fr")["gate"] is False
     assert calls[0] == ["/opt/ardia", "browse", "tab", "ABC123", "--show"] and "--out" in calls[1]
     with pytest.raises(wb.BrowserError):
-        backend.click_gate("x; rm -rf ~")
+        backend.click_gate("x; rm -rf ~", "https://a.fr")
 
 
 def test_ardia_backend_failure_raises_browser_error(tmp_path):
@@ -218,30 +234,37 @@ def test_status_and_fetch_refuse_without_the_tool(tmp_path):
 
 # --- fr arko fetch on a fake backend ----------------------------------------------------------------------------------
 
+PORTAL_URL = "https://archivesenligne1.archives-isere.fr/etat-civil-et-registres-paroissiaux-5"
+
+
 class FakeBackend:
-    def __init__(self, opened=PORTAL, after_click=PORTAL, images=None, infos_status=200):
+    def __init__(self, opened=PORTAL, after_click=PORTAL, images=None, infos_status=200, srcs=None, url=PORTAL_URL,
+                 url_after_click=PORTAL_URL):
         from engine.adapters.common import workspace_browser as wb
 
         self.wb, self.opened, self.after_click = wb, opened, after_click
         self.images = images or {}
         self.infos_status = infos_status
+        self.srcs = srcs or [f"/img/{n}" for n in range(1, 6)]
+        self.url, self.url_after_click = url, url_after_click
         self.calls = []
 
-    def _page(self, p):
-        return dict(p, tab="T", url="u", **self.wb.classify(p["title"], p["text"]))
+    def _page(self, p, url):
+        return dict(p, tab="T", url=url, **self.wb.classify(p["title"], p["text"]))
 
     def open(self, url):
         self.calls.append(("open", url))
-        return self._page(self.opened)
+        return self._page(self.opened, self.url)
 
-    def click_gate(self, tab):
+    def click_gate(self, tab, origin):
         self.calls.append(("click", tab))
-        return self._page(self.after_click)
+        assert origin == "https://archivesenligne1.archives-isere.fr"
+        return self._page(self.after_click, self.url_after_click)
 
     def fetch(self, tab, path):
         self.calls.append(("fetch", path))
         if path == INFOS:
-            body = json.dumps({"medias": [{"sources": [{"src": f"/img/{n}"} for n in range(1, 6)]}]}).encode()
+            body = json.dumps({"medias": [{"sources": [{"src": x} for x in self.srcs]}]}).encode()
             return {"status": self.infos_status, "type": "application/json", "body": body}
         n = int(path.split("/")[2])
         status, body = self.images.get(n, (200, JPEG))
@@ -259,7 +282,7 @@ def _ticket(count=3):
     return g.ticket
 
 
-def _fetch(ws, backend, views=(1, 2, 3), ticket=None, sleeps=None, turns=None, monkeypatch=None):
+def _fetch(ws, backend, views=(1, 2, 3), ticket=None, sleeps=None, turns=None, monkeypatch=None, click=False):
     from engine.adapters.fr import arko
 
     if monkeypatch is not None and turns is not None:
@@ -267,7 +290,8 @@ def _fetch(ws, backend, views=(1, 2, 3), ticket=None, sleeps=None, turns=None, m
         real = brake.wait_turn
         monkeypatch.setattr(brake, "wait_turn", lambda h, image=None: (turns.append((h, image)), real(h, image))[1])
     return arko.fetch_views(str(ws), VIEWER, list(views), str(ws / "scans"), ticket or _ticket(len(views)),
-                            delay=6.0, backend=backend, sleep=(sleeps.append if sleeps is not None else lambda s: None))
+                            delay=6.0, click_gate=click, backend=backend,
+                            sleep=(sleeps.append if sleeps is not None else lambda s: None))
 
 
 def _queue():
@@ -313,7 +337,7 @@ def test_gate_with_a_live_allowance_is_clicked_exactly_once(ws):
     _project(ws, {**json.loads((ws / "project.json").read_text()), "gate_click": "ask"})
     assert page_reader.gate(str(ws), VIEWER, allow=True, hours=2, reason="user answered: yes")[0] == 0
     backend = FakeBackend(opened=GATE)
-    code, out = _fetch(ws, backend)
+    code, out = _fetch(ws, backend, click=True)
     assert code == 0 and [c for c in backend.calls if c[0] == "click"] == [("click", "T")]
 
 
@@ -323,7 +347,7 @@ def test_gate_still_up_after_the_click_exits_4(ws):
     _project(ws, {**json.loads((ws / "project.json").read_text()), "gate_click": "ask"})
     page_reader.gate(str(ws), VIEWER, allow=True, hours=2, reason="user answered: yes")
     backend = FakeBackend(opened=GATE, after_click=GATE)
-    code, out = _fetch(ws, backend)
+    code, out = _fetch(ws, backend, click=True)
     assert code == 4 and len([c for c in backend.calls if c[0] == "click"]) == 1 and "ask the user" in out["error"]
 
 
@@ -340,7 +364,7 @@ def test_a_block_records_a_stop_and_exits_3(ws, case):
         "image_654": FakeBackend(images={2: (200, b"x" * 654)}),
         "image_text": FakeBackend(images={2: (200, b"<html><title>Attack detected</title>Your request has been blocked")}),
     }[case]
-    code, out = _fetch(ws, backend)
+    code, out = _fetch(ws, backend, click=True)
     assert code == 3 and brake.stopped_until("archivesenligne1.archives-isere.fr")
     assert not (ws / "scans" / "vue-2.jpg").exists()
 
@@ -359,3 +383,240 @@ def test_fetch_on_a_stopped_portal_opens_nothing(ws):
 def test_fetch_refuses_more_than_twenty_views(ws):
     code, out = _fetch(ws, FakeBackend(), views=range(1, 22), ticket="ad38-x")
     assert code == 2 and "20" in out["error"]
+
+
+def _allow(ws):
+    from engine.adapters.common import page_reader
+
+    _project(ws, {**json.loads((ws / "project.json").read_text()), "gate_click": "ask"})
+    assert page_reader.gate(str(ws), VIEWER, allow=True, hours=2, reason="user answered: yes")[0] == 0
+
+
+def test_an_allowance_alone_does_not_click_without_the_explicit_flag(ws):
+    _allow(ws)                                            # e.g. left by another conversation
+    backend = FakeBackend(opened=GATE)
+    code, out = _fetch(ws, backend, click=False)
+    assert code == 4 and "--click-gate" in out["error"] and not [c for c in backend.calls if c[0] == "click"]
+
+
+def test_a_captcha_is_never_clicked_even_with_allowance_and_flag(ws):
+    _allow(ws)
+    captcha = {"title": "Just a moment...", "text": "Verify you are human. Anti-scraping protection, click to continue"}
+    backend = FakeBackend(opened=captcha)
+    code, out = _fetch(ws, backend, click=True)
+    assert code == 4 and "CAPTCHA" in out["error"] and not [c for c in backend.calls if c[0] == "click"]
+
+
+@pytest.mark.parametrize("where", ["open", "after_click"])
+def test_a_tab_that_left_the_portal_is_neither_clicked_nor_fetched(ws, where):
+    _allow(ws)
+    backend = (FakeBackend(url="https://elsewhere.example/x") if where == "open"
+               else FakeBackend(opened=GATE, url_after_click="https://elsewhere.example/x"))
+    code, out = _fetch(ws, backend, click=True)
+    assert code == 4 and not [c for c in backend.calls if c[0] == "fetch"]
+    assert where == "after_click" or not [c for c in backend.calls if c[0] == "click"]
+
+
+def test_image_sources_outside_the_portal_origin_are_never_fetched(ws):
+    backend = FakeBackend(srcs=["/img/1", "https://evil.example/img/2", "//evil.example/img/3",
+                                "https://archivesenligne1.archives-isere.fr/img/4"])
+    code, out = _fetch(ws, backend, views=(1, 2, 3, 4))
+    fetched = [c[1] for c in backend.calls if c[0] == "fetch" and c[1] != INFOS]
+    assert code == 1 and out["copied"] == [1, 4] and out["missing"] == [2, 3]
+    assert fetched == ["/img/1/full/full/0/default.jpg", "/img/4/full/full/0/default.jpg"]
+
+
+def test_fetch_refuses_a_browser_source_that_is_not_an_arkotheque_download_portal(ws):
+    from engine.adapters.fr import arko
+
+    url = "https://www.familysearch.org/_recherche-api/visionneuse-infos/a/b/c/image/1"
+    code, out = arko.fetch_views(str(ws), url, [1], str(ws / "scans"), "familysearch-x", backend=FakeBackend())
+    assert code == 2 and "Arkothèque" in out["error"]
+
+
+# --- cleanup on every path (review I1, I2) -----------------------------------------------------------------------------
+
+class UnreadableInfos(FakeBackend):
+    def fetch(self, tab, path):
+        if path == INFOS:
+            self.calls.append(("fetch", path))
+            return {"status": 200, "type": "text/html", "body": b"<html>maintenance</html>"}
+        return super().fetch(tab, path)
+
+
+class OpenFails(FakeBackend):
+    def __init__(self):
+        super().__init__()
+        self.shut = False
+
+    def open(self, url):
+        raise self.wb.BrowserError("no browser")
+
+    def shutdown(self):
+        self.shut = True
+
+
+def test_an_unreadable_image_list_still_releases_the_ticket(ws):
+    code, out = _fetch(ws, UnreadableInfos())
+    assert code == 1 and _queue()["queue"] == []
+
+
+def test_a_write_failure_still_releases_the_ticket(ws):
+    (ws / "scans").write_text("a file where the folder should be")
+    code, out = _fetch(ws, FakeBackend())
+    assert code == 1 and "could not write" in out["error"] and _queue()["queue"] == []
+
+
+def test_a_stop_mid_batch_still_releases_the_ticket(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    calls = []
+
+    def turn(host, image=None):
+        calls.append(host)
+        if len(calls) == 2:
+            raise brake.Stopped(3)
+
+    monkeypatch.setattr(brake, "wait_turn", turn)
+    code, out = _fetch(ws, FakeBackend())
+    assert code == 3 and out["copied"] == [1] and _queue()["queue"] == []
+
+
+def test_a_failed_open_shuts_the_backend_down_and_releases_the_ticket(ws):
+    backend = OpenFails()
+    code, _ = _fetch(ws, backend)
+    assert code == 1 and backend.shut is True and _queue()["queue"] == []
+
+
+def test_cdp_backend_rejects_an_out_of_order_answer_and_a_refused_attach(tmp_path, monkeypatch):
+    from engine.adapters.common import workspace_browser as wb
+
+    py = tmp_path / "bin" / "python"
+    py.parent.mkdir()
+    py.write_text("")
+    monkeypatch.setattr(wb, "_venv_python", lambda venv: py)
+    backend = wb.CdpBackend("http://127.0.0.1:9222", popen=lambda cmd, **kw: FakeProc([{"ready": True}, {"id": 7}]))
+    with pytest.raises(wb.BrowserError, match="out of order"):
+        backend.open("https://a.fr/")
+    refused = FakeProc([{"ready": False, "error": "x"}])
+    backend = wb.CdpBackend("http://127.0.0.1:9222", popen=lambda cmd, **kw: refused)
+    with pytest.raises(wb.BrowserError, match="could not attach"):
+        backend.open("https://a.fr/")
+    assert backend.proc is None                              # shut down, not left running
+
+
+# --- the runner itself, with a fake Playwright (review M2) --------------------------------------------------------------
+
+class _FakePage:
+    def __init__(self, origin="https://portal.example"):
+        self.origin, self.clicked, self.closed, self.url = origin, 0, False, ""
+
+    def goto(self, url, **kw):
+        self.url = url
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def evaluate(self, js, arg=None):
+        if js == "location.origin":
+            return self.origin
+        if arg is not None:
+            return {"status": 200, "type": "image/jpeg", "size": 4, "b64": base64.b64encode(b"\xff\xd8\xff\xe0").decode()}
+        return {"title": "Portal" if self.clicked else "Checking your browser", "url": self.url, "text": "x"}
+
+    def get_by_role(self, role, name=None):
+        page = self
+
+        class _Loc:
+            @property
+            def first(self):
+                return self
+
+            def click(self, timeout=None):
+                page.clicked += 1
+        return _Loc()
+
+    def close(self):
+        self.closed = True
+
+
+def _run_runner(monkeypatch, lines, ws_url="ws://127.0.0.1:9222/devtools/browser/x"):
+    import types
+    import urllib.request
+    from engine.adapters.common import workspace_browser_runner as runner
+
+    pages = []
+
+    class _Ctx:
+        def new_page(self):
+            pages.append(_FakePage())
+            return pages[-1]
+
+    class _Browser:
+        contexts = [_Ctx()]
+
+    connected = []
+
+    class _Chromium:
+        def connect_over_cdp(self, url, timeout=None):
+            connected.append(url)
+            return _Browser()
+
+    class _PW:
+        chromium = _Chromium()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    sync_api = types.ModuleType("playwright.sync_api")
+    sync_api.sync_playwright = lambda: _PW()
+    monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", sync_api)
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class _Opener:
+        def open(self, url, timeout=None):
+            assert url == "http://127.0.0.1:9222/json/version"
+            return _Resp(json.dumps({"webSocketDebuggerUrl": ws_url}).encode())
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *h: _Opener())
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("".join(json.dumps(x) + "\n" for x in lines)))
+    monkeypatch.setattr(sys, "stdout", out)
+    runner.main()
+    return [json.loads(x) for x in out.getvalue().splitlines()], pages, connected
+
+
+def test_runner_protocol_open_click_fetch_close(monkeypatch):
+    replies, pages, connected = _run_runner(monkeypatch, [
+        {"endpoint": "http://127.0.0.1:9222"},
+        {"id": 1, "op": "open", "url": "https://portal.example/v"},
+        {"id": 2, "op": "click_gate", "tab": "1", "origin": "https://elsewhere.example"},
+        {"id": 3, "op": "click_gate", "tab": "1", "origin": "https://portal.example"},
+        {"id": 4, "op": "fetch", "tab": "1", "path": "/img/full/full/0/default.jpg"},
+        {"id": 5, "op": "close", "tab": "1"},
+        {"id": 6, "op": "nope"},
+    ])
+    assert replies[0] == {"ready": True} and connected == ["ws://127.0.0.1:9222/devtools/browser/x"]
+    assert replies[1] == {"id": 1, "result": {"title": "Checking your browser", "url": "https://portal.example/v",
+                                              "text": "x", "tab": "1"}}
+    assert replies[2] == {"id": 2, "result": {"error": "the tab left the portal"}}
+    assert replies[3]["result"]["title"] == "Portal" and pages[0].clicked == 1
+    assert replies[4]["result"]["status"] == 200
+    assert replies[5] == {"id": 5, "result": {}} and pages[0].closed
+    assert "unknown op" in replies[6]["result"]["error"]
+
+
+def test_runner_refuses_a_non_loopback_websocket(monkeypatch):
+    replies, _, connected = _run_runner(monkeypatch, [{"endpoint": "http://127.0.0.1:9222"}],
+                                        ws_url="ws://evil.example:9222/devtools/browser/x")
+    assert replies[0]["ready"] is False and connected == []

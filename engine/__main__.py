@@ -1109,6 +1109,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_arko_fetch.add_argument("--dest", required=True, help="Scan folder; views are written as vue-N.jpg")
     p_arko_fetch.add_argument("--ticket", required=True, help="Granted access ticket (engine access take)")
     p_arko_fetch.add_argument("--delay", type=float, default=6.0, help="Seconds between views (minimum 3)")
+    p_arko_fetch.add_argument("--click-gate", action="store_true",
+                              help="Click a 'click to continue' gate under a live page gate allowance; pass it only "
+                                   "after recording the user's yes in this conversation")
     p_arko_col = arko_sub.add_parser("collect", help="Copy <prefix>-vue-N.jpg downloads into a scan folder as vue-N.jpg")
     p_arko_col.add_argument("downloads_json", help="Browser download list as JSON ([{fileName, path}, ...] or {downloads: [...]}); - for stdin")
     p_arko_col.add_argument("dest")
@@ -2841,7 +2844,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(js)
                 elif args.arko_cmd == "fetch":
                     code, output = arko.fetch_views(root, args.viewer_url, arko.parse_view_ranges(args.views), args.dest,
-                                                    args.ticket, delay=args.delay)
+                                                    args.ticket, delay=args.delay, click_gate=args.click_gate)
                     error = output.pop("error", None)
                     if output:
                         print(json.dumps(output))

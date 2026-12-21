@@ -31,7 +31,7 @@ A **workspace browser** is a real browser the owner runs on the workspace machin
 - The engine never starts, installs, configures or disguises the browser. It doesn't change fingerprints, simulate a person's input, or patch anything. The owner starts the browser. The README shows a generic way to run one on a headless server: Xvfb, a window manager, Chrome with its own profile, and x11vnc on localhost reached through `ssh -L`.
 - The `cdp` backend refuses an endpoint that isn't loopback (`127.0.0.1`, `::1`, `localhost`). That port gives full control of the browser.
 - The `cdp` backend needs Playwright. `engine browser setup` installs it into its own virtualenv (`~/.local/share/genealogy-engine/browser`, or `$GENEALOGY_BROWSER_HOME`), as `engine page setup` does for Camoufox. The engine runs a small runner there and talks to it with one JSON line per message, as the page reader does. The `ardia` backend needs nothing extra.
-- `engine browser status` prints the backend, whether it is reachable, its user agent, and the number of open tabs. It never prints tab URLs or titles.
+- `engine browser status` prints the backend, whether it is reachable, the user agent (cdp) or the CLI version (ardia, whose script context has no browser user agent without opening a tab), and the number of open tabs. It never prints tab URLs or titles.
 - The agent sees and can act on every tab in that browser. The README and skill say to give it a profile used only for archive work, with no personal logins.
 
 Both backends implement one small interface (`engine/adapters/common/workspace_browser.py`):
@@ -43,12 +43,12 @@ Both backends implement one small interface (`engine/adapters/common/workspace_b
 
 ## 2. `fr arko fetch`
 
-`fr arko fetch <viewer_url> --views 97-116 --dest <scan folder> --ticket <ticket> [--delay 6]` replaces `fr arko js` + `collect` on the workspace-browser route. It:
+`fr arko fetch <viewer_url> --views 97-116 --dest <scan folder> --ticket <ticket> [--delay 6] [--click-gate]` replaces `fr arko js` + `collect` on the workspace-browser route. It:
 
 1. refuses without the workspace browser (exit 2, with the next step: "the owner turns on workspace-browser, or the user downloads by hand");
 2. checks the brake and the ticket, as `fr arko js` does;
 3. opens the viewer URL in a new tab. On a block page it runs `fr arko stop` and exits 3. On a gate it runs the `page gate` check:
-   - with a live allowance, it clicks once. If the gate is still there, it exits 4 ("ask the user"), and a block page after the click exits 3 with a stop;
+   - it clicks only with `--click-gate` (passed only in the conversation where the agent recorded the user's yes), a live allowance, the Arkothèque "click to continue" text (never a CAPTCHA or sign-in), and the tab still on the portal's origin; then once. If the gate is still there, it exits 4 ("ask the user"), and a block page after the click exits 3 with a stop;
    - without one, it exits 4 and prints what the agent should ask the user (the PR #199 dialog);
 4. reads the info JSON in the tab and fetches each view's full image, at least `--delay` seconds apart (default 6, minimum 3), taking a brake turn for each. It writes `dest/vue-N.jpg` only when the body is a JPEG, and treats a 403 or 654-byte answer, or "Attack detected" / "request has been blocked", as a block (stop, exit 3);
 5. prints `{"copied": [...], "missing": [...]}` and releases the ticket with the views it fetched, then closes its tab.

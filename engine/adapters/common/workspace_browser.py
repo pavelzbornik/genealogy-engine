@@ -42,6 +42,11 @@ RUN_TIMEOUT = 180   # one browser call: an open with a slow portal, or one full-
 
 CHALLENGE = page_reader_runner.CHALLENGE
 BLOCKED = re.compile(r"attack detected|request has been blocked", re.I)
+# The one interstitial an allowance may click: the Arkothèque-style "move the mouse ... or click to continue" gate.
+CLICK_GATE = re.compile(r"anti-scraping protection.{0,200}?(click|press a key|move the mouse).{0,120}?continue", re.I | re.S)
+# Never clicked, whatever the allowance says.
+HUMAN_CHECK = re.compile(r"captcha|turnstile|verify you are human|verifying you are human|i.m not a robot|sign in|log in|"
+                         r"se connecter|connexion", re.I)
 
 NOT_ENABLED = ('the workspace browser is not enabled in this workspace. The workspace owner turns it on by adding '
                '"workspace-browser" to "optional_tools" in project.json and naming a backend in "workspace_browser"')
@@ -79,18 +84,43 @@ def settings(root: str) -> Tuple[Optional[Dict[str, str]], str]:
     endpoint = cfg.get("endpoint")
     if not isinstance(endpoint, str) or not endpoint:
         return None, f'the cdp backend needs an endpoint; {SHAPE}'
+    canonical = canonical_endpoint(endpoint)
+    if canonical is None:
+        return None, (f'the cdp endpoint must be http://<loopback>:<port> on 127.0.0.1, ::1 or localhost, with no user, '
+                      f'path or query, not {endpoint!r}: that port gives full control of the browser')
+    return {"backend": "cdp", "endpoint": canonical}, ""
+
+
+def canonical_endpoint(endpoint: str) -> Optional[str]:
+    """http://127.0.0.1:<port> or http://[::1]:<port> rebuilt from a validated loopback endpoint, else None. The
+    rebuilt string, not the owner's, goes to Playwright, so no parser difference can point it elsewhere."""
+    if any(c in endpoint for c in "\\@") or any(ord(c) < 33 or ord(c) == 127 for c in endpoint):
+        return None
     parts = urlsplit(endpoint)
-    if parts.scheme not in ("http", "ws") or (parts.hostname or "") not in LOOPBACK:
-        return None, (f'the cdp endpoint must be a loopback address (127.0.0.1, ::1 or localhost), not {endpoint}: '
-                      'that port gives full control of the browser')
-    return {"backend": "cdp", "endpoint": endpoint}, ""
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    if (parts.scheme != "http" or parts.username or parts.password or parts.query or parts.fragment
+            or parts.path not in ("", "/") or not port or (parts.hostname or "") not in LOOPBACK):
+        return None
+    host = "[::1]" if parts.hostname == "::1" else "127.0.0.1"
+    return f"http://{host}:{port}"
+
+
+def is_loopback_ws(url: str) -> bool:
+    """A DevTools websocket URL on a loopback host (checked before the runner connects to it)."""
+    parts = urlsplit(url or "")
+    return parts.scheme == "ws" and (parts.hostname or "") in LOOPBACK and not parts.username and "@" not in parts.netloc
 
 
 def classify(title: str, text: str) -> Dict[str, bool]:
     """Does the page show a bot-check interstitial (gate) or a block page?"""
     sample = f"{title or ''}\n{(text or '')[:3000]}"
     blocked = bool(BLOCKED.search(sample))
-    return {"gate": bool(CHALLENGE.search(sample)) and not blocked, "blocked": blocked}
+    gate = bool(CHALLENGE.search(sample)) and not blocked
+    clickable = gate and bool(CLICK_GATE.search(sample)) and not HUMAN_CHECK.search(sample)
+    return {"gate": gate, "blocked": blocked, "clickable": clickable}
 
 
 def _page(raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -110,7 +140,8 @@ def _body(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 # Run inside the tab: fetch a same-origin path with the tab's cookies, return the body as base64.
 FETCH_JS = """async (path) => {
-  const r = await fetch(path, {credentials: 'same-origin'});
+  if (new URL(path, location.href).origin !== location.origin) return {error: 'not same-origin'};
+  const r = await fetch(path, {credentials: 'same-origin', mode: 'same-origin', redirect: 'error'});
   const b = new Uint8Array(await r.arrayBuffer()); let s = '';
   for (let k = 0; k < b.length; k += 0x8000) s += String.fromCharCode.apply(null, b.subarray(k, k + 0x8000));
   return {status: r.status, type: r.headers.get('content-type') || '', size: b.length, b64: btoa(s)};
@@ -159,7 +190,7 @@ class ArdiaBackend:
             "await sleep(4000);\n"
             f"return Object.assign({{ tab: p.targetId }}, await p.evaluate({STATE_JS}));\n"))
 
-    def click_gate(self, tab: str) -> Dict[str, Any]:
+    def click_gate(self, tab: str, origin: str) -> Dict[str, Any]:
         # Ardia sends mouse input only to a shown tab; the id is the target id open() returned, checked before argv.
         if not TAB_ID.match(str(tab)):
             raise BrowserError("unexpected tab id from Ardia")
@@ -170,6 +201,7 @@ class ArdiaBackend:
             raise BrowserError(f"ardia could not show the tab ({type(exc).__name__})") from exc
         return _page(self._script(
             f"const p = await getTabByTargetId({json.dumps(tab)});\n"
+            f"if (new URL(p.url()).origin !== {json.dumps(origin)}) return {{ error: 'the tab left the portal' }};\n"
             f"try {{ await p.getByRole('button', {{ name: {GATE_BUTTON} }}).first().click({{ timeout: 10000 }}); }} catch (e) {{}}\n"
             "await sleep(8000);\n"
             f"return Object.assign({{ tab: p.targetId }}, await p.evaluate({STATE_JS}));\n"))
@@ -184,6 +216,9 @@ class ArdiaBackend:
             self._script(f"await closeTab(await getTabByTargetId({json.dumps(tab)}));\nreturn {{}};\n")
         except BrowserError:
             pass
+
+    def shutdown(self) -> None:
+        """Nothing to stop: every call is its own `ardia browse script` run."""
 
 
 # --- CDP (any Chromium with a debug port), through Playwright in its own virtualenv -----------------------------------
@@ -217,6 +252,7 @@ class CdpBackend:
             raise BrowserError(f"the browser runner did not start ({type(exc).__name__})") from exc
         self._send({"endpoint": self.endpoint})
         if not self._read().get("ready"):
+            self.shutdown()
             raise BrowserError(f"could not attach to the browser at {self.endpoint}; is it running with "
                                "--remote-debugging-port?")
 
@@ -255,8 +291,8 @@ class CdpBackend:
     def open(self, url: str) -> Dict[str, Any]:
         return _page(self._call("open", url=url))
 
-    def click_gate(self, tab: str) -> Dict[str, Any]:
-        return _page(self._call("click_gate", tab=tab))
+    def click_gate(self, tab: str, origin: str) -> Dict[str, Any]:
+        return _page(self._call("click_gate", tab=tab, origin=origin))
 
     def fetch(self, tab: str, path: str) -> Dict[str, Any]:
         return _body(self._call("fetch", tab=tab, path=path))
@@ -281,6 +317,10 @@ class CdpBackend:
                 self.proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                try:
+                    self.proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
         self.proc = None
 
 
@@ -316,7 +356,12 @@ def status(root: str, urlopen: Optional[Callable[..., Any]] = None) -> Tuple[int
     out: Dict[str, Any] = {"backend": cfg["backend"]}
     if cfg["backend"] == "cdp":
         import urllib.request
-        opener = urlopen or urllib.request.urlopen
+
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args, **kwargs):
+                return None   # the endpoint is loopback; never follow it anywhere else
+
+        opener = urlopen or urllib.request.build_opener(_NoRedirect).open
         base = cfg["endpoint"].replace("ws://", "http://").rstrip("/")
         try:
             with opener(base + "/json/version", timeout=5) as r:
@@ -331,7 +376,8 @@ def status(root: str, urlopen: Optional[Callable[..., Any]] = None) -> Tuple[int
     backend = ArdiaBackend()
     try:
         tabs = backend._script("return { tabs: (await listTabs()).filter(t => t.type === 'page').length };\n")
-    except BrowserError as exc:
+        version = subprocess.run([backend.binary, "--version"], capture_output=True, text=True, timeout=30)
+    except (BrowserError, OSError, subprocess.SubprocessError) as exc:
         return 1, dict(out, reachable=False), str(exc)
-    out.update(reachable=True, tabs=(tabs or {}).get("tabs"))
+    out.update(reachable=True, tabs=(tabs or {}).get("tabs"), cli_version=(version.stdout or "").strip()[:60])
     return 0, out, ""

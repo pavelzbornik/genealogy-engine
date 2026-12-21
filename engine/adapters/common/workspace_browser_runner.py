@@ -13,7 +13,8 @@ import sys
 
 STATE_JS = "() => ({title: document.title, url: location.href, text: document.body ? document.body.innerText.slice(0, 3000) : ''})"
 FETCH_JS = """async (path) => {
-  const r = await fetch(path, {credentials: 'same-origin'});
+  if (new URL(path, location.href).origin !== location.origin) return {error: 'not same-origin'};
+  const r = await fetch(path, {credentials: 'same-origin', mode: 'same-origin', redirect: 'error'});
   const b = new Uint8Array(await r.arrayBuffer()); let s = '';
   for (let k = 0; k < b.length; k += 0x8000) s += String.fromCharCode.apply(null, b.subarray(k, k + 0x8000));
   return {status: r.status, type: r.headers.get('content-type') || '', size: b.length, b64: btoa(s)};
@@ -36,7 +37,21 @@ def main():
         return
     with sync_playwright() as p:
         try:
-            browser = p.chromium.connect_over_cdp(cfg["endpoint"], timeout=30000)
+            # Discover the websocket ourselves and check it is loopback before connecting (no redirects followed).
+            import urllib.request
+            from urllib.parse import urlsplit
+
+            class NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, *args, **kwargs):
+                    return None
+
+            with urllib.request.build_opener(NoRedirect).open(cfg["endpoint"] + "/json/version", timeout=10) as r:
+                ws = json.loads(r.read().decode("utf-8")).get("webSocketDebuggerUrl", "")
+            parts = urlsplit(ws)
+            if parts.scheme != "ws" or parts.hostname not in ("127.0.0.1", "::1", "localhost") or "@" in parts.netloc:
+                _say({"ready": False, "error": "the browser offered a non-loopback websocket"})
+                return
+            browser = p.chromium.connect_over_cdp(ws, timeout=30000)
             context = browser.contexts[0] if browser.contexts else browser.new_context()
         except Exception as exc:   # noqa: BLE001 - reported to the engine, which owns the message
             _say({"ready": False, "error": f"{type(exc).__name__}"})
@@ -67,6 +82,9 @@ def main():
                     result = state(tab_id)
                 elif op == "click_gate":
                     page = tabs[req["tab"]]
+                    if page.evaluate("location.origin") != req.get("origin"):
+                        _say({"id": rid, "result": {"error": "the tab left the portal"}})
+                        continue
                     try:
                         page.get_by_role("button", name=re.compile(r"^\s*(continue|continuer)\s*$", re.I)).first.click(timeout=10000)
                     except Exception:   # noqa: BLE001 - no button: the engine sees the gate still up

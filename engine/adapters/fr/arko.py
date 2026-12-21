@@ -218,11 +218,13 @@ def _is_block(res: Dict[str, Any]) -> bool:
 
 
 def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[str, Path], ticket: str, *,
-                delay: float = 6.0, backend: Any = None, sleep: Any = time.sleep) -> "tuple[int, Dict[str, Any]]":
+                delay: float = 6.0, click_gate: bool = False, backend: Any = None,
+                sleep: Any = time.sleep) -> "tuple[int, Dict[str, Any]]":
     """`fr arko fetch`: download full-size views through the workspace browser, under a granted ticket.
 
-    Opens the viewer in a new tab of the owner's browser, handles a "click to continue" gate only under a live
-    `page gate` allowance (one click), reads the image list and fetches each view inside the tab, at least `delay`
+    Opens the viewer in a new tab of the owner's browser. It clicks a "click to continue" gate only when the caller
+    passes `click_gate` (the agent recorded the user's yes in this conversation) and a live `page gate` allowance
+    covers the portal, and only that kind of gate (never a CAPTCHA or sign-in), once, on the portal's own origin. It reads the image list and fetches each view inside the tab, at least `delay`
     seconds apart with a brake turn each, and writes `dest/vue-N.jpg` for JPEG bodies only. A block page or image
     refusal records a stop. Returns (exit code, output): 0 all copied, 1 some missing, 2 refused (settings, ticket,
     batch size), 3 stopped or blocked, 4 the gate needs the user.
@@ -240,8 +242,9 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
     parsed = parse_arko_viewer_url(viewer_url)
     host = urlsplit(str(parsed["origin"])).hostname or ""
     src = sources.source_for(host)
-    if src is None or src.browser is None:
-        return 2, {"error": f"{host} is not a registered Arkothèque portal in sources.py"}
+    if src is None or src.browser is None or sources.brake_key(src) != "arkotheque" or src.browser.kind != "download":
+        return 2, {"error": f"{host} is not a registered Arkothèque download portal in sources.py"}
+    origin = f"https://{host}"
     if brake.stopped_until(host):
         return 3, {"error": f"{src.name} is stopped in brake; don't open it"}
     try:
@@ -251,7 +254,19 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
     except brake.Stopped:
         return 3, {"error": f"{src.name} is stopped in brake"}
 
+    released = [False]   # the ticket is released exactly once, on every path (see `finally`)
+
+    def release(used: int) -> None:
+        if released[0]:
+            return
+        released[0] = True
+        try:
+            access.done(grant.ticket, used=used, clamp=True)
+        except (access.TicketError, ValueError):
+            pass
+
     def blocked(reason: str):
+        released[0] = True   # access.block releases it and records the stop
         try:
             access.block(grant.ticket, reason)
         except (SystemExit, brake.Stopped, ValueError):
@@ -259,11 +274,23 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
         return 3, {"error": f"{src.name}: {reason}. Recorded a brake stop: don't retry by any route, tell the user"}
 
     def needs_user(message: str):
-        try:
-            access.done(grant.ticket, used=0)
-        except (access.TicketError, ValueError):
-            pass
+        release(0)
         return 4, {"error": message}
+
+    def same_origin_path(ref: str) -> Optional[str]:
+        """The path of a same-origin reference from the page (relative or absolute), else None."""
+        parts = urlsplit(ref)
+        if parts.scheme or parts.netloc:
+            if parts.scheme != "https" or parts.netloc.lower() != host:
+                return None
+        path = parts.path or "/"
+        if not path.startswith("/") or path.startswith("//"):
+            return None
+        return path + (f"?{parts.query}" if parts.query else "")
+
+    def on_portal(page: Dict[str, Any]) -> bool:
+        current = urlsplit(str(page.get("url") or ""))
+        return current.scheme == "https" and (current.hostname or "") == host
 
     copied: List[int] = []
     missing: List[int] = []
@@ -274,35 +301,46 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
         tab = page.get("tab")
         if page["blocked"]:
             return blocked("block page when opening the viewer")
+        if not on_portal(page):
+            return needs_user(f"the viewer left {host} (now {urlsplit(str(page.get('url') or '')).hostname}); nothing "
+                              "was clicked or fetched: tell the user")
         if page["gate"]:
+            if not page.get("clickable"):
+                return needs_user("the portal shows a check that isn't its 'click to continue' gate (a CAPTCHA, a "
+                                  "sign-in or something else): never clicked; ask the user")
             code, message, _ = page_reader.gate(root, viewer_url)
             if code == 3:
                 return 3, {"error": message}
-            if code != 0:
-                return needs_user(f"the portal shows its 'click to continue' gate. {message}")
-            page = backend.click_gate(tab)
+            if code != 0 or not click_gate:
+                hint = message if code != 0 else ("an allowance exists, but the click needs --click-gate, which you "
+                                                  "pass only after recording the user's yes in this conversation")
+                return needs_user(f"the portal shows its 'click to continue' gate. {hint}")
+            page = backend.click_gate(tab, origin)
             if page["blocked"]:
                 return blocked("block page after clicking the gate")
             if page["gate"]:
                 return needs_user("the gate is still up after one click: don't click again; ask the user to click it "
                                   "in the workspace browser")
+            if not on_portal(page):
+                return needs_user(f"after the click the tab left {host}; nothing fetched: tell the user")
         info = backend.fetch(tab, str(parsed["infos_path"]))
         if _is_block(info):
             return blocked(f"image list refused (HTTP {info['status']})")
         try:
             media = json.loads(info["body"].decode("utf-8"))["medias"][0]["sources"]
         except (ValueError, KeyError, IndexError, TypeError):
-            return 1, {"error": "the viewer's image list was not readable", "copied": [], "missing": views}
+            return 1, {"error": "the viewer's image list was not readable", "copied": [], "missing": list(views)}
         gap = max(float(delay), MIN_DELAY_SEC)
         for n, view in enumerate(views):
             if n:
                 sleep(gap)
             entry = media[view - 1] if 0 < view <= len(media) else None
-            if not entry or not entry.get("src"):
-                missing.append(view)
+            path = same_origin_path(str(entry.get("src") or "")) if isinstance(entry, dict) else None
+            if not path:
+                missing.append(view)   # no source, or one outside the portal's origin: never fetched
                 continue
             brake.wait_turn(host, image=True)
-            res = backend.fetch(tab, str(entry["src"]).rstrip("/") + "/full/full/0/default.jpg")
+            res = backend.fetch(tab, path.rstrip("/") + "/full/full/0/default.jpg")
             if _is_block(res):
                 return blocked(f"view {view} refused (HTTP {res['status']})")
             body = res["body"]
@@ -315,13 +353,15 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
     except brake.Stopped:
         return 3, {"error": f"{src.name} is stopped in brake", "copied": copied}
     except wb.BrowserError as exc:
-        try:
-            access.done(grant.ticket, used=len(copied), clamp=True)
-        except (access.TicketError, ValueError):
-            pass
         return 1, {"error": f"workspace browser: {exc}", "copied": copied, "missing": [v for v in views if v not in copied]}
+    except OSError as exc:
+        return 1, {"error": f"could not write into {out_dir} ({type(exc).__name__})", "copied": copied,
+                   "missing": [v for v in views if v not in copied]}
     finally:
         if tab is not None:
             backend.close(tab)
-    access.done(grant.ticket, used=len(copied), clamp=True)
+        shutdown = getattr(backend, "shutdown", None)
+        if callable(shutdown):
+            shutdown()
+        release(len(copied))
     return (1 if missing else 0), {"copied": copied, "missing": missing}
