@@ -1379,7 +1379,9 @@ def test_print_tree_register_preserves_scope_and_links(tmp_path, monkeypatch, sc
         if scope in ("family", "lineage"):
             assert f'<span class="ft-gen">G{e.gen}</span>' in cell
         else:
-            assert f'Génération {e.gen}' in html
+            sheet = next(s for s in html.split('class="tree-sheet"')[1:]
+                         if f'id="{e.anchor_id}"' in s.split('</section>')[0])
+            assert f'Génération {e.gen}' in sheet.split('</section>')[0]
     assert "G1" in html.split('class="ft-guide">')[1].split("</div>")[0]
     assert set(re.findall(r'href="#([^"]+)"', html)) <= set(re.findall(r' id="([^"]+)"', html))
     assert 'id="p-I102"' not in html and "Lukáš Kovář" not in html
@@ -1536,7 +1538,7 @@ def test_descendant_print_joins_a_parents_sibling_on_the_same_fork(tmp_path, mon
     assert register.count('class="family-fork"') == 2
     assert "Grandchildren" in register and "Grandparents" not in register
     assert "left to right" in register and "lines to the parents" not in register
-    assert "founder in G1" in register
+    assert "founder in generation 1" in register and "G2" not in register
 
 
 def test_print_descendants_continue_at_grandchildren_and_keep_other_parent(tmp_path, monkeypatch):
@@ -1576,6 +1578,8 @@ def test_sibling_continuations_share_visible_parents_and_hide_estimate_floor(tmp
             assert "Matěj Kovář" in head and 'href="#p-I16"' in head
             assert ("Marie Dvořáková" in head) == (privacy == "public")
             assert "3. generace" in register and "Sourozenci" in register
+            assert "5. generace" not in register
+            assert 'class="ft-next" href="#tree-p-I' in register
             assert "~1801" not in register
             assert 'id="p-I5"' not in register
             for entry in model.register_groups[0].entries:
@@ -1608,6 +1612,9 @@ def test_vertical_descendants_split_children_by_recorded_parent(tmp_path, monkey
     tree = html.split('id="reg-descendants"')[1].split('id="reg-unlinked"')[0]
     assert 'class="vertical-fork"' in tree
     assert "Marie Dvořáková" in tree.split('id="p-I16"')[0]
+    if not continuation:
+        assert "Other parent · Marie Dvořáková" in tree
+        assert "Parents · Josef Kovář" not in tree
     assert "Generation 4" in tree
     assert "Anna Svobodová" in tree and "Božena Horáková" in tree
     assert tree.index("Anna Svobodová") < tree.index('id="p-I200"')

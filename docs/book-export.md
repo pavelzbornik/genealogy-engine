@@ -97,7 +97,7 @@ Follow the line in the right margin from a grandparent or grandchild to the same
 
 General and personal print PDFs use the same layout for family, lineage, surname and branch books. The latter two keep their descendant numbers and separate registers. Standalone HTML keeps the two-column family register and the generation bands in lineage registers. Mobile books use a single column.
 
-The same ancestor numbers appear in the fan, pedigree charts, story diagrams and cross-references. Czech uses K, French uses Sosa and English uses Ahnentafel. The first column gives the prefix and number. Parents and grandparents show just the number. Descendant numbering is unchanged.
+The same ancestor numbers appear in the fan, pedigree charts, story diagrams and cross-references. Czech uses K, French uses Sosa and English uses Ahnentafel. The first column gives the prefix and number. Parents and grandparents show just the number. Descendant numbering is unchanged. Life dates next to a name anywhere in the book use recorded years. The exporter still uses calculated ranges for sorting and broad time periods.
 
 For accurate page breaks, export directly to PDF. The exporter measures rows with WeasyPrint through its Python package or uvx. Standalone HTML and installations with only the WeasyPrint executable use estimated heights. If an individual family diagram cannot fit a page, the book uses the flowing text register so that long biographies can continue on the next page.
 

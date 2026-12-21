@@ -47,7 +47,7 @@ _COPY = {
            "Follow the lines to the parents. An arrow connects two appearances of the same person. "
            "A page number points to a different page.", "Sources by person", "p.",
            "G1 marks the starting person, G2 their parents and G3 their grandparents.",
-           "Each tree starts with a founder in G1. The founder’s children are in G2.",
+           "Each tree starts with a founder in generation 1 (G1).",
            "G0 marks the starting person’s children.", "Grandchildren",
            "Read from left to right or down the page, following the lines from parents to children. A page number marks a continuation."),
 }
@@ -185,6 +185,8 @@ class Cell:
         link = ""
         if self.target and self.target not in page:
             link = f'<a class="ft-page" href="#{escape(self.target)}">{label} </a>'
+        elif self.target.startswith("tree-"):
+            link = f'<a class="ft-next" href="#{escape(self.target)}"> ↓</a>'
         return (f'<div class="ft-cell ft-{self.role}"{anchor} style="{style}">'
                 + self.content.replace("<!--page-->", link) + self.parent_note + '</div>')
 

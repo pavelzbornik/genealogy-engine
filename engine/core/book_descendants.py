@@ -35,19 +35,25 @@ def _horizontal(card, entries, lang, copy, first):
         yield block
 
 
-def _other_parents(parent, children):
+def _other_parents(parent, children, entries):
     """Only add a second parent if every displayed child shares that parent."""
     common = set.intersection(*(set(child.tree_parents) for child in children))
-    return [escape(children[0].tree_parents[p]) for p in sorted(common - {parent.anchor_id})]
+    names = []
+    for key in sorted(common - {parent.anchor_id}):
+        name = escape(children[0].tree_parents[key])
+        if key in entries:
+            name = f'<a href="#{escape(key)}">{name} ({escape(entries[key].number)})</a>'
+        names.append(name)
+    return names
 
 
-def _heading(parent, children, lang, *, link=True):
+def _heading(parent, children, lang, entries, *, link=True):
     names = [escape(parent.name)]
     if parent.tree_years:
         names[0] += " " + escape(parent.tree_years)
     if link:
         names[0] = f'<a href="#{escape(parent.anchor_id)}">{names[0]}</a>'
-    names.extend(_other_parents(parent, children))
+    names.extend(_other_parents(parent, children, entries))
     label = _generation(parent.gen, lang)
     if len(names) > 1:
         label += " · " + strings_for(lang)["parents"]
@@ -72,7 +78,7 @@ def _path_to(entry, numbers):
 
 def _siblings(cards, parent, entries, lang, copy, children, numbers):
     members = [entries[card[1]] for card in cards]
-    head = Cell("household", _heading(parent, members, lang), target=parent.anchor_id, box=(0, 174))
+    head = Cell("household", _heading(parent, members, lang, entries), target=parent.anchor_id, box=(0, 174))
     head.content = _path_to(parent, numbers) + head.content
     colors = ("#365862", "#983918", "#754b28", "#174a43")
     labels = [replace(focus, role="sibling", box=(8, 40), tone=colors[i % len(colors)], target="")
@@ -105,7 +111,10 @@ def _siblings(cards, parent, entries, lang, copy, children, numbers):
         note = Cell("notice", message + " · " + refs, box=(0, 174))
 
     def draw():
-        legend = _columns(members[0].gen, lang, (copy.siblings, copy.children, copy.grandchildren))
+        titles = [copy.siblings, copy.children]
+        if right:
+            titles.append(copy.grandchildren)
+        legend = _columns(members[0].gen, lang, titles)
         legend.y = head.height
         cells = [head, legend]
         y = head.height + 7
@@ -184,11 +193,11 @@ def _vertical(card, next_card, entries, lang, numbers):
     if focus.anchor:
         top = replace(focus, role="origin", box=(0, 174),
                       content=f'<small>{_generation(gen, lang)}</small>' + focus.content)
-        others = _other_parents(entries[key], people)
+        others = _other_parents(entries[key], people, entries)
         if others:
-            top.content += f'<span class="ft-info">{strings_for(lang)["parents"]} · {escape(entries[key].name)} &amp; {" &amp; ".join(others)}</span>'
+            top.content += f'<span class="ft-info">{_other_label(lang)} · {" &amp; ".join(others)}</span>'
     else:
-        top = Cell("household", _heading(entries[key], people, lang), target=key, box=(0, 174))
+        top = Cell("household", _heading(entries[key], people, lang, entries), target=key, box=(0, 174))
         top.content = _path_to(entries[key], numbers) + top.content
     rows = [[top]]
 
@@ -199,7 +208,7 @@ def _vertical(card, next_card, entries, lang, numbers):
                         box=(x + i*step, step - 3)) for i, p in enumerate(people)]
 
     rows.append(row([p for p, _ in sides], path.anchor))
-    others = _other_parents(entries[path.anchor], [entries[g.anchor] for g in grandchildren])
+    others = _other_parents(entries[path.anchor], [entries[g.anchor] for g in grandchildren], entries)
     if others:
         child = next(c for c in rows[1] if c.anchor == path.anchor)
         child.content += f'<span class="ft-info">{_other_label(lang)} · {" &amp; ".join(others)}</span>'
@@ -214,7 +223,7 @@ def _vertical(card, next_card, entries, lang, numbers):
     tail = []
     if tails:
         p, gps = tails[0]
-        heading = _heading(entries[p.anchor], [entries[g.anchor] for g in gps], lang, link=False)
+        heading = _heading(entries[p.anchor], [entries[g.anchor] for g in gps], lang, entries, link=False)
         tail.append(Cell("household", heading, box=(0, 174)))
         tail.extend(replace(g, role="list", box=(8, 166)) for g in gps)
 
@@ -291,13 +300,22 @@ def descendant_layout(cards, entries, css, lang, copy):
             cells, draw = _siblings(siblings, numbers[stem], entries, lang, copy, children[stem], numbers)
             extra.extend(cells)
             candidates[siblings[0][1]] = len(siblings), draw
-    for card, following in zip(cards, cards[1:]):
+    for i, (card, following) in enumerate(zip(cards, cards[1:])):
         if card[1] not in candidates:
             layout = _vertical(card, following, entries, lang, numbers)
             if layout:
                 cells, draw = layout
                 extra.extend(cells)
                 candidates[card[1]] = 2, draw
+                # If the vertical diagram consumes the first sibling, still
+                # group the remaining siblings. Keep the full set as fallback.
+                count, _ = candidates.get(following[1], (0, None))
+                if count > 2:
+                    stem = parent(following)
+                    rest = cards[i+2:i+1+count]
+                    cells, draw = _siblings(rest, numbers[stem], entries, lang, copy, children[stem], numbers)
+                    extra.extend(cells)
+                    candidates[rest[0][1]] = len(rest), draw
     if extra:
         _measure(extra, css, lang, copy.page)
 
