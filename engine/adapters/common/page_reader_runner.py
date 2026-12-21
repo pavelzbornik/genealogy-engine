@@ -15,8 +15,11 @@ import sys
 import time
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+# Bot checks: Cloudflare and Turnstile, and the interactive gate of the firewall in front of the Arkotheque portals
+# ("Anti-scraping protection. Move the mouse ... to continue", titled "Checking your browser"). page_reader uses it too.
 CHALLENGE = re.compile(r"just a moment|un instant|verifying you are human|verify you are human|making sure you.re not a bot|"
-                       r"cf-turnstile|challenges\.cloudflare\.com", re.I)
+                       r"cf-turnstile|cf-browser-verification|challenges\.cloudflare\.com|anti-scraping protection|"
+                       r"checking your browser", re.I)
 
 
 # --- robots.txt (RFC 9309): groups by product token, longest match wins, Allow wins a tie, * and $ patterns ----------

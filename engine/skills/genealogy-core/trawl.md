@@ -9,6 +9,7 @@ When the session has the `trawl` MCP server, its `read` and `extract` tools rend
 ## Camoufox page reader (`engine page read`, optional)
 Some workspaces turn on a second reader: `"optional_tools": ["camoufox"]` in `project.json`, installed once with `engine page setup`. Without it, `engine page read` exits 2 with "not enabled"; use `trawl` or ask the user.
 - `engine page read <url> [--route direct|vpn] [--no-solver] [--wait S] [--screenshot PATH] [--html]` loads one public page in Camoufox on this machine and prints JSON (`final_url`, `status`, `title`, `challenge`, `text`, `route`, `via_proxy`, `brake_route`, and `solver` when the solver ran). Use it where `trawl` returns only part of a page, such as Geneanet GeneWeb person pages.
+- A "click to continue" gate ("Anti-scraping protection. Move the mouse … or click to continue", titled "Checking your browser") is a bot check for the page reader (exit 1), and the solver doesn't clear it. On the Arkothèque portals the gate belongs to the browser tab: follow the gate steps in the Arkothèque section of `archives-fr`.
 - It checks the brake and the site's `robots.txt` before it loads the page. Exit 2 means the address is off limits: robots.txt, a redirect to another host (read that address directly instead), or a source with access tickets, sign-in or a ban on automated browsers (FamilySearch, Find a Grave). Exit 3 means the site is stopped, or refused this page and is now stopped. Exit 1 means a bot check stayed up, or the reader failed. Don't retry a 1 or a 3 through `trawl` or another tool; tell the user.
 - The limits above apply to it as to `trawl`: one page at a time, no scans, no searches in bulk, and the same per-site view budget (Geneanet: about 12 views per session, counting both readers).
 - Routes: `direct`, or `vpn` when the owner set `GENEALOGY_PAGE_PROXY` in `.env`. Without `--route`, the owner's defaults in `project.json` `page_routes` apply (`{"default": ..., "sites": {"<host>": ...}}`). You may pick the route per read:
@@ -17,7 +18,7 @@ Some workspaces turn on a second reader: `"optional_tools": ["camoufox"]` in `pr
   - use `vpn` where the owner set it, or for a site that limits views per IP when the owner gave the VPN route its own brake records (`"page_proxy_brake": "separate"`);
   - never switch routes to get past a stop. Exit 3 ends the work on that site; tell the user.
 - When the owner set a challenge solver (`GENEALOGY_PAGE_SOLVER`), a bot check that Camoufox could not clear goes to the solver once, on the same route, under its own brake turn, and the output says `"solver": true`. It counts as a page view.
-- `.env`, `project.json` (`optional_tools`, `page_routes`, `page_proxy_brake`, `vpn_override`) and brake stops belong to the owner. Never edit them, and never run `engine brake unblock` yourself.
+- `.env`, `project.json` (`optional_tools`, `page_routes`, `page_proxy_brake`, `vpn_override`, `gate_click`) and brake stops belong to the owner. Never edit them, and never run `engine brake unblock` yourself.
 
 ### When a site blocked the machine's IP and the user wants to go on
 Only where `project.json` has `"vpn_override": "ask"`; otherwise report the stop and offer nothing. After `engine page read` exits 3:
