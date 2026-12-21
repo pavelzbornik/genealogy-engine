@@ -502,6 +502,11 @@ def test_stale_lists_open_items_with_newer_doc_events(workspace, same_second):
     ("Mariage et baptême à Pinsart", {"banns", "marriage", "birth", "baptism"}),
     ("Narození Anny", {"birth", "baptism"}),
     ("Ruoli matricolari di Valbosco", {"military"}),
+    ("Décès de Jean-Baptiste Moulin", {"death", "burial"}),
+    ("Morte di Giovanni Battista Verdi", {"death", "burial"}),
+    ("Baptisé à Valbois", {"birth", "baptism"}),
+    ("Résidence de Jean Moulin", {"census", "residence"}),
+    ("Property of Rose Moulin", {"property", "succession"}),
     ("Where did Rose Moulin live in 1850", set()),
     ("Marie Moulin, origines", set()),
 ])

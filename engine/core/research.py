@@ -501,10 +501,10 @@ _ASKS = (
     (("death", "burial"), r"deces|decede|deced|death|died|umrti|zemrel|decesso|mort[eaos]?\b|morto|"
                           r"inhum|sepult|burial|buried|pohreb|seppel"),
     (("banns", "marriage"), r"mariage|marriage|married|snatek|oddav|matrimon|nozze|sposal|bans\b|banns\b"),
-    (("birth", "baptism"), r"naissance|birth|born\b|bapt|narozen|krest|nascit|battes|nato\b|nata\b"),
-    (("census", "residence"), r"recensement|denombrement|census|scitani|censiment"),
+    (("birth", "baptism"), r"naissance|birth|born\b|bapt(?!ist)|narozen|krest|nascit|battes|nato\b|nata\b"),
+    (("census", "residence"), r"recensement|denombrement|census|scitani|censiment|residen|domicil|bydlist"),
     (("military",), r"militaire|military|matric[uo]l|leva\b|soldat|conscri|recrut|vojen"),
-    (("property", "succession"), r"succession|testament|inheritance|dedictv|pozustal|eredit|cadast|katastr"),
+    (("property", "succession"), r"succession|testament|inheritance|dedictv|pozustal|eredit|cadast|katastr|propert|propriet|majet"),
     (("legitimation",), r"legitim"),
 )
 # Roles in which a person is the subject of an event rather than a witness, officiant or relative named in it.
