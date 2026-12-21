@@ -1190,3 +1190,88 @@ def test_cli_page_robots_without_the_setting_exits_2(tmp_path):
                            "gw.geneanet.org", "--allow", "--reason", "user answered: yes"],
                           capture_output=True, text=True, cwd=ROOT)
     assert done.returncode == 2 and "robots_override" in done.stderr
+
+
+def _run_page_runner(monkeypatch, config):
+    """page_reader_runner.main() against a fake Camoufox; returns (result, navigations, turn requests)."""
+    import io
+    import types
+    from engine.adapters.common import page_reader_runner as runner
+
+    gotos = []
+
+    class _Resp:
+        status = 200
+
+        def text(self):
+            return "User-agent: *\nDisallow: /\n"
+
+    class _Page:
+        url = config["url"]
+        main_frame = object()
+
+        def goto(self, url, **kw):
+            gotos.append(url)
+            return _Resp()
+
+        def on(self, *a):
+            pass
+
+        def wait_for_timeout(self, ms):
+            pass
+
+        def title(self):
+            return "A page"
+
+        def inner_text(self, sel):
+            return "x" * 600
+
+        def content(self):
+            return "<html>" + "x" * 600 + "</html>"
+
+    class _Fox:
+        def __init__(self, **kw):
+            pass
+
+        def __enter__(self):
+            return types.SimpleNamespace(new_page=lambda: _Page())
+
+        def __exit__(self, *a):
+            return False
+
+    mod = types.ModuleType("camoufox.sync_api")
+    mod.Camoufox = _Fox
+    monkeypatch.setitem(sys.modules, "camoufox", types.ModuleType("camoufox"))
+    monkeypatch.setitem(sys.modules, "camoufox.sync_api", mod)
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(config) + "\n" + '{"go": true}\n' * 3))
+    monkeypatch.setattr(sys, "stdout", out)
+    result = runner.main()
+    turns = [json.loads(x)["turn"] for x in out.getvalue().splitlines() if x.startswith('{"turn"')]
+    return result, gotos, turns
+
+
+def test_the_real_runner_skips_robots_txt_only_under_an_override(monkeypatch):
+    url = "https://gallica.example/SRU?q=1"
+    result, gotos, turns = _run_page_runner(monkeypatch, {"url": url, "wait": 0, "ignore_robots": True})
+    assert result["robots"] == "allowed" and result["hops_robots_ok"] is True
+    assert gotos == [url] and turns == [url]                     # no robots.txt fetch, the page turn still asked
+    result, gotos, turns = _run_page_runner(monkeypatch, {"url": url, "wait": 0})
+    assert result == {"robots": "disallowed"} and gotos == ["https://gallica.example/robots.txt"]
+
+
+def test_an_override_that_ends_during_the_brake_wait_stops_the_read(ws, monkeypatch):
+    import os
+    from engine.adapters.common import brake
+
+    _robots_ws(ws)
+    _robots(ws, allow=True, hours=2, reason="user answered: yes")
+    real = brake.wait_turn
+
+    def wait_and_clear(key, image=None):
+        real(key, image)
+        brake.clear_robots_override("geneanet.org", os.path.realpath(ws))   # cleared while waiting for the slot
+
+    monkeypatch.setattr(brake, "wait_turn", wait_and_clear)
+    res = _read(ws, runner=RobotsAwareRunner())
+    assert res.code == 3
