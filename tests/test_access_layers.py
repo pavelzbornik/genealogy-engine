@@ -692,3 +692,12 @@ def test_without_layer_consent_next_skips_the_agent_browser_for_the_user(ws):
     _layers(ws, note="browser", result="worked", how="nav", why="search box")   # shared from another workspace
     nxt = _layers(ws)[2]["next"]
     assert nxt["layer"] == "user" and not nxt["ask"]
+
+
+def test_brake_status_shows_the_source_of_a_robots_override(state, tmp_path, capsys):
+    from engine.adapters.common import brake
+
+    ws = str(tmp_path / "ws")
+    brake.set_layer_allow(SITE, "robots", ws, brake.time.time() + 3600, "read it anyway", source="chat")
+    brake._status()
+    assert "from the chat" in capsys.readouterr().out

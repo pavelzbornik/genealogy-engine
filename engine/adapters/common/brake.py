@@ -1419,8 +1419,9 @@ def _status():
                   f"(set {ov.get('kdy', '?')}): {ov.get('reason', '')}")
         live_robots = {w: o for st in states for w, o in _live_robots_overrides(st, now)}
         for workspace, ov in sorted(live_robots.items()):
+            src = "from the chat" if ov.get("source") == "chat" else "in the question dialog"
             print(f"  {f[:-5]}: robots.txt override for the page reader, {workspace}, until {_fmt_time(ov['until'])} "
-                  f"(set {ov.get('kdy', '?')}): {ov.get('reason', '')}")
+                  f"(set {ov.get('kdy', '?')}, {src}): {ov.get('reason', '')}")
         for rung, e in sorted({r: e for st in states for r, e in _dict(_dict(st).get("layers")).items()
                                if _known_result_key(r) and _valid_result(e, now)}.items()):
             name = f"browser ({e.get('how') if e.get('how') in HOWS else 'url'})" if rung.startswith("browser") else rung
