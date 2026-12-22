@@ -20,10 +20,11 @@ themselves (`import brake`). Run your own scripts, curl and shell scripts throug
 
 Rules (per site, shared by all processes and projects on the machine, since they have one IP address):
   - requests (pages, searches, API) at most 1 per 2 s (ZA Opava and digi.nacr.cz 1 per 4 s, Porta fontium 1 per 10 s,
-    images included), images and tiles at most 10 per s;
+    images included, SOA Litoměřice 8 s between Zoomify scans), images and tiles at most 10 per s;
     the brake limits the rate, not concurrency (parallel tile download threads are fine),
   - after a 429/503 response (or a 403 on a request, not on an image), after a "blocked" page, or after 3 failed
-    connections in a row, the site is stopped for all processes and the tool exits at once (code 3). Nothing is retried, nothing is worked
+    connections in a row (counted across processes within 30 minutes; any response resets the count), the site is stopped for
+    all processes and the tool exits at once (code 3). Nothing is retried (brake.py curl turns --retry off), nothing is worked
     around. A stop lasts 30 minutes, 2 hours on the second refusal from a site within 24 h, 8 hours on the third and later.
   - curl, python and bash started from Python (subprocess) also go through the brake.
   - MZA Brno (mza.cz) does not allow scripts. A script may only search for books (.../actapublica/matrika/hledani...,
@@ -90,6 +91,7 @@ BROWSER_PER_HOUR, BROWSER_BATCH_PAUSE = 120, 0   # default: views per rolling ho
 BROWSER_LIMITS = _sources.brake_browser_limits()  # end of the host name, also in LIMITS: (views/hour, pause s)
 GROUPS = _sources.brake_groups()             # end of the host name: brake group shared by several sources
 BANNED = _sources.brake_banned()             # end of the host name: (paths allowed to scripts, message for the rest)
+SCAN_START = _sources.brake_scan_start()     # brake record: path that starts a new tiled scan (spaced as a request)
 UNBRAKED = ("localhost", "127.0.0.1", "::1", "0.0.0.0", "netlify.app", "netlify.com", "workers.dev", "cloudflare.com", "github.com",
          "githubusercontent.com", "npmjs.org", "pypi.org", "pythonhosted.org")
 # How brake.py curl and the tools identify themselves. It stays "rodokmen" on purpose: SOA Praha's robots.txt bans
@@ -97,6 +99,8 @@ UNBRAKED = ("localhost", "127.0.0.1", "::1", "0.0.0.0", "netlify.app", "netlify.
 UA = "Mozilla/5.0 (rodokmen)"
 STOP_DURATIONS = (30 * 60, 2 * 3600, 8 * 3600)   # stop after the 1st, 2nd and 3rd (and every later) refusal from a site within REFUSAL_WINDOW
 REFUSAL_WINDOW = 24 * 3600
+CONNECTION_FAILURES, CONNECTION_FAILURE_WINDOW = 3, 30 * 60   # failed connections in a row that stop a site, and how
+                                                               # long one counts (shared by all processes on the machine)
 BAN_TEXT = _sources.brake_ban_text()
 IMAGE_RE = re.compile(r"\.(jpe?g|png|gif|webp|tiff?|jp2|bmp)(\?|$)|_files/|/tilegroup|/ximage/|zoomify|iipsrv|"
                         r"isrv8\.cgi|/iiif/|/tile|/image/|/thumb|//img\.|/referencedfiles/", re.I)   # ARON: whole scan
@@ -172,8 +176,18 @@ def _site_group(host):
     return host, (REQUEST_GAP, IMAGE_GAP)
 
 
-def is_image(url):
-    return bool(IMAGE_RE.search(url or ""))
+def is_image(url, host=None):
+    """True for images and tiles (spaced at the image gap). The path that starts a new tiled scan on a source with
+    scan_start is a request, so the pause falls between scans. http.client passes only the path, so `host` names the
+    connection's site."""
+    url = url or ""
+    if SCAN_START:
+        full = "://" in url
+        group_name = _site_group(urlsplit(url).hostname if full else host)[0]
+        pattern = SCAN_START.get(group_name)
+        if pattern and pattern.search(urlsplit(url).path if full else url.split("?")[0]):
+            return False
+    return bool(IMAGE_RE.search(url))
 
 
 class _FileLock:
@@ -405,22 +419,32 @@ def wait_turn(url_or_host, image=None):
         image = is_image(url_or_host)
     slot_key = "dalsi_obrazek" if image else "dalsi_dotaz"
     path = _state_path(group_name)
-    with _FileLock(path + ".lock"):
-        st = _load(path)
-        now = time.time()
-        if st.get("stop", 0) > now:
-            _announce(group_name, st)
-            raise Stopped(EXIT_CODE)
-        elsewhere = _stop_elsewhere(group_name, now)
-        if elsewhere:
-            _announce(group_name, elsewhere)
-            raise Stopped(EXIT_CODE)
-        slot = max(now, st.get(slot_key, 0))
-        st[slot_key] = slot + limits[1 if image else 0]
-        st.pop("stop", None)
-        _save(path, st)
-    if slot > now:
-        time.sleep(slot - now)
+    # A scan start does not reserve its slot ahead: tiles another process downloads while it waits push the slot back,
+    # so it looks again after each wait.
+    recheck = group_name in SCAN_START and not image
+    while True:
+        with _FileLock(path + ".lock"):
+            st = _load(path)
+            now = time.time()
+            if st.get("stop", 0) > now:
+                _announce(group_name, st)
+                raise Stopped(EXIT_CODE)
+            elsewhere = _stop_elsewhere(group_name, now)
+            if elsewhere:
+                _announce(group_name, elsewhere)
+                raise Stopped(EXIT_CODE)
+            slot = max(now, st.get(slot_key, 0))
+            if slot == now or not recheck:
+                st[slot_key] = slot + limits[1 if image else 0]
+                if image and group_name in SCAN_START:   # the next scan waits the request gap after this tile
+                    st["dalsi_dotaz"] = max(st.get("dalsi_dotaz", 0), slot + limits[0])   # never earlier than it was
+                st.pop("stop", None)
+                _save(path, st)
+                recheck = False
+        if slot > now:
+            time.sleep(slot - now)
+        if not recheck:
+            return
 
 
 def _override_site(host):
@@ -979,16 +1003,40 @@ def book_views(host, count, per_hour=None, batch_pause=None, now=None, batch_sec
     return len(recent) + count, per_hour
 
 
-_failures = {}
+_FAILURES_KEY = "connection_failures"   # times of the recent failed connections, in the group's state file
 
 
 def _connection_failed(host, e):
+    """Count a failed connection in the shared state: every `brake.py curl` is a new process, so a count kept in memory
+    would always start from zero. Failures older than CONNECTION_FAILURE_WINDOW no longer count."""
     group_name, _ = _site_group(host)
     if not group_name:
         return
-    _failures[group_name] = _failures.get(group_name, 0) + 1
-    if _failures[group_name] >= 3:
-        stop_site(host, f"3 failed connections in a row ({type(e).__name__}); the archive is not responding or has blocked us")
+    path = _state_path(group_name)
+    with _FileLock(path + ".lock"):
+        st = _load(path)
+        now = time.time()
+        times = [t for t in st.get(_FAILURES_KEY, []) if t > now - CONNECTION_FAILURE_WINDOW] + [now]
+        if len(times) >= CONNECTION_FAILURES:
+            st.pop(_FAILURES_KEY, None)   # the stop takes over; after it the count starts again
+        else:
+            st[_FAILURES_KEY] = times
+        _save(path, st)
+    if len(times) >= CONNECTION_FAILURES:
+        stop_site(host, f"{CONNECTION_FAILURES} failed connections in a row ({type(e).__name__}); "
+                        "the archive is not responding or has blocked us")
+
+
+def _forget_failures(group_name):
+    """A real response: the failed connections no longer count as "in a row". The lock is taken only when there is a
+    count, so ordinary responses (tiles at 10 per s) do not write the state file."""
+    path = _state_path(group_name)
+    if _FAILURES_KEY not in _load(path):
+        return
+    with _FileLock(path + ".lock"):
+        st = _load(path)
+        if st.pop(_FAILURES_KEY, None) is not None:
+            _save(path, st)
 
 
 # Kramerius: a 403 on pages, OCR and images of a non-public work (copyright, licence) is not a block; the work is just
@@ -1002,7 +1050,8 @@ def check_response(host, status, image, body=None, url_path=None):
     group_name, _ = _site_group(host)
     if not group_name:
         return
-    _failures.pop(group_name, None)
+    if status:   # curl reports a connection that failed as code 0
+        _forget_failures(group_name)
     if status == 403 and url_path and KRAMERIUS.search(host or "") and KRAMERIUS_WORK.search(url_path):
         print(f"brake: HTTP 403 from {host}: the work is not publicly available (licence), this is not a block; "
               "not stopping the site. Non-public works can only be read in the library's reading room.", file=sys.stderr)
@@ -1088,7 +1137,7 @@ def _install_http_brake():
     DIRECT_CLASSES = (C, getattr(http.client, "HTTPSConnection", C))   # response from disk only for urllib (not urllib3 and the like)
 
     def putrequest(self, method, url, *a, **k):
-        self._slusne_obr = is_image(url)
+        self._slusne_obr = is_image(url, _host(self))
         self._slusne_cesta = url
         self._slusne_disk = self._slusne_ulozit = None
         check_banned(_host(self), url)
@@ -1317,7 +1366,10 @@ def _curl(args):
         extra = []
     else:
         extra = ["-w", (own_w or "") + marker]
-    p = _without_rewrite(subprocess.run, [real, *args, *extra], stderr=subprocess.PIPE)
+    if any(a.startswith("--retry") for a in args):   # curl would repeat after a 429/503 or a failed connection by itself,
+        extra += ["--retry", "0"]                    # past the brake; the last --retry wins
+    end = args.index("--") if "--" in args else len(args)   # after "--" curl reads only addresses
+    p = _without_rewrite(subprocess.run, [real, *args[:end], *extra, *args[end:]], stderr=subprocess.PIPE)
     err = p.stderr.decode("utf-8", "replace").replace("\r\n", "\n")   # curl on Windows writes \r\n to stderr
     codes = re.findall(r"^@@brake (\d+) (\S*)$", err, re.M)
     sys.stderr.write(re.sub(r"\n?@@brake \d+ \S*\n", "", err))
@@ -1325,6 +1377,8 @@ def _curl(args):
         check_response(urlsplit(url).hostname, int(code), is_image(url), url_path=urlsplit(url).path)
     if p.returncode in (7, 28, 35, 56) and urls:   # could not connect / timeout / connection broken
         _connection_failed(urlsplit(urls[0]).hostname, ConnectionError(f"curl code {p.returncode}"))
+    elif p.returncode == 0 and urls and not codes and _site_group(urlsplit(urls[0]).hostname)[0]:
+        _forget_failures(_site_group(urlsplit(urls[0]).hostname)[0])   # no marker (old curl, -w @file), but it answered
     return p.returncode
 
 

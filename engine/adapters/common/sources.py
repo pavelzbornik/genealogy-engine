@@ -53,6 +53,9 @@ class Source:
     credentials_plain_ok: bool = False   # .env may hold these slots as plain values, not only op:// references
     signin: Optional[SigninPolicy] = None
     group: Optional[str] = None   # brake group: members share one stop, spacing, access queue and hourly budget
+    # paths that start a new scan made of many tiles (Zoomify ImageProperties.xml): the brake treats them as requests
+    # and keeps request_gap between scans, while the tiles of one scan follow at image_gap
+    scan_start: Optional[re.Pattern[str]] = None
     automated_browser: bool = True   # False: no automated browser either (engine page read refuses the source)
     note: str = ""
 
@@ -207,6 +210,15 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         request_gap=2.0,
         image_gap=2.0,
         note="ARON: a whole scan (2-4 MB) in one request; imgx.... tiles stay at 0.1 s.",
+    ),
+    Source(
+        name="soal-images",
+        hosts=("images.soalitomerice.cz",),
+        request_gap=8.0,
+        image_gap=0.1,
+        scan_start=re.compile(r"/ImageProperties\.xml$"),
+        note="SOA Litoměřice image server (soal_zoomify.py): a burst of scans without a pause got HTTP 429 and a block "
+             "of up to 8 h. One Zoomify scan is ImageProperties.xml plus dozens of tiles: 8 s between scans, not tiles.",
     ),
     Source(
         name="portafontium",
@@ -549,6 +561,11 @@ def brake_groups() -> Dict[str, str]:
 def brake_key(src: Source) -> str:
     """The name a source's brake record is kept under: its group, else its first host."""
     return src.group or src.hosts[0]
+
+
+def brake_scan_start() -> Dict[str, re.Pattern[str]]:
+    """Brake record -> the path pattern that starts a new scan (Source.scan_start)."""
+    return {brake_key(src): src.scan_start for src in SOURCES.values() if src.scan_start is not None}
 
 
 def brake_browser_limits() -> Dict[str, Tuple[int, int]]:

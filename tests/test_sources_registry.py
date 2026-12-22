@@ -20,6 +20,7 @@ FROZEN_LIMITS = {
     "mza.cz": (4.0, 4.0),
     "digi.nacr.cz": (4.0, 4.0),
     "aron.vychodoceskearchivy.cz": (2.0, 2.0),
+    "images.soalitomerice.cz": (8.0, 0.1),
     "portafontium.eu": (10.0, 10.0),
     "kramerius.cbvk.cz": (10.0, 10.0),
     "kramerius.svkpk.cz": (10.0, 10.0),
