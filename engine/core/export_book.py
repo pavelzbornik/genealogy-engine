@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from .publication_privacy import PRIVACY_API_VERSION, SharedEditionBlocked, clearance_problems
 from .book_coverage import coverage_text
 from .book_reader import reader_pages
+from .book_reading import READING_CSS, reading_pages
 from .book_trees import TREE_CSS, render_trees
 from .book_register import REGISTER_CSS, generation_label, render_register
 from .book_geography import project, static_map
@@ -1034,7 +1035,7 @@ def build_book_html(
     prefix = t["ancestor_prefix"]
     css = _build_css(theme, profile=profile, duplex=duplex, model=model)
     if profile == "print":
-        css += REGISTER_CSS
+        css += REGISTER_CSS + READING_CSS
     tree_print = profile == "print" and measure_register
     if tree_print:
         css += TREE_CSS
@@ -1098,12 +1099,19 @@ def build_book_html(
         for ch in model.chapters
     ]
     toc_arch: List[str] = []
+    portrait = closing = ""
+    if profile == "print":
+        (portrait_title, portrait), (closing_title, closing) = reading_pages(
+            model, lambda path: _prepare_image_uri(path, thumb_dir, max_dim="1200x900>", quality=88))
+        if portrait:
+            toc_arch.append(f'<li><a href="#sec-household">{portrait_title}</a></li>')
     for grp in model.register_groups:
         toc_arch.append(f'<li><a href="#{_esc(grp.group_id)}">{_esc(grp.title)}</a></li>')
     if model.deep_plates:
         toc_arch.append(f'<li><a href="#sec-deep-plates">{_esc(t["deep_plates_title"])}</a></li>')
-    if model.research_questions:
-        toc_arch.append(f'<li><a href="#sec-questions">{_esc(t["questions_heading"])}</a></li>')
+    if closing or model.research_questions:
+        heading = closing_title if closing else _esc(t["questions_heading"])
+        toc_arch.append(f'<li><a href="#sec-questions">{heading}</a></li>')
     if model.sources:
         toc_arch.append(f'<li><a href="#sec-sources">{_esc(t["sources_heading"])}</a></li>')
     if glossary:
@@ -1352,7 +1360,7 @@ def build_book_html(
         act2_parts.append(_render_photo_gallery(leftover, model.locale, thumb_dir, profile))
 
     # Act III: Reference Archive
-    act3_parts: List[str] = [tree_register] if tree_register else []
+    act3_parts: List[str] = [portrait, tree_register or ""]
     for grp in (() if tree_register else model.register_groups):
         is_vyvod = grp.kind == "vyvod"
         if is_vyvod and profile == "print" and not tree_print:
@@ -1405,7 +1413,9 @@ def build_book_html(
             f"{dp_html}{tails_html}</section>"
         )
 
-    if model.research_questions:
+    if closing:
+        act3_parts.append(closing)
+    elif model.research_questions:
         q_html = "".join(
             f'<div class="q-item"><div class="q-title">Q {q.q_no:02d} · {_esc(q.title)}</div>'
             + (f'<div class="q-det">{_esc(q.detail)}</div>' if q.detail else "")
@@ -1462,7 +1472,7 @@ def build_book_html(
             f'<div class="idx-cols">{content}</div></section>'
         )
 
-    if profile == "print":
+    if profile == "print" and not closing:
         lines = '<div class="ruled-line"></div>' * 20
         act3_parts.append(
             f'<section class="addenda-page"><h2 class="sec-h2">{_esc(t["addenda_title"])}</h2>{lines}</section>'

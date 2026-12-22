@@ -1728,3 +1728,42 @@ def test_lineage_labels_anchor_children_and_parents(tmp_path, monkeypatch):
         cell = html.split(f'id="p-{pid}"')[1].split('</div>')[0]
         assert f'class="ft-gen">G{generation}<' in cell
     assert "G0" in html.split('class="ft-guide">')[1].split("</div>")[0]
+
+@pytest.mark.parametrize("locale", ["cs", "fr", "en"])
+def test_family_sheet(tmp_path, locale):
+    root, db = _seed_book_workspace(tmp_path, locale)
+    with sqlite3.connect(db) as con:
+        editorial = {"family_sheet": {"child": "I4", "paragraphs": {"I8": "At <mill>.", "I9": "Karel Kovář"},
+                                      "note": "Family recollection", "record": "rec_1780_marr"}}
+        model = build_book_model(con, root, editorial=editorial)
+        page = build_book_html(model).split('id="sec-household">')[1].split('</section>')[0]
+        for pid in ("I4", "I8", "I9", "I16"):
+            assert f'href="#p-{pid}"' in page
+        assert 'At &lt;mill&gt;.' in page and "Karel Kovář" not in page
+        assert "Family recollection" in page and "rec_1780_marr.jpg" in page
+        assert 'href="#src-' in page and "1935" in page and "1900" in page
+        assert 'sec-household' not in build_book_html(model, profile="mobile")
+        con.execute("INSERT INTO person_records VALUES ('I1','rec_1780_marr','event','child','doc')")
+        page = build_book_html(build_book_model(con, root, editorial=editorial)).split('id="sec-household">')[1].split('</section>')[0]
+        assert "rec_1780_marr.jpg" not in page
+        con.execute("UPDATE person_computed SET is_living=1 WHERE person_id='I9'")
+        assert "sec-household" not in build_book_html(build_book_model(con, root, editorial=editorial))
+
+
+def test_print_closing(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        for i in range(8):
+            con.execute("INSERT INTO research_items (id,status,title,public_title,source_file) VALUES (?, 'open','X',?,'r')",
+                        (str(i), f"Follow GEDCOM lead {i}?"))
+        model = build_book_model(con, root)
+        full = build_book_model(con, root, editorial={"full_research": True})
+        custom = build_book_model(con, root, editorial={"memory_questions": [
+            {"person": pid, "text": "Remember the mill?"} for pid in ("I1", "I8", "I9", "I4", "I16")]})
+    printed = build_book_html(model)
+    assert printed.count('class="memory-question"') == 3
+    assert "Follow GEDCOM" not in printed and 'class="addenda-page"' not in printed
+    assert build_book_html(full).count('class="q-item"') == 9
+    assert build_book_html(model, profile="mobile").count('class="q-item"') == 9
+    assert build_book_html(custom).count("Remember the mill?") == 3
+    assert 'href="#p-I1"' not in build_book_html(custom)

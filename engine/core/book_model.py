@@ -21,6 +21,7 @@ from .publication_privacy import is_restricted, is_withheld, restricted_events
 from .book_coverage import Coverage, coverage, snapshot_husbands, snapshot_people
 from .book_metadata import PUBLICATION, edition_text, validate_stories
 from .book_geography import Geography, geography
+from .book_reading import Reading, select_reading
 from .calendars import fold_ascii
 from .layout import find_media
 from .story_markdown import atx_heading, story_blocks
@@ -611,6 +612,7 @@ class BookModel:
     withheld_people: List[Dict[str, str]] = field(default_factory=list)
     published_names: Set[str] = field(default_factory=set)
     registered_children: Dict[str, List[str]] = field(default_factory=dict)
+    reading: Reading = field(default_factory=Reading)
 
 
 def _load_project_config(con: sqlite3.Connection) -> Dict[str, Any]:
@@ -2340,10 +2342,12 @@ def build_book_model(
     linked_questions = {qid for pid in non_living_in_scope for qid in research_by_person.get(pid, [])}
     q_ids = [qid for qid in research_items_by_id if scope_norm == "family" or qid in linked_questions]
     research_questions = []
+    public_topics = {}
     for qid in q_ids:
         item = research_items_by_id[qid]
         title = safe_text(item["title"])
         if title:
+            public_topics[qid] = title
             research_questions.append(ResearchQuestion(len(research_questions) + 1, title, safe_text(item["detail"])))
 
     # Epigraph (only from explicit project.json book.epigraph, never random story text)
@@ -2444,7 +2448,7 @@ def build_book_model(
                 continue
             public_terms[label.strip()] = definition.strip()
 
-    return BookModel(
+    model = BookModel(
         glossary=public_terms,
         scope=scope_norm,
         target=target,
@@ -2489,3 +2493,15 @@ def build_book_model(
                          if p["full_name"] and not p["withheld"] and pid in scoped_person_ids},
         restricted_event_count=sum(len(persons[pid]["restricted_kinds"]) for pid in scoped_person_ids if pid in persons),
     )
+    named = {anchor[2:]: persons[anchor[2:]] for _, _, anchor in person_index}
+    # The source catalogue can include a record with another, withheld participant.
+    # Check every participant before illustrating a new page with its actual scan.
+    participants = defaultdict(set)
+    for rid, pid in con.execute("SELECT record_id, person_id FROM person_records"):
+        participants[rid].add(pid)
+    crops = {r["id"]: (r["crop_path"], participants[r["id"]]) for r in sorted_recs
+             if r["crop_path"] and all(pid in persons and not persons[pid]["withheld"]
+                                       and not persons[pid]["restricted_kinds"] for pid in participants[r["id"]])}
+    topics = [(pid, public_topics[q]) for pid in named for q in research_by_person[pid] if q in public_topics]
+    model.reading = select_reading(model, named, book_cfg, safe_text, _fmt_date, crops, topics)
+    return model
