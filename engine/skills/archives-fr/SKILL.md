@@ -210,7 +210,7 @@ python -I -X utf8 -m engine fr ligeo views https://archives.savoie.fr/ark:/<naan
 ```
 AD01 Ain (`www.archives.ain.fr`) and AD31 Haute-Garonne (`archives.haute-garonne.fr`) serve a JavaScript anti-bot challenge (*"Making sure you're not a bot!"*) and are script-banned in `sources.py`; browse those in a browser. The `trawl` MCP server may read a single page behind that challenge (`genealogy-core/trawl.md`); scans stay in the browser.
 
-For AD69 *registres matricules* (série 1RP), fetch the addresses below that `fr ligeo` doesn't cover with `python -I -X utf8 -m engine brake curl`, never with raw `curl`:
+For AD69 *registres matricules* (série 1RP), fetch the addresses below that `fr ligeo` doesn't cover through the brake, never with raw `curl` (`genealogy-core/trawl.md` gives the command):
 1. The inventory PDF `https://archives.rhone.fr/media/e4429d7c-b3d8-4a56-a15c-94c0af9eee61.pdf` maps class, bureau (Lyon Nord, Lyon Sud, Lyon Central ...) and number range to the cote (for example `1RP3011`).
 2. The classification plan API lists the volumes in cote order: `https://archives.rhone.fr/api/classificationPlan/v1/children/<id>` with `Accept: application/json`. The répertoires are under `de2cbec9-55c7-4da3-8144-4fa41080b96b_45d937ef-d6cf-4749-9bc5-d6d980bdd201`, the registers under `0fc83133-7d4a-4076-9d70-ec30d8fe8069_45d937ef-d6cf-4749-9bc5-d6d980bdd201`. Each child carries an ark.
 3. `https://archives.rhone.fr/record/28729/<ark>/content` shows a volume's cote and dates; check the cote before you read.
