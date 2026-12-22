@@ -29,7 +29,7 @@ description: "Czech archive research. Use for regional parish registers, civil r
 ## Principles
 1. **Polite traffic limits:** At most ONE downloading worker per archive portal at a time. Space page-by-page browsing by ~10 seconds. Stop immediately on HTTP `403`, `429`, `503`, or rate-limit notices.
 2. **Anti-bot protection:** If an archive or cadastre shows a CAPTCHA, the `trawl` MCP server may solve it within the limits in `genealogy-core/trawl.md`. Without `trawl`, or if it fails, open the page visibly for the user to solve and resume only after confirmation.
-3. Before opening a parish book, check scan history with `python -I -X utf8 -m engine report volume <volume_id>`.
+3. Before opening a parish book, check scan history with `python -I -X utf8 -m engine report volume <volume_id>`. Before you download one scan, add `--scan <n>`: `scan_check.already_read` is true when a record, a log entry or a working file under `pracovni/` already covers it. This saves the daily limits at MZA, ZA Opava and FamilySearch.
 4. Use the strongest vision-capable model, never a text-only model. Keep the main context short by returning only the transcription from the helper.
 5. **Record everything read:** Every transcribed entry goes into canonical data via `engine record apply` (even non-relatives / excluded homonyms, marked clearly so nobody re-reads the same page) and every attempt is logged via `engine log add`.
 6. **Regional historical rules (`engine/adapters/cz/ontology.json`):** Keep in mind civil registry milestones (Bohemia civil marriage from 1870, house numbering from 1770/1771, *Berní rula* 1654, *Tereziánský katastr český* 1713–1715 *rustikální fase* / 1748–1757, parish boundary shifts tracked in `data/places.json → jurisdictions[]`).
