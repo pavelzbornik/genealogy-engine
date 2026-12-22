@@ -22,15 +22,16 @@ description: "FamilySearch synchronization. Use when linking FamilySearch IDs, c
    python -I -X utf8 -m engine person fs-id --batch fs_ids.json
    ```
 3. Before writing to FamilySearch, ensure the underlying archival record is already transcribed and linked in canonical `data/records/` and `data/events/` with `confidence: "doc"`.
-4. During an active user-requested FamilySearch sync session (once signed in), create/update verified (`doc`) deceased persons, relationships, and sources directly without stopping to confirm each entry. Still confirm destructive edits (merges, deletions) or writes outside a requested sync.
-5. Signing in: follow genealogy-core `signin.md` with the source `familysearch`. Agents sign in themselves only when the workspace `.env` sets the FamilySearch slots; otherwise the user signs in.
-   - Verify the sign-in with `await fs.syncCti('/platform/users/current')` from the browser helper below, which sends the `Authorization: Bearer` header. Without Bearer, even a signed-in tab gets 401. Never check it with your own `fetch()` or by reading cookies.
+4. During an active user-requested FamilySearch sync session (once signed in), create/update verified (`doc`) deceased persons, relationships and sources without confirming each entry. Still confirm destructive edits (merges, deletions) and writes outside the requested sync.
+5. Signing in: follow genealogy-core `signin.md` (source `familysearch`), which says when the user has to.
+   - Verify the sign-in with `await fs.syncCti('/platform/users/current')` from the browser helper below (it sends the Bearer header; without it even a signed-in tab gets 401). It needs an `api` ticket and counts as one item. Never check with your own `fetch()` or cookies.
 
 ## Browser Helper
-- If the workspace provides `fs_prohlizec.js`, inject it once into an authenticated FamilySearch browser tab (`window.fs`) and use its guarded methods (`await fs.syncCti('/platform/...')`, `fs.syncSnapshotNaPozadi(config)`, `fs.syncApplyNaPozadi(plan)`, `fs.syncStav()`, plus `fs.zdroje`, `fs.film`, `fs.stahni`, `fs.snimek`).
-- **Never** write ad-hoc `fetch()` loops or `document.cookie` session extraction: they bypass the helper's shared pacing, Web Worker timer, and automatic 403/429 stop brake.
-- Send nothing to FamilySearch, sign-in checks included, without a ticket: `engine access take familysearch --count N` for images, plus `--use api` for tree API helpers (genealogy-core `tickets.md`).
-- To collect browser-downloaded scans cleanly (including extensionless files), use `python -I -X utf8 -m engine downloads list` / `engine downloads ingest <dest>` instead of ad-hoc size-matching scripts.
+- If the workspace provides `fs_prohlizec.js`, inject it once into a signed-in FamilySearch tab (`window.fs`) and use its methods (`await fs.syncCti('/platform/...')`, `fs.syncSnapshotNaPozadi(config)`, `fs.syncApplyNaPozadi(plan)`, `fs.syncStav()`, and those named below).
+- **Never** write ad-hoc `fetch()` loops or `document.cookie` session extraction: they bypass the helper's pacing, timer and 403/429 stop.
+- Send nothing to FamilySearch, sign-in checks included, without a ticket: `engine access take familysearch --count N --json` with `--use api` (tree and sync calls, `fs.zdroje`) or `--use image` (`fs.film`, `fs.stahni`, `fs.snimek`).
+- If the helper has `fs.listek`, pass it that JSON after injecting: `fs.listek({...})`. Until then it sends nothing. When done, and before the tab reloads or navigates (which loses the count), run the command in `fs.syncStav().listek.done`. Without `fs.listek`, or after an unplanned page load: genealogy-core `tickets.md`.
+- Collect downloaded scans (extensionless ones too) with `engine downloads list` / `engine downloads ingest <dest>`, not size-matching scripts.
 
 ## Reading register images
-FamilySearch microfilm frames can stand in for an archive portal that is blocked or offline. They are for reading only and never lead to tree edits on FamilySearch. For French registers, the steps, pacing and citation rules are in archives-fr (`fr fsfilm`).
+FamilySearch microfilm frames can stand in for a blocked or offline archive portal. They are for reading only and never lead to tree edits. French registers: archives-fr (`fr fsfilm`) has the steps, pacing and citation rules.
