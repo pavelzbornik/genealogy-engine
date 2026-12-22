@@ -1009,6 +1009,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_page_gate.add_argument("--reason", default="", help="Required with --allow: the user's answer, quoted")
     p_page_gate.add_argument("--clear", action="store_true", help="End the source's allowance now")
     p_page_gate.add_argument("--list", action="store_true", help="List the live allowances")
+    p_page_check = page_sub.add_parser("load-check", help="May `fr arko fetch --load-check` load an Arkothèque portal's "
+                                                          "JavaScript check once in the workspace browser? Needs "
+                                                          "project.json load_check: ask and the user's yes (--allow)")
+    p_page_check.add_argument("url", nargs="?", help="Viewer URL of the portal")
+    p_page_check.add_argument("--allow", action="store_true", help="Record the user's yes from the question dialog")
+    p_page_check.add_argument("--hours", type=float, default=2.0, help="How long the yes holds, 1 to 24 hours (default 2)")
+    p_page_check.add_argument("--reason", default="", help="Required with --allow: the user's answer, quoted")
+    p_page_check.add_argument("--clear", action="store_true", help="End the portal's allowance now")
+    p_page_check.add_argument("--list", action="store_true", help="List the live allowances")
     p_page_layers = page_sub.add_parser("layers", help="The site's access layers (reader, robots, trawl, browser): last "
                                                        "results, stops, the user's allowances and the layer to try next")
     p_page_layers.add_argument("site", nargs="?", help="Host or address of the site")
@@ -1174,6 +1183,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_arko_fetch.add_argument("--click-gate", action="store_true",
                               help="Click a 'click to continue' gate under a live page gate allowance; pass it only "
                                    "after recording the user's yes in this conversation")
+    p_arko_fetch.add_argument("--load-check", action="store_true",
+                              help="When the portal answers the image list with its JavaScript check, load that address "
+                                   "once in the tab, under a live page load-check allowance; pass it only after "
+                                   "recording the user's yes in this conversation")
     p_arko_col = arko_sub.add_parser("collect", help="Copy <prefix>-vue-N.jpg downloads into a scan folder as vue-N.jpg")
     p_arko_col.add_argument("downloads_json", help="Browser download list as JSON ([{fileName, path}, ...] or {downloads: [...]}); - for stdin")
     p_arko_col.add_argument("dest")
@@ -2548,13 +2561,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
             if message:
                 print(f"page robots: {message}", file=sys.stderr)
             return code
-        if args.page_cmd == "gate":
-            code, message, output = page_reader.gate(root, args.url, allow=args.allow, hours=args.hours,
+        if args.page_cmd in ("gate", "load-check"):
+            step = page_reader.gate if args.page_cmd == "gate" else page_reader.load_check
+            code, message, output = step(root, args.url, allow=args.allow, hours=args.hours,
                                                      reason=args.reason, clear=args.clear, list_only=args.list)
             if output:
                 print(json.dumps(output, ensure_ascii=False))
             if message:
-                print(f"page gate: {message}", file=sys.stderr)
+                print(f"page {args.page_cmd}: {message}", file=sys.stderr)
             return code
         if args.page_cmd == "layers":
             note, result = args.note or (None, None)
@@ -2967,7 +2981,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(js)
                 elif args.arko_cmd == "fetch":
                     code, output = arko.fetch_views(root, args.viewer_url, arko.parse_view_ranges(args.views), args.dest,
-                                                    args.ticket, delay=args.delay, click_gate=args.click_gate)
+                                                    args.ticket, delay=args.delay, click_gate=args.click_gate,
+                                                    load_check=args.load_check)
                     error = output.pop("error", None)
                     if output:
                         print(json.dumps(output))

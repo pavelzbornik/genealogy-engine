@@ -488,22 +488,56 @@ def gate(root: str, url: Optional[str], *, allow: bool = False, hours: float = 2
     """`engine page gate`: may the agent click a "click to continue" gate on this source in the browser tab? Also
     records the user's yes from the question dialog (--allow), ends it (--clear) or lists the live ones. Takes no brake
     turn. An allowance holds only in the workspace that recorded it. Returns (exit code, message, output)."""
+    return _portal_step(root, url, _GATE, allow=allow, hours=hours, reason=reason, clear=clear, list_only=list_only)
+
+
+def load_check(root: str, url: Optional[str], *, allow: bool = False, hours: float = 2.0, reason: str = "",
+               clear: bool = False, list_only: bool = False):
+    """`engine page load-check`: may `fr arko fetch --load-check` load the image-list address once as a page, so that an
+    Arkothèque portal's JavaScript check runs in the workspace browser? Same options and rules as `gate`, with its own
+    setting and its own allowance: a yes to one never covers the other."""
+    return _portal_step(root, url, _LOAD_CHECK, allow=allow, hours=hours, reason=reason, clear=clear,
+                        list_only=list_only)
+
+
+@dataclass(frozen=True)
+class _Step:
+    """One step on a portal's page that needs the owner's setting and the user's recorded yes."""
+    kind: str       # where brake keeps the allowance
+    setting: str    # the project.json key the owner sets to "ask"
+    out: str        # the output key that says whether the step may be taken
+    command: str
+    not_allowed: str
+    group: Optional[str] = None   # only sources of this brake group
+
+
+_GATE = _Step("gate_allow", "gate_click", "click", "gate",
+              'clicking gates is not allowed in this workspace (the owner allows it with "gate_click": "ask" in '
+              'project.json); ask the user to click it')
+_LOAD_CHECK = _Step("check_allow", "load_check", "load", "load-check",
+                    'loading the JavaScript check is not allowed in this workspace (the owner allows it with '
+                    '"load_check": "ask" in project.json); tell the user', group="arkotheque")
+
+
+def _portal_step(root: str, url: Optional[str], step: _Step, *, allow: bool, hours: float, reason: str, clear: bool,
+                 list_only: bool):
     workspace = os.path.realpath(root)
     if list_only:
-        return 0, "", {"allowances": [dict(a, source=s, workspace=w) for s, w, a in brake.list_gate_allows()
-                                      if w == workspace]}
+        return 0, "", {"allowances": [dict(a, source=s, workspace=w)
+                                      for s, w, a in brake.list_gate_allows(kind=step.kind) if w == workspace]}
     if not url:
-        return 2, "give the address of the page that shows the gate", {"click": False}
+        return 2, "give the address of the page that shows the gate or the check", {step.out: False}
     host = ((urlsplit(url).hostname if "://" in url else url) or "").lower()
     src = sources.source_for(host) if "." in host else None
     if src is None:
-        return 2, f"{host or url} is not a known source, so the agent never clicks its gate; ask the user", {"click": False}
+        return 2, f"{host or url} is not a known source, so the agent never passes its check; ask the user", {step.out: False}
+    if step.group and src.group != step.group:
+        return 2, f"page {step.command} is only for the Arkothèque portals, not for {src.name}", {step.out: False}
     if clear:
-        return 0, "", {"source": src.name, "cleared": brake.clear_gate_allow(host, src.name, workspace)}
-    out: Dict[str, Any] = {"click": False, "source": src.name}
-    if _project(root).get("gate_click") != "ask":
-        return 2, ('clicking gates is not allowed in this workspace (the owner allows it with "gate_click": "ask" in '
-                   'project.json); ask the user to click it'), out
+        return 0, "", {"source": src.name, "cleared": brake.clear_gate_allow(host, src.name, workspace, kind=step.kind)}
+    out: Dict[str, Any] = {step.out: False, "source": src.name}
+    if _project(root).get(step.setting) != "ask":
+        return 2, step.not_allowed, out
     stop = brake.stopped_until(host)
     if stop:
         return 3, f"{src.name} is stopped in brake; don't open it", dict(out, stopped_until=stop)
@@ -513,13 +547,13 @@ def gate(root: str, url: Optional[str], *, allow: bool = False, hours: float = 2
         if not (reason or "").strip():
             return 2, '--reason is required: quote the user\'s answer from the question dialog', out
         until = time.time() + hours * 3600
-        brake.set_gate_allow(host, src.name, workspace, until, reason.strip())
+        brake.set_gate_allow(host, src.name, workspace, until, reason.strip(), kind=step.kind)
         return 0, "", {"source": src.name, "until": until, "reason": reason.strip()}
-    live = brake.gate_allow_for(host, src.name, workspace)
+    live = brake.gate_allow_for(host, src.name, workspace, kind=step.kind)
     if not live:
         return 2, (f"no live allowance for {src.name} in this workspace: ask the user in the question dialog, and only on a yes run "
-                   f"`engine page gate <url> --allow --hours N --reason \"<their answer>\"`"), out
-    return 0, "", dict(out, click=True, until=live["until"], reason=live.get("reason", ""))
+                   f"`engine page {step.command} <url> --allow --hours N --reason \"<their answer>\"`"), out
+    return 0, "", {**out, step.out: True, "until": live["until"], "reason": live.get("reason", "")}
 
 
 def robots_override(root: str, site: Optional[str], *, allow: bool = False, hours: float = 2.0, reason: str = "",
@@ -678,7 +712,9 @@ def layers(root: str, site: Optional[str], *, check: Optional[str] = None, allow
         if check or allow or note:
             return 2, msg, {"site": key, "own_route": True}
         gate_allow = brake.gate_allow_for(host, src.name, workspace)
-        return 0, msg, {"site": key, "own_route": True, **({"gate_allowance": gate_allow} if gate_allow else {})}
+        check_allow = brake.gate_allow_for(host, src.name, workspace, kind="check_allow")
+        return 0, msg, {"site": key, "own_route": True, **({"gate_allowance": gate_allow} if gate_allow else {}),
+                        **({"load_check_allowance": check_allow} if check_allow else {})}
     if clear:
         return 0, "", {"site": key, "layer": clear, "cleared_allowance": brake.clear_layer_allow(key, clear, workspace),
                        "cleared_result": brake.clear_layer_result(key, clear)}

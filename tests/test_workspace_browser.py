@@ -864,3 +864,192 @@ def test_a_non_2xx_image_list_is_not_used_even_when_it_parses(ws):
     backend = InfosAnswer(500, body, "application/json")
     code, out = _fetch(ws, backend, views=(1,))
     assert code == 1 and "HTTP 500" in out["error"] and _fetched(backend) == [INFOS]
+
+
+# --- passing the JavaScript check with the user's yes (--load-check) ---------------------------------------------------
+
+LISTED = {"title": "", "text": '{"id": 82646, "medias": [{"sources": [{"src": "/img/1"}, {"src": "/img/2"}]}]}'}
+CHECKED = {"title": "", "text": ""}   # the check page shows nothing: a script, and a noscript line
+
+
+class CheckBackend(FakeBackend):
+    """Answers the image list with the check until its address is loaded as a page, then as `loaded` says."""
+
+    def __init__(self, loaded=LISTED, loaded_url="https://archivesenligne1.archives-isere.fr" + INFOS, clears=True, **kw):
+        super().__init__(**kw)
+        self.loaded, self.loaded_url, self.clears, self.passed, self.tabs, self.closed = (
+            loaded, loaded_url, clears, False, 0, [])
+
+    def open(self, url):
+        self.calls.append(("open", url))
+        self.tabs += 1
+        if url.endswith(INFOS) and "#" not in url:
+            self.passed = self.clears
+            page = self._page(self.loaded, self.loaded_url)
+        else:
+            page = self._page(self.opened, self.url)
+        return dict(page, tab=f"T{self.tabs}")
+
+    def fetch(self, tab, path, origin):
+        assert tab == f"T{self.tabs}" and tab not in self.closed
+        if path == INFOS and not self.passed:
+            self.calls.append(("fetch", path))
+            return {"status": 200, "type": "text/html", "body": _js_check(INFOS)}
+        return super().fetch(tab, path, origin)
+
+    def close(self, tab):
+        super().close(tab)
+        self.closed.append(tab)
+
+
+def _opens(backend):
+    return [c[1] for c in backend.calls if c[0] == "open"]
+
+
+def _allow_check(ws, record=True):
+    from engine.adapters.common import page_reader
+
+    _project(ws, {**json.loads((ws / "project.json").read_text()), "load_check": "ask", "gate_click": "ask"})
+    if record:
+        assert page_reader.load_check(str(ws), VIEWER, allow=True, hours=2, reason="user answered: load it")[0] == 0
+
+
+def _load(ws, backend, views=(1, 2, 3), flag=True, click=False, **kw):
+    from engine.adapters.fr import arko
+
+    return arko.fetch_views(str(ws), VIEWER, list(views), str(ws / "scans"), _ticket(len(views)), delay=6.0,
+                            load_check=flag, click_gate=click, backend=backend, sleep=lambda s: None, **kw)
+
+
+def _clean(backend):
+    """Every tab is closed once and the ticket is back."""
+    assert sorted(backend.closed) == [f"T{n + 1}" for n in range(backend.tabs)] and _queue()["queue"] == []
+
+
+def test_the_check_is_loaded_once_with_flag_and_allowance_and_the_views_follow(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    _allow_check(ws)
+    turns, real = [], brake.wait_turn
+    monkeypatch.setattr(brake, "wait_turn", lambda h, image=None: (turns.append(image), real(h, image))[1])
+    backend = CheckBackend()
+    code, out = _load(ws, backend)
+    assert code == 0 and out == {"copied": [1, 2, 3], "missing": []}
+    assert _opens(backend)[1:] == ["https://archivesenligne1.archives-isere.fr" + INFOS]
+    assert _fetched(backend).count(INFOS) == 2 and not [c for c in backend.calls if c[0] == "click"]
+    assert turns == [False, False, True, True, True]   # the load and the second list request take their own turns
+    _clean(backend)
+
+
+def test_no_check_means_no_load_even_with_flag_and_allowance(ws):
+    _allow_check(ws)
+    backend = CheckBackend()
+    backend.passed = True
+    assert _load(ws, backend)[0] == 0 and len(_opens(backend)) == 1
+
+
+@pytest.mark.parametrize("case", ["no_flag", "no_allowance", "click_allowance_only", "no_setting"])
+def test_the_check_is_not_loaded_without_both_flag_and_allowance(ws, case):
+    from engine.adapters.common import page_reader
+
+    _allow_check(ws, record=case in ("no_flag", "no_setting"))
+    if case == "click_allowance_only":
+        assert page_reader.gate(str(ws), VIEWER, allow=True, hours=2, reason="user answered: click")[0] == 0
+    if case == "no_setting":
+        _project(ws, {k: v for k, v in json.loads((ws / "project.json").read_text()).items() if k != "load_check"})
+    backend = CheckBackend()
+    code, out = _load(ws, backend, flag=case != "no_flag", click=True)
+    assert code == 4 and "Nothing was passed" in out["error"] and len(_opens(backend)) == 1
+    assert "--load-check" in out["error"]
+    assert "load_check" in out["error"] if case == "no_setting" else "engine page load-check" in out["error"]
+    _clean(backend)
+
+
+def test_a_load_check_allowance_does_not_open_the_click_gate(ws):
+    _allow_check(ws)
+    backend = CheckBackend(opened=GATE)
+    code, _ = _load(ws, backend, click=True)
+    assert code == 4 and not [c for c in backend.calls if c[0] == "click"] and len(_opens(backend)) == 1
+
+
+CAPTCHA = {"title": "Just a moment...", "text": "Verify you are human"}
+
+
+@pytest.mark.parametrize("case", ["still_checked", "gate", "captcha", "other_host", "other_page", "comes_back"])
+def test_anything_but_the_image_list_after_the_load_exits_4(ws, case):
+    from engine.adapters.common import brake
+
+    _allow_check(ws)
+    _allow(ws)   # a click allowance and --click-gate change nothing here
+    _project(ws, {**json.loads((ws / "project.json").read_text()), "load_check": "ask"})
+    backend = {
+        "still_checked": CheckBackend(loaded=CHECKED, clears=False),
+        "gate": CheckBackend(loaded=GATE),
+        "captcha": CheckBackend(loaded=CAPTCHA),
+        "other_host": CheckBackend(loaded_url="https://elsewhere.example/x"),
+        "other_page": CheckBackend(loaded=PORTAL),
+        "comes_back": CheckBackend(clears=False),
+    }[case]
+    code, out = _load(ws, backend, click=True)
+    assert code == 4 and out["error"] and not (ws / "scans").exists()
+    assert len(_opens(backend)) == 2 and not [c for c in backend.calls if c[0] == "click"]
+    assert _fetched(backend) == [INFOS] * (2 if case == "comes_back" else 1)
+    assert not brake.stopped_until("archivesenligne1.archives-isere.fr")
+    _clean(backend)
+
+
+def test_a_block_page_after_the_load_records_a_stop(ws):
+    from engine.adapters.common import brake
+
+    _allow_check(ws)
+    backend = CheckBackend(loaded=BLOCK)
+    code, _ = _load(ws, backend)
+    assert code == 3 and brake.stopped_until("archivesenligne1.archives-isere.fr") and _fetched(backend) == [INFOS]
+    _clean(backend)
+
+
+def test_the_check_coming_back_during_the_views_is_not_loaded_again(ws):
+    _allow_check(ws)
+    backend = CheckBackend(images={2: (200, _js_check("/img/2/full/full/0/default.jpg"))})
+    code, out = _load(ws, backend)
+    assert code == 4 and out["copied"] == [1] and out["missing"] == [2, 3] and len(_opens(backend)) == 2
+    assert "not loaded" in out["error"]
+    _clean(backend)
+
+
+@pytest.mark.parametrize("how", ["stopped", "lease", "allowance"])
+def test_nothing_is_loaded_when_the_wait_for_the_turn_ends_the_right_to(ws, monkeypatch, how):
+    from engine.adapters.common import brake, page_reader
+
+    _allow_check(ws)
+
+    def turn(host, image=None):
+        if how == "stopped":
+            raise brake.Stopped(3)
+        if how == "allowance":
+            page_reader.load_check(str(ws), VIEWER, clear=True)
+            return
+        path = brake._state_path("arkotheque")
+        st = json.loads(Path(path).read_text(encoding="utf-8"))
+        st["queue"] = []
+        Path(path).write_text(json.dumps(st), encoding="utf-8")
+
+    monkeypatch.setattr(brake, "wait_turn", turn)
+    backend = CheckBackend()
+    code, _ = _load(ws, backend)
+    assert code == {"stopped": 3, "lease": 1, "allowance": 4}[how] and len(_opens(backend)) == 1
+    _clean(backend)
+
+
+def test_a_browser_failure_during_the_load_closes_everything(ws):
+    _allow_check(ws)
+
+    class LoadFails(CheckBackend):
+        def open(self, url):
+            if self.tabs:
+                raise self.wb.BrowserError("gone")
+            return super().open(url)
+
+    backend = LoadFails()
+    assert _load(ws, backend)[0] == 1
+    _clean(backend)

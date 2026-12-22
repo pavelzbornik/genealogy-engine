@@ -513,6 +513,9 @@ def list_overrides(now=None):
 
 
 GATE_ALLOW_MAX = 24 * 3600
+# What a user's yes to one step on a portal's page may cover: state key -> how the status names it. Kept apart, so a
+# yes to the click never covers loading the JavaScript check, or the other way round.
+ALLOW_KINDS = {"gate_allow": "gate click allowed", "check_allow": "JavaScript check may be loaded"}
 
 
 def _dict(v):
@@ -534,9 +537,9 @@ def _valid_gate_allow(a, now):
     return isinstance(reason, str) and bool(reason.strip())
 
 
-def set_gate_allow(host, source, workspace, until, reason):
-    """Record the user's yes to clicking a "click to continue" gate on one source (ad38) from one workspace until
-    `until`, in the record of the source's brake key. Replaces that workspace's earlier allowance for the source.
+def set_gate_allow(host, source, workspace, until, reason, kind="gate_allow"):
+    """Record the user's yes to clicking a "click to continue" gate (or, with kind "check_allow", to loading the
+    JavaScript check once) on one source (ad38) from one workspace until `until`, in the record of the source's brake key. Replaces that workspace's earlier allowance for the source.
     Returns the brake key."""
     site = _override_site(host)
     if not site:
@@ -544,17 +547,17 @@ def set_gate_allow(host, source, workspace, until, reason):
     path = _state_path(site)
     with _FileLock(path + ".lock"):
         st = _dict(_load(path))
-        allows = _dict(st.get("gate_allow"))
+        allows = _dict(st.get(kind))
         per_ws = _dict(allows.get(source))
         per_ws[workspace] = {"until": float(until), "reason": reason, "set": time.time(),
                              "kdy": time.strftime("%Y-%m-%d %H:%M")}
         allows[source] = per_ws
-        st["gate_allow"] = allows
+        st[kind] = allows
         _save(path, st)
     return site
 
 
-def clear_gate_allow(host, source, workspace):
+def clear_gate_allow(host, source, workspace, kind="gate_allow"):
     """End a workspace's gate allowance for a source early. True when a live one was there."""
     site = _override_site(host)
     if not site:
@@ -563,44 +566,44 @@ def clear_gate_allow(host, source, workspace):
     now = time.time()
     with _FileLock(path + ".lock"):
         st = _dict(_load(path))
-        allows = _dict(st.get("gate_allow"))
+        allows = _dict(st.get(kind))
         per_ws = _dict(allows.get(source))
         had = per_ws.pop(workspace, None)
         if had is not None:
             allows[source] = per_ws
-            st["gate_allow"] = allows
+            st[kind] = allows
             _save(path, st)
     return _valid_gate_allow(had, now)
 
 
-def _live_gate_allows(st, now):
+def _live_gate_allows(st, now, kind="gate_allow"):
     """[(source, workspace, allowance)] for the live, well-formed allowances in one brake record."""
     out = []
-    for source, per_ws in _dict(_dict(st).get("gate_allow")).items():
+    for source, per_ws in _dict(_dict(st).get(kind)).items():
         for workspace, a in _dict(per_ws).items():
             if _valid_gate_allow(a, now):
                 out.append((source, workspace, dict(a)))
     return sorted(out, key=lambda x: (x[0], x[1]))
 
 
-def gate_allow_for(host, source, workspace, now=None):
+def gate_allow_for(host, source, workspace, now=None, kind="gate_allow"):
     """The workspace's live gate allowance for the source (until, reason, set), or None."""
     site = _override_site(host)
     if not site:
         return None
     t = time.time() if now is None else now
-    return next((a for s, w, a in _live_gate_allows(_load(_state_path(site)), t) if s == source and w == workspace),
+    return next((a for s, w, a in _live_gate_allows(_load(_state_path(site)), t, kind) if s == source and w == workspace),
                 None)
 
 
-def list_gate_allows(now=None):
+def list_gate_allows(now=None, kind="gate_allow"):
     """[(source, workspace, allowance)] for every live gate allowance in this process's state folder."""
     d = _state_dir()
     t = time.time() if now is None else now
     out = []
     for f in sorted(os.listdir(d)) if d else []:
         if f.endswith(".json"):
-            out.extend(_live_gate_allows(_load(os.path.join(d, f)), t))
+            out.extend(_live_gate_allows(_load(os.path.join(d, f)), t, kind))
     return out
 
 
@@ -1490,9 +1493,9 @@ def _status():
             src = "from the chat" if allow.get("source") == "chat" else "in the question dialog"
             print(f"  {f[:-5]}: {rung} layer allowed for {workspace} until {_fmt_time(allow['until'])} "
                   f"(set {allow.get('kdy', '?')}, {src}): {allow.get('reason', '')}")
-        live_allows = {(s, w): a for st in states for s, w, a in _live_gate_allows(st, now)}
-        for (source, workspace), allow in sorted(live_allows.items(), key=lambda x: x[0]):
-            print(f"  {f[:-5]}: gate click allowed on {source} for {workspace} until {_fmt_time(allow['until'])} "
+        live_allows = {(k, s, w): a for st in states for k in ALLOW_KINDS for s, w, a in _live_gate_allows(st, now, k)}
+        for (kind, source, workspace), allow in sorted(live_allows.items(), key=lambda x: x[0]):
+            print(f"  {f[:-5]}: {ALLOW_KINDS[kind]} on {source} for {workspace} until {_fmt_time(allow['until'])} "
                   f"(set {allow.get('kdy', '?')}): {allow.get('reason', '')}")
     if none_stopped:
         print("  no site is stopped")

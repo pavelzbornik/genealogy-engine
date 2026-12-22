@@ -1076,6 +1076,72 @@ def test_malformed_allowances_count_as_none_and_crash_nothing(ws, capsys, entry)
     assert "ad04" in capsys.readouterr().out
 
 
+# --- owner-allowed load of the Arkothèque portals' JavaScript check (Dec 2026) -----------------------------------------
+
+def _load_check(ws, url, **kw):
+    from engine.adapters.common import page_reader
+
+    return page_reader.load_check(str(ws), url, **kw)
+
+
+def test_load_check_needs_the_setting_and_a_recorded_yes(ws):
+    _project_json(ws)
+    code, msg, out = _load_check(ws, AD38, allow=True, hours=2, reason="user answered: yes")
+    assert code == 2 and "load_check" in msg and out["load"] is False
+    _project_json(ws, load_check="ask")
+    code, msg, out = _load_check(ws, AD38)
+    assert code == 2 and "engine page load-check <url> --allow" in msg and out["load"] is False
+    for hours, reason in ((0, "yes"), (25, "yes"), (2, " ")):
+        assert _load_check(ws, AD38, allow=True, hours=hours, reason=reason)[0] == 2
+    assert _load_check(ws, AD38, allow=True, hours=2, reason="user answered: yes, 2 h")[0] == 0
+    code, _, out = _load_check(ws, AD38)
+    assert code == 0 and out["load"] is True and out["reason"] == "user answered: yes, 2 h"
+    assert _load_check(ws, AD04)[0] == 2                       # one portal only
+
+
+def test_click_and_load_allowances_do_not_cover_each_other(ws):
+    _project_json(ws, gate_click="ask", load_check="ask")
+    assert _gate(ws, AD38, allow=True, hours=2, reason="user answered: click")[0] == 0
+    assert _load_check(ws, AD38)[0] == 2
+    assert _load_check(ws, AD04, allow=True, hours=2, reason="user answered: load")[0] == 0
+    assert _gate(ws, AD04)[0] == 2
+    assert [a["source"] for a in _load_check(ws, None, list_only=True)[2]["allowances"]] == ["ad04"]
+    assert [a["source"] for a in _gate(ws, None, list_only=True)[2]["allowances"]] == ["ad38"]
+    assert _load_check(ws, AD38, clear=True)[2]["cleared"] is False and _gate(ws, AD38)[0] == 0
+    assert _load_check(ws, AD04, clear=True)[2]["cleared"] is True and _load_check(ws, AD04)[0] == 2
+
+
+@pytest.mark.parametrize("url", ["https://archives.rhone.fr/x", "https://archives.savoie.fr/x", "https://www.archives.ain.fr/x",
+                                 "https://www.familysearch.org/x", "https://example.org/x"])
+def test_load_check_is_for_the_arkotheque_portals_only(ws, url):
+    _project_json(ws, load_check="ask")
+    assert _load_check(ws, url, allow=True, hours=2, reason="user answered: yes")[0] == 2
+    assert _load_check(ws, None, list_only=True)[2]["allowances"] == []
+
+
+def test_load_check_on_a_stopped_portal_exits_3_and_status_shows_the_yes(ws, capsys):
+    from engine.adapters.common import brake
+
+    _project_json(ws, load_check="ask")
+    _load_check(ws, AD38, allow=True, hours=2, reason="user answered: load it")
+    brake._status()
+    assert "JavaScript check may be loaded on ad38" in capsys.readouterr().out
+    with pytest.raises(brake.Stopped):
+        brake.stop_site("archives04.fr", "Attack detected")
+    assert _load_check(ws, AD38)[0] == 3
+
+
+def test_cli_page_load_check(tmp_path, capsys):
+    from engine.__main__ import main
+
+    (tmp_path / "project.json").write_text(json.dumps({"load_check": "ask"}), encoding="utf-8")
+    base = ["--root", str(tmp_path), "page", "load-check"]
+    assert main([*base, AD38]) == 2
+    assert main([*base, AD38, "--allow", "--hours", "2", "--reason", "user answered: yes"]) == 0
+    capsys.readouterr()
+    assert main([*base, AD38]) == 0 and json.loads(capsys.readouterr().out)["load"] is True
+
+
 # --- user-confirmed robots.txt override for one site ------------------------------------------------------------------
 
 class RobotsAwareRunner(FakeRunner):

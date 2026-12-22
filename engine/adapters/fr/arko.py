@@ -252,8 +252,8 @@ def _write_replacing(folder: Path, name: str, data: bytes) -> None:
 
 
 def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[str, Path], ticket: str, *,
-                delay: float = 6.0, click_gate: bool = False, backend: Any = None,
-                sleep: Any = time.sleep) -> "tuple[int, Dict[str, Any]]":
+                delay: float = 6.0, click_gate: bool = False, load_check: bool = False,
+                backend: Any = None, sleep: Any = time.sleep) -> "tuple[int, Dict[str, Any]]":
     """`fr arko fetch`: download full-size views through the workspace browser, under a granted ticket.
 
     Opens the viewer in a new tab of the owner's browser. It clicks a "click to continue" gate only when the caller
@@ -261,7 +261,9 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
     covers the portal, and only that kind of gate (never a CAPTCHA or sign-in), once, on the portal's own origin. It reads the image list and fetches each view inside the tab, at least `delay`
     seconds apart with a brake turn each, and writes `dest/vue-N.jpg` for JPEG bodies only. A block page or a refusal
     (HTTP 401, 403, 429, 503) records a stop. The firewall's JavaScript check in place of the image list or a view ends
-    the batch; its redirect is never followed or loaded. Any other answer outside 2xx ends the batch too, except a 404
+    the batch. Only with `load_check` and a live `page load-check` allowance does it load the image-list address once as
+    a page in its own tab, so that the check runs there, and it goes on only when that page then holds the image list:
+    no click, no second load, and never for a check in place of a view. Any other answer outside 2xx ends the batch too, except a 404
     for a view, which is missing. Returns (exit code, output): 0 all copied, 1 some missing, 2 refused (settings,
     ticket, batch size), 3 stopped or blocked, 4 the gate or the check needs the user.
     """
@@ -329,12 +331,22 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
     def left() -> Dict[str, List[int]]:
         return {"copied": copied, "missing": [v for v in views if v not in copied]}
 
-    def js_check(what: str):
+    def js_check(what: str, state: str = "Nothing was passed: the redirect was not followed or loaded", hint: str = ""):
         """The JavaScript check came instead of the data: release the ticket and leave the portal to the user."""
         release(len(copied))
         return 4, {"error": f"{src.name} answered {what} with its JavaScript bot check (a redirect page) instead of the "
-                            "data. Nothing was passed: the redirect was not followed or loaded, and no stop was "
-                            "recorded. The ticket is released. Don't fetch again on your own; tell the user", **left()}
+                            f"data. {state}, and no stop was recorded. The ticket is released. Don't fetch again on "
+                            f"your own; tell the user{hint}", **left()}
+
+    def may_load() -> "tuple[int, str]":
+        """(0, "") when the flag and a live allowance both cover loading the check, else (exit code, hint)."""
+        code, message, _ = page_reader.load_check(root, viewer_url)
+        if code == 0 and load_check:
+            return 0, ""
+        if code == 0:
+            message = "an allowance exists, but the load needs --load-check"
+        return code or 4, (f". To load the check once in the workspace browser: {message}. Pass --load-check only after "
+                           "recording the user's yes in this conversation (`engine page load-check`)")
 
     def lease_live() -> bool:
         """Is the ticket still granted and unexpired? Read-only: it doesn't dispatch the ticket again."""
@@ -398,7 +410,41 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
         if _is_block(info):
             return blocked(f"image list refused (HTTP {info['status']})")
         if _is_js_check(info):
-            return js_check("the request for the image list")
+            what = "the request for the image list"
+            code, hint = may_load()
+            if code == 0:
+                brake.wait_turn(host, image=False)
+                code, hint = may_load()   # cleared or stopped during the wait
+            if code == 3:
+                return 3, {"error": f"{src.name} is stopped in brake"}
+            if code != 0:
+                return js_check(what, hint=hint)
+            if not lease_live():
+                return 1, {"error": "the ticket's lease ended before the check was loaded; nothing fetched. Take a new "
+                                    "ticket", **left()}
+            old, tab = tab, None
+            backend.close(old)   # the command keeps one tab: this one is replaced by the image-list address
+            page = backend.open(origin + str(parsed["infos_path"]))
+            tab = page.get("tab")
+            if page["blocked"]:
+                return blocked("block page after loading the JavaScript check")
+            if not on_portal(page):
+                return needs_user(f"loading the JavaScript check led away from {host}; nothing fetched: tell the user")
+            if page["gate"]:
+                return needs_user("loading the JavaScript check led to another check (a gate, a CAPTCHA or a sign-in): "
+                                  "nothing clicked or fetched; ask the user")
+            if not re.search(r'\{.*"medias"\s*:', str(page.get("text") or ""), re.S):
+                return needs_user("the JavaScript check was loaded once and the page did not turn into the image list; "
+                                  "nothing fetched, and it was not loaded again: tell the user")
+            brake.wait_turn(host, image=False)
+            if not lease_live():
+                return 1, {"error": "the ticket's lease ended after the check was loaded; nothing fetched. Take a new "
+                                    "ticket", **left()}
+            info = backend.fetch(tab, str(parsed["infos_path"]), origin)
+            if _is_block(info):
+                return blocked(f"image list refused (HTTP {info['status']})")
+            if _is_js_check(info):
+                return js_check(what, state="It came back after one load and was not loaded again")
         if not _is_2xx(info):
             return 1, {"error": f"the viewer's image list answered HTTP {info['status']}; nothing more fetched", **left()}
         try:
@@ -423,7 +469,7 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
             if _is_block(res):
                 return blocked(f"view {view} refused (HTTP {res['status']})")
             if _is_js_check(res):
-                return js_check(f"the request for view {view}")
+                return js_check(f"the request for view {view}", state="The check was not loaded")
             if not _is_2xx(res) and res["status"] != 404:
                 return 1, {"error": f"view {view} answered HTTP {res['status']}; nothing more fetched", **left()}
             body = res["body"]
