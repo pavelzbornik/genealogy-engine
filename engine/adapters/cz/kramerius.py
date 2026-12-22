@@ -14,6 +14,9 @@ import urllib.request
 _sys_path = _os.path.dirname(_os.path.abspath(__file__))
 if _sys_path not in sys.path:
     sys.path.insert(0, _sys_path)
+_common = _os.path.normpath(_os.path.join(_sys_path, "..", "common"))
+if _common not in sys.path:
+    sys.path.append(_common)   # run in place in the engine; last, so a workspace's tools/slusne.py still comes first
 import slusne as brake  # noqa: E402 - the brake, imported by its old file name: in a workspace whose tools/slusne.py forwards to the engine, that forwarder stays the brake child processes run (issue #17)
 
 API_SEARCH = "https://kramerius5.nkp.cz/search/api/v5.0/search"
