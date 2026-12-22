@@ -7,9 +7,9 @@ description: "Austrian genealogy research. Use for Matricula parish registers, h
 
 1. Identify locality, historical parish, denomination, and year; for former Austria-Hungary, find the present location and search that country's archives with historical spellings. If missing from the home parish, run `engine nearby-parishes --person <id> --kind <B|M|D> --with-gov` before guessing neighbors.
 2. Ask the researcher for a manual Matricula citation. Its terms prohibit automated image and metadata retrieval, so the engine registers it as manual only (`engine access status matricula`): no scripts, no `trawl`, no automated browser. For manual research, browse by diocese and parish. Pick the *Taufbuch* (baptisms), *Trauungsbuch* (marriages), or *Sterbebuch* (deaths) covering that year. Look for a *Namensregister* or index in a separate volume or at the end of the book. Check the original entry for the house number and parents. [Matricula Online](https://data.matricula-online.eu/en/)
-3. If the parish books are missing online, check with the parish or diocesan archive. For a civil register entry, identify the responsible *Standesamt* and read its access and request instructions. Confirm who held the records for the locality and year before choosing a registrar. [Austria's public service portal](https://www.oesterreich.gv.at/)
+3. If the parish books are missing online, check with the parish or diocesan archive. For a civil register entry, identify the responsible *Standesamt* and read its access and request instructions. [Austria's public service portal](https://www.oesterreich.gv.at/)
 4. Search the Austrian State Archives' *Kriegsarchiv* for military records, using the regiment, rank, recruiting district, and service period when known. Search ANNO for obituaries or notices with historical place and surname variants. [Austrian State Archives](https://www.oesta.gv.at/) · [ANNO](https://anno.onb.ac.at/)
-5. For the *NÖ Landesarchiv* (Lower Austria), ask the user to open the record in their own browser: `robots.txt` of its viewer (`noela.findbuch.net`) disallows the catalogue and scans, so the engine bans scripts there, and `trawl` may not read it either.
+5. *NÖ Landesarchiv* (`noela.findbuch.net`): its `robots.txt` bans scripts and `trawl`; ask the user to open records in their own browser.
 
 ## Geneanet indexes and trees
 
