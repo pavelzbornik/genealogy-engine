@@ -2,6 +2,9 @@
 import importlib
 import io
 import json
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -108,3 +111,30 @@ def test_kramerius_main_cli_flags(monkeypatch, capsys):
     capsys.readouterr()
     assert "dostupnost%3Apublic" not in requested_urls[-1]
     assert "rows=15" in requested_urls[-1]
+
+
+def test_kramerius_runs_in_place_without_pythonpath(tmp_path):
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    res = subprocess.run([sys.executable, "-I", "-X", "utf8", str(CZ_DIR / "kramerius.py"), "--help"],
+                         cwd=tmp_path, env=env, capture_output=True, encoding="utf-8")
+    assert "ModuleNotFoundError" not in res.stderr
+    assert "Kramerius NKP full-text search" in res.stderr
+
+
+def test_kramerius_prefers_a_brake_forwarder_beside_the_tool(tmp_path):
+    """A workspace runs this file's code from tools/kramerius.py; its tools/slusne.py must stay the brake (issue #17)."""
+    for folder, text in (("tools", "forwarder used"), ("common", "engine brake used")):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "slusne.py").write_text(f"print({text!r})\n", encoding="utf-8")
+    shutil.copy(CZ_DIR / "kramerius.py", tmp_path / "tools" / "kramerius.py")
+    res = subprocess.run([sys.executable, "-I", "-X", "utf8", str(tmp_path / "tools" / "kramerius.py"), "--help"],
+                         capture_output=True, encoding="utf-8")
+    assert res.stdout.strip() == "forwarder used"
+
+
+def test_kramerius_only_searches_a_source_open_to_scripts():
+    kr = importlib.import_module("kramerius")
+    from engine.adapters.common import sources
+
+    src = sources.source_for(kr.API_SEARCH)
+    assert src is not None and src.name == "kramerius-nkp"

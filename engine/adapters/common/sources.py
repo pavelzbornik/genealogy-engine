@@ -276,6 +276,31 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         note="Regional Kramerius instance of SVK Plzen.",
     ),
     Source(
+        name="kramerius-nkp",
+        hosts=("kramerius5.nkp.cz",),
+        request_gap=10.0,
+        image_gap=10.0,
+        note="Czech National Library Kramerius: public search by script (kramerius.py); page images only for "
+             "public-domain works (dostupnost:public), never for works out of commerce (DNNT).",
+    ),
+    Source(
+        name="ndk",
+        automated_browser=False,
+        # not ceskadigitalniknihovna.cz (kramerius7.py), which has its own public API
+        hosts=("ndk.cz", "digitalniknihovna.cz"),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "Signed-in reading in the National Digital Library (ndk.cz, digitalniknihovna.cz) is manual only: its terms "
+            "(https://ndk.cz/assets/pages/terms_of_use.html) forbid machine extraction and downloading of works out of "
+            "commerce (DNNT) and block the reader's account for it. The rule covers all of both sites, other libraries' "
+            "works on digitalniknihovna.cz included. Search by script with kramerius.py, then have the user "
+            "read the page by hand and give you the citation (archives-cz, indexes.md). Do not work around this (another "
+            "User-Agent, tool or headers)."
+        ),
+        note="Czech National Digital Library, signed-in reading: user's browser only (terms forbid machine extraction of DNNT "
+             "works); covers all of ndk.cz and digitalniknihovna.cz, every library on it included.",
+    ),
+    Source(
         name="archivinazionali",
         hosts=("archivinazionali.cultura.gov.it",),
         request_gap=3.0,
@@ -388,6 +413,19 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         ),
         block_text=re.compile(rb"Making sure you're not a bot!", re.I),
         note="AD31 Haute-Garonne: JS anti-bot challenge to scripts, HTTP 403 to agent-driven browsers (22 Dec 2026); browser only.",
+    ),
+    Source(
+        name="ad42",
+        hosts=("archives.loire.fr",),
+        request_gap=6.0,   # robots.txt: Crawl-delay: 5
+        image_gap=6.0,
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "AD42 Loire (archives.loire.fr) answers scripts with HTTP 403, and its robots.txt disallows searches, result "
+            "pages and image views. Read it in the browser only, with the user's yes; after a 403 ask the user to open "
+            "it. Do not work around this (another User-Agent, tool or headers)."
+        ),
+        note="AD42 Loire (Ligeo): HTTP 403 to curl, robots.txt disallows searches and image views (22 Dec 2026); browser only.",
     ),
     Source(
         name="ad38",
