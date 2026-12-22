@@ -10,6 +10,7 @@ inconsistent only when a reading comes back after another one had replaced it (A
 from __future__ import annotations
 
 import difflib
+import functools
 import hashlib
 import itertools
 import json
@@ -18,7 +19,7 @@ import re
 import sqlite3
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import AbstractSet, Any, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .extraction_coverage import _fold, name_key
 from .numbers import FRACTIONS_RE, parse_ages
@@ -57,6 +58,45 @@ def recorded_error(value: Any) -> Optional[str]:
     if bad:
         return f"recorded {', '.join(bad)} must be non-empty text"
     return None
+
+
+# ---------------------------------------------------------------- caches
+
+_TEXT_CACHE_SIZE = 100_000  # distinct written forms kept per ontology
+_MAX_CACHES = 8
+
+
+class _Cache:
+    """What one ontology's folding rules made of the texts and persons seen so far in this process. Every entry
+    is keyed by all the input its value is computed from, so a change to the data gives a new key and no entry
+    needs to be invalidated. Callers share the values and must not change them."""
+
+    def __init__(self, ont: Ontology) -> None:
+        self.stems = functools.lru_cache(_TEXT_CACHE_SIZE)(lambda value, kind: _name_stems(value, kind, ont))
+        self.words = functools.lru_cache(_TEXT_CACHE_SIZE)(lambda value, kind: _split_words(value, kind, ont))
+        self.place_keys = functools.lru_cache(_TEXT_CACHE_SIZE)(lambda text: _fold_place_text(text, ont))
+        self.recorded = functools.lru_cache(_TEXT_CACHE_SIZE)(json.loads)
+        # person id -> (input, groups); one entry per person, replaced when the input differs
+        self.persons: Dict[str, Tuple[Any, List[Tuple[str, List[List[Dict[str, Any]]], Any]]]] = {}
+
+
+_CACHES: Dict[str, _Cache] = {}
+
+
+def _cache(ont: Ontology) -> _Cache:
+    """The cache for `ont`, shared by every Ontology with the same adapters and language files: each write step
+    loads its own Ontology object."""
+    cached = getattr(ont, "_consistency_cache", None)
+    if cached is None:
+        rules = json.dumps([ont.adapters, ont._coverage_files()], ensure_ascii=False)
+        key = hashlib.sha1(rules.encode("utf-8")).hexdigest()
+        cached = _CACHES.get(key)
+        if cached is None:
+            while len(_CACHES) >= _MAX_CACHES:
+                _CACHES.pop(next(iter(_CACHES)), None)
+            cached = _CACHES[key] = _Cache(ont)
+        ont._consistency_cache = cached  # type: ignore[attr-defined]
+    return cached
 
 
 # ---------------------------------------------------------------- normalisation
@@ -251,10 +291,14 @@ def _once(items: List[Any], keys: List[str]) -> List[Any]:
     return out
 
 
-def name_stems(value: str, kind: str, ont: Ontology) -> Set[str]:
+def name_stems(value: str, kind: str, ont: Ontology) -> FrozenSet[str]:
     """Normalised stems of one written form, one per reading; given names also give their equivalence class (`#3`
     for Joannes, Johann and Jan) and their words in any order (`Maria Anna` is `Anna Maria`); a surname that starts
     with the adapters' particles also gives them joined to the next word (`de la Haye` is `Delahaye`)."""
+    return _cache(ont).stems(value, kind)
+
+
+def _name_stems(value: str, kind: str, ont: Ontology) -> FrozenSet[str]:
     stems: Set[str] = set()
     gmap = kind == "given" and bool(_given_map(ont)[0])
     particles = _folding(ont)["particles"] if kind == "surname" else set()
@@ -274,10 +318,10 @@ def name_stems(value: str, kind: str, ont: Ontology) -> Set[str]:
         if lead:
             stems.add(" ".join([_word_key("".join(words[:lead + 1]), kind, ont)] + keys[lead + 1:]))
     stems.discard("")
-    return stems
+    return frozenset(stems)
 
 
-def _similar(a: Set[str], b: Set[str]) -> bool:
+def _similar(a: AbstractSet[str], b: AbstractSet[str]) -> bool:
     if a & b:
         return True
     for x in a:
@@ -320,9 +364,16 @@ def _clique_groups(items: Sequence[Dict[str, Any]], same) -> List[List[Dict[str,
     return sorted(groups, key=len, reverse=True)
 
 
-def _reading_words(value: str, kind: str, ont: Ontology) -> List[List[Tuple[str, str, Optional[str], Optional[str]]]]:
+_Word = Tuple[str, str, Optional[str], Optional[str]]
+
+
+def _reading_words(value: str, kind: str, ont: Ontology) -> Tuple[Tuple[_Word, ...], ...]:
     """Per reading, its words as (plain spelling, key, given-name class, partial). A partial word is `prefix` when
     it ends in `.`, `:` or `…` (`Joh.`, `Brun…`), `suffix` when it starts with `…` (`…wellová`)."""
+    return _cache(ont).words(value, kind)
+
+
+def _split_words(value: str, kind: str, ont: Ontology) -> Tuple[Tuple[_Word, ...], ...]:
     out = []
     for reading in _alternatives(value, ont, kind):
         words = []
@@ -332,8 +383,8 @@ def _reading_words(value: str, kind: str, ont: Ontology) -> List[List[Tuple[str,
             words.append((_plain(bare, ont, kind), key, _given_class(bare, ont, key) if kind == "given" else None, partial))
         words = _once(words, [w[1] + (w[3] or "") for w in words])
         if words:
-            out.append(words)
-    return out
+            out.append(tuple(words))
+    return tuple(out)
 
 
 def _word_fits(a, b) -> bool:
@@ -473,7 +524,11 @@ def _name_signature(group: List[Dict[str, Any]]) -> str:
     return min(min(f["_stems"]) for f in full or group)
 
 
-def _place_text_keys(text: str, ont: Ontology) -> Set[str]:
+def _place_text_keys(text: str, ont: Ontology) -> FrozenSet[str]:
+    return _cache(ont).place_keys(text)
+
+
+def _fold_place_text(text: str, ont: Ontology) -> FrozenSet[str]:
     before = [re.compile(p) for p in ont.place_before()]
     keys: Set[str] = set()
     for reading in _alternatives(text, ont, "place"):
@@ -483,7 +538,7 @@ def _place_text_keys(text: str, ont: Ontology) -> Set[str]:
         key = " ".join(_word_key(w, "place", ont) for w in words)
         if key:
             keys.add(key)
-    return keys
+    return frozenset(keys)
 
 
 def _house_keys(text: str) -> Set[str]:
@@ -508,13 +563,12 @@ def _all_groups(con: sqlite3.Connection, ont: Ontology, person_ids: Optional[Ite
                   (""" + PRIMARY_RECORD_SQL + """)
            FROM event_participants ep JOIN events e ON e.id = ep.event_id
            WHERE e.status != 'superseded'""").fetchall()
-    parts: Dict[str, List[Dict[str, Any]]] = {}
+    cache = _cache(ont)
+    parts: Dict[str, List[Tuple[Any, ...]]] = {}
     spouses: Dict[str, Set[str]] = {}
     by_event: Dict[str, List[Tuple[str, str]]] = {}
     for pid, role, age, rec_json, eid, ekind, year, rec_id in rows:
-        recorded = json.loads(rec_json) if rec_json else {}
-        parts.setdefault(pid, []).append({"role": role, "age": age, "recorded": recorded, "event_id": eid,
-                                          "kind": ekind, "year": year, "record_id": rec_id or eid})
+        parts.setdefault(pid, []).append((role, age, rec_json, eid, ekind, year, rec_id or eid))
         by_event.setdefault(eid, []).append((pid, role))
     for members in by_event.values():
         grooms = [p for p, r in members if r == "groom"]
@@ -531,8 +585,21 @@ def _all_groups(con: sqlite3.Connection, ont: Ontology, person_ids: Optional[Ite
     out: Dict[str, List[Tuple[str, List[List[Dict[str, Any]]], Any]]] = {}
     for pid in sorted(parts if wanted is None else wanted & set(parts)):
         person = persons.get(pid)
-        if person is not None:
-            out[pid] = _person_groups(pid, person, parts[pid], persons, parts, spouses, places, ont)
+        if person is None:
+            continue
+        # Everything `_person_groups` reads, so equal input means equal groups.
+        mine = tuple(parts[pid])
+        origin_ids = {cache.recorded(row[2]).get("origin_place_id") for row in mine if row[2]}
+        origin_places = {i: places[i] for i in origin_ids if i in places}
+        spouse_names: Set[str] = set()
+        for sp in spouses.get(pid, ()):
+            spouse_names.add(persons.get(sp, {}).get("surname", ""))
+            spouse_names.update(cache.recorded(row[2]).get("surname", "") for row in parts.get(sp, ()) if row[2])
+        key = (tuple(person.values()), mine, frozenset(origin_places.items()), frozenset(spouse_names))
+        known = cache.persons.get(pid)
+        if known is None or known[0] != key:
+            known = cache.persons[pid] = (key, _person_groups(person, mine, spouse_names, origin_places, ont))
+        out[pid] = known[1]
     return out
 
 
@@ -579,7 +646,14 @@ def new_form_warnings(con: sqlite3.Connection, ont: Ontology, record_id: str,
     return warnings
 
 
-def _person_groups(pid, person, mine, persons, parts, spouses, places, ont):
+def _person_groups(person: Dict[str, Any], rows: Sequence[Tuple[Any, ...]], spouse_names: Iterable[str],
+                   places: Dict[str, str], ont: Ontology) -> List[Tuple[str, List[List[Dict[str, Any]]], Any]]:
+    """(part, groups, signature) per compared part of one person, from these arguments alone: `_all_groups` keeps
+    the result for as long as they stay the same."""
+    recorded = _cache(ont).recorded
+    mine = [{"role": role, "age": age, "recorded": recorded(rec_json) if rec_json else {}, "event_id": eid,
+             "kind": kind, "year": year, "record_id": rec_id}
+            for role, age, rec_json, eid, kind, year, rec_id in rows]
     found: List[Tuple[str, List[List[Dict[str, Any]]], Any]] = []
     profile = {"record_id": None, "year": None}
 
@@ -614,12 +688,10 @@ def _person_groups(pid, person, mine, persons, parts, spouses, places, ont):
     # Surnames: a woman's surname that matches a husband's is her married name; the rest is her birth surname.
     female = person["sex"] == "F"
     spouse_stems: Set[str] = set()
-    for sp in spouses.get(pid, ()):
-        values = [persons.get(sp, {}).get("surname", "")]
-        values += [p["recorded"].get("surname", "") for p in parts.get(sp, [])]
-        for v in values:
-            if v:
-                spouse_stems |= name_stems(v, "surname", ont)
+    for v in spouse_names:
+        if v:
+            spouse_stems |= name_stems(v, "surname", ont)
+
     def married(value: str) -> bool:
         return bool(spouse_stems) and _similar(name_stems(value, "surname", ont), spouse_stems)
 
