@@ -1547,7 +1547,7 @@ def _unblock_in(d, site):
                 if st.pop("stop", 0) > time.time():   # an expired stop is just tidied away
                     cleared.add(f[:-5])
                     st["odmitnuti"] = st.get("odmitnuti", [])[:-1]   # it was our mistake, so it doesn't count towards longer stops
-                if site and not _is_site(group_name.split(PROXY_ROUTE)[0] if group_name else site):
+                if site and _is_mistake(f[:-5], st):
                     os.remove(path)   # an entry for something that is no site ("--help"): nothing to keep
                     cleared.add(f[:-5])
                 else:
@@ -1568,6 +1568,14 @@ def _is_site(host):
         return True
     except ValueError:
         return len(host) <= 253 and bool(_HOST_NAME.fullmatch(host))
+
+
+def _is_mistake(name, st):
+    """A record that no site can own and that holds nothing but a stop. The file name has "_" for every character a
+    file name can't take, so an international host or an IPv6 address is recognised with those put back."""
+    name = name.split(PROXY_ROUTE)[0]
+    return not (_is_site(name.replace("_", "x")) or _is_site(name.replace("_", ":"))
+                or set(st) - {"stop", "duvod", "kdy", "odmitnuti", "poradi", "layer"})
 
 
 def _cli_site(arg):

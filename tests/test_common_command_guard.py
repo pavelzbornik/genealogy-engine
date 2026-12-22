@@ -118,6 +118,9 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"
     "for u in https://archives.savoie.fr/1 https://archives.savoie.fr/2; do curl -s $u; done",
     "echo https://archives.savoie.fr/ | xargs -n1 curl -s",
     "curl -s 2>&1 https://archives.savoie.fr/",
+    "curl -s > out.html https://archives.savoie.fr/",
+    r"""curl -s -H "X: \"a b\"" https://archives.savoie.fr/""",
+    "curl -s https:\\/\\/archives.savoie.fr/",
     "wget https://archives.savoie.fr/",
     "wget -c https://archives.savoie.fr/x.jpg",                                    # wget's -c takes no value, curl's does
     "wget -q -O - 'https://archives.savoie.fr/'",
@@ -150,6 +153,12 @@ def test_hosts_from_the_registry_and_from_the_network_guard_are_covered():
     "rg \"; curl https://archives.savoie.fr\" docs | head",
     "cat > notes.md <<EOF\ncurl https://archives.savoie.fr/\nEOF",
     "echo curl https://archives.savoie.fr/",
+    r"""curl -s http://localhost:8191/v1 -d "{\"note\": \"from https://archives.savoie.fr/\"}" """,
+    r"""curl -s http://localhost:8000/ -d '{"msg": "don'\''t visit https://archives.savoie.fr/"}'""",
+    "curl -s http://localhost:8000/ > archives.savoie.fr",
+    "curl -s http://localhost:8000/ 2>>archives.savoie.fr",
+    "echo 'checked archives.savoie.fr' && printf '%s' https://api.github.com/ | xargs -n1 curl -s",
+    "python3 -I tools/brake.py \\\n  bash <<'EOF'\ncurl https://archives.savoie.fr/\nEOF",
     "man curl",
     "which curl wget",
 ])

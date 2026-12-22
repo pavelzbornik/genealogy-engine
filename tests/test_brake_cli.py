@@ -79,6 +79,25 @@ def test_unblock_removes_a_bogus_entry_left_by_the_old_stop(capsys):
     assert brake.stopped_until("archives.example.org")   # the real stop stays
 
 
+@pytest.mark.parametrize("host,typed", [
+    ("müster.example.org", "m_ster.example.org"), ("müster.example.org", "m!ster.example.org"),
+    ("2001:db8::1", "2001_db8__1")])
+def test_unblock_by_the_name_on_disk_keeps_a_real_record(host, typed):
+    """`brake status` prints the file name, where "ü" and ":" became "_"."""
+    with pytest.raises(brake.Stopped):
+        brake.stop_site(host, "HTTP 403")
+    brake.main(["unblock", typed])
+    st = json.loads(Path(brake._state_path(host)).read_text(encoding="utf-8"))
+    assert "stop" not in st
+
+
+def test_unblock_never_deletes_a_record_that_holds_more_than_a_stop():
+    path = Path(brake._state_path("oldname"))
+    path.write_text(json.dumps({"stop": brake.time.time() + 600, "layer_allow": {"trawl": {}}}), encoding="utf-8")
+    brake.main(["unblock", "oldname"])
+    assert json.loads(path.read_text(encoding="utf-8"))["layer_allow"] == {"trawl": {}}
+
+
 def test_unblock_keeps_the_record_of_a_real_site():
     with pytest.raises(brake.Stopped):
         brake.stop_site("archives.example.org", "HTTP 403")

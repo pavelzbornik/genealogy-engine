@@ -873,9 +873,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_dn.add_argument("--draft", action="store_true", help="Draft deploy on its own URL instead of production")
     p_dn.add_argument("--message", help="Note shown in the Netlify deploy log")
 
-    p_brake = sub.add_parser("brake", help="Shared archive request brake: status, book browser views, stop or unblock a site")
+    p_brake = sub.add_parser("brake", help="Shared archive request brake: status, book browser views, stop or unblock a site, braked curl")
     p_brake.add_argument("brake_args", nargs=argparse.REMAINDER,
-                         help="status | book <site|url> <views> | stop <site|url> [reason] | unblock [site]")
+                         help="status | book <site|url> <views> | stop <site|url> [reason] | unblock [site] | "
+                              "curl <arguments>")
 
     p_access = sub.add_parser("access", help="Shared FIFO ticket queue and status for external sources")
     access_sub = p_access.add_subparsers(dest="access_cmd", required=True)

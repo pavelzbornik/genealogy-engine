@@ -50,6 +50,7 @@ BRAKED_SHELL = re.compile(BRAKED + r"(?:bash|sh)\s+(?:-\w+\s+)*(\"(?:[^\"\\]|\\.
 WGET_VALUE_OPTS = {"-O", "-o", "-a", "-P", "-U", "-e", "-t", "-T", "-w", "-l", "-A", "-R", "-D", "-I", "-X", "-B", "-Q",
                    "--output-document", "--output-file", "--directory-prefix", "--user-agent", "--header", "--referer",
                    "--post-data", "--post-file", "--body-data", "--tries", "--timeout", "--wait"}
+QUOTED_WORD = re.compile(r'"(?:[^"\\]|\\.)*"|\'[^\']*\'', re.S)
 TARGET_HOST = re.compile(r"(?:https?://)?(?:[^/@\s]*@)?([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)", re.I)
 
 
@@ -62,29 +63,42 @@ def _blank(m, group):
 def _runnable(cmd):
     """The command at the same length, without line continuations, heredoc text that no plain shell runs, and scripts
     that run under the brake."""
+    cmd = cmd.replace("\\\n", "  ")
+
     def heredoc(m):
         line = cmd[cmd.rfind("\n", 0, m.start()) + 1:m.start()]
         return m.group(0) if RUNS_SHELL.search(line) and not re.search(BRAKED, line) else _blank(m, 2)
-    return BRAKED_SHELL.sub(lambda m: _blank(m, 1), HEREDOC_BODY.sub(heredoc, cmd.replace("\\\n", "  ")))
+    return BRAKED_SHELL.sub(lambda m: _blank(m, 1), HEREDOC_BODY.sub(heredoc, cmd))
 
 
 def _words(cmd, pos):
-    """The words of the simple command from `pos` on, quotes removed. It ends at an unquoted separator, or at a quote
-    that closes the text around the command (`bash -c "curl ..."`)."""
+    """The words of the simple command from `pos` on, quotes and redirections removed. It ends at an unquoted
+    separator, or at a quote that closes the text around the command (`bash -c "curl ..."`)."""
     words, word, i = [], None, pos
-    while i < len(cmd) and (cmd[i] not in ";&|\n)`" or cmd[i - 1:i + 1] == ">&"):   # 2>&1 ends nothing
-        c = cmd[i]
-        if c in "\"'":
-            end = cmd.find(c, i + 1)
-            if end < 0:
+    skip = False   # the next word is the file of a redirection
+    while i <= len(cmd):
+        c = cmd[i] if i < len(cmd) else "\n"
+        if c.isspace() or (c in ";&|)`<>" and cmd[i - 1:i + 1] != ">&"):   # 2>&1 ends nothing
+            if c in "<>" and (word or "").isdigit():
+                word = None   # the 2 of 2>
+            if word is not None:
+                words, word, skip = words + ([] if skip else [word]), None, False
+            if c in "<>":
+                skip = True
+            elif c == "\n" or not c.isspace():
                 break
-            word, i = (word or "") + cmd[i + 1:end], end
-        elif c.isspace():
-            words, word = words + ([word] if word is not None else []), None
+        elif c in "\"'":
+            m = QUOTED_WORD.match(cmd, i)
+            if not m:   # the word before the quote still belongs to the command
+                return words + ([word] if word is not None and not skip else [])
+            word = (word or "") + (m.group(0)[1:-1] if c == "'" else re.sub(r"\\(.)", r"\1", m.group(0)[1:-1], flags=re.S))
+            i = m.end() - 1
+        elif c == "\\" and i + 1 < len(cmd):
+            word, i = (word or "") + cmd[i + 1], i + 1
         else:
             word = (word or "") + c
         i += 1
-    return words + ([word] if word is not None else [])
+    return words
 
 
 def _fetch_targets(prog, words):
@@ -128,7 +142,8 @@ def _is_registered(host):
 def _raw_fetch_reason(cmd):
     """Why to deny a curl or wget that goes to an archive host outside the brake, or None."""
     cmd = _runnable(cmd)
-    for m in FETCH_CMD.finditer(without_quoted_text(cmd)):
+    bare = without_quoted_text(cmd)
+    for m in FETCH_CMD.finditer(bare):
         targets = _fetch_targets(m.group(1).lower(), _words(cmd, m.end()))
         texts = []
         for t in targets:
@@ -139,7 +154,8 @@ def _raw_fetch_reason(cmd):
             for name in re.findall(r"^\$\{?(\w+)", t):   # "$U/x": the values this command gives the variable
                 texts += re.findall(rf"\b{name}=(\S+)|\bfor\s+{name}\s+in\s+([^;\n]+)", cmd)
         if re.search(r"\bxargs\b", m.group(0)):   # the addresses come through the pipe
-            texts.append(cmd[:m.start(1)])
+            start = max((s.end() for s in re.finditer(r"&&|\|\||[;\n]", bare[:m.start(1)])), default=0)
+            texts.append(cmd[start:m.start(1)])
         for text in texts:
             text = " ".join(text) if isinstance(text, tuple) else text
             for host in TARGET_HOST.findall(text):
