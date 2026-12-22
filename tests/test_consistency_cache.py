@@ -84,6 +84,7 @@ def _groups(con):
 
 def test_reasoner_output_is_the_same_as_without_caches(monkeypatch):
     con = _database()
+    _cold()
     cold_all = run_reasoner(con, write_results=False)
     assert {f["rule_id"] for f in cold_all["info"]} >= {"cross_record_name", "cross_record_birth_year"}
     warm = [run_reasoner(con, write_results=False, only_main_component=main) for main in (False, True)]
@@ -130,6 +131,30 @@ def test_every_input_change_reaches_the_groups(change):
     _cold()
     assert warm == _groups(con)
     assert warm != before
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE persons SET surname = 'Quimby' WHERE id = 'G'",
+    "UPDATE event_participants SET recorded_json = '{\"surname\": \"Quimby\"}' WHERE person_id = 'G'",
+])
+def test_a_husbands_new_surname_reaches_his_wife(change):
+    """Nothing in the wife's own rows changes, but her surname in the record now reads as her married name."""
+    con = _database(persons=2)
+    for pid, surname, sex in (("G", "Ashby", "M"), ("W", "", "F")):
+        con.execute("INSERT INTO persons(id, surname, full_name, sex, source_file) VALUES (?, ?, ?, ?, 't')",
+                    (pid, surname, pid, sex))
+    con.execute("INSERT INTO events(id, kind, status, year, source_file) VALUES ('m', 'marriage', 'accepted', 1750, 't')")
+    for pid, role, said in (("G", "groom", None), ("W", "bride", '{"surname": "Quimby"}')):
+        con.execute("INSERT INTO event_participants(event_id, person_id, role, recorded_json, source_file) "
+                    "VALUES ('m', ?, ?, ?, 't')", (pid, role, said))
+
+    def wife():
+        return [part for pid, part, _, _ in _groups(con) if pid == "W"]
+
+    _cold()
+    assert wife() == ["birth_surname"]
+    con.execute(change)
+    assert wife() == []
 
 
 def test_only_changed_persons_are_grouped_again(monkeypatch):
