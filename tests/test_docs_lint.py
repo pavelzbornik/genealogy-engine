@@ -92,3 +92,7 @@ def test_engine_bundled_skills_have_valid_frontmatter_and_no_windows_paths(tmp_p
     for name in ("genealogy-core", "genealogy-web", "genealogy-fs", "genealogy-places", "genealogy-requests"):
         size = (ws / ".agents" / "skills" / name / "SKILL.md").stat().st_size
         assert size <= 5120, f"{name}/SKILL.md is {size} B (budget <= 5120 B)"
+    # Workspaces that use the Czech adapter lint each synced skill against 7500 B; longer guidance goes into
+    # reference files beside SKILL.md (archives-cz/indexes.md), which the budget does not count.
+    size = (ws / ".agents" / "skills" / "archives-cz" / "SKILL.md").stat().st_size
+    assert size <= 7500, f"archives-cz/SKILL.md is {size} B (budget <= 7500 B)"
