@@ -63,7 +63,33 @@ def test_scan_range_in_log_text_counts(workspace):
 def test_unread_scan_reports_nothing(workspace):
     con, root, _ = workspace
     check = reports.volume_report(con, "ebad_123", scan="99", root=str(root))[0]["scan_check"]
-    assert check == {"scan": "99", "already_read": False, "records": [], "log": [], "files": []}
+    assert check == {"scan": "99", "already_read": False, "records": [], "log": [], "log_to_check": [], "files": []}
+
+
+def test_crop_of_another_scan_is_not_this_scan(workspace):
+    con, root, _ = workspace
+    (root / "pracovni" / "ebad_123" / "0058_crop_57.jpg").write_bytes(b"x")
+    check = reports.volume_report(con, "ebad_123", scan="58", root=str(root))[0]["scan_check"]
+    assert check["files"] == ["pracovni/ebad_123/0058_crop_57.jpg"]
+    check = reports.volume_report(con, "ebad_123", scan="57", root=str(root))[0]["scan_check"]
+    assert "pracovni/ebad_123/0058_crop_57.jpg" not in check["files"]
+
+
+def test_log_naming_two_volumes_in_text_is_only_to_check(workspace):
+    con, root, _ = workspace
+    con.execute("INSERT INTO search_log(id,text,source_file) VALUES ('L5','ebad_123 sn. 57; ebad_999 sn. 99','t')")
+    check = reports.volume_report(con, "ebad_123", scan="99", root=str(root))[0]["scan_check"]
+    assert check["log"] == []
+    assert [log["id"] for log in check["log_to_check"]] == ["L5"]
+    assert check["already_read"] is False
+
+
+def test_log_linked_to_a_record_on_the_scan_counts_without_naming_the_volume(workspace):
+    con, root, _ = workspace
+    con.execute("INSERT INTO search_log(id,record_ids_json,text,source_file) "
+                "VALUES ('L6','[\"rec57\"]','Transcribed baptism','t')")
+    check = reports.volume_report(con, "ebad_123", scan="57", root=str(root))[0]["scan_check"]
+    assert [log["id"] for log in check["log"]] == ["L1", "L6"]
 
 
 def test_without_scan_the_report_is_unchanged(workspace):
