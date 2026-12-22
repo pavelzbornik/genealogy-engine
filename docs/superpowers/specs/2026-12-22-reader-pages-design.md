@@ -29,7 +29,9 @@ Report possible internal research language separately from the reader pages. Che
 
 ## Build
 
-Use test-first changes and commit by concern. Run the book tests after each task and the repository gate before pushing.
+Use test-first changes and commit by concern. Run `uvx --from pytest pytest -q tests/test_export_book.py` after each task and `uvx --from pytest pytest -q` before pushing.
+
+In tests/test_export_book.py, test_family_sheet checks links and withheld people, test_print_closing checks the question limit and the complete list, test_print_design checks the cover, map detail and index order, and test_proof_checks checks printed destinations and safe warnings.
 
 1. Reading pages in book_model, export_book and a print helper. Verify links, accuracy, selection and privacy. Depends on: none.
 2. Cover, maps and typography in the print renderer and geography helper. Verify A4, duplex, sparse content and long labels. Depends on: 1.
