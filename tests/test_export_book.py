@@ -1841,3 +1841,74 @@ def test_family_account_is_labelled_and_raw_tasks_stay_out(tmp_path):
         html = build_book_html(build_book_model(con, root))
     assert "Family account" in html.split('id="sec-household">')[1].split('</section>')[0]
     assert "Find date" not in html.split('id="sec-questions">')[1].split('</section>')[0]
+
+def test_portrait_prefers_subjects_to_mentions(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, "en")
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT INTO person_records (person_id, record_id, via, role) "
+                    "VALUES ('I8','rec_1750_bapt','event','mentioned')")
+        model = build_book_model(con, root, editorial={
+            "memory_questions": [{"person": "I8", "text": "Remember the wedding?"}]})
+    assert model.reading.evidence[0].endswith("rec_1780_marr.jpg")
+    assert not model.reading.memory_image
+
+
+def test_print_with_no_eligible_prompt_keeps_research_opt_in(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE person_computed SET derived_status='mh'")
+        con.execute("UPDATE research_items SET public_title='TODO check GEDCOM'")
+        model = build_book_model(con, root)
+    html = build_book_html(model)
+    assert "TODO check GEDCOM" not in html
+    assert 'class="addenda-page"' in html
+    assert 'class="q-item"' in build_book_html(model, profile="mobile")
+    assert set(re.findall(r'href="#([^"]+)"', html)) <= set(re.findall(r' id="([^"]+)"', html))
+
+
+def test_reading_options_and_partial_dates(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, "en")
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE person_computed SET birth_date='1900-05' WHERE person_id='I8'")
+        for config in ({"family_sheet": None}, {"family_sheet": {"paragraphs": []}},
+                       {"memory_questions": ["unlinked", {"person": [], "text": "invalid"}]}):
+            page = build_book_html(build_book_model(con, root, editorial=config))
+            assert 'id="sec-household"' in page and 'class="memory-question"' in page
+            assert "born in 1900-05" not in page
+
+
+def test_only_count_expected_numbers_and_handle_unreadable_pdf(tmp_path, monkeypatch):
+    from engine.core.book_proof import check_numbers, proof_checks
+    from types import SimpleNamespace
+    report = check_numbers("", [(1, "extra", 3, 5)], {})
+    assert report["checked"] == 0 and report["status"] == "passed"
+
+    def broken(path):
+        raise KeyError("private")
+
+    monkeypatch.setitem(sys.modules, "pymupdf", SimpleNamespace(open=broken))
+    page = tmp_path / "out.html"
+    page.write_text("<p>House 41</p>", encoding="utf-8")
+    assert proof_checks(page, "bad.pdf") == {"research_language": 0, "references": {"status": "unavailable"}}
+
+
+def test_group_unusual_names_once_and_space_story_leads(tmp_path):
+    from engine.core.book_reading import person_index
+    rows = [("", n, "p-a") for n in ("123", "Łukasz", "Adams")]
+    assert person_index(rows, "en").count('class="index-letter">#') == 1
+    root, db = _seed_book_workspace(tmp_path, "fr")
+    with sqlite3.connect(db) as con:
+        model = build_book_model(con, root)
+    model.chapters[0].stories[0].lead = "Qui ?"
+    html = build_book_html(model)
+    assert 'Qui\xa0?' in html and '4ᵉ génération' in html.split('id="sec-household">')[1].split('</section>')[0]
+
+
+def test_book_pdf_checks_contents_and_both_indexes(tmp_path):
+    pytest.importorskip("pymupdf")
+    pytest.importorskip("weasyprint")
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        result = export_book(con, root, str(tmp_path / "proof.pdf"), duplex=True, cover="omit")
+    refs = result["proof_checks"]["references"]
+    assert refs["status"] == "passed" and refs["checked"] > result["persons"]

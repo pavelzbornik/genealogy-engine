@@ -249,6 +249,25 @@ def _render_4gen_plate(plate: PedigreePlate, prefix: str) -> str:
     )
 
 
+MAP_CSS = """
+.named-map .map-row {display:block}
+.named-map .map-key {display:none}
+.named-map .plot {width:160mm;height:96mm;margin:auto}
+.named-map .topo {opacity:.78}
+.map-label {position:absolute;background:#fffaf0;color:#28231f;font:bold 9.5pt/1.25 var(--sans);
+    padding:.3mm 1mm;white-space:nowrap;transform:translateY(-50%)}
+.named-map .endpoints {border-top:.65pt solid var(--gold);padding-top:2mm;margin-top:3mm;font-size:10pt}
+.historical {text-align:center}
+.map-overview {position:relative;display:inline-block;max-width:100%;vertical-align:top}
+.map-overview span {position:absolute;left:30%;top:30%;width:40%;height:40%;border:1.3pt solid #fff9db;
+    outline:1.1pt solid #773022}
+.historical figcaption {display:flex;align-items:center;text-align:left;gap:5mm;font-size:9pt}
+.map-detail {width:55%;flex:none;overflow:hidden}
+.map-detail img {width:100%;max-height:68mm;object-fit:contain;transform:scale(2.5)}
+.historical figcaption>div:last-child {flex:1}
+"""
+
+
 def _render_geography(geo, t, thumb_dir, theme, basemap=False, print_map=False):
     """Return a place introduction, locator and plates to place in the narrative."""
     intro = ""
@@ -1131,7 +1150,8 @@ def build_book_html(
         toc_arch.append(f'<li><a href="#{_esc(grp.group_id)}">{_esc(grp.title)}</a></li>')
     if model.deep_plates:
         toc_arch.append(f'<li><a href="#sec-deep-plates">{_esc(t["deep_plates_title"])}</a></li>')
-    if closing or model.research_questions:
+    full_questions = model.research_questions if profile == "mobile" or model.reading.full else []
+    if closing or full_questions:
         heading = closing_title if closing else _esc(t["questions_heading"])
         toc_arch.append(f'<li><a href="#sec-questions">{heading}</a></li>')
     if model.sources:
@@ -1294,7 +1314,7 @@ def build_book_html(
             elif sb.title and sb.title != ch.title:
                 story_html_parts.append(f'<h3 class="story-h3">{_esc(sb.title)}</h3>')
             if sb.lead:
-                story_html_parts.append(f'<p class="story-lead">{_render_md_inline(sb.lead, model)}</p>')
+                story_html_parts.append(f'<p class="story-lead">{_render_md_inline(sb.lead, model, profile == "print")}</p>')
             _, _, story_plates = _render_geography(sb.maps, t, thumb_dir, theme, print_map=profile == "print")
             headings = {text for kind, text in sb.paragraphs if kind == "h2"}
             for key, _, plate in story_plates:
@@ -1437,12 +1457,12 @@ def build_book_html(
 
     if closing:
         act3_parts.append(closing)
-    elif model.research_questions:
+    elif full_questions:
         q_html = "".join(
             f'<div class="q-item"><div class="q-title">Q {q.q_no:02d} · {_esc(q.title)}</div>'
             + (f'<div class="q-det">{_esc(q.detail)}</div>' if q.detail else "")
             + "</div>"
-            for q in model.research_questions
+            for q in full_questions
         )
         act3_parts.append(
             f'<section class="archive-sec" id="sec-questions">'
@@ -1630,21 +1650,3 @@ def export_book(
             "needs_owner_review": ["stories", "images"],
         },
     }
-
-MAP_CSS = """
-.named-map .map-row {display:block}
-.named-map .map-key {display:none}
-.named-map .plot {width:160mm;height:96mm;margin:auto}
-.named-map .topo {opacity:.78}
-.map-label {position:absolute;background:#fffaf0;color:#28231f;font:bold 9.5pt/1.25 var(--sans);
-    padding:.3mm 1mm;white-space:nowrap;transform:translateY(-50%)}
-.named-map .endpoints {border-top:.65pt solid var(--gold);padding-top:2mm;margin-top:3mm;font-size:10pt}
-.historical {text-align:center}
-.map-overview {position:relative;display:inline-block;max-width:100%;vertical-align:top}
-.map-overview span {position:absolute;left:30%;top:30%;width:40%;height:40%;border:1.3pt solid #fff9db;
-    outline:1.1pt solid #773022}
-.historical figcaption {display:flex;align-items:center;text-align:left;gap:5mm;font-size:9pt}
-.map-detail {width:55%;flex:none;overflow:hidden}
-.map-detail img {width:100%;max-height:68mm;object-fit:contain;transform:scale(2.5)}
-.historical figcaption>div:last-child {flex:1}
-"""

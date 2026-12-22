@@ -2497,9 +2497,12 @@ def build_book_model(
     # The source catalogue can include a record with another, withheld participant.
     # Check every participant before illustrating a new page with its actual scan.
     participants = defaultdict(set)
-    for rid, pid in con.execute("SELECT record_id, person_id FROM person_records"):
+    subjects = defaultdict(set)
+    for rid, pid, role in con.execute("SELECT record_id, person_id, role FROM person_records"):
         participants[rid].add(pid)
-    crops = {r["id"]: (r["crop_path"], participants[r["id"]]) for r in sorted_recs
+        if role in ("principal", "groom", "bride", "child", "resident", "deceased"):
+            subjects[rid].add(pid)
+    crops = {r["id"]: (r["crop_path"], participants[r["id"]], subjects[r["id"]]) for r in sorted_recs
              if r["crop_path"] and all(pid in persons and not persons[pid]["withheld"]
                                        and not persons[pid]["restricted_kinds"] for pid in participants[r["id"]])}
     topics = [(pid, public_topics[q]) for pid in named for q in research_by_person[pid] if q in public_topics]

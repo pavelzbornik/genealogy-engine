@@ -68,7 +68,7 @@ def _life(person, entry, locale, date):
         verb = verbs[2*i + (person["sex"] == "F")]
         full = bool(iso and len(iso) == 10)
         prep = {"cs": "" if full else "v roce ", "fr": "le " if full else "en "}.get(locale, "on " if full else "in ")
-        if iso and len(iso) == 7 and locale == "cs":
+        if iso and len(iso) == 7:
             return entry.vital_line
         sentences.append(f"{verb} {prep}{when}" + (f" ({place})" if place else ""))
     return (f" {_TEXT.get(locale, _TEXT['en'])[3]} ").join(sentences) + "."
@@ -87,7 +87,15 @@ def select_reading(model, people, cfg, clean, date, crops, topics):
             for child in children:
                 if child[2:] in entries:
                     parents[child[2:]].append(anchor[2:])
-    opts = cfg.get("family_sheet", {})
+    opts = cfg.get("family_sheet")
+    if not isinstance(opts, dict):
+        opts = {}
+    paragraphs = opts.get("paragraphs")
+    if not isinstance(paragraphs, dict):
+        paragraphs = {}
+
+    def copy(value):
+        return clean(value.strip()) if isinstance(value, str) else ""
     candidates = []
     for child, pair in parents.items():
         if opts.get("child", child) != child or len(pair) != 2 or child in pair:
@@ -107,8 +115,9 @@ def select_reading(model, people, cfg, clean, date, crops, topics):
             if requested is not None and requested != source.record_id:
                 continue
             if source.record_id in crops:
-                path, participants = crops[source.record_id]
-                if participants.intersection(ids) and source.title:
+                path, participants, subjects = crops[source.record_id]
+                linked = participants if requested else subjects
+                if linked.intersection(ids) and source.title:
                     return path, source.source_no, source.title
         return ()
 
@@ -120,14 +129,17 @@ def select_reading(model, people, cfg, clean, date, crops, topics):
         result.household = (entries[child], [entries[p] for p in pair])
         for pid in pair:
             older = [entries[p] for p in parents[pid] if entries[p].status == "doc"]
-            paragraph = clean(str(opts.get("paragraphs", {}).get(pid, "")))
+            paragraph = copy(paragraphs.get(pid))
             result.portraits.append((older, paragraph or _life(people[pid], entries[pid], model.locale, date)))
-        result.note = clean(str(opts.get("note", "")))
+        result.note = copy(opts.get("note"))
         result.evidence = image(focus, opts.get("record"))
 
-    for item in cfg.get("memory_questions", []):
-        pid = item.get("person")
-        prompt = clean(str(item.get("text", "")).strip())
+    questions = cfg.get("memory_questions")
+    for item in questions if isinstance(questions, list) else ():
+        if not isinstance(item, dict) or not isinstance(item.get("person"), str):
+            continue
+        pid = item["person"]
+        prompt = copy(item.get("text"))
         if pid in entries and prompt and not JARGON.search(prompt):
             result.questions.append((entries[pid], prompt, ""))
         if len(result.questions) == 3:
@@ -146,7 +158,7 @@ def select_reading(model, people, cfg, clean, date, crops, topics):
         for pid in dict.fromkeys([*focus, *entries]):
             if len(result.questions) == 3:
                 break
-            if entries[pid].status == "doc" and all(q[0] != entries[pid] for q in result.questions):
+            if (entries[pid].status == "doc" or pid in focus) and all(q[0] != entries[pid] for q in result.questions):
                 result.questions.append((entries[pid], text[7][len(result.questions)], ""))
     if result.questions:
         excluded = [result.evidence[1]] if result.evidence and not cfg.get("memory_record") else []
@@ -175,6 +187,8 @@ def _figure(evidence, uri):
 
 def reading_pages(model, uri):
     """Return pairs of contents title and page markup for the portrait and closing."""
+    from .book_register import generation_label
+
     r = model.reading
     t = _TEXT.get(model.locale, _TEXT["en"])
     sheet = closing = ""
@@ -197,7 +211,7 @@ def reading_pages(model, uri):
             child_label += " · " + {"cs": "Rodinné vyprávění", "fr": "Récit familial"}.get(model.locale, "Family account")
         generation = ""
         if pair[0].gen and pair[0].gen == pair[1].gen:
-            generation = f"{escape(model_generation(model.locale))} {pair[0].gen} · "
+            generation = f"{escape(generation_label(pair[0].gen, model.locale))} · "
         relation = {"cs": "Jejich dítě · ", "fr": "Parents de "}.get(model.locale, "Parents of ")
         sheet = (f'<section class="archive-sec reader-page" id="sec-household"><h2 class="sec-h2">{title}</h2>'
                  f'<div class="reader-lead">{generation}{relation}{_link(child, False)}</div>'
@@ -217,10 +231,6 @@ def reading_pages(model, uri):
                    f'<div class="memory-lines"><small>{paragraph(t[6])}</small>'
                    + '<div class="ruled-line"></div>' * 5 + '</div></section>')
     return (t[0], sheet), (paragraph(t[4]), closing)
-
-
-def model_generation(locale):
-    return {"cs": "Generace", "fr": "Génération"}.get(locale, "Generation")
 
 
 READING_CSS = """
@@ -274,6 +284,8 @@ def index_key(label, locale):
             c = unicodedata.normalize("NFD", c)[0]
         weights_in_name.append(weights.get(c, ord(c[0]) + 100 if c.isalpha() else -1))
         value = value[len(c):]
+    if not weights_in_name or not 0 <= weights_in_name[0] < len(alphabet):
+        weights_in_name.insert(0, -1)
     return tuple(weights_in_name), label
 
 

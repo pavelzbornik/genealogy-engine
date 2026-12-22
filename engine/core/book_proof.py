@@ -15,8 +15,9 @@ def check_numbers(markup, found, destinations):
     pending = Counter(map(html.unescape, expected))
     checked = incorrect = 0
     for _, key, printed, linked in found:
-        if pending[key] > 0:
-            pending[key] -= 1
+        if pending[key] <= 0:
+            continue
+        pending[key] -= 1
         checked += 1
         if printed != destinations.get(key) or printed != linked:
             incorrect += 1
@@ -62,7 +63,7 @@ def proof_checks(html_path, pdf_path):
             with pymupdf.open(pdf_path) as doc:
                 destinations = {k: v["page"] + 1 for k, v in doc.resolve_names().items() if "page" in v}
                 report["references"] = check_numbers(markup, _printed_numbers(doc, destinations), destinations)
-        except (ImportError, AttributeError, OSError, RuntimeError, ValueError):
-            # The PDF writer also works without MuPDF or with older inspection libraries.
+        except Exception:
+            # Inspection is optional. MuPDF versions raise different native error classes.
             pass
     return report
