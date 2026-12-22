@@ -15,13 +15,29 @@ from urllib.parse import urlsplit
 
 
 @dataclass(frozen=True)
+class TicketUse:
+    """What one item of an access ticket is (`engine access take --use <name>`)."""
+
+    name: str
+    unit: str            # 1 item = 1 <unit>
+    item_gap: float      # minimum seconds between items (`engine access next` sleeps it)
+    request_gap: float   # minimum seconds between requests; an item may need several, which the caller spaces
+
+
+@dataclass(frozen=True)
 class BrowserPolicy:
     kind: str            # "download" (page script saves files) or "view" (agent reads frames in the viewer)
-    batch_max: int       # items per ticket
+    batch_max: int       # items per ticket, whatever its use
     per_hour: int        # items per rolling hour, all threads together
     batch_pause: float   # seconds after a batch ends before the next ticket is granted
-    item_gap: float      # minimum seconds between items inside a batch
+    item_gap: float      # minimum seconds between images inside a batch
     lease: float         # seconds a granted ticket lives without `done`
+    more_uses: Tuple[TicketUse, ...] = ()   # uses besides the default "image"; all share queue, lock and budget
+
+    @property
+    def uses(self) -> Tuple[TicketUse, ...]:
+        """The default use (1 item = 1 image) first, then the others."""
+        return (TicketUse("image", "image", self.item_gap, self.item_gap), *self.more_uses)
 
 
 @dataclass(frozen=True)
@@ -424,6 +440,7 @@ _SOURCE_LIST: Tuple[Source, ...] = (
             batch_pause=120,
             item_gap=20,
             lease=1800,
+            more_uses=(TicketUse("api", "person or plan item", item_gap=4, request_gap=4),),   # tree API helpers
         ),
         credentials=("GENEALOGY_FAMILYSEARCH_USERNAME", "GENEALOGY_FAMILYSEARCH_PASSWORD"),
         credentials_plain_ok=True,
@@ -507,6 +524,18 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         ),
         note="Find a Grave: memorials and grave photos; user's browser only (robots.txt names AI agents).",
     ),
+    Source(
+        name="matricula",
+        automated_browser=False,
+        hosts=("matricula-online.eu",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "Matricula Online's terms of use prohibit automated retrieval of images and metadata, so neither scripts, "
+            "trawl nor an automated browser may read it. Have the user open the book in a normal browser and give you "
+            "the citation or a screenshot (archives-at). Do not work around this (another User-Agent, tool or headers)."
+        ),
+        note="Matricula Online (church registers): user's browser only (terms prohibit automated retrieval).",
+    ),
 )
 
 SOURCES: Dict[str, Source] = {src.name: src for src in _SOURCE_LIST}
@@ -561,6 +590,24 @@ def brake_groups() -> Dict[str, str]:
 def brake_key(src: Source) -> str:
     """The name a source's brake record is kept under: its group, else its first host."""
     return src.group or src.hosts[0]
+
+
+def group_members(src: Source) -> Tuple[str, ...]:
+    """Names of the sources that share this source's queue, lock and budget (itself included), or () without a group."""
+    return tuple(s.name for s in SOURCES.values() if s.group == src.group) if src.group else ()
+
+
+def access_policy(src: Source) -> Tuple[str, str]:
+    """(key, short text) saying how an agent may read the source, from the fields the brake and page_reader enforce."""
+    if not src.automated_browser:
+        return "manual_only", "manual only (no scripts, no automated browser)"
+    if src.browser is not None or src.signin is not None:
+        return "browser_only", "browser only" + (", with a ticket" if src.browser is not None else "")
+    if src.ban_message is None:
+        return "scripts_allowed", "scripts allowed"
+    if src.script_paths in (None, _NO_SCRIPTS):
+        return "browser_needs_yes", "browser only, an agent's browser needs the user's yes"
+    return "scripts_allowed", "scripts allowed on some pages, the rest in a browser with the user's yes"
 
 
 def brake_scan_start() -> Dict[str, re.Pattern[str]]:

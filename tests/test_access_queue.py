@@ -344,11 +344,6 @@ def test_done_clamp_releases_when_used_exceeds_count(isolated_brake):
     g = access.take("ad38", count=3, owner="a", now=t)
     assert isinstance(g, access.Grant)
 
-    # Without clamp, used > count still raises ValueError and keeps the lease
-    with pytest.raises(ValueError, match="between 0 and 3"):
-        access.done(g.ticket, used=5, now=t + 10)
-    assert len(access.status("ad38", now=t + 10)[0]["queue"]) == 1
-
     # With clamp=True, used is clamped to count and the lease is released
     access.done(g.ticket, used=5, now=t + 10, clamp=True)
     st = access.status("ad38", now=t + 10)[0]
@@ -389,3 +384,151 @@ def test_arkotheque_portals_share_one_queue(isolated_brake):
     assert isinstance(g, access.Grant) and g.source == "ad04"
     for name in ("ad04", "ad83", "ad38"):
         assert isinstance(access.take(name, count=1, owner="b", now=t + 1), access.Waiting)
+
+
+def test_an_image_ticket_is_the_default_use(isolated_brake):
+    from engine.adapters.common import access
+
+    g = access.take("familysearch", count=2, owner="a", now=1_000_000.0)
+    assert (g.use, g.unit, g.item_gap, g.request_gap) == ("image", "image", 20, 20)
+    assert access.take("ad38", count=2, owner="a", now=1_000_000.0).to_dict()["unit"] == "image"
+
+
+def test_api_use_has_its_own_gap_and_keeps_the_shared_limits(isolated_brake):
+    from engine.adapters.common import access
+
+    t = 1_000_000.0
+    g = access.take("familysearch", count=10, owner="a", use="api", now=t)
+    assert isinstance(g, access.Grant)
+    assert (g.use, g.unit, g.item_gap, g.request_gap) == ("api", "person or plan item", 4, 4)
+
+    slept = []
+    assert access.next_item(g.ticket, now=t, sleep=slept.append) == 1
+    assert access.next_item(g.ticket, now=t + 1, sleep=slept.append) == 2
+    assert slept == [pytest.approx(3.0)]
+
+    # one queue and one hourly budget for both uses
+    assert isinstance(access.take("familysearch", count=1, owner="b", now=t + 5), access.Waiting)
+    assert access.status("familysearch", now=t + 5)[0]["items_last_hour"] == 10
+    with pytest.raises(ValueError, match="between 1 and 10"):
+        access.take("familysearch", count=11, owner="a", use="api", now=t)
+
+
+def test_a_ticket_keeps_its_use_when_polled(isolated_brake):
+    from engine.adapters.common import access
+
+    t = 1_000_000.0
+    g = access.take("familysearch", count=1, owner="a", now=t)
+    w = access.take("familysearch", count=1, owner="b", use="api", now=t + 1)
+    assert isinstance(w, access.Waiting) and w.use == "api"
+    access.done(g.ticket, now=t + 2)
+    with pytest.raises(ValueError, match="api"):
+        access.take("familysearch", count=1, owner="b", use="image", ticket=w.ticket, now=t + 3)
+    polled = access.take("familysearch", count=1, owner="b", ticket=w.ticket, now=t + 200)
+    assert isinstance(polled, access.Grant) and polled.use == "api"
+
+
+def test_unknown_use_is_refused_and_an_old_ticket_counts_as_image(isolated_brake):
+    from engine.adapters.common import access
+
+    t = 1_000_000.0
+    with pytest.raises(ValueError, match="image, api"):
+        access.take("familysearch", count=1, use="tree", now=t)
+    with pytest.raises(ValueError, match="image"):
+        access.take("ad38", count=1, use="api", now=t)
+
+    g = access.take("familysearch", count=2, owner="a", now=t)
+    path = isolated_brake / "familysearch.org.json"
+    st = json.loads(path.read_text())
+    del st["queue"][0]["use"]   # written by an engine from before ticket uses
+    path.write_text(json.dumps(st))
+    assert access.take("familysearch", count=2, ticket=g.ticket, now=t).use == "image"
+    slept = []
+    access.next_item(g.ticket, now=t, sleep=slept.append)
+    access.next_item(g.ticket, now=t, sleep=slept.append)
+    assert slept == [pytest.approx(20.0)]
+
+
+def test_done_records_an_overrun(isolated_brake):
+    from engine.adapters.common import access
+
+    t = 1_000_000.0
+    g = access.take("familysearch", count=10, owner="a", now=t)
+    assert access.done(g.ticket, used=20, now=t + 100) == 10
+    st = access.status("familysearch", now=t + 100)[0]
+    assert st["queue"] == [] and st["items_last_hour"] == 20
+
+    g = access.take("familysearch", count=10, owner="a", now=t + 220)
+    with pytest.raises(ValueError, match="0 or more"):
+        access.done(g.ticket, used=-1, now=t + 230)
+    with pytest.raises(ValueError, match="typo"):
+        access.done(g.ticket, used=10_000_000, now=t + 230)
+    assert access.done(g.ticket, used=10, now=t + 230) == 0
+    assert access.status("familysearch", now=t + 230)[0]["items_last_hour"] == 30
+
+
+def test_an_overrun_past_the_hourly_budget_holds_the_queue(isolated_brake):
+    from engine.adapters.common import access
+
+    t = 1_000_000.0
+    g = access.take("familysearch", count=10, owner="a", now=t)
+    access.done(g.ticket, used=75, now=t + 100)
+    w = access.take("familysearch", count=1, owner="b", now=t + 400)
+    assert isinstance(w, access.Waiting)
+    assert w.estimated_at == pytest.approx(t + 100 + 3600)
+
+
+@pytest.mark.parametrize("source, pause", [("familysearch", 120), ("ad38", 600)])
+def test_nothing_sent_waives_the_pause_but_used_0_does_not(isolated_brake, source, pause):
+    from engine.adapters.common import access, brake
+
+    t = 1_000_000.0
+    g = access.take(source, count=5, owner="a", now=t)
+    access.done(g.ticket, used=0, now=t + 10)
+    assert isinstance(access.take(source, count=5, owner="b", now=t + 11), access.Waiting)
+    access.done(access.status(source, now=t + 11)[0]["queue"][0]["ticket"], now=t + 12)
+
+    g = access.take(source, count=5, owner="a", now=t + 10 + pause)
+    access.done(g.ticket, nothing_sent=True, now=t + 20 + pause)
+    assert access.status(source, now=t + 20 + pause)[0]["items_last_hour"] == 0
+    assert isinstance(access.take(source, count=5, owner="b", now=t + 21 + pause), access.Grant)
+
+
+def test_nothing_sent_is_refused_when_the_ticket_shows_use(isolated_brake):
+    from engine.adapters.common import access
+
+    t = 1_000_000.0
+    g = access.take("familysearch", count=5, owner="a", now=t)
+    with pytest.raises(ValueError, match="nothing"):
+        access.done(g.ticket, used=2, nothing_sent=True, now=t + 1)
+    access.next_item(g.ticket, now=t + 1)
+    with pytest.raises(ValueError, match="nothing"):
+        access.done(g.ticket, nothing_sent=True, now=t + 2)
+    assert len(access.status("familysearch", now=t + 2)[0]["queue"]) == 1   # still held
+
+    d = access.take("ad38", count=5, owner="a", now=t)
+    access.require_granted(d.ticket, "ad38", now=t + 1)
+    with pytest.raises(ValueError, match="nothing"):
+        access.done(d.ticket, nothing_sent=True, now=t + 2)
+
+
+def test_waiting_and_status_name_the_shared_queue(isolated_brake):
+    from engine.adapters.common import access
+
+    t = 1_000_000.0
+    access.take("ad04", count=1, owner="a", now=t)
+    w = access.take("ad38", count=1, owner="b", now=t + 1)
+    assert w.group == "arkotheque" and w.group_members == ("ad38", "ad04", "ad83")
+    row = access.status("ad83", now=t + 1)[0]
+    assert row["group"] == {"name": "arkotheque", "members": ["ad38", "ad04", "ad83"]}
+    assert access.status("familysearch", now=t)[0]["group"] is None
+
+
+def test_take_on_a_manual_only_source_gives_the_reason(isolated_brake):
+    from engine.adapters.common import access
+
+    for name in ("matricula", "https://data.matricula-online.eu/en/", "findagrave"):
+        with pytest.raises(ValueError, match="manual only"):
+            access.take(name, count=1, owner="a", now=1_000_000.0)
+    with pytest.raises(ValueError, match="terms"):
+        access.take("matricula", count=1, owner="a", now=1_000_000.0)

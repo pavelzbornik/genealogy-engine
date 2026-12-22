@@ -67,6 +67,7 @@ FROZEN_BANNED_PATTERNS = {
     "libramemoria.com": r"(?!)",
     "billiongraves.com": r"(?!)",
     "findagrave.com": r"(?!)",
+    "matricula-online.eu": r"(?!)",
 }
 
 FROZEN_BAN_TEXT_PATTERNS = {
@@ -186,3 +187,46 @@ def test_browser_policies():
         else:
             slot = "GENEALOGY_" + src.name.upper().replace("-", "_")
             assert src.credentials == (f"{slot}_USERNAME", f"{slot}_PASSWORD"), src.name
+
+
+def test_ticket_uses():
+    from engine.adapters.common import sources
+
+    fs = sources.SOURCES["familysearch"].browser
+    assert [(u.name, u.unit, u.item_gap, u.request_gap) for u in fs.uses] == [
+        ("image", "image", 20, 20),
+        ("api", "person or plan item", 4, 4),
+    ]
+    for name in ("ad38", "ad04", "ad83"):
+        assert [(u.name, u.item_gap) for u in sources.SOURCES[name].browser.uses] == [("image", 3)]
+
+
+def test_access_policy_comes_from_the_registry_fields():
+    from engine.adapters.common import sources
+
+    want = {
+        "scripts_allowed": ("nominatim", "ad69", "cgd", "mza", "as-torino"),
+        "browser_only": ("familysearch", "ad38", "ad04", "ad83"),
+        "browser_needs_yes": ("soa-trebon", "soa-praha", "ad01", "geneanet", "ahmp"),
+        "manual_only": ("matricula", "libramemoria", "billiongraves", "findagrave"),
+    }
+    for policy, names in want.items():
+        for name in names:
+            assert sources.access_policy(sources.SOURCES[name])[0] == policy, name
+    assert "some pages" in sources.access_policy(sources.SOURCES["mza"])[1]
+
+
+def test_matricula_is_manual_only():
+    from engine.adapters.common import sources
+
+    src = sources.source_for("https://data.matricula-online.eu/en/")
+    assert src is not None and src.name == "matricula"
+    assert sources.source_for("hosted-images.matricula-online.eu") == src
+    assert src.automated_browser is False and src.browser is None
+
+
+def test_group_members():
+    from engine.adapters.common import sources
+
+    assert sources.group_members(sources.SOURCES["ad04"]) == ("ad38", "ad04", "ad83")
+    assert sources.group_members(sources.SOURCES["familysearch"]) == ()

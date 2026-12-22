@@ -135,6 +135,19 @@ def test_matricula_preview_and_czech_alias_resize(opt, monkeypatch, tmp_path, ca
     assert runs == [["magick", out, "-resize", "25%", out]]
 
 
+@pytest.mark.parametrize("rest", [["info"], ["1", "out.jpg"]])
+def test_matricula_img_refuses_matricula(rest, monkeypatch, capsys):
+    from engine.adapters.common import sources
+
+    mi = importlib.import_module("matricula_img")
+    monkeypatch.setattr(mi.urllib.request, "urlopen", lambda *a, **k: pytest.fail("contacted the site"))
+    monkeypatch.setattr(sys, "argv", ["matricula_img.py", "https://data.matricula-online.eu/en/demo/book-1/?pg=2", *rest])
+    with pytest.raises(SystemExit) as exc:
+        mi.main()
+    assert exc.value.code == 3
+    assert sources.SOURCES["matricula"].ban_message in capsys.readouterr().err
+
+
 def test_matricula_usage_names_the_english_option():
     doc = importlib.import_module("matricula_img").__doc__
     assert "[preview]" in doc and "Czech alias" in doc

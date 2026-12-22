@@ -181,6 +181,16 @@ def test_success_blocks_a_second_sign_in_unless_forced():
     signin.begin(FS, "b", timeout=60, force=True, now=T0 + 60)
 
 
+def test_an_old_success_is_reported_as_expired():
+    fresh = sources.SOURCES[FS].signin.signed_in_fresh
+    a = signin.begin(FS, "a", timeout=60, now=T0)
+    signin.finish(FS, a, "ok", now=T0 + 20)
+    assert signin.status(FS, now=T0 + 20 + fresh - 1)["state"] == "signed_in"
+    st = signin.status(FS, now=T0 + 20 + fresh)
+    assert st["state"] == "expired" and st["may_start"] is True and st["age_s"] == fresh
+    signin.begin(FS, "b", timeout=60, now=T0 + 20 + fresh)
+
+
 def test_a_failure_holds_everyone_off_even_with_force():
     cooldown = sources.SOURCES[FS].signin.failure_cooldown
     a = signin.begin(FS, "a", timeout=60, now=T0)
