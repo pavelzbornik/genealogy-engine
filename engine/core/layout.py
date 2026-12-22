@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from typing import Optional, Tuple, Union
 
 PathLike = Union[str, "os.PathLike[str]"]
@@ -80,3 +81,35 @@ def parishes_file(root: PathLike) -> str:
     names = ("fary.json", "parishes.json") if is_unmigrated(root) else ("parishes.json", "fary.json")
     chosen, other = (os.path.join(data, n) for n in names)
     return other if not os.path.exists(chosen) and os.path.exists(other) else chosen
+
+
+def main_checkout(root: PathLike) -> Optional[str]:
+    """This workspace's folder in the repository's main checkout when `root` is in a linked Git worktree, else None
+    (the main checkout itself, no repository, no git, a bare repository)."""
+    root = os.fspath(root)
+    # a hook's GIT_DIR and friends would answer for another repository
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX")}
+
+    def git(*args: str) -> str:
+        done = subprocess.run(["git", *args], cwd=root, env=env, capture_output=True, encoding="utf-8", timeout=20)
+        return done.stdout.rstrip("\n") if done.returncode == 0 else ""
+
+    try:
+        found = git("rev-parse", "--git-dir", "--git-common-dir").split("\n")
+        if len(found) != 2:
+            return None
+        git_dir, common = (os.path.realpath(os.path.join(root, p)) for p in found)
+        if git_dir == common:
+            return None
+        if os.path.basename(common) == ".git":
+            top = os.path.dirname(common)
+        else:   # a submodule's repository lives in .git/modules/<name> and names its checkout in core.worktree
+            top = git("--git-dir", common, "config", "--get", "core.worktree")
+            if not top:
+                return None
+            top = os.path.join(common, top)
+        folder = os.path.normpath(os.path.join(top, git("rev-parse", "--show-prefix")))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return folder if os.path.isdir(folder) else None

@@ -11,7 +11,7 @@ from typing import List, Optional
 from .adapters.fr import research_cli
 from .adapters.common import europe_cli
 from .core.calendars import parse_date
-from .core.coverage import (PlaceCatalogue, build_coverage, diff_coverage, filter_coverage_queue,
+from .core.coverage import (ROW_KEYS, PlaceCatalogue, build_coverage, diff_coverage, filter_coverage_queue,
                             format_coverage_markdown)
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (REGISTRIES, clear_boxes, record_media, accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
@@ -838,16 +838,30 @@ def build_parser() -> argparse.ArgumentParser:
             "known place the workspace's list applies. Only scitani_chybi counts toward\n"
             "step 3. census_houses_read ([year, place, [houses]]) lists houses already read for a missing year, from census\n"
             "records whose title names a house and from logged house checks. Places are shown under their place catalogue\n"
-            "name; --place also matches any alias."
+            "name; --place also matches any alias.\n\n"
+            "FamilySearch snapshots (step 2) come from the work folder's fs_sync/, and in a Git worktree without any\n"
+            "from the main checkout's (read only; stderr names the folder). With none, \"snapshots\": {\"step_2\":\n"
+            "\"unknown\"} and by_step 2 is null.\n\n"
+            "--by archive counts each person once, under the archive of one place (row key place_id). The archive is\n"
+            "the portal with most volumes catalogued for that place (other_archives has the rest), else that of its\n"
+            "parish. Places without one are listed by country and region, or under \"unknown\". `source` is the name\n"
+            "`access status` uses.\n\n"
+            "Keys of every --json queue row (null when there is no value):\n"
+            + "".join(f"  {key:<19} {text}\n" for key, text in ROW_KEYS.items())
         ),
     )
-    p_cov.add_argument("-n", "--limit", type=int, default=30, help="Max queue rows to return")
+    p_cov.add_argument("-n", "--limit", type=int, default=None,
+                       help="Max queue rows to return (default 30), or max archives with --by (default all)")
     p_cov.add_argument("--out", default=None, help="Write full JSON snapshot to file")
     p_cov.add_argument("--json", action="store_true", help="Print the complete JSON snapshot")
     p_cov.add_argument("--markdown", "--md", dest="markdown", action="store_true", help="Render filtered worklist as Markdown")
     p_cov.add_argument("--surname", "--prijmeni", dest="surname", default=None, help="Filter by surname substring")
     p_cov.add_argument("--step", "--krok", dest="step", type=int, choices=(1, 2, 3, 4, 5), default=None, help="Filter by step number (1..5)")
-    p_cov.add_argument("--place", "--obec", dest="place", default=None, help="Filter by place substring; a catalogue place matches under any of its names")
+    p_cov.add_argument("--place", "--obec", dest="place", action="append", default=None,
+                       help="Filter by place substring; a catalogue place matches under any of its names. Repeat it for "
+                            "several places in one call (place_totals counts the rows of each)")
+    p_cov.add_argument("--by", choices=["archive"], default=None,
+                       help="Group the filtered worklist: people per archive, their places and lowest ancestor number")
     p_cov.add_argument("--diff", dest="diff_snapshot", default=None, help="Compare against a previous JSON snapshot (alias for `rozdil <file>`)")
     p_cov.add_argument("--snapshots", default=None, help="Glob for FamilySearch snapshots (relative to workspace root)")
     p_cov.add_argument("operation", nargs="?", choices=["rozdil"], help="Compare against a previous snapshot")
@@ -2336,6 +2350,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if bool(args.operation) != bool(args.snapshot):
             parser.error("coverage rozdil requires a snapshot path")
         diff_path = args.diff_snapshot or args.snapshot
+        limit = 30 if args.limit is None and not args.by else args.limit
+        if args.by and diff_path:
+            parser.error("--by cannot be combined with a snapshot comparison")
         base_cov = None
         if diff_path:
             with open(diff_path, encoding="utf-8") as f:
@@ -2349,6 +2366,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
             full_cov = build_coverage(con, limit=None, root=root, snapshots=args.snapshots,
                                       legacy_before=base_cov if isinstance(base_cov, list) else None)
             catalogue = PlaceCatalogue.from_db(con)
+            filtered = [] if diff_path else filter_coverage_queue(
+                full_cov["queue"], surname=args.surname, step=args.step, place=args.place, places=catalogue)
+            if args.by:
+                from .core.coverage_archives import format_archives, group_by_archive
+                grouped = {"summary": full_cov["summary"], "snapshots": full_cov["snapshots"],
+                           "queue_total": len(filtered), "archives": group_by_archive(con, root, filtered)}
         finally:
             con.close()
         if args.out:
@@ -2357,15 +2380,18 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 json.dump(full_cov, f, ensure_ascii=False, indent=2)
         if diff_path:
             print(json.dumps(diff_coverage(base_cov, full_cov), ensure_ascii=False, indent=2))
+        elif args.by:
+            print(json.dumps(grouped, ensure_ascii=False, indent=2) + "\n" if args.json
+                  else format_archives(grouped, markdown=args.markdown, limit=limit), end="")
         else:
-            filtered = filter_coverage_queue(
-                full_cov["queue"], surname=args.surname, step=args.step, place=args.place, places=catalogue
-            )
             shown = dict(full_cov)
             shown["queue_total"] = len(filtered)
-            shown["queue"] = filtered if args.json else filtered[:args.limit]
+            if len(args.place or ()) > 1:
+                shown["place_totals"] = {q: len(filter_coverage_queue(filtered, place=q, places=catalogue))
+                                         for q in args.place}
+            shown["queue"] = filtered if args.json else filtered[:limit]
             if args.markdown:
-                print(format_coverage_markdown({"summary": full_cov["summary"], "queue": filtered}, limit=args.limit), end="")
+                print(format_coverage_markdown(dict(full_cov, queue=filtered), limit=limit), end="")
             else:
                 print(json.dumps(shown, ensure_ascii=False, indent=2))
         return 0
