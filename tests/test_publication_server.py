@@ -87,6 +87,14 @@ def test_answers_then_approval_through_the_page(served):
     assert "Approved on this device. Nothing uploaded." in _get(server.url)[2].decode()
 
 
+def test_an_answer_whose_book_could_not_be_built_says_so(served, monkeypatch):
+    from engine.core import publication_server
+    refused = {"verdict": "refused", "decisions": [], "refusals": [{"message": "The chosen file does not exist."}]}
+    monkeypatch.setattr(publication_server, "answer", lambda *args: refused)
+    status, body = _post(served[2].endpoint("answer"), {"decision": "x", "choice": "y"})
+    assert (status, body) == (409, b"The chosen file does not exist.")
+
+
 def test_only_proof_pdfs_are_served(served):
     out, _, server = served
     status, kind, body = _get(server.endpoint("file/proof/shared/book-interior.pdf"))

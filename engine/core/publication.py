@@ -728,10 +728,8 @@ def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any],
                   "publication_id": saved.get("publication_id") or hashlib.sha256(os.urandom(16)).hexdigest()[:12],
                   "answers": answers})
     saved.setdefault("edition_version", 0)
+    (out / "approval.json").unlink(missing_ok=True)     # before the new answers: it approved the old ones
     save_publishing_settings(out, saved)
-    for name in ("approval.json",):
-        if (out / name).exists():
-            (out / name).unlink()
     for name in ("proof", "work"):
         shutil.rmtree(out / name, ignore_errors=True)
 

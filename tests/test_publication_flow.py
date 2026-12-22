@@ -307,6 +307,17 @@ def test_the_selection_note_is_in_the_books_language(tmp_path, renderer, languag
 from engine.__main__ import main as cli_main  # noqa: E402
 
 
+def test_publish_answer_says_when_the_book_could_not_be_built(tmp_path, renderer, monkeypatch, capsys):
+    from test_publication import _with_reader
+    package = _with_reader(monkeypatch, tmp_path)
+    out = tmp_path / "book"
+    build_proof(package, out)
+    package.unlink()
+    assert cli_main(["publish", "answer", str(out), "--decision", "media:permitted", "--choice", "leave_out"]) == 1
+    printed = capsys.readouterr().out
+    assert "does not exist" in printed and "Recorded" not in printed
+
+
 def test_publish_approve_without_a_terminal_refuses(tmp_path, renderer, monkeypatch, capsys):
     out, report = _proof(tmp_path)
     _answer_all(out, report)
