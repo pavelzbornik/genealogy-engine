@@ -322,10 +322,10 @@ def _large(tmp_path):
 def test_thousands_of_people_choose_a_legible_depth_and_list_continuations(tmp_path):
     root, con = _large(tmp_path)
     assert con.execute("SELECT COUNT(*) FROM persons").fetchone()[0] >= 3000
-    start = time.time()
-    report = render_couple_chart(con, root, str(tmp_path / "big.html"), partner_a=_deepest_husband(con),
-                                 layout="poster")
-    assert time.time() - start < 20
+    husband = _deepest_husband(con)   # slow itself, so it runs before the timer starts
+    start = time.process_time()   # CPU time: other jobs on the machine must not fail this test
+    report = render_couple_chart(con, root, str(tmp_path / "big.html"), partner_a=husband, layout="poster")
+    assert time.process_time() - start < 5
     assert report["unsupported"] is None
     assert 3 <= report["generations"] <= 6
     assert report["continued"], "a deep tree must say where its lines continue"
