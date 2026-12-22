@@ -90,13 +90,42 @@ def test_fresh_worktree_reads_the_main_checkouts_snapshots(tmp_path, capsys, sub
     assert _files(ws) == before and not (wt / "pracovni" / "fs_sync").exists()     # read only, never copied
 
 
-def test_worktree_with_its_own_snapshots_does_not_fall_back(tmp_path, capsys):
+def test_a_worktrees_own_snapshots_are_merged_with_the_main_checkouts(tmp_path, capsys):
     repo, ws = _repo(tmp_path)
-    _snapshot(ws)
+    folder = _snapshot(ws, {"sources": {"FS-222": {}}}).parent
     wt = _worktree(repo, tmp_path)
-    _snapshot(wt, {"sources": {"FS-9": {}}})
-    payload = json.loads(_run(capsys, wt, "--json").out)
-    assert _jan(payload)["krok"] == 2 and payload["snapshots"]["from"] == "workspace"
+    own = _snapshot(wt, {"sources": {"FS-9": {}}, "myheritage": {"FS-222": {}}}, "snapshot-2.json").parent
+    before = _files(ws)
+    out = _run(capsys, wt, "--json")
+    payload = json.loads(out.out)
+    assert 2 not in [k for k, _ in _jan(payload)["kroky"]]      # sources from one folder, MyHeritage from the other
+    assert payload["snapshots"] == {"step_2": "known", "from": "workspace and main checkout", "files": 2}
+    assert str(folder) in out.err and str(own) in out.err
+    assert _files(ws) == before
+
+
+def test_linked_and_copied_snapshots_count_once(tmp_path, capsys):
+    repo, ws = _repo(tmp_path)
+    one, two = _snapshot(ws), _snapshot(ws, {"sources": {"B": {}}}, "snapshot-2.json")
+    wt = _worktree(repo, tmp_path)
+    own = wt / "pracovni" / "fs_sync"
+    own.mkdir(parents=True)
+    (own / one.name).symlink_to(one)
+    (own / two.name).write_bytes(two.read_bytes())
+    for _ in range(2):                                          # read, then cached
+        assert json.loads(_run(capsys, wt, "--json").out)["snapshots"]["files"] == 2
+    (own / two.name).write_text(json.dumps({"sources": {"C": {}}}), encoding="utf-8")      # same name and size
+    assert two.stat().st_size == (own / two.name).stat().st_size
+    assert json.loads(_run(capsys, wt, "--json").out)["snapshots"]["files"] == 3
+
+
+def test_merge_order_and_file_times_do_not_matter(tmp_path):
+    """An ID is read when any snapshot has it, so neither captured_at nor a copy's fresh mtime can change that."""
+    old = _snapshot(tmp_path / "a", {"captured_at": "2026-01-01T00:00:00Z", "sources": {"A": [1]}, "myheritage": {"A": {}}})
+    new = _snapshot(tmp_path / "b", {"captured_at": "2026-02-01T00:00:00Z", "sources": {"A": [], "B": []}})
+    os.utime(old, (2_000_000_000, 2_000_000_000))
+    want = {"sources": {"A", "B"}, "record_matches_read": set(), "myheritage": {"A"}}
+    assert read_snapshots([str(old), str(new)])[0] == read_snapshots([str(new), str(old)])[0] == want
 
 
 def test_snapshots_option_wins_over_the_main_checkout(tmp_path, capsys):
@@ -105,7 +134,8 @@ def test_snapshots_option_wins_over_the_main_checkout(tmp_path, capsys):
     wt = _worktree(repo, tmp_path)
     (wt / "own.json").write_text(json.dumps({"sources": {"FS-9": {}}}), encoding="utf-8")
     payload = json.loads(_run(capsys, wt, "--json", "--snapshots", "own.json").out)
-    assert _jan(payload)["krok"] == 2 and payload["snapshots"]["from"] == "--snapshots"
+    assert _jan(payload)["krok"] == 2
+    assert payload["snapshots"] == {"step_2": "known", "from": "--snapshots", "files": 1}
     payload = json.loads(_run(capsys, wt, "--json", "--snapshots", "none-*.json").out)
     assert payload["snapshots"]["step_2"] == "unknown"
 
@@ -191,12 +221,12 @@ def test_snapshot_cache_reads_only_new_files_and_follows_every_change(tmp_path, 
     cache = tmp_path / "cache.json"
     opened = []
     real = cov_mod._snapshot_ids
-    monkeypatch.setattr(cov_mod, "_snapshot_ids", lambda path: opened.append(os.path.basename(path)) or real(path))
+    monkeypatch.setattr(cov_mod, "_snapshot_ids", lambda path, seen=(): opened.append(os.path.basename(path)) or real(path, seen))
 
     def read(*paths):
         opened.clear()
-        got = read_snapshots([str(p) for p in paths], str(cache))
-        assert got == read_snapshots([str(p) for p in paths], None)      # always equal to an uncached read
+        got, count = read_snapshots([str(p) for p in paths], str(cache))
+        assert (got, count) == read_snapshots([str(p) for p in paths], None)      # always equal to an uncached read
         del opened[len(opened) - len(paths):]
         return got, sorted(opened)
 
@@ -215,14 +245,14 @@ def test_snapshot_cache_reads_only_new_files_and_follows_every_change(tmp_path, 
     assert got["sources"] == {"A", "C"} and got["record_matches_read"] == set()
     cache.write_text("{broken", encoding="utf-8")
     assert read(one, three)[0]["sources"] == {"A", "C"}
-    cache.write_text('{"version": 1, "files": [], "ids": 3}', encoding="utf-8")
+    cache.write_text('{"version": 2, "files": [], "ids": 3}', encoding="utf-8")
     assert read(one, three)[0]["sources"] == {"A", "C"}
 
 
 def test_snapshot_cache_that_cannot_be_written_is_skipped(tmp_path):
     one = _snapshot(tmp_path / "ws")
     (tmp_path / "file").write_text("", encoding="utf-8")
-    assert read_snapshots([str(one)], str(tmp_path / "file" / "cache.json"))["sources"] == {"FS-222"}
+    assert read_snapshots([str(one)], str(tmp_path / "file" / "cache.json"))[0]["sources"] == {"FS-222"}
 
 
 def test_the_cache_lives_beside_the_database(tmp_path, capsys):
