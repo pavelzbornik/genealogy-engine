@@ -48,6 +48,8 @@ SOLVER_VAR = "GENEALOGY_PAGE_SOLVER"                 # base URL of a FlareSolver
 SOLVER_PROXY_VAR = "GENEALOGY_PAGE_PROXY_SOLVER"     # the vpn proxy as the solver's container reaches it
 ROBOTS_AGENTS = ("*", "rodokmen", "Claude-User")   # the brake's tool name (SOA Praha bans it) and the agent's
 CHALLENGE = page_reader_runner.CHALLENGE
+_BODY_CHECK = re.compile(r"anti-scraping protection|making sure you.re not a bot|" + page_reader_runner.SCRIPT_CHECK, re.I)
+_TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 REFUSAL = re.compile(r"Attack detected|Your request has been blocked|Access denied|Too many requests", re.I)
 VIEW_LIMIT = "view_limit_redirect"
 RUN_TIMEOUT = 300
@@ -61,6 +63,17 @@ class ReadResult:
     accepted: bool = False   # the page passed every check (a lingering bot check included), so a screenshot may be kept
     robots_refused: bool = False   # robots.txt disallowed the address (or a redirect hop), or could not be read
     stopped_here: bool = False     # this read's refusal recorded the brake stop
+
+
+def bot_check(body: bytes) -> bool:
+    """Is this response body a bot-check page instead of the data or page a script asked for? Only HTML counts. A
+    phrase that ordinary text can hold ("un instant") counts in the title only, and so does a Turnstile widget, which
+    a normal page can carry in a form."""
+    html = body[:200000].decode("utf-8", "replace").lstrip("\ufeff \t\r\n")
+    if not html.startswith("<"):
+        return False
+    title = _TITLE.search(html)
+    return bool((title and CHALLENGE.search(title.group(1))) or _BODY_CHECK.search(html))
 
 
 def _project(root: str) -> Dict[str, Any]:

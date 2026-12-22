@@ -213,8 +213,20 @@ BLOCK_PAGE_SIZE = 654   # AD38's "Attack detected" page
 def _is_block(res: Dict[str, Any]) -> bool:
     body = res.get("body") or b""
     head = body[:4000].decode("utf-8", "replace")
-    return (res.get("status") in (403, 429) or (len(body) == BLOCK_PAGE_SIZE and not body.startswith(b"\xff\xd8"))
-            or bool(re.search(r"attack detected|request has been blocked", head, re.I)))
+    return (res.get("status") in (401, 403, 429, 503)
+            or bool(re.search(r"attack detected|request has been blocked", head, re.I))
+            or (len(body) == BLOCK_PAGE_SIZE and not body.startswith(b"\xff\xd8") and not _is_js_check(res)))
+
+
+def _is_js_check(res: Dict[str, Any]) -> bool:
+    """The firewall's JavaScript check: a page that sends the browser on to /redirect_<token>/... instead of the data."""
+    from ..common import page_reader
+
+    return page_reader.bot_check(res.get("body") or b"")
+
+
+def _is_2xx(res: Dict[str, Any]) -> bool:
+    return 200 <= int(res.get("status") or 0) < 300
 
 
 def _write_replacing(folder: Path, name: str, data: bytes) -> None:
@@ -247,9 +259,11 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
     Opens the viewer in a new tab of the owner's browser. It clicks a "click to continue" gate only when the caller
     passes `click_gate` (the agent recorded the user's yes in this conversation) and a live `page gate` allowance
     covers the portal, and only that kind of gate (never a CAPTCHA or sign-in), once, on the portal's own origin. It reads the image list and fetches each view inside the tab, at least `delay`
-    seconds apart with a brake turn each, and writes `dest/vue-N.jpg` for JPEG bodies only. A block page or image
-    refusal records a stop. Returns (exit code, output): 0 all copied, 1 some missing, 2 refused (settings, ticket,
-    batch size), 3 stopped or blocked, 4 the gate needs the user.
+    seconds apart with a brake turn each, and writes `dest/vue-N.jpg` for JPEG bodies only. A block page or a refusal
+    (HTTP 401, 403, 429, 503) records a stop. The firewall's JavaScript check in place of the image list or a view ends
+    the batch; its redirect is never followed or loaded. Any other answer outside 2xx ends the batch too, except a 404
+    for a view, which is missing. Returns (exit code, output): 0 all copied, 1 some missing, 2 refused (settings,
+    ticket, batch size), 3 stopped or blocked, 4 the gate or the check needs the user.
     """
     from ..common import access, brake, page_reader, sources, workspace_browser as wb
 
@@ -312,6 +326,16 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
         release(0)
         return 4, {"error": message}
 
+    def left() -> Dict[str, List[int]]:
+        return {"copied": copied, "missing": [v for v in views if v not in copied]}
+
+    def js_check(what: str):
+        """The JavaScript check came instead of the data: release the ticket and leave the portal to the user."""
+        release(len(copied))
+        return 4, {"error": f"{src.name} answered {what} with its JavaScript bot check (a redirect page) instead of the "
+                            "data. Nothing was passed: the redirect was not followed or loaded, and no stop was "
+                            "recorded. The ticket is released. Don't fetch again on your own; tell the user", **left()}
+
     def lease_live() -> bool:
         """Is the ticket still granted and unexpired? Read-only: it doesn't dispatch the ticket again."""
         try:
@@ -373,6 +397,10 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
         info = backend.fetch(tab, str(parsed["infos_path"]), origin)
         if _is_block(info):
             return blocked(f"image list refused (HTTP {info['status']})")
+        if _is_js_check(info):
+            return js_check("the request for the image list")
+        if not _is_2xx(info):
+            return 1, {"error": f"the viewer's image list answered HTTP {info['status']}; nothing more fetched", **left()}
         try:
             media = json.loads(info["body"].decode("utf-8"))["medias"][0]["sources"]
         except (ValueError, KeyError, IndexError, TypeError):
@@ -394,6 +422,10 @@ def fetch_views(root: str, viewer_url: str, views: Sequence[int], dest: Union[st
             res = backend.fetch(tab, path.rstrip("/") + "/full/full/0/default.jpg", origin)
             if _is_block(res):
                 return blocked(f"view {view} refused (HTTP {res['status']})")
+            if _is_js_check(res):
+                return js_check(f"the request for view {view}")
+            if not _is_2xx(res) and res["status"] != 404:
+                return 1, {"error": f"view {view} answered HTTP {res['status']}; nothing more fetched", **left()}
             body = res["body"]
             if res["status"] != 200 or not body.startswith(b"\xff\xd8"):
                 missing.append(view)

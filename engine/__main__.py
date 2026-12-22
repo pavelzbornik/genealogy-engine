@@ -2675,8 +2675,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "brake":
         from .adapters.common import brake as brake_mod
-        if not args.brake_args or args.brake_args[0] not in ("status", "book", "stop", "unblock"):
-            print("brake: give status, book <site|url> <views>, stop <site|url> [reason] or unblock [site]", file=sys.stderr)
+        if not args.brake_args or args.brake_args[0] not in ("status", "book", "stop", "unblock", "curl"):
+            print("brake: give status, book <site|url> <views>, stop <site|url> [reason], unblock [site] or curl <arguments>", file=sys.stderr)
             return 2
         return brake_mod.main(args.brake_args) or 0
     if args.cmd == "access":
@@ -2901,6 +2901,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
                             naan=parsed["naan"],
                             kind=args.kind,
                         )
+            except ligeo_mod.BotCheck as exc:
+                print(f"fr ligeo: {exc}", file=sys.stderr)
+                return 4
             except (urllib.error.URLError, json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
                 print(f"ligeo request failed: {exc}", file=sys.stderr)
                 return 1

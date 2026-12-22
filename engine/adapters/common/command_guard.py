@@ -6,6 +6,8 @@ Denies in Bash and PowerShell:
 - `python -I` without `-X utf8`: `-I` ignores PYTHONUTF8, breaking UTF-8 output on Windows.
 - Concurrent-session git hazards: `git add .` / `-A` / `--all`, `git commit -a` / `-am`, `git push --force` / `-f`,
   and `git checkout --ours` / `--theirs` targeting `data/` or `project.json`.
+- `curl` or `wget` straight to an archive host (one sources.py registers or network_guard.py lists): the brake cannot
+  see it, so its refusals count for nobody. `brake curl` does the same under the brake.
 - Bare `convert` command (Windows system tool trap; use `magick` from ImageMagick 7).
 
 It is a text heuristic; on an error of its own it lets the command through, because a broken guard must not block work.
@@ -13,7 +15,7 @@ It is a text heuristic; on an error of its own it lets the command through, beca
 import functools, json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # with -I the script folder is not on the path
-from network_guard import CMD, without_quoted_text
+from network_guard import CMD, HEREDOC_BODY, is_archive, without_quoted_text
 
 
 def _old_kwargs(**renamed):
@@ -36,6 +38,116 @@ PYTHON = re.compile(CMD + r"(?:\S*/)?python(?:\.exe)?((?:\s+-[A-Za-z]+(?:\s+utf8
 HEREDOC = re.compile(r"\s-\s*<<")
 GIT_CMD = re.compile(CMD + r"(?:\S*/)?git(?:\.exe)?(?=\s)", re.I)
 CONVERT_CMD = re.compile(CMD + r"convert(?:\.exe)?(?=\s|$)", re.I)
+
+
+# what may stand between the start of a command and curl: assignments, `!`, wrappers with their options, a path
+_BEFORE = (r"(?:(?:\w+=(?:\"[^\"]*\"|'[^']*'|\S*)|!|if|while|until|command|nohup|sudo|xargs(?:\s+-\S+(?:\s+\d+)?)*|"
+           r"timeout(?:\s+-\S+)*\s+\S+)\s+)*")
+FETCH_CMD = re.compile(CMD + _BEFORE + r"(?:[^\s\"'=]*/)?(curl|wget)(?:\.exe)?(?=\s|$)", re.I)
+RUNS_SHELL = re.compile(r"(?:^|[;&|(\s/])(?:bash|sh|zsh)\b[^;&|]*$")
+BRAKED = r"\b(?:brake|slusne)(?:\.py)?[\"']?\s+"
+BRAKED_SHELL = re.compile(BRAKED + r"(?:bash|sh)\s+(?:-\w+\s+)*(\"(?:[^\"\\]|\\.)*\"|'[^']*')")
+WGET_VALUE_OPTS = {"-O", "-o", "-a", "-P", "-U", "-e", "-t", "-T", "-w", "-l", "-A", "-R", "-D", "-I", "-X", "-B", "-Q",
+                   "--output-document", "--output-file", "--directory-prefix", "--user-agent", "--header", "--referer",
+                   "--post-data", "--post-file", "--body-data", "--tries", "--timeout", "--wait"}
+TARGET_HOST = re.compile(r"(?:https?://)?(?:[^/@\s]*@)?([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)", re.I)
+
+
+def _blank(m, group):
+    """The match with one group replaced by spaces, so that positions in the command stay the same."""
+    a, b = m.start(group) - m.start(), m.end(group) - m.start()
+    return m.group(0)[:a] + " " * (b - a) + m.group(0)[b:]
+
+
+def _runnable(cmd):
+    """The command at the same length, without line continuations, heredoc text that no plain shell runs, and scripts
+    that run under the brake."""
+    def heredoc(m):
+        line = cmd[cmd.rfind("\n", 0, m.start()) + 1:m.start()]
+        return m.group(0) if RUNS_SHELL.search(line) and not re.search(BRAKED, line) else _blank(m, 2)
+    return BRAKED_SHELL.sub(lambda m: _blank(m, 1), HEREDOC_BODY.sub(heredoc, cmd.replace("\\\n", "  ")))
+
+
+def _words(cmd, pos):
+    """The words of the simple command from `pos` on, quotes removed. It ends at an unquoted separator, or at a quote
+    that closes the text around the command (`bash -c "curl ..."`)."""
+    words, word, i = [], None, pos
+    while i < len(cmd) and (cmd[i] not in ";&|\n)`" or cmd[i - 1:i + 1] == ">&"):   # 2>&1 ends nothing
+        c = cmd[i]
+        if c in "\"'":
+            end = cmd.find(c, i + 1)
+            if end < 0:
+                break
+            word, i = (word or "") + cmd[i + 1:end], end
+        elif c.isspace():
+            words, word = words + ([word] if word is not None else []), None
+        else:
+            word = (word or "") + c
+        i += 1
+    return words + ([word] if word is not None else [])
+
+
+def _fetch_targets(prog, words):
+    """The addresses in the arguments of curl or wget, without the values of other options (a Referer, a body)."""
+    long_opts, short_opts = WGET_VALUE_OPTS, ""
+    if prog == "curl":
+        try:
+            import brake
+            long_opts, short_opts = brake._CURL_VALUE_OPTS, brake._CURL_SHORT_VALUE_OPTS
+        except Exception:   # noqa: BLE001 - without the brake every value counts as a possible address
+            long_opts = ()
+    out, i = [], 0
+    while i < len(words):
+        w = words[i]
+        if w == "--url":
+            out += words[i + 1:i + 2]
+            i += 1
+        elif w.startswith("--url="):
+            out.append(w[6:])
+        elif w in long_opts:
+            i += 1
+        elif w.startswith("-") and not w.startswith("--"):
+            value_at = next((j for j, c in enumerate(w[1:], 1) if c in short_opts), None)
+            i += value_at == len(w) - 1   # "-sSo file": the value is the next word
+        elif not w.startswith("-"):
+            out.append(w)
+        i += 1
+    return out
+
+
+def _is_registered(host):
+    try:
+        import sources
+        if sources.source_for(host) is not None:
+            return True
+    except Exception:   # noqa: BLE001 - without the registry, network_guard's list decides
+        pass
+    return is_archive(host)
+
+
+def _raw_fetch_reason(cmd):
+    """Why to deny a curl or wget that goes to an archive host outside the brake, or None."""
+    cmd = _runnable(cmd)
+    for m in FETCH_CMD.finditer(without_quoted_text(cmd)):
+        targets = _fetch_targets(m.group(1).lower(), _words(cmd, m.end()))
+        texts = []
+        for t in targets:
+            host = TARGET_HOST.match(t)
+            if host:
+                texts.append(host.group(1))
+                continue
+            for name in re.findall(r"^\$\{?(\w+)", t):   # "$U/x": the values this command gives the variable
+                texts += re.findall(rf"\b{name}=(\S+)|\bfor\s+{name}\s+in\s+([^;\n]+)", cmd)
+        if re.search(r"\bxargs\b", m.group(0)):   # the addresses come through the pipe
+            texts.append(cmd[:m.start(1)])
+        for text in texts:
+            text = " ".join(text) if isinstance(text, tuple) else text
+            for host in TARGET_HOST.findall(text):
+                if _is_registered(host):
+                    return (f"Do not fetch {host} with raw {m.group(1)}: the brake cannot see the request or a refusal, "
+                            f"and a refused address blocks everyone. Use `python -I -X utf8 -m engine brake curl "
+                            f"<the same arguments>` (or `python3 -I tools/brake.py curl ...`), or the archive's own tool.")
+    return None
 
 
 def _short_bundle_has(tok, flag_char, value_flags=""):
@@ -128,7 +240,7 @@ def reason(tool, command):
             return git_err
     if CONVERT_CMD.search(bare):
         return "Do not call `convert` (Windows system tool trap). Use ImageMagick 7 `magick` instead."
-    return None
+    return _raw_fetch_reason(cmd)
 
 
 def main():
