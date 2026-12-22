@@ -246,3 +246,106 @@ READING_CSS = """
 .memory-lines {margin-top:10mm}
 .memory-lines .ruled-line {height:9mm}
 """
+
+
+_ALPHABETS = {
+    "cs": "a b c č d e f g h ch i j k l m n o p q r ř s š t u v w x y z ž",
+    "sk": "a á ä b c č d ď dz dž e é f g h ch i í j k l ĺ ľ m n ň o ó ô p q r ŕ s š t ť u ú v w x y ý z ž",
+}
+
+
+def index_key(label, locale):
+    """Primary letter order, then original spelling. Keep the printed name intact."""
+    import unicodedata
+
+    alphabet = _ALPHABETS.get(locale, "a b c d e f g h i j k l m n o p q r s t u v w x y z").split()
+    weights = {c: i for i, c in enumerate(alphabet)}
+    value = unicodedata.normalize("NFC", label.casefold()).lstrip("([? ").removeprefix("dit ")
+    weights_in_name = []
+    while value:
+        c = value[:2] if value[:2] in weights else value[0]
+        if c not in weights:
+            c = unicodedata.normalize("NFD", c)[0]
+        weights_in_name.append(weights.get(c, ord(c[0]) + 100 if c.isalpha() else -1))
+        value = value[len(c):]
+    return tuple(weights_in_name), label
+
+
+def person_index(rows, locale):
+    alphabet = _ALPHABETS.get(locale, "a b c d e f g h i j k l m n o p q r s t u v w x y z").split()
+    previous = None
+    content = []
+    for order, anchor in sorted((index_key(label, locale), anchor) for _, label, anchor in rows):
+        weights, label = order
+        initial = weights[0] if weights else -1
+        letter = alphabet[initial].title() if 0 <= initial < len(alphabet) else "#"
+        if letter != previous:
+            content.append(f'<div class="index-letter">{letter}</div>')
+            previous = letter
+        content.append(f'<div class="idx-row"><span>{escape(label)}</span><i></i>'
+                       f'<a class="idx-pg" href="#{escape(anchor)}"></a></div>')
+    return "".join(content)
+
+
+def _fan():
+    """Decorative half wheel. Its sectors do not encode coverage or identities."""
+    import math
+
+    def point(r, angle):
+        a = math.radians(angle)
+        return f"{400 + r*math.cos(a):.2f},{412 + r*math.sin(a):.2f}"
+
+    def arc(r, start, end):
+        return f"M{point(r, start)}A{r},{r} 0 0 1 {point(r, end)}"
+
+    def spoke(r, outer, a):
+        return f"M{point(r, a)}L{point(outer, a)}"
+
+    radii = [45, 103, 166, 232, 300, 363]
+    lines = [arc(r, 180, 360) for r in [40, *radii, 368, 384]]
+    lines.extend(spoke(370, 375 if i % 4 else 381, 180 + i*180/128) for i in range(129))
+    lines.extend(spoke(8, 33, 180 + i*180/16) for i in range(17))
+    jewels = []
+    for level, (r, outer) in enumerate(zip(radii, radii[1:]), 1):
+        step = 180 / 2**level
+        mid = (r + outer) / 2
+        for i in range(2**level):
+            a = 180 + step*i
+            c = a + step/2
+            lines.append(spoke(r, outer, a))
+            lines.extend([arc(mid, a+380/mid, c-450/mid), arc(mid, c+450/mid, a+step-380/mid)])
+            jewels.append(f"M{point(mid-4,c)}L{point(mid,c-200/mid)}L{point(mid+4,c)}L{point(mid,c+200/mid)}Z")
+    return ('<svg class="cover-fan" viewBox="0 0 800 453" width="800" height="453" aria-hidden="true">'
+            f'<path d="{"".join(lines)}M10 412H790M10 419H790" stroke="#d7b574" fill="none"/>'
+            f'<path d="{"".join(jewels)}" fill="#d7b574"/><circle cx="400" cy="412" r="7" fill="#e1c188"/></svg>')
+
+
+def fan_cover(model, kicker):
+    names = [escape(row[0]) for row in model.lineages_legend]
+    lines = " · ".join(names) if names else escape(model.subtitle)
+    size = 43 if len(model.title) <= 35 else 30 if len(model.title) <= 68 else 21
+    return (f'<section class="cover-page"><div class="fan-frame"><div class="cover-foot">{escape(kicker)}</div>'
+            f'<h1 class="cover-title" style="font-size:{size}pt">{escape(model.title)}</h1>'
+            f'<div class="cover-years">{escape(model.years_span)}</div>{_fan()}'
+            f'<div class="fan-names">{lines}</div></div></section>')
+
+
+FAN_CSS = """
+@page cover {background:#193c35}
+.cover-page {display:block;background:#193c35;color:#fff4da;padding:11mm;min-height:296mm}
+.fan-frame {height:273mm;border:3pt double #bc9e68;text-align:center;padding:20mm 7mm;overflow-wrap:anywhere}
+.fan-frame .cover-foot {font-size:10pt;letter-spacing:4pt;color:#edce95}
+.fan-frame .cover-title {margin:14mm auto 0;letter-spacing:0;max-width:151mm;hyphens:none}
+.fan-frame .cover-years {color:#edd09b;font:16pt var(--serif);letter-spacing:2pt}
+.cover-fan {display:block;width:100%;height:auto;margin:12mm auto}
+.fan-names {font:italic 13pt/1.7 var(--serif);color:#f8eaca}
+"""
+INDEX_CSS = """
+#sec-index-persons .idx-cols {column-count:3;column-gap:5mm;font:9.4pt/1.29 var(--serif);column-fill:auto}
+.index-letter {font:16pt/1.25 var(--serif);color:#843c28;border-bottom:.65pt solid var(--gold);
+  padding-top:2mm;margin-bottom:1.5mm;break-after:avoid}
+#sec-index-persons .idx-row {display:flex;align-items:flex-end;gap:1mm;padding:.5mm 0;hyphens:none}
+#sec-index-persons .idx-row span {min-width:0;overflow-wrap:anywhere}
+#sec-index-persons .idx-row i {flex:1 0 2mm;border-bottom:.5pt dotted var(--gold);margin-bottom:1.2mm}
+#sec-index-persons .idx-pg {font:8.5pt/1.35 var(--sans);flex:none}
+"""

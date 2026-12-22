@@ -1767,3 +1767,30 @@ def test_print_closing(tmp_path):
     assert build_book_html(model, profile="mobile").count('class="q-item"') == 9
     assert build_book_html(custom).count("Remember the mill?") == 3
     assert 'href="#p-I1"' not in build_book_html(custom)
+
+def test_print_design(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    (root / "crops" / "old.jpg").write_bytes(b"map")
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE places SET lat=48,lon=14,maps_json=? WHERE id='PL1'",
+                    (json.dumps([{"img": "old", "popis": "Survey of 1820"}]),))
+        con.execute("UPDATE places SET lat=49,lon=15 WHERE id='PL2'")
+        model = build_book_model(con, root)
+        archive = build_book_model(con, root, editorial={"cover_style": "archive"})
+    model.person_index = [("", n, "p-I4") for n in ("Ila", "Chalupa", "Havel", "Černý", "Cibule")]
+    printed = build_book_html(model)
+    assert 'class="cover-fan"' in printed and 'class="cover-fan"' not in build_book_html(archive)
+    assert 'class="map-detail"' in printed and 'class="map-label"' in printed
+    assert "arcgisonline" not in printed and "<text" not in printed
+    assert re.findall(r'class="index-letter">([^<]+)', printed) == ["C", "Č", "H", "Ch", "I"]
+    mobile = build_book_html(model, profile="mobile")
+    assert 'class="map-detail"' not in mobile and 'class="cover-fan"' not in mobile
+
+
+def test_print_collation_and_prose():
+    from engine.core.book_reading import index_key, prose
+    assert sorted(["Ch", "Dz", "Dž", "E", "I", "H"], key=lambda n: index_key(n, "sk")) == [
+        "Dz", "Dž", "E", "H", "Ch", "I"]
+    assert index_key("dit Éloi", "fr")[0] == index_key("Eloi", "fr")[0]
+    assert prose("V roce 1900 a v létě", "cs") == "V\xa0roce 1900 a\xa0v\xa0létě"
+    assert prose("« Où ? »", "fr") == "«\xa0Où\xa0?\xa0»"
