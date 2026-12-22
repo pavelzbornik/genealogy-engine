@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from .publication_privacy import PRIVACY_API_VERSION, SharedEditionBlocked, clearance_problems
 from .book_coverage import coverage_text
 from .book_reader import reader_pages
+from .book_proof import proof_checks
 from .book_reading import FAN_CSS, INDEX_CSS, READING_CSS, fan_cover, person_index, prose, reading_pages
 from .book_trees import TREE_CSS, render_trees
 from .book_register import REGISTER_CSS, generation_label, render_register
@@ -1616,6 +1617,7 @@ def export_book(
         "sources": len(model.sources),
         "html_path": html_abs,
         "pdf_path": pdf_abs,
+        "proof_checks": proof_checks(html_abs, pdf_abs),
         "privacy_warnings": model.privacy_warnings,
         "restricted": model.restricted_count,
         "privacy": {

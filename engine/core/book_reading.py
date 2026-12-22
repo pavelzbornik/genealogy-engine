@@ -92,7 +92,7 @@ def select_reading(model, people, cfg, clean, date, crops, topics):
     for child, pair in parents.items():
         if opts.get("child", child) != child or len(pair) != 2 or child in pair:
             continue
-        if any(entries[p].status != "doc" for p in [child, *pair]):
+        if entries[child].status not in ("doc", "fam") or any(entries[p].status != "doc" for p in pair):
             continue
         if not any(entries[p].source_refs for p in pair):
             continue
@@ -136,6 +136,8 @@ def select_reading(model, people, cfg, clean, date, crops, topics):
         # Keep a short, public topic where it belongs to a printed relative.
         for pid, title in topics:
             if len(model.research_questions) > 3 and (pid not in focus or not title.endswith("?")):
+                continue
+            if re.search(r"\((?:č|n[o°]?)\.?\s*\d|^(?:Find|Trouver|Ověřit|Verify|Vérifier)\b", title, re.I):
                 continue
             if pid in entries and len(title) <= 90 and not JARGON.search(title):
                 result.questions.append((entries[pid], title if title.endswith("?") else text[9],
@@ -190,17 +192,21 @@ def reading_pages(model, uri):
             refs = " ".join(f'<a href="#src-{n}">R {n:03d}</a>' for n, _ in e.source_refs)
             lives += (f'<div class="reader-life"><h3>{_link(e, False)}</h3>'
                       f'<p>{paragraph(body)}</p><small>{refs}</small></div>')
+        child_label = t[2]
+        if child.status == "fam":
+            child_label += " · " + {"cs": "Rodinné vyprávění", "fr": "Récit familial"}.get(model.locale, "Family account")
         generation = ""
         if pair[0].gen and pair[0].gen == pair[1].gen:
             generation = f"{escape(model_generation(model.locale))} {pair[0].gen} · "
+        relation = {"cs": "Jejich dítě · ", "fr": "Parents de "}.get(model.locale, "Parents of ")
         sheet = (f'<section class="archive-sec reader-page" id="sec-household"><h2 class="sec-h2">{title}</h2>'
-                 f'<div class="reader-lead">{generation}{t[1]} · {_link(child, False)}</div>'
+                 f'<div class="reader-lead">{generation}{relation}{_link(child, False)}</div>'
                  '<div class="reader-tree">'
                  + (f'<div class="reader-row">{older}</div>' if any(x[0] for x in r.portraits) else "")
                  + f'<div class="reader-row reader-pair">{middle}</div>'
                  '<svg viewBox="0 0 600 45" width="600" height="45">'
                  '<path d="M150 0V12H450V0M300 12V39l-5-5m5 5 5-5" fill="none" stroke="#923825" stroke-width="2"/>'
-                 f'</svg><small>{t[2]}</small> · {_link(child)}</div>{lives}{_figure(r.evidence, uri)}'
+                 f'</svg><small>{child_label}</small> · {_link(child)}</div>{lives}{_figure(r.evidence, uri)}'
                  + (f'<aside>≈ {paragraph(r.note)}</aside>' if r.note else "") + '</section>')
     if r.questions and not r.full:
         questions = "".join(
@@ -283,7 +289,7 @@ def person_index(rows, locale):
             content.append(f'<div class="index-letter">{letter}</div>')
             previous = letter
         content.append(f'<div class="idx-row"><span>{escape(label)}</span><i></i>'
-                       f'<a class="idx-pg" href="#{escape(anchor)}"></a></div>')
+                       f'<b><a class="idx-pg" href="#{escape(anchor)}"></a></b></div>')
     return "".join(content)
 
 
@@ -322,7 +328,7 @@ def _fan():
 
 def fan_cover(model, kicker):
     names = [escape(row[0]) for row in model.lineages_legend]
-    lines = " · ".join(names) if names else escape(model.subtitle)
+    lines = "<br>".join(" · ".join(names[i:i+4]) for i in range(0, len(names), 4)) if names else escape(model.subtitle)
     size = 43 if len(model.title) <= 35 else 30 if len(model.title) <= 68 else 21
     return (f'<section class="cover-page"><div class="fan-frame"><div class="cover-foot">{escape(kicker)}</div>'
             f'<h1 class="cover-title" style="font-size:{size}pt">{escape(model.title)}</h1>'
@@ -338,7 +344,7 @@ FAN_CSS = """
 .fan-frame .cover-title {margin:14mm auto 0;letter-spacing:0;max-width:151mm;hyphens:none}
 .fan-frame .cover-years {color:#edd09b;font:16pt var(--serif);letter-spacing:2pt}
 .cover-fan {display:block;width:100%;height:auto;margin:12mm auto}
-.fan-names {font:italic 13pt/1.7 var(--serif);color:#f8eaca}
+.fan-names {font:italic 13pt/1.7 var(--serif);color:#f8eaca;hyphens:none}
 """
 INDEX_CSS = """
 #sec-index-persons .idx-cols {column-count:3;column-gap:5mm;font:9.4pt/1.29 var(--serif);column-fill:auto}
@@ -347,5 +353,5 @@ INDEX_CSS = """
 #sec-index-persons .idx-row {display:flex;align-items:flex-end;gap:1mm;padding:.5mm 0;hyphens:none}
 #sec-index-persons .idx-row span {min-width:0;overflow-wrap:anywhere}
 #sec-index-persons .idx-row i {flex:1 0 2mm;border-bottom:.5pt dotted var(--gold);margin-bottom:1.2mm}
-#sec-index-persons .idx-pg {font:8.5pt/1.35 var(--sans);flex:none}
+#sec-index-persons .idx-row b {font:8.5pt/1.35 var(--sans);flex:none}
 """

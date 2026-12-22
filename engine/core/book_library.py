@@ -12,7 +12,7 @@ import uuid
 from .db import connect_db
 from .export_book import export_book
 
-REGISTER_VERSION = 6
+REGISTER_VERSION = 7
 
 
 def revision(db):
@@ -42,7 +42,8 @@ def _render(job):
                 doc[page - 1].get_pixmap().save(image, jpg_quality=85)
                 images.append(image.name)
     return dict(slug=target, edition=edition, file=dest.name, images=images,
-                pages=count, size=dest.stat().st_size, years=result["years"], direct=result["direct"])
+                pages=count, size=dest.stat().st_size, years=result["years"], direct=result["direct"],
+                proof_checks=result.get("proof_checks"))
 
 
 def publish(root, db_path, jobs=2, force=False):

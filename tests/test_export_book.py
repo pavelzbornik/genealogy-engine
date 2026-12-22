@@ -1794,3 +1794,50 @@ def test_print_collation_and_prose():
     assert index_key("dit Éloi", "fr")[0] == index_key("Eloi", "fr")[0]
     assert prose("V roce 1900 a v létě", "cs") == "V\xa0roce 1900 a\xa0v\xa0létě"
     assert prose("« Où ? »", "fr") == "«\xa0Où\xa0?\xa0»"
+
+def test_proof_checks(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE stories SET body='## Mill' || char(10) || char(10) || 'TODO check GEDCOM at house 41.'")
+        result = export_book(con, root, str(tmp_path / "out.html"))
+    checks = result["proof_checks"]
+    assert checks["references"]["status"] == "not_rendered"
+    assert checks["research_language"] > 0 and "GEDCOM" not in repr(checks)
+
+
+def test_reference_mismatch_and_missing():
+    from engine.core.book_proof import check_numbers
+    markup = ('<ul class="toc-list"><li><a href="#intro">Intro</a></li></ul>'
+              '<a class="idx-pg" href="#p-a"></a><a class="idx-pg" href="#p-b"></a>')
+    found = [(0, "intro", 3, 3), (2, "p-a", 2, 4)]
+    result = check_numbers(markup, found, {"intro": 3, "p-a": 4})
+    assert result == {"status": "failed", "checked": 2, "missing": 1, "incorrect": 1}
+    found[1] = (2, "p-a", 4, 4)
+    found.append((3, "p-b", 4, 4))
+    assert check_numbers(markup, found, {"intro": 3, "p-a": 4, "p-b": 4})["status"] == "passed"
+
+
+def test_pdf_index_links_survive_layout(tmp_path):
+    pytest.importorskip("pymupdf")
+    weasyprint = pytest.importorskip("weasyprint")
+    from engine.core.book_proof import proof_checks
+    from engine.core.book_reading import INDEX_CSS, person_index
+    rows = [("", "Hill, Ada", "p-a"), ("", "Hill, Tom", "p-b")]
+    markup = (f'<style>{INDEX_CSS}.idx-pg::after{{content:target-counter(attr(href url), page)}}</style>'
+              '<div id="p-a">Ada</div><div id="p-b">Tom</div>'
+              f'<section id="sec-index-persons"><div class="idx-cols">{person_index(rows, "en")}</div></section>')
+    path = tmp_path / "print.html"
+    path.write_text(markup, encoding="utf-8")
+    pdf = tmp_path / "print.pdf"
+    weasyprint.HTML(filename=str(path)).write_pdf(str(pdf))
+    assert proof_checks(path, pdf)["references"] == {
+        "status": "passed", "checked": 2, "incorrect": 0, "missing": 0}
+
+def test_family_account_is_labelled_and_raw_tasks_stay_out(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, "en")
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE person_computed SET derived_status='fam' WHERE person_id='I4'")
+        con.execute("UPDATE research_items SET public_title='Find date (no. 14)?'")
+        html = build_book_html(build_book_model(con, root))
+    assert "Family account" in html.split('id="sec-household">')[1].split('</section>')[0]
+    assert "Find date" not in html.split('id="sec-questions">')[1].split('</section>')[0]
