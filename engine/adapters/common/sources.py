@@ -345,25 +345,31 @@ _SOURCE_LIST: Tuple[Source, ...] = (
     Source(
         name="ad01",
         hosts=("archives.ain.fr",),
+        request_gap=5.0,   # robots.txt: Crawl-delay: 5
+        image_gap=5.0,
         script_paths=_NO_SCRIPTS,
         ban_message=(
             "AD01 Ain (www.archives.ain.fr) serves a JavaScript anti-bot challenge (\"Making sure you're not a bot!\") "
-            "to scripted HTTP clients. Browse and read scans in the browser only. Do not work around this."
+            "to scripted HTTP clients. Browse and read scans in the browser only. On 22 Dec 2026 it also refused two "
+            "agent-driven browsers (HTTP 403), so after a 403 ask the user to open it. Do not work around this."
         ),
         block_text=re.compile(rb"Making sure you're not a bot!", re.I),
-        note="AD01 Ain: JS anti-bot challenge to scripts; browser only.",
+        note="AD01 Ain: JS anti-bot challenge to scripts, HTTP 403 to agent-driven browsers (22 Dec 2026); browser only.",
     ),
     Source(
         name="ad31",
         hosts=("archives.haute-garonne.fr",),
+        request_gap=5.0,   # robots.txt: Crawl-delay: 5
+        image_gap=5.0,
         script_paths=_NO_SCRIPTS,
         ban_message=(
             "AD31 Haute-Garonne (archives.haute-garonne.fr) serves a JavaScript anti-bot challenge "
             "(\"Making sure you're not a bot!\") to scripted HTTP clients. Browse and read scans in the browser only. "
+            "On 22 Dec 2026 it also refused an agent's preview browser (HTTP 403), so after a 403 ask the user to open it. "
             "Do not work around this."
         ),
         block_text=re.compile(rb"Making sure you're not a bot!", re.I),
-        note="AD31 Haute-Garonne: JS anti-bot challenge to scripts; browser only.",
+        note="AD31 Haute-Garonne: JS anti-bot challenge to scripts, HTTP 403 to an agent's preview browser (22 Dec 2026); browser only.",
     ),
     Source(
         name="ad38",
@@ -545,6 +551,17 @@ _SOURCE_LIST: Tuple[Source, ...] = (
             "the citation or a screenshot (archives-at). Do not work around this (another User-Agent, tool or headers)."
         ),
         note="Matricula Online (church registers): user's browser only (terms prohibit automated retrieval).",
+    ),
+    Source(
+        name="noela",
+        hosts=("noela.findbuch.net",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "The robots.txt of the NÖ Landesarchiv viewer (noela.findbuch.net) disallows /php/ and /pics/, which hold its "
+            "catalogue and scans, so neither scripts nor trawl may read it. Have the user open the record in a normal "
+            "browser. Do not work around this (another User-Agent, tool or headers)."
+        ),
+        note="NÖ Landesarchiv (Lower Austria) viewer: robots.txt disallows /php/ and /pics/; browser only.",
     ),
 )
 

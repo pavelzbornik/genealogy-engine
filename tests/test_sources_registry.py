@@ -35,6 +35,8 @@ FROZEN_LIMITS = {
     "recherche-archives.savoie.fr": (3.0, 3.0),
     "recherches.archives-lyon.fr": (3.0, 3.0),
     "archinoe.fr": (3.0, 3.0),
+    "archives.ain.fr": (5.0, 5.0),
+    "archives.haute-garonne.fr": (5.0, 5.0),
     "archives-isere.fr": (6.0, 6.0),
     "archives04.fr": (6.0, 6.0),
     "archives.var.fr": (6.0, 6.0),
@@ -72,6 +74,7 @@ FROZEN_BANNED_PATTERNS = {
     "billiongraves.com": r"(?!)",
     "findagrave.com": r"(?!)",
     "matricula-online.eu": r"(?!)",
+    "noela.findbuch.net": r"(?!)",
 }
 
 FROZEN_BAN_TEXT_PATTERNS = {
@@ -227,6 +230,16 @@ def test_matricula_is_manual_only():
     assert src is not None and src.name == "matricula"
     assert sources.source_for("hosted-images.matricula-online.eu") == src
     assert src.automated_browser is False and src.browser is None
+
+
+def test_noela_is_closed_to_scripts_by_robots_txt():
+    from engine.adapters.common import sources
+
+    src = sources.source_for("https://www.noela.findbuch.net/php/main.php")
+    assert src is not None and src.name == "noela"
+    assert "robots.txt" in src.ban_message
+    assert sources.access_policy(src)[0] == "browser_needs_yes"
+    assert sources.source_for("https://www.other.findbuch.net/php/main.php") is None   # other archives, own robots.txt
 
 
 def test_group_members():

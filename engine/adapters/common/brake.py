@@ -36,6 +36,7 @@ Rules (per site, shared by all processes and projects on the machine, since they
   - SOA Praha (soapraha.cz, eBadatelna) has banned the tool since 2 Nov 2026 (robots.txt): nothing by script, browser only.
   - ZA Opava (archives.cz) has refused scripts since 11/2026 (robots.txt, images 403/404): nothing by script, browser only.
   - Matricula (matricula-online.eu): its terms prohibit automated retrieval; no scripts and no automated browser.
+  - NÖ Landesarchiv (noela.findbuch.net): robots.txt disallows the catalogue and scans; nothing by script, browser only.
   - Italy (12/2026): the Antenati portal, BeWeb and FamilySearch return 403 to scripts even for robots.txt, so browser only;
     AS Torino is browser only for the /fondi inventories, the rest of its site works by script. The archivinazionali
     catalogue and the Antenati IIIF manifests and scans (dam-/iiif-antenati) work by script: 1 request per 3 s,
