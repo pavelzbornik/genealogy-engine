@@ -508,3 +508,45 @@ def test_take_on_a_manual_only_source_gives_the_reason(isolated_brake):
             access.take(name, count=1, owner="a", now=1_000_000.0)
     with pytest.raises(ValueError, match="terms"):
         access.take("matricula", count=1, owner="a", now=1_000_000.0)
+
+
+def test_soa_trebon_grants_one_holder_at_a_time(isolated_brake):
+    from engine.adapters.common import access
+
+    t = 1_000_000.0
+    a = access.take("soa-trebon", count=15, owner="lane-a", now=t)
+    assert isinstance(a, access.Grant) and a.item_gap == 20 and a.expires_at == t + 900
+    b = access.take("digi.ceskearchivy.cz", count=15, owner="lane-b", now=t + 5)
+    assert isinstance(b, access.Waiting) and b.position == 1
+    access.done(a.ticket, used=12, now=t + 400)
+    assert isinstance(access.take("soa-trebon", 15, "lane-b", ticket=b.ticket, now=t + 519), access.Waiting)
+    assert isinstance(access.take("soa-trebon", 15, "lane-b", ticket=b.ticket, now=t + 521), access.Grant)
+    assert access.status("soa-trebon", now=t + 521)[0]["items_last_hour"] == 12 + 15
+    with pytest.raises(ValueError):
+        access.take("soa-trebon", count=16, owner="lane-c", now=t)
+
+
+def test_soa_trebon_tickets_and_brake_book_share_one_budget(isolated_brake):
+    """A ticket books its own items, so a lane that also runs `brake book` pays for the batch twice."""
+    from engine.adapters.common import access, brake
+
+    host, t = "digi.ceskearchivy.cz", 1_000_000.0
+    g = access.take("soa-trebon", count=15, owner="lane-a", now=t)
+    with pytest.raises(brake.BookingRefused, match="pause"):   # nobody books over a running ticket
+        brake.book_views(host, 15, now=t + 60)
+    access.done(g.ticket, used=15, now=t + 400)
+    assert brake.book_views(host, 15, now=t + 520) == (30, 120)
+    w = access.take("soa-trebon", count=15, owner="lane-a", now=t + 530)   # booked first: the batch waits and counts again
+    assert isinstance(w, access.Waiting)
+    assert isinstance(access.take("soa-trebon", 15, "lane-a", ticket=w.ticket, now=t + 641), access.Grant)
+    assert access.status("soa-trebon", now=t + 641)[0]["items_last_hour"] == 45
+
+
+def test_soa_trebon_hourly_budget_covers_bookings_and_tickets(isolated_brake):
+    from engine.adapters.common import access, brake
+
+    t = 1_000_000.0
+    brake.book_views("digi.ceskearchivy.cz", 110, now=t)
+    w = access.take("soa-trebon", count=15, owner="lane-a", now=t + 200)
+    assert isinstance(w, access.Waiting) and w.estimated_at >= t + 3600
+    assert isinstance(access.take("soa-trebon", count=15, owner="lane-a", ticket=w.ticket, now=t + 500), access.Waiting)

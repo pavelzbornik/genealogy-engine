@@ -163,6 +163,22 @@ def test_status_shows_policy_uses_and_group(isolated_cli, capsys):
     assert [u["name"] for u in row["uses"]] == ["image", "api"]
 
 
+def test_take_says_a_ticket_is_not_the_users_yes(isolated_cli, capsys):
+    from engine.__main__ import main
+
+    assert main(["access", "take", "soa-trebon", "--count", "15", "--json"]) == 0
+    cap = capsys.readouterr()
+    assert json.loads(cap.out)["state"] == "go"
+    assert "page layers digi.ceskearchivy.cz --check browser" in cap.err
+    ticket = json.loads(cap.out)["ticket"]
+    main(["access", "block", ticket, "429"])
+    capsys.readouterr()
+    assert main(["access", "take", "soa-trebon", "--count", "15"]) == 3
+    assert "page layers digi.ceskearchivy.cz --check browser" in capsys.readouterr().err
+    main(["access", "take", "familysearch", "--count", "1"])
+    assert capsys.readouterr().err == ""
+
+
 def test_wait_line_names_the_shared_queue(isolated_cli, capsys):
     from engine.__main__ import main
 

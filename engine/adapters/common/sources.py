@@ -33,6 +33,7 @@ class BrowserPolicy:
     item_gap: float      # minimum seconds between images inside a batch
     lease: float         # seconds a granted ticket lives without `done`
     more_uses: Tuple[TicketUse, ...] = ()   # uses besides the default "image"; all share queue, lock and budget
+    needs_yes: bool = False   # a ticket alone is not enough: an agent's browser also needs the user's yes (`page layers`)
 
     @property
     def uses(self) -> Tuple[TicketUse, ...]:
@@ -74,6 +75,12 @@ class Source:
     scan_start: Optional[re.Pattern[str]] = None
     automated_browser: bool = True   # False: no automated browser either (engine page read refuses the source)
     note: str = ""
+
+    @property
+    def own_route(self) -> bool:
+        """Read only by its own browser route (tickets or sign-in), outside the page reader and the access layers. A
+        source whose tickets also need the user's yes stays in the layers, which record that yes."""
+        return self.signin is not None or (self.browser is not None and not self.browser.needs_yes)
 
 
 _NO_SCRIPTS = re.compile(r"(?!)")
@@ -175,6 +182,17 @@ _SOURCE_LIST: Tuple[Source, ...] = (
             "Since 2 Nov 2026 SOA Třeboň refuses the rodokmen tool (HTTP 403), so use neither trebon.py nor your own scripts. "
             "Read the registers in the digi.ceskearchivy.cz viewer: zoom in on the record and save a screenshot (reference/portaly.md, "
             "SOA Třeboň). Do not work around this (another User-Agent, tool or headers)."
+        ),
+        # 15 images take 5-8 min at 20-30 s each, so the lease leaves about twice that. The pause is FamilySearch's,
+        # which has the same gap between images.
+        browser=BrowserPolicy(
+            kind="download",
+            batch_max=15,
+            per_hour=120,
+            batch_pause=120,
+            item_gap=20,
+            lease=900,
+            needs_yes=True,
         ),
         note="SOA Trebon: since 2 Nov 2026 returns 403 to the tool (User-Agent rodokmen).",
     ),
@@ -630,12 +648,13 @@ def access_policy(src: Source) -> Tuple[str, str]:
     """(key, short text) saying how an agent may read the source, from the fields the brake and page_reader enforce."""
     if not src.automated_browser:
         return "manual_only", "manual only (no scripts, no automated browser)"
-    if src.browser is not None or src.signin is not None:
+    if src.own_route:
         return "browser_only", "browser only" + (", with a ticket" if src.browser is not None else "")
     if src.ban_message is None:
         return "scripts_allowed", "scripts allowed"
     if src.script_paths in (None, _NO_SCRIPTS):
-        return "browser_needs_yes", "browser only, an agent's browser needs the user's yes"
+        ticket = "with a ticket, " if src.browser is not None else ""
+        return "browser_needs_yes", f"browser only, {ticket}an agent's browser needs the user's yes"
     return "scripts_allowed", "scripts allowed on some pages, the rest in a browser with the user's yes"
 
 
