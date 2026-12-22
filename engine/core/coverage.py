@@ -607,7 +607,7 @@ def build_coverage(con: sqlite3.Connection, limit: Optional[int] = None, root: O
     prior = {item["person_id"]: item for item in items}
     source = find_snapshots(root, snapshots)
     read, files = read_snapshots(source["paths"], snapshot_cache_path(con)) if source["paths"] else (None, 0)
-    rows = coverage_rows(con, root, legacy_before, snapshot=read)
+    rows = coverage_rows(con, root, legacy_before=legacy_before, snapshot=read)
     basics = {p["id"]: dict(kekule=p["primary_kekule"], status=p["derived_status"], birth_year=p["birth_year"],
                             est_birth_window=[p["est_birth_min"], p["est_birth_max"]]
                             if p["est_birth_min"] and p["est_birth_max"] else None,
@@ -742,7 +742,7 @@ def find_snapshots(root=None, snapshots=None):
     return {"paths": [], "from": None}
 
 
-def coverage_rows(con, root=None, legacy_before=None, snapshot=None):
+def coverage_rows(con, root=None, *, legacy_before=None, snapshot=None):
     """Build the legacy worklist from canonical persons, relationships and records."""
     root = root or "."
     dates_path = os.path.join(root, "data", "research", "coverage-marriages.json")

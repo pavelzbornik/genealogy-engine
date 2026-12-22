@@ -92,7 +92,7 @@ def test_fresh_worktree_reads_the_main_checkouts_snapshots(tmp_path, capsys, sub
 
 def test_a_worktrees_own_snapshots_are_merged_with_the_main_checkouts(tmp_path, capsys):
     repo, ws = _repo(tmp_path)
-    folder = _snapshot(ws, {"sources": {"FS-222": {}}}).parent
+    folder = _snapshot(ws, {"sources": {"FS-222": {}}, "myheritage": {"FS-1": {}}}).parent
     wt = _worktree(repo, tmp_path)
     own = _snapshot(wt, {"sources": {"FS-9": {}}, "myheritage": {"FS-222": {}}}, "snapshot-2.json").parent
     before = _files(ws)
