@@ -365,11 +365,11 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         ban_message=(
             "AD31 Haute-Garonne (archives.haute-garonne.fr) serves a JavaScript anti-bot challenge "
             "(\"Making sure you're not a bot!\") to scripted HTTP clients. Browse and read scans in the browser only. "
-            "On 22 Dec 2026 it also refused an agent's preview browser (HTTP 403), so after a 403 ask the user to open it. "
+            "On 22 Dec 2026 it also refused agent-driven browsers (HTTP 403), so after a 403 ask the user to open it. "
             "Do not work around this."
         ),
         block_text=re.compile(rb"Making sure you're not a bot!", re.I),
-        note="AD31 Haute-Garonne: JS anti-bot challenge to scripts, HTTP 403 to an agent's preview browser (22 Dec 2026); browser only.",
+        note="AD31 Haute-Garonne: JS anti-bot challenge to scripts, HTTP 403 to agent-driven browsers (22 Dec 2026); browser only.",
     ),
     Source(
         name="ad38",
