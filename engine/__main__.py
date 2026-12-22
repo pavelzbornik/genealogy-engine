@@ -1284,6 +1284,9 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument('--full', action='store_true')
         elif name in ('person', 'record', 'volume', 'place', 'line'):
             p.add_argument('query')
+            if name == 'volume':
+                p.add_argument('--scan', help='Also check offline whether this scan was already read: its records, '
+                                              'log entries and working files under pracovni/')
         elif name == 'uncertain':
             p.add_argument('--review', choices=('none', 'needs_review', 'council', 'reviewed'), default=None)
             p.add_argument('--confidence', choices=('clear', 'uncertain', 'illegible'), default=None)
@@ -1466,7 +1469,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
                             direct_only=args.direct_only,
                             detect=args.detect,
                         )
-                    elif args.report_cmd in ('person', 'record', 'volume', 'place', 'line'):
+                    elif args.report_cmd == 'volume':
+                        result = reports.volume_report(con, args.query, scan=args.scan, root=root)
+                    elif args.report_cmd in ('person', 'record', 'place', 'line'):
                         result = functions[args.report_cmd](con, args.query)
                     else:
                         result = functions[args.report_cmd](con)

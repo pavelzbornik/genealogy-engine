@@ -165,7 +165,87 @@ def record_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
     return records
 
 
-def volume_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
+_SCAN_MENTION = re.compile(r'(?i)(?:\bsn\.|\bscans?)\s*(\d+)(?:\s*[-–—]\s*(\d+))?')
+_SCAN_RANGE = re.compile(r'(\d+)(?:\s*[-–—]\s*(\d+))?')
+
+
+def _in_ranges(matches: List[tuple], n: int) -> bool:
+    return any(int(a) <= n <= int(b or a) for a, b in matches)
+
+
+def _same_scan(value: str, scan: str) -> bool:
+    """A record's scan "57 (p. 62)" is scan 57; "570" is not."""
+    if scan.isdigit():
+        m = re.match(r'\s*(\d+)(?!\d)', value or '')
+        return bool(m) and int(m.group(1)) == int(scan)
+    return (value or '').strip() == scan
+
+
+def _scan_files(root: str, volume_id: str, scan: str) -> List[str]:
+    """Working files under pracovni/ named after the volume and the scan, such as pracovni/<volume>/0057.jpg or
+    pracovni/<volume>_57.png: the first number after the volume id is the scan, so a crop of scan 58 named
+    <volume>/0058_crop_57.jpg is not scan 57. Hidden folders (download caches) are skipped."""
+    base = os.path.join(root, 'pracovni')
+    tokens = {volume_id.lower()}
+    tail = volume_id.split('_', 1)[-1].lower()
+    if len(tail) >= 6:
+        tokens.add(tail)   # tools name files after the archive's own id, e.g. the first 8 characters of an ARON apu_id
+    found = []
+    for folder, dirs, files in os.walk(base):
+        dirs[:] = sorted(d for d in dirs if not d.startswith('.'))
+        for name in files:
+            rel = os.path.relpath(os.path.join(folder, name), root).replace(os.sep, '/')
+            low = rel.lower()
+            for token in tokens:
+                m = re.search(re.escape(token) + r'(?![0-9a-z])(.*)', low)
+                if not m:
+                    continue
+                if scan.isdigit():
+                    first = re.search(r'\d+', m.group(1))
+                    hit = bool(first) and int(first.group()) == int(scan)
+                else:
+                    hit = re.search(rf'(?<![\w]){re.escape(scan.lower())}(?![\w])', m.group(1)) is not None
+                if hit:
+                    found.append(rel)
+                    break
+    return sorted(found)
+
+
+def _covers_scan(entry: Dict[str, Any], scan: str) -> bool:
+    if not scan.isdigit():
+        return (entry.get('scans') or '').strip() == scan
+    n = int(scan)
+    return (_in_ranges(_SCAN_RANGE.findall(entry.get('scans') or ''), n)
+            or _in_ranges(_SCAN_MENTION.findall((entry.get('text') or '') + ' ' + (entry.get('result') or '')), n))
+
+
+def _scan_check(volume: Dict[str, Any], logs: List[Dict[str, Any]], scan: str, root: Optional[str]) -> Dict[str, Any]:
+    """`log` holds entries linked to a record on the scan or tied to this volume by `volume_id` and covering the
+    scan; they count for `already_read`. `log_to_check` holds entries that name the volume only in their text and
+    mention the scan: the scan number may belong to another volume in the same entry, so they do not count."""
+    records = [r for r in volume['records'] if _same_scan(r['scan'], scan)]
+    record_ids = {r['id'] for r in records}
+    text_matched = {entry['id'] for entry in volume['history'] if entry['volume_id'] in (None, '')}
+    fields = ('id', 'log_date', 'scans', 'outcome', 'text')
+    log, to_check = [], []
+    for entry in logs:
+        if record_ids & set(_json(entry.get('record_ids_json'), [])):
+            log.append({k: entry[k] for k in fields})
+        elif _covers_scan(entry, scan):
+            if entry['volume_id'] == volume['id']:
+                log.append({k: entry[k] for k in fields})
+            elif entry['id'] in text_matched:
+                to_check.append({k: entry[k] for k in fields})
+    files = _scan_files(root, volume['id'], scan) if root else []
+    return {'scan': scan, 'already_read': bool(records or log or files),
+            'records': [{k: r[k] for k in ('id', 'scan', 'kind', 'date_text', 'title')} for r in records],
+            'log': log, 'log_to_check': to_check, 'files': files}
+
+
+def volume_report(con: sqlite3.Connection, query: str, scan: Optional[str] = None,
+                  root: Optional[str] = None) -> List[Dict[str, Any]]:
+    """With `scan`, each volume also gets `scan_check`: the records, log entries and working files for that scan, so
+    an agent can tell offline whether the scan was already read before it downloads it again."""
     volumes = _rows(con, 'SELECT * FROM volumes WHERE id=?', (query,))
     if not volumes:
         volumes = [v for v in _rows(con, 'SELECT * FROM volumes') if _fold(query) in _fold(v['id'] + ' ' + v['title'])]
@@ -190,6 +270,8 @@ def volume_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
                 entry['scan_ranges'] = re.findall(r'(?i)sn\.\s*\d+(?:\s*[-–—]\s*\d+)?', text)
                 entry['verification_note'] = 'Rozsah snímků je nutné ověřit v kontextu.'
                 v['history'].append(entry)
+        if scan is not None:
+            v['scan_check'] = _scan_check(v, logs, str(scan).strip(), root)
     return volumes
 
 
