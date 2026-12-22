@@ -292,11 +292,13 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         ban_message=(
             "Signed-in reading in the National Digital Library (ndk.cz, digitalniknihovna.cz) is manual only: its terms "
             "(https://ndk.cz/assets/pages/terms_of_use.html) forbid machine extraction and downloading of works out of "
-            "commerce (DNNT) and block the reader's account for it. Search by script with kramerius.py, then have the user "
+            "commerce (DNNT) and block the reader's account for it. The rule covers all of both sites, other libraries' "
+            "works on digitalniknihovna.cz included. Search by script with kramerius.py, then have the user "
             "read the page by hand and give you the citation (archives-cz, indexes.md). Do not work around this (another "
             "User-Agent, tool or headers)."
         ),
-        note="Czech National Digital Library, signed-in reading: user's browser only (terms forbid machine extraction of DNNT works).",
+        note="Czech National Digital Library, signed-in reading: user's browser only (terms forbid machine extraction of DNNT "
+             "works); covers all of ndk.cz and digitalniknihovna.cz, every library on it included.",
     ),
     Source(
         name="archivinazionali",

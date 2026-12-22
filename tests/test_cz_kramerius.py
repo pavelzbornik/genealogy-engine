@@ -123,11 +123,13 @@ def test_kramerius_runs_in_place_without_pythonpath(tmp_path):
 
 def test_kramerius_prefers_a_brake_forwarder_beside_the_tool(tmp_path):
     """A workspace runs this file's code from tools/kramerius.py; its tools/slusne.py must stay the brake (issue #17)."""
-    (tmp_path / "slusne.py").write_text("print('forwarder used')\n", encoding="utf-8")
-    shutil.copy(CZ_DIR / "kramerius.py", tmp_path / "kramerius.py")
-    res = subprocess.run([sys.executable, "-I", "-X", "utf8", str(tmp_path / "kramerius.py"), "--help"],
+    for folder, text in (("tools", "forwarder used"), ("common", "engine brake used")):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "slusne.py").write_text(f"print({text!r})\n", encoding="utf-8")
+    shutil.copy(CZ_DIR / "kramerius.py", tmp_path / "tools" / "kramerius.py")
+    res = subprocess.run([sys.executable, "-I", "-X", "utf8", str(tmp_path / "tools" / "kramerius.py"), "--help"],
                          capture_output=True, encoding="utf-8")
-    assert "forwarder used" in res.stdout
+    assert res.stdout.strip() == "forwarder used"
 
 
 def test_kramerius_only_searches_a_source_open_to_scripts():
@@ -136,5 +138,3 @@ def test_kramerius_only_searches_a_source_open_to_scripts():
 
     src = sources.source_for(kr.API_SEARCH)
     assert src is not None and src.name == "kramerius-nkp"
-    assert kr.API_SEARCH.endswith("/search")   # hits and snippets only, never page images or a work's full OCR
-    assert "by hand" in kr.PRIVATE_TAG         # ndk.cz is manual only

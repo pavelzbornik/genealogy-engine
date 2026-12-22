@@ -210,7 +210,7 @@ python -I -X utf8 -m engine fr ligeo views https://archives.savoie.fr/ark:/<naan
 ```
 AD01 Ain (`www.archives.ain.fr`) and AD31 Haute-Garonne (`archives.haute-garonne.fr`) serve a JavaScript anti-bot challenge (*"Making sure you're not a bot!"*) and are script-banned in `sources.py`. Their `robots.txt` asks for 5 s between requests and disallows result pages and image views. On 22 December 2026 both answered agent browsers with HTTP 403, a refusal: stop and ask the user to open the page in their own browser; `engine page layers` says when a lower layer may try again.
 
-AD42 Loire (`archives.loire.fr`, `ad42`) is browser-only with the user's yes, at 6 s per page: it answers scripts with HTTP 403, and its `robots.txt` disallows searches, result pages and image views. Its terms of use don't mention automated access. Cite as "Archives départementales de la Loire, <cote>".
+AD42 Loire (`archives.loire.fr`, `ad42`) is browser-only with the user's yes, at 6 s per page: it answers scripts with HTTP 403, and its `robots.txt` disallows searches, result pages and image views. Its terms of use don't mention automated access. Publishing its images needs AD42's signed reuse licence. Cite as "Archives départementales de la Loire, <cote>".
 
 For AD69 *registres matricules* (série 1RP), fetch the addresses below that `fr ligeo` doesn't cover through the brake, never with raw `curl` (`genealogy-core/trawl.md` gives the command):
 1. The inventory PDF `https://archives.rhone.fr/media/e4429d7c-b3d8-4a56-a15c-94c0af9eee61.pdf` maps class, bureau (Lyon Nord, Lyon Sud, Lyon Central ...) and number range to the cote (for example `1RP3011`).
