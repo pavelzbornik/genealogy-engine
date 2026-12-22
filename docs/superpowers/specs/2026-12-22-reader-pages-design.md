@@ -1,5 +1,11 @@
 # Printed family books for relatives
 
+## Intended UI
+
+Low tier. Keep the existing A4 book typography, with green for the older generation and rust for the line to the child. Show the relationship in words and with connecting lines. Use the same names in the diagram, text and linked register. Give long names room to wrap.
+
+![Family sheet with fictional names](2026-12-22-reader-pages/mock.png)
+
 ## Reading order
 
 Use the approved A4 page designs across family, lineage, surname and branch books. Both general and personal editions use the same print rules. Keep the existing tree register, numbering, notes, citations and privacy decisions. The mobile reader and research database keep their complete lists. The public examples use fictional data. The original visual proofs stay with their owners.
