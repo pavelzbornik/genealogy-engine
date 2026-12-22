@@ -68,7 +68,7 @@ def place_archives(con, root) -> Dict[str, Dict[str, Any]]:
         pid = r["id"]
         own = Counter(volumes[v] for v in linked.get(pid, ()))
         parish = Counter(volumes[v] for seat in seats.get(pid, ()) for v in linked.get(seat, ())) \
-            or Counter(named.get(pid, ()))
+            or Counter(a for place in (pid, *sorted(seats.get(pid, ()))) for a in named.get(place, ()))
         held = own or parish
         if held:
             # most volumes first; the others are listed, since the place needs them too

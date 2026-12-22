@@ -2381,7 +2381,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if diff_path:
             print(json.dumps(diff_coverage(base_cov, full_cov), ensure_ascii=False, indent=2))
         elif args.by:
-            print(json.dumps(grouped, ensure_ascii=False, indent=2) + "\n" if args.json
+            print(json.dumps(grouped, ensure_ascii=False, indent=2) + "\n" if args.json and not args.markdown
                   else format_archives(grouped, markdown=args.markdown, limit=limit), end="")
         else:
             shown = dict(full_cov)

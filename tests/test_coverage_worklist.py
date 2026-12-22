@@ -18,8 +18,8 @@ from engine.core import coverage as cov_mod
 from engine.core.calendars import parse_date
 from engine.core.coverage import (ROW_KEYS, PlaceCatalogue, build_coverage, diff_coverage, filter_coverage_queue,
                                   read_snapshots, stav)
-from engine.core.coverage_archives import group_by_archive, portal_archive
-from engine.core.db import connect_db
+from engine.core.coverage_archives import group_by_archive, place_archives, portal_archive
+from engine.core.db import connect_db, sync_db
 from engine.core.layout import main_checkout
 from engine.core.storage import CanonicalStore, read_json, write_json_atomic
 
@@ -301,6 +301,8 @@ def _archive_workspace(tmp_path):
         "pl_hamlet": {"name": "Dolní Ves", "country": "CZ", "jurisdictions": [
             {"kind": "parish", "name": "Horní Lhota", "seat_place_id": "pl_lhota"}]},
         "pl_file": {"name": "Malá Ves", "country": "CZ"},
+        "pl_file_hamlet": {"name": "Horní Ves", "country": "CZ", "jurisdictions": [
+            {"kind": "parish", "name": "Malá Ves", "seat_place_id": "pl_file"}]},
         "pl_region": {"name": "Green Vale", "country": "FR", "departement": "Isère", "region": "Alpes"},
         "pl_country": {"name": "Prairie Town", "country": "US"},
         "pl_none": {"name": "Nowhere"},
@@ -315,7 +317,6 @@ def _row(pid, place_id, k=None, place=None):
 
 def test_archive_comes_from_volumes_then_parish_then_region_and_is_never_guessed(tmp_path):
     root, db_path = _archive_workspace(tmp_path)
-    from engine.core.db import sync_db
     sync_db(root, db_path=db_path)
     con = connect_db(db_path, read_only=True)
     try:
@@ -337,6 +338,17 @@ def test_archive_comes_from_volumes_then_parish_then_region_and_is_never_guessed
         ("pl_none", "Nowhere"), (None, None), (None, "Somewhere")]
 
 
+def test_a_village_takes_the_portal_named_for_its_parish_seat(tmp_path):
+    root, db_path = _archive_workspace(tmp_path)
+    sync_db(root, db_path=db_path)
+    con = connect_db(db_path, read_only=True)
+    try:
+        found = place_archives(con, root)["pl_file_hamlet"]      # the seat has a portal in the parish file, no volumes
+    finally:
+        con.close()
+    assert (found["archive"], found["from"]) == ("soa-trebon", "parish")
+
+
 def test_by_archive_outputs_and_filters(tmp_path, capsys):
     root, _ = _archive_workspace(tmp_path)
     _snapshot(root)
@@ -349,6 +361,7 @@ def test_by_archive_outputs_and_filters(tmp_path, capsys):
     assert "shown (--limit)" not in text and "1 shown (--limit)" in _run(capsys, root, "--by", "archive", "-n", "1").out
     table = _run(capsys, root, "--by", "archive", "--markdown").out
     assert "| soa-trebon |" in table
+    assert _run(capsys, root, "--by", "archive", "--markdown", "--json").out == table       # as without --by
     one = json.loads(_run(capsys, root, "--by", "archive", "--step", "1", "--json").out)
     listed = json.loads(_run(capsys, root, "--step", "1", "--json").out)
     assert sorted(p for g in one["archives"] for p in g["person_ids"]) == sorted(r["person_id"] for r in listed["queue"])
