@@ -325,6 +325,38 @@ def test_the_browser_check_needs_an_allowance(ws):
     assert _layers(ws, check="browser")[0] == 0
 
 
+def test_a_ticket_does_not_replace_the_yes_where_the_source_needs_both(ws):
+    from engine.adapters.common import access, brake
+
+    site = "digi.ceskearchivy.cz"
+    grant = access.take("soa-trebon", count=15, owner="lane-a")
+    assert isinstance(grant, access.Grant)
+    code, msg, out = _layers(ws, site, check="browser")
+    assert code == 2 and "no live browser allowance" in msg and "own_route" not in out
+    assert _layers(ws, site, allow="browser", hours=1, reason="user answered: yes")[0] == 0
+    assert _layers(ws, site, check="browser")[0] == 0
+    with pytest.raises(brake.Stopped):   # scripts stay banned, ticket and yes or not
+        brake.wait_turn(f"https://{site}/1")
+    access.done(grant.ticket, used=15)
+    assert _layers(ws, site, check="browser")[0] == 0   # the yes outlives the ticket
+
+
+def test_access_block_holds_the_browser_layer_where_the_source_needs_a_yes(ws):
+    from engine.adapters.common import access, brake
+
+    site = "digi.ceskearchivy.cz"
+    _layers(ws, site, allow="browser", hours=1, reason="user answered: yes")
+    grant = access.take("soa-trebon", count=15, owner="lane-a")
+    with pytest.raises(brake.Stopped):
+        access.block(grant.ticket, "too many requests")
+    assert brake.stop_layer(site) == "browser" and _layers(ws, site, check="browser")[0] == 3
+    with pytest.raises(brake.Stopped):
+        access.take("soa-trebon", count=1, owner="lane-b")
+    with pytest.raises(brake.Stopped):   # a source with its own route keeps the default layer
+        access.block("ad38", "Attack detected")
+    assert brake.stop_layer("archivesenligne1.archives-isere.fr") == "reader"
+
+
 def test_without_layer_consent_trawl_and_browser_stay_closed(ws):
     _settings(ws)
     _read(ws, dict(PAGE, status=403))

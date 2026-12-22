@@ -32,7 +32,8 @@ Rules (per site, shared by all processes and projects on the machine, since they
   - MZA Brno (mza.cz) does not allow scripts. A script may only search for books (.../actapublica/matrika/hledani...,
     1 request per 4 s); book details and scans only in the browser. Any other MZA address ends the tool at once (code 3).
     The actapublica.eu domain does not belong to MZA, so scripts may not use it either.
-  - SOA Třeboň (digi.ceskearchivy.cz) has refused the tool since 2 Nov 2026: nothing by script, browser only.
+  - SOA Třeboň (digi.ceskearchivy.cz) has refused the tool since 2 Nov 2026: nothing by script, browser only,
+    with a ticket (access.py) and the user's yes.
   - SOA Praha (soapraha.cz, eBadatelna) has banned the tool since 2 Nov 2026 (robots.txt): nothing by script, browser only.
   - ZA Opava (archives.cz) has refused scripts since 11/2026 (robots.txt, images 403/404): nothing by script, browser only.
   - Matricula (matricula-online.eu): its terms prohibit automated retrieval; no scripts and no automated browser.

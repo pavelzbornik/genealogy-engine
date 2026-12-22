@@ -215,7 +215,7 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
     if parts.scheme not in ("http", "https") or not host:
         return ReadResult(2, "give an http(s) address")
     src = sources.source_for(url)
-    if src is not None and (src.browser is not None or src.signin is not None):
+    if src is not None and src.own_route:
         return ReadResult(2, f"{src.name} has its own browser route (access tickets or sign-in); "
                              f"the page reader does not read it")
     if src is not None and not src.automated_browser:
@@ -473,7 +473,7 @@ def override(root: str, site: Optional[str], *, hours: float = 2.0, reason: str 
         return 2, '--reason is required: quote the user\'s confirmation ("user confirmed: ...")', {}
     host = (urlsplit(site).hostname if "://" in site else site).lower()
     src = sources.source_for(host)
-    if src is not None and (src.browser is not None or src.signin is not None or not src.automated_browser):
+    if _own_route(src):
         return 2, f"{src.name} is not read by the page reader, so it has no VPN route to open", {}
     key = brake._override_site(host)
     if not key:
@@ -579,7 +579,7 @@ def robots_override(root: str, site: Optional[str], *, allow: bool = False, hour
     if not (reason or "").strip():
         return 2, '--reason is required: quote the user\'s answer from the question dialog', {}
     src = sources.source_for(host) if "." in host else None
-    if src is not None and (src.browser is not None or src.signin is not None or not src.automated_browser):
+    if _own_route(src):
         return 2, (f"{src.name} has its own policy (access tickets, sign-in, or no automated browsers), which a "
                    "robots.txt override does not lift"), {}
     key = brake._override_site(host) if "." in host else None
@@ -595,7 +595,7 @@ OWN_ROUTE = ("has its own route (access tickets, sign-in, or no automated browse
 
 
 def _own_route(src: Optional[sources.Source]) -> bool:
-    return src is not None and (src.browser is not None or src.signin is not None or not src.automated_browser)
+    return src is not None and (src.own_route or not src.automated_browser)
 
 
 def _ladder(root: str, key: str, workspace: str) -> list:

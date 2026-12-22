@@ -2751,6 +2751,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 owner = args.owner or _Path(args.root).resolve().name
                 res = access_mod.take(args.source, count=args.count, owner=owner, ticket=args.ticket, wait=args.wait,
                                       use=args.use)
+                src = sources_mod.source_for(args.source)
+                if src is not None and src.browser is not None and src.browser.needs_yes:
+                    print(f"note: a ticket is not the user's yes; drive a browser there only while `engine page layers "
+                          f"{src.hosts[0]} --check browser` exits 0", file=sys.stderr)
                 if isinstance(res, access_mod.Grant):
                     if args.as_json:
                         print(json.dumps(res.to_dict(), ensure_ascii=False))

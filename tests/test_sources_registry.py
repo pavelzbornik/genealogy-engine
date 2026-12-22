@@ -50,6 +50,7 @@ FROZEN_LIMITS = {
 FROZEN_BROWSER_LIMITS = {
     "arkotheque": (30, 600),
     "familysearch.org": (60, 120),
+    "digi.ceskearchivy.cz": (120, 120),
 }
 
 FROZEN_BANNED_PATTERNS = {
@@ -187,6 +188,11 @@ def test_browser_policies():
     assert fs.item_gap == 20
     assert fs.lease == 1800
 
+    trebon = sources.SOURCES["soa-trebon"].browser
+    assert trebon == sources.BrowserPolicy(kind="download", batch_max=15, per_hour=120, batch_pause=120, item_gap=20,
+                                           lease=900, needs_yes=True)
+    assert [s.name for s in sources.SOURCES.values() if s.browser and s.browser.needs_yes] == ["soa-trebon"]
+
     # Only sources with an agent sign-in policy declare credential slots, and those are a username and a password
     for src in sources.SOURCES.values():
         if src.signin is None:
@@ -221,6 +227,15 @@ def test_access_policy_comes_from_the_registry_fields():
         for name in names:
             assert sources.access_policy(sources.SOURCES[name])[0] == policy, name
     assert "some pages" in sources.access_policy(sources.SOURCES["mza"])[1]
+    text = sources.access_policy(sources.SOURCES["soa-trebon"])[1]
+    assert "with a ticket" in text and "needs the user's yes" in text
+
+
+def test_a_ticket_policy_that_needs_a_yes_is_not_an_own_route():
+    from engine.adapters.common import sources
+
+    own = {s.name for s in sources.SOURCES.values() if s.own_route}
+    assert own == {"familysearch", "ad38", "ad04", "ad83"}
 
 
 def test_matricula_is_manual_only():

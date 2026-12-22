@@ -581,8 +581,11 @@ def block(source_or_ticket: str, reason: str, *, now: Optional[float] = None) ->
         host = src.hosts[0]
     else:
         resolved = sources.source_for(source_or_ticket)
+        src = resolved
         host = resolved.hosts[0] if resolved is not None else sources.extract_host(source_or_ticket)
-    brake.stop_site(host, reason)
+    # where the user's yes opens the browser layer, the refusal came from that browser, so the stop holds that layer too
+    in_layers = src is not None and src.browser is not None and src.browser.needs_yes
+    brake.stop_site(host, reason, layer="browser" if in_layers else "reader")
     raise ValueError(f"{source_or_ticket!r} is not a braked host and cannot be stopped")
 
 
