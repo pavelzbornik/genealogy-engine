@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Matricula without a browser: list the scans of a book and download a scan.
+"""Matricula without a browser: list the scans of a book and download a scan. Refuses Matricula since December 2026.
+
+Matricula's terms of use prohibit automated retrieval, so the source is manual only (sources.py, `engine access status
+matricula`): any matricula-online.eu address ends the tool with that reason (exit 3), and nothing is sent. Ask the user
+for the citation or a screenshot. The code stays in case the terms change.
 
 python -I -X utf8 work/matricula_img.py <book url> info
 python -I -X utf8 work/matricula_img.py <book url> <pg> <out.jpg> [preview]
@@ -7,7 +11,13 @@ python -I -X utf8 work/matricula_img.py <book url> <pg> <out.jpg> [preview]
   pg = the scan number as in the viewer (?pg=N, from 1). The book page holds a "files" array (base64 image addresses
   on hosted-images.matricula-online.eu), and those can be downloaded directly.
 """
-import base64, json, re, subprocess, sys, urllib.request, glob, shutil
+import base64, json, re, subprocess, sys, urllib.parse, urllib.request, glob, shutil
+import os as _os
+_HERE = _os.path.dirname(_os.path.abspath(__file__))
+for _p in (_HERE, _os.path.normpath(_os.path.join(_HERE, "..", "common"))):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+import slusne as brake  # noqa: E402 - the brake, imported by its old file name (issue #17)
 
 UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}   # the rodokmen name stays on purpose, see brake.UA
 
@@ -21,6 +31,7 @@ def book(url):
 
 def main():
     url = sys.argv[1].split("?")[0]
+    brake.check_banned(urllib.parse.urlsplit(url).hostname, url)
     files, labels = book(url)
     if sys.argv[2] == "info":
         print(len(files), "scans;", labels[0], "...", labels[-1])

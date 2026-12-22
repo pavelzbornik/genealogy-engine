@@ -3,6 +3,9 @@
 State lives in brake's per-group JSON files under the same file locks so all
 threads and workspaces on one machine share one ordered queue and hourly budget
 per portal, without running a daemon.
+
+A ticket is a lock: nothing is sent to the source without a granted one. What one item is, and how far apart items and
+requests must be, depends on the ticket's use (`sources.TicketUse`); every use of a source shares its queue and budget.
 """
 from __future__ import annotations
 
@@ -17,6 +20,8 @@ from . import brake, sources
 WAITING_TIMEOUT_SEC = 600.0
 POLL_INTERVAL_SEC = 5.0
 MAX_WAIT_SEC = 540.0
+
+MAX_USED = 1000   # `done(used=...)` above this is taken for a typo, since it would fill the hourly budget many times over
 
 _ALL_ITEM_KEYS = ("browser_items", "browser_views", "arko_views", "fsfilm_frames")
 
@@ -34,6 +39,10 @@ class Grant:
     granted_at: float
     expires_at: float
     kind: str
+    use: str
+    unit: str            # 1 item = 1 <unit>
+    item_gap: float
+    request_gap: float
 
     def to_dict(self) -> Dict[str, Any]:
         return {"state": "go", **asdict(self)}
@@ -47,6 +56,12 @@ class Waiting:
     count: int
     position: int
     estimated_at: float
+    use: str
+    unit: str
+    item_gap: float
+    request_gap: float
+    group: Optional[str] = None
+    group_members: Tuple[str, ...] = ()   # sources whose tickets wait in the same queue
 
     def to_dict(self) -> Dict[str, Any]:
         return {"state": "wait", **asdict(self)}
@@ -56,9 +71,65 @@ def _require_browser_source(source_ref: str) -> sources.Source:
     src = sources.source_for(source_ref)
     if src is None:
         raise ValueError(f"Unknown source: {source_ref!r}")
+    if not src.automated_browser:
+        raise ValueError(f"{src.name}: {sources.access_policy(src)[1]}. {src.ban_message or src.note}")
     if src.browser is None:
-        raise ValueError(f"{src.name}: no browser policy declared in sources.py")
+        raise ValueError(f"{src.name}: no browser policy declared in sources.py, so it takes no tickets "
+                         f"({sources.access_policy(src)[1]})")
     return src
+
+
+def _find_use(src: sources.Source, name: str) -> sources.TicketUse:
+    assert src.browser is not None
+    for use in src.browser.uses:
+        if use.name == name:
+            return use
+    raise ValueError(f"{src.name}: unknown use {name!r}; choose from {', '.join(u.name for u in src.browser.uses)}")
+
+
+def _entry_use(src: sources.Source, entry: Dict[str, Any]) -> sources.TicketUse:
+    """The ticket's use. A ticket from an engine without uses, or with a use this engine doesn't know, counts as image."""
+    try:
+        return _find_use(src, str(entry.get("use", "image")))
+    except ValueError:
+        return _find_use(src, "image")
+
+
+def _use_fields(use: sources.TicketUse) -> Dict[str, Any]:
+    return {"use": use.name, "unit": use.unit, "item_gap": use.item_gap, "request_gap": use.request_gap}
+
+
+def _grant(src: sources.Source, entry: Dict[str, Any]) -> Grant:
+    assert src.browser is not None
+    return Grant(
+        ticket=entry["ticket"],
+        source=src.name,
+        owner=entry["owner"],
+        count=int(entry["count"]),
+        granted_at=float(entry["granted"]),
+        expires_at=float(entry["expires"]),
+        kind=src.browser.kind,
+        **_use_fields(_entry_use(src, entry)),
+    )
+
+
+def describe_use(use: sources.TicketUse) -> str:
+    return f"1 item = 1 {use.unit}, items at least {use.item_gap:g} s apart, requests at least {use.request_gap:g} s apart"
+
+
+def describe_group(name: str, members: Tuple[str, ...]) -> str:
+    return f"shared queue {name}: {', '.join(members)}"
+
+
+def go_line(grant: Grant) -> str:
+    use = sources.TicketUse(grant.use, grant.unit, grant.item_gap, grant.request_gap)
+    return (f"go {grant.ticket} until {brake._fmt_time(grant.expires_at)}  "
+            f"{grant.count} item{'' if grant.count == 1 else 's'} ({describe_use(use)})")
+
+
+def wait_line(waiting: Waiting) -> str:
+    line = f"wait {waiting.ticket} position {waiting.position}, about {brake._fmt_time(waiting.estimated_at)}"
+    return line + (f"  {describe_group(waiting.group, waiting.group_members)}" if waiting.group else "")
 
 
 def _source_from_ticket(ticket: str) -> Optional[sources.Source]:
@@ -194,6 +265,7 @@ def _take_once(
     owner: str,
     ticket: Optional[str],
     t: float,
+    use: Optional[str] = None,
 ) -> Union[Grant, Waiting]:
     policy = src.browser
     assert policy is not None
@@ -222,12 +294,15 @@ def _take_once(
                 _write_budget(st, src, own_items, last_end)
                 brake._save(path, st)
                 raise TicketError(f"Unknown or expired ticket: {ticket}")
+            if use is not None and use != _entry_use(src, entry).name:
+                raise ValueError(f"Ticket {ticket} was taken for the use {_entry_use(src, entry).name}, not {use}")
             entry["seen"] = t
         else:
             entry = {
                 "ticket": f"{src.name}-{secrets.token_hex(4)}",
                 "owner": owner,
                 "count": count,
+                "use": use or "image",
                 "enqueued": t,
                 "seen": t,
                 "granted": None,
@@ -242,15 +317,7 @@ def _take_once(
             st["queue"] = queue
             _write_budget(st, src, own_items, last_end)
             brake._save(path, st)
-            return Grant(
-                ticket=entry["ticket"],
-                source=src.name,
-                owner=entry["owner"],
-                count=int(entry["count"]),
-                granted_at=float(entry["granted"]),
-                expires_at=float(entry["expires"]),
-                kind=policy.kind,
-            )
+            return _grant(src, entry)
 
         # Can the head of the combined FIFO queue be granted right now?
         has_granted = other_has_granted or any(e.get("granted") is not None for e in queue)
@@ -274,15 +341,7 @@ def _take_once(
             st["queue"] = queue
             _write_budget(st, src, own_items, last_end, busy_until=float(entry["expires"]) + policy.batch_pause)
             brake._save(path, st)
-            return Grant(
-                ticket=entry["ticket"],
-                source=src.name,
-                owner=entry["owner"],
-                count=int(entry["count"]),
-                granted_at=t,
-                expires_at=float(entry["expires"]),
-                kind=policy.kind,
-            )
+            return _grant(src, entry)
 
         pos = next(i + 1 for i, e in enumerate(combined_waiting) if e["ticket"] == entry["ticket"])
         combined_queue = [e for e in (queue + other_queue) if e.get("granted") is not None] + combined_waiting
@@ -297,6 +356,9 @@ def _take_once(
             count=int(entry["count"]),
             position=pos,
             estimated_at=est,
+            group=src.group,
+            group_members=sources.group_members(src),
+            **_use_fields(_entry_use(src, entry)),
         )
 
 
@@ -307,21 +369,27 @@ def take(
     ticket: Optional[str] = None,
     wait: float = 0.0,
     *,
+    use: Optional[str] = None,
     now: Optional[float] = None,
     sleep: Optional[Callable[[float], None]] = None,
 ) -> Union[Grant, Waiting]:
-    """Request or poll a browser-access ticket for `source`."""
+    """Request or poll an access ticket for `source`. `use` says what an item is (default "image"); a ticket keeps the
+    use it was taken for."""
     src = _require_browser_source(source)
     policy = src.browser
     assert policy is not None
     if not 1 <= count <= policy.batch_max:
         raise ValueError(f"{src.name}: count must be between 1 and {policy.batch_max}")
+    if use is not None:
+        _find_use(src, use)
+    if ticket is not None and _source_from_ticket(ticket) is not src:   # sources in one group share a queue
+        raise TicketError(f"Ticket {ticket} was not issued for {src.name}")
     max_wait = min(max(float(wait), 0.0), MAX_WAIT_SEC)
     t_cur = time.time() if now is None else float(now)
     deadline = t_cur + max_wait
     sleep_fn = time.sleep if sleep is None else sleep
 
-    res = _take_once(src, count, owner, ticket, t_cur)
+    res = _take_once(src, count, owner, ticket, t_cur, use)
     while isinstance(res, Waiting) and t_cur < deadline:
         step = min(POLL_INTERVAL_SEC, deadline - t_cur)
         sleep_fn(step)
@@ -382,15 +450,7 @@ def require_granted(
         st["queue"] = queue
         _write_budget(st, src, own_items, last_end)
         brake._save(path, st)
-        return Grant(
-            ticket=entry["ticket"],
-            source=src.name,
-            owner=entry["owner"],
-            count=int(entry["count"]),
-            granted_at=float(entry["granted"]),
-            expires_at=float(entry["expires"]),
-            kind=policy.kind,
-        )
+        return _grant(src, entry)
 
 
 def next_item(
@@ -399,11 +459,10 @@ def next_item(
     now: Optional[float] = None,
     sleep: Optional[Callable[[float], None]] = None,
 ) -> int:
-    """Advance a granted ticket by one item, sleeping for `item_gap` when needed."""
+    """Advance a granted ticket by one item, sleeping for the `item_gap` of the ticket's use when needed."""
     src = _source_from_ticket(ticket)
     if src is None or src.browser is None:
         raise TicketError(f"Unknown ticket: {ticket}")
-    policy = src.browser
     group_name = sources.brake_key(src)
     path = brake._state_path(group_name)
     t = time.time() if now is None else float(now)
@@ -429,7 +488,7 @@ def next_item(
             wait_sec = float(entry.get("next_item", 0.0)) - t
             if wait_sec <= 0.0:
                 entry["used"] = int(entry.get("used", 0)) + 1
-                entry["next_item"] = t + policy.item_gap
+                entry["next_item"] = t + _entry_use(src, entry).item_gap
                 entry["seen"] = t
                 st["queue"] = queue
                 _write_budget(st, src, own_items, last_end)
@@ -462,8 +521,13 @@ def done(
     *,
     now: Optional[float] = None,
     clamp: bool = False,
-) -> None:
-    """Release a ticket (granted or waiting); unused items return to the hourly budget."""
+) -> int:
+    """Release a ticket (granted or waiting); unused items return to the hourly budget.
+
+    `used` above the ticket's count is charged in full, and the overrun (0 without one) is returned; `clamp` caps it at
+    the count instead. The pause before the next ticket always applies, with `used=0` too: the engine can't see what a
+    browser sent, so a waiver would let a retry loop skip it.
+    """
     src = _source_from_ticket(ticket)
     if src is None or src.browser is None:
         raise TicketError(f"Unknown ticket: {ticket}")
@@ -483,6 +547,7 @@ def done(
             raise TicketError(f"Unknown or expired ticket: {ticket}")
         entry = queue.pop(idx)
         busy_reset: Optional[float] = None
+        overrun = 0
         if entry.get("granted") is not None:
             count = int(entry["count"])
             if used is None:
@@ -491,14 +556,18 @@ def done(
                 actual = int(used)
                 if clamp and actual > count:
                     actual = count
-            if actual < 0 or actual > count:
-                raise ValueError(f"used must be between 0 and {count}")
-            own_items = _return_unused(own_items, float(entry["granted"]), count - actual)
+            if actual < 0:
+                raise ValueError("used must be 0 or more")
+            if actual > MAX_USED:
+                raise ValueError(f"used {actual} looks like a typo (more than {MAX_USED} items on one ticket)")
+            overrun = max(0, actual - count)
+            own_items = _return_unused(own_items, float(entry["granted"]), count - actual) + [t] * overrun
             last_end = max(last_end, t)
             busy_reset = t
         st["queue"] = queue
         _write_budget(st, src, own_items, last_end, busy_until=busy_reset)
         brake._save(path, st)
+    return overrun
 
 
 def block(source_or_ticket: str, reason: str, *, now: Optional[float] = None) -> NoReturn:
@@ -545,17 +614,26 @@ def status(source: Optional[str] = None, *, now: Optional[float] = None) -> List
                 "ticket": e["ticket"],
                 "owner": e["owner"],
                 "count": int(e["count"]),
+                "use": str(e.get("use", "image")),
                 "state": "granted" if e.get("granted") is not None else "waiting",
                 "expires_at": e.get("expires"),
                 "used": int(e.get("used", 0)),
             }
             for e in (queue + other_queue)
         ]
+        policy, policy_text = sources.access_policy(src)
+        members = sources.group_members(src)
         out.append({
             "source": src.name,
             "hosts": list(src.hosts),
+            "policy": policy,
+            "policy_text": policy_text,
+            "policy_reason": src.ban_message,
+            "group": {"name": src.group, "members": list(members)} if src.group else None,
+            "uses": [asdict(u) for u in src.browser.uses] if src.browser is not None else [],
             "script_gaps": [src.request_gap, src.image_gap] if src.request_gap is not None else None,
-            "browser": asdict(src.browser) if src.browser is not None else None,
+            "browser": ({k: v for k, v in asdict(src.browser).items() if k != "more_uses"}   # listed under "uses"
+                        if src.browser is not None else None),
             "stopped": (
                 {"until": float(stopped["stop"]), "reason": stopped.get("duvod", "")}
                 if stopped

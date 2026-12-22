@@ -108,6 +108,14 @@ def test_skills_sync_is_idempotent_preserves_custom_and_prunes_managed(tmp_path:
     assert custom_md.is_file()
 
 
+def test_core_skill_sync_ships_the_ticket_note(tmp_path: Path):
+    sync_skills(str(tmp_path), adapters=["fr", "global"])
+    skills = tmp_path / ".agents" / "skills"
+    assert (skills / "genealogy-core" / "tickets.md").is_file()
+    for name in ("genealogy-core", "genealogy-fs", "archives-fr"):
+        assert "`tickets.md`" in (skills / name / "SKILL.md").read_text(encoding="utf-8")
+
+
 def test_core_skill_sync_ships_the_trawl_note(tmp_path: Path):
     """genealogy-core and the archive skills point at trawl.md, so it must reach the workspace."""
     sync_skills(str(tmp_path), adapters=["at", "cz", "fr", "it", "global"])

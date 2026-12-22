@@ -113,3 +113,78 @@ def test_access_usage_errors_exit_1(isolated_cli, capsys):
     assert main(["access", "status", "nonexistent-source"]) == 1
     assert main(["access", "block", "localhost", "nope"]) == 1
     assert "not a braked host" in capsys.readouterr().err
+
+
+def test_go_line_and_json_name_the_unit_and_gaps(isolated_cli, capsys):
+    from engine.__main__ import main
+
+    assert main(["access", "take", "familysearch", "--count", "3", "--use", "api"]) == 0
+    out = capsys.readouterr().out.strip()
+    assert "3 items" in out and "1 item = 1 person or plan item" in out and "requests at least 4 s apart" in out
+    ticket = out.split()[1]
+
+    assert main(["access", "take", "familysearch", "--count", "3", "--ticket", ticket, "--json"]) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert {k: res[k] for k in ("state", "ticket", "source", "use", "unit", "count", "item_gap", "request_gap")} == {
+        "state": "go", "ticket": ticket, "source": "familysearch", "use": "api", "unit": "person or plan item",
+        "count": 3, "item_gap": 4, "request_gap": 4,
+    }
+    assert res["expires_at"] == res["granted_at"] + 1800
+
+    assert main(["access", "take", "familysearch", "--count", "1", "--use", "tree"]) == 1
+
+
+def test_take_help_explains_items(capsys):
+    from engine.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(["access", "take", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "1 item = 1 person or plan item" in out and "1 item = 1 image" in out and "requests at least 4 s apart" in out
+    assert "nothing is sent" in out
+
+
+def test_status_shows_policy_uses_and_group(isolated_cli, capsys):
+    from engine.__main__ import main
+
+    assert main(["access", "status"]) == 0
+    rows = {line.split()[0]: line for line in capsys.readouterr().out.splitlines()}
+    assert "manual only" in rows["matricula"]
+    assert "needs the user's yes" in rows["geneanet"]
+    assert "scripts allowed" in rows["nominatim"]
+    assert "browser only" in rows["familysearch"] and "1 item = 1 person or plan item" in rows["familysearch"]
+    assert "shared queue arkotheque: ad38, ad04, ad83" in rows["ad04"]
+
+    assert main(["access", "status", "matricula", "--json"]) == 0
+    row = json.loads(capsys.readouterr().out)[0]
+    assert row["policy"] == "manual_only" and "manual only" in row["policy_text"] and "terms" in row["policy_reason"]
+    assert main(["access", "status", "familysearch", "--json"]) == 0
+    row = json.loads(capsys.readouterr().out)[0]
+    assert [u["name"] for u in row["uses"]] == ["image", "api"]
+
+
+def test_wait_line_names_the_shared_queue(isolated_cli, capsys):
+    from engine.__main__ import main
+
+    main(["access", "take", "ad04", "--count", "1"])
+    capsys.readouterr()
+    assert main(["access", "take", "ad38", "--count", "1"]) == 2
+    assert "shared queue arkotheque: ad38, ad04, ad83" in capsys.readouterr().out
+
+
+def test_take_on_manual_only_source_refuses_with_the_reason(isolated_cli, capsys):
+    from engine.__main__ import main
+
+    assert main(["access", "take", "matricula", "--count", "1"]) == 1
+    err = capsys.readouterr().err
+    assert "manual only" in err and "terms" in err
+
+
+def test_done_warns_on_an_overrun(isolated_cli, capsys):
+    from engine.__main__ import main
+
+    main(["access", "take", "familysearch", "--count", "10"])
+    ticket = capsys.readouterr().out.split()[1]
+    assert main(["access", "done", ticket, "--used", "20"]) == 0
+    cap = capsys.readouterr()
+    assert cap.out == "" and "10 more than the ticket allowed" in cap.err

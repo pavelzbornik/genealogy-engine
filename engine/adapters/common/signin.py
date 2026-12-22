@@ -146,11 +146,14 @@ def status(source: str, now: Optional[float] = None) -> Dict[str, Any]:
     pol = policy(source)
     now = time.time() if now is None else now
     d = _read(source)
+    state = d.get("state", "none")
+    if state == "signed_in" and now - float(d.get("at", 0)) >= pol.signed_in_fresh:
+        state = "expired"   # too old to say anything about a tab; the record itself keeps signed_in
     reason = _verdict(pol, d, now, force=False)
     at = d.get("at")
     return {
         "source": _name(source),
-        "state": d.get("state", "none"),
+        "state": state,
         "owner": d.get("owner"),
         "age_s": int(now - float(at)) if at else None,
         "attempts_last_hour": len([t for t in d.get("attempts", []) if now - t < 3600]),

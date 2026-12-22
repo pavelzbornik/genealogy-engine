@@ -882,14 +882,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_acc_status = access_sub.add_parser("status", help="Show limits, stops, hourly budget, and queue per source")
     p_acc_status.add_argument("source", nargs="?", default=None, help="Source name, host, or URL (default: all)")
     p_acc_status.add_argument("--json", dest="as_json", action="store_true")
-    p_acc_take = access_sub.add_parser("take", help="Request or poll a browser-access ticket")
+    from .adapters.common import sources as _src_mod
+    p_acc_take = access_sub.add_parser(
+        "take", help="Request or poll a browser-access ticket",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="A ticket is a lock: nothing is sent to the source without a granted one. All uses of a source\n"
+                    "share one queue and one hourly budget. Prints \"go <ticket> ...\" (exit 0) or \"wait <ticket> ...\"\n"
+                    "(exit 2). The --json fields are described in the genealogy-core skill's tickets.md.",
+        epilog="What one item is, per source and --use:\n" + "\n".join(
+            f"  {s.name} {u.name}: 1 item = 1 {u.unit}, at most {s.browser.batch_max} per ticket,\n"
+            f"      items at least {u.item_gap:g} s apart, requests at least {u.request_gap:g} s apart"
+            for s in _src_mod.SOURCES.values() if s.browser is not None for u in s.browser.uses),
+    )
     p_acc_take.add_argument("source", help="Source name, host, or URL (e.g. ad38, familysearch)")
-    p_acc_take.add_argument("--count", type=int, required=True, help="Number of items for this batch")
+    p_acc_take.add_argument("--count", type=int, required=True,
+                            help="Number of items for this batch; the list below says what an item is")
+    p_acc_take.add_argument("--use", default=None, help="What the ticket is for (default: image; see below)")
     p_acc_take.add_argument("--owner", default=None, help="Caller label (default: workspace folder name)")
     p_acc_take.add_argument("--ticket", default=None, help="Existing ticket id to poll")
     p_acc_take.add_argument("--wait", type=float, default=0.0, help="Seconds to poll before returning wait (capped at 540)")
     p_acc_take.add_argument("--json", dest="as_json", action="store_true")
-    p_acc_next = access_sub.add_parser("next", help="Advance a granted viewing ticket by one item")
+    p_acc_next = access_sub.add_parser("next", help="Advance a granted ticket by one item, after sleeping the gap of its use")
     p_acc_next.add_argument("ticket", help="Granted ticket id")
     p_acc_done = access_sub.add_parser("done", help="Release a ticket and return unused items to the hourly budget")
     p_acc_done.add_argument("ticket", help="Ticket id")
@@ -897,7 +910,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--used",
         type=int,
         default=None,
-        help="Items actually used (default: tracked items for view tickets, full ticket count for download tickets)",
+        help="Items actually used, also when that is more than the ticket held (default: tracked items for view "
+             "tickets, full ticket count for download tickets)",
     )
     p_acc_block = access_sub.add_parser("block", help="Release any ticket and record a brake stop (exit 3)")
     p_acc_block.add_argument("target", help="Source name, host, URL, or ticket id")
@@ -2667,7 +2681,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return brake_mod.main(args.brake_args) or 0
     if args.cmd == "access":
         from pathlib import Path as _Path
-        from .adapters.common import access as access_mod, brake as brake_mod
+        from .adapters.common import access as access_mod, brake as brake_mod, sources as sources_mod
         try:
             if args.access_cmd == "status":
                 items = access_mod.status(args.source)
@@ -2675,12 +2689,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(json.dumps(items, ensure_ascii=False, indent=2))
                 else:
                     for row in items:
-                        parts = [row["source"]]
-                        if row["script_gaps"]:
+                        parts = [row["source"], row["policy_text"]]
+                        if row["script_gaps"] and row["policy"] == "scripts_allowed":
                             parts.append(f"script {row['script_gaps'][0]:g}/{row['script_gaps'][1]:g}s")
                         if row["browser"]:
                             b = row["browser"]
                             parts.append(f"browser:{b['kind']} {row['items_last_hour']}/{b['per_hour']}/h (max {b['batch_max']})")
+                        for u in row["uses"]:
+                            parts.append(f"{u['name']}: {access_mod.describe_use(sources_mod.TicketUse(**u))}")
+                        if row["group"]:
+                            parts.append(access_mod.describe_group(row["group"]["name"], row["group"]["members"]))
                         if row["stopped"]:
                             parts.append(f"STOPPED until {brake_mod._fmt_time(row['stopped']['until'])}: {row['stopped']['reason']}")
                         if row["queue"]:
@@ -2690,23 +2708,28 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 return 0
             if args.access_cmd == "take":
                 owner = args.owner or _Path(args.root).resolve().name
-                res = access_mod.take(args.source, count=args.count, owner=owner, ticket=args.ticket, wait=args.wait)
+                res = access_mod.take(args.source, count=args.count, owner=owner, ticket=args.ticket, wait=args.wait,
+                                      use=args.use)
                 if isinstance(res, access_mod.Grant):
                     if args.as_json:
                         print(json.dumps(res.to_dict(), ensure_ascii=False))
                     else:
-                        print(f"go {res.ticket} until {brake_mod._fmt_time(res.expires_at)}")
+                        print(access_mod.go_line(res))
                     return 0
                 if args.as_json:
                     print(json.dumps(res.to_dict(), ensure_ascii=False))
                 else:
-                    print(f"wait {res.ticket} position {res.position}, about {brake_mod._fmt_time(res.estimated_at)}")
+                    print(access_mod.wait_line(res))
                 return 2
             if args.access_cmd == "next":
                 print(access_mod.next_item(args.ticket))
                 return 0
             if args.access_cmd == "done":
-                access_mod.done(args.ticket, used=args.used)
+                overrun = access_mod.done(args.ticket, used=args.used)
+                if overrun:
+                    print(f"warning: {args.ticket} used {overrun} more than the ticket allowed; all {args.used} items "
+                          "are charged to the hourly budget. Stop at the ticket's count and take another one.",
+                          file=sys.stderr)
                 return 0
             if args.access_cmd == "block":
                 access_mod.block(args.target, args.reason)
@@ -2907,8 +2930,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         owner = _Path(args.root).resolve().name
                         res_take = access_mod.take(src.name, count=len(views), owner=owner, wait=0)
                         if isinstance(res_take, access_mod.Waiting):
-                            print(f"wait {res_take.ticket} position {res_take.position}, about {brake_mod._fmt_time(res_take.estimated_at)}",
-                                  file=sys.stderr)
+                            print(access_mod.wait_line(res_take), file=sys.stderr)
                             return 2
                         grant = access_mod.require_granted(res_take.ticket, src.name, count=len(views))
                     print(f"ticket: {grant.ticket} (until {brake_mod._fmt_time(grant.expires_at)})", file=sys.stderr)
