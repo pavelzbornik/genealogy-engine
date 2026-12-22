@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import glob
+import hashlib
 import os
 import sys
 import sqlite3
@@ -605,7 +606,8 @@ def build_coverage(con: sqlite3.Connection, limit: Optional[int] = None, root: O
     items.sort(key=lambda x: (x["priority"], x["kekule"] or 999999, x["birth_year"] or 9999, x["person_id"]))
     prior = {item["person_id"]: item for item in items}
     source = find_snapshots(root, snapshots)
-    rows = coverage_rows(con, root, snapshots, legacy_before, source=source)
+    read, files = read_snapshots(source["paths"], snapshot_cache_path(con)) if source["paths"] else (None, 0)
+    rows = coverage_rows(con, root, legacy_before=legacy_before, snapshot=read)
     basics = {p["id"]: dict(kekule=p["primary_kekule"], status=p["derived_status"], birth_year=p["birth_year"],
                             est_birth_window=[p["est_birth_min"], p["est_birth_max"]]
                             if p["est_birth_min"] and p["est_birth_max"] else None,
@@ -617,13 +619,12 @@ def build_coverage(con: sqlite3.Connection, limit: Optional[int] = None, root: O
     for item in items:
         krok = str(item.get("krok", 5))
         by_step[krok] = by_step.get(krok, 0) + 1
-    if not source["paths"]:
+    if read is None:
         by_step["2"] = None
     summary["by_step"] = by_step
     return {
         "summary": summary,
-        "snapshots": {"step_2": "known" if source["paths"] else "unknown", "from": source["from"],
-                      "files": len(source["paths"])},
+        "snapshots": {"step_2": "unknown" if read is None else "known", "from": source["from"], "files": files},
         "queue_total": len(items),
         "queue": items[:limit] if limit else items,
     }
@@ -717,30 +718,31 @@ def format_coverage_markdown(cov: Dict[str, Any], limit: Optional[int] = 30) -> 
 
 
 def find_snapshots(root=None, snapshots=None):
-    """FamilySearch snapshot files as {"paths", "from"}: the `snapshots` glob when given, else the workspace's work
-    folder, else, in a linked Git worktree (whose work folder is ignored and so starts empty), the main checkout's.
-    The files are only read. Says on stderr when another folder was used or nothing was found."""
+    """FamilySearch snapshot files as {"paths", "from"}: only the `snapshots` glob when given, else those in the
+    workspace's work folder and, in a linked Git worktree (whose work folder is ignored and so starts empty), those
+    of the main checkout too. The files are only read. Says on stderr when the main checkout's were used or nothing
+    was found."""
     root = root or "."
     pattern = snapshots or os.path.join(layout_folder(root, "work"), "fs_sync", "snapshot-*.json")
     if not os.path.isabs(pattern):
         pattern = os.path.join(root, pattern)
     paths = sorted(glob.glob(pattern))
+    main_root = None if snapshots else main_checkout(root)
+    folder = os.path.join(layout_folder(main_root, "work"), "fs_sync") if main_root else ""
+    shared = sorted(glob.glob(os.path.join(glob.escape(folder), "snapshot-*.json"))) if folder else []
+    if shared:
+        print("coverage: reading the FamilySearch snapshots of the main checkout: " + folder
+              + (f" and of this worktree: {os.path.dirname(pattern)}" if paths else " (this worktree has none)"),
+              file=sys.stderr)
+        return {"paths": paths + shared, "from": "workspace and main checkout" if paths else "main checkout"}
     if paths:
         return {"paths": paths, "from": "--snapshots" if snapshots else "workspace"}
-    main_root = None if snapshots else main_checkout(root)
-    if main_root:
-        folder = os.path.join(layout_folder(main_root, "work"), "fs_sync")
-        paths = sorted(glob.glob(os.path.join(glob.escape(folder), "snapshot-*.json")))
-        if paths:
-            print(f"coverage: this worktree has no FamilySearch snapshots; reading the main checkout's: {folder}",
-                  file=sys.stderr)
-            return {"paths": paths, "from": "main checkout"}
     print(f"coverage: step 2 is unknown, no FamilySearch snapshot matches {pattern}"
-          + (f" or is in {folder}" if main_root else ""), file=sys.stderr)
+          + (f" or is in {folder}" if folder else ""), file=sys.stderr)
     return {"paths": [], "from": None}
 
 
-def coverage_rows(con, root=None, snapshots=None, legacy_before=None, source=None):
+def coverage_rows(con, root=None, *, legacy_before=None, snapshot=None):
     """Build the legacy worklist from canonical persons, relationships and records."""
     root = root or "."
     dates_path = os.path.join(root, "data", "research", "coverage-marriages.json")
@@ -886,8 +888,6 @@ def coverage_rows(con, root=None, snapshots=None, legacy_before=None, source=Non
         if pid in people:
             people[pid]["historie_badani"] = history
     fary = load_parishes(root)
-    paths = (source or find_snapshots(root, snapshots))["paths"]
-    snapshot = read_snapshots(paths, snapshot_cache_path(con)) if paths else None
     # Select regional census years from project.json adapters (FR 5-year vs CZ decennial)
     census_override = None
     meta_row = con.execute("SELECT value FROM _meta WHERE key = 'project_json'").fetchone()
@@ -1045,7 +1045,7 @@ def coverage_history(con):
 
 
 SNAPSHOT_CHANNELS = ("sources", "record_matches_read", "myheritage")
-SNAPSHOT_CACHE_VERSION = 1
+SNAPSHOT_CACHE_VERSION = 2
 
 
 def snapshot_cache_path(con):
@@ -1054,43 +1054,56 @@ def snapshot_cache_path(con):
     return os.path.join(os.path.dirname(db_file), "coverage-snapshots.json") if db_file else None
 
 
-def _snapshot_ids(path):
-    """FamilySearch IDs each channel of one snapshot file has an answer for."""
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
-    return {key: set(data.get(key) or ()) for key in SNAPSHOT_CHANNELS}
+def _snapshot_ids(path, seen=()):
+    """(digest of one snapshot file, channel -> FamilySearch IDs it has an answer for); no IDs when it is a copy of a
+    file whose digest is in `seen`."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    digest = hashlib.sha1(raw).hexdigest()
+    if digest in seen:
+        return digest, {}
+    data = json.loads(raw)
+    return digest, {key: set(data.get(key) or ()) for key in SNAPSHOT_CHANNELS}
 
 
 def read_snapshots(paths, cache_path=None):
-    """Channel -> set of FamilySearch IDs that at least one of the snapshot files has.
+    """(channel -> set of FamilySearch IDs that at least one of the snapshot files has, number of different files).
 
-    The files are large and never change once written, so the merged IDs are kept in `cache_path` with the path, size
-    and mtime of every file they came from. New files are added to them; when a cached file changed or is gone,
+    An ID counts as read once any snapshot has it, whatever that reading says, so the files need no order: neither
+    `captured_at` nor the mtime of a copy matters. A linked or copied file counts once.
+
+    The files are large and never change once written, so the merged IDs are kept in `cache_path` with the path, size,
+    mtime and digest of every file they came from. New files are added to them; when a cached file changed or is gone,
     everything is read again. A cache that cannot be read or written is ignored."""
-    files = {}
+    stats = {}
     for path in paths:
         stat = os.stat(path)              # before reading: a file that changes meanwhile differs next time
-        files[os.path.realpath(path)] = [stat.st_size, stat.st_mtime_ns]
-    known, ids = {}, {key: set() for key in SNAPSHOT_CHANNELS}
+        stats[os.path.realpath(path)] = [stat.st_size, stat.st_mtime_ns]
+    files, ids = {}, {key: set() for key in SNAPSHOT_CHANNELS}
     try:
         with open(cache_path or "", encoding="utf-8") as f:
             cached = json.load(f)
-        if cached["version"] == SNAPSHOT_CACHE_VERSION and cached["files"].items() <= files.items():
+        if cached["version"] == SNAPSHOT_CACHE_VERSION and all(
+                stats.get(path) == [size, mtime] for path, (size, mtime, _) in cached["files"].items()):
             ids = {key: set(cached["ids"][key]) for key in SNAPSHOT_CHANNELS}
-            known = cached["files"]
+            files = cached["files"]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
-    new = [path for path in files if path not in known]
+    new = [path for path in stats if path not in files]
+    seen = {digest for *_, digest in files.values()}
     for path in new:
-        for key, found in _snapshot_ids(path).items():
-            ids[key] |= found
+        digest, found = _snapshot_ids(path, seen)
+        files[path] = [*stats[path], digest]
+        seen.add(digest)
+        for key in found:
+            ids[key] |= found[key]
     if new and cache_path:
         try:
             write_json_atomic(cache_path, {"version": SNAPSHOT_CACHE_VERSION, "files": files,
                                            "ids": {key: sorted(found) for key, found in ids.items()}})
         except OSError:
             pass
-    return ids
+    return ids, len(seen)
 
 
 def diff_coverage(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
