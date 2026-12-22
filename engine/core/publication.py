@@ -558,9 +558,10 @@ def _needs_permission(manifest: Dict[str, Any], linked: List[str]) -> List[str]:
 
 
 def pictures(summary: Dict[str, Any]) -> List[Dict[str, str]]:
-    """Every picture of an inspected input that a book could print, by file, with its rights before any answer:
+    """Every picture of an inspected input that needs the owner's word, by file, with its rights before any answer:
     "permitted" (publication.json says so, `media:permitted` confirms them) or "review_required" (one
-    `media:<file>` decision each)."""
+    `media:<file>` decision each). Pictures of restricted or left-out people are listed too, though no build prints
+    them. File names can hold people's names: show them to the owner only."""
     manifest = summary.get("manifest") or {}
     rights = {m["file"]: "permitted" for m in manifest.get("permitted") or []}
     rights.update((file, "review_required") for file in _needs_permission(manifest, _linked_pictures(summary)))

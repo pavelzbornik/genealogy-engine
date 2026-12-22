@@ -245,6 +245,30 @@ def test_changing_the_pictures_reopens_their_check_only(tmp_path, renderer, monk
     assert state["review:images"] is True and state["review:stories"] is False
 
 
+def test_a_picture_answer_whose_build_never_ran_is_not_settled_by_a_retry(tmp_path, renderer, monkeypatch, builds):
+    from test_publication import _with_reader
+    package = _with_reader(monkeypatch, tmp_path)
+    out = tmp_path / "book"
+    build_proof(package, out)
+    away = package.rename(tmp_path / "moved.zip")
+    assert answer(out, "media:permitted", "leave_out")["written"] is False
+    assert json.loads((out / "publish.json").read_text(encoding="utf-8"))["answers"] == {}
+    away.rename(package)
+    before = len(builds)
+    report = answer(out, "media:permitted", "leave_out")
+    assert len(builds) == before + 1
+    assert report["counts"]["photos_printed"] == 0
+
+
+def test_the_pictures_are_checked_again_even_when_ticked_with_the_change(tmp_path, renderer, monkeypatch):
+    from test_publication import _with_reader
+    out = tmp_path / "book"
+    report = build_proof(_with_reader(monkeypatch, tmp_path), out)
+    review = next(d["id"] for d in report["decisions"] if d["kind"] == "media_rights")
+    report = answer_all(out, {"review:images": "reviewed", review: "permit"})
+    assert next(d for d in report["decisions"] if d["id"] == "review:images")["blocking"] is True
+
+
 def test_pictures_can_be_settled_before_the_first_build(tmp_path, renderer, monkeypatch, builds):
     from test_publication import _with_reader
     package = _with_reader(monkeypatch, tmp_path)

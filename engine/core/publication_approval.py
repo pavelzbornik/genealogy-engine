@@ -47,24 +47,24 @@ def answer_all(out_dir: Any, answers: Dict[str, str]) -> Dict[str, Any]:
         if choice not in allowed:
             raise ValueError(f"{decision_id!r} accepts only: {', '.join(allowed)}.")
     saved = load_publishing_settings(out)
-    before = dict(saved.get("answers") or {})
-    after = {**before, **answers}
-    pictures = [(decisions[i]["kind"], before.get(i), choice) for i, choice in answers.items()
-                if decisions[i]["kind"] in PICTURE_KINDS]
-    if "review:images" not in answers and any(_printed(kind, old) != _printed(kind, new) for kind, old, new in pictures):
+    after = {**(saved.get("answers") or {}), **answers}
+    # What the current proof was built with, as its report says: a build that never ran leaves no trace there.
+    pictures = [(d.get("answer") or _DEFAULTS.get(d["kind"]), answers[i])
+                for i, d in decisions.items() if i in answers and d["kind"] in PICTURE_KINDS]
+    if any(_printed(old) != _printed(new) for old, new in pictures):
         after.pop("review:images", None)
+    if any(old != new for old, new in pictures):
+        return build_proof(saved["input"], out, saved.get("settings") or {}, answers=after)
     saved["answers"] = after
     save_publishing_settings(out, saved)
-    if any((old or _DEFAULTS.get(kind)) != new for kind, old, new in pictures):
-        return build_proof(saved["input"], out, saved.get("settings") or {})
     for decision_id, choice in answers.items():
         decisions[decision_id].update(answer=choice, blocking=False)
     report["redacted"]["decisions"] = [{"kind": d["kind"], "blocking": d["blocking"]} for d in report["decisions"]]
     return _write_report(out, report)
 
 
-def _printed(kind: str, choice: Optional[str]) -> bool:
-    return (choice or _DEFAULTS.get(kind)) in ("permit", "confirm")
+def _printed(choice: Optional[str]) -> bool:
+    return choice in ("permit", "confirm")
 
 
 def shared_files(report: Dict[str, Any]) -> Dict[str, str]:
