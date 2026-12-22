@@ -41,8 +41,8 @@ HOURGLASS_STRINGS: Dict[str, Dict[str, str]] = {
         "subtitle": "předkové: {up} \u00b7 potomci: {down}",
         "subtitle_up": "předkové: {up}",
         "subtitle_down": "potomci: {down}",
-        "caption_unions": "Každý sňatek osoby {given} je zakreslen zvlášť, se svými dětmi.",
-        "caption": "Předkové a potomci osoby {given}",
+        "caption_unions": "{given}: každý sňatek je zakreslen zvlášť, se svými dětmi.",
+        "caption": "Předkové a potomci: {given}",
         "numbers": "Čísla d\u2019Aboville potomků počítají od středové osoby (1).",
     },
     "fr": {
