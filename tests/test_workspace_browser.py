@@ -777,3 +777,90 @@ def test_written_views_get_the_usual_file_mode_not_owner_only(ws):
     finally:
         os.umask(old)
     assert code == 0 and stat.S_IMODE((ws / "scans" / "vue-1.jpg").stat().st_mode) == 0o644
+
+
+# --- the portal's JavaScript bot check, and answers that end the batch -------------------------------------------------
+
+def _js_check(path):
+    """The redirect page of AD38's check, as it came back for the image list (made-up token)."""
+    return (f"<html lang=\"en\"><head></head><body><script>window.location.href='/redirect_0123abcd{path}';</script>"
+            "<noscript>This website requires JS enabled and cookies</noscript></body></html>").encode()
+
+
+class InfosAnswer(FakeBackend):
+    def __init__(self, status, body, type_="text/html"):
+        super().__init__()
+        self.answer = {"status": status, "type": type_, "body": body}
+
+    def fetch(self, tab, path, origin):
+        if path == INFOS:
+            self.calls.append(("fetch", path))
+            return self.answer
+        return super().fetch(tab, path, origin)
+
+
+def _fetched(backend):
+    return [c[1] for c in backend.calls if c[0] == "fetch"]
+
+
+def test_a_js_check_on_the_image_list_exits_4_and_is_not_followed(ws):
+    from engine.adapters.common import brake
+
+    backend = InfosAnswer(200, _js_check(INFOS))
+    code, out = _fetch(ws, backend)
+    assert code == 4 and "JavaScript bot check" in out["error"] and "Nothing was passed" in out["error"]
+    assert "image list" in out["error"]
+    assert _fetched(backend) == [INFOS] and [c[0] for c in backend.calls] == ["open", "fetch", "close"]
+    assert _queue()["queue"] == [] and not brake.stopped_until("archivesenligne1.archives-isere.fr")
+
+
+@pytest.mark.parametrize("size", [None, 654])   # 654 bytes is also the size of the block page
+def test_a_js_check_on_a_view_ends_the_batch_with_exit_4(ws, size):
+    from engine.adapters.common import brake
+
+    body = _js_check("/img/2/full/full/0/default.jpg")
+    body = body if size is None else body.replace(b"0123abcd", b"0123abcd" + b"e" * (size - len(body)))
+    assert size is None or len(body) == size
+    backend = FakeBackend(images={2: (200, body)})
+    code, out = _fetch(ws, backend)
+    assert code == 4 and "JavaScript bot check" in out["error"] and "view 2" in out["error"]
+    assert out["copied"] == [1] and out["missing"] == [2, 3]
+    assert len(_fetched(backend)) == 3   # the list, view 1, view 2
+    assert _queue()["queue"] == [] and not brake.stopped_until("archivesenligne1.archives-isere.fr")
+
+
+@pytest.mark.parametrize("status", [401, 503])
+@pytest.mark.parametrize("where", ["list", "view"])
+def test_401_and_503_record_a_stop_and_end_the_batch(ws, status, where):
+    from engine.adapters.common import brake
+
+    backend = (InfosAnswer(status, b"<html>no</html>") if where == "list"
+               else FakeBackend(images={2: (status, b"<html>no</html>")}))
+    code, out = _fetch(ws, backend)
+    assert code == 3 and f"HTTP {status}" in out["error"]
+    assert brake.stopped_until("archivesenligne1.archives-isere.fr")
+    assert len(_fetched(backend)) == (1 if where == "list" else 3)
+    assert _queue()["queue"] == []
+
+
+@pytest.mark.parametrize("status", [302, 400, 410, 500, 502, 504])
+def test_another_non_2xx_answer_ends_the_batch_without_a_stop(ws, status):
+    from engine.adapters.common import brake
+
+    backend = FakeBackend(images={2: (status, b"<html>error</html>")})
+    code, out = _fetch(ws, backend)
+    assert code == 1 and f"HTTP {status}" in out["error"] and "view 2" in out["error"]
+    assert out["copied"] == [1] and out["missing"] == [2, 3] and len(_fetched(backend)) == 3
+    assert not brake.stopped_until("archivesenligne1.archives-isere.fr") and _queue()["queue"] == []
+
+
+def test_a_404_view_is_missing_and_the_batch_goes_on(ws):
+    code, out = _fetch(ws, FakeBackend(images={2: (404, b"<html>not found</html>")}))
+    assert code == 1 and out == {"copied": [1, 3], "missing": [2]}
+
+
+def test_a_non_2xx_image_list_is_not_used_even_when_it_parses(ws):
+    body = json.dumps({"medias": [{"sources": [{"src": "/img/1"}]}]}).encode()
+    backend = InfosAnswer(500, body, "application/json")
+    code, out = _fetch(ws, backend, views=(1,))
+    assert code == 1 and "HTTP 500" in out["error"] and _fetched(backend) == [INFOS]

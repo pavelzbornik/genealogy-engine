@@ -300,3 +300,70 @@ def test_ligeo_http_400_past_volume_end_is_end_of_volume(tmp_path: Path):
 
     with pytest.raises(urllib.error.HTTPError):
         ligeo.download_views("ad69", "arkX", str(tmp_path), start=10, end=14, fetch_bytes=server_error)
+
+
+CHECK_PAGE = """<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Vérification</title></head><body>
+<h1>Vérification de votre navigateur…</h1><p>Cette vérification protège le site contre les robots.</p>
+<script>var n = Number(sessionStorage.getItem('js_challenge_tries') || 0);</script></body></html>""".encode("utf-8")
+
+
+@pytest.mark.parametrize("path", ["search", "record", "views", "download_list", "download_image"])
+def test_a_bot_check_is_never_a_result(tmp_path: Path, path: str):
+    from engine.adapters.common import brake
+    from engine.adapters.fr import ligeo
+
+    requested: List[str] = []
+
+    def fetch(url: str, **kwargs: Any) -> bytes:
+        requested.append(url)
+        if path == "download_image" and "/visualizer/api" in url:
+            return json.dumps([_ligeo_item("u-0"), _ligeo_item("u-1")]).encode("utf-8")
+        return CHECK_PAGE
+
+    calls = {
+        "search": lambda: ligeo.fetch_search("ad73", "cadastre", fetch_bytes=fetch),
+        "record": lambda: ligeo.fetch_record_content("ad73", "12345", "arkX", fetch_bytes=fetch),
+        "views": lambda: ligeo.fetch_visualizer_views("ad73", "arkX", fetch_bytes=fetch),
+        "download_list": lambda: ligeo.download_views("ad73", "arkX", str(tmp_path), start=3, end=9, fetch_bytes=fetch),
+        "download_image": lambda: ligeo.download_views("ad69", "arkX", str(tmp_path), end=1, fetch_bytes=fetch),
+    }
+    with pytest.raises(ligeo.BotCheck) as exc:
+        calls[path]()
+    host = "archives.rhone.fr" if path == "download_image" else "archives.savoie.fr"
+    assert f"engine page layers {host}" in str(exc.value)
+    assert len(requested) == (2 if path == "download_image" else 1)   # nothing after the first check
+    assert list(tmp_path.iterdir()) == []
+    assert not brake.stopped_until(host) and brake.layer_results(host) == {}
+
+
+def test_ligeo_cli_exits_4_on_a_bot_check(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
+    from engine.__main__ import main
+    from engine.adapters.fr import ligeo
+
+    monkeypatch.setattr(ligeo, "_fetch_bytes", lambda url, **kw: CHECK_PAGE)
+    for args in (["search", "ad69", "cadastre", "--fetch"], ["record", "https://archives.rhone.fr/ark:/28729/arkX"],
+                 ["views", "https://archives.rhone.fr/ark:/28729/arkX"]):
+        assert main(["fr", "ligeo", *args]) == 4, args
+        got = capsys.readouterr()
+        assert got.out == "" and "engine page layers archives.rhone.fr" in got.err
+
+
+def test_ordinary_text_about_checks_is_not_a_bot_check():
+    from engine.adapters.fr import ligeo
+
+    page = "<html><head><title>Résultats</title></head><body><p>Un instant, just a moment: lettre de 1850</p></body></html>"
+    out = ligeo.fetch_search("ad73", "lettre", fetch_bytes=lambda url, **kw: page.encode("utf-8"))
+    assert "lettre de 1850" in out["text"]
+    meta = json.dumps({"title": "Vérification de votre navigateur"}).encode("utf-8")   # data, not a page
+    assert ligeo.fetch_record_content("ad73", "12345", "arkX", fetch_bytes=lambda url, **kw: meta)["title"]
+
+
+def test_page_reader_knows_the_french_checks():
+    from engine.adapters.common import page_reader, workspace_browser
+
+    assert page_reader.CHALLENGE.search(CHECK_PAGE.decode("utf-8"))
+    state = workspace_browser.classify("Vérification", "Vérification de votre navigateur…")
+    assert state == {"gate": True, "blocked": False, "clickable": False}
+    assert page_reader.bot_check(b"<html><title>Just a moment...</title></html>")
+    assert not page_reader.bot_check(b"\xff\xd8\xff js_challenge_tries")
+    assert not page_reader.bot_check(b"")

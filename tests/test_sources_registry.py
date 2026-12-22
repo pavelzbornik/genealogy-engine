@@ -31,6 +31,10 @@ FROZEN_LIMITS = {
     "archiviodistatotorino.cultura.gov.it": (3.0, 3.0),
     "archives.rhone.fr": (3.0, 3.0),
     "archives.savoie.fr": (3.0, 3.0),
+    "archives-numeriques.savoie.fr": (3.0, 3.0),
+    "recherche-archives.savoie.fr": (3.0, 3.0),
+    "recherches.archives-lyon.fr": (3.0, 3.0),
+    "archinoe.fr": (3.0, 3.0),
     "archives-isere.fr": (6.0, 6.0),
     "archives04.fr": (6.0, 6.0),
     "archives.var.fr": (6.0, 6.0),
@@ -230,3 +234,23 @@ def test_group_members():
 
     assert sources.group_members(sources.SOURCES["ad04"]) == ("ad38", "ad04", "ad83")
     assert sources.group_members(sources.SOURCES["familysearch"]) == ()
+
+
+def test_savoie_and_lyon_hosts_share_their_source_record():
+    import pytest
+
+    from engine.adapters.common import brake, sources
+
+    for host in ("archives-numeriques.savoie.fr", "https://recherche-archives.savoie.fr/x", "archives.savoie.fr"):
+        assert sources.source_for(host) == sources.SOURCES["ad73"]
+    for host in ("recherches.archives-lyon.fr", "www.archinoe.fr"):
+        assert sources.source_for(host) == sources.SOURCES["am-lyon"]
+    assert brake._site_group("archives-numeriques.savoie.fr") == ("archives.savoie.fr", (3.0, 3.0))
+    assert brake._site_group("archives.savoie.fr") == ("archives.savoie.fr", (3.0, 3.0))
+    assert brake._site_group("www.archinoe.fr") == ("recherches.archives-lyon.fr", (3.0, 3.0))
+    with pytest.raises(brake.Stopped):
+        brake.stop_site("recherche-archives.savoie.fr", "HTTP 403")
+    for host in ("archives.savoie.fr", "archives-numeriques.savoie.fr"):
+        assert brake.stopped_until(host)
+    # one record per portal: AD69 and Lyon go on when AD73 refuses
+    assert not brake.stopped_until("archives.rhone.fr") and not brake.stopped_until("www.archinoe.fr")

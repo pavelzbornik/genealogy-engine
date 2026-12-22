@@ -17,9 +17,14 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 # Bot checks: Cloudflare and Turnstile, and the interactive gate of the firewall in front of the Arkotheque portals
 # ("Anti-scraping protection. Move the mouse ... to continue", titled "Checking your browser"). page_reader uses it too.
+# SCRIPT_CHECK holds the checks of the French archive portals that run by script: the "Vérification de votre
+# navigateur" page of the portals hosted by Naoned (AD69, AD73), and the page that
+# sends the browser to /redirect_<token>/... on the Arkotheque portals.
+SCRIPT_CHECK = (r"js_challenge_tries|v(?:é|&eacute;)rification de votre navigateur|requires JS enabled and cookies|"
+                r"location\.href\s*=\s*[\"']/redirect_[^/\"']+/")
 CHALLENGE = re.compile(r"just a moment|un instant|verifying you are human|verify you are human|making sure you.re not a bot|"
                        r"cf-turnstile|cf-browser-verification|challenges\.cloudflare\.com|anti-scraping protection|"
-                       r"checking your browser", re.I)
+                       r"checking your browser|" + SCRIPT_CHECK, re.I)
 
 
 # --- robots.txt (RFC 9309): groups by product token, longest match wins, Allow wins a tie, * and $ patterns ----------

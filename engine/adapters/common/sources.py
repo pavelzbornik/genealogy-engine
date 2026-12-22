@@ -323,14 +323,24 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         hosts=("archives.rhone.fr",),
         request_gap=3.0,
         image_gap=3.0,
-        note="AD69 Rhone (Ligeo): visualizer, record content, and classification plan APIs (fr ligeo).",
+        note="AD69 Rhone (hosted by Naoned): fr ligeo uses its search, record, visualizer and classification plan "
+             "addresses, but since 22 Dec 2026 the portal can answer scripts with a JavaScript bot check (fr ligeo then exits 4).",
     ),
     Source(
         name="ad73",
-        hosts=("archives.savoie.fr",),
+        # the two older hosts redirect to archives.savoie.fr
+        hosts=("archives.savoie.fr", "archives-numeriques.savoie.fr", "recherche-archives.savoie.fr"),
         request_gap=3.0,
         image_gap=3.0,
-        note="AD73 Savoie (Ligeo): search, record content, and visualizer APIs (fr ligeo).",
+        note="AD73 Savoie (hosted by Naoned): fr ligeo uses its search, record and visualizer addresses, but "
+             "since 22 Dec 2026 the portal can answer scripts with a JavaScript bot check (fr ligeo then exits 4), and it refuses raw curl (403).",
+    ),
+    Source(
+        name="am-lyon",
+        hosts=("recherches.archives-lyon.fr", "archinoe.fr"),
+        request_gap=3.0,
+        image_gap=3.0,
+        note="Archives municipales de Lyon: search portal, and its viewer on archinoe.fr.",
     ),
     Source(
         name="ad01",
@@ -583,8 +593,10 @@ def brake_limits() -> Dict[str, Tuple[float, float]]:
 
 
 def brake_groups() -> Dict[str, str]:
-    """End of the host name -> brake group, for sources that share one brake record."""
-    return {h: src.group for src in SOURCES.values() if src.group for h in src.hosts}
+    """End of the host name -> brake record, where that is not the host itself: the members of a source group, and the
+    further hosts of a source with its own spacing, which share the record of its first host."""
+    return {h: brake_key(src) for src in SOURCES.values() if src.group or src.request_gap is not None
+            for h in src.hosts if h != brake_key(src)}
 
 
 def brake_key(src: Source) -> str:

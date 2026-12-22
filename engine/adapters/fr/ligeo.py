@@ -13,6 +13,11 @@ gets HTTP 400 (treated as end of volume, except at index 0).
 Each view item carries `url` (the HTML viewer page, not the scan) and
 `location.original` (the full-resolution JPEG); downloads use the latter.
 
+AD69 and AD73 are hosted by Naoned; the module and command keep their older name.
+Since 22 December 2026 AD69 and AD73 can answer a script with a JavaScript bot check (HTTP 200). Every fetch here
+raises `BotCheck` on it. It records no brake stop, because a check is not a refusal, and no access-layer result,
+because the layers (`engine page layers`) start at the page reader, which has not been tried.
+
 Every network request goes through `engine.adapters.common.brake` (which patches
 `http.client` and enforces the per-host request spacing in `sources.py`).
 """
@@ -46,6 +51,17 @@ KNOWN_PORTALS: Dict[str, Dict[str, str]] = {
 _ARK_URL_RE = re.compile(r"/ark:/(?P<naan>[^/]+)/(?P<ark>[^/?#]+)")
 _RECORD_URL_RE = re.compile(r"/record/(?P<naan>[^/]+)/(?P<ark>[^/?#]+)(?:/content)?")
 _TAG_RE = re.compile(r"<[^>]+>")
+
+
+class BotCheck(RuntimeError):
+    """The portal answered with a bot-check page instead of the data."""
+
+    def __init__(self, host: str):
+        super().__init__(
+            f"{host} answered with a JavaScript bot check instead of the data. Nothing was passed and no stop was "
+            f"recorded. Don't send it more script requests (follow-up requests got HTTP 403): run "
+            f"`engine page layers {host}` for the way to go on, and tell the user")
+        self.host = host
 
 
 @dataclass
@@ -285,6 +301,16 @@ def _fetch_bytes(
 FetchFn = Callable[..., bytes]
 
 
+def _get(fetch_bytes: Optional[FetchFn], url: str, *, accept: str, timeout: int) -> bytes:
+    """Fetch `url` and raise BotCheck when the answer is a bot-check page."""
+    from ..common import page_reader
+
+    raw = (fetch_bytes or _fetch_bytes)(url, accept=accept, timeout=timeout)
+    if page_reader.bot_check(raw):
+        raise BotCheck(urllib.parse.urlsplit(url).hostname or "")
+    return raw
+
+
 def fetch_search(
     host_or_portal: str,
     query: str,
@@ -294,8 +320,7 @@ def fetch_search(
 ) -> Dict[str, Any]:
     """Fetch a Ligéo search results page through the shared brake."""
     url = search_url(host_or_portal, query)
-    fn = fetch_bytes or _fetch_bytes
-    raw = fn(url, accept="text/html,application/json", timeout=timeout)
+    raw = _get(fetch_bytes, url, accept="text/html,application/json", timeout=timeout)
     text = raw.decode("utf-8", errors="replace")
     return {"url": url, "host": resolve_host(host_or_portal), "bytes": len(raw), "text": _strip_html(text)[:4000]}
 
@@ -310,8 +335,7 @@ def fetch_record_content(
 ) -> Dict[str, Any]:
     """Fetch and parse `/record/<naan>/<ark>/content` through the shared brake."""
     url = record_content_url(host_or_portal, naan, ark)
-    fn = fetch_bytes or _fetch_bytes
-    raw = fn(url, accept="application/json,text/html", timeout=timeout)
+    raw = _get(fetch_bytes, url, accept="application/json,text/html", timeout=timeout)
     parsed = parse_record_content(raw)
     parsed["url"] = url
     parsed["host"] = resolve_host(host_or_portal)
@@ -333,8 +357,7 @@ def fetch_visualizer_views(
     """Fetch and parse Ligéo visualizer views (0-based inclusive `[start, end]`) through the shared brake."""
     host = resolve_host(host_or_portal)
     url = visualizer_api_url(host, ark, start=start, end=end, group=group)
-    fn = fetch_bytes or _fetch_bytes
-    raw = fn(url, accept="application/json", timeout=timeout)
+    raw = _get(fetch_bytes, url, accept="application/json", timeout=timeout)
     payload = json.loads(raw.decode("utf-8"))
     return parse_visualizer_response(payload, host=host, start=start)
 
@@ -414,7 +437,7 @@ def download_views(
             continue
         dest = out_path / f"{prefix}_{vw.index + 1:04d}.jpg"
         if not dest.exists():
-            data = fn(vw.image_url, accept="image/jpeg,image/*", timeout=timeout)
+            data = _get(fn, vw.image_url, accept="image/jpeg,image/*", timeout=timeout)
             if not data.startswith(_JPEG_MAGIC):
                 raise ValueError(
                     f"View {vw.index + 1} at {vw.image_url} is not a JPEG "

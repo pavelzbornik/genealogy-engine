@@ -10,12 +10,14 @@ themselves (`import brake`). Run your own scripts, curl and shell scripts throug
   python3 -I tools/brake.py bash pracovni/script.sh [arguments]    -> shell script; curl inside it goes through the brake
   python3 -I tools/brake.py status                                 -> limits and stopped sites
   python3 -I tools/brake.py unblock [site]                         -> lift a stop (only when you know why it happened)
+                                       unblock -- <name>            -> also a mistaken entry whose name is an option
   python3 -I tools/brake.py stop <site|url> [reason]               -> record a stop by hand (the archive refused the
                                                                        browser: 403/429/503); it stops scripts and tools too
                                        [--layer trawl|browser]     -> the access layer that was refused (default reader):
                                                                        the stop holds that layer and every layer below it
   python3 -I tools/brake.py book <site|url> <views>                -> book a batch of browser downloads in the shared
                                                                        budget (exit 2: not yet, exit 3: site stopped)
+  Each subcommand prints its usage with --help. stop and book take only a host name, an address or a brake group.
   The Czech aliases stav, odblokuj and zastav still work until every known workspace uses the English names.
 
 Rules (per site, shared by all processes and projects on the machine, since they have one IP address):
@@ -38,8 +40,8 @@ Rules (per site, shared by all processes and projects on the machine, since they
     AS Torino is browser only for the /fondi inventories, the rest of its site works by script. The archivinazionali
     catalogue and the Antenati IIIF manifests and scans (dam-/iiif-antenati) work by script: 1 request per 3 s,
     scans 1 per s.
-  - France (12/2026): AD69 Rhône (archives.rhone.fr) works by script for the registres matricules, 1 request per 3 s,
-    images included.
+  - France (12/2026): AD69 Rhône and AD73 Savoie take 1 request per 3 s, images included, and since 22 Dec 2026 can
+    answer a script with a JavaScript bot check; fr ligeo then exits 4 and records no stop.
 localhost, your own site (Netlify, Cloudflare), GitHub and npm are not braked. The brake cannot see a browser
 (Playwright, Claude in Chrome, an agent's preview tab); there, wait at least 5-10 s between pages, send no concurrent
 requests and do not loop over whole volumes (archives-cz SKILL.md, "Polite traffic limits"). Browser sources with a
@@ -55,7 +57,7 @@ State lives in ~/.cache/genealogy_brake/ (Windows %LOCALAPPDATA%\\genealogy_brak
 sets another folder. A machine that still has the older ~/.cache/rodokmen_slusne/ keeps using it (and SLUSNE_STAV still
 works), and a stop recorded in either folder stops every process.
 """
-import functools, http.client, io, json, math, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import functools, http.client, io, ipaddress, json, math, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 from urllib.parse import urlsplit
 
 
@@ -1534,9 +1536,10 @@ def _unblock(site=None):
 
 def _unblock_in(d, site):
     cleared = set()
+    group_name = _site_group(site)[0] if site else None
+    own_file = _state_file(group_name)[:-5] if group_name else None   # the name as it is on disk ("a b" -> "a_b")
     for f in os.listdir(d):
-        group_name = _site_group(site)[0] if site else None
-        if f.endswith(".json") and (not site or f[:-5] in (site, group_name) or
+        if f.endswith(".json") and (not site or f[:-5] in (site, group_name, own_file) or
                                     (group_name and _site_group(f[:-5])[0] == group_name)):
             path = os.path.join(d, f)
             with _FileLock(path + ".lock"):
@@ -1544,8 +1547,69 @@ def _unblock_in(d, site):
                 if st.pop("stop", 0) > time.time():   # an expired stop is just tidied away
                     cleared.add(f[:-5])
                     st["odmitnuti"] = st.get("odmitnuti", [])[:-1]   # it was our mistake, so it doesn't count towards longer stops
-                _save(path, st)
+                if site and _is_mistake(f[:-5], st):
+                    os.remove(path)   # an entry for something that is no site ("--help"): nothing to keep
+                    cleared.add(f[:-5])
+                else:
+                    _save(path, st)
     return cleared
+
+
+_LABEL = r"[^\W_](?:(?:[^\W_]|-)*[^\W_])?"
+_HOST_NAME = re.compile(rf"(?:{_LABEL}\.)+(?=[^.]*[^\W\d_]){_LABEL}")   # at least one dot; the last label is no number
+
+
+def _is_site(host):
+    """A host name, an IP address or the name of a brake group."""
+    if host in GROUPS.values() or any(host == v or host.endswith("." + v) for v in UNBRAKED):
+        return True
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return len(host) <= 253 and bool(_HOST_NAME.fullmatch(host))
+
+
+def _is_mistake(name, st):
+    """A record that no site can own and that holds nothing but a stop. The file name has "_" for every character a
+    file name can't take, so an international host or an IPv6 address is recognised with those put back."""
+    name = name.split(PROXY_ROUTE)[0]
+    return not (_is_site(name.replace("_", "x")) or _is_site(name.replace("_", ":"))
+                or set(st) - {"stop", "duvod", "kdy", "odmitnuti", "poradi", "layer"})
+
+
+def _cli_site(arg):
+    """The host named on the command line; anything else ends the command before it writes to the shared state."""
+    try:
+        host = (urlsplit(arg if "//" in arg else "//" + arg).hostname or "").rstrip(".")
+    except ValueError:
+        host = ""
+    if not _is_site(host):
+        sys.exit(f"brake: {arg!r} is not a host name or an address with one, so nothing was recorded. "
+                 "Give for example archives.example.org or https://archives.example.org/page")
+    return host
+
+
+_USAGE = {
+    "status": "status\n  Show the limits, the stopped sites and the live allowances.",
+    "unblock": "unblock [site]\n  Lift the stop on one site, or every stop without a site. Only when you know why it "
+               "happened.\n  For a mistaken entry whose name looks like an option: unblock -- --help",
+    "stop": "stop <site or address> [reason] [--layer reader|robots|trawl|browser]\n  Record by hand that the archive "
+            "refused us (HTTP 403, 429, 503). It stops every process on the machine,\n  for that access layer and the "
+            "ones below it (default reader).",
+    "book": "book <site or address> <number of views>\n  Book a batch of browser downloads in the shared budget. "
+            "Exit 2: not yet, exit 3: the site is stopped.",
+    "curl": "curl <curl arguments>\n  Run curl for one address under the shared brake.",
+    "bash": "bash <script.sh> [arguments]\n  Run a shell script; curl inside it goes through the brake.",
+}
+
+
+def _wants_help(cmd, rest):
+    """--help or -h for the subcommand itself. After curl and bash only as the sole argument (they have their own -h)."""
+    flags = ("-h", "--help")
+    if cmd in ("curl", "bash", "sh"):
+        return len(rest) == 1 and rest[0] in flags
+    return cmd in _USAGE and any(a in flags for a in (rest[:rest.index("--")] if "--" in rest else rest))
 
 
 def main(argv):
@@ -1559,9 +1623,16 @@ def main(argv):
         return 0
     cmd, rest = argv[0], argv[1:]
     cmd = _CLI_ALIASES.get(cmd, cmd)
+    if _wants_help(cmd, rest):
+        print("usage: brake.py " + _USAGE["bash" if cmd == "sh" else cmd])
+        return 0
     if cmd == "status":
         return _status()
     if cmd == "unblock":
+        if rest[:1] == ["--"]:
+            rest = rest[1:]
+            if not rest:   # without a name it would lift every stop
+                sys.exit("brake: give the name of the entry after --")
         return _unblock(rest[0] if rest else None)
     if cmd == "stop":   # a refusal the brake cannot see itself (browser); same stop as for scripts
         layer = "reader"
@@ -1574,14 +1645,14 @@ def main(argv):
         if not rest:
             sys.exit("brake.py stop <site or address> [reason] [--layer reader|robots|trawl|browser], "
                      "e.g. stop ebadatelna.soapraha.cz \"HTTP 403 in the browser\"")
-        site = urlsplit(rest[0] if "//" in rest[0] else "//" + rest[0]).hostname
+        site = _cli_site(rest[0])
         if not _site_group(site)[0]:
             sys.exit(f"brake: the brake does not watch {rest[0]} (own site, localhost...), so there is nothing to stop")
         stop_site(site, "by hand: " + (" ".join(rest[1:]) or "the archive refused the browser"), layer=layer)
     if cmd == "book":   # before a batch of downloads in a browser tab
         if len(rest) != 2 or not (rest[1].isascii() and rest[1].isdigit()):
             sys.exit("brake.py book <site or address> <number of views>, e.g. book archivesenligne1.archives-isere.fr 20")
-        site = urlsplit(rest[0] if "//" in rest[0] else "//" + rest[0]).hostname
+        site = _cli_site(rest[0])
         group_name = _site_group(site)[0]
         if not group_name:
             sys.exit(f"brake: the brake does not watch {rest[0]} (own site, localhost...), so there is nothing to book")
