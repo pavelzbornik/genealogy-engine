@@ -28,6 +28,17 @@ Both FamilySearch uses share the queue, 10 items per ticket and 60 items per hou
 - `access done <ticket> --used M` with the real number, also when you went over. The surplus is charged to the hourly budget and a warning is printed. Don't under-report, and don't burn the next ticket to correct the count.
 - The pause before the next ticket (FamilySearch 2 minutes, Arkothèque 10) applies even after `--used 0`, so check what you can (tab, script, item list) before you take a ticket.
 
+## The FamilySearch browser helper
+A workspace may provide a helper, `fs_prohlizec.js`, that runs in the signed-in tab as `window.fs`. Check `typeof fs.listek` after injecting it.
+
+With `fs.listek`:
+1. Take a ticket with `--json`. When `state` is `go`, evaluate `fs.listek({...})` in the tab with that JSON. Until then the helper refuses every call and sends nothing.
+2. Use the matching ticket: `api` for tree, source and sync calls (`fs.zdroje`, `fs.syncCti`, snapshots, apply), `image` for `fs.film`, `fs.stahni` and `fs.snimek`. The helper refuses a ticket of the other use. One `fs.film` call is an item, and so is the account check (`/platform/users/current`), once per ticket.
+3. The helper spaces the requests, counts the items and stops at the ticket's count or expiry, so don't run `access next` as well.
+4. When the work is done, and always before you reload the page, read `fs.syncStav().listek` and run its `done` command in the shell. It holds the real count. A reload loses the count; injecting the file or passing the same ticket again keeps it.
+
+Without `fs.listek`, take the same ticket first, count the items yourself, stop at the ticket's count and release it with `access done <ticket> --used M`.
+
 ## `access take --json`
 | Field | Meaning |
 |---|---|
