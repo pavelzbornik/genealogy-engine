@@ -24,6 +24,7 @@ FROZEN_LIMITS = {
     "portafontium.eu": (10.0, 10.0),
     "kramerius.cbvk.cz": (10.0, 10.0),
     "kramerius.svkpk.cz": (10.0, 10.0),
+    "kramerius5.nkp.cz": (10.0, 10.0),
     "archivinazionali.cultura.gov.it": (3.0, 3.0),
     "dam-antenati.cultura.gov.it": (3.0, 3.0),
     "iiif-antenati.cultura.gov.it": (3.0, 1.0),
@@ -37,6 +38,7 @@ FROZEN_LIMITS = {
     "archinoe.fr": (3.0, 3.0),
     "archives.ain.fr": (5.0, 5.0),
     "archives.haute-garonne.fr": (5.0, 5.0),
+    "archives.loire.fr": (6.0, 6.0),
     "archives-isere.fr": (6.0, 6.0),
     "archives04.fr": (6.0, 6.0),
     "archives.var.fr": (6.0, 6.0),
@@ -69,6 +71,9 @@ FROZEN_BANNED_PATTERNS = {
     "archiviodistatotorino.cultura.gov.it": r"(?!/fondi)",
     "archives.ain.fr": r"(?!)",
     "archives.haute-garonne.fr": r"(?!)",
+    "archives.loire.fr": r"(?!)",
+    "ndk.cz": r"(?!)",
+    "digitalniknihovna.cz": r"(?!)",
     "archives04.fr": r"(?!)",
     "archives.var.fr": r"(?!)",
     "libramemoria.com": r"(?!)",
@@ -245,6 +250,39 @@ def test_matricula_is_manual_only():
     assert src is not None and src.name == "matricula"
     assert sources.source_for("hosted-images.matricula-online.eu") == src
     assert src.automated_browser is False and src.browser is None
+
+
+def test_loire_is_browser_only_with_the_users_yes():
+    from engine.adapters.common import sources
+
+    src = sources.source_for("https://archives.loire.fr/n/mentions-legales/n:80")
+    assert src is not None and src.name == "ad42"
+    assert sources.access_policy(src)[0] == "browser_needs_yes"
+    assert src.request_gap >= 5 and src.image_gap >= 5   # robots.txt: Crawl-delay: 5
+    assert "robots.txt" in src.ban_message
+    assert sources.source_for("https://www.loire.fr/") is None   # the département's main site, own robots.txt
+
+
+def test_nkp_kramerius_search_is_open_to_scripts_at_10_s():
+    from engine.adapters.common import brake, sources
+
+    src = sources.source_for("https://kramerius5.nkp.cz/search/api/v5.0/search?q=x")
+    assert src is not None and src.name == "kramerius-nkp"
+    assert sources.access_policy(src)[0] == "scripts_allowed"
+    assert "public-domain" in src.note
+    assert brake._site_group("kramerius5.nkp.cz") == ("kramerius5.nkp.cz", (10.0, 10.0))
+
+
+def test_ndk_is_manual_only():
+    from engine.adapters.common import sources
+
+    src = sources.source_for("https://ndk.cz/view/uuid:1")
+    assert src is not None and src.name == "ndk"
+    assert sources.source_for("https://www.digitalniknihovna.cz/nkp/view/uuid:1") == src
+    assert sources.access_policy(src)[0] == "manual_only"
+    assert "account" in src.ban_message
+    # the Czech Digital Library is another service: kramerius7.py reads it through its public API
+    assert sources.source_for("https://api.ceskadigitalniknihovna.cz/search") is None
 
 
 def test_noela_is_closed_to_scripts_by_robots_txt():

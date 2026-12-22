@@ -20,7 +20,7 @@ if _common not in sys.path:
 import slusne as brake  # noqa: E402 - the brake, imported by its old file name: in a workspace whose tools/slusne.py forwards to the engine, that forwarder stays the brake child processes run (issue #17)
 
 API_SEARCH = "https://kramerius5.nkp.cz/search/api/v5.0/search"
-PRIVATE_TAG = "PRIVATE (do not fetch TEXT_OCR: HTTP 403; snippet only — full page on ndk.cz with reader account)"
+PRIVATE_TAG = "PRIVATE (do not fetch TEXT_OCR: HTTP 403; snippet only — the user reads the full page on ndk.cz by hand, signed in)"
 
 
 def build_search_params(query, rows="30", public_only=False):

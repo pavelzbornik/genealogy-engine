@@ -37,6 +37,8 @@ Rules (per site, shared by all processes and projects on the machine, since they
   - SOA Praha (soapraha.cz, eBadatelna) has banned the tool since 2 Nov 2026 (robots.txt): nothing by script, browser only.
   - ZA Opava (archives.cz) has refused scripts since 11/2026 (robots.txt, images 403/404): nothing by script, browser only.
   - Matricula (matricula-online.eu): its terms prohibit automated retrieval; no scripts and no automated browser.
+  - Czech National Library: public search on kramerius5.nkp.cz takes 1 request per 10 s. Signed-in reading on ndk.cz and
+    digitalniknihovna.cz is manual only (the terms forbid machine extraction); no scripts and no automated browser.
   - NÖ Landesarchiv (noela.findbuch.net): robots.txt disallows the catalogue and scans; nothing by script, browser only.
   - Italy (12/2026): the Antenati portal, BeWeb and FamilySearch return 403 to scripts even for robots.txt, so browser only;
     AS Torino is browser only for the /fondi inventories, the rest of its site works by script. The archivinazionali
@@ -45,6 +47,7 @@ Rules (per site, shared by all processes and projects on the machine, since they
   - France (12/2026): AD69 Rhône and AD73 Savoie take 1 request per 3 s, images included, and since 22 Dec 2026 can
     answer a script with a JavaScript bot check; fr ligeo then exits 4 and records no stop. AD01 Ain and
     AD31 Haute-Garonne allow no scripts; the page reader leaves 5 s between their pages (robots.txt Crawl-delay).
+    AD42 Loire allows no scripts either; the page reader leaves 6 s.
 localhost, your own site (Netlify, Cloudflare), GitHub and npm are not braked. The brake cannot see a browser
 (Playwright, Claude in Chrome, an agent's preview tab); there, wait at least 5-10 s between pages, send no concurrent
 requests and do not loop over whole volumes (archives-cz SKILL.md, "Polite traffic limits"). Browser sources with a
