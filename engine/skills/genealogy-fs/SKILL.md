@@ -29,7 +29,7 @@ description: "FamilySearch synchronization. Use when linking FamilySearch IDs, c
 ## Browser Helper
 - If the workspace provides `fs_prohlizec.js`, inject it once into an authenticated FamilySearch browser tab (`window.fs`) and use its guarded methods (`await fs.syncCti('/platform/...')`, `fs.syncSnapshotNaPozadi(config)`, `fs.syncApplyNaPozadi(plan)`, `fs.syncStav()`, plus `fs.zdroje`, `fs.film`, `fs.stahni`, `fs.snimek`).
 - **Never** write ad-hoc `fetch()` loops or `document.cookie` session extraction: they bypass the helper's shared pacing, Web Worker timer, and automatic 403/429 stop brake.
-- Take a ticket before anything reaches FamilySearch, a sign-in check included, and stop at its count. For tree API helpers: `python -I -X utf8 -m engine access take familysearch --use api --count N` (1 item = 1 person or plan item, at most 10 per ticket, requests at least 4 s apart). For film or record images, leave `--use` out (1 item = 1 image, 20 s apart). Release it with `engine access done <ticket> --used M`, giving the real number. Details: genealogy-core `tickets.md`.
+- Send nothing to FamilySearch, sign-in checks included, without a ticket: `engine access take familysearch --count N` for images, plus `--use api` for tree API helpers (genealogy-core `tickets.md`).
 - To collect browser-downloaded scans cleanly (including extensionless files), use `python -I -X utf8 -m engine downloads list` / `engine downloads ingest <dest>` instead of ad-hoc size-matching scripts.
 
 ## Reading register images
