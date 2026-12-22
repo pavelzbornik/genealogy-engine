@@ -36,9 +36,9 @@ With `fs.listek`:
 2. Use the matching ticket: `api` for tree, source and sync calls (`fs.zdroje`, `fs.syncCti`, snapshots, apply), `image` for `fs.film`, `fs.stahni` and `fs.snimek`. The helper refuses a ticket of the other use. One `fs.film` call is an item, and so is the account check (`/platform/users/current`), once per ticket. For image work, check the sign-in by the account menu in the tab, or under an `api` ticket before you take the `image` one.
 3. The helper spaces the requests, counts the items and stops at the ticket's count or expiry, so don't run `access next` as well.
 4. When the work is done, and always before the tab loads another page (reload, navigation, sign-in), read `fs.syncStav().listek` and run its `done` command as it stands, in the shell at the workspace root. It holds the real count.
-5. Any full page load loses the count. Injecting the file or passing the ticket again keeps it only while the same page stays loaded. After an unplanned load, don't pass the old ticket again, since the helper would count from 0. Release it with `access done <ticket> --used M`, where M is every item sent on it (round up when unsure), and take a new one.
+5. Any full page load loses the count. Injecting the file or passing the ticket again keeps it only while the same page stays loaded. After an unplanned load, don't pass the old ticket again, since the helper would count from 0. Release it with `access done <ticket> --used M`, where M is every item sent on it (the ticket's `count` when unsure), and take a new one.
 
-Without `fs.listek`, take the same ticket first and run `access next <ticket>` before each item: it sleeps the gap, counts the item and refuses past the ticket's count. Release the ticket with `access done <ticket> --used M`.
+Without `fs.listek`, take the same ticket first and run `access next <ticket>` before each item: it sleeps the gap, counts the item and refuses past the ticket's count. For a background snapshot or apply, run it once per planned item before you start the job. Release the ticket with `access done <ticket> --used M`.
 
 ## `access take --json`
 | Field | Meaning |

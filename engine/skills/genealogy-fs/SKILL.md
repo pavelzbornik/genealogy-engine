@@ -30,7 +30,7 @@ description: "FamilySearch synchronization. Use when linking FamilySearch IDs, c
 - If the workspace provides `fs_prohlizec.js`, inject it once into a signed-in FamilySearch tab (`window.fs`) and use its methods (`await fs.syncCti('/platform/...')`, `fs.syncSnapshotNaPozadi(config)`, `fs.syncApplyNaPozadi(plan)`, `fs.syncStav()`, and those named below).
 - **Never** write ad-hoc `fetch()` loops or `document.cookie` session extraction: they bypass the helper's pacing, timer and 403/429 stop.
 - Send nothing to FamilySearch, sign-in checks included, without a ticket: `engine access take familysearch --count N --json` with `--use api` (tree and sync calls, `fs.zdroje`) or `--use image` (`fs.film`, `fs.stahni`, `fs.snimek`).
-- If the helper has `fs.listek`, pass it that JSON after injecting: `fs.listek({...})`. Until then it sends nothing. When done, and before the tab reloads or navigates (which loses the count), run the command in `fs.syncStav().listek.done`. Without `fs.listek`, count the items yourself (genealogy-core `tickets.md`).
+- If the helper has `fs.listek`, pass it that JSON after injecting: `fs.listek({...})`. Until then it sends nothing. When done, and before the tab reloads or navigates (which loses the count), run the command in `fs.syncStav().listek.done`. Without `fs.listek`, or after an unplanned page load: genealogy-core `tickets.md`.
 - Collect downloaded scans (extensionless ones too) with `engine downloads list` / `engine downloads ingest <dest>`, not size-matching scripts.
 
 ## Reading register images
