@@ -176,6 +176,33 @@ The website and books share [surname statistics](surnames.md) across editions. F
 
 Add `--basemap` to embed Esri World Topographic Map backgrounds. On a cache miss the exporter sends the map bounds to Esri. These can reveal a small locality. Names, pins and routes stay local. The exporter caches each JPEG in `.book_thumbs` beside the HTML. A failed download stops the export. Omit the flag for offline diagrams.
 
+## Reading pages in print
+
+Family and lineage covers use a decorative fan. The fan inside the book still shows the recorded ancestry. Set `"cover_style": "archive"` in `book` or the editorial JSON to use the archival cover. Maps label the places directly when the names fit. Crowded maps use the numbered key. The rectangle on a historical map marks the enlarged centre of the sheet. It makes no claim about a particular house.
+
+The portrait before the register follows one child and both recorded parents, with links to their entries. It requires two documented parents with at least one source between them. The child must be documented or identified by a family account, which the page labels. A line to a child indicates parentage. The exporter only draws older generations where it has documented names in this volume.
+
+The closing invites relatives to answer up to three questions. Add `"full_research": true` to an editorial file for an additional print copy with the full public question list. Mobile editions keep that list. These choices leave the research database untouched.
+
+To choose the household, supply the child's person ID. The following example also supplies text for one parent, a recollection, a record ID and one question.
+
+```json
+{
+  "family_sheet": {
+    "child": "I4",
+    "paragraphs": {"I8": "Tom grew up in East Mere."},
+    "record": "mill_register",
+    "note": "The family remembers a mill ledger. Its whereabouts are unknown."
+  },
+  "memory_questions": [{"person": "I8", "text": "What do you remember about the mill?"}],
+  "memory_record": "mill_photo"
+}
+```
+
+These settings take plain text. Review it for publication in every edition that uses the file. The images must be local crops of eligible sources linked to the featured people. An empty record ID suppresses that image. Edit the values to revise a page or remove the keys to return to automatic selection.
+
+The export result and download catalogue report `proof_checks`. The `research_language` count flags paragraphs with possible internal terms. When PyMuPDF is installed, `references` compares printed contents and index numbers with their destinations in the final PDF. It reports counts for checked, missing and incorrect numbers. A status of `unavailable` means the inspection could not run. HTML alone returns `not_rendered`. Review the proof before printing.
+
 ## Reader guide and glossary
 
 The guide follows the contents. Its three-generation example uses anonymous positions. Family books trace ancestors using Kekulé, Sosa or Ahnentafel numbers. Surname and branch books trace descendants with d’Aboville numbers. Each descendant section gets a letter in register order (A through Z, then AA, AB and so on). A1 and A2 start separate trees. A1.2 is the second listed child of A1. References are unique within the edition and can change when the register changes. The symbol key reflects the entries in the edition.

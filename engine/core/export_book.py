@@ -20,9 +20,11 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from .publication_privacy import PRIVACY_API_VERSION, SharedEditionBlocked, clearance_problems
 from .book_coverage import coverage_text
 from .book_reader import reader_pages
+from .book_proof import proof_checks
+from .book_reading import FAN_CSS, INDEX_CSS, READING_CSS, fan_cover, person_index, prose, reading_pages
 from .book_trees import TREE_CSS, render_trees
 from .book_register import REGISTER_CSS, generation_label, render_register
-from .book_geography import project, static_map
+from .book_geography import label_positions, project, static_map
 from .book_model import (
     ArchivalPlate,
     BioEntry,
@@ -80,7 +82,7 @@ def _emphasis(text):
     return text
 
 
-def _render_md_inline(text: str, model: BookModel) -> str:
+def _render_md_inline(text: str, model: BookModel, print_prose=False) -> str:
     """Convert inline markdown (**bold**, *italic*, [label](url)) with internal link rewriting."""
     tokens: List[str] = []
 
@@ -120,7 +122,7 @@ def _render_md_inline(text: str, model: BookModel) -> str:
         return f"\x00TOK{idx}\x00"
 
     text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", repl_link, text)
-    text = _emphasis(text)
+    text = _emphasis(prose(text, model.locale) if print_prose else text)
     for idx, val in enumerate(tokens):
         text = text.replace(f"\x00TOK{idx}\x00", val)
     return text
@@ -247,7 +249,26 @@ def _render_4gen_plate(plate: PedigreePlate, prefix: str) -> str:
     )
 
 
-def _render_geography(geo, t, thumb_dir, theme, basemap=False):
+MAP_CSS = """
+.named-map .map-row {display:block}
+.named-map .map-key {display:none}
+.named-map .plot {width:160mm;height:96mm;margin:auto}
+.named-map .topo {opacity:.78}
+.map-label {position:absolute;background:#fffaf0;color:#28231f;font:bold 9.5pt/1.25 var(--sans);
+    padding:.3mm 1mm;white-space:nowrap;transform:translateY(-50%)}
+.named-map .endpoints {border-top:.65pt solid var(--gold);padding-top:2mm;margin-top:3mm;font-size:10pt}
+.historical {text-align:center}
+.map-overview {position:relative;display:inline-block;max-width:100%;vertical-align:top}
+.map-overview span {position:absolute;left:30%;top:30%;width:40%;height:40%;border:1.3pt solid #fff9db;
+    outline:1.1pt solid #773022}
+.historical figcaption {display:flex;align-items:center;text-align:left;gap:5mm;font-size:9pt}
+.map-detail {width:55%;flex:none;overflow:hidden}
+.map-detail img {width:100%;max-height:68mm;object-fit:contain;transform:scale(2.5)}
+.historical figcaption>div:last-child {flex:1}
+"""
+
+
+def _render_geography(geo, t, thumb_dir, theme, basemap=False, print_map=False):
     """Return a place introduction, locator and plates to place in the narrative."""
     intro = ""
     if geo.title:
@@ -257,8 +278,13 @@ def _render_geography(geo, t, thumb_dir, theme, basemap=False):
         uri = _prepare_image_uri(path, thumb_dir, max_dim="2000x1500>", quality=91)
         if not uri:
             continue
-        plate = (f'<figure class="historical"><img src="{_esc(uri)}" alt="{_esc(name)}"/>'
-                 f'<figcaption><strong>{_esc(name)}</strong> · {_esc(caption)}</figcaption></figure>')
+        overview = f'<img src="{_esc(uri)}" alt="{_esc(name)}"/>'
+        credit = f'<strong>{_esc(name)}</strong> · {_esc(caption)}'
+        if print_map:
+            overview = f'<div class="map-overview">{overview}<span></span></div>'
+            credit = (f'<div class="map-detail"><img src="{_esc(uri)}" alt=""/></div>'
+                      f'<div>{credit}</div>')
+        plate = f'<figure class="historical">{overview}<figcaption>{credit}</figcaption></figure>'
         if key == geo.origin_id:
             intro += plate
         else:
@@ -289,9 +315,20 @@ def _render_geography(geo, t, thumb_dir, theme, basemap=False):
             paths.append(f'<path class="life-path" d="M{x},{y} L{u},{v}" stroke="{ink}" stroke-dasharray="3 3" fill="none"/>')
             note = (f'<p class="endpoints">{_esc(person)} · * {birth} {_esc(names[a])} &nbsp; '
                     f'† {death} {_esc(names[b])}<br>{_esc(t["endpoints"])}</p>')
+        labels = label_positions(geo.points, positions) if print_map else {}
+        endpoints = {k for journey in geo.journeys for k in journey[-2:]}
         used = []
         for i, (key, name, _, _) in enumerate(geo.points, 1):
             x, y = positions[key]
+            if labels:
+                u, v, left = labels[key]
+                paths.append(f'<path d="M{x},{y} L{u},{v}" stroke="#723523" stroke-width=".8"/>'
+                             f'<circle cx="{x}" cy="{y}" r="2.9" fill="#943720" stroke="white"/>')
+                if key in endpoints:
+                    paths.append(f'<circle cx="{x}" cy="{y}" r="5" stroke="#943720" fill="none"/>')
+                side = f"left:{u/3}%" if left == u else f"right:{100-u/3}%"
+                marks.append(f'<span class="map-label" style="{side};top:{v/1.8}%">{_esc(name)}</span>')
+                continue
             # Move crowded numbers, keeping the leader anchored to the true position.
             u, v = x, y
             for radius in (0, 20, 40, 60):
@@ -312,6 +349,8 @@ def _render_geography(geo, t, thumb_dir, theme, basemap=False):
             + "".join(paths) + '</svg>' + scale + "".join(marks) + '</div><div class="map-key">'
             + "".join(legend) + '</div></div>' + credit + note + '</section>'
         )
+        if labels:
+            locator = f'<div class="named-map">{locator}</div>'
     return intro, locator, plates
 
 
@@ -1034,7 +1073,7 @@ def build_book_html(
     prefix = t["ancestor_prefix"]
     css = _build_css(theme, profile=profile, duplex=duplex, model=model)
     if profile == "print":
-        css += REGISTER_CSS
+        css += REGISTER_CSS + READING_CSS + INDEX_CSS + MAP_CSS
     tree_print = profile == "print" and measure_register
     if tree_print:
         css += TREE_CSS
@@ -1059,6 +1098,9 @@ def build_book_html(
         f'<div class="cover-foot">{_esc(model.cover_crop_caption or model.title)}</div>'
         f"</div></section>"
     )
+    if profile == "print" and not model.reading.archival and (model.fan_wedges or model.scope == "lineage"):
+        css += FAN_CSS
+        cover_html = fan_cover(model, t["book_kicker"])
     if cover == "only":
         return (
             f'<!DOCTYPE html>\n<html lang="{_esc(model.locale)}">\n<head>\n'
@@ -1077,7 +1119,7 @@ def build_book_html(
     toc_open = [f'<li><a href="#sec-guide">{guide_title}</a></li>']
     if model.fan_wedges:
         toc_open.append(f'<li><a href="#sec-fan">{_esc(t["fan_title"])}</a></li>')
-    intro, locator, extra_maps = _render_geography(model.opening_geo, t, thumb_dir, theme, basemap)
+    intro, locator, extra_maps = _render_geography(model.opening_geo, t, thumb_dir, theme, basemap, profile == "print")
     surname = _render_surname_spread(model.opening_surname, theme, t, model) if model.opening_surname else ""
     compact_river = 0 < len(model.river_branches) <= 2 and bool(intro or locator)
     if model.opening_geo.title:
@@ -1098,12 +1140,20 @@ def build_book_html(
         for ch in model.chapters
     ]
     toc_arch: List[str] = []
+    portrait = closing = ""
+    if profile == "print":
+        (portrait_title, portrait), (closing_title, closing) = reading_pages(
+            model, lambda path: _prepare_image_uri(path, thumb_dir, max_dim="1200x900>", quality=88))
+        if portrait:
+            toc_arch.append(f'<li><a href="#sec-household">{portrait_title}</a></li>')
     for grp in model.register_groups:
         toc_arch.append(f'<li><a href="#{_esc(grp.group_id)}">{_esc(grp.title)}</a></li>')
     if model.deep_plates:
         toc_arch.append(f'<li><a href="#sec-deep-plates">{_esc(t["deep_plates_title"])}</a></li>')
-    if model.research_questions:
-        toc_arch.append(f'<li><a href="#sec-questions">{_esc(t["questions_heading"])}</a></li>')
+    full_questions = model.research_questions if profile == "mobile" or model.reading.full else []
+    if closing or full_questions:
+        heading = closing_title if closing else _esc(t["questions_heading"])
+        toc_arch.append(f'<li><a href="#sec-questions">{heading}</a></li>')
     if model.sources:
         toc_arch.append(f'<li><a href="#sec-sources">{_esc(t["sources_heading"])}</a></li>')
     if glossary:
@@ -1222,7 +1272,7 @@ def build_book_html(
             f"</div></div></section>"
         )
 
-        intro, locator, maps = _render_geography(ch.geo, t, thumb_dir, theme, basemap)
+        intro, locator, maps = _render_geography(ch.geo, t, thumb_dir, theme, basemap, profile == "print")
         if extra_maps and ch is model.chapters[0]:
             maps.extend(extra_maps)
         story_html_parts: List[str] = []
@@ -1264,8 +1314,8 @@ def build_book_html(
             elif sb.title and sb.title != ch.title:
                 story_html_parts.append(f'<h3 class="story-h3">{_esc(sb.title)}</h3>')
             if sb.lead:
-                story_html_parts.append(f'<p class="story-lead">{_render_md_inline(sb.lead, model)}</p>')
-            _, _, story_plates = _render_geography(sb.maps, t, thumb_dir, theme)
+                story_html_parts.append(f'<p class="story-lead">{_render_md_inline(sb.lead, model, profile == "print")}</p>')
+            _, _, story_plates = _render_geography(sb.maps, t, thumb_dir, theme, print_map=profile == "print")
             headings = {text for kind, text in sb.paragraphs if kind == "h2"}
             for key, _, plate in story_plates:
                 if sb.map_headings.get(key) not in headings:
@@ -1285,7 +1335,7 @@ def build_book_html(
                             story_html_parts.append(plate)
                     last_year = ""
                 else:
-                    rendered = _render_md_inline(raw_txt, model)
+                    rendered = _render_md_inline(raw_txt, model, profile == "print")
                     opening = not first_p_done and bool(rendered)
                     if opening:
                         first_p_done = True
@@ -1352,7 +1402,7 @@ def build_book_html(
         act2_parts.append(_render_photo_gallery(leftover, model.locale, thumb_dir, profile))
 
     # Act III: Reference Archive
-    act3_parts: List[str] = [tree_register] if tree_register else []
+    act3_parts: List[str] = [portrait, tree_register or ""]
     for grp in (() if tree_register else model.register_groups):
         is_vyvod = grp.kind == "vyvod"
         if is_vyvod and profile == "print" and not tree_print:
@@ -1405,12 +1455,14 @@ def build_book_html(
             f"{dp_html}{tails_html}</section>"
         )
 
-    if model.research_questions:
+    if closing:
+        act3_parts.append(closing)
+    elif full_questions:
         q_html = "".join(
             f'<div class="q-item"><div class="q-title">Q {q.q_no:02d} · {_esc(q.title)}</div>'
             + (f'<div class="q-det">{_esc(q.detail)}</div>' if q.detail else "")
             + "</div>"
-            for q in model.research_questions
+            for q in full_questions
         )
         act3_parts.append(
             f'<section class="archive-sec" id="sec-questions">'
@@ -1444,7 +1496,9 @@ def build_book_html(
     for key, rows in indexes:
         if not rows:
             continue
-        if key == "persons":
+        if key == "persons" and profile == "print":
+            content = person_index(rows, model.locale)
+        elif key == "persons":
             content = "".join(
                 f'<div class="idx-row">{_esc(disp)} · <a class="idx-pg" href="#{_esc(anc)}"></a></div>'
                 for _sort, disp, anc in rows
@@ -1462,7 +1516,7 @@ def build_book_html(
             f'<div class="idx-cols">{content}</div></section>'
         )
 
-    if profile == "print":
+    if profile == "print" and not closing:
         lines = '<div class="ruled-line"></div>' * 20
         act3_parts.append(
             f'<section class="addenda-page"><h2 class="sec-h2">{_esc(t["addenda_title"])}</h2>{lines}</section>'
@@ -1583,6 +1637,7 @@ def export_book(
         "sources": len(model.sources),
         "html_path": html_abs,
         "pdf_path": pdf_abs,
+        "proof_checks": proof_checks(html_abs, pdf_abs),
         "privacy_warnings": model.privacy_warnings,
         "restricted": model.restricted_count,
         "privacy": {

@@ -108,3 +108,29 @@ def static_map(bbox, cache):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     return path.resolve().as_uri()
+
+
+def label_positions(points, positions):
+    """Fit short labels in projection units, or use the existing numbered key for the whole map."""
+    boxes = [(0, 0, 23, 16), (0, 161, 76, 180)]
+    boxes.extend((x-5, y-5, x+5, y+5) for x, y in positions.values())
+    result = {}
+    for key, name, *_ in sorted(points, key=lambda p: -len(p[1])):
+        x, y = positions[key]
+        width = 8 + sum(5.8 if c.isupper() or c in "mw" else 4.1 for c in name)
+        for offset in (0, -15, 15, -29, 29, -43, 43):
+            for side in (1, -1):
+                u, v = x + side*12, y + offset
+                left, right = sorted((u, u + side*width))
+                if not (3 <= left and right <= 297 and 9 <= v <= 171):
+                    continue
+                if any(left < b and right > a and v-8 < d and v+8 > c for a, c, b, d in boxes):
+                    continue
+                boxes.append((left, v-8, right, v+8))
+                result[key] = (u, v, left)
+                break
+            if key in result:
+                break
+        if key not in result:
+            return {}
+    return result

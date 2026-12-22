@@ -123,7 +123,7 @@ def reader_pages(model, mobile, trees=False):
         include("sec-sources", "source")
         if any(s.url for s in model.sources):
             include("sec-sources", "archive")
-    if model.research_questions:
+    if model.research_questions and (mobile or model.reading.full or model.reading.questions):
         include("sec-questions", "question")
     if model.person_index:
         include("sec-index-persons", "index")

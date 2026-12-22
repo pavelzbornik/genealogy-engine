@@ -1728,3 +1728,187 @@ def test_lineage_labels_anchor_children_and_parents(tmp_path, monkeypatch):
         cell = html.split(f'id="p-{pid}"')[1].split('</div>')[0]
         assert f'class="ft-gen">G{generation}<' in cell
     assert "G0" in html.split('class="ft-guide">')[1].split("</div>")[0]
+
+@pytest.mark.parametrize("locale", ["cs", "fr", "en"])
+def test_family_sheet(tmp_path, locale):
+    root, db = _seed_book_workspace(tmp_path, locale)
+    with sqlite3.connect(db) as con:
+        editorial = {"family_sheet": {"child": "I4", "paragraphs": {"I8": "At <mill>.", "I9": "Karel Kovář"},
+                                      "note": "Family recollection", "record": "rec_1780_marr"}}
+        model = build_book_model(con, root, editorial=editorial)
+        page = build_book_html(model).split('id="sec-household">')[1].split('</section>')[0]
+        for pid in ("I4", "I8", "I9", "I16"):
+            assert f'href="#p-{pid}"' in page
+        assert 'At &lt;mill&gt;.' in page and "Karel Kovář" not in page
+        assert "Family recollection" in page and "rec_1780_marr.jpg" in page
+        assert 'href="#src-' in page and "1935" in page and "1900" in page
+        assert 'sec-household' not in build_book_html(model, profile="mobile")
+        con.execute("INSERT INTO person_records VALUES ('I1','rec_1780_marr','event','child','doc')")
+        page = build_book_html(build_book_model(con, root, editorial=editorial)).split('id="sec-household">')[1].split('</section>')[0]
+        assert "rec_1780_marr.jpg" not in page
+        con.execute("UPDATE person_computed SET is_living=1 WHERE person_id='I9'")
+        assert "sec-household" not in build_book_html(build_book_model(con, root, editorial=editorial))
+
+
+def test_print_closing(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        for i in range(8):
+            con.execute("INSERT INTO research_items (id,status,title,public_title,source_file) VALUES (?, 'open','X',?,'r')",
+                        (str(i), f"Follow GEDCOM lead {i}?"))
+        model = build_book_model(con, root)
+        full = build_book_model(con, root, editorial={"full_research": True})
+        custom = build_book_model(con, root, editorial={"memory_questions": [
+            {"person": pid, "text": "Remember the mill?"} for pid in ("I1", "I8", "I9", "I4", "I16")]})
+    printed = build_book_html(model)
+    assert printed.count('class="memory-question"') == 3
+    assert "Follow GEDCOM" not in printed and 'class="addenda-page"' not in printed
+    assert build_book_html(full).count('class="q-item"') == 9
+    assert build_book_html(model, profile="mobile").count('class="q-item"') == 9
+    assert build_book_html(custom).count("Remember the mill?") == 3
+    assert 'href="#p-I1"' not in build_book_html(custom)
+
+def test_print_design(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    (root / "crops" / "old.jpg").write_bytes(b"map")
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE places SET lat=48,lon=14,maps_json=? WHERE id='PL1'",
+                    (json.dumps([{"img": "old", "popis": "Survey of 1820"}]),))
+        con.execute("UPDATE places SET lat=49,lon=15 WHERE id='PL2'")
+        model = build_book_model(con, root)
+        archive = build_book_model(con, root, editorial={"cover_style": "archive"})
+    model.person_index = [("", n, "p-I4") for n in ("Ila", "Chalupa", "Havel", "Černý", "Cibule")]
+    printed = build_book_html(model)
+    assert 'class="cover-fan"' in printed and 'class="cover-fan"' not in build_book_html(archive)
+    assert 'class="map-detail"' in printed and 'class="map-label"' in printed
+    assert "arcgisonline" not in printed and "<text" not in printed
+    assert re.findall(r'class="index-letter">([^<]+)', printed) == ["C", "Č", "H", "Ch", "I"]
+    mobile = build_book_html(model, profile="mobile")
+    assert 'class="map-detail"' not in mobile and 'class="cover-fan"' not in mobile
+
+
+def test_print_collation_and_prose():
+    from engine.core.book_reading import index_key, prose
+    assert sorted(["Ch", "Dz", "Dž", "E", "I", "H"], key=lambda n: index_key(n, "sk")) == [
+        "Dz", "Dž", "E", "H", "Ch", "I"]
+    assert index_key("dit Éloi", "fr")[0] == index_key("Eloi", "fr")[0]
+    assert prose("V roce 1900 a v létě", "cs") == "V\xa0roce 1900 a\xa0v\xa0létě"
+    assert prose("« Où ? »", "fr") == "«\xa0Où\xa0?\xa0»"
+
+def test_proof_checks(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE stories SET body='## Mill' || char(10) || char(10) || 'TODO check GEDCOM at house 41.'")
+        result = export_book(con, root, str(tmp_path / "out.html"))
+    checks = result["proof_checks"]
+    assert checks["references"]["status"] == "not_rendered"
+    assert checks["research_language"] > 0 and "GEDCOM" not in repr(checks)
+
+
+def test_reference_mismatch_and_missing():
+    from engine.core.book_proof import check_numbers
+    markup = ('<ul class="toc-list"><li><a href="#intro">Intro</a></li></ul>'
+              '<a class="idx-pg" href="#p-a"></a><a class="idx-pg" href="#p-b"></a>')
+    found = [(0, "intro", 3, 3), (2, "p-a", 2, 4)]
+    result = check_numbers(markup, found, {"intro": 3, "p-a": 4})
+    assert result == {"status": "failed", "checked": 2, "missing": 1, "incorrect": 1}
+    found[1] = (2, "p-a", 4, 4)
+    found.append((3, "p-b", 4, 4))
+    assert check_numbers(markup, found, {"intro": 3, "p-a": 4, "p-b": 4})["status"] == "passed"
+
+
+def test_pdf_index_links_survive_layout(tmp_path):
+    pytest.importorskip("pymupdf")
+    weasyprint = pytest.importorskip("weasyprint")
+    from engine.core.book_proof import proof_checks
+    from engine.core.book_reading import INDEX_CSS, person_index
+    rows = [("", "Hill, Ada", "p-a"), ("", "Hill, Tom", "p-b")]
+    markup = (f'<style>{INDEX_CSS}.idx-pg::after{{content:target-counter(attr(href url), page)}}</style>'
+              '<div id="p-a">Ada</div><div id="p-b">Tom</div>'
+              f'<section id="sec-index-persons"><div class="idx-cols">{person_index(rows, "en")}</div></section>')
+    path = tmp_path / "print.html"
+    path.write_text(markup, encoding="utf-8")
+    pdf = tmp_path / "print.pdf"
+    weasyprint.HTML(filename=str(path)).write_pdf(str(pdf))
+    assert proof_checks(path, pdf)["references"] == {
+        "status": "passed", "checked": 2, "incorrect": 0, "missing": 0}
+
+def test_family_account_is_labelled_and_raw_tasks_stay_out(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, "en")
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE person_computed SET derived_status='fam' WHERE person_id='I4'")
+        con.execute("UPDATE research_items SET public_title='Find date (no. 14)?'")
+        html = build_book_html(build_book_model(con, root))
+    assert "Family account" in html.split('id="sec-household">')[1].split('</section>')[0]
+    assert "Find date" not in html.split('id="sec-questions">')[1].split('</section>')[0]
+
+def test_portrait_prefers_subjects_to_mentions(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, "en")
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT INTO person_records (person_id, record_id, via, role) "
+                    "VALUES ('I8','rec_1750_bapt','event','mentioned')")
+        model = build_book_model(con, root, editorial={
+            "memory_questions": [{"person": "I8", "text": "Remember the wedding?"}]})
+    assert model.reading.evidence[0].endswith("rec_1780_marr.jpg")
+    assert not model.reading.memory_image
+
+
+def test_print_with_no_eligible_prompt_keeps_research_opt_in(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE person_computed SET derived_status='mh'")
+        con.execute("UPDATE research_items SET public_title='TODO check GEDCOM'")
+        model = build_book_model(con, root)
+    html = build_book_html(model)
+    assert "TODO check GEDCOM" not in html
+    assert 'class="addenda-page"' in html
+    assert 'class="q-item"' in build_book_html(model, profile="mobile")
+    assert set(re.findall(r'href="#([^"]+)"', html)) <= set(re.findall(r' id="([^"]+)"', html))
+
+
+def test_reading_options_and_partial_dates(tmp_path):
+    root, db = _seed_book_workspace(tmp_path, "en")
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE person_computed SET birth_date='1900-05' WHERE person_id='I8'")
+        for config in ({"family_sheet": None}, {"family_sheet": {"paragraphs": []}},
+                       {"memory_questions": ["unlinked", {"person": [], "text": "invalid"}]}):
+            page = build_book_html(build_book_model(con, root, editorial=config))
+            assert 'id="sec-household"' in page and 'class="memory-question"' in page
+            assert "born in 1900-05" not in page
+
+
+def test_only_count_expected_numbers_and_handle_unreadable_pdf(tmp_path, monkeypatch):
+    from engine.core.book_proof import check_numbers, proof_checks
+    from types import SimpleNamespace
+    report = check_numbers("", [(1, "extra", 3, 5)], {})
+    assert report["checked"] == 0 and report["status"] == "passed"
+
+    def broken(path):
+        raise KeyError("private")
+
+    monkeypatch.setitem(sys.modules, "pymupdf", SimpleNamespace(open=broken))
+    page = tmp_path / "out.html"
+    page.write_text("<p>House 41</p>", encoding="utf-8")
+    assert proof_checks(page, "bad.pdf") == {"research_language": 0, "references": {"status": "unavailable"}}
+
+
+def test_group_unusual_names_once_and_space_story_leads(tmp_path):
+    from engine.core.book_reading import person_index
+    rows = [("", n, "p-a") for n in ("123", "Łukasz", "Adams")]
+    assert person_index(rows, "en").count('class="index-letter">#') == 1
+    root, db = _seed_book_workspace(tmp_path, "fr")
+    with sqlite3.connect(db) as con:
+        model = build_book_model(con, root)
+    model.chapters[0].stories[0].lead = "Qui ?"
+    html = build_book_html(model)
+    assert 'Qui\xa0?' in html and '4ᵉ génération' in html.split('id="sec-household">')[1].split('</section>')[0]
+
+
+def test_book_pdf_checks_contents_and_both_indexes(tmp_path):
+    pytest.importorskip("pymupdf")
+    pytest.importorskip("weasyprint")
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        result = export_book(con, root, str(tmp_path / "proof.pdf"), duplex=True, cover="omit")
+    refs = result["proof_checks"]["references"]
+    assert refs["status"] == "passed" and refs["checked"] > result["persons"]
