@@ -1,6 +1,7 @@
 """Owner answers and approval of a publishing proof.
 
-answer(out_dir, decision_id, choice)  records the owner's answer to one decision and rebuilds the proof
+answer(out_dir, decision_id, choice)  records the owner's answer to one decision
+answer_all(out_dir, answers)          records several; the proof is rebuilt only when a picture answer changes it
 approve(out_dir, expected_hashes)     approves the exact shareable files the person was shown
 approval_status(out_dir)              whether an approval still matches the files on disk
 
@@ -12,11 +13,14 @@ from __future__ import annotations
 import datetime as _dt
 import json
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
-from .publication import CHOICES, _sha256, build_proof, load_publishing_settings, save_publishing_settings
+from .publication import CHOICES, _sha256, build_proof, load_publishing_settings, save_publishing_settings, _write_report
 
 APPROVAL_FORMAT = "genealogy-approval"
+PICTURE_KINDS = ("media_rights", "media_permission_confirm")
+# Pictures publication.json permits are printed until the owner leaves them out.
+_DEFAULTS = {"media_permission_confirm": "confirm"}
 
 
 def _report(out: Path) -> Dict[str, Any]:
@@ -24,19 +28,43 @@ def _report(out: Path) -> Dict[str, Any]:
 
 
 def answer(out_dir: Any, decision_id: str, choice: str) -> Dict[str, Any]:
-    """Record an answer and rebuild. Raises ValueError for an unknown decision or a choice it does not allow."""
+    """Record one answer. Raises ValueError for an unknown decision or a choice it does not allow."""
+    return answer_all(out_dir, {decision_id: choice})
+
+
+def answer_all(out_dir: Any, answers: Dict[str, str]) -> Dict[str, Any]:
+    """Record several answers, or none of them when one is not allowed (ValueError). Only pictures change what the
+    book prints: a new picture answer rebuilds the proof, and reopens the check of its pictures when others are
+    printed than before. Any other answer is recorded in the report, and the files stay as the owner saw them."""
     out = Path(out_dir)
     report = _report(out)
-    decision = next((d for d in report.get("decisions", []) if d["id"] == decision_id), None)
-    if decision is None or decision["kind"] not in CHOICES:
-        raise ValueError(f"There is no open decision {decision_id!r} that an answer can settle.")
-    allowed = CHOICES[decision["kind"]]
-    if choice not in allowed:
-        raise ValueError(f"{decision_id!r} accepts only: {', '.join(allowed)}.")
+    decisions = {d["id"]: d for d in report.get("decisions", [])}
+    for decision_id, choice in answers.items():
+        decision = decisions.get(decision_id)
+        if decision is None or decision["kind"] not in CHOICES:
+            raise ValueError(f"There is no open decision {decision_id!r} that an answer can settle.")
+        allowed = CHOICES[decision["kind"]]
+        if choice not in allowed:
+            raise ValueError(f"{decision_id!r} accepts only: {', '.join(allowed)}.")
     saved = load_publishing_settings(out)
-    saved.setdefault("answers", {})[decision_id] = choice
+    before = dict(saved.get("answers") or {})
+    after = {**before, **answers}
+    pictures = [(decisions[i]["kind"], before.get(i), choice) for i, choice in answers.items()
+                if decisions[i]["kind"] in PICTURE_KINDS]
+    if "review:images" not in answers and any(_printed(kind, old) != _printed(kind, new) for kind, old, new in pictures):
+        after.pop("review:images", None)
+    saved["answers"] = after
     save_publishing_settings(out, saved)
-    return build_proof(saved["input"], out, saved.get("settings") or {})
+    if any((old or _DEFAULTS.get(kind)) != new for kind, old, new in pictures):
+        return build_proof(saved["input"], out, saved.get("settings") or {})
+    for decision_id, choice in answers.items():
+        decisions[decision_id].update(answer=choice, blocking=False)
+    report["redacted"]["decisions"] = [{"kind": d["kind"], "blocking": d["blocking"]} for d in report["decisions"]]
+    return _write_report(out, report)
+
+
+def _printed(kind: str, choice: Optional[str]) -> bool:
+    return (choice or _DEFAULTS.get(kind)) in ("permit", "confirm")
 
 
 def shared_files(report: Dict[str, Any]) -> Dict[str, str]:
