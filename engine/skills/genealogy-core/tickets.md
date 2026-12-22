@@ -38,9 +38,9 @@ With `fs.listek`:
 4. When the work is done, read `fs.syncStav().listek` and run its `done` command as it stands, in the shell at the workspace root. It holds the real count. Never pass a returned ticket to `fs.listek` again: the tab can't tell that `access done` ran.
 5. Before the tab loads another page (reload, navigation, sign-in), evaluate `'pamet' in fs.syncStav() && !fs.syncStav().pamet`. On `true`, the tab keeps the count of the last ticket you passed, until it expires. On `false` (an older helper, or the tab's storage doesn't work), a load loses the count: release the ticket as in step 4 first, and take a new one after the load.
 6. After a page load, inject the file and read `fs.syncStav().listek` before you pass anything.
-   - It shows your ticket: pass that ticket's JSON to `fs.listek({...})` again and go on; the count continues. `access take familysearch --count N --ticket <ticket> --json` prints the JSON again.
-   - It is `null` or shows another ticket: the count is lost, so don't pass the old ticket, since the helper would count from 0. Release it with `access done <ticket> --used M`, where M is every item sent on it (the ticket's `count` when unsure), and take a new one.
-7. A stop after HTTP 403, 429 or 503 also survives a load in a helper that keeps the count. Don't try to clear it. A stop after 401 doesn't, because signing in loads the page.
+   - It shows the ticket you are still working on (not one you returned): pass that ticket's JSON to `fs.listek({...})` again and go on; the count continues. `access take familysearch --count N --ticket <ticket> --json` prints the JSON again.
+   - It is `null` or shows another ticket: the count is lost, so don't pass the old ticket, since the helper would count from 0. Unless you released it before the load, release it with `access done <ticket> --used M`, where M is every item sent on it (the ticket's `count` when unsure), and take a new one.
+7. A stop after HTTP 403, 429 or 503 also survives a load in a helper that keeps the count, until that ticket expires; after that, the page has to load once more before a new ticket works. Don't try to clear it. A stop after 401 doesn't, because signing in loads the page.
 
 Without `fs.listek`, take the same ticket first and run `access next <ticket>` before each item: it sleeps the gap, counts the item and refuses past the ticket's count. For a background snapshot or apply, run it once per planned item before you start the job. Release the ticket with `access done <ticket> --used M`.
 
