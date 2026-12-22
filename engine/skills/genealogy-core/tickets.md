@@ -33,13 +33,13 @@ Both FamilySearch uses share the queue, 10 items per ticket and 60 items per hou
 A ticket is the lock and the budget. It is not the yes, and the yes is not a ticket; you need both. At most 15 scans per ticket and 120 per hour, and a ticket lives 15 minutes.
 
 1. `engine page layers digi.ceskearchivy.cz --check browser` must exit 0. Otherwise follow `trawl.md`.
-2. `engine access take soa-trebon --count N --owner <label> --wait 300`. While it exits 2, call it again with `--ticket <ticket>` at least every 10 minutes, or you lose your place. Exit 3 means the portal is stopped.
+2. `engine access take soa-trebon --count N --owner <label> --wait 300`. While it exits 2, call it again with `--ticket <ticket>` at least every 5 minutes; after 10 minutes without a call you lose your place. Exit 3 means the portal is stopped.
 3. Run the batch and stop at N scans or at `expires_at`.
 4. `engine access done <ticket> --used M`. Without `--used` the full count is charged.
 
 On a refusal ("Příliš mnoho požadavků", 403, 429) run `engine access block <ticket> "<reason>"` instead of `done`. It charges the full count, frees the lock and stops the portal, the `browser` layer included. `engine brake stop` doesn't release a ticket and holds only the reader layers unless you add `--layer browser`.
 
-Don't run `engine brake book` for a batch that has a ticket: `take` already books it, so the batch would count twice and the ticket would wait out another pause. `brake book` counts towards the same hourly limit but holds no lock while the batch runs, so every thread on this portal uses tickets.
+Don't run `engine brake book` for a batch that has a ticket: `take` already books it, so the batch would count twice and the ticket would wait out another pause. `brake book` counts towards the same hourly limit and waits the same 2 minutes between batches, but holds no lock while the batch runs, so every thread on this portal uses tickets.
 
 ## The FamilySearch browser helper
 A workspace may provide a helper, `fs_prohlizec.js`, that runs in the signed-in tab as `window.fs`. Check `typeof fs.listek` after injecting it.
