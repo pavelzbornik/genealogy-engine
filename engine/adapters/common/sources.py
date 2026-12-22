@@ -103,6 +103,14 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         note="Community PERO OCR parish index (pe-pan/matriky-index).",
     ),
     Source(
+        name="pmgenealogie",
+        hosts=("pmgenealogie.cz",),
+        request_gap=10.0,
+        image_gap=10.0,
+        note="PM Genealogie volunteer surname index of Moravian and Bohemian registers. One person's site with no "
+             "stated reuse terms: single family and village queries only.",
+    ),
+    Source(
         name="gov-genealogy",
         hosts=("gov.genealogy.net",),
         request_gap=1.0,

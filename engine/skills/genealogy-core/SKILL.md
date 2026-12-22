@@ -21,7 +21,7 @@ description: "Genealogy workflow for SQLite sync, search, archival record bundle
 - Commit first. Preview with `--dry-run`. See `batch --help` for keys. Batch record removal requires `keep_media: true`.
 
 ## 3. Extraction
-- Confidence hierarchy: `doc` (read directly on a scan) > `prob` (strong inference) > `fam` (family testimony) > `mh` (unverified external tree).
+- Confidence (namesakes, age windows: `identity.md`): `doc` (read on a scan) > `prob` (strong inference) > `fam` (family testimony) > `mh` (unverified online tree).
 - Extract every named participant (principal, parents, spouses, godparents, witnesses, midwife, officiant, mentioned), occupation and age, house/hamlet `address_id` (register via `registry upsert addresses`), marginal notes (with `date_mismatch_note`), and approximate `prob` births for new people with a stated age. Store unknown witnesses/non-kin outside the main component so scans aren't re-read.
 - Hard-to-read scans (~20%+ gaps): never guess from a full-page thumbnail. Check `magick identify`, crop 3–4 line strips (`-colorspace Gray -contrast-stretch 2%x30% -resize 125%`) and 200–300% word crops, compare letters by the same hand, and flag unresolved readings with `record reading <id> --confidence uncertain|illegible --review needs_review|council --note "..."`.
 - Uncertain readings (`engine report uncertain`): before asking the user, re-read the entry on a stronger vision model at 200–400%, re-read contradictions first, and clear uncertainty only with a second witness.
