@@ -98,6 +98,16 @@ def test_curl_retry_is_switched_off(tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the fake curl is a POSIX script")
+def test_curl_retry_is_switched_off_before_the_end_of_options(tmp_path):
+    import json
+
+    curl, log = _fake_curl(tmp_path), tmp_path / "log"
+    _brake_curl(tmp_path, "-s", "--retry", "5", "--", ARON, GENEALOGY_BRAKE_CURL=curl, FAKE_LOG=str(log))
+    args = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+    assert args[-4:] == ["--retry", "0", "--", ARON]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake curl is a POSIX script")
 def test_curl_without_retry_gets_no_extra_option(tmp_path):
     import json
 
@@ -173,6 +183,41 @@ def test_zoomify_scan_pause_is_between_scans_not_tiles(isolated_brake, monkeypat
     clock.waits.clear()
     brake.wait_turn(SCAN + "/ImageProperties.xml")
     assert 7.5 < sum(clock.waits) <= 8
+
+
+def test_a_waiting_scan_honours_tiles_downloaded_meanwhile(isolated_brake, monkeypatch):
+    """Scan B waits while another process still downloads scan A's tiles: B starts 8 s after A's last tile."""
+    from engine.adapters.common import brake
+
+    clock = _Clock(brake)
+    monkeypatch.setattr(brake, "time", clock)
+    brake.wait_turn(SCAN + "/ImageProperties.xml")
+    last_tile, plain_sleep, busy = [0.0], clock.sleep, [False]
+
+    def sleep(s):   # the first wait of scan B: meanwhile the other process fetches one more tile after 5 s
+        if busy[0]:
+            return plain_sleep(s)
+        busy[0] = True
+        plain_sleep(5)
+        brake.wait_turn(f"{SCAN}/TileGroup0/5-0-0.jpg")
+        last_tile[0] = clock.now
+        plain_sleep(s - 5)
+
+    clock.sleep = sleep
+    brake.wait_turn(SCAN + "/ImageProperties.xml")
+    assert clock.now - last_tile[0] >= 8
+
+
+def test_two_waiting_scans_do_not_start_together(isolated_brake, monkeypatch):
+    from engine.adapters.common import brake
+
+    clock = _Clock(brake)
+    monkeypatch.setattr(brake, "time", clock)
+    starts = []
+    for _ in range(3):
+        brake.wait_turn(SCAN + "/ImageProperties.xml")
+        starts.append(clock.now)
+    assert starts[1] - starts[0] >= 8 and starts[2] - starts[1] >= 8
 
 
 def test_a_tile_never_moves_a_reserved_scan_slot_earlier(isolated_brake, monkeypatch):

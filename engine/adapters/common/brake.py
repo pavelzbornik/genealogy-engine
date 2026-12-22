@@ -419,24 +419,32 @@ def wait_turn(url_or_host, image=None):
         image = is_image(url_or_host)
     slot_key = "dalsi_obrazek" if image else "dalsi_dotaz"
     path = _state_path(group_name)
-    with _FileLock(path + ".lock"):
-        st = _load(path)
-        now = time.time()
-        if st.get("stop", 0) > now:
-            _announce(group_name, st)
-            raise Stopped(EXIT_CODE)
-        elsewhere = _stop_elsewhere(group_name, now)
-        if elsewhere:
-            _announce(group_name, elsewhere)
-            raise Stopped(EXIT_CODE)
-        slot = max(now, st.get(slot_key, 0))
-        st[slot_key] = slot + limits[1 if image else 0]
-        if image and group_name in SCAN_START:   # the next scan waits the request gap after this tile
-            st["dalsi_dotaz"] = max(st.get("dalsi_dotaz", 0), slot + limits[0])   # never earlier than a reserved slot
-        st.pop("stop", None)
-        _save(path, st)
-    if slot > now:
-        time.sleep(slot - now)
+    # A scan start does not reserve its slot ahead: tiles another process downloads while it waits push the slot back,
+    # so it looks again after each wait.
+    recheck = group_name in SCAN_START and not image
+    while True:
+        with _FileLock(path + ".lock"):
+            st = _load(path)
+            now = time.time()
+            if st.get("stop", 0) > now:
+                _announce(group_name, st)
+                raise Stopped(EXIT_CODE)
+            elsewhere = _stop_elsewhere(group_name, now)
+            if elsewhere:
+                _announce(group_name, elsewhere)
+                raise Stopped(EXIT_CODE)
+            slot = max(now, st.get(slot_key, 0))
+            if slot == now or not recheck:
+                st[slot_key] = slot + limits[1 if image else 0]
+                if image and group_name in SCAN_START:   # the next scan waits the request gap after this tile
+                    st["dalsi_dotaz"] = max(st.get("dalsi_dotaz", 0), slot + limits[0])   # never earlier than it was
+                st.pop("stop", None)
+                _save(path, st)
+                recheck = False
+        if slot > now:
+            time.sleep(slot - now)
+        if not recheck:
+            return
 
 
 def _override_site(host):
@@ -1360,7 +1368,8 @@ def _curl(args):
         extra = ["-w", (own_w or "") + marker]
     if any(a.startswith("--retry") for a in args):   # curl would repeat after a 429/503 or a failed connection by itself,
         extra += ["--retry", "0"]                    # past the brake; the last --retry wins
-    p = _without_rewrite(subprocess.run, [real, *args, *extra], stderr=subprocess.PIPE)
+    end = args.index("--") if "--" in args else len(args)   # after "--" curl reads only addresses
+    p = _without_rewrite(subprocess.run, [real, *args[:end], *extra, *args[end:]], stderr=subprocess.PIPE)
     err = p.stderr.decode("utf-8", "replace").replace("\r\n", "\n")   # curl on Windows writes \r\n to stderr
     codes = re.findall(r"^@@brake (\d+) (\S*)$", err, re.M)
     sys.stderr.write(re.sub(r"\n?@@brake \d+ \S*\n", "", err))
