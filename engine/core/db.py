@@ -5,6 +5,8 @@ Automatically syncs only changed sharded files tracked in _file_manifest.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import datetime
 import hashlib
 import json
@@ -12,7 +14,7 @@ import os
 import re
 import sqlite3
 from collections import defaultdict, deque
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
@@ -1406,8 +1408,25 @@ def _refresh_visitor_search(con, kinds):
                         (key, title, folded, body if folded != body else None, _fold_search(title)))
 
 
-def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
+_SKIP_FINDINGS: contextvars.ContextVar[bool] = contextvars.ContextVar("engine_skip_stored_findings", default=False)
+
+
+@contextlib.contextmanager
+def without_stored_findings() -> Iterator[None]:
+    """`sync_db` leaves the reasoner's findings and search windows out of the database: for a scratch copy that is
+    thrown away. Never use it on a workspace's own database, whose next sync would not restore them."""
+    token = _SKIP_FINDINGS.set(True)
+    try:
+        yield
+    finally:
+        _SKIP_FINDINGS.reset(token)
+
+
+def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refresh: bool = False) -> Dict[str, Any]:
     """Incrementally sync canonical data files in `root` into SQLite `db_path`.
+
+    A change to the graph also runs the reasoner and stores its findings. With `refresh` they are stored even when
+    no graph file changed (an edited exception), still in one run.
 
     Returns summary dict: {db_path, changed_files, deleted_files, total_files, full_rebuild}.
     """
@@ -1417,6 +1436,7 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Di
     ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
 
     con = connect_db(target, read_only=False)
+    run_due = refresh and not _SKIP_FINDINGS.get()
     try:
         full_rebuild = force or _needs_full_rebuild(con)
         if full_rebuild:
@@ -1493,12 +1513,16 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Di
                 _refresh_visitor_search(con, {existing[rel][0] for rel in deleted} | {row[2] for row in changed})
                 if persons_changed or logs_changed:
                     _refresh_log_persons(con, changed_logs, old_names)
-                if needs_derived:
+                if needs_derived and not _SKIP_FINDINGS.get():
                     # Rebuilding person_computed clears the inferred search windows, and a full
                     # rebuild also clears the findings, so run the reasoner to restore both. It runs
                     # in this transaction, so if it fails the manifest rolls back and the next sync retries.
                     from .reasoner import run_reasoner
                     run_reasoner(con, ont=ont, write_results=True)
+                    run_due = False
+        if run_due:
+            from .reasoner import run_reasoner
+            run_reasoner(con, ont=ont, write_results=True)
 
         return {
             "db_path": target,

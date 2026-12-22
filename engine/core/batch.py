@@ -35,7 +35,7 @@ import shutil
 import tempfile
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
-from .db import default_db_path
+from .db import default_db_path, without_stored_findings
 from .storage import read_json
 from . import cases, edits, research, surnames
 from .merge import rename_person
@@ -563,7 +563,8 @@ def run_manifest(
     with tempfile.TemporaryDirectory(prefix="engine-batch-") as scratch:
         scratch_db = _scratch_copy(root, db_path, scratch)
         before_reasoner = _reasoner_snapshot(scratch, scratch_db) if has_deferred else None
-        rehearsed = _run_all(scratch, scratch_db, steps, "rehearsed", record, defer_reasoner=has_deferred)
+        with without_stored_findings():
+            rehearsed = _run_all(scratch, scratch_db, steps, "rehearsed", record, defer_reasoner=has_deferred)
         if rehearsed and has_deferred and before_reasoner is not None:
             after_reasoner = _reasoner_snapshot(scratch, scratch_db)
             err = _check_batch_reasoner(before_reasoner, after_reasoner, allow_soft=batch_allow_soft)

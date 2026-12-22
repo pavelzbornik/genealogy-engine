@@ -1126,12 +1126,11 @@ def apply_record_bundle(
 
         # 6. Incrementally sync SQLite & refresh reasoner
         # A retry may find no copies left to remove but still need to reload the retained shard.
-        sync_res = sync_db(root, db_path=target_db, force=relocate_events or bool(unlinked_copies))
+        sync_res = sync_db(root, db_path=target_db, force=relocate_events or bool(unlinked_copies), refresh=True)
         con = connect_db(target_db, read_only=False)
         try:
             proj = store.load_project()
             ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
-            run_reasoner(con, ont=ont, write_results=True)
             stale_warnings = (stale_copy_warnings(con, rec_id, record_person_ids(con, rec_id), old_text, new_text)
                               if old_text is not None and old_text != new_text else [])
             # Collect affected URLs

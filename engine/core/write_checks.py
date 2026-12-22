@@ -16,10 +16,10 @@ from .reasoner import run_reasoner
 from .storage import CanonicalStore, write_json_atomic
 
 
-def _findings(db_path, write_results=False):
+def _findings(db_path):
     con = connect_db(db_path)
     try:
-        return run_reasoner(con, write_results=write_results)
+        return run_reasoner(con, write_results=False)
     finally:
         con.close()
 
@@ -110,6 +110,4 @@ def check_changes(root, changes, write_file=write_json_atomic, person_aliases=No
 
 
 def refresh_reasoner(root, db_path=None):
-    result = sync_db(root, db_path=db_path)
-    _findings(result["db_path"], write_results=True)
-    return result
+    return sync_db(root, db_path=db_path, refresh=True)
