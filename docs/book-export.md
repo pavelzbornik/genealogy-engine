@@ -10,7 +10,7 @@ python -m engine --root ./tree export book --scope surname --target kovar -o sur
 
 The website's lineage downloads follow both parents of the configured anchor. The register starts its ancestor numbers at 1 for that anchor and follows the recorded links to each parent. It includes the partners and children of these ancestors under a P number when they have no ancestor number of their own. A person with several pedigree positions has one full entry listing their other numbers. The personal edition highlights the direct line in place. Both editions link children to their parents in the register.
 
-Use `--scope surname` for a register of people with the selected surname or one of its configured spellings. It keeps descendant numbering in both editions and separates unlinked namesakes. Lineages without a known pedigree anchor retain surname selection. The source register also includes eligible records cited in the printed stories.
+Use `--scope surname` for a register of people with the selected surname or one of its configured spellings. A lineage slug such as `kovar` prints the configured family name on the cover. A literal surname such as `Kovář` keeps its spelling. Both editions use descendant numbering and separate unlinked namesakes. Lineages without a known pedigree anchor retain surname selection. The source register also includes eligible records cited in the printed stories.
 
 Printers take the cover and the interior as separate files. Add `--cover omit` for the interior alone and `--cover only` for the cover page alone. The default keeps the cover as the first page.
 
@@ -83,15 +83,21 @@ Link a companion article from the main family history to include it after the hi
 
 The exporter keeps configured branch stories and the selected origin story in their usual positions. Research lists remain in the text and do not supply pull quotes.
 
-## Ancestor register
+## Reading the printed register
 
-In a print PDF, read each family from left to right. The first column identifies the person, the middle column shows their parents and the last column shows each parent's parents. A cross on a fork marks a recorded union. A parent on their own has a single line. Children, siblings and partners listed below the tree have a label naming the person they belong to. A shared ancestor has one full biography and a link wherever the name appears again.
+Read an ancestor tree from left to right. The middle column shows the person's parents and the last column shows each parent's parents. A cross on a fork marks a recorded union. Siblings can share a fork leading to a common parent. Larger groups and relatives with different parent links have labelled rows below the tree.
 
-Follow an arrow from a grandparent to the same person at the start of another tree. Up to five overlapping arrows use different colours and stroke patterns so they also work in grayscale. A page reference takes over when a branch continues on another page or the margin is full. Use the person number in the source key to find the corresponding records. The story, name index and place index still point to the full biography.
+In a descendant tree, start with the founder. Follow the arrows to children and then grandchildren. When several siblings continue together, the heading names their shared parent or parents. A vertical line joins the siblings and each row follows one sibling's children to the right. Two entries with the same name keep separate numbers.
+
+A compact line with two groups of children by different recorded parents can run down the page. Follow each fork to the children of that pair. The headings can name a deceased, publishable parent outside the surname selection without adding a biography or including that parent's other relatives. Only accepted parent links count. If the diagram would be too tall, the book uses the horizontal trees and repeats the parent where a family spans sheets.
+
+Ancestor trees label each person's generation with G. Family and anchored lineage registers count back from the starting person (G1) to parents (G2) and grandparents (G3). Children of the starting person in a lineage book are G0. Descendant trees label each row or column with its generation, counting forward from each founder (1) to children (2) and grandchildren (3). Use the full person number to distinguish people in the same generation. Repeated names link to the biography. They show known years and omit the lower bound of a calculated birth range.
+
+Follow the line in the right margin from a grandparent or grandchild to the same person at the start of another tree. Up to five overlapping arrows use different colours and stroke patterns so they also work in grayscale. A page reference takes over when a branch continues on another page or the margin is full. Use the person number in the source key to find the corresponding records. The story, name index and place index still point to the full biography.
 
 General and personal print PDFs use the same layout for family, lineage, surname and branch books. The latter two keep their descendant numbers and separate registers. Standalone HTML keeps the two-column family register and the generation bands in lineage registers. Mobile books use a single column.
 
-The same ancestor numbers appear in the fan, pedigree charts, story diagrams and cross-references. Czech uses K, French uses Sosa and English uses Ahnentafel. The first column gives the prefix and number. Parents and grandparents show just the number. Descendant numbering is unchanged.
+The same ancestor numbers appear in the fan, pedigree charts, story diagrams and cross-references. Czech uses K, French uses Sosa and English uses Ahnentafel. The first column gives the prefix and number. Parents and grandparents show just the number. Descendant numbering is unchanged. Life dates next to a name anywhere in the book use recorded years. The exporter still uses calculated ranges for sorting and broad time periods.
 
 For accurate page breaks, export directly to PDF. The exporter measures rows with WeasyPrint through its Python package or uvx. Standalone HTML and installations with only the WeasyPrint executable use estimated heights. If an individual family diagram cannot fit a page, the book uses the flowing text register so that long biographies can continue on the next page.
 

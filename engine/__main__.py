@@ -358,7 +358,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_fix.add_argument("event_id")
     p_fix.add_argument("entry", help='Path to JSON changes or {"cancel": true} in a file')
     research_sub.add_parser("status", help='Show research progress and pending requests').add_argument("--today", help="Reference date YYYY-MM-DD")
-    research_sub.add_parser("stale", help="List open items whose people gained doc events since the item last changed (reports only)")
+    p_stale = research_sub.add_parser(
+        "stale", help="List open items whose people gained doc events of the kind the item asks about since it "
+                      "last changed, strongest first (reports only)")
+    p_stale.add_argument("--all", action="store_true",
+                         help="List every newer doc event of every linked person, whatever its kind or role")
     p_req = research_sub.add_parser("request", help="Create, change or remove an outbound request")
     req_sub = p_req.add_subparsers(dest="request_cmd", required=True)
     p_req_set = req_sub.add_parser(
@@ -976,6 +980,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_page_gate.add_argument("--reason", default="", help="Required with --allow: the user's answer, quoted")
     p_page_gate.add_argument("--clear", action="store_true", help="End the source's allowance now")
     p_page_gate.add_argument("--list", action="store_true", help="List the live allowances")
+    p_page_layers = page_sub.add_parser("layers", help="The site's access layers (reader, robots, trawl, browser): last "
+                                                       "results, stops, the user's allowances and the layer to try next")
+    p_page_layers.add_argument("site", nargs="?", help="Host or address of the site")
+    p_page_layers.add_argument("--check", metavar="LAYER", help="Exit 0 when the layer may be used now, 2 when it needs "
+                                                                "the user's yes or does not apply, 3 when a stop holds it")
+    p_page_layers.add_argument("--allow", metavar="LAYER", help="Record the user's yes from the question dialog for a layer")
+    p_page_layers.add_argument("--hours", type=float, default=2.0, help="How long the yes holds, 1 to 24 hours (default 2)")
+    p_page_layers.add_argument("--reason", default="", help="Required with --allow: the user's answer, quoted")
+    p_page_layers.add_argument("--note", nargs=2, metavar=("LAYER", "RESULT"),
+                               help="Record a layer's result: worked, failed or refused (refused records a brake stop)")
+    p_page_layers.add_argument("--why", default="", help="With --note: what happened (tier, status, what showed)")
+    p_page_layers.add_argument("--how", choices=("url", "nav"), default=None,
+                               help="With --note browser: the address opened directly (url), or reached through the "
+                                    "site's own search box and links (nav)")
+    p_page_layers.add_argument("--source", default="dialog",
+                               help="With --allow: dialog (question dialog, default) or chat (the user's own words in "
+                                    "this conversation, quoted in --reason)")
+    p_page_layers.add_argument("--clear", metavar="LAYER", help="Forget this workspace's allowance and the site's result")
+    p_page_layers.add_argument("--list", action="store_true", help="List this workspace's allowances and dead layers")
     p_page_read.add_argument("--no-solver", action="store_true",
                              help="Do not hand a lingering bot check to the GENEALOGY_PAGE_SOLVER service")
 
@@ -1837,7 +1860,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = research_status(root, args.today)
             elif args.research_cmd == "stale":
                 from .core.research import stale_items
-                res = stale_items(root)
+                res = stale_items(root, broad=args.all)
             elif args.research_cmd == "add":
                 res = add_item(root, read_json(args.entry), db_path=db_path)
             elif args.research_cmd in ("item", "source"):
@@ -2486,6 +2509,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(json.dumps(output, ensure_ascii=False))
             if message:
                 print(f"page gate: {message}", file=sys.stderr)
+            return code
+        if args.page_cmd == "layers":
+            note, result = args.note or (None, None)
+            code, message, output = page_reader.layers(root, args.site, check=args.check, allow=args.allow, note=note,
+                                                       result=result, why=args.why, hours=args.hours,
+                                                       reason=args.reason, clear=args.clear, list_only=args.list,
+                                                       how=args.how, source=args.source)
+            if output:
+                print(json.dumps(output, ensure_ascii=False))
+            if message:
+                print(f"page layers: {message}", file=sys.stderr)
+            if code == 0 and output.get("layers"):
+                print(page_reader.layers_table(output), file=sys.stderr)
             return code
         shot = os.path.abspath(args.screenshot) if args.screenshot else None
         res = page_reader.read(root, args.url, wait=args.wait, screenshot=shot, want_html=args.html, route=args.route,

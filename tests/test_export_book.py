@@ -318,6 +318,19 @@ def test_lineage_hides_withheld_partners_parents_and_children(tmp_path):
         assert "Božena Horáková" not in html
 
 
+def test_surname_cover_uses_display_name_for_slug_only(tmp_path):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        by_slug = build_book_model(con, root, scope="surname", target="kovar")
+        by_name = build_book_model(con, root, scope="surname", target="Kovář")
+        literal = build_book_model(con, root, scope="surname", target="Svobodová")
+    assert by_slug.title == "Kovářové"
+    assert by_name.title == "Kovář"
+    assert literal.title == "Svobodová"
+    assert [e.anchor_id for g in by_slug.register_groups for e in g.entries] == [
+        e.anchor_id for g in by_name.register_groups for e in g.entries]
+
+
 def test_personal_surname_keeps_sibling_under_printed_parent_and_separates_namesakes(tmp_path):
     root, db = _seed_book_workspace(tmp_path)
     with sqlite3.connect(db) as con:
@@ -1229,7 +1242,7 @@ def test_book_library_is_atomic_and_obeys_visibility(tmp_path, monkeypatch):
     volumes = json.loads(old)["volumes"]
     assert not library.publish(root, db, jobs=1)
     stale = json.loads(old)
-    stale.pop("register_version", None)
+    stale["register_version"] = 3
     manifest.write_text(json.dumps(stale))
     assert library.publish(root, db, jobs=1)
     old = manifest.read_bytes()
@@ -1362,6 +1375,14 @@ def test_print_tree_register_preserves_scope_and_links(tmp_path, monkeypatch, sc
     for e in entries:
         assert html.count(f'id="{e.anchor_id}"') == 1
         assert e.name in html
+        cell = html.split(f'id="{e.anchor_id}"', 1)[1].split('</div>', 1)[0]
+        if scope in ("family", "lineage"):
+            assert f'<span class="ft-gen">G{e.gen}</span>' in cell
+        else:
+            sheet = next(s for s in html.split('class="tree-sheet"')[1:]
+                         if f'id="{e.anchor_id}"' in s.split('</section>')[0])
+            assert f'Génération {e.gen}' in sheet.split('</section>')[0]
+    assert "G1" in html.split('class="ft-guide">')[1].split("</div>")[0]
     assert set(re.findall(r'href="#([^"]+)"', html)) <= set(re.findall(r' id="([^"]+)"', html))
     assert 'id="p-I102"' not in html and "Lukáš Kovář" not in html
     if scope == "lineage":
@@ -1488,6 +1509,222 @@ def test_descendant_tree_groups_leaf_siblings_and_keeps_their_numbers(tmp_path, 
     monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
     register = build_book_html(model, measure_register=True).split('class="ft-chart"')[1].split("</section>")[0]
     assert register.count('id="tree-p-') == 1
-    assert "Children<br>" in register
+    assert register.count('class="ft-cell ft-parent"') == 2  # both in the children column
+    assert register.index('id="p-I100"') < register.index('id="p-I101"')
     for entry in model.register_groups[0].entries:
         assert f'id="{entry.anchor_id}"' in register and entry.number in register
+
+
+def test_descendant_print_joins_a_parents_sibling_on_the_same_fork(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(db) as con:
+        # The shorter path comes first in the register. Both paths share a founder.
+        con.execute("INSERT INTO relationships VALUES ('sib','parent_child','I100','I200','father',"
+                    "'accepted',NULL,'','test')")
+        con.execute("INSERT INTO relationships VALUES ('child','parent_child','I101','I6','mother',"
+                    "'accepted',NULL,'','test')")
+        model = build_book_model(con, root, scope="branch", target="kovar-dolni-lhota")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
+    html = build_book_html(model, measure_register=True)
+    register = html.split('class="tree-sheet"')[1].split("</section>")[0]
+    assert register.count('id="tree-p-') == 1
+    assert 'id="tree-p-I100"' in register
+    assert 'class="ft-cell ft-parent" id="p-I200"' in register
+    assert 'class="ft-cell ft-grand" id="p-I6"' in register
+    assert register.index('id="p-I100"') < register.index('id="p-I101"') < register.index('id="p-I6"')
+    assert 'class="ft-gen"' not in register
+    for generation in (1, 2, 3):
+        assert register.count(f'Generation {generation}') == 1
+    assert register.count('class="family-fork"') == 2
+    assert "Grandchildren" in register and "Grandparents" not in register
+    assert "left to right" in register and "lines to the parents" not in register
+    assert "founder in generation 1" in register and "G2" not in register
+
+
+def test_print_descendants_continue_at_grandchildren_and_keep_other_parent(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        con.execute("DELETE FROM branches")
+        con.execute("INSERT INTO relationships VALUES ('other','parent_child','I100','I4','mother',"
+                    "'accepted',NULL,'','test')")
+        model = build_book_model(con, root, scope="surname", target="kovar")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {"0": 15})
+    register = build_book_html(model, measure_register=True).split('class="tree-sheet"')[1].split("</section>")[0]
+    assert "Vnoučata" in register and "Prarodiče" not in register
+    assert register.index('id="p-I32"') < register.index('id="p-I16"') < register.index('id="p-I8"')
+    assert 'class="tree-route"' in register and 'id="tree-p-I100"' in register
+    assert 'href="#p-I8"' in register.split('id="p-I4"')[1].split("</div>")[0]
+
+
+def test_sibling_continuations_share_visible_parents_and_hide_estimate_floor(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path)
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {
+        str(i): 10 for i in range(markup.count("data-tree-measure="))})
+    with sqlite3.connect(db) as con:
+        con.execute("DELETE FROM branches")
+        for child in ("I8", "I100"):
+            con.execute("INSERT INTO relationships VALUES (?,'parent_child','I5',?,'mother',"
+                        "'accepted',NULL,'','test')", ("mother-" + child, child))
+        con.execute("UPDATE person_computed SET birth_year=NULL,est_birth_min=1801,est_birth_max=1905 "
+                    "WHERE person_id='I100'")
+        for privacy in ("public", "restricted"):
+            if privacy == "restricted":
+                con.execute("UPDATE persons SET privacy='restricted' WHERE id='I5'")
+            model = build_book_model(con, root, scope="surname", target="kovar", rendition="shared")
+            html = build_book_html(model, measure_register=True)
+            register = html.split('id="reg-descendants"')[1].split('id="reg-unlinked"')[0]
+            assert 'class="sibling-trunk"' in register
+            head = register.split('class="ft-cell ft-household"')[1].split('</div>')[0]
+            assert "Matěj Kovář" in head and 'href="#p-I16"' in head
+            assert ("Marie Dvořáková" in head) == (privacy == "public")
+            assert "3. generace" in register and "Sourozenci" in register
+            assert "5. generace" not in register
+            assert 'class="ft-next" href="#tree-p-I' in register
+            assert "~1801" not in register
+            assert 'id="p-I5"' not in register
+            for entry in model.register_groups[0].entries:
+                assert html.count(f'id="{entry.anchor_id}"') == 1
+                if entry.anchor_id == "p-I100":
+                    assert entry.tree_years.endswith("1962") and "1801" not in entry.tree_years
+
+
+@pytest.mark.parametrize("continuation", [False, True])
+def test_vertical_descendants_split_children_by_recorded_parent(tmp_path, monkeypatch, continuation):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(db) as con:
+        con.execute("DELETE FROM branches")
+        con.execute("DELETE FROM relationships WHERE id='R11'")
+        if continuation:
+            con.execute("UPDATE persons SET surname='Kovář' WHERE id IN ('I6', 'I100')")
+            for parent, child in (("I100", "I6"), ("I6", "I32")):
+                con.execute("INSERT INTO relationships VALUES (?,'parent_child',?,?,'father',"
+                            "'accepted',NULL,'','test')", ("up-" + child, parent, child))
+        con.execute("INSERT INTO relationships VALUES ('other','parent_child','I5','I16','mother',"
+                    "'accepted',NULL,'','test')")
+        con.execute("INSERT INTO relationships VALUES ('son','parent_child','I8','I200','father',"
+                    "'accepted',NULL,'','test')")
+        con.execute("INSERT INTO relationships VALUES ('mum','parent_child','I7','I200','mother',"
+                    "'accepted',NULL,'','test')")
+        model = build_book_model(con, root, scope="surname", target="kovar")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {
+        str(i): 9 for i in range(markup.count("data-tree-measure="))})
+    html = build_book_html(model, measure_register=True)
+    tree = html.split('id="reg-descendants"')[1].split('id="reg-unlinked"')[0]
+    assert 'class="vertical-fork"' in tree
+    assert "Marie Dvořáková" in tree.split('id="p-I16"')[0]
+    if not continuation:
+        assert "Other parent · Marie Dvořáková" in tree
+        assert "Parents · Josef Kovář" not in tree
+    assert "Generation 4" in tree
+    assert "Anna Svobodová" in tree and "Božena Horáková" in tree
+    assert tree.index("Anna Svobodová") < tree.index('id="p-I200"')
+    assert tree.index("Božena Horáková") < tree.index('id="p-I4"')
+    for entry in model.register_groups[0].entries:
+        assert html.count(f'id="{entry.anchor_id}"') == 1
+    assert set(re.findall(r'href="#([^"]+)"', html)) <= set(re.findall(r' id="([^"]+)"', html))
+
+
+def test_sibling_heading_only_includes_the_shared_parent(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        con.execute("DELETE FROM branches")
+        for child, parent in (("I8", "I5"), ("I100", "I7")):
+            con.execute("INSERT INTO relationships VALUES (?,'parent_child',?,?,'mother',"
+                        "'accepted',NULL,'','test')", ("mother-" + child, parent, child))
+        con.execute("UPDATE persons SET full_name='Václav Kovář' WHERE id='I100'")
+        model = build_book_model(con, root, scope="surname", target="kovar")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {
+        str(i): 10 for i in range(markup.count("data-tree-measure="))})
+    html = build_book_html(model, measure_register=True)
+    head = html.split('class="ft-cell ft-household"')[1].split('</div>')[0]
+    assert "Matěj Kovář" in head
+    assert "Marie Dvořáková" not in head and "Anna Svobodová" not in head
+    note = html.split('class="ft-cell ft-notice"')[1].split("</div>")[0]
+    assert 'href="#p-I8"' in note and 'href="#p-I100"' in note
+
+
+def test_sibling_continuation_names_a_shared_second_parent_once(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        con.execute("DELETE FROM branches")
+        con.execute("UPDATE persons SET surname='Kovář' WHERE id='I9'")
+        con.execute("INSERT INTO relationships VALUES ('son','parent_child','I8','I200','father',"
+                    "'accepted',NULL,'','test')")
+        con.execute("INSERT INTO relationships VALUES ('mother','parent_child','I9','I200','mother',"
+                    "'accepted',NULL,'','test')")
+        model = build_book_model(con, root, scope="surname", target="kovar")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {
+        str(i): 10 for i in range(markup.count("data-tree-measure="))})
+    html = build_book_html(model, measure_register=True)
+    chart = html.split('class="ft-cell ft-household"')[1].split('</section>')[0]
+    assert 'class="ft-path"' in chart and "Josef Kovář" in chart
+    assert chart.count('href="#p-I9"') == 1
+    assert "Božena Horáková" in chart.split('href="#p-I9"')[1].split("</a>")[0]
+
+
+def test_descendant_continuations_use_space_above_the_first_page_limit():
+    from engine.core.book_trees import Cell, _descendant_blocks
+
+    def blocks(first):
+        focus = Cell("focus", "", height=10, repeat=Cell("focus", "", height=10))
+        sides = [(Cell("parent", "", height=height), []) for height in (120, 120, 120, 120)]
+        return [b.height for b in _descendant_blocks("a", focus, sides, first=first)]
+
+    assert blocks(False) == [240, 240]
+    assert blocks(True) == [120, 240, 120]
+
+
+def test_small_descendant_tree_only_measures_printed_people(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(db) as con:
+        model = build_book_model(con, root, scope="branch", target="kovar-dolni-lhota")
+    measured = []
+
+    def measure(markup):
+        measured.append(markup.count("data-tree-measure="))
+        return {}
+
+    monkeypatch.setattr("engine.core.book_register._measure", measure)
+    build_book_html(model, measure_register=True)
+    assert sum(measured) == sum(len(g.entries) for g in model.register_groups)
+
+
+def test_descendant_page_split_repeats_context_without_duplicate_biographies(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path, locale="en")
+    with sqlite3.connect(db) as con:
+        for pid in ("I6", "I7", "I200", "I5", "I9"):
+            con.execute("INSERT INTO relationships VALUES (?,'parent_child','I101',?,'mother',"
+                        "'accepted',NULL,'','test')", ("child-" + pid, pid))
+        model = build_book_model(con, root, scope="branch", target="kovar-dolni-lhota")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {str(i): 90 for i in range(50)})
+    html = build_book_html(model, measure_register=True)
+    pages = html.split('class="tree-sheet"')[1:]
+    assert len(pages) == 3
+    assert 'href="#p-I100"' in pages[1] and 'href="#p-I101"' in pages[1]
+    for entry in model.register_groups[0].entries:
+        assert html.count(f'id="{entry.anchor_id}"') == 1
+
+
+def test_repeated_parent_keeps_generation_and_years(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path, locale="cs")
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT INTO relationships VALUES ('sib','parent_child','I8','I6','father',"
+                    "'accepted',NULL,'','test')")
+        model = build_book_model(con, root)
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
+    register = build_book_html(model, measure_register=True).split('id="reg-vyvod"')[1].split('id="tree-sources"')[0]
+    repeated = register.split('href="#p-I8">Václav Kovář</a>')[1].split('</div>')[0]
+    assert "1900–1972" in repeated
+    assert register.count('class="ft-gen">G4<') >= 3
+
+
+def test_lineage_labels_anchor_children_and_parents(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path, locale="cs")
+    with sqlite3.connect(db) as con:
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
+    html = build_book_html(model, measure_register=True)
+    for pid, generation in (("I4", 0), ("I8", 1), ("I16", 2)):
+        cell = html.split(f'id="p-{pid}"')[1].split('</div>')[0]
+        assert f'class="ft-gen">G{generation}<' in cell
+    assert "G0" in html.split('class="ft-guide">')[1].split("</div>")[0]
