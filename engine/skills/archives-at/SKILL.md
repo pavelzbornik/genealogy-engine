@@ -9,7 +9,7 @@ description: "Austrian genealogy research. Use for Matricula parish registers, h
 2. Ask the researcher for a manual Matricula citation. Its terms prohibit automated image and metadata retrieval, so the engine registers it as manual only (`engine access status matricula`): no scripts, no `trawl`, no automated browser. For manual research, browse by diocese and parish. Pick the *Taufbuch* (baptisms), *Trauungsbuch* (marriages), or *Sterbebuch* (deaths) covering that year. Look for a *Namensregister* or index in a separate volume or at the end of the book. Check the original entry for the house number and parents. [Matricula Online](https://data.matricula-online.eu/en/)
 3. If the parish books are missing online, check with the parish or diocesan archive. For a civil register entry, identify the responsible *Standesamt* and read its access and request instructions. [Austria's public service portal](https://www.oesterreich.gv.at/)
 4. Search the Austrian State Archives' *Kriegsarchiv* for military records, using the regiment, rank, recruiting district, and service period when known. Search ANNO for obituaries or notices with historical place and surname variants. [Austrian State Archives](https://www.oesta.gv.at/) · [ANNO](https://anno.onb.ac.at/)
-5. *NÖ Landesarchiv* (`noela.findbuch.net`): its `robots.txt` bans scripts and `trawl`; ask the user to open records in their own browser.
+5. *NÖ Landesarchiv* (`noela.findbuch.net`): `robots.txt` disallows its catalogue and scans; no scripts. Ask the user to open records in their own browser.
 
 ## Geneanet indexes and trees
 
