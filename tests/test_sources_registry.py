@@ -14,6 +14,7 @@ FROZEN_LIMITS = {
     "archives.cz": (4.0, 0.3),
     "nominatim.openstreetmap.org": (1.1, 1.1),
     "pe-pan.github.io": (1.0, 1.0),
+    "pmgenealogie.cz": (10.0, 10.0),
     "gov.genealogy.net": (1.0, 1.0),
     "geo.api.gouv.fr": (0.2, 0.2),
     "mza.cz": (4.0, 4.0),

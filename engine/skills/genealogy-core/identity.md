@@ -1,0 +1,27 @@
+# Identity, weak links and age windows
+
+A clear reading of an entry does not show that the entry is about your ancestor. These rules decide when a person is `doc` and where the next search goes.
+
+## When a person is `doc`
+
+- Mark a person `doc` only when you read the entry on the scan and two independent details confirm it is the same person: parents, house, spouse or an exact date.
+- A clearly read baptism of another Jan Novák stays `prob`.
+- A duplicate register copies the original, so the original and its copy count as one source.
+
+## Namesakes
+
+- When several people share the name, list each candidate in the person's `note`: baptism, parents, house, spouse, death, and what excludes them.
+- The best fit stays `prob` until a record excludes the others.
+- Cousins of the same name often lived in one village, sometimes in one house. A house alone does not tell them apart. Ask for the parents and the spouse.
+
+## Weakest link first
+
+- Before going up a generation, strengthen the weakest link that has the most ancestors above it: a `prob`, an `mh`, or a `fam` not yet checked in a record.
+- Never search above an unresolved namesake. Ancestors found above it may belong to another family.
+
+## Age windows
+
+- Stated ages are estimates, often off by 2–5 years.
+- Old people's age at death tends to run high, often by 5–10 years and sometimes by 15–20. Widen the baptism window mostly toward later years, and never exclude a candidate on age at death alone.
+- Trust a baptism date over age at marriage, age at marriage over a census age, and a census age over age at death. Start the window from age at marriage when you have it.
+- When you know the baptisms of other household members, measure how far their stated ages are off and shift the window by that amount.
