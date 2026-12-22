@@ -1,6 +1,6 @@
 # Research tracking, search logs, and disambiguation cases
 
-This guide covers session handoffs, outbound requests, research items and sources, visitor privacy testing, search log corrections, and homonymous-couple cases.
+This guide covers session handoffs, outbound requests, research items and sources, visitor privacy testing, the coverage worklist, search log corrections, and homonymous-couple cases.
 
 ## Handoff, requests, and highlights
 
@@ -57,6 +57,24 @@ npm run test:privacy
 ```
 
 `npm test` runs the fast web tests. The separate privacy test creates a fictional family in a temporary directory, starts the local SSR server, and builds the static site twice. It queries Pagefind in Chromium before and after withdrawing both questions, checks that the independent note survives, and confirms the CLI can still find the working titles. It needs no family workspace and publishes nothing.
+
+## The coverage worklist
+
+`coverage` lists every deceased person of the connected family with the steps still to do: 1 find the FamilySearch ID, 2 read the attached sources and hints, 3 read a census, 4 find the baptism, 5 no lead yet.
+
+```bash
+genealogy-engine coverage --markdown --step 3 --place "Upper Hill" --place "Lower Brook"
+genealogy-engine coverage --by archive --step 4
+genealogy-engine coverage --json > work/coverage.json
+```
+
+Ask for several places in one call by repeating `--place`. Each call reads the whole family again, so a loop over places takes many times longer. With `--json`, `place_totals` counts the rows of each place.
+
+Step 2 needs the FamilySearch snapshots in `work/fs_sync/`. Git ignores that folder, so a new worktree has none, and `coverage` then reads the snapshots of the main checkout. It copies nothing and names the folder on stderr. A worktree that has a snapshot of its own uses only its own; pass `--snapshots "<main checkout>/work/fs_sync/snapshot-*.json"` to use the others. With no snapshot anywhere, every output says that step 2 is unknown: `snapshots.step_2` is `"unknown"`, `by_step` has null for step 2, and `krok` names a later open step when there is one. The IDs read from the snapshots are cached in `coverage-snapshots.json` beside the database. The cache follows new, changed and removed files, and you can delete it at any time.
+
+`--by archive` splits the filtered worklist so that each archive can have one owner. It works as text, `--markdown` and `--json` (which adds every place and the person IDs), and gives the number of people, their places and the lowest ancestor number. Each person counts once, under their birthplace, or else the place of death, residence or any other event. The archive of a place is the portal with most volumes catalogued for it, then the portal of its parish. `other_archives` lists the other portals the place needs. A place with neither is listed under its country and region, which name no archive, and the rest under "unknown". To move a place out of those groups, add its volumes or its parish to the registry. The names match `access status` when the engine knows the portal.
+
+Every row of `coverage --json` has the same keys, with null where there is no value. `coverage --help` describes them. The Czech keys (`popis`, `krok`, `zaznamy` and others) stay beside the English ones (`step_text`, `step`, `record_count`) until all workspaces have moved.
 
 ## Correcting search logs
 

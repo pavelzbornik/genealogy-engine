@@ -11,12 +11,71 @@ import os
 import sys
 import sqlite3
 from collections import defaultdict
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Sequence, Set, Union
 from .side_records import record_of
-from .layout import folder as layout_folder, parishes_file
+from .storage import write_json_atomic
+from .layout import folder as layout_folder, main_checkout, parishes_file
 import re
 import unicodedata
 from collections import deque
+
+# Every key of a `coverage --json` queue row, with the text `coverage --help` prints. Rows always have all of them,
+# with null where there is no value. The Czech keys stay until every workspace has moved to the English ones (#17).
+ROW_KEYS = {
+    "priority": "1 (conflict) to 50, lower first; null when the person has a documented birth and an FS ID",
+    "person_id": "person ID",
+    "full_name": "name",
+    "kekule": "ancestor number (1 = root person), null outside the direct line",
+    "status": "best evidence for the person: doc, prob, fam, mh, unk",
+    "birth_year": "birth year, null when unknown",
+    "est_birth_window": "[from, to] inferred birth years",
+    "next_step": "text of the first step to do (same as step_text)",
+    "profile_url": "website path",
+    "source_hints": "[text] extra sources worth trying",
+    "id": "same as person_id",
+    "gid": "ID in the tree the workspace was migrated from, else person_id",
+    "name": "same as full_name",
+    "by": "same as birth_year",
+    "k": "same as kekule",
+    "blood": "true for a blood relative",
+    "fs": "FamilySearch ID",
+    "zaznamy": "Czech key of record_count",
+    "zapisy": "Czech key of record_ids",
+    "scitani_ctena": "Czech key of census_read",
+    "scitani_chybi": "Czech key of census_missing",
+    "census_searched": "[[year, place, log_id]] searched without a result",
+    "census_not_online": "[[year, place]] lost or not online",
+    "census_houses_read": "[[year, place, [houses]]] houses already read for a missing year",
+    "kroky": "Czech key of steps",
+    "krok": "Czech key of step",
+    "popis": "Czech key of step_text",
+    "historie_badani": "Czech key of research_history {pokusy, bez_nalezu, mozne_zminky}",
+    "place_id": "place that --by archive files the person under: birth, else death, residence, any other event",
+    "place": "its catalogue name, or the text as written when the catalogue does not know it",
+    "record_count": "number of records linked to the person",
+    "record_ids": "[record ID]",
+    "census_read": "[year] censuses read",
+    "census_missing": "[[year, place]] censuses still to read",
+    "steps": "[[step, text]] everything to do, 1 to 5",
+    "step": "first step to do, 1 to 5; an unknown step 2 gives way to a later step",
+    "step_text": "its text",
+    "research_history": "{attempts, no_result, possible_mentions} from the search log, null without entries",
+}
+ENGLISH_KEYS = {"record_count": "zaznamy", "record_ids": "zapisy", "census_read": "scitani_ctena",
+                "census_missing": "scitani_chybi", "steps": "kroky", "step": "krok", "step_text": "popis"}
+STEP_2_UNKNOWN = "Step 2 is unknown: no FamilySearch snapshot was found, so nothing says which profiles were read."
+STEP_2_UNREAD = "přečíst připojené zdroje a shody (snapshot nečten)"
+
+
+def complete_row(row):
+    """`row` with every key of ROW_KEYS in that order: English names beside the Czech ones, None where empty."""
+    row = dict(row, **{english: row.get(czech) for english, czech in ENGLISH_KEYS.items()})
+    history = row.get("historie_badani")
+    if history:
+        row["research_history"] = {"attempts": history["pokusy"], "no_result": history["bez_nalezu"],
+                                   "possible_mentions": history["mozne_zminky"]}
+    return {key: row.get(key) for key in ROW_KEYS}
+
 
 CENSUS_YEARS_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ontology",
                                  "census_years.json")
@@ -110,6 +169,7 @@ class PlaceCatalogue:
         self._patterns: List[tuple] = []
         self._not_online: Dict[str, Any] = {}
         self._region: Dict[str, tuple] = {}
+        self._pattern_hits: Dict[str, Optional[str]] = {}    # names and patterns never change after this
         exact: Dict[str, Set[str]] = defaultdict(set)
         for row in rows:
             pid = row["id"]
@@ -167,8 +227,11 @@ class PlaceCatalogue:
             return None
         if key in self._exact:
             return self._exact[key]
-        ids = {pid for pid, pat in self._patterns for cand in (part, key) if _stem_match(pat, cand)}
-        return ids.pop() if len(ids) == 1 else None
+        if part not in self._pattern_hits:
+            stems = _stems(part) + _stems(key)
+            ids = {pid for pid, pat in self._patterns if any(pat.fullmatch(stem) for stem in stems)}
+            self._pattern_hits[part] = ids.pop() if len(ids) == 1 else None
+        return self._pattern_hits[part]
 
     def resolve(self, text):
         text = text or ""
@@ -204,14 +267,15 @@ class PlaceCatalogue:
         return {_fold(query)} | (self._folded[pid] if pid else set())
 
 
-def _stem_match(pat, text):
-    """A place's declension_re matches the whole text, or its start followed by a short ending of up to three
-    letters: workspace patterns are often stems ("Name Ostrov" for "Name Ostrovci")."""
+def _stems(text):
+    """`text` whole and without a short ending of up to three letters. A place's declension_re has to match one of
+    them in full: workspace patterns are often stems ("Name Ostrov" for "Name Ostrovci")."""
+    stems = []
     for cut in range(4):                  # try each ending so the pattern's alternatives can backtrack
         stem, ending = (text[:-cut], text[-cut:]) if cut else (text, "")
-        if stem and re.fullmatch(r"[^\W\d_]*", ending) and pat.fullmatch(stem):
-            return True
-    return False
+        if stem and re.fullmatch(r"[^\W\d_]*", ending):
+            stems.append(stem)
+    return stems
 
 
 def _canon(text, places):
@@ -285,6 +349,16 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
     searches = searches or {}
     houses = houses or {}
 
+    def main_place(p):
+        ids = p.get("place_ids") or {}
+        spots = [(ids.get(kind), (p.get(kind) or ["", ""])[1]) for kind in ("birth", "death", "resi")]
+        spots = [(pid or (places.resolve(text) if places else None), text) for pid, text in spots]
+        spots.append((ids.get("event"), ""))
+        pid = next((pid for pid, _ in spots if pid), None)
+        if pid:
+            return pid, places.name(pid) if places else None
+        return None, next((_obec(text) or text for _, text in spots if text), None)
+
     def place_of(text):
         pid = places.resolve(text) if places else None
         return (places.name(pid) if pid else _obec(text)), pid
@@ -306,7 +380,7 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
             vodítko = ", ".join(f"{r['name']} má FS ID {r['fs']}" for r in rodice[:2])
             kroky.append((1, "dohledat na FamilySearch" + (f" ({vodítko})" if vodítko else "")))
         elif snapshot is None:
-            kroky.append((2, "přečíst připojené zdroje a shody (snapshot nečten)"))
+            kroky.append((2, STEP_2_UNREAD))
         else:
             # kanál se počítá, jen když ho aspoň jeden běh četl (jinak byl vypnutý); 0 shod = přečteno
             necteno = [nazev for nazev, klic, zapnuto in (
@@ -373,13 +447,16 @@ def stav(people, zaznamy, snapshot, fary, census_years_override=None, places=Non
         if not kroky:
             kroky.append((5, "zatím bez stopy"))
         kroky.sort()
+        # an unknown step 2 stays listed, but it must not hide a later step that is known to be open
+        first = kroky[1] if kroky[0][1] == STEP_2_UNREAD and len(kroky) > 1 else kroky[0]
+        place_id, place = main_place(p)
         skupina = 0 if p.get("k") else 1 if p.get("blood") else 2
         rows.append(dict(id=i, gid=p.get("gid") or i, name=p["name"], by=by, k=p.get("k"), blood=bool(p.get("blood")),
                          fs=p.get("fs"), zaznamy=len(p.get("records", [])), zapisy=list(p.get("records", [])),
                          scitani_ctena=sorted(ctene.get(i, {})), scitani_chybi=chybi,
                          census_searched=searched_census, census_not_online=offline,
                          census_houses_read=houses_read,
-                         kroky=kroky, krok=kroky[0][0], popis=kroky[0][1],
+                         kroky=kroky, krok=first[0], popis=first[1], place_id=place_id, place=place,
                          _poradi=(skupina, p.get("k") or 0, dist.get(i, 99), by or 9999, p["name"])))
         if p.get("historie_badani"):
             rows[-1]["historie_badani"] = p["historie_badani"]
@@ -527,18 +604,26 @@ def build_coverage(con: sqlite3.Connection, limit: Optional[int] = None, root: O
 
     items.sort(key=lambda x: (x["priority"], x["kekule"] or 999999, x["birth_year"] or 9999, x["person_id"]))
     prior = {item["person_id"]: item for item in items}
-    rows = coverage_rows(con, root, snapshots, legacy_before)
-    items = [dict(prior.get(row["id"], {}), **row, person_id=row["id"],
-                  full_name=row["name"], next_step=row["popis"]) for row in rows]
-    status_by_id = {p["id"]: p["derived_status"] for p in persons}
-    by_step: Dict[str, int] = {str(s): 0 for s in (1, 2, 3, 4, 5)}
+    source = find_snapshots(root, snapshots)
+    rows = coverage_rows(con, root, snapshots, legacy_before, source=source)
+    basics = {p["id"]: dict(kekule=p["primary_kekule"], status=p["derived_status"], birth_year=p["birth_year"],
+                            est_birth_window=[p["est_birth_min"], p["est_birth_max"]]
+                            if p["est_birth_min"] and p["est_birth_max"] else None,
+                            profile_url=p["profile_url"]) for p in persons}
+    items = [complete_row(dict(basics[row["id"]], **dict(prior.get(row["id"], {}), **row, person_id=row["id"],
+                                                         full_name=row["name"], next_step=row["popis"])))
+             for row in rows]
+    by_step: Dict[str, Optional[int]] = {str(s): 0 for s in (1, 2, 3, 4, 5)}
     for item in items:
-        item.setdefault("status", status_by_id[item["person_id"]])
         krok = str(item.get("krok", 5))
         by_step[krok] = by_step.get(krok, 0) + 1
+    if not source["paths"]:
+        by_step["2"] = None
     summary["by_step"] = by_step
     return {
         "summary": summary,
+        "snapshots": {"step_2": "known" if source["paths"] else "unknown", "from": source["from"],
+                      "files": len(source["paths"])},
         "queue_total": len(items),
         "queue": items[:limit] if limit else items,
     }
@@ -549,15 +634,16 @@ def filter_coverage_queue(
     *,
     surname: Optional[str] = None,
     step: Optional[int] = None,
-    place: Optional[str] = None,
+    place: Union[str, Sequence[str], None] = None,
     places: Optional[PlaceCatalogue] = None,
 ) -> List[Dict[str, Any]]:
-    """Filter coverage queue rows by surname, step number (1..5), and/or place substring.
+    """Filter coverage queue rows by surname, step number (1..5), and/or place substring (any of several).
 
     With a place catalogue, a place that resolves also matches rows naming it under any of its catalogue names.
     """
     s_fold = _fold(surname) if surname else ""
-    p_names = (places.query_names(place) if places else {_fold(place)}) if place else set()
+    queries = [q for q in ([place] if isinstance(place, str) else place or ()) if q]
+    p_names = {name for q in queries for name in (places.query_names(q) if places else {_fold(q)})}
     out: List[Dict[str, Any]] = []
     for row in items:
         if step is not None:
@@ -597,6 +683,10 @@ def _census_cell(row):
     return "; ".join(parts).replace("|", "\\|")
 
 
+def step_2_unknown(cov):
+    return (cov.get("snapshots") or {}).get("step_2") == "unknown"
+
+
 def format_coverage_markdown(cov: Dict[str, Any], limit: Optional[int] = 30) -> str:
     """Format a coverage snapshot as a concise Markdown worklist with per-step counts."""
     s = cov.get("summary") or {}
@@ -605,8 +695,10 @@ def format_coverage_markdown(cov: Dict[str, Any], limit: Optional[int] = 30) -> 
         f"# Pokrytí Velké rodiny ({s.get('total_main_family', 0)} osob, doloženo {s.get('documented', 0)})",
         "",
         "Počty podle prvního kroku: "
-        + ", ".join(f"krok {k}: **{by_step.get(str(k), 0)}**" for k in (1, 2, 3, 4, 5)),
+        + ", ".join(f"krok {k}: **{'?' if by_step.get(str(k), 0) is None else by_step.get(str(k), 0)}**"
+                    for k in (1, 2, 3, 4, 5)),
         "",
+        *([STEP_2_UNKNOWN, ""] if step_2_unknown(cov) else []),
         "| # | Osoba | Rok | Krok | Další krok | Census |",
         "|---:|---|---:|---:|---|---|",
     ]
@@ -624,7 +716,31 @@ def format_coverage_markdown(cov: Dict[str, Any], limit: Optional[int] = 30) -> 
     return "\n".join(lines) + "\n"
 
 
-def coverage_rows(con, root=None, snapshots=None, legacy_before=None):
+def find_snapshots(root=None, snapshots=None):
+    """FamilySearch snapshot files as {"paths", "from"}: the `snapshots` glob when given, else the workspace's work
+    folder, else, in a linked Git worktree (whose work folder is ignored and so starts empty), the main checkout's.
+    The files are only read. Says on stderr when another folder was used or nothing was found."""
+    root = root or "."
+    pattern = snapshots or os.path.join(layout_folder(root, "work"), "fs_sync", "snapshot-*.json")
+    if not os.path.isabs(pattern):
+        pattern = os.path.join(root, pattern)
+    paths = sorted(glob.glob(pattern))
+    if paths:
+        return {"paths": paths, "from": "--snapshots" if snapshots else "workspace"}
+    main_root = None if snapshots else main_checkout(root)
+    if main_root:
+        folder = os.path.join(layout_folder(main_root, "work"), "fs_sync")
+        paths = sorted(glob.glob(os.path.join(glob.escape(folder), "snapshot-*.json")))
+        if paths:
+            print(f"coverage: this worktree has no FamilySearch snapshots; reading the main checkout's: {folder}",
+                  file=sys.stderr)
+            return {"paths": paths, "from": "main checkout"}
+    print(f"coverage: step 2 is unknown, no FamilySearch snapshot matches {pattern}"
+          + (f" or is in {folder}" if main_root else ""), file=sys.stderr)
+    return {"paths": [], "from": None}
+
+
+def coverage_rows(con, root=None, snapshots=None, legacy_before=None, source=None):
     """Build the legacy worklist from canonical persons, relationships and records."""
     root = root or "."
     dates_path = os.path.join(root, "data", "research", "coverage-marriages.json")
@@ -649,7 +765,7 @@ def coverage_rows(con, root=None, snapshots=None, legacy_before=None):
         people[pid] = dict(gid=legacy.get(pid, pid), name=r["full_name"], k=k,
                            blood=bool(r["is_blood"]), living=bool(r["is_living"]), fs=r["familysearch_id"],
                            by=r["birth_year"], birth=[r["birth_date"] or "", places.get(r["birth_place_id"], "")],
-                           death=["", ""],
+                           death=["", ""], place_ids={"birth": r["birth_place_id"]},
                            resi=["", ""], parents=[], children=[], spouses=[], records=[])
     marriages = {}
     for r in con.execute("""SELECT a.person_id AS a, b.person_id AS b, e.date_iso, e.year
@@ -692,6 +808,7 @@ def coverage_rows(con, root=None, snapshots=None, legacy_before=None):
             if not place and r["note"] == "migrated:gedcom":
                 place = r["detail"] or ""
             people[pid]["death"] = [r["date_iso"] or str(r["year"] or ""), place]
+            people[pid]["place_ids"]["death"] = r["place_id"]
     for r in con.execute("""SELECT ep.person_id, e.kind, e.detail FROM events e
                             JOIN event_participants ep ON ep.event_id=e.id
                             JOIN event_evidence ee ON ee.event_id=e.id AND ee.note='migrated:gedcom'
@@ -722,6 +839,13 @@ def coverage_rows(con, root=None, snapshots=None, legacy_before=None):
         if r["person_id"] in people and not people[r["person_id"]]["resi"][1]:
             place = places.get(r["place_id"], "") or (r["detail"] if r["is_gedcom"] else "")
             people[r["person_id"]]["resi"] = [r["date_iso"] or str(r["year"] or ""), place or ""]
+            people[r["person_id"]]["place_ids"]["resi"] = r["place_id"]
+    for r in con.execute("""SELECT ep.person_id, e.place_id FROM events e JOIN event_participants ep ON ep.event_id=e.id
+                            WHERE e.status='accepted' AND COALESCE(e.place_id, '') <> ''
+                            AND ep.role IN ('principal','groom','bride','resident')
+                            ORDER BY e.year IS NULL, e.year, e.id"""):
+        if r["person_id"] in people:
+            people[r["person_id"]]["place_ids"].setdefault("event", r["place_id"])
     volumes = _census_volumes(con)
     records = []
     for r in con.execute("SELECT id, title, kind, year, volume_id FROM records"):
@@ -762,13 +886,8 @@ def coverage_rows(con, root=None, snapshots=None, legacy_before=None):
         if pid in people:
             people[pid]["historie_badani"] = history
     fary = load_parishes(root)
-    pattern = snapshots or os.path.join(layout_folder(root, "work"), "fs_sync", "snapshot-*.json")
-    if not os.path.isabs(pattern):
-        pattern = os.path.join(root, pattern)
-    paths = glob.glob(pattern)
-    if not paths:
-        print(f"Upozornění: žádný FS snapshot neodpovídá {pattern}", file=sys.stderr)
-    snapshot = vyber_snapshot(paths)
+    paths = (source or find_snapshots(root, snapshots))["paths"]
+    snapshot = read_snapshots(paths, snapshot_cache_path(con)) if paths else None
     # Select regional census years from project.json adapters (FR 5-year vs CZ decennial)
     census_override = None
     meta_row = con.execute("SELECT value FROM _meta WHERE key = 'project_json'").fetchone()
@@ -925,16 +1044,53 @@ def coverage_history(con):
     """)}
 
 
-def vyber_snapshot(paths):
-    if not paths:
-        return None
-    result = dict(sources={}, record_matches={}, record_matches_read={}, myheritage={})
-    for path in sorted(paths, key=os.path.getmtime):
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-        for key in result:
-            result[key].update(data.get(key) or {})
-    return result
+SNAPSHOT_CHANNELS = ("sources", "record_matches_read", "myheritage")
+SNAPSHOT_CACHE_VERSION = 1
+
+
+def snapshot_cache_path(con):
+    """The snapshot cache sits beside the database (the workspace's own work folder), or None for one in memory."""
+    db_file = next((r[2] for r in con.execute("PRAGMA database_list") if r[1] == "main"), "")
+    return os.path.join(os.path.dirname(db_file), "coverage-snapshots.json") if db_file else None
+
+
+def _snapshot_ids(path):
+    """FamilySearch IDs each channel of one snapshot file has an answer for."""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    return {key: set(data.get(key) or ()) for key in SNAPSHOT_CHANNELS}
+
+
+def read_snapshots(paths, cache_path=None):
+    """Channel -> set of FamilySearch IDs that at least one of the snapshot files has.
+
+    The files are large and never change once written, so the merged IDs are kept in `cache_path` with the path, size
+    and mtime of every file they came from. New files are added to them; when a cached file changed or is gone,
+    everything is read again. A cache that cannot be read or written is ignored."""
+    files = {}
+    for path in paths:
+        stat = os.stat(path)              # before reading: a file that changes meanwhile differs next time
+        files[os.path.realpath(path)] = [stat.st_size, stat.st_mtime_ns]
+    known, ids = {}, {key: set() for key in SNAPSHOT_CHANNELS}
+    try:
+        with open(cache_path or "", encoding="utf-8") as f:
+            cached = json.load(f)
+        if cached["version"] == SNAPSHOT_CACHE_VERSION and cached["files"].items() <= files.items():
+            ids = {key: set(cached["ids"][key]) for key in SNAPSHOT_CHANNELS}
+            known = cached["files"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    new = [path for path in files if path not in known]
+    for path in new:
+        for key, found in _snapshot_ids(path).items():
+            ids[key] |= found
+    if new and cache_path:
+        try:
+            write_json_atomic(cache_path, {"version": SNAPSHOT_CACHE_VERSION, "files": files,
+                                           "ids": {key: sorted(found) for key, found in ids.items()}})
+        except OSError:
+            pass
+    return ids
 
 
 def diff_coverage(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
@@ -973,7 +1129,8 @@ def diff_coverage(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, An
                 fs_ids.append(row["name"])
             steps = {k for k, _ in row["kroky"]}
             completed.extend(f"{row['name']}: krok {k} ({text})"
-                             for k, text in previous.get("kroky", []) if k not in steps and k != 5)
+                             for k, text in previous.get("kroky", [])
+                             if k not in steps and k != 5 and text != STEP_2_UNREAD)
             if 3 in steps:
                 years = {y for y, _ in row.get("scitani_chybi", [])}
                 completed.extend(f"{row['name']}: sčítání {y}"
