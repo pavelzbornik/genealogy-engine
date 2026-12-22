@@ -35,36 +35,50 @@ def _fold(text):
     return ''.join(c for c in unicodedata.normalize('NFD', text or '') if not unicodedata.combining(c)).lower()
 
 
-def _stem(word):
+def _stems(word):
+    """Folded prefixes that match the inflected forms of a name; a name with a movable -e- has two."""
     word = re.sub(r'ov[aá]$', '', _fold(word))
     if len(word) > 3 and word[-1] in 'aeiouy':
         word = word[:-1]
     if len(word) >= 4 and re.search(r'[^aeiouy]e[kclnr]$', word):
-        return re.escape(word[:-2]) + 'e?' + word[-1]
-    return re.escape(word)
+        return word, word[:-2] + word[-1]
+    return (word,)
 
 
 def name_index(persons):
-    result = defaultdict(list)
+    """Given-name prefix -> surname prefix -> person IDs, so a text costs lookups per word, not per person."""
+    result = {}
     for pid, name in persons:
         words = re.findall(r'[^\W\d_]+', re.sub(r'\(.*?\)', '', name or ''))
         if len(words) < 2:
             continue
+        givens = _stems(words[0])
+        if len(givens[0]) < 2:  # an initial would match almost any word
+            continue
         surnames = [words[-1]] + re.findall(r'\(([^\W\d_]{4,})\)', name)
-        alternatives = '|'.join(_stem(s) for s in surnames if len(s) >= 4)
-        if alternatives:
-            pattern = re.compile(r'\b{}\w*\s+(?:\w+\s+)?(?:{})\w*'.format(_stem(words[0]), alternatives))
-            result[pattern.pattern[2:4]].append((pid, pattern))
+        for surname in {stem for s in surnames if len(s) >= 4 for stem in _stems(s)}:
+            for given in givens:
+                result.setdefault(given, {}).setdefault(surname, set()).add(pid)
     return result
 
 
+def _by_prefix(word, table):
+    return [table[word[:n]] for n in range(1, len(word) + 1) if word[:n] in table]
+
+
 def name_mentions(text, index):
+    """IDs of persons whose given name stands before their surname, with at most one word between them."""
     text = _fold(text)
+    words = [(m.group(), m.start(), m.end()) for m in re.finditer(r'\w+', text)]
     found = set()
-    for match in re.finditer(r'\w+', text):
-        for pid, pattern in index.get(match.group()[:2], ()):
-            if pattern.match(text, match.start()):
-                found.add(pid)
+    for i, (word, _, end) in enumerate(words):
+        for by_surname in _by_prefix(word, index):
+            previous_end = end
+            for following, start, following_end in words[i + 1:i + 3]:
+                if not text[previous_end:start].isspace():
+                    break
+                found.update(*_by_prefix(following, by_surname))
+                previous_end = following_end
     return found
 
 

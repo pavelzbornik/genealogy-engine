@@ -516,7 +516,6 @@ def _delete_for_file(con: sqlite3.Connection, rel_path: str, kind: str) -> None:
         "documents": ("documents", "document_persons"),
         "record_links": ("legacy_record_links",),
         "research": ("research_sources", "research_items", "research_item_persons", "research_requests", "research_events"),
-        "log": ("search_log_persons", "search_log"),
         "story": ("stories",),
     }
     for tbl in tables_by_kind.get(kind, ()):
@@ -586,27 +585,63 @@ def _split_private_records(con: sqlite3.Connection) -> None:
     con.executemany("UPDATE records SET private=0 WHERE volume_id=?", [(vid,) for vid in published_volumes])
 
 
-def _insert_log(con, rel_path, row):
-    lid = row["id"]
-    text = row.get("text") or ""
-    con.execute(
-        """INSERT OR REPLACE INTO search_log(
-            id, log_date, volume_id, scans, result, person_ids_json, record_ids_json, text,
-            outcome, same_attempt, persons_json, matches_complete, census_json, coverage_json, source_file
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (
-            lid, row.get("date") or "", row.get("volume_id"),
-            row.get("scans") or "", row.get("result") or "",
-            json.dumps(row.get("person_ids") or [], ensure_ascii=False),
-            json.dumps(row.get("record_ids") or [], ensure_ascii=False),
-            text, row.get("outcome") or "", row.get("same_attempt"),
-            json.dumps(row.get("persons") or [], ensure_ascii=False),
-            int(bool(row.get("matches_complete"))),
-            json.dumps(row.get("census") or {}, ensure_ascii=False),
-            json.dumps(row.get("coverage") or [], ensure_ascii=False), rel_path,
-        ),
+_LOG_COLUMNS = ("id", "log_date", "volume_id", "scans", "result", "person_ids_json", "record_ids_json", "text",
+                "outcome", "same_attempt", "persons_json", "matches_complete", "census_json", "coverage_json",
+                "source_file")
+# An upsert keeps the rowid, so entries of one file stay in the order they were written.
+_LOG_UPSERT = "INSERT INTO search_log({}) VALUES ({}) ON CONFLICT(id) DO UPDATE SET {}".format(
+    ", ".join(_LOG_COLUMNS), ",".join("?" * len(_LOG_COLUMNS)),
+    ", ".join(f"{c}=excluded.{c}" for c in _LOG_COLUMNS[1:]))
+
+
+def _log_values(rel_path, row):
+    """The search_log row of an entry, in _LOG_COLUMNS order."""
+    return (
+        str(row["id"]), row.get("date") or "", row.get("volume_id"),
+        row.get("scans") or "", row.get("result") or "",
+        json.dumps(row.get("person_ids") or [], ensure_ascii=False),
+        json.dumps(row.get("record_ids") or [], ensure_ascii=False),
+        row.get("text") or "", row.get("outcome") or "", row.get("same_attempt"),
+        json.dumps(row.get("persons") or [], ensure_ascii=False),
+        int(bool(row.get("matches_complete"))),
+        json.dumps(row.get("census") or {}, ensure_ascii=False),
+        json.dumps(row.get("coverage") or [], ensure_ascii=False), rel_path,
     )
-    _index_text(con, "log", lid, rel_path, f"{row.get('date', '')} {row.get('volume_id') or ''}", text)
+
+
+def _insert_log(con, values):
+    con.execute(_LOG_UPSERT, values)
+    lid, date, volume_id, text, rel_path = values[0], values[1], values[2], values[7], values[-1]
+    _index_text(con, "log", lid, rel_path, f"{date} {volume_id or ''}", text)
+
+
+def _delete_log_text(con, table, ids):
+    # entity_id has no index, so find all the rows in one pass.
+    if ids:
+        rowids = [(rowid,) for rowid, lid in con.execute(
+            f"SELECT rowid, entity_id FROM {table} WHERE entity_type='log'") if lid in ids]
+        con.executemany(f"DELETE FROM {table} WHERE rowid=?", rowids)
+
+
+def _sync_logs(con, root):
+    """Write only the entries that differ from the database, and return the IDs written or removed.
+
+    A correction in one month can change or hide a row of any other file, so the comparison covers every entry.
+    """
+    current = {values[0]: values for values in (_log_values(rel, row) for rel, row in current_logs(root))}
+    stored = {row[0]: tuple(row) for row in con.execute(f"SELECT {', '.join(_LOG_COLUMNS)} FROM search_log")}
+    removed = stored.keys() - current.keys()
+    written = [values for lid, values in current.items() if stored.get(lid) != values]
+    replaced = removed | {values[0] for values in written if values[0] in stored}
+    _delete_log_text(con, "search_fts", replaced)
+    _delete_log_text(con, "visitor_fts", replaced)
+    con.executemany("DELETE FROM search_log WHERE id=?", [(lid,) for lid in removed])
+    last = con.execute("SELECT COALESCE(MAX(rowid), 0) FROM search_fts").fetchone()[0]
+    for values in written:
+        _insert_log(con, values)
+    con.execute("INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
+                "FROM search_fts WHERE rowid > ? ORDER BY rowid", (last,))
+    return removed | {values[0] for values in written}
 
 
 def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, kind: str) -> None:
@@ -925,12 +960,6 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                 "INSERT OR IGNORE INTO legacy_record_links(person_id, record_id, origin, source_file) VALUES (?,?,?,?)",
                 (row["person_id"], row["record_id"], row.get("origin") or "", rel_path),
             )
-        return
-
-    if kind == "log":
-        for row in read_jsonl(abs_path):
-            if "log_target" not in row:
-                _insert_log(con, rel_path, row)
         return
 
     if kind == "research":
@@ -1263,20 +1292,44 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
     )
 
 
-def _refresh_log_persons(con: sqlite3.Connection) -> None:
-    """Rebuild explicit and name-only links from current entries."""
-    index = name_index(con.execute("SELECT id, full_name FROM persons"))
-    con.execute("DELETE FROM search_log_persons")
-    rows = con.execute("SELECT id, text, persons_json, matches_complete, source_file FROM search_log")
-    for row in rows:
+def _person_names(con):
+    return dict(con.execute("SELECT id, full_name FROM persons").fetchall())
+
+
+def _refresh_log_persons(con: sqlite3.Connection, changed_logs: Set[str], old_names: Optional[Dict[str, str]]) -> None:
+    """Rebuild explicit and name-only links of the changed entries, and of the others that a changed name touches.
+
+    `old_names` holds the names before this sync, or None when no person file changed.
+    """
+    names = _person_names(con)
+    redo = set(changed_logs)
+    if old_names is not None:
+        renamed = {pid for pid in names.keys() | old_names.keys() if names.get(pid) != old_names.get(pid)}
+        if renamed:
+            redo.update(lid for lid, pid in con.execute(
+                "SELECT log_id, person_id FROM search_log_persons WHERE how='name'") if pid in renamed)
+            index = name_index((pid, names[pid]) for pid in renamed if pid in names)
+            if index:
+                redo.update([lid for lid, text in con.execute(
+                    "SELECT id, text FROM search_log WHERE matches_complete=0")
+                    if lid not in redo and name_mentions(text, index)])
+    index = None
+    for lid in redo:
+        con.execute("DELETE FROM search_log_persons WHERE log_id=?", (lid,))
+        row = con.execute("SELECT text, persons_json, matches_complete, source_file FROM search_log WHERE id=?",
+                          (lid,)).fetchone()
+        if row is None:
+            continue
         persons = json.loads(row['persons_json'] or '[]')
         links = {(p['id'], p.get('role', 'mentioned'), p.get('how', 'id'))
                  for p in persons if isinstance(p, dict) and p.get('id')}
         if not row['matches_complete']:
+            if index is None:
+                index = name_index(names.items())
             explicit = {pid for pid, _, _ in links}
             links.update((pid, 'mentioned', 'name') for pid in name_mentions(row['text'], index) - explicit)
         con.executemany("INSERT OR IGNORE INTO search_log_persons VALUES (?,?,?,?,?)",
-                        ((row['id'], pid, role, how, row['source_file']) for pid, role, how in links))
+                        ((lid, pid, role, how, row['source_file']) for pid, role, how in links))
 
 
 def _research_rows(path):
@@ -1330,8 +1383,9 @@ def _index_text(con, kind, key, path, title, body):
 
 def _refresh_visitor_search(con, kinds):
     # FTS5 rank uses corpus-wide statistics. Keep working text out of the corpus entirely.
+    # _sync_logs copies the log entries it writes.
     for entity, inputs in (("person", {"persons"}), ("record", {"records", "volumes"}),
-                           ("story", {"story"}), ("log", {"log"})):
+                           ("story", {"story"})):
         if kinds & inputs:
             con.execute("DELETE FROM visitor_fts WHERE entity_type = ?", (entity,))
             con.execute(
@@ -1405,13 +1459,18 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Di
             ) or any(
                 kind in graph_kinds for _, _, kind, _, _, _ in changed
             )
+            persons_changed = full_rebuild or any(existing[rel][0] == "persons" for rel in deleted) or any(
+                kind == "persons" for _, _, kind, *_ in changed
+            )
             with con:
+                old_names = _person_names(con) if persons_changed else None
                 for rel in deleted:
-                    _delete_for_file(con, rel, existing[rel][0])
+                    if existing[rel][0] != "log":
+                        _delete_for_file(con, rel, existing[rel][0])
                     con.execute("DELETE FROM _file_manifest WHERE path = ?", (rel,))
                 for rel, abs_p, kind, mtime_ns, size, sha1 in changed:
-                    _delete_for_file(con, rel, kind)
-                    if kind != "log":
+                    if kind != "log":  # _sync_logs compares all log files at once
+                        _delete_for_file(con, rel, kind)
                         _load_file_into_db(con, rel, abs_p, kind)
                     con.execute(
                         "INSERT OR REPLACE INTO _file_manifest(path, kind, mtime_ns, size, sha1) VALUES (?,?,?,?,?)",
@@ -1423,9 +1482,6 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Di
                     _split_private_records(con)
                 if needs_derived:
                     _recompute_derived(con, ont)
-                persons_changed = full_rebuild or any(
-                    kind == "persons" for _, _, kind, _, _, _ in changed
-                ) or any(existing[rel][0] == "persons" for rel in deleted)
                 logs_changed = any(existing[rel][0] == "log" for rel in deleted) or any(
                     kind == "log" for _, _, kind, *_ in changed
                 )
@@ -1433,15 +1489,10 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False) -> Di
                     kind == "research" for _, _, kind, *_ in changed
                 ):
                     _refresh_research_status(con, root)
-                if logs_changed:
-                    # A correction in one month can replace or hide a row in any other shard.
-                    con.execute("DELETE FROM search_log")
-                    con.execute("DELETE FROM search_fts WHERE entity_type='log'")
-                    for rel, row in current_logs(root):
-                        _insert_log(con, rel, row)
+                changed_logs = _sync_logs(con, root) if logs_changed else set()
                 _refresh_visitor_search(con, {existing[rel][0] for rel in deleted} | {row[2] for row in changed})
                 if persons_changed or logs_changed:
-                    _refresh_log_persons(con)
+                    _refresh_log_persons(con, changed_logs, old_names)
                 if needs_derived:
                     # Rebuilding person_computed clears the inferred search windows, and a full
                     # rebuild also clears the findings, so run the reasoner to restore both. It runs
