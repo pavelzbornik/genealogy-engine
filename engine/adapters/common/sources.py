@@ -323,8 +323,8 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         hosts=("archives.rhone.fr",),
         request_gap=3.0,
         image_gap=3.0,
-        note="AD69 Rhone (Ligeo): fr ligeo uses its search, record, visualizer and classification plan addresses, but "
-             "since 22 Dec 2026 the portal can answer scripts with a JavaScript bot check (fr ligeo then exits 4).",
+        note="AD69 Rhone (hosted by Naoned): fr ligeo uses its search, record, visualizer and classification plan "
+             "addresses, but since 22 Dec 2026 the portal can answer scripts with a JavaScript bot check (fr ligeo then exits 4).",
     ),
     Source(
         name="ad73",
@@ -332,8 +332,8 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         hosts=("archives.savoie.fr", "archives-numeriques.savoie.fr", "recherche-archives.savoie.fr"),
         request_gap=3.0,
         image_gap=3.0,
-        note="AD73 Savoie (Ligeo): fr ligeo uses its search, record and visualizer addresses, but since 22 Dec 2026 the "
-             "portal can answer scripts with a JavaScript bot check (fr ligeo then exits 4), and it refuses raw curl (403).",
+        note="AD73 Savoie (hosted by Naoned): fr ligeo uses its search, record and visualizer addresses, but "
+             "since 22 Dec 2026 the portal can answer scripts with a JavaScript bot check (fr ligeo then exits 4), and it refuses raw curl (403).",
     ),
     Source(
         name="am-lyon",

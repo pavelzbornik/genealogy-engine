@@ -201,8 +201,8 @@ python -I -X utf8 -m engine fr classe --age 30 --on 1941-06-09 --country it
 ### Registres matricules
 A man's *registre matricule* is filed under his class (birth year + 20) and the recruiting bureau of the département where he lived at 20, not where he was born. Find his number (*numéro matricule*) in the alphabetical *répertoire* of the class and bureau first, then open the register volume that holds that number. Mémoire des hommes's `registres-matricules` base (`fr mdh`) indexes some registers too.
 
-#### Ligéo portals: AD69 Rhône (série 1RP, 3 P, 3 Q) & AD73 Savoie
-Both Archives du Rhône (`archives.rhone.fr`, `ad69`) and Archives de la Savoie (`archives.savoie.fr`, `ad73`) run the Ligéo platform. Since 22 December 2026 both can answer a script with a JavaScript check ("Vérification de votre navigateur"). `fr ligeo` then exits 4: send no more script requests there (a repeat got HTTP 403 and a stop), and run `engine page layers <site>`. Use `fr ligeo`, which routes every request through the shared `brake` at 1 request per 3 s and handles the `/visualizer/api` quirk (JSON `list` when `start == 0`, string-keyed `dict` when `start > 0`):
+#### Portals hosted by Naoned: AD69 Rhône (série 1RP, 3 P, 3 Q) & AD73 Savoie
+Both Archives du Rhône (`archives.rhone.fr`, `ad69`) and Archives de la Savoie (`archives.savoie.fr`, `ad73`) are hosted by Naoned, and `fr ligeo` reads them. Since 22 December 2026 both can answer a script with a JavaScript check ("Vérification de votre navigateur"). `fr ligeo` then exits 4: send no more script requests there (on both, follow-up requests got HTTP 403), and run `engine page layers <site>`. On AD73 the check cleared by itself in the workspace browser, without a click; AD69 is not confirmed. Use `fr ligeo`, which routes every request through the shared `brake` at 1 request per 3 s and handles the `/visualizer/api` quirk (JSON `list` when `start == 0`, string-keyed `dict` when `start > 0`):
 ```bash
 python -I -X utf8 -m engine fr ligeo search ad73 "cadastre"
 python -I -X utf8 -m engine fr ligeo record https://archives.rhone.fr/ark:/28729/<ark>

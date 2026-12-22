@@ -13,6 +13,7 @@ gets HTTP 400 (treated as end of volume, except at index 0).
 Each view item carries `url` (the HTML viewer page, not the scan) and
 `location.original` (the full-resolution JPEG); downloads use the latter.
 
+AD69 and AD73 are hosted by Naoned; the module and command keep their older name.
 Since 22 December 2026 AD69 and AD73 can answer a script with a JavaScript bot check (HTTP 200). Every fetch here
 raises `BotCheck` on it. It records no brake stop, because a check is not a refusal, and no access-layer result,
 because the layers (`engine page layers`) start at the page reader, which has not been tried.
@@ -58,7 +59,7 @@ class BotCheck(RuntimeError):
     def __init__(self, host: str):
         super().__init__(
             f"{host} answered with a JavaScript bot check instead of the data. Nothing was passed and no stop was "
-            f"recorded. Don't send it more script requests (a repeat got HTTP 403 and a stop): run "
+            f"recorded. Don't send it more script requests (follow-up requests got HTTP 403): run "
             f"`engine page layers {host}` for the way to go on, and tell the user")
         self.host = host
 
