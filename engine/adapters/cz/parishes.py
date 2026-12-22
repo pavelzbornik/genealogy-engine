@@ -102,11 +102,16 @@ def _to_file_format(record):
     books = [{CZECH_KEYS.get(k, k): ({RECORD_TYPE.get(c, c): v for c, v in val.items()} if k == "kinds" else val)
               for k, val in b.items()} for b in record["books"]]
     return {CZECH_KEYS.get(k, k): (books if k == "books" else v) for k, v in record.items()}
-CHURCH_PATTERNS = [(r"Roman Catholic Church\s+", ""), (r"Evangelical Church of Czech Brethren\s+(.*)", r"\1 (evang.)")]
+# The portal answers in the language its interface is switched to; both must give the same parish name.
+CHURCH_PATTERNS = [(r"Roman Catholic Church\s+", ""), (r"Evangelical Church of Czech Brethren\s+(.*)", r"\1 (evang.)"),
+                   (r"římskokatolická církev\s+", ""), (r"českobratrská evangelická církev\s+(.*)", r"\1 (evang.)"),
+                   (r"církev československá husitská\s+", "Czechoslovak Hussite Church "),
+                   (r"civilní matriky\s+", "Churchless/Civil Registers ")]
 
 
 def _parish_name(heading):
-    """"Parish registers : Roman Catholic Church Horní Záhoří" -> "Horní Záhoří"; books not scanned -> None."""
+    """"Parish registers : Roman Catholic Church Horní Záhoří" -> "Horní Záhoří", the same for the Czech
+    "Matriční knihy: římskokatolická církev Horní Záhoří"; books not scanned (a heading without a colon) -> None."""
     if ":" not in heading:
         return None
     f = heading.split(":", 1)[1].strip()
@@ -128,9 +133,9 @@ def parse_portal(portal, found_on=None):
         for k in section["knihy"]:
             kinds = {}
             for r in k["roky"]:
-                m = re.match(r"([BMD])\s*(\d{4})\s*-\s*(\d{4})", r)
+                m = re.match(r"([BMDNOZ])\s*(\d{4})\s*-\s*(\d{4})", r)
                 if m:
-                    kinds[m.group(1)] = [int(m.group(2)), int(m.group(3))]
+                    kinds[_english_code(m.group(1))] = [int(m.group(2)), int(m.group(3))]
             books.append({"parish": parish, "number": k["cislo"], "kinds": kinds, "index": "index" in k["typ"],
                           "id": k["id"], "online": online and k["id"] is not None, "note": k.get("pozn", "")})
     if own is None:   # without unscanned books: the portal lists the own parish first
@@ -289,6 +294,9 @@ def main(a):
             parishes[portal["obec"]] = parse_portal(portal)
             z = parishes[portal["obec"]]
             print(f"{portal['obec']} ({_get(z, 'portal_name')}): parish {_get(z, 'parish')}, {len(_get(z, 'books', []))} books")
+            if _get(z, "books") and not any(_get(k, "kinds") for k in _get(z, "books")):
+                print(f"warning: {portal['obec']}: no year range was understood in any book, so a search by year finds "
+                      "nothing; check the labels in the portal's answer", file=sys.stderr)
         save_parishes(parishes, original)
         return 0
     if a[0] == "missing":

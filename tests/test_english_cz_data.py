@@ -133,6 +133,54 @@ def test_cli_save_writes_english_records_into_parishes_json(fary, monkeypatch, t
     assert saved["Vinice"]["parish"] == "Hořice" and "fara" not in saved["Vinice"]
 
 
+# The same place page as the portal shows it in either interface language (da.fary() output, made-up places).
+def bilingual_portal(czech):
+    def book(number, kind, codes, years, id_):
+        codes = codes.translate(str.maketrans("BMD", "NOZ")) if czech else codes
+        return {"cislo": number, "typ": f"[{kind} {codes}]", "roky": [f"{c} {years}" for c in codes], "id": id_, "pozn": ""}
+    register = "matrika" if czech else "register"
+    registers = "Matriční knihy: " if czech else "Parish registers : "
+    not_scanned = ("Nedigitalizované matriční knihy vedené do roku 1949 uložené na matričním úřadu " if czech else
+                   "Not digitized parish registers until 1949 stored at the Registry Office in ")
+    catholic, brethren, hussite, civil = (
+        ("římskokatolická církev", "českobratrská evangelická církev", "církev československá husitská", "civilní matriky")
+        if czech else ("Roman Catholic Church", "Evangelical Church of Czech Brethren", "Czechoslovak Hussite Church",
+                       "Churchless/Civil Registers"))
+    return {"obec": "Vinice", "portal": "SOA Třeboň", "id_mista": 7, "nazev_portal": "Vinice", "skupiny": [
+        {"nadpis": f"{registers}{catholic} Hořice", "knihy": [book("1", register, "BMD", "1700-1750", 11),
+                                                              book("2", "index", "BMD", "1700-1750", 12)]},
+        {"nadpis": f"{not_scanned}Hořice nad Potokem", "knihy": [book("3", register, "B", "1925-1949", None)]},
+        {"nadpis": f"{registers}{brethren} Lhota", "knihy": [book("4", register, "M", "1850-1870", 13)]},
+        {"nadpis": f"{registers}{hussite} Buková", "knihy": [book("5", register, "D", "1923-1928", 14)]},
+        {"nadpis": f"{registers}{civil} Staré Město", "knihy": [book("6", register, "M", "1920-1930", 15)]}]}
+
+
+@pytest.mark.parametrize("data_file", ["parishes.json", "fary.json"])
+def test_the_czech_portal_gives_the_same_record_as_the_english_one(fary, monkeypatch, tmp_path, data_file):
+    use_file(fary, monkeypatch, tmp_path / "data" / data_file)
+    czech = fary.parse_portal(bilingual_portal(czech=True), found_on="2026-12-05")
+    assert czech == fary.parse_portal(bilingual_portal(czech=False), found_on="2026-12-05")
+    books = czech[fary._key("books")]
+    assert czech[fary._key("parish")] == "Hořice"
+    assert [b[fary._key("parish")] for b in books] == ["Hořice", "Hořice", "Hořice", "Lhota (evang.)",
+                                                       "Czechoslovak Hussite Church Buková",
+                                                       "Churchless/Civil Registers Staré Město"]
+    assert [b[fary._key("index")] for b in books] == [False, True, False, False, False, False]
+    assert [b["online"] for b in books] == [True, True, False, True, True, True]
+    assert [b["id"] for b in fary.matching_books(czech, 1710, "N")] == [11, 12]
+
+
+@pytest.mark.parametrize("years,warns", [("X 1700-1750", True), ("N 1700-1750", False)])
+def test_cli_save_warns_when_no_year_range_was_understood(fary, monkeypatch, tmp_path, capsys, years, warns):
+    (tmp_path / "data").mkdir()
+    use_file(fary, monkeypatch, tmp_path / "data" / "parishes.json")
+    portal = json.loads(json.dumps(PORTAL))
+    portal["skupiny"][0]["knihy"][0]["roky"] = [years]
+    (tmp_path / "portal.json").write_text(json.dumps(portal, ensure_ascii=False), encoding="utf-8")
+    assert fary.main(["save", str(tmp_path / "portal.json")]) == 0
+    assert ("no year range" in capsys.readouterr().err) is warns
+
+
 # --- review round 2 -------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("blocked", [False, True])
 @pytest.mark.parametrize("layout_json,only", [("{}", "parishes.json"), ('{"layout": "english"}', "fary.json")])
