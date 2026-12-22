@@ -1,5 +1,9 @@
 # Finding the entry: districts, indexes and Kurrent
 
+## Was this scan already read?
+
+Before you download one scan, run `python -I -X utf8 -m engine report volume <volume_id> --scan <n>`. `scan_check.already_read` is true when a record, a log entry or a working file under `pracovni/` already covers the scan, so read those instead of fetching it again. Read the entries in `log_to_check` yourself: they name the volume only in their text, and their scan number may belong to another volume. This saves the daily limits at MZA, ZA Opava and FamilySearch.
+
 ## Which archive holds the registers
 
 The regions of 1960–2000 decide which archive holds the registers, not today's regions: the Semily and Havlíčkův Brod districts are in Zámrsk (ARON), Pelhřimov in Třeboň, Prostějov at MZA Brno and Vsetín at ZA Opava. When a village is missing from a portal, check its district before you record the book as not online.
