@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
 from .chart_plate import PLATE_FORMATS, Fit, Plate, PlateFormat, em
 from .chart_text import line_height_mm
-from .couple_chart import (AUDIENCES, ChartDoesNotFit, _hidden_events, _Tree, _years, chart_strings,
+from .couple_chart import (AUDIENCES, ChartDoesNotFit, _hidden_events, _Tree, _years, chart_strings, generations_label,
                            walk_ancestors)
 from .couple_layout import Page, Sheet, _fonts
 from .descendant_fan import _pack
@@ -65,7 +65,7 @@ ANCESTOR_FAN_STRINGS: Dict[str, Dict[str, str]] = {
         "empty": "\u2014",
     },
     "cs": {
-        "subtitle": "Předkové v {n} generacích \u00b7 otec nahoře, matka dole",
+        "subtitle": "Předkové: {gens} \u00b7 otec nahoře, matka dole",
         "subtitle_1": "Rodiče \u00b7 otec nahoře, matka dole",
         "caption": "Každý prstenec je o generaci starší.",
         "numbers_chart": "Čísla počítají od osoby uprostřed (1): otec 2, matka 3, rodiče osoby n jsou 2n a 2n+1.",
@@ -283,7 +283,9 @@ class _FanLayout:
     def build(self, notes: Sequence[str], legend: bool) -> Page:
         f, plate, fan, depth = self.fmt, self.plate, self.fan, self.depth
         s = fan_strings(fan.locale)
-        subtitle = s["subtitle"].format(n=depth) if depth > 1 else (s["subtitle_1"] if depth == 1 else "")
+        subtitle = s["subtitle_1"] if depth == 1 else ""
+        if depth > 1:
+            subtitle = s["subtitle"].format(n=depth, gens=generations_label(depth, fan.locale))
         top = plate.header(fan.title, subtitle)
         bottom = plate.footer(s["caption"], _surnames(fan), notes)
         body_h = bottom - top
