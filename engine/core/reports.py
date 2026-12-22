@@ -161,7 +161,7 @@ def record_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
     for r in records:
         r['transcription_missing'] = not (r['orig_text'].strip() or r['translation_text'].strip())
         r['persons'] = _rows(con, 'SELECT DISTINCT p.id, p.full_name FROM persons p JOIN person_records pr ON pr.person_id=p.id WHERE pr.record_id=?', (r['id'],))
-        r['history'] = [l for l in _rows(con, 'SELECT * FROM search_log') if r['id'] in l['text'] or r['id'] in _json(l['record_ids_json'], [])]
+        r['history'] = [l for l in _rows(con, 'SELECT * FROM search_log ORDER BY source_file, rowid') if r['id'] in l['text'] or r['id'] in _json(l['record_ids_json'], [])]
     return records
 
 
@@ -251,7 +251,7 @@ def volume_report(con: sqlite3.Connection, query: str, scan: Optional[str] = Non
         volumes = [v for v in _rows(con, 'SELECT * FROM volumes') if _fold(query) in _fold(v['id'] + ' ' + v['title'])]
     if len(volumes) > 8:
         return [{k: v[k] for k in ('id', 'title', 'archive')} for v in volumes]
-    logs = _rows(con, 'SELECT * FROM search_log')
+    logs = _rows(con, 'SELECT * FROM search_log ORDER BY source_file, rowid')
     for v in volumes:
         records = _rows(con, 'SELECT * FROM records WHERE volume_id=?', (v['id'],))
         def scan_key(r: Dict[str, Any]) -> tuple:
@@ -362,7 +362,7 @@ def missing_report(con: sqlite3.Connection) -> Dict[str, Any]:
         'without_transcription': _rows(con, "SELECT id, title FROM records WHERE trim(orig_text)='' AND trim(translation_text)='' "
                                             "AND id NOT IN (SELECT record_id FROM private_record_texts WHERE orig_text != '' OR translation_text != '')"),
         'unlinked_records': _rows(con, 'SELECT id, title FROM records WHERE NOT EXISTS (SELECT 1 FROM person_records WHERE record_id=records.id)'),
-        'unlinked_logs': _rows(con, 'SELECT id, text FROM search_log WHERE NOT EXISTS (SELECT 1 FROM search_log_persons WHERE log_id=search_log.id)'),
+        'unlinked_logs': _rows(con, 'SELECT id, text FROM search_log WHERE NOT EXISTS (SELECT 1 FROM search_log_persons WHERE log_id=search_log.id) ORDER BY source_file, rowid'),
         'documented_ancestors_without_records': _rows(con, "SELECT p.id, p.full_name FROM persons p JOIN person_computed pc ON pc.person_id=p.id WHERE pc.is_direct_ancestor=1 AND pc.derived_status='doc' AND NOT EXISTS (SELECT 1 FROM person_records pr WHERE pr.person_id=p.id)"),
     }
 

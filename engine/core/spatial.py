@@ -421,7 +421,8 @@ def _load_search_logs(con: sqlite3.Connection) -> List[Dict[str, Any]]:
         searched_by_log[r["log_id"]].add(r["person_id"])
     logs: List[Dict[str, Any]] = []
     for r in con.execute(
-        "SELECT id, log_date, volume_id, outcome, text, persons_json, coverage_json FROM search_log"
+        "SELECT id, log_date, volume_id, outcome, text, persons_json, coverage_json FROM search_log "
+        "ORDER BY source_file, rowid"
     ):
         pids = set(searched_by_log.get(r["id"], set()))
         for p in json.loads(r["persons_json"] or "[]"):
