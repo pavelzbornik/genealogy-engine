@@ -913,12 +913,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Items actually used, also when that is more than the ticket held (default: tracked items for view "
              "tickets, full ticket count for download tickets)",
     )
-    p_acc_done.add_argument(
-        "--nothing-sent",
-        action="store_true",
-        help="State that no request at all reached the site, not even a page load; only this waives the pause before "
-             "the next ticket (--used 0 does not)",
-    )
     p_acc_block = access_sub.add_parser("block", help="Release any ticket and record a brake stop (exit 3)")
     p_acc_block.add_argument("target", help="Source name, host, URL, or ticket id")
     p_acc_block.add_argument("reason", help="Reason for the stop")
@@ -2731,7 +2725,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(access_mod.next_item(args.ticket))
                 return 0
             if args.access_cmd == "done":
-                overrun = access_mod.done(args.ticket, used=args.used, nothing_sent=args.nothing_sent)
+                overrun = access_mod.done(args.ticket, used=args.used)
                 if overrun:
                     print(f"warning: {args.ticket} used {overrun} more than the ticket allowed; all {args.used} items "
                           "are charged to the hourly budget. Stop at the ticket's count and take another one.",

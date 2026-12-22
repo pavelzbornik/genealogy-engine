@@ -382,6 +382,8 @@ def take(
         raise ValueError(f"{src.name}: count must be between 1 and {policy.batch_max}")
     if use is not None:
         _find_use(src, use)
+    if ticket is not None and _source_from_ticket(ticket) is not src:   # sources in one group share a queue
+        raise TicketError(f"Ticket {ticket} was not issued for {src.name}")
     max_wait = min(max(float(wait), 0.0), MAX_WAIT_SEC)
     t_cur = time.time() if now is None else float(now)
     deadline = t_cur + max_wait
@@ -519,13 +521,12 @@ def done(
     *,
     now: Optional[float] = None,
     clamp: bool = False,
-    nothing_sent: bool = False,
 ) -> int:
     """Release a ticket (granted or waiting); unused items return to the hourly budget.
 
     `used` above the ticket's count is charged in full, and the overrun (0 without one) is returned; `clamp` caps it at
-    the count instead. `nothing_sent` states that no request at all reached the site, page loads included: only then is
-    the pause after the batch waived. It is refused when the ticket shows use, and `used=0` alone never implies it.
+    the count instead. The pause before the next ticket always applies, with `used=0` too: the engine can't see what a
+    browser sent, so a waiver would let a retry loop skip it.
     """
     src = _source_from_ticket(ticket)
     if src is None or src.browser is None:
@@ -545,15 +546,11 @@ def done(
             brake._save(path, st)
             raise TicketError(f"Unknown or expired ticket: {ticket}")
         entry = queue.pop(idx)
-        if nothing_sent and (used or int(entry.get("used", 0)) or entry.get("dispatched")):
-            raise ValueError(f"Ticket {ticket} shows use, so nothing-sent does not apply; release it with the items used")
         busy_reset: Optional[float] = None
         overrun = 0
         if entry.get("granted") is not None:
             count = int(entry["count"])
-            if nothing_sent:
-                actual = 0
-            elif used is None:
+            if used is None:
                 actual = int(entry.get("used", 0)) if src.browser.kind == "view" else count
             else:
                 actual = int(used)
@@ -565,8 +562,7 @@ def done(
                 raise ValueError(f"used {actual} looks like a typo (more than {MAX_USED} items on one ticket)")
             overrun = max(0, actual - count)
             own_items = _return_unused(own_items, float(entry["granted"]), count - actual) + [t] * overrun
-            if not nothing_sent:
-                last_end = max(last_end, t)
+            last_end = max(last_end, t)
             busy_reset = t
         st["queue"] = queue
         _write_budget(st, src, own_items, last_end, busy_until=busy_reset)

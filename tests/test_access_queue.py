@@ -478,38 +478,14 @@ def test_an_overrun_past_the_hourly_budget_holds_the_queue(isolated_brake):
     assert w.estimated_at == pytest.approx(t + 100 + 3600)
 
 
-@pytest.mark.parametrize("source, pause", [("familysearch", 120), ("ad38", 600)])
-def test_nothing_sent_waives_the_pause_but_used_0_does_not(isolated_brake, source, pause):
-    from engine.adapters.common import access, brake
-
-    t = 1_000_000.0
-    g = access.take(source, count=5, owner="a", now=t)
-    access.done(g.ticket, used=0, now=t + 10)
-    assert isinstance(access.take(source, count=5, owner="b", now=t + 11), access.Waiting)
-    access.done(access.status(source, now=t + 11)[0]["queue"][0]["ticket"], now=t + 12)
-
-    g = access.take(source, count=5, owner="a", now=t + 10 + pause)
-    access.done(g.ticket, nothing_sent=True, now=t + 20 + pause)
-    assert access.status(source, now=t + 20 + pause)[0]["items_last_hour"] == 0
-    assert isinstance(access.take(source, count=5, owner="b", now=t + 21 + pause), access.Grant)
-
-
-def test_nothing_sent_is_refused_when_the_ticket_shows_use(isolated_brake):
+def test_polling_a_ticket_under_another_source_of_the_group_is_refused(isolated_brake):
     from engine.adapters.common import access
 
     t = 1_000_000.0
-    g = access.take("familysearch", count=5, owner="a", now=t)
-    with pytest.raises(ValueError, match="nothing"):
-        access.done(g.ticket, used=2, nothing_sent=True, now=t + 1)
-    access.next_item(g.ticket, now=t + 1)
-    with pytest.raises(ValueError, match="nothing"):
-        access.done(g.ticket, nothing_sent=True, now=t + 2)
-    assert len(access.status("familysearch", now=t + 2)[0]["queue"]) == 1   # still held
-
-    d = access.take("ad38", count=5, owner="a", now=t)
-    access.require_granted(d.ticket, "ad38", now=t + 1)
-    with pytest.raises(ValueError, match="nothing"):
-        access.done(d.ticket, nothing_sent=True, now=t + 2)
+    g = access.take("ad04", count=1, owner="a", now=t)
+    with pytest.raises(access.TicketError, match="not issued for ad38"):
+        access.take("ad38", count=1, ticket=g.ticket, now=t + 1)
+    assert isinstance(access.take("ad04", count=1, ticket=g.ticket, now=t + 1), access.Grant)
 
 
 def test_waiting_and_status_name_the_shared_queue(isolated_brake):

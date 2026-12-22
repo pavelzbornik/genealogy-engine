@@ -26,7 +26,7 @@ Both FamilySearch uses share the queue, 10 items per ticket and 60 items per hou
 
 ## Releasing
 - `access done <ticket> --used M` with the real number, also when you went over. The surplus is charged to the hourly budget and a warning is printed. Don't under-report, and don't burn the next ticket to correct the count.
-- `access done <ticket> --nothing-sent` only when no request at all reached the site: no page load, no failed fetch, no sign-in check. It waives the pause before the next ticket. It is refused after `access next`, and after `fr arko js` or `fetch` used the ticket. `--used 0` keeps the pause.
+- The pause before the next ticket (FamilySearch 2 minutes, Arkothèque 10) applies even after `--used 0`, so check what you can (tab, script, item list) before you take a ticket.
 
 ## `access take --json`
 | Field | Meaning |
@@ -42,4 +42,4 @@ Both FamilySearch uses share the queue, 10 items per ticket and 60 items per hou
 | `position`, `estimated_at` | only with `wait`: place in the queue; estimated Unix time of the grant |
 | `group`, `group_members` | only with `wait`: the shared queue and its sources (`null` and `[]` without one) |
 
-A helper that checks a ticket before it runs calls `access take <source> --count N --ticket <ticket> --json`. It returns the ticket's own `count` and `use`, not the ones you pass, and exits 2 when the ticket is unknown, expired or still waiting. A different `--use` exits 1. Treat fields you don't know as additions.
+A helper that checks a ticket before it runs calls `access take <source> --count N --ticket <ticket> --json`. It returns the ticket's own `count` and `use`, not the ones you pass, and exits 2 when the ticket is unknown, expired, still waiting or issued for another source. A different `--use` exits 1. Treat fields you don't know as additions.

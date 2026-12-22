@@ -180,18 +180,11 @@ def test_take_on_manual_only_source_refuses_with_the_reason(isolated_cli, capsys
     assert "manual only" in err and "terms" in err
 
 
-def test_done_warns_on_an_overrun_and_takes_nothing_sent(isolated_cli, capsys):
+def test_done_warns_on_an_overrun(isolated_cli, capsys):
     from engine.__main__ import main
 
-    _, clock = isolated_cli
     main(["access", "take", "familysearch", "--count", "10"])
     ticket = capsys.readouterr().out.split()[1]
     assert main(["access", "done", ticket, "--used", "20"]) == 0
     cap = capsys.readouterr()
     assert cap.out == "" and "10 more than the ticket allowed" in cap.err
-
-    clock[0] += 121
-    main(["access", "take", "familysearch", "--count", "10"])
-    ticket = capsys.readouterr().out.split()[1]
-    assert main(["access", "done", ticket, "--nothing-sent"]) == 0
-    assert main(["access", "take", "familysearch", "--count", "10"]) == 0
