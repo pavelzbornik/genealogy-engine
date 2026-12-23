@@ -237,7 +237,8 @@ def validate_relationship_fields(rel):
         raise ValueError("Invalid relationship status")
     if "notes" in rel and not isinstance(rel["notes"], str):
         raise ValueError("notes must be text")
-    if "proof" in rel and not isinstance(rel["proof"], dict):
+    # Migrated links store "proof": null for a missing proof.
+    if rel.get("proof") is not None and not isinstance(rel["proof"], dict):
         raise ValueError("proof must be an object")
     return roles[role]
 
