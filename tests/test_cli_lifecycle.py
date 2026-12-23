@@ -40,6 +40,8 @@ LIFECYCLE = {
     "Legacy link": ("person link-record", "report person --json", "person unlink-record,person link-record", "person unlink-record"),
     "Name variant": ("person name-variant", "person show", "person name-variant", "person name-variant --remove"),
 }
+# The legacy migration creates the cards; the engine only corrects their text.
+LIFECYCLE["SIDE card text"] = ("person side-note", "person show", "person side-note", "person side-note")
 for setter in ("reading", "cause", "verify"):
     route = "record " + setter
     LIFECYCLE[route] = (route, "record show", route, route + " --clear")
@@ -226,11 +228,11 @@ def test_write_options_reach_batch():
 def test_lifecycle_flags():
     routes = dict(leaves(cli.build_parser()))
     for flag, commands in {
-        "--reason": ("relationship retarget", "relationship update", "relationship remove",
+        "--reason": ("person side-note", "relationship retarget", "relationship update", "relationship remove",
                      "relationship add-evidence", "relationship remove-evidence", "person merge", "person remove",
                      "person remove-participant", "event remove", "event supersede", "event merge", "log fix",
                      "log cancel", "exception remove", "record remove", "registry remove", "record media"),
-        "--dry-run": ("record update", "record remove", "record boxes", "record media", "person remove",
+        "--dry-run": ("person side-note", "record update", "record remove", "record boxes", "record media", "person remove",
                       "registry upsert", "registry remove", "registry merge", "person merge", "event update",
                       "event remove", "event supersede", "event merge", "exception update", "exception remove",
                       "log fix", "log cancel", "case remove", "case detach", "case remove-task",

@@ -32,10 +32,10 @@ import contextvars
 import glob
 import os
 import shutil
-import tempfile
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from .db import default_db_path, without_stored_findings
+from .scratch import BATCH_PREFIX, scratch_dir, sweep_stale
 from .storage import read_json
 from . import cases, edits, research, surnames
 from .merge import rename_person
@@ -53,6 +53,7 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "person name-variant": (("person_id", "name"), ("record_id", "remove")),
     "person set-name": (("person_id",), ("given_name", "surname", "full_name", "maiden_surname", "keep_variant", "slug", "refresh_slug")),
     "person note": (("person_id", "text"), ("append",)),
+    "person side-note": (("person_id", "old", "new", "reason"), ("card",)),
     "person sex": (("person_id", "sex"), ()),
     "person living": (("person_id", "living"), ()),
     "person unlink-record": (("person_id", "record_id"), ()),
@@ -285,6 +286,7 @@ _WRITERS = {
     "record reading": edits.set_reading_status,
     "record cause": edits.set_cause_of_death,
     "person note": edits.set_person_note,
+    "person side-note": edits.edit_side_note,
     "person set-name": edits.set_person_name,
     "person sex": edits.set_person_sex,
     "person living": edits.set_person_living,
@@ -560,7 +562,8 @@ def run_manifest(
     def record(n: int, outcome: Dict[str, Any]) -> None:
         report[n].update(outcome)
 
-    with tempfile.TemporaryDirectory(prefix="engine-batch-") as scratch:
+    sweep_stale()
+    with scratch_dir(BATCH_PREFIX) as scratch:
         scratch_db = _scratch_copy(root, db_path, scratch)
         before_reasoner = _reasoner_snapshot(scratch, scratch_db) if has_deferred else None
         with without_stored_findings():

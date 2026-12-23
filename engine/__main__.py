@@ -21,7 +21,7 @@ from .core.edits import (REGISTRIES, clear_boxes, record_media, accept_conflict,
                          remove_registry, retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
                          set_participant_age, set_participant_occupation, update_event,
                          set_participant_recorded, set_participant_role,
-                         set_person_living, set_person_name, set_person_note, set_person_sex,
+                         edit_side_note, set_person_living, set_person_name, set_person_note, set_person_sex,
                          set_unnamed_parent, show_record, unlink_person_record, update_record,
                          upsert_registry)
 from .core.consistency import export_records
@@ -622,6 +622,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_person_note.add_argument("text", nargs="?", default=None, help="New note text")
     p_person_note.add_argument("--append", action="store_true", help="Add the text as a new paragraph")
     p_person_note.add_argument("--clear", action="store_true", help="Remove the notes")
+    p_person_side = person_sub.add_parser(
+        "side-note", help="Correct a passage in a SIDE card (a note on relatives outside the direct line), on the "
+                          "person who holds it and in every copy its relatives show")
+    p_person_side.add_argument("id", help="The person who holds the card, or a relative who shows it")
+    p_person_side.add_argument("--old", required=True, help="Passage to replace, exactly as it reads now; must occur once")
+    p_person_side.add_argument("--new", required=True, help="Text to put in its place")
+    p_person_side.add_argument("--reason", required=True, help="Why, for the research log")
+    p_person_side.add_argument("--card", help="Name of the card, when several of the person's cards hold the passage")
+    p_person_side.add_argument("--dry-run", action="store_true", help="List the persons whose card would change")
     p_person_sex = person_sub.add_parser("sex", help="Correct a person's recorded sex (M, F or U)")
     p_person_sex.add_argument("id")
     p_person_sex.add_argument("sex", choices=("M", "F", "U"))
@@ -2190,6 +2199,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     raise ValueError("Give the note text, or --clear to remove the notes")
                 res = set_person_note(root, args.id, None if args.clear else args.text, append=args.append,
                                       db_path=db_path)
+            elif args.person_cmd == "side-note":
+                res = edit_side_note(root, args.id, args.old, args.new, args.reason, card=args.card,
+                                     dry_run=args.dry_run, db_path=db_path)
             elif args.person_cmd == "sex":
                 res = set_person_sex(root, args.id, args.sex, db_path=db_path)
             elif args.person_cmd == "living":

@@ -240,7 +240,11 @@ def load_normalized_parishes(root):
 @_old_kwargs(fary="parishes", puvodni="original")
 def save_parishes(parishes, original=None):
     """Without `original` it overwrites the whole file; with it, it carries over only its own changes (parallel threads, tools/json_lock.py)."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, here)
+    common = os.path.normpath(os.path.join(here, "..", "common"))
+    if common not in sys.path:
+        sys.path.append(common)   # run in place in the engine; last, so a workspace's tools/json_lock.py still comes first
     import json_lock
     json_lock.update_json(DATA_FILE, json_lock.carry_changes(original, parishes) if original is not None else
                      lambda d: (d.clear(), d.update(parishes)),
