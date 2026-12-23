@@ -6,6 +6,7 @@ HTML/CSS Paged Media book with zero SVG <text> elements.
 """
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import html as html_mod
 import json
@@ -56,9 +57,16 @@ def _file_uri(path: str) -> str:
     return f"file://{abs_p}"
 
 
+# The source files of the images one export prints.
+_USED_IMAGES: contextvars.ContextVar[Optional[Set[str]]] = contextvars.ContextVar("book_images", default=None)
+
+
 def _prepare_image_uri(src_path: Optional[str], thumb_dir: Optional[str], max_dim: str = "1100x760>", quality: int = 78) -> str:
     if not src_path or not os.path.isfile(src_path):
         return ""
+    used = _USED_IMAGES.get()
+    if used is not None:
+        used.add(os.path.abspath(src_path))
     if not thumb_dir or not shutil.which("magick"):
         return _file_uri(src_path)
     os.makedirs(thumb_dir, exist_ok=True)
@@ -1612,8 +1620,13 @@ def export_book(
     if thumb_dir is None:
         thumb_dir = os.path.join(os.path.dirname(html_abs), ".book_thumbs")
 
-    html_doc = build_book_html(model, theme_name=theme, profile=profile, duplex=duplex, thumb_dir=thumb_dir,
-                               basemap=basemap, measure_register=wants_pdf, cover=cover, photos=photos)
+    used_images: Set[str] = set()
+    token = _USED_IMAGES.set(used_images)
+    try:
+        html_doc = build_book_html(model, theme_name=theme, profile=profile, duplex=duplex, thumb_dir=thumb_dir,
+                                   basemap=basemap, measure_register=wants_pdf, cover=cover, photos=photos)
+    finally:
+        _USED_IMAGES.reset(token)
     if model.rendition == "shared":
         t = strings_for(model.locale)
         labels = [t["restricted_person"], t["living_person"], t["restricted_note"],
@@ -1643,6 +1656,7 @@ def export_book(
         "direct": model.scope != "family" and any(e.is_direct for g in model.register_groups for e in g.entries),
         "chapters": len(model.chapters),
         "sources": len(model.sources),
+        "images": sorted(used_images),
         "html_path": html_abs,
         "pdf_path": pdf_abs,
         "proof_checks": proof_checks(html_abs, pdf_abs),

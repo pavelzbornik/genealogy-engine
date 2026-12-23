@@ -1,0 +1,206 @@
+"""The SSR book library: what a published set remembers, when it must hide, and builds made on another machine."""
+import json
+import pickle
+import shutil
+import sqlite3
+import sys
+import threading
+from concurrent.futures import ProcessPoolExecutor
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+from engine.core import book_geography, book_library as library  # noqa: E402
+from test_export_book import _seed_book_workspace  # noqa: E402
+
+
+@pytest.fixture
+def workspace(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path)
+
+    def render(job):
+        _, _, dest, target, edition = job
+        Path(dest).write_bytes(b"%PDF-")
+        return {"slug": target, "edition": edition, "file": Path(dest).name, "images": [], "size": 5,
+                "sources": [str(root / "crops" / "rec_1750_bapt.jpg")]}
+
+    monkeypatch.setattr(library, "_render", render)
+    return root, db
+
+
+def catalog(db):
+    return json.loads((db.parent / "books" / "catalog.json").read_text(encoding="utf-8"))
+
+
+def change(db, *statements):
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT OR REPLACE INTO _file_manifest(path, kind, mtime_ns, size, sha1) "
+                    "VALUES ('data/x.json', 'records', 0, 0, hex(randomblob(4)))")
+        for sql in statements:
+            con.execute(sql)
+
+
+def holds(root, db):
+    with sqlite3.connect(db) as con:
+        con.row_factory = sqlite3.Row
+        return library.guard_problem(con, root, catalog(db)["guard"]) is None
+
+
+@pytest.mark.parametrize("sql", [
+    "UPDATE person_computed SET is_living=1 WHERE person_id='I8'",
+    "UPDATE persons SET privacy='private' WHERE id='I8'",
+    "UPDATE persons SET extra_json='{\"restricted_events\": [\"birth\"]}' WHERE id='I8'",
+    "DELETE FROM persons WHERE id='I8'",
+    "UPDATE records SET private=1 WHERE id='rec_1750_bapt'",
+    "UPDATE records SET private=1 WHERE id='rec_1780_marr'",
+    "DELETE FROM records WHERE id='rec_1750_bapt'",
+    "UPDATE _meta SET value=json_set(value, '$.living_policy.presumed_dead_after_years', 120) WHERE key='project_json'",
+    "INSERT INTO persons(id, privacy, source_file) VALUES ('I900', 'private', 'p'); "
+    "INSERT INTO person_records(person_id, record_id, via) VALUES ('I900', 'rec_1750_bapt', 'x')",
+])
+def test_an_older_set_hides_when_something_it_shows_becomes_private(workspace, sql):
+    root, db = workspace
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE records SET private=0")
+    library.publish(root, db, jobs=1)
+    assert holds(root, db)
+    change(db, *sql.split("; "))
+    assert not holds(root, db)
+
+
+def test_an_older_set_survives_ordinary_changes(workspace):
+    root, db = workspace
+    library.publish(root, db, jobs=1)
+    change(db, "INSERT INTO persons(id, source_file) VALUES ('I900', 'p')",
+           "INSERT INTO person_computed(person_id, is_living) VALUES ('I900', 1)",
+           "UPDATE persons SET notes='longer' WHERE id='I8'",
+           "INSERT INTO person_legacy_ids VALUES ('I9', 'I8', 'p')", "DELETE FROM persons WHERE id='I9'")
+    assert holds(root, db)
+
+
+def test_an_older_set_hides_when_a_printed_scan_is_gone(workspace):
+    root, db = workspace
+    library.publish(root, db, jobs=1)
+    (root / "crops" / "rec_1780_marr.jpg").unlink()
+    assert holds(root, db)
+    (root / "crops" / "rec_1750_bapt.jpg").unlink()
+    assert not holds(root, db)
+
+
+def test_an_unknown_guard_fails_closed(workspace):
+    root, db = workspace
+    with sqlite3.connect(db) as con:
+        con.row_factory = sqlite3.Row
+        assert library.guard_problem(con, root, None)
+        assert library.guard_problem(con, root, {"version": 99})
+
+
+def _during_render(monkeypatch, action):
+    real = library._render
+
+    def render(job):
+        action()
+        return real(job)
+    monkeypatch.setattr(library, "_render", render)
+
+
+def test_ordinary_edits_during_rendering_do_not_waste_the_build(workspace, monkeypatch):
+    root, db = workspace
+    _during_render(monkeypatch, lambda: change(db))
+    assert library.publish(root, db, jobs=1)
+
+
+def test_a_person_made_private_during_rendering_stops_the_build(workspace, monkeypatch):
+    root, db = workspace
+    _during_render(monkeypatch, lambda: change(db, "UPDATE persons SET privacy='private' WHERE id='I8'"))
+    with pytest.raises(RuntimeError, match="private"):
+        library.publish(root, db, jobs=1)
+    assert not (db.parent / "books" / "catalog.json").exists()
+
+
+def _remote(root, db, tmp_path):
+    """Snapshot, then build in another folder, as a second machine would."""
+    far = tmp_path / "far"
+    shutil.copytree(root / "crops", far / "crops")
+    (far / "work").mkdir()
+    assert library.snapshot(db, far / "work" / "engine.sqlite")
+    library.publish(far, far / "work" / "engine.sqlite", jobs=1)
+    return far / "work" / "books"
+
+
+def test_a_set_built_elsewhere_is_installed_and_old_links_lead_to_it(workspace, tmp_path):
+    root, db = workspace
+    library.publish(root, db, jobs=1)
+    first = catalog(db)
+    assert not library.snapshot(db, tmp_path / "unused.sqlite")
+    assert not (tmp_path / "unused.sqlite").exists()
+    change(db)
+    built = _remote(root, db, tmp_path)
+    change(db)  # the workspace moved on meanwhile
+    assert library.install(root, db, built)
+    now = catalog(db)
+    assert now["id"] == json.loads((built / "catalog.json").read_text())["id"]
+    assert now["previous"][first["id"]] == {str(i): [v["slug"], v["edition"]] for i, v in enumerate(first["volumes"])}
+    assert (db.parent / "books" / now["id"] / "0.pdf").is_file()
+    assert not (db.parent / "books" / first["id"]).exists()
+    assert not library.install(root, db, built)
+    assert not list((db.parent / "books").glob("tmp*"))
+
+
+@pytest.mark.parametrize("damage", ["missing", "short", "name", "id", "version", "private"])
+def test_a_bad_or_private_set_never_replaces_the_good_one(workspace, tmp_path, damage):
+    root, db = workspace
+    library.publish(root, db, jobs=1)
+    good = (db.parent / "books" / "catalog.json").read_bytes()
+    change(db)
+    built = _remote(root, db, tmp_path)
+    data = json.loads((built / "catalog.json").read_text())
+    if damage == "missing":
+        (built / data["id"] / "1.pdf").unlink()
+    elif damage == "short":
+        (built / data["id"] / "1.pdf").write_bytes(b"%")
+    elif damage == "name":
+        data["volumes"][0]["file"] = "../catalog.json"
+    elif damage == "id":
+        data["id"] = "../x"
+    elif damage == "version":
+        data["register_version"] = 0
+    else:
+        change(db, "UPDATE persons SET privacy='private' WHERE id='I8'")
+    (built / "catalog.json").write_text(json.dumps(data))
+    with pytest.raises(RuntimeError):
+        library.install(root, db, built)
+    assert (db.parent / "books" / "catalog.json").read_bytes() == good
+
+
+def test_the_history_of_old_links_is_bounded(workspace):
+    root, db = workspace
+    for _ in range(library.KEEP_LINKS + 3):
+        library.publish(root, db, jobs=1, force=True)
+    assert len(catalog(db)["previous"]) == library.KEEP_LINKS
+
+
+class _Broken(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(500)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def test_a_map_server_error_reaches_the_parent_process():
+    server = HTTPServer(("127.0.0.1", 0), _Broken)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/"
+        with pytest.raises(RuntimeError, match="map service.*500") as caught:
+            book_geography._download_map(url)
+        assert "500" in str(pickle.loads(pickle.dumps(caught.value)))
+        with ProcessPoolExecutor(1) as pool, pytest.raises(RuntimeError, match="500"):
+            list(pool.map(book_geography._download_map, [url]))
+    finally:
+        server.shutdown()
+        server.server_close()
