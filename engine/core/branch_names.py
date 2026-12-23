@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import AbstractSet, Callable, Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import AbstractSet, Any, Callable, Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .branch_layout import Drawing, groups
 from .branches import LineageBranches, Person
+from .chart_text import text_width
 from .couple_layout import Box
 
 DotAt = Tuple[str, float, float, float, str]        # person, x, y, radius, group
@@ -262,6 +263,41 @@ def place(wanted: Sequence[Ask], fixed: Free, dots: Sequence[DotAt], measure: Me
         placed[a.id] = new
         mark(new, 1)
     return [placed[a.id] for a in wanted if a.id in placed]
+
+
+WEB_SIZE, WEB_SPARE = 11.5, 1.12       # pixels, and room for system fonts wider than the one measured here
+
+
+def web_names(tree: LineageBranches, people: Mapping[str, Person], drawing: Drawing,
+              hidden: Collection[str]) -> List[List[Any]]:
+    """The names always visible on the website: the direct line and everyone the family branches from. Each is
+    [person, group, x, baseline, SVG text anchor, text], with the end of a hairline when the name stands further away."""
+    def width(text: str, size: float, bold: bool) -> float:
+        return text_width(text, "Nimbus Sans", size, "bold" if bold else "regular") * WEB_SPARE
+
+    free = Free(Box(*drawing.box), 1.5)
+    dots = [(d.id, d.x, d.y, d.r, d.group) for d in drawing.dots]
+    for curve in drawing.curves:
+        free.take_line(curve.sample(40), curve.width / 2 + 1)
+    for _, x, y, r, _ in dots:
+        free.take(x - r - 1, y - r - 1, x + r + 1, y + r + 1)
+    for ring in drawing.rings:
+        if ring.label:
+            free.take(ring.label_x - 2, ring.label_y - 11, ring.label_x + 28, ring.label_y + 3)
+    # The website writes the end of the line in large type above its dot: "You", or that person's whole name.
+    top = min((d for d in dots if d[0] in set(tree.line)), key=lambda d: d[2], default=None)
+    if top:
+        half = max(20, text_width(people[top[0]].name, "Nimbus Sans", 17) * WEB_SPARE / 2)
+        free.take(top[1] - half, top[2] - 29, top[1] + half, top[2] - 8)
+    out: List[List[Any]] = []
+    for n in place(asks(tree, people, dots, hidden, [top[0]] if top else [], only_key=True), free, dots, width,
+                   lambda size: size, WEB_SIZE, WEB_SIZE):
+        b = n.box
+        x, anchor = ((b.x, "start") if b.x >= n.ask.x else (b.right, "end") if b.right <= n.ask.x
+                     else (b.x + b.w / 2, "middle"))
+        out.append([n.ask.id, n.ask.group, round(x, 1), round(b.y + .8 * n.size, 1), anchor, n.lines[0][0],
+                    *([round(v, 1) for v in n.leader] if n.leader else [])])
+    return out
 
 
 class _Counts(Free):

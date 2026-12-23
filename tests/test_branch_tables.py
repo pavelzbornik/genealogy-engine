@@ -191,3 +191,28 @@ def test_the_drawing_is_stored_for_a_lineage_that_shows_its_branches(family):
     assert {d[0] for d in drawing["wide"]["dots"]} == {"L1", "L2", "L3", "A", "A1", "B", "B1"}
     assert [g["key"] for g in drawing["groups"]] == ["line", "small"]
     assert drawing["groups"][1]["branches"] == ["volkovi", "b-b"]
+
+
+def test_the_wide_drawing_names_the_line_and_the_people_the_family_branches_from(family):
+    root, db = family
+    save_person(root, "A2", year=1768)
+    save_parent(root, "A", "A2")
+    sync_db(root, db)
+    (data,), = rows(db, "SELECT data_json FROM branch_drawings WHERE line_slug = 'vole'")
+    drawing = json.loads(data)
+    names = {n[0]: n for n in drawing["wide"]["names"]}
+    assert {pid: n[5] for pid, n in names.items()} == {"L3": "L3 1700", "L2": "L2 1730", "A": "A 1735"}
+    assert "names" not in drawing["narrow"]             # L1 has the large label at the top of the trunk
+    dots = {d[0]: d for d in drawing["wide"]["dots"]}
+    x, y, w, h = drawing["wide"]["box"]
+    for pid, (_, group, nx, ny, anchor, *_rest) in names.items():
+        assert group == dots[pid][4] and x <= nx <= x + w and y <= ny <= y + h
+        assert {"start": nx > dots[pid][1], "end": nx < dots[pid][1], "middle": True}[anchor]
+
+
+def test_a_protected_birth_year_is_not_in_a_name_on_the_website(family):
+    root, db = family
+    save_person(root, "L2", year=1730, privacy="restricted")
+    sync_db(root, db)
+    (data,), = rows(db, "SELECT data_json FROM branch_drawings WHERE line_slug = 'vole'")
+    assert "L2" in [n[5] for n in json.loads(data)["wide"]["names"]]

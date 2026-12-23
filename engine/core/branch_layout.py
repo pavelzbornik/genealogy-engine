@@ -316,12 +316,13 @@ def to_json(drawing: Optional[Drawing]) -> Optional[Dict[str, Any]]:
     }
 
 
-def drawings(tree: LineageBranches) -> Dict[str, Any]:
-    """Everything the website draws for one lineage."""
+def drawings(tree: LineageBranches, names: Callable[[Drawing], List[List[Any]]] = lambda _: []) -> Dict[str, Any]:
+    """Everything the website draws for one lineage. `names` places the names on the drawing for wide screens."""
+    wide = layout_tree(tree, **WIDE)
     families = layout_families(tree)
     found = [b for b in tree.branches if b.kind == "unlinked" and b.people >= UNLINKED_MIN]
     return {
-        "wide": to_json(layout_tree(tree, **WIDE)),
+        "wide": dict(to_json(wide) or {}, names=names(wide)) if wide else None,
         "narrow": to_json(layout_tree(tree, **NARROW)),
         "trees": [to_json(x) for x in families],
         "clusters": [to_json(x) for x in layout_clusters(tree, families)],

@@ -93,6 +93,17 @@ test('the drawing escapes names, says about for an estimate and gives a nameless
   assert.doesNotMatch(drawingSvg(v.wide, v, { titles: false }), /<title>/);
 });
 
+test('names always visible are drawn in their group, escaped, and only for people the page may name', () => {
+  const v = branchTree(fixture(), 'rybnicek', opts);
+  assert.doesNotMatch(drawingSvg(v.wide, v), /class="nm"/);          // a database from before the names
+  const names = [['P1', 'line', 60, 64, 'start', 'Jan <1800>'], ['P3', 'pavel', 20, 30, 'end', 'Pavel 1830', 25, 34],
+    ['P9', 'pavel', 1, 1, 'end', 'Nobody']];
+  const svg = drawingSvg({ ...v.wide, names }, v);
+  assert.match(svg, /<g class="nm"><g data-g="line" [^>]*><text x="60" y="64" text-anchor="start">Jan &lt;1800&gt;<\/text><\/g>/);
+  assert.match(svg, /<g data-g="pavel" [^>]*><path d="M30 40L25 34" [^>]*\/><text x="20"/);
+  assert.doesNotMatch(svg, /Nobody/);
+});
+
 test('a line that ends above the focus person names its last member instead of You', () => {
   const v = branchTree(fixture(), 'rybnicek', { ...opts, focus: 'P9' });
   assert.match(drawingSvg(v.wide, v), />Eva &amp; Ota &lt;Rybníček&gt;</);

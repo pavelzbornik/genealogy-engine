@@ -12,6 +12,8 @@ export interface Drawing {
   dots: Array<[string, number, number, number, string]>;
   curves: Array<[string, number, number, number[]]>;
   rings: Array<[number, number, number, number, number]>;
+  /** Names always visible on a wide screen: person, group, x, baseline, text anchor, text, and the end of a hairline. */
+  names?: Array<[string, string, number, number, string, string, number?, number?]>;
 }
 export interface DerivedBranch {
   slug: string; kind: 'side' | 'unlinked' | 'part'; root: string; attach: string | null; people: number; probable: boolean;
@@ -203,8 +205,15 @@ export function drawingSvg(d: Drawing, view: Pick<BranchTreeView, 'people' | 'co
     const tip = titles ? view.people[id]?.tip : '';
     return `<circle cx="${px}" cy="${py}" r="${r}"${tip ? `><title>${esc(tip)}</title></circle>` : '/>'}`;
   });
+  const dotOf = new Map(d.dots.map((o) => [o[0], o]));
+  const names = runs((d.names ?? []).filter((n) => view.people[n[0]]?.name), (n) => n[1], (g) => `fill="color-mix(in srgb, ${colour(g)} 55%, #000)"`,
+    ([id, , nx, ny, anchor, text, lx, ly]) => {
+      const dot = dotOf.get(id);
+      return (lx != null && dot ? `<path d="M${dot[1]} ${dot[2]}L${lx} ${ly}" stroke="${colour(dot[4])}"/>` : '')
+        + `<text x="${nx}" y="${ny}" text-anchor="${esc(anchor)}">${esc(text)}</text>`;
+    });
   const top = d.dots.find((o) => o[0] === view.top && o[4] === 'line');
   const label = top ? `<text class="you" x="${top[1]}" y="${(top[2] - 13).toFixed(1)}" text-anchor="middle">${esc(view.head)}</text>` : '';
   return `<svg viewBox="${x} ${y} ${w} ${h}" ${natural ? `width="${w}" height="${h}"` : 'width="100%"'} aria-hidden="true">${rings}`
-    + `<g class="br" fill="none" stroke-linecap="round">${curves}</g><g class="dt">${dots}</g>${label}</svg>`;
+    + `<g class="br" fill="none" stroke-linecap="round">${curves}</g><g class="dt">${dots}</g>${names && `<g class="nm">${names}</g>`}${label}</svg>`;
 }

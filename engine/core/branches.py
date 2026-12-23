@@ -532,13 +532,15 @@ def protected_years(inputs: Inputs) -> Set[str]:
 
 def recompute(con: sqlite3.Connection) -> None:
     """Rebuild the derived tables the website reads."""
-    from .branch_layout import drawings      # the layout imports this module
+    from .branch_layout import drawings      # these two import this module
+    from .branch_names import web_names
 
     con.execute("DELETE FROM branch_drawings")
     con.execute("DELETE FROM derived_branches")
     con.execute("DELETE FROM derived_branch_members")
     inputs = load_inputs(con)
-    for slug, tree in derive(inputs, hide_year=protected_years(inputs)).items():
+    hidden = protected_years(inputs)
+    for slug, tree in derive(inputs, hide_year=hidden).items():
         con.executemany(
             "INSERT INTO derived_branches(line_slug, position, slug, kind, root_person_id, attach_person_id, people, "
             "probable, year_from, year_to, name, auto_name, entry_id, parent_slug, auto_slug, married_in_json) "
@@ -552,5 +554,6 @@ def recompute(con: sqlite3.Connection) -> None:
             [(slug, m.id, m.parent, m.part, m.branch, int(m.prob), m.year, int(m.estimated))
              for m in tree.members.values()])
         if tree.shown:
+            data = drawings(tree, lambda wide: web_names(tree, inputs.people, wide, hidden))
             con.execute("INSERT INTO branch_drawings(line_slug, data_json) VALUES (?,?)",
-                        (slug, json.dumps(drawings(tree), ensure_ascii=False, separators=(",", ":"))))
+                        (slug, json.dumps(data, ensure_ascii=False, separators=(",", ":"))))
