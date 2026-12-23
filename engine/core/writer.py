@@ -23,6 +23,7 @@ from .consistency import new_form_warnings, recorded_error
 from .db import connect_db, default_db_path, sync_db
 from .ontology import Ontology, load_ontology
 from .reasoner import run_reasoner
+from .scratch import VALIDATION_PREFIX, scratch_dir
 from .stale_copies import record_person_ids, stale_copy_warnings
 from .history import OUTCOMES, apply_log_patch, log_history, validate_coverage
 from .storage import (
@@ -313,8 +314,10 @@ def address_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], addresses: Dic
             if ("address_not_linked", tuple(sorted((str(rec.get("id")), aid)))) not in dismissed]
 
 
-def extraction_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], ont: Ontology) -> List[str]:
-    """Warn when a complete act's text names a godparent, witness or officiant that no event in the bundle has."""
+def extraction_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], ont: Ontology,
+                        exceptions: Iterable[Dict[str, Any]] = ()) -> List[str]:
+    """Warn when a complete act's text names a godparent, witness or officiant that no event in the bundle has, unless
+    an `extraction_incomplete` exception names the record and the role."""
     from .extraction import ACT_KINDS, unextracted_roles
 
     events = bundle.get("events") or []
@@ -325,8 +328,13 @@ def extraction_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], ont: Ontolo
         tr = {}
     text = f"{tr.get('orig') or ''}\n{tr.get('translation') or ''}"
     roles = {p.get("role") for e in events for p in e.get("participants") or []}
-    return [f"Record {rec.get('id')} text names a {role} ('{word}'), but no event in the bundle has a {role} "
-            "participant. Add them, or set extraction_state to partial." for role, word in unextracted_roles(text, roles, ont)]
+    dismissed = {_exception_key(ex) for ex in exceptions}
+    rid = str(rec.get("id"))
+    return [f"Record {rid} text names a {role} ('{word}'), but no event in the bundle has a {role} participant. "
+            "Add them, set extraction_state to partial, or add an `extraction_incomplete` exception with entity_ids "
+            f"[\"{rid}\", \"{role}\"] if the text gives nobody to name."
+            for role, word in unextracted_roles(text, roles, ont)
+            if ("extraction_incomplete", tuple(sorted((rid, role)))) not in dismissed]
 
 
 def coverage_warnings(bundle: Dict[str, Any], rec: Dict[str, Any], ont: Ontology,
@@ -845,8 +853,7 @@ def validate_record_bundle(
         raise ValidationError(errors)
 
     # Dry-run ontology reasoner on a temporary copy of engine.sqlite with bundle applied!
-    tmp_dir = tempfile.mkdtemp(prefix="engine_val_")
-    try:
+    with scratch_dir(VALIDATION_PREFIX) as tmp_dir:
         tmp_db = os.path.join(tmp_dir, "val.sqlite")
         shutil.copy2(target_db, tmp_db)
         con = connect_db(tmp_db, read_only=False)
@@ -937,8 +944,6 @@ def validate_record_bundle(
                     "relationships": len(bundle.get("relationships") or [])}
         finally:
             con.close()
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def _retains_claims(previous, incoming):
@@ -1180,14 +1185,14 @@ def apply_record_bundle(
         finally:
             con.close()
 
-        warnings = extraction_warnings(bundle, rec, ont)
+        stored_exc = read_json(store.exceptions_path(), [])
+        stored_exc = list(stored_exc.values()) if isinstance(stored_exc, dict) else stored_exc
+        all_exc = [*stored_exc, *(bundle.get("exceptions") or [])]
+        warnings = extraction_warnings(bundle, rec, ont, all_exc)
         if verified_cleared:
             warnings.append(f"Record {rec_id} was marked verified on {was_verified}; re-applying its bundle cleared "
                             f"the mark. Check the new extraction against the scan and run record verify {rec_id} "
                             "again.")
-        stored_exc = read_json(store.exceptions_path(), [])
-        stored_exc = list(stored_exc.values()) if isinstance(stored_exc, dict) else stored_exc
-        all_exc = [*stored_exc, *(bundle.get("exceptions") or [])]
         warnings += coverage_warnings(bundle, rec, ont,
                                       lambda pid: read_json(store.person_shard_path(pid), {}).get(pid), all_exc)
         volume = read_json(store.volumes_path(), {}).get(rec.get("volume_id")) or {}

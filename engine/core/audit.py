@@ -954,13 +954,13 @@ def check_extraction(con) -> List[AuditFinding]:
             "SELECT id, name, aliases_json, historical_names_json, extra_json FROM places")
     }) if _table_exists(con, "places") else []
     dismissed: Set[Tuple[str, ...]] = set()
-    dismissed_coverage: Set[Tuple[str, Tuple[str, ...]]] = set()
+    dismissed_rules: Set[Tuple[str, Tuple[str, ...]]] = set()
     if _table_exists(con, "exceptions"):
         for (eids,) in con.execute("SELECT entity_ids_json FROM exceptions WHERE rule_id = 'address_not_linked'"):
             dismissed.add(tuple(sorted(json.loads(eids or "[]"))))
-        for rule, eids in con.execute("SELECT rule_id, entity_ids_json FROM exceptions WHERE rule_id IN (?, ?)",
-                                      tuple(COVERAGE_RULES.values())):
-            dismissed_coverage.add((rule, tuple(sorted(json.loads(eids or "[]")))))
+        for rule, eids in con.execute("SELECT rule_id, entity_ids_json FROM exceptions WHERE rule_id IN (?, ?, ?)",
+                                      ("extraction_incomplete", *COVERAGE_RULES.values())):
+            dismissed_rules.add((rule, tuple(sorted(json.loads(eids or "[]")))))
     act_records = {str(rid) for (rid,) in con.execute(
         f"SELECT DISTINCT ee.record_id FROM event_evidence ee JOIN events e ON e.id = ee.event_id "
         f"WHERE e.kind IN ({','.join('?' * len(ACT_KINDS))})", ACT_KINDS)}
@@ -973,14 +973,17 @@ def check_extraction(con) -> List[AuditFinding]:
     ):
         text = f"{orig or ''}\n{translation or ''}"
         for role, word in unextracted_roles(text, roles_by_record.get(str(rid), ()), ont):
+            if ("extraction_incomplete", tuple(sorted((str(rid), role)))) in dismissed_rules:
+                continue
             findings.append(
                 AuditFinding(
                     "extraction",
                     "warning",
                     "extraction_incomplete",
                     f"Record {rid} is marked complete, but its text names a {role} ('{word}') and none of its "
-                    f"events has a {role} participant. Add them with `person add-participant`, or set "
-                    "extraction_state to partial.",
+                    f"events has a {role} participant. Add them with `person add-participant`, set "
+                    "extraction_state to partial, or add an `extraction_incomplete` exception naming the record "
+                    "and the role if the text gives nobody to name.",
                     [str(rid), role],
                 )
             )
@@ -989,7 +992,7 @@ def check_extraction(con) -> List[AuditFinding]:
             for f in coverage_findings(orig or "", translation or "", participants, ont, checks=("age", "occupation"),
                                        occupation_details=details):
                 rule = COVERAGE_RULES[f.check]
-                if (rule, tuple(sorted((str(rid), f.value)))) in dismissed_coverage:
+                if (rule, tuple(sorted((str(rid), f.value)))) in dismissed_rules:
                     continue
                 what, field = ("an age", "age_text") if f.check == "age" else ("an occupation", "occupation")
                 findings.append(AuditFinding(

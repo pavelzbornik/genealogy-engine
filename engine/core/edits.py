@@ -615,6 +615,65 @@ def set_person_note(root, person_id, text, append=False, db_path=None):
     return dict({"id": person_id, "notes": new, "previous": old}, **result)
 
 
+def edit_side_note(root, person_id, old, new, reason, card=None, dry_run=False, db_path=None):
+    """Replace the passage `old` with `new` in one SIDE card, on the person who holds it (`side_notes`) and in every
+    copy a relative shows (`side_text`). `person_id` is any of them; `card` names the card when several match."""
+    for name, value in (("old", old), ("new", new), ("reason", reason)):
+        if not isinstance(value, str) or (name != "new" and not value.strip()):
+            raise ValueError(f"The {name} text is required")
+    if old == new:
+        raise ValueError("The old and new text are the same")
+
+    def title(entry):
+        return str(entry.get("name") or "").strip()
+
+    store = CanonicalStore(root)
+    with workspace_lock(root):
+        shards = {path: read_json(path, {}) for path in sorted(glob.glob(os.path.join(store.data_dir, "persons", "*.json")))}
+        persons = {pid: (path, p) for path, items in shards.items() for pid, p in items.items()}
+        if person_id not in persons:
+            raise ValueError("Unknown person: " + person_id)
+        shown = persons[person_id][1]
+        found = [(person_id, c) for c in shown.get("side_notes") or []]
+        found += [(c.get("anchor_id"), c) for c in shown.get("side_text") or []]
+        found = [(anchor, c) for anchor, c in found
+                 if old in (c.get("text") or "") and (card is None or title(c) == card.strip())]
+        if not found:
+            raise ValueError(f"No SIDE card of {person_id} holds that text" + (f" under the name {card!r}" if card else ""))
+        if len(found) > 1:
+            raise ValueError(f"Several SIDE cards of {person_id} hold that text; choose one with --card: "
+                             + "; ".join(title(c) for _, c in found))
+        anchor, chosen = found[0]
+        name = title(chosen)
+        copies = [(pid, c) for pid, (_, p) in persons.items()
+                  for c in ((p.get("side_notes") or []) if pid == anchor else [])
+                  + [t for t in p.get("side_text") or [] if t.get("anchor_id") == anchor] if title(c) == name]
+        changed, warnings = [], []
+        for pid, entry in sorted(copies, key=lambda item: (item[0] != anchor, item[0])):
+            text = entry.get("text") or ""
+            count = text.count(old)
+            if count > 1:
+                raise ValueError(f"The old text occurs {count} times in the card {name!r}; quote a longer passage")
+            if not count:
+                warnings.append(f"The card on {pid} reads differently and does not hold the old text; it was not changed")
+                continue
+            entry["text"] = text.replace(old, new)
+            if not entry["text"].strip():
+                raise ValueError("The edit would leave the card empty")
+            changed.append(pid)
+        result = {"anchor_id": anchor, "card": name, "persons": changed, "old": old, "new": new, "dry_run": dry_run}
+        if warnings:
+            result["warnings"] = warnings
+        if dry_run:
+            return result
+        for path in sorted({persons[pid][0] for pid in changed}):
+            write_json_atomic(path, shards[path])
+        cited = {"evidence": [{"record_id": r} for r in chosen.get("records") or []]}
+        result["log_id"] = _participant_log(store, cited, changed, f"SIDE card '{name}': '{old}' -> '{new}'. {reason.strip()}",
+                                            kind="side_note_correction")
+        return dict(result, **_sync_result(root, db_path))
+
+
 _NAME_PLACEHOLDERS = frozenset({
     "nn", "n n", "neznamy", "neznama", "nezname",
     "unknown", "inconnu", "inconnue", "unbekannt", "ignoto", "ignota",
@@ -1346,12 +1405,12 @@ def _missing_role_warnings(ev, event_id, kind):
             for r in kind.get("required_roles", []) if r not in roles]
 
 
-def _participant_log(store, ev, person_ids, text):
-    """Write a research log row for a participant correction, citing the event's records."""
+def _participant_log(store, ev, person_ids, text, kind="participant_correction"):
+    """Write a research log row for a correction, citing the event's records."""
     now = datetime.datetime.now(datetime.timezone.utc)
     record_ids = [e["record_id"] for e in ev.get("evidence") or [] if isinstance(e, dict) and e.get("record_id")]
     row = {"id": f"log_{now.strftime('%Y%m%dT%H%M%S%f')}", "date": datetime.date.today().isoformat(),
-           "kind": "participant_correction", "persons": [{"id": p, "role": "mentioned", "how": "id"} for p in person_ids],
+           "kind": kind, "persons": [{"id": p, "role": "mentioned", "how": "id"} for p in person_ids],
            "outcome": "unspecified", "volume_id": "", "record_ids": record_ids, "text": text}
     append_jsonl(store.log_month_path(row["date"][:7]), row)
     return row["id"]

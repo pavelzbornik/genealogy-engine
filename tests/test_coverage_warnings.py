@@ -10,7 +10,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.core.audit import check_extraction
-from engine.core.db import SCHEMA_SQL
+from engine.core.db import SCHEMA_SQL, default_db_path, sync_db
 from engine.core.edits import upsert_registry
 from engine.core.scaffold import init_workspace
 from engine.core.writer import apply_record_bundle
@@ -117,3 +117,38 @@ def test_audit_honours_exceptions():
                 "('x1', 'occupation_not_extracted', '[\"r1\", \"tisserand\"]', 'A place here.', 't')")
     found = [f.code for f in check_extraction(con) if f.code.endswith("_not_extracted")]
     assert found == ["age_not_extracted"]
+
+
+def _unnamed_witnesses(tmp_path, exceptions=()):
+    root = _workspace(tmp_path)
+    bundle = _bundle(state="complete")
+    bundle["record"]["transcription"] = {"orig": "Baptisé Jean, en présence de plusieurs témoins illettrés. Durand curé"}
+    bundle["exceptions"] = list(exceptions)
+    return root, bundle
+
+
+WITNESS_EXCEPTION = {"id": "exc_rec_1_witness", "rule_id": "extraction_incomplete", "entity_ids": ["rec_1", "witness"],
+                     "record_id": "rec_1", "reason": "The act names no witness, only several who could not sign."}
+
+
+def _missing_roles(root):
+    sync_db(root)
+    con = sqlite3.connect(default_db_path(root))
+    try:
+        return [f.entity_ids for f in check_extraction(con) if f.code == "extraction_incomplete"]
+    finally:
+        con.close()
+
+
+def test_a_role_nobody_can_fill_takes_a_reasoned_exception(tmp_path):
+    """The exception dismisses one role of one record, in record apply and in the audit; the officiant stays reported."""
+    root, bundle = _unnamed_witnesses(tmp_path)
+    before = [w for w in apply_record_bundle(root, bundle)["warnings"] if "text names a" in w]
+    assert len(before) == 2 and all("`extraction_incomplete` exception" in w for w in before)
+    assert any('["rec_1", "witness"]' in w for w in before)
+    assert _missing_roles(root) == [["rec_1", "officiant"], ["rec_1", "witness"]]
+
+    bundle["new_persons"], bundle["exceptions"] = [], [WITNESS_EXCEPTION]
+    after = [w for w in apply_record_bundle(root, bundle)["warnings"] if "text names a" in w]
+    assert len(after) == 1 and "officiant" in after[0]
+    assert _missing_roles(root) == [["rec_1", "officiant"]]
