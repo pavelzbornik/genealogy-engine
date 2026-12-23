@@ -9,7 +9,7 @@ Use `data/research/` (`items.json`, `sources.json`, `requests.json`, append-only
 An item's status comes from its events. The `status` in `items.json` is only the default before the first event, so read it from `research status` or `research item show`, never from the file. Run `research stale` at the end of a session to find open items that newly read acts may answer.
 
 ## Rules
-1. Run `research add` immediately for offline blockers, open questions, tree conflicts and unlinked namesakes. Keep them out of notes. Include sources for post-1902 civil registers, mairie and parish letters and archive inquiries.
+1. Run `research add` immediately for offline blockers, open questions, tree conflicts and unlinked namesakes. Keep them out of notes. Include sources (source, record or volume ids) for post-1902 civil registers, mairie and parish letters and archive inquiries.
    - Use `research item list|show|update|archive|reopen|remove` and `research source list|show|set|remove`. Remove only unused entries.
    - See `case --help` and `case show`. Rehearse cases and requests with `batch FILE --dry-run`.
 2. **Always ask the user before sending anything external** (emails, postal letters, forum posts, paid archive orders, or account registrations).
@@ -22,8 +22,6 @@ An item's status comes from its events. The `status` in `items.json` is only the
      ```bash
      python -I -X utf8 -m engine research add work/item.json
      ```
-     Each id in `extra.sources` or `source_ids` must be a research source, a record or a volume. Register a new
-     archive with `research source set` first.
    - Record an event (drafted, sent, replied, resolved):
      ```bash
      python -I -X utf8 -m engine research event work/event.json
