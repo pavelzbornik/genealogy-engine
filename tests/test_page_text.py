@@ -64,7 +64,10 @@ def _codes(root, bundle):
 
 
 def test_page_text_needs_no_events_or_address(root):
-    apply_record_bundle(root, {"record": _page()})
+    upsert_registry(root, "addresses", "addr_8", {"place_id": "pl_x", "kind": "house_number", "label": "čp. 8",
+                                                  "house_number": "8"})
+    text = {"orig": "Hilltown čp. 8: Jan Kolář.\nHilltown čp. 9: Anna."}
+    assert not apply_record_bundle(root, {"record": _page(transcription=text)}).get("warnings")
     stored = read_json(CanonicalStore(root).record_shard_path("vol_x"), {})["page_1"]
     assert stored["kind"] == "page_text" and stored["date"]["orig_text"] == "7. 5. – 18. 11. 1686"
     con = sqlite3.connect(default_db_path(root))
@@ -99,13 +102,14 @@ def test_page_text_needs_scan_summary_and_text(root, field):
     assert _codes(root, {"record": _page(**{field: None})}) == {"page_text_incomplete"}
 
 
-def test_record_update_cannot_turn_a_cited_act_into_page_text(root):
+def test_a_cited_act_cannot_become_page_text(root):
     event = {"id": "ev_1", "kind": "baptism", "date": "1686-05-07", "place_id": "pl_x", "address_unresolved": "x",
              "participants": [{"person_id": "P1", "role": "principal"}]}
     apply_record_bundle(root, {"record": _page("act_1", kind="baptism", date="1686-05-07"), "events": [event],
                                "new_persons": [{"id": "P1", "full_name": "Jan Kolář", "sex": "M"}]})
     with pytest.raises(ValueError, match="page_text_has_entities"):
         update_record(root, "act_1", {"kind": "page_text"})
+    assert _codes(root, {"record": _page("act_1")}) == {"page_text_has_entities"}
 
 
 def _migration_workspace(root):

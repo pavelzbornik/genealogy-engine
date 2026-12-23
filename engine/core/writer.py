@@ -630,6 +630,7 @@ def validate_record_bundle(
         }
         existing_events: Set[str] = {row[0] for row in con.execute("SELECT id FROM events")}
         existing_rels: Set[str] = {row[0] for row in con.execute("SELECT id FROM relationships")}
+        cited = con.execute("SELECT 1 FROM person_records WHERE record_id = ? LIMIT 1", (rec_id,)).fetchone()
     finally:
         con.close()
 
@@ -702,6 +703,9 @@ def validate_record_bundle(
     known_persons = set(existing_persons.keys()) | set(new_persons.keys())
 
     errors.extend(record_event_errors(bundle, ont, places, family))
+    if rec_kind == "page_text" and cited:
+        errors.append({"severity": "hard", "code": "page_text_has_entities",
+                       "message": f"Record '{rec_id}' is cited for a person in the tree, so it can't become a page_text."})
     events = bundle.get("events") or []
     for ev in events:
         eid = ev.get("id")
@@ -1186,7 +1190,8 @@ def apply_record_bundle(
         all_exc = [*stored_exc, *(bundle.get("exceptions") or [])]
         warnings += coverage_warnings(bundle, rec, ont,
                                       lambda pid: read_json(store.person_shard_path(pid), {}).get(pid), all_exc)
-        if (read_json(store.volumes_path(), {}).get(rec.get("volume_id")) or {}).get("portal") != "family":
+        volume = read_json(store.volumes_path(), {}).get(rec.get("volume_id")) or {}
+        if volume.get("portal") != "family" and rec.get("kind") != "page_text":
             warnings += address_warnings(bundle, rec, read_json(store.addresses_path(), {}), ont, all_exc,
                                          read_json(store.places_path(), {}))
         warnings += [f"Replaced existing event {r['id']}{' in ' + r['file'] if r.get('file') else ''}; changed: {', '.join(r['changed'])}. Check that the bundle "
