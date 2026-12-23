@@ -19,7 +19,7 @@ from . import branch_names
 from .branch_layout import FAMILY_COLORS, Drawing, groups, layout_families, layout_tree
 from .branch_names import Free as _Free
 from .branches import Branch, Inputs, LineageBranches, Person, derive, load_inputs, protected_years
-from .chart_plate import PLATE_FORMATS, Fit, Plate, PlateFormat, clearance_check
+from .chart_plate import PLATE_FORMATS, Fit, Plate, clearance_check
 from .chart_text import PT_MM, ellipsize, family_for, line_height_mm, width_mm
 from .couple_chart import ChartDoesNotFit, chart_strings
 from .couple_layout import Box, Line, Page, _fonts
