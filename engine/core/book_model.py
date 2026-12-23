@@ -30,6 +30,7 @@ DEFAULT_SKIP_SECTIONS = {"dnes", "today", "aujourd'hui", "aujourdhui"}
 
 LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
     "cs": {
+        "selection_note": "Uvedeni jsou jen lidé vytištění v tomto vydání, ostatní v něm nejsou.",
         "side_story": "Na okraj vyprávění",
         "people_unit": "os.",
         "quote": "„{}“",
@@ -103,6 +104,7 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "addenda_title": "Rodinné doplňky a poznámky",
     },
     "fr": {
+        "selection_note": "Seules les personnes imprimées dans cette édition sont listées ; les autres n’y figurent pas.",
         "side_story": "En marge du récit",
         "people_unit": "pers.",
         "quote": "«\u00a0{}\u00a0»",
@@ -176,6 +178,7 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "addenda_title": "Notes familiales et ajouts",
     },
     "en": {
+        "selection_note": "Only people printed in this edition are listed; others are not included.",
         "side_story": "Side story",
         "people_unit": "people",
         "quote": "“{}”",

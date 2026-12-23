@@ -169,7 +169,7 @@ def prepare_reader(out: Path, con: Any, ws: Path, edition: str, photos: List[Dic
                    partners: List[str]) -> List[Tuple[Path, str]]:
     """Write tree.json, contents.json, stories and portraits for the shared book to proof/shared/reader/.
     Everything comes from the shared book model of the selected edition, so it matches the approved PDF."""
-    from .book_model import build_book_model
+    from .book_model import build_book_model, strings_for
 
     reader = out / "proof" / "shared" / "reader"
     shutil.rmtree(reader, ignore_errors=True)
@@ -219,8 +219,8 @@ def prepare_reader(out: Path, con: Any, ws: Path, edition: str, photos: List[Dic
         owner["portrait"] = rel
         files.append((reader / rel, "reader_portrait"))
     root = next((p["id"] for p in people if p.get("role") == "root"), people[0]["id"] if people else None)
-    _write_json(reader / "tree.json", {"people": people, "root": root, "selection_note":
-                                       "Only people printed in this edition are listed; others are not included."})
+    _write_json(reader / "tree.json", {"people": people, "root": root,
+                                       "selection_note": strings_for(model.locale)["selection_note"]})
     chapters, story_files = _reader_stories(reader, model, [pid for pid in partners if pid in printed])
     files += story_files
     _write_json(reader / "contents.json", {"chapters": chapters})

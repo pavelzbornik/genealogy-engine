@@ -150,9 +150,11 @@ class _ProofServer:
                 path = urllib.parse.urlsplit(self.path).path
                 if path == "/answer":
                     try:
-                        answer(server_self.out, form.get("decision", ""), form.get("choice", ""))
+                        report = answer(server_self.out, form.get("decision", ""), form.get("choice", ""))
                     except ValueError as exc:
                         return self._send(400, str(exc).encode(), "text/plain; charset=utf-8")
+                    if report.get("verdict") == "refused":
+                        return self._send(409, report["refusals"][0]["message"].encode(), "text/plain; charset=utf-8")
                     return self._back()
                 if path == "/approve":
                     report = json.loads((server_self.out / "proof" / "report.json").read_text(encoding="utf-8"))
