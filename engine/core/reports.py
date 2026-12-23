@@ -361,7 +361,8 @@ def missing_report(con: sqlite3.Connection) -> Dict[str, Any]:
     return {
         'without_transcription': _rows(con, "SELECT id, title FROM records WHERE trim(orig_text)='' AND trim(translation_text)='' "
                                             "AND id NOT IN (SELECT record_id FROM private_record_texts WHERE orig_text != '' OR translation_text != '')"),
-        'unlinked_records': _rows(con, 'SELECT id, title FROM records WHERE NOT EXISTS (SELECT 1 FROM person_records WHERE record_id=records.id)'),
+        'unlinked_records': _rows(con, "SELECT id, title FROM records WHERE kind <> 'page_text' "
+                                       "AND NOT EXISTS (SELECT 1 FROM person_records WHERE record_id=records.id)"),
         'unlinked_logs': _rows(con, 'SELECT id, text FROM search_log WHERE NOT EXISTS (SELECT 1 FROM search_log_persons WHERE log_id=search_log.id) ORDER BY source_file, rowid'),
         'documented_ancestors_without_records': _rows(con, "SELECT p.id, p.full_name FROM persons p JOIN person_computed pc ON pc.person_id=p.id WHERE pc.is_direct_ancestor=1 AND pc.derived_status='doc' AND NOT EXISTS (SELECT 1 FROM person_records pr WHERE pr.person_id=p.id)"),
     }

@@ -9,7 +9,7 @@
   "record_kinds": [
     "birth", "baptism", "marriage", "banns", "divorce", "death", "burial",
     "residence", "census", "occupation", "military", "migration", "legitimation",
-    "property", "cadastre", "succession", "fiscal", "index", "other"
+    "property", "cadastre", "succession", "fiscal", "index", "page_text", "other"
   ],
   "relationship_kinds": {
     "parent_child": {

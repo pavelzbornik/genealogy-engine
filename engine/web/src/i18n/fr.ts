@@ -71,6 +71,7 @@ export const fr: Dictionary = {
     cadastre: 'Cadastre',
     succession: 'Succession / mutation après décès',
     fiscal: 'Acte fiscal',
+    page_text: 'Transcription de page',
     other: 'Autre mention',
   },
   roles: {

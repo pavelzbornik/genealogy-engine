@@ -71,6 +71,7 @@ export const cs: Dictionary = {
     cadastre: 'Katastr',
     succession: 'Dědictví / pozůstalost',
     fiscal: 'Daňový / fiskální záznam',
+    page_text: 'Přepis stránky',
     other: 'Jiný údaj',
   },
   roles: {

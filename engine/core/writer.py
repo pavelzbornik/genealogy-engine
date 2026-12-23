@@ -443,6 +443,14 @@ def _detect_unresolved_address(bundle: Dict[str, Any], ont: Ontology, places: Di
     ]
 
 
+def page_text_missing(rec: Dict[str, Any]) -> List[str]:
+    """The fields a page_text record needs and this one lacks."""
+    tr = _normalize_transcription(rec.get("transcription"))
+    text = tr.get("orig") or tr.get("translation") if isinstance(tr, dict) else ""
+    values = {"scan": rec.get("scan"), "summary": rec.get("summary"), "transcription": text}
+    return [name for name, value in values.items() if not str(value or "").strip()]
+
+
 def record_event_errors(bundle, ont, places, family):
     """Check record completeness and consistency with its linked events."""
     rec = bundle["record"]
@@ -450,8 +458,26 @@ def record_event_errors(bundle, ont, places, family):
     rec_kind = rec.get("kind", "other")
     rec_ord = to_ordinal_date(_normalize_date_field(rec.get("date")))
     errors = []
-    # Completeness: non-index records MUST have >= 1 structured event with >= 1 participant (family records may wait)
     events = bundle.get("events") or []
+    if rec_kind == "page_text":
+        # A whole register page kept as text: the people on it stay in the text, and so do their house numbers.
+        if any(bundle.get(key) for key in ("events", "new_persons", "relationships")):
+            errors.append({
+                "severity": "hard",
+                "code": "page_text_has_entities",
+                "message": f"Record '{rec_id}' is a page_text, which holds no events, persons or relationships. "
+                           "Give an act about the family its own record.",
+            })
+        missing = page_text_missing(rec)
+        if missing:
+            errors.append({
+                "severity": "hard",
+                "code": "page_text_incomplete",
+                "message": f"Record '{rec_id}' (kind=page_text) needs {', '.join(missing)}.",
+            })
+        return errors
+
+    # Completeness: non-index records MUST have >= 1 structured event with >= 1 participant (family records may wait)
     if rec_kind != "index" and not events and not family:
         errors.append({
             "severity": "hard",
@@ -604,6 +630,7 @@ def validate_record_bundle(
         }
         existing_events: Set[str] = {row[0] for row in con.execute("SELECT id FROM events")}
         existing_rels: Set[str] = {row[0] for row in con.execute("SELECT id FROM relationships")}
+        cited = con.execute("SELECT 1 FROM person_records WHERE record_id = ? LIMIT 1", (rec_id,)).fetchone()
     finally:
         con.close()
 
@@ -676,6 +703,9 @@ def validate_record_bundle(
     known_persons = set(existing_persons.keys()) | set(new_persons.keys())
 
     errors.extend(record_event_errors(bundle, ont, places, family))
+    if rec_kind == "page_text" and cited:
+        errors.append({"severity": "hard", "code": "page_text_has_entities",
+                       "message": f"Record '{rec_id}' is cited for a person in the tree, so it can't become a page_text."})
     events = bundle.get("events") or []
     for ev in events:
         eid = ev.get("id")
@@ -1160,7 +1190,8 @@ def apply_record_bundle(
         all_exc = [*stored_exc, *(bundle.get("exceptions") or [])]
         warnings += coverage_warnings(bundle, rec, ont,
                                       lambda pid: read_json(store.person_shard_path(pid), {}).get(pid), all_exc)
-        if (read_json(store.volumes_path(), {}).get(rec.get("volume_id")) or {}).get("portal") != "family":
+        volume = read_json(store.volumes_path(), {}).get(rec.get("volume_id")) or {}
+        if volume.get("portal") != "family" and rec.get("kind") != "page_text":
             warnings += address_warnings(bundle, rec, read_json(store.addresses_path(), {}), ont, all_exc,
                                          read_json(store.places_path(), {}))
         warnings += [f"Replaced existing event {r['id']}{' in ' + r['file'] if r.get('file') else ''}; changed: {', '.join(r['changed'])}. Check that the bundle "
