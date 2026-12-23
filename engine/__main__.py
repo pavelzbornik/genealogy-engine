@@ -27,7 +27,7 @@ from .core.edits import (REGISTRIES, clear_boxes, record_media, accept_conflict,
 from .core.consistency import export_records
 from .core.merge import merge_person, rename_person
 from .core.mailto import build_links, parse_addresses, parse_draft
-from .core.research import (KINDS, add_item, edit_research, inspect_research, remove_request, request_email, set_request, write_event,
+from .core.research import (KINDS, add_item, edit_research, inspect_research, remove_request, request_email, set_request, source_findings, write_event,
                             status as research_status)
 from .core.export_gedcom import export_gedcom
 from .core.fs_bridge import export_fs_local_view, fs_id_duplicates
@@ -1580,6 +1580,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             res["hard"].insert(0, {"severity": "hard", "rule_id": "duplicate_event_copy", "entity_ids": [eid],
                                    "message": copy_message(eid, rels), "explanation_chain": []})
             res["hard_count"] += 1
+        bad_sources = source_findings(root)
+        res["soft"][:0] = bad_sources
+        res["soft_count"] += len(bad_sources)
         if fixed is not None:
             res["fixed_event_copies"] = fixed
         if audit_res is not None:
