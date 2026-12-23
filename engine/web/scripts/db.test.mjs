@@ -117,6 +117,9 @@ test('i18n dictionaries and date formatting (cs/fr/en + Republican calendar)', (
   assert.equal(cs.eventKinds.baptism, 'Křest');
   assert.equal(fr.eventKinds.baptism, 'Baptême');
   assert.equal(en.eventKinds.baptism, 'Baptism');
+  assert.equal(cs.eventKinds.page_text, 'Přepis stránky');
+  assert.equal(fr.eventKinds.page_text, 'Transcription de page');
+  assert.equal(en.eventKinds.page_text, 'Page text');
 
   assert.equal(formatIsoDate('1830-09-07', 'cs'), '7. 9. 1830');
   assert.equal(formatIsoDate('1799-01-03', 'fr', '14 Nivôse An VII', 'republican'), '3/01/1799 (14 Nivôse An VII)');

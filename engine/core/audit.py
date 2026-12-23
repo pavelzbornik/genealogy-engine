@@ -968,7 +968,7 @@ def check_extraction(con) -> List[AuditFinding]:
     for rid, orig, translation, summary in con.execute(
         "SELECT r.id, r.orig_text, r.translation_text, r.summary FROM records r "
         "LEFT JOIN volumes v ON v.id = r.volume_id "
-        "WHERE COALESCE(NULLIF(r.extraction_state, ''), 'complete') = 'complete' AND r.kind <> 'index' "
+        "WHERE COALESCE(NULLIF(r.extraction_state, ''), 'complete') = 'complete' AND r.kind NOT IN ('index', 'page_text') "
         "AND COALESCE(v.portal, '') <> 'family' ORDER BY r.id"
     ):
         text = f"{orig or ''}\n{translation or ''}"

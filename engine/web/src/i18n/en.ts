@@ -71,6 +71,7 @@ export const en: Dictionary = {
     cadastre: 'Cadastre',
     succession: 'Succession / probate',
     fiscal: 'Fiscal record',
+    page_text: 'Page text',
     other: 'Other record',
   },
   roles: {
