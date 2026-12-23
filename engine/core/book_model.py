@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote
 
+from . import branches
 from .publication_privacy import is_restricted, is_withheld, restricted_events
 from .book_coverage import Coverage, coverage, snapshot_husbands, snapshot_people
 from .book_metadata import PUBLICATION, edition_text, validate_stories
@@ -1336,14 +1337,9 @@ def build_book_model(
         return chain
 
     def surname_forms(line):
-        data = surnames_map.get(line["slug"], {})
-        forms = data.get("names") or (data.get("stats") or {}).get("by_name") or []
-        forms = list(forms) + list(line.get("forms") or [])
-        if not forms:
-            k = anchor_number(line)
-            root = by_k.get(k)
-            forms = [root["maiden_surname"] or root["surname"]] if root else [line["slug"]]
-        return {_fold(name) for name in forms if name}
+        row = by_k.get(anchor_number(line))
+        root = branches.Person(row["id"], "", row["surname"] or "", row["maiden_surname"] or "") if row else None
+        return branches.surname_forms(line, surnames_map.get(line["slug"], {}), root)
 
     def bearer(p, forms):
         return any(_fold(p[key]).removesuffix(" (?)") in forms for key in ("surname", "maiden_surname"))
