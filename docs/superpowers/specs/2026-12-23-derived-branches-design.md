@@ -12,6 +12,8 @@ All families in this spec, the mock and the tests are invented.
 
 Phone: [mock-phone.png](2026-12-23-derived-branches/mock-phone.png). Live: [mock.html](2026-12-23-derived-branches/mock.html).
 
+Built, with an invented family: [built.png](2026-12-23-derived-branches/built.png). The book page is shown without its page numbers.
+
 Tier: low. The section keeps its place and the site's look. The owner approved the tree on the website. The chart and book pages reuse it and are approved with this spec.
 
 **Prior art:** TimeNets (Kim, Card, Heer 2010), GeneaQuilts (Bezerianos et al. 2010) and OneZoom (Rosindell, Harmon 2012). We take: time as a fixed axis and a tree whose outline shows where a family grew. We leave: zooming. We add: the direct line as the trunk and unlinked families beside it. Rejected mocks: cards with bars, a river of people alive per year, lifelines.
