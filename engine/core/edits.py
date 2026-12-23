@@ -645,6 +645,9 @@ def edit_side_note(root, person_id, old, new, reason, card=None, dry_run=False, 
                              + "; ".join(title(c) for _, c in found))
         anchor, chosen = found[0]
         name = title(chosen)
+        held = persons[anchor][1].get("side_notes") or [] if anchor in persons else []
+        if sum(title(c) == name for c in held) > 1:   # a copy names its card only by holder and title
+            raise ValueError(f"{anchor} holds two or more cards named {name!r}, so their copies can't be told apart")
         copies = [(pid, c) for pid, (_, p) in persons.items()
                   for c in ((p.get("side_notes") or []) if pid == anchor else [])
                   + [t for t in p.get("side_text") or [] if t.get("anchor_id") == anchor] if title(c) == name]

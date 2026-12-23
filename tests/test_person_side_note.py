@@ -96,6 +96,15 @@ def test_a_copy_that_reads_differently_is_reported(root):
     assert res["persons"] == ["I1", "I2"] and "I3" in res["warnings"][0]
 
 
+def test_two_cards_of_one_name_are_refused(root):
+    """Copies name their card only by its holder and title, so an edit could reach the wrong card's copies."""
+    first = _person(root, "I1")["side_notes"][0]
+    _put(root, "I1", side_notes=[first, dict(first, text="Thomas Millar (?) of Oakham too.", linked=[])])
+    with pytest.raises(ValueError, match="two or more cards"):
+        edit_side_note(root, "I2", "Millar (?) of", "Walker (?) of", REASON)
+    assert _texts(root) == [TEXT] * 3
+
+
 def test_cli_dry_run_then_write_then_batch(root, capsys):
     argv = ["--root", root, "person", "side-note", "I1", "--old", "Millar (?) of", "--new", "Walker (?) of",
             "--reason", REASON]

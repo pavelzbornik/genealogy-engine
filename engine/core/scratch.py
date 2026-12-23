@@ -3,6 +3,8 @@
 A killed batch can't clean up, and one copy of a workspace takes up to 1.6 GB. Each folder therefore holds a marker file
 that its process keeps locked. The kernel drops the lock when the process ends, however it ends, so a marker another
 process can lock has no living owner. Unlike a stored process ID, the lock can't be confused by a reused ID.
+
+The temp folder is assumed to be local, and private or sticky like /tmp, so no other user can swap a folder in it.
 """
 from __future__ import annotations
 
