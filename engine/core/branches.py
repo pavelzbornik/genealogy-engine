@@ -19,7 +19,7 @@ from .publication_privacy import is_restricted, restricted_events
 
 GENERATION = 30         # years between a parent and a child, for estimated years only
 UNLINKED_MIN = 15       # an unlinked family from this size gets its own tree and page
-SHOW_SINGLE_MIN = 15    # one side branch alone shows the section from this size
+SHOW_SINGLE_MIN = 15    # one side branch alone fills a book page from this size
 LARGE_MIN = 12          # a branch from this size is worth a name and a text
 
 _ROLE_ORDER = {"father": 0, "mother": 1}
@@ -120,7 +120,8 @@ class LineageBranches:
         return len(self.members)
 
     @property
-    def shown(self) -> bool:
+    def fills_a_page(self) -> bool:
+        """Enough branches for a page of their own in a book. The website draws every lineage."""
         side = [b for b in self.branches if b.kind == "side"]
         return len(side) >= 2 or any(b.people >= SHOW_SINGLE_MIN for b in side) or any(
             b.kind == "unlinked" and b.people >= UNLINKED_MIN for b in self.branches)
@@ -562,7 +563,7 @@ def recompute(con: sqlite3.Connection) -> None:
             "estimated) VALUES (?,?,?,?,?,?,?,?)",
             [(slug, m.id, m.parent, m.part, m.branch, int(m.prob), m.year, int(m.estimated))
              for m in tree.members.values()])
-        if tree.shown:
+        if tree.members:
             data = drawings(tree, lambda wide: web_names(tree, inputs.people, wide, hidden))
             con.execute("INSERT INTO branch_drawings(line_slug, data_json) VALUES (?,?)",
                         (slug, json.dumps(data, ensure_ascii=False, separators=(",", ":"))))

@@ -12,6 +12,8 @@ const branches = line.branches ?? [];
 const tree = line.tree ?? null;
 const s = spine(line, branches, people);
 const t = timeline(branches, new Date().getFullYear());
+// A lineage without any dated branch or direct line has nothing to put on a time axis.
+const timed = !tree || t.groups.length > 0;
 const plural = (n: number, one: string, few: string, many: string) =>
   `${n} ${n === 1 ? one : n > 1 && n < 5 ? few : many}`;
 const osob = (n: number) =>
@@ -108,13 +110,13 @@ const legend = [['l', L.legLine], ['b', L.legSide], ['p', L.legProb], ['n', L.le
   <section class="vetve" id="vetve" data-vetve style={`--c:${line.color}`}>
     <h2>{tree ? tree.text.heading : L.heading}</h2>
     <p class="small muted intro">{tree ? tree.text.intro : L.intro}</p>
-    <div class="tabs" role="tablist" aria-label={tree ? tree.text.tabs : L.tabsAria} hidden>
+    {timed && <div class="tabs" role="tablist" aria-label={tree ? tree.text.tabs : L.tabsAria} hidden>
       <button type="button" role="tab" id={`${id}-t1`} aria-controls={`${id}-kmen`} aria-selected="true" data-pohled="kmen">{tree ? tree.text.tabTree : L.tabSpine}</button>
       <button type="button" role="tab" id={`${id}-t2`} aria-controls={`${id}-osa`} aria-selected="false" tabindex="-1" data-pohled="osa">{L.tabTimeline}</button>
-    </div>
+    </div>}
     {!tree && <ul class="legend">{legend.map(([k, label]) => <li><i class={`sw ${k}`}></i>{label}</li>)}</ul>}
 
-    <div class="panel" id={`${id}-kmen`} role="tabpanel" aria-labelledby={`${id}-t1`} data-panel="kmen">
+    <div class="panel" id={`${id}-kmen`} role={timed ? 'tabpanel' : undefined} aria-labelledby={timed ? `${id}-t1` : undefined} data-panel="kmen">
      {tree ? <BranchTree tree={tree} /> : (
       <>
       <h3 class="ph">{L.tabSpine}</h3>
@@ -179,7 +181,7 @@ const legend = [['l', L.legLine], ['b', L.legSide], ['p', L.legProb], ['n', L.le
      )}
     </div>
 
-    <div class="panel" id={`${id}-osa`} role="tabpanel" aria-labelledby={`${id}-t2`} data-panel="osa">
+    {timed && <div class="panel" id={`${id}-osa`} role="tabpanel" aria-labelledby={`${id}-t2`} data-panel="osa">
       <h3 class="ph">{L.tabTimeline}</h3>
       <p class="small muted wnote">{L.tlNote}</p>
       {tree && <ul class="legend">{legend.map(([k, label]) => <li><i class={`sw ${k}`}></i>{label}</li>)}</ul>}
@@ -216,7 +218,7 @@ const legend = [['l', L.legLine], ['b', L.legSide], ['p', L.legProb], ['n', L.le
           </>
         ))}
       </div>
-    </div>
+    </div>}
   </section>
 )}
 
@@ -224,6 +226,7 @@ const legend = [['l', L.legLine], ['b', L.legSide], ['p', L.legProb], ['n', L.le
   const KEY = 'vetve-pohled';
   for (const sec of document.querySelectorAll<HTMLElement>('[data-vetve]')) {
     const tabs = [...sec.querySelectorAll<HTMLButtonElement>('[role=tab]')];
+    if (!tabs.length) continue;
     const panels = [...sec.querySelectorAll<HTMLElement>('[data-panel]')];
     const show = (name: string, focus = false) => {
       for (const t of tabs) {

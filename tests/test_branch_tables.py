@@ -208,6 +208,20 @@ def test_the_drawing_is_stored_for_a_lineage_that_shows_its_branches(family):
     assert drawing["groups"][1]["branches"] == ["volkovi", "b-b"]
 
 
+def test_every_lineage_with_people_stores_a_drawing(family):
+    root, db = family
+    store = CanonicalStore(root)
+    store.save_project({"schema_version": 1, "id": "t", "locale": "en", "name": "Test", "root_person_id": "L1", "adapters": ["cz"],
+                        "lineages": [LINE, {"slug": "sova", "name": "Sova", "legacy_k": 3, "forms": ["Sova"]},
+                                     {"slug": "nikdo", "name": "Nikdo", "legacy_k": 2, "forms": ["Nikdo"]}]})
+    save_person(root, "S1", "Sova", 1732)
+    save_parent(root, "S1", "L1", role="mother")
+    sync_db(root, db)
+    stored = dict(rows(db, "SELECT line_slug, data_json FROM branch_drawings"))
+    assert set(stored) == {"vole", "sova"}                       # nobody is named Nikdo
+    assert [d[0] for d in json.loads(stored["sova"])["wide"]["dots"]] == ["S1"]
+
+
 def test_the_wide_drawing_names_the_line_and_the_people_the_family_branches_from(family):
     root, db = family
     save_person(root, "A2", year=1768)
