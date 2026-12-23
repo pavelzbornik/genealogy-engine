@@ -546,6 +546,28 @@ def _apply_media_answers(manifest: Dict[str, Any], answers: Dict[str, str]) -> D
     return out
 
 
+def _linked_pictures(summary: Dict[str, Any]) -> List[str]:
+    """Pictures the tree links to that are in the package."""
+    return sorted({link["path"] for link in ((summary.get("fidelity") or {}).get("inventory") or {})
+                   .get("media_links", []) if link.get("outcome") == "present" and link.get("path")})
+
+
+def _needs_permission(manifest: Dict[str, Any], linked: List[str]) -> List[str]:
+    declared = {m["file"] for key in ("permitted", "review_required", "withheld") for m in manifest.get(key) or []}
+    return [m["file"] for m in manifest.get("review_required") or []] + [p for p in linked if p not in declared]
+
+
+def pictures(summary: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Every picture of an inspected input that needs the owner's word, by file, with its rights before any answer:
+    "permitted" (publication.json says so, `media:permitted` confirms them) or "review_required" (one
+    `media:<file>` decision each). Pictures of restricted or left-out people are listed too, though no build prints
+    them. File names can hold people's names: show them to the owner only."""
+    manifest = summary.get("manifest") or {}
+    rights = {m["file"]: "permitted" for m in manifest.get("permitted") or []}
+    rights.update((file, "review_required") for file in _needs_permission(manifest, _linked_pictures(summary)))
+    return [{"file": file, "rights": rights[file]} for file in sorted(rights)]
+
+
 def _image_size(path: str) -> Optional[tuple]:
     """Pixel size from the image header, through the import layer (no decoder needed)."""
     from .gedcom_package import check_image
@@ -663,20 +685,24 @@ def _shared_book(export_book: Any, con: Any, ws: Path, proof: Path, work: Path, 
     return result
 
 
-def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Build a private proof from a GEDCOM, package or workspace in out_dir/work, writing out_dir/proof/."""
+def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = None,
+                answers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Build a private proof from a GEDCOM, package or workspace in out_dir/work, writing out_dir/proof/.
+    `answers` ({decision id: choice}) replaces the answers saved in out_dir, so an owner can settle the pictures
+    before the first build. Without it the saved answers stay."""
     settings = dict(settings or {})
     # Fonts are subset with a timestamp; a fixed one makes the same input give the same PDF bytes.
     previous_epoch = os.environ.get("SOURCE_DATE_EPOCH")
     os.environ.setdefault("SOURCE_DATE_EPOCH", REPRODUCIBLE_EPOCH)
     try:
-        return _build_proof(path, out_dir, settings)
+        return _build_proof(path, out_dir, settings, answers)
     finally:
         if previous_epoch is None:
             os.environ.pop("SOURCE_DATE_EPOCH", None)
 
 
-def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any]) -> Dict[str, Any]:
+def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any],
+                 given: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     from .db import connect_db, sync_db
     from .export_book import export_book
     from .import_gedcom import import_gedcom_to_workspace
@@ -696,18 +722,17 @@ def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any]) -> Dict[str,
     out.mkdir(parents=True, exist_ok=True)
     (out / MARKER).write_text("genealogy-engine publishing folder\n", encoding="utf-8")
     saved = load_publishing_settings(out)
-    answers: Dict[str, str] = dict(saved.get("answers") or {})
+    answers: Dict[str, str] = dict((saved.get("answers") if given is None else given) or {})
     saved.update({"format": SETTINGS_FORMAT, "version": 1, "input": str(src),
                   "settings": {k: v for k, v in settings.items()},
                   "publication_id": saved.get("publication_id") or hashlib.sha256(os.urandom(16)).hexdigest()[:12],
                   "answers": answers})
     saved.setdefault("edition_version", 0)
-    save_publishing_settings(out, saved)
-    for name in ("approval.json",):
-        if (out / name).exists():
-            (out / name).unlink()
+    # Before the new answers are saved: the approval and the proof belong to the old ones.
+    (out / "approval.json").unlink(missing_ok=True)
     for name in ("proof", "work"):
         shutil.rmtree(out / name, ignore_errors=True)
+    save_publishing_settings(out, saved)
 
     # Inspect and render one snapshot, so a file that changes meanwhile cannot slip past the checks.
     work = out / "work"
@@ -924,10 +949,8 @@ def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any]) -> Dict[str,
     for n, warning in enumerate(warnings):
         report["decisions"].append({"id": f"privacy:{n}", "kind": "privacy_warning", "blocking": True,
                                     "message": warning})
-    declared = {m["file"] for key in ("permitted", "review_required", "withheld") for m in manifest.get(key) or []}
-    linked = sorted({link["path"] for link in ((summary.get("fidelity") or {}).get("inventory") or {})
-                     .get("media_links", []) if link.get("outcome") == "present" and link.get("path")})
-    review = [m["file"] for m in manifest.get("review_required") or []] + [p for p in linked if p not in declared]
+    linked = _linked_pictures(summary)
+    review = _needs_permission(manifest, linked)
     for rel in review:
         report["decisions"].append({"id": f"media:{rel}", "kind": "media_rights", "blocking": True, "file": rel,
                                     "message": "This picture has no recorded permission. Leave it out, or confirm "
@@ -952,11 +975,13 @@ def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any]) -> Dict[str,
     if accepted and not photos and not hidden_photos:
         report["omissions"].append(f"{accepted} picture{'s' if accepted != 1 else ''} accepted, but none is printed "
                                    "until you confirm you may reproduce it.")
-    if manifest.get("permitted"):
+    # A picture the owner permitted by name needs no second word, and leaving the others out does not cover it.
+    to_confirm = [m["file"] for m in manifest.get("permitted") or [] if answers.get(f"media:{m['file']}") != "permit"]
+    if to_confirm:
         report["decisions"].append({"id": "media:permitted", "kind": "media_permission_confirm", "blocking": True,
-                                    "files": [m["file"] for m in manifest["permitted"]],
-                                    "message": "Confirm you may reproduce this picture." if len(manifest["permitted"]) == 1
-                                    else f"Confirm you may reproduce these {len(manifest['permitted'])} pictures."})
+                                    "files": to_confirm,
+                                    "message": "Confirm you may reproduce this picture." if len(to_confirm) == 1
+                                    else f"Confirm you may reproduce these {len(to_confirm)} pictures."})
     report["settings"] = {"title": title or "Family book", "focus": focus, "language": language,
                           "edition": settings.get("edition", "general"),
                           "profile": settings.get("profile", "publication"),

@@ -18,7 +18,8 @@ from typing import Iterator, Optional
 
 BATCH_PREFIX = "engine-batch-"
 VALIDATION_PREFIX = "engine_val_"
-PREFIXES = (BATCH_PREFIX, VALIDATION_PREFIX)
+CHECK_PREFIX = "engine_check_"
+PREFIXES = (BATCH_PREFIX, VALIDATION_PREFIX, CHECK_PREFIX)
 OWNER_FILE = ".engine-owner.lock"
 MIN_AGE_S = 600   # covers the moment between creating the marker and locking it
 
@@ -49,6 +50,11 @@ def _claim(path: str) -> Optional[int]:
         return None
 
 
+def _plain_folder(st: os.stat_result) -> bool:
+    """From lstat: a folder, and neither a symlink nor a Windows junction, which lstat also calls a folder."""
+    return stat.S_ISDIR(st.st_mode) and not getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+
 def _remove(path: str, fd: Optional[int]) -> None:
     """Delete the folder, its marker last, so a later sweep can finish a deletion that is cut short."""
     with contextlib.suppress(OSError):
@@ -56,10 +62,10 @@ def _remove(path: str, fd: Optional[int]) -> None:
             child = os.path.join(path, name)
             if name == OWNER_FILE:
                 continue
-            if os.path.isdir(child) and not os.path.islink(child):
-                shutil.rmtree(child, ignore_errors=True)
-            else:
-                with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError):
+                if _plain_folder(os.lstat(child)):
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
                     os.unlink(child)
     if fd is not None:
         os.close(fd)   # Windows can't delete an open file
@@ -90,7 +96,7 @@ def _take_abandoned(path: str, min_age_s: float) -> Optional[int]:
     fd = None
     try:
         folder, mark = os.lstat(path), os.lstat(marker)   # lstat: a link is neither a folder nor a file
-        if not (stat.S_ISDIR(folder.st_mode) and stat.S_ISREG(mark.st_mode) and _mine(folder) and _mine(mark)):
+        if not (_plain_folder(folder) and stat.S_ISREG(mark.st_mode) and _mine(folder) and _mine(mark)):
             return None
         if time.time() - mark.st_mtime < min_age_s:
             return None

@@ -12,8 +12,7 @@ import urllib.parse
 import urllib.request
 
 _sys_path = _os.path.dirname(_os.path.abspath(__file__))
-if _sys_path not in sys.path:
-    sys.path.insert(0, _sys_path)
+sys.path.insert(0, _sys_path)   # even if it is on the path already: a workspace's forwarder puts the engine's folders first
 _common = _os.path.normpath(_os.path.join(_sys_path, "..", "common"))
 if _common not in sys.path:
     sys.path.append(_common)   # run in place in the engine; last, so a workspace's tools/slusne.py still comes first

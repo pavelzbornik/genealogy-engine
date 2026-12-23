@@ -1,7 +1,6 @@
 """Validate candidate canonical changes before applying them to a workspace."""
 import os
 import shutil
-import tempfile
 
 from .db import (
     _delete_for_file,
@@ -13,6 +12,7 @@ from .db import (
 )
 from .ontology import load_ontology
 from .reasoner import run_reasoner
+from .scratch import CHECK_PREFIX, scratch_dir
 from .storage import CanonicalStore, write_json_atomic
 
 
@@ -66,7 +66,7 @@ def check_changes(root, changes, write_file=write_json_atomic, person_aliases=No
     ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
 
     live_db = db_path or default_db_path(root)
-    with tempfile.TemporaryDirectory(prefix="engine_check_") as temp:
+    with scratch_dir(CHECK_PREFIX) as temp:
         tmp_db = os.path.join(temp, "db.sqlite")
         if os.path.isfile(live_db):
             shutil.copy2(live_db, tmp_db)

@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from engine.core import publication  # noqa: E402
 from engine.core.publication import build_proof  # noqa: E402
-from engine.core.publication_approval import answer, approve, approval_status  # noqa: E402
+from engine.core.publication_approval import answer, answer_all, approve, approval_status  # noqa: E402
 import publication_fixture as pf  # noqa: E402
 from test_publication import _fake_pdf  # noqa: E402
 
@@ -178,9 +178,184 @@ def test_permitting_a_picture_brings_it_into_the_next_build(tmp_path, renderer, 
     assert seen[-1] == ["media/brockmere.jpg", "media/tom-1950.jpg"]
 
 
+# --- several answers, and answers that change nothing in the book ----------------------------------------------------
+
+@pytest.fixture
+def builds(monkeypatch):
+    """The settings of every build, in order."""
+    seen = []
+    original = publication._build_proof
+
+    def spy(path, out_dir, settings, *args):
+        seen.append(settings)
+        return original(path, out_dir, settings, *args)
+    monkeypatch.setattr(publication, "_build_proof", spy)
+    return seen
+
+
+def test_a_check_is_recorded_without_building_the_book_again(tmp_path, renderer, builds):
+    out, report = _proof(tmp_path)
+    before = _shared_hashes(report)
+    report = _answer_all(out, report)
+    assert len(builds) == 1
+    assert not [d for d in report["decisions"] if d["blocking"]]
+    assert not [d for d in report["redacted"]["decisions"] if d["blocking"]]
+    assert json.loads((out / "proof" / "report.json").read_text(encoding="utf-8")) == report
+    assert _shared_hashes(report) == before
+    assert approve(out, before)["approved"] is True
+
+
+def test_a_check_needs_no_input_file(tmp_path, renderer):
+    out, report = _proof(tmp_path)
+    Path(json.loads((out / "publish.json").read_text(encoding="utf-8"))["input"]).unlink()
+    assert not [d for d in _answer_all(out, report)["decisions"] if d["blocking"]]
+
+
+def test_several_picture_answers_build_once(tmp_path, renderer, monkeypatch, builds):
+    from test_publication import _with_reader
+    out = tmp_path / "book"
+    report = build_proof(_with_reader(monkeypatch, tmp_path), out)
+    pictures = {d["id"]: "leave_out" for d in report["decisions"]
+                if d["kind"] in ("media_rights", "media_permission_confirm")}
+    assert len(pictures) == 2
+    report = answer_all(out, pictures)
+    assert len(builds) == 2
+    assert not [d for d in report["decisions"] if d["id"] in pictures and d["blocking"]]
+
+
+def test_one_wrong_answer_saves_none(tmp_path, renderer, builds):
+    out, report = _proof(tmp_path)
+    review = next(d["id"] for d in report["decisions"] if d["kind"] == "owner_review")
+    with pytest.raises(ValueError, match="no open decision"):
+        answer_all(out, {review: "reviewed", "nothing-here": "reviewed"})
+    assert json.loads((out / "publish.json").read_text(encoding="utf-8"))["answers"] == {}
+    assert len(builds) == 1
+
+
+def test_changing_the_pictures_reopens_their_check_only(tmp_path, renderer, monkeypatch):
+    from test_publication import _with_reader
+    out = tmp_path / "book"
+    report = build_proof(_with_reader(monkeypatch, tmp_path), out)
+    checks = {d["id"]: "reviewed" for d in report["decisions"] if d["kind"] == "owner_review"}
+    assert {"review:stories", "review:images"} <= set(checks)
+    answer_all(out, checks)
+    review = next(d["id"] for d in report["decisions"] if d["kind"] == "media_rights")
+    report = answer(out, review, "permit")
+    state = {d["id"]: d["blocking"] for d in report["decisions"]}
+    assert state["review:images"] is True and state["review:stories"] is False
+
+
+def test_a_picture_answer_whose_build_never_ran_is_not_settled_by_a_retry(tmp_path, renderer, monkeypatch, builds):
+    from test_publication import _with_reader
+    package = _with_reader(monkeypatch, tmp_path)
+    out = tmp_path / "book"
+    build_proof(package, out)
+    away = package.rename(tmp_path / "moved.zip")
+    assert answer(out, "media:permitted", "leave_out")["written"] is False
+    assert json.loads((out / "publish.json").read_text(encoding="utf-8"))["answers"] == {}
+    away.rename(package)
+    before = len(builds)
+    report = answer(out, "media:permitted", "leave_out")
+    assert len(builds) == before + 1
+    assert report["counts"]["photos_printed"] == 0
+
+
+def test_the_pictures_are_checked_again_even_when_ticked_with_the_change(tmp_path, renderer, monkeypatch):
+    from test_publication import _with_reader
+    out = tmp_path / "book"
+    report = build_proof(_with_reader(monkeypatch, tmp_path), out)
+    review = next(d["id"] for d in report["decisions"] if d["kind"] == "media_rights")
+    report = answer_all(out, {"review:images": "reviewed", review: "permit"})
+    assert next(d for d in report["decisions"] if d["id"] == "review:images")["blocking"] is True
+
+
+def test_pictures_can_be_settled_before_the_first_build(tmp_path, renderer, monkeypatch, builds):
+    from test_publication import _with_reader
+    package = _with_reader(monkeypatch, tmp_path)
+    found = publication.pictures(publication.inspect_input(package))
+    assert found == [{"file": "media/brockmere.jpg", "rights": "review_required"},
+                     {"file": "media/tom-1950.jpg", "rights": "permitted"}]
+    out = tmp_path / "book"
+    report = build_proof(package, out, answers={"media:permitted": "confirm", "media:media/brockmere.jpg": "permit"})
+    assert len(builds) == 1
+    assert not [d for d in report["decisions"] if d["id"].startswith("media:") and d["blocking"]]
+
+
+def _needing_permission(monkeypatch, tmp_path, *also):
+    """The package with only its unpermitted picture declared, plus the rights named in `also`."""
+    from test_publication import _with_reader
+    package, inspect = _with_reader(monkeypatch, tmp_path), publication.inspect_input
+
+    def only(*args, **kwargs):
+        summary = inspect(*args, **kwargs)
+        for rights in {"permitted", "review_required", "withheld"} - {"review_required", *also}:
+            summary["manifest"][rights] = []
+        return summary
+    monkeypatch.setattr(publication, "inspect_input", only)
+    return package
+
+
+def test_a_picture_permitted_by_name_is_not_asked_about_again(tmp_path, renderer, monkeypatch):
+    package = _needing_permission(monkeypatch, tmp_path)
+    report = build_proof(package, tmp_path / "book", answers={"media:media/brockmere.jpg": "permit"})
+    assert report["counts"]["photos_printed"] == 1
+    assert not {"media:permitted", "media:media/brockmere.jpg"} & {d["id"] for d in report["decisions"]}
+
+
+def test_a_decision_to_leave_pictures_out_names_no_picture_that_is_printed(tmp_path, renderer, monkeypatch):
+    package = _needing_permission(monkeypatch, tmp_path, "permitted")
+    report = build_proof(package, tmp_path / "book",
+                         answers={"media:permitted": "leave_out", "media:media/brockmere.jpg": "permit"})
+    assert report["counts"]["photos_printed"] == 1
+    assert not [d for d in report["decisions"] if d.get("answer") == "leave_out"]
+
+
+def test_a_build_stopped_while_saving_the_answers_leaves_no_old_proof(tmp_path, renderer, monkeypatch):
+    out, _report = _proof(tmp_path)
+
+    def stopped(*_args):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(publication, "save_publishing_settings", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        build_proof(pf.build(tmp_path, "gedcom"), out, {"focus": {"family": "@F1@"}}, answers={})
+    assert not (out / "proof").exists()
+
+
+def test_answers_given_to_a_build_replace_the_saved_ones(tmp_path, renderer):
+    out, report = _proof(tmp_path)
+    _answer_all(out, report)
+    report = build_proof(pf.build(tmp_path, "gedcom"), out, {"focus": {"family": "@F1@"}}, answers={})
+    assert [d for d in report["decisions"] if d["blocking"]]
+
+
+def test_a_tree_without_pictures_has_none_to_settle(tmp_path):
+    assert publication.pictures(publication.inspect_input(pf.build(tmp_path, "gedcom"))) == []
+
+
+@pytest.mark.parametrize("language, note", [
+    ("en", "Only people printed in this edition are listed"), ("fr", "Seules les personnes imprimées"),
+    ("cs", "Uvedeni jsou jen lidé")])
+def test_the_selection_note_is_in_the_books_language(tmp_path, renderer, language, note):
+    out = tmp_path / "book"
+    build_proof(pf.build(tmp_path, "gedcom"), out, {"focus": {"family": "@F1@"}, "language": language})
+    tree = json.loads((out / "proof" / "shared" / "reader" / "tree.json").read_text(encoding="utf-8"))
+    assert tree["selection_note"].startswith(note)
+
+
 # --- command line -------------------------------------------------------------------------------------------------
 
 from engine.__main__ import main as cli_main  # noqa: E402
+
+
+def test_publish_answer_says_when_the_book_could_not_be_built(tmp_path, renderer, monkeypatch, capsys):
+    from test_publication import _with_reader
+    package = _with_reader(monkeypatch, tmp_path)
+    out = tmp_path / "book"
+    build_proof(package, out)
+    package.unlink()
+    assert cli_main(["publish", "answer", str(out), "--decision", "media:permitted", "--choice", "leave_out"]) == 1
+    printed = capsys.readouterr().out
+    assert "does not exist" in printed and "Recorded" not in printed
 
 
 def test_publish_approve_without_a_terminal_refuses(tmp_path, renderer, monkeypatch, capsys):

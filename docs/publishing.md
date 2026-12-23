@@ -32,7 +32,7 @@ Rebuilding the same input in the same folder gives byte-identical PDFs and repor
 
 ## Checking, approving and packaging
 
-`publish` opens a private proof page in your browser, served from your own computer for as long as the command runs. Add `--no-browser` to skip it. The page shows the book the way others would receive it, a free PDF download, and the questions left before approval, each with the answers it allows. People marked private can only stay hidden. A picture prints only when you confirm you may reproduce it. Reading the stories and looking at the pictures yourself are questions too, because no automatic check can judge them.
+`publish` opens a private proof page in your browser, served from your own computer for as long as the command runs. Add `--no-browser` to skip it. The page shows the book the way others would receive it, a free PDF download, and the questions left before approval, each with the answers it allows. People marked private can only stay hidden. A picture is in an approved book only when you confirm you may reproduce it. Reading the stories and looking at the pictures yourself are questions too, because no automatic check can judge them.
 
 Without the page, answer from the terminal:
 

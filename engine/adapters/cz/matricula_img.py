@@ -14,9 +14,8 @@ python -I -X utf8 work/matricula_img.py <book url> <pg> <out.jpg> [preview]
 import base64, json, re, subprocess, sys, urllib.parse, urllib.request, glob, shutil
 import os as _os
 _HERE = _os.path.dirname(_os.path.abspath(__file__))
-for _p in (_HERE, _os.path.normpath(_os.path.join(_HERE, "..", "common"))):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+sys.path.insert(0, _HERE)
+sys.path.append(_os.path.normpath(_os.path.join(_HERE, "..", "common")))   # run in place in the engine; last, so a workspace's tools/slusne.py still comes first
 import slusne as brake  # noqa: E402 - the brake, imported by its old file name (issue #17)
 
 UA = {"User-Agent": "Mozilla/5.0 (rodokmen)"}   # the rodokmen name stays on purpose, see brake.UA

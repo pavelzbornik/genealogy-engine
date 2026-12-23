@@ -1445,6 +1445,9 @@ def _publish_step(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         except ValueError as exc:
             print(str(exc))
             return 1
+        if report.get("verdict") == "refused":
+            print(report["refusals"][0]["message"])
+            return 1
         left = [d for d in report["decisions"] if d["blocking"]]
         print(f"Recorded. {len(left)} question{'s' if len(left) != 1 else ''} left before approval.")
         return 0
