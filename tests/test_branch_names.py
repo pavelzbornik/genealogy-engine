@@ -55,6 +55,7 @@ def test_a_name_says_more_with_more_detail(detail, most, least):
 def test_a_hidden_year_stays_out_at_every_detail():
     for detail in (1, 2, 3):
         assert "1801" not in str(bn.texts(person(), {"a"}, detail))
+        assert "Lhota" not in str(bn.texts(person(), {"a"}, detail))
         assert "1801" not in str(bn.texts(person(hidden_events=frozenset({"birth"})), (), detail))
         assert "1850" not in str(bn.texts(person(hidden_events=frozenset({"death"})), (), detail))
         assert not any(c.isdigit() for c in str(bn.texts(person(restricted=True), (), detail)))

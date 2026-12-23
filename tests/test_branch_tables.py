@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 
@@ -124,6 +125,20 @@ def test_a_restricted_birth_does_not_leave_its_year_in_the_tables(family):
     assert rows(db, "SELECT person_id, year, estimated FROM derived_branch_members "
                     "WHERE person_id IN ('A1','B1') ORDER BY 1") == [("A1", 1765, 1), ("B1", 1792, 1)]
     assert rows(db, "SELECT year_from, year_to FROM derived_branches ORDER BY position") == [(1735, 1735), (1762, 1762)]
+
+
+def test_a_restricted_baptism_or_burial_hides_the_birth_or_death_as_well(family):
+    from engine.core.branches import load_inputs
+
+    root, db = family
+    save_person(root, "A1", year=1777, restricted_events=["baptism"])
+    save_person(root, "B1", year=1799, restricted_events=["burial"])
+    sync_db(root, db)
+    assert rows(db, "SELECT person_id, year, estimated FROM derived_branch_members "
+                    "WHERE person_id IN ('A1','B1') ORDER BY 1") == [("A1", 1765, 1), ("B1", 1799, 0)]
+    with sqlite3.connect(db) as con:
+        people = load_inputs(con).people
+    assert people["A1"].hidden_events == {"baptism", "birth"} and people["B1"].hidden_events == {"burial", "death"}
 
 
 def test_report_branches_names_each_branch_and_each_problem(family):

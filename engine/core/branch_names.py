@@ -114,7 +114,7 @@ def life(p: Person, hidden: Collection[str]) -> str:
 
 def full_line(p: Person, hidden: Collection[str]) -> str:
     """Life span and birthplace, as the most detailed texts give them."""
-    place = "" if p.restricted or "birth" in p.hidden_events else p.place
+    place = "" if p.restricted or p.id in hidden or "birth" in p.hidden_events else p.place
     return ", ".join(x for x in (life(p, hidden), place) if x)
 
 

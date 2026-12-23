@@ -2450,7 +2450,7 @@ def build_book_model(
 
     family_page = None
     page_slug = primary_slug if scope_norm == "family" else str((active_lineage or {}).get("slug") or "")
-    if scope_norm != "branch" and page_slug:
+    if scope_norm != "branch" and page_slug and page_slug not in hidden_slugs:
         from .book_branches import branch_page      # imports the charts, which import this module
 
         printed_people = {e.anchor_id for g in register_groups for e in g.entries}

@@ -219,6 +219,38 @@ def test_a_hand_written_name_with_a_withheld_person_stops_the_shared_sheet(famil
     assert not out.exists()
 
 
+@pytest.mark.parametrize("withheld, name", [
+    (dict(name="Ivo Srnka", surname="Srnka", living=True), "Větev Iva: Ivo Srnka"),     # of another surname
+    (dict(name="Volkovi z Lhoty", surname="", restricted=True), None),                    # named like the lineage
+])
+def test_everyone_withheld_is_looked_for_on_the_shared_sheet(family, tmp_path, withheld, name):
+    from engine.core.branches import Person, load_inputs
+    from engine.core.branch_chart import render_branch_tree
+
+    inputs = load_inputs(family[2])
+    inputs.people["Q"] = Person("Q", **withheld)
+    if name:
+        inputs.entries[0]["name"] = name
+    else:
+        inputs.lineages[0]["name"] = withheld["name"]
+    out = tmp_path / "blocked.html"
+    with pytest.raises(SharedEditionBlocked):
+        render_branch_tree(family[2], str(out), "vole", "page", "shared", None, None, {}, inputs=inputs)
+    assert not out.exists()
+
+
+def test_the_shared_note_does_not_depend_on_whether_someone_is_withheld(family):
+    from dataclasses import replace
+
+    from engine.core.branches import load_inputs
+    from engine.core.branch_chart import layout_branch_tree
+
+    inputs = load_inputs(family[2])
+    inputs.people = {pid: replace(p, living=False, restricted=False) for pid, p in inputs.people.items()}
+    sheet = layout_branch_tree(inputs, "vole", "page", audience="shared")
+    assert not sheet.left_out and "Living and protected people and their descendants are not included." in words(sheet.pages[0])
+
+
 def test_an_unknown_lineage_and_unused_options_are_refused(family, tmp_path):
     report, _, _ = draw(family, tmp_path / "x.html", person="srnky")
     assert "srnky" in report["unsupported"] and "vole" in report["unsupported"] and report["path"] is None

@@ -654,7 +654,7 @@ def layout_branch_tree(inputs: Inputs, lineage: str, layout: str, theme: Optiona
     living_named = sum(inputs.people[pid].living for pid in tree.members if pid not in private) if name_living else 0
     if audience == "shared":
         labels: Dict[str, str] = {}
-        notes = [t["shared"]] if left_out else []
+        notes = [t["shared"]]      # always, so that it does not tell whether anyone is
     else:
         labels = {p.id: book["restricted_person" if p.restricted else "living_person"] for p in withheld}
         notes = [t["protected"] if name_living else chart_strings(locale or "en")["privacy"]] if withheld else []
@@ -746,8 +746,10 @@ def render_branch_tree(con: sqlite3.Connection, out_path: str, lineage: str, lay
         return report
     check = None
     if audience == "shared":
-        check = clearance_check([{"id": p.id, "full_name": p.name} for p in sheet.left_out],
-                                sheet.names + [sheet.chart.project_name], locale)
+        # A branch or lineage name is written by hand and may mention anyone, so everyone withheld is looked for.
+        kept_out = {p.id: p for p in sheet.left_out}
+        kept_out.update((pid, inputs.people[pid]) for pid in _private(inputs))
+        check = clearance_check([{"id": pid, "full_name": p.name} for pid, p in kept_out.items()], sheet.names, locale)
     paths = write_chart(sheet, out_path, theme=theme, check=check)
     withheld = {p.id for p in sheet.withheld}
     report.update({

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import sys
 
 import pytest
@@ -12,8 +13,11 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from engine.core.book_model import build_book_model  # noqa: E402
+from engine.core.db import connect_db, sync_db  # noqa: E402
 from engine.core.export_book import build_book_html, export_book  # noqa: E402
+from engine.core.storage import CanonicalStore  # noqa: E402
 from test_branch_chart import family  # noqa: E402,F401
+from test_branch_tables import save_person  # noqa: E402
 from test_couple_chart import _can_render_pdf  # noqa: E402
 from test_export_book import _seed_book_workspace  # noqa: E402
 
@@ -81,6 +85,38 @@ def test_a_general_book_does_not_speak_of_a_direct_line(family):  # noqa: F811
 def test_a_branch_book_has_no_such_page(family):  # noqa: F811
     model, markup = book(family, "branch", "aronovi")
     assert model.branch_page is None and "sec-branches" not in markup
+
+
+def test_a_lineage_left_out_of_the_shared_book_has_no_such_page(family, tmp_path):  # noqa: F811
+    root = str(tmp_path / "ws")
+    shutil.copytree(family[0], root)
+    store = CanonicalStore(root)
+    store.save_project(dict(store.load_project(), book={"primary_lineage": "vole"}))
+    save_person(root, "L2", year=1880, privacy="restricted")
+    db = os.path.join(root, "pracovni", "engine.sqlite")
+    sync_db(root, db)
+    con = connect_db(db, read_only=True)
+    try:
+        assert book((root, db, con), "family", None)[0].branch_page
+        model, markup = book((root, db, con), "family", None, rendition="shared")
+    finally:
+        con.close()
+    assert model.branch_page is None and "sec-branches" not in markup
+
+
+def test_a_restricted_baptism_hides_the_birth_year_on_the_page(family, tmp_path):  # noqa: F811
+    root = str(tmp_path / "ws")
+    shutil.copytree(family[0], root)
+    save_person(root, "Aron", year=1735, restricted_events=["baptism"])
+    db = os.path.join(root, "pracovni", "engine.sqlite")
+    sync_db(root, db)
+    con = connect_db(db, read_only=True)
+    try:
+        page = section(book((root, db, con), rendition="shared")[1])
+    finally:
+        con.close()
+    assert "Aron" in page and "1735" not in page
+    assert "1735" in section(book(family, rendition="shared")[1])
 
 
 def test_a_small_lineage_keeps_the_river(tmp_path):

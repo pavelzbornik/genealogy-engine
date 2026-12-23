@@ -65,7 +65,6 @@ class BranchPage:
     rows: List[BranchRow]
     families: List[BranchRow]
     rest: int                   # people in groups too small to draw
-    left_out: bool              # someone of this name is withheld
     general: bool
     founders: List[str] = field(default_factory=list)      # people a branch may be named after
     people: Mapping[str, Person] = field(default_factory=dict)
@@ -115,9 +114,8 @@ def branch_page(inputs: Inputs, lineage: str, withheld: Collection[str], general
     found = [by_slug[d.dots[0].group] for d in _families(tree)]
     families = [row(b, color) for b, color in zip(found, FAMILY_COLORS)]
     linked = len(tree.subtree(tree.line[0])) if tree.line else 0
-    everyone = derive(inputs, hide_year=hidden)[lineage]
     return BranchPage(tree, line, rows, families, tree.total - linked - sum(f.people for f in families),
-                      len(everyone.members) > tree.total, general, [b.root for b in tree.branches],
+                      general, [b.root for b in tree.branches],
                       {pid: inputs.people[pid] for pid in tree.members}, hidden, printed)
 
 
@@ -301,7 +299,7 @@ def render(page: BranchPage, css: Mapping[str, str], locale: str, mobile: bool) 
         f'<span>{people(r.people, c)}{" · " if r.href else ""}{_reference(r, t)}</span></div>'
         for d, r in zip(drawings, page.families))
     rest = c["rest" if page.families else "rest_alone"].format(n=people(page.rest, c)) if page.rest else ""
-    notes = " · ".join(x for x in (rest, c["shared"] if page.left_out else "") if x)
+    notes = " · ".join(x for x in (rest, c["shared"]) if x)
     return (
         '<section class="overview-sec" id="sec-branches">'
         f'<h2 class="sec-h2">{t["heading"]}</h2><p class="prose-p">{" ".join(intro)}</p>{tree}'
