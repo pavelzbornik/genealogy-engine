@@ -1,4 +1,5 @@
 ---
+import BranchTree from './BranchTree.astro';
 import { spine, timeline } from '../lib/branchLayout.js';
 import { getProjectConfig } from '../lib/db.ts';
 import { getDictionary } from '../i18n/index.ts';
@@ -7,6 +8,8 @@ const dict = getDictionary(getProjectConfig().locale);
 const loc = dict.locale;
 const { line, people = {} } = Astro.props;
 const branches = line.branches ?? [];
+// null: the database was built before the engine derived branches, so the older view below renders.
+const tree = line.tree ?? null;
 const s = spine(line, branches, people);
 const t = timeline(branches, new Date().getFullYear());
 const plural = (n: number, one: string, few: string, many: string) =>
@@ -94,23 +97,26 @@ const GROUP: Record<string, string> = {
 const H: Record<number, number> = { 1: 6, 2: 9, 3: 13 };
 const period = (100 * 100) / Math.max(1, t.end - t.start);
 const id = `vetve-${line.slug}`;
+const legend = [['l', L.legLine], ['b', L.legSide], ['p', L.legProb], ['n', L.legNone]];
 ---
-{branches.length > 1 && (
+{tree && !tree.shown && tree.entries.length > 0 && (
+  <section class="vetve" id="vetve">
+    <p class="small muted intro">{tree.text.entries}{tree.entries.map((e: any, i: number) => <> <a href={e.href}>{e.name}</a>{i < tree.entries.length - 1 && ','}</>)}</p>
+  </section>
+)}
+{(tree ? tree.shown : branches.length > 1) && (
   <section class="vetve" id="vetve" data-vetve style={`--c:${line.color}`}>
-    <h2>{L.heading}</h2>
-    <p class="small muted intro">{L.intro}</p>
-    <div class="tabs" role="tablist" aria-label={L.tabsAria} hidden>
-      <button type="button" role="tab" id={`${id}-t1`} aria-controls={`${id}-kmen`} aria-selected="true" data-pohled="kmen">{L.tabSpine}</button>
+    <h2>{tree ? tree.text.heading : L.heading}</h2>
+    <p class="small muted intro">{tree ? tree.text.intro : L.intro}</p>
+    <div class="tabs" role="tablist" aria-label={tree ? tree.text.tabs : L.tabsAria} hidden>
+      <button type="button" role="tab" id={`${id}-t1`} aria-controls={`${id}-kmen`} aria-selected="true" data-pohled="kmen">{tree ? tree.text.tabTree : L.tabSpine}</button>
       <button type="button" role="tab" id={`${id}-t2`} aria-controls={`${id}-osa`} aria-selected="false" tabindex="-1" data-pohled="osa">{L.tabTimeline}</button>
     </div>
-    <ul class="legend">
-      <li><i class="sw l"></i>{L.legLine}</li>
-      <li><i class="sw b"></i>{L.legSide}</li>
-      <li><i class="sw p"></i>{L.legProb}</li>
-      <li><i class="sw n"></i>{L.legNone}</li>
-    </ul>
+    {!tree && <ul class="legend">{legend.map(([k, label]) => <li><i class={`sw ${k}`}></i>{label}</li>)}</ul>}
 
     <div class="panel" id={`${id}-kmen`} role="tabpanel" aria-labelledby={`${id}-t1`} data-panel="kmen">
+     {tree ? <BranchTree tree={tree} /> : (
+      <>
       <h3 class="ph">{L.tabSpine}</h3>
       {s.probTop.length > 0 && (
         <div class="probtop">
@@ -169,11 +175,14 @@ const id = `vetve-${line.slug}`;
           </div>
         </>
       )}
+      </>
+     )}
     </div>
 
     <div class="panel" id={`${id}-osa`} role="tabpanel" aria-labelledby={`${id}-t2`} data-panel="osa">
       <h3 class="ph">{L.tabTimeline}</h3>
       <p class="small muted wnote">{L.tlNote}</p>
+      {tree && <ul class="legend">{legend.map(([k, label]) => <li><i class={`sw ${k}`}></i>{label}</li>)}</ul>}
       <div class="tl" style={`--per:${period}%`}>
         <div class="tl-row axis-row" aria-hidden="true">
           <span></span>

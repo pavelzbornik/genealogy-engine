@@ -80,7 +80,7 @@ OTHER = {
         'cz index search|match',
         'it index search|match',
         'at index search|match',
-        'report volume|place|line|missing|status|conflicts|missing-parents|uncertain|handoff|backlog',
+        'report volume|place|line|missing|status|conflicts|missing-parents|uncertain|handoff|backlog|branches',
     ),
     "Workspace setup, bulk conversion and maintenance use their own file or Git workflows": (
         'sync',
@@ -97,6 +97,7 @@ OTHER = {
         'export chart hourglass',
         'export chart descendant-fan',
         'export chart fan',
+        'export chart branch-tree',
         'export chart bowtie|family-bowtie|pedigree',
         'import gedcom',
         'init',

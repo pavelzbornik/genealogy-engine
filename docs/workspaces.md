@@ -1,6 +1,6 @@
 # Workspaces, merge drivers, and regional CLI tools
 
-This guide covers concurrent Git research branches, workspace folder migration, and regional CLI commands.
+This guide covers concurrent Git research branches, workspace folder migration, family branches, and regional CLI commands.
 
 ## Merging concurrent research branches
 
@@ -42,6 +42,26 @@ The old module and command names (`slusne.py stav`, `fary.py zapis` ...) keep wo
 - Importing again replaces only what an earlier import wrote (ids starting `ged_`).
 
 The output's `fidelity` key, also saved to `data/gedcom-import.json`, counts what was read, mapped, skipped and flagged for sources, citations, notes, media and other tags, and lists every tag the importer does not keep. The publishing command reads the same report.
+
+## Family branches
+
+The engine works out every lineage's branches from the relationships each time it builds the database. The website section, the branch pages, the [branch tree chart](couple-chart.md#branch-tree) and the [book page](book-export.md#family-branches-page) all use the result, so adding a child to a side branch updates them without an edit to `data/branches.json`.
+
+On a screen wider than 820 px the website always shows the names of the direct line and of everyone with two or more children, where there is room. The other names appear on hover. A phone shows no names on the drawing.
+
+- A person belongs to a lineage when their birth surname is one of its spellings. The spellings come from the lineage's entry in `surnames.json` and its `forms` in `project.json`. When both are empty, the anchor person's birth surname is used. Case and accents are ignored. Nothing else is guessed, so list every variant, feminine forms included.
+- The direct line runs through the anchor person's ancestors of that name. A child of someone on the line who is not on it themselves starts a side branch with all descendants of that name. A child without descendants is drawn but does not count as a branch.
+- Any other connected group of two or more people of the name is an unlinked family.
+- Only `accepted` relationships count. A link with confidence `prob` makes its branch probable, and so does a probable link lower on the line.
+
+`data/branches.json` keeps what only a person can write: the name, slug, texts, stories and the open question. An entry belongs to the branch that contains one of its `founder_ids`. If several entries match, the one whose founder is nearest the start of the branch names it, and the others keep their own pages as parts of it. The counts, years, tree and `relation_type` stored in a matched entry are ignored. An entry without founders keeps its page with the stored data and stays out of the drawing. A branch without an entry gets a name from its founder.
+
+```sh
+python -I -X utf8 -m engine --root ./my-family-tree report branches
+python -I -X utf8 -m engine --root ./my-family-tree report branches volek --json
+```
+
+`report branches` lists each branch with its size, link and entry. It also names what needs a look: entries without founders, entries whose stored status contradicts the tree, two entries for one branch, branches of 12 or more people without an entry, and relationships left out because of their type or status. `audit` shows the number of these as one warning.
 
 ## French research from the CLI
 

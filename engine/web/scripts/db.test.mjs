@@ -525,6 +525,28 @@ test('profiles hide unpublished research and its side cards, including copies on
   assert.deepEqual(empty.openQuestions, []);
 });
 
+test('the first row of the branch timeline counts the derived direct line', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-timeline-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"en","root_person_id":"D","lineages":[{"slug":"bati","name":"Bati","anchor_person_id":"J","surname_line":["jean"]}]}');
+      INSERT INTO persons (id, slug, given_name, surname, full_name, sex, source_file) VALUES
+        ('A', 'aime', 'Aime', 'Bati', 'Aime Bati', 'M', 'x'), ('J', 'jean', 'Jean', 'Bati', 'Jean Bati', 'M', 'x'), ('D', 'denis', 'Denis', 'Bati', 'Denis Bati', 'M', 'x');
+      INSERT INTO person_computed (person_id, birth_year) VALUES ('A', NULL), ('J', 1696), ('D', 1720);
+      INSERT INTO derived_branch_members (line_slug, person_id, parent_id, part, branch_slug, probable, year, estimated) VALUES
+        ('bati', 'A', NULL, 'line', '', 0, 1666, 1), ('bati', 'J', 'A', 'line', '', 0, 1696, 0), ('bati', 'D', 'J', 'line', '', 0, 1720, 0);
+    `);
+  } finally {
+    db.close();
+  }
+  const { people, gens, from } = getLineagePageData('bati', dbPath).branches[0];
+  assert.deepEqual({ people, gens, from }, { people: 3, gens: 3, from: 1696 });
+});
+
 test('a person profile separates own events from events the person is only linked to', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-roles-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

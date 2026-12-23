@@ -14,9 +14,10 @@ import sqlite3
 import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote
 
+from . import branches
 from .publication_privacy import is_restricted, is_withheld, restricted_events
 from .book_coverage import Coverage, coverage, snapshot_husbands, snapshot_people
 from .book_metadata import PUBLICATION, edition_text, validate_stories
@@ -25,6 +26,9 @@ from .book_reading import Reading, select_reading
 from .calendars import fold_ascii
 from .layout import find_media
 from .story_markdown import atx_heading, story_blocks
+
+if TYPE_CHECKING:
+    from .book_branches import BranchPage
 
 DEFAULT_SKIP_SECTIONS = {"dnes", "today", "aujourd'hui", "aujourdhui"}
 
@@ -591,6 +595,7 @@ class BookModel:
     river_branches: List[RiverBranch]
     river_min_year: int
     river_max_year: int
+    branch_page: Optional[BranchPage]      # takes the river's place when the lineage has branches to show
     opening_surname: Optional[SurnameProfile]
     master_plate: Optional[PedigreePlate]
     chapters: List[BookChapter]
@@ -1339,14 +1344,9 @@ def build_book_model(
         return chain
 
     def surname_forms(line):
-        data = surnames_map.get(line["slug"], {})
-        forms = data.get("names") or (data.get("stats") or {}).get("by_name") or []
-        forms = list(forms) + list(line.get("forms") or [])
-        if not forms:
-            k = anchor_number(line)
-            root = by_k.get(k)
-            forms = [root["maiden_surname"] or root["surname"]] if root else [line["slug"]]
-        return {_fold(name) for name in forms if name}
+        row = by_k.get(anchor_number(line))
+        root = branches.Person(row["id"], "", row["surname"] or "", row["maiden_surname"] or "") if row else None
+        return branches.surname_forms(line, surnames_map.get(line["slug"], {}), root)
 
     def bearer(p, forms):
         return any(_fold(p[key]).removesuffix(" (?)") in forms for key in ("surname", "maiden_surname"))
@@ -2451,6 +2451,30 @@ def build_book_model(
                 continue
             public_terms[label.strip()] = definition.strip()
 
+    family_page = None
+    page_slug = primary_slug if scope_norm == "family" else str((active_lineage or {}).get("slug") or "")
+    if scope_norm != "branch" and page_slug and page_slug not in hidden_slugs:
+        from .book_branches import branch_page      # imports the charts, which import this module
+
+        printed_people = {e.anchor_id for g in register_groups for e in g.entries}
+        chapter_of = {c.branch_id: c.chapter_id for c in chapters if c.branch_id}
+        entry_names = {b["id"]: str(b["name"]) for b in branches_list}
+
+        def branch_href(branch):
+            if branch.entry in chapter_of:
+                return f"#{chapter_of[branch.entry]}"
+            return f"#p-{branch.root}" if f"p-{branch.root}" in printed_people else ""
+
+        def line_href(line):
+            return next((f"#{c.chapter_id}" for c in chapters if not c.branch_id and set(line) & set(c.person_ids)), "")
+
+        family_page = branch_page(
+            branches.load_inputs(con), page_slug, {pid for pid, p in persons.items() if p["withheld"]}, edition == "general",
+            branch_href, line_href, lambda b: entry_names.get(b.entry) or safe_text(b.name), locale,
+            frozenset(a[2:] for a in printed_people))
+        if family_page:
+            river_branches = []
+
     model = BookModel(
         glossary=public_terms,
         scope=scope_norm,
@@ -2471,6 +2495,7 @@ def build_book_model(
         river_branches=river_branches,
         river_min_year=river_min_year,
         river_max_year=river_max_year,
+        branch_page=family_page,
         opening_surname=opening_surname,
         opening_geo=opening_geo,
         master_plate=master_plate,
@@ -2493,7 +2518,8 @@ def build_book_model(
         withheld_people=[{"id": p["id"], "full_name": str(p["full_name"] or "")}
                          for p in persons.values() if p["withheld"]],
         published_names={str(p["full_name"]) for pid, p in persons.items()
-                         if p["full_name"] and not p["withheld"] and pid in scoped_person_ids},
+                         if p["full_name"] and not p["withheld"]
+                         and (pid in scoped_person_ids or family_page and pid in family_page.people)},
         restricted_event_count=sum(len(persons[pid]["restricted_kinds"]) for pid in scoped_person_ids if pid in persons),
     )
     named = {anchor[2:]: persons[anchor[2:]] for _, _, anchor in person_index}

@@ -18,6 +18,7 @@ import subprocess
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from .publication_privacy import PRIVACY_API_VERSION, SharedEditionBlocked, clearance_problems
+from . import book_branches
 from .book_coverage import coverage_text
 from .book_reader import reader_pages
 from .book_proof import proof_checks
@@ -1074,6 +1075,8 @@ def build_book_html(
     css = _build_css(theme, profile=profile, duplex=duplex, model=model)
     if profile == "print":
         css += REGISTER_CSS + READING_CSS + INDEX_CSS + MAP_CSS
+    if model.branch_page:
+        css += book_branches.css(profile == "mobile")
     tree_print = profile == "print" and measure_register
     if tree_print:
         css += TREE_CSS
@@ -1132,6 +1135,8 @@ def build_book_html(
         toc_open.append(f'<li><a href="#sec-surname">{_esc(model.opening_surname.display_name)}</a></li>')
     if model.river_branches and not compact_river:
         toc_open.append(river_link)
+    if model.branch_page:
+        toc_open.append(f'<li><a href="#sec-branches">{_esc(book_branches.heading(model.locale))}</a></li>')
     if model.master_plate:
         toc_open.append(f'<li><a href="#{_esc(model.master_plate.plate_id)}">{_esc(model.master_plate.title)}</a></li>')
 
@@ -1244,6 +1249,9 @@ def build_book_html(
             f'<div class="river-wrap">{"".join(rv_items)}</div>'
             f"</section>"
         )
+
+    if model.branch_page:
+        act1_parts.append(book_branches.render(model.branch_page, theme.css_vars, model.locale, profile == "mobile"))
 
     if compact_river:
         act1_parts.append(surname_html)

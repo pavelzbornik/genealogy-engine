@@ -52,6 +52,11 @@ def _mix(color: str, paper: str, share: float) -> str:
     return "#" + "".join(f"{round(q + (p - q) * share):02X}" for p, q in zip(a, b))
 
 
+def _named(color: str, c: Dict[str, str], default: str) -> str:
+    """A theme colour by name, or a colour a chart brings itself."""
+    return color if color.startswith("#") else c.get(color, c[default])
+
+
 def _wedge_svg(w, c: Dict[str, str], sep: float) -> str:
     fill = _mix(c.get(w.color, c["paper-deep"]), c["paper"], w.tint)
     out = f'<path d="{w.path()}" fill="{fill}" fill-rule="evenodd" stroke="{c["paper"]}" stroke-width="{_f(sep)}"/>'
@@ -104,7 +109,7 @@ def _line_svg(ln: Line, c: Dict[str, str]) -> str:
     dash = f' stroke-dasharray="{_f(width * 4)} {_f(width * 3)}"' if ln.dashed else ""
     if ln.dash:
         dash = f' stroke-dasharray="{_f(ln.dash[0])} {_f(ln.dash[1])}"'
-    return (f'<polyline points="{pts}" fill="none" stroke="{c.get(ln.color, c["line"])}" '
+    return (f'<polyline points="{pts}" fill="none" stroke="{_named(ln.color, c, "line")}" '
             f'stroke-width="{_f(width)}" stroke-linejoin="round"{dash}/>')
 
 
@@ -122,14 +127,14 @@ def _page_html(page: Page, sheet: Sheet, c: Dict[str, str], index: int) -> str:
     svg += [_wedge_svg(wd, c, sep) for wd in getattr(page, "wedges", [])]
     svg += [_line_svg(ln, c) for ln in page.rules]
     svg += [_line_svg(ln, c) for ln in page.lines]
-    svg += [f'<circle cx="{_f(x)}" cy="{_f(y)}" r="{_f(r)}" fill="{c.get(color, c["gold"])}"/>'
+    svg += [f'<circle cx="{_f(x)}" cy="{_f(y)}" r="{_f(r)}" fill="{_named(color, c, "gold")}"/>'
             for x, y, r, color in page.dots]
     svg += [_shape_svg(sh, c, sw) for sh in page.cards + page.swatches]
     svg.append("</svg>")
     spans = []
     for t in page.texts:
         style = (f"left:{_f(t.x + bleed)}mm;top:{_f(t.y + bleed)}mm;font-size:{_f(t.size_pt)}pt;"
-                 f"line-height:{_f(t.h)}mm;color:{c.get(t.color, c['ink'])};font-family:var(--{t.font})")
+                 f"line-height:{_f(t.h)}mm;color:{_named(t.color, c, 'ink')};font-family:var(--{t.font})")
         if t.style == "bold":
             style += ";font-weight:700"
         elif t.style == "italic":

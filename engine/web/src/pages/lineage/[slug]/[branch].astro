@@ -3,7 +3,7 @@ import Base from '../../../layouts/Base.astro';
 import BranchGraph from '../../../components/BranchGraph.astro';
 import LineMap from '../../../components/LineMap.astro';
 import { getProjectConfig } from '../../../lib/db.ts';
-import { getBranchPageData } from '../../../lib/lineages.ts';
+import { getBranchPageData, retiredBranchPath } from '../../../lib/lineages.ts';
 import { listStaticBranchPaths } from '../../../lib/views.ts';
 import { getDictionary, getRoutes, pluralize } from '../../../i18n/index.ts';
 
@@ -28,6 +28,8 @@ if (retiredTarget) {
 
 const b = getBranchPageData(lineSlug, branchSlug);
 if (!b) {
+  const moved = retiredBranchPath(lineSlug, branchSlug);
+  if (moved) return Astro.redirect(moved, 301);
   return new Response('Not found', { status: 404 });
 }
 const genForms: [string, string, string] = t.locale === 'fr' ? ['génération', 'générations', 'générations'] : t.locale === 'en' ? ['generation', 'generations', 'generations'] : ['generace', 'generace', 'generací'];
@@ -71,7 +73,7 @@ const genForms: [string, string, string] = t.locale === 'fr' ? ['génération', 
         {b.sub.map((s: any) => (
           <li>
             <a href={s.href}>{s.name}</a>{' '}
-            <span class="small muted">{s.people} {pluralize(s.people, t.houses.words.person, t.locale)}</span>
+            {s.people > 0 && <span class="small muted">{s.people} {pluralize(s.people, t.houses.words.person, t.locale)}</span>}
             {s.desc && <div class="small">{s.desc}</div>}
           </li>
         ))}

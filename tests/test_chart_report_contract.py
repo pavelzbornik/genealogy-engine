@@ -34,7 +34,8 @@ def fr(tmp_path_factory):
 
 
 def test_every_kind_is_covered():
-    assert {kind for kind, _, _ in RENDERS} == set(CHART_KINDS)
+    # branch-tree takes a lineage instead of a person: test_branch_chart.py checks its report.
+    assert {kind for kind, _, _ in RENDERS} | {"branch-tree"} == set(CHART_KINDS)
 
 
 @pytest.mark.parametrize("kind,layout,extra", RENDERS)

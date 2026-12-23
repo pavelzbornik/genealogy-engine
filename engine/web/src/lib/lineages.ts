@@ -3,6 +3,7 @@
  * powering BranchSection, BranchGraph, LineTimeline, and LineMap.
  */
 import { withDb, getProjectConfig } from './db.ts';
+import { branchTree, derivedBranches } from './branchTree.ts';
 import { getRecordsByIds } from './views.ts';
 import { getDictionary, kekuleRelation } from '../i18n/index.ts';
 import { isOwnRole, placesPerson } from './roles.ts';
@@ -210,7 +211,28 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         to: null,
       },
     ];
-    for (const b of dbBranches) {
+    const tree = branchTree(db, lineSlug, { name: lineCfg.name, locale, base: `${linePrefix}${lineSlug}/`, focus: cfg.root_person_id });
+    if (tree?.line.people) Object.assign(branchesForSection[0], { people: tree.line.people, gens: tree.line.people, from: tree.line.from });
+    const entryById = new Map(dbBranches.map((b) => [String(b.id), b]));
+    // With derived branches the timeline shows them; an entry only lends its text.
+    for (const b of tree?.branches ?? []) {
+      if (b.kind === 'part') continue;
+      const entry = b.entry ? entryById.get(b.entry) : undefined;
+      const rel = b.kind === 'unlinked' ? 'none' : b.probable ? 'prob' : 'bocni';
+      branchesForSection.push({
+        slug: b.slug,
+        name: b.name,
+        rel,
+        relText: relationLabel(rel, locale),
+        desc: String(entry?.description || ''),
+        href: `${linePrefix}${lineSlug}/${b.slug}/`,
+        misto: parseJson<Record<string, any>>(entry?.extra_json, {}).misto || null,
+        from: b.from,
+        to: b.to,
+        people: b.people,
+      });
+    }
+    for (const b of tree ? [] : dbBranches) {
       const ex = parseJson<Record<string, any>>(b.extra_json, {});
       const rel = relationCode(b.relation_type, ex.rel);
       const relText = String(ex.rel_text || '') || relationLabel(rel, locale);
@@ -425,6 +447,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         : null,
       surnameLine,
       branches: branchesForSection,
+      tree,
       forms: lineCfg.forms ?? [],
       surname,
       surnameGeo: surname?.stats ? surnameGeo : null,
@@ -451,17 +474,21 @@ export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?:
     const bRow = db
       .prepare('SELECT * FROM branches WHERE line_slug = ? AND slug = ?')
       .get(lineSlug, branchSlug) as Record<string, any> | undefined;
-    if (!bRow) return null;
+    const lineBranches = derivedBranches(db, lineSlug);
+    // The tree decides who is in the branch and how it is tied to the line. The entry only lends its text.
+    const own = lineBranches.find((b) => b.slug === branchSlug);
+    if (!bRow && !own) return null;
 
-    const ex = parseJson<Record<string, any>>(bRow.extra_json, {});
-    const founderIds = parseJson<string[]>(bRow.founder_ids_json, []);
-    const rel = relationCode(bRow.relation_type, ex.rel);
-    const relText = String(ex.rel_text || '') || relationLabel(rel, locale);
+    const ex = parseJson<Record<string, any>>(bRow?.extra_json, {});
+    const founderIds = own ? [own.root] : parseJson<string[]>(bRow?.founder_ids_json, []);
+    const around = own?.kind === 'part' ? lineBranches.find((b) => b.slug === own.parent) : own;
+    const rel = own ? (around?.kind === 'unlinked' ? 'none' : own.probable ? 'prob' : 'bocni') : relationCode(bRow?.relation_type, ex.rel);
+    const relText = (own ? '' : String(ex.rel_text || '')) || relationLabel(rel, locale);
 
     // Use migrated tree if present; otherwise build dynamically from founder_ids + relationships!
     let roots: any[] = [];
     const recIdSet = new Set<string>(Array.isArray(ex.record_ids) ? ex.record_ids : []);
-    if (ex.tree && typeof ex.tree === 'object') {
+    if (!own && ex.tree && typeof ex.tree === 'object') {
       roots = ex.tree.virtual ? ex.tree.children ?? [] : [ex.tree];
       const collectRecs = (n: any) => {
         for (const rk of n.records ?? []) recIdSet.add(String(rk));
@@ -488,6 +515,14 @@ export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?:
           const lb = spousesByPerson.get(b) ?? [];
           if (!lb.includes(a)) lb.push(a);
           spousesByPerson.set(b, lb);
+        }
+      }
+      if (own) {
+        // Everyone has one place in the tree, so the page draws exactly the people the branch counts.
+        childrenByParent.clear();
+        for (const m of db.prepare('SELECT person_id, parent_id FROM derived_branch_members WHERE line_slug = ? AND parent_id IS NOT NULL')
+          .all(lineSlug) as Array<{ person_id: string; parent_id: string }>) {
+          childrenByParent.set(m.parent_id, [...(childrenByParent.get(m.parent_id) ?? []), m.person_id]);
         }
       }
       const pRows = db
@@ -523,7 +558,7 @@ export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?:
             href: sr.is_direct_ancestor ? `${ancPrefix}${sr.slug || sr.id}/` : sr.slug ? `${relPrefix}${sr.slug}/` : null,
           }));
         const children =
-          depth < 8
+          own || depth < 8
             ? (childrenByParent.get(pid) ?? [])
                 .filter((cid) => !seen.has(cid))
                 .sort((a, b) => (Number(pMap.get(a)?.birth_year) || 9999) - (Number(pMap.get(b)?.birth_year) || 9999))
@@ -551,7 +586,14 @@ export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?:
     });
 
     const stories: string[] = Array.isArray(ex.stories) ? ex.stories : [];
-    const sub: Array<{ name: string; href: string; people: number; desc?: string }> = Array.isArray(ex.sub) ? ex.sub : [];
+    const sub: Array<{ name: string; href: string; people: number; desc?: string }> = Array.isArray(ex.sub) ? [...ex.sub] : [];
+    for (const id of own?.marriedIn ?? []) {
+      const e = db.prepare('SELECT slug, name, description, extra_json FROM branches WHERE id = ?').get(id) as Record<string, any> | undefined;
+      const href = `${linePrefix}${lineSlug}/${e?.slug}/`;
+      if (!e || sub.some((s) => s.href === href)) continue;
+      sub.push({ name: String(e.name || e.slug), href, people: Number(parseJson<Record<string, any>>(e.extra_json, {}).people_count || 0), desc: String(e.description || '') });
+    }
+    const depthOf = (nodes: any[]): number => nodes.reduce((max, n) => Math.max(max, 1 + depthOf(n.children)), 0);
 
     return {
       line: lineSlug,
@@ -559,16 +601,16 @@ export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?:
       lineHref: `${linePrefix}${lineSlug}/`,
       color: lineCfg?.color || '#EFB45F',
       slug: branchSlug,
-      name: String(bRow.name || branchSlug),
+      name: String(bRow?.name || own?.name || branchSlug),
       rel,
       relText,
-      desc: String(bRow.description || ''),
+      desc: String(bRow?.description || ''),
       souvislost: String(ex.souvislost || ''),
-      people: Number(ex.people_count || 0),
-      gens: Number(ex.gens_count || 0),
-      from: ex.from_year != null ? Number(ex.from_year) : null,
-      to: ex.to_year != null ? Number(ex.to_year) : null,
-      recordsCount: Number(ex.records_count || recList.length),
+      people: own ? own.people : Number(ex.people_count || 0),
+      gens: own ? depthOf(roots) : Number(ex.gens_count || 0),
+      from: own ? own.from : ex.from_year != null ? Number(ex.from_year) : null,
+      to: own ? own.to : ex.to_year != null ? Number(ex.to_year) : null,
+      recordsCount: own ? recList.length : Number(ex.records_count || recList.length),
       stories,
       sub,
       roots,
@@ -579,6 +621,12 @@ export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?:
   }, dbPath);
 }
 
+/** Where a branch lives now, when `branchSlug` is the address it had before an entry named it. */
+export function retiredBranchPath(lineSlug: string, branchSlug: string, dbPath?: string): string | null {
+  const prefix = getProjectConfig(dbPath).url_policy.line_prefix || '/lineage/';
+  const branch = branchSlug && withDb((db) => derivedBranches(db, lineSlug), dbPath).find((b) => b.autoSlug === branchSlug && b.slug !== branchSlug);
+  return branch ? `${prefix}${lineSlug}/${branch.slug}/` : null;
+}
 
 function relationCode(value: unknown, fallback: unknown): string {
   const code = String(value || fallback || 'none');

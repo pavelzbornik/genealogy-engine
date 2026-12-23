@@ -790,11 +790,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_fbowtie = chart_sub.add_parser("family-bowtie",
                                      help="One person's ancestry, plus a partner and their shared descendants")
     p_pedigree = chart_sub.add_parser("pedigree", help="One person's ancestors as a horizontal tree")
+    p_btree = chart_sub.add_parser("branch-tree", help="A lineage's branches as one tree, one dot per person")
+    p_btree.add_argument("person", metavar="lineage", help="A lineage slug from project.json")
     for p_kind in (p_couple, p_desc, p_life, p_hour, p_dfan, p_afan, p_bowtie, p_fbowtie, p_pedigree):
         p_kind.add_argument("person", help="One partner's person ID")
+    for p_kind in (p_couple, p_desc, p_life, p_hour, p_dfan, p_afan, p_bowtie, p_fbowtie, p_pedigree, p_btree):
         p_kind.add_argument("--with", dest="partner", default=None, help="The other partner (default: the partner with the most shared children)")
-        p_kind.add_argument("--layout", choices=("poster", "spread", "page"), default="poster",
-                            help="poster: 70 x 50 cm; page: one A4 landscape page; spread: two facing A4 pages (couple only)")
+        p_kind.add_argument("--layout", choices=("poster", "spread", "page", "a3", "a2", "a1", "a0"), default="poster",
+                            help="poster: 70 x 50 cm; page: one A4 landscape page; spread: two facing A4 pages (couple "
+                                 "only); a3 to a0: landscape sheets, larger ones with more detail (branch-tree only)")
         p_kind.add_argument("--generations", type=int, default=None,
                             help="couple: ancestor generations per side; descendants: generations below the root "
                                  "(default: as many as stay legible); lifelines: how far --scope reaches (default "
@@ -817,6 +821,9 @@ def build_parser() -> argparse.ArgumentParser:
         p_kind.add_argument("--locale", choices=("cs", "fr", "en"), default=None, help="Default: the workspace locale")
         p_kind.add_argument("--shared", action="store_true",
                             help="Leave every trace of withheld people out, for a rendition others will see")
+        p_kind.add_argument("--name-living", action="store_true",
+                            help="branch-tree only: name living people too, for a sheet that stays in the family "
+                                 "(not with --shared)")
         p_kind.add_argument("-o", "--out", required=True, help="Output .pdf (rendered with WeasyPrint) or .html")
         p_kind.add_argument("--no-sync", action="store_true", help="Read existing engine.sqlite without running sync_db first")
 
@@ -1333,7 +1340,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_report = sub.add_parser('report', help='Read-only reports')
     report_sub = p_report.add_subparsers(dest='report_cmd', required=True)
     for name in ('person', 'record', 'volume', 'log', 'place', 'line', 'missing', 'status', 'conflicts', 'missing-parents',
-                 'uncertain', 'handoff', 'backlog'):
+                 'uncertain', 'handoff', 'backlog', 'branches'):
         p = report_sub.add_parser(name)
         p.add_argument('--json', action='store_true')
         p.add_argument('--no-sync', action='store_true')
@@ -1353,6 +1360,8 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument('--detect', action='store_true', help='Also detect unflagged records with uncertain wording')
         elif name == 'handoff':
             p.add_argument('--today', help='Reference date YYYY-MM-DD for overdue requests')
+        elif name == 'branches':
+            p.add_argument('lineage', nargs='?', help='Only this lineage (slug)')
         elif name == 'backlog':
             p.add_argument('--tier', choices=backlog_mod.TIERS, default=None, help='Show only one priority tier (P0..P4)')
             p.add_argument('--kind', default=None, help='Filter to one backlog item kind (e.g. fs_missing_direct_ancestor)')
@@ -1497,6 +1506,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         result = reports.handoff_report(con, root, today=args.today)
                         print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
                               else reports.format_handoff(result), end='\n' if args.json else '')
+                        return 0
+                    if args.report_cmd == 'branches':
+                        result = reports.branches_report(con, args.lineage)
+                        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
+                              else reports.format_branches(result))
                         return 0
                     if args.report_cmd == 'backlog':
                         result = backlog_mod.build_backlog(con, root, today=args.today)
@@ -2376,7 +2390,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                                layout=args.layout, generations=args.generations, descendants=args.descendants,
                                variant=args.variant, continue_sheets=args.continue_sheets, scope=args.scope,
                                theme=args.theme,
-                               locale=args.locale, audience="shared" if args.shared else "private")
+                               locale=args.locale, audience="shared" if args.shared else "private",
+                               name_living=args.name_living)
         except (ChartDoesNotFit, ValueError) as exc:
             print(json.dumps({"error": str(exc)}, ensure_ascii=False, indent=2))
             return 2
