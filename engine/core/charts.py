@@ -21,6 +21,8 @@ plain reason, never raised. `CHART_KINDS` lists each kind's layouts and the opti
   default) or `"curved"` (the butterfly). `family-bowtie`: the same person's boxed wings with the chosen partner
   below and their shared descendants. `pedigree`: one person's ancestors as a horizontal tree for print. These
   live in wing_charts, wing_layout and pedigree_layout.
+* `branch-tree`: everyone born with a lineage's surname, one dot each, with the direct line as the trunk (poster or
+  page). It takes a lineage slug instead of a person and lives in branch_chart.
 """
 from __future__ import annotations
 
@@ -79,10 +81,15 @@ CHART_KINDS: Dict[str, Dict[str, Any]] = {
         "layouts": ("poster", "page"),
         "options": ("generations",),
     },
+    "branch-tree": {
+        "summary": "A lineage's branches as one tree, one dot per person",
+        "layouts": ("poster", "page"),
+        "options": (),
+    },
 }
 
 _OPTION_FLAGS = {"descendants": "--descendants", "variant": "--variant", "continue": "--continue", "scope": "--scope",
-                 "partner": "--with"}
+                 "partner": "--with", "generations": "--generations"}
 
 
 def _users(option: str) -> str:
@@ -97,7 +104,7 @@ def _validate(kind: str, layout: str, descendants: Optional[int], variant: Optio
     spec = CHART_KINDS[kind]
     for option, given in (("descendants", descendants is not None), ("variant", variant is not None),
                           ("continue", continue_sheets), ("scope", scope is not None),
-                          ("partner", partner is not None)):
+                          ("partner", partner is not None), ("generations", generations is not None)):
         if given and option not in spec["options"]:
             return f"{_OPTION_FLAGS[option]} does not apply to the {kind} chart. It is used by: {_users(option)}."
     if layout not in spec["layouts"]:
@@ -162,6 +169,10 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
         return report
     if person is None:
         raise ValueError("A chart needs a person.")
+    if kind == "branch-tree":
+        from .branch_chart import render_branch_tree
+
+        return render_branch_tree(con, out_path, person, layout, audience, theme, locale, report)
     from .wing_charts import WING_KINDS, render_wing_chart
 
     if kind in WING_KINDS:

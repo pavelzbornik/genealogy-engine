@@ -97,6 +97,7 @@ OTHER = {
         'export chart hourglass',
         'export chart descendant-fan',
         'export chart fan',
+        'export chart branch-tree',
         'export chart bowtie|family-bowtie|pedigree',
         'import gedcom',
         'init',

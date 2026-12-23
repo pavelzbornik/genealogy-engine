@@ -209,20 +209,21 @@ def _derive_line(line: Mapping[str, Any], inputs: Inputs, gone: Set[str], hidden
     people = inputs.people
     anchor_k, anchor = _anchor(line, inputs)
     forms = surname_forms(line, inputs.surnames.get(line["slug"]) or {}, people.get(anchor or ""))
-    bearers = {pid for pid, p in people.items() if is_bearer(p, forms)} - gone
+    named = {pid for pid, p in people.items() if is_bearer(p, forms)}
+    bearers = named - gone
     problems: List[Problem] = []
 
     parents: Dict[str, List[Link]] = defaultdict(list)
     for link in inputs.links:
-        if link.parent in bearers and link.child in bearers and link.parent != link.child:
+        if link.parent in named and link.child in named and link.parent != link.child:
             parents[link.child].append(link)
 
     # The direct line, from the youngest bearer below the anchor up to the earliest.
     own_line: List[str] = []
-    if anchor in bearers:
+    if anchor in named:
         own_line = [anchor]
         k = anchor_k // 2
-        while k >= 1 and inputs.by_kekule.get(k) in bearers and inputs.by_kekule[k] not in own_line \
+        while k >= 1 and inputs.by_kekule.get(k) in named and inputs.by_kekule[k] not in own_line \
                 and any(x.parent == own_line[0] for x in parents[inputs.by_kekule[k]]):
             own_line.insert(0, inputs.by_kekule[k])
             k //= 2
@@ -235,6 +236,9 @@ def _derive_line(line: Mapping[str, Any], inputs: Inputs, gone: Set[str], hidden
                 break
             own_line.append(best.parent)
         own_line.reverse()
+    # Found among everyone, so leaving out its youngest people does not lose the rest of it.
+    own_line = [pid for pid in own_line if pid not in gone]
+    parents = defaultdict(list, {pid: links for pid, links in parents.items() if pid not in gone})
     on_line = {pid: n for n, pid in enumerate(own_line)}
 
     # One parent each: on the line, descended from it, the father, then the lower ID. A man recorded under his wife's
@@ -346,11 +350,11 @@ def _derive_line(line: Mapping[str, Any], inputs: Inputs, gone: Set[str], hidden
     for pid in others:
         if members[pid].parent is None or members[pid].parent not in group:
             roots[find(pid)].append(pid)
-    named = {f for e in inputs.entries if e.get("line_slug") == line["slug"] for f in e.get("founder_ids") or ()}
+    founders = {f for e in inputs.entries if e.get("line_slug") == line["slug"] for f in e.get("founder_ids") or ()}
     for tops in roots.values():
         top = min(tops, key=lambda r: (-len(result.subtree(r)), members[r].year, r))
         ids = result.subtree(top)
-        if len(ids) >= UNLINKED_MIN or (len(ids) >= 2 and named & set(ids)):
+        if len(ids) >= UNLINKED_MIN or (len(ids) >= 2 and founders & set(ids)):
             add(top, "unlinked", None, False)
     rank = {"side": 0, "unlinked": 1}
     result.branches.sort(key=lambda b: (rank[b.kind], -b.people, members[b.root].year, b.root))

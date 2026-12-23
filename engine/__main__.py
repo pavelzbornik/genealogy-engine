@@ -790,8 +790,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_fbowtie = chart_sub.add_parser("family-bowtie",
                                      help="One person's ancestry, plus a partner and their shared descendants")
     p_pedigree = chart_sub.add_parser("pedigree", help="One person's ancestors as a horizontal tree")
+    p_btree = chart_sub.add_parser("branch-tree", help="A lineage's branches as one tree, one dot per person")
+    p_btree.add_argument("person", metavar="lineage", help="A lineage slug from project.json")
     for p_kind in (p_couple, p_desc, p_life, p_hour, p_dfan, p_afan, p_bowtie, p_fbowtie, p_pedigree):
         p_kind.add_argument("person", help="One partner's person ID")
+    for p_kind in (p_couple, p_desc, p_life, p_hour, p_dfan, p_afan, p_bowtie, p_fbowtie, p_pedigree, p_btree):
         p_kind.add_argument("--with", dest="partner", default=None, help="The other partner (default: the partner with the most shared children)")
         p_kind.add_argument("--layout", choices=("poster", "spread", "page"), default="poster",
                             help="poster: 70 x 50 cm; page: one A4 landscape page; spread: two facing A4 pages (couple only)")

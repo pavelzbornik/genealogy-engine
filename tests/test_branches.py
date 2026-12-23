@@ -221,6 +221,12 @@ def test_excluded_people_take_their_descendants_out_of_the_drawing_and_every_cou
     assert d.branch("A").people == 2 and d.total == 9
 
 
+def test_leaving_out_the_person_the_line_ends_with_keeps_the_rest_of_the_line():
+    d = line_tree().derive(exclude=["L1"])
+    assert d.line == ["L4", "L3", "L2"] and "L1" not in d.members
+    assert {(b.root, b.attach) for b in d.branches} == {("A", "L4"), ("B", "L2")}
+
+
 def test_a_branch_twelve_generations_deep_is_complete():
     t = line_tree()
     last = "B1"

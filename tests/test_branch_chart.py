@@ -1,0 +1,226 @@
+"""The printed tree of a lineage's branches (`export chart branch-tree`). All people and places are invented."""
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from engine.core.charts import CHART_KINDS, render_chart  # noqa: E402
+from engine.core.db import connect_db, sync_db  # noqa: E402
+from engine.core.publication_privacy import SharedEditionBlocked  # noqa: E402
+from engine.core.storage import CanonicalStore, write_json_atomic  # noqa: E402
+from test_branch_tables import LINE, save_entries, save_parent, save_person  # noqa: E402
+from test_couple_chart import _can_render_pdf, _pdf_boxes  # noqa: E402
+
+
+def grow(root, top, n, year, conf="doc"):
+    """`n` descendants under `top`, up to three children each, the first on a link of confidence `conf`."""
+    ids = [top]
+    for i in range(n):
+        pid, parent = f"{top}x{i + 1}", ids[i // 3]
+        save_person(root, pid, year=year + 28 * (len(parent.split("x")) - 1 + (i // 3 > 0)))
+        save_parent(root, parent, pid, conf if i == 0 else "doc")
+        ids.append(pid)
+    return ids
+
+
+@pytest.fixture(scope="module")
+def family(tmp_path_factory):
+    """L5 to L1 (living), the branches Aron (24, probable), Berta (14) and Cyril (3), the unlinked Dora (18) and two
+    single people. Berta's last child is living and Cyril's child is restricted, with a child of their own."""
+    root = str(tmp_path_factory.mktemp("chart"))
+    store = CanonicalStore(root)
+    store.save_project({"schema_version": 1, "id": "t", "locale": "en", "name": "Test", "root_person_id": "L1",
+                        "adapters": ["cz"], "lineages": [LINE]})
+    write_json_atomic(store.places_path(), {"pl_lhota": {"name": "Lhota", "country": "CZ"}})
+    write_json_atomic(store.exceptions_path(), [])
+    above = None
+    for n, pid in enumerate(("L5", "L4", "L3", "L2", "L1")):
+        save_person(root, pid, year=1700 + 60 * n, living_override=pid == "L1")
+        if above:
+            save_parent(root, above, pid)
+        above = pid
+    for top, parent, n, year, conf in (("Aron", "L5", 23, 1735, "prob"), ("Berta", "L4", 13, 1790, "doc"),
+                                       ("Cyril", "L3", 1, 1850, "doc"), ("Dora", None, 17, 1720, "doc")):
+        save_person(root, top, year=year)
+        if parent:
+            save_parent(root, parent, top, conf)
+        grow(root, top, n, year + 28)
+    save_person(root, "Bertax13", year=1955, living_override=True, full_name="Hana Volková", given_name="Hana")
+    save_person(root, "Cyrilx1", year=1878, privacy="restricted", full_name="Tajný Volek", given_name="Tajný")
+    save_person(root, "Cyrilx1x1", year=1901)
+    save_parent(root, "Cyrilx1", "Cyrilx1x1")
+    save_person(root, "Eda", year=1801)
+    save_person(root, "Fanda")
+    save_entries(root, aronovi={"founder_ids": ["Aron"], "name": "Aron z Lhoty"})
+    db = os.path.join(root, "pracovni", "engine.sqlite")
+    sync_db(root, db)
+    con = connect_db(db, read_only=True)
+    yield root, db, con
+    con.close()
+
+
+def draw(family, out, **kw):
+    root, _, con = family
+    kw.setdefault("person", "vole")
+    report = render_chart(con, root, str(out), kind="branch-tree", **kw)
+    markup = out.read_text(encoding="utf-8") if out.exists() else ""
+    return report, markup, " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<style.*?</style>", " ", markup, flags=re.S))).split())
+
+
+TRIM = {"poster": (700, 500, 16, 10), "page": (297, 210, 10, 7)}
+
+
+@pytest.mark.parametrize("locale", ["en", "cs", "fr"])
+@pytest.mark.parametrize("layout", ["poster", "page"])
+@pytest.mark.parametrize("audience", ["private", "shared"])
+def test_every_text_is_legible_inside_the_safe_area_and_apart(family, layout, audience, locale):
+    from engine.core.branch_chart import layout_branch_tree
+    from engine.core.branches import load_inputs
+
+    sheet = layout_branch_tree(load_inputs(family[2]), "vole", layout, locale=locale, audience=audience)
+    width, height, margin, floor = TRIM[layout]
+    page, = sheet.pages
+    assert sheet.min_pt == min(t.size_pt for t in page.texts) >= floor
+    for t in page.texts:
+        assert margin - .01 <= t.x and t.x + t.w <= width - margin + .01, t
+        assert margin - .01 <= t.y and t.y + t.h <= height - margin + .01, t
+    for i, a in enumerate(page.texts):
+        for b in page.texts[i + 1:]:
+            assert (a.x + a.w <= b.x + .01 or b.x + b.w <= a.x + .01 or a.y + a.h <= b.y + .01
+                    or b.y + b.h <= a.y + .01), (a, b)
+        for x, y, r, _ in page.dots:
+            assert not (a.x < x < a.x + a.w and a.y < y < a.y + a.h), (a, x, y)
+    for x, y, r, _ in page.dots:
+        assert margin <= x - r and x + r <= width - margin and margin <= y - r and y + r <= height - margin
+
+
+def test_the_sheet_names_the_line_the_branches_the_families_and_the_rest(family, tmp_path):
+    report, markup, text = draw(family, tmp_path / "a.html")
+    assert "The Volek family tree" in text and "66 people, 1700 to 1901" in text
+    for part in ("Direct line", "L5 1700", "L2 1880", "Aron z Lhoty", "24 people, probable link", "Berta Volek 1790, Lhota",
+                 "14 people", "3 people in smaller branches", "Families without a proven link", "Dora Volek 1720, Lhota",
+                 "18 people", "and 2 people in smaller groups"):
+        assert part in text, part
+    # 5 + 24 + 14 + 3 + 18 + 2
+    assert report["total"] == 66 and report["kind"] == "branch-tree" and report["report_version"] == 1
+    assert report["print"] == {"trim_mm": [700, 500], "bleed_mm": 3, "pages": 1, "pdf": None}
+    assert report["generations"] == report["requested_generations"] == 6
+    assert report["privacy"] == {"withheld": 3, "restricted": 1, "living": 2, "unnamed_parents_hidden": 0}
+
+
+def test_living_and_protected_people_are_dots_without_a_name_or_year(family, tmp_path):
+    report, _, text = draw(family, tmp_path / "a.html")
+    assert "Living person" in text and "L1" not in text and "1940" not in text
+    assert "Hana" not in text and "Tajný" not in text
+    assert "1955" not in text and "1878" not in text
+    assert "Living and protected people appear without names or dates." in text
+    assert report["people_shown"] == 64 - 3
+
+
+def test_a_probable_link_is_dashed_and_only_that_one(family, tmp_path):
+    from engine.core.branch_chart import layout_branch_tree
+    from engine.core.branches import load_inputs
+
+    page = layout_branch_tree(load_inputs(family[2]), "vole", "poster").pages[0]
+    assert sum(line.dash is not None for line in page.lines) == 1
+
+
+def test_the_shared_sheet_has_no_trace_of_withheld_people_and_says_so(family, tmp_path):
+    report, markup, text = draw(family, tmp_path / "s.html", audience="shared")
+    for clue in ("L1", "1940", "Hana", "1955", "Tajný", "1878", "1901", "Living person", "Protected person"):
+        assert clue not in text, clue
+    # Without the living two, the restricted one and that person's child.
+    assert "62 people, 1700 to 1880" in text and report["total"] == 62 and "13 people" in text
+    assert "Living and protected people and their descendants are not included." in text
+    assert "L5 1700" in text and "L2 1880" in text        # the line ends before the living focus person
+    assert report["clearance"] == [] and report["people_shown"] == 60
+
+
+def test_a_hand_written_name_with_a_withheld_person_stops_the_shared_sheet(family, tmp_path):
+    root, db, con = family
+    from engine.core.branches import load_inputs
+    from engine.core.branch_chart import render_branch_tree
+
+    inputs = load_inputs(con)
+    inputs.entries[0]["name"] = "Větev, kterou zná Hana Volková"
+    out = tmp_path / "blocked.html"
+    with pytest.raises(SharedEditionBlocked):
+        render_branch_tree(con, str(out), "vole", "page", "shared", None, None, {}, inputs=inputs)
+    assert not out.exists()
+
+
+def test_an_unknown_lineage_and_unused_options_are_refused(family, tmp_path):
+    report, _, _ = draw(family, tmp_path / "x.html", person="srnky")
+    assert "srnky" in report["unsupported"] and "vole" in report["unsupported"] and report["path"] is None
+    for option, flag in (({"partner": "L2"}, "--with"), ({"descendants": 2}, "--descendants"),
+                         ({"variant": "rect"}, "--variant"), ({"continue_sheets": True}, "--continue"),
+                         ({"scope": "ancestors"}, "--scope"), ({"generations": 3}, "--generations"),
+                         ({"layout": "spread"}, "spread")):
+        report, markup, _ = draw(family, tmp_path / "x.html", **option)
+        assert flag in report["unsupported"] and not markup
+    assert CHART_KINDS["branch-tree"]["layouts"] == ("poster", "page")
+
+
+def test_a_lineage_nobody_descends_from_is_drawn_beside_the_line_or_refused(tmp_path):
+    root = str(tmp_path)
+    store = CanonicalStore(root)
+    store.save_project({"schema_version": 1, "id": "t", "locale": "en", "name": "Test", "root_person_id": "Z",
+                        "adapters": ["cz"], "lineages": [LINE, dict(LINE, slug="srnky", name="Srnka", forms=["Srnka"])]})
+    write_json_atomic(store.places_path(), {"pl_lhota": {"name": "Lhota", "country": "CZ"}})
+    write_json_atomic(store.exceptions_path(), [])
+    save_person(root, "Z", surname="Zajíc", year=1900)
+    save_person(root, "Dora", year=1700)
+    grow(root, "Dora", 17, 1728)
+    db = os.path.join(root, "pracovni", "engine.sqlite")
+    sync_db(root, db)
+    con = connect_db(db, read_only=True)
+    try:
+        report, _, text = draw((root, db, con), tmp_path / "f.html", layout="page")
+        assert report["unsupported"] is None and "18 people" in text and "Direct line" not in text
+        report, _, _ = draw((root, db, con), tmp_path / "g.html", person="srnky")
+        assert "Srnka" in report["unsupported"] or "srnky" in report["unsupported"]
+    finally:
+        con.close()
+
+
+def test_the_command_takes_a_lineage_slug(family, tmp_path):
+    root, db, _ = family
+    run = lambda slug: subprocess.run(  # noqa: E731
+        [sys.executable, "-m", "engine", "--root", root, "export", "chart", "branch-tree", slug, "--layout", "page",
+         "--no-sync", "-o", str(tmp_path / "c.html")], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    done = run("vole")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["min_pt"] >= 7
+    assert run("srnky").returncode == 2
+
+
+@pytest.mark.skipif(not _can_render_pdf(), reason="WeasyPrint is not available")
+@pytest.mark.parametrize("layout", ["poster", "page"])
+def test_the_pdf_is_one_page_with_the_trim_inside_the_bleed(family, tmp_path, layout):
+    root, _, con = family
+    out = tmp_path / f"{layout}.pdf"
+    report = render_chart(con, root, str(out), kind="branch-tree", person="vole", layout=layout)
+    assert report["print"]["pdf"] == str(out)
+    boxes = _pdf_boxes(out)
+    (tx0, ty0, tx1, ty1), = boxes["TrimBox"]
+    (mx0, my0, mx1, my1), = boxes["MediaBox"]
+    assert (round(tx1 - tx0, 1), round(ty1 - ty0, 1)) == TRIM[layout][:2]
+    assert [round(v, 1) for v in (tx0 - mx0, ty0 - my0, mx1 - tx1, my1 - ty1)] == [3.0] * 4
+
+
+def test_the_drawn_dots_are_the_people_reported(family):
+    from engine.core.branch_chart import layout_branch_tree
+    from engine.core.branches import load_inputs
+
+    sheet = layout_branch_tree(load_inputs(family[2]), "vole", "page")
+    assert sum(color != "paper" for *_, color in sheet.pages[0].dots) == len(sheet.drawn) == len(set(sheet.drawn)) == 64
