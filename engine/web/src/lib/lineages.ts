@@ -212,6 +212,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       },
     ];
     const tree = branchTree(db, lineSlug, { name: lineCfg.name, locale, base: `${linePrefix}${lineSlug}/`, focus: cfg.root_person_id });
+    if (tree?.line.people) Object.assign(branchesForSection[0], { people: tree.line.people, gens: tree.line.people, from: tree.line.from });
     const entryById = new Map(dbBranches.map((b) => [String(b.id), b]));
     // With derived branches the timeline shows them; an entry only lends its text.
     for (const b of tree?.branches ?? []) {

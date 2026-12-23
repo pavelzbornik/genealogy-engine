@@ -28,7 +28,7 @@ const TEXT = {
     people: (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`,
     about: 'about', you: 'You', line: 'Direct line', smaller: 'Smaller branches', open: 'Open the branch',
     span: (a: number, b: number) => (a === b ? `${a}` : `${a} to ${b}`),
-    lineText: (from: number, head: string | null) => `The direct line, from ${from} to ${head ?? 'you'}.`,
+    lineText: (from: number | null, head: string | null) => `The direct line${from == null ? '' : `, from ${from}`} to ${head ?? 'you'}.`,
     linked: 'Linked to our line by records.', probable: 'The link to our line is only probable.',
     smallText: 'Brothers and sisters of the direct ancestors, with their descendants:',
     twigs: (n: number) => `and ${n} more ${n === 1 ? 'person' : 'people'} without descendants`,
@@ -47,7 +47,7 @@ const TEXT = {
     people: (n: number) => `${n} ${pick(n, 'člověk', 'lidé', 'lidí')}`,
     about: 'asi', you: 'Ty', line: 'Tvoje linie', smaller: 'Menší větve', open: 'Otevřít větev',
     span: (a: number, b: number) => (a === b ? `${a}` : `${a} až ${b}`),
-    lineText: (from: number, head: string | null) => (head ? `Přímá linie, od roku ${from}. Poslední v ní je ${head}.` : `Přímá linie od roku ${from} až k tobě.`),
+    lineText: (from: number | null, head: string | null) => (head ? `Přímá linie${from == null ? '' : `, od roku ${from}`}. Poslední v ní je ${head}.` : `Přímá linie${from == null ? '' : ` od roku ${from}`} až k tobě.`),
     linked: 'S naší linií ji spojují zápisy.', probable: 'Vazba na naši linii je jen pravděpodobná.',
     smallText: 'Sourozenci přímých předků a jejich potomci:',
     twigs: (n: number) => `a ${pick(n, 'ještě', 'ještě', 'dalších')} ${n} ${pick(n, 'člověk', 'lidé', 'lidí')} bez potomků`,
@@ -66,7 +66,7 @@ const TEXT = {
     people: (n: number) => `${n} ${n === 1 ? 'personne' : 'personnes'}`,
     about: 'vers', you: 'Vous', line: 'Lignée directe', smaller: 'Petites branches', open: 'Ouvrir la branche',
     span: (a: number, b: number) => (a === b ? `${a}` : `${a} à ${b}`),
-    lineText: (from: number, head: string | null) => `La lignée directe, de ${from} à ${head ?? 'vous'}.`,
+    lineText: (from: number | null, head: string | null) => `La lignée directe${from == null ? ' jusqu’à' : `, de ${from} à`} ${head ?? 'vous'}.`,
     linked: 'Reliée à notre lignée par des actes.', probable: 'Le lien avec notre lignée est seulement probable.',
     smallText: 'Frères et sœurs des ancêtres directs, avec leurs descendants :',
     twigs: (n: number) => `et ${n} ${n === 1 ? 'autre personne' : 'autres personnes'} sans descendants`,
@@ -112,21 +112,23 @@ export function branchTree(db: DatabaseSync, lineSlug: string, { name, locale, b
     .map((e) => ({ id: String(e.id), name: String(e.name || e.slug), href: href(String(e.slug)) }));
   const row = db.prepare('SELECT data_json FROM branch_drawings WHERE line_slug = ?').get(lineSlug) as { data_json: string } | undefined;
   const strip = ({ name, href }: Link): Link => ({ name, href });
-  if (!row) return { shown: false as const, branches, entries: entries.map(strip), text: { entries: L.page(name, 0).entries } };
+  const members = db.prepare(`SELECT m.person_id AS id, m.part, m.year, m.estimated, p.full_name AS name
+    FROM derived_branch_members m LEFT JOIN persons p ON p.id = m.person_id WHERE m.line_slug = ?`).all(lineSlug) as Array<Record<string, any>>;
+  const onLine = members.filter((m) => m.part === 'line');
+  const known = onLine.filter((m) => m.year != null && !m.estimated).map((m) => Number(m.year));
+  const line = { people: onLine.length, from: known.length ? Math.min(...known) : null };
+  if (!row) return { shown: false as const, branches, line, entries: entries.map(strip), text: { entries: L.page(name, 0).entries } };
 
   const data = JSON.parse(row.data_json) as {
     wide: Drawing | null; narrow: Drawing | null; trees: Drawing[]; clusters: Drawing[];
     groups: Array<{ key: string; color: string; people: number; branches: string[] }>; families: Array<{ key: string; color: string; people: number }>;
   };
-  const members = db.prepare(`SELECT m.person_id AS id, m.part, m.year, m.estimated, p.full_name AS name
-    FROM derived_branch_members m LEFT JOIN persons p ON p.id = m.person_id WHERE m.line_slug = ?`).all(lineSlug) as Array<Record<string, any>>;
   const people: Record<string, { name: string; tip: string }> = {};
   for (const m of members) {
     const who = String(m.name || '');
     people[m.id] = { name: who, tip: who && m.year != null ? `${who}, ${m.estimated ? `${L.about} ` : ''}${m.year}` : who };
   }
   const bySlug = new Map(branches.filter((b) => b.kind !== 'part').map((b) => [b.slug, b]));
-  const line = members.filter((m) => m.part === 'line');
   // The last of the direct line stands furthest from the root.
   const top = (data.wide?.dots ?? []).filter((d) => d[4] === 'line').sort((a, b) => a[2] - b[2])[0]?.[0];
   const head = top === focus ? null : people[top ?? '']?.name || null;
@@ -134,8 +136,7 @@ export function branchTree(db: DatabaseSync, lineSlug: string, { name, locale, b
 
   const groups: Group[] = data.groups.map((g) => {
     if (g.key === 'line') {
-      const from = Math.min(...line.map((m) => Number(m.year)));
-      return { ...pickGroup(g), label: L.line, text: L.lineText(from, head), links: [] };
+      return { ...pickGroup(g), label: L.line, text: L.lineText(line.from, head), links: [] };
     }
     const own = g.branches.map((s) => bySlug.get(s)).filter((b): b is DerivedBranch & { line: string } => Boolean(b));
     if (g.key === 'small') {
@@ -158,7 +159,7 @@ export function branchTree(db: DatabaseSync, lineSlug: string, { name, locale, b
   const total = members.length;
   const alt = [...groups.map((g) => `${g.label}: ${g.people}`), ...families.map((f) => `${f.name}: ${f.people}`)].join(', ');
   return {
-    shown: true as const, total, branches, groups, families, rest, people, top, head: head ?? L.you,
+    shown: true as const, total, branches, line, groups, families, rest, people, top, head: head ?? L.you,
     wide: data.wide, narrow: data.narrow, clusters: data.clusters,
     colors: Object.fromEntries([...groups, ...families].map((g) => [g.key, g.color])) as Record<string, string>,
     small: branches.filter((b) => b.kind === 'unlinked' && !drawn.has(b.slug)).map((b) => ({ name: b.name, href: href(b.slug) })),

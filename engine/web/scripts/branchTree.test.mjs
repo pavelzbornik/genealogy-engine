@@ -110,6 +110,21 @@ test('a line that ends above the focus person names its last member instead of Y
   assert.doesNotMatch(v.groups[0].text, /to you/);
 });
 
+test('an estimated year is not where the direct line starts', () => {
+  const text = (sql, locale = 'en') => {
+    const db = fixture();
+    db.exec(sql);
+    const v = branchTree(db, 'rybnicek', { ...opts, locale });
+    return [v.groups[0].text, v.line];
+  };
+  const first = "UPDATE derived_branch_members SET year = 1770, estimated = 1 WHERE person_id = 'P1'";
+  assert.deepEqual(text(first), ['The direct line, from 1830 to you.', { people: 2, from: 1830 }]);
+  const all = "UPDATE derived_branch_members SET estimated = 1 WHERE part = 'line'";
+  assert.deepEqual(text(all), ['The direct line to you.', { people: 2, from: null }]);
+  for (const locale of ['cs', 'fr']) assert.doesNotMatch(text(all, locale)[0], /\d|null/);
+  assert.deepEqual(branchTree(fixture({ shown: false }), 'rybnicek', opts).line, { people: 2, from: 1800 });
+});
+
 test('texts exist in three languages with their own plurals', () => {
   const of = (locale) => branchTree(fixture(), 'rybnicek', { ...opts, locale });
   assert.equal(of('cs').families[0].people, '16 lidí');
