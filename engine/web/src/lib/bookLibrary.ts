@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, parse } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
@@ -20,56 +19,70 @@ interface Volume {
   direct: boolean;
 }
 
-// Same ordered projection as core/book_library.py. Sync updates the manifest in one transaction.
-export function revision(db: DatabaseSync) {
-  const row = db.prepare(`
-    SELECT (SELECT value FROM _meta WHERE key='project_json') project,
-           coalesce(group_concat(path || ':' || sha1, char(10)), '') files
-    FROM (SELECT path,sha1 FROM _file_manifest ORDER BY path)
-  `).get()!;
-  return createHash('sha256').update(row.project + '\n' + row.files).digest('hex');
-}
-
 interface Guard {
   version: number;
   living_policy: unknown;
   people: string[];
+  living: string[];
   restricted_events: Record<string, string[]>;
   records: string[];
   images: {path: string; record: string | null; withheld: string[]}[];
 }
 
-/** True while the current database still allows all that an older set shows. Same rules as guard_problem in
- *  core/book_library.py; anything unknown hides the set. */
-function allowed(db: DatabaseSync, guard: Guard | undefined, root: string) {
-  if (guard?.version !== 1) return false;
+const strings = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
+
+function wellFormed(guard: any): guard is Guard {
+  return guard?.version === 1 && [guard.people, guard.living, guard.records].every(strings)
+    && guard.restricted_events !== null && typeof guard.restricted_events === 'object'
+    && !Array.isArray(guard.restricted_events) && Object.values(guard.restricted_events).every(strings)
+    && Array.isArray(guard.images) && guard.images.every((image: any) => typeof image?.path === 'string'
+      && strings(image.withheld) && (image.record === null || typeof image.record === 'string'));
+}
+
+function restrictedKinds(extra: unknown): string[] {
+  try {
+    return JSON.parse(String(extra || '{}')).restricted_events ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** True while the current database still allows all that the set shows. Same rules as guard_problem in
+ *  core/book_library.py; a guard that is missing, damaged or from another version hides the set. */
+function allowed(db: DatabaseSync, guard: unknown, root: string) {
+  if (!wellFormed(guard)) return false;
   const project = JSON.parse(String(db.prepare("SELECT value FROM _meta WHERE key='project_json'").get()!.value));
   if (!isDeepStrictEqual(project.living_policy ?? null, guard.living_policy)) return false;
 
-  const people = new Map<string, {withheld: boolean; kinds: string[]}>();
+  const people = new Map<string, {withheld: boolean; restricted: boolean; kinds: string[]}>();
   for (const p of db.prepare(`SELECT p.id, p.privacy, p.extra_json, coalesce(c.is_living, 1) living
     FROM persons p LEFT JOIN person_computed c ON c.person_id = p.id`).all()) {
-    people.set(String(p.id), {
-      withheld: !!p.living || (p.privacy || 'default') !== 'default',
-      kinds: JSON.parse(String(p.extra_json || '{}')).restricted_events ?? [],
-    });
+    const restricted = (p.privacy || 'default') !== 'default';
+    people.set(String(p.id), { restricted, withheld: !!p.living || restricted, kinds: restrictedKinds(p.extra_json) });
   }
   for (const id of guard.people) {
     const person = people.get(id);
     if (!person || person.withheld) return false;
     if (person.kinds.some(kind => !guard.restricted_events[id]?.includes(kind))) return false;
   }
+  // A restricted person's records and lineage are left out, a living person's are not.
+  if (guard.living.some(id => people.get(id)?.restricted)) return false;
 
   const records = new Map(db.prepare('SELECT id, private FROM records').all().map(r => [String(r.id), !!r.private]));
-  if (guard.records.some(id => records.get(id))) return false;
+  const participants = new Map<string, string[]>();
+  for (const { record_id, person_id } of db.prepare('SELECT record_id, person_id FROM person_records').all()) {
+    const list = participants.get(String(record_id));
+    if (list) list.push(String(person_id));
+    else participants.set(String(record_id), [String(person_id)]);
+  }
+  if (guard.records.some(id => records.get(id) || participants.get(id)?.some(p => people.get(p)?.restricted))) return false;
   const maps = new Set(db.prepare('SELECT maps_json FROM places').all()
-    .flatMap(r => JSON.parse(String(r.maps_json || '[]')) ?? []).map(item => parse(item.img || '').name));
-  const participants = db.prepare('SELECT person_id FROM person_records WHERE record_id=?');
+    .flatMap(r => JSON.parse(String(r.maps_json || '[]')) ?? []).map(item => item.img));
   return guard.images.every(image => {
-    if (!existsSync(join(root, image.path))) return false;
+    if (!statSync(join(root, image.path), { throwIfNoEntry: false })?.isFile()) return false;
     if (image.record === null) return maps.has(parse(image.path).name);
-    return records.has(image.record) && participants.all(image.record).every(({ person_id }) =>
-      people.get(String(person_id))?.withheld === false || image.withheld.includes(String(person_id)));
+    return records.has(image.record) && (participants.get(image.record) ?? []).every(id =>
+      people.get(id)?.withheld === false || image.withheld.includes(id));
   });
 }
 
@@ -79,7 +92,7 @@ function load(dbPath: string, root: string) {
   try {
     const data = JSON.parse(readFileSync(path, 'utf8'));
     if (!/^[a-f0-9]{32}$/.test(data.id)) return;
-    if (!withDb(db => data.revision === revision(db) || allowed(db, data.guard, root), dbPath)) return;
+    if (!withDb(db => allowed(db, data.guard, root), dbPath)) return;
     return data;
   } catch (error) {
     // A damaged catalog or guard hides the books and leaves the rest of the site alone.

@@ -17,7 +17,7 @@ import uuid
 
 from .db import connect_db
 from .export_book import export_book
-from .publication_privacy import is_withheld, restricted_events
+from .publication_privacy import is_restricted, is_withheld, restricted_events
 
 REGISTER_VERSION = 7
 GUARD_VERSION = 1
@@ -25,7 +25,6 @@ KEEP_LINKS = 20  # earlier sets whose links still lead to the same volume of the
 
 
 def revision(db):
-    # Same ordered projection as web/src/lib/bookLibrary.ts.
     row = db.execute("""
         SELECT (SELECT value FROM _meta WHERE key='project_json'),
                coalesce(group_concat(path || ':' || sha1, char(10)), '')
@@ -40,23 +39,29 @@ def _living_policy(db):
 
 
 def _people(db):
-    """{id: (withheld, restricted kinds)}. A person without computed facts counts as living."""
+    """{id: (withheld, restricted, restricted kinds)}. A person without computed facts counts as living."""
     result = {}
     for pid, privacy, extra, living in db.execute(
             "SELECT p.id, p.privacy, p.extra_json, coalesce(c.is_living, 1) FROM persons p "
             "LEFT JOIN person_computed c ON c.person_id = p.id"):
         person = {"privacy": privacy, "extra_json": extra, "is_living": living}
-        result[pid] = (is_withheld(person), sorted(restricted_events(person)))
+        result[pid] = (is_withheld(person), is_restricted(person), sorted(restricted_events(person)))
     return result
 
 
-def _participants(db, record, people):
+def _withheld_on(db, record, people):
     return sorted({pid for (pid,) in db.execute("SELECT person_id FROM person_records WHERE record_id=?", (record,))
-                   if people.get(pid, (True,))[0]})
+                   if pid not in people or people[pid][0]})
+
+
+def _restricted_records(db, people):
+    """Records that name a restricted person. A book leaves them out, though it may print a living person's."""
+    return {rid for rid, pid in db.execute("SELECT record_id, person_id FROM person_records")
+            if pid in people and people[pid][1]}
 
 
 def _place_images(db):
-    return {Path(item.get("img") or "").stem for (raw,) in db.execute("SELECT maps_json FROM places")
+    return {item.get("img") for (raw,) in db.execute("SELECT maps_json FROM places")
             for item in json.loads(raw or "[]") or []}
 
 
@@ -69,37 +74,50 @@ def build_guard(db, root, images):
         stem = Path(path).stem
         record = stem if stem in records else None
         listed.append({"path": Path(os.path.relpath(path, root)).as_posix(), "record": record,
-                       "withheld": _participants(db, record, people) if record else []})
+                       "withheld": _withheld_on(db, record, people) if record else []})
     return {"version": GUARD_VERSION, "living_policy": _living_policy(db),
-            "people": sorted(pid for pid, (withheld, _) in people.items() if not withheld),
-            "restricted_events": {pid: kinds for pid, (withheld, kinds) in people.items() if kinds and not withheld},
-            "records": sorted(records), "images": listed}
+            "people": sorted(pid for pid, (withheld, _, _) in people.items() if not withheld),
+            "living": sorted(pid for pid, (withheld, restricted, _) in people.items() if withheld and not restricted),
+            "restricted_events": {pid: kinds for pid, (withheld, _, kinds) in people.items() if kinds and not withheld},
+            "records": sorted(records - _restricted_records(db, people)), "images": listed}
+
+
+def _strings(value):
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _well_formed(guard):
+    return (all(_strings(guard.get(key)) for key in ("people", "living", "records"))
+            and isinstance(guard.get("restricted_events"), dict)
+            and all(_strings(kinds) for kinds in guard["restricted_events"].values())
+            and isinstance(guard.get("images"), list)
+            and all(isinstance(image, dict) and isinstance(image.get("path"), str) and _strings(image.get("withheld"))
+                    and "record" in image and isinstance(image["record"], (str, type(None)))
+                    for image in guard["images"]))
 
 
 def guard_problem(db, root, guard):
     """Why a set must not be shown with the current database, or None. Names rules, never people."""
     if not isinstance(guard, dict) or guard.get("version") != GUARD_VERSION:
         return "it has no privacy guard"
-    try:
-        return _broken_rule(db, root, guard)
-    except (KeyError, TypeError, AttributeError):
+    if not _well_formed(guard) or "living_policy" not in guard:
         return "its privacy guard is damaged"
-
-
-def _broken_rule(db, root, guard):
     if _living_policy(db) != guard["living_policy"]:
         return "the living policy changed"
     people = _people(db)
     for pid in guard["people"]:
-        withheld, kinds = people.get(pid, (True, []))
+        withheld, _, kinds = people.get(pid, (True, True, []))
         if withheld:
             return "a person in it became living or private, or was removed"
         if set(kinds) - set(guard["restricted_events"].get(pid, [])):
             return "an event in it became private"
-    hidden = {rid for (rid,) in db.execute("SELECT id FROM records WHERE private=1")}
-    if hidden & set(guard["records"]):
+    # A restricted person's records and lineage are left out, a living person's are not.
+    if any(pid in people and people[pid][1] for pid in guard["living"]):
+        return "a living person became private"
+    known = {rid: private for rid, private in db.execute("SELECT id, private FROM records")}
+    restricted = _restricted_records(db, people)
+    if any(known.get(rid) or rid in restricted for rid in guard["records"]):
         return "a record in it became private"
-    known = {rid for (rid,) in db.execute("SELECT id FROM records")}
     places = _place_images(db)
     for image in guard["images"]:
         record = image["record"]
@@ -108,7 +126,7 @@ def _broken_rule(db, root, guard):
         if record is None:
             if Path(image["path"]).stem not in places:
                 return "a map in it was removed"
-        elif record not in known or set(_participants(db, record, people)) - set(image["withheld"]):
+        elif record not in known or set(_withheld_on(db, record, people)) - set(image["withheld"]):
             return "a scan in it was removed or shows someone living or private"
     return None
 
@@ -135,14 +153,18 @@ def _render(job):
 
 
 def _read_catalog(output):
-    manifest = output / "catalog.json"
-    return json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else {}
+    """The set online, or {} when there is none or its catalog is damaged: the next build replaces it."""
+    try:
+        data = json.loads((output / "catalog.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
-def _is_current(db, old):
-    # A set from before the guard is replaced even when its revision matches: it would hide on the next change.
+def _is_current(db, root, old):
+    # The revision does not cover the scans, so a set that the guard hides is built again too.
     return (old.get("register_version") == REGISTER_VERSION and revision(db) == old.get("revision")
-            and (old.get("guard") or {}).get("version") == GUARD_VERSION)
+            and guard_problem(db, root, old.get("guard")) is None)
 
 
 def _generation(value):
@@ -170,7 +192,7 @@ def _switch(root, db_path, stage, data):
 
 
 def publish(root, db_path, jobs=2, force=False):
-    """Switch the catalog only after all volumes succeed against one database snapshot."""
+    """Switch the catalog only after all volumes succeed against one database snapshot. Never run two at once."""
     output = db_path.parent / "books"
     output.mkdir(mode=0o700, exist_ok=True)
     old = _read_catalog(output)
@@ -178,7 +200,7 @@ def publish(root, db_path, jobs=2, force=False):
         stage = Path(temp)
         snapshot = stage / "snapshot.sqlite"
         with closing(connect_db(str(db_path), read_only=True)) as db:
-            if not force and _is_current(db, old):
+            if not force and _is_current(db, root, old):
                 return False
             with closing(sqlite3.connect(snapshot)) as copy:
                 db.backup(copy)

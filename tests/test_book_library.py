@@ -15,6 +15,7 @@ import pytest
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 from engine.core import book_geography, book_library as library  # noqa: E402
 from engine.core.db import connect_db, sync_db  # noqa: E402
+from engine.core.export_book import export_book  # noqa: E402
 from engine.core.storage import CanonicalStore  # noqa: E402
 from test_export_book import _seed_book_workspace  # noqa: E402
 
@@ -22,12 +23,16 @@ from test_export_book import _seed_book_workspace  # noqa: E402
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
     root, db = _seed_book_workspace(tmp_path)
+    (root / "crops" / "survey.1840.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE records SET private=0")
+        con.execute("""UPDATE places SET maps_json='[{"img": "survey.1840"}]' WHERE id='PL1'""")
 
     def render(job):
         _, _, dest, target, edition = job
         Path(dest).write_bytes(b"%PDF-")
         return {"slug": target, "edition": edition, "file": Path(dest).name, "images": [], "size": 5,
-                "sources": [str(root / "crops" / "rec_1750_bapt.jpg")]}
+                "sources": [str(root / "crops" / name) for name in ("rec_1750_bapt.jpg", "survey.1840.jpg")]}
 
     monkeypatch.setattr(library, "_render", render)
     return root, db
@@ -62,13 +67,15 @@ def holds(root, db):
     "UPDATE records SET private=1 WHERE id='rec_1780_marr'",
     "DELETE FROM records WHERE id='rec_1750_bapt'",
     "UPDATE _meta SET value=json_set(value, '$.living_policy.presumed_dead_after_years', 120) WHERE key='project_json'",
+    "UPDATE persons SET privacy='private' WHERE id='I2'",
+    "UPDATE places SET maps_json='[]'",
     "INSERT INTO persons(id, privacy, source_file) VALUES ('I900', 'private', 'p'); "
+    "INSERT INTO person_records(person_id, record_id, via) VALUES ('I900', 'rec_1780_marr', 'x')",
+    "INSERT INTO persons(id, source_file) VALUES ('I900', 'p'); "
     "INSERT INTO person_records(person_id, record_id, via) VALUES ('I900', 'rec_1750_bapt', 'x')",
 ])
 def test_an_older_set_hides_when_something_it_shows_becomes_private(workspace, sql):
     root, db = workspace
-    with sqlite3.connect(db) as con:
-        con.execute("UPDATE records SET private=0")
     library.publish(root, db, jobs=1)
     assert holds(root, db)
     change(db, *sql.split("; "))
@@ -89,8 +96,52 @@ def test_an_older_set_hides_when_a_printed_scan_is_gone(workspace):
     library.publish(root, db, jobs=1)
     (root / "crops" / "rec_1780_marr.jpg").unlink()
     assert holds(root, db)
+    assert not library.publish(root, db, jobs=1)
+    for name in ("rec_1750_bapt.jpg", "survey.1840.jpg"):
+        path, bytes_ = root / "crops" / name, b"\xff\xd8\xff\xd9"
+        path.unlink()
+        assert not holds(root, db)
+        path.write_bytes(bytes_)
+        assert holds(root, db)
+
+
+def test_a_withdrawn_scan_starts_a_build_although_no_data_changed(workspace, monkeypatch):
+    root, db = workspace
+    library.publish(root, db, jobs=1)
+    real = library._render
+    monkeypatch.setattr(library, "_render", lambda job: {**real(job), "sources": []})
     (root / "crops" / "rec_1750_bapt.jpg").unlink()
-    assert not holds(root, db)
+    assert library.publish(root, db, jobs=1)
+    assert holds(root, db)
+
+
+def test_a_damaged_catalog_is_replaced(workspace):
+    root, db = workspace
+    library.publish(root, db, jobs=1)
+    for text in ('{"id":', "[]", '{"guard": 7}'):
+        (db.parent / "books" / "catalog.json").write_text(text)
+        assert library.publish(root, db, jobs=1)
+        assert holds(root, db)
+
+
+@pytest.mark.parametrize("edition", ["general", "personal"])
+def test_an_export_names_every_image_it_prints(tmp_path, edition):
+    root, db = _seed_book_workspace(tmp_path)
+    (root / "crops" / "survey.1840.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE records SET private=0")
+        con.execute("""UPDATE places SET maps_json='[{"img": "survey.1840"}]' WHERE id='PL1'""")
+    with closing(connect_db(str(db), read_only=True)) as con:
+        for _ in range(2):  # the second export must not see the first one's images
+            out = tmp_path / "book.html"
+            images = export_book(con, root, str(out), edition=edition, thumb_dir="")["images"]
+            printed = {name for name in ("rec_1750_bapt.jpg", "rec_1780_marr.jpg", "survey.1840.jpg")
+                       if name in out.read_text(encoding="utf-8")}
+            assert {Path(path).name for path in images} == printed
+            assert "survey.1840.jpg" in printed and len(printed) > 1
+        guard = library.build_guard(con, root, images)
+        assert library.guard_problem(con, root, guard) is None
+        assert {image["record"] for image in guard["images"]} >= {None}
 
 
 def test_an_unknown_guard_fails_closed(workspace):
@@ -98,8 +149,10 @@ def test_an_unknown_guard_fails_closed(workspace):
     with sqlite3.connect(db) as con:
         con.row_factory = sqlite3.Row
         assert library.guard_problem(con, root, None)
-        for guard in ({}, "x", {"version": 0}, {"version": 99}, {"version": library.GUARD_VERSION},
-                      {**library.build_guard(con, root, []), "people": 7}):
+        good = library.build_guard(con, root, [])
+        assert library.guard_problem(con, root, good) is None
+        for guard in ({}, "x", {"version": 0}, {"version": 99}, *({k: v for k, v in good.items() if k != key} for key in good),
+                      {**good, "people": 7}, {**good, "people": ""}, {**good, "images": ""}, {**good, "restricted_events": 7}):
             assert library.guard_problem(con, root, guard)
 
 
@@ -156,10 +209,15 @@ def test_ordinary_edits_during_rendering_do_not_waste_the_build(workspace, monke
 
 def test_a_person_made_private_during_rendering_stops_the_build(workspace, monkeypatch):
     root, db = workspace
+    library.publish(root, db, jobs=1)
+    before = catalog(db)
+    change(db)
     _during_render(monkeypatch, lambda: change(db, "UPDATE persons SET privacy='private' WHERE id='I8'"))
     with pytest.raises(RuntimeError, match="private"):
         library.publish(root, db, jobs=1)
-    assert not (db.parent / "books" / "catalog.json").exists()
+    assert catalog(db) == before
+    assert (db.parent / "books" / before["id"] / "0.pdf").is_file()
+    assert not list((db.parent / "books").glob("tmp*"))
 
 
 def test_links_of_an_earlier_set_lead_to_the_current_one(workspace):
