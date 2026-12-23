@@ -22,6 +22,8 @@ An item's status comes from its events. The `status` in `items.json` is only the
      ```bash
      python -I -X utf8 -m engine research add work/item.json
      ```
+     Each id in `extra.sources` or `source_ids` must be a research source, a record or a volume. Register a new
+     archive with `research source set` first.
    - Record an event (drafted, sent, replied, resolved):
      ```bash
      python -I -X utf8 -m engine research event work/event.json

@@ -234,8 +234,10 @@ def _check_item_sources(root, item, sources, *, old=None, new_links=True):
     links, ids = ([] if value is None else value for value in (extra.get("sources"), item.get("source_ids")))
     if not isinstance(links, list) or not _strings(ids):
         raise ValueError("Expected a list of sources")
+    if not isinstance(item.get("source_id") or "", str):
+        raise ValueError("Expected text for source_id")
     for link in links:
-        if not isinstance(link, dict) or not isinstance(link.get("id"), str):
+        if not isinstance(link, dict) or not _strings([link.get("id")]):
             raise ValueError("Each source needs an id")
         if new_links and (set(link) - {"id", "next_step", "status"} or any(
                 v is not None and not isinstance(v, str) for v in link.values())):

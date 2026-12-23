@@ -316,6 +316,7 @@ def test_add_and_update_accept_the_same_source_ids(workspace, fields):
     ({"extra": {"sources": {"id": "X"}}}, "Expected a list of sources"),
     ({"extra": {"sources": ""}}, "Expected a list of sources"),
     ({"extra": {"sources": [{"next_step": "Read"}]}}, "Each source needs an id"),
+    ({"extra": {"sources": [{"id": " "}]}}, "Each source needs an id"),
     ({"extra": {"sources": [{"id": "X", "page": "4"}]}}, "Invalid source fields"),
     ({"extra": {"sources": [{"id": "X", "status": 1}]}}, "Invalid source fields"),
 ])
@@ -326,6 +327,11 @@ def test_add_and_update_refuse_the_same_sources(workspace, fields, needle):
     assert needle in run(workspace, "add", entry(workspace, "item", dict({"id": "B", "title": "Q"}, **fields)), ok=False)
     assert needle in run(workspace, "item", "update", "A", entry(workspace, "patch", fields), ok=False)
     assert read_json(path) == before
+
+
+def test_add_refuses_a_source_id_that_is_not_text(workspace):
+    item = {"id": "A", "title": "Question", "source_id": ["X"]}
+    assert "Expected text for source_id" in run(workspace, "add", entry(workspace, "item", item), ok=False)
 
 
 def test_update_keeps_an_unknown_source_stored_earlier(workspace):
