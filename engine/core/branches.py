@@ -120,7 +120,8 @@ class LineageBranches:
         return len(self.members)
 
     @property
-    def shown(self) -> bool:
+    def fills_a_page(self) -> bool:
+        """Enough branches for a page of their own in a book. The website draws every lineage."""
         side = [b for b in self.branches if b.kind == "side"]
         return len(side) >= 2 or any(b.people >= SHOW_SINGLE_MIN for b in side) or any(
             b.kind == "unlinked" and b.people >= UNLINKED_MIN for b in self.branches)
@@ -562,7 +563,7 @@ def recompute(con: sqlite3.Connection) -> None:
             "estimated) VALUES (?,?,?,?,?,?,?,?)",
             [(slug, m.id, m.parent, m.part, m.branch, int(m.prob), m.year, int(m.estimated))
              for m in tree.members.values()])
-        if tree.shown:
+        if tree.members:
             data = drawings(tree, lambda wide: web_names(tree, inputs.people, wide, hidden))
             con.execute("INSERT INTO branch_drawings(line_slug, data_json) VALUES (?,?)",
                         (slug, json.dumps(data, ensure_ascii=False, separators=(",", ":"))))

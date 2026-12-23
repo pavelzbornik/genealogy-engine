@@ -86,7 +86,7 @@ def branch_page(inputs: Inputs, lineage: str, withheld: Collection[str], general
     """The page of one lineage without the withheld people and their descendants; None when it is too small for one."""
     hidden = protected_years(inputs) | set(withheld)
     tree = derive(inputs, exclude=withheld, hide_year=hidden).get(lineage)
-    if tree is None or not tree.shown:
+    if tree is None or not tree.fills_a_page:
         return None
     t = TEXT.get(locale, TEXT["en"])
 

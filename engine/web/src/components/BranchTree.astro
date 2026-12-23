@@ -21,7 +21,7 @@ const links = (all: Link[]) => all.map((l, i) => ({ ...l, sep: i < all.length - 
     </div>
   )}
   <div class="info" aria-live="polite">
-    {tree.wide && <p data-hint hidden>{t.hint}</p>}
+    {t.hint && tree.wide && <p data-hint hidden>{t.hint}</p>}
     {tree.groups.map((g) => (
       <p data-info={g.key}>
         <strong style={`color:color-mix(in srgb, ${g.color} 60%, #000)`}>{g.label}</strong> <span class="n">({g.people})</span>{' '}
@@ -63,7 +63,7 @@ const links = (all: Link[]) => all.map((l, i) => ({ ...l, sep: i < all.length - 
     const parts = [...box.querySelectorAll<SVGGElement>('[role=img] [data-g]')];
     const infos = [...box.querySelectorAll<HTMLElement>('[data-info]')];
     const hint = box.querySelector<HTMLElement>('[data-hint]');
-    if (!parts.length) continue;     // no drawing to highlight: every sentence stays visible
+    if (!parts.length || !keys.length) continue;     // nothing to highlight: every sentence stays visible
     let pinned = '';
     let current: string | null = null;
     const show = (key: string) => {

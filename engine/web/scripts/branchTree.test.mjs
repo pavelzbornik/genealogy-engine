@@ -69,7 +69,23 @@ test('every branch, small ones included, has a link, and entries without a place
   assert.deepEqual(v.unplaced, [{ name: 'Lost entry', href: '/lineage/rybnicek/lost/' }]);   // not Koc: its branch links it
 });
 
-test('below the threshold there is no drawing, only links to the pages somebody wrote', () => {
+test('a tree speaks of dashes and of highlighting only when it has them', () => {
+  const view = (locale, ...sql) => {
+    const db = fixture();
+    for (const q of sql) db.exec(q);
+    return branchTree(db, 'rybnicek', { ...opts, locale });
+  };
+  const sure = 'UPDATE derived_branch_members SET probable = 0';
+  const lineOnly = `UPDATE branch_drawings SET data_json = json_set(json_remove(data_json, '$.groups[2]', '$.groups[1]'), '$.families', json('[]'))`;
+  for (const [locale, dash] of [['en', /dashed/], ['cs', /Čárkovaný/], ['fr', /pointillé/]]) {
+    assert.match(view(locale).text.intro, dash);
+    assert.doesNotMatch(view(locale, sure).text.intro, dash);
+    assert.ok(view(locale, sure).text.hint);
+    assert.equal(view(locale, sure, lineOnly).text.hint, '');
+  }
+});
+
+test('without a drawing there are only links to the pages somebody wrote', () => {
   const v = branchTree(fixture({ shown: false }), 'rybnicek', opts);
   assert.equal(v.shown, false);
   assert.deepEqual(v.entries.map((e) => e.href), ['/lineage/rybnicek/koc/', '/lineage/rybnicek/lost/', '/lineage/rybnicek/pavel/']);

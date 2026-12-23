@@ -9,6 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+from engine.core.branch_layout import drawings  # noqa: E402
 from engine.core.branches import Inputs, Link, Person, derive, surname_forms  # noqa: E402
 
 
@@ -245,17 +246,27 @@ def test_a_branch_twelve_generations_deep_is_complete():
     assert d.branch("B").people == 14 and d.members[last].branch == d.branch("B").slug
 
 
-def test_the_section_shows_from_two_side_branches_or_one_large_family():
+def test_a_book_page_needs_two_side_branches_or_one_large_family():
     t = Tree()
     t.add("L2", None, 1760)
     t.add("L1", "L2", 1790)
     t.add("B", "L2", 1792)
     t.add("B1", "B", 1820)
-    assert t.derive().shown is False
+    assert t.derive().fills_a_page is False
     for i in range(13):
         t.add(f"B1{i}", "B1", 1850 + i)
-    assert t.derive().shown is True
-    assert line_tree().derive().shown is True
+    assert t.derive().fills_a_page is True
+    assert line_tree().derive().fills_a_page is True
+
+
+def test_a_direct_line_alone_has_a_drawing():
+    t = Tree()
+    t.add("L2", None, 1760)
+    t.add("L1", "L2", 1790)
+    data = drawings(t.derive())
+    assert [g["key"] for g in data["groups"]] == ["line"]
+    assert {d[0] for d in data["wide"]["dots"]} == {d[0] for d in data["narrow"]["dots"]} == {"L1", "L2"}
+    assert data["families"] == data["clusters"] == []
 
 
 def test_a_lineage_without_a_known_anchor_puts_everyone_beside_the_line():

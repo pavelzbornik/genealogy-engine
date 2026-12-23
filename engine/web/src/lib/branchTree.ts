@@ -35,7 +35,8 @@ const TEXT = {
     onlyTwigs: (n: number) => `Brothers and sisters of the direct ancestors, ${n} without known descendants.`,
     page: (name: string, n: number) => ({
       heading: 'Family branches', tabTree: 'Tree', tabTime: 'Timeline', tabs: 'View of the branches',
-      intro: `Each dot is one person named ${name}, ${n} in all. The further from the root, the later they were born. A dashed start means the link is only probable.`,
+      intro: `Each dot is one person named ${name}, ${n} in all. The further from the root, the later they were born.`,
+      dashed: 'A dashed start means the link is only probable.',
       hint: 'Tap a branch to highlight it.', others: `Other ${name} families`,
       othersText: 'No blood link to our line is recorded yet, so they grow beside it.', rest: 'Smaller groups and single people',
       small: 'Small families with a page of their own:', unplaced: 'Also described, but not placed in the tree:', entries: 'Pages about parts of this family:',
@@ -54,7 +55,8 @@ const TEXT = {
     onlyTwigs: (n: number) => `Sourozenci přímých předků, u kterých neznáme potomky: ${n}.`,
     page: (name: string, n: number) => ({
       heading: 'Větve rodu', tabTree: 'Strom', tabTime: 'Časová osa', tabs: 'Pohled na větve',
-      intro: `Každá tečka je jeden člověk. ${name}: celkem ${n}. Čím dál od kořene, tím později se narodil. Čárkovaný začátek znamená, že vazba je jen pravděpodobná.`,
+      intro: `Každá tečka je jeden člověk. ${name}: celkem ${n}. Čím dál od kořene, tím později se narodil.`,
+      dashed: 'Čárkovaný začátek znamená, že vazba je jen pravděpodobná.',
       hint: 'Klepnutím větev zvýrazníš.', others: 'Další rodiny stejného jména',
       othersText: 'Pokrevní vazbu na naši linii zatím neznáme, proto rostou vedle ní.', rest: 'Menší skupiny a jednotlivci',
       small: 'Malé rodiny s vlastní stránkou:', unplaced: 'Popsané, ale ve stromu zatím bez místa:', entries: 'Stránky o částech rodu:',
@@ -73,7 +75,8 @@ const TEXT = {
     onlyTwigs: (n: number) => `Frères et sœurs des ancêtres directs, sans descendants connus : ${n}.`,
     page: (name: string, n: number) => ({
       heading: 'Branches de la famille', tabTree: 'Arbre', tabTime: 'Chronologie', tabs: 'Vue des branches',
-      intro: `Chaque point est une personne du nom de ${name}, ${n} en tout. Plus on s’éloigne de la racine, plus la naissance est récente. Un départ en pointillé signale un lien seulement probable.`,
+      intro: `Chaque point est une personne du nom de ${name}, ${n} en tout. Plus on s’éloigne de la racine, plus la naissance est récente.`,
+      dashed: 'Un départ en pointillé signale un lien seulement probable.',
       hint: 'Touchez une branche pour la mettre en évidence.', others: `Autres familles ${name}`,
       othersText: 'Aucun lien de sang avec notre lignée n’est encore connu : elles poussent à côté.', rest: 'Petits groupes et personnes isolées',
       small: 'Petites familles qui ont leur page :', unplaced: 'Décrites, mais pas encore placées dans l’arbre :', entries: 'Pages sur des parties de la famille :',
@@ -112,7 +115,7 @@ export function branchTree(db: DatabaseSync, lineSlug: string, { name, locale, b
     .map((e) => ({ id: String(e.id), name: String(e.name || e.slug), href: href(String(e.slug)) }));
   const row = db.prepare('SELECT data_json FROM branch_drawings WHERE line_slug = ?').get(lineSlug) as { data_json: string } | undefined;
   const strip = ({ name, href }: Link): Link => ({ name, href });
-  const members = db.prepare(`SELECT m.person_id AS id, m.part, m.year, m.estimated, p.full_name AS name
+  const members = db.prepare(`SELECT m.person_id AS id, m.part, m.year, m.estimated, m.probable, p.full_name AS name
     FROM derived_branch_members m LEFT JOIN persons p ON p.id = m.person_id WHERE m.line_slug = ?`).all(lineSlug) as Array<Record<string, any>>;
   const onLine = members.filter((m) => m.part === 'line');
   const known = onLine.filter((m) => m.year != null && !m.estimated).map((m) => Number(m.year));
@@ -157,6 +160,7 @@ export function branchTree(db: DatabaseSync, lineSlug: string, { name, locale, b
   const linked = new Set([...branches.map((b) => b.entry), ...branches.flatMap((b) => b.marriedIn)]);
   const rest = data.clusters.reduce((n, c) => n + c.dots.length, 0);
   const total = members.length;
+  const text = L.page(name, total);
   const alt = [...groups.map((g) => `${g.label}: ${g.people}`), ...families.map((f) => `${f.name}: ${f.people}`)].join(', ');
   return {
     shown: true as const, total, branches, line, groups, families, rest, people, top, head: head ?? L.you,
@@ -165,7 +169,9 @@ export function branchTree(db: DatabaseSync, lineSlug: string, { name, locale, b
     small: branches.filter((b) => b.kind === 'unlinked' && !drawn.has(b.slug)).map((b) => ({ name: b.name, href: href(b.slug) })),
     unplaced: entries.filter((e) => !linked.has(e.id)).map(strip),
     entries: entries.map(strip),
-    text: { ...L.page(name, total), rest_people: L.restText(rest), alt: L.alt(total, alt) },
+    text: { ...text,
+      intro: members.some((m) => Number(m.probable)) ? `${text.intro} ${text.dashed}` : text.intro,
+      hint: groups.some((g) => g.key !== 'line') ? text.hint : '', rest_people: L.restText(rest), alt: L.alt(total, alt) },
   };
 }
 

@@ -33,7 +33,9 @@ Tier: low. The section keeps its place and the site's look. The owner approved t
 - On the wide drawing the direct line and everyone with two or more children carry their name all the time, where there is room. Other names appear on hover. The phone drawing has no names, because they would be too small to read.
 - Texts exist in Czech, English and French.
 
-The section appears when a lineage has at least two side branches, or one side branch or unlinked family of 15 or more people.
+The section appears for every lineage with at least one person in the tree, also when it has only a direct line. Without side branches there are no buttons and no "tap a branch" hint, and the sentence about the direct line stays visible. The sentence about dashed links appears only when a link is probable.
+
+A book keeps a threshold: the lineage gets the page when it has at least two side branches, or one side branch or unlinked family of 15 or more people. Smaller lineages keep the river drawing.
 
 ### Printed chart
 
