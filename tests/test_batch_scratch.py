@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -82,11 +84,12 @@ def _run_batch(tmp_path):
 
 
 def test_batch_removes_what_killed_batches_left_and_keeps_running_ones(tmp_path, tmp, owner):
-    (dead, dead_batch), (dead2, dead_val) = owner(), owner("engine_val_")
+    (dead, dead_batch), (dead2, dead_val), (dead3, _) = owner(), owner("engine_val_"), owner("engine_check_")
     _, live_batch = owner()
     _, live_val = owner("engine_val_")
     _kill(dead)
     _kill(dead2)
+    _kill(dead3)
     assert dead_batch.is_dir() and dead_val.is_dir()
     _run_batch(tmp_path)
     assert sorted(tmp.iterdir()) == sorted([live_batch, live_val])
@@ -127,6 +130,14 @@ def test_symlinks_are_never_followed(tmp, tmp_path, owner):
     scratch.sweep_stale()
     assert not dead.exists()
     assert (outside / "keep").is_file() and (tmp / "engine-batch-link").is_symlink() and linked_marker.is_dir()
+
+
+def test_a_windows_junction_is_not_a_plain_folder():
+    """lstat calls a junction a folder; only its attributes tell that it leads somewhere else."""
+    mode = stat.S_IFDIR | 0o700
+    assert scratch._plain_folder(SimpleNamespace(st_mode=mode, st_file_attributes=stat.FILE_ATTRIBUTE_DIRECTORY))
+    assert not scratch._plain_folder(SimpleNamespace(
+        st_mode=mode, st_file_attributes=stat.FILE_ATTRIBUTE_DIRECTORY | stat.FILE_ATTRIBUTE_REPARSE_POINT))
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks and owners")
