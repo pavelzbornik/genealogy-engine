@@ -162,7 +162,11 @@ def _api(library):
 
 
 def _fetch(url):
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, here)
+    common = os.path.normpath(os.path.join(here, "..", "common"))
+    if common not in sys.path:
+        sys.path.append(common)   # run in place in the engine; last, so a workspace's tools/slusne.py still comes first
     import slusne as brake  # noqa: F401 - the brake, imported by its old file name: in a workspace whose tools/slusne.py forwards to the engine, that forwarder stays the brake child processes run (issue #17)
     req = urllib.request.Request(url, headers={"User-Agent": brake.UA, "Accept-Language": "cs"})
     with urllib.request.urlopen(req, timeout=60) as r:

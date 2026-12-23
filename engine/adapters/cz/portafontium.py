@@ -27,7 +27,9 @@ The Czech aliases fara, obec, snimek, svazek, nahled and vypis still work until 
 import functools, html, http.client, json, os, re, ssl, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
 if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # show help instead of crashing
     sys.exit(__doc__.strip())
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import slusne as brake  # noqa: E402 - the brake, imported by its old file name: in a workspace whose tools/slusne.py forwards to the engine, that forwarder stays the brake child processes run (issue #17)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+_sys.path.append(_os.path.normpath(_os.path.join(_sys.path[0], "..", "common")))   # run in place in the engine; last, so a workspace's tools/slusne.py still comes first
+import slusne as brake  # noqa: E402 - the brake, imported by its old file name: in a workspace whose tools/slusne.py forwards to the engine, that forwarder stays the brake child processes run (issue #17)
 import cache  # noqa: E402 - shared image cache (tools/cache.py): crop and preview from the saved scan
 
 
