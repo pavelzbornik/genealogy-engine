@@ -2466,7 +2466,7 @@ def build_book_model(
             return next((f"#{c.chapter_id}" for c in chapters if not c.branch_id and set(line) & set(c.person_ids)), "")
 
         family_page = branch_page(
-            branches.load_inputs(con), page_slug, {pid for pid, p in persons.items() if p["withheld"]}, neutral_branches,
+            branches.load_inputs(con), page_slug, {pid for pid, p in persons.items() if p["withheld"]}, edition == "general",
             branch_href, line_href, lambda b: entry_names.get(b.entry) or safe_text(b.name), locale,
             frozenset(a[2:] for a in printed_people))
         if family_page:
@@ -2516,7 +2516,7 @@ def build_book_model(
                          for p in persons.values() if p["withheld"]],
         published_names={str(p["full_name"]) for pid, p in persons.items()
                          if p["full_name"] and not p["withheld"]
-                         and (pid in scoped_person_ids or family_page and pid in family_page.founders)},
+                         and (pid in scoped_person_ids or family_page and pid in family_page.people)},
         restricted_event_count=sum(len(persons[pid]["restricted_kinds"]) for pid in scoped_person_ids if pid in persons),
     )
     named = {anchor[2:]: persons[anchor[2:]] for _, _, anchor in person_index}

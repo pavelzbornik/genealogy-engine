@@ -66,7 +66,6 @@ class BranchPage:
     families: List[BranchRow]
     rest: int                   # people in groups too small to draw
     general: bool
-    founders: List[str] = field(default_factory=list)      # people a branch may be named after
     people: Mapping[str, Person] = field(default_factory=dict)
     hidden: AbstractSet[str] = frozenset()                  # people whose birth year stays out
     printed: AbstractSet[str] = frozenset()                 # people with an entry in the book
@@ -115,7 +114,7 @@ def branch_page(inputs: Inputs, lineage: str, withheld: Collection[str], general
     families = [row(b, color) for b, color in zip(found, FAMILY_COLORS)]
     linked = len(tree.subtree(tree.line[0])) if tree.line else 0
     return BranchPage(tree, line, rows, families, tree.total - linked - sum(f.people for f in families),
-                      general, [b.root for b in tree.branches],
+                      general,
                       {pid: inputs.people[pid] for pid in tree.members}, hidden, printed)
 
 

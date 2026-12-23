@@ -77,9 +77,16 @@ def test_a_probable_link_is_dashed_and_said(family):  # noqa: F811
     assert "stroke-dasharray" in page and "24 people, probable link" in plain(page)
 
 
-def test_a_general_book_does_not_speak_of_a_direct_line(family):  # noqa: F811
-    assert "irect line" not in section(book(family)[1])
-    assert "irect line" in section(book(family, edition="personal")[1])
+@pytest.mark.parametrize("scope, target", [("lineage", "vole"), ("family", None)])
+def test_a_general_book_does_not_speak_of_a_direct_line(family, scope, target):  # noqa: F811
+    assert "irect line" not in section(book(family, scope, target)[1])
+    assert "irect line" in section(book(family, scope, target, edition="personal")[1])
+
+
+def test_the_shared_book_counts_everyone_on_the_page_as_published(family):  # noqa: F811
+    model, _ = book(family, "family", None, rendition="shared")
+    assert {p.name for p in model.branch_page.people.values()} <= model.published_names
+    assert "Dorax5 Volek" in model.published_names and "Hana Volková" not in model.published_names
 
 
 def test_a_branch_book_has_no_such_page(family):  # noqa: F811
