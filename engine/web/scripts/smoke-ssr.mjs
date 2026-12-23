@@ -113,8 +113,10 @@ try {
     checks.push([`${linePref}${branchPaths.lineages[0]}/`, '<h1']);
   }
   if (branchPaths.branches.length > 0) {
-    const b = branchPaths.branches[0];
-    checks.push([`${linePref}${b.slug}/${b.vetev}/`, '<h1']);
+    // The first branch and the last: entries come first, branches only the tree knows come last.
+    for (const b of new Set([branchPaths.branches[0], branchPaths.branches.at(-1)])) {
+      checks.push([`${linePref}${b.slug}/${b.vetev}/`, '<h1']);
+    }
   }
   if (slugs.records.length > 0) {
     checks.push([`${recPref}${slugs.records[0]}/`, '<h1']);

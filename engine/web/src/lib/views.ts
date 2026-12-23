@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { publicResearchFields, withDb, getProjectConfig, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags } from './db.ts';
+import { derivedBranches, hasDerivedBranches } from './branchTree.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
 import { getRoutes } from '../i18n/routes.ts';
@@ -149,6 +150,7 @@ export function getFanChartNodes(maxGen = 6, dbPath?: string) {
 export function getLineagesAndBranches(dbPath?: string) {
   const cfg = getProjectConfig(dbPath);
   return withDb((db) => {
+    const derived = hasDerivedBranches(db) ? derivedBranches(db).filter((b) => b.kind !== 'part') : null;
     const branchRows = db.prepare('SELECT * FROM branches ORDER BY line_slug, slug').all() as Array<Record<string, any>>;
     const byLine = new Map<string, Array<any>>();
     for (const b of branchRows) {
@@ -207,6 +209,7 @@ export function getLineagesAndBranches(dbPath?: string) {
         ancestor_count: lineAncestors.length,
         documented_count: docCount,
         branches: byLine.get(l.slug) ?? [],
+        branch_count: derived ? derived.filter((b) => b.line === l.slug).length : (byLine.get(l.slug) ?? []).length,
         hypotheses: lineHyps,
         ancestors: lineAncestors.map((r) => ({
           id: String(r.id),
@@ -1429,6 +1432,13 @@ export function listStaticBranchPaths(dbPath?: string): {
     for (const osoba of Object.keys(pmap)) {
       if (!osoba) continue;
       personSet.set(`${lineSlug}/${vetev}/${osoba}`, { slug: lineSlug, vetev, osoba });
+    }
+  }
+  // A page for every branch of the tree, and for the address it had before an entry named it.
+  for (const b of withDb((db) => derivedBranches(db), dbPath)) {
+    for (const vetev of [b.slug, b.autoSlug]) {
+      const key = `${b.line}/${vetev}`;
+      if (vetev && !branchSet.has(key)) branchSet.set(key, { slug: b.line, vetev });
     }
   }
   for (const key of Object.keys(cfg.branch_redirects?.branches ?? {})) {
