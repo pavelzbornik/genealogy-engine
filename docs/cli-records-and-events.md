@@ -37,6 +37,17 @@ A transcription string edits only `orig`. An object such as `{"transcription":{"
 
 Use `record apply` for a full extraction. It refuses a bundle that omits stored metadata, including review notes, causes of death, and crop details. Copy those fields from `record show` or clear them explicitly. Re-extraction clears verification. Relocating events with an unchanged record keeps it.
 
+### Register pages kept as text
+
+A record of kind `page_text` holds one whole register page as text when its entries are about strangers. It needs `scan`, `summary` and a transcription, and refuses events, persons and relationships. House numbers in its text need no address. The site shows it as "Page text" with its volume, and `report volume --scan` lists it as already read. [`page-text.md`](../engine/skills/genealogy-core/page-text.md) has an example.
+
+`backfill-page-text` converts pages that were stored as `index` records. Give it the words that begin their summaries. It prints what it would convert, what it skips and why, and how many other `index` records stay. Records that mention an index, hold one line of text, or match `--review REGEX` are listed for a check by hand and not converted. Convert one of those with `record update <id> '{"kind":"page_text"}'`. Add `--apply` to write.
+
+```bash
+genealogy-engine backfill-page-text --summary-prefix "Chance find"
+genealogy-engine backfill-page-text --summary-prefix "Chance find" --apply
+```
+
 ### Record media and highlight boxes
 
 `record show rec_1 --media` and `record media rec_1` list the scan and preview in both folder layouts. Removal leaves the record intact and stops if any matching file is a symlink, untracked, or different from its committed copy. Clear highlights separately to remove the boxes, crop status, and crop note. Run again without `--dry-run` to apply a preview.
