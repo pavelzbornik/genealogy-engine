@@ -80,12 +80,18 @@ def guard_problem(db, root, guard):
     """Why a set must not be shown with the current database, or None. Names rules, never people."""
     if not isinstance(guard, dict) or guard.get("version") != GUARD_VERSION:
         return "it has no privacy guard"
+    try:
+        return _broken_rule(db, root, guard)
+    except (KeyError, TypeError, AttributeError):
+        return "its privacy guard is damaged"
+
+
+def _broken_rule(db, root, guard):
     if _living_policy(db) != guard["living_policy"]:
         return "the living policy changed"
     people = _people(db)
-    aliases = dict(db.execute("SELECT legacy_id, person_id FROM person_legacy_ids"))
     for pid in guard["people"]:
-        withheld, kinds = people.get(pid) or people.get(aliases.get(pid)) or (True, [])
+        withheld, kinds = people.get(pid, (True, []))
         if withheld:
             return "a person in it became living or private, or was removed"
         if set(kinds) - set(guard["restricted_events"].get(pid, [])):

@@ -54,10 +54,8 @@ function allowed(db: DatabaseSync, guard: Guard | undefined, root: string) {
       kinds: JSON.parse(String(p.extra_json || '{}')).restricted_events ?? [],
     });
   }
-  const aliases = new Map(db.prepare('SELECT legacy_id, person_id FROM person_legacy_ids').all()
-    .map(r => [String(r.legacy_id), String(r.person_id)]));
   for (const id of guard.people) {
-    const person = people.get(id) ?? people.get(aliases.get(id) ?? '');
+    const person = people.get(id);
     if (!person || person.withheld) return false;
     if (person.kinds.some(kind => !guard.restricted_events[id]?.includes(kind))) return false;
   }
@@ -78,10 +76,15 @@ function allowed(db: DatabaseSync, guard: Guard | undefined, root: string) {
 function load(dbPath: string, root: string) {
   const path = join(dirname(dbPath), 'books', 'catalog.json');
   if (!existsSync(path)) return;
-  const data = JSON.parse(readFileSync(path, 'utf8'));
-  if (!/^[a-f0-9]{32}$/.test(data.id)) return;
-  if (!withDb(db => data.revision === revision(db) || allowed(db, data.guard, root), dbPath)) return;
-  return data;
+  try {
+    const data = JSON.parse(readFileSync(path, 'utf8'));
+    if (!/^[a-f0-9]{32}$/.test(data.id)) return;
+    if (!withDb(db => data.revision === revision(db) || allowed(db, data.guard, root), dbPath)) return;
+    return data;
+  } catch (error) {
+    // A damaged catalog or guard hides the books and leaves the rest of the site alone.
+    console.error('Book library hidden:', error);
+  }
 }
 
 function listed(data: any): Volume[] {

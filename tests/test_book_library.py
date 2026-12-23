@@ -6,6 +6,8 @@ import sqlite3
 import sys
 import threading
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import closing
+from datetime import date
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -13,6 +15,8 @@ import pytest
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 from engine.core import book_geography, book_library as library  # noqa: E402
+from engine.core.db import connect_db, sync_db  # noqa: E402
+from engine.core.storage import CanonicalStore  # noqa: E402
 from test_export_book import _seed_book_workspace  # noqa: E402
 
 
@@ -53,6 +57,8 @@ def holds(root, db):
     "UPDATE persons SET privacy='private' WHERE id='I8'",
     "UPDATE persons SET extra_json='{\"restricted_events\": [\"birth\"]}' WHERE id='I8'",
     "DELETE FROM persons WHERE id='I8'",
+    "DELETE FROM persons WHERE id='I8'; INSERT INTO person_legacy_ids VALUES ('I8', 'I9', 'p')",
+    "DELETE FROM person_computed WHERE person_id='I8'",
     "UPDATE records SET private=1 WHERE id='rec_1750_bapt'",
     "UPDATE records SET private=1 WHERE id='rec_1780_marr'",
     "DELETE FROM records WHERE id='rec_1750_bapt'",
@@ -75,8 +81,7 @@ def test_an_older_set_survives_ordinary_changes(workspace):
     library.publish(root, db, jobs=1)
     change(db, "INSERT INTO persons(id, source_file) VALUES ('I900', 'p')",
            "INSERT INTO person_computed(person_id, is_living) VALUES ('I900', 1)",
-           "UPDATE persons SET notes='longer' WHERE id='I8'",
-           "INSERT INTO person_legacy_ids VALUES ('I9', 'I8', 'p')", "DELETE FROM persons WHERE id='I9'")
+           "UPDATE persons SET notes='longer' WHERE id='I8'")
     assert holds(root, db)
 
 
@@ -94,7 +99,45 @@ def test_an_unknown_guard_fails_closed(workspace):
     with sqlite3.connect(db) as con:
         con.row_factory = sqlite3.Row
         assert library.guard_problem(con, root, None)
-        assert library.guard_problem(con, root, {"version": 99})
+        for guard in ({}, "x", {"version": 0}, {"version": 99}, {"version": library.GUARD_VERSION},
+                      {**library.build_guard(con, root, []), "people": 7}):
+            assert library.guard_problem(con, root, guard)
+
+
+def test_a_calculated_living_status_hides_the_set(tmp_path):
+    """No mark says living here: a real sync works it out from the dates and the policy."""
+    def write(birth, death, years=100):
+        store.save_project({"schema_version": 1, "id": "t", "locale": "en", "name": "T", "root_person_id": "P1",
+                            "adapters": ["cz"], "living_policy": {"presumed_dead_after_years": years}})
+        for old in (tmp_path / "data" / "events").rglob("*.json"):
+            old.unlink()
+        for kind, year in (("birth", birth), ("death", death)):
+            if year:
+                event = {"id": f"ev_{kind}", "kind": kind, "status": "accepted",
+                         "date": {"iso": str(year), "year": year, "text": str(year)},
+                         "participants": [{"person_id": "P1", "role": "principal"}], "evidence": []}
+                store.upsert_sharded_dict(store.event_shard_path(event), {event["id"]: event})
+        db_path = tmp_path / "engine.sqlite"
+        sync_db(store.root, db_path=str(db_path), force=True)
+        return connect_db(str(db_path), read_only=True)
+
+    store = CanonicalStore(str(tmp_path))
+    store.upsert_sharded_dict(store.person_shard_path("P1"), {
+        "P1": {"id": "P1", "full_name": "John Miller", "given_name": "John", "surname": "Miller", "sex": "M"}})
+    recent = date.today().year - 60
+    with closing(write(recent, recent + 50)) as con:
+        dead = library.build_guard(con, tmp_path, [])
+        assert dead["people"] == ["P1"]
+    with closing(write(recent, None)) as con:
+        assert "living" in library.guard_problem(con, tmp_path, dead)
+    with closing(write(1850, None)) as con:
+        old = library.build_guard(con, tmp_path, [])
+        assert old["people"] == ["P1"]
+    with closing(write(recent, None)) as con:
+        assert "living" in library.guard_problem(con, tmp_path, old)
+    with closing(write(1850, None, years=300)) as con:
+        assert library.guard_problem(con, tmp_path, old)
+        assert "living" in library.guard_problem(con, tmp_path, {**old, "living_policy": library._living_policy(con)})
 
 
 def _during_render(monkeypatch, action):

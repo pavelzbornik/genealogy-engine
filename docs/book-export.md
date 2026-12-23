@@ -237,10 +237,11 @@ The publisher switches the catalog only after all volumes finish. A failed build
 
 After a sync the previous set stays online until the next one is ready, so a download can be out of date. The catalog carries a guard that SSR checks against the current database on each request. All book links return 404 at once when:
 
-- a person who could appear in the set becomes living or restricted, gets another restricted event, or is removed without an entry in another person's `legacy_ids`;
+- a person who could appear in the set becomes living or restricted, gets another restricted event, or is removed or merged into another person;
 - a record becomes private, or a printed scan or map is removed;
 - a living or restricted person is added to a printed scan;
-- `living_policy` changes.
+- `living_policy` changes, which includes switching the personal edition off;
+- the guard is missing, damaged or from another engine version.
 
 The guard sees these markers only. A detail deleted from a story, note or record text stays in the old PDF until the next successful build. To withdraw the library at once, remove `books/catalog.json` and disable any timer. Already downloaded PDFs remain with their readers.
 
