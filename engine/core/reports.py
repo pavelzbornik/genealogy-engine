@@ -357,6 +357,45 @@ def line_report(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
     return result
 
 
+def branches_report(con: sqlite3.Connection, slug: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Each lineage's derived branches, the entries that name them, and what does not fit."""
+    from .branches import derive, load_inputs, protected_years
+
+    inputs = load_inputs(con)
+    trees = derive(inputs, hide_year=protected_years(inputs))
+    if slug is not None and slug not in trees:
+        raise ValueError(f"Unknown lineage: {slug}")
+    names = {line.get('slug'): line.get('name') for line in inputs.lineages}
+    links = {'unlinked': 'none'}
+    return [{
+        'lineage': key, 'name': names.get(key) or key, 'people': tree.total, 'on_the_line': len(tree.line),
+        'branches': [{
+            'slug': b.slug, 'name': b.name, 'people': b.people, 'year_from': b.year_from, 'year_to': b.year_to,
+            'link': links.get(b.kind) or ('probable' if b.probable else 'documented'), 'founder': b.root,
+            'entry': b.entry, 'part_of': b.parent_slug or None, 'married_in': b.married_in} for b in tree.branches],
+        'without_a_place': tree.unplaced,
+        'problems': [{'code': p.code, 'message': p.message, 'ids': list(p.ids)} for p in tree.problems],
+    } for key, tree in trees.items() if slug in (None, key)]
+
+
+def format_branches(report: List[Dict[str, Any]]) -> str:
+    out: List[str] = []
+    for line in report:
+        out.append(f"{line['name']} ({line['lineage']}): {line['people']} people with the name, "
+                   f"{line['on_the_line']} on the direct line")
+        for b in line['branches']:
+            years = f"{b['year_from']}–{b['year_to']}" if b['year_from'] else 'no years'
+            link = {'none': 'no link to the line'}.get(b['link'], b['link'] + ' link')
+            if b['part_of']:
+                link = f"part of {b['part_of']}"
+            note = '' if b['entry'] else ' (no entry)'
+            out.append(f"  {b['slug']}: {b['people']} people, {years}, {link}, {b['name']}{note}")
+        if line['without_a_place']:
+            out.append(f"  Entries without a place in the drawing: {', '.join(line['without_a_place'])}")
+        out.extend(f"  ! {p['message']} [{', '.join(p['ids'])}]" for p in line['problems'])
+    return '\n'.join(out)
+
+
 def missing_report(con: sqlite3.Connection) -> Dict[str, Any]:
     return {
         'without_transcription': _rows(con, "SELECT id, title FROM records WHERE trim(orig_text)='' AND trim(translation_text)='' "

@@ -20,7 +20,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.20"
+SCHEMA_VERSION = "1.3.21"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -251,6 +251,39 @@ CREATE TABLE IF NOT EXISTS branches (
     description TEXT NOT NULL DEFAULT '',
     extra_json TEXT NOT NULL DEFAULT '{}',
     source_file TEXT NOT NULL
+);
+
+-- Computed by branches.recompute from the relationships; `branches` above only names them.
+CREATE TABLE IF NOT EXISTS derived_branches (
+    line_slug TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    slug TEXT NOT NULL,
+    kind TEXT NOT NULL,                 -- side, unlinked, part
+    root_person_id TEXT NOT NULL,
+    attach_person_id TEXT,              -- the person on the direct line a side branch leaves
+    people INTEGER NOT NULL,
+    probable INTEGER NOT NULL DEFAULT 0,
+    year_from INTEGER,
+    year_to INTEGER,
+    name TEXT NOT NULL DEFAULT '',
+    auto_name INTEGER NOT NULL DEFAULT 1,
+    entry_id TEXT,
+    parent_slug TEXT NOT NULL DEFAULT '',
+    auto_slug TEXT NOT NULL DEFAULT '',
+    married_in_json TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (line_slug, position)
+);
+
+CREATE TABLE IF NOT EXISTS derived_branch_members (
+    line_slug TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    parent_id TEXT,
+    part TEXT NOT NULL,                 -- line, side, twig, unlinked, rest
+    branch_slug TEXT NOT NULL DEFAULT '',
+    probable INTEGER NOT NULL DEFAULT 0,
+    year INTEGER NOT NULL,              -- where the person stands in the drawing
+    estimated INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (line_slug, person_id)
 );
 
 CREATE TABLE IF NOT EXISTS surnames (
@@ -1496,6 +1529,10 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refre
                     _split_private_records(con)
                 if needs_derived:
                     _recompute_derived(con, ont)
+                if needs_derived or {"branches", "surnames"} & (
+                        {existing[rel][0] for rel in deleted} | {row[2] for row in changed}):
+                    from .branches import recompute
+                    recompute(con)
                 logs_changed = any(existing[rel][0] == "log" for rel in deleted) or any(
                     kind == "log" for _, _, kind, *_ in changed
                 )

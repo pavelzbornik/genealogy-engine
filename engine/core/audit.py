@@ -1082,6 +1082,9 @@ def check_links(con, root: Any) -> List[AuditFinding]:
                 valid_branch_persons.add((ls, bs, str(ms)))
             for ps in (ex.get("persons") or {}).keys():
                 valid_branch_persons.add((ls, bs, str(ps)))
+    if _table_exists(con, "derived_branches"):
+        for line_slug, bslug, auto in con.execute("SELECT line_slug, slug, auto_slug FROM derived_branches"):
+            valid_branches.update({(str(line_slug), str(bslug)), (str(line_slug), str(auto))})
 
     valid_places: Set[str] = set()
     for pl_id, ex_json in con.execute("SELECT id, extra_json FROM places"):
@@ -1506,6 +1509,20 @@ def check_surnames(con, *, include_content: bool, include_references: bool) -> L
     return findings
 
 
+def check_branches(con) -> List[AuditFinding]:
+    """One warning when hand-written branch entries and the tree disagree; `report branches` has the details."""
+    from .branches import derive, load_inputs
+
+    found = {slug: len(tree.problems) for slug, tree in derive(load_inputs(con)).items() if tree.problems}
+    if not found:
+        return []
+    count = sum(found.values())
+    return [AuditFinding(
+        "content", "warning", "branches_to_review",
+        f"{count} thing{'s' if count > 1 else ''} to review in the family branches; run `report branches`",
+        sorted(found))]
+
+
 def run_audit(
     con,
     root: Any,
@@ -1552,6 +1569,7 @@ def run_audit(
         )
     if "content" in selected:
         findings.extend(check_incomplete_names(con, main_only=main_only))
+        findings.extend(check_branches(con))
     if "content" in selected or "references" in selected:
         findings.extend(check_surnames(con, include_content="content" in selected,
                                        include_references="references" in selected))

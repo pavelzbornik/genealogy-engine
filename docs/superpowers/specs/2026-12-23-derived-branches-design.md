@@ -46,7 +46,7 @@ One Python module runs after the relationships are imported.
 
 1. **Surname.** The spellings come from the rule the book already uses (`surname_forms`): `surnames.json`, the lineage's `forms`, then the root person's surname. That rule moves to a shared place. Married names do not count.
 2. **Direct line.** The focus person's ancestors who bear the surname, from the lineage's anchor up to the earliest one.
-3. **Parent links.** Accepted parent and child relationships between bearers. A person has one place: when both parents bear the name, the link on the direct line wins, then the father's, then the lower person ID. A cycle stops at the second visit and is reported.
+3. **Parent links.** Accepted parent and child relationships between bearers. A person has one place: when both parents bear the name, the link on the direct line wins, then a parent who descends from that line, then the father's, then the lower person ID. A cycle stops at the second visit and is reported.
 4. **Side branch.** A child of a direct ancestor who is not on the line, with all descendants who bear the name. A single person without descendants stays in the drawing as a twig and does not count as a branch.
 5. **Unlinked family.** Any other connected group of at least two bearers, rooted at its earliest ancestor. When a group has several earliest ancestors, the one with the most descendants is drawn and the others join the smaller groups.
 6. **Certainty.** A link is probable when its relationship's confidence is `prob`. A branch is probable when the link to the trunk, or any trunk link below that point, is probable.

@@ -248,3 +248,114 @@ def test_a_lineage_without_a_known_anchor_puts_everyone_beside_the_line():
     d = derive(Inputs(lineages=[dict(slug="vole", legacy_k=9, forms=["Volek"])], people=t.people, links=t.links,
                       by_kekule={}, entries=[]))["vole"]
     assert d.line == [] and d.total == 11 and parts(d) == {"rest": 11}
+
+
+def entry(eid, *founders, **kw):
+    return dict(dict(id=eid, line_slug="vole", slug=eid, name=eid.title(), founder_ids=list(founders),
+                     relation_type="", extra={}), **kw)
+
+
+def codes(d):
+    return [(p.code, p.ids) for p in d.problems]
+
+
+def test_the_entry_nearest_the_root_names_the_branch_and_a_deeper_one_is_a_part_of_it():
+    d = line_tree().derive([entry("deep", "A11", "A1"), entry("top", "A2", "A", relation_type="collateral")])
+    branch = d.branch("A")
+    assert (branch.entry, branch.slug, branch.name, branch.auto_name, branch.auto_slug) == (
+        "top", "top", "Top", False, "b-a")
+    part = next(b for b in d.branches if b.kind == "part")
+    assert (part.entry, part.slug, part.root, part.parent_slug, part.people, part.attach) == (
+        "deep", "deep", "A1", "top", 2, None)
+    assert {d.members[i].branch for i in ("A", "A1", "A11", "A2")} == {"top"}
+    assert d.branches[-1] is part and d.problems == [] and d.unplaced == []
+
+
+def test_a_lone_deep_founder_still_names_the_whole_branch_and_stored_figures_are_ignored():
+    d = line_tree().derive([entry("e", "A11", extra={"member_count": 99}, relation_type="bocni")])
+    assert (d.branch("A").entry, d.branch("A").people) == ("e", 4)
+
+
+def test_two_entries_at_the_same_depth_are_reported_and_the_second_keeps_a_page():
+    d = line_tree().derive([entry("two", "A"), entry("one", "A")])
+    assert d.branch("A").entry == "one"
+    assert [(b.entry, b.kind, b.people) for b in d.branches if b.kind == "part"] == [("two", "part", 4)]
+    assert codes(d) == [("two_entries", ("one", "two"))]
+
+
+def test_entries_that_have_no_place_in_the_drawing_are_listed_with_the_reason():
+    t = line_tree()
+    t.add("X", None, 1801)
+    d = t.derive([entry("none"), entry("line", "L3"), entry("twig", "T"), entry("gone", "NOBODY"), entry("rest", "X")])
+    assert d.unplaced == ["gone", "line", "none", "rest", "twig"]
+    assert codes(d) == [("no_founders", ("gone",)), ("founder_on_line", ("line",)), ("no_founders", ("none",)),
+                        ("founder_alone", ("rest",)), ("founder_alone", ("twig",))]
+
+
+def test_a_stored_status_that_contradicts_the_tree_is_reported():
+    t = line_tree()
+    t.add("P", "L4", 1738, conf="prob")
+    t.add("P1", "P", 1770)
+    d = t.derive([entry("a", "A", relation_type="unlinked"), entry("b", "B", relation_type="bocni"),
+                  entry("p", "P", relation_type="collateral")])
+    assert codes(d) == [("status_conflict", ("a",)), ("status_conflict", ("p",))]
+    assert d.branch("A").kind == "side"
+
+
+def test_a_small_unlinked_family_with_an_entry_gets_a_page():
+    t = line_tree()
+    t.add("U", None, 1750)
+    t.add("U1", "U", 1780)
+    d = t.derive([entry("u", "U1", relation_type="unlinked")])
+    assert (d.branch("U").kind, d.branch("U").entry, d.branch("U").people) == ("unlinked", "u", 2)
+    assert d.problems == []
+
+
+def test_a_large_branch_without_an_entry_is_reported():
+    t = line_tree()
+    for i in range(10):
+        t.add(f"B2{i}", "B", 1825 + i)
+    assert codes(t.derive()) == [("large_unnamed", ("B",))]
+    assert t.derive([entry("b", "B")]).problems == []
+
+
+def test_a_family_of_another_name_is_linked_from_the_branch_it_married_into():
+    t = line_tree()
+    t.add("S", None, 1740, surname="Srnka")
+    t.add("S1", "S", 1770, surname="Srnková", sex="F")
+    t.add("K", None, 1740, surname="Krtek")
+    t.add("K1", "K", 1770, surname="Krtková", sex="F")
+    t.link("K1", "B1", role="mother")
+    t.add("O", None, 1740, surname="Osika")
+    data = t.inputs([entry("srnkovi", "S", relation_type="by_marriage"), entry("krtkovi", "K"), entry("osikovi", "O")])
+    data.couples = [("A1", "S1")]
+    d = derive(data)["vole"]
+    assert d.branch("A").married_in == ["srnkovi"] and d.branch("B").married_in == ["krtkovi"]
+    assert d.unplaced == ["osikovi"] and d.problems == []
+
+
+def test_an_automatic_slug_never_takes_the_slug_of_an_entry():
+    d = line_tree().derive([entry("other", "B", slug="b-a")])
+    assert d.branch("B").slug == "b-a" and d.branch("A").slug == "b-a-2"
+    t = line_tree()
+    t.add("a", "L4", 1740)
+    t.add("a_1", "a", 1770)
+    slugs = [b.slug for b in t.derive().branches]
+    assert len(slugs) == len(set(slugs))
+
+
+def test_relationships_the_engine_ignores_are_reported_when_they_touch_the_name():
+    data = line_tree().inputs()
+    data.skipped = [("R9", "A", "W", "spouse", "accepted"), ("R8", "W", "Q", "spouse", "accepted")]
+    assert codes(derive(data)["vole"]) == [("skipped_relationship", ("R9",))]
+
+
+def test_a_parent_who_descends_from_the_line_wins_over_a_father_who_took_the_name():
+    t = line_tree()
+    t.add("H", None, 1764)                     # came from another family and is recorded under the house name
+    t.add("C", "H", 1801)
+    t.link("A1", "C", role="mother")
+    t.add("C1", "C", 1830)
+    d = t.derive()
+    assert d.members["C"].parent == "A1" and d.branch("A").people == 6
+    assert d.members["H"].part == "rest"

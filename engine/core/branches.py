@@ -15,12 +15,16 @@ from statistics import median
 from typing import AbstractSet, Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .calendars import fold_ascii
+from .publication_privacy import is_restricted, restricted_events
 
 GENERATION = 30         # years between a parent and a child, for estimated years only
 UNLINKED_MIN = 15       # an unlinked family from this size gets its own tree and page
 SHOW_SINGLE_MIN = 15    # one side branch alone shows the section from this size
+LARGE_MIN = 12          # a branch from this size is worth a name and a text
 
 _ROLE_ORDER = {"father": 0, "mother": 1}
+_DECIDED = {"accepted", "disputed", "superseded", "rejected", "proposed"}   # a status somebody chose on purpose
+_STATUSES = {"side": {"collateral", "bocni"}, "probable": {"probable", "prob"}, "unlinked": {"unlinked", "none"}}
 
 
 def fold(value: Any) -> str:
@@ -88,6 +92,7 @@ class Branch:
     auto_name: bool = True
     entry: Optional[str] = None
     parent_slug: str = ""           # the branch a part belongs to
+    auto_slug: str = ""             # its address before an entry named it
     married_in: List[str] = field(default_factory=list)   # entries of in-law families, linked from this page
 
 
@@ -106,6 +111,7 @@ class LineageBranches:
     branches: List[Branch]
     children: Dict[str, List[str]]
     problems: List[Problem] = field(default_factory=list)
+    unplaced: List[str] = field(default_factory=list)     # entries with no place in the drawing
 
     @property
     def total(self) -> int:
@@ -191,7 +197,12 @@ def derive(inputs: Inputs, exclude: Iterable[str] = (), hide_year: Iterable[str]
             gone.add(cur)
             stack.extend(kids.get(cur, ()))
     hidden = set(hide_year)
-    return {line["slug"]: _derive_line(line, inputs, gone, hidden) for line in inputs.lineages if line.get("slug")}
+    result = {}
+    for line in inputs.lineages:
+        if line.get("slug"):
+            tree = result[line["slug"]] = _derive_line(line, inputs, gone, hidden)
+            _place_entries(tree, inputs, kids)
+    return result
 
 
 def _derive_line(line: Mapping[str, Any], inputs: Inputs, gone: Set[str], hidden: Set[str]) -> LineageBranches:
@@ -226,7 +237,19 @@ def _derive_line(line: Mapping[str, Any], inputs: Inputs, gone: Set[str], hidden
         own_line.reverse()
     on_line = {pid: n for n, pid in enumerate(own_line)}
 
-    # One parent each: the line, then the father, then the lower ID.
+    # One parent each: on the line, descended from it, the father, then the lower ID. A man recorded under his wife's
+    # name must not cut their children off from her family.
+    below: Dict[str, List[str]] = defaultdict(list)
+    for child, links in parents.items():
+        for link in links:
+            below[link.parent].append(child)
+    descended: Set[str] = set()
+    todo = list(own_line)
+    while todo:
+        cur = todo.pop()
+        if cur not in descended:
+            descended.add(cur)
+            todo.extend(below.get(cur, ()))
     parent: Dict[str, Link] = {}
     for child, links in parents.items():
         if child in on_line:
@@ -234,7 +257,8 @@ def _derive_line(line: Mapping[str, Any], inputs: Inputs, gone: Set[str], hidden
                 above = own_line[on_line[child] - 1]
                 parent[child] = min((x for x in links if x.parent == above), key=lambda x: x.id)
             continue
-        parent[child] = min(links, key=lambda x: (x.parent not in on_line, _ROLE_ORDER.get(x.role, 2), x.parent, x.id))
+        parent[child] = min(links, key=lambda x: (x.parent not in on_line, x.parent not in descended,
+                                                  _ROLE_ORDER.get(x.role, 2), x.parent, x.id))
 
     known = {pid: people[pid].year for pid in bearers if people[pid].year is not None and pid not in hidden}
     children: Dict[str, List[str]] = defaultdict(list)
@@ -281,11 +305,11 @@ def _derive_line(line: Mapping[str, Any], inputs: Inputs, gone: Set[str], hidden
     def add(root: str, kind: str, attach: Optional[str], probable: bool) -> Branch:
         ids = result.subtree(root)
         years = [known[i] for i in ids if i in known]
-        branch = Branch(slug=auto_slug(root), kind=kind, root=root, attach=attach, people=len(ids), probable=probable,
+        branch = Branch(slug="", kind=kind, root=root, attach=attach, people=len(ids), probable=probable,
                         year_from=min(years) if years else None, year_to=max(years) if years else None,
                         name=_auto_name(people[root], hidden))
         for i in ids:
-            members[i].part, members[i].branch = kind, branch.slug
+            members[i].part = kind
         result.branches.append(branch)
         return branch
 
@@ -330,7 +354,111 @@ def _derive_line(line: Mapping[str, Any], inputs: Inputs, gone: Set[str], hidden
             add(top, "unlinked", None, False)
     rank = {"side": 0, "unlinked": 1}
     result.branches.sort(key=lambda b: (rank[b.kind], -b.people, members[b.root].year, b.root))
+    taken = {e.get("slug") for e in inputs.entries if e.get("line_slug") == line["slug"]}
+    for branch in result.branches:
+        slug, n = auto_slug(branch.root), 1
+        while slug in taken:
+            n += 1
+            slug = f"{auto_slug(branch.root)}-{n}"
+        taken.add(slug)
+        branch.slug = branch.auto_slug = slug
+        for pid in result.subtree(branch.root):
+            members[pid].branch = slug
     return result
+
+
+def _place_entries(tree: LineageBranches, inputs: Inputs, kids: Mapping[str, AbstractSet[str]]) -> None:
+    """Give each hand-written entry its place: it names a branch, is a part of one, or is linked from one."""
+    members, problems = tree.members, tree.problems
+    by_slug = {b.slug: b for b in tree.branches}
+
+    def report(code: str, message: str, *ids: str) -> None:
+        problems.append(Problem(code, message, ids))
+
+    def depth(pid: str) -> int:
+        n = 0
+        while members[pid].branch and pid != by_slug[members[pid].branch].root:
+            pid, n = members[pid].parent or "", n + 1
+        return n
+
+    entries = sorted((e for e in inputs.entries if e.get("line_slug") == tree.slug), key=lambda e: str(e["id"]))
+    claims: Dict[str, List[Tuple[int, str, str, Dict[str, Any]]]] = defaultdict(list)
+    for entry in entries:
+        eid, name, status = str(entry["id"]), str(entry.get("name") or entry["id"]), entry.get("relation_type") or ""
+        founders = [f for f in entry.get("founder_ids") or () if f in inputs.people]
+        placed = [f for f in founders if f in members and members[f].branch]
+        if placed:
+            best = min(placed, key=lambda f: (depth(f), f))
+            claims[members[best].branch].append((depth(best), eid, best, entry))
+            continue
+        bearers = [f for f in founders if f in members]
+        host = _married_into(tree, inputs, kids, founders) if founders and not bearers else None
+        if host:
+            by_slug[host].married_in.append(eid)
+        else:
+            tree.unplaced.append(eid)
+        if not founders:
+            report("no_founders", f"{name} names no founder who is in the tree, so its page keeps the stored text "
+                                  "and figures", eid)
+        elif any(members[f].part == "line" for f in bearers):
+            if status != "direct":
+                report("founder_on_line", f"The founder of {name} is on the direct line, not in a branch", eid)
+        elif bearers:
+            report("founder_alone", f"The founder of {name} has no recorded descendants or relatives with the name", eid)
+
+    for slug, found in claims.items():
+        branch = by_slug[slug]
+        found.sort(key=lambda c: c[:2])
+        expected = "probable" if branch.kind == "side" and branch.probable else branch.kind
+        for n, (level, eid, founder, entry) in enumerate(found):
+            name, status = str(entry.get("name") or eid), entry.get("relation_type") or ""
+            if n == 0:
+                branch.entry, branch.name, branch.auto_name = eid, name, False
+                branch.slug = str(entry.get("slug") or branch.slug)
+            else:
+                ids = tree.subtree(founder)
+                years = [members[i].year for i in ids if not members[i].estimated]
+                tree.branches.append(Branch(
+                    slug=str(entry.get("slug") or eid), kind="part", root=founder, attach=None, people=len(ids),
+                    probable=branch.probable, year_from=min(years) if years else None,
+                    year_to=max(years) if years else None, name=name, auto_name=False, entry=eid,
+                    parent_slug=branch.slug, auto_slug=auto_slug(founder)))
+                if level == found[0][0]:
+                    report("two_entries", f"{found[0][3].get('name') or found[0][1]} and {name} describe the same branch",
+                           found[0][1], eid)
+            if status and status not in _STATUSES[expected]:
+                truth = {"side": "it descends from the direct line", "probable": "its link to the direct line is probable",
+                         "unlinked": "it has no link to the direct line"}[expected]
+                report("status_conflict", f"{name} is stored as {status!r}, but {truth}", eid)
+        for pid in tree.subtree(branch.root):
+            members[pid].branch = branch.slug
+    for branch in tree.branches:
+        if branch.kind != "part" and not branch.entry and branch.people >= LARGE_MIN:
+            report("large_unnamed", f"The branch of {branch.name} has {branch.people} people and no name or text",
+                   branch.root)
+    for rid, a, b, kind, status in inputs.skipped:
+        if a in members or b in members:
+            report("skipped_relationship", f"The tree ignores this relationship because of its type {kind!r} or status "
+                                           f"{status!r}", rid)
+
+
+def _married_into(tree: LineageBranches, inputs: Inputs, kids: Mapping[str, AbstractSet[str]],
+                  founders: Iterable[str]) -> Optional[str]:
+    """The branch a family of another name is most often tied to, by a marriage or a common child."""
+    family: Set[str] = set()
+    todo = list(founders)
+    while todo:
+        cur = todo.pop()
+        if cur not in family and cur not in tree.members:
+            family.add(cur)
+            todo.extend(kids.get(cur, ()))
+    ties = [b if a in family else a for a, b in inputs.couples if (a in family) != (b in family)]
+    ties += [c for a in family for c in kids.get(a, ())]
+    found: Dict[str, int] = defaultdict(int)
+    for pid in ties:
+        if pid in tree.members and tree.members[pid].branch:
+            found[tree.members[pid].branch] += 1
+    return min(found, key=lambda s: (-found[s], s)) if found else None
 
 
 def auto_slug(person_id: str) -> str:
@@ -346,3 +474,70 @@ def _auto_name(person: Person, hidden: AbstractSet[str]) -> str:
     if dated and person.place:
         name += f", {person.place}"
     return name
+
+
+def load_inputs(con: sqlite3.Connection) -> Inputs:
+    """Everything the derivation reads, from a synced database."""
+    row = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
+    project = json.loads(row[0]) if row else {}
+    places = dict(con.execute("SELECT id, name FROM places").fetchall())
+    people: Dict[str, Person] = {}
+    by_kekule: Dict[int, str] = {}
+    for pid, slug, name, surname, maiden, sex, privacy, extra, year, place, living, kekules in con.execute(
+            "SELECT p.id, p.slug, p.full_name, p.surname, p.maiden_surname, p.sex, p.privacy, p.extra_json, "
+            "pc.birth_year, pc.birth_place_id, pc.is_living, pc.all_kekules_json "
+            "FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id ORDER BY p.id"):
+        people[pid] = Person(
+            id=pid, name=name or "", surname=surname or "", maiden=maiden or "", sex=sex or "U", year=year,
+            slug=slug or pid, place=places.get(place) or "", living=bool(living),
+            restricted=is_restricted({"privacy": privacy}), hidden_events=restricted_events({"extra_json": extra}))
+        for k in json.loads(kekules or "[]"):
+            by_kekule.setdefault(k, pid)
+    evidence: Dict[str, Set[str]] = defaultdict(set)
+    for rid, confidence in con.execute("SELECT relationship_id, confidence FROM relationship_evidence"):
+        evidence[rid].add(confidence)
+    links, couples, skipped = [], [], []
+    for rid, kind, a, b, role, status in con.execute(
+            "SELECT id, kind, from_person_id, to_person_id, role, status FROM relationships ORDER BY id"):
+        if kind not in ("parent_child", "couple") or status not in _DECIDED:
+            skipped.append((rid, a, b, kind, status))
+        elif status == "accepted" and a in people and b in people:
+            if kind == "couple":
+                couples.append((a, b))
+            else:
+                # Only "probable" matters here: the best evidence decides, and anything better than it makes the link sure.
+                found = evidence[rid]
+                links.append(Link(rid, a, b, role, "prob" if "prob" in found and "doc" not in found else "doc"))
+    entries = [dict(id=eid, line_slug=line, slug=slug, name=name, founder_ids=json.loads(founders or "[]"),
+                    relation_type=relation, extra=json.loads(extra or "{}"))
+               for eid, line, slug, name, founders, relation, extra in con.execute(
+                   "SELECT id, line_slug, slug, name, founder_ids_json, relation_type, extra_json FROM branches ORDER BY id")]
+    surnames = {slug: json.loads(data or "{}") or {} for slug, data in
+                con.execute("SELECT line_slug, data_json FROM surnames")}
+    return Inputs(lineages=project.get("lineages") or [], people=people, links=links, by_kekule=by_kekule,
+                  entries=entries, surnames=surnames, couples=couples, skipped=skipped)
+
+
+def protected_years(inputs: Inputs) -> Set[str]:
+    """People whose own birth year must not decide where they stand."""
+    return {pid for pid, p in inputs.people.items() if p.restricted or "birth" in p.hidden_events}
+
+
+def recompute(con: sqlite3.Connection) -> None:
+    """Rebuild the derived tables the website reads."""
+    con.execute("DELETE FROM derived_branches")
+    con.execute("DELETE FROM derived_branch_members")
+    inputs = load_inputs(con)
+    for slug, tree in derive(inputs, hide_year=protected_years(inputs)).items():
+        con.executemany(
+            "INSERT INTO derived_branches(line_slug, position, slug, kind, root_person_id, attach_person_id, people, "
+            "probable, year_from, year_to, name, auto_name, entry_id, parent_slug, auto_slug, married_in_json) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(slug, n, b.slug, b.kind, b.root, b.attach, b.people, int(b.probable), b.year_from, b.year_to, b.name,
+              int(b.auto_name), b.entry, b.parent_slug, b.auto_slug, json.dumps(b.married_in))
+             for n, b in enumerate(tree.branches)])
+        con.executemany(
+            "INSERT INTO derived_branch_members(line_slug, person_id, parent_id, part, branch_slug, probable, year, "
+            "estimated) VALUES (?,?,?,?,?,?,?,?)",
+            [(slug, m.id, m.parent, m.part, m.branch, int(m.prob), m.year, int(m.estimated))
+             for m in tree.members.values()])

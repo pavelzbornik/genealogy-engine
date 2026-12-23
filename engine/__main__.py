@@ -1333,7 +1333,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_report = sub.add_parser('report', help='Read-only reports')
     report_sub = p_report.add_subparsers(dest='report_cmd', required=True)
     for name in ('person', 'record', 'volume', 'log', 'place', 'line', 'missing', 'status', 'conflicts', 'missing-parents',
-                 'uncertain', 'handoff', 'backlog'):
+                 'uncertain', 'handoff', 'backlog', 'branches'):
         p = report_sub.add_parser(name)
         p.add_argument('--json', action='store_true')
         p.add_argument('--no-sync', action='store_true')
@@ -1353,6 +1353,8 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument('--detect', action='store_true', help='Also detect unflagged records with uncertain wording')
         elif name == 'handoff':
             p.add_argument('--today', help='Reference date YYYY-MM-DD for overdue requests')
+        elif name == 'branches':
+            p.add_argument('lineage', nargs='?', help='Only this lineage (slug)')
         elif name == 'backlog':
             p.add_argument('--tier', choices=backlog_mod.TIERS, default=None, help='Show only one priority tier (P0..P4)')
             p.add_argument('--kind', default=None, help='Filter to one backlog item kind (e.g. fs_missing_direct_ancestor)')
@@ -1494,6 +1496,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         result = reports.handoff_report(con, root, today=args.today)
                         print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
                               else reports.format_handoff(result), end='\n' if args.json else '')
+                        return 0
+                    if args.report_cmd == 'branches':
+                        result = reports.branches_report(con, args.lineage)
+                        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
+                              else reports.format_branches(result))
                         return 0
                     if args.report_cmd == 'backlog':
                         result = backlog_mod.build_backlog(con, root, today=args.today)
