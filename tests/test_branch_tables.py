@@ -182,3 +182,12 @@ def test_a_link_to_an_automatic_branch_page_is_valid(family):
     finally:
         con.close()
     assert len(bad) == 1 and "b-zz" in bad[0]
+
+
+def test_the_drawing_is_stored_for_a_lineage_that_shows_its_branches(family):
+    root, db = family
+    (data,), = rows(db, "SELECT data_json FROM branch_drawings WHERE line_slug = 'vole'")
+    drawing = json.loads(data)
+    assert {d[0] for d in drawing["wide"]["dots"]} == {"L1", "L2", "L3", "A", "A1", "B", "B1"}
+    assert [g["key"] for g in drawing["groups"]] == ["line", "small"]
+    assert drawing["groups"][1]["branches"] == ["volkovi", "b-b"]

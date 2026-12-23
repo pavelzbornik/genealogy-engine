@@ -286,6 +286,12 @@ CREATE TABLE IF NOT EXISTS derived_branch_members (
     PRIMARY KEY (line_slug, person_id)
 );
 
+-- Positions for the website, computed by branch_layout so that web, chart and book draw the same tree.
+CREATE TABLE IF NOT EXISTS branch_drawings (
+    line_slug TEXT PRIMARY KEY,
+    data_json TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS surnames (
     line_slug TEXT PRIMARY KEY,
     data_json TEXT NOT NULL,

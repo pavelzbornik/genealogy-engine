@@ -525,6 +525,9 @@ def protected_years(inputs: Inputs) -> Set[str]:
 
 def recompute(con: sqlite3.Connection) -> None:
     """Rebuild the derived tables the website reads."""
+    from .branch_layout import drawings      # the layout imports this module
+
+    con.execute("DELETE FROM branch_drawings")
     con.execute("DELETE FROM derived_branches")
     con.execute("DELETE FROM derived_branch_members")
     inputs = load_inputs(con)
@@ -541,3 +544,6 @@ def recompute(con: sqlite3.Connection) -> None:
             "estimated) VALUES (?,?,?,?,?,?,?,?)",
             [(slug, m.id, m.parent, m.part, m.branch, int(m.prob), m.year, int(m.estimated))
              for m in tree.members.values()])
+        if tree.shown:
+            con.execute("INSERT INTO branch_drawings(line_slug, data_json) VALUES (?,?)",
+                        (slug, json.dumps(drawings(tree), ensure_ascii=False, separators=(",", ":"))))
