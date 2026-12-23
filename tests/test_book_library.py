@@ -1,7 +1,6 @@
-"""The SSR book library: what a published set remembers, when it must hide, and builds made on another machine."""
+"""The SSR book library: what a published set remembers, when it must hide, and what an edit during rendering does."""
 import json
 import pickle
-import shutil
 import sqlite3
 import sys
 import threading
@@ -163,59 +162,16 @@ def test_a_person_made_private_during_rendering_stops_the_build(workspace, monke
     assert not (db.parent / "books" / "catalog.json").exists()
 
 
-def _remote(root, db, tmp_path):
-    """Snapshot, then build in another folder, as a second machine would."""
-    far = tmp_path / "far"
-    shutil.copytree(root / "crops", far / "crops")
-    (far / "work").mkdir()
-    assert library.snapshot(db, far / "work" / "engine.sqlite")
-    library.publish(far, far / "work" / "engine.sqlite", jobs=1)
-    return far / "work" / "books"
-
-
-def test_a_set_built_elsewhere_is_installed_and_old_links_lead_to_it(workspace, tmp_path):
+def test_links_of_an_earlier_set_lead_to_the_current_one(workspace):
     root, db = workspace
     library.publish(root, db, jobs=1)
     first = catalog(db)
-    assert not library.snapshot(db, tmp_path / "unused.sqlite")
-    assert not (tmp_path / "unused.sqlite").exists()
     change(db)
-    built = _remote(root, db, tmp_path)
-    change(db)  # the workspace moved on meanwhile
-    assert library.install(root, db, built)
+    library.publish(root, db, jobs=1)
     now = catalog(db)
-    assert now["id"] == json.loads((built / "catalog.json").read_text())["id"]
-    assert now["previous"][first["id"]] == {str(i): [v["slug"], v["edition"]] for i, v in enumerate(first["volumes"])}
+    assert now["previous"] == {first["id"]: {str(i): [v["slug"], v["edition"]] for i, v in enumerate(first["volumes"])}}
     assert (db.parent / "books" / now["id"] / "0.pdf").is_file()
     assert not (db.parent / "books" / first["id"]).exists()
-    assert not library.install(root, db, built)
-    assert not list((db.parent / "books").glob("tmp*"))
-
-
-@pytest.mark.parametrize("damage", ["missing", "short", "name", "id", "version", "private"])
-def test_a_bad_or_private_set_never_replaces_the_good_one(workspace, tmp_path, damage):
-    root, db = workspace
-    library.publish(root, db, jobs=1)
-    good = (db.parent / "books" / "catalog.json").read_bytes()
-    change(db)
-    built = _remote(root, db, tmp_path)
-    data = json.loads((built / "catalog.json").read_text())
-    if damage == "missing":
-        (built / data["id"] / "1.pdf").unlink()
-    elif damage == "short":
-        (built / data["id"] / "1.pdf").write_bytes(b"%")
-    elif damage == "name":
-        data["volumes"][0]["file"] = "../catalog.json"
-    elif damage == "id":
-        data["id"] = "../x"
-    elif damage == "version":
-        data["register_version"] = 0
-    else:
-        change(db, "UPDATE persons SET privacy='private' WHERE id='I8'")
-    (built / "catalog.json").write_text(json.dumps(data))
-    with pytest.raises(RuntimeError):
-        library.install(root, db, built)
-    assert (db.parent / "books" / "catalog.json").read_bytes() == good
 
 
 def test_the_history_of_old_links_is_bounded(workspace):

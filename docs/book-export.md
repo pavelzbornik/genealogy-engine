@@ -233,7 +233,7 @@ The command uses the synchronized database. It produces PDFs and JPEG previews i
 
 For basemaps the publisher requests the map bounds from ArcGIS. It draws names and pins locally.
 
-The publisher switches the catalog only after all volumes finish. A failed build leaves the previous set online.
+The publisher switches the catalog only after all volumes finish. A failed build leaves the previous set online. An edit during rendering does not fail the build: the finished set is checked against the current database by the guard below, and goes online only when it passes.
 
 After a sync the previous set stays online until the next one is ready, so a download can be out of date. The catalog carries a guard that SSR checks against the current database on each request. All book links return 404 at once when:
 
@@ -246,14 +246,6 @@ After a sync the previous set stays online until the next one is ready, so a dow
 The guard sees these markers only. A detail deleted from a story, note or record text stays in the old PDF until the next successful build. To withdraw the library at once, remove `books/catalog.json` and disable any timer. Already downloaded PDFs remain with their readers.
 
 Links from the last 20 sets lead to the same volume of the current set. They never open an old file.
-
-### Building on another machine
-
-Rendering takes many CPU minutes, so another machine can do it. The serving machine keeps the workspace and runs both light steps:
-
-1. `publish-books.py /path/to/workspace --snapshot FILE` copies the synchronized database. It prints `Books are current` and writes no file when there is nothing to build.
-2. Copy `project.json`, the crops folder and the same engine version to the other machine, and the snapshot to its work folder as `engine.sqlite`. Run `publish-books.py` there without a step option.
-3. Copy the resulting `books/` folder back to a temporary folder and run `publish-books.py /path/to/workspace --install FOLDER`. It checks every file and the guard, then switches the catalog last. When anything is wrong, the set online stays.
 
 ## Netlify deployments
 

@@ -169,45 +169,6 @@ def _switch(root, db_path, stage, data):
         shutil.rmtree(output / old["id"], ignore_errors=True)
 
 
-def snapshot(db_path, target):
-    """Copy the synchronized database for a build on another machine. False when the books are current."""
-    old = _read_catalog(db_path.parent / "books")
-    with closing(connect_db(str(db_path), read_only=True)) as db:
-        if _is_current(db, old):
-            return False
-        with closing(sqlite3.connect(target)) as copy:
-            db.backup(copy)
-    return True
-
-
-def install(root, db_path, built):
-    """Put a set online that another machine built from `snapshot`. The set online stays when anything is wrong."""
-    output = db_path.parent / "books"
-    output.mkdir(mode=0o700, exist_ok=True)
-    data = _read_catalog(built)
-    generation = data.get("id")
-    if not _generation(generation) or data.get("register_version") != REGISTER_VERSION or not data.get("volumes"):
-        raise RuntimeError("The built catalog is missing, broken or from another engine version.")
-    if generation == _read_catalog(output).get("id"):
-        return False
-    with tempfile.TemporaryDirectory(dir=output) as temp:
-        files = Path(temp) / generation
-        files.mkdir()
-        for i, volume in enumerate(data["volumes"]):
-            images = volume["images"]
-            if volume["file"] != f"{i}.pdf" or not all(re.fullmatch(rf"{i}-\d+\.jpg", name) for name in images):
-                raise RuntimeError("The built catalog lists an unexpected file.")
-            for name in [volume["file"], *images]:
-                source = built / generation / name
-                if not source.is_file() or not source.stat().st_size:
-                    raise RuntimeError(f"The built set lacks {name}.")
-                shutil.copyfile(source, files / name)
-            if (files / volume["file"]).stat().st_size != volume["size"]:
-                raise RuntimeError(f"{volume['file']} is incomplete.")
-        _switch(root, db_path, Path(temp), data)
-    return True
-
-
 def publish(root, db_path, jobs=2, force=False):
     """Switch the catalog only after all volumes succeed against one database snapshot."""
     output = db_path.parent / "books"
@@ -215,11 +176,11 @@ def publish(root, db_path, jobs=2, force=False):
     old = _read_catalog(output)
     with tempfile.TemporaryDirectory(dir=output) as temp:
         stage = Path(temp)
-        snapshot_db = stage / "snapshot.sqlite"
+        snapshot = stage / "snapshot.sqlite"
         with closing(connect_db(str(db_path), read_only=True)) as db:
             if not force and _is_current(db, old):
                 return False
-            with closing(sqlite3.connect(snapshot_db)) as copy:
+            with closing(sqlite3.connect(snapshot)) as copy:
                 db.backup(copy)
                 version = revision(copy)
                 cfg = json.loads(copy.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()[0])
@@ -230,7 +191,7 @@ def publish(root, db_path, jobs=2, force=False):
         generation = uuid.uuid4().hex
         files = stage / generation
         files.mkdir()
-        tasks = [(root, snapshot_db, files / f"{i}.pdf", slug, edition)
+        tasks = [(root, snapshot, files / f"{i}.pdf", slug, edition)
                  for i, (slug, edition) in enumerate((s, e) for s in targets for e in editions)]
         if jobs == 1:
             volumes = list(map(_render, tasks))
@@ -239,7 +200,7 @@ def publish(root, db_path, jobs=2, force=False):
                 volumes = list(pool.map(_render, tasks))
         shutil.rmtree(files / ".book_thumbs", ignore_errors=True)
         images = {path for volume in volumes for path in volume.pop("sources")}
-        with closing(connect_db(str(snapshot_db), read_only=True)) as db:
+        with closing(connect_db(str(snapshot), read_only=True)) as db:
             guard = build_guard(db, root, images)
         _switch(root, db_path, stage, {"id": generation, "revision": version, "register_version": REGISTER_VERSION,
                                        "guard": guard, "volumes": volumes})
