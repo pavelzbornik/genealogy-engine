@@ -3,6 +3,7 @@
  * powering BranchSection, BranchGraph, LineTimeline, and LineMap.
  */
 import { withDb, getProjectConfig } from './db.ts';
+import { branchTree, derivedBranches, hasDerivedBranches } from './branchTree.ts';
 import { getRecordsByIds } from './views.ts';
 import { getDictionary, kekuleRelation } from '../i18n/index.ts';
 import { isOwnRole, placesPerson } from './roles.ts';
@@ -210,7 +211,27 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         to: null,
       },
     ];
-    for (const b of dbBranches) {
+    const tree = branchTree(db, lineSlug, { name: lineCfg.name, locale, base: `${linePrefix}${lineSlug}/`, focus: cfg.root_person_id });
+    const entryById = new Map(dbBranches.map((b) => [String(b.id), b]));
+    // With derived branches the timeline shows them; an entry only lends its text.
+    for (const b of tree?.branches ?? []) {
+      if (b.kind === 'part') continue;
+      const entry = b.entry ? entryById.get(b.entry) : undefined;
+      const rel = b.kind === 'unlinked' ? 'none' : b.probable ? 'prob' : 'bocni';
+      branchesForSection.push({
+        slug: b.slug,
+        name: b.name,
+        rel,
+        relText: relationLabel(rel, locale),
+        desc: String(entry?.description || ''),
+        href: `${linePrefix}${lineSlug}/${b.slug}/`,
+        misto: parseJson<Record<string, any>>(entry?.extra_json, {}).misto || null,
+        from: b.from,
+        to: b.to,
+        people: b.people,
+      });
+    }
+    for (const b of tree ? [] : dbBranches) {
       const ex = parseJson<Record<string, any>>(b.extra_json, {});
       const rel = relationCode(b.relation_type, ex.rel);
       const relText = String(ex.rel_text || '') || relationLabel(rel, locale);
@@ -425,6 +446,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         : null,
       surnameLine,
       branches: branchesForSection,
+      tree,
       forms: lineCfg.forms ?? [],
       surname,
       surnameGeo: surname?.stats ? surnameGeo : null,

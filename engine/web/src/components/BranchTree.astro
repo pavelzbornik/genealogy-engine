@@ -1,0 +1,143 @@
+---
+import { drawingSvg, type BranchTreeView, type Link } from '../lib/branchTree.ts';
+
+const { tree } = Astro.props as { tree: BranchTreeView };
+const t = tree.text;
+const buttons = tree.groups.filter((g) => g.key !== 'line');
+const links = (all: Link[]) => all.map((l, i) => ({ ...l, sep: i < all.length - 1 ? ', ' : '' }));
+---
+<div class="btree" data-btree>
+  {tree.wide && (
+    <div role="img" aria-label={t.alt}>
+      <div class="pc" set:html={drawingSvg(tree.wide, tree)} />
+      <div class="ph" set:html={drawingSvg(tree.narrow ?? tree.wide, tree, { titles: false })} />
+    </div>
+  )}
+  {buttons.length > 0 && (
+    <div class="keys" data-keys hidden>
+      {buttons.map((g) => (
+        <button type="button" data-k={g.key} aria-pressed="false"><i style={`background:${g.color}`}></i>{g.label} <b>{g.people}</b></button>
+      ))}
+    </div>
+  )}
+  <div class="info" aria-live="polite">
+    {tree.wide && <p data-hint hidden>{t.hint}</p>}
+    {tree.groups.map((g) => (
+      <p data-info={g.key}>
+        <strong style={`color:color-mix(in srgb, ${g.color} 60%, #000)`}>{g.label}</strong> <span class="n">({g.people})</span>{' '}
+        {g.text}{links(g.links).map((l) => <> <a href={l.href}>{l.name}</a>{l.sep.trim()}</>)}{g.tail && ` ${g.tail}`}{g.key === 'small' && g.links.length > 0 && '.'}
+      </p>
+    ))}
+  </div>
+
+  {tree.families.length > 0 && (
+    <>
+      <h3>{t.others}</h3>
+      <p class="muted">{t.othersText}</p>
+      <div class:list={['others', { one: tree.families.length === 1 }]}>
+        {tree.families.map((f) => (
+          <div>
+            <div aria-hidden="true" set:html={drawingSvg(f.drawing, tree)} />
+            <a href={f.href}>{f.name}</a>
+            <span>{f.people}</span>
+          </div>
+        ))}
+      </div>
+    </>
+  )}
+
+  {tree.rest > 0 && (
+    <>
+      <h3>{t.rest}</h3>
+      <p class="muted">{t.rest_people}</p>
+      <div class="seeds" aria-hidden="true">{tree.clusters.map((c) => <Fragment set:html={drawingSvg(c, tree, { natural: true })} />)}</div>
+    </>
+  )}
+  {tree.small.length > 0 && <p class="more">{t.small}{links(tree.small).map((l) => <> <a href={l.href}>{l.name}</a>{l.sep.trim()}</>)}</p>}
+  {tree.unplaced.length > 0 && <p class="more">{t.unplaced}{links(tree.unplaced).map((l) => <> <a href={l.href}>{l.name}</a>{l.sep.trim()}</>)}</p>}
+</div>
+
+<script>
+  for (const box of document.querySelectorAll<HTMLElement>('[data-btree]')) {
+    const keys = [...box.querySelectorAll<HTMLButtonElement>('[data-k]')];
+    const parts = [...box.querySelectorAll<SVGGElement>('[role=img] [data-g]')];
+    const infos = [...box.querySelectorAll<HTMLElement>('[data-info]')];
+    const hint = box.querySelector<HTMLElement>('[data-hint]');
+    if (!parts.length) continue;     // no drawing to highlight: every sentence stays visible
+    let pinned = '';
+    let current: string | null = null;
+    const show = (key: string) => {
+      if (key === current) return;
+      current = key;
+      box.classList.toggle('on', Boolean(key));
+      for (const p of parts) p.classList.toggle('hit', p.dataset.g === key);
+      for (const p of infos) p.hidden = p.dataset.info !== key;
+      if (hint) hint.hidden = Boolean(key);
+    };
+    const keyAt = (target: EventTarget | null) => {
+      const el = (target as Element | null)?.closest<HTMLElement>('[data-g], [data-k]');
+      const key = el && box.contains(el) ? el.dataset.g ?? el.dataset.k ?? '' : '';
+      return infos.some((p) => p.dataset.info === key) ? key : '';
+    };
+    const pin = (key: string) => {
+      pinned = key;
+      for (const b of keys) b.setAttribute('aria-pressed', String(b.dataset.k === pinned));
+      show(pinned);
+    };
+    const row = box.querySelector<HTMLElement>('[data-keys]');
+    if (row) row.hidden = false;
+    show('');
+    // A sentence keeps its own preview, so the mouse can reach the link in it.
+    box.addEventListener('pointerover', (e) => {
+      if (e.pointerType !== 'mouse' || (e.target as Element).closest('.info')) return;
+      show(keyAt(e.target) || pinned);
+    });
+    box.addEventListener('pointerleave', () => show(pinned));
+    box.addEventListener('click', (e) => {
+      if ((e.target as Element).closest('a, .info, .others, .seeds')) return;
+      const key = keyAt(e.target);
+      pin(key === pinned ? '' : key);
+    });
+  }
+</script>
+
+<style>
+  .btree h3 { font-size: 1.12rem; margin: 1.6rem 0 0.1rem; }
+  .btree p { margin: 0.15rem 0 0.6rem; font-size: 0.92rem; }
+  .btree :global(svg) { display: block; }
+  .btree :global(.ax) { stroke: #e9e2d6; fill: none; }
+  .btree :global(.tk) { font: 11px var(--sans); fill: #75695a; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+  .btree :global(.you) { font: 17px var(--serif); fill: #3b2e22; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+  .btree :global(.br) { opacity: 0.6; }
+  .btree :global(.dt circle) { stroke: var(--bg); stroke-width: 0.7; }
+  .btree :global([role='img'] [data-g]) { transition: opacity 0.18s; cursor: pointer; }
+  .btree.on :global([role='img'] [data-g]:not(.hit)) { opacity: 0.13; }
+  .ph { display: none; }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px 8px; justify-content: center; margin-top: 0.4rem; }
+  .keys[hidden] { display: none; }
+  .keys button { font: inherit; font-size: 0.92rem; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 99px;
+    padding: 7px 13px; min-height: 40px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; text-align: left; }
+  .keys button i { flex: none; width: 11px; height: 11px; border-radius: 50%; }
+  .keys button b { font-weight: 600; color: var(--muted); }
+  .keys button[aria-pressed='true'] { border-color: #3b2e22; background: var(--accent-soft); }
+  .keys button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .info { min-height: 3.2em; text-align: center; max-width: 60ch; margin: 0.7rem auto 0; color: var(--muted); }
+  .info p[hidden] { display: none; }
+  .info strong { font: 1rem var(--serif); }
+  .others { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: end; }
+  .others.one { max-width: 380px; margin: 0 auto; }
+  .others > div { text-align: center; min-width: 0; }
+  .others a { font: 1rem/1.3 var(--serif); display: block; padding: 0.3rem 0 0.1rem; }
+  .others span { font-size: 0.88rem; color: var(--muted); }
+  .seeds { display: flex; flex-wrap: wrap; gap: 5px 7px; align-items: center; }
+  .more { font-size: 0.92rem; color: var(--muted); }
+  @media (max-width: 600px) {
+    .pc { display: none; }
+    .ph { display: block; }
+    .others { grid-template-columns: 1fr 1fr; gap: 10px; }
+    .others > div:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .btree :global([role='img'] [data-g]) { transition: none; }
+  }
+</style>
