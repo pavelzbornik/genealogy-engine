@@ -1,5 +1,6 @@
 """Append-only research evidence and its current view."""
 import datetime
+import json
 import os
 import re
 import uuid
@@ -27,13 +28,44 @@ def _check_public(text, sources, field="public text", *, new_contacts=None):
         raise ValueError(f"Sensitive information in {field}")
 
 
+def _source_links(item):
+    """The usable `extra.sources` entries. Older items can hold plain strings or other malformed entries."""
+    extra = item.get("extra")
+    links = extra.get("sources") if isinstance(extra, dict) else None
+    return [link for link in links if isinstance(link, dict) and _strings([link.get("id")])] \
+        if isinstance(links, list) else []
+
+
+def source_errors(item):
+    """What is wrong with the shape of an item's `extra.sources`, one message per bad entry."""
+    extra = item.get("extra")
+    links = extra.get("sources") if isinstance(extra, dict) else None
+    if links is None:
+        return []
+    if not isinstance(links, list):
+        return ['extra.sources must be a list of objects like {"id": "S1"}']
+    return [f'extra.sources[{n}] must be an object with an id, like {{"id": "S1"}}, not '
+            + json.dumps(link, ensure_ascii=False)
+            for n, link in enumerate(links) if not isinstance(link, dict) or not _strings([link.get("id")])]
+
+
+def source_findings(root):
+    """`check` findings for stored items whose sources are malformed. Soft, so existing data does not fail."""
+    try:
+        found = [([key], f"Research item {key}: " + "; ".join(errors))
+                 for key, item in _registry(_paths(root)[0]).items() for errors in [source_errors(item)] if errors]
+    except ValueError as exc:
+        found = [([], f"Research item sources not checked: {exc}")]
+    return [{"severity": "soft", "rule_id": "research_source_shape", "entity_ids": ids, "message": message,
+             "explanation_chain": []} for ids, message in found]
+
+
 def _item_sources(item):
     yield from item.get("source_ids") or []
     if item.get("source_id"):
         yield item["source_id"]
-    for link in (item.get("extra") or {}).get("sources") or []:
-        if isinstance(link, dict) and link.get("id"):
-            yield link["id"]
+    for link in _source_links(item):
+        yield link["id"]
 
 
 def _check_public_item(item, sources, *, extended=True, new_contacts=None):
@@ -54,7 +86,7 @@ def _check_public_item(item, sources, *, extended=True, new_contacts=None):
         if not item.get("public_title"):
             check("title", item.get("title"))
         check("reason", item.get("reason"))
-        for link in extra.get("sources") or []:
+        for link in _source_links(item):
             check("extra.sources.status", link.get("status") or link.get("stav"))
         for step in extra.get("public_steps") or []:
             check("extra.public_steps.text", step.get("text"))
@@ -231,14 +263,15 @@ def _check_item_sources(root, item, sources, *, old=None, new_links=True):
     extra = {} if item.get("extra") is None else item["extra"]
     if not isinstance(extra, dict):
         raise ValueError("Expected an object for extra")
+    errors = source_errors(item)
+    if errors:
+        raise ValueError(f"Item {item['id']}: " + "; ".join(errors))
     links, ids = ([] if value is None else value for value in (extra.get("sources"), item.get("source_ids")))
-    if not isinstance(links, list) or not _strings(ids):
+    if not _strings(ids):
         raise ValueError("Expected a list of sources")
     if not isinstance(item.get("source_id") or "", str):
         raise ValueError("Expected text for source_id")
     for link in links:
-        if not isinstance(link, dict) or not _strings([link.get("id")]):
-            raise ValueError("Each source needs an id")
         if new_links and (set(link) - {"id", "next_step", "status"} or any(
                 v is not None and not isinstance(v, str) for v in link.values())):
             raise ValueError("Invalid source fields")
@@ -406,7 +439,7 @@ def replay_events(items, requests, rows):
     events = sorted(latest_events(rows), key=lambda e: (e.get("date") or "", e.get("recorded_at") or "", e["id"]))
     result = {key: dict(item, events=[], sources={
         source["id"]: {"status": "k_provereni", "next_step": source.get("next_step")}
-        for source in (item.get("extra") or {}).get("sources", [])
+        for source in _source_links(item)
     }) for key, item in items.items()}
     for event in latest_events(rows, include_cancelled=True):
         for item_id in event.get("item_ids") or []:
@@ -467,6 +500,10 @@ def status(root, today=None):
     requests = _registry(requests_path)
     rows = read_jsonl(events_path)
     result, request_view, sent, _ = replay_events(items, requests, rows)
+    for key, item in items.items():
+        errors = source_errors(item)
+        if errors:
+            result[key]["source_errors"] = errors
     cutoff = datetime.date.fromisoformat(today) - datetime.timedelta(days=30)
     overdue = sorted(key for key, date in sent.items() if date and datetime.date.fromisoformat(date) < cutoff)
     plan, warnings = _request_plan(request_view)
@@ -483,7 +520,6 @@ def _first_commits(root, pathspecs):
 
     Records and events carry no time of their own, so the commit that first added an id stands in for it.
     Commits are numbered oldest first, so two commits in the same second still sort in order."""
-    import json
     import subprocess
     try:
         out = subprocess.run(["git", "-C", root, "log", "--reverse", "--no-renames", "--no-color", "-p", "-U0",
