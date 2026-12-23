@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+from unittest import mock
 
 import pytest
 
@@ -14,6 +15,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from engine.core import branch_chart  # noqa: E402
+from engine.core.branch_chart import drawable_lineages  # noqa: E402
 from engine.core.charts import CHART_KINDS, render_chart  # noqa: E402
 from engine.core.db import connect_db, sync_db  # noqa: E402
 from engine.core.publication_privacy import SharedEditionBlocked  # noqa: E402
@@ -40,7 +43,7 @@ def family(tmp_path_factory):
     root = str(tmp_path_factory.mktemp("chart"))
     store = CanonicalStore(root)
     store.save_project({"schema_version": 1, "id": "t", "locale": "en", "name": "Test", "root_person_id": "L1",
-                        "adapters": ["cz"], "lineages": [LINE]})
+                        "adapters": ["cz"], "lineages": [dict(LINE, legacy_k=2)]})
     write_json_atomic(store.places_path(), {"pl_lhota": {"name": "Lhota", "country": "CZ"}})
     write_json_atomic(store.exceptions_path(), [])
     above = None
@@ -162,6 +165,7 @@ def test_a_hand_written_name_with_a_withheld_person_stops_the_shared_sheet(famil
 def test_an_unknown_lineage_and_unused_options_are_refused(family, tmp_path):
     report, _, _ = draw(family, tmp_path / "x.html", person="srnky")
     assert "srnky" in report["unsupported"] and "vole" in report["unsupported"] and report["path"] is None
+    assert report["reason"] == "unknown_lineage"
     for option, flag in (({"partner": "L2"}, "--with"), ({"descendants": 2}, "--descendants"),
                          ({"variant": "rect"}, "--variant"), ({"continue_sheets": True}, "--continue"),
                          ({"scope": "ancestors"}, "--scope"), ({"generations": 3}, "--generations"),
@@ -188,7 +192,43 @@ def test_a_lineage_nobody_descends_from_is_drawn_beside_the_line_or_refused(tmp_
         report, _, text = draw((root, db, con), tmp_path / "f.html", layout="page")
         assert report["unsupported"] is None and "18 people" in text and "Direct line" not in text
         report, _, _ = draw((root, db, con), tmp_path / "g.html", person="srnky")
-        assert "Srnka" in report["unsupported"] or "srnky" in report["unsupported"]
+        assert "srnky" in report["unsupported"] and report["reason"] == "nothing_to_draw"
+    finally:
+        con.close()
+
+
+def test_a_lineage_that_does_not_fit_is_reported_not_raised(family, tmp_path, monkeypatch):
+    monkeypatch.setattr(branch_chart, "_Sheet", mock.Mock(side_effect=branch_chart.Fit))
+    report, _, _ = draw(family, tmp_path / "x.html")
+    assert report["reason"] == "does_not_fit" and "Volek" in report["unsupported"] and report["path"] is None
+    # `lineages` is what a caller offers to its reader, so it must say the same as the chart itself.
+    root, _, con = family
+    assert [x["reason"] for x in drawable_lineages(con, layout="poster")] == ["does_not_fit"]
+
+
+@pytest.mark.parametrize("audience", ["private", "shared"])
+def test_the_list_of_lineages_counts_as_the_chart_does(family, tmp_path, audience):
+    root, _, con = family
+    found = drawable_lineages(con, audience=audience, layout="poster")
+    report, _, text = draw(family, tmp_path / "x.html", audience=audience)
+    assert found == [{"slug": "vole", "name": "Volek", "people": report["total"], "side_branches": 3 if audience == "private" else 2,
+                      "unlinked_families": 1, "reason": None}]
+    assert f"{report['total']} people" in text
+
+
+def test_the_list_of_lineages_names_the_ones_that_cannot_be_drawn(tmp_path):
+    root = str(tmp_path)
+    CanonicalStore(root).save_project({"schema_version": 1, "id": "t", "locale": "en", "name": "Test",
+                                       "root_person_id": "Z", "adapters": ["cz"], "lineages": [LINE]})
+    save_person(root, "Z", surname="Jiný", full_name="Jan Jiný", living_override=True)
+    db = os.path.join(root, "pracovni", "engine.sqlite")
+    sync_db(root, db)
+    con = connect_db(db, read_only=True)
+    try:
+        assert drawable_lineages(con) == [{"slug": "vole", "name": "Volek", "people": 0, "side_branches": 0,
+                                           "unlinked_families": 0, "reason": "nothing_to_draw"}]
+        with pytest.raises(ValueError):
+            drawable_lineages(con, audience="public")
     finally:
         con.close()
 

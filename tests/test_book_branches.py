@@ -1,0 +1,120 @@
+"""The "Family branches" page of a printed book. All people and places are invented."""
+from __future__ import annotations
+
+import os
+import re
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from engine.core.book_model import build_book_model  # noqa: E402
+from engine.core.export_book import build_book_html, export_book  # noqa: E402
+from test_branch_chart import family  # noqa: E402,F401
+from test_couple_chart import _can_render_pdf  # noqa: E402
+from test_export_book import _seed_book_workspace  # noqa: E402
+
+
+def book(family, scope="lineage", target="vole", profile="print", **kw):  # noqa: F811
+    root, _, con = family
+    model = build_book_model(con, root, scope=scope, target=target, **kw)
+    return model, build_book_html(model, profile=profile)
+
+
+def section(markup):
+    found = re.search(r'<section class="overview-sec" id="sec-branches">.*?</section>', markup, re.S)
+    return found.group(0) if found else ""
+
+
+def plain(markup):
+    return " ".join(re.sub(r"<[^>]+>", " ", markup).split())
+
+
+@pytest.mark.parametrize("scope, target", [("lineage", "vole"), ("surname", "Volek"), ("family", None)])
+def test_the_page_takes_the_place_of_the_river(family, scope, target):  # noqa: F811
+    model, markup = book(family, scope, target)
+    page = section(markup)
+    assert page and 'id="sec-river"' not in markup and 'href="#sec-river"' not in markup
+    assert '<a href="#sec-branches">Family branches</a>' in markup
+    assert "Aron z Lhoty" in page and "Families without a proven link" in page
+    assert "<text" not in page
+    for target_id in re.findall(r'href="#([^"]+)"', page):
+        assert f'id="{target_id}"' in markup, target_id
+
+
+def test_a_named_branch_points_to_its_chapter_and_others_to_the_register(family):  # noqa: F811
+    model, markup = book(family, "surname", "Volek")
+    chapter = next(c for c in model.chapters if c.branch_id == "aronovi")
+    page = section(markup)
+    assert f'href="#{chapter.chapter_id}"' in page
+    assert 'href="#p-Berta"' in page and 'href="#p-Dora"' in page
+
+
+@pytest.mark.parametrize("rendition", ["proof", "shared"])
+@pytest.mark.parametrize("edition", ["general", "personal"])
+def test_withheld_people_and_their_descendants_are_not_counted(family, edition, rendition):  # noqa: F811
+    model, markup = book(family, edition=edition, rendition=rendition)
+    page, branches = section(markup), model.branch_page
+    # L1 and Berta's last child are living, Cyril's child is restricted and has a child.
+    assert branches.tree.total == 4 + 24 + 13 + 1 + 18 + 2
+    drawn = branches.line_people + sum(r.people for r in branches.rows) + sum(f.people for f in branches.families)
+    assert drawn + branches.rest == branches.tree.total
+    assert f"{branches.tree.total} people in all" in plain(page)
+    assert not {"L1", "Bertax13", "Cyrilx1", "Cyrilx1x1"} & set(branches.tree.members)
+    assert "Living and protected people and their descendants are not included." in page
+    assert "Volkov" not in page and "Tajn" not in page
+
+
+def test_a_probable_link_is_dashed_and_said(family):  # noqa: F811
+    page = section(book(family)[1])
+    assert "stroke-dasharray" in page and "24 people, probable link" in plain(page)
+
+
+def test_a_general_book_does_not_speak_of_a_direct_line(family):  # noqa: F811
+    assert "irect line" not in section(book(family)[1])
+    assert "irect line" in section(book(family, edition="personal")[1])
+
+
+def test_a_branch_book_has_no_such_page(family):  # noqa: F811
+    model, markup = book(family, "branch", "aronovi")
+    assert model.branch_page is None and "sec-branches" not in markup
+
+
+def test_a_small_lineage_keeps_the_river(tmp_path):
+    import sqlite3
+
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(str(db)) as con:
+        model = build_book_model(con, root, scope="lineage", target="kovar")
+        assert model.branch_page is None and model.river_branches
+        assert "sec-branches" not in build_book_html(model)
+
+
+def test_the_labels_stay_inside_the_drawing_and_apart(family):  # noqa: F811
+    for profile, width in (("print", 174), ("mobile", 88)):
+        page = section(book(family, profile=profile)[1])
+        high = float(re.search(r'class="br-tree" style="width:[\d.]+mm;height:([\d.]+)mm', page).group(1))
+        boxes = [tuple(map(float, b)) for b in re.findall(
+            r'class="br-label" style="left:([\d.]+)mm;top:([\d.]+)mm;width:([\d.]+)mm;height:([\d.]+)mm', page)]
+        assert boxes or profile == "mobile"
+        for n, (x, y, w, h) in enumerate(boxes):
+            assert x >= 0 and y >= 0 and x + w <= width + .1 and y + h <= high + .1
+            for a, b, c, d in boxes[:n]:
+                assert x >= a + c or a >= x + w or y >= b + d or b >= y + h
+
+
+@pytest.mark.skipif(not _can_render_pdf(), reason="needs WeasyPrint")
+def test_the_page_fits_one_sheet_and_its_references_resolve(family, tmp_path):  # noqa: F811
+    fitz = pytest.importorskip("fitz")
+    root, _, con = family
+    export_book(con, root, str(tmp_path / "b.pdf"), scope="surname", target="Volek")
+    doc = fitz.open(str(tmp_path / "b.pdf"))
+    texts = [" ".join(p.get_text().split()) for p in doc]
+    found = [n for n, text in enumerate(texts) if "Each dot is one person" in text]
+    assert len(found) == 1
+    assert "Living and protected people" in texts[found[0]]
+    pages = [int(n) for n in re.findall(r"p\. (\d+)", texts[found[0]])]
+    assert pages and all(found[0] < n <= len(doc) for n in pages)

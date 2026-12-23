@@ -11,7 +11,7 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .book_themes import get_theme
 from .branch_layout import FAMILY_COLORS, Drawing, groups, layout_families, layout_tree
@@ -119,6 +119,12 @@ class _Free:
             for i in range(max(0, i0), min(self.nx - 1, i1) + 1):
                 self.taken[j][i] = 1
         self.sums = []
+
+    def is_free(self, x0: float, y0: float, x1: float, y1: float) -> bool:
+        i0, i1 = int((x0 - self.area.x) // self.cell), int((x1 - self.area.x) // self.cell)
+        j0, j1 = int((y0 - self.area.y) // self.cell), int((y1 - self.area.y) // self.cell)
+        return (0 <= i0 and i1 < self.nx and 0 <= j0 and j1 < self.ny
+                and not any(any(self.taken[j][i0:i1 + 1]) for j in range(j0, j1 + 1)))
 
     def _sum(self) -> None:
         self.sums = [[0] * (self.nx + 1)]
@@ -405,6 +411,18 @@ def _depth(tree: LineageBranches) -> int:
     return max(level.values(), default=0)
 
 
+def _private(inputs: Inputs) -> Set[str]:
+    return {pid for pid, p in inputs.people.items() if p.living or p.restricted}
+
+
+def _audience_tree(inputs: Inputs, lineage: str, audience: str) -> Tuple[LineageBranches, LineageBranches]:
+    """The lineage as this audience may see it, and the lineage with everyone."""
+    private = _private(inputs)
+    hidden = protected_years(inputs) | private
+    everyone = derive(inputs, hide_year=hidden)[lineage]
+    return derive(inputs, exclude=private, hide_year=hidden)[lineage] if audience == "shared" else everyone, everyone
+
+
 def layout_branch_tree(inputs: Inputs, lineage: str, layout: str, theme: Optional[str] = None,
                        locale: Optional[str] = None, audience: str = "private") -> Optional[BranchSheet]:
     """The sheet of one lineage, or None when it has neither a direct line nor a family large enough to draw."""
@@ -412,10 +430,9 @@ def layout_branch_tree(inputs: Inputs, lineage: str, layout: str, theme: Optiona
 
     book, t = strings_for(locale or "en"), strings(locale or "en")
     config = next(x for x in inputs.lineages if x.get("slug") == lineage)
-    private = {pid for pid, p in inputs.people.items() if p.living or p.restricted}
+    private = _private(inputs)
     hidden = sorted(protected_years(inputs) | private)
-    everyone = derive(inputs, hide_year=hidden)[lineage]
-    tree = derive(inputs, exclude=private, hide_year=hidden)[lineage] if audience == "shared" else everyone
+    tree, everyone = _audience_tree(inputs, lineage, audience)
     withheld = [inputs.people[pid] for pid in everyone.members if pid in private]
     left_out = [inputs.people[pid] for pid in everyone.members if pid not in tree.members]
     if not tree.line and not layout_families(tree):
@@ -449,23 +466,59 @@ def layout_branch_tree(inputs: Inputs, lineage: str, layout: str, theme: Optiona
     raise ChartDoesNotFit(f"The branches of {name} do not fit the {layout} at a legible size.")
 
 
+def drawable_lineages(con: sqlite3.Connection, audience: str = "private", layout: str = "poster",
+                      inputs: Optional[Inputs] = None) -> List[Dict[str, Any]]:
+    """Every configured lineage with the counts its branch-tree chart shows this audience.
+
+    `reason` is None when the chart can be drawn, else the code `render_chart` would report. It lays each sheet out,
+    so it takes about as long as drawing them."""
+    if audience not in ("private", "shared"):
+        raise ValueError(f"Unsupported audience: {audience!r}")
+    if layout not in _FORMATS:
+        raise ValueError(f"The branch-tree chart has no {layout!r} layout.")
+    inputs = inputs or load_inputs(con)
+    out = []
+    for config in inputs.lineages:
+        slug = config.get("slug")
+        if not slug:
+            continue
+        tree, _ = _audience_tree(inputs, slug, audience)
+        reason = None
+        try:
+            if layout_branch_tree(inputs, slug, layout, audience=audience) is None:
+                reason = "nothing_to_draw"
+        except ChartDoesNotFit:
+            reason = "does_not_fit"
+        out.append({"slug": slug, "name": str(config.get("name") or slug), "people": tree.total,
+                    "side_branches": sum(b.kind == "side" for b in tree.branches),
+                    "unlinked_families": sum(b.kind == "unlinked" for b in tree.branches), "reason": reason})
+    return out
+
+
 def render_branch_tree(con: sqlite3.Connection, out_path: str, lineage: str, layout: str, audience: str,
                        theme: Optional[str], locale: Optional[str], report: Dict[str, Any],
                        inputs: Optional[Inputs] = None) -> Dict[str, Any]:
-    """Lay out and write the sheet; fills in and returns the chart report."""
+    """Lay out and write the sheet; fills in and returns the chart report. A lineage it
+    cannot draw is reported with a sentence in `unsupported` and a stable code in `reason`."""
     from .charts import _privacy
 
     inputs = inputs or load_inputs(con)
     known = [str(x["slug"]) for x in inputs.lineages if x.get("slug")]
     if lineage not in known:
+        report["reason"] = "unknown_lineage"
         report["unsupported"] = (f"There is no lineage {lineage!r}. The branch-tree chart takes a lineage from "
                                  f"project.json: {', '.join(known) or 'none is configured'}.")
         return report
     if locale is None:
         row = con.execute("SELECT json_extract(value, '$.locale') FROM _meta WHERE key='project_json'").fetchone()
         locale = (row and row[0]) or "en"
-    sheet = layout_branch_tree(inputs, lineage, layout, theme, locale, audience)
+    try:
+        sheet = layout_branch_tree(inputs, lineage, layout, theme, locale, audience)
+    except ChartDoesNotFit as exc:
+        report.update(reason="does_not_fit", unsupported=str(exc))
+        return report
     if sheet is None:
+        report["reason"] = "nothing_to_draw"
         report["unsupported"] = (f"The lineage {lineage!r} has nothing to draw: no direct line and no family of the "
                                  "name that is large enough.")
         return report

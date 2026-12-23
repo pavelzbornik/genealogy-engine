@@ -14,7 +14,7 @@ import sqlite3
 import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote
 
 from . import branches
@@ -26,6 +26,9 @@ from .book_reading import Reading, select_reading
 from .calendars import fold_ascii
 from .layout import find_media
 from .story_markdown import atx_heading, story_blocks
+
+if TYPE_CHECKING:
+    from .book_branches import BranchPage
 
 DEFAULT_SKIP_SECTIONS = {"dnes", "today", "aujourd'hui", "aujourdhui"}
 
@@ -589,6 +592,7 @@ class BookModel:
     river_branches: List[RiverBranch]
     river_min_year: int
     river_max_year: int
+    branch_page: Optional[BranchPage]      # takes the river's place when the lineage has branches to show
     opening_surname: Optional[SurnameProfile]
     master_plate: Optional[PedigreePlate]
     chapters: List[BookChapter]
@@ -2444,6 +2448,29 @@ def build_book_model(
                 continue
             public_terms[label.strip()] = definition.strip()
 
+    family_page = None
+    page_slug = primary_slug if scope_norm == "family" else str((active_lineage or {}).get("slug") or "")
+    if scope_norm != "branch" and page_slug:
+        from .book_branches import branch_page      # imports the charts, which import this module
+
+        printed_people = {e.anchor_id for g in register_groups for e in g.entries}
+        chapter_of = {c.branch_id: c.chapter_id for c in chapters if c.branch_id}
+        entry_names = {b["id"]: str(b["name"]) for b in branches_list}
+
+        def branch_href(branch):
+            if branch.entry in chapter_of:
+                return f"#{chapter_of[branch.entry]}"
+            return f"#p-{branch.root}" if f"p-{branch.root}" in printed_people else ""
+
+        def line_href(line):
+            return next((f"#{c.chapter_id}" for c in chapters if not c.branch_id and set(line) & set(c.person_ids)), "")
+
+        family_page = branch_page(
+            branches.load_inputs(con), page_slug, {pid for pid, p in persons.items() if p["withheld"]}, neutral_branches,
+            branch_href, line_href, lambda b: entry_names.get(b.entry) or safe_text(b.name), locale)
+        if family_page:
+            river_branches = []
+
     model = BookModel(
         glossary=public_terms,
         scope=scope_norm,
@@ -2464,6 +2491,7 @@ def build_book_model(
         river_branches=river_branches,
         river_min_year=river_min_year,
         river_max_year=river_max_year,
+        branch_page=family_page,
         opening_surname=opening_surname,
         opening_geo=opening_geo,
         master_plate=master_plate,
@@ -2486,7 +2514,8 @@ def build_book_model(
         withheld_people=[{"id": p["id"], "full_name": str(p["full_name"] or "")}
                          for p in persons.values() if p["withheld"]],
         published_names={str(p["full_name"]) for pid, p in persons.items()
-                         if p["full_name"] and not p["withheld"] and pid in scoped_person_ids},
+                         if p["full_name"] and not p["withheld"]
+                         and (pid in scoped_person_ids or family_page and pid in family_page.founders)},
         restricted_event_count=sum(len(persons[pid]["restricted_kinds"]) for pid in scoped_person_ids if pid in persons),
     )
     named = {anchor[2:]: persons[anchor[2:]] for _, _, anchor in person_index}
