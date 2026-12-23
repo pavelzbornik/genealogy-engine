@@ -54,7 +54,7 @@ On a screen wider than 820 px the website always shows the names of the direct l
 - Any other connected group of two or more people of the name is an unlinked family.
 - Only `accepted` relationships count. A link with confidence `prob` makes its branch probable, and so does a probable link lower on the line.
 
-`data/branches.json` keeps what only a person can write: the name, slug, texts, stories, colour and the open question. An entry belongs to the branch that contains one of its `founder_ids`. If several entries match, the one whose founder is nearest the start of the branch names it, and the others keep their own pages as parts of it. The counts, years, tree and `relation_type` stored in a matched entry are ignored. An entry without founders keeps its page with the stored data and stays out of the drawing. A branch without an entry gets a name from its founder.
+`data/branches.json` keeps what only a person can write: the name, slug, texts, stories and the open question. An entry belongs to the branch that contains one of its `founder_ids`. If several entries match, the one whose founder is nearest the start of the branch names it, and the others keep their own pages as parts of it. The counts, years, tree and `relation_type` stored in a matched entry are ignored. An entry without founders keeps its page with the stored data and stays out of the drawing. A branch without an entry gets a name from its founder.
 
 ```sh
 python -I -X utf8 -m engine --root ./my-family-tree report branches
