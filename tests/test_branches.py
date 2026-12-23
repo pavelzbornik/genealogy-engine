@@ -147,6 +147,15 @@ def test_a_cycle_ends_and_is_reported():
     assert set(d.problems[0].ids) <= {"C1", "C2"}
 
 
+def test_a_cycle_on_the_direct_line_is_reported():
+    t = line_tree()
+    t.link("L2", "L4")
+    d = t.derive()
+    assert d.line == ["L4", "L3", "L2", "L1"] and d.total == 11
+    assert [(p.code, p.ids) for p in d.problems] == [("cycle", ("L2", "L3", "L4"))]
+    assert not t.derive(exclude={"L3"}).problems        # the people of the cycle are not all there
+
+
 def test_a_probable_link_on_the_line_makes_only_the_branches_beyond_it_probable():
     t = line_tree()
     t.links = [l if l.child != "L3" else Link(l.id, l.parent, l.child, l.role, "prob") for l in t.links]

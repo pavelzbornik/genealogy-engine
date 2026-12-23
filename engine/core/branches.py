@@ -235,6 +235,9 @@ def _derive_line(line: Mapping[str, Any], inputs: Inputs, gone: Set[str], hidden
                 break
             best = min(up, key=lambda x: (_ROLE_ORDER[x.role], x.parent))
             if best.parent in own_line:
+                loop = own_line[own_line.index(best.parent):]
+                if not gone.intersection(loop):
+                    problems.append(Problem("cycle", "These people are recorded as each other's ancestors", tuple(sorted(loop))))
                 break
             own_line.append(best.parent)
         own_line.reverse()

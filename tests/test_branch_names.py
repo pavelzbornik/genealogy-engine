@@ -52,6 +52,22 @@ def test_a_name_says_more_with_more_detail(detail, most, least):
     assert (found[0], found[-1]) == (most, least)
 
 
+def test_the_list_has_no_heading_without_people():
+    from engine.core.branch_layout import layout_families
+    from test_branches import Tree
+
+    t = Tree()
+    t.add("L1", None, 1900)
+    t.add("F", None, 1700)
+    for n in range(16):
+        t.add(f"F{n}", "F", 1730 + n)
+    tree = t.derive()
+    assert [b.kind for b in tree.branches] == ["unlinked"]
+    drawings = layout_families(tree)
+    assert [s.key for s in bn.who_is_who(tree, drawings, {})] == ["line", tree.branches[0].slug]
+    assert bn.who_is_who(tree, drawings, {}, frozenset(tree.members)) == []
+
+
 def test_a_hidden_year_stays_out_at_every_detail():
     for detail in (1, 2, 3):
         assert "1801" not in str(bn.texts(person(), {"a"}, detail))

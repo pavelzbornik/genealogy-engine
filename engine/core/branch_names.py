@@ -376,13 +376,15 @@ def who_is_who(tree: LineageBranches, drawings: Sequence[Drawing], colors: Mappi
 
     sections = []
     if tree.line:
-        sections.append(Section("line", colors.get("line", "ink"), [Household(p, children(p)) for p in tree.line
-                                                                    if children(p) and not withheld.issuperset([p, *children(p)])]))
+        own = Section("line", colors.get("line", "ink"), [Household(p, children(p)) for p in tree.line
+                                                          if children(p) and not withheld.issuperset([p, *children(p)])])
         done.update(tree.line)
         for p in tree.line:             # brothers and sisters without children stand with their parent
             done.update(c for c in children(p) if not tree.children.get(c))
-        if not sections[0].households:
-            sections[0].singles = [p for p in tree.line if p not in withheld]
+        if not own.households:
+            own.singles = [p for p in tree.line if p not in withheld]
+        if own.households or own.singles:
+            sections.append(own)
     for g in groups(tree):
         if g.key != "line":
             found = [h for b in g.branches for h in households(b.root)]
@@ -392,7 +394,9 @@ def who_is_who(tree: LineageBranches, drawings: Sequence[Drawing], colors: Mappi
     for drawing in drawings:
         slug = drawing.dots[0].group
         if slug in by_slug and by_slug[slug].kind == "unlinked":
-            sections.append(Section(slug, colors.get(slug, "ink"), households(by_slug[slug].root)))
+            found = households(by_slug[slug].root)
+            if found:
+                sections.append(Section(slug, colors.get(slug, "ink"), found))
     rest = Section("rest", colors.get("rest", "ink-soft"))
     tops = [pid for pid, m in tree.members.items() if pid not in done and (m.parent is None or m.parent not in tree.members)]
     for pid in sorted(tops, key=lambda p: (tree.members[p].year, order[p])):
