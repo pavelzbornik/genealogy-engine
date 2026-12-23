@@ -47,61 +47,52 @@ function restrictedKinds(extra: unknown): string[] {
   }
 }
 
-/** True while the current database still allows all that the set shows. Together with `present` these are the rules
- *  of guard_problem in core/book_library.py; a guard that is missing, damaged or from another version hides the set. */
-function allowed(db: DatabaseSync, guard: unknown) {
+const RESTRICTED = "coalesce(nullif(p.privacy, ''), 'default') <> 'default'";
+const WITHHELD = `(p.id IS NULL OR coalesce(c.is_living, 1) OR ${RESTRICTED})`;
+
+/** True while the current database still allows all that the set shows. Same rules as guard_problem in
+ *  core/book_library.py; a guard that is missing, damaged or from another version hides the set. */
+function allowed(db: DatabaseSync, guard: unknown, root: string) {
   if (!wellFormed(guard)) return false;
   const project = JSON.parse(String(db.prepare("SELECT value FROM _meta WHERE key='project_json'").get()!.value));
   if (!isDeepStrictEqual(project.living_policy ?? null, guard.living_policy)) return false;
 
-  const people = new Map<string, {withheld: boolean; restricted: boolean; kinds: string[]}>();
-  for (const p of db.prepare(`SELECT p.id, p.privacy, p.extra_json, coalesce(c.is_living, 1) living
-    FROM persons p LEFT JOIN person_computed c ON c.person_id = p.id`).all()) {
-    const restricted = (p.privacy || 'default') !== 'default';
-    people.set(String(p.id), { restricted, withheld: !!p.living || restricted, kinds: restrictedKinds(p.extra_json) });
-  }
-  for (const id of guard.people) {
-    const person = people.get(id);
-    if (!person || person.withheld) return false;
-    if (person.kinds.some(kind => !guard.restricted_events[id]?.includes(kind))) return false;
+  // SQLite looks up only the listed ids: this runs on every request.
+  const any = (sql: string, ids: string[]) => db.prepare(sql + ' LIMIT 1').get(JSON.stringify(ids)) !== undefined;
+  if (any(`SELECT 1 FROM json_each(?) g LEFT JOIN persons p ON p.id = g.value
+    LEFT JOIN person_computed c ON c.person_id = p.id WHERE ${WITHHELD}`, guard.people)) return false;
+  for (const p of db.prepare(`SELECT p.id, p.extra_json FROM json_each(?) g JOIN persons p ON p.id = g.value
+    WHERE p.extra_json LIKE '%restricted_events%'`).all(JSON.stringify(guard.people))) {
+    const known = guard.restricted_events[String(p.id)] ?? [];
+    if (restrictedKinds(p.extra_json).some(kind => !known.includes(kind))) return false;
   }
   // A restricted person's records and lineage are left out, a living person's are not.
-  if (guard.living.some(id => people.get(id)?.restricted)) return false;
+  if (any(`SELECT 1 FROM json_each(?) g JOIN persons p ON p.id = g.value WHERE ${RESTRICTED}`, guard.living)) return false;
+  if (any('SELECT 1 FROM json_each(?) g JOIN records r ON r.id = g.value WHERE r.private', guard.records)) return false;
+  if (any(`SELECT 1 FROM json_each(?) g JOIN person_records pr ON pr.record_id = g.value
+    JOIN persons p ON p.id = pr.person_id WHERE ${RESTRICTED}`, guard.records)) return false;
 
-  const records = new Map(db.prepare('SELECT id, private FROM records').all().map(r => [String(r.id), !!r.private]));
-  const participants = new Map<string, string[]>();
-  for (const { record_id, person_id } of db.prepare('SELECT record_id, person_id FROM person_records').all()) {
-    const list = participants.get(String(record_id));
-    if (list) list.push(String(person_id));
-    else participants.set(String(record_id), [String(person_id)]);
-  }
-  if (guard.records.some(id => records.get(id) || participants.get(id)?.some(p => people.get(p)?.restricted))) return false;
-  const maps = new Set(db.prepare('SELECT maps_json FROM places').all()
-    .flatMap(r => JSON.parse(String(r.maps_json || '[]')) ?? []).map(item => item.img));
+  const maps = new Set(db.prepare("SELECT maps_json FROM places WHERE maps_json LIKE '%img%'").all()
+    .flatMap(r => JSON.parse(String(r.maps_json)) ?? []).map(item => item.img));
+  const record = db.prepare('SELECT 1 FROM records WHERE id = ?');
+  const withheld = db.prepare(`SELECT pr.person_id id FROM person_records pr LEFT JOIN persons p ON p.id = pr.person_id
+    LEFT JOIN person_computed c ON c.person_id = p.id WHERE pr.record_id = ? AND ${WITHHELD}`);
   return guard.images.every(image => {
+    if (!statSync(join(root, image.path), { throwIfNoEntry: false })?.isFile()) return false;
     if (image.record === null) return maps.has(parse(image.path).name);
-    return records.has(image.record) && (participants.get(image.record) ?? []).every(id =>
-      people.get(id)?.withheld === false || image.withheld.includes(id));
+    return record.get(image.record) !== undefined
+      && withheld.all(image.record).every(({ id }) => image.withheld.includes(String(id)));
   });
 }
 
-const present = (guard: Guard, root: string) =>
-  guard.images.every(image => statSync(join(root, image.path), { throwIfNoEntry: false })?.isFile());
-
-// One page asks for several files, so the answer of `allowed` is kept while the database and the catalog do not change.
-const kept = new Map<string, {state: string; ok: boolean}>();
-const SETTLED = 2000;
-
-function allowedNow(dbPath: string, catalogPath: string, guard: unknown) {
-  const files = [dbPath, dbPath + '-wal', catalogPath].map(f => statSync(f, { bigint: true, throwIfNoEntry: false }));
-  const state = files.map(f => f ? `${f.ino}:${f.size}:${f.mtimeNs}` : '-').join();
-  const last = kept.get(dbPath);
-  if (last?.state === state) return last.ok;
-  const ok = withDb(db => allowed(db, guard), dbPath);
-  // A file written just now could change again without a new time stamp, so its answer is not kept.
-  const newest = Math.max(...files.map(f => f ? Number(f.mtimeNs / 1000000n) : 0));
-  if (Date.now() - newest > SETTLED) kept.set(dbPath, { state, ok });
-  return ok;
+/** All queries of `allowed` see the same state of the database, even when a sync commits meanwhile. */
+function allowedNow(db: DatabaseSync, guard: unknown, root: string) {
+  db.exec('BEGIN');
+  try {
+    return allowed(db, guard, root);
+  } finally {
+    db.exec('ROLLBACK');
+  }
 }
 
 function load(dbPath: string, root: string) {
@@ -110,7 +101,7 @@ function load(dbPath: string, root: string) {
   try {
     const data = JSON.parse(readFileSync(path, 'utf8'));
     if (!/^[a-f0-9]{32}$/.test(data.id)) return;
-    if (!allowedNow(dbPath, path, data.guard) || !present(data.guard, root)) return;
+    if (!withDb(db => allowedNow(db, data.guard, root), dbPath)) return;
     return data;
   } catch (error) {
     // A damaged catalog or guard hides the books and leaves the rest of the site alone.

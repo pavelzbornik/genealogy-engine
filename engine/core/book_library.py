@@ -4,7 +4,7 @@ A set stays online after the workspace changes, until the next one is ready. Its
 what the set may show. The site hides the set as soon as the current database no longer allows something in it.
 """
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from hashlib import sha256
 import json
 import os
@@ -98,10 +98,28 @@ def _well_formed(guard):
 
 def guard_problem(db, root, guard):
     """Why a set must not be shown with the current database, or None. Names rules, never people."""
-    if not isinstance(guard, dict) or guard.get("version") != GUARD_VERSION:
+    if not isinstance(guard, dict) or type(guard.get("version")) is not int or guard["version"] != GUARD_VERSION:
         return "it has no privacy guard"
     if not _well_formed(guard) or "living_policy" not in guard:
         return "its privacy guard is damaged"
+    with _one_state(db):
+        return _broken_rule(db, root, guard)
+
+
+@contextmanager
+def _one_state(db):
+    """All queries see the same state of the database, even when a sync commits meanwhile."""
+    if db.in_transaction:
+        yield
+        return
+    db.execute("BEGIN")
+    try:
+        yield
+    finally:
+        db.rollback()
+
+
+def _broken_rule(db, root, guard):
     if _living_policy(db) != guard["living_policy"]:
         return "the living policy changed"
     people = _people(db)
@@ -179,8 +197,8 @@ def _switch(root, db_path, stage, data):
     if problem:
         raise RuntimeError(f"The new books are already private or out of date: {problem}. Run publication again.")
     old = _read_catalog(output)
-    previous = dict(old.get("previous") or {})
-    if _generation(old.get("id")):
+    previous = dict(old["previous"]) if isinstance(old.get("previous"), dict) else {}
+    if _generation(old.get("id")) and isinstance(old.get("volumes"), list):
         previous[old["id"]] = {str(i): [v["slug"], v["edition"]] for i, v in enumerate(old["volumes"])}
     data["previous"] = dict(list(previous.items())[-KEEP_LINKS:])
     pending = stage / "catalog.json"

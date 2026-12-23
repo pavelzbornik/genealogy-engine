@@ -118,7 +118,7 @@ def test_a_withdrawn_scan_starts_a_build_although_no_data_changed(workspace, mon
 def test_a_damaged_catalog_is_replaced(workspace):
     root, db = workspace
     library.publish(root, db, jobs=1)
-    for text in ('{"id":', "[]", '{"guard": 7}'):
+    for text in ('{"id":', "[]", '{"guard": 7}', '{"previous": 7}', '{"id": "%s"}' % ("0" * 32)):
         (db.parent / "books" / "catalog.json").write_text(text)
         assert library.publish(root, db, jobs=1)
         assert holds(root, db)
@@ -151,7 +151,7 @@ def test_an_unknown_guard_fails_closed(workspace):
         assert library.guard_problem(con, root, None)
         good = library.build_guard(con, root, [])
         assert library.guard_problem(con, root, good) is None
-        for guard in ({}, "x", {"version": 0}, {"version": 99}, *({k: v for k, v in good.items() if k != key} for key in good),
+        for guard in ({}, "x", {"version": 0}, {**good, "version": True}, {"version": 99}, *({k: v for k, v in good.items() if k != key} for key in good),
                       {**good, "people": 7}, {**good, "people": ""}, {**good, "images": ""}, {**good, "restricted_events": 7}):
             assert library.guard_problem(con, root, guard)
 
@@ -190,6 +190,23 @@ def test_a_calculated_living_status_hides_the_set(tmp_path):
     with closing(write(1850, None, years=300)) as con:
         assert library.guard_problem(con, tmp_path, old)
         assert "living" in library.guard_problem(con, tmp_path, {**old, "living_policy": library._living_policy(con)})
+
+
+def test_the_guard_reads_one_state_of_the_database(workspace, monkeypatch):
+    root, db = workspace
+    library.publish(root, db, jobs=1)
+    counts, real = [], library._living_policy
+
+    def policy(con):
+        counts.append(con.execute("SELECT count(*) FROM persons").fetchone()[0])
+        change(db, "INSERT INTO persons(id, privacy, source_file) VALUES ('I900', 'private', 'p')",
+               "INSERT INTO person_records(person_id, record_id, via) VALUES ('I900', 'rec_1780_marr', 'x')")
+        return real(con)
+    monkeypatch.setattr(library, "_living_policy", policy)
+    with closing(connect_db(str(db), read_only=True)) as con:
+        assert library.guard_problem(con, root, catalog(db)["guard"]) is None  # all from before the change
+    monkeypatch.setattr(library, "_living_policy", real)
+    assert not holds(root, db)
 
 
 def _during_render(monkeypatch, action):
