@@ -75,13 +75,30 @@ test('a tree speaks of dashes and of highlighting only when it has them', () => 
     for (const q of sql) db.exec(q);
     return branchTree(db, 'rybnicek', { ...opts, locale });
   };
-  const sure = 'UPDATE derived_branch_members SET probable = 0';
+  // The people in clusters have no curve, so a probable link among them is not a dash.
+  const sure = `UPDATE branch_drawings SET data_json = json_set(data_json, '$.wide.curves[1][2]', 0, '$.narrow.curves[1][2]', 0)`;
   const lineOnly = `UPDATE branch_drawings SET data_json = json_set(json_remove(data_json, '$.groups[2]', '$.groups[1]'), '$.families', json('[]'))`;
   for (const [locale, dash] of [['en', /dashed/], ['cs', /Čárkovaný/], ['fr', /pointillé/]]) {
     assert.match(view(locale).text.intro, dash);
     assert.doesNotMatch(view(locale, sure).text.intro, dash);
     assert.ok(view(locale, sure).text.hint);
     assert.equal(view(locale, sure, lineOnly).text.hint, '');
+  }
+});
+
+test('people without any drawn tree are not described by a root', () => {
+  const noLine = `UPDATE branch_drawings SET data_json = json_set(data_json, '$.wide', NULL, '$.narrow', NULL, '$.groups', json('[]'))`;
+  const noTree = `${noLine}; UPDATE branch_drawings SET data_json = json_set(data_json, '$.trees', json('[]'), '$.families', json('[]'))`;
+  for (const [locale, root] of [['en', /root/], ['cs', /kořene/], ['fr', /racine/]]) {
+    for (const [sql, rooted] of [[noLine, true], [noTree, false]]) {
+      const db = fixture();
+      db.exec(sql);
+      const v = branchTree(db, 'rybnicek', { ...opts, locale });
+      assert.equal(v.wide, null);
+      assert.deepEqual(v.groups, []);
+      assert.equal(root.test(v.text.intro), rooted);
+      assert.equal(v.rest, 2);
+    }
   }
 });
 

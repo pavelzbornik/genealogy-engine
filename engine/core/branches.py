@@ -19,7 +19,7 @@ from .publication_privacy import is_restricted, restricted_events
 
 GENERATION = 30         # years between a parent and a child, for estimated years only
 UNLINKED_MIN = 15       # an unlinked family from this size gets its own tree and page
-SHOW_SINGLE_MIN = 15    # one side branch alone shows the section from this size
+SHOW_SINGLE_MIN = 15    # one side branch alone fills a book page from this size
 LARGE_MIN = 12          # a branch from this size is worth a name and a text
 
 _ROLE_ORDER = {"father": 0, "mother": 1}

@@ -20,7 +20,7 @@ const links = (all: Link[]) => all.map((l, i) => ({ ...l, sep: i < all.length - 
       ))}
     </div>
   )}
-  <div class="info" aria-live="polite">
+  {tree.groups.length > 0 && <div class="info" aria-live="polite">
     {t.hint && tree.wide && <p data-hint hidden>{t.hint}</p>}
     {tree.groups.map((g) => (
       <p data-info={g.key}>
@@ -28,7 +28,7 @@ const links = (all: Link[]) => all.map((l, i) => ({ ...l, sep: i < all.length - 
         {g.text}{links(g.links).map((l) => <> <a href={l.href}>{l.name}</a>{l.sep.trim()}</>)}{g.tail && ` ${g.tail}`}{g.key === 'small' && g.links.length > 0 && '.'}
       </p>
     ))}
-  </div>
+  </div>}
 
   {tree.families.length > 0 && (
     <>
@@ -64,6 +64,7 @@ const links = (all: Link[]) => all.map((l, i) => ({ ...l, sep: i < all.length - 
     const infos = [...box.querySelectorAll<HTMLElement>('[data-info]')];
     const hint = box.querySelector<HTMLElement>('[data-hint]');
     if (!parts.length || !keys.length) continue;     // nothing to highlight: every sentence stays visible
+    box.classList.add('live');
     let pinned = '';
     let current: string | null = null;
     const show = (key: string) => {
@@ -112,7 +113,8 @@ const links = (all: Link[]) => all.map((l, i) => ({ ...l, sep: i < all.length - 
   .btree :global(.you) { font: 17px var(--serif); fill: #3b2e22; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
   .btree :global(.br) { opacity: 0.6; }
   .btree :global(.dt circle) { stroke: var(--bg); stroke-width: 0.7; }
-  .btree :global([role='img'] [data-g]) { transition: opacity 0.18s; cursor: pointer; }
+  .btree :global([role='img'] [data-g]) { transition: opacity 0.18s; }
+  .btree.live :global([role='img'] [data-g]) { cursor: pointer; }
   .btree.on :global([role='img'] [data-g]:not(.hit)) { opacity: 0.13; }
   .ph { display: none; }
   .keys { display: flex; flex-wrap: wrap; gap: 6px 8px; justify-content: center; margin-top: 0.4rem; }
