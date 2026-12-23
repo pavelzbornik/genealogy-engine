@@ -32,7 +32,8 @@ def _item_sources(item):
     if item.get("source_id"):
         yield item["source_id"]
     for link in (item.get("extra") or {}).get("sources") or []:
-        yield link["id"]
+        if isinstance(link, dict) and link.get("id"):
+            yield link["id"]
 
 
 def _check_public_item(item, sources, *, extended=True, new_contacts=None):
@@ -161,9 +162,11 @@ def _sequence_errors(events):
 def add_item(root, item, db_path=None):
     if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"].strip() or not item.get("title"):
         raise ValueError("Item requires id and title")
-    items_path, _, _, _ = _paths(root)
+    items_path, _, _, sources_path = _paths(root)
     with workspace_lock(root):
-        _check_public_item(item, _registry(_paths(root)[3]))
+        sources = _registry(sources_path)
+        _check_item_sources(root, item, sources)
+        _check_public_item(item, sources)
         items = _registry(items_path)
         if item["id"] in items:
             raise ValueError("Item already exists: " + item["id"])
@@ -223,7 +226,36 @@ def _strings(values):
     return isinstance(values, list) and all(isinstance(v, str) and v.strip() for v in values)
 
 
-def _validate_patch(root, group, entry, fields, sources):
+def _check_item_sources(root, item, sources, *, old=None, new_links=True):
+    """A lead may name research sources, records and volumes. Ids already stored in `old` are not looked up again."""
+    extra = {} if item.get("extra") is None else item["extra"]
+    if not isinstance(extra, dict):
+        raise ValueError("Expected an object for extra")
+    links, ids = ([] if value is None else value for value in (extra.get("sources"), item.get("source_ids")))
+    if not isinstance(links, list) or not _strings(ids):
+        raise ValueError("Expected a list of sources")
+    for link in links:
+        if not isinstance(link, dict) or not isinstance(link.get("id"), str):
+            raise ValueError("Each source needs an id")
+        if new_links and (set(link) - {"id", "next_step", "status"} or any(
+                v is not None and not isinstance(v, str) for v in link.values())):
+            raise ValueError("Invalid source fields")
+    unknown = [uid for uid in _item_sources(item) if uid not in sources]
+    if unknown and old:
+        stored = set(_item_sources(old))
+        unknown = [uid for uid in unknown if uid not in stored]
+    if unknown:
+        store = CanonicalStore(root)
+        known = set(read_json(store.volumes_path(), {}))
+        for _, path, kind in store.iter_canonical_files():
+            if kind == "records":
+                known.update(read_json(path, {}))
+        for uid in unknown:
+            if uid not in known:
+                raise ValueError(f"Unknown research source: {uid} (expected a research source, record or volume id)")
+
+
+def _validate_patch(root, group, entry, fields, sources, old):
     if group == "source":
         text = {"name", "kind", "url"}
         allowed = text | {"contacts", "internal"}
@@ -240,19 +272,7 @@ def _validate_patch(root, group, entry, fields, sources):
             raise ValueError("Expected extra.sources or extra.public_remaining")
         if extra.get("public_remaining") is not None and not isinstance(extra["public_remaining"], str):
             raise ValueError("Expected text for public_remaining")
-        links = extra.get("sources", [])
-        if not isinstance(links, list) or not _strings(entry.get("source_ids", [])):
-            raise ValueError("Expected a list of sources")
-        for link in links:
-            if not isinstance(link, dict) or not isinstance(link.get("id"), str):
-                raise ValueError("Each source needs an id")
-            if "sources" in patch:
-                if set(link) - {"id", "next_step", "status"} or any(
-                        v is not None and not isinstance(v, str) for v in link.values()):
-                    raise ValueError("Invalid source fields")
-        for uid in _item_sources(entry):
-            if uid not in sources:
-                raise ValueError(f"Unknown research source: {uid}")
+        _check_item_sources(root, entry, sources, old=old, new_links="sources" in patch)
         if "person_ids" in fields:
             people = entry.get("person_ids", [])
             store = CanonicalStore(root)
@@ -305,7 +325,7 @@ def edit_research(root, group, key, fields=None, *, remove=False, dry_run=False,
                 raise ValueError("Expected a nonempty JSON object")
             old = entries.get(key, {"id": key})
             updated = _patch(old, fields)
-            _validate_patch(root, group, updated, fields, sources)
+            _validate_patch(root, group, updated, fields, sources, old)
             entries[key] = updated
             changed = sorted(k for k in fields if old.get(k) != updated.get(k) or (k in old) != (k in updated))
             result["changed"] = changed

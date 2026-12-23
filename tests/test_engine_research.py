@@ -288,6 +288,56 @@ def test_item_patch_and_unused_removal(workspace):
         assert not con.execute("SELECT id FROM research_items").fetchall()
 
 
+def _register_record_and_volume(store):
+    write_json_atomic(store.volumes_path(), {"vol_mill": {"id": "vol_mill", "title": "Mill register"}})
+    write_json_atomic(store.record_shard_path("vol_mill"), {"rec_mill": {"id": "rec_mill", "volume_id": "vol_mill"}})
+
+
+@pytest.mark.parametrize("fields", [
+    {"extra": {"sources": [{"id": "X"}, {"id": "rec_mill"}, {"id": "vol_mill"}]}},
+    {"source_ids": ["X", "rec_mill", "vol_mill"]},
+])
+def test_add_and_update_accept_the_same_source_ids(workspace, fields):
+    _register_record_and_volume(workspace)
+    add_question(workspace, **fields)
+    run(workspace, "item", "update", "A", entry(workspace, "patch", {"title": "New"}))
+    add_question(workspace, id="B")
+    run(workspace, "item", "update", "B", entry(workspace, "patch", fields))
+    items = run(workspace, "item", "list")
+    assert items["A"]["title"] == "New"
+    for key, value in fields.items():
+        assert items["A"][key] == items["B"][key] == value
+
+
+@pytest.mark.parametrize("fields, needle", [
+    ({"extra": {"sources": [{"id": "missing"}]}}, "Unknown research source: missing"),
+    ({"source_ids": ["missing"]}, "Unknown research source: missing"),
+    ({"source_ids": "X"}, "Expected a list of sources"),
+    ({"extra": {"sources": {"id": "X"}}}, "Expected a list of sources"),
+    ({"extra": {"sources": ""}}, "Expected a list of sources"),
+    ({"extra": {"sources": [{"next_step": "Read"}]}}, "Each source needs an id"),
+    ({"extra": {"sources": [{"id": "X", "page": "4"}]}}, "Invalid source fields"),
+    ({"extra": {"sources": [{"id": "X", "status": 1}]}}, "Invalid source fields"),
+])
+def test_add_and_update_refuse_the_same_sources(workspace, fields, needle):
+    add_question(workspace)
+    path = os.path.join(workspace.research_dir(), "items.json")
+    before = read_json(path)
+    assert needle in run(workspace, "add", entry(workspace, "item", dict({"id": "B", "title": "Q"}, **fields)), ok=False)
+    assert needle in run(workspace, "item", "update", "A", entry(workspace, "patch", fields), ok=False)
+    assert read_json(path) == before
+
+
+def test_update_keeps_an_unknown_source_stored_earlier(workspace):
+    path = os.path.join(workspace.research_dir(), "items.json")
+    links = [{"id": "gone", "stav": "probiha"}]
+    write_json_atomic(path, {"A": {"id": "A", "title": "Old", "extra": {"sources": links}}})
+    run(workspace, "item", "update", "A", entry(workspace, "patch", {"title": "New"}))
+    assert read_json(path)["A"] == {"id": "A", "title": "New", "extra": {"sources": links}}
+    patch = {"extra": {"sources": [{"id": "gone"}, {"id": "missing"}]}}
+    assert "source: missing" in run(workspace, "item", "update", "A", entry(workspace, "patch", patch), ok=False)
+
+
 def test_source_history_blocks_removal(workspace):
     add_question(workspace)
     add_question(workspace, id="B")
