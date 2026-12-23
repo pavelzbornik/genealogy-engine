@@ -313,8 +313,8 @@ def test_add_and_update_accept_the_same_source_ids(workspace, fields):
     ({"extra": {"sources": [{"id": "missing"}]}}, "Unknown research source: missing"),
     ({"source_ids": ["missing"]}, "Unknown research source: missing"),
     ({"source_ids": "X"}, "Expected a list of sources"),
-    ({"extra": {"sources": {"id": "X"}}}, "Expected a list of sources"),
-    ({"extra": {"sources": ""}}, "Expected a list of sources"),
+    ({"extra": {"sources": {"id": "X"}}}, 'extra.sources must be a list of objects like {"id": "S1"}'),
+    ({"extra": {"sources": ""}}, 'extra.sources must be a list of objects like {"id": "S1"}'),
     ({"extra": {"sources": [{"next_step": "Read"}]}}, "must be an object with an id"),
     ({"extra": {"sources": [{"id": " "}]}}, "must be an object with an id"),
     ({"extra": {"sources": [{"id": "X"}, "X"]}}, 'extra.sources[1] must be an object with an id, like {"id": "S1"}, not "X"'),
@@ -344,7 +344,7 @@ def test_malformed_stored_sources_are_shown_flagged_and_repairable(workspace):
     assert run(workspace, "item", "show", "A") == listed["A"]
     assert listed["A"]["extra"] == stored["A"]["extra"] and list(listed["A"]["sources"]) == ["X"]
     assert [e.split(" ")[0] for e in listed["A"]["source_errors"]] == ["extra.sources[0]", "extra.sources[2]"]
-    assert listed["B"]["source_errors"] == ["extra.sources must be a list"]
+    assert listed["B"]["source_errors"] == ['extra.sources must be a list of objects like {"id": "S1"}']
     assert "source_errors" not in listed["C"]
 
     checked = subprocess.run([sys.executable, "-I", "-X", "utf8", CLI, "--root", workspace.root, "check", "--json"],
@@ -357,8 +357,16 @@ def test_malformed_stored_sources_are_shown_flagged_and_repairable(workspace):
 
     refused = run(workspace, "item", "update", "A", entry(workspace, "patch", {"title": "New"}), ok=False)
     assert "Item A: extra.sources[0]" in refused
+    assert "Item B: extra.sources" in run(workspace, "item", "update", "B", entry(workspace, "patch", {"title": "New"}),
+                                          ok=False)
     run(workspace, "item", "update", "A", entry(workspace, "patch", {"extra": {"sources": [{"id": "X"}]}}))
     assert "source_errors" not in run(workspace, "item", "show", "A")
+
+
+def test_check_reports_an_unreadable_item_registry(workspace):
+    write_json_atomic(os.path.join(workspace.research_dir(), "items.json"), {"A": {"id": "B", "title": "Question"}})
+    finding, = research.source_findings(workspace.root)
+    assert finding["severity"] == "soft" and "items.json: expected matching IDs for A" in finding["message"]
 
 
 def test_add_refuses_a_source_id_that_is_not_text(workspace):

@@ -1349,12 +1349,6 @@ def _refresh_research_status(con, root):
         return {row["id"]: row for row in _research_rows(os.path.join(directory, name))}
 
     items = registry("items.json")
-    # Ignore incomplete source links during replay, as the visitor view does.
-    for item in items.values():
-        extra = item.get("extra")
-        links = extra.get("sources") if isinstance(extra, dict) else None
-        links = links if isinstance(links, list) else []
-        item["extra"] = {"sources": [s for s in links if isinstance(s, dict) and isinstance(s.get("id"), str)]}
     items, _, _, affected = replay_events(
         items, registry("requests.json"), read_jsonl(os.path.join(directory, "events.jsonl"))
     )

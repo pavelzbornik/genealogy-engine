@@ -43,7 +43,7 @@ def source_errors(item):
     if links is None:
         return []
     if not isinstance(links, list):
-        return ["extra.sources must be a list"]
+        return ['extra.sources must be a list of objects like {"id": "S1"}']
     return [f'extra.sources[{n}] must be an object with an id, like {{"id": "S1"}}, not '
             + json.dumps(link, ensure_ascii=False)
             for n, link in enumerate(links) if not isinstance(link, dict) or not _strings([link.get("id")])]
@@ -51,9 +51,13 @@ def source_errors(item):
 
 def source_findings(root):
     """`check` findings for stored items whose sources are malformed. Soft, so existing data does not fail."""
-    return [{"severity": "soft", "rule_id": "research_source_shape", "entity_ids": [key],
-             "message": f"Research item {key}: " + "; ".join(errors), "explanation_chain": []}
-            for key, item in _registry(_paths(root)[0]).items() for errors in [source_errors(item)] if errors]
+    try:
+        found = [([key], f"Research item {key}: " + "; ".join(errors))
+                 for key, item in _registry(_paths(root)[0]).items() for errors in [source_errors(item)] if errors]
+    except ValueError as exc:
+        found = [([], f"Research item sources not checked: {exc}")]
+    return [{"severity": "soft", "rule_id": "research_source_shape", "entity_ids": ids, "message": message,
+             "explanation_chain": []} for ids, message in found]
 
 
 def _item_sources(item):
@@ -259,14 +263,14 @@ def _check_item_sources(root, item, sources, *, old=None, new_links=True):
     extra = {} if item.get("extra") is None else item["extra"]
     if not isinstance(extra, dict):
         raise ValueError("Expected an object for extra")
-    links, ids = ([] if value is None else value for value in (extra.get("sources"), item.get("source_ids")))
-    if not isinstance(links, list) or not _strings(ids):
-        raise ValueError("Expected a list of sources")
-    if not isinstance(item.get("source_id") or "", str):
-        raise ValueError("Expected text for source_id")
     errors = source_errors(item)
     if errors:
         raise ValueError(f"Item {item['id']}: " + "; ".join(errors))
+    links, ids = ([] if value is None else value for value in (extra.get("sources"), item.get("source_ids")))
+    if not _strings(ids):
+        raise ValueError("Expected a list of sources")
+    if not isinstance(item.get("source_id") or "", str):
+        raise ValueError("Expected text for source_id")
     for link in links:
         if new_links and (set(link) - {"id", "next_step", "status"} or any(
                 v is not None and not isinstance(v, str) for v in link.values())):
