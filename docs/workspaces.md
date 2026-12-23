@@ -47,6 +47,8 @@ The output's `fidelity` key, also saved to `data/gedcom-import.json`, counts wha
 
 The engine works out every lineage's branches from the relationships each time it builds the database. The website section, the branch pages, the [branch tree chart](couple-chart.md#branch-tree) and the [book page](book-export.md#family-branches-page) all use the result, so adding a child to a side branch updates them without an edit to `data/branches.json`.
 
+On a screen wider than 820 px the website always shows the names of the direct line and of everyone with two or more children, where there is room. The other names appear on hover. A phone shows no names on the drawing.
+
 - A person belongs to a lineage when their birth surname is one of its spellings. The spellings come from the lineage's entry in `surnames.json` and its `forms` in `project.json`. When both are empty, the anchor person's birth surname is used. Case and accents are ignored. Nothing else is guessed, so list every variant, feminine forms included.
 - The direct line runs through the anchor person's ancestors of that name. A child of someone on the line who is not on it themselves starts a side branch with all descendants of that name. A child without descendants is drawn but does not count as a branch.
 - Any other connected group of two or more people of the name is an unlinked family.

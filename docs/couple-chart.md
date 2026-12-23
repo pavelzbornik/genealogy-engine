@@ -14,7 +14,7 @@ The engine prints family charts as a 70 × 50 cm landscape poster, as one A4 lan
 | Bowtie and butterfly | Who are one person's paternal and maternal ancestors? | `export chart bowtie [--variant curved]` | poster, page |
 | Family bowtie | Who are one person's ancestors, and who descends from one of their marriages? | `export chart family-bowtie` | poster, page |
 | Pedigree | Who are one person's ancestors, read left to right? | `export chart pedigree` | poster, page |
-| Branch tree | Who was born with one family name, and which branch does each person belong to? | `export chart branch-tree` | poster, page |
+| Branch tree | Who was born with one family name, and which branch does each person belong to? | `export chart branch-tree` | poster, page, A3 to A0 |
 
 The [chart catalogue spec](superpowers/specs/2026-12-20-chart-catalogue-design.md) describes each kind, and the [catalogue](#catalogue) below has a proof of each.
 
@@ -196,9 +196,22 @@ A person reached on several lines is drawn once and the other places refer to th
 ```sh
 python -I -X utf8 -m engine --root ./tree export chart branch-tree volek -o branches.pdf
 python -I -X utf8 -m engine --root ./tree export chart branch-tree volek --layout page --shared -o branches-shared.pdf
+python -I -X utf8 -m engine --root ./tree export chart branch-tree volek --layout a0 --name-living -o wall.pdf
 ```
 
 The direct line is the dark trunk, earliest ancestor at the bottom. Distance from the root is the birth year. Side branches leave the trunk at their real ancestor, and up to six branches of 12 or more people get their own colour and label. A link recorded as probable is dashed. Families of 15 or more people with no proven link to the line stand beside the tree, at most six of them, and one line gives the number of people in smaller groups. The [branch rules](workspaces.md#family-branches) say who belongs where. The website section, this chart and the book page draw from the same rules, so their totals agree wherever they show the same people.
+
+Dots carry names where there is room: the direct line first, then everyone with two or more children, then the others. A thin line joins a name to its dot when they stand apart. "Who is who" sheets of the same size follow the tree and list every parent with their children in the order they stand on it, so the PDF has more than one page.
+
+The paper decides how much a name says. All sheets are landscape, and larger ones also fit more names. `a3` to `a0` belong to this kind only.
+
+| `--layout` | A name says |
+| --- | --- |
+| `page` (A4), `a3`, `poster` (70 × 50 cm), `a2` | first name and birth year |
+| `a1` | also the death year |
+| `a0` | all given names, both years and the birthplace |
+
+`--name-living` also names living people and prints a sentence about it on the sheet. Protected people stay unnamed. The option cannot be combined with `--shared`. The engine counts a person without any date as not living, so check the list before you give a sheet away.
 
 A private draft keeps a withheld person as an unnamed dot, or as "living person" or "protected person" in the direct line's list. A shared chart leaves out living and restricted people and all their descendants, in the drawing and in every count, and says so. In both, a person whose dates are protected stands at an estimated year worked out without their own date.
 
