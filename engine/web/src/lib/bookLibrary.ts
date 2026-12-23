@@ -47,9 +47,9 @@ function restrictedKinds(extra: unknown): string[] {
   }
 }
 
-/** True while the current database still allows all that the set shows. Same rules as guard_problem in
- *  core/book_library.py; a guard that is missing, damaged or from another version hides the set. */
-function allowed(db: DatabaseSync, guard: unknown, root: string) {
+/** True while the current database still allows all that the set shows. Together with `present` these are the rules
+ *  of guard_problem in core/book_library.py; a guard that is missing, damaged or from another version hides the set. */
+function allowed(db: DatabaseSync, guard: unknown) {
   if (!wellFormed(guard)) return false;
   const project = JSON.parse(String(db.prepare("SELECT value FROM _meta WHERE key='project_json'").get()!.value));
   if (!isDeepStrictEqual(project.living_policy ?? null, guard.living_policy)) return false;
@@ -79,11 +79,29 @@ function allowed(db: DatabaseSync, guard: unknown, root: string) {
   const maps = new Set(db.prepare('SELECT maps_json FROM places').all()
     .flatMap(r => JSON.parse(String(r.maps_json || '[]')) ?? []).map(item => item.img));
   return guard.images.every(image => {
-    if (!statSync(join(root, image.path), { throwIfNoEntry: false })?.isFile()) return false;
     if (image.record === null) return maps.has(parse(image.path).name);
     return records.has(image.record) && (participants.get(image.record) ?? []).every(id =>
       people.get(id)?.withheld === false || image.withheld.includes(id));
   });
+}
+
+const present = (guard: Guard, root: string) =>
+  guard.images.every(image => statSync(join(root, image.path), { throwIfNoEntry: false })?.isFile());
+
+// One page asks for several files, so the answer of `allowed` is kept while the database and the catalog do not change.
+const kept = new Map<string, {state: string; ok: boolean}>();
+const SETTLED = 2000;
+
+function allowedNow(dbPath: string, catalogPath: string, guard: unknown) {
+  const files = [dbPath, dbPath + '-wal', catalogPath].map(f => statSync(f, { bigint: true, throwIfNoEntry: false }));
+  const state = files.map(f => f ? `${f.ino}:${f.size}:${f.mtimeNs}` : '-').join();
+  const last = kept.get(dbPath);
+  if (last?.state === state) return last.ok;
+  const ok = withDb(db => allowed(db, guard), dbPath);
+  // A file written just now could change again without a new time stamp, so its answer is not kept.
+  const newest = Math.max(...files.map(f => f ? Number(f.mtimeNs / 1000000n) : 0));
+  if (Date.now() - newest > SETTLED) kept.set(dbPath, { state, ok });
+  return ok;
 }
 
 function load(dbPath: string, root: string) {
@@ -92,7 +110,7 @@ function load(dbPath: string, root: string) {
   try {
     const data = JSON.parse(readFileSync(path, 'utf8'));
     if (!/^[a-f0-9]{32}$/.test(data.id)) return;
-    if (!withDb(db => allowed(db, data.guard, root), dbPath)) return;
+    if (!allowedNow(dbPath, path, data.guard) || !present(data.guard, root)) return;
     return data;
   } catch (error) {
     // A damaged catalog or guard hides the books and leaves the rest of the site alone.

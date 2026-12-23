@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { catalog, asset } from '../src/lib/bookLibrary.ts';
@@ -114,6 +114,33 @@ test('an older set stays up after ordinary edits and hides when something it sho
   assert.equal(catalog(path,root).length,1);
   writeFileSync(join(root,'books','catalog.json'), '{"id":');
   assert.deepEqual(catalog(path,root),[], 'cut-off catalog');
+});
+
+test('a kept answer ends with the next change of the database, the catalog or a scan', t => {
+  const root = mkdtempSync(join(tmpdir(), 'book-kept-'));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const path = join(root,'test.sqlite'), list = join(root,'books','catalog.json'), scan = join(root,'crops','r1.jpg');
+  mkdirSync(join(root,'books')); mkdirSync(join(root,'crops'));
+  writeFileSync(scan,'JPEG');
+  const guard = {version:1, living_policy:{show_on_web:true}, people:['I1'], living:[], restricted_events:{}, records:['r1'],
+    images:[{path:'crops/r1.jpg', record:'r1', withheld:[]}]};
+  const publish = g => writeFileSync(list, JSON.stringify({id:'a'.repeat(32),volumes:[{file:'0.pdf',images:[]}],guard:g}));
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA journal_mode=WAL;' + SCHEMA + `INSERT INTO persons VALUES('I1','default','{}','');
+    INSERT INTO person_computed VALUES('I1',0); INSERT INTO records VALUES('r1',0);`);
+  publish(guard);
+  // Old files, so that the answer is kept.
+  const settle = () => { for (const f of [path, path+'-wal', list]) utimesSync(f, 1000, 1000); };
+  const shown = () => catalog(path,root).length === 1;
+  settle(); assert.ok(shown()); assert.ok(shown());
+  rmSync(scan); assert.ok(!shown(), 'scan removed');
+  writeFileSync(scan,'JPEG'); assert.ok(shown());
+  db.exec("UPDATE persons SET privacy='private'"); assert.ok(!shown(), 'change still in the write-ahead log');
+  settle(); assert.ok(!shown()); assert.ok(!shown());
+  db.exec("UPDATE persons SET privacy='default'"); assert.ok(shown());
+  settle(); assert.ok(shown());
+  publish({...guard,version:2}); assert.ok(!shown(), 'catalog replaced');
+  db.close();
 });
 
 test('only an invite-only deployment can replace the static print view', async () => {
