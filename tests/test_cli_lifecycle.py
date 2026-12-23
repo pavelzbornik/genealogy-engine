@@ -103,6 +103,7 @@ OTHER = {
         'hook install|uninstall|check',
         'backfill',
         'backfill-ages',
+        'backfill-page-text',
         'spatial bootstrap',
         'skills list|sync|check',
     ),

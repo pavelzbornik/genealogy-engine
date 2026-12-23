@@ -1295,6 +1295,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_bfa.add_argument("--kind", action="append", choices=("marriage", "death", "burial"), default=None,
                        help="Only events of this kind (repeatable)")
 
+    p_bfp = sub.add_parser("backfill-page-text", help="Turn register pages stored as index records into page_text "
+                                                      "(default: dry-run)")
+    p_bfp.add_argument("--summary-prefix", required=True,
+                       help="How the summary of every such page begins in this workspace; other index records stay")
+    p_bfp.add_argument("--review", default=None, metavar="REGEX",
+                       help="List pages whose id, title or summary matches this for a check by hand; don't convert them")
+    p_bfp.add_argument("--apply", action="store_true", help="Write the new kind (default: dry-run)")
+
     # skills (list / sync portable engine skills into workspace)
     p_sk = sub.add_parser("skills", help="List or sync portable genealogy-engine skills into a workspace")
     sk_sub = p_sk.add_subparsers(dest="sk_cmd", required=True)
@@ -3211,6 +3219,17 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "backfill-ages":
         from .core.backfill_ages import backfill_ages
         res = backfill_ages(root, db_path=db_path, dry_run=not args.apply, kinds=args.kind)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "backfill-page-text":
+        from .core.page_text import convert_page_text
+        try:
+            res = convert_page_text(root, args.summary_prefix, dry_run=not args.apply, db_path=db_path,
+                                    review=args.review)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
