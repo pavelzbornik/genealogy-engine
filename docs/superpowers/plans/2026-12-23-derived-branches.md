@@ -69,8 +69,16 @@ Tests: poster and page keep the type floors and the safe area; probable links ar
 
 Tests: lineage and surname books contain the page with targets that exist; the family book shows it for the primary lineage and the river for others; branch books and lineages below the threshold are unchanged; withheld people are not counted in either edition.
 
-### 8. Docs and the outcome check
+### 8. Names, paper sizes and living people
 
-`docs/couple-chart.md`, `docs/book-export.md`, `docs/surnames.md`, `docs/workspaces.md`, spec folder `built.png`. Depends on: 4 to 7.
+Files: `engine/core/branch_names.py`, `engine/core/branch_chart.py`, `engine/core/branches.py`, `engine/core/branch_layout.py`, `engine/core/book_branches.py`, `engine/core/charts.py`, `engine/__main__.py`, `engine/web/src/lib/branchTree.ts`, `engine/web/src/components/BranchTree.astro`, `tests/test_branch_names.py`.
+
+Depends on: 4, 6, 7.
+
+Tests: names stand apart from dots, curves and each other on every layout and never outside the sheet; the list has everyone; A0 prints death years and birthplaces, A4 does not; living people are named only on request and never on a shared sheet; other kinds refuse the option and the A sizes; the website draws stored names and still renders data without them.
+
+### 9. Docs and the outcome check
+
+`docs/couple-chart.md`, `docs/book-export.md`, `docs/surnames.md`, `docs/workspaces.md`, spec folder `built.png`. Depends on: 4 to 8.
 
 Every `Done when` item is run and quoted; the built section is compared with the mock at 1040, 390 and 360 px.

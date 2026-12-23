@@ -14,7 +14,7 @@ Phone: [mock-phone.png](2026-12-23-derived-branches/mock-phone.png). Live: [mock
 
 Tier: low. The section keeps its place and the site's look. The owner approved the tree on the website. The chart and book pages reuse it and are approved with this spec.
 
-**Prior art:** TimeNets (Kim, Card, Heer 2010), GeneaQuilts (Bezerianos et al. 2010) and OneZoom (Rosindell, Harmon 2012). We take: time as a fixed axis and a tree whose outline shows where a family grew. We leave: zooming and one text label per person. We add: the direct line as the trunk and unlinked families beside it. Rejected mocks: cards with bars, a river of people alive per year, lifelines.
+**Prior art:** TimeNets (Kim, Card, Heer 2010), GeneaQuilts (Bezerianos et al. 2010) and OneZoom (Rosindell, Harmon 2012). We take: time as a fixed axis and a tree whose outline shows where a family grew. We leave: zooming. We add: the direct line as the trunk and unlinked families beside it. Rejected mocks: cards with bars, a river of people alive per year, lifelines.
 
 ### Website section
 
@@ -28,17 +28,33 @@ Tier: low. The section keeps its place and the site's look. The owner approved t
 - Phones get their own narrower drawing, not a scaled one. Nothing scrolls sideways at 360 px.
 - The tree replaces the "from your line" tab. The timeline tab stays and uses the derived counts.
 - Buttons work from the keyboard and carry `aria-pressed`. The drawing has a text alternative with the totals, and dots are not focus stops. Without JavaScript all sentences and links are visible. Reduced motion removes the fade.
+- On the wide drawing the direct line and everyone with two or more children carry their name all the time, where there is room. Other names appear on hover. The phone drawing has no names, because they would be too small to read.
 - Texts exist in Czech, English and French.
 
 The section appears when a lineage has at least two side branches, or one side branch or unlinked family of 15 or more people.
 
 ### Printed chart
 
-`export chart branch-tree <lineage>` with `--layout poster|page`, `--shared`, `--theme` and `--locale` as for the other kinds. It prints the title, the tree with a label at each coloured branch, the direct line by name, the unlinked families and the total of the rest. It follows the plate, trim and type floors of the [chart catalogue](2026-12-20-chart-catalogue-design.md): at least 7 pt on the page, 10 pt on the poster. The positional argument is a lineage slug. Options the kind does not use are rejected as usual.
+`export chart branch-tree <lineage>` with `--layout poster|page|a3|a2|a1|a0`, `--shared`, `--name-living`, `--theme` and `--locale` as for the other kinds. It prints the title, the tree with a label at each coloured branch, the direct line by name, the unlinked families and the total of the rest. It follows the plate, trim and type floors of the [chart catalogue](2026-12-20-chart-catalogue-design.md): at least 7 pt on the page, 10 pt on the poster. The positional argument is a lineage slug. Options the kind does not use are rejected as usual.
+
+**Names.** A dot carries its name where there is room: the direct line first, then everyone with two or more children, then the others. A name is never nearer to somebody else's dot without a thin line to its own. After the tree comes "Who is who", as many sheets of the same size as it needs. It lists every parent with their children in the order they stand on the tree, including the families without a proven link and the people in smaller groups.
+
+**Detail by paper size.** The size of the sheet decides how much a name says. When the full text has no room, the dot gets a shorter one.
+
+| Layout | Sheet | Fullest text at a dot |
+|---|---|---|
+| `page`, `a3` | A4, A3 | first name, birth year |
+| `poster`, `a2` | 70 × 50 cm, A2 | first name, birth year |
+| `a1` | A1 | first name, birth and death year |
+| `a0` | A0 | all given names, birth and death year, birthplace |
+
+Larger sheets also have room for more names and print them larger. All sheets are landscape. The A sizes belong to this kind only.
+
+**Living people.** By default a living person is a dot without a name. `--name-living` prints their names and dates and puts a sentence about it on the sheet. Protected people stay unnamed. It cannot be combined with `--shared`.
 
 ### Book
 
-A "Family branches" page opens the family part of lineage and surname books: the tree, a table of the coloured branches with years, counts and page references, and the unlinked families. It takes the place of the river section for that lineage. A family book shows the page for its primary lineage and keeps the river for the others. Branch books are unchanged. A lineage below the section's threshold keeps today's river.
+A "Family branches" page opens the family part of lineage and surname books: the tree, a table of the coloured branches with years, counts and page references, and the unlinked families. It takes the place of the river section for that lineage. A family book shows the page for its primary lineage and keeps the river for the others. The tree carries names as the page chart does, and a "Who is who" list follows it. Branch books are unchanged. A lineage below the section's threshold keeps today's river.
 
 ## Derivation
 
@@ -74,7 +90,7 @@ Positions are computed in Python once per rendition, so web, chart and book cann
 ## Privacy
 
 - **Website.** Shows a person's name and year under the same rules as the lineage page today. A person that page would not name is a dot without a tooltip.
-- **Private chart.** A withheld person is a dot. In the direct line the row reads "living person" or "protected person".
+- **Private chart.** A withheld person is a dot. With `--name-living` only protected people are withheld, and the report counts the living people it names. In the direct line the row reads "living person" or "protected person".
 - **Shared chart and both book editions.** Withheld people are left out of the drawing and of every count, and a line says living people are not included. Descendants of a withheld person are left out too. Output passes `clearance_problems` before it is written.
 
 No person's exact place in the drawing reveals a date the rendition may not print: withheld people and people with restricted dates sit at their estimated year, computed without their own date.
@@ -97,3 +113,7 @@ Correcting relationships or entries in a workspace, lineage pages for surnames t
 10. A lineage book and a surname book contain the "Family branches" page with correct page references.
 11. A database without the new tables still renders the old section.
 12. `docs/couple-chart.md`, `docs/book-export.md` and the workspace guide describe the new kind, page and matching rule, and the full test suite passes.
+13. The poster names the whole direct line and most people with two or more children, no name covers a dot or another name, and "Who is who" lists every person the sheet may name.
+14. On the same lineage the A0 sheet names at least as many people as the A4 page and says more about them: death years and birthplaces appear on A0 and not on A4.
+15. Living people are named only with `--name-living`, protected people never, and `--name-living --shared` is refused.
+16. The wide website drawing shows the names of the line and of the people from whom it branches without a mouse.
