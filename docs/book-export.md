@@ -101,6 +101,12 @@ The same ancestor numbers appear in the fan, pedigree charts, story diagrams and
 
 For accurate page breaks, export directly to PDF. The exporter measures rows with WeasyPrint through its Python package or uvx. Standalone HTML and installations with only the WeasyPrint executable use estimated heights. If an individual family diagram cannot fit a page, the book uses the flowing text register so that long biographies can continue on the next page.
 
+## Family branches page
+
+A lineage or surname book has a "Family branches" page in its overview when the lineage has branches to show. A family book has the page for its primary lineage. It holds the [branch tree](couple-chart.md#branch-tree), a table of the coloured branches with years, number of people and page references, and the families without a proven link. A reference leads to the branch's chapter, or to its founder in the register when there is no chapter. The page takes the place of the timeline of lines. A lineage too small for the page keeps the timeline, and branch books do not have the page.
+
+Every edition and rendition leaves out withheld people and their descendants, in the drawing and in the counts, and the page says so. The total can therefore be lower than on the website. A shared rendition has no page for a lineage whose anchor person is withheld. The general edition writes "Main line" where the personal one writes "Direct line".
+
 ## Reference pages
 
 The print edition fits up to two four-generation continuation charts on a page. A chart moves to the next page if it needs more room. Each printed tree register begins on a new page. The source register orders dated entries by the date shown and keeps undated entries at the end.
@@ -117,7 +123,7 @@ French stories use `/personne/` and `/parent/` links for people and `/acte/` for
 
 ## Legacy editorial settings
 
-Define branches in the workspace's `data/branches.json` so the website and the book share them. Each entry has a stable ID, a lineage slug, a branch slug, a name and a list of founding person IDs. Use `relation_type` to distinguish a direct line (`direct`), a collateral branch (`bocni`), a probable connection (`prob`) or an unconfirmed connection (`none`). The exporter follows the founders' recorded descendants. A book title override only changes the label.
+Define branches in the workspace's `data/branches.json` so the website and the book share them. Each entry has a stable ID, a lineage slug, a branch slug, a name and a list of founding person IDs. Use `relation_type` to distinguish a direct line (`direct`), a collateral branch (`bocni`), a probable connection (`prob`) or an unconfirmed connection (`none`). The exporter follows the founders' recorded descendants. A book title override only changes the label. The [branch rules](workspaces.md#family-branches) say which of these fields the engine now works out from the tree.
 
 The book skips empty surname profiles. A short origin note can share a page with the map or the story. When the timeline has one or two lines, it follows the opening map on the same page if space permits. Each line spans the recorded births and deaths of the people shown. The people and place indexes each start on a new page and have separate contents links. Empty indexes are omitted.
 

@@ -206,7 +206,7 @@ def render(page: BranchPage, css: Mapping[str, str], locale: str, mobile: bool) 
     cell = (width - 6 * (columns - 1)) / columns
     family_h = cell * 92 / 150
     # What the tree leaves for the rest of the page, so that everything stands on one A4 sheet.
-    used = 40 + 6.4 * len(rows) + (14 if page.families else 0) + math.ceil(len(page.families) / columns) * (family_h + 13)
+    used = 44 + 6.4 * len(rows) + (14 if page.families else 0) + math.ceil(len(page.families) / columns) * (family_h + 13)
     tree = _tree(page, css, t, c, width, 84 if mobile else min(142, max(90, 255 - used)))
 
     intro = [t["intro"].format(n=people(page.tree.total, c))]
@@ -228,13 +228,13 @@ def render(page: BranchPage, css: Mapping[str, str], locale: str, mobile: bool) 
         f'<span>{people(r.people, c)}{" · " if r.href else ""}{_reference(r, t)}</span></div>'
         for d, r in zip(drawings, page.families))
     rest = c["rest" if page.families else "rest_alone"].format(n=people(page.rest, c)) if page.rest else ""
+    notes = " · ".join(x for x in (rest, c["shared"] if page.left_out else "") if x)
     return (
         '<section class="overview-sec" id="sec-branches">'
         f'<h2 class="sec-h2">{t["heading"]}</h2><p class="prose-p">{" ".join(intro)}</p>{tree}'
         + (f'<table class="br-table">{table}</table>' if table else "")
         + (f'<h3 class="br-h3">{c["families"]}</h3><div class="br-families">{families}</div>' if families else "")
-        + (f'<p class="br-note">{rest}</p>' if rest else "")
-        + (f'<p class="br-note">{c["shared"]}</p>' if page.left_out else "")
+        + (f'<p class="br-note">{notes}</p>' if notes else "")
         + "</section>")
 
 
@@ -266,4 +266,5 @@ BRANCH_CSS = """
 
 
 def css(mobile: bool) -> str:
-    return BRANCH_CSS.replace("%s", "41mm" if mobile else "54mm")
+    phone = "  .br-table td:first-child { width: 40%; }\n  .br-table td:nth-child(3) { white-space: normal; }\n"
+    return BRANCH_CSS.replace("%s", "41mm" if mobile else "54mm") + (phone if mobile else "")
