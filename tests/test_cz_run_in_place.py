@@ -8,7 +8,11 @@ from pathlib import Path
 
 import pytest
 
-ADAPTERS = Path(__file__).resolve().parents[1] / "engine" / "adapters"
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+ADAPTERS = ROOT / "engine" / "adapters"
 CZ, COMMON = ADAPTERS / "cz", ADAPTERS / "common"
 SHARED = {p.stem for p in COMMON.glob("*.py")} - {"__init__"}
 # Adapters that import a common module inside a function: the call that reaches it.
@@ -18,6 +22,7 @@ LAZY = {"kramerius7.py": "_fetch('https://example.org/')", "parishes.py": "save_
 PROBE = """
 import importlib.machinery, json, os, runpy, sys
 script, call, shared = sys.argv[1], sys.argv[2], set(json.loads(sys.argv[3]))
+sys.path[:0] = sys.argv[4:]
 class Probe:
     def find_spec(self, name, path=None, target=None):
         if name in shared:
@@ -45,9 +50,9 @@ def _imports(path):
 USERS = {p.name: _imports(p) for p in sorted(CZ.glob("*.py")) if any(_imports(p))}
 
 
-def _first_common_import(script):
+def _first_common_import(script, *path):
     call = "" if USERS[script.name][0] else LAZY[script.name]
-    res = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", PROBE, str(script), call, json.dumps(sorted(SHARED))],
+    res = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", PROBE, str(script), call, json.dumps(sorted(SHARED)), *map(str, path)],
                          capture_output=True, encoding="utf-8", cwd=script.parent.parent)
     assert res.stdout, res.stderr
     name, origin = res.stdout.strip().split(" ", 1)
@@ -68,10 +73,11 @@ def test_an_adapter_run_in_place_finds_the_common_modules(name):
 
 @pytest.mark.parametrize("name", USERS)
 def test_a_workspace_tool_beside_the_adapter_comes_first(name, tmp_path):
-    """A workspace runs this code from tools/, where its tools/slusne.py must stay the brake (issue #17)."""
+    """A workspace runs this code from tools/, where its tools/slusne.py must stay the brake (issue #17). Its forwarder
+    has put the engine's folders ahead of tools/ on the path by then."""
     (tmp_path / "tools").mkdir()
     for shared in SHARED:
         (tmp_path / "tools" / f"{shared}.py").write_text("", encoding="utf-8")
     shutil.copy(CZ / name, tmp_path / "tools" / name)
-    module, origin = _first_common_import(tmp_path / "tools" / name)
+    module, origin = _first_common_import(tmp_path / "tools" / name, CZ, COMMON, ROOT, tmp_path / "tools")
     assert Path(origin).resolve() == (tmp_path / "tools" / f"{module}.py").resolve()

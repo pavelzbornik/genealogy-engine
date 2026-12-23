@@ -21,10 +21,8 @@ import urllib.parse
 import urllib.request
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_COMMON = os.path.normpath(os.path.join(_HERE, "..", "common"))
-for _p in (_HERE, _COMMON):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+sys.path.insert(0, _HERE)
+sys.path.append(os.path.normpath(os.path.join(_HERE, "..", "common")))   # run in place in the engine; last, so a workspace's tools/slusne.py still comes first
 import slusne as brake  # noqa: E402,F401
 import consent  # noqa: E402
 
