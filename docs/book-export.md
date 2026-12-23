@@ -233,7 +233,20 @@ The command uses the synchronized database. It produces PDFs and JPEG previews i
 
 For basemaps the publisher requests the map bounds from ArcGIS. It draws names and pins locally.
 
-The publisher switches the catalog only after all volumes finish. SSR checks the synchronized source revision on each request. When inputs change, old links return 404 until a new set is ready. Remove `books/catalog.json` and disable any timer to withdraw the library. Already downloaded PDFs remain with their readers.
+The publisher switches the catalog only after all volumes finish. A failed build leaves the previous set online. An edit during rendering does not fail the build: the finished set is checked against the current database by the guard below, and goes online only when it passes.
+
+After a sync the previous set stays online until the next one is ready, so a download can be out of date. The catalog carries a guard that SSR checks against the current database on each request. All book links return 404 at once when:
+
+- a person who could appear in the set becomes living or restricted, gets another restricted event, or is removed or merged into another person;
+- a record becomes private, or a printed scan or map is removed;
+- a living or restricted person is added to a printed scan, or a restricted one to a cited record;
+- a living person becomes restricted, even one the books do not name;
+- `living_policy` changes, which includes switching the personal edition off;
+- the guard is missing, damaged or from another engine version.
+
+Run one publication per workspace at a time. The guard sees these markers only. A detail deleted from a story, note or record text stays in the old PDF until the next successful build. To withdraw the library at once, remove `books/catalog.json` and disable any timer. Already downloaded PDFs remain with their readers.
+
+Links from the last 20 sets lead to the same volume of the current set. They never open an old file.
 
 ## Netlify deployments
 

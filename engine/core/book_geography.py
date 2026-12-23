@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 import math
 import re
@@ -88,8 +89,15 @@ def project(points):
 
 
 def _download_map(url):
-    with urlopen(url, timeout=25) as response:
-        return response.read()
+    # A worker process must be able to pass the error on: an HTTPError holds its open response and can't be pickled.
+    try:
+        with urlopen(url, timeout=25) as response:
+            return response.read()
+    except HTTPError as error:
+        error.close()
+        raise RuntimeError(f"The topographic map service answered HTTP {error.code}") from None
+    except (URLError, OSError) as error:
+        raise RuntimeError(f"The topographic map service could not be reached: {error}") from None
 
 
 def static_map(bbox, cache):

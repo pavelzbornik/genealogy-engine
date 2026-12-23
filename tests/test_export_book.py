@@ -1233,7 +1233,7 @@ def test_book_library_is_atomic_and_obeys_visibility(tmp_path, monkeypatch):
     def render(job):
         _, _, dest, target, edition = job
         Path(dest).write_bytes(b"%PDF-")
-        return {"slug": target, "edition": edition}
+        return {"slug": target, "edition": edition, "sources": []}
 
     monkeypatch.setattr(library, "_render", render)
     library.publish(root, db, jobs=1)

@@ -1,9 +1,15 @@
-"""Publish an immutable set of downloads for the SSR site from a synced workspace."""
+"""Publish an immutable set of downloads for the SSR site from a synced workspace.
+
+A set stays online after the workspace changes, until the next one is ready. Its catalog therefore carries a guard:
+what the set may show. The site hides the set as soon as the current database no longer allows something in it.
+"""
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -11,18 +17,136 @@ import uuid
 
 from .db import connect_db
 from .export_book import export_book
+from .publication_privacy import is_restricted, is_withheld, restricted_events
 
 REGISTER_VERSION = 7
+GUARD_VERSION = 1
+KEEP_LINKS = 20  # earlier sets whose links still lead to the same volume of the current one
 
 
 def revision(db):
-    # Same ordered projection as web/src/lib/bookLibrary.ts.
     row = db.execute("""
         SELECT (SELECT value FROM _meta WHERE key='project_json'),
                coalesce(group_concat(path || ':' || sha1, char(10)), '')
         FROM (SELECT path,sha1 FROM _file_manifest ORDER BY path)
     """).fetchone()
     return sha256((row[0] + "\n" + row[1]).encode()).hexdigest()
+
+
+def _living_policy(db):
+    row = db.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
+    return json.loads(row[0]).get("living_policy")
+
+
+def _people(db):
+    """{id: (withheld, restricted, restricted kinds)}. A person without computed facts counts as living."""
+    result = {}
+    for pid, privacy, extra, living in db.execute(
+            "SELECT p.id, p.privacy, p.extra_json, coalesce(c.is_living, 1) FROM persons p "
+            "LEFT JOIN person_computed c ON c.person_id = p.id"):
+        person = {"privacy": privacy, "extra_json": extra, "is_living": living}
+        result[pid] = (is_withheld(person), is_restricted(person), sorted(restricted_events(person)))
+    return result
+
+
+def _withheld_on(db, record, people):
+    return sorted({pid for (pid,) in db.execute("SELECT person_id FROM person_records WHERE record_id=?", (record,))
+                   if pid not in people or people[pid][0]})
+
+
+def _restricted_records(db, people):
+    """Records that name a restricted person. A book leaves them out, though it may print a living person's."""
+    return {rid for rid, pid in db.execute("SELECT record_id, person_id FROM person_records")
+            if pid in people and people[pid][1]}
+
+
+def _place_images(db):
+    return {item.get("img") for (raw,) in db.execute("SELECT maps_json FROM places")
+            for item in json.loads(raw or "[]") or []}
+
+
+def build_guard(db, root, images):
+    """What a set made from this database may show. `bookLibrary.ts` checks the same fields on each request."""
+    people = _people(db)
+    records = {rid for (rid,) in db.execute("SELECT id FROM records WHERE private=0")}
+    listed = []
+    for path in sorted(images):
+        stem = Path(path).stem
+        record = stem if stem in records else None
+        listed.append({"path": Path(os.path.relpath(path, root)).as_posix(), "record": record,
+                       "withheld": _withheld_on(db, record, people) if record else []})
+    return {"version": GUARD_VERSION, "living_policy": _living_policy(db),
+            "people": sorted(pid for pid, (withheld, _, _) in people.items() if not withheld),
+            "living": sorted(pid for pid, (withheld, restricted, _) in people.items() if withheld and not restricted),
+            "restricted_events": {pid: kinds for pid, (withheld, _, kinds) in people.items() if kinds and not withheld},
+            "records": sorted(records - _restricted_records(db, people)), "images": listed}
+
+
+def _strings(value):
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _well_formed(guard):
+    return (all(_strings(guard.get(key)) for key in ("people", "living", "records"))
+            and isinstance(guard.get("restricted_events"), dict)
+            and all(_strings(kinds) for kinds in guard["restricted_events"].values())
+            and isinstance(guard.get("images"), list)
+            and all(isinstance(image, dict) and isinstance(image.get("path"), str) and _strings(image.get("withheld"))
+                    and "record" in image and isinstance(image["record"], (str, type(None)))
+                    for image in guard["images"]))
+
+
+def guard_problem(db, root, guard):
+    """Why a set must not be shown with the current database, or None. Names rules, never people."""
+    if not isinstance(guard, dict) or type(guard.get("version")) is not int or guard["version"] != GUARD_VERSION:
+        return "it has no privacy guard"
+    if not _well_formed(guard) or "living_policy" not in guard:
+        return "its privacy guard is damaged"
+    with _one_state(db):
+        return _broken_rule(db, root, guard)
+
+
+@contextmanager
+def _one_state(db):
+    """All queries see the same state of the database, even when a sync commits meanwhile."""
+    if db.in_transaction:
+        yield
+        return
+    db.execute("BEGIN")
+    try:
+        yield
+    finally:
+        db.rollback()
+
+
+def _broken_rule(db, root, guard):
+    if _living_policy(db) != guard["living_policy"]:
+        return "the living policy changed"
+    people = _people(db)
+    for pid in guard["people"]:
+        withheld, _, kinds = people.get(pid, (True, True, []))
+        if withheld:
+            return "a person in it became living or private, or was removed"
+        if set(kinds) - set(guard["restricted_events"].get(pid, [])):
+            return "an event in it became private"
+    # A restricted person's records and lineage are left out, a living person's are not.
+    if any(pid in people and people[pid][1] for pid in guard["living"]):
+        return "a living person became private"
+    known = {rid: private for rid, private in db.execute("SELECT id, private FROM records")}
+    restricted = _restricted_records(db, people)
+    if any(known.get(rid) or rid in restricted for rid in guard["records"]):
+        return "a record in it became private"
+    places = _place_images(db)
+    for image in guard["images"]:
+        record = image["record"]
+        if not os.path.isfile(os.path.join(root, image["path"])):
+            return "a scan in it was removed"
+        if record is None:
+            if Path(image["path"]).stem not in places:
+                return "a map in it was removed"
+        elif record not in known or set(_withheld_on(db, record, people)) - set(image["withheld"]):
+            return "a scan in it was removed or shows someone living or private"
+    return None
 
 
 def _render(job):
@@ -43,20 +167,58 @@ def _render(job):
                 images.append(image.name)
     return dict(slug=target, edition=edition, file=dest.name, images=images,
                 pages=count, size=dest.stat().st_size, years=result["years"], direct=result["direct"],
-                proof_checks=result.get("proof_checks"))
+                sources=result["images"], proof_checks=result.get("proof_checks"))
+
+
+def _read_catalog(output):
+    """The set online, or {} when there is none or its catalog is damaged: the next build replaces it."""
+    try:
+        data = json.loads((output / "catalog.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _is_current(db, root, old):
+    # The revision does not cover the scans, so a set that the guard hides is built again too.
+    return (old.get("register_version") == REGISTER_VERSION and revision(db) == old.get("revision")
+            and guard_problem(db, root, old.get("guard")) is None)
+
+
+def _generation(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{32}", value) is not None
+
+
+def _switch(root, db_path, stage, data):
+    """Put a finished set online: files first, the catalog last. `stage` is a folder inside `books`."""
+    output = db_path.parent / "books"
+    with closing(connect_db(str(db_path), read_only=True)) as db:
+        problem = guard_problem(db, root, data["guard"])
+    if problem:
+        raise RuntimeError(f"The new books are already private or out of date: {problem}. Run publication again.")
+    old = _read_catalog(output)
+    previous = dict(old["previous"]) if isinstance(old.get("previous"), dict) else {}
+    if _generation(old.get("id")) and isinstance(old.get("volumes"), list):
+        previous[old["id"]] = {str(i): [v["slug"], v["edition"]] for i, v in enumerate(old["volumes"])}
+    data["previous"] = dict(list(previous.items())[-KEEP_LINKS:])
+    pending = stage / "catalog.json"
+    pending.write_text(json.dumps(data), encoding="utf-8", newline="\n")
+    (stage / data["id"]).rename(output / data["id"])
+    pending.replace(output / "catalog.json")
+    if _generation(old.get("id")):
+        shutil.rmtree(output / old["id"], ignore_errors=True)
 
 
 def publish(root, db_path, jobs=2, force=False):
-    """Switch the catalog only after all volumes succeed against one database snapshot."""
+    """Switch the catalog only after all volumes succeed against one database snapshot. Never run two at once."""
     output = db_path.parent / "books"
     output.mkdir(mode=0o700, exist_ok=True)
-    manifest = output / "catalog.json"
-    old = json.loads(manifest.read_text()) if manifest.exists() else {}
+    old = _read_catalog(output)
     with tempfile.TemporaryDirectory(dir=output) as temp:
         stage = Path(temp)
         snapshot = stage / "snapshot.sqlite"
         with closing(connect_db(str(db_path), read_only=True)) as db:
-            if not force and old.get("register_version") == REGISTER_VERSION and revision(db) == old.get("revision"):
+            if not force and _is_current(db, root, old):
                 return False
             with closing(sqlite3.connect(snapshot)) as copy:
                 db.backup(copy)
@@ -77,15 +239,9 @@ def publish(root, db_path, jobs=2, force=False):
             with ProcessPoolExecutor(max_workers=jobs) as pool:
                 volumes = list(pool.map(_render, tasks))
         shutil.rmtree(files / ".book_thumbs", ignore_errors=True)
-        with closing(connect_db(str(db_path), read_only=True)) as db:
-            if revision(db) != version:
-                raise RuntimeError("Workspace changed during rendering. Run publication again.")
-        data = {"id": generation, "revision": version, "register_version": REGISTER_VERSION, "volumes": volumes}
-        pending = stage / manifest.name
-        pending.write_text(json.dumps(data), encoding="utf-8")
-        files.rename(output / generation)
-        pending.replace(manifest)
-        previous = old.get("id", "")
-        if len(previous) == 32 and all(c in "0123456789abcdef" for c in previous):
-            shutil.rmtree(output / previous, ignore_errors=True)
+        images = {path for volume in volumes for path in volume.pop("sources")}
+        with closing(connect_db(str(snapshot), read_only=True)) as db:
+            guard = build_guard(db, root, images)
+        _switch(root, db_path, stage, {"id": generation, "revision": version, "register_version": REGISTER_VERSION,
+                                       "guard": guard, "volumes": volumes})
         return True

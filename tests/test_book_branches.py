@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import sqlite3
 import sys
 
 import pytest
@@ -12,6 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from engine.core.book_library import build_guard, guard_problem  # noqa: E402
 from engine.core.book_model import build_book_model  # noqa: E402
 from engine.core.db import connect_db, sync_db  # noqa: E402
 from engine.core.export_book import build_book_html, export_book  # noqa: E402
@@ -70,6 +72,27 @@ def test_withheld_people_and_their_descendants_are_not_counted(family, edition, 
     assert not {"L1", "Bertax13", "Cyrilx1", "Cyrilx1x1"} & set(branches.tree.members)
     assert "Living and protected people and their descendants are not included." in page
     assert "Volkov" not in page and "Tajn" not in page
+
+
+def test_an_older_set_hides_when_anyone_on_the_page_becomes_private(family):  # noqa: F811
+    """The page draws people who have no entry in the book; the guard of a published set must know them too."""
+    root, _, con = family
+    model, markup = book(family)
+    page, members = plain(section(markup)), set(model.branch_page.tree.members)
+    named = {pid for pid, name in con.execute("SELECT id, full_name FROM persons") if name and name in page}
+    entries = {e.anchor_id[2:] for g in model.register_groups for e in g.entries}
+    assert named and named <= members and members - entries
+    db = sqlite3.connect(":memory:")  # the shared workspace is read-only
+    con.backup(db)
+    guard = build_guard(db, root, [])
+    assert members <= set(guard["people"]) and guard_problem(db, root, guard) is None
+    for pid in sorted(members):
+        for change in ("UPDATE persons SET privacy='private' WHERE id=?",
+                       "UPDATE person_computed SET is_living=1 WHERE person_id=?", "DELETE FROM persons WHERE id=?"):
+            db.execute(change, (pid,))
+            assert "living or private" in guard_problem(db, root, guard), (pid, change)
+            db.rollback()
+    assert guard_problem(db, root, guard) is None
 
 
 def test_a_probable_link_is_dashed_and_said(family):  # noqa: F811

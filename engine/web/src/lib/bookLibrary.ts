@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, parse } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { resolveDbPath, withDb } from './db.ts';
+import { isDeepStrictEqual } from 'node:util';
+import { resolveDbPath, resolveMediaRoot, withDb } from './db.ts';
 
 export function printOnly(prerendered: boolean, authMode?: string, enabled = process.env.GENEALOGY_STATIC_BOOKS) {
   return prerendered && !(authMode === 'netlify-invites' && enabled === '1');
@@ -19,30 +19,122 @@ interface Volume {
   direct: boolean;
 }
 
-// Same ordered projection as core/book_library.py. Sync updates the manifest in one transaction.
-export function revision(db: DatabaseSync) {
-  const row = db.prepare(`
-    SELECT (SELECT value FROM _meta WHERE key='project_json') project,
-           coalesce(group_concat(path || ':' || sha1, char(10)), '') files
-    FROM (SELECT path,sha1 FROM _file_manifest ORDER BY path)
-  `).get()!;
-  return createHash('sha256').update(row.project + '\n' + row.files).digest('hex');
+interface Guard {
+  version: number;
+  living_policy: unknown;
+  people: string[];
+  living: string[];
+  restricted_events: Record<string, string[]>;
+  records: string[];
+  images: {path: string; record: string | null; withheld: string[]}[];
 }
 
-export function catalog(dbPath = resolveDbPath()): Volume[] {
+const strings = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
+
+function wellFormed(guard: any): guard is Guard {
+  return guard?.version === 1 && [guard.people, guard.living, guard.records].every(strings)
+    && guard.restricted_events !== null && typeof guard.restricted_events === 'object'
+    && !Array.isArray(guard.restricted_events) && Object.values(guard.restricted_events).every(strings)
+    && Array.isArray(guard.images) && guard.images.every((image: any) => typeof image?.path === 'string'
+      && strings(image.withheld) && (image.record === null || typeof image.record === 'string'));
+}
+
+function restrictedKinds(extra: unknown): string[] {
+  try {
+    return JSON.parse(String(extra || '{}')).restricted_events ?? [];
+  } catch {
+    return [];
+  }
+}
+
+const RESTRICTED = "coalesce(nullif(p.privacy, ''), 'default') <> 'default'";
+const WITHHELD = `(p.id IS NULL OR coalesce(c.is_living, 1) OR ${RESTRICTED})`;
+
+/** True while the current database still allows all that the set shows. Same rules as guard_problem in
+ *  core/book_library.py; a guard that is missing, damaged or from another version hides the set. */
+function allowed(db: DatabaseSync, guard: unknown, root: string) {
+  if (!wellFormed(guard)) return false;
+  const project = JSON.parse(String(db.prepare("SELECT value FROM _meta WHERE key='project_json'").get()!.value));
+  if (!isDeepStrictEqual(project.living_policy ?? null, guard.living_policy)) return false;
+
+  // SQLite looks up only the listed ids: this runs on every request.
+  const any = (sql: string, ids: string[]) => db.prepare(sql + ' LIMIT 1').get(JSON.stringify(ids)) !== undefined;
+  if (any(`SELECT 1 FROM json_each(?) g LEFT JOIN persons p ON p.id = g.value
+    LEFT JOIN person_computed c ON c.person_id = p.id WHERE ${WITHHELD}`, guard.people)) return false;
+  for (const p of db.prepare(`SELECT p.id, p.extra_json FROM json_each(?) g JOIN persons p ON p.id = g.value
+    WHERE p.extra_json LIKE '%restricted_events%'`).all(JSON.stringify(guard.people))) {
+    const known = guard.restricted_events[String(p.id)] ?? [];
+    if (restrictedKinds(p.extra_json).some(kind => !known.includes(kind))) return false;
+  }
+  // A restricted person's records and lineage are left out, a living person's are not.
+  if (any(`SELECT 1 FROM json_each(?) g JOIN persons p ON p.id = g.value WHERE ${RESTRICTED}`, guard.living)) return false;
+  if (any('SELECT 1 FROM json_each(?) g JOIN records r ON r.id = g.value WHERE r.private', guard.records)) return false;
+  if (any(`SELECT 1 FROM json_each(?) g JOIN person_records pr ON pr.record_id = g.value
+    JOIN persons p ON p.id = pr.person_id WHERE ${RESTRICTED}`, guard.records)) return false;
+
+  const maps = new Set(db.prepare("SELECT maps_json FROM places WHERE maps_json LIKE '%img%'").all()
+    .flatMap(r => JSON.parse(String(r.maps_json)) ?? []).map(item => item.img));
+  const record = db.prepare('SELECT 1 FROM records WHERE id = ?');
+  const withheld = db.prepare(`SELECT pr.person_id id FROM person_records pr LEFT JOIN persons p ON p.id = pr.person_id
+    LEFT JOIN person_computed c ON c.person_id = p.id WHERE pr.record_id = ? AND ${WITHHELD}`);
+  return guard.images.every(image => {
+    if (!statSync(join(root, image.path), { throwIfNoEntry: false })?.isFile()) return false;
+    if (image.record === null) return maps.has(parse(image.path).name);
+    return record.get(image.record) !== undefined
+      && withheld.all(image.record).every(({ id }) => image.withheld.includes(String(id)));
+  });
+}
+
+/** All queries of `allowed` see the same state of the database, even when a sync commits meanwhile. */
+function allowedNow(db: DatabaseSync, guard: unknown, root: string) {
+  db.exec('BEGIN');
+  try {
+    return allowed(db, guard, root);
+  } finally {
+    db.exec('ROLLBACK');
+  }
+}
+
+function load(dbPath: string, root: string) {
   const path = join(dirname(dbPath), 'books', 'catalog.json');
-  if (!existsSync(path)) return [];
-  const data = JSON.parse(readFileSync(path, 'utf8'));
-  if (!/^[a-f0-9]{32}$/.test(data.id) || data.revision !== withDb(revision, dbPath)) return [];
+  if (!existsSync(path)) return;
+  try {
+    const data = JSON.parse(readFileSync(path, 'utf8'));
+    if (!/^[a-f0-9]{32}$/.test(data.id)) return;
+    if (!withDb(db => allowedNow(db, data.guard, root), dbPath)) return;
+    return data;
+  } catch (error) {
+    // A damaged catalog or guard hides the books and leaves the rest of the site alone.
+    console.error('Book library hidden:', error);
+  }
+}
+
+function listed(data: any): Volume[] {
   return data.volumes.map((v: Volume) => ({
     ...v, file: data.id + '/' + v.file, images: v.images.map(image => data.id + '/' + image),
   }));
 }
 
-export function asset(key: string, dbPath = resolveDbPath()) {
+/** The current set. It stays listed after a sync until the next set is ready, unless its guard forbids it. */
+export function catalog(dbPath = resolveDbPath(), root = resolveMediaRoot()): Volume[] {
+  const data = load(dbPath, root);
+  return data ? listed(data) : [];
+}
+
+export function asset(key: string, dbPath = resolveDbPath(), root = resolveMediaRoot()) {
   const missing = () => new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
-  if (!/^[a-f0-9]{32}\/\d+(?:\.pdf|-\d+\.jpg)$/.test(key)) return missing();
-  const volume = catalog(dbPath).find(v => v.file === key || v.images.includes(key));
+  const parts = /^([a-f0-9]{32})\/(\d+)(\.pdf|-\d+\.jpg)$/.exec(key);
+  const data = parts && load(dbPath, root);
+  if (!data) return missing();
+  const [, generation, number, suffix] = parts;
+  if (generation !== data.id) {
+    // A link from an earlier set leads to the same volume of the current one.
+    const [slug, edition] = data.previous?.[generation]?.[number] ?? [];
+    const index = data.volumes.findIndex((v: Volume) => v.slug === slug && v.edition === edition);
+    if (index < 0) return missing();
+    key = `${data.id}/${index}${suffix}`;
+  }
+  const volume = listed(data).find(v => v.file === key || v.images.includes(key));
   if (!volume) return missing();
   const headers = new Headers({'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'});
   if (key === volume.file) {
