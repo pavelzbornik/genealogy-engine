@@ -281,6 +281,46 @@ def test_pictures_can_be_settled_before_the_first_build(tmp_path, renderer, monk
     assert not [d for d in report["decisions"] if d["id"].startswith("media:") and d["blocking"]]
 
 
+def _needing_permission(monkeypatch, tmp_path, *also):
+    """The package with only its unpermitted picture declared, plus the rights named in `also`."""
+    from test_publication import _with_reader
+    package, inspect = _with_reader(monkeypatch, tmp_path), publication.inspect_input
+
+    def only(*args, **kwargs):
+        summary = inspect(*args, **kwargs)
+        for rights in {"permitted", "review_required", "withheld"} - {"review_required", *also}:
+            summary["manifest"][rights] = []
+        return summary
+    monkeypatch.setattr(publication, "inspect_input", only)
+    return package
+
+
+def test_a_picture_permitted_by_name_is_not_asked_about_again(tmp_path, renderer, monkeypatch):
+    package = _needing_permission(monkeypatch, tmp_path)
+    report = build_proof(package, tmp_path / "book", answers={"media:media/brockmere.jpg": "permit"})
+    assert report["counts"]["photos_printed"] == 1
+    assert not {"media:permitted", "media:media/brockmere.jpg"} & {d["id"] for d in report["decisions"]}
+
+
+def test_a_decision_to_leave_pictures_out_names_no_picture_that_is_printed(tmp_path, renderer, monkeypatch):
+    package = _needing_permission(monkeypatch, tmp_path, "permitted")
+    report = build_proof(package, tmp_path / "book",
+                         answers={"media:permitted": "leave_out", "media:media/brockmere.jpg": "permit"})
+    assert report["counts"]["photos_printed"] == 1
+    assert not [d for d in report["decisions"] if d.get("answer") == "leave_out"]
+
+
+def test_a_build_stopped_while_saving_the_answers_leaves_no_old_proof(tmp_path, renderer, monkeypatch):
+    out, _report = _proof(tmp_path)
+
+    def stopped(*_args):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(publication, "save_publishing_settings", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        build_proof(pf.build(tmp_path, "gedcom"), out, {"focus": {"family": "@F1@"}}, answers={})
+    assert not (out / "proof").exists()
+
+
 def test_answers_given_to_a_build_replace_the_saved_ones(tmp_path, renderer):
     out, report = _proof(tmp_path)
     _answer_all(out, report)

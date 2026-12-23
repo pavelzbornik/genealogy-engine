@@ -728,10 +728,11 @@ def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any],
                   "publication_id": saved.get("publication_id") or hashlib.sha256(os.urandom(16)).hexdigest()[:12],
                   "answers": answers})
     saved.setdefault("edition_version", 0)
-    (out / "approval.json").unlink(missing_ok=True)     # before the new answers: it approved the old ones
-    save_publishing_settings(out, saved)
+    # Before the new answers are saved: the approval and the proof belong to the old ones.
+    (out / "approval.json").unlink(missing_ok=True)
     for name in ("proof", "work"):
         shutil.rmtree(out / name, ignore_errors=True)
+    save_publishing_settings(out, saved)
 
     # Inspect and render one snapshot, so a file that changes meanwhile cannot slip past the checks.
     work = out / "work"
@@ -974,11 +975,13 @@ def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any],
     if accepted and not photos and not hidden_photos:
         report["omissions"].append(f"{accepted} picture{'s' if accepted != 1 else ''} accepted, but none is printed "
                                    "until you confirm you may reproduce it.")
-    if manifest.get("permitted"):
+    # A picture the owner permitted by name needs no second word, and leaving the others out does not cover it.
+    to_confirm = [m["file"] for m in manifest.get("permitted") or [] if answers.get(f"media:{m['file']}") != "permit"]
+    if to_confirm:
         report["decisions"].append({"id": "media:permitted", "kind": "media_permission_confirm", "blocking": True,
-                                    "files": [m["file"] for m in manifest["permitted"]],
-                                    "message": "Confirm you may reproduce this picture." if len(manifest["permitted"]) == 1
-                                    else f"Confirm you may reproduce these {len(manifest['permitted'])} pictures."})
+                                    "files": to_confirm,
+                                    "message": "Confirm you may reproduce this picture." if len(to_confirm) == 1
+                                    else f"Confirm you may reproduce these {len(to_confirm)} pictures."})
     report["settings"] = {"title": title or "Family book", "focus": focus, "language": language,
                           "edition": settings.get("edition", "general"),
                           "profile": settings.get("profile", "publication"),
