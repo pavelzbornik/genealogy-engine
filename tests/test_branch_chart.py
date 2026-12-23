@@ -80,31 +80,88 @@ def draw(family, out, **kw):
     return report, markup, " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<style.*?</style>", " ", markup, flags=re.S))).split())
 
 
-TRIM = {"poster": (700, 500, 16, 10), "page": (297, 210, 10, 7)}
+TRIM = {"poster": (700, 500, 16, 10), "page": (297, 210, 10, 7), "a3": (420, 297, 12, 8), "a2": (594, 420, 14, 9),
+        "a1": (841, 594, 20, 10), "a0": (1189, 841, 26, 11)}
+CASES = [(layout, audience, locale) for layout in ("poster", "page") for audience in ("private", "shared")
+         for locale in ("en", "cs", "fr")] + [(layout, "private", "en") for layout in ("a3", "a2", "a1", "a0")]
 
 
-@pytest.mark.parametrize("locale", ["en", "cs", "fr"])
-@pytest.mark.parametrize("layout", ["poster", "page"])
-@pytest.mark.parametrize("audience", ["private", "shared"])
-def test_every_text_is_legible_inside_the_safe_area_and_apart(family, layout, audience, locale):
+def lay(family, layout, **kw):
     from engine.core.branch_chart import layout_branch_tree
     from engine.core.branches import load_inputs
 
-    sheet = layout_branch_tree(load_inputs(family[2]), "vole", layout, locale=locale, audience=audience)
+    return layout_branch_tree(load_inputs(family[2]), "vole", layout, **kw)
+
+
+def words(page):
+    return " ".join(t.text for t in page.texts)
+
+
+@pytest.mark.parametrize("layout,audience,locale", CASES)
+def test_every_text_is_legible_inside_the_safe_area_and_apart(family, layout, audience, locale):
+    sheet = lay(family, layout, locale=locale, audience=audience)
     width, height, margin, floor = TRIM[layout]
-    page, = sheet.pages
-    assert sheet.min_pt == min(t.size_pt for t in page.texts) >= floor
-    for t in page.texts:
-        assert margin - .01 <= t.x and t.x + t.w <= width - margin + .01, t
-        assert margin - .01 <= t.y and t.y + t.h <= height - margin + .01, t
-    for i, a in enumerate(page.texts):
-        for b in page.texts[i + 1:]:
-            assert (a.x + a.w <= b.x + .01 or b.x + b.w <= a.x + .01 or a.y + a.h <= b.y + .01
-                    or b.y + b.h <= a.y + .01), (a, b)
+    assert sheet.trim_mm == (width, height)
+    assert sheet.min_pt == min(t.size_pt for page in sheet.pages for t in page.texts) >= floor
+    for page in sheet.pages:
+        for t in page.texts:
+            assert margin - .01 <= t.x and t.x + t.w <= width - margin + .01, t
+            assert margin - .01 <= t.y and t.y + t.h <= height - margin + .01, t
+        for i, a in enumerate(page.texts):
+            for b in page.texts[i + 1:]:
+                assert (a.x + a.w <= b.x + .01 or b.x + b.w <= a.x + .01 or a.y + a.h <= b.y + .01
+                        or b.y + b.h <= a.y + .01), (a, b)
+            for x, y, r, _ in page.dots:
+                assert not (a.x < x < a.x + a.w and a.y < y < a.y + a.h), (a, x, y)
         for x, y, r, _ in page.dots:
-            assert not (a.x < x < a.x + a.w and a.y < y < a.y + a.h), (a, x, y)
-    for x, y, r, _ in page.dots:
-        assert margin <= x - r and x + r <= width - margin and margin <= y - r and y + r <= height - margin
+            assert margin <= x - r and x + r <= width - margin and margin <= y - r and y + r <= height - margin
+
+
+@pytest.mark.parametrize("layout", ["page", "poster"])
+def test_the_direct_line_and_the_forks_are_named_on_the_tree(family, layout):
+    sheet = lay(family, layout)
+    forks = {"L5", "L4", "L3", "L2", "Aron", "Aronx1", "Berta", "Bertax1", "Dora", "Dorax1"}
+    assert forks <= set(sheet.named)
+    assert not {"L1", "Bertax13", "Cyrilx1"} & set(sheet.named)
+
+
+def test_the_list_has_every_parent_with_their_children_and_everyone_once(family):
+    sheet = lay(family, "poster")
+    listed = words(sheet.pages[1])
+    assert "Who is who" in listed and "Smaller branches" in listed and "Smaller groups without a proven link" in listed
+    for name in [f"Aronx{n}" for n in range(1, 24)] + [f"Dorax{n}" for n in range(1, 18)] + ["Eda", "Fanda", "Cyrilx1x1"]:
+        assert re.search(rf"\b{name}\b", listed), name
+    # Somebody without children stands in the list once, with their parent.
+    assert len(re.findall(r"\bAronx23\b", listed)) == 1 and len(re.findall(r"\bEda\b", listed)) == 1
+
+
+def test_larger_paper_says_more_about_people(family):
+    small, large = lay(family, "page"), lay(family, "a0")
+    assert len(large.named) >= len(small.named)
+    assert "Aron 1735" in words(small.pages[0]) and "Lhota" not in words(small.pages[0]).replace("Berta Volek 1790, Lhota", "").replace(
+        "Dora Volek 1720, Lhota", "").replace("Aron z Lhoty", "")
+    assert "1735, Lhota" in words(large.pages[0])
+
+
+def test_living_people_are_named_only_when_asked_and_protected_people_never(family, tmp_path):
+    report, _, text = draw(family, tmp_path / "a.html", name_living=True)
+    assert "L1 1940" in text and "Hana 1955" in text and "Living person" not in text
+    assert "Tajný" not in text and "1878" not in text and "Protected person" in text
+    assert "This sheet names living people. It is for the family only." in text
+    assert report["living_named"] == 2 and any("2 living people" in w for w in report["warnings"])
+    assert report["withheld"] == 1
+    report, _, _ = draw(family, tmp_path / "b.html")
+    assert report["living_named"] == 0 and report["warnings"] == []
+
+
+def test_naming_living_people_is_refused_on_a_shared_sheet_and_on_other_charts(family, tmp_path):
+    report, markup, _ = draw(family, tmp_path / "x.html", audience="shared", name_living=True)
+    assert "--name-living" in report["unsupported"] and "--shared" in report["unsupported"] and not markup
+    root, _, con = family
+    other = render_chart(con, root, str(tmp_path / "y.html"), kind="couple", person="L2", name_living=True)
+    assert "--name-living" in other["unsupported"]
+    other = render_chart(con, root, str(tmp_path / "y.html"), kind="couple", person="L2", layout="a0")
+    assert "a0" in other["unsupported"]
 
 
 def test_the_sheet_names_the_line_the_branches_the_families_and_the_rest(family, tmp_path):
@@ -116,7 +173,7 @@ def test_the_sheet_names_the_line_the_branches_the_families_and_the_rest(family,
         assert part in text, part
     # 5 + 24 + 14 + 3 + 18 + 2
     assert report["total"] == 66 and report["kind"] == "branch-tree" and report["report_version"] == 1
-    assert report["print"] == {"trim_mm": [700, 500], "bleed_mm": 3, "pages": 1, "pdf": None}
+    assert report["print"] == {"trim_mm": [700, 500], "bleed_mm": 3, "pages": 2, "pdf": None}
     assert report["generations"] == report["requested_generations"] == 6
     assert report["privacy"] == {"withheld": 3, "restricted": 1, "living": 2, "unnamed_parents_hidden": 0}
 
@@ -172,7 +229,7 @@ def test_an_unknown_lineage_and_unused_options_are_refused(family, tmp_path):
                          ({"layout": "spread"}, "spread")):
         report, markup, _ = draw(family, tmp_path / "x.html", **option)
         assert flag in report["unsupported"] and not markup
-    assert CHART_KINDS["branch-tree"]["layouts"] == ("poster", "page")
+    assert CHART_KINDS["branch-tree"]["layouts"] == ("poster", "page", "a3", "a2", "a1", "a0")
 
 
 def test_a_lineage_nobody_descends_from_is_drawn_beside_the_line_or_refused(tmp_path):
@@ -246,16 +303,16 @@ def test_the_command_takes_a_lineage_slug(family, tmp_path):
 
 @pytest.mark.skipif(not _can_render_pdf(), reason="WeasyPrint is not available")
 @pytest.mark.parametrize("layout", ["poster", "page"])
-def test_the_pdf_is_one_page_with_the_trim_inside_the_bleed(family, tmp_path, layout):
+def test_every_pdf_page_has_the_trim_inside_the_bleed(family, tmp_path, layout):
     root, _, con = family
     out = tmp_path / f"{layout}.pdf"
     report = render_chart(con, root, str(out), kind="branch-tree", person="vole", layout=layout)
     assert report["print"]["pdf"] == str(out)
     boxes = _pdf_boxes(out)
-    (tx0, ty0, tx1, ty1), = boxes["TrimBox"]
-    (mx0, my0, mx1, my1), = boxes["MediaBox"]
-    assert (round(tx1 - tx0, 1), round(ty1 - ty0, 1)) == TRIM[layout][:2]
-    assert [round(v, 1) for v in (tx0 - mx0, ty0 - my0, mx1 - tx1, my1 - ty1)] == [3.0] * 4
+    assert len(boxes["TrimBox"]) == len(boxes["MediaBox"]) == report["print"]["pages"] == 2
+    for (tx0, ty0, tx1, ty1), (mx0, my0, mx1, my1) in zip(boxes["TrimBox"], boxes["MediaBox"]):
+        assert (round(tx1 - tx0, 1), round(ty1 - ty0, 1)) == TRIM[layout][:2]
+        assert [round(v, 1) for v in (tx0 - mx0, ty0 - my0, mx1 - tx1, my1 - ty1)] == [3.0] * 4
 
 
 def test_the_drawn_dots_are_the_people_reported(family):

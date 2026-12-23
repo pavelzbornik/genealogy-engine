@@ -10,8 +10,9 @@ import math
 from dataclasses import dataclass, field
 from typing import Callable, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from .branch_chart import _distance, _Free, _thin, people, strings
+from .branch_chart import _distance, _thin, people, strings
 from .branch_layout import FAMILY_COLORS, Drawing, groups, layout_families, layout_tree
+from .branch_names import Free as _Free
 from .branches import Branch, Inputs, LineageBranches, derive, protected_years
 from .chart_text import ellipsize, family_for, line_height_mm, width_mm
 from .couple_layout import Box

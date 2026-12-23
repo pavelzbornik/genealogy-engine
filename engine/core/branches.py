@@ -44,6 +44,8 @@ class Person:
     living: bool = False
     restricted: bool = False
     hidden_events: FrozenSet[str] = frozenset()
+    given: str = ""
+    death: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -487,14 +489,15 @@ def load_inputs(con: sqlite3.Connection) -> Inputs:
     places = dict(con.execute("SELECT id, name FROM places").fetchall())
     people: Dict[str, Person] = {}
     by_kekule: Dict[int, str] = {}
-    for pid, slug, name, surname, maiden, sex, privacy, extra, year, place, living, kekules in con.execute(
+    for pid, slug, name, surname, maiden, sex, privacy, extra, year, place, living, kekules, given, death in con.execute(
             "SELECT p.id, p.slug, p.full_name, p.surname, p.maiden_surname, p.sex, p.privacy, p.extra_json, "
-            "pc.birth_year, pc.birth_place_id, pc.is_living, pc.all_kekules_json "
+            "pc.birth_year, pc.birth_place_id, pc.is_living, pc.all_kekules_json, p.given_name, pc.death_year "
             "FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id ORDER BY p.id"):
         people[pid] = Person(
             id=pid, name=name or "", surname=surname or "", maiden=maiden or "", sex=sex or "U", year=year,
             slug=slug or pid, place=places.get(place) or "", living=bool(living),
-            restricted=is_restricted({"privacy": privacy}), hidden_events=restricted_events({"extra_json": extra}))
+            restricted=is_restricted({"privacy": privacy}), hidden_events=restricted_events({"extra_json": extra}),
+            given=given or "", death=death)
         for k in json.loads(kekules or "[]"):
             by_kekule.setdefault(k, pid)
     evidence: Dict[str, Set[str]] = defaultdict(set)

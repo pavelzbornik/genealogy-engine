@@ -796,8 +796,9 @@ def build_parser() -> argparse.ArgumentParser:
         p_kind.add_argument("person", help="One partner's person ID")
     for p_kind in (p_couple, p_desc, p_life, p_hour, p_dfan, p_afan, p_bowtie, p_fbowtie, p_pedigree, p_btree):
         p_kind.add_argument("--with", dest="partner", default=None, help="The other partner (default: the partner with the most shared children)")
-        p_kind.add_argument("--layout", choices=("poster", "spread", "page"), default="poster",
-                            help="poster: 70 x 50 cm; page: one A4 landscape page; spread: two facing A4 pages (couple only)")
+        p_kind.add_argument("--layout", choices=("poster", "spread", "page", "a3", "a2", "a1", "a0"), default="poster",
+                            help="poster: 70 x 50 cm; page: one A4 landscape page; spread: two facing A4 pages (couple "
+                                 "only); a3 to a0: landscape sheets, larger ones with more detail (branch-tree only)")
         p_kind.add_argument("--generations", type=int, default=None,
                             help="couple: ancestor generations per side; descendants: generations below the root "
                                  "(default: as many as stay legible); lifelines: how far --scope reaches (default "
@@ -820,6 +821,9 @@ def build_parser() -> argparse.ArgumentParser:
         p_kind.add_argument("--locale", choices=("cs", "fr", "en"), default=None, help="Default: the workspace locale")
         p_kind.add_argument("--shared", action="store_true",
                             help="Leave every trace of withheld people out, for a rendition others will see")
+        p_kind.add_argument("--name-living", action="store_true",
+                            help="branch-tree only: name living people too, for a sheet that stays in the family "
+                                 "(not with --shared)")
         p_kind.add_argument("-o", "--out", required=True, help="Output .pdf (rendered with WeasyPrint) or .html")
         p_kind.add_argument("--no-sync", action="store_true", help="Read existing engine.sqlite without running sync_db first")
 
@@ -2383,7 +2387,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                                layout=args.layout, generations=args.generations, descendants=args.descendants,
                                variant=args.variant, continue_sheets=args.continue_sheets, scope=args.scope,
                                theme=args.theme,
-                               locale=args.locale, audience="shared" if args.shared else "private")
+                               locale=args.locale, audience="shared" if args.shared else "private",
+                               name_living=args.name_living)
         except (ChartDoesNotFit, ValueError) as exc:
             print(json.dumps({"error": str(exc)}, ensure_ascii=False, indent=2))
             return 2

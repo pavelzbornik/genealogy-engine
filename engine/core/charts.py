@@ -21,8 +21,9 @@ plain reason, never raised. `CHART_KINDS` lists each kind's layouts and the opti
   default) or `"curved"` (the butterfly). `family-bowtie`: the same person's boxed wings with the chosen partner
   below and their shared descendants. `pedigree`: one person's ancestors as a horizontal tree for print. These
   live in wing_charts, wing_layout and pedigree_layout.
-* `branch-tree`: everyone born with a lineage's surname, one dot each, with the direct line as the trunk (poster or
-  page). It takes a lineage slug instead of a person and lives in branch_chart.
+* `branch-tree`: everyone born with a lineage's surname, one dot each, with the direct line as the trunk (poster,
+  page or A3 to A0, larger paper with more detail). It takes a lineage slug instead of a person. "Who is who" sheets
+  follow the tree. `name_living` names living people, for the family only. It lives in branch_chart.
 """
 from __future__ import annotations
 
@@ -83,13 +84,14 @@ CHART_KINDS: Dict[str, Dict[str, Any]] = {
     },
     "branch-tree": {
         "summary": "A lineage's branches as one tree, one dot per person",
-        "layouts": ("poster", "page"),
-        "options": (),
+        "layouts": ("poster", "page", "a3", "a2", "a1", "a0"),
+        "options": ("name-living",),
     },
 }
 
 _OPTION_FLAGS = {"descendants": "--descendants", "variant": "--variant", "continue": "--continue", "scope": "--scope",
-                 "partner": "--with", "generations": "--generations"}
+                 "partner": "--with", "generations": "--generations",
+                 "name-living": "--name-living"}
 
 
 def _users(option: str) -> str:
@@ -98,17 +100,21 @@ def _users(option: str) -> str:
 
 def _validate(kind: str, layout: str, descendants: Optional[int], variant: Optional[str],
               continue_sheets: bool, scope: Optional[str] = None, partner: Optional[str] = None,
-              generations: Optional[int] = None) -> Optional[str]:
+              generations: Optional[int] = None, name_living: bool = False,
+              audience: str = "private") -> Optional[str]:
     if kind not in CHART_KINDS:
         return f"The {kind!r} chart is not available yet. Available kinds: {', '.join(CHART_KINDS)}."
     spec = CHART_KINDS[kind]
     for option, given in (("descendants", descendants is not None), ("variant", variant is not None),
                           ("continue", continue_sheets), ("scope", scope is not None),
-                          ("partner", partner is not None), ("generations", generations is not None)):
+                          ("partner", partner is not None), ("generations", generations is not None),
+                          ("name-living", name_living)):
         if given and option not in spec["options"]:
             return f"{_OPTION_FLAGS[option]} does not apply to the {kind} chart. It is used by: {_users(option)}."
     if layout not in spec["layouts"]:
         return (f"The {kind} chart has no {layout!r} layout. Its layouts: {', '.join(spec['layouts'])}.")
+    if name_living and audience == "shared":
+        return "--name-living does not go with --shared: a sheet for others never names living people."
     if kind == "couple":
         if descendants is None and layout == "page":
             return ("The couple chart prints as a poster or a book spread. The page layout is for the extended "
@@ -158,12 +164,13 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
                  person: Optional[str] = None, partner: Optional[str] = None, layout: str = "poster",
                  generations: Optional[int] = None, descendants: Optional[int] = None, variant: Optional[str] = None,
                  audience: str = "private", theme: Optional[str] = None, locale: Optional[str] = None,
-                 continue_sheets: bool = False, scope: Optional[str] = None) -> Dict[str, Any]:
+                 continue_sheets: bool = False, scope: Optional[str] = None, name_living: bool = False) -> Dict[str, Any]:
     """Build, lay out and write one chart. `out_path` ending in .pdf renders through WeasyPrint; anything else
     writes the HTML only. Returns the author's report."""
     report: Dict[str, Any] = {"report_version": REPORT_VERSION, "kind": kind, "layout": layout, "unsupported": None,
                               "path": None, "warnings": []}
-    problem = _validate(kind, layout, descendants, variant, continue_sheets, scope, partner, generations)
+    problem = _validate(kind, layout, descendants, variant, continue_sheets, scope, partner, generations,
+                        name_living, audience)
     if problem:
         report["unsupported"] = problem
         return report
@@ -172,7 +179,8 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
     if kind == "branch-tree":
         from .branch_chart import render_branch_tree
 
-        return render_branch_tree(con, out_path, person, layout, audience, theme, locale, report)
+        return render_branch_tree(con, out_path, person, layout, audience, theme, locale, report,
+                                  name_living=name_living)
     from .wing_charts import WING_KINDS, render_wing_chart
 
     if kind in WING_KINDS:

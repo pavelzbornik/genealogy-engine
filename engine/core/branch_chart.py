@@ -2,22 +2,25 @@
 
 The direct line is the trunk in the middle, with its names in a column on the left. Side branches leave it where they
 really do, and families without a proven link stand in a column on the right. Positions, colours and counts come from
-`branch_layout` and `branches`, so the sheet shows the same numbers as the website and the book.
+`branch_layout` and `branches`, so the sheet shows the same numbers as the website and the book. Names stand beside the
+dots where there is room, with more detail on larger paper, and "Who is who" sheets after the tree list every family.
 """
 from __future__ import annotations
 
 import math
 import sqlite3
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .book_themes import get_theme
+from . import branch_names
 from .branch_layout import FAMILY_COLORS, Drawing, groups, layout_families, layout_tree
+from .branch_names import Free as _Free
 from .branches import Branch, Inputs, LineageBranches, Person, derive, load_inputs, protected_years
-from .chart_plate import PLATE_FORMATS, Fit, Plate, clearance_check
-from .chart_text import PT_MM, ellipsize, family_for, line_height_mm
+from .chart_plate import PLATE_FORMATS, Fit, Plate, PlateFormat, clearance_check
+from .chart_text import PT_MM, ellipsize, family_for, line_height_mm, width_mm
 from .couple_chart import ChartDoesNotFit, chart_strings
 from .couple_layout import Box, Line, Page, _fonts
 from .couple_render import _mix, write_chart
@@ -32,6 +35,11 @@ TEXT: Dict[str, Dict[str, str]] = {
         "caption": "Each dot is one person. The further from the root, the later the birth. Dashed: the link is only "
                    "probable.",
         "shared": "Living and protected people and their descendants are not included.",
+        "protected": "Protected people appear without names or dates.",
+        "living": "This sheet names living people. It is for the family only.",
+        "who": "Who is who", "sheet": "{title}, {n} of {total}",
+        "who_caption": "Each parent in bold, then their children from left to right as they stand on the tree.",
+        "small_title": "Smaller branches", "rest_title": "Smaller groups without a proven link",
     },
     "cs": {
         "title": "{name}: strom rodu", "span": "{n}, {a} až {b}", "line": "Přímá linie",
@@ -42,6 +50,11 @@ TEXT: Dict[str, Dict[str, str]] = {
         "caption": "Každá tečka je jeden člověk. Čím dál od kořene, tím později se narodil. Čárkovaně: vazba je jen "
                    "pravděpodobná.",
         "shared": "Žijící a chránění lidé ani jejich potomci tu nejsou zahrnuti.",
+        "protected": "Chránění lidé jsou bez jmen a dat.",
+        "living": "Tento list uvádí jména žijících lidí. Je jen pro rodinu.",
+        "who": "Kdo je kdo", "sheet": "{title}, {n} z {total}",
+        "who_caption": "Tučně rodič, za ním jeho děti zleva doprava, jak stojí na stromě.",
+        "small_title": "Menší větve", "rest_title": "Menší skupiny bez doložené vazby",
     },
     "fr": {
         "title": "L\u2019arbre de la famille {name}", "span": "{n}, de {a} à {b}", "line": "Lignée directe",
@@ -53,6 +66,11 @@ TEXT: Dict[str, Dict[str, str]] = {
         "caption": "Chaque point est une personne. Plus on s\u2019éloigne de la racine, plus la naissance est récente. "
                    "En pointillé\u00a0: le lien est seulement probable.",
         "shared": "Les personnes vivantes ou protégées et leurs descendants ne sont pas compris.",
+        "protected": "Les personnes protégées figurent sans nom ni date.",
+        "living": "Cette feuille nomme des personnes vivantes. Elle est réservée à la famille.",
+        "who": "Qui est qui", "sheet": "{title}, {n} sur {total}",
+        "who_caption": "Chaque parent en gras, puis ses enfants de gauche à droite comme sur l\u2019arbre.",
+        "small_title": "Petites branches", "rest_title": "Petits groupes sans lien prouvé",
     },
 }
 
@@ -76,12 +94,37 @@ class _Format:
     label: Tuple[float, ...]
     label_w: float
     cell: float             # grid of the search for free space, in mm
+    detail: int = 1         # how much a name says, see branch_names.texts
+    key: float = 0          # type size of the direct line and the people the family branches from
 
 
 _FORMATS = {
-    "poster": _Format(82, 100, 8, 17, 14, 11.5, (22, 19, 17, 15), 130, 2),
-    "page": _Format(35, 42, 3, 9.5, 8, 7.2, (11, 10, 9, 8), 56, 1),
+    "poster": _Format(82, 100, 8, 17, 14, 11.5, (22, 19, 17, 15), 130, 2, 1, 10),
+    "page": _Format(35, 42, 3, 9.5, 8, 7.2, (11, 10, 9, 8), 56, 1, 1, 7),
 }
+_PLATES = {name: PLATE_FORMATS[name] for name in _FORMATS}
+
+
+def _paper(name: str, width: float, height: float, k: float, floor: float, margin: float, detail: int,
+           key: float) -> None:
+    """An A size of this chart: the poster scaled by `k`, with no type below `floor`."""
+    def pt(size: float) -> float:
+        return max(floor, round(size * k, 1))
+
+    p, f = PLATE_FORMATS["poster"], _FORMATS["poster"]
+    _PLATES[name] = replace(
+        p, name=name, width=width, height=height, margin=margin, min_pt=floor, title_pt=pt(p.title_pt),
+        title_min=pt(p.title_min), subtitle_pt=pt(p.subtitle_pt), caption_pt=pt(p.caption_pt), label_pt=pt(p.label_pt),
+        family_pt=pt(p.family_pt), line_pt=p.line_pt * k, rule_pt=p.rule_pt * k, dot_r=p.dot_r * k)
+    _FORMATS[name] = _Format(f.left * k, f.right * k, f.gap * k, pt(f.head), pt(f.name), pt(f.note),
+                             tuple(pt(x) for x in f.label), f.label_w * k, f.cell * k, detail, key)
+
+
+_paper("a3", 420, 297, .6, 8, 12, 1, 8)
+_paper("a2", 594, 420, .9, 9, 14, 1, 10)
+_paper("a1", 841, 594, 1.2, 10, 20, 2, 13)
+_paper("a0", 1189, 841, 1.6, 11, 26, 3, 16)
+LAYOUTS = tuple(_FORMATS)
 
 
 @dataclass
@@ -101,48 +144,8 @@ class BranchSheet:
     fonts: Dict[str, str]
     warnings: List[str] = field(default_factory=list)
     continued: List[Dict[str, Any]] = field(default_factory=list)
-
-
-class _Free:
-    """Which cells of the tree's area are taken, with sums that answer for any rectangle at once."""
-
-    def __init__(self, area: Box, cell: float):
-        self.area, self.cell = area, cell
-        self.nx, self.ny = int(area.w / cell), int(area.h / cell)
-        self.taken = [bytearray(self.nx) for _ in range(self.ny)]
-        self.sums: List[List[int]] = []
-
-    def take(self, x0: float, y0: float, x1: float, y1: float) -> None:
-        i0, i1 = int((x0 - self.area.x) // self.cell), int((x1 - self.area.x) // self.cell)
-        j0, j1 = int((y0 - self.area.y) // self.cell), int((y1 - self.area.y) // self.cell)
-        for j in range(max(0, j0), min(self.ny - 1, j1) + 1):
-            for i in range(max(0, i0), min(self.nx - 1, i1) + 1):
-                self.taken[j][i] = 1
-        self.sums = []
-
-    def is_free(self, x0: float, y0: float, x1: float, y1: float) -> bool:
-        i0, i1 = int((x0 - self.area.x) // self.cell), int((x1 - self.area.x) // self.cell)
-        j0, j1 = int((y0 - self.area.y) // self.cell), int((y1 - self.area.y) // self.cell)
-        return (0 <= i0 and i1 < self.nx and 0 <= j0 and j1 < self.ny
-                and not any(any(self.taken[j][i0:i1 + 1]) for j in range(j0, j1 + 1)))
-
-    def _sum(self) -> None:
-        self.sums = [[0] * (self.nx + 1)]
-        for row in self.taken:
-            run, above, out = 0, self.sums[-1], [0]
-            for i, v in enumerate(row):
-                run += v
-                out.append(above[i + 1] + run)
-            self.sums.append(out)
-
-    def spots(self, w: float, h: float) -> List[Tuple[float, float]]:
-        """The top left corners of every free rectangle of this size."""
-        if not self.sums:
-            self._sum()
-        di, dj, s = math.ceil(w / self.cell), math.ceil(h / self.cell), self.sums
-        return [(self.area.x + i * self.cell, self.area.y + j * self.cell)
-                for j in range(self.ny - dj + 1) for i in range(self.nx - di + 1)
-                if s[j + dj][i + di] - s[j][i + di] - s[j + dj][i] + s[j][i] == 0]
+    named: List[str] = field(default_factory=list)      # everyone with a name beside their dot
+    living_named: int = 0
 
 
 def _put(plate: Plate, drawing: Drawing, x: float, y: float, scale: float, colors: Mapping[str, str],
@@ -178,7 +181,12 @@ class _Sheet:
                  withheld: Mapping[str, str], t: Mapping[str, str], layout: str, theme: Optional[str],
                  hidden: Sequence[str], label_pt: float, tree_share: float):
         self.tree, self.inputs, self.t, self.withheld, self.hidden = tree, inputs, t, withheld, set(hidden)
-        self.fmt, self.f = PLATE_FORMATS[layout], _FORMATS[layout]
+        self.fmt, self.f = _PLATES[layout], _FORMATS[layout]
+        self.dots: List[branch_names.DotAt] = []            # everyone's place on the sheet
+        self.drawings: List[Drawing] = []
+        self.colors = {g.key: g.color for g in groups(tree)}
+        self.arcs: List[Tuple[Tuple[float, float], float]] = []         # centre and radius of each ring
+        self.named: List[str] = []
         self.paper = get_theme(theme).css_vars.get("--paper", "#FBF9F5")
         self.plate = Plate(self.fmt, _fonts(theme))
         self.drawn: List[str] = []
@@ -189,6 +197,7 @@ class _Sheet:
         top = self.plate.header(title, subtitle)
         bottom = self.plate.footer(t["caption"], surname, notes)
         safe, f = self.plate.safe, self.f
+        self.body = Box(safe.x, top, safe.w, bottom - top)
         families = layout_families(tree, [(150, 92)], dot=1.7, scale=.6)
         linked = len(tree.subtree(tree.line[0])) if tree.line else 0
         rest = len(tree.members) - linked - sum(len(x.dots) for x in families)
@@ -202,6 +211,14 @@ class _Sheet:
                 self.families(Box(end + f.gap, top, f.right, bottom - top), families, rest, 1)
         else:
             self.families(Box(safe.x, top, safe.w, bottom - top), families, rest, min(3, len(families)))
+
+    def put(self, drawing: Drawing, x: float, y: float, scale: float,
+            colors: Mapping[str, str]) -> Dict[str, List[Tuple[float, float]]]:
+        ox, oy = x - drawing.box[0] * scale, y - drawing.box[1] * scale
+        self.drawings.append(drawing)
+        self.drawn += [d.id for d in drawing.dots]
+        self.dots += [(d.id, ox + d.x * scale, oy + d.y * scale, d.r * scale, d.group) for d in drawing.dots]
+        return _put(self.plate, drawing, x, y, scale, colors, self.paper)
 
     def lines(self, text: str, font: str, size: float, width: float, most: int) -> List[str]:
         found = self.plate.wrap(text, font, size, width, max_lines=most)
@@ -270,7 +287,7 @@ class _Sheet:
         high = 1008 * area.h / area.w
         drawing = layout_tree(self.tree, 1008, max(480, min(1000, high * 1.02)), 3.1, 26)
         assert drawing is not None
-        colors = {g.key: g.color for g in groups(self.tree)}
+        colors = self.colors
         bx, by, bw, bh = drawing.box
         scale = min(area.w / bw, area.h / bh) * self.share
         x, y = area.x + (area.w - bw * scale) / 2, area.bottom - bh * scale
@@ -282,8 +299,7 @@ class _Sheet:
             for a, b in curve.sample(40):
                 a, b = x + (a - bx) * scale, y + (b - by) * scale
                 free.take(a - half, b - half, a + half, b + half)
-        found = _put(plate, drawing, x, y, scale, colors, self.paper)
-        self.drawn += [d.id for d in drawing.dots]
+        found = self.put(drawing, x, y, scale, colors)
         for d in drawing.dots:
             a, b, r = x + (d.x - bx) * scale, y + (d.y - by) * scale, d.r * scale + margin
             free.take(a - r, b - r, a + r, b + r)
@@ -333,23 +349,56 @@ class _Sheet:
                 plate.add_text(str(ring.year), a, b, "sans", fmt.min_pt, "ink-faint")
                 boxes.append(spot)
                 break
-        # Rings go under everything and stop where a text stands.
+        self.arcs = [((cx, cy), ring.r * scale) for ring in drawing.rings]
+        self.area = area
+
+    def finish(self, names: bool) -> None:
+        """Name the dots where there is room, then draw the rings, which stop where a text stands."""
+        plate, fmt, f = self.plate, self.fmt, self.f
+        if names and self.dots:
+            lh = line_height_mm(fmt.min_pt, 1.0)
+            free, margin = _Free(self.body, lh / 8), lh * .08
+            for line in plate.lines:
+                free.take_line(line.points, line.width_pt * PT_MM / 2 + margin)
+            for x, y, r, _ in plate.dots:
+                free.take(x - r - margin, y - r - margin, x + r + margin, y + r + margin)
+            for t in plate.texts:
+                free.take(t.x - margin, t.y, t.box.right + margin, t.box.bottom)
+            sans = family_for(plate.fonts["sans"])
+            people = self.inputs.people
+            for name in branch_names.place(
+                    branch_names.asks(self.tree, people, self.dots, self.hidden, self.withheld, f.detail), free,
+                    self.dots, lambda text, size, bold: width_mm(text, sans, size, "bold" if bold else "regular"),
+                    lambda size: line_height_mm(size, 1.0), fmt.min_pt, f.key):
+                color = _mix(self.colors[name.ask.group], "#000000", .6)
+                for text, x, y, bold in name.lines:
+                    plate.add_text(text, x, y, "sans", name.size, color,
+                                   "bold" if bold else "regular").h = line_height_mm(name.size, 1.0)
+                if name.leader:
+                    plate.rules.append(Line([(name.ask.x, name.ask.y), name.leader], color, .5))
+                self.named.append(name.ask.id)
+                self.names.append(people[name.ask.id].name)
+        clear = line_height_mm(fmt.min_pt) * .25
+        boxes = [t.box for t in plate.texts]
         arcs: List[Line] = []
-        for ring in drawing.rings:
+        for (cx, cy), radius in self.arcs:
             run: List[Tuple[float, float]] = []
-            for n in range(181):
-                angle = math.radians(-90 - 112 + 224 * n / 180)
-                a, b = cx + ring.r * scale * math.cos(angle), cy + ring.r * scale * math.sin(angle)
-                clear = not any(o.x - margin < a < o.right + margin and o.y - margin * .3 < b < o.bottom + margin * .3
-                                for o in boxes)
-                if clear and area.x <= a <= area.right and area.y <= b <= area.bottom:
+            near = [o for o in boxes if math.hypot(max(o.x - cx, 0, cx - o.right), max(o.y - cy, 0, cy - o.bottom))
+                    - clear <= radius <= max(math.hypot(x - cx, y - cy) for x in (o.x, o.right)
+                                             for y in (o.y, o.bottom)) + clear]
+            for n in range(721):
+                angle = math.radians(-90 - 112 + 224 * n / 720)
+                a, b = cx + radius * math.cos(angle), cy + radius * math.sin(angle)
+                if (not any(o.x - clear < a < o.right + clear and o.y - clear * .3 < b < o.bottom + clear * .3
+                            for o in near)
+                        and self.area.x <= a <= self.area.right and self.area.y <= b <= self.area.bottom):
                     run.append((a, b))
-                    if n < 180:
+                    if n < 720:
                         continue
                 if len(run) > 1:
                     arcs.append(Line(run, "line", fmt.rule_pt * .8))
                 run = []
-        plate.rules += arcs
+        plate.rules[:0] = arcs
 
     def families(self, box: Box, drawings: Sequence[Drawing], rest: int, columns: int) -> None:
         plate, f, t = self.plate, self.f, self.t
@@ -381,9 +430,9 @@ class _Sheet:
             base = y + max(i[0].box[3] for i in row) * scale
             for n, (drawing, color, branch, name) in enumerate(row):
                 mid = box.x + n * (width + f.gap) + width / 2
-                _put(plate, drawing, mid - drawing.box[2] * scale / 2, base - drawing.box[3] * scale, scale,
-                     {branch.slug: color}, self.paper)
-                self.drawn += [d.id for d in drawing.dots]
+                self.colors[branch.slug] = color
+                self.put(drawing, mid - drawing.box[2] * scale / 2, base - drawing.box[3] * scale, scale,
+                         {branch.slug: color})
                 at = base + nh * .2
                 for text in name:
                     plate.add_text(text, mid, at, "serif", size, _mix(color, "#000000", .72), anchor="middle")
@@ -395,6 +444,169 @@ class _Sheet:
         for text in closing:
             plate.add_text(text, box.x + box.w / 2, y, "sans", f.note, "ink-soft", anchor="middle")
             y += nh
+
+
+Run = Tuple[str, bool]          # text, bold
+
+
+class _List:
+    """The "Who is who" sheets: every family of the tree in columns, as many sheets as it takes."""
+
+    def __init__(self, made: _Sheet, title: str, surname: str, notes: List[str]):
+        self.made, self.title, self.surname, self.notes = made, title, surname, notes
+        self.count = 1
+
+    def pages(self) -> List[Page]:
+        """The largest type that keeps the list on one sheet, else the smallest."""
+        floor = self.made.fmt.min_pt
+        for size in (floor * 1.4, floor * 1.2, floor):
+            plates = self.sheets(size)
+            if len(plates) == 1:
+                break
+        if len(plates) > 1:
+            self.count = len(plates)        # now the subtitles can say how many there are
+            plates = self.sheets(floor)
+        return [p.page() for p in plates]
+
+    def plate(self, n: int) -> Tuple[Plate, Box]:
+        t, fmt = self.made.t, self.made.fmt
+        plate = Plate(fmt, self.made.plate.fonts)
+        plate.inset = fmt.margin
+        subtitle = t["sheet"].format(title=self.title, n=n, total=self.count) if self.count > 1 else self.title
+        top = plate.header(t["who"], subtitle)
+        bottom = plate.footer(t["who_caption"], self.surname, self.notes)
+        return plate, Box(plate.safe.x, top, plate.safe.w, bottom - top)
+
+    def sheets(self, size: float) -> List[Plate]:
+        lh = line_height_mm(size, 1.25)
+        plate, body = self.plate(1)
+        gap = 1.4 * lh
+        columns = max(1, round((body.w + gap) / (17.6 * size * PT_MM + gap)))
+        width = (body.w - gap * (columns - 1)) / columns
+        blocks = self.blocks(size, width)
+        plates = []
+        while blocks:
+            if plates:
+                plate, body = self.plate(len(plates) + 1)
+            found, left = self.flow(blocks, body.h, lh, columns)
+            if not left:
+                # The last sheet fills its columns evenly.
+                low = body.h / columns
+                while low < body.h:
+                    even, over = self.flow(blocks, low, lh, columns)
+                    if not over:
+                        found = even
+                        break
+                    low += lh
+            for n, column in enumerate(found):
+                y = body.y
+                for before, runs, color, indent, font in column:
+                    y += before
+                    x = body.x + n * (width + gap) + indent
+                    pt = size * 1.15 if font == "serif" else size
+                    for text, bold in runs:
+                        style = "bold" if bold else "regular"
+                        if text.strip():
+                            plate.add_text(text.strip(), x + (len(text) - len(text.lstrip())) * plate.measure(" ", font, pt, style),
+                                           y, font, pt, color, style)
+                        x += plate.measure(text, font, pt, style)
+                    y += line_height_mm(pt, 1.25)
+            plates.append(plate)
+            blocks = left
+        return plates
+
+    @staticmethod
+    def flow(blocks: List[Any], height: float, lh: float, columns: int) -> Tuple[List[Any], List[Any]]:
+        """Fill the columns; returns them and the lines left over. A line that must stay with the next one moves with it."""
+        out: List[List[Any]] = [[]]
+        y, n = 0.0, 0
+        while n < len(blocks):
+            group = [blocks[n]]
+            while group[-1][5] and n + len(group) < len(blocks):
+                group.append(blocks[n + len(group)])
+            high = sum(before + lh * (1.15 if font == "serif" else 1) for before, _, _, _, font, _ in group)
+            first = 0.0 if out[-1] else group[0][0]
+            if out[-1] and y + high > height + 1e-6:
+                if len(out) == columns:
+                    return out, blocks[n:]
+                out.append([])
+                y, first = 0.0, group[0][0]
+            for i, (before, runs, color, indent, font, _) in enumerate(group):
+                out[-1].append((0.0 if i == 0 and first else before, runs, color, indent, font))
+            y += high - first
+            n += len(group)
+        return out, []
+
+    def blocks(self, size: float, width: float) -> List[Any]:
+        """The list as lines: (space before, runs, colour, indent, font, keep with the next line)."""
+        made, t = self.made, self.made.t
+        lh, indent = line_height_mm(size, 1.25), size * PT_MM * .9
+        out: List[Any] = []
+        titles = {b.slug: made.name_of(b) for b in made.tree.branches}
+        titles.update(line=t["line"], small=t["small_title"], rest=t["rest_title"])
+        for section in branch_names.who_is_who(made.tree, made.drawings, made.colors, frozenset(made.withheld)):
+            color = _mix(section.color, "#000000", .72) if section.color.startswith("#") else section.color
+            for n, text in enumerate(made.lines(titles[section.key], "serif", size * 1.15, width, 3)):
+                out.append((0.0 if n else lh * 1.1, [(text, False)], color, 0.0, "serif", True))
+            listed = {h.parent for h in section.households}
+            for house in section.households:
+                parent = self.wrap(self.person(house.parent, True), size, width, indent)
+                for n, runs in enumerate(parent):
+                    out.append((0.0 if n else lh * .3, runs, "ink", indent if n else 0.0, "sans", True))
+                kids: List[Run] = []
+                unnamed = Counter(made.withheld[c] for c in house.children if c in made.withheld)
+                shown = [c for c in house.children if c not in made.withheld]
+                tokens = [self.person(c, c in listed or c in made.tree.line, False) for c in shown]
+                tokens += [[(label + (f" ({k})" if k > 1 else ""), False)] for label, k in unnamed.items()]
+                for n, token in enumerate(tokens):
+                    kids += token[:-1] + [(token[-1][0] + ("," if n < len(tokens) - 1 else ""), token[-1][1])]
+                for n, runs in enumerate(self.wrap(kids, size, width - indent, 0.0)):
+                    out.append((0.0, runs, "ink-soft", indent, "sans", False))
+            singles: List[Run] = []
+            for n, pid in enumerate(section.singles):
+                token = self.person(pid, False)
+                singles += token[:-1] + [(token[-1][0] + ("," if n < len(section.singles) - 1 else ""), False)]
+            for n, runs in enumerate(self.wrap(singles, size, width, 0.0) if singles else []):
+                out.append((0.0 if n else lh * .3, runs, "ink-soft", 0.0, "sans", False))
+        return out
+
+    def person(self, pid: str, bold: bool, place: bool = True) -> List[Run]:
+        made = self.made
+        if pid in made.withheld:
+            return [(made.withheld[pid], bold)]
+        p = made.inputs.people[pid]
+        made.names.append(p.name)
+        rest = (branch_names.full_line if place else branch_names.life)(p, made.hidden)
+        name = branch_names.given_names(p)
+        if not bold:
+            return [(f"{name} {rest}".strip(), False)]
+        return [(name, True)] + ([(rest, False)] if rest else [])
+
+    def wrap(self, runs: Sequence[Run], size: float, width: float, hang: float) -> List[List[Run]]:
+        """Break runs into lines; every line after the first is narrower by `hang`. Runs stay apart, so that a small
+        error in the measured width does not add up along the line."""
+        plate = self.made.plate
+        lines: List[List[Run]] = [[]]
+        x = 0.0
+        for text, bold in runs:
+            style = "bold" if bold else "regular"
+            for n, word in enumerate(text.split()):
+                room = width - (hang if len(lines) > 1 else 0.0)
+                w = plate.measure(word, "sans", size, style)
+                space = plate.measure(" ", "sans", size, style) if lines[-1] else 0.0
+                if lines[-1] and x + space + w > room:
+                    lines.append([])
+                    x, space = 0.0, 0.0
+                if w > width - hang:
+                    word = ellipsize(word, family_for(plate.fonts["sans"]), size, width - hang)
+                    w = plate.measure(word, "sans", size, style)
+                piece = (" " if space else "") + word
+                if lines[-1] and n:
+                    lines[-1][-1] = (lines[-1][-1][0] + piece, bold)
+                else:
+                    lines[-1].append((piece, bold))
+                x += space + w
+        return lines
 
 
 def _depth(tree: LineageBranches) -> int:
@@ -411,58 +623,68 @@ def _depth(tree: LineageBranches) -> int:
     return max(level.values(), default=0)
 
 
-def _private(inputs: Inputs) -> Set[str]:
-    return {pid for pid, p in inputs.people.items() if p.living or p.restricted}
+def _private(inputs: Inputs, name_living: bool = False) -> Set[str]:
+    return {pid for pid, p in inputs.people.items() if p.restricted or (p.living and not name_living)}
 
 
-def _audience_tree(inputs: Inputs, lineage: str, audience: str) -> Tuple[LineageBranches, LineageBranches]:
+def _audience_tree(inputs: Inputs, lineage: str, audience: str, name_living: bool = False) -> Tuple[LineageBranches, LineageBranches]:
     """The lineage as this audience may see it, and the lineage with everyone."""
-    private = _private(inputs)
+    private = _private(inputs, name_living)
     hidden = protected_years(inputs) | private
     everyone = derive(inputs, hide_year=hidden)[lineage]
     return derive(inputs, exclude=private, hide_year=hidden)[lineage] if audience == "shared" else everyone, everyone
 
 
 def layout_branch_tree(inputs: Inputs, lineage: str, layout: str, theme: Optional[str] = None,
-                       locale: Optional[str] = None, audience: str = "private") -> Optional[BranchSheet]:
-    """The sheet of one lineage, or None when it has neither a direct line nor a family large enough to draw."""
+                       locale: Optional[str] = None, audience: str = "private", name_living: bool = False,
+                       names: bool = True) -> Optional[BranchSheet]:
+    """The sheets of one lineage, or None when it has neither a direct line nor a family large enough to draw.
+    `names=False` leaves out the names beside the dots and the list, for a caller that only asks whether it fits."""
     from .book_model import strings_for
 
     book, t = strings_for(locale or "en"), strings(locale or "en")
     config = next(x for x in inputs.lineages if x.get("slug") == lineage)
-    private = _private(inputs)
+    private = _private(inputs, name_living)
     hidden = sorted(protected_years(inputs) | private)
-    tree, everyone = _audience_tree(inputs, lineage, audience)
+    tree, everyone = _audience_tree(inputs, lineage, audience, name_living)
     withheld = [inputs.people[pid] for pid in everyone.members if pid in private]
     left_out = [inputs.people[pid] for pid in everyone.members if pid not in tree.members]
     if not tree.line and not layout_families(tree):
         return None
+    living_named = sum(inputs.people[pid].living for pid in tree.members if pid not in private) if name_living else 0
     if audience == "shared":
         labels: Dict[str, str] = {}
         notes = [t["shared"]] if left_out else []
     else:
         labels = {p.id: book["restricted_person" if p.restricted else "living_person"] for p in withheld}
-        notes = [chart_strings(locale or "en")["privacy"]] if withheld else []
+        notes = [t["protected"] if name_living else chart_strings(locale or "en")["privacy"]] if withheld else []
+        if living_named:
+            notes.append(t["living"])
     name = str(config.get("name") or lineage)
     years = [m.year for m in tree.members.values() if not m.estimated]
     count = people(tree.total, t)
     subtitle = t["span"].format(n=count, a=min(years), b=max(years)) if years else count
-    names = Counter(inputs.people[pid].surname for pid in tree.members if inputs.people[pid].sex == "M")
-    surname = min(names, key=lambda s: (-names[s], s)).upper() if names else ""
+    spelled = Counter(inputs.people[pid].surname for pid in tree.members if inputs.people[pid].sex == "M")
+    surname = min(spelled, key=lambda s: (-spelled[s], s)).upper() if spelled else ""
+    title = t["title"].format(name=name)
     for share in (1, .92, .84, .76):
         for label_pt in _FORMATS[layout].label:
             try:
-                made = _Sheet(tree, inputs, t["title"].format(name=name), subtitle, surname, notes, labels, t, layout,
-                              theme, hidden, label_pt, share)
+                made = _Sheet(tree, inputs, title, subtitle, surname, notes, labels, t, layout, theme, hidden, label_pt,
+                              share)
             except Fit:
                 continue
-            page = made.plate.page()
+            made.finish(names)
+            pages = [made.plate.page()] + (_List(made, title, surname, notes).pages() if names else [])
+            if living_named:
+                made.warnings.append(f"The sheets name {living_named} living "
+                                     f"{'person' if living_named == 1 else 'people'}. Share them with the family only.")
             fmt = made.fmt
-            return BranchSheet(layout, [page], (int(fmt.width), int(fmt.height)), fmt.bleed,
-                               min(x.size_pt for x in page.texts), _depth(tree), tree.total, made.drawn, withheld,
-                               left_out, made.names,
-                               SimpleNamespace(title=t["title"].format(name=name), project_name=name,
-                                               locale=(locale or "en")), made.plate.fonts, made.warnings)
+            return BranchSheet(layout, pages, (int(fmt.width), int(fmt.height)), fmt.bleed,
+                               min(x.size_pt for page in pages for x in page.texts), _depth(tree), tree.total,
+                               made.drawn, withheld, left_out, made.names,
+                               SimpleNamespace(title=title, project_name=name, locale=(locale or "en")),
+                               made.plate.fonts, made.warnings, named=made.named, living_named=living_named)
     raise ChartDoesNotFit(f"The branches of {name} do not fit the {layout} at a legible size.")
 
 
@@ -485,7 +707,7 @@ def drawable_lineages(con: sqlite3.Connection, audience: str = "private", layout
         tree, _ = _audience_tree(inputs, slug, audience)
         reason = None
         try:
-            if layout_branch_tree(inputs, slug, layout, audience=audience) is None:
+            if layout_branch_tree(inputs, slug, layout, audience=audience, names=False) is None:
                 reason = "nothing_to_draw"
         except ChartDoesNotFit:
             reason = "does_not_fit"
@@ -497,7 +719,7 @@ def drawable_lineages(con: sqlite3.Connection, audience: str = "private", layout
 
 def render_branch_tree(con: sqlite3.Connection, out_path: str, lineage: str, layout: str, audience: str,
                        theme: Optional[str], locale: Optional[str], report: Dict[str, Any],
-                       inputs: Optional[Inputs] = None) -> Dict[str, Any]:
+                       inputs: Optional[Inputs] = None, name_living: bool = False) -> Dict[str, Any]:
     """Lay out and write the sheet; fills in and returns the chart report. A lineage it
     cannot draw is reported with a sentence in `unsupported` and a stable code in `reason`."""
     from .charts import _privacy
@@ -513,7 +735,7 @@ def render_branch_tree(con: sqlite3.Connection, out_path: str, lineage: str, lay
         row = con.execute("SELECT json_extract(value, '$.locale') FROM _meta WHERE key='project_json'").fetchone()
         locale = (row and row[0]) or "en"
     try:
-        sheet = layout_branch_tree(inputs, lineage, layout, theme, locale, audience)
+        sheet = layout_branch_tree(inputs, lineage, layout, theme, locale, audience, name_living)
     except ChartDoesNotFit as exc:
         report.update(reason="does_not_fit", unsupported=str(exc))
         return report
@@ -532,10 +754,11 @@ def render_branch_tree(con: sqlite3.Connection, out_path: str, lineage: str, lay
         "path": paths["pdf"] or paths["html"], "html_path": paths["html"], "pdf_path": paths["pdf"],
         "generations": sheet.generations, "requested_generations": sheet.generations,
         "total": sheet.total, "audience": audience, "clearance": [] if audience == "shared" else None,
-        "people_shown": len(set(sheet.drawn) - withheld), "continued": sheet.continued, "withheld": len(withheld),
+        "people_shown": len(set(sheet.drawn) - withheld), "named_on_tree": len(sheet.named),
+        "living_named": sheet.living_named, "continued": sheet.continued, "withheld": len(withheld),
         "privacy": _privacy(con, [{"id": pid} for pid in sorted(withheld)]), "warnings": sheet.warnings,
         "min_pt": sheet.min_pt,
-        "print": {"trim_mm": list(sheet.trim_mm), "bleed_mm": sheet.bleed_mm, "pages": 1, "pdf": paths["pdf"]},
+        "print": {"trim_mm": list(sheet.trim_mm), "bleed_mm": sheet.bleed_mm, "pages": len(sheet.pages), "pdf": paths["pdf"]},
         "cycles": [list(p.ids) for p in derive(inputs)[lineage].problems if p.code == "cycle"],
     })
     return report
