@@ -2467,7 +2467,8 @@ def build_book_model(
 
         family_page = branch_page(
             branches.load_inputs(con), page_slug, {pid for pid, p in persons.items() if p["withheld"]}, neutral_branches,
-            branch_href, line_href, lambda b: entry_names.get(b.entry) or safe_text(b.name), locale)
+            branch_href, line_href, lambda b: entry_names.get(b.entry) or safe_text(b.name), locale,
+            frozenset(a[2:] for a in printed_people))
         if family_page:
             river_branches = []
 

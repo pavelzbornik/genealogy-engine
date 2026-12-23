@@ -118,3 +118,36 @@ def test_the_page_fits_one_sheet_and_its_references_resolve(family, tmp_path):  
     assert "Living and protected people" in texts[found[0]]
     pages = [int(n) for n in re.findall(r"p\. (\d+)", texts[found[0]])]
     assert pages and all(found[0] < n <= len(doc) for n in pages)
+
+
+def who(markup):
+    found = re.search(r'<section class="overview-sec" id="sec-who">.*?</section>', markup, re.S)
+    return found.group(0) if found else ""
+
+
+def test_the_line_and_the_forks_are_named_on_the_tree(family):  # noqa: F811
+    names = re.findall(r'class="br-name"[^>]*>([^<]+)<', section(book(family)[1]))
+    for name in ("L5 1700", "L4 1760", "L3 1820", "L2 1880", "Aron 1735", "Berta 1790"):
+        assert name in names, name
+
+
+@pytest.mark.parametrize("rendition", ["proof", "shared"])
+@pytest.mark.parametrize("scope, target", [("lineage", "vole"), ("surname", "Volek"), ("family", None)])
+def test_who_is_who_lists_everyone_on_the_tree_and_links_to_their_entry(family, scope, target, rendition):  # noqa: F811
+    model, markup = book(family, scope, target, rendition=rendition)
+    listed = who(markup)
+    for pid in model.branch_page.tree.members:
+        assert re.search(rf"\b{pid}\b", plain(listed)), pid
+    assert not re.search(r"\b(L1|Hana|Tajný|Cyrilx1|Cyrilx1x1|1955|1878)\b", plain(listed))
+    links = re.findall(r'href="#([^"]+)"', listed)
+    assert links or scope == "family"
+    for target_id in links:
+        assert f'id="{target_id}"' in markup, target_id
+
+
+@pytest.mark.parametrize("profile", ["print", "mobile"])
+def test_the_names_stay_inside_the_drawing(family, profile):  # noqa: F811
+    page = section(book(family, profile=profile)[1])
+    width, high = map(float, re.search(r'class="br-tree" style="width:([\d.]+)mm;height:([\d.]+)mm', page).groups())
+    found = [tuple(map(float, b)) for b in re.findall(r'class="br-name" style="left:([\d.-]+)mm;top:([\d.-]+)mm', page)]
+    assert found and all(0 <= x < width and 0 <= y < high for x, y in found)
