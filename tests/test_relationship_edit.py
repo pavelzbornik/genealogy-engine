@@ -19,7 +19,7 @@ from engine.core.batch import run_manifest
 from engine.core.db import default_db_path
 from engine.core.edits import remove_relationship, retarget_relationship, upsert_registry
 from engine.core.scaffold import init_workspace
-from engine.core.storage import read_json
+from engine.core.storage import CanonicalStore, read_json, write_json_atomic
 from engine.core.writer import apply_record_bundle
 
 
@@ -134,6 +134,21 @@ def test_retarget_refuses_a_duplicate_and_an_unknown_relationship(tmp_path):
         retarget_relationship(root, "rel_mar_kid", from_person="P_hen", reason="x")
     with pytest.raises(ValueError, match="Unknown relationship"):
         retarget_relationship(root, "rel_none", from_person="P_ruth", reason="x")
+
+
+def test_migrated_null_proof_does_not_block_edits(tmp_path, capsys):
+    root = _workspace(tmp_path)
+    path = CanonicalStore(root).relationship_shard_path("rel_mar_kid")
+    rows = read_json(path)
+    rows["rel_mar_kid"]["proof"] = None
+    write_json_atomic(path, rows)
+    retarget_relationship(root, "rel_mar_kid", from_person="P_ruth", reason="the baptism names Ruth")
+    rel = _rels(root)["rel_mar_kid"]
+    assert rel["from_person_id"] == "P_ruth" and rel["proof"] is None and "proof" in rel
+    _relationship(root, capsys, "update", "rel_mar_kid", '{"notes":"checked"}', "--reason", "test")
+    assert _rels(root)["rel_mar_kid"] == dict(rel, notes="checked")
+    _relationship(root, capsys, "update", "rel_mar_kid", '{"proof":"text"}', "--reason", "test",
+                  error="proof must be an object")
 
 
 # --- remove --------------------------------------------------------------------------------------------
