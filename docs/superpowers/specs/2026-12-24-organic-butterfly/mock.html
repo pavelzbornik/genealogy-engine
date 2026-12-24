@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Organic butterfly mock</title>
+<style>
+body{margin:0;padding:32px;background:#f0eeea;color:#1c1917;font:16px/1.45 "Nimbus Sans",Helvetica,Arial,sans-serif}
+h1,h2{font-family:P052,"Palatino Linotype",Palatino,serif;font-weight:400;margin:0 0 8px}h1{font-size:34px}h2{font-size:24px;margin-top:28px}
+.row{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}.two{grid-template-columns:repeat(2,1fr)}
+figure{margin:0}img{width:100%;display:block;box-shadow:0 1px 6px #0003}figcaption{margin-top:6px;font-size:14px;color:#4b443d}
+.states{display:grid;grid-template-columns:repeat(6,1fr);gap:16px;background:#fbf9f5;padding:20px;box-shadow:0 1px 6px #0003}
+.states svg{width:100%;height:auto}.states p{margin:4px 0 0;font-size:14px}
+@media(max-width:900px){.row,.two,.states{grid-template-columns:1fr}}
+</style></head><body>
+<h1>Organic variants of the butterfly, the family bowtie and the couple chart</h1>
+<p>Everyone here is invented. Posters are 70 × 50 cm.</p>
+<h2>bowtie</h2><div class="row">
+<figure><img src="butterfly-wings.png" alt="Butterfly, wings"><figcaption>--variant wings</figcaption></figure>
+<figure><img src="butterfly-time.png" alt="Butterfly, time"><figcaption>--variant time</figcaption></figure>
+<figure><img src="butterfly-tree.png" alt="Butterfly, tree"><figcaption>--variant tree, five generations</figcaption></figure></div>
+<h2>family-bowtie</h2><div class="row">
+<figure><img src="family-wings.png" alt="Family, wings"><figcaption>--variant wings</figcaption></figure>
+<figure><img src="family-time.png" alt="Family, time"><figcaption>--variant time</figcaption></figure>
+<figure><img src="family-tree.png" alt="Family, tree"><figcaption>--variant tree</figcaption></figure></div>
+<h2>couple --descendants 3</h2><div class="row">
+<figure><img src="couple-wings.png" alt="Couple, wings"><figcaption>--variant wings</figcaption></figure>
+<figure><img src="couple-time.png" alt="Couple, time"><figcaption>--variant time</figcaption></figure>
+<figure><img src="couple-tree.png" alt="Couple, tree"><figcaption>--variant tree</figcaption></figure></div>
+<h2>A4 page</h2><div class="row">
+<figure><img src="butterfly-time-a4.png" alt="Butterfly on A4"><figcaption>bowtie --variant time --layout page</figcaption></figure>
+<figure><img src="family-time-a4.png" alt="Family on A4"><figcaption>family-bowtie --variant time --layout page</figcaption></figure>
+<figure><img src="couple-time-a4.png" alt="Couple on A4"><figcaption>couple --variant time --layout page, with the children</figcaption></figure></div>
+<h2>Special cases</h2><div class="states" id="s"></div>
+<script>
+const c="#5B7FA6",l="#96ABC3",t=(x,y,s,e="")=>`<text x="${x}" y="${y}" font-size="11" fill="#2b3a4c" ${e}>${s}</text>`,
+base=`<path d="M4 60C50 60 40 60 70 60" stroke="${l}" stroke-width="4" fill="none"/>`,
+up=(x="")=>`<path d="M70 60C100 60 95 25 130 25" stroke="${l}" stroke-width="2.2" fill="none" ${x}/>`,dn=`<path d="M70 60C100 60 95 95 130 95" stroke="${l}" stroke-width="2.2" fill="none"/><circle cx="130" cy="95" r="4.5" fill="${c}"/>`+t(138,92,"Anne Coudrier")+t(138,104,"1811–1903"),
+me=`<circle cx="70" cy="60" r="5.5" fill="${c}"/>`,
+S=[[up('stroke-dasharray="7 5"')+`<circle cx="130" cy="25" r="4.5" fill="${c}"/>`+t(138,22,"Denis Rouvière")+t(138,34,"1808–1870"),"Probable link. The branch is dashed."],
+[up()+`<circle cx="130" cy="25" r="4" fill="#fbf9f5" stroke="${c}" stroke-width="1.8"/>`+t(138,22,"Léonard Lestanque")+t(138,34,"see 20"),"Drawn elsewhere. An open dot in the line's colour names the number, and that person's name shows it too."],
+[up()+`<circle cx="130" cy="25" r="4" fill="#fbf9f5" stroke="#9E958A" stroke-width="1.8"/>`+t(138,28,"father unknown"),"Unknown parent, private draft. A grey open dot."],
+[up()+`<circle cx="130" cy="25" r="4.5" fill="#B9AB97"/>`,"Living or protected, private draft. A grey dot, no name, no dates."],
+["","Unknown, living or protected parent, shared chart. The branch ends, and nothing tells the three apart."],
+[up()+`<circle cx="130" cy="25" r="4.5" fill="${c}"/>`+t(138,22,"Émile Corméral")+t(138,34,"no dates known"),"No birth year. On time and tree the dot stands at an estimated year. The estimate is never printed."]];
+document.getElementById("s").innerHTML=S.map(([a,b])=>`<div><svg viewBox="0 0 250 115" role="img" aria-label="${b}">${base}${a}${dn}${me}</svg><p>${b}</p></div>`).join("");
+</script></body></html>

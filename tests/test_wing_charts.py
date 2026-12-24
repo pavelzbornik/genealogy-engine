@@ -339,7 +339,7 @@ def test_shared_output_does_not_change_when_a_restricted_birth_year_moves(fr, tm
 def test_registry_lists_the_slice_four_kinds():
     for kind in ("bowtie", "family-bowtie", "pedigree"):
         assert CHART_KINDS[kind]["layouts"] == ("poster", "page")
-    assert CHART_KINDS["bowtie"]["variants"] == ("rect", "curved")
+    assert CHART_KINDS["bowtie"]["variants"][:2] == ("rect", "curved")      # the organic ones follow
 
 
 @pytest.mark.parametrize("kwargs,needle", [

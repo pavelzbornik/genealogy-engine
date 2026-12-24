@@ -27,7 +27,7 @@ def wide(text, size, bold):
     return len(text) * size * .5
 
 
-def put(dots, ranks, texts=None, base=10.0, key=10.0, taken=()):
+def put(dots, ranks, texts=None, base=10.0, key=10.0, taken=(), **kw):
     free = bn.Free(Box(0, 0, 600, 400), 1.0)
     for _, x, y, r, _ in dots:
         free.take(x - r, y - r, x + r, y + r)
@@ -35,7 +35,7 @@ def put(dots, ranks, texts=None, base=10.0, key=10.0, taken=()):
         free.take(*box)
     wanted = [bn.Ask(d[0], d[1], d[2], d[3], d[4], rank, (texts or {}).get(d[0], [(d[0],)]))
               for d, rank in zip(dots, ranks)]
-    return bn.place(wanted, free, dots, wide, lambda size: size, base, key)
+    return bn.place(wanted, free, dots, wide, lambda size: size, base, key, **kw)
 
 
 def apart(a, b):
@@ -115,3 +115,48 @@ def test_a_longer_text_is_used_only_where_it_fits():
     assert put(dots, [3], long)[0].lines[0][0] == "a much longer text for this person"
     tight = [(0, 0, 600, 190), (0, 212, 600, 400), (330, 190, 600, 212), (0, 190, 270, 212)]
     assert put(dots, [3], long, taken=tight)[0].lines[0][0] == "a"
+
+
+def test_a_retry_names_a_dot_whose_short_text_is_too_wide():
+    """The one-line text comes first and is wider than the free column; the two-line text fits it."""
+    dots, texts = [("a", 100, 100, 3, "g")], {"a": [("x" * 10, "y" * 10), ("x" * 20,)]}
+    column = ((0, 0, 60, 400), (140, 0, 600, 400))
+    assert put(dots, [3], texts, taken=column) == []
+    (name,) = put(dots, [3], texts, taken=column, retry=True)
+    assert [line[0] for line in name.lines] == ["x" * 10, "y" * 10]
+    assert 60 < name.box.x and name.box.right < 140
+
+
+def test_a_longer_reach_names_a_dot_in_a_crowd():
+    dots, around = [("a", 300, 200, 3, "g")], [(250, 150, 350, 196), (250, 204, 350, 250), (250, 190, 296, 210), (304, 190, 350, 210)]
+    assert put(dots, [3], taken=around) == []
+    (name,) = put(dots, [3], taken=around, reach=8.0)
+    assert name.leader is not None
+
+
+def test_a_hairline_does_not_cross_the_branch_of_somebody_else():
+    """The only free place for the name is behind the vertical branch."""
+    dots, around = [("a", 100, 100, 3, "g")], ((0, 0, 113, 400), (0, 0, 600, 92), (0, 108, 600, 400))
+    branch = [(108.0, 0.0), (108.0, 400.0)]
+    (name,) = put(dots, [3], taken=around)
+    assert name.leader is not None and name.box.x > branch[0][0]
+    assert put(dots, [3], taken=around, branches=[branch]) == []
+    own = [(100.0, 100.0), (108.0, 120.0), (108.0, 0.0)]
+    assert put(dots, [3], taken=around, branches=[own])         # its own branch is no obstacle
+
+
+def test_a_longer_text_further_out_does_not_cross_a_branch_either():
+    """The short name fits near the dot. The long one fits only behind a branch that is out of the first reach."""
+    texts, reach = {"a": [("long " * 6,), ("a",)]}, 1.0
+    dots, around = [("a", 100, 100, 3, "g")], ((0, 0, 107, 400), (0, 0, 600, 92), (0, 108, 600, 400), (115, 0, 116.5, 400))
+    plain, = put(dots, [3], texts, taken=around, reach=reach)
+    assert plain.box.x > 116 and plain.leader is not None
+    kept, = put(dots, [3], texts, taken=around, reach=reach, branches=[[(115.7, 0.0), (115.7, 400.0)]])
+    assert kept.box.x < 115
+
+
+def test_a_name_on_a_hairline_keeps_off_the_dots_of_others():
+    around = ((0, 0, 110, 400), (0, 0, 600, 88), (0, 108, 600, 400), (121, 0, 600, 400))
+    dots = [("a", 100, 100, 3, "g"), ("b", 116, 91, 2, "g")]
+    assert "a" in [n.ask.id for n in put(dots, [3, 3], taken=around)]
+    assert "a" not in [n.ask.id for n in put(dots, [3, 3], taken=around, branches=[[(0.0, 0.0), (1.0, 0.0)]])]

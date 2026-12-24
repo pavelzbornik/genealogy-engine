@@ -804,14 +804,17 @@ def build_parser() -> argparse.ArgumentParser:
                                  "(default: as many as stay legible); lifelines: how far --scope reaches (default "
                                  "2); hourglass: ancestor generations (default 2); bowtie, family-bowtie, pedigree: "
                                  "ancestor generations above the person (default: as many as stay legible; bowtie "
-                                 "up to 3, family-bowtie up to 2)")
+                                 "up to 3, family-bowtie up to 2). With --variant wings, time or tree the default is "
+                                 "up to 6 for bowtie and 5 for couple and family-bowtie")
         p_kind.add_argument("--descendants", type=int, default=None,
                             help="couple: draw the union's descendants, 1 to 4 generations (the extended couple); "
                                  "hourglass: descendant generations, 0 to 4 (default 2); family-bowtie: descendant "
-                                 "generations below the couple (default 2)")
+                                 "generations below the couple (default 2, or 3 with --variant wings, time or tree)")
         p_kind.add_argument("--variant", default=None,
                             help="descendants: couple (default) or person, one person across all their unions; "
-                                 "bowtie: rect (default) or curved, the butterfly")
+                                 "bowtie: rect (default) or curved, the butterfly; couple, family-bowtie: boxed "
+                                 "(default); all three also wings, time or tree: dots on coloured branches, placed "
+                                 "by generation or by birth year")
         p_kind.add_argument("--continue", dest="continue_sheets", action="store_true",
                             help="descendants and lifelines: carry what does not fit onto further sheets")
         p_kind.add_argument("--scope", choices=("ancestors", "descendants"), default=None,

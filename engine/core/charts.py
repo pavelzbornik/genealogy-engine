@@ -18,9 +18,11 @@ plain reason, never raised. `CHART_KINDS` lists each kind's layouts and the opti
 * `descendant-fan`: a couple's descendants as rings around them, with a generation key (poster or page).
 * `fan`: one person's ancestors as a 360° fan, the print export of the book's fan (poster or page).
 * `bowtie`: one person's paternal and maternal lines as two wings, `variant="rect"` (bracket connectors, the
-  default) or `"curved"` (the butterfly). `family-bowtie`: the same person's boxed wings with the chosen partner
+  default), `"curved"` (the butterfly) or an organic one. `family-bowtie`: the same person's boxed wings with the chosen partner
   below and their shared descendants. `pedigree`: one person's ancestors as a horizontal tree for print. These
   live in wing_charts, wing_layout and pedigree_layout.
+* The organic variants of `couple`, `bowtie` and `family-bowtie` (`variant="wings"`, `"time"` or `"tree"`, poster or
+  page) draw people as dots on coloured branches. They live in organic_chart and organic_layout.
 * `branch-tree`: everyone born with a lineage's surname, one dot each, with the direct line as the trunk (poster,
   page or A3 to A0, larger paper with more detail). It takes a lineage slug instead of a person. "Who is who" sheets
   follow the tree. `name_living` names living people, for the family only. It lives in branch_chart.
@@ -33,11 +35,20 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from .couple_chart import REPORT_VERSION, render_couple_chart
 
+# Variants drawn as dots on coloured branches (organic_chart), with a sentence for a program that offers the choice.
+ORGANIC = {
+    "wings": "Dots on coloured branches, one step outwards per generation",
+    "time": "Dots on coloured branches, placed by birth year with an arc every 50 years",
+    "tree": "Dots on coloured branches that rise like a crown, placed by birth year",
+}
+
 CHART_KINDS: Dict[str, Dict[str, Any]] = {
     "couple": {
         "summary": "Both partners' ancestors around one union; with descendants, the union's family below",
         "layouts": ("poster", "spread", "page", "a3", "a2", "a1", "a0"),
-        "options": ("partner", "generations", "descendants"),
+        "options": ("partner", "generations", "descendants", "variant"),
+        "variants": ("boxed", *ORGANIC),
+        "variant_summaries": {"boxed": "Cards joined by lines", **ORGANIC},
     },
     "descendants": {
         "summary": "A couple's or one person's descendants, family by family",
@@ -70,12 +81,15 @@ CHART_KINDS: Dict[str, Dict[str, Any]] = {
         "summary": "One person's paternal and maternal lines as two wings, rectangular or curved",
         "layouts": ("poster", "page"),
         "options": ("generations", "variant"),
-        "variants": ("rect", "curved"),
+        "variants": ("rect", "curved", *ORGANIC),
+        "variant_summaries": {"rect": "Names joined by square brackets", "curved": "Names joined by curves", **ORGANIC},
     },
     "family-bowtie": {
         "summary": "One person's ancestry, plus a partner and their shared descendants",
         "layouts": ("poster", "page"),
-        "options": ("partner", "generations", "descendants"),
+        "options": ("partner", "generations", "descendants", "variant"),
+        "variants": ("boxed", *ORGANIC),
+        "variant_summaries": {"boxed": "Cards joined by lines", **ORGANIC},
     },
     "pedigree": {
         "summary": "One person's ancestors as a horizontal tree",
@@ -113,10 +127,12 @@ def _validate(kind: str, layout: str, descendants: Optional[int], variant: Optio
             return f"{_OPTION_FLAGS[option]} does not apply to the {kind} chart. It is used by: {_users(option)}."
     if layout not in spec["layouts"]:
         return (f"The {kind} chart has no {layout!r} layout. Its layouts: {', '.join(spec['layouts'])}.")
+    if variant in ORGANIC and variant in spec.get("variants", ()) and layout not in ("poster", "page"):
+        return f"The {variant} variant of the {kind} chart has no {layout!r} layout. Its layouts: poster, page."
     if name_living and audience == "shared":
         return "--name-living does not go with --shared: a sheet for others never names living people."
     if kind == "couple":
-        if descendants is None and layout == "page":
+        if descendants is None and layout == "page" and variant not in ORGANIC:
             return ("The couple chart prints as a poster or a book spread. The page layout is for the extended "
                     "couple: add --descendants N.")
         if descendants is not None:
@@ -130,10 +146,8 @@ def _validate(kind: str, layout: str, descendants: Optional[int], variant: Optio
         return "--generations widens lifelines only with --scope ancestors or --scope descendants."
     if kind == "hourglass" and descendants is not None and not 0 <= descendants <= 4:
         return "--descendants takes 0 to 4 generations below the person on the hourglass."
-    if kind == "descendants" and variant is not None and variant not in spec["variants"]:
-        return f"The descendants chart has no {variant!r} variant. Its variants: {', '.join(spec['variants'])}."
-    if kind == "bowtie" and variant is not None and variant not in spec["variants"]:
-        return f"The bowtie chart has no {variant!r} variant. Its variants: {', '.join(spec['variants'])}."
+    if variant is not None and variant not in spec["variants"]:
+        return f"The {kind} chart has no {variant!r} variant. Its variants: {', '.join(spec['variants'])}."
     if kind == "family-bowtie" and descendants is not None and not 1 <= descendants <= 4:
         return "--descendants takes 1 to 4 generations below the couple."
     return None
@@ -181,6 +195,11 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
 
         return render_branch_tree(con, out_path, person, layout, audience, theme, locale, report,
                                   name_living=name_living)
+    if variant in ORGANIC:
+        from .organic_chart import render_organic
+
+        return render_organic(con, out_path, kind, person, partner, layout, generations, descendants, variant,
+                              audience, theme, locale, report)
     from .wing_charts import WING_KINDS, render_wing_chart
 
     if kind in WING_KINDS:
