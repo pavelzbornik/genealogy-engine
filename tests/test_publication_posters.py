@@ -20,10 +20,12 @@ for entry in (str(ROOT), str(ROOT / "tests")):
     if entry not in sys.path:
         sys.path.insert(0, entry)
 
-from engine.core import publication, publication_names  # noqa: E402
+from engine.core import publication, publication_posters  # noqa: E402
 from engine.core.publication import build_proof  # noqa: E402
-from engine.core.publication_approval import answer  # noqa: E402
-from engine.core.publication_names import NamePosterRefused, name_choices, set_name_poster  # noqa: E402
+from engine.core.publication_approval import answer, approve, shared_files  # noqa: E402
+from engine.core.publication_package import package  # noqa: E402
+from engine.core.publication_posters import (PosterRefused, name_choices, set_couple_poster_size,  # noqa: E402
+                                                 set_name_poster)
 from engine.core.publication_privacy import SharedEditionBlocked  # noqa: E402
 from test_publication import _fake_pdf  # noqa: E402
 
@@ -140,7 +142,7 @@ def built(tmp_path_factory):
     return root / "book", seen
 
 
-def _fake_renderer(monkeypatch):
+def _fake_renderer(monkeypatch, couple=False):
     """Fake PDFs, and the text each was made from by file name."""
     import engine.core.export_book as eb
 
@@ -152,7 +154,8 @@ def _fake_renderer(monkeypatch):
             r"<[^>]+>", " ", re.sub(r"<style.*?</style>", " ", markup, flags=re.S))).split())
         Path(pdf_path).write_bytes(_fake_pdf(30) + hashlib.sha256(markup.encode()).digest())
     monkeypatch.setattr(eb, "render_pdf_from_html", render)
-    monkeypatch.setattr(publication, "_couple_chart", lambda: None)
+    if not couple:
+        monkeypatch.setattr(publication, "_couple_chart", lambda: None)
     return seen
 
 
@@ -246,7 +249,7 @@ def test_a_refusal_leaves_the_folder_as_it_was(ged, proof, monkeypatch, reason):
     set_name_poster(ged, proof, choice())
     before = _hashes(proof)
     _refuse(monkeypatch, reason)
-    with pytest.raises(NamePosterRefused) as refused:
+    with pytest.raises(PosterRefused) as refused:
         set_name_poster(ged, proof, choice(size="a1"))
     assert refused.value.reason == reason and _hashes(proof) == before
 
@@ -254,12 +257,12 @@ def test_a_refusal_leaves_the_folder_as_it_was(ged, proof, monkeypatch, reason):
 def test_a_person_or_a_file_the_proof_does_not_know_is_refused(ged, proof, tmp_path):
     before = _hashes(proof)
     for pid in ("NOBODY", "B4"):       # B4 is private
-        with pytest.raises(NamePosterRefused) as refused:
+        with pytest.raises(PosterRefused) as refused:
             set_name_poster(ged, proof, choice(person=pid))
         assert refused.value.reason == "unknown_person"
     other = tmp_path / "other.ged"
     other.write_text(tree([person("Z", "Zoe /Stone/", 1900)]), encoding="utf-8")
-    with pytest.raises(NamePosterRefused) as refused:
+    with pytest.raises(PosterRefused) as refused:
         set_name_poster(other, proof, choice())
     assert refused.value.reason == "another_input" and _hashes(proof) == before
 
@@ -296,3 +299,199 @@ def test_the_same_choice_gives_the_same_bytes_and_drops_an_approval(ged, proof):
     (proof / "approval.json").write_text("{}", encoding="utf-8")
     assert set_name_poster(ged, proof, choice())["files"] == first
     assert not (proof / "approval.json").exists()
+
+
+# --- the couple poster in another size ----------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def couple_built(tmp_path_factory):
+    """A proof with the real couple chart: its input, its folder and the text its PDFs were made from."""
+    root = tmp_path_factory.mktemp("couple")
+    path = root / "tree.ged"
+    path.write_text(tree(), encoding="utf-8")
+    with pytest.MonkeyPatch.context() as patch:
+        seen = _fake_renderer(patch, couple=True)
+        build_proof(path, root / "book", {"focus": COUPLE, "generations": 10})
+    return root / "book", seen
+
+
+@pytest.fixture
+def couple_proof(couple_built, tmp_path, monkeypatch):
+    seen = _fake_renderer(monkeypatch, couple=True)
+    seen.update(couple_built[1])
+    return Path(shutil.copytree(couple_built[0], tmp_path / "book")), seen
+
+
+def _poster(report):
+    return next(x for x in report["layouts"] if x["id"] == "poster")
+
+
+def test_the_couple_poster_is_50x70_until_another_size_is_chosen(couple_proof):
+    out, _ = couple_proof
+    report = _report(out)
+    assert _poster(report)["size"] == "50x70" and _poster(report)["trim_mm"] == [700, 500]
+    assert report["settings"]["poster_size"] == "50x70"
+
+
+def test_only_the_couple_poster_changes(ged, couple_proof):
+    out, _ = couple_proof
+    before, was = _hashes(out), _report(out)
+    report = set_couple_poster_size(ged, out, "a1")
+    after = _hashes(out)
+    assert {k for k in after if after[k] != before.get(k)} == {"proof/poster.pdf", "proof/report.json", "publish.json"}
+    assert set(after) == set(before)
+    assert _poster(report)["size"] == "a1" and _poster(report)["trim_mm"] == [841, 594]
+    own = lambda d: d["id"] == "poster" or d["id"].startswith("poster:")  # noqa: E731
+    assert [d for d in report["decisions"] if not own(d)] == [d for d in was["decisions"] if not own(d)]
+    assert [x["id"] for x in report["layouts"]] == [x["id"] for x in was["layouts"]]
+    assert report["privacy"] == was["privacy"] and report == _report(out)
+
+
+def test_the_first_size_again_gives_the_first_file(ged, couple_proof):
+    out, _ = couple_proof
+    before, was = _hashes(out), _report(out)
+    set_couple_poster_size(ged, out, "a0")
+    assert set_couple_poster_size(ged, out, "50x70") == was
+    assert _hashes(out)["proof/poster.pdf"] == before["proof/poster.pdf"]
+
+
+def test_a_resized_poster_shows_nobody_outside_the_book(ged, couple_proof):
+    out, seen = couple_proof
+    set_couple_poster_size(ged, out, "a0")
+    assert "Paul Stone" in seen["poster.pdf"] and not re.search(r"Stoan|\bBen\b", seen["poster.pdf"])
+
+
+def test_the_size_stays_when_the_engine_builds_again(ged, couple_proof, tmp_path):
+    out, _ = couple_proof
+    set_couple_poster_size(ged, out, "a2")
+    saved = json.loads((out / "publish.json").read_text(encoding="utf-8"))
+    assert _poster(build_proof(ged, tmp_path / "again", saved["settings"]))["size"] == "a2"
+
+
+def test_both_posters_can_change_without_touching_each_other(ged, couple_proof):
+    out, _ = couple_proof
+    set_name_poster(ged, out, choice())
+    before = _hashes(out)
+    set_couple_poster_size(ged, out, "a3")
+    after = _hashes(out)
+    assert after["proof/name-poster.pdf"] == before["proof/name-poster.pdf"]
+    assert _decision(out, "review:name-poster")["blocking"] is True
+    set_name_poster(None, out, None)
+    assert _hashes(out)["proof/poster.pdf"] == after["proof/poster.pdf"]
+
+
+def test_a_couple_poster_that_cannot_be_drawn_leaves_the_folder_as_it_was(ged, couple_proof, monkeypatch, tmp_path):
+    from engine.core import couple_chart
+
+    out, _ = couple_proof
+    before = _hashes(out)
+    for error, reason in ((couple_chart.ChartDoesNotFit("No."), "does_not_fit"), (SharedEditionBlocked([]), "blocked")):
+        def fail(*a, error=error, **k):
+            raise error
+        monkeypatch.setattr(couple_chart, "render_couple_chart", fail)
+        with pytest.raises(PosterRefused) as refused:
+            set_couple_poster_size(ged, out, "a3")
+        assert refused.value.reason == reason and _hashes(out) == before
+    other = tmp_path / "other.ged"
+    other.write_text(tree([person("Z", "Zoe /Stone/", 1900)]), encoding="utf-8")
+    with pytest.raises(PosterRefused) as refused:
+        set_couple_poster_size(other, out, "a3")
+    assert refused.value.reason == "another_input"
+    with pytest.raises(ValueError):
+        set_couple_poster_size(ged, out, "a9")
+    with pytest.raises(ValueError):
+        build_proof(ged, tmp_path / "x", {"poster_size": "a9"})
+    assert _hashes(out) == before
+
+
+def test_a_book_about_one_person_has_no_couple_poster_to_resize(ged, proof):
+    with pytest.raises(PosterRefused) as refused:
+        set_couple_poster_size(ged, proof, "a1")       # this proof was built without the couple chart
+    assert refused.value.reason == "no_poster"
+
+
+# --- approving and packaging both ---------------------------------------------------------------------------------
+
+def _settle(out):
+    from engine.core.publication import CHOICES
+
+    for decision in _report(out)["decisions"]:
+        if decision["blocking"]:
+            answer(out, decision["id"], CHOICES[decision["kind"]][0])
+
+
+def _edition(out, dest):
+    approved = approve(out, shared_files(_report(out)))
+    assert approved["approved"], approved
+    made = package(out, dest)
+    assert made["packaged"], made
+    folder = Path(made["path"])
+    manifests = {part: json.loads((folder / part / "manifest.json").read_text(encoding="utf-8"))
+                 for part in ("print", "reader")}
+    return folder, manifests, made
+
+
+def _good_trims(monkeypatch):
+    """The fake PDFs are A4, so let every file state the trim its chart reports."""
+    from engine.core import pdf_facts, publication_posters
+
+    facts = pdf_facts.pdf_facts
+    monkeypatch.setattr(publication_posters, "pdf_facts", lambda data: dict(facts(data) or {}, trim_mm=None))
+
+
+def test_the_poster_waits_for_its_own_check_before_approval(ged, proof, monkeypatch):
+    _good_trims(monkeypatch)
+    set_name_poster(ged, proof, choice())
+    for decision in _report(proof)["decisions"]:
+        if decision["blocking"] and decision["id"] != "review:name-poster":
+            _settle_one(proof, decision)
+    assert approve(proof, shared_files(_report(proof))) == {"approved": False, "reason": "decisions_open"}
+    answer(proof, "review:name-poster", "reviewed")
+    assert approve(proof, shared_files(_report(proof)))["approved"]
+
+
+def _settle_one(out, decision):
+    from engine.core.publication import CHOICES
+
+    answer(out, decision["id"], CHOICES[decision["kind"]][0])
+
+
+def test_the_name_poster_is_a_print_item_and_its_list_only_for_readers(ged, proof, tmp_path, monkeypatch):
+    _good_trims(monkeypatch)
+    set_name_poster(ged, proof, choice(size="a1"))
+    _settle(proof)
+    folder, manifests, made = _edition(proof, tmp_path / "editions")
+    assert made["print_items"] == ["book", "name-poster"]
+    item = manifests["print"]["items"][1]
+    assert item["id"] == "name-poster" and item["product"] == "poster"
+    assert item["quote"] == {"trim_mm": [841, 594], "bleed_mm": 3, "pages": 1, "color": "4/0", "paper_hint": None,
+                             "binding_hint": "none"}
+    assert [(a["path"], a["role"]) for a in item["artwork"]] == [("name-poster.pdf", "poster")]
+    assert not (folder / "print" / "who-is-who.pdf").exists()
+    named = {f["role"]: f["path"] for f in manifests["reader"]["files"] if f["role"].startswith("name_")}
+    assert named == {"name_poster": "name-poster.pdf", "name_list": "who-is-who.pdf"}
+    for part, name in (("print", "name-poster.pdf"), ("reader", "name-poster.pdf"), ("reader", "who-is-who.pdf")):
+        assert (folder / part / name).read_bytes() == (proof / "proof" / name).read_bytes()
+
+
+def test_an_edition_holds_the_couple_poster_and_the_name_poster(ged, couple_proof, tmp_path, monkeypatch):
+    out, _ = couple_proof
+    _good_trims(monkeypatch)
+    report = _report(out)
+    # The fake couple PDF is A4 too; its trim question is not what this test is about.
+    report["decisions"] = [d for d in report["decisions"] if d["kind"] != "trim_box_mismatch"]
+    (out / "proof" / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    set_name_poster(ged, out, choice())
+    _settle(out)
+    _, manifests, made = _edition(out, tmp_path / "editions")
+    assert made["print_items"] == ["book", "poster", "name-poster"]
+    assert {f["role"] for f in manifests["reader"]["files"]} >= {"book", "poster", "name_poster", "name_list"}
+
+
+def test_a_name_poster_that_is_not_cleared_or_has_the_wrong_trim_stays_out(ged, proof):
+    report = set_name_poster(ged, proof, choice())       # the fake PDF is A4: a trim mismatch
+    assert not any("name-poster" in path or "who-is-who" in path for path in shared_files(report))
+    report["decisions"] = [d for d in report["decisions"] if d["kind"] != "trim_box_mismatch"]
+    assert {"proof/name-poster.pdf", "proof/who-is-who.pdf"} <= set(shared_files(report))
+    report["privacy"]["items"]["name-poster"] = {"shared_clear": False, "reason": "renderer_unverified"}
+    assert not any("name-poster" in path or "who-is-who" in path for path in shared_files(report))

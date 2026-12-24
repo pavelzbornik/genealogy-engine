@@ -1,9 +1,10 @@
-"""A second poster for a finished proof: everyone born with one family name, side branches included.
+"""The posters of a finished proof: the couple's in another size, and a second one of everyone born with one name.
 
 name_choices(path, focus)               the names of the subject's own line, and every spelling in the file
-set_name_poster(path, out_dir, choice)  draw the poster and its "Who is who" beside the book, or remove them
+set_name_poster(path, out_dir, choice)  draw the name's poster and its "Who is who" beside the book, or remove them
+set_couple_poster_size(path, out_dir, size)  draw the couple's poster again on other paper
 
-The book holds only the chosen line, so the poster is drawn from the whole input in a workspace of its own. Nothing
+The book holds only the chosen line, so the name's poster is drawn from the whole input in a workspace of its own. Nothing
 else in the proof changes. The engine never decides that two spellings are one family: the owner ticks them.
 """
 from __future__ import annotations
@@ -20,22 +21,20 @@ from typing import Any, Dict, Iterator, List, Optional
 from .branches import fold
 from .import_gedcom import _restricts, parse_gedcom
 from .pdf_facts import pdf_facts
-from .publication import (REPRODUCIBLE_EPOCH, _attr, _file_entry, _package_reader, _sha256, _shared_clearance,
+from .publication import (POSTER_SIZES, REPRODUCIBLE_EPOCH, _attr, _file_entry, _package_reader, _sha256, _shared_clearance,
                           _write_report, load_publishing_settings, save_publishing_settings)
 from .publication_privacy import SharedEditionBlocked
-from .publication_select import _parents, select_people
+from .publication_select import _parents, filter_gedcom, select_people
 
 ITEM = "name-poster"
 CHECK = "review:name-poster"
 ROLES = ("name_poster", "name_list")
-# The size an owner chooses, and the chart's own name for that paper.
-SIZES = {"a3": "a3", "a2": "a2", "50x70": "poster", "a1": "a1", "a0": "a0"}
 GENERATIONS_UP = 3      # up to the great-grandparents of the subject
 
 
-class NamePosterRefused(Exception):
+class PosterRefused(Exception):
     """The poster cannot be drawn, and the proof stays as it was. `reason` is does_not_fit, nothing_to_draw, blocked,
-    unknown_person or another_input."""
+    unknown_person, another_input or no_poster."""
 
     def __init__(self, reason: str, message: str = "") -> None:
         self.reason = reason
@@ -113,7 +112,7 @@ def _line(pid: str, key: str, anchor: Optional[str], people: Dict[str, Any], par
 def set_name_poster(path: Any, out_dir: Any, choice: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Draw the poster of `choice` ({"person", "name", "forms", "size"}) into the finished proof in out_dir, from the
     file the proof was made from. It replaces an earlier one and opens its check again. None removes it, without the
-    file. Raises NamePosterRefused, with the folder unchanged, when it cannot be drawn."""
+    file. Raises PosterRefused, with the folder unchanged, when it cannot be drawn."""
     from .publication_approval import _report
 
     out = Path(out_dir).resolve()
@@ -123,41 +122,57 @@ def set_name_poster(path: Any, out_dir: Any, choice: Optional[Dict[str, Any]]) -
         return _write_report(out, report)
     forms = [str(f).strip() for f in choice.get("forms") or [] if str(f).strip()]
     name = str(choice.get("name") or "").strip()
-    if choice.get("size") not in SIZES:
-        raise ValueError(f"A poster is one of: {', '.join(SIZES)}.")
+    if choice.get("size") not in POSTER_SIZES:
+        raise ValueError(f"A poster is one of: {', '.join(POSTER_SIZES)}.")
     if not name or fold(name) not in {fold(f) for f in forms}:
         raise ValueError("The name on the poster must be one of its spellings.")
-    if _sha256(Path(path)) != report["input"]["sha256"]:
-        raise NamePosterRefused("another_input", "The proof was made from another file.")
-    work = Path(tempfile.mkdtemp(prefix=".name-poster-", dir=str(out)))
-    previous = os.environ.get("SOURCE_DATE_EPOCH")
-    os.environ.setdefault("SOURCE_DATE_EPOCH", REPRODUCIBLE_EPOCH)      # the same bytes for the same choice
-    try:
+    with _workshop(path, out, report) as work:
         drawn = _draw(Path(path), work, report["settings"], dict(choice, name=name, forms=forms))
         _take_out(out, report)
-        for made, kept in (("name-poster.pdf", "name-poster.pdf"), ("who-is-who.pdf", "who-is-who.pdf")):
-            shutil.copyfile(work / made, out / "proof" / kept)
+        for made in ("name-poster.pdf", "who-is-who.pdf"):
+            shutil.copyfile(work / made, out / "proof" / made)
+    _put_in(out, report, dict(choice, name=name), drawn)
+    return _write_report(out, report)
+
+
+@contextmanager
+def _workshop(path: Any, out: Path, report: Dict[str, Any]) -> Iterator[Path]:
+    """A temporary folder inside out_dir to draw in, once the input is known to be the proof's own. PDFs come out with
+    the same bytes for the same choice."""
+    if _sha256(Path(path)) != report["input"]["sha256"]:
+        raise PosterRefused("another_input", "The proof was made from another file.")
+    work = Path(tempfile.mkdtemp(prefix=".poster-", dir=str(out)))
+    previous = os.environ.get("SOURCE_DATE_EPOCH")
+    os.environ.setdefault("SOURCE_DATE_EPOCH", REPRODUCIBLE_EPOCH)
+    try:
+        yield work
     finally:
         shutil.rmtree(work, ignore_errors=True)
         if previous is None:
             os.environ.pop("SOURCE_DATE_EPOCH", None)
-    _put_in(out, report, dict(choice, name=name), drawn)
-    return _write_report(out, report)
+
+
+def _workspace(gedcom: Path, work: Path, settings: Dict[str, Any], name: str) -> Path:
+    """The tree in a workspace of its own, numbered from the book's anchor. No pictures: posters have none."""
+    from .import_gedcom import import_gedcom_to_workspace
+    from .scaffold import init_workspace
+
+    ws = work / "ws"
+    init_workspace(str(ws), project_id="publication", name=name, locale=settings["language"], build_db=False,
+                   merge_drivers=False)
+    import_gedcom_to_workspace(str(gedcom), str(ws), root_person=settings["anchor"], auto_lineages=False)
+    return ws
 
 
 def _draw(path: Path, work: Path, settings: Dict[str, Any], choice: Dict[str, Any]) -> Dict[str, Any]:
     from . import branch_chart
     from .branches import load_inputs
     from .db import connect_db, sync_db
-    from .import_gedcom import import_gedcom_to_workspace
-    from .scaffold import init_workspace
     from .storage import CanonicalStore
 
-    ws, db_path = work / "ws", str(work / "engine.sqlite")
-    init_workspace(str(ws), project_id="publication", name=choice["name"], locale=settings["language"],
-                   build_db=False, merge_drivers=False)
+    db_path = str(work / "engine.sqlite")
     with _gedcom(path) as gedcom:
-        import_gedcom_to_workspace(str(gedcom), str(ws), root_person=settings["anchor"], auto_lineages=False)
+        ws = _workspace(gedcom, work, settings, choice["name"])
     store = CanonicalStore(str(ws))
     project = store.load_project()
     project["lineages"] = [{"slug": ITEM, "name": choice["name"], "anchor_person_id": choice["person"],
@@ -169,17 +184,17 @@ def _draw(path: Path, work: Path, settings: Dict[str, Any], choice: Dict[str, An
         inputs = load_inputs(con)
         anchor = inputs.people.get(choice["person"])
         if anchor is None or anchor.restricted:
-            raise NamePosterRefused("unknown_person", "The proof's file has no such person to start from.")
+            raise PosterRefused("unknown_person", "The proof's file has no such person to start from.")
         report: Dict[str, Any] = {"report_version": 1}
         report = branch_chart.render_branch_tree(
-            con, str(work / "name-poster.pdf"), ITEM, SIZES[choice["size"]], "shared", None, settings["language"],
+            con, str(work / "name-poster.pdf"), ITEM, POSTER_SIZES[choice["size"]], "shared", None, settings["language"],
             report, inputs=inputs, list_path=str(work / "who-is-who.pdf"))
     except SharedEditionBlocked as exc:
-        raise NamePosterRefused("blocked", "The poster would give away something about a withheld person.") from exc
+        raise PosterRefused("blocked", "The poster would give away something about a withheld person.") from exc
     finally:
         con.close()
     if report.get("reason"):
-        raise NamePosterRefused(report["reason"], str(report.get("unsupported") or ""))
+        raise PosterRefused(report["reason"], str(report.get("unsupported") or ""))
     return report
 
 
@@ -224,3 +239,56 @@ def _put_in(out: Path, report: Dict[str, Any], choice: Dict[str, Any], drawn: Di
 
 def _redact(report: Dict[str, Any]) -> None:
     report["redacted"]["decisions"] = [{"kind": d["kind"], "blocking": d["blocking"]} for d in report["decisions"]]
+
+
+# --- the couple poster --------------------------------------------------------------------------------------------
+
+def set_couple_poster_size(path: Any, out_dir: Any, size: str) -> Dict[str, Any]:
+    """Draw the couple poster of the finished proof in out_dir again in this size, with the people of the book. Raises
+    PosterRefused, with the folder unchanged, when it cannot be drawn."""
+    from .db import connect_db, sync_db
+    from .gedcom_fidelity import import_text
+    from .publication import _draw_couple_poster
+    from .publication_approval import _report
+
+    if size not in POSTER_SIZES:
+        raise ValueError(f"A poster is one of: {', '.join(POSTER_SIZES)}.")
+    out = Path(out_dir).resolve()
+    report = _report(out)
+    settings = report["settings"]
+    if not any(f["role"] == "poster" for f in report["files"]) or settings["anchor"] is None:
+        raise PosterRefused("no_poster", "This proof has no couple poster.")
+    with _workshop(path, out, report) as work:
+        with _gedcom(path) as gedcom:
+            keep = select_people(parse_gedcom(str(gedcom)), settings["focus"], settings["generations"])["keep"]
+            chosen = work / "selected.ged"
+            text = import_text(gedcom.read_bytes())[0]
+            chosen.write_text(text if keep is None else filter_gedcom(text, keep), encoding="utf-8")
+        ws, db_path = _workspace(chosen, work, settings, settings["title"]), str(work / "engine.sqlite")
+        sync_db(str(ws), db_path=db_path, force=True)
+        (work / "proof").mkdir()
+        drawn: Dict[str, Any] = {"layouts": [], "decisions": [], "files": []}
+        con = connect_db(db_path, read_only=True)
+        try:
+            clearance = _draw_couple_poster(con, ws, work, work, drawn, settings["partners"], settings["language"], size)
+        finally:
+            con.close()
+        if clearance is None:
+            blocked = drawn["layouts"][0]["reason"] == "chart_blocked"
+            raise PosterRefused("blocked" if blocked else "does_not_fit", drawn["decisions"][0]["message"])
+        shutil.copyfile(work / "proof" / "poster.pdf", out / "proof" / "poster.pdf")
+    report["layouts"] = [drawn["layouts"][0] if x["id"] == "poster" else x for x in report["layouts"]]
+    report["files"] = [drawn["files"][0] if f["role"] == "poster" else f for f in report["files"]]
+    own = [d["id"] == "poster" or d["id"].startswith("poster:") for d in report["decisions"]]
+    # In the place a build puts them: before the questions about privacy and pictures.
+    at = own.index(True) if any(own) else sum(d["id"].startswith("shared") for d in report["decisions"])
+    others = [d for d, is_own in zip(report["decisions"], own) if not is_own]
+    report["decisions"] = others[:at] + drawn["decisions"] + others[at:]
+    report["privacy"]["items"]["poster"] = clearance
+    settings["poster_size"] = size
+    _redact(report)
+    (out / "approval.json").unlink(missing_ok=True)
+    saved = load_publishing_settings(out)
+    saved["settings"] = dict(saved.get("settings") or {}, poster_size=size)
+    save_publishing_settings(out, saved)
+    return _write_report(out, report)

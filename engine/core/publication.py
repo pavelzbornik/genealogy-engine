@@ -299,6 +299,8 @@ SETTINGS_FORMAT = "genealogy-publish-settings"
 # the chart's own tests, map them to codes a host can rely on. Anything else is "chart_note".
 CHART_WARNINGS = (("small part of the poster", "poster_underfilled"), ("requested generations", "generations_limited"),
                   ("Compact cards", "compact_cards"), ("partner is withheld", "partner_withheld"))
+# The size an owner chooses for a poster, and the charts' own name for that paper.
+POSTER_SIZES = {"a3": "a3", "a2": "a2", "50x70": "poster", "a1": "a1", "a0": "a0"}
 REPRODUCIBLE_EPOCH = "946684800"   # 2000-01-01; any fixed value makes repeated builds byte-identical
 
 # What an owner may answer to each kind of decision. Restricted people can only stay hidden; a blocked shared
@@ -685,12 +687,83 @@ def _shared_book(export_book: Any, con: Any, ws: Path, proof: Path, work: Path, 
     return result
 
 
+def _draw_couple_poster(con: Any, ws: Path, work: Path, out: Path, report: Dict[str, Any], partners: List[str],
+                        language: str, size: str) -> Optional[Dict[str, Any]]:
+    """Draw the couple's poster into out/proof and enter it in the report. Returns its clearance, or None when there
+    is no poster; the report then says why."""
+    from .pdf_facts import pdf_facts
+
+    proof = out / "proof"
+    chart = _couple_chart()
+    if chart is None or len(partners) != 2:
+        report["layouts"].append({"id": "poster", "product": "poster", "available": False,
+                                  "reason": "chart_unavailable" if chart is None else "no_couple_focus"})
+    else:
+        try:
+            # The chart writes its HTML beside the PDF, and HTML can hold local paths: render in work/, keep the PDF.
+            (work / "poster").mkdir(parents=True, exist_ok=True)
+            chart_report = chart.render_couple_chart(con, str(ws), str(work / "poster" / "poster.pdf"), partners[0],
+                                                     partners[1], layout=POSTER_SIZES[size], locale=language,
+                                                     audience="shared")
+            if (work / "poster" / "poster.pdf").is_file():
+                shutil.copyfile(work / "poster" / "poster.pdf", proof / "poster.pdf")
+        except ValueError as exc:
+            chart_report = {"unsupported": str(exc)}
+        except Exception as exc:  # the chart's own exceptions, matched by name so neither module imports the other
+            if type(exc).__name__ == "SharedEditionBlocked":
+                chart_report = {"blocked": list(getattr(exc, "problems", []) or [])}
+            elif type(exc).__name__ == "ChartDoesNotFit":
+                chart_report = {"unsupported": str(exc)}
+            else:
+                raise
+        if "blocked" in chart_report:
+            report["layouts"].append({"id": "poster", "product": "poster", "available": False,
+                                      "reason": "chart_blocked"})
+            report["decisions"].append({"id": "poster:shared", "kind": "shared_edition_blocked", "blocking": True,
+                                        "problems": chart_report["blocked"],
+                                        "message": "The poster for sharing would give away something about a "
+                                                   "withheld person, so it was not drawn."})
+        elif chart_report.get("unsupported") or not (proof / "poster.pdf").exists():
+            report["layouts"].append({"id": "poster", "product": "poster", "available": False,
+                                      "reason": "chart_refused"})
+            report["decisions"].append({"id": "poster", "kind": "chart_refused", "blocking": False,
+                                        "message": chart_report.get("unsupported") or "The poster was not drawn."})
+        else:
+            facts = pdf_facts((proof / "poster.pdf").read_bytes()) or {}
+            printed = chart_report.get("print") or {}
+            layout = {"id": "poster", "product": "poster", "size": size,
+                      "trim_mm": printed.get("trim_mm") or facts.get("trim_mm"),
+                      "bleed_mm": printed.get("bleed_mm", 0), "sheets": facts.get("pages", 1)}
+            for key in ("generations", "requested_generations", "recorded_generations", "min_pt"):
+                if chart_report.get(key) is not None:
+                    layout[key] = chart_report[key]
+            layout["warnings"] = chart_warning_codes(chart_report)
+            layout["notes"] = list(dict.fromkeys(chart_report.get("warnings") or []))
+            for n, note in enumerate(dict.fromkeys(chart_report.get("warnings") or [])):
+                report["decisions"].append({"id": f"poster:note:{n}", "kind": "chart_note", "blocking": False,
+                                            "message": note})
+            if printed.get("trim_mm") and facts.get("trim_mm") and \
+                    [round(v) for v in facts["trim_mm"]] != [round(v) for v in printed["trim_mm"]]:
+                layout["warnings"].append("trim_box_mismatch")
+                report["decisions"].append({
+                    "id": "poster:trim", "kind": "trim_box_mismatch", "blocking": False, "blocks": ["print"],
+                    "message": f"The poster file's trim box is {facts['trim_mm'][0]:g} x {facts['trim_mm'][1]:g} mm, but "
+                               f"the chart reports {printed['trim_mm'][0]:g} x {printed['trim_mm'][1]:g} mm with "
+                               f"{printed.get('bleed_mm', 0):g} mm bleed. It cannot go to a printer until they agree."})
+            report["layouts"].append(layout)
+            report["files"].append(_file_entry(out, proof / "poster.pdf", "poster"))
+            return _shared_clearance(chart_report)
+    return None
+
+
 def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = None,
                 answers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """Build a private proof from a GEDCOM, package or workspace in out_dir/work, writing out_dir/proof/.
     `answers` ({decision id: choice}) replaces the answers saved in out_dir, so an owner can settle the pictures
     before the first build. Without it the saved answers stay."""
     settings = dict(settings or {})
+    if settings.get("poster_size") not in (None, *POSTER_SIZES):
+        raise ValueError(f"A poster is one of: {', '.join(POSTER_SIZES)}.")
     # Fonts are subset with a timestamp; a fixed one makes the same input give the same PDF bytes.
     previous_epoch = os.environ.get("SOURCE_DATE_EPOCH")
     os.environ.setdefault("SOURCE_DATE_EPOCH", REPRODUCIBLE_EPOCH)
@@ -865,68 +938,16 @@ def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any],
         report["files"].append(_file_entry(out, path, role))
     report["decisions"].extend(shared_book["decisions"])
 
-    chart = _couple_chart()
     partners = selection["partners"] or (focus.get("couple") or [])
-    if chart is None or len(partners) != 2:
-        report["layouts"].append({"id": "poster", "product": "poster", "available": False,
-                                  "reason": "chart_unavailable" if chart is None else "no_couple_focus"})
-    else:
-        con = connect_db(db_path, read_only=True)
-        try:
-            # The chart writes its HTML beside the PDF, and HTML can hold local paths: render in work/, keep the PDF.
-            (work / "poster").mkdir(parents=True, exist_ok=True)
-            chart_report = chart.render_couple_chart(con, str(ws), str(work / "poster" / "poster.pdf"), partners[0],
-                                                     partners[1], layout="poster", locale=language, audience="shared")
-            if (work / "poster" / "poster.pdf").is_file():
-                shutil.copyfile(work / "poster" / "poster.pdf", proof / "poster.pdf")
-        except ValueError as exc:
-            chart_report = {"unsupported": str(exc)}
-        except Exception as exc:  # the chart's own exceptions, matched by name so neither module imports the other
-            if type(exc).__name__ == "SharedEditionBlocked":
-                chart_report = {"blocked": list(getattr(exc, "problems", []) or [])}
-            elif type(exc).__name__ == "ChartDoesNotFit":
-                chart_report = {"unsupported": str(exc)}
-            else:
-                raise
-        finally:
-            con.close()
-        if "blocked" in chart_report:
-            report["layouts"].append({"id": "poster", "product": "poster", "available": False,
-                                      "reason": "chart_blocked"})
-            report["decisions"].append({"id": "poster:shared", "kind": "shared_edition_blocked", "blocking": True,
-                                        "problems": chart_report["blocked"],
-                                        "message": "The poster for sharing would give away something about a "
-                                                   "withheld person, so it was not drawn."})
-        elif chart_report.get("unsupported") or not (proof / "poster.pdf").exists():
-            report["layouts"].append({"id": "poster", "product": "poster", "available": False,
-                                      "reason": "chart_refused"})
-            report["decisions"].append({"id": "poster", "kind": "chart_refused", "blocking": False,
-                                        "message": chart_report.get("unsupported") or "The poster was not drawn."})
-        else:
-            facts = pdf_facts((proof / "poster.pdf").read_bytes()) or {}
-            printed = chart_report.get("print") or {}
-            layout = {"id": "poster", "product": "poster", "trim_mm": printed.get("trim_mm") or facts.get("trim_mm"),
-                      "bleed_mm": printed.get("bleed_mm", 0), "sheets": facts.get("pages", 1)}
-            for key in ("generations", "requested_generations", "recorded_generations", "min_pt"):
-                if chart_report.get(key) is not None:
-                    layout[key] = chart_report[key]
-            layout["warnings"] = chart_warning_codes(chart_report)
-            layout["notes"] = list(dict.fromkeys(chart_report.get("warnings") or []))
-            for n, note in enumerate(dict.fromkeys(chart_report.get("warnings") or [])):
-                report["decisions"].append({"id": f"poster:note:{n}", "kind": "chart_note", "blocking": False,
-                                            "message": note})
-            if printed.get("trim_mm") and facts.get("trim_mm") and \
-                    [round(v) for v in facts["trim_mm"]] != [round(v) for v in printed["trim_mm"]]:
-                layout["warnings"].append("trim_box_mismatch")
-                report["decisions"].append({
-                    "id": "poster:trim", "kind": "trim_box_mismatch", "blocking": False, "blocks": ["print"],
-                    "message": f"The poster file's trim box is {facts['trim_mm'][0]:g} x {facts['trim_mm'][1]:g} mm, but "
-                               f"the chart reports {printed['trim_mm'][0]:g} x {printed['trim_mm'][1]:g} mm with "
-                               f"{printed.get('bleed_mm', 0):g} mm bleed. It cannot go to a printer until they agree."})
-            report["layouts"].append(layout)
-            report["files"].append(_file_entry(out, proof / "poster.pdf", "poster"))
-            items["poster"] = (_shared_clearance(chart_report) if restrictions_supported or not has_resn
-                               else {"shared_clear": False, "reason": "restrictions_not_preserved"})
+    size = settings.get("poster_size") or "50x70"
+    con = connect_db(db_path, read_only=True)
+    try:
+        cleared = _draw_couple_poster(con, ws, work, out, report, partners, language, size)
+    finally:
+        con.close()
+    if cleared is not None:
+        items["poster"] = (cleared if restrictions_supported or not has_resn
+                           else {"shared_clear": False, "reason": "restrictions_not_preserved"})
 
     report["privacy"] = dict(privacy, items=items)
     if shared_book.get("left_out_ancestors") is not None:
@@ -985,6 +1006,7 @@ def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any],
     report["settings"] = {"title": title or "Family book", "focus": focus, "language": language,
                           "edition": settings.get("edition", "general"),
                           "profile": settings.get("profile", "publication"),
+                          "poster_size": size,
                           "generations": settings.get("generations"), "anchor": selection["anchor"],
                           "partners": selection["partners"], "kept_people": int(kept_people),
                           "repeated_ancestors": selection["repeated_ancestors"]}
