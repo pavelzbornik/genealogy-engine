@@ -44,6 +44,7 @@ _REGISTRY_SCALAR_FIELDS = {
     "volumes": ("archive", "portal", "title", "description", "url", "iiif_manifest"),
     "places": ("name", "country", "admin_code", "parent_place_id", "lat", "lon"),
     "addresses": ("place_id", "kind", "label", "house_number", "lat", "lon", "precision", "source", "note"),
+    "organizations": ("name", "kind", "seat_place_id", "seat_address_id", "from_year", "to_year", "url", "summary", "slug"),
     "branches": ("line_slug", "slug", "name", "relation_type", "description"),
     "documents": ("caption",),
 }
@@ -58,7 +59,7 @@ def _is_sqlite_scalar(value):
     return False
 
 
-REGISTRIES = {"volumes": "volume", "places": "place", "addresses": "address", "documents": "document", "branches": "branch"}
+REGISTRIES = {"volumes": "volume", "places": "place", "addresses": "address", "organizations": "organization", "documents": "document", "branches": "branch"}
 
 
 def _registry_entries(kind, data):
@@ -201,6 +202,11 @@ def _validate_registry_entry(store, kind, entries, key):
                 if (event.get("address_id") == key and event.get("place_id")
                         and event["place_id"] != row.get("place_id")):
                     raise ValueError(f"Address {key} would disagree with the place of event {eid}")
+    if kind == "organizations":
+        from .organizations import _all_records, validate_organization_entry
+        places = read_json(store.places_path(), {})
+        addresses = read_json(store.addresses_path(), {})
+        validate_organization_entry(key, row, entries, places, addresses, _all_records(store))
 
 
 def upsert_registry(root, kind, entity_id, fields, db_path=None, *, unset=(), dry_run=False):
@@ -1057,7 +1063,7 @@ def correct_person_event(root, person_id, event_id, changes, db_path=None, allow
 def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_soft=False,
                  person_id=None, defer_reasoner=False):
     allowed = ("date", "place_id", "status", "conflict_note", "detail", "kind", "address_id",
-               "address_unresolved", "occupation")
+               "address_unresolved", "organization_id", "organization_role", "occupation")
     if not isinstance(changes, dict) or not changes or set(changes) - set(allowed):
         extra = sorted(set(changes) - set(allowed)) if isinstance(changes, dict) else []
         raise ValueError("Expected an object with " + ", ".join(allowed)
@@ -1122,6 +1128,30 @@ def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_sof
                     raise ValueError("Unknown address or address belongs to another place")
                 if ev.get("address_unresolved"):
                     raise ValueError("Clear address_unresolved or address_id with null")
+        if changes.keys() & {"organization_id", "organization_role"}:
+            org_id = ev.get("organization_id")
+            if org_id:
+                orgs = read_json(store.organizations_path(), {})
+                if org_id not in orgs:
+                    raise ValueError("Unknown organization: " + org_id)
+                from .organizations import sensitive_organization_category
+                org_row = orgs[org_id]
+                cat = sensitive_organization_category(org_row.get("name", ""), org_row.get("summary", ""), org_row.get("kind", ""))
+                if cat:
+                    # Check if any participant is living in SQLite
+                    target_db = db_path or default_db_path(root)
+                    if os.path.isfile(target_db):
+                        con = connect_db(target_db)
+                        try:
+                            pids = [p.get("person_id") for p in ev.get("participants") or [] if p.get("person_id")]
+                            for pid in pids:
+                                r = con.execute("SELECT is_living FROM person_computed WHERE person_id=?", (pid,)).fetchone()
+                                if r and r["is_living"]:
+                                    raise ValueError(
+                                        f"Cannot link living person {pid} to sensitive organization {org_id} ({cat})"
+                                    )
+                        finally:
+                            con.close()
         events[event_id] = ev
         changed = sorted(k for k in changes if (k in old) != (k in ev) or old.get(k) != ev.get(k))
         result = {"id": event_id, "file": os.path.relpath(path, root).replace(os.sep, "/"),

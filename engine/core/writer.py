@@ -592,6 +592,7 @@ def validate_record_bundle(
     volumes = read_json(store.volumes_path(), {})
     places = read_json(store.places_path(), {})
     addresses = read_json(store.addresses_path(), {})
+    organizations = read_json(store.organizations_path(), {})
     exceptions_list = read_json(store.exceptions_path(), [])
     if isinstance(exceptions_list, dict):
         exceptions_list = list(exceptions_list.values())
@@ -827,6 +828,42 @@ def validate_record_bundle(
             elif pl_id and addresses[addr_id].get("place_id") != pl_id:
                 errors.append({"severity": "hard", "code": "address_place_mismatch",
                                "message": f"Address '{addr_id}' belongs to '{addresses[addr_id].get('place_id')}', not '{pl_id}'"})
+        org_id = ev.get("organization_id")
+        if org_id:
+            if org_id not in organizations:
+                errors.append({"severity": "hard", "code": "unknown_organization",
+                               "message": f"Event '{eid}' references unknown organization_id '{org_id}'"})
+            else:
+                from .organizations import sensitive_organization_category
+                org_row = organizations[org_id]
+                cat = sensitive_organization_category(org_row.get("name", ""), org_row.get("summary", ""), org_row.get("kind", ""))
+                if cat == "political_party":
+                    errors.append({"severity": "hard", "code": "sensitive_organization",
+                                   "message": f"Organization '{org_id}' is a political party and cannot be linked"})
+                elif cat:
+                    # Check whether any participant on this event is living
+                    living_pids = set()
+                    con_check = connect_db(target_db)
+                    try:
+                        for part in ev.get("participants") or []:
+                            pid = part.get("person_id")
+                            if not pid:
+                                continue
+                            if pid in new_persons:
+                                if new_persons[pid].get("living_override") is True:
+                                    living_pids.add(pid)
+                            else:
+                                r = con_check.execute("SELECT is_living FROM person_computed WHERE person_id=?", (pid,)).fetchone()
+                                if r and r["is_living"]:
+                                    living_pids.add(pid)
+                    finally:
+                        con_check.close()
+                    if living_pids:
+                        errors.append({
+                            "severity": "hard",
+                            "code": "living_person_sensitive_organization",
+                            "message": f"Event '{eid}' cannot link living person(s) {sorted(living_pids)} to sensitive organization '{org_id}' ({cat})",
+                        })
 
         allowed_structured = set(ev_spec.get("structured_fields") or [])
         if "cadastral" in ev and ev["cadastral"] is not None:
@@ -925,12 +962,14 @@ def validate_record_bundle(
                     con.execute(
                         """INSERT OR REPLACE INTO events(
                             id, kind, status, date_iso, year, year_end, month, day, precision,
-                            orig_calendar, orig_date, place_id, address_id, detail, source_file
-                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                            orig_calendar, orig_date, place_id, address_id, organization_id,
+                            organization_role, detail, source_file
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (ev["id"], ev["kind"], ev.get("status", "accepted"), ed.get("iso"), ed.get("year"),
                          ed.get("year_end"), ed.get("month"), ed.get("day"), ed.get("precision", "unknown"),
                          ed.get("orig_calendar", "gregorian"), ed.get("orig_text", ""),
-                         ev.get("place_id"), ev.get("address_id"), ev.get("detail", ""), "__bundle__"),
+                         ev.get("place_id"), ev.get("address_id"), ev.get("organization_id"),
+                         ev.get("organization_role"), ev.get("detail", ""), "__bundle__"),
                     )
                     con.execute("DELETE FROM event_participants WHERE event_id=?", (ev["id"],))
                     con.execute("DELETE FROM event_evidence WHERE event_id=?", (ev["id"],))
