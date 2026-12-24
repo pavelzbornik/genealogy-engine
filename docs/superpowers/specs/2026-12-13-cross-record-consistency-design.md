@@ -131,6 +131,9 @@ Parents' names need no extra field: a parent appearing in a child's record is a 
   family members first by Kekulé number, so a workspace can hand the scans to readers.
 - `person show` prints the recorded forms per record under the name.
 
+The website shows none of these findings, or any other check finding. Rule ids and record ids mean
+nothing to a family reader. A disputed fact still carries its badge.
+
 ## Accepting a finding
 
 After the scans are checked, a reviewer can accept a disagreement that is real (a woman called

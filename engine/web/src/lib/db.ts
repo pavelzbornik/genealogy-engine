@@ -372,8 +372,6 @@ export function getStats(dbPath?: string) {
       inferredWindows: count('SELECT COUNT(*) AS c FROM person_computed WHERE birth_year IS NULL AND est_birth_min IS NOT NULL AND est_birth_max IS NOT NULL'),
       openResearch: db.prepare("SELECT public_flag, public_title FROM research_items WHERE public_flag = 1 AND status IS NOT 'uzavreno'")
         .all().filter((row) => publicResearchFields(row, {})).length,
-      reasonerHard: count("SELECT COUNT(*) AS c FROM reasoner_findings WHERE severity='hard'"),
-      reasonerSoft: count("SELECT COUNT(*) AS c FROM reasoner_findings WHERE severity='soft' AND exception_id IS NULL"),
     };
   }, dbPath);
 }
@@ -960,14 +958,6 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       if (row.person_id === pid && fields) researchItems.push(fields);
     }
 
-    // Reasoner findings touching this person
-    const findingRows = db.prepare(`
-      SELECT severity, rule_id, message, explanation_chain_json, exception_id
-      FROM reasoner_findings
-      WHERE entity_ids_json LIKE ? AND exception_id IS NULL
-      ORDER BY CASE severity WHEN 'hard' THEN 0 WHEN 'soft' THEN 1 ELSE 2 END
-    `).all(`%"${pid}"%`) as Array<Record<string, any>>;
-
     // SIDE cards (legacy "Příbuzní mimo přímou linii"). The migration links each card to persons in the
     // graph (engine/core/side_links.py); a linked card is shown once, next to that person, never twice.
     const visibleCard = (s: RawSide) => {
@@ -1092,12 +1082,6 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       researchItems,
       gaps,
       openQuestions,
-      findings: findingRows.map((f) => ({
-        severity: String(f.severity),
-        rule_id: String(f.rule_id),
-        message: String(f.message),
-        explanation_chain: parseJson<string[]>(f.explanation_chain_json, []),
-      })),
     };
   }, dbPath);
 }

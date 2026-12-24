@@ -466,7 +466,7 @@ def _stored_messages(root, rule_id):
 
 
 def test_stored_findings_hide_readings_of_private_records(tmp_path, capsys):
-    """The website shows stored reasoner findings: a reading from a private family volume stays out of them."""
+    """Stored reasoner findings leave out a reading from a private family volume."""
     root = _person_ws(tmp_path)
     _three_readings(root)
     upsert_registry(root, "volumes", "vol_x", {"portal": "family"})
