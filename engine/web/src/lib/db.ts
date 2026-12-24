@@ -587,8 +587,14 @@ const NON_REGISTER_VOLUME_KINDS = new Set([
   'press',
 ]);
 
+const NON_REGISTER_PORTALS = new Set([
+  'family',
+  'gedcom',
+  'matriky-index',
+]);
+
 // Certified certificates or extracts issued from a parish or civil register and stored among family papers.
-const CERTIFIED_REGISTER_CERT_RE = /\b(?:rodny\s+(?:a\s+krestni\s+)?list|krestni\s+(?:a\s+rodny\s+)?list|oddaci\s+list|umrtni\s+list|matricni\s+(?:vypis|doklad)|vypis\s+z\s+matriky|copie\s+(?:conforme|integrale)\s+(?:de\s+l['’]|d['’])acte\s+de\s+(?:naissance|bapteme|mariage|deces|sepulture)|extrait\s+(?:de\s+l['’]|d['’])acte\s+de\s+(?:naissance|bapteme|mariage|deces|sepulture)|certificat\s+de\s+(?:naissance|bapteme|mariage|deces|inhumation|sepulture)|(?:birth|baptism|baptismal|marriage|death|burial)\s+certificate|certified\s+copy\s+of\s+(?:birth|baptism|marriage|death|burial))\b/i;
+const CERTIFIED_REGISTER_CERT_RE = /\b(?:rodn(?:y|eho)\s+(?:a\s+krestni(?:ho)?\s+)?listu?|krestni(?:ho)?\s+(?:a\s+rodn(?:y|eho)\s+)?listu?|oddaci(?:ho)?\s+listu?|umrtni(?:ho)?\s+listu?|matricni(?:ho)?\s+(?:vypis|doklad)\w*|vypis\w*\s+z\s+matriky|copie\s+(?:(?:conforme|integrale)\s+)?(?:de\s+l['’]|d['’])acte\s+de\s+(?:naissance|bapteme|mariage|deces|sepulture)|extrait\s+(?:(?:de\s+l['’]|d['’])acte\s+)?de\s+(?:naissance|bapteme|mariage|deces|sepulture)|certificat\s+de\s+(?:naissance|bapteme|mariage|deces|inhumation|sepulture)|(?:birth|baptism|baptismal|marriage|death|burial)\s+certificate|certified\s+copy\s+of\s+(?:birth|baptism|marriage|death|burial))\b/i;
 
 export function isVitalRegisterRecord(rec: {
   recordKind?: string | null;
@@ -599,11 +605,14 @@ export function isVitalRegisterRecord(rec: {
   const rk = String(rec.recordKind || '').trim().toLowerCase();
   const vk = String(rec.volumeKind || '').trim().toLowerCase();
   const vp = String(rec.volumePortal || '').trim().toLowerCase();
-  if (REGISTER_RECORD_KINDS.has(rk) && !NON_REGISTER_VOLUME_KINDS.has(vk) && vp !== 'family') {
+  if (REGISTER_RECORD_KINDS.has(rk) && !NON_REGISTER_VOLUME_KINDS.has(vk) && !NON_REGISTER_PORTALS.has(vp)) {
     return true;
   }
-  const isCertifiedFamilyDoc = rk === 'family_document'
-    || (REGISTER_RECORD_KINDS.has(rk) && (vp === 'family' || vk === 'family_document'));
+  const isFamilyDocSource = vk === 'family_document'
+    || (vp === 'family' && vk === '')
+    || (rk === 'family_document' && !NON_REGISTER_VOLUME_KINDS.has(vk));
+  const isCertifiedFamilyDoc = isFamilyDocSource
+    && (rk === 'family_document' || rk === 'other' || REGISTER_RECORD_KINDS.has(rk));
   if (isCertifiedFamilyDoc && CERTIFIED_REGISTER_CERT_RE.test(foldAscii(String(rec.recordTitle || '')))) {
     return true;
   }

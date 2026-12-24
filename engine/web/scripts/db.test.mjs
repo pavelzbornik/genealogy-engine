@@ -1402,9 +1402,16 @@ test('vital register chip follows record kind and volume, not participant role o
         ('BAN1', 'banns-reg', 'Václav', 'Černý', 'Václav Černý', 'M', 'x'),
         ('CERT_CS', 'cert-cs', 'Terezie', 'Králová', 'Terezie Králová', 'F', 'x'),
         ('CERT_FR', 'cert-fr', 'Paul', 'Dupont', 'Paul Dupont', 'M', 'x'),
+        ('CERT_OTHER', 'cert-other-kind', 'Alena', 'Králová', 'Alena Králová', 'F', 'x'),
+        ('CERT_FR_SHORT', 'cert-fr-short', 'Claire', 'Dupont', 'Claire Dupont', 'F', 'x'),
+        ('NULL_JSON', 'null-vol-json', 'František', 'Novotný', 'František Novotný', 'M', 'x'),
         ('CEN1', 'census-only', 'Lucie', 'Leblanc', 'Lucie Leblanc', 'F', 'x'),
         ('FAM_NON', 'fam-non-cert', 'Jean', 'Martin', 'Jean Martin', 'M', 'x'),
         ('INT_TRAP', 'interview-trap', 'Petr', 'Svoboda', 'Petr Svoboda', 'M', 'x'),
+        ('INT_VOL_TRAP', 'interview-vol-trap', 'Tomáš', 'Svoboda', 'Tomáš Svoboda', 'M', 'x'),
+        ('GED_TRAP', 'gedcom-portal-trap', 'Martin', 'Bílý', 'Martin Bílý', 'M', 'x'),
+        ('UNLINKED_DOC', 'unlinked-doc', 'Jakub', 'Bílý', 'Jakub Bílý', 'M', 'x'),
+        ('SUP_ONLY', 'superseded-only', 'Ondřej', 'Bílý', 'Ondřej Bílý', 'M', 'x'),
         ('SEC1', 'security-only', 'Emil', 'Nový', 'Emil Nový', 'M', 'x');
       INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, is_living, derived_status) VALUES
         ('M1', 1, 1, 0, 'doc'),
@@ -1416,25 +1423,40 @@ test('vital register chip follows record kind and volume, not participant role o
         ('BAN1', 1, 1, 0, 'doc'),
         ('CERT_CS', 1, 1, 0, 'doc'),
         ('CERT_FR', 1, 1, 0, 'doc'),
+        ('CERT_OTHER', 1, 1, 0, 'doc'),
+        ('CERT_FR_SHORT', 1, 1, 0, 'doc'),
+        ('NULL_JSON', 1, 1, 0, 'doc'),
         ('CEN1', 1, 1, 0, 'doc'),
         ('FAM_NON', 1, 1, 0, 'doc'),
         ('INT_TRAP', 1, 0, 0, 'doc'),
+        ('INT_VOL_TRAP', 1, 0, 0, 'doc'),
+        ('GED_TRAP', 1, 0, 0, 'doc'),
+        ('UNLINKED_DOC', 1, 0, 0, 'doc'),
+        ('SUP_ONLY', 1, 0, 0, 'doc'),
         ('SEC1', 0, 0, 0, 'doc');
       INSERT INTO volumes (id, archive, portal, title, extra_json, source_file) VALUES
         ('v_parish', 'SOA', 'archive', 'Parish Register', '{"kind":"parish"}', 'x'),
         ('v_civil', 'AD', 'archive', 'État civil', '{"kind":"civil_registry"}', 'x'),
+        ('v_null_json', 'SOA', 'archive', 'Matrika bez typu', 'null', 'x'),
         ('v_census', 'AD', 'archive', 'Recensement 1911', '{"kind":"census"}', 'x'),
         ('v_family', 'Family', 'family', 'Family papers', '{"kind":"family_document"}', 'x'),
+        ('v_interview', 'Family', 'family', 'Family interviews', '{"kind":"interview"}', 'x'),
+        ('v_gedcom', 'Import', 'gedcom', 'External GEDCOM', '', 'x'),
         ('v_sec', 'Archive', 'database', 'Security file', '{"kind":"database"}', 'x');
       INSERT INTO records (id, volume_id, kind, title, source_file) VALUES
         ('rec_bap', 'v_parish', 'baptism', 'Baptism register entry', 'x'),
         ('rec_bur', 'v_parish', 'burial', 'Burial register entry', 'x'),
         ('rec_banns', 'v_civil', 'banns', 'Marriage banns', 'x'),
+        ('rec_null_json', 'v_null_json', 'baptism', 'Křest', 'x'),
         ('rec_cert_cs', 'v_family', 'family_document', 'Rodný a křestní list Terezie Králové (fara Lípa, opis)', 'x'),
         ('rec_cert_fr', 'v_family', 'family_document', 'Copie conforme de l''acte de naissance de Paul Dupont', 'x'),
+        ('rec_cert_other', 'v_family', 'other', 'Opis rodného a křestního listu Aleny Králové', 'x'),
+        ('rec_cert_fr_short', 'v_family', 'other', 'Extrait de naissance de Claire Dupont', 'x'),
         ('rec_census', 'v_census', 'census', 'Census 1911 household list', 'x'),
         ('rec_fam_mil', 'v_family', 'family_document', 'Livret militaire de Jean Martin', 'x'),
         ('rec_int_trap', 'v_family', 'interview', 'Interview mentioning birth certificate', 'x'),
+        ('rec_int_vol_trap', 'v_interview', 'birth', 'Interview mentioning birth certificate', 'x'),
+        ('rec_ged_trap', 'v_gedcom', 'baptism', 'GEDCOM baptism note', 'x'),
         ('rec_sec', 'v_sec', 'other', 'Archive dossier', 'x');
       INSERT INTO events (id, kind, status, date_iso, year, precision, source_file) VALUES
         ('ev_bap', 'baptism', 'accepted', '1810-03-04', 1810, 'exact', 'x'),
@@ -1443,9 +1465,16 @@ test('vital register chip follows record kind and volume, not participant role o
         ('ev_banns', 'banns', 'accepted', '1855-02-01', 1855, 'exact', 'x'),
         ('ev_cert_cs', 'birth', 'accepted', '1920-05-12', 1920, 'exact', 'x'),
         ('ev_cert_fr', 'birth', 'accepted', '1930-06-15', 1930, 'exact', 'x'),
+        ('ev_cert_other', 'birth', 'accepted', '1922-05-12', 1922, 'exact', 'x'),
+        ('ev_cert_fr_short', 'birth', 'accepted', '1932-06-15', 1932, 'exact', 'x'),
+        ('ev_null_json', 'baptism', 'accepted', '1812-04-01', 1812, 'exact', 'x'),
         ('ev_cen_mar', 'marriage', 'accepted', '1908', 1908, 'year', 'x'),
         ('ev_fam_non', 'military', 'accepted', '1916', 1916, 'year', 'x'),
         ('ev_int_trap', 'birth', 'accepted', '1925', 1925, 'year', 'x'),
+        ('ev_int_vol_trap', 'birth', 'accepted', '1926', 1926, 'year', 'x'),
+        ('ev_ged_trap', 'baptism', 'accepted', '1870', 1870, 'year', 'x'),
+        ('ev_unlinked', 'birth', 'accepted', '1880', 1880, 'year', 'x'),
+        ('ev_sup', 'baptism', 'superseded', '1875', 1875, 'year', 'x'),
         ('ev_sec', 'other', 'accepted', '1970', 1970, 'year', 'x');
       INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
         ('ev_bap', 'M1', 'mother', 'x'),
@@ -1455,9 +1484,16 @@ test('vital register chip follows record kind and volume, not participant role o
         ('ev_banns', 'BAN1', 'groom', 'x'),
         ('ev_cert_cs', 'CERT_CS', 'principal', 'x'),
         ('ev_cert_fr', 'CERT_FR', 'principal', 'x'),
+        ('ev_cert_other', 'CERT_OTHER', 'principal', 'x'),
+        ('ev_cert_fr_short', 'CERT_FR_SHORT', 'principal', 'x'),
+        ('ev_null_json', 'NULL_JSON', 'principal', 'x'),
         ('ev_cen_mar', 'CEN1', 'bride', 'x'),
         ('ev_fam_non', 'FAM_NON', 'principal', 'x'),
         ('ev_int_trap', 'INT_TRAP', 'principal', 'x'),
+        ('ev_int_vol_trap', 'INT_VOL_TRAP', 'principal', 'x'),
+        ('ev_ged_trap', 'GED_TRAP', 'principal', 'x'),
+        ('ev_unlinked', 'UNLINKED_DOC', 'principal', 'x'),
+        ('ev_sup', 'SUP_ONLY', 'principal', 'x'),
         ('ev_sec', 'SEC1', 'principal', 'x');
       INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES
         ('ev_bap', 'rec_bap', 'doc', 'x'),
@@ -1466,9 +1502,16 @@ test('vital register chip follows record kind and volume, not participant role o
         ('ev_banns', 'rec_banns', 'doc', 'x'),
         ('ev_cert_cs', 'rec_cert_cs', 'doc', 'x'),
         ('ev_cert_fr', 'rec_cert_fr', 'doc', 'x'),
+        ('ev_cert_other', 'rec_cert_other', 'doc', 'x'),
+        ('ev_cert_fr_short', 'rec_cert_fr_short', 'doc', 'x'),
+        ('ev_null_json', 'rec_null_json', 'doc', 'x'),
         ('ev_cen_mar', 'rec_census', 'doc', 'x'),
         ('ev_fam_non', 'rec_fam_mil', 'doc', 'x'),
         ('ev_int_trap', 'rec_int_trap', 'doc', 'x'),
+        ('ev_int_vol_trap', 'rec_int_vol_trap', 'doc', 'x'),
+        ('ev_ged_trap', 'rec_ged_trap', 'doc', 'x'),
+        ('ev_unlinked', NULL, 'doc', 'x'),
+        ('ev_sup', 'rec_bap', 'doc', 'x'),
         ('ev_sec', 'rec_sec', 'doc', 'x');
       INSERT INTO relationships (id, kind, from_person_id, to_person_id, role, status, source_file) VALUES
         ('rel_bap', 'parent_child', 'REL1', 'REL2', 'mother', 'accepted', 'x');
@@ -1482,18 +1525,28 @@ test('vital register chip follows record kind and volume, not participant role o
   const tCs = getDictionary('cs');
   const tFr = getDictionary('fr');
 
-  for (const slug of ['mother-bap', 'spouse-bur', 'witness-bap', 'res-from-bap', 'rel-only-reg', 'banns-reg', 'cert-cs', 'cert-fr']) {
+  for (const slug of ['mother-bap', 'spouse-bur', 'witness-bap', 'res-from-bap', 'rel-only-reg', 'rel-child', 'banns-reg', 'cert-cs', 'cert-fr', 'cert-other-kind', 'cert-fr-short', 'null-vol-json']) {
     const prof = getPersonProfile(slug, dbPath);
     assert.equal(prof.person.has_vital_register_doc, true, `expected green register chip for ${slug}`);
     assert.deepEqual(personStatusBadge(prof.person, tCs), { cls: 'st-doc', label: 'doloženo matrikou' });
     assert.deepEqual(personStatusBadge(prof.person, tFr), { cls: 'st-doc', label: 'prouvé par acte' });
   }
-  for (const slug of ['census-only', 'fam-non-cert', 'interview-trap', 'security-only']) {
+  for (const slug of ['census-only', 'fam-non-cert', 'interview-trap', 'interview-vol-trap', 'gedcom-portal-trap', 'unlinked-doc', 'superseded-only', 'security-only']) {
     const prof = getPersonProfile(slug, dbPath);
     assert.equal(prof.person.has_vital_register_doc, false, `expected source chip for ${slug}`);
     assert.deepEqual(personStatusBadge(prof.person, tCs), { cls: 'st-src', label: 'doloženo pramenem' });
     assert.deepEqual(personStatusBadge(prof.person, tFr), { cls: 'st-src', label: 'prouvé par source' });
   }
+
+  // Missing relationship_evidence table fallback does not throw
+  const dbNoRelEv = new DatabaseSync(dbPath);
+  try {
+    dbNoRelEv.exec('DROP TABLE relationship_evidence;');
+  } finally {
+    dbNoRelEv.close();
+  }
+  assert.equal(getPersonProfile('mother-bap', dbPath).person.has_vital_register_doc, true);
+  assert.equal(getPersonProfile('rel-only-reg', dbPath).person.has_vital_register_doc, false);
 });
 
 test('Phase 2 organisation pages, cross-links, non-kinship clue, search, privacy, and feature toggle', (t) => {
