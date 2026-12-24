@@ -123,6 +123,8 @@ def set_name_poster(path: Any, out_dir: Any, choice: Optional[Dict[str, Any]]) -
 
     out = Path(out_dir).resolve()
     report, saved = _report(out), load_publishing_settings(out)
+    if choice is None and not any(f["role"] in ROLES for f in report["files"]):
+        return report
     (saved.get("answers") or {}).pop(CHECK, None)
     if choice is None:
         with _folder(out) as work:

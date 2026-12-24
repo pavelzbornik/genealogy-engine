@@ -299,6 +299,17 @@ def test_a_family_or_a_name_beyond_any_poster_is_refused_before_it_is_laid_out(g
         assert refused.value.reason == "does_not_fit" and _hashes(proof) == before
 
 
+def test_an_endless_birthplace_is_refused_before_it_is_laid_out(tmp_path, monkeypatch):
+    from engine.core import branch_chart
+
+    monkeypatch.setattr(branch_chart, "render_branch_tree", lambda *a, **k: pytest.fail("was laid out"))
+    path = tmp_path / "t.ged"
+    path.write_text(tree().replace("2 DATE 1867", "2 DATE 1867\n2 PLAC " + "Long" * 80), encoding="utf-8")
+    with pytest.raises(PosterRefused) as refused:
+        publication_posters._draw(path, tmp_path, {"language": "en", "anchor": "C1"}, choice())
+    assert refused.value.reason == "does_not_fit"
+
+
 @pytest.mark.parametrize("wrong", [{"size": "a9"}, {"forms": []}, {"forms": ["Stoan"]}, {"name": " "},
                                    {"name": "S" * 101, "forms": ["S" * 101]}, {"forms": ["Stone"] * 51}])
 def test_a_choice_that_makes_no_sense_is_an_error(ged, proof, wrong):
@@ -324,7 +335,9 @@ def test_removing_the_poster_needs_no_file_and_restores_the_proof(ged, proof):
     ged.unlink()
     assert set_name_poster(None, proof, None) == report
     assert _hashes(proof) == before
-    assert set_name_poster(None, proof, None) == report        # nothing to remove is no error
+    # Nothing to remove is no error, and no reason to approve again.
+    (proof / "approval.json").write_text("{}", encoding="utf-8")
+    assert set_name_poster(None, proof, None) == report and (proof / "approval.json").exists()
 
 
 def test_the_same_choice_gives_the_same_bytes_and_drops_an_approval(ged, proof):
@@ -419,7 +432,7 @@ def test_trouble_while_saving_leaves_the_folder_as_it_was(ged, couple_proof, mon
             set_couple_poster_size(ged, out, "a1")
         else:
             set_name_poster(ged, out, None if change == "remove" else choice(size="a1"))
-    assert _hashes(out) == before
+    assert _hashes(out) == before and not list(out.glob(".poster-*"))
 
 
 def test_an_approval_goes_before_anything_it_covers_changes(ged, couple_proof, monkeypatch):
