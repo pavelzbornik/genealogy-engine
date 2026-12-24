@@ -65,6 +65,7 @@ export const en: Dictionary = {
     census: 'Census',
     occupation: 'Occupation',
     military: 'Military service',
+    membership: 'Offices and memberships',
     migration: 'Migration',
     legitimation: 'Legitimation',
     property: 'Property / land record',

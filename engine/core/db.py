@@ -20,7 +20,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.23"
+SCHEMA_VERSION = "1.3.24"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -103,6 +103,8 @@ CREATE TABLE IF NOT EXISTS events (
     place_id TEXT,
     address_id TEXT,
     address_unresolved TEXT NOT NULL DEFAULT '',
+    organization_id TEXT,
+    organization_role TEXT,
     occupation TEXT,
     detail TEXT NOT NULL DEFAULT '',
     conflict_note TEXT NOT NULL DEFAULT '',
@@ -112,6 +114,7 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS idx_ev_kind ON events(kind, status);
 CREATE INDEX IF NOT EXISTS idx_ev_place ON events(place_id);
 CREATE INDEX IF NOT EXISTS idx_ev_addr ON events(address_id);
+CREATE INDEX IF NOT EXISTS idx_ev_org ON events(organization_id);
 CREATE INDEX IF NOT EXISTS idx_ev_year ON events(year);
 
 CREATE TABLE IF NOT EXISTS event_participants (
@@ -242,6 +245,46 @@ CREATE TABLE IF NOT EXISTS addresses (
     source_file TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_addr_place ON addresses(place_id);
+
+CREATE TABLE IF NOT EXISTS organizations (
+    id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'other',
+    seat_place_id TEXT,
+    seat_address_id TEXT,
+    from_year INTEGER,
+    to_year INTEGER,
+    url TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    former_names_json TEXT NOT NULL DEFAULT '[]',
+    identifiers_json TEXT NOT NULL DEFAULT '{}',
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    extra_json TEXT NOT NULL DEFAULT '{}',
+    source_file TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_org_place ON organizations(seat_place_id);
+CREATE INDEX IF NOT EXISTS idx_org_kind ON organizations(kind);
+
+CREATE TABLE IF NOT EXISTS organization_identifiers (
+    organization_id TEXT NOT NULL,
+    scheme TEXT NOT NULL,
+    code TEXT NOT NULL,
+    source_file TEXT NOT NULL,
+    PRIMARY KEY (organization_id, scheme, code)
+);
+CREATE INDEX IF NOT EXISTS idx_orgid_org ON organization_identifiers(organization_id);
+CREATE INDEX IF NOT EXISTS idx_orgid_scheme_code ON organization_identifiers(scheme, code);
+
+CREATE TABLE IF NOT EXISTS organization_names (
+    organization_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    from_year INTEGER,
+    to_year INTEGER,
+    is_current INTEGER NOT NULL DEFAULT 0,
+    source_file TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_orgname_org ON organization_names(organization_id);
 
 CREATE TABLE IF NOT EXISTS branches (
     id TEXT PRIMARY KEY,
@@ -553,6 +596,7 @@ def _delete_for_file(con: sqlite3.Connection, rel_path: str, kind: str) -> None:
         "volumes": ("volumes",),
         "places": ("places", "place_jurisdictions"),
         "addresses": ("addresses",),
+        "organizations": ("organizations", "organization_identifiers", "organization_names"),
         "branches": ("branches",),
         "surnames": ("surnames",),
         "exceptions": ("exceptions",),
@@ -792,22 +836,25 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                 k: val for k, val in ev.items()
                 if k not in (
                     "id", "kind", "status", "date", "place_id", "address_id",
-                    "address_unresolved", "occupation", "detail", "conflict_note",
+                    "address_unresolved", "organization_id", "organization_role",
+                    "occupation", "detail", "conflict_note",
                     "participants", "evidence",
                 )
             }
             con.execute(
                 """INSERT OR REPLACE INTO events(
                     id, kind, status, date_iso, year, year_end, month, day, precision,
-                    orig_calendar, orig_date, place_id, address_id, address_unresolved, occupation, detail,
+                    orig_calendar, orig_date, place_id, address_id, address_unresolved,
+                    organization_id, organization_role, occupation, detail,
                     conflict_note, extra_json, source_file
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     eid, ev.get("kind", "other"), ev.get("status", "accepted"),
                     d.get("iso"), d.get("year"), d.get("year_end"), d.get("month"), d.get("day"),
                     d.get("precision", "unknown"), d.get("orig_calendar", "gregorian"),
                     d.get("orig_text") or "", ev.get("place_id"), ev.get("address_id"),
-                    ev.get("address_unresolved") or "", ev.get("occupation"), ev.get("detail") or "",
+                    ev.get("address_unresolved") or "", ev.get("organization_id"),
+                    ev.get("organization_role"), ev.get("occupation"), ev.get("detail") or "",
                     ev.get("conflict_note") or "", json.dumps(ev_extra, ensure_ascii=False), rel_path,
                 ),
             )
@@ -956,6 +1003,74 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                     a.get("note") or "", json.dumps(a_extra, ensure_ascii=False), rel_path,
                 ),
             )
+        return
+
+    if kind == "organizations":
+        from .organizations import derive_register_url, organization_slug
+
+        data = read_json(abs_path, {})
+        for oid, org in data.items():
+            if not isinstance(org, dict):
+                continue
+            name = str(org.get("name") or oid)
+            slug = str(org.get("slug") or organization_slug(oid))
+            identifiers = org.get("identifiers") if isinstance(org.get("identifiers"), dict) else {}
+            url = str(org.get("url") or derive_register_url(identifiers) or "")
+            former_names = org.get("former_names") if isinstance(org.get("former_names"), list) else []
+            sources = org.get("sources") if isinstance(org.get("sources"), list) else []
+            summary = str(org.get("summary") or "")
+            o_extra = {
+                k: val for k, val in org.items()
+                if k not in (
+                    "id", "slug", "name", "kind", "seat_place_id", "seat_address_id",
+                    "from_year", "to_year", "url", "summary", "former_names",
+                    "identifiers", "sources",
+                )
+            }
+            con.execute(
+                """INSERT OR REPLACE INTO organizations(
+                    id, slug, name, kind, seat_place_id, seat_address_id,
+                    from_year, to_year, url, summary, former_names_json,
+                    identifiers_json, sources_json, extra_json, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    oid, slug, name, org.get("kind") or "other",
+                    org.get("seat_place_id"), org.get("seat_address_id"),
+                    org.get("from_year"), org.get("to_year"), url, summary,
+                    json.dumps(former_names, ensure_ascii=False),
+                    json.dumps(identifiers, ensure_ascii=False),
+                    json.dumps(sources, ensure_ascii=False),
+                    json.dumps(o_extra, ensure_ascii=False), rel_path,
+                ),
+            )
+            for scheme, code in sorted(identifiers.items()):
+                if code is not None and str(code).strip():
+                    con.execute(
+                        """INSERT OR REPLACE INTO organization_identifiers(
+                            organization_id, scheme, code, source_file
+                        ) VALUES (?,?,?,?)""",
+                        (oid, str(scheme), str(code).strip(), rel_path),
+                    )
+            con.execute(
+                """INSERT INTO organization_names(
+                    organization_id, name, from_year, to_year, is_current, source_file
+                ) VALUES (?,?,?,?,1,?)""",
+                (oid, name, org.get("from_year"), org.get("to_year"), rel_path),
+            )
+            former_texts = []
+            for fn in former_names:
+                if isinstance(fn, dict) and fn.get("name"):
+                    fn_name = str(fn["name"]).strip()
+                    former_texts.append(fn_name)
+                    con.execute(
+                        """INSERT INTO organization_names(
+                            organization_id, name, from_year, to_year, is_current, source_file
+                        ) VALUES (?,?,?,?,0,?)""",
+                        (oid, fn_name, fn.get("from_year"), fn.get("to_year"), rel_path),
+                    )
+            id_texts = [f"{k} {v}" for k, v in sorted(identifiers.items()) if v is not None]
+            body = " ".join(x for x in [name, *former_texts, *id_texts, summary] if x)
+            _index_text(con, "organization", oid, rel_path, name, body)
         return
 
     if kind == "branches":
@@ -1451,6 +1566,38 @@ def _refresh_visitor_search(con, kinds):
                 "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
                 "FROM search_fts WHERE entity_type = ?", (entity,),
             )
+    if kinds & {"organizations", "events", "persons", "records", "volumes", "project"}:
+        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'organization'")
+        # Exclude organisations referenced exclusively by living/private persons or solely by private records.
+        con.execute(
+            """INSERT INTO visitor_fts
+               SELECT f.entity_type, f.entity_id, f.title, f.body, f.original, f.title_terms
+               FROM search_fts f
+               WHERE f.entity_type = 'organization'
+                 AND (
+                   NOT EXISTS (
+                     SELECT 1 FROM events e WHERE e.organization_id = f.entity_id AND e.status <> 'superseded'
+                   )
+                   OR EXISTS (
+                     SELECT 1
+                     FROM events e
+                     JOIN event_participants ep ON ep.event_id = e.id
+                     JOIN persons p ON p.id = ep.person_id
+                     LEFT JOIN person_computed pc ON pc.person_id = p.id
+                     WHERE e.organization_id = f.entity_id
+                       AND e.status <> 'superseded'
+                       AND COALESCE(pc.is_living, 0) = 0
+                       AND COALESCE(p.privacy, 'default') <> 'private'
+                       AND (
+                         NOT EXISTS (SELECT 1 FROM event_evidence ee WHERE ee.event_id = e.id AND ee.record_id IS NOT NULL)
+                         OR EXISTS (
+                           SELECT 1 FROM event_evidence ee JOIN records r ON r.id = ee.record_id
+                           WHERE ee.event_id = e.id AND COALESCE(r.private, 0) = 0
+                         )
+                       )
+                   )
+                 )"""
+        )
     if "research" in kinds:
         con.execute("DELETE FROM visitor_fts WHERE entity_type = 'research'")
         # Read the final rows after legacy duplicate IDs have been resolved.
@@ -1545,7 +1692,7 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refre
             changed.append((rel, abs_p, kind, st.st_mtime_ns, st.st_size, sha1))
 
         if deleted or changed or full_rebuild:
-            graph_kinds = {"project", "persons", "relationships", "events", "records", "places", "addresses", "documents", "record_links"}
+            graph_kinds = {"project", "persons", "relationships", "events", "records", "places", "addresses", "organizations", "documents", "record_links"}
             needs_derived = full_rebuild or any(
                 existing[rel][0] in graph_kinds for rel in deleted
             ) or any(

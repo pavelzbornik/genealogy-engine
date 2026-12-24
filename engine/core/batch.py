@@ -98,6 +98,10 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "log cancel": (("log_id", "reason"), ()),
     "registry remove": (("kind", "id"), ("reason",)),
     "registry merge": (("kind", "keep_id", "drop_id"), ("reason", "allow_soft")),
+    "organization add": (("id", "entry"), ()),
+    "organization edit": (("id", "entry"), ("unset",)),
+    "organization merge": (("keep_id", "drop_id"), ("reason",)),
+    "organization remove": (("id",), ("force", "reason")),
     "research add": (("entry",), ()),
     "research fix": (("event_id", "entry"), ()),
     "research item update": (("id", "entry"), ()),
@@ -140,7 +144,7 @@ EXCLUSIONS = {
     "invites renew": "Replaces a one-time key that cannot be replayed.",
 }
 BOOL_KEYS = {"allow_homonym", "relocate_events", "contrast", "remove", "append", "allow_soft",
-             "cascade", "keep_media", "clear", "public", "refresh_slug"}
+             "cascade", "keep_media", "clear", "public", "refresh_slug", "force"}
 PATH_KEYS = ("src", "dep", "nat", "obec", "dnar")
 OBJECT_KEYS = ("bundle", "entry", "changes", "patch", "recorded", "assignments")
 
@@ -440,6 +444,16 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
         if not merge:
             raise ValueError("Merge only places or addresses")
         return merge(root, fields.pop("keep_id"), fields.pop("drop_id"), **fields)
+    if group == "organization":
+        from . import organizations
+        if action == "add":
+            return organizations.add_organization(root, step["id"], step["entry"], db_path=db_path)
+        if action == "edit":
+            return organizations.edit_organization(root, step["id"], step["entry"], unset=step.get("unset", ()), db_path=db_path)
+        if action == "merge":
+            return organizations.merge_organizations(root, step["keep_id"], step["drop_id"], reason=step.get("reason"), db_path=db_path)
+        if action == "remove":
+            return organizations.remove_organization(root, step["id"], force=bool(step.get("force")), reason=step.get("reason"), db_path=db_path)
     if op == "research add":
         return research.add_item(root, step["entry"], db_path=db_path)
     if op == "research fix":
@@ -496,6 +510,7 @@ _PURE_FILE_OPS = frozenset({
 # consecutive runs of these (optionally interspersed with _PURE_FILE_OPS) sync once at the run boundary.
 _HARD_ONLY_CHECK_OPS = frozenset({
     "registry upsert",
+    "person living",
     "surname names",
     "surname origin",
     "surname import kotik",

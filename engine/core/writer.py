@@ -592,6 +592,7 @@ def validate_record_bundle(
     volumes = read_json(store.volumes_path(), {})
     places = read_json(store.places_path(), {})
     addresses = read_json(store.addresses_path(), {})
+    organizations = read_json(store.organizations_path(), {})
     exceptions_list = read_json(store.exceptions_path(), [])
     if isinstance(exceptions_list, dict):
         exceptions_list = list(exceptions_list.values())
@@ -661,9 +662,11 @@ def validate_record_bundle(
         existing_persons: Dict[str, Dict[str, Any]] = {
             row["id"]: dict(row) for row in con.execute("SELECT id, full_name, sex FROM persons")
         }
-        existing_births: Dict[str, Optional[int]] = {
-            row["person_id"]: row["birth_year"] for row in con.execute("SELECT person_id, birth_year FROM person_computed")
-        }
+        existing_births: Dict[str, Optional[int]] = {}
+        existing_living: Dict[str, bool] = {}
+        for row in con.execute("SELECT person_id, birth_year, is_living FROM person_computed"):
+            existing_births[row["person_id"]] = row["birth_year"]
+            existing_living[row["person_id"]] = bool(row["is_living"])
         existing_slugs: Set[str] = {row[0] for row in con.execute("SELECT slug FROM persons WHERE slug IS NOT NULL")}
         # Merged-away ids and slugs still open a person on the web, so a new slug can't take them.
         existing_slugs |= {row[0] for row in con.execute("SELECT legacy_id FROM person_legacy_ids")}
@@ -827,6 +830,47 @@ def validate_record_bundle(
             elif pl_id and addresses[addr_id].get("place_id") != pl_id:
                 errors.append({"severity": "hard", "code": "address_place_mismatch",
                                "message": f"Address '{addr_id}' belongs to '{addresses[addr_id].get('place_id')}', not '{pl_id}'"})
+        org_id = ev.get("organization_id")
+        org_role = ev.get("organization_role")
+        if org_role is not None and (not isinstance(org_role, str) or not org_role.strip()):
+            errors.append({"severity": "hard", "code": "invalid_organization_role",
+                           "message": f"Event '{eid}' organization_role must be a non-empty string"})
+        if org_id is not None:
+            if not isinstance(org_id, str) or not org_id.strip():
+                errors.append({"severity": "hard", "code": "invalid_organization_id",
+                               "message": f"Event '{eid}' organization_id must be a non-empty string"})
+            elif org_id not in organizations:
+                errors.append({"severity": "hard", "code": "unknown_organization",
+                               "message": f"Event '{eid}' references unknown organization_id '{org_id}'"})
+            else:
+                from .organizations import sensitive_organization_category
+                org_row = organizations[org_id]
+                cat = sensitive_organization_category(
+                    org_row.get("name", ""),
+                    org_row.get("summary", ""),
+                    org_row.get("kind", ""),
+                    org_row.get("former_names") or (),
+                )
+                if cat == "political_party":
+                    errors.append({"severity": "hard", "code": "sensitive_organization",
+                                   "message": f"Organization '{org_id}' is a political party and cannot be linked"})
+                elif cat:
+                    living_pids = set()
+                    for part in ev.get("participants") or []:
+                        pid = part.get("person_id")
+                        if not pid:
+                            continue
+                        if pid in new_persons:
+                            if new_persons[pid].get("living_override") is True:
+                                living_pids.add(pid)
+                        elif existing_living.get(pid):
+                            living_pids.add(pid)
+                    if living_pids:
+                        errors.append({
+                            "severity": "hard",
+                            "code": "living_person_sensitive_organization",
+                            "message": f"Event '{eid}' cannot link living person(s) {sorted(living_pids)} to sensitive organization '{org_id}' ({cat})",
+                        })
 
         allowed_structured = set(ev_spec.get("structured_fields") or [])
         if "cadastral" in ev and ev["cadastral"] is not None:
@@ -902,12 +946,16 @@ def validate_record_bundle(
                     np = _normalize_person_names(raw_np)
                     fn = np.get("full_name") or f"{np.get('given_name', '')} {np.get('surname', '')}".strip()
                     ext = np.get("external_ids") if isinstance(np.get("external_ids"), dict) else {}
+                    lov = np.get("living_override")
+                    lov_int = None if lov is None else (1 if lov else 0)
                     con.execute(
                         """INSERT INTO persons(
-                            id, slug, given_name, surname, full_name, sex, familysearch_id, external_ids_json, source_file
-                        ) VALUES (?,?,?,?,?,?,?,?,?)""",
+                            id, slug, given_name, surname, full_name, sex, living_override,
+                            familysearch_id, external_ids_json, source_file
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?)""",
                         (pid, np.get("slug"), np.get("given_name", ""), np.get("surname", ""), fn,
-                         np.get("sex", "U"), ext.get("familysearch"), json.dumps(ext, ensure_ascii=False), "__bundle__"),
+                         np.get("sex", "U"), lov_int, ext.get("familysearch"),
+                         json.dumps(ext, ensure_ascii=False), "__bundle__"),
                     )
                 for ex in bundle.get("exceptions") or []:
                     con.execute(
@@ -925,12 +973,14 @@ def validate_record_bundle(
                     con.execute(
                         """INSERT OR REPLACE INTO events(
                             id, kind, status, date_iso, year, year_end, month, day, precision,
-                            orig_calendar, orig_date, place_id, address_id, detail, source_file
-                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                            orig_calendar, orig_date, place_id, address_id, organization_id,
+                            organization_role, detail, source_file
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (ev["id"], ev["kind"], ev.get("status", "accepted"), ed.get("iso"), ed.get("year"),
                          ed.get("year_end"), ed.get("month"), ed.get("day"), ed.get("precision", "unknown"),
                          ed.get("orig_calendar", "gregorian"), ed.get("orig_text", ""),
-                         ev.get("place_id"), ev.get("address_id"), ev.get("detail", ""), "__bundle__"),
+                         ev.get("place_id"), ev.get("address_id"), ev.get("organization_id"),
+                         ev.get("organization_role"), ev.get("detail", ""), "__bundle__"),
                     )
                     con.execute("DELETE FROM event_participants WHERE event_id=?", (ev["id"],))
                     con.execute("DELETE FROM event_evidence WHERE event_id=?", (ev["id"],))

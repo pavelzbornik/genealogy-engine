@@ -157,6 +157,7 @@ def run_reasoner(
     for row in con.execute("""
         SELECT p.id, p.given_name, p.full_name, p.sex,
                COALESCE(pc.in_main_component, 0) AS in_main,
+               COALESCE(pc.is_living, 0) AS is_living,
                pc.birth_year, pc.birth_date, pc.death_year, pc.death_date
         FROM persons p
         LEFT JOIN person_computed pc ON pc.person_id = p.id
@@ -253,14 +254,69 @@ def run_reasoner(
                     f"but given name looks like {inferred} (possible swapped father/mother)",
                 )
 
+    # Load organizations (when table exists)
+    orgs_by_id: Dict[str, Dict[str, Any]] = {}
+    try:
+        for row in con.execute("SELECT id, name, kind, from_year, to_year, summary, former_names_json FROM organizations"):
+            d = dict(row)
+            try:
+                d["former_names"] = json.loads(d.get("former_names_json") or "[]")
+            except (TypeError, ValueError):
+                d["former_names"] = []
+            orgs_by_id[d["id"]] = d
+    except sqlite3.OperationalError:
+        pass
+
+    # Check living-person sensitive-organisation rule across ALL non-superseded events (including disputed & vital)
+    if orgs_by_id:
+        from .organizations import sensitive_organization_category
+
+        try:
+            sens_rows = con.execute("""
+                SELECT e.id AS event_id, e.organization_id, ep.person_id
+                FROM events e
+                JOIN event_participants ep ON ep.event_id = e.id
+                WHERE e.status <> 'superseded' AND e.organization_id IS NOT NULL AND e.organization_id <> ''
+            """).fetchall()
+        except sqlite3.OperationalError:
+            sens_rows = []
+        for srow in sens_rows:
+            pid = srow["person_id"]
+            org_id = srow["organization_id"]
+            if pid not in scope_ids or not persons.get(pid, {}).get("is_living"):
+                continue
+            org = orgs_by_id.get(org_id)
+            if org is None:
+                continue
+            sens_cat = sensitive_organization_category(
+                org.get("name", ""), org.get("summary", ""), org.get("kind", ""), org.get("former_names") or ()
+            )
+            if sens_cat:
+                add_finding(
+                    "living_person_sensitive_organization",
+                    [pid, srow["event_id"], org_id],
+                    f"Living person {pid} linked on event {srow['event_id']} to sensitive organization {org_id} ({sens_cat})",
+                )
+
     # Load accepted events & participants
     events_by_id: Dict[str, Dict[str, Any]] = {}
-    for row in con.execute("""
-        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision,
-               e.orig_calendar, e.orig_date, e.place_id, e.address_id, e.detail
-        FROM events e
-        WHERE e.status = 'accepted'
-    """):
+    try:
+        ev_rows = con.execute("""
+            SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.month, e.precision,
+                   e.orig_calendar, e.orig_date, e.place_id, e.address_id,
+                   e.organization_id, e.organization_role, e.detail
+            FROM events e
+            WHERE e.status = 'accepted'
+        """).fetchall()
+    except sqlite3.OperationalError:
+        ev_rows = con.execute("""
+            SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.month, e.precision,
+                   e.orig_calendar, e.orig_date, e.place_id, e.address_id,
+                   NULL AS organization_id, NULL AS organization_role, e.detail
+            FROM events e
+            WHERE e.status = 'accepted'
+        """).fetchall()
+    for row in ev_rows:
         events_by_id[row["id"]] = dict(row)
 
     ev_parts: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
@@ -352,22 +408,45 @@ def run_reasoner(
                                 f"{p['full_name']} ({pid}): burial {bud} precedes death {dd}")
 
         # Participant alive & age at non-vital/marriage events
+        from .organizations import is_modern_official_role
+
         for ev, role in ev_list:
             ev_spec = ont.event_kinds.get(ev["kind"], {})
             if (ev["kind"] in ("birth", "baptism", "death", "burial") or ev_spec.get("sets_life_bound") == "post_death") and role == "principal":
                 continue
+            org_id = ev.get("organization_id")
+            org = orgs_by_id.get(org_id) if org_id else None
             ey = ev["year"]
-            if ey is None or ev["precision"] not in ("exact", "month", "year"):
+            valid_precs = ("exact", "month", "year", "range") if org is not None else ("exact", "month", "year")
+            if ey is None or ev["precision"] not in valid_precs:
                 continue
+            e_dt = _iso_date(ev["date_iso"])
+            e_mo = ev.get("month")
+            ev_end = ev.get("year_end")
+            range_upper = ev_end if (ev["precision"] == "range" and ev_end is not None) else ey
             r_spec = ont.participant_roles.get(role, {})
             if r_spec.get("must_be_alive"):
-                if b_yr is not None and ey < b_yr:
+                same_year_before_birth = (
+                    org is not None
+                    and b_dt is not None
+                    and e_dt is None
+                    and ey == b_dt.year
+                    and e_mo is not None
+                    and e_mo < b_dt.month
+                )
+                if org is not None and b_dt and e_dt and e_dt <= b_dt:
+                    add_finding("participant_not_alive", [pid, ev["id"]],
+                                f"{p['full_name']} ({pid}) as {role} in {ev['kind']} ({e_dt}) on or before birth ({b_dt})")
+                elif same_year_before_birth:
+                    add_finding("participant_not_alive", [pid, ev["id"]],
+                                f"{p['full_name']} ({pid}) as {role} in {ev['kind']} ({ey}-{e_mo:02d}) before birth ({b_dt})")
+                elif b_yr is not None and range_upper < b_yr:
                     add_finding("participant_not_alive", [pid, ev["id"]],
                                 f"{p['full_name']} ({pid}) as {role} in {ev['kind']} ({ey}) before birth ({b_yr})")
                 if d_yr is not None and ey > d_yr:
                     add_finding("participant_not_alive", [pid, ev["id"]],
                                 f"{p['full_name']} ({pid}) as {role} in {ev['kind']} ({ey}) after death ({d_yr})")
-                if b_yr is not None and ey >= b_yr:
+                if b_yr is not None and ey >= b_yr and not same_year_before_birth:
                     age_at = ey - b_yr
                     min_h = r_spec.get("min_age_hard")
                     min_s = r_spec.get("min_age_soft")
@@ -378,6 +457,25 @@ def run_reasoner(
                         rule = "marriage_age_soft" if role in ("groom", "bride") else "participant_min_age_soft"
                         add_finding(rule, [pid, ev["id"]],
                                     f"{p['full_name']} ({pid}) age {age_at} as {role} in {ev['kind']} ({ey}) < {min_s}")
+                    if org is not None and is_modern_official_role(org.get("kind", ""), ev.get("organization_role")):
+                        exact_age = age_at
+                        if b_dt and e_dt:
+                            exact_age = e_dt.year - b_dt.year - ((e_dt.month, e_dt.day) < (b_dt.month, b_dt.day))
+                        if exact_age < 18 and not (b_dt and e_dt and e_dt <= b_dt):
+                            add_finding(
+                                "organization_modern_role_underage",
+                                [pid, ev["id"], org_id],
+                                f"{p['full_name']} ({pid}) age {exact_age} at modern official role in {org['name']} ({ey}) < 18",
+                            )
+            if org is not None:
+                o_from, o_to = org.get("from_year"), org.get("to_year")
+                if (o_from is not None and ey < o_from) or (o_to is not None and (ey > o_to or (ev_end is not None and ev_end > o_to))):
+                    ev_span = f"{ey}–{ev_end}" if ev_end is not None and ev_end != ey else str(ey)
+                    add_finding(
+                        "organization_event_outside_years",
+                        [pid, ev["id"], org_id],
+                        f"Event {ev['id']} ({ev_span}) falls outside active years ({o_from or '?'}–{o_to or '?'}) of {org['name']} ({org_id})",
+                    )
 
     # Direct parent-child chronological checks
     for child_id in sorted(scope_ids):

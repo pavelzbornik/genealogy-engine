@@ -238,9 +238,16 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         for ch in sorted(set(children)):
             famc_by_person[ch].append(fid)
 
-    # Load places, addresses, events, evidence, and records
+    # Load places, addresses, organizations, events, evidence, and records
     places = {r["id"]: r["name"] for r in con.execute("SELECT id, name FROM places")}
     addresses = {r["id"]: r["label"] for r in con.execute("SELECT id, label FROM addresses")}
+    try:
+        organizations = {
+            r["id"]: dict(r)
+            for r in con.execute("SELECT id, name, kind, url, identifiers_json FROM organizations")
+        }
+    except sqlite3.OperationalError:
+        organizations = {}
     records = {
         r["id"]: dict(r)
         for r in con.execute("""
@@ -266,13 +273,26 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
     asso_by_person: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
     ev_parts_all: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
 
-    for r in con.execute("""
-        SELECT e.id, e.kind, e.date_iso, e.year, e.precision, e.orig_date, e.place_id, e.address_id, e.detail,
-               ep.person_id, ep.role
-        FROM events e
-        JOIN event_participants ep ON ep.event_id = e.id
-        WHERE e.status = 'accepted'
-    """):
+    try:
+        ev_rows = con.execute("""
+            SELECT e.id, e.kind, e.date_iso, e.year, e.precision, e.orig_date, e.place_id, e.address_id,
+                   e.organization_id, e.organization_role, e.occupation, e.detail,
+                   ep.person_id, ep.role
+            FROM events e
+            JOIN event_participants ep ON ep.event_id = e.id
+            WHERE e.status = 'accepted'
+        """).fetchall()
+    except sqlite3.OperationalError:
+        ev_rows = con.execute("""
+            SELECT e.id, e.kind, e.date_iso, e.year, e.precision, e.orig_date, e.place_id, e.address_id,
+                   NULL AS organization_id, NULL AS organization_role, NULL AS occupation, e.detail,
+                   ep.person_id, ep.role
+            FROM events e
+            JOIN event_participants ep ON ep.event_id = e.id
+            WHERE e.status = 'accepted'
+        """).fetchall()
+
+    for r in ev_rows:
         eid, pid, role = r["id"], r["person_id"], r["role"]
         if pid not in pid_set:
             continue
@@ -390,17 +410,62 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
             lines.extend(_ged_lines(1, '_FSFTID', p['familysearch_id']))
 
         if not hidden(pid):
+            emitted_event_ids: Set[str] = set()
             for ev in ev_by_person.get(pid, []):
+                org_id = ev.get("organization_id")
+                org = organizations.get(org_id) if org_id else None
+                if org is not None:
+                    reg_parts = []
+                    try:
+                        org_ids = json.loads(org.get("identifiers_json") or "{}")
+                    except (TypeError, ValueError):
+                        org_ids = {}
+                    for scheme, code in sorted(org_ids.items()):
+                        if code:
+                            reg_parts.append(f"{scheme}: {code}")
+                    if org.get("url"):
+                        reg_parts.append(org["url"])
+                    reg_note = " | ".join(reg_parts)
+                    role_val = (ev.get("organization_role") or ev.get("occupation") or "").strip()
+                    if ev["kind"] == "occupation":
+                        lines.extend(_ged_lines(1, "OCCU", role_val) if role_val else ["1 OCCU"])
+                        lines.extend(_ged_lines(2, "AGNC", org["name"]))
+                        lines.extend(event_lines(2, ev))
+                        if reg_note:
+                            lines.extend(_ged_lines(2, "NOTE", reg_note))
+                        emitted_event_ids.add(ev["id"])
+                    elif ev["kind"] in ("military", "membership"):
+                        ev_type = "Military service" if ev["kind"] == "military" else "Membership"
+                        lines.append("1 EVEN")
+                        lines.extend(_ged_lines(2, "TYPE", ev_type))
+                        lines.extend(_ged_lines(2, "AGNC", org["name"]))
+                        lines.extend(event_lines(2, ev))
+                        note_text = " | ".join(x for x in (role_val, reg_note) if x)
+                        if note_text:
+                            lines.extend(_ged_lines(2, "NOTE", note_text))
+                        emitted_event_ids.add(ev["id"])
+                    else:
+                        gtag = tag_map.get(ev["kind"])
+                        if not gtag:
+                            continue
+                        lines.append(f"1 {gtag}")
+                        lines.extend(_ged_lines(2, "AGNC", org["name"]))
+                        lines.extend(event_lines(2, ev))
+                        if reg_note:
+                            lines.extend(_ged_lines(2, "NOTE", reg_note))
+                        emitted_event_ids.add(ev["id"])
+                    continue
                 gtag = tag_map.get(ev["kind"])
                 if not gtag:
                     continue
                 lines.append(f"1 {gtag}")
                 lines.extend(event_lines(2, ev))
+                emitted_event_ids.add(ev["id"])
 
             for note in (p.get('notes'), original_name if '(' in original_name else ''):
                 if note:
                     lines.extend(_ged_lines(1, 'NOTE', note))
-            cited = {rid for ev in ev_by_person.get(pid, []) if ev['kind'] in tag_map
+            cited = {rid for ev in ev_by_person.get(pid, []) if ev['id'] in emitted_event_ids
                      for rid, _ in ev_evidence.get(ev['id'], []) if rid and rid not in hidden_records}
             for rec in con.execute('SELECT DISTINCT record_id, confidence FROM person_records WHERE person_id=?', (pid,)):
                 if rec['record_id'] and rec['record_id'] not in cited and rec['record_id'] not in hidden_records:

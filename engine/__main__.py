@@ -450,6 +450,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_upsert.add_argument("--unset", action="append", default=[], help="Remove a dotted field path (repeatable)")
     p_upsert.add_argument("--dry-run", action="store_true", help="Preview changed fields without writing")
 
+    p_org = sub.add_parser("organization", help="Manage organisations (companies, regiments, factories, schools, guilds)")
+    org_sub = p_org.add_subparsers(dest="org_cmd", required=True)
+    p_org_list = org_sub.add_parser("list", help="List organisations as JSON")
+    p_org_list.add_argument("--kind", default=None, help="Filter by organization kind")
+    p_org_list.add_argument("--place", default=None, help="Filter by seat_place_id")
+    p_org_show = org_sub.add_parser("show", help="Show one organisation as JSON")
+    p_org_show.add_argument("id")
+    p_org_add = org_sub.add_parser("add", help="Add a new organisation entry")
+    p_org_add.add_argument("id")
+    p_org_add.add_argument("entry", help="JSON object or file with organisation fields")
+    p_org_add.add_argument("--dry-run", action="store_true", help="Validate without writing")
+    p_org_edit = org_sub.add_parser("edit", help="Patch an existing organisation entry")
+    p_org_edit.add_argument("id")
+    p_org_edit.add_argument("entry", help="JSON object or file with fields to change")
+    p_org_edit.add_argument("--unset", action="append", default=[], help="Remove a top-level field (repeatable)")
+    p_org_edit.add_argument("--dry-run", action="store_true", help="Preview changed fields without writing")
+    p_org_merge = org_sub.add_parser("merge", help="Merge a duplicate organisation into another, keeping both names")
+    p_org_merge.add_argument("keep_id", help="Organisation ID that stays")
+    p_org_merge.add_argument("drop_id", help="Duplicate organisation ID to fold in and delete")
+    p_org_merge.add_argument("--reason", default=None, help="Why the entries are duplicates; written to the research log")
+    p_org_merge.add_argument("--dry-run", action="store_true", help="List changes without writing")
+    p_org_rm = org_sub.add_parser("remove", help="Remove an organisation (refuses while referenced unless --force)")
+    p_org_rm.add_argument("id")
+    p_org_rm.add_argument("--force", action="store_true", help="Clear organization_id on referencing events and remove")
+    p_org_rm.add_argument("--reason", default=None, help="Why the entry goes; written to the research log")
+    p_org_rm.add_argument("--dry-run", action="store_true", help="List changes without writing")
+
     p_surname = sub.add_parser("surname", help="Surname section of lineage pages: names, origin text and figures")
     surname_sub = p_surname.add_subparsers(dest="surname_cmd", required=True)
     p_sn_index = surname_sub.add_parser("index-kotik", help="Rebuild the local Czech surname dictionary from OCR")
@@ -2077,6 +2104,37 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     compute = provider(args.obec, args.dnar)
                 res = surnames.import_stats(root, compute, args.line, dry_run=args.dry_run, db_path=db_path)
         except (ValueError, OSError, sqlite3.Error) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "organization":
+        from .core.organizations import (
+            add_organization,
+            edit_organization,
+            list_organizations,
+            merge_organizations,
+            remove_organization,
+            show_organization,
+        )
+        try:
+            if args.org_cmd == "list":
+                res = list_organizations(root, kind=args.kind, place_id=args.place)
+            elif args.org_cmd == "show":
+                res = show_organization(root, args.id)
+            elif args.org_cmd == "add":
+                res = add_organization(root, args.id, _json_arg(args.entry), dry_run=args.dry_run, db_path=db_path)
+            elif args.org_cmd == "edit":
+                res = edit_organization(root, args.id, _json_arg(args.entry), unset=args.unset,
+                                        dry_run=args.dry_run, db_path=db_path)
+            elif args.org_cmd == "merge":
+                res = merge_organizations(root, args.keep_id, args.drop_id, reason=args.reason,
+                                          dry_run=args.dry_run, db_path=db_path)
+            elif args.org_cmd == "remove":
+                res = remove_organization(root, args.id, force=args.force, reason=args.reason,
+                                          dry_run=args.dry_run, db_path=db_path)
+        except (ValueError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))

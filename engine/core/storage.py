@@ -170,6 +170,9 @@ class CanonicalStore:
     def addresses_path(self) -> str:
         return os.path.join(self.data_dir, "addresses.json")
 
+    def organizations_path(self) -> str:
+        return os.path.join(self.data_dir, "organizations.json")
+
     def branches_path(self) -> str:
         return os.path.join(self.data_dir, "branches.json")
 
@@ -218,6 +221,7 @@ class CanonicalStore:
             ("data/volumes.json", self.volumes_path(), "volumes"),
             ("data/places.json", self.places_path(), "places"),
             ("data/addresses.json", self.addresses_path(), "addresses"),
+            ("data/organizations.json", self.organizations_path(), "organizations"),
             ("data/branches.json", self.branches_path(), "branches"),
             ("data/exceptions.json", self.exceptions_path(), "exceptions"),
             ("data/documents.json", self.documents_path(), "documents"),

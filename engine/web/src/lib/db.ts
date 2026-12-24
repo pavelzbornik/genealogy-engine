@@ -524,7 +524,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     for (const ev of allEvents) {
       if (ev.status === 'superseded') continue;
       if (ev.kind === 'occupation') addOcc(ev.occupation || ev.detail);
-      else if (ev.occupation) addOcc(ev.occupation);
+      else if (ev.kind !== 'membership' && ev.occupation) addOcc(ev.occupation);
     }
 
     // Houses / addresses derived strictly from events (100% consistent with house pages!)
