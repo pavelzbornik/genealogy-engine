@@ -40,11 +40,11 @@ _TRAILING_MIL_ABBR_RE = re.compile(
 _DOTTED_ABBR_RE = re.compile(r"\b[A-Z]\.(?:\s*[A-Z]\.){1,}")
 # Parenthetical year or year range like "(1914)" or "(1914-1918)"
 _PAREN_YEAR_RE = re.compile(r"\(\s*\d{4}(?:\s*[-–]\s*\d{4})?\s*\)")
-# Recognized parent unit nouns (FR / EN / CZ / DE)
+# Recognized parent unit nouns (FR / EN / CZ / DE); bat(?:tali|aill)on covers both EN and FR spelling
 _PARENT_UNIT_NOUN_RE = re.compile(
-    r"\b(?:r[ée]giment|bataillon|escadron|groupe|base\s+a[ée]rienne|flottille|escadrille|"
+    r"\b(?:r[ée]giment|bat(?:tali|aill)on|escadron|groupe|base\s+a[ée]rienne|flottille|escadrille|"
     r"brigade|division|corps|demi-brigade|l[ée]gion|"
-    r"regiment|battalion|squadron|wing|air\s+base|"
+    r"regiment|squadron|wing|air\s+base|"
     r"pluk\w*|prapor\w*|diviz\w*|brig[áa]d\w*|letk\w*)\b",
     re.I,
 )
@@ -533,9 +533,10 @@ def link_open_data_organizations(
                     oid = planned_by_identifier[(scheme, code)]
                     key_to_org_id[lk] = oid
                     # Merge any extra non-conflicting identifiers onto the planned org
+                    existing_ids = new_org_entries[oid].setdefault("identifiers", {})
                     for s2, c2 in spec["identifiers"].items():
-                        if (s2, c2) not in org_by_identifier and (s2, c2) not in planned_by_identifier:
-                            new_org_entries[oid].setdefault("identifiers", {})[s2] = c2
+                        if s2 not in existing_ids and (s2, c2) not in org_by_identifier and (s2, c2) not in planned_by_identifier:
+                            existing_ids[s2] = c2
                             planned_by_identifier[(s2, c2)] = oid
                     return oid, True
 
@@ -598,6 +599,22 @@ def link_open_data_organizations(
                 )
                 if c_ex is not None:
                     cats.append(c_ex)
+            planned_oid = key_to_org_id.get(spec["lookup_key"])
+            if planned_oid is None:
+                for scheme, code in spec["identifiers"].items():
+                    if (scheme, code) in planned_by_identifier:
+                        planned_oid = planned_by_identifier[(scheme, code)]
+                        break
+            if planned_oid and isinstance(new_org_entries.get(planned_oid), dict):
+                pl = new_org_entries[planned_oid]
+                c_pl = sensitive_organization_category(
+                    str(pl.get("name") or ""),
+                    str(pl.get("summary") or ""),
+                    str(pl.get("kind") or ""),
+                    pl.get("former_names") or (),
+                )
+                if c_pl is not None:
+                    cats.append(c_pl)
             if "political_party" in cats:
                 skipped["sensitive_living"] += 1
                 sensitive_living_details.append({"record_id": rid, "org_name": spec["name"], "category": "political_party"})
