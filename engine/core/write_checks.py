@@ -56,6 +56,8 @@ def _kind_for_rel(rel_path: str) -> str:
         return "places"
     if rel == "data/addresses.json":
         return "addresses"
+    if rel == "data/organizations.json":
+        return "organizations"
     if rel == "data/branches.json":
         return "branches"
     if rel == "data/exceptions.json":

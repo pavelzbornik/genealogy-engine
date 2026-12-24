@@ -423,6 +423,9 @@ def check_references_and_media(
             ("research_item_persons", "person_id", "item_id", "research_items", "missing_research_item"),
             ("events", "id", "place_id", "places", "missing_place"),
             ("events", "id", "address_id", "addresses", "missing_address"),
+            ("events", "id", "organization_id", "organizations", "missing_organization"),
+            ("organizations", "id", "seat_place_id", "places", "missing_place"),
+            ("organizations", "id", "seat_address_id", "addresses", "missing_address"),
         ]
         for table, owner, ref, target, code in references:
             if not (_table_exists(con, table) and _table_exists(con, target)):
@@ -441,6 +444,33 @@ def check_references_and_media(
                         [str(ident), str(missing)],
                     )
                 )
+
+        if _table_exists(con, "organizations"):
+            seen_org_ids: Dict[Tuple[str, str], str] = {}
+            for oid, raw_ids in con.execute("SELECT id, identifiers_json FROM organizations ORDER BY id"):
+                try:
+                    parsed = json.loads(raw_ids or "{}")
+                except (TypeError, ValueError):
+                    parsed = {}
+                if not isinstance(parsed, dict):
+                    continue
+                for scheme, code in sorted(parsed.items()):
+                    norm = str(code or "").strip()
+                    if not norm:
+                        continue
+                    key = (str(scheme), norm)
+                    if key in seen_org_ids:
+                        findings.append(
+                            AuditFinding(
+                                "references",
+                                "error",
+                                "duplicate_organization_identifier",
+                                f"Organizations {seen_org_ids[key]} and {oid} share {scheme}={norm}",
+                                [seen_org_ids[key], oid],
+                            )
+                        )
+                    else:
+                        seen_org_ids[key] = oid
 
         for (ident,) in con.execute(
             "SELECT person_id FROM person_computed c WHERE is_direct_ancestor=1 "

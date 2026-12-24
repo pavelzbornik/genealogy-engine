@@ -8,8 +8,12 @@
   ],
   "record_kinds": [
     "birth", "baptism", "marriage", "banns", "divorce", "death", "burial",
-    "residence", "census", "occupation", "military", "migration", "legitimation",
+    "residence", "census", "occupation", "military", "membership", "migration", "legitimation",
     "property", "cadastre", "succession", "fiscal", "index", "page_text", "other"
+  ],
+  "organization_kinds": [
+    "company", "trade", "association", "owners_association", "cooperative",
+    "military_unit", "factory", "school", "guild", "parish", "municipality", "estate", "other"
   ],
   "relationship_kinds": {
     "parent_child": {
@@ -136,6 +140,13 @@
       "requires_place": false,
       "sets_life_bound": "alive"
     },
+    "membership": {
+      "category": "life",
+      "required_roles": ["principal"],
+      "allowed_roles": ["principal", "mentioned"],
+      "requires_place": false,
+      "sets_life_bound": "alive"
+    },
     "migration": {
       "category": "life",
       "required_roles": ["principal"],
@@ -222,6 +233,9 @@
     "place_country_mismatch": {"severity": "soft", "description": "Event place country conflicts with an explicit country or state named in the event detail"},
     "parent_name_sex_mismatch": {"severity": "soft", "description": "Parent given name appears to conflict with their recorded sex (possible swapped father/mother)"},
     "historical_regime_mismatch": {"severity": "soft", "description": "Event kind or calendar conflicts with regional historical registry dates"},
+    "organization_event_outside_years": {"severity": "soft", "description": "Event year falls outside the linked organisation's documented active years"},
+    "organization_modern_role_underage": {"severity": "soft", "description": "Person is younger than 18 at a modern official organisation role"},
+    "living_person_sensitive_organization": {"severity": "hard", "description": "Living person linked to an organisation revealing political party, religion, trade union, or health"},
     "search_window_inferred": {"severity": "info", "description": "Inferred birth/death search window from temporal graph propagation"},
     "missing_jurisdiction_data": {"severity": "info", "description": "Place has no jurisdiction record covering the event year"},
     "cross_record_name": {"severity": "info", "description": "A person's given name or surname is read three different ways, or two ways with no majority, across their records"},
