@@ -27,7 +27,7 @@ def wide(text, size, bold):
     return len(text) * size * .5
 
 
-def put(dots, ranks, texts=None, base=10.0, key=10.0, taken=()):
+def put(dots, ranks, texts=None, base=10.0, key=10.0, taken=(), **kw):
     free = bn.Free(Box(0, 0, 600, 400), 1.0)
     for _, x, y, r, _ in dots:
         free.take(x - r, y - r, x + r, y + r)
@@ -35,7 +35,7 @@ def put(dots, ranks, texts=None, base=10.0, key=10.0, taken=()):
         free.take(*box)
     wanted = [bn.Ask(d[0], d[1], d[2], d[3], d[4], rank, (texts or {}).get(d[0], [(d[0],)]))
               for d, rank in zip(dots, ranks)]
-    return bn.place(wanted, free, dots, wide, lambda size: size, base, key)
+    return bn.place(wanted, free, dots, wide, lambda size: size, base, key, **kw)
 
 
 def apart(a, b):
@@ -115,3 +115,20 @@ def test_a_longer_text_is_used_only_where_it_fits():
     assert put(dots, [3], long)[0].lines[0][0] == "a much longer text for this person"
     tight = [(0, 0, 600, 190), (0, 212, 600, 400), (330, 190, 600, 212), (0, 190, 270, 212)]
     assert put(dots, [3], long, taken=tight)[0].lines[0][0] == "a"
+
+
+def test_a_retry_names_a_dot_whose_short_text_is_too_wide():
+    """The one-line text comes first and is wider than the free column; the two-line text fits it."""
+    dots, texts = [("a", 100, 100, 3, "g")], {"a": [("x" * 10, "y" * 10), ("x" * 20,)]}
+    column = ((0, 0, 60, 400), (140, 0, 600, 400))
+    assert put(dots, [3], texts, taken=column) == []
+    (name,) = put(dots, [3], texts, taken=column, retry=True)
+    assert [line[0] for line in name.lines] == ["x" * 10, "y" * 10]
+    assert 60 < name.box.x and name.box.right < 140
+
+
+def test_a_longer_reach_names_a_dot_in_a_crowd():
+    dots, around = [("a", 300, 200, 3, "g")], [(250, 150, 350, 196), (250, 204, 350, 250), (250, 190, 296, 210), (304, 190, 350, 210)]
+    assert put(dots, [3], taken=around) == []
+    (name,) = put(dots, [3], taken=around, reach=8.0)
+    assert name.leader is not None

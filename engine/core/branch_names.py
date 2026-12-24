@@ -183,25 +183,27 @@ def asks(tree: LineageBranches, people: Mapping[str, Person], dots: Sequence[Dot
 
 
 def place(wanted: Sequence[Ask], fixed: Free, dots: Sequence[DotAt], measure: Measure, leading: Callable[[float], float],
-          base: float, key: float) -> List[Name]:
+          base: float, key: float, reach: float = REACH, retry: bool = False) -> List[Name]:
     """Give each name a free place near its dot. `fixed` holds what is already on the sheet. Everyone first gets the
     shortest text in the `base` size, the direct line in the `key` size where it fits. What room is left then goes to
-    the `key` size for the people the family branches from, and to longer texts."""
+    the `key` size for the people the family branches from, and to longer texts. `reach` is how far a name of the
+    others may stand from its dot. With `retry`, dots still without a name then get another chance with every text they
+    have, because a longer text on two lines is narrower and other names may have left room."""
     lh = leading(base)
     margin, step = .08 * lh, fixed.cell * 2
     names = _Counts(fixed.area, fixed.cell)
     widest = max((measure(line, max(base, key), a.key) for a in wanted for t in a.texts for line in t), default=0)
     around: Dict[str, List[DotAt]] = {}
     for a in wanted:
-        far = (REACH_KEY if a.key else REACH) * lh + widest + 2 * leading(max(base, key))
+        far = (REACH_KEY if a.key else reach) * lh + widest + 2 * leading(max(base, key))
         around[a.id] = [d for d in dots if d[0] != a.id and abs(d[1] - a.x) < far and abs(d[2] - a.y) < far]
 
-    def search(a: Ask, text: Tuple[str, ...], size: float, reach: float) -> Optional[Name]:
+    def search(a: Ask, text: Tuple[str, ...], size: float, limit: float) -> Optional[Name]:
         wide = [measure(line, size, a.key and n == 0) for n, line in enumerate(text)]
         w, h = max(wide), leading(size) * len(text)
         best: Optional[Tuple[float, float, float, float, float, float]] = None
         n = 1
-        while n * step <= reach and (best is None or best[0] > n * step):
+        while n * step <= limit and (best is None or best[0] > n * step):
             dist = n * step
             for ca, sa in ANGLES:
                 cost = dist + .23 * lh * abs(sa)
@@ -243,10 +245,10 @@ def place(wanted: Sequence[Ask], fixed: Free, dots: Sequence[DotAt], measure: Me
 
     placed: Dict[str, Name] = {}
     for a in wanted:
-        reach = (REACH_KEY if a.key else REACH) * lh
+        far = (REACH_KEY if a.key else reach) * lh
         # Nothing stands beside the trunk yet, so the direct line can have its size at once.
-        name = (search(a, a.texts[-1], key, reach) if a.rank == 0 and key > base else None) or \
-            search(a, a.texts[-1], base, reach)
+        name = (search(a, a.texts[-1], key, far) if a.rank == 0 and key > base else None) or \
+            search(a, a.texts[-1], base, far)
         if name:
             placed[a.id] = name
             mark(name, 1)
@@ -262,6 +264,13 @@ def place(wanted: Sequence[Ask], fixed: Free, dots: Sequence[DotAt], measure: Me
         new = next((x for x in (search(a, t, s, old.distance + lh) for t, s in options) if x), old)
         placed[a.id] = new
         mark(new, 1)
+    for a in wanted if retry else ():
+        if a.id not in placed:
+            far = (REACH_KEY if a.key else reach) * lh
+            name = next((x for x in (search(a, t, base, far) for t in a.texts) if x), None)
+            if name:
+                placed[a.id] = name
+                mark(name, 1)
     return [placed[a.id] for a in wanted if a.id in placed]
 
 

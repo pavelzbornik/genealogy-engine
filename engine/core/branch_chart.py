@@ -177,6 +177,36 @@ def _distance(x: float, y: float, w: float, h: float, dots: Sequence[Tuple[float
     return min(math.hypot(max(x - a, 0, a - x - w), max(y - b, 0, b - y - h)) for a, b in dots)
 
 
+def nearest_spot(free: _Free, w: float, h: float, own: Sequence[Tuple[float, float]],
+                 others: Sequence[Tuple[float, float]]) -> Optional[Tuple[float, float]]:
+    """Where a branch's name stands: the free place nearest to its own dots, not nearer to another branch if there is a
+    choice. None when the sheet has no free place of this size."""
+    mx, my = (sum(p[k] for p in own) / len(own) for k in (0, 1))
+    spots = sorted((_distance(a, b, w, h, own) + .08 * math.hypot(a + w / 2 - mx, b + h / 2 - my), a, b)
+                   for a, b in free.spots(w, h))
+    if not spots:
+        return None
+    _, a, b = next((s for s in spots if not others or _distance(s[1], s[2], w, h, own)
+                    <= _distance(s[1], s[2], w, h, others)), spots[0])
+    return a, b
+
+
+def visible_runs(points: Sequence[Tuple[float, float]], boxes: Sequence[Box], area: Box,
+                 clear: float) -> List[List[Tuple[float, float]]]:
+    """The parts of a line inside the area that keep away from the texts in `boxes`."""
+    runs: List[List[Tuple[float, float]]] = []
+    run: List[Tuple[float, float]] = []
+    for a, b in points:
+        if (not any(o.x - clear < a < o.right + clear and o.y - clear * .3 < b < o.bottom + clear * .3 for o in boxes)
+                and area.x <= a <= area.right and area.y <= b <= area.bottom):
+            run.append((a, b))
+            continue
+        if len(run) > 1:
+            runs.append(run)
+        run = []
+    return runs + [run] if len(run) > 1 else runs
+
+
 class _Sheet:
     """One attempt at the sheet, with branch names at one size."""
 
@@ -321,13 +351,10 @@ class _Sheet:
             w = max([plate.measure(n, "serif", size) for n in name] + [plate.measure(count, "sans", sub)])
             own = _thin(found[g.key])
             others = [p for key, dots in found.items() if key not in (g.key, "line") for p in _thin(dots)]
-            mx, my = (sum(p[k] for p in own) / len(own) for k in (0, 1))
-            spots = sorted((_distance(a, b, w, h, own) + .08 * math.hypot(a + w / 2 - mx, b + h / 2 - my), a, b)
-                           for a, b in free.spots(w, h))
-            if not spots:
+            spot = nearest_spot(free, w, h, own, others)
+            if spot is None:
                 raise Fit()
-            _, a, b = next((s for s in spots if not others or _distance(s[1], s[2], w, h, own)
-                            <= _distance(s[1], s[2], w, h, others)), spots[0])
+            a, b = spot
             free.take(a - margin, b - margin, a + w + margin, b + h + margin)
             boxes.append(Box(a, b, w, h))
             for text in name:
@@ -385,22 +412,14 @@ class _Sheet:
         boxes = [t.box for t in plate.texts]
         arcs: List[Line] = []
         for (cx, cy), radius in self.arcs:
-            run: List[Tuple[float, float]] = []
             near = [o for o in boxes if math.hypot(max(o.x - cx, 0, cx - o.right), max(o.y - cy, 0, cy - o.bottom))
                     - clear <= radius <= max(math.hypot(x - cx, y - cy) for x in (o.x, o.right)
                                              for y in (o.y, o.bottom)) + clear]
+            points = []
             for n in range(721):
                 angle = math.radians(-90 - 112 + 224 * n / 720)
-                a, b = cx + radius * math.cos(angle), cy + radius * math.sin(angle)
-                if (not any(o.x - clear < a < o.right + clear and o.y - clear * .3 < b < o.bottom + clear * .3
-                            for o in near)
-                        and self.area.x <= a <= self.area.right and self.area.y <= b <= self.area.bottom):
-                    run.append((a, b))
-                    if n < 720:
-                        continue
-                if len(run) > 1:
-                    arcs.append(Line(run, "line", fmt.rule_pt * .8))
-                run = []
+                points.append((cx + radius * math.cos(angle), cy + radius * math.sin(angle)))
+            arcs += [Line(run, "line", fmt.rule_pt * .8) for run in visible_runs(points, near, self.area, clear)]
         plate.rules[:0] = arcs
 
     def families(self, box: Box, drawings: Sequence[Drawing], rest: int, columns: int) -> None:
