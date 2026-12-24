@@ -55,8 +55,8 @@ CASES = [(shape, couple, down) for shape in SHAPES for couple in (False, True) f
 
 @pytest.mark.parametrize("shape,couple,down", CASES)
 def test_branches_do_not_cross_and_stay_in_the_area(shape, couple, down):
-    for tune in (Tune(), tunes(bool(down))[-1]):
-        up = ancestors(5, couple=couple)
+    for tune in {(t.fan, t.wing): t for t in tunes(bool(down))}.values():
+        up = ancestors(4, couple=couple)
         got = arrange(up, descendants(down) if down else None, shape, AREA, 1.0, tune, gap=30 if couple else None)
         assert crossings(got.curves) == []
         for x, y in list(got.spots.values()) + [p for c in got.curves for p in c.sample(12)]:

@@ -16,7 +16,7 @@ from .couple_layout import Box
 
 SHAPES = ("wings", "time", "tree")
 SIDE = 52.0                 # room for names beside the outermost dots, in units of `k` millimetres
-BELOW = 24.0                # from the person down to the partner on the family bowtie
+BELOW = 27.0                # from the person down to the partner on the family bowtie
 _STEP = .012                # least distance between a person and the next one outwards, as a share of the radius
 
 
@@ -47,16 +47,17 @@ class Tune:
     key: float = 1.0                # share of the larger type for the first generations
     fan: float = 0.0                # degrees by which the descendants spread further on both sides
     fan_even: float = .9            # 1 gives every end the same angle, less favours small branches
-    wing: float = 0.0               # degrees by which wings without descendants open further
+    wing: float = 0.0               # degrees by which the wings open further, above descendants only downwards
     wing_even: float = .85
 
 
 def tunes(descendants: bool) -> List[Tune]:
-    """The attempts, plainest first. Only the settings that change the drawing at hand vary."""
-    fans = ((0.0, .9), (8.0, .7), (14.0, 1.0)) if descendants else ((0.0, .9),)
-    wings = ((0.0, .85),) if descendants else ((0.0, .85), (-4.0, 1.0), (4.0, .7))
-    return [Tune()] + [Tune(reach, key, *fan, *wing) for reach in (5.0, 7.0) for key in (1.0, .84)
-                       for fan in fans for wing in wings]
+    """The attempts, plainest first. With descendants the wings open downwards only as far as the fan leaves room."""
+    spreads = [dict(fan=0.0, fan_even=.9), dict(fan=8.0, fan_even=.7), dict(fan=14.0, fan_even=1.0),
+               dict(fan=0.0, fan_even=.9, wing=9.0), dict(fan=6.0, fan_even=1.0, wing=5.0)] if descendants else \
+        [dict(wing=0.0, wing_even=.85), dict(wing=-4.0, wing_even=1.0), dict(wing=4.0, wing_even=.7)]
+    return [Tune()] + [Tune(reach=reach, key=key, **spread) for reach in (5.0, 7.0) for key in (1.0, .84)
+                       for spread in spreads]
 
 
 @dataclass(frozen=True)
@@ -152,11 +153,13 @@ def _spread(shape: _Shape, root: Node, a0: float, a1: float, radius: Callable[[N
 
 
 def _curves(shape: _Shape, root: Node, places: _Places, fan: Fan, k: float) -> List[Curve]:
+    """One curve per link. Out of the centre it leaves in the direction of `root` when that has a place, as the
+    descendants all leave downwards, else straight towards the person it leads to."""
     out = []
     for node in root.walk():
         for kid in node.kids:
             a, r = places[kid.id]
-            a0, r0 = places[node.id] if node is not root else (a, 0.0)
+            a0, r0 = places.get(node.id, (a, 0.0))
             bend = r0 + (r - r0) * .55
             width = max(.45, min(9, .55 * shape.ends[kid.id] ** .62)) * k * (1.25 if kid.group == "line" else 1)
             out.append(Curve(kid.id, (fan.at(a0, r0), fan.at(a0, bend), fan.at(a, bend), fan.at(a, r)), width,
@@ -184,8 +187,7 @@ def arrange(up: Node, down: Optional[Node], shape: str, area: Box, k: float, tun
         spans = [(rad(-182), rad(-92)), (rad(-88), rad(2))]
     else:
         above, under = (66.0, 24.0) if tall else (62.0 if shape == "time" else 58.0,) * 2
-        if not tall:
-            above = under = above + tune.wing
+        above, under = (above, under + tune.wing) if tall else (above + tune.wing,) * 2
         cy = area.y + area.h * (.47 if tall else .5)
         ry = min((cy - area.y) * 1.17, (cy - area.y - 5 * k) / math.sin(rad(above)))
         spans = [(rad(180 + above), rad(180 - under)), (rad(-above), rad(under))]
@@ -241,7 +243,7 @@ def arrange(up: Node, down: Optional[Node], shape: str, area: Box, k: float, tun
         steps, inner = max(n.gen for n in down.walk()), .22 if couple else .1
         born = (down.year or 0) + 18
         latest = max([n.year or 0 for n in down.walk()] + [born + 1])
-        wide = min(1.0, .5 + .25 * steps)
+        wide = min(1.0, .8 + .1 * steps)
 
         def later(n: Node) -> float:
             t = (n.gen / steps) ** .9 if shape == "wings" else max(0.0, (n.year or 0) - born) / (latest - born)
@@ -270,5 +272,5 @@ def _rising(curve: Curve, parents: set) -> Curve:
         return curve
     (x0, y0), _, _, (x1, y1) = curve.points
     high = y0 - y1
-    return Curve(curve.child, ((x0, y0), (x0, y0 - high * .5), (x1, y1 + high * .45), (x1, y1)), curve.width, curve.group,
-                 curve.dashed)
+    return Curve(curve.child, ((x0, y0), (x0, y0 - high * .5), (x1, y1 + high * .45), (x1, y1)), curve.width,
+                 curve.group, curve.dashed)

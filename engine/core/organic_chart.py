@@ -19,7 +19,8 @@ from .branch_layout import BRANCH_COLORS, COLORS
 from .branch_names import Ask, Free
 from .chart_plate import PLATE_FORMATS, Fit, Plate, PlateFormat, small_tree_warnings
 from .chart_text import PT_MM, family_for, line_height_mm, width_mm
-from .couple_chart import Card, ChartDoesNotFit, _hidden_events, _Tree, build_couple_chart, chart_strings, children_label
+from .couple_chart import (Card, ChartDoesNotFit, _hidden_events, _Tree, build_couple_chart, chart_strings,
+                           children_label)
 from .couple_layout import Box, Line, Sheet, _fonts
 from .couple_render import _mix
 from .descendant_layout import PlateChart, desc_strings
@@ -177,6 +178,8 @@ def _person_texts(name: str, years: str, number: str = "", given: str = "", part
         out.append((*halves, full) if full else halves)
     if given and given != name:
         out.append((given, full) if full else (given,))
+        if years and not number:
+            out.append((given, _short(years)))
     out.append((row(given or name, _short(years), number),))
     return list(dict.fromkeys(out))
 
@@ -382,57 +385,61 @@ class _Attempt:
 
     def centers(self, free: Free, margin: float) -> None:
         """The large names, then the year of the marriage, each at the first of its places that is free."""
-        k = self.k
+        kind, tree = self.family.kind, self.shape == "tree"
         for center in self.family.centers:
-            x, y = self.spots.spots[center.node]
             whole = [(center.name, "serif")] + ([(center.years, "sans")] if center.years else [])
             split = self.large(center)
-            left_partner = center.node == "a2" and self.family.kind == "couple"
-
-            def places(w: float, h: float) -> Dict[str, Tuple[float, float, float]]:
-                """The corner of each place, and where shorter lines stand in it (0 left, 1 right)."""
-                inside, outside = y - h - 4.5 * k, y + 4.5 * k
-                return {"above": (x - w / 2, y - h - 4.2 * k, .5), "below": (x - w / 2, y + 4.5 * k, .5),
-                        "right": (x + 5.5 * k, y - h / 2, 0), "left": (x - w - 5.5 * k, y - h / 2, 1),
-                        **{f"above {n}": (x - w / 2, y - h - (4.2 + n) * k, .5) for n in (4, 8, 12)},
-                        # Beside the dot, a little lower or higher than its middle.
-                        "right low": (x + 5.5 * k, y - 2 * k, 0), "left low": (x - w - 5.5 * k, y - 2 * k, 1),
-                        "right high": (x + 5.5 * k, y - h + 3 * k, 0), "left high": (x - w - 5.5 * k, y - h + 3 * k, 1),
-                        "inside": (x - 1.5 * k, inside, 0) if left_partner else (x - w + 1.5 * k, inside, 1),
-                        "outside": (x - w + k, outside, 1) if left_partner else (x - k, outside, 0)}
-
-            if self.family.kind == "couple":
-                side = "left" if left_partner else "right"
-                order = [(whole, side), (split, side), (whole, "outside"), (split, "outside")] if self.shape == "tree" \
-                    else [(split, "inside"), (whole, "outside"), (split, "outside")]
-            elif self.family.kind == "bowtie":
-                order = [(rows, at) for at in ("below", "above") for rows in (whole, split)]
+            # Rows, side of the dot, and how far they move up (negative) or down, in units of k.
+            order: List[Tuple[List[Tuple[str, str]], str, Sequence[float]]]
+            if kind == "couple":
+                left = center.node == "a2"
+                beside, inside, outside = ("left", "from", "to") if left else ("right", "to", "from")
+                order = [(whole, beside, (2, 4, 6, 8)), (split, beside, (2, 4, 6, 8))] if tree else \
+                    [(split, "above " + inside, (0, -3, -6))]
+                order += [(whole, "below " + outside, (0, 3, 6)), (split, "below " + outside, (0, 3, 6))]
+            elif kind == "bowtie":
+                order = [(rows, side, (0,)) for side in ("below", "above") for rows in (whole, split)]
+            elif center.node == "partner":
+                order = [(rows, side, (0, -2, -4, -6, -8)) for side in ("right", "left") for rows in (whole, split)]
+            elif tree:
+                order = [(rows, side, (4, 6, 2, 8)) for side in ("right", "left") for rows in (whole, split)]
             else:
-                sides = ("right high", "right", "left high", "left") if center.node == "partner" else \
-                    ("right low", "left low", "right") if self.shape == "tree" else \
-                    ("above", "above 4", "above 8", "right low", "left low", "above 12")
-                order = [(rows, at) for at in sides for rows in (whole, split)]
-            if not self.put(free, margin, order, places, center.withheld, self.size_large()):
+                order = [(whole, "above", (0, -3, -6, -9)), (split, "above", (0, -4, -8, -12))]
+                order += [(rows, side, (4, 6, 8)) for side in ("right", "left") for rows in (whole, split)]
+            if not self.put(free, margin, center, order):
                 self.unnamed.append(center.node)
         if self.family.union:
             self.marriage(free, margin)
 
-    def put(self, free: Free, margin: float, order: Sequence[Tuple[List[Tuple[str, str]], str]],
-            places: Callable[[float, float], Dict[str, Tuple[float, float, float]]], italic: bool, largest: float) -> bool:
-        style = "italic" if italic else "bold"
+    def put(self, free: Free, margin: float, center: _Center,
+            order: Sequence[Tuple[List[Tuple[str, str]], str, Sequence[float]]]) -> bool:
+        k, style = self.k, "italic" if center.withheld else "bold"
+        x0, y0 = self.spots.spots[center.node]
         for share in (1.0, .85, .7):
-            size = max(self.fmt.min_pt, largest * share)
-            for rows, at in order:
+            size = max(self.fmt.min_pt, self.size_large() * share)
+            for rows, side, shifts in order:
                 heights = [line_height_mm(size if font == "serif" else self.small) for _, font in rows]
                 w, h = self.width(rows, size, style), sum(heights)
-                x, y, anchor = places(w, h)[at]
-                if not free.is_free(x, y, x + w, y + h):
+                # The left edge, and where the shorter lines stand (0 left, 1 right).
+                x, flush = {"left": (x0 - w - 5.5 * k, 1.0), "right": (x0 + 5.5 * k, 0.0)}.get(side, (x0 - w / 2, .5))
+                if side.endswith("from"):               # starts at the dot
+                    x, flush = x0 - 1.5 * k, 0.0
+                elif side.endswith("to"):               # ends at the dot
+                    x, flush = x0 - w + 1.5 * k, 1.0
+                top = y0 - h - 4.2 * k if side.startswith("above") else y0 + 4.5 * k if side.startswith("below") else \
+                    y0 - h / 2
+                for shift in shifts:
+                    y = top + shift * k
+                    if free.is_free(x, y, x + w, y + h):
+                        break
+                else:
                     continue
                 free.take(x - margin, y - margin, x + w + margin, y + h + margin)
                 for (text, font), high in zip(rows, heights):
                     pt, st = (size, style) if font == "serif" else (self.small, "regular")
                     own = self.plate.measure(text, font, pt, st)
-                    self.plate.add_text(text, x + (w - own) * anchor, y, font, pt, "ink" if font == "serif" else "ink-soft", st)
+                    self.plate.add_text(text, x + (w - own) * flush, y, font, pt,
+                                        "ink" if font == "serif" else "ink-soft", st)
                     y += high
                 return True
         return False
@@ -443,13 +450,14 @@ class _Attempt:
         if self.family.kind == "family-bowtie" and self.family.down is not None:
             (x, y0), (_, y1) = self.spots.spots[self.family.up.id], self.spots.spots[self.family.down.id]
             y = (y0 + y1) / 2 - h / 2
-            places = [(x - 4 * k - w, y), (x + 4 * k, y)]
+            places = [(a, y + n * k) for n in (0, -3, 3, 6, -6) for a in (x - 4 * k - w, x + 4 * k)]
         else:
             x, y = self.spots.up.cx, self.spots.up.cy
             self.plate.dots.append((x, y, 1.5 * k, "gold"))
-            places = [(x - w / 2, y + 2.6 * k)]
-            places += [(a, y + 2.6 * k) for n in (2.5, 5, 8, 12) for a in (x - w - n * k, x + n * k)]
-            places += [(x - w / 2, y - h - n * k) for n in (2.6, 6, 12, 18, 24)]
+            places = [(x - w / 2, y + n * k) for n in (2.6, 4, 5.5)]
+            places += [(a, y + n * k) for m in (2.5, 5, 8, 12, 16, 20) for n in (2.6, 4, 5.5)
+                       for a in (x - w - m * k, x + m * k)]
+            places += [(x - w / 2, y - h - n * k) for n in (2.6, 4, 6, 12, 18, 24)]
         for a, b in places:
             if free.is_free(a, b, a + w, b + h):
                 free.take(a - margin, b - margin, a + w + margin, b + h + margin)
@@ -666,11 +674,9 @@ class _Selection:
         s, cs, ws, chart = strings(self.locale), chart_strings(self.locale), wing_strings(self.locale), self.chart
         kinds = {e.kind for e in build.entries.values()}
         nodes = list(root.walk()) + (list(below.walk()) if below else [])
-        out = []
-        signs = [s["dashed"]] if any(n.dashed for n in nodes) else []
-        signs += [s["open"]] if kinds & {"repeat", "unknown"} else []
-        if signs:
-            out.append(" ".join(signs))
+        out = [s["dashed"]] if any(n.dashed for n in nodes) else []
+        out += [s["open"]] if kinds & {"repeat", "unknown"} else []
+        unions = []
         if any(c.kind == "repeat" or (c.paths > 1 and c.kind == "person") for c in shown):
             out.append(cs["numbers_book"].format(prefix=chart.prefix) if chart.numbering == "book"
                        else cs["numbers_chart"] if self.couple is not None
@@ -683,10 +689,11 @@ class _Selection:
                     text = cs["also_married"].format(name=name) + (f" {year}" if year else "")
                     text += " \u00b7 " + children_label(n, self.locale) if n else ""
                     given = self.given(pid)
-                    out.append(f"{given}: {text}" if given else text)
+                    unions.append(f"{given}: {text}" if given else text)
         if self.shared:
             if self.kind != "bowtie":
-                out.append(branch_strings(self.locale)["shared"])     # always, so that it does not tell whether anyone is
+                # Always, so that it does not tell whether anyone is.
+                out.append(branch_strings(self.locale)["shared"])
         elif "withheld" in kinds:
             out.append(cs["privacy"])
         beyond: Set[str] = set()
@@ -700,7 +707,8 @@ class _Selection:
         beyond -= build.drawn
         if beyond:
             out.append(_count(s, "beyond", len(beyond)))
-        return out
+        # Running text, so that the footer leaves the height to the drawing.
+        return [text for text in (" ".join(out), "; ".join(unions)) if text]
 
 
 def _depths(up: int, down: int, fixed: bool) -> List[Tuple[int, int]]:

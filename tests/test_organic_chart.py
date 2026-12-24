@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import time
 
 import pytest
 
@@ -16,6 +17,7 @@ for path in (ROOT, os.path.dirname(os.path.abspath(__file__))):
         sys.path.insert(0, path)
 
 import couple_fixture as fx  # noqa: E402
+import organic_fixture  # noqa: E402
 from engine.core import organic_chart  # noqa: E402
 from engine.core.charts import CHART_KINDS, render_chart  # noqa: E402
 from engine.core.couple_chart import ChartDoesNotFit  # noqa: E402
@@ -198,6 +200,57 @@ def test_a_person_without_parents(tmp_path):
     sheet = lay(con, "bowtie", ids["Marie"])
     assert sheet.generations == 0 and "Marie Petit" in words(sheet)
     con.close()
+
+
+# A tree without gaps ---------------------------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def full(tmp_path_factory):
+    root, con, person = organic_fixture.build_workspace(tmp_path_factory.mktemp("full"))
+    yield con, person
+    con.close()
+
+
+DEPTHS = {      # at least this many generations up and down, from the spec
+    ("bowtie", "poster"): {"wings": (6, 0), "time": (6, 0), "tree": (5, 0)},
+    ("bowtie", "page"): {"wings": (5, 0), "time": (5, 0), "tree": (4, 0)},
+    ("family-bowtie", "poster"): {"wings": (5, 3), "time": (5, 3), "tree": (5, 3)},
+    ("family-bowtie", "page"): {"wings": (5, 3), "time": (4, 3), "tree": (4, 3)},
+    ("couple", "poster"): {"wings": (4, 3), "time": (4, 3), "tree": (4, 3)},
+    ("couple", "page"): {"wings": (4, 3), "time": (4, 3), "tree": (3, 3)},
+}
+
+
+@pytest.mark.parametrize("kind,layout,shape", [(k, la, s) for (k, la), shapes in DEPTHS.items() for s in shapes])
+def test_a_tree_without_gaps_reaches_the_promised_depth(full, kind, layout, shape):
+    con, person = full
+    start = time.process_time()         # CPU time: other jobs on the machine must not fail this test
+    sheet = lay(con, kind, person, shape, layout, descendants=None if kind == "bowtie" else 3)
+    assert time.process_time() - start < 30
+    up, down = DEPTHS[kind, layout][shape]
+    assert sheet.generations >= up and sheet.descendant_generations >= down
+    assert sheet.unnamed == []
+    _assert_clean(sheet, 10 if layout == "poster" else 7)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_footer_counts_who_is_not_on_the_sheet(full, kind):
+    con, person = full
+    sheet = lay(con, kind, person, generations=2)
+    found = re.search(r"(\d+) more recorded relatives? (?:is|are) not on this sheet", words(sheet))
+    everyone = 126 * (2 if kind == "couple" else 1)
+    if kind == "bowtie":
+        assert int(found[1]) == everyone - 6
+    else:
+        assert int(found[1]) >= everyone - 12
+    assert sheet.continued and all(c["more"] for c in sheet.continued)
+
+
+def test_depths_are_given_up_one_at_a_time_and_the_children_last():
+    assert organic_chart._depths(3, 2, False) == [(3, 2), (2, 2), (3, 1), (1, 2), (2, 1), (1, 1), (3, 0), (2, 0), (1, 0)]
+    assert organic_chart._depths(3, 1, True) == [(3, 1), (3, 0)]
+    assert organic_chart._depths(0, 0, False) == [(0, 0)]
 
 
 # Registry, report and CLI ---------------------------------------------------------------------------------------
