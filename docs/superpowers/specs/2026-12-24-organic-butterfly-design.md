@@ -10,6 +10,8 @@ All families in this spec, the mock and the tests are invented.
 
 Live: [mock.html](2026-12-24-organic-butterfly/mock.html). Each drawing is also a file of its own in that folder.
 
+Built, with the same family: [built.png](2026-12-24-organic-butterfly/built.png).
+
 Tier: low. The variants extend the printed look of the branch tree, so there was no concept round. The owner saw three directions, asked for all of them with a choice, and added the couple chart.
 
 **Brief**
@@ -42,7 +44,7 @@ The organic couple chart prints as a poster or one A4 page, with or without `--d
 - **Room.** Each line gets an angle that grows with its number of ends. The father always comes before the mother. The sectors never overlap, so branches do not cross.
 - **Names.** Ancestors carry full name and years, because each has a different surname. Descendants carry their partners too where there is room, and shrink to first name and birth year where there is not. The surname that starts each coloured line stands beside it in serif with the number of known ancestors.
 - **The couple on the family bowtie.** The person stands in the centre and the partner directly below, joined by a dark line marked with the year of the marriage. The descendants leave from the partner downwards, in birth order from left to right. The two wings end above that fan.
-- **The couple chart.** The marriage is the centre. The partners stand left and right of it, and the gap between them grows with their names. Each partner has one wing, or one half of the crown on `tree`. The children leave downwards from the middle of the line between them. Without `--descendants` the chart shows the children, as today. A couple without drawable children uses the whole height for the ancestors. Another marriage of a partner is a line in the footer, by today's rule for what it may say.
+- **The couple chart.** The marriage is the centre. The partners stand left and right of it, and the gap between them grows with their names. Each partner has one wing, or one half of the crown on `tree`. The children leave downwards from the middle of the line between them. Without `--descendants` the chart shows the children, as today. A couple without drawable children uses the whole height for the ancestors. Another marriage of a partner is named in the footer, by today's rule for what it may say.
 - **Beyond the sheet.** When recorded ancestors or descendants do not fit, the footer says how many people follow. The report lists them under `continued`, as today.
 
 ### Special cases
@@ -50,7 +52,7 @@ The organic couple chart prints as a poster or one A4 page, with or without `--d
 | Case | Private draft | Shared chart |
 |---|---|---|
 | Probable link | dashed branch | the same |
-| Person drawn elsewhere | open dot in the line's colour, "see 20", and the number at the first place | the same |
+| Person drawn elsewhere | open dot in the line's colour, "see" with the number, and the number at the first place | the same |
 | Unknown parent | grey open dot, "father unknown" | the branch ends |
 | Unnamed parent | grey open dot with today's label | today's rule for shared charts |
 | Living or protected ancestor | grey dot | the branch ends, or runs on without a dot when ancestors above a living person are drawn |
@@ -61,7 +63,7 @@ A person whose birth is restricted stands at an estimated year worked out withou
 
 ## How many generations
 
-The chart tries a few widths of the wings and distances between dot and name, and takes the first layout in which everyone who may be named has a name. Names that found no place get a second try after the others have shrunk to fit. When a name is still missing in every layout, the chart drops a generation of descendants, then one of ancestors. An explicit `--generations` that does not fit is refused, as today.
+The chart tries a few widths of the wings and distances between dot and name, and takes the first layout in which everyone who may be named has a name. Names that found no place get a second try after the others have shrunk to fit. When a name is still missing in every layout, the chart drops one generation at a time, first of ancestors and then of descendants, so that the two stay in balance. The children go last. An explicit `--generations` that does not fit is refused, as today.
 
 Measured with the prototype on an invented tree without any missing ancestor, at 10 pt on the poster and 7 pt on A4:
 

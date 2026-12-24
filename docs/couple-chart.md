@@ -184,6 +184,43 @@ The bowtie traces one person's two parental lines. The couple chart traces both 
 
 The family bowtie boxes the person's wings, two ancestor generations by default. The partner sits below the person, joined by a line marked with the year of the marriage ("× 1921"), and the couple's shared descendants hang below in the descendant tree's band for `--descendants N` generations, 2 by default, 1 to 4. Without `--with`, the partner is the one who shares the most publishable children with the person. Children of other unions are not drawn. The partner's own ancestors are not drawn either, and the footer says they are on the couple chart. When the descendants do not fit, the chart keeps fewer descendant generations and then fewer ancestor generations. The report gives `descendant_generations`.
 
+### Organic variants
+
+`--variant wings`, `time` and `tree` draw the bowtie, the family bowtie and the couple chart as dots on tapering coloured branches, in the look of the [branch tree](#branch-tree). They show the same people as the boxed variants, which stay the default (`rect` on the bowtie, `boxed` on the other two).
+
+```sh
+python -I -X utf8 -m engine --root ./tree export chart bowtie I12 --variant time -o butterfly.pdf
+python -I -X utf8 -m engine --root ./tree export chart family-bowtie I12 --variant tree --descendants 3 -o family.pdf
+python -I -X utf8 -m engine --root ./tree export chart couple I12 --variant wings --layout page --shared -o couple.pdf
+```
+
+| `--variant` | Distance from the centre | Shape |
+| --- | --- | --- |
+| `wings` | one step per generation | two wings |
+| `time` | birth year, an arc every 50 years | two wings |
+| `tree` | birth year, an arc every 50 years | the ancestors rise as a crown |
+
+Four family lines have a colour each: the person's grandparents on the bowtie and the family bowtie, the partners' parents on the couple chart. The surname and the number of known ancestors stand beside each line. A branch is thicker the more lines end in it. Descendants are green. A dashed branch is a probable link. An open dot is a person drawn elsewhere, with the number to look for, or an unknown parent.
+
+On the family bowtie the partner stands below the person, as on the boxed one. On the couple chart the partners stand left and right of their marriage, each with their own ancestors, and the children hang between them. Without `--descendants` it draws the children. Other marriages are listed in the footer.
+
+Everyone who may be named has a name, with the years where there is room. A sheet that cannot name everyone shows a generation less, first of ancestors and then of descendants, and the children go last. The search starts from six generations of ancestors on the bowtie and five on the other two, and from three generations of descendants on the family bowtie. An explicit `--generations` that does not fit is refused. The footer says how many recorded relatives are not on the sheet. The variants print as a poster or one A4 page. The couple chart's spread and A sizes keep the boxed drawing.
+
+On an invented tree without a missing ancestor they reach these depths, ancestors and descendants. Long names can cost a generation.
+
+| Chart | `wings` | `time` | `tree` |
+| --- | --- | --- | --- |
+| Bowtie, poster | 6 | 6 | 5 |
+| Bowtie, A4 | 5 | 5 | 4 |
+| Family bowtie, poster | 5 and 3 | 5 and 3 | 5 and 3 |
+| Family bowtie, A4 | 5 and 3 | 4 and 3 | 4 and 3 |
+| Couple, poster | 4 and 3 | 4 and 3 | 4 and 3 |
+| Couple, A4 | 4 and 3 | 4 and 3 | 3 and 3 |
+
+A private draft draws a withheld person as a grey dot without a name. In a shared chart the branch ends there, the same as at an unknown parent. When a living person's own ancestors are drawn, the branch runs on without a dot. A person whose birth year is missing or protected stands at a year estimated from the people around them, and the estimate is never printed.
+
+`CHART_KINDS[kind]["variant_summaries"]` has a sentence for each variant, for a program that offers the choice.
+
 ### Pedigree
 
 The pedigree is the print counterpart of the book's four-generation plates. The person stands at the left and each generation takes the next column to the right. Every card shows the person's number (K, Sosa or Ahnentafel when the person has one in the workspace's ancestor numbering, chart numbers counted from the person otherwise), the name in bold serif, and the years and place in sans. The bar on the left edge takes the lineage's colour from the workspace's lineages, as in the book, or terracotta for the father's line and gold for the mother's. The pedigree keeps as many generations as fit at the minimum type size. It first tries full cards, then compact cards with the years beside the number and no place, and only then fewer generations. A person at the edge whose ancestors go further carries a "+N" mark, and the footer lists them. An explicit `--generations` that does not fit is refused, and the message names the depth that does.
@@ -251,6 +288,7 @@ The earlier standalone chart tool had ten styles. Each one maps to an engine kin
 | Butterfly | `bowtie --variant curved` | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/butterfly.png) |
 | Bowtie | `bowtie` (`--variant rect`, the default) | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/bowtie.png) |
 | Family bowtie | `family-bowtie` (`--with`, `--descendants N`) | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/family-bowtie.png) |
+| Organic bowtie, family bowtie and couple chart | `--variant wings`, `time` or `tree` | poster, page | [proofs](superpowers/specs/2026-12-24-organic-butterfly/built.png) |
 | Pedigree | `pedigree` | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/pedigree.png) |
 
 ## Report depths
@@ -289,4 +327,4 @@ report = render_couple_chart(con, workspace_root, "poster.pdf", partner_a="I12",
                              layout="poster", generations=None, theme=None, locale=None, audience="private")
 ```
 
-`report["report_version"]` is 1. It changes when a key changes meaning or is removed. `report["generations"]` is the number of ancestor generations drawn and `report["requested_generations"]` the depth that was asked for, or the layout's default. `render_chart` adds `kind`. The couple chart's `report["spacing"]` names the spacing profile used (`airy`, `roomy` or `compact`). `report["print"]` holds `trim_mm`, `bleed_mm`, `pages` and the PDF path. `report["privacy"]` holds the withheld, restricted, living and hidden unnamed-parent counts. A kind, layout or option the engine cannot draw returns a report whose `unsupported` field explains it instead of raising. Descendant views add `cycles` and `merged_unions`, the extended couple adds `descendant_generations`, and the descendant tree adds `sheets`. Both also give `requested_generations`, the depth asked for or selected by default, and the extended couple `requested_descendant_generations`. `generations` is always the depth drawn. A small tree's type grows past the sizes a full tree uses, and a poster the tree barely fills says so in the warnings. `warnings` holds every fit decision as a plain sentence (generations dropped to keep the type legible, a small tree on a poster, the people whose lines continue beyond the sheet, as listed in `continued`). None of these sentences is printed on the sheet. Lifelines add `scope` (`scope="ancestors"` or `"descendants"` in Python) and the hourglass adds `descendant_generations` and `descendant_numbering`. Both give `requested_generations`, and the hourglass also `requested_descendant_generations`. The ancestor fan adds `cycles`, with each listed cycle running from a person to their parent and onwards. Both fans give `requested_generations`. The bowtie adds `variant`, and the family bowtie adds `descendant_generations`. Ancestor views report `cycles` and give `recorded_generations` as `{"ancestors": N}`. All three give `requested_generations`, and the family bowtie also `requested_descendant_generations`. `CHART_KINDS` lists each kind's layouts and options.
+`report["report_version"]` is 1. It changes when a key changes meaning or is removed. `report["generations"]` is the number of ancestor generations drawn and `report["requested_generations"]` the depth that was asked for, or the layout's default. `render_chart` adds `kind`. The couple chart's `report["spacing"]` names the spacing profile used (`airy`, `roomy` or `compact`). `report["print"]` holds `trim_mm`, `bleed_mm`, `pages` and the PDF path. `report["privacy"]` holds the withheld, restricted, living and hidden unnamed-parent counts. A kind, layout or option the engine cannot draw returns a report whose `unsupported` field explains it instead of raising. Descendant views add `cycles` and `merged_unions`, the extended couple adds `descendant_generations`, and the descendant tree adds `sheets`. Both also give `requested_generations`, the depth asked for or selected by default, and the extended couple `requested_descendant_generations`. `generations` is always the depth drawn. A small tree's type grows past the sizes a full tree uses, and a poster the tree barely fills says so in the warnings. `warnings` holds every fit decision as a plain sentence (generations dropped to keep the type legible, a small tree on a poster, the people whose lines continue beyond the sheet, as listed in `continued`). None of these sentences is printed on the sheet. Lifelines add `scope` (`scope="ancestors"` or `"descendants"` in Python) and the hourglass adds `descendant_generations` and `descendant_numbering`. Both give `requested_generations`, and the hourglass also `requested_descendant_generations`. The ancestor fan adds `cycles`, with each listed cycle running from a person to their parent and onwards. Both fans give `requested_generations`. The bowtie and every organic chart add `variant`, and the family bowtie adds `descendant_generations`. Ancestor views report `cycles` and give `recorded_generations` as `{"ancestors": N}`. All three give `requested_generations`, and the family bowtie also `requested_descendant_generations`. `CHART_KINDS` lists each kind's layouts and options.
