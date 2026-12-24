@@ -38,12 +38,119 @@ def test_privacy_profiles_hide_living_details(tmp_path):
     _, db = _seed_family(tmp_path)
     con = connect_db(db, read_only=True)
     try:
-        person = _person_block(export_gedcom(con, privacy="web"), "I1")
+        web = export_gedcom(con, privacy="web")
+        person = _person_block(web, "I1")
+        assert "1 NAME Žijící osoba" in person
+        assert "Pavel" not in web and "Novák" not in person
         assert "1 SEX" not in person
-        assert "2 DATE 1987" in person and "12 MAY" not in person
-        person = _person_block(export_gedcom(con, privacy="private"), "I1")
-        assert "Žijící osoba" in person and "1987" not in person
-        assert "12 MAY 1987" in export_gedcom(con, privacy="full")
+        assert "1 BIRT" not in person and "1987" not in person
+        assert "LIV-111" not in web
+        assert "1 FAMC @F1@" in person
+        # Deceased parents stay unmasked and connected.
+        father = _person_block(web, "I2")
+        assert "1 NAME Jan /Novák/" in father
+        assert "1 _FSFTID FS-222" in father
+
+        priv = export_gedcom(con, privacy="private")
+        person_priv = _person_block(priv, "I1")
+        assert "1 NAME Žijící osoba" in person_priv and "1987" not in person_priv
+        assert "Pavel" not in priv
+
+        full = export_gedcom(con, privacy="full")
+        assert "1 NAME Pavel /Novák/" in full
+        assert "12 MAY 1987" in full
+        assert "1 _FSFTID LIV-111" in full
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("locale,living_label,protected_label", [
+    ("cs", "Žijící osoba", "Chráněná osoba"),
+    ("fr", "Personne vivante", "Personne protégée"),
+    ("en", "Living person", "Protected person"),
+])
+def test_web_and_private_mask_living_names_ids_records_and_unconnected(tmp_path, locale, living_label, protected_label):
+    import json
+    from engine.core.gedcom_fidelity import account
+    from engine.core.gedcom_package import open_package
+
+    root, db = _seed_family(tmp_path)
+    con = connect_db(db, read_only=False)
+    try:
+        proj = json.loads(con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()[0])
+        proj["locale"] = locale
+        con.execute("UPDATE _meta SET value=? WHERE key='project_json'", (json.dumps(proj),))
+        # Living person in main component whose id contains name + birth year, with notes and married/alias text.
+        con.execute("UPDATE persons SET id='fam_novak_pavel_1987', notes='Private living note', "
+                    "maiden_surname='Stary' WHERE id='I1'")
+        con.execute("UPDATE person_computed SET person_id='fam_novak_pavel_1987' WHERE person_id='I1'")
+        con.execute("UPDATE relationships SET to_person_id='fam_novak_pavel_1987' WHERE to_person_id='I1'")
+        con.execute("UPDATE event_participants SET person_id='fam_novak_pavel_1987' WHERE person_id='I1'")
+        # Unconnected living person outside main component with name + year in id.
+        con.execute("INSERT INTO persons(id, given_name, surname, full_name, sex, living_override, notes, source_file) "
+                    "VALUES ('od_morel_claire_1992', 'Claire', 'Morel', 'Claire Morel', 'F', 1, 'Solo note', 'test')")
+        con.execute("INSERT INTO person_computed(person_id, in_main_component, is_living, birth_year) "
+                    "VALUES ('od_morel_claire_1992', 0, 1, 1992)")
+        con.execute("INSERT INTO events(id, kind, status, date_iso, year, precision, source_file) "
+                    "VALUES ('ev_claire_b', 'birth', 'accepted', '1992-07-04', 1992, 'exact', 'test')")
+        con.execute("INSERT INTO event_participants(event_id, person_id, role, source_file) "
+                    "VALUES ('ev_claire_b', 'od_morel_claire_1992', 'principal', 'test')")
+        # A record linked to both deceased father I2 and living child must stay out of web/private exports.
+        con.execute("INSERT INTO records(id, volume_id, kind, title, date_iso, private, source_file) "
+                    "VALUES ('fam_novak_pavel_interview', 'v1', 'interview', 'Interview with Pavel Novák', '2025-01-01', 0, 'test')")
+        con.executemany("INSERT INTO person_records(person_id, record_id, via, confidence) VALUES (?, 'fam_novak_pavel_interview', 'test', 'fam')",
+                        [("I2",), ("fam_novak_pavel_1987",)])
+        # A deceased relative whose id embeds the living person's id must not leak it in their xref.
+        con.execute("INSERT INTO persons(id, given_name, surname, full_name, sex, living_override, source_file) "
+                    "VALUES ('fam_novak_pavel_1987_m', 'Marie', 'Dvorak', 'Marie Dvorak', 'F', 0, 'test')")
+        con.execute("INSERT INTO person_computed(person_id, in_main_component, is_living, death_year) "
+                    "VALUES ('fam_novak_pavel_1987_m', 1, 0, 1990)")
+        # Recently deceased person (for private profile label check).
+        con.execute("UPDATE person_computed SET death_year=2020 WHERE person_id='I3'")
+        con.commit()
+
+        for only_main in (True, False):
+            ged = export_gedcom(con, only_main_component=only_main, privacy="web", today_year=2026)
+            for forbidden in ("Pavel", "1987", "fam_novak_pavel", "Private living note", "Stary",
+                              "LIV-111", "Claire", "Morel", "1992", "od_morel_claire", "Solo note"):
+                assert forbidden not in ged, f"leaked {forbidden!r} with only_main={only_main}"
+            assert f"1 NAME {living_label}\n" in ged
+            # Family structure stays connected: F1 has deceased HUSB I2, WIFE I3, and opaque CHIL xref.
+            assert "1 HUSB @I2@\n1 WIFE @I3@\n" in ged
+            assert "1 CHIL @I1@\n" in ged
+            # Deceased relatives stay unmasked.
+            assert "1 NAME Jan /Novák/\n" in ged
+            assert "1 NAME Anna /Nová/\n" in ged
+            # Exported masked file parses cleanly through gedcom_package and gedcom_fidelity.
+            ged_path = tmp_path / f"out_{locale}_{only_main}.ged"
+            ged_path.write_text(ged, encoding="utf-8")
+            pkg = open_package(str(ged_path), str(tmp_path / f"pkg_{locale}_{only_main}"))
+            assert pkg.ok, pkg.refusals
+            rep = account(pkg, profile="local")
+            assert not rep["refusals"]
+
+        # --all includes the unconnected masked entry (2 living people -> 2 masked labels).
+        ged_all = export_gedcom(con, only_main_component=False, privacy="web", today_year=2026)
+        assert ged_all.count(f"1 NAME {living_label}\n") == 2
+
+        # Subtree export excluding the living person still masks a deceased relative whose id embeds the living id.
+        ged_sub = export_gedcom(con, root_person_id="fam_novak_pavel_1987_m", privacy="web", today_year=2026)
+        assert "1 NAME Marie /Dvorak/\n" in ged_sub
+        assert "fam_novak_pavel" not in ged_sub and "1987" not in ged_sub
+
+        # private profile uses localized living and protected labels and masks recent deaths too.
+        ged_priv = export_gedcom(con, only_main_component=True, privacy="private", today_year=2026)
+        assert f"1 NAME {living_label}\n" in ged_priv
+        assert f"1 NAME {protected_label}\n" in ged_priv
+        assert "Anna" not in ged_priv and "Pavel" not in ged_priv and "fam_novak_pavel" not in ged_priv
+
+        # full profile remains unmasked for the owner.
+        ged_full = export_gedcom(con, only_main_component=False, privacy="full", today_year=2026)
+        assert "1 NAME Pavel /Novák/\n" in ged_full
+        assert "12 MAY 1987" in ged_full
+        assert "1 NAME Claire /Morel/\n" in ged_full
+        assert "4 JUL 1992" in ged_full
+        assert "Interview with Pavel Novák" in ged_full
     finally:
         con.close()
 

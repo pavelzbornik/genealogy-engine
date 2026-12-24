@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .calendars import fold_ascii, parse_date
 from .db import connect_db, default_db_path, sync_db
+from .export_gedcom import ALL_MASKED_NAMES, LIVING_MASKED_NAMES, PROTECTED_MASKED_NAMES
 from .reasoner import run_reasoner
 from .storage import CanonicalStore, read_json, workspace_lock, write_json_atomic
 
@@ -452,6 +453,44 @@ def import_gedcom_to_workspace(
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _normalized_person_name(person: Dict[str, Any]) -> str:
+    given = str(person.get("given_name") or "").strip()
+    surname = str(person.get("surname") or "").strip()
+    full = f"{given} {surname}".strip() or str(person.get("full_name") or "").strip()
+    return " ".join(full.split()).casefold()
+
+
+def _is_masked_person(person: Dict[str, Any]) -> bool:
+    return _normalized_person_name(person) in ALL_MASKED_NAMES
+
+
+def _workspace_has_real_people(workspace_root: str) -> bool:
+    """True when the workspace already holds people beyond an empty or newly initialized stub."""
+    rel_dir = os.path.join(workspace_root, "data", "relationships")
+    if os.path.isdir(rel_dir):
+        for fn in os.listdir(rel_dir):
+            if fn.endswith(".json") and (read_json(os.path.join(rel_dir, fn), {}) or {}):
+                return True
+    persons: Dict[str, Dict[str, Any]] = {}
+    per_dir = os.path.join(workspace_root, "data", "persons")
+    if os.path.isdir(per_dir):
+        for fn in os.listdir(per_dir):
+            if fn.endswith(".json"):
+                persons.update(read_json(os.path.join(per_dir, fn), {}) or {})
+    if not persons:
+        return False
+    if len(persons) > 1:
+        return True
+    only = next(iter(persons.values()))
+    is_init_stub = (
+        only.get("id") == "I1"
+        and only.get("legacy_ids") == ["k:1"]
+        and not only.get("notes")
+        and not only.get("external_ids")
+    )
+    return not is_init_stub
+
+
 def _import_tree(
     gedcom_path: str,
     workspace_root: str,
@@ -521,11 +560,17 @@ def _import_tree(
         }
         if ind["dead_flag"]:
             person_obj["living_override"] = False
+        norm_name = _normalized_person_name(ind)
+        if norm_name in LIVING_MASKED_NAMES and not ind["dead_flag"]:
+            person_obj["living_override"] = True
         if _restricts(ind["resn"]):
             # Kept apart from living_override: a restriction holds whether the person is living or not.
             person_obj["privacy"] = "restricted"
             restricted_count += 1
             privacy_warnings.append(f"{pid}: individual privacy restriction kept; books withhold this person.")
+        elif norm_name in PROTECTED_MASKED_NAMES:
+            person_obj["privacy"] = "restricted"
+            restricted_count += 1
         elif ind["resn"]:
             privacy_warnings.append(f"{pid}: RESN {', '.join(sorted(ind['resn']))} is an edit lock, not a privacy "
                                     "restriction; imported without one.")
@@ -655,7 +700,15 @@ def _import_tree(
     for pid, kinds in restricted_kinds.items():
         person_objs[pid]["restricted_events"] = sorted(kinds)
 
+    has_masked_entries = any(_is_masked_person(ind) for ind in indis.values())
+
     with workspace_lock(workspace_root):
+        if has_masked_entries and _workspace_has_real_people(workspace_root):
+            raise ValueError(
+                "Refusing to import a masked GEDCOM export into an existing workspace: real names and "
+                "events of living or protected persons would be lost or duplicated. Export with --profile full "
+                "or import into a new workspace."
+            )
         if not replace_existing:
             _refuse_planned_collisions(store, workspace_root, plan)   # before anything is written
         if replace_existing:

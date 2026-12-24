@@ -1,7 +1,11 @@
 """GEDCOM 5.5.1 exporter reading directly from unified genealogy-engine SQLite.
 
 Implements:
-- Living person privacy redaction (name + birth year only when living_policy.gedcom_redact_living is True).
+- Living person privacy redaction (under the default `web` profile when
+  `living_policy.gedcom_redact_living` is True, living persons appear only as
+  locale-labeled masked entries with opaque xrefs and family links, with no
+  name, sex, dates, notes, sources, media, or custom tags; `private` also masks
+  people deceased within 30 years; `full` exports all data unmasked).
 - Source citations with PAGE (volume + scan) and QUAY (3=doc, 2=prob, 1=fam, 0=mh).
 - _FSFTID tag for FamilySearch IDs.
 - ASSO tags with RELA Godparent / RELA Witness for event participants.
@@ -23,6 +27,21 @@ from .layout import find_media
 
 MONTH_ABBR = ["", "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
 QUAY_MAP = {"doc": "3", "prob": "2", "fam": "1", "mh": "0", "unk": "0"}
+
+# Locale-specific labels matching engine/core/book_model.py and engine/web/src/i18n/.
+MASKED_LABELS: Dict[str, Tuple[str, str]] = {
+    "cs": ("Žijící osoba", "Chráněná osoba"),
+    "fr": ("Personne vivante", "Personne protégée"),
+    "en": ("Living person", "Protected person"),
+}
+LIVING_MASKED_NAMES = frozenset(pair[0].casefold() for pair in MASKED_LABELS.values())
+PROTECTED_MASKED_NAMES = frozenset(pair[1].casefold() for pair in MASKED_LABELS.values())
+ALL_MASKED_NAMES = LIVING_MASKED_NAMES | PROTECTED_MASKED_NAMES
+
+
+def _masked_labels(locale: Optional[str]) -> Tuple[str, str]:
+    key = (locale or "cs").lower().split("-")[0].split("_")[0]
+    return MASKED_LABELS.get(key, MASKED_LABELS["en"])
 
 
 def _ged_date(iso: Optional[str], precision: str = "exact", orig_text: str = "") -> str:
@@ -117,10 +136,49 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         persons = [p for p in persons if p['id'] in selected]
     pid_set: Set[str] = {p["id"] for p in persons}
 
-    # Map persons -> safe GEDCOM @I...@ xref
+    living_label, protected_label = _masked_labels(proj.get("locale"))
+    recent_burials = {r[0] for r in con.execute("""
+        SELECT ep.person_id FROM events e JOIN event_participants ep ON ep.event_id = e.id
+        WHERE e.kind = 'burial' AND e.status <> 'superseded' AND ep.role = 'principal' AND e.year > ?
+    """, (today_year - 30,))} if privacy == 'private' else set()
+    protected = {p['id']: ('living' if p.get('is_living') else 'recent' if
+                 p['id'] in recent_burials or (p.get('death_year') and today_year - p['death_year'] < 30)
+                 else '') for p in persons}
+
+    def hidden(pid):
+        return privacy == 'private' and bool(protected[pid]) or privacy == 'web' and protected[pid] == 'living'
+
+    # Collect DB-wide hidden person ids so scoped/subtree exports never leak them via embedded ids or shared records.
+    all_hidden_pids: Set[str] = set()
+    if privacy in ('web', 'private'):
+        all_hidden_pids = {
+            r[0] for r in con.execute("SELECT person_id FROM person_computed WHERE is_living = 1")
+        }
+        if privacy == 'private':
+            all_hidden_pids |= recent_burials
+            all_hidden_pids |= {
+                r[0] for r in con.execute(
+                    "SELECT person_id FROM person_computed WHERE death_year IS NOT NULL AND death_year > ?",
+                    (today_year - 30,),
+                )
+            }
+
+    # Map persons -> safe GEDCOM @I...@ xref.
+    # Hidden persons (and any relative whose id embeds a hidden person's named id) get opaque sequential xrefs
+    # so person ids containing names or years never leak.
+    named_hidden_ids = [
+        pid for pid in all_hidden_pids
+        if len(pid) >= 5 and not re.fullmatch(r'I?\d+', pid)
+    ]
+
+    def _needs_opaque_xref(pid: str) -> bool:
+        return hidden(pid) or any(hid in pid for hid in named_hidden_ids)
+
     xref_p: Dict[str, str] = {}
-    used_xrefs = set()
+    used_xrefs: Set[str] = set()
     for p in persons:
+        if _needs_opaque_xref(p['id']):
+            continue
         clean = re.sub(r'[^A-Za-z0-9_]', '_', p['id'].strip('@'))[:100]
         clean = clean if clean.startswith('I') else 'I' + clean
         candidate = clean
@@ -128,6 +186,16 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         while candidate in used_xrefs:
             candidate = clean + '_' + str(suffix)
             suffix += 1
+        used_xrefs.add(candidate)
+        xref_p[p['id']] = '@' + candidate + '@'
+    hidden_seq = 1
+    for p in persons:
+        if not _needs_opaque_xref(p['id']):
+            continue
+        while f'I{hidden_seq}' in used_xrefs:
+            hidden_seq += 1
+        candidate = f'I{hidden_seq}'
+        hidden_seq += 1
         used_xrefs.add(candidate)
         xref_p[p['id']] = '@' + candidate + '@'
 
@@ -222,21 +290,36 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                         asso_by_person[pr_id].append((pid, rela))
 
     used_records: Set[str] = set()
-    recent_burials = {r[0] for r in con.execute("""
-        SELECT ep.person_id FROM events e JOIN event_participants ep ON ep.event_id = e.id
-        WHERE e.kind = 'burial' AND e.status <> 'superseded' AND ep.role = 'principal' AND e.year > ?
-    """, (today_year - 30,))} if privacy == 'private' else set()
-    protected = {p['id']: ('living' if p.get('is_living') else 'recent' if
-                 p['id'] in recent_burials or (p.get('death_year') and today_year - p['death_year'] < 30)
-                 else '') for p in persons}
-    def hidden(pid):
-        return privacy == 'private' and bool(protected[pid]) or privacy == 'web' and protected[pid] == 'living'
 
     # Scans and photos of private family records stay out of the export, like their text.
     private_records = {row[0] for row in con.execute("SELECT id FROM records WHERE private <> 0")}
 
+    # Records linked to any hidden person stay out of citations, SOUR records, and media.
+    hidden_records: Set[str] = set()
+    if all_hidden_pids:
+        for rid, pid_r in con.execute("SELECT record_id, person_id FROM person_records"):
+            if rid and pid_r in all_hidden_pids:
+                hidden_records.add(rid)
+        for rid, pid_r in con.execute("""
+            SELECT ee.record_id, ep.person_id
+            FROM event_evidence ee
+            JOIN event_participants ep ON ep.event_id = ee.event_id
+            WHERE ee.record_id IS NOT NULL
+        """):
+            if pid_r in all_hidden_pids:
+                hidden_records.add(rid)
+        for rid, a_id, b_id in con.execute("""
+            SELECT re.record_id, r.from_person_id, r.to_person_id
+            FROM relationship_evidence re
+            JOIN relationships r ON r.id = re.relationship_id
+            WHERE re.record_id IS NOT NULL
+        """):
+            if a_id in all_hidden_pids or b_id in all_hidden_pids:
+                hidden_records.add(rid)
+
     def media_lines(key):
-        if _media_root is None or _media is None or not key or Path(key).name != key or key in private_records:
+        if (_media_root is None or _media is None or not key or Path(key).name != key
+                or key in private_records or key in hidden_records):
             return []
         for kind in (('sources', 'crops') if _full_res else ('crops',)):
             found = find_media(_media_root, kind, key + '.jpg')
@@ -248,7 +331,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         return []
 
     def citation(level, rec_id, conf):
-        if rec_id not in records:
+        if rec_id not in records or rec_id in hidden_records:
             return []
         used_records.add(rec_id)
         rec = records[rec_id]
@@ -298,22 +381,15 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         given = re.sub(r'\s*\([^)]*\)', '', given).strip()
         surname = re.sub(r'\s*\([^)]*\)', '', surname).strip()
         name = f"{given} /{surname}/".replace("  ", " ")
-        if privacy == 'private' and hidden(pid):
-            name = 'Žijící osoba' if protected[pid] == 'living' else 'Chráněná osoba'
+        if hidden(pid):
+            name = living_label if protected[pid] == 'living' else protected_label
         lines.extend(_ged_lines(1, 'NAME', name))
         if not hidden(pid) and p.get("sex") in ("M", "F"):
             lines.append(f"1 SEX {p['sex']}")
         if p.get("familysearch_id") and not hidden(pid):
             lines.extend(_ged_lines(1, '_FSFTID', p['familysearch_id']))
 
-        if hidden(pid):
-            birth_year = max((ev['year'] for ev in ev_by_person.get(pid, [])
-                              if ev['kind'] == 'birth' and ev['role'] == 'principal' and ev['year'] is not None
-                              and ev['precision'] in ('exact', 'month', 'year')), default=None)
-            if privacy == 'web' and birth_year is not None:
-                lines.append("1 BIRT")
-                lines.append(f"2 DATE {birth_year}")
-        else:
+        if not hidden(pid):
             for ev in ev_by_person.get(pid, []):
                 gtag = tag_map.get(ev["kind"])
                 if not gtag:
@@ -325,9 +401,9 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                 if note:
                     lines.extend(_ged_lines(1, 'NOTE', note))
             cited = {rid for ev in ev_by_person.get(pid, []) if ev['kind'] in tag_map
-                     for rid, _ in ev_evidence.get(ev['id'], []) if rid}
+                     for rid, _ in ev_evidence.get(ev['id'], []) if rid and rid not in hidden_records}
             for rec in con.execute('SELECT DISTINCT record_id, confidence FROM person_records WHERE person_id=?', (pid,)):
-                if rec['record_id'] and rec['record_id'] not in cited:
+                if rec['record_id'] and rec['record_id'] not in cited and rec['record_id'] not in hidden_records:
                     lines.extend(citation(1, rec['record_id'], rec['confidence']))
                     cited.add(rec['record_id'])
             for rid in sorted(cited):

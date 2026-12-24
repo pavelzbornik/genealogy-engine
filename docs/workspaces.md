@@ -40,8 +40,17 @@ The old module and command names (`slusne.py stav`, `fary.py zapis` ...) keep wo
 - Photos are never copied in on their own. Name each one with `--approve-media` (its path inside the folder or ZIP). Approved photos are copied unchanged to `documents/` and stay off the website until you set `"private": false` on their `documents.json` entry. Links to files that are missing, outside the folder, remote or not JPEG, PNG or WebP are reported, never opened. A plain `.ged` opens nothing next to it: pass the folder or ZIP to include photos.
 - People, events and families under a privacy `RESN` contribute no citations or photos.
 - Importing again replaces only what an earlier import wrote (ids starting `ged_`).
+- Importing a masked GEDCOM export (one whose individuals carry a living or protected placeholder label) is refused on an existing populated workspace, whether replacing or merging, so real names and events are never overwritten or duplicated.
 
 The output's `fidelity` key, also saved to `data/gedcom-import.json`, counts what was read, mapped, skipped and flagged for sources, citations, notes, media and other tags, and lists every tag the importer does not keep. The publishing command reads the same report.
+
+## Exporting a tree to GEDCOM
+
+`export gedcom` supports three privacy profiles: `web` (the default when `living_policy.gedcom_redact_living` is true), `private`, and `full`.
+
+- `web` masks every living person using the project locale (`Žijící osoba`, `Personne vivante`, or `Living person`), replaces their xref with an opaque sequential ID, omits their sex, dates, notes, FamilySearch ID, sources, and media, and leaves out records linked to any living person. Family links (`FAMC`, `FAMS`, `FAM`) stay so deceased relatives remain connected. The website GEDCOM download follows the same masking rules.
+- `private` masks living people and anyone deceased within 30 years (`Chráněná osoba`, `Personne protégée`, or `Protected person`).
+- `full` (or `--no-redact`) writes all people unmasked for the owner's own archive.
 
 ## Family branches
 

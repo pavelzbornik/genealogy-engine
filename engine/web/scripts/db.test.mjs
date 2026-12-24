@@ -80,8 +80,58 @@ test('web GEDCOM exports distinct rites even with old computed dates', (t) => {
   assert.match(ged, /1 BIRT\n2 DATE 1642\n1 CHR\n2 DATE 1 JAN 1643\n2 PLAC Lille\n/);
   assert.match(ged, /1 BURI\n2 DATE BET 1693 AND 1694\n/);
   assert.match(ged, /1 BURI\n2 DATE 20 MAR 1694\n2 PLAC Brno\n/);
-  assert.doesNotMatch(ged, /1 DEAT|2000|PRIVATE/);
-  assert.match(ged, /0 @I4@ INDI\n1 NAME Dan \/Example\/\n1 SEX M\n1 BIRT\n2 DATE 2001\n0 TRLR/);
+  assert.doesNotMatch(ged, /1 DEAT|2000|2001|PRIVATE|Carol|Dan|1 SEX [MF]\n0 TRLR/);
+  assert.match(ged, /0 @I3@ INDI\n1 NAME Žijící osoba\n0 @I4@ INDI\n1 NAME Žijící osoba\n0 TRLR/);
+});
+
+test('web GEDCOM masks living names, birth years, sex and identifying IDs by locale while keeping family links', (t) => {
+  for (const [locale, expectedLabel] of [['cs', 'Žijící osoba'], ['fr', 'Personne vivante'], ['en', 'Living person']]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `genealogy-gedcom-${locale}-`));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const dbPath = path.join(dir, 'engine.sqlite');
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(`
+        CREATE TABLE _meta (key, value);
+        CREATE TABLE persons (id, given_name, surname, full_name, sex, familysearch_id);
+        INSERT INTO persons VALUES
+          ('I10', 'Jean', 'Dupont', 'Jean Dupont', 'M', 'FS-10'),
+          ('fam_dupont_claire_1990', 'Claire', 'Dupont', 'Claire Dupont', 'F', 'LIV-99'),
+          ('fam_dupont_claire_1990_m', 'Marie', 'Moreau', 'Marie Moreau', 'F', NULL),
+          ('od_leroy_luc_1995', 'Luc', 'Leroy', 'Luc Leroy', 'M', NULL),
+          ('od_leroy_luc_1995_p', 'Paul', 'Leroy', 'Paul Leroy', 'M', NULL);
+        CREATE TABLE person_computed (person_id, in_main_component, is_living, birth_date, birth_year, death_date, death_year);
+        INSERT INTO person_computed VALUES
+          ('I10', 1, 0, '1920-01-01', 1920, '1988-05-05', 1988),
+          ('fam_dupont_claire_1990', 1, 1, '1990-06-15', 1990, NULL, NULL),
+          ('fam_dupont_claire_1990_m', 1, 0, '1922-02-02', 1922, '1991-03-03', 1991),
+          ('od_leroy_luc_1995', 0, 1, '1995-04-04', 1995, NULL, NULL),
+          ('od_leroy_luc_1995_p', 1, 0, '1918-01-01', 1918, '1985-01-01', 1985);
+        CREATE TABLE relationships (kind, status, from_person_id, to_person_id, role);
+        INSERT INTO relationships VALUES ('parent_child', 'accepted', 'I10', 'fam_dupont_claire_1990', 'father');
+        CREATE TABLE places (id, name);
+        CREATE TABLE events (id, kind, status, date_iso, year, year_end, precision, place_id);
+        INSERT INTO events VALUES
+          ('e1', 'birth', 'accepted', '1920-01-01', 1920, NULL, 'exact', NULL),
+          ('e2', 'birth', 'accepted', '1990-06-15', 1990, NULL, 'exact', NULL);
+        CREATE TABLE event_participants (event_id, person_id, role);
+        INSERT INTO event_participants VALUES ('e1', 'I10', 'principal'), ('e2', 'fam_dupont_claire_1990', 'principal');
+      `);
+      db.prepare("INSERT INTO _meta VALUES ('project_json', ?)").run(JSON.stringify({
+        locale,
+        living_policy: { gedcom_redact_living: true },
+      }));
+    } finally {
+      db.close();
+    }
+    const ged = exportGedcom551(dbPath);
+    assert.doesNotMatch(ged, /Claire|1990|fam_dupont_claire|LIV-99|od_leroy_luc|1995/, locale);
+    assert.match(ged, new RegExp(`0 @I1@ INDI\\n1 NAME ${expectedLabel}\\n1 FAMC @F1@\\n`), locale);
+    assert.match(ged, /0 @I2@ INDI\n1 NAME Marie \/Moreau\/\n1 SEX F\n/, locale);
+    assert.match(ged, /0 @I3@ INDI\n1 NAME Paul \/Leroy\/\n1 SEX M\n/, locale);
+    assert.match(ged, /0 @I10@ INDI\n1 NAME Jean \/Dupont\/\n1 SEX M\n1 BIRT\n2 DATE 1 JAN 1920\n1 _FSFTID FS-10\n1 FAMS @F1@\n/, locale);
+    assert.match(ged, /0 @F1@ FAM\n1 HUSB @I10@\n1 CHIL @I1@\n/, locale);
+  }
 });
 
 test('web search leaves out private family record text', (t) => {
