@@ -1,6 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
-import { getProjectConfig, searchFts } from '../lib/db.ts';
+import { areOrganizationsEnabled, getProjectConfig, searchFts } from '../lib/db.ts';
 import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
@@ -10,6 +10,8 @@ const isStatic = process.env.GENEALOGY_MODE === 'static';
 const q = isStatic ? '' : (Astro.url.searchParams.get('q') || '').trim();
 const kind = isStatic ? '' : (Astro.url.searchParams.get('type') || '').trim();
 const hits = q ? searchFts(q, kind || undefined, 50) : [];
+const orgsEnabled = areOrganizationsEnabled();
+const searchTypes = Object.entries(t.search.types).filter(([k]) => k !== 'organization' || orgsEnabled);
 ---
 <Base title={t.search.title}>
   <h1>{t.search.title}</h1>
@@ -32,7 +34,7 @@ const hits = q ? searchFts(q, kind || undefined, 50) : [];
         <input type="search" name="q" value={q} placeholder={t.search.placeholder} autofocus />
         <select name="type">
           <option value="">{t.search.allTypes}</option>
-          {Object.entries(t.search.types).map(([k, label]) => (
+          {searchTypes.map(([k, label]) => (
             <option value={k} selected={kind === k}>{label}</option>
           ))}
         </select>

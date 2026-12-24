@@ -10,6 +10,8 @@ export interface SiteRoutes {
   map: string;
   houses: string;
   places: string;
+  organizations: string;
+  organizationPrefix: string;
   fan: string;
   ancestors: string;
   familyTree: string;
@@ -36,6 +38,8 @@ export const EN_ROUTES: SiteRoutes = {
   map: '/map/',
   houses: '/houses/',
   places: '/places/',
+  organizations: '/organizations/',
+  organizationPrefix: '/organization/',
   fan: '/fan/',
   ancestors: '/ancestors/',
   familyTree: '/family-tree/',
@@ -62,6 +66,8 @@ export const CS_ROUTES: SiteRoutes = {
   map: '/mapa/',
   houses: '/domy/',
   places: '/obce/',
+  organizations: '/organizace/',
+  organizationPrefix: '/organizace/',
   fan: '/vejir/',
   ancestors: '/predci/',
   familyTree: '/velka-rodina/',
@@ -88,6 +94,8 @@ export const FR_ROUTES: SiteRoutes = {
   map: '/carte/',
   houses: '/maisons/',
   places: '/communes/',
+  organizations: '/organisations/',
+  organizationPrefix: '/organisation/',
   fan: '/eventail/',
   ancestors: '/ancetres/',
   familyTree: '/grande-famille/',
@@ -128,6 +136,7 @@ export const EXACT_ROUTE_REWRITES: Array<[string, string]> = [
   ['/mapa', '/map/'],
   ['/domy', '/houses/'],
   ['/obce', '/places/'],
+  ['/organizace', '/organizations/'],
   ['/vejir', '/fan/'],
   ['/predci', '/ancestors/'],
   ['/velka-rodina', '/family-tree/'],
@@ -149,6 +158,7 @@ export const EXACT_ROUTE_REWRITES: Array<[string, string]> = [
   ['/carte', '/map/'],
   ['/maisons', '/houses/'],
   ['/communes', '/places/'],
+  ['/organisations', '/organizations/'],
   ['/eventail', '/fan/'],
   ['/ancetres', '/ancestors/'],
   ['/grande-famille', '/family-tree/'],
@@ -173,6 +183,7 @@ export const PREFIX_ROUTE_REWRITES: Array<[string, string]> = [
   ['/pribuzny/', '/relative/'],
   ['/dum/', '/house/'],
   ['/obec/', '/place/'],
+  ['/organizace/', '/organization/'],
   ['/zdroj/', '/record/'],
   ['/rod/', '/lineage/'],
   ['/rodina/', '/family/'],
@@ -182,6 +193,7 @@ export const PREFIX_ROUTE_REWRITES: Array<[string, string]> = [
   ['/parent/', '/relative/'],
   ['/maison/', '/house/'],
   ['/commune/', '/place/'],
+  ['/organisation/', '/organization/'],
   ['/acte/', '/record/'],
   ['/lignee/', '/lineage/'],
   ['/famille/', '/family/'],

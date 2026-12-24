@@ -1,0 +1,44 @@
+---
+import Base from '../layouts/Base.astro';
+import { areOrganizationsEnabled, getProjectConfig, listOrganizations } from '../lib/db.ts';
+import { getDictionary, pluralize } from '../i18n/index.ts';
+
+if (!areOrganizationsEnabled()) {
+  return new Response('Not found', { status: 404 });
+}
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const orgs = listOrganizations();
+---
+<Base title={t.organization.headingAll}>
+  <h1>{t.organization.headingAll} ({orgs.length})</h1>
+  {orgs.length === 0 ? (
+    <p class="muted">{t.organization.emptyList}</p>
+  ) : (
+    <div class="vh">
+      {orgs.map((o: any) => (
+        <a class="vh-card" href={o.url}>
+          <b>{o.name}</b>
+          <span class="small muted">
+            {[
+              t.organizationKinds[o.kind] ?? o.kind,
+              o.seat_place_name,
+              o.years,
+            ].filter(Boolean).join(' · ')}
+          </span>
+          {o.people_count > 0 && (
+            <span class="small">
+              {o.people_count} {pluralize(o.people_count, t.houses.words.person, t.locale)}
+            </span>
+          )}
+        </a>
+      ))}
+    </div>
+  )}
+</Base>
+
+<style>
+  .vh { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0.65rem; }
+  .vh-card { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.75rem 0.95rem; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); color: var(--ink); text-decoration: none; }
+  .vh-card:hover { border-color: var(--accent); }
+</style>

@@ -76,6 +76,19 @@ const fmtAge = (ageText: string | null | undefined) => {
             </td>
           </tr>
         )}
+        {data.organizations?.length > 0 && (
+          <tr>
+            <th>{t.organization.recordRowLabel}</th>
+            <td>
+              {data.organizations.map((org: any, i: number) => (
+                <>
+                  {i > 0 && ', '}
+                  <a href={org.url}>{org.name}</a>
+                </>
+              ))}
+            </td>
+          </tr>
+        )}
         {data.participants.length > 0 && (
           <tr>
             <th>{t.recordsPage.tableConcerns}</th>

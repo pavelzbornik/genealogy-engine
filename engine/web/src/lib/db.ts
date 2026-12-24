@@ -29,6 +29,7 @@ export interface ProjectConfig {
     place_prefix: string;
     record_prefix: string;
     line_prefix: string;
+    organization_prefix?: string;
   };
   living_policy?: {
     show_on_web?: boolean;
@@ -76,6 +77,7 @@ export interface ProjectConfig {
     footer_note?: string;
     story?: { menu?: string; rod?: number; tlacitko?: string };
     curiosities_cards?: Array<{ nadpis: string; text: string }>;
+    features?: { organizations?: boolean; organizations_menu?: boolean };
   };
 }
 
@@ -311,6 +313,133 @@ function personUrl(p: { id: string; slug: string | null; is_direct_ancestor?: nu
   return p.is_direct_ancestor ? `${anc}${token}/` : `${rel}${token}/`;
 }
 
+function organizationPrefix(cfg: ProjectConfig): string {
+  if (cfg.url_policy?.organization_prefix) return cfg.url_policy.organization_prefix;
+  const loc = String(cfg.locale || 'cs').toLowerCase().slice(0, 2);
+  if (loc === 'fr') return '/organisation/';
+  if (loc === 'en') return '/organization/';
+  return '/organizace/';
+}
+
+function organizationSlug(id: string, slug?: string | null): string {
+  if (slug && String(slug).trim()) return String(slug).trim();
+  return id.replace(/^org_/, '');
+}
+
+function organizationUrl(id: string, slug: string | null | undefined, cfg: ProjectConfig): string {
+  return `${organizationPrefix(cfg)}${organizationSlug(id, slug)}/`;
+}
+
+function hasOrganizationsTable(db: DatabaseSync): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='organizations'").get());
+}
+
+function organizationsEnabledInDb(db: DatabaseSync, cfg: ProjectConfig): boolean {
+  if (cfg.site?.features?.organizations === false) return false;
+  if (!hasOrganizationsTable(db)) return false;
+  if (cfg.site?.features?.organizations === true) return true;
+  const row = db.prepare('SELECT COUNT(*) AS c FROM organizations').get() as { c: number };
+  return Number(row?.c || 0) > 0;
+}
+
+function hideLivingOnWeb(cfg: ProjectConfig): boolean {
+  return process.env.GENEALOGY_MODE === 'static' || cfg.living_policy?.show_on_web === false;
+}
+
+const CONF_RANK: Record<string, number> = { doc: 4, fam: 3, prob: 2, mh: 1, unk: 0 };
+
+function bestConf(confs: string[]): string {
+  let best = 'unk';
+  let bestScore = -1;
+  for (const c of confs) {
+    const score = CONF_RANK[c] ?? 0;
+    if (score > bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+  return best;
+}
+
+function formatYearRange(fromY: number | null, toY: number | null): string {
+  if (fromY != null && toY != null) return fromY === toY ? String(fromY) : `${fromY}–${toY}`;
+  if (fromY != null) return `${fromY}–`;
+  if (toY != null) return `–${toY}`;
+  return '';
+}
+
+function isOrganizationVisible(db: DatabaseSync, orgId: string, sourcesJson: string | null | undefined, cfg: ProjectConfig): boolean {
+  if (!hideLivingOnWeb(cfg)) return true;
+  const hasNonLivingParticipant = Boolean(db.prepare(`
+    SELECT 1
+    FROM events e
+    JOIN event_participants ep ON ep.event_id = e.id
+    LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+    WHERE e.organization_id = ? AND e.status <> 'superseded'
+      AND COALESCE(pc.is_living, 0) = 0
+    LIMIT 1
+  `).get(orgId));
+  if (hasNonLivingParticipant) return true;
+  const hasAnyParticipant = Boolean(db.prepare(`
+    SELECT 1
+    FROM events e
+    JOIN event_participants ep ON ep.event_id = e.id
+    WHERE e.organization_id = ? AND e.status <> 'superseded'
+    LIMIT 1
+  `).get(orgId));
+  if (hasAnyParticipant) {
+    // Only living participants exist on events: hide unless a non-private source explicitly documents the org itself.
+    const srcIds = parseJson<string[]>(sourcesJson, []).filter((s) => typeof s === 'string' && s);
+    if (srcIds.length === 0) return false;
+    const ph = srcIds.map(() => '?').join(',');
+    const pubSrc = db.prepare(`SELECT 1 FROM records WHERE id IN (${ph}) AND COALESCE(private, 0) = 0 LIMIT 1`).get(...srcIds);
+    return Boolean(pubSrc);
+  }
+  return true;
+}
+
+function hasUnrelatedPair(db: DatabaseSync, personIds: string[]): boolean {
+  const unique = Array.from(new Set(personIds));
+  if (unique.length < 2) return false;
+  const adj = new Map<string, string[]>();
+  const rows = db.prepare(`
+    SELECT from_person_id AS a, to_person_id AS b
+    FROM relationships
+    WHERE status = 'accepted' AND kind IN ('parent_child', 'couple', 'spouse')
+  `).all() as Array<{ a: string; b: string }>;
+  for (const r of rows) {
+    const a = String(r.a);
+    const b = String(r.b);
+    let la = adj.get(a);
+    if (!la) { la = []; adj.set(a, la); }
+    la.push(b);
+    let lb = adj.get(b);
+    if (!lb) { lb = []; adj.set(b, lb); }
+    lb.push(a);
+  }
+  const targets = new Set(unique);
+  const visited = new Set<string>();
+  const queue = [unique[0]];
+  visited.add(unique[0]);
+  let reached = 0;
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (targets.has(cur)) reached += 1;
+    if (reached === targets.size) return false;
+    for (const nxt of adj.get(cur) ?? []) {
+      if (!visited.has(nxt)) {
+        visited.add(nxt);
+        queue.push(nxt);
+      }
+    }
+  }
+  return reached < targets.size;
+}
+
+export function areOrganizationsEnabled(dbPath?: string): boolean {
+  return withDb((db) => organizationsEnabledInDb(db, getProjectConfigFromDb(db)), dbPath);
+}
+
 export function getProjectConfig(dbPath?: string): ProjectConfig {
   return withDb((db) => {
     const row = db.prepare("SELECT value FROM _meta WHERE key='project_json'").get() as { value?: string } | undefined;
@@ -329,6 +458,7 @@ export function getProjectConfig(dbPath?: string): ProjectConfig {
         place_prefix: raw.url_policy?.place_prefix ?? '/obec/',
         record_prefix: raw.url_policy?.record_prefix ?? '/zdroj/',
         line_prefix: raw.url_policy?.line_prefix ?? '/rod/',
+        organization_prefix: raw.url_policy?.organization_prefix,
       },
       living_policy: raw.living_policy ?? { show_on_web: true, presumed_dead_after_years: 100 },
       lineages: raw.lineages ?? [],
@@ -474,20 +604,40 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
 
     const pid = String(pRow.id);
 
-    // Events with place, address, and evidence
-    const evRows = db.prepare(`
-      SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision,
-             e.orig_calendar, e.orig_date, e.place_id, e.address_id, e.occupation, e.detail, e.conflict_note,
-             ep.role, ep.occupation AS role_occupation, ep.age_text AS role_age,
-             pl.name AS place_name, pl.lat AS place_lat, pl.lon AS place_lon, pl.extra_json AS place_extra_json,
-             ad.label AS address_label, ad.house_number AS address_number, ad.extra_json AS address_extra_json
-      FROM event_participants ep
-      JOIN events e ON e.id = ep.event_id
-      LEFT JOIN places pl ON pl.id = e.place_id
-      LEFT JOIN addresses ad ON ad.id = e.address_id
-      WHERE ep.person_id = ?
-      ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
-    `).all(pid) as Array<Record<string, any>>;
+    const orgsEnabled = organizationsEnabledInDb(db, cfg);
+    // Events with place, address, organisation, and evidence
+    const evRows = (orgsEnabled
+      ? db.prepare(`
+        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision,
+               e.orig_calendar, e.orig_date, e.place_id, e.address_id, e.occupation, e.detail, e.conflict_note,
+               e.organization_id, e.organization_role,
+               ep.role, ep.occupation AS role_occupation, ep.age_text AS role_age,
+               pl.name AS place_name, pl.lat AS place_lat, pl.lon AS place_lon, pl.extra_json AS place_extra_json,
+               ad.label AS address_label, ad.house_number AS address_number, ad.extra_json AS address_extra_json,
+               o.slug AS org_slug, o.name AS org_name, o.kind AS org_kind
+        FROM event_participants ep
+        JOIN events e ON e.id = ep.event_id
+        LEFT JOIN places pl ON pl.id = e.place_id
+        LEFT JOIN addresses ad ON ad.id = e.address_id
+        LEFT JOIN organizations o ON o.id = e.organization_id
+        WHERE ep.person_id = ?
+        ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
+      `).all(pid)
+      : db.prepare(`
+        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision,
+               e.orig_calendar, e.orig_date, e.place_id, e.address_id, e.occupation, e.detail, e.conflict_note,
+               NULL AS organization_id, NULL AS organization_role,
+               ep.role, ep.occupation AS role_occupation, ep.age_text AS role_age,
+               pl.name AS place_name, pl.lat AS place_lat, pl.lon AS place_lon, pl.extra_json AS place_extra_json,
+               ad.label AS address_label, ad.house_number AS address_number, ad.extra_json AS address_extra_json,
+               NULL AS org_slug, NULL AS org_name, NULL AS org_kind
+        FROM event_participants ep
+        JOIN events e ON e.id = ep.event_id
+        LEFT JOIN places pl ON pl.id = e.place_id
+        LEFT JOIN addresses ad ON ad.id = e.address_id
+        WHERE ep.person_id = ?
+        ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
+      `).all(pid)) as Array<Record<string, any>>;
 
     const evIds = evRows.map((r) => String(r.id));
     const evEvidenceMap = new Map<string, Array<{ record_id: string | null; confidence: string; title: string | null }>>();
@@ -539,6 +689,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       role: String(e.role),
       date_iso: e.date_iso ? String(e.date_iso) : null,
       year: e.year != null ? Number(e.year) : null,
+      year_end: e.year_end != null ? Number(e.year_end) : null,
       precision: String(e.precision || 'unknown'),
       orig_calendar: String(e.orig_calendar || 'gregorian'),
       orig_date: String(e.orig_date || ''),
@@ -550,6 +701,13 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       address_id: e.address_id ? String(e.address_id) : null,
       address_label: e.address_label ? String(e.address_label) : null,
       address_url: e.address_id ? `${cfg.url_policy.house_prefix}${addressSlug(String(e.address_id), parseJson(e.address_extra_json, {}))}/` : null,
+      organization_id: orgsEnabled && e.organization_id && e.org_name ? String(e.organization_id) : null,
+      organization_name: orgsEnabled && e.org_name ? String(e.org_name) : null,
+      organization_kind: orgsEnabled && e.org_kind ? String(e.org_kind) : null,
+      organization_url: orgsEnabled && e.organization_id && e.org_name
+        ? organizationUrl(String(e.organization_id), e.org_slug ? String(e.org_slug) : null, cfg)
+        : null,
+      organization_role: orgsEnabled && e.organization_role ? String(e.organization_role) : null,
       // The event's own trade belongs to its principal, not to a linked father or witness
       occupation: e.role_occupation || (isOwnRole(e.role) ? e.occupation : null) || null,
       age_text: e.role_age ? String(e.role_age) : null,
@@ -578,6 +736,49 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       if (ev.kind === 'occupation') addOcc(ev.occupation || ev.detail);
       else if (ev.kind !== 'membership' && ev.occupation) addOcc(ev.occupation);
     }
+
+    // Deduplicated organisations across own accepted/disputed events (strip shown on PersonProfile when >= 2)
+    const orgMap = new Map<string, {
+      id: string; name: string; kind: string; url: string; roles: string[]; minYear: number | null; maxYear: number | null;
+    }>();
+    if (orgsEnabled) {
+      for (const ev of allEvents) {
+        if (ev.status === 'superseded' || !isOwnRole(ev.role) || !ev.organization_id || !ev.organization_name || !ev.organization_url) continue;
+        let entry = orgMap.get(ev.organization_id);
+        if (!entry) {
+          entry = {
+            id: ev.organization_id,
+            name: ev.organization_name,
+            kind: ev.organization_kind || 'other',
+            url: ev.organization_url,
+            roles: [],
+            minYear: null,
+            maxYear: null,
+          };
+          orgMap.set(ev.organization_id, entry);
+        }
+        const roleTxt = String(ev.organization_role || ev.occupation || '').trim();
+        if (roleTxt && !entry.roles.some((r) => r.toLowerCase() === roleTxt.toLowerCase())) {
+          entry.roles.push(roleTxt);
+        }
+        for (const y of [ev.year, ev.year_end]) {
+          if (y != null) {
+            entry.minYear = entry.minYear == null ? y : Math.min(entry.minYear, y);
+            entry.maxYear = entry.maxYear == null ? y : Math.max(entry.maxYear, y);
+          }
+        }
+      }
+    }
+    const organizations = Array.from(orgMap.values())
+      .sort((a, b) => (a.minYear ?? 9999) - (b.minYear ?? 9999) || a.name.localeCompare(b.name))
+      .map((o) => ({
+        id: o.id,
+        name: o.name,
+        kind: o.kind,
+        url: o.url,
+        roles: o.roles,
+        years: o.minYear != null ? formatYearRange(o.minYear, o.maxYear ?? o.minYear) : '',
+      }));
 
     // Houses / addresses derived strictly from events (100% consistent with house pages!)
     const addressMap = new Map<string, { id: string; label: string; place_id: string | null; place_name: string | null; url: string }>();
@@ -1126,6 +1327,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       events,
       linkedEvents,
       occupations,
+      organizations,
       addresses: Array.from(addressMap.values()),
       parents,
       parentProof,
@@ -1453,6 +1655,41 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
         volume_ids: parseJson<string[]>(j.volume_ids_json, []),
       })),
       houses: mappedHouses,
+      organizations: (() => {
+        if (!organizationsEnabledInDb(db, cfg)) return [];
+        const hideLiving = hideLivingOnWeb(cfg);
+        const oRows = db.prepare(`
+          SELECT o.id, o.slug, o.name, o.kind, o.from_year, o.to_year, o.summary, o.sources_json
+          FROM organizations o
+          WHERE o.seat_place_id = ?
+          ORDER BY COALESCE(o.from_year, 9999), o.name
+        `).all(placeId) as Array<Record<string, any>>;
+        const out: Array<any> = [];
+        for (const o of oRows) {
+          const oid = String(o.id);
+          if (!isOrganizationVisible(db, oid, o.sources_json ? String(o.sources_json) : null, cfg)) continue;
+          const cntRow = db.prepare(`
+            SELECT COUNT(DISTINCT ep.person_id) AS c
+            FROM events e
+            JOIN event_participants ep ON ep.event_id = e.id
+            LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+            WHERE e.organization_id = ? AND e.status <> 'superseded'
+              ${hideLiving ? 'AND COALESCE(pc.is_living, 0) = 0' : ''}
+          `).get(oid) as { c: number };
+          out.push({
+            id: oid,
+            slug: organizationSlug(oid, o.slug ? String(o.slug) : null),
+            name: String(o.name || oid),
+            kind: String(o.kind || 'other'),
+            from_year: o.from_year != null ? Number(o.from_year) : null,
+            to_year: o.to_year != null ? Number(o.to_year) : null,
+            years: formatYearRange(o.from_year != null ? Number(o.from_year) : null, o.to_year != null ? Number(o.to_year) : null),
+            people_count: Number(cntRow?.c || 0),
+            url: organizationUrl(oid, o.slug ? String(o.slug) : null, cfg),
+          });
+        }
+        return out;
+      })(),
       otherPeople: otherPeopleRows
         .filter((p) => !housedPersonIds.has(String(p.id)))
         .map((p) => ({
@@ -1479,18 +1716,32 @@ export function getRecordPage(recordId: string, dbPath?: string) {
     `).get(recordId) as Record<string, any> | undefined;
     if (!rec) return null;
 
-    const evRows = db.prepare(`
-      SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date,
-             e.place_id, e.address_id, e.occupation, e.detail, ee.confidence,
-             pl.name AS place_name, pl.extra_json AS place_extra_json,
-             ad.label AS address_label, ad.extra_json AS address_extra_json
-      FROM event_evidence ee
-      JOIN events e ON e.id = ee.event_id
-      LEFT JOIN places pl ON pl.id = e.place_id
-      LEFT JOIN addresses ad ON ad.id = e.address_id
-      WHERE ee.record_id = ?
-      ORDER BY COALESCE(e.year, 9999), e.id
-    `).all(recordId) as Array<Record<string, any>>;
+    const orgsEnabled = organizationsEnabledInDb(db, cfg);
+    const evRows = (orgsEnabled
+      ? db.prepare(`
+        SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date,
+               e.place_id, e.address_id, e.organization_id, e.organization_role, e.occupation, e.detail, ee.confidence,
+               pl.name AS place_name, pl.extra_json AS place_extra_json,
+               ad.label AS address_label, ad.extra_json AS address_extra_json
+        FROM event_evidence ee
+        JOIN events e ON e.id = ee.event_id
+        LEFT JOIN places pl ON pl.id = e.place_id
+        LEFT JOIN addresses ad ON ad.id = e.address_id
+        WHERE ee.record_id = ?
+        ORDER BY COALESCE(e.year, 9999), e.id
+      `).all(recordId)
+      : db.prepare(`
+        SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date,
+               e.place_id, e.address_id, NULL AS organization_id, NULL AS organization_role, e.occupation, e.detail, ee.confidence,
+               pl.name AS place_name, pl.extra_json AS place_extra_json,
+               ad.label AS address_label, ad.extra_json AS address_extra_json
+        FROM event_evidence ee
+        JOIN events e ON e.id = ee.event_id
+        LEFT JOIN places pl ON pl.id = e.place_id
+        LEFT JOIN addresses ad ON ad.id = e.address_id
+        WHERE ee.record_id = ?
+        ORDER BY COALESCE(e.year, 9999), e.id
+      `).all(recordId)) as Array<Record<string, any>>;
 
     const evIdsRec = evRows.map((e) => String(e.id));
     const evPartMap = new Map<string, Array<{
@@ -1552,6 +1803,27 @@ export function getRecordPage(recordId: string, dbPath?: string) {
     const mediaRoot = resolveMediaRoot();
     const { has_img: hasImg, has_full: hasFull } = recordMediaFlags(mediaRoot, String(rec.id), rec.private);
 
+    const recordOrganizations: Array<{ id: string; name: string; kind: string; url: string }> = [];
+    if (orgsEnabled) {
+      const orgIdSet = new Set<string>();
+      for (const e of evRows) {
+        if (e.organization_id) orgIdSet.add(String(e.organization_id));
+      }
+      const allOrgs = db.prepare('SELECT id, slug, name, kind, sources_json FROM organizations ORDER BY name').all() as Array<Record<string, any>>;
+      for (const o of allOrgs) {
+        const oid = String(o.id);
+        const srcs = parseJson<string[]>(o.sources_json, []);
+        if (!orgIdSet.has(oid) && !srcs.includes(recordId)) continue;
+        if (!isOrganizationVisible(db, oid, o.sources_json ? String(o.sources_json) : null, cfg)) continue;
+        recordOrganizations.push({
+          id: oid,
+          name: String(o.name || oid),
+          kind: String(o.kind || 'other'),
+          url: organizationUrl(oid, o.slug ? String(o.slug) : null, cfg),
+        });
+      }
+    }
+
     return {
       record: {
         id: String(rec.id),
@@ -1604,6 +1876,324 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         death_year: p.death_year != null ? Number(p.death_year) : null,
         profile_url: personUrl({ id: String(p.person_id), slug: p.slug ? String(p.slug) : null, is_direct_ancestor: p.is_direct_ancestor }, cfg),
       })),
+      organizations: recordOrganizations,
+    };
+  }, dbPath);
+}
+
+export function listOrganizations(dbPath?: string) {
+  return withDb((db) => {
+    const cfg = getProjectConfigFromDb(db);
+    if (!organizationsEnabledInDb(db, cfg)) return [];
+    const hideLiving = hideLivingOnWeb(cfg);
+    const rows = db.prepare(`
+      SELECT o.id, o.slug, o.name, o.kind, o.seat_place_id, o.from_year, o.to_year, o.summary, o.sources_json,
+             pl.name AS seat_place_name, pl.extra_json AS seat_place_extra_json
+      FROM organizations o
+      LEFT JOIN places pl ON pl.id = o.seat_place_id
+      ORDER BY o.name
+    `).all() as Array<Record<string, any>>;
+    const out: Array<any> = [];
+    for (const r of rows) {
+      const oid = String(r.id);
+      if (!isOrganizationVisible(db, oid, r.sources_json ? String(r.sources_json) : null, cfg)) continue;
+      const cntRow = db.prepare(`
+        SELECT COUNT(DISTINCT ep.person_id) AS c
+        FROM events e
+        JOIN event_participants ep ON ep.event_id = e.id
+        LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+        WHERE e.organization_id = ? AND e.status <> 'superseded'
+          ${hideLiving ? 'AND COALESCE(pc.is_living, 0) = 0' : ''}
+      `).get(oid) as { c: number };
+      out.push({
+        id: oid,
+        slug: organizationSlug(oid, r.slug ? String(r.slug) : null),
+        name: String(r.name || oid),
+        kind: String(r.kind || 'other'),
+        seat_place_id: r.seat_place_id ? String(r.seat_place_id) : null,
+        seat_place_name: r.seat_place_name ? String(r.seat_place_name) : null,
+        seat_place_url: r.seat_place_id
+          ? `${cfg.url_policy.place_prefix}${placeSlug(String(r.seat_place_id), parseJson(r.seat_place_extra_json, {}))}/`
+          : null,
+        from_year: r.from_year != null ? Number(r.from_year) : null,
+        to_year: r.to_year != null ? Number(r.to_year) : null,
+        years: formatYearRange(r.from_year != null ? Number(r.from_year) : null, r.to_year != null ? Number(r.to_year) : null),
+        summary: String(r.summary || ''),
+        people_count: Number(cntRow?.c || 0),
+        url: organizationUrl(oid, r.slug ? String(r.slug) : null, cfg),
+      });
+    }
+    return out;
+  }, dbPath);
+}
+
+export function getOrganizationPage(slugOrId: string, dbPath?: string) {
+  return withDb((db) => {
+    const cfg = getProjectConfigFromDb(db);
+    if (!organizationsEnabledInDb(db, cfg)) return null;
+    const org = db.prepare(`
+      SELECT o.*,
+             pl.name AS seat_place_name, pl.lat AS seat_place_lat, pl.lon AS seat_place_lon, pl.extra_json AS seat_place_extra_json,
+             ad.label AS seat_address_label, ad.lat AS seat_address_lat, ad.lon AS seat_address_lon,
+             ad.precision AS seat_address_precision, ad.extra_json AS seat_address_extra_json
+      FROM organizations o
+      LEFT JOIN places pl ON pl.id = o.seat_place_id
+      LEFT JOIN addresses ad ON ad.id = o.seat_address_id
+      WHERE o.slug = ? OR o.id = ? OR o.id = 'org_' || ?
+      LIMIT 1
+    `).get(slugOrId, slugOrId, slugOrId) as Record<string, any> | undefined;
+    if (!org) return null;
+    const oid = String(org.id);
+    if (!isOrganizationVisible(db, oid, org.sources_json ? String(org.sources_json) : null, cfg)) return null;
+
+    const hideLiving = hideLivingOnWeb(cfg);
+    const idRows = db.prepare(`
+      SELECT scheme, code FROM organization_identifiers WHERE organization_id = ? ORDER BY scheme, code
+    `).all(oid) as Array<{ scheme: string; code: string }>;
+    const identifiersMap = parseJson<Record<string, string>>(org.identifiers_json, {});
+    const identifiers = idRows.length > 0
+      ? idRows.map((r) => ({ scheme: String(r.scheme), code: String(r.code) }))
+      : Object.entries(identifiersMap).map(([scheme, code]) => ({ scheme, code: String(code) }));
+    const primaryIdentifier = identifiers[0] ?? null;
+
+    const formerNames = parseJson<Array<{ name: string; from_year?: number | null; to_year?: number | null }>>(org.former_names_json, [])
+      .filter((x) => x && typeof x.name === 'string' && x.name.trim())
+      .map((x) => ({
+        name: x.name.trim(),
+        from_year: x.from_year != null ? Number(x.from_year) : null,
+        to_year: x.to_year != null ? Number(x.to_year) : null,
+        years: formatYearRange(x.from_year != null ? Number(x.from_year) : null, x.to_year != null ? Number(x.to_year) : null),
+      }));
+
+    // Events linked to this organisation
+    const evRows = db.prepare(`
+      SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision,
+             e.orig_calendar, e.orig_date, e.organization_role, e.occupation, e.detail,
+             e.place_id, pl.name AS place_name
+      FROM events e
+      LEFT JOIN places pl ON pl.id = e.place_id
+      WHERE e.organization_id = ? AND e.status <> 'superseded'
+      ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
+    `).all(oid) as Array<Record<string, any>>;
+
+    const evIds = evRows.map((e) => String(e.id));
+    const evPartMap = new Map<string, Array<Record<string, any>>>();
+    const evRecMap = new Map<string, Array<{ id: string; title: string; date_iso: string | null; date_text: string; confidence: string; href: string }>>();
+    const evConfMap = new Map<string, string[]>();
+
+    if (evIds.length > 0) {
+      const ph = evIds.map(() => '?').join(',');
+      const pRows = db.prepare(`
+        SELECT ep.event_id, ep.person_id, ep.role, ep.occupation,
+               p.full_name, p.slug, pc.is_direct_ancestor, pc.in_main_component,
+               pc.is_living, pc.birth_year, pc.death_year
+        FROM event_participants ep
+        JOIN persons p ON p.id = ep.person_id
+        LEFT JOIN person_computed pc ON pc.person_id = p.id
+        WHERE ep.event_id IN (${ph})
+        ORDER BY p.full_name
+      `).all(...evIds) as Array<Record<string, any>>;
+      for (const pr of pRows) {
+        const eid = String(pr.event_id);
+        const list = evPartMap.get(eid) ?? [];
+        list.push(pr);
+        evPartMap.set(eid, list);
+      }
+
+      const rRows = db.prepare(`
+        SELECT ee.event_id, ee.record_id, ee.confidence,
+               r.title, r.date_iso, r.date_text, r.private
+        FROM event_evidence ee
+        LEFT JOIN records r ON r.id = ee.record_id
+        WHERE ee.event_id IN (${ph})
+      `).all(...evIds) as Array<Record<string, any>>;
+      for (const rr of rRows) {
+        const eid = String(rr.event_id);
+        const confs = evConfMap.get(eid) ?? [];
+        confs.push(String(rr.confidence || 'unk'));
+        evConfMap.set(eid, confs);
+        if (rr.record_id && !(hideLiving && Number(rr.private))) {
+          const recs = evRecMap.get(eid) ?? [];
+          const rid = String(rr.record_id);
+          if (!recs.some((x) => x.id === rid)) {
+            recs.push({
+              id: rid,
+              title: String(rr.title || rid),
+              date_iso: rr.date_iso ? String(rr.date_iso) : null,
+              date_text: String(rr.date_text || ''),
+              confidence: String(rr.confidence || 'unk'),
+              href: `${cfg.url_policy.record_prefix}${rid}/`,
+            });
+          }
+          evRecMap.set(eid, recs);
+        }
+      }
+    }
+
+    const peopleMap = new Map<string, {
+      id: string;
+      full_name: string;
+      birth_year: number | null;
+      death_year: number | null;
+      is_living: boolean;
+      in_main_component: boolean;
+      profile_url: string;
+      roles: string[];
+      minYear: number | null;
+      maxYear: number | null;
+      confs: string[];
+      records: Array<{ id: string; title: string; date_iso: string | null; date_text: string; confidence: string; href: string }>;
+    }>();
+    const orgEvents: Array<any> = [];
+
+    for (const ev of evRows) {
+      const eid = String(ev.id);
+      const rawParts = evPartMap.get(eid) ?? [];
+      const visibleParts = hideLiving ? rawParts.filter((p) => !p.is_living) : rawParts;
+      const evRecs = evRecMap.get(eid) ?? [];
+      const evConfs = evConfMap.get(eid) ?? [];
+
+      if (rawParts.length === 0) {
+        // Pure organisation-level event (no person card): show in separate chronology.
+        orgEvents.push({
+          id: eid,
+          kind: String(ev.kind),
+          date_iso: ev.date_iso ? String(ev.date_iso) : null,
+          year: ev.year != null ? Number(ev.year) : null,
+          year_end: ev.year_end != null ? Number(ev.year_end) : null,
+          orig_calendar: String(ev.orig_calendar || 'gregorian'),
+          orig_date: String(ev.orig_date || ''),
+          place_name: ev.place_name ? String(ev.place_name) : null,
+          detail: String(ev.detail || ''),
+          records: evRecs,
+        });
+        continue;
+      }
+
+      for (const pr of visibleParts) {
+        const pid = String(pr.person_id);
+        let card = peopleMap.get(pid);
+        if (!card) {
+          card = {
+            id: pid,
+            full_name: String(pr.full_name || pid),
+            birth_year: pr.birth_year != null ? Number(pr.birth_year) : null,
+            death_year: pr.death_year != null ? Number(pr.death_year) : null,
+            is_living: Boolean(pr.is_living),
+            in_main_component: Boolean(pr.in_main_component),
+            profile_url: personUrl({ id: pid, slug: pr.slug ? String(pr.slug) : null, is_direct_ancestor: pr.is_direct_ancestor }, cfg),
+            roles: [],
+            minYear: null,
+            maxYear: null,
+            confs: [],
+            records: [],
+          };
+          peopleMap.set(pid, card);
+        }
+        const roleTxt = String(ev.organization_role || pr.occupation || ev.occupation || ev.detail || '').trim();
+        if (roleTxt && !card.roles.some((r) => r.toLowerCase() === roleTxt.toLowerCase())) {
+          card.roles.push(roleTxt);
+        }
+        for (const y of [ev.year != null ? Number(ev.year) : null, ev.year_end != null ? Number(ev.year_end) : null]) {
+          if (y != null) {
+            card.minYear = card.minYear == null ? y : Math.min(card.minYear, y);
+            card.maxYear = card.maxYear == null ? y : Math.max(card.maxYear, y);
+          }
+        }
+        card.confs.push(...evConfs);
+        for (const r of evRecs) {
+          if (!card.records.some((x) => x.id === r.id)) card.records.push(r);
+        }
+      }
+    }
+
+    const people = Array.from(peopleMap.values())
+      .sort((a, b) => (a.minYear ?? 9999) - (b.minYear ?? 9999) || a.full_name.localeCompare(b.full_name))
+      .map((p) => ({
+        id: p.id,
+        full_name: p.full_name,
+        birth_year: p.birth_year,
+        death_year: p.death_year,
+        is_living: p.is_living,
+        in_main_component: p.in_main_component,
+        profile_url: p.profile_url,
+        roles: p.roles,
+        years: p.minYear != null ? formatYearRange(p.minYear, p.maxYear ?? p.minYear) : '',
+        confidence: bestConf(p.confs),
+        records: p.records,
+      }));
+
+    // Organisation-level cited sources
+    const srcIds = parseJson<string[]>(org.sources_json, []).filter((s) => typeof s === 'string' && s);
+    const sources: Array<{ id: string; title: string; summary: string; date_iso: string | null; date_text: string; href: string }> = [];
+    if (srcIds.length > 0) {
+      const phS = srcIds.map(() => '?').join(',');
+      const sRows = db.prepare(`
+        SELECT id, title, summary, date_iso, date_text, private
+        FROM records WHERE id IN (${phS})
+        ORDER BY COALESCE(year, 9999), id
+      `).all(...srcIds) as Array<Record<string, any>>;
+      for (const s of sRows) {
+        if (hideLiving && Number(s.private)) continue;
+        const sid = String(s.id);
+        sources.push({
+          id: sid,
+          title: String(s.title || sid),
+          summary: String(s.summary || ''),
+          date_iso: s.date_iso ? String(s.date_iso) : null,
+          date_text: String(s.date_text || ''),
+          href: `${cfg.url_policy.record_prefix}${sid}/`,
+        });
+      }
+    }
+
+    const lat = org.seat_address_lat != null
+      ? Number(org.seat_address_lat)
+      : org.seat_place_lat != null
+        ? Number(org.seat_place_lat)
+        : null;
+    const lon = org.seat_address_lon != null
+      ? Number(org.seat_address_lon)
+      : org.seat_place_lon != null
+        ? Number(org.seat_place_lon)
+        : null;
+    const seatPlaceUrl = org.seat_place_id
+      ? `${cfg.url_policy.place_prefix}${placeSlug(String(org.seat_place_id), parseJson(org.seat_place_extra_json, {}))}/`
+      : null;
+    const seatAddressUrl = org.seat_address_id
+      ? `${cfg.url_policy.house_prefix}${addressSlug(String(org.seat_address_id), parseJson(org.seat_address_extra_json, {}))}/`
+      : null;
+
+    return {
+      organization: {
+        id: oid,
+        slug: organizationSlug(oid, org.slug ? String(org.slug) : null),
+        name: String(org.name || oid),
+        kind: String(org.kind || 'other'),
+        from_year: org.from_year != null ? Number(org.from_year) : null,
+        to_year: org.to_year != null ? Number(org.to_year) : null,
+        years: formatYearRange(org.from_year != null ? Number(org.from_year) : null, org.to_year != null ? Number(org.to_year) : null),
+        summary: String(org.summary || ''),
+        url: String(org.url || ''),
+        page_url: organizationUrl(oid, org.slug ? String(org.slug) : null, cfg),
+        identifiers,
+        primary_identifier: primaryIdentifier,
+        former_names: formerNames,
+        seat_place_id: org.seat_place_id ? String(org.seat_place_id) : null,
+        seat_place_name: org.seat_place_name ? String(org.seat_place_name) : null,
+        seat_place_url: seatPlaceUrl,
+        seat_address_id: org.seat_address_id ? String(org.seat_address_id) : null,
+        seat_address_label: org.seat_address_label ? String(org.seat_address_label) : null,
+        seat_address_url: seatAddressUrl,
+        seat_precision: String(org.seat_address_precision || (org.seat_place_lat != null ? 'obec' : '')),
+        lat,
+        lon,
+        has_documented_source: sources.length > 0 || people.some((p) => p.confidence === 'doc') || orgEvents.some((e) => e.records.length > 0),
+      },
+      people,
+      show_research_clue: hasUnrelatedPair(db, people.map((p) => p.id)),
+      orgEvents,
+      sources,
     };
   }, dbPath);
 }
@@ -1733,13 +2323,19 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
   if (!folded) return [];
   return withDb((db) => {
     const cfg = getProjectConfigFromDb(db);
-    const typed = entityType && ['person', 'record', 'log', 'story', 'research'].includes(entityType);
+    const orgsEnabled = organizationsEnabledInDb(db, cfg);
+    if (entityType === 'organization' && !orgsEnabled) return [];
+    const allowedTypes = orgsEnabled
+      ? ['person', 'record', 'organization', 'log', 'story', 'research']
+      : ['person', 'record', 'log', 'story', 'research'];
+    const typed = entityType && allowedTypes.includes(entityType);
+    const orgClause = orgsEnabled ? '' : "AND entity_type != 'organization'";
     let rows: Array<Record<string, any>>;
     try {
       rows = db.prepare(`
         SELECT entity_type, entity_id, title, original, CASE WHEN original IS NOT NULL THEN body END AS body,
                snippet(visitor_fts, 3, char(1), char(2), char(3), 20) AS snippet
-        FROM visitor_fts WHERE visitor_fts MATCH ? AND entity_type != 'private_record' ${typed ? 'AND entity_type = ?' : ''}
+        FROM visitor_fts WHERE visitor_fts MATCH ? AND entity_type != 'private_record' ${orgClause} ${typed ? 'AND entity_type = ?' : ''}
         ORDER BY rank LIMIT ?
       `).all(folded, ...(typed ? [entityType] : []), limit) as Array<Record<string, any>>;
     } catch {
@@ -1747,7 +2343,8 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
     }
 
     const tDict = getDictionary(cfg.locale);
-    return rows.map((r) => {
+    const out: Array<any> = [];
+    for (const r of rows) {
       const et = String(r.entity_type);
       const eid = String(r.entity_id);
       let url: string | null = null;
@@ -1778,8 +2375,15 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
         const rec = db.prepare('SELECT title FROM records WHERE id = ?').get(eid) as { title?: string } | undefined;
         if (rec?.title) displayTitle = rec.title;
         url = `${cfg.url_policy.record_prefix}${eid}/`;
+      } else if (et === 'organization') {
+        if (!orgsEnabled) continue;
+        const org = db.prepare('SELECT id, slug, name, kind, sources_json FROM organizations WHERE id = ?').get(eid) as Record<string, any> | undefined;
+        if (!org || !isOrganizationVisible(db, eid, org.sources_json ? String(org.sources_json) : null, cfg)) continue;
+        displayTitle = String(org.name || eid);
+        url = organizationUrl(eid, org.slug ? String(org.slug) : null, cfg);
+        badge = tDict.organizationKinds[String(org.kind || 'other')] ?? null;
       }
-      return {
+      out.push({
         entity_type: et,
         entity_id: eid,
         title: displayTitle,
@@ -1788,13 +2392,15 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
         snippet: originalSnippet(r).replaceAll('\x03', '…').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
           .replaceAll('\x01', '<mark>').replaceAll('\x02', '</mark>'),
         url,
-      };
-    });
+      });
+    }
+    return out;
   }, dbPath);
 }
 
 export function listStaticSlugs(dbPath?: string) {
   return withDb((db) => {
+    const cfg = getProjectConfigFromDb(db);
     const ancestors = (db.prepare(`
       SELECT COALESCE(p.slug, p.id) AS slug
       FROM persons p JOIN person_computed pc ON pc.person_id = p.id
@@ -1812,7 +2418,12 @@ export function listStaticSlugs(dbPath?: string) {
     const places = (db.prepare('SELECT id, extra_json FROM places').all() as Array<{ id: string; extra_json?: string }>)
       .map((r) => placeSlug(r.id, parseJson<Record<string, any>>(r.extra_json, {})));
     const records = (db.prepare('SELECT id FROM records').all() as Array<{ id: string }>).map((r) => r.id);
-    return { ancestors, relatives, addresses, places, records };
+    const organizations = organizationsEnabledInDb(db, cfg)
+      ? (db.prepare('SELECT id, slug, sources_json FROM organizations ORDER BY id').all() as Array<{ id: string; slug?: string | null; sources_json?: string | null }>)
+          .filter((r) => isOrganizationVisible(db, r.id, r.sources_json, cfg))
+          .map((r) => organizationSlug(r.id, r.slug))
+      : [];
+    return { ancestors, relatives, addresses, places, records, organizations };
   }, dbPath);
 }
 
@@ -1833,6 +2444,7 @@ function getProjectConfigFromDb(db: DatabaseSync): ProjectConfig {
       place_prefix: raw.url_policy?.place_prefix ?? '/obec/',
       record_prefix: raw.url_policy?.record_prefix ?? '/zdroj/',
       line_prefix: raw.url_policy?.line_prefix ?? '/rod/',
+      organization_prefix: raw.url_policy?.organization_prefix,
     },
       living_policy: raw.living_policy ?? { show_on_web: true, presumed_dead_after_years: 100 },
       lineages: raw.lineages ?? [],

@@ -1,0 +1,263 @@
+---
+import Base from '../../layouts/Base.astro';
+import HouseMap from '../../components/HouseMap.astro';
+import { getOrganizationPage, getProjectConfig, listStaticSlugs } from '../../lib/db.ts';
+import { formatRecordDate } from '../../lib/personLabels.ts';
+import { formatIsoDate, getDictionary, getRoutes } from '../../i18n/index.ts';
+
+export function getStaticPaths() {
+  return listStaticSlugs().organizations.map((slug) => ({ params: { slug } }));
+}
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const routes = getRoutes(cfg.locale);
+const data = getOrganizationPage(String(Astro.params.slug || ''));
+if (!data) {
+  return new Response('Organisation not found', { status: 404 });
+}
+const o = data.organization;
+const kindLabel = t.organizationKinds[o.kind] ?? o.kind;
+const safeExternalUrl = /^https?:\/\//i.test(o.url || '') ? o.url : '';
+const fmtLife = (p: any) => {
+  if (p.birth_year && p.death_year) return `${p.birth_year}–${p.death_year}`;
+  if (p.birth_year) return `* ${p.birth_year}`;
+  if (p.death_year) return `† ${p.death_year}`;
+  return '';
+};
+const confCls = (c: string) =>
+  c === 'doc' ? 'st-doc' : c === 'fam' ? 'st-fam' : c === 'prob' ? 'st-prob' : c === 'mh' ? 'st-mh' : 'st-unk';
+
+const mapHouses = o.lat != null && o.lon != null
+  ? [{
+      lat: o.lat,
+      lon: o.lon,
+      label: [o.seat_place_name, o.seat_address_label].filter(Boolean).join(' · ') || o.name,
+      url: o.seat_address_url || o.seat_place_url || o.page_url,
+      precision: o.seat_precision || 'obec',
+      place_name: o.seat_place_name || o.name,
+    }]
+  : [];
+---
+<Base title={o.name} description={o.summary || `${o.name} (${kindLabel})`}>
+  <div class="crumbs">
+    {o.seat_place_url && o.seat_place_name ? (
+      <>
+        <a href={routes.houses}>{t.nav.houses}</a>
+        <span>·</span>
+        <a href={o.seat_place_url}>{o.seat_place_name}</a>
+        <span>·</span>
+        <span>{o.name}</span>
+      </>
+    ) : (
+      <>
+        <a href={routes.organizations}>{t.organization.headingAll}</a>
+        <span>·</span>
+        <span>{o.name}</span>
+      </>
+    )}
+  </div>
+
+  <h1 class="org-title">{o.name}</h1>
+
+  <div class="chips">
+    <span class="chip">{kindLabel}</span>
+    {o.years && <span class="chip">{o.years}</span>}
+    {o.seat_place_name && o.seat_place_url && (
+      <a class="chip" href={o.seat_place_url}>{o.seat_place_name}</a>
+    )}
+    {o.has_documented_source && (
+      <span class="chip st-doc">{t.organization.verifiedBadge}</span>
+    )}
+    {safeExternalUrl && (
+      <a class="chip chip-ext" href={safeExternalUrl} target="_blank" rel="noopener">
+        {t.organization.registerEntry}{o.primary_identifier ? ` (${o.primary_identifier.code})` : ''}
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M6 3h7v7M13 3L6 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </a>
+    )}
+  </div>
+
+  {o.summary && <p class="lead org-lead">{o.summary}</p>}
+  {o.seat_address_label && (
+    <p class="seat-line">
+      {t.organization.seatPrefix}{' '}
+      {o.seat_address_url ? <a href={o.seat_address_url}>{o.seat_address_label}</a> : o.seat_address_label}
+      {o.seat_place_name && (
+        <>, {o.seat_place_url ? <a href={o.seat_place_url}>{o.seat_place_name}</a> : o.seat_place_name}</>
+      )}
+    </p>
+  )}
+
+  {o.former_names.length > 0 && (
+    <section>
+      <h2>{t.organization.formerNamesHeading}</h2>
+      <ul class="names-list">
+        {o.former_names.map((fn: any) => (
+          <li>
+            <b>{fn.name}</b>
+            {fn.years && <span class="muted"> ({fn.years})</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )}
+
+  {data.people.length > 0 && (
+    <section>
+      <h2>{t.organization.peopleHeading}</h2>
+      {data.show_research_clue && (
+        <div class="hint-box">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4" />
+            <path d="M8 7v4M8 4.8h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+          <span>{t.organization.researchClueNote}</span>
+        </div>
+      )}
+      <div class="ppl">
+        {data.people.map((p: any) => (
+          <article class="ppl-card">
+            <div class="ppl-head">
+              <a class="ppl-name" href={p.profile_url}>{p.full_name}</a>
+              {fmtLife(p) && <span class="ppl-yrs">{fmtLife(p)}</span>}
+            </div>
+            {p.roles.length > 0 && <div class="ppl-role">{p.roles.join(' · ')}</div>}
+            {(p.years || p.confidence !== 'unk') && (
+              <div class="ppl-meta">
+                {p.years && <span>{p.years}</span>}
+                {p.confidence !== 'unk' && <span class={`chip ${confCls(p.confidence)}`}>{p.confidence}</span>}
+              </div>
+            )}
+            {p.records.length > 0 && (
+              <div class="ppl-src">
+                {p.records.map((r: any) => (
+                  <a class="src-pill" href={r.href}>
+                    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+                      <path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13" fill="none" stroke="currentColor" stroke-width="1.2" />
+                    </svg>
+                    {r.title}
+                  </a>
+                ))}
+              </div>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
+  )}
+
+  {data.orgEvents.length > 0 && (
+    <section>
+      <h2>{t.organization.chronologyHeading}</h2>
+      <ol class="hl-axis">
+        {data.orgEvents.map((ev: any) => (
+          <li>
+            <span class="hl-dot" aria-hidden="true"></span>
+            <b class="hl-year">{ev.year && ev.year_end && ev.year !== ev.year_end ? `${ev.year}–${ev.year_end}` : (ev.year ?? '—')}</b>
+            <div class="hl-body">
+              <p>
+                <b>{t.eventKinds[ev.kind] ?? ev.kind}</b>
+                {ev.date_iso && String(ev.date_iso) !== String(ev.year) && (
+                  <span class="muted"> ({formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar)})</span>
+                )}
+                {ev.detail && <span> — {ev.detail}</span>}
+              </p>
+              {ev.records.length > 0 && (
+                <p class="hl-src">
+                  {ev.records.map((r: any) => (
+                    <a class="src-pill" href={r.href}>
+                      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+                        <path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13" fill="none" stroke="currentColor" stroke-width="1.2" />
+                      </svg>
+                      {r.title}
+                    </a>
+                  ))}
+                </p>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
+  )}
+
+  {mapHouses.length > 0 && (
+    <section>
+      <h2>{t.organization.mapHeading}</h2>
+      <div class="map-card">
+        <HouseMap houses={mapHouses} height="260px" zoom={o.seat_address_id ? 16 : 13} />
+        {o.seat_place_name && (
+          <p class="map-caption">
+            {t.organization.mapCaptionPlace}{' '}
+            {o.seat_place_url ? <a href={o.seat_place_url}>{o.seat_place_name}</a> : o.seat_place_name}
+            {o.lat != null && o.lon != null && ` (${o.lat.toFixed(4)}° N, ${o.lon.toFixed(4)}° E)`}.
+          </p>
+        )}
+      </div>
+    </section>
+  )}
+
+  {data.sources.length > 0 && (
+    <section>
+      <h2>{t.organization.sourcesHeading}</h2>
+      <div class="src-list">
+        {data.sources.map((s: any) => {
+          const dt = formatRecordDate(s.date_text, s.date_iso, t.locale);
+          return (
+            <div class="src-row">
+              <div>
+                <a class="src-title" href={s.href}>{s.title}</a>
+                {(dt || s.summary) && (
+                  <div class="src-meta">{[dt, s.summary].filter(Boolean).join(' · ')}</div>
+                )}
+              </div>
+              <span class="chip st-doc">doc</span>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  )}
+</Base>
+
+<style>
+  .org-title { font-size: clamp(1.85rem, 4.5vw, 2.75rem); margin: 0.2em 0 0.35em; }
+  .org-lead { font-size: 1.08rem; color: var(--muted); max-width: 48rem; margin: 0.4rem 0 0.5rem; line-height: 1.65; }
+  .seat-line { font-size: 0.92rem; color: var(--muted); margin: 0 0 1.2rem; }
+  .chip-ext { background: var(--paper); border: 1px solid #cdbfa9; color: var(--accent); font-weight: 600; }
+  .chip-ext:hover { border-color: var(--accent); color: #5f3b17; }
+  .names-list { margin: 0.4rem 0 0; padding-left: 1.2rem; }
+  .names-list li { margin: 0.25rem 0; }
+  .hint-box { background: #fff8ea; border: 1px solid var(--cream-line); padding: 0.75rem 1rem; border-radius: var(--radius); margin: 0.8rem 0 1rem; font-size: 0.92rem; color: #4c3b28; display: flex; gap: 0.6rem; align-items: flex-start; }
+  .hint-box svg { flex-shrink: 0; margin-top: 0.15rem; color: var(--accent); }
+  .ppl { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 0.8rem; }
+  .ppl-card { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.85rem 1rem; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); color: var(--ink); }
+  .ppl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+  .ppl-name { color: #3b2e22; font-size: 1rem; font-weight: 600; text-decoration: none; }
+  .ppl-name:hover { color: var(--accent); text-decoration: underline; }
+  .ppl-role { font-size: 0.9rem; color: var(--ink); }
+  .ppl-yrs { font-size: 0.83rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
+  .ppl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; font-size: 0.84rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .ppl-src { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.25rem; }
+  .src-pill { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.82rem; padding: 0.22rem 0.6rem; border: 1px solid var(--cream-line); border-radius: 6px; background: #fffdf8; color: var(--accent); text-decoration: none; }
+  .src-pill:hover { border-color: var(--accent); }
+  .hl-axis { position: relative; list-style: none; margin: 0.5rem 0 0; padding: 0 0 0 0.6rem; }
+  .hl-axis::before { content: ''; position: absolute; left: 0; top: 0.5rem; bottom: 0; width: 2px; background: var(--line); }
+  .hl-axis li { position: relative; display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 0 1.2rem; padding: 0 0 1.2rem 1.2rem; }
+  .hl-dot { position: absolute; left: -0.65rem; top: 0.25rem; width: 1rem; height: 1rem; border-radius: 50%; background: var(--doc); border: 3px solid var(--bg); box-shadow: 0 0 0 2px var(--doc); }
+  .hl-year { font-family: var(--serif); font-size: 1.35rem; line-height: 1.2; color: #3b2e22; }
+  .hl-body p { margin: 0 0 0.4rem; line-height: 1.6; }
+  .hl-src { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .map-card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.75rem; }
+  .map-caption { margin: 0.6rem 0 0; font-size: 0.86rem; color: var(--muted); }
+  .src-list { display: grid; gap: 0.65rem; }
+  .src-row { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.8rem 1rem; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.35rem 1rem; }
+  .src-row .src-title { font-weight: 600; color: #3b2e22; text-decoration: none; }
+  .src-row .src-meta { font-size: 0.85rem; color: var(--muted); }
+  @media (max-width: 760px) {
+    .ppl { grid-template-columns: 1fr; }
+    .hl-axis li { grid-template-columns: 1fr; }
+  }
+</style>
