@@ -117,6 +117,14 @@ def validate_estate_metadata(val: Any) -> Optional[str]:
 
 
 ALLOWED_BUNDLE_KEYS = frozenset({"record", "new_persons", "events", "relationships", "exceptions"})
+ALLOWED_DATE_KEYS = frozenset({"iso", "year", "year_end", "month", "day", "precision", "orig_calendar", "orig_text"})
+
+_DATE_KEY_HINTS = {
+    "raw": "iso",
+    "date": "iso",
+    "text": "orig_text",
+    "calendar": "orig_calendar",
+}
 
 _BUNDLE_KEY_HINTS = {
     "persons": "new_persons",
@@ -417,6 +425,26 @@ def _normalize_transcription(tr: Any) -> Any:
     return out
 
 
+def validate_date_dict(raw: Any, label: str) -> List[Dict[str, Any]]:
+    """Reject unknown keys in a structured date object (e.g. `raw` instead of `iso` / `orig_text`)."""
+    if not isinstance(raw, dict):
+        return []
+    allowed = sorted(ALLOWED_DATE_KEYS)
+    out: List[Dict[str, Any]] = []
+    for key in sorted(set(raw.keys()) - ALLOWED_DATE_KEYS):
+        hint = _suggest_value(key, allowed, _DATE_KEY_HINTS)
+        hint_txt = f" (did you mean '{hint}'?)" if hint else ""
+        out.append({
+            "severity": "hard",
+            "code": "unknown_date_key",
+            "message": (
+                f"Unknown date key '{key}' on {label}{hint_txt}. "
+                f"Allowed date keys: {', '.join(allowed)} (or pass a date string like \"1850-05-12\")."
+            ),
+        })
+    return out
+
+
 def _normalize_date_field(raw: Any) -> Dict[str, Any]:
     if isinstance(raw, dict):
         if raw.get("orig_calendar") == "republican" and raw.get("orig_text") and not raw.get("iso"):
@@ -612,6 +640,13 @@ def validate_record_bundle(
     cod_err = validate_cause_of_death(rec.get("cause_of_death"))
     if cod_err:
         errors.append({"severity": "hard", "code": "invalid_cause_of_death", "message": cod_err})
+    if "private" in rec and rec["private"] is not None and type(rec["private"]) is not bool:
+        errors.append({
+            "severity": "hard",
+            "code": "invalid_private",
+            "message": f"Record '{rec_id}' private flag must be a boolean (got {type(rec['private']).__name__})",
+        })
+    errors.extend(validate_date_dict(rec.get("date"), f"record '{rec_id}'"))
 
     # A family record's date is when the family told us, and testimony needs no structured event to be kept.
     family = (volumes.get(vol_id) or {}).get("portal") == "family"
@@ -725,6 +760,7 @@ def validate_record_bundle(
             err = id_error("Event", eid)
             if err:
                 errors.append(err)
+        errors.extend(validate_date_dict(ev.get("date"), f"event '{eid}'"))
         if ekind not in ont.event_kinds:
             allowed_kinds = sorted(ont.event_kinds)
             hint = _suggest_value(ekind, allowed_kinds, _EVENT_KIND_HINTS)

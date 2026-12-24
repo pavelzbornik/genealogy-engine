@@ -152,7 +152,7 @@ def build_parser() -> argparse.ArgumentParser:
             '              "date": "YYYY-MM-DD", "title": "...", "summary": "...", "url": "https://...",\n'
             '              "extraction_state": "complete|partial", "transcription": {"orig": "...", "translation": "..."}},\n'
             '   "new_persons": [{"id": "<ascii_id>", "full_name": "...", "sex": "M|F|U"}],\n'
-            '   "events": [{"id": "<ascii_id>", "kind": "baptism", "date": {"raw": "...", "year": 1850, "precision": "exact"},\n'
+            '   "events": [{"id": "<ascii_id>", "kind": "baptism", "date": {"iso": "1850-05-12", "year": 1850, "month": 5, "day": 12, "precision": "exact"},\n'
             '               "place_id": "pl_...", "address_id": "addr_...", "detail": "...",\n'
             '               "participants": [{"person_id": "...", "role": "principal|father|mother|godparent|witness|heir|...",\n'
             '                                 "occupation": "...", "age_text": "30"}],\n'
@@ -174,8 +174,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_show.add_argument("--media", action="store_true", help="List scan and preview paths and removal blockers")
     p_update = rec_sub.add_parser("update", help="Patch a record without replacing its events")
     p_update.add_argument("id", help="Canonical record ID")
-    p_update.add_argument("patch", help="JSON file or inline object with title, summary, url, scan, kind, date "
-                          "or transcription. Use null to clear optional fields.")
+    p_update.add_argument("patch", help="JSON file or inline object with title, summary, url, scan, kind, date, "
+                          "private or transcription. Use null to clear optional fields.")
     p_update.add_argument("--dry-run", action="store_true", help="Validate and list changes without writing")
 
     p_rec_rm = rec_sub.add_parser("remove", help="Remove a record; refuses while events, links or exceptions cite it")

@@ -285,7 +285,7 @@ def test_batch_rehearsal_stores_no_findings_and_the_workspace_still_gets_them(wo
     assert runs == [False, False] * 3
     runs.clear()
     assert run_manifest(workspace, steps)["ok"]
-    assert runs == [False, False] * 3 + [False, False, True] * 3 + [True] * 3
+    assert runs == [False, False] * 3 + [False, False, True] * 3 + [True]
     stored, fresh = _stored(workspace)
     assert stored == fresh and any(row[1] == "cross_record_name" for row in stored[0])
 

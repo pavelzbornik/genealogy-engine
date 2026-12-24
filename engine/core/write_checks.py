@@ -1,4 +1,6 @@
 """Validate candidate canonical changes before applying them to a workspace."""
+import contextlib
+import contextvars
 import os
 import shutil
 
@@ -14,6 +16,18 @@ from .ontology import load_ontology
 from .reasoner import run_reasoner
 from .scratch import CHECK_PREFIX, scratch_dir
 from .storage import CanonicalStore, write_json_atomic
+
+_DEFER_CHECKS: contextvars.ContextVar[bool] = contextvars.ContextVar("engine_defer_check_changes", default=False)
+
+
+@contextlib.contextmanager
+def deferred_check_changes(enabled: bool = True):
+    """Skip per-step `check_changes` during a batch run; the batch checks the reasoner once at the run boundary."""
+    token = _DEFER_CHECKS.set(enabled)
+    try:
+        yield
+    finally:
+        _DEFER_CHECKS.reset(token)
 
 
 def _findings(db_path):
@@ -61,6 +75,8 @@ def _kind_for_rel(rel_path: str) -> str:
 
 def check_changes(root, changes, write_file=write_json_atomic, person_aliases=None, db_path=None, allow_soft=False):
     """Fast dry-run ontology check: clones existing engine.sqlite (never mutates root) and applies delta."""
+    if _DEFER_CHECKS.get():
+        return
     store = CanonicalStore(root)
     proj = store.load_project()
     ont = load_ontology(proj.get("adapters") or ("cz", "fr"))

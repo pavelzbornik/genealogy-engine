@@ -8,7 +8,7 @@ import datetime
 import hashlib
 import json
 
-from .db import default_db_path, sync_db
+from .db import default_db_path, is_post_sync_deferred, sync_db
 from .storage import CanonicalStore, read_json, workspace_lock, write_json_atomic
 from .write_checks import check_changes
 
@@ -53,6 +53,8 @@ def lookup_names(root, line):
 
 
 def _sync(root, db_path):
+    if is_post_sync_deferred():
+        return {}
     try:
         return {"sync": sync_db(root, db_path=db_path or default_db_path(root))}
     except Exception as exc:  # the write stands; a later sync picks it up

@@ -401,3 +401,207 @@ def test_person_report_after_batch(tmp_path, capsys):
     assert json.loads(person["extra_json"])["unnamed_parents"]["mother"]["record_id"] == "rec_b_1890"
     assert "rec_b_1890" in {r["id"] for r in person["records"]}
     assert read_json(os.path.join(root, "data", "legacy_record_links.json"))[0]["person_id"] == "I1"
+
+
+def test_batch_syncs_once_per_deferred_run(tmp_path, monkeypatch):
+    from engine.core import db as db_mod, edits, research, surnames, write_checks
+    from engine.core.db import connect_db, default_db_path
+
+    root = _workspace(tmp_path)
+    _write_bundle(root)
+    calls = []
+    real_sync = db_mod.sync_db
+
+    def counted(ws_root, *args, **kwargs):
+        calls.append(ws_root)
+        return real_sync(ws_root, *args, **kwargs)
+
+    for mod in (db_mod, edits, research, surnames, write_checks):
+        monkeypatch.setattr(mod, "sync_db", counted, raising=False)
+
+    steps = [
+        {"op": "registry upsert", "kind": "volumes", "id": "vol_x_1890",
+         "entry": {"archive": "AD38", "portal": "iiif", "title": "X BMS 1890", "url": ""}},
+        {"op": "registry upsert", "kind": "places", "id": "pl_x",
+         "entry": {"name": "X", "country": "FR", "jurisdictions": []}},
+        {"op": "registry upsert", "kind": "places", "id": "pl_y",
+         "entry": {"name": "Y", "country": "FR", "jurisdictions": []}},
+        {"op": "registry upsert", "kind": "places", "id": "pl_z",
+         "entry": {"name": "Z", "country": "FR", "jurisdictions": []}},
+        {"op": "registry upsert", "kind": "places", "id": "pl_w",
+         "entry": {"name": "W", "country": "FR", "jurisdictions": []}},
+        {"op": "record apply", "bundle": "work/bundle.json"},
+        {"op": "record boxes", "record_id": "rec_b_1890", "boxes": [[0.1, 0.2, 0.5, 0.4]], "note": "acte 3"},
+        {"op": "person name-variant", "person_id": "I1", "name": "Jehan Dupond", "record_id": "rec_b_1890"},
+        {"op": "person name-variant", "person_id": "I1", "name": "Jean Dupond", "record_id": "rec_b_1890"},
+        {"op": "research add", "entry": {"id": "q1", "title": "Check index 1"}},
+        {"op": "research add", "entry": {"id": "q2", "title": "Check index 2"}},
+    ]
+    res = run_manifest(root, {"steps": steps})
+    assert res["ok"] is True, res
+    # On real apply: 1 flush for the 5 registry upserts + 1 flush for the 5 trailing steps
+    # (record apply syncs itself directly, which isn't monkeypatched in writer.py).
+    real_calls = [c for c in calls if c == os.path.abspath(root)]
+    scratch_calls = [c for c in calls if c != os.path.abspath(root)]
+    assert len(real_calls) == 2, f"expected 2 real-run flushes, got {len(real_calls)}"
+    assert len(scratch_calls) <= 3, f"expected <=3 scratch syncs, got {len(scratch_calls)}"
+
+    con = connect_db(default_db_path(root), read_only=True)
+    try:
+        places = {r[0] for r in con.execute("SELECT id FROM places")}
+        assert {"pl_x", "pl_y", "pl_z", "pl_w"}.issubset(places)
+        items = {r[0] for r in con.execute("SELECT id FROM research_items")}
+        assert {"q1", "q2"}.issubset(items)
+    finally:
+        con.close()
+
+
+def test_batch_deferred_run_rejects_bad_registry_field_type_in_rehearsal(tmp_path):
+    root = _workspace(tmp_path)
+    before = _data_digest(root)
+    steps = [
+        {"op": "registry upsert", "kind": "places", "id": "pl_good",
+         "entry": {"name": "Good", "country": "FR", "jurisdictions": []}},
+        {"op": "registry upsert", "kind": "places", "id": "pl_bad",
+         "entry": {"name": "Bad", "country": "FR", "lat": {"not": "a number"}, "jurisdictions": []}},
+        {"op": "registry upsert", "kind": "places", "id": "pl_after",
+         "entry": {"name": "After", "country": "FR", "jurisdictions": []}},
+    ]
+    res = run_manifest(root, {"steps": steps})
+    assert res["ok"] is False
+    assert _data_digest(root) == before
+    assert [s["status"] for s in res["steps"]] == ["rehearsed", "failed", "not run"]
+    assert "Invalid field type" in res["steps"][1]["error"]
+
+
+def test_batch_deferred_run_flushes_written_steps_when_real_run_fails_mid_run(tmp_path, monkeypatch):
+    from engine.core import batch
+    from engine.core.db import connect_db, default_db_path
+
+    root = _workspace(tmp_path)
+    steps = [
+        {"op": "registry upsert", "kind": "places", "id": f"pl_{i}",
+         "entry": {"name": f"Place {i}", "country": "FR", "jurisdictions": []}}
+        for i in range(4)
+    ]
+    real_step = batch._run_step
+
+    def fail_third(where, db_path, step):
+        if where == os.path.abspath(root) and step["id"] == "pl_2":
+            raise RuntimeError("disk hiccup")
+        return real_step(where, db_path, step)
+
+    monkeypatch.setattr(batch, "_run_step", fail_third)
+    res = run_manifest(root, {"steps": steps})
+    assert res["ok"] is False
+    assert [s["status"] for s in res["steps"]] == ["applied", "applied", "failed", "not run"]
+    assert "Steps 1-2 were written" in res["message"]
+    con = connect_db(default_db_path(root), read_only=True)
+    try:
+        places = {r[0] for r in con.execute("SELECT id FROM places")}
+        assert {"pl_0", "pl_1"}.issubset(places)
+        assert "pl_2" not in places
+    finally:
+        con.close()
+
+
+def test_batch_deferred_run_reports_sync_warning_on_real_flush_error(tmp_path, monkeypatch):
+    from engine.core import db as db_mod
+
+    root = _workspace(tmp_path)
+    steps = [
+        {"op": "registry upsert", "kind": "places", "id": f"pl_{i}",
+         "entry": {"name": f"Place {i}", "country": "FR", "jurisdictions": []}}
+        for i in range(3)
+    ]
+    real_sync = db_mod.sync_db
+
+    def fail_real_sync(ws_root, *args, **kwargs):
+        if ws_root == os.path.abspath(root):
+            raise RuntimeError("sqlite busy")
+        return real_sync(ws_root, *args, **kwargs)
+
+    monkeypatch.setattr(db_mod, "sync_db", fail_real_sync)
+    res = run_manifest(root, {"steps": steps})
+    assert res["ok"] is True
+    assert "sqlite busy" in res["steps"][-1].get("warning", "")
+    assert set(read_json(os.path.join(root, "data", "places.json"), {})) >= {"pl_0", "pl_1", "pl_2"}
+
+
+def test_batch_strict_soft_before_hard_only_and_unchecked_keeps_boundaries(tmp_path):
+    from engine.core.edits import upsert_registry
+
+    root = _workspace(tmp_path)
+    _write_bundle(root)
+    assert run_manifest(root, {"steps": _steps()[:3]})["ok"]
+    upsert_registry(root, "volumes", "vol_other", {"archive": "AD38", "portal": "iiif", "title": "Other BMS 1890"})
+
+    # Step 1 (strict-soft, harmless) followed by Step 2 (hard-only registry upsert introducing a soft mismatch):
+    # registry upsert allows soft findings, so the batch must succeed.
+    ok_steps = [
+        {"op": "record update", "record_id": "rec_b_1890", "patch": {"summary": "Updated summary."}},
+        {"op": "registry upsert", "kind": "places", "id": "pl_x",
+         "entry": {"jurisdictions": [{"kind": "parish", "name": "Other Parish", "volume_ids": ["vol_other"]}]}},
+    ]
+    res = run_manifest(root, {"steps": ok_steps})
+    assert res["ok"] is True, res
+
+    # Now add a database record on vol_x_1890; switching its kind to "baptism" creates a NEW soft mismatch.
+    db_bundle = {
+        "record": {"id": "rec_db_1890", "volume_id": "vol_x_1890", "kind": "database", "date": "1890-03-02",
+                   "title": "Database extract", "summary": "Extract."},
+        "events": [{"id": "ev_db_1890", "kind": "baptism", "date": "1890-03-02", "place_id": "pl_x",
+                    "participants": [{"person_id": "I1", "role": "principal"}]}],
+    }
+    assert run_manifest(root, {"steps": [{"op": "record apply", "bundle": db_bundle}]})["ok"]
+
+    # Step 1 (strict-soft, introduces soft violation) followed by Step 2 (unchecked name-variant):
+    # failure must be reported on Step 1 (index 0), not the innocent Step 2.
+    bad_steps = [
+        {"op": "record update", "record_id": "rec_db_1890", "patch": {"kind": "baptism"}},
+        {"op": "person name-variant", "person_id": "I1", "name": "Jehan"},
+    ]
+    bad = run_manifest(root, {"steps": bad_steps})
+    assert bad["ok"] is False
+    assert [s["status"] for s in bad["steps"]] == ["failed", "not run"]
+    assert "New soft violations" in bad["steps"][0]["error"]
+
+
+def test_batch_deferred_allow_soft_does_not_bypass_record_update_soft_check(tmp_path):
+    from engine.core.edits import upsert_registry
+
+    root = _workspace(tmp_path)
+    upsert_registry(root, "volumes", "vol_x_1890", {"archive": "AD38", "portal": "iiif", "title": "X BMS 1890"})
+    upsert_registry(root, "volumes", "vol_other", {"archive": "AD38", "portal": "iiif", "title": "Other BMS 1890"})
+    upsert_registry(root, "places", "pl_x", {
+        "name": "X", "country": "FR",
+        "jurisdictions": [{"kind": "parish", "name": "Other Parish", "volume_ids": ["vol_other"]}],
+    })
+    db_bundle = {
+        "record": {"id": "rec_db_1890", "volume_id": "vol_x_1890", "kind": "database", "date": "1890-03-02",
+                   "title": "Database extract", "summary": "Extract."},
+        "events": [{"id": "ev_db_1890", "kind": "baptism", "date": "1890-03-02", "place_id": "pl_x",
+                    "participants": [{"person_id": "I1", "role": "principal"}]}],
+    }
+    assert run_manifest(root, {"steps": [{"op": "record apply", "bundle": db_bundle}]})["ok"]
+
+    steps = [
+        {"op": "person correct-event", "person_id": "I1", "event_id": "ev_db_1890",
+         "changes": {"detail": "Checked"}, "allow_soft": True},
+        {"op": "record update", "record_id": "rec_db_1890", "patch": {"kind": "baptism"}},
+    ]
+    res = run_manifest(root, {"steps": steps})
+    assert res["ok"] is False
+    assert res["steps"][1]["status"] == "failed"
+    assert "New soft violations" in res["steps"][1]["error"]
+
+
+def test_upsert_registry_non_list_jurisdictions_raises_value_error(tmp_path):
+    from engine.core.edits import upsert_registry
+
+    root = _workspace(tmp_path)
+    with pytest.raises(ValueError, match="jurisdictions must be a list"):
+        upsert_registry(root, "places", "pl_bad_jur", {"name": "Bad", "country": "FR", "jurisdictions": 42})
+
+
+

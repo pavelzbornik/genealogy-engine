@@ -535,3 +535,59 @@ def test_reapply_accepts_omitted_default_date(tmp_path):
     bundle = {"record": {"id": "rec_1", "kind": "index", "volume_id": "vol_x"}}
     apply_record_bundle(root, bundle)
     assert apply_record_bundle(root, bundle)["record_id"] == "rec_1"
+
+
+def test_record_apply_help_uses_iso_not_raw(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["record", "apply", "--help"])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert '"iso":' in out
+    assert '"raw":' not in out
+
+
+def test_record_apply_rejects_unknown_date_keys_with_hint(tmp_path):
+    from engine.core.db import connect_db, default_db_path
+
+    root = _workspace(tmp_path)
+    bundle = _baptism("rec_raw_ev", {"id": "P_raw1", "full_name": "Anna Novak", "sex": "F"})
+    bundle["events"][0]["date"] = {"raw": "1850-05-12", "year": 1850, "precision": "exact"}
+    with pytest.raises(ValidationError) as exc:
+        apply_record_bundle(root, bundle)
+    errs = [e for e in exc.value.errors if e["code"] == "unknown_date_key"]
+    assert errs, exc.value.errors
+    assert "raw" in errs[0]["message"] and "iso" in errs[0]["message"]
+
+    bundle2 = _baptism("rec_raw_rec", {"id": "P_raw2", "full_name": "Jan Novak", "sex": "M"})
+    bundle2["record"]["date"] = {"raw": "1850-05-12", "year": 1850}
+    with pytest.raises(ValidationError) as exc2:
+        apply_record_bundle(root, bundle2)
+    errs2 = [e for e in exc2.value.errors if e["code"] == "unknown_date_key"]
+    assert errs2, exc2.value.errors
+    assert "raw" in errs2[0]["message"] and "iso" in errs2[0]["message"]
+
+    bundle3 = _baptism("rec_iso_ok", {"id": "P_iso", "full_name": "Karel Novak", "sex": "M"})
+    bundle3["record"]["date"] = {"iso": "1850-05-12", "year": 1850, "month": 5, "day": 12, "precision": "exact"}
+    bundle3["events"][0]["date"] = {"iso": "1850-05-12", "year": 1850, "month": 5, "day": 12, "precision": "exact"}
+    apply_record_bundle(root, bundle3)
+    con = connect_db(default_db_path(root), read_only=True)
+    try:
+        assert con.execute("SELECT date_iso FROM records WHERE id='rec_iso_ok'").fetchone()[0] == "1850-05-12"
+        assert con.execute("SELECT date_iso FROM events WHERE id='ev_rec_iso_ok'").fetchone()[0] == "1850-05-12"
+    finally:
+        con.close()
+
+
+def test_correct_person_event_rejects_unknown_date_keys(tmp_path):
+    from engine.core.edits import correct_person_event
+
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _baptism("rec_ce", {"id": "P_ce", "full_name": "Marie Novak", "sex": "F"}))
+    with pytest.raises(ValueError, match="raw.*iso"):
+        correct_person_event(
+            root,
+            "P_ce",
+            "ev_rec_ce",
+            {"date": {"raw": "1850-05-13", "year": 1850, "precision": "exact"}},
+        )
+

@@ -378,3 +378,182 @@ def test_update_keeps_family_transcription_private(tmp_path):
         assert con.execute("SELECT orig_text FROM private_record_texts").fetchone()[0] == "Private correction"
     finally:
         con.close()
+
+
+def _db_workspace(tmp_path, volume_entry=None):
+    store = _workspace(tmp_path)
+    vol = {"archive": "Open data", "portal": "", "kind": "database", "title": "National register"}
+    if volume_entry:
+        vol.update(volume_entry)
+    write_json_atomic(store.volumes_path(), {"vol_open": vol})
+    return store
+
+
+def _apply_open_record(store, rec_id, db_path, *, private=None, text="Secret register entry"):
+    rec = {
+        "id": rec_id, "volume_id": "vol_open", "kind": "other",
+        "date": "2026-12-24", "title": f"Register {rec_id}",
+        "summary": f"Summary {text}",
+        "transcription": {"orig_lang": "en", "orig": text},
+    }
+    if private is not None:
+        rec["private"] = private
+    apply_record_bundle(store.root, {
+        "record": rec,
+        "events": [{
+            "id": f"ev_{rec_id}", "kind": "residence", "date": "2020", "place_id": "pl_hilltown",
+            "participants": [{"person_id": "P1", "role": "principal"}],
+            "evidence": [{"record_id": rec_id, "confidence": "prob"}],
+        }],
+    }, db_path=db_path)
+
+
+def test_explicit_private_flag_on_record_in_non_family_volume(tmp_path):
+    from engine.core.book_library import build_guard
+    from engine.core.edits import update_record, upsert_registry
+
+    store = _db_workspace(tmp_path)
+    db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
+    _apply_open_record(store, "rec_priv", db_path, private=True, text="PrivateAlphaToken")
+    _apply_open_record(store, "rec_pub", db_path, private=False, text="PublicBetaToken")
+
+    con = connect_db(db_path, read_only=True)
+    try:
+        priv_row = dict(con.execute("SELECT * FROM records WHERE id='rec_priv'").fetchone())
+        pub_row = dict(con.execute("SELECT * FROM records WHERE id='rec_pub'").fetchone())
+        assert priv_row["private"] == 1
+        assert priv_row["summary"] == "" and priv_row["orig_text"] == ""
+        assert pub_row["private"] == 0
+        assert "PublicBetaToken" in pub_row["orig_text"]
+        stashed = dict(con.execute("SELECT * FROM private_record_texts WHERE record_id='rec_priv'").fetchone())
+        assert stashed["orig_text"] == "PrivateAlphaToken"
+        assert [(h["entity_type"], h["entity_id"]) for h in fts_search(con, "PrivateAlphaToken")] == [
+            ("private_record", "rec_priv")
+        ]
+        assert con.execute("SELECT COUNT(*) FROM visitor_fts WHERE entity_id='rec_priv'").fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM visitor_fts WHERE entity_id='rec_pub'").fetchone()[0] == 1
+        guard = build_guard(con, store.root, [])
+        assert "rec_priv" not in guard["records"]
+        assert "rec_pub" in guard["records"]
+        ged = export_gedcom(con, only_main_component=False)
+        assert "PrivateAlphaToken" not in ged
+    finally:
+        con.close()
+
+    # An incremental sync touching only volumes.json must keep record-level private=1 intact.
+    upsert_registry(store.root, "volumes", "vol_other", {"archive": "Other", "portal": "iiif", "title": "Other"},
+                    db_path=db_path)
+    assert _private_flag(db_path, "rec_priv") == 1
+    assert _private_flag(db_path, "rec_pub") == 0
+
+    # Toggling private via record update moves text back and forth cleanly.
+    update_record(store.root, "rec_priv", {"private": False}, db_path=db_path)
+    assert _private_flag(db_path, "rec_priv") == 0
+    con = connect_db(db_path, read_only=True)
+    try:
+        assert con.execute("SELECT orig_text FROM records WHERE id='rec_priv'").fetchone()[0] == "PrivateAlphaToken"
+        assert con.execute("SELECT COUNT(*) FROM visitor_fts WHERE entity_id='rec_priv'").fetchone()[0] == 1
+    finally:
+        con.close()
+
+    update_record(store.root, "rec_pub", {"private": True}, db_path=db_path)
+    assert _private_flag(db_path, "rec_pub") == 1
+    con = connect_db(db_path, read_only=True)
+    try:
+        assert con.execute("SELECT orig_text FROM records WHERE id='rec_pub'").fetchone()[0] == ""
+        assert con.execute("SELECT orig_text FROM private_record_texts WHERE record_id='rec_pub'").fetchone()[0] == "PublicBetaToken"
+        assert con.execute("SELECT COUNT(*) FROM visitor_fts WHERE entity_id='rec_pub'").fetchone()[0] == 0
+    finally:
+        con.close()
+
+
+def test_explicit_private_flag_on_volume(tmp_path):
+    store = _db_workspace(tmp_path, {"private": True})
+    db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
+    # Even a record with private=False stays private inside a private volume (fail closed).
+    _apply_open_record(store, "rec_in_priv_vol", db_path, private=False, text="VolumeSecretToken")
+    assert _private_flag(db_path, "rec_in_priv_vol") == 1
+    con = connect_db(db_path, read_only=True)
+    try:
+        assert con.execute("SELECT orig_text FROM records WHERE id='rec_in_priv_vol'").fetchone()[0] == ""
+        assert con.execute("SELECT COUNT(*) FROM visitor_fts WHERE entity_id='rec_in_priv_vol'").fetchone()[0] == 0
+    finally:
+        con.close()
+
+    # Removing private from the volume restores text and sets private=0.
+    write_json_atomic(store.volumes_path(), {
+        "vol_open": {"archive": "Open data", "portal": "", "kind": "database", "title": "National register"},
+    })
+    sync_db(store.root, db_path=db_path)
+    assert _private_flag(db_path, "rec_in_priv_vol") == 0
+    con = connect_db(db_path, read_only=True)
+    try:
+        assert con.execute("SELECT orig_text FROM records WHERE id='rec_in_priv_vol'").fetchone()[0] == "VolumeSecretToken"
+        assert con.execute("SELECT COUNT(*) FROM visitor_fts WHERE entity_id='rec_in_priv_vol'").fetchone()[0] == 1
+    finally:
+        con.close()
+
+    # extra.private=True also marks a volume private, even on a family volume with extra.public=True.
+    write_json_atomic(store.volumes_path(), {
+        "vol_open": {"archive": "Family", "portal": "family", "title": "Mixed", "extra": {"public": True, "private": True}},
+    })
+    sync_db(store.root, db_path=db_path)
+    assert _private_flag(db_path, "rec_in_priv_vol") == 1
+
+
+def test_non_boolean_private_flag_rejected(tmp_path):
+    import pytest
+    from engine.core.edits import update_record
+    from engine.core.writer import ValidationError
+
+    store = _db_workspace(tmp_path)
+    db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
+    with pytest.raises(ValidationError, match="private"):
+        _apply_open_record(store, "rec_bad_priv", db_path, private="yes")
+    _apply_open_record(store, "rec_ok_priv", db_path, private=False)
+    with pytest.raises(ValueError, match="private"):
+        update_record(store.root, "rec_ok_priv", {"private": "yes"}, db_path=db_path)
+
+
+def test_marking_volume_private_refreshes_stored_reasoner_findings(tmp_path):
+    from engine.core.edits import upsert_registry
+
+    store = _db_workspace(tmp_path)
+    db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
+    for idx, surname in enumerate(("Miller", "Kessler", "Quimby")):
+        rid = f"rec_cr_{idx}"
+        apply_record_bundle(store.root, {
+            "record": {
+                "id": rid, "volume_id": "vol_open", "kind": "other",
+                "date": f"189{idx}-05-01", "title": f"Entry {idx}", "summary": "Entry",
+            },
+            "events": [{
+                "id": f"ev_cr_{idx}", "kind": "residence", "date": f"189{idx}-05-01", "place_id": "pl_hilltown",
+                "participants": [{"person_id": "P1", "role": "principal", "recorded": {"surname": surname}}],
+                "evidence": [{"record_id": rid, "confidence": "prob"}],
+            }],
+        }, db_path=db_path)
+
+    con = connect_db(db_path, read_only=True)
+    try:
+        msgs_before = [r[0] for r in con.execute(
+            "SELECT message FROM reasoner_findings WHERE rule_id='cross_record_name'"
+        )]
+    finally:
+        con.close()
+    assert msgs_before and any("Kessler" in m for m in msgs_before)
+
+    # Mark the volume private without touching any record shard.
+    upsert_registry(store.root, "volumes", "vol_open", {"private": True}, db_path=db_path)
+
+    con = connect_db(db_path, read_only=True)
+    try:
+        msgs_after = [r[0] for r in con.execute(
+            "SELECT message FROM reasoner_findings WHERE rule_id='cross_record_name'"
+        )]
+    finally:
+        con.close()
+    assert msgs_after
+    assert all("Kessler" not in m and "(private record)" in m for m in msgs_after)
+
+

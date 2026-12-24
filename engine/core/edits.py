@@ -10,7 +10,7 @@ import tempfile
 
 from .calendars import fold_ascii
 from .consistency import recorded_error
-from .db import connect_db, default_db_path, sync_db
+from .db import connect_db, default_db_path, is_post_sync_deferred, sync_db
 from .layout import media_heads
 from .ontology import load_ontology
 from .writer import (
@@ -24,6 +24,7 @@ from .writer import (
     record_event_errors,
     slug_error,
     validate_cadastral_metadata,
+    validate_date_dict,
 )
 from .write_checks import check_changes, refresh_reasoner
 from .storage import CanonicalStore, append_jsonl, read_json, workspace_lock, write_json_atomic
@@ -31,10 +32,30 @@ from .storage import CanonicalStore, append_jsonl, read_json, workspace_lock, wr
 
 
 def _sync_result(root, db_path, reasoner=False):
+    if is_post_sync_deferred():
+        return {}
     try:
         return {'sync': (refresh_reasoner if reasoner else sync_db)(root, db_path=db_path)}
     except Exception as exc:
         return {'sync_error': str(exc)}
+
+
+_REGISTRY_SCALAR_FIELDS = {
+    "volumes": ("archive", "portal", "title", "description", "url", "iiif_manifest"),
+    "places": ("name", "country", "admin_code", "parent_place_id", "lat", "lon"),
+    "addresses": ("place_id", "kind", "label", "house_number", "lat", "lon", "precision", "source", "note"),
+    "branches": ("line_slug", "slug", "name", "relation_type", "description"),
+    "documents": ("caption",),
+}
+_JURISDICTION_SCALAR_FIELDS = ("kind", "name", "from_year", "to_year", "seat_place_id", "denomination")
+
+
+def _is_sqlite_scalar(value):
+    if value is None or isinstance(value, (str, float, bytes)):
+        return True
+    if isinstance(value, int):
+        return -(1 << 63) <= value < (1 << 63)
+    return False
 
 
 REGISTRIES = {"volumes": "volume", "places": "place", "addresses": "address", "documents": "document", "branches": "branch"}
@@ -126,6 +147,15 @@ def _validate_registry_entry(store, kind, entries, key):
                 links(value)
 
     links(row)
+    for field in _REGISTRY_SCALAR_FIELDS.get(kind, ()):
+        if field in row and not _is_sqlite_scalar(row[field]):
+            raise ValueError(f"Invalid field type in {kind} entry {key}")
+    if kind == "volumes":
+        if "private" in row and row["private"] is not None and type(row["private"]) is not bool:
+            raise ValueError("Volume private flag must be a boolean")
+        extra = row.get("extra")
+        if isinstance(extra, dict) and "private" in extra and extra["private"] is not None and type(extra["private"]) is not bool:
+            raise ValueError("Volume extra.private flag must be a boolean")
     if kind == "branches":
         if row.get("line_slug") not in {line["slug"] for line in store.load_project().get("lineages", [])}:
             raise ValueError("Unknown branch line_slug")
@@ -150,6 +180,10 @@ def _validate_registry_entry(store, kind, entries, key):
         if jurisdictions is not None:
             if not isinstance(jurisdictions, list) or not all(isinstance(j, dict) for j in jurisdictions):
                 raise ValueError("jurisdictions must be a list of objects")
+            for jur in jurisdictions:
+                for field in _JURISDICTION_SCALAR_FIELDS:
+                    if field in jur and not _is_sqlite_scalar(jur[field]):
+                        raise ValueError(f"Invalid field type in {kind} entry {key}")
         seen = {key}
         parent = row.get("parent_place_id")
         while parent not in (None, ""):
@@ -251,7 +285,7 @@ def _patch_transcription(current, patch):
 
 def update_record(root, record_id, patch, dry_run=False, db_path=None):
     """Patch one record under the workspace lock. Keep all graph shards untouched."""
-    fields = {"title", "summary", "url", "scan", "kind", "date", "transcription", "volume_id"}
+    fields = {"title", "summary", "url", "scan", "kind", "date", "transcription", "volume_id", "private"}
     if not isinstance(patch, dict) or not patch or set(patch) - fields:
         raise ValueError("Expected a non-empty record patch with only: " + ", ".join(sorted(fields)))
     store = CanonicalStore(root)
@@ -263,6 +297,10 @@ def update_record(root, record_id, patch, dry_run=False, db_path=None):
         for key, value in patch.items():
             if value is None and key not in ("kind", "volume_id"):
                 rec.pop(key, None)
+            elif key == "private":
+                if type(value) is not bool:
+                    raise ValueError("Expected boolean or null for private")
+                rec[key] = value
             elif key == "transcription":
                 updated = _patch_transcription(old.get(key), value)
                 if not updated:
@@ -1041,6 +1079,9 @@ def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_sof
             elif key == "date":
                 if not isinstance(value, str) and not (person_id is not None and isinstance(value, dict)):
                     raise ValueError("Expected a date string or null")
+                date_errs = validate_date_dict(value, f"event '{event_id}'")
+                if date_errs:
+                    raise ValueError("; ".join(e["message"] for e in date_errs))
                 date = _normalize_date_field(value)
                 if date.get("precision") == "unknown" or date.get("year") is None:
                     raise ValueError("Unrecognized date; send null to clear the date")

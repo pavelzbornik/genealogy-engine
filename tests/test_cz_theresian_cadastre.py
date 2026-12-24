@@ -218,7 +218,7 @@ def test_writer_accepts_cadastre_record_and_hints_event_kind(tmp_path: Path):
         "events": [{
             "id": "ev_tk_bad",
             "kind": "cadastre",
-            "date": {"raw": "1714", "year": 1714, "precision": "year"},
+            "date": {"iso": "1714", "year": 1714, "precision": "year"},
             "place_id": "pl_horni_lhota",
             "participants": [{"person_id": root_id, "role": "principal"}],
             "evidence": [{"record_id": "rec_tk_bad", "confidence": "doc"}],
@@ -242,7 +242,7 @@ def test_writer_accepts_cadastre_record_and_hints_event_kind(tmp_path: Path):
         "events": [{
             "id": "ev_tk_1714",
             "kind": "property",
-            "date": {"raw": "1714", "year": 1714, "precision": "year"},
+            "date": {"iso": "1714", "year": 1714, "precision": "year"},
             "place_id": "pl_horni_lhota",
             "detail": "Tereziánský katastr český, rustikální fase 1714",
             "participants": [
