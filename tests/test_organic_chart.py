@@ -141,6 +141,76 @@ def test_a_repeated_ancestor_refers_to_a_number_on_the_sheet(fr):
         assert len(re.findall(re.escape(ref) + r"(?!\d)", text)) >= 2, ref
 
 
+def test_a_number_without_a_reference_is_not_printed(fr):
+    """Étienne is the husband's grandfather and, four generations up, the wife's ancestor too. With fewer generations
+    nothing refers to him."""
+    con = fr[1]
+    con.execute("INSERT INTO relationships (id, kind, from_person_id, to_person_id, role, status, source_file) "
+                "VALUES ('rel_test_repeat', 'parent_child', ?, ?, 'father', 'accepted', 'test')",
+                (fid(con, "A_FF"), fid(con, "B_FFF")))
+    try:
+        selection = organic_chart._Selection(con, "couple", fid(con, "A"), None, "time", 5, 1, None, "private")
+        for up in range(1, 6):
+            family, _ = selection.family(up, 1)
+            texts = [" ".join(t) for e in family.entries.values() for t in e.texts[:1]]
+            see = {m for t in texts for m in re.findall(r"voir \S+\s(\d+)", t)}
+            numbered = {m for t in texts if "voir" not in t for m in re.findall(r"(?:Sosa|n°)\s(\d+)", t)}
+            assert numbered == see and bool(see) == (up >= 3), up
+            assert any(w in " ".join(family.notes) for w in ("Sosa", "Numéros")) == bool(see), up
+    finally:
+        con.rollback()
+
+
+def test_a_hidden_last_generation_does_not_count_as_a_generation(fr):
+    """Marie-Thérèse's father's mother is protected, and her line has nobody else that deep."""
+    con = fr[1]
+    con.execute("UPDATE relationships SET status = 'rejected' WHERE from_person_id IN (?, ?)",
+                (fid(con, "B_FF"), fid(con, "B_MM")))
+    try:
+        sheet = lay(con, "bowtie", fid(con, "B"), audience="shared")
+        assert sheet.generations == sheet.selection.recorded["ancestors"] == 1
+        assert not any(w.startswith("Showing") for w in sheet.warnings)
+    finally:
+        con.rollback()
+
+
+def test_a_repeated_protected_ancestor_is_a_grey_dot_both_times(fr):
+    con = fr[1]
+    con.execute("UPDATE persons SET privacy = 'restricted' WHERE id = ?", (fid(con, "S_M"),))
+    try:
+        selection = organic_chart._Selection(con, "couple", fid(con, "A"), None, "time", 4, 1, None, "private")
+        family, _ = selection.family(4, 1)
+        assert not any("protégée" in " ".join(t) for e in family.entries.values() for t in e.texts)
+    finally:
+        con.rollback()
+
+
+def test_only_printed_names_pass_the_clearance_check(fr, monkeypatch):
+    con = fr[1]
+    texts = organic_chart._person_texts
+    monkeypatch.setattr(organic_chart, "_person_texts", lambda *a, **kw: texts(*a, **kw)[-1:])      # no room for more
+    sheet = lay(con, "couple", fid(con, "A"), descendants=1)
+    assert "Colette" not in words(sheet) and "Colette Arnaud" not in sheet.names
+
+
+def test_names_keep_off_the_dot_of_the_marriage(tmp_path):
+    root, con, ids = fx.build_tiny_workspace(tmp_path)
+    for shape in SHAPES:
+        page = lay(con, "couple", ids["Jean"], shape, "page").pages[0]
+        (x, y, r, _), = [d for d in page.dots if d[3] == "gold"]
+        for t in page.texts:
+            assert not (t.x < x + r and x - r < t.box.right and t.y < y + r and y - r < t.box.bottom), t.text
+    con.close()
+
+
+def test_relatives_of_another_marriage_are_not_counted_as_missing(fr):
+    """A child of the husband's first marriage who marries into the wife's family is not the couple's descendant."""
+    con = fr[1]
+    selection = organic_chart._Selection(con, "couple", fid(con, "A"), None, "time", 5, 1, None, "private")
+    found = selection.descendants_of_the_couple()
+    assert fid(con, "C1") in found and fid(con, "D11") in found and fid(con, "C0") not in found
+
+
 def test_a_probable_link_is_dashed(fr):
     con = fr[1]
     plain = lay(con, "bowtie", fid(con, "A"))

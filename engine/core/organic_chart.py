@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import branch_names
 from .ancestry import build_ancestry
@@ -29,7 +29,6 @@ from .organic_layout import Arrangement, Node, Tune, arrange, tunes
 from .publication_privacy import is_withheld
 from .wing_layout import footer_surnames, wing_strings
 
-LAYOUTS = ("poster", "page")
 # The four family lines, father's before mother's, and the descendants.
 _COLORS = {"line": COLORS["line"], "desc": BRANCH_COLORS[4],
            **{f"g{i}": BRANCH_COLORS[c] for i, c in enumerate((1, 0, 2, 5))}}
@@ -121,7 +120,6 @@ class _Center:
     name: str
     years: str
     withheld: bool
-    given: str = ""
 
 
 @dataclass
@@ -187,8 +185,11 @@ def _person_texts(name: str, years: str, number: str = "", given: str = "", part
 class _Builder:
     """Turns the selected cards into places and texts."""
 
-    def __init__(self, con: sqlite3.Connection, locale: str, prefix: str, shared: bool):
-        self.tree, self.s, self.shared, self.prefix = _Tree(con), strings(locale), shared, prefix
+    def __init__(self, tree: _Tree, locale: str, prefix: str, cards: Sequence[Card]):
+        self.tree, self.s, self.prefix = tree, strings(locale), prefix
+        # The numbers something on this sheet refers to. Only they are printed.
+        self.refs = {c.repeat_of for c in cards if c.kind == "repeat"}
+        self.refs -= {c.number for c in cards if c.kind == "withheld"}
         self.entries: Dict[str, _Entry] = {}
         self.lines: List[_Line] = []
         self.drawn: Set[str] = set()                    # person ids with a place, the withheld included
@@ -217,7 +218,7 @@ class _Builder:
         gen = card.gen + extra
         node = Node(f"a{pos}", self.year(card.person_id), gen, "line" if pos < 4 else f"g{head - 4}", found,
                     card.uncertain_link, card.kind != "blank", pos == 3)
-        self.entry(node, card, max(0, gen - 1) if pos > 3 else 0)
+        self.entry(node, card, max(0, gen - 1) if pos > 3 else 0, is_withheld(self.tree.row(pid) or {}))
         if pid and card.kind != "blank":
             self.drawn.add(pid)
         if 4 <= pos <= 7 and card.kind == "person":
@@ -226,10 +227,15 @@ class _Builder:
                 self.lines.append(_Line(node.group, surname, 1 + card.known_ancestors))
         return node
 
-    def entry(self, node: Node, card: Card, rank: int) -> None:
-        ref = f"{self.prefix}\u00a0{card.number}"
-        if card.kind in ("blank", "withheld"):
-            entry = _Entry(card.kind, [], 3)
+    def number(self, card: Any) -> str:
+        """The number to print with a person whom another place refers to."""
+        return f"{self.prefix}\u00a0{card.number}" if card.number is not None and card.number in self.refs else ""
+
+    def entry(self, node: Node, card: Card, rank: int, withheld: bool) -> None:
+        if card.kind == "blank":
+            entry = _Entry("blank", [], 3)
+        elif withheld:                              # also where the line comes to the same person again
+            entry = _Entry("withheld", [], 3)
         elif card.kind == "repeat":
             see = self.s["see"].format(ref=f"{self.prefix}\u00a0{card.repeat_of}")
             entry = _Entry("repeat", _person_texts(card.name, see), rank)
@@ -237,9 +243,8 @@ class _Builder:
         elif card.kind in ("unknown", "unnamed"):
             entry = _Entry("unknown", [(card.name,)], 3)
         else:
-            number = ref if card.paths > 1 and card.number is not None else ""
-            entry = _Entry("person", _person_texts(card.name, card.years, number), min(rank, 3 if not node.kids else 2),
-                           card.name, card.person_id)
+            entry = _Entry("person", _person_texts(card.name, card.years, self.number(card)),
+                           min(rank, 3 if not node.kids else 2), card.name, card.person_id)
         self.entries[node.id] = entry
 
     def descendant(self, dnode: DNode, gen: int, parents: Sequence[Optional[str]]) -> Node:
@@ -284,7 +289,7 @@ class _Attempt:
         self.body = Box(plate.safe.x, top, plate.safe.w, bottom - top)
         self.small = fmt.min_pt * 1.1                   # years of the people in the centre
         self.sans = family_for(plate.fonts["sans"])
-        self.printed: List[str] = []                    # ids of the partners named beside a descendant
+        self.printed: List[DCard] = []                  # the partners named beside a descendant
         self.unnamed: List[str] = []
         self.spots = self.arrange()
         self.paint()
@@ -337,6 +342,9 @@ class _Attempt:
                 plate.dots.append((x, y, r, _WITHHELD if entry is not None and entry.kind == "withheld" else color))
             self.dots.append((node.id, x, y, r, node.group))
 
+        if self.family.kind == "couple":                # the marriage, in the middle between the partners
+            plate.dots.append((got.up.cx, got.up.cy, 1.5 * k, "gold"))
+
     def free(self, cell: float, margin: float) -> Free:
         plate, free = self.plate, Free(self.body, cell)
         for line in plate.lines:
@@ -376,7 +384,7 @@ class _Attempt:
             if found.leader:
                 plate.rules.append(Line([(found.ask.x, found.ask.y), found.leader], color, .4))
             if entry.partners and text[-1].startswith("× "):
-                self.printed += [p.person_id for p in entry.partners if p.person_id]
+                self.printed += entry.partners
         if not self.unnamed:
             self.labels()
             self.arcs()
@@ -453,7 +461,6 @@ class _Attempt:
             places = [(a, y + n * k) for n in (0, -3, 3, 6, -6) for a in (x - 4 * k - w, x + 4 * k)]
         else:
             x, y = self.spots.up.cx, self.spots.up.cy
-            self.plate.dots.append((x, y, 1.5 * k, "gold"))
             places = [(x - w / 2, y + n * k) for n in (2.6, 4, 5.5)]
             places += [(a, y + n * k) for m in (2.5, 5, 8, 12, 16, 20) for n in (2.6, 4, 5.5)
                        for a in (x - w - m * k, x + m * k)]
@@ -516,8 +523,8 @@ def _missing(sheet: _Attempt) -> int:
     return len(sheet.unnamed)
 
 
-def _fit(family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str) -> Optional[_Attempt]:
-    """The first attempt with every name, or None. A depth that is far from fitting is given up at once."""
+def _fit(family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, patient: bool) -> Optional[_Attempt]:
+    """The first attempt with every name, or None. Unless `patient`, a depth far from fitting is given up at once."""
     for n, tune in enumerate(tunes(bool(family.down and family.down.kids))):
         try:
             sheet = _Attempt(family, fmt, theme, shape, tune)
@@ -526,7 +533,7 @@ def _fit(family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str) ->
         left = _missing(sheet)
         if not left:
             return sheet
-        if n == 0 and left > max(8, len(family.entries) * .12):
+        if n == 0 and not patient and left > max(8, len(family.entries) * .12):
             return None
     return None
 
@@ -564,7 +571,8 @@ class _Selection:
         self.depth_down = 0
         if kind != "bowtie":
             self.depth_down = min(descendants, self.select(descendants).generations)
-        self.depth_up = max([c.gen for c in chart.ancestors] + [0])
+        # An empty slot at the end of a line is not drawn, so it is no generation either.
+        self.depth_up = max([c.gen for c in chart.ancestors if c.kind != "blank"] + [0])
 
     def select(self, depth: int) -> DescendantChart:
         """The couple's descendants, selected anew for each depth so that references stay on the sheet."""
@@ -573,25 +581,15 @@ class _Selection:
                                                   locale=self.locale, audience=self.audience, keep_order=True)
         return self.below[depth]
 
-    def cards(self, up: int) -> List[Card]:
-        if self.couple is None:
-            return self.chart.limited(up).ancestors
-        out = []
-        for card in self.couple.ancestors:
-            if card.gen <= up:
-                more = card.known_ancestors if card.gen == up and card.kind in ("person", "withheld") else 0
-                out.append(Card(**{**card.__dict__, "more": more}))
-        return out
-
     def given(self, pid: Optional[str]) -> str:
         row = self.tree.row(pid)
         return "" if row is None or is_withheld(row) else str(row["given_name"] or "").split(" ")[0]
 
     def family(self, up: int, down: int) -> Tuple[_Family, Dict[str, Any]]:
         """What to draw with `up` generations of ancestors and `down` of descendants, and the facts for the report."""
-        chart, s, cs, ws = self.chart, strings(self.locale), chart_strings(self.locale), wing_strings(self.locale)
-        build = _Builder(self.con, self.locale, chart.prefix, self.shared)
-        shown = self.cards(up)
+        chart, s = self.chart, strings(self.locale)
+        shown = chart.limited(up).ancestors
+        build = _Builder(self.tree, self.locale, chart.prefix, shown)
         by_pos = {c.pos: c for c in shown}
         dchart = self.select(max(1, down)) if self.kind != "bowtie" else None
         if self.couple is not None:
@@ -621,9 +619,8 @@ class _Selection:
         centers = []
         for node, card, pid in heads:
             hidden = card.kind == "withheld"
-            years = card.years
-            if getattr(card, "paths", 1) > 1 and getattr(card, "number", None) is not None and not hidden:
-                years = " \u00b7 ".join(t for t in (years, f"{chart.prefix}\u00a0{card.number}") if t)
+            number = "" if hidden or node == "partner" else build.number(card)
+            years = " \u00b7 ".join(t for t in (card.years, number) if t)
             centers.append(_Center(node, card.name, years, hidden))
             build.entries[node] = _Entry(card.kind if hidden else "person", [], 0, card.name, card.person_id)
             build.drawn.add(pid or "")
@@ -631,7 +628,7 @@ class _Selection:
         people = [entries[n.id] for n in (below.walk() if below else ()) if n.id.startswith("d")]
         family = _Family(self.kind, root, below, entries, centers, build.lines, self.union(dchart), self.header(heads),
                          f"{s[self.shape]} {s['width']}", self.surnames(dchart),
-                         self.notes(shown, dchart if down else None, build, root, below), self.locale)
+                         self.notes(dchart if down else None, build, root, below), self.locale)
         if people:
             n = sum(e.kind != "repeat" for e in people)
             t = branch_strings(self.locale)
@@ -639,7 +636,7 @@ class _Selection:
                             t["people_1" if n == 1 else "people_2" if 1 < n < 5 else "people_5"].format(n=n))
         continued = [{"number": c.number, "name": c.name, "more": c.more} for c in shown if c.more]
         continued += [{"number": n.card.number, "name": n.card.name, "more": n.hidden} for n in cuts]
-        return family, {"continued": continued, "dchart": dchart, "cards": shown}
+        return family, {"continued": continued, "dchart": dchart}
 
     def union(self, dchart: Optional[DescendantChart]) -> Optional[str]:
         # The year comes from the descendant selection, which reads a restricted marriage as unknown.
@@ -669,15 +666,22 @@ class _Selection:
                 names.append(name)
         return " / ".join(names)
 
-    def notes(self, shown: Sequence[Card], dchart: Optional[DescendantChart], build: _Builder, root: Node,
-              below: Optional[Node]) -> List[str]:
+    def descendants_of_the_couple(self) -> Set[str]:
+        """Everyone recorded below this marriage whom the chart may draw."""
+        found: Set[str] = set()
+        for kid in self.tree.children.get(self.pair[0], set()) & self.tree.children.get(self.pair[1] or "", set()):
+            if not is_withheld(self.tree.row(kid) or {}):
+                found |= {kid} | _descendants(self.tree, kid, self.shared)
+        return found
+
+    def notes(self, dchart: Optional[DescendantChart], build: _Builder, root: Node, below: Optional[Node]) -> List[str]:
         s, cs, ws, chart = strings(self.locale), chart_strings(self.locale), wing_strings(self.locale), self.chart
         kinds = {e.kind for e in build.entries.values()}
         nodes = list(root.walk()) + (list(below.walk()) if below else [])
         out = [s["dashed"]] if any(n.dashed for n in nodes) else []
         out += [s["open"]] if kinds & {"repeat", "unknown"} else []
         unions = []
-        if any(c.kind == "repeat" or (c.paths > 1 and c.kind == "person") for c in shown):
+        if build.refs:
             out.append(cs["numbers_book"].format(prefix=chart.prefix) if chart.numbering == "book"
                        else cs["numbers_chart"] if self.couple is not None
                        else ws["numbers_focus"].format(given=getattr(chart, "given", "") or chart.focus.name))
@@ -699,11 +703,8 @@ class _Selection:
         beyond: Set[str] = set()
         for pid in self.roots:
             beyond |= self.tree.ancestors(pid, skip_withheld=self.shared)
-        if dchart is not None or (self.kind != "bowtie" and self.depth_down):
-            everyone = {pid for pid in _descendants(self.tree, self.pair[0], self.shared)}
-            if self.pair[1]:
-                everyone &= _descendants(self.tree, self.pair[1], self.shared)
-            beyond |= everyone
+        if self.kind != "bowtie":
+            beyond |= self.descendants_of_the_couple()
         beyond -= build.drawn
         if beyond:
             out.append(_count(s, "beyond", len(beyond)))
@@ -730,7 +731,7 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
     fmt, up, down = PLATE_FORMATS[layout], selection.depth_up, selection.depth_down
     for u, d in _depths(up, down, generations is not None):
         family, facts = selection.family(u, d)
-        made = _fit(family, fmt, theme, shape)
+        made = _fit(family, fmt, theme, shape, patient=generations is not None)
         if made is None:
             continue
         chart = selection.chart
@@ -750,8 +751,8 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
         sheet.requested = (want, want_down)
         sheet.continued = facts["continued"]
         sheet.selection, sheet.descendants = selection, facts["dchart"]
-        sheet.shown = {e.person_id for e in entries if e.person_id} | set(made.printed)
-        sheet.names = [e.name for e in entries if e.person_id] + [p.name for e in entries for p in e.partners]
+        sheet.shown = {p.person_id for p in [*entries, *made.printed] if p.person_id}
+        sheet.names = [p.name for p in [*entries, *made.printed] if p.person_id]
         return sheet
     raise ChartDoesNotFit(f"{up} ancestor generations do not fit the {layout} {kind} ({shape}) with a name of at least "
                           f"{fmt.min_pt} pt for everyone. Use fewer --generations"
