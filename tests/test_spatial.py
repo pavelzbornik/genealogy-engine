@@ -695,7 +695,7 @@ def test_country_adapter_geocoder(tmp_path: Path):
                 return [{"lat": "48.208", "lon": "16.373", "display_name": "Altdorf, Österreich"}]
         return []
 
-    res = geocode_places(str(ws), dry_run=False, delay_sec=0.0, fetcher=fake_fetcher)
+    res = geocode_places(str(ws), dry_run=False, delay_sec=0.0, fetcher=fake_fetcher, index_dir=str(tmp_path / "no_index"))
     assert res["updated_count"] == 3
     by_id = {u["place_id"]: u for u in res["updated"]}
     assert by_id["pl_fr_commune"]["provider"] == "fr-geo-api"
@@ -870,7 +870,7 @@ def test_geocode_disambiguates_by_district_and_workspace_centroid(tmp_path: Path
             ]
         return [{"lat": "49.315", "lon": "14.125", "display_name": "Other"}]
 
-    res = geocode_places(str(ws), country="CZ", dry_run=False, delay_sec=0.0, fetcher=fake_fetcher)
+    res = geocode_places(str(ws), country="CZ", dry_run=False, delay_sec=0.0, fetcher=fake_fetcher, index_dir=str(tmp_path / "no_index"))
     by_id = {u["place_id"]: u for u in res["updated"]}
     assert by_id["pl_ambig_district"]["lat"] == pytest.approx(49.380)
     # Must pick the Strakonice candidate near workspace centroid, NOT the first Mladá Boleslav one

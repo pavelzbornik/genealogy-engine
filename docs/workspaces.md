@@ -79,3 +79,29 @@ Run `genealogy-engine fr coverage Goncelin --kind census` to check the Isère in
 The [French guide](../engine/skills/archives-fr/SKILL.md) shows how to follow succession, property, and emigration records, expand citation shorthand, and compare heirs. To search official death files locally, run `genealogy-engine fr insee import work/deces-2001.txt` with a downloaded INSEE file. Then run `genealogy-engine sync` and `genealogy-engine fr insee match --tree`. Results are private research leads. Neither comparison edits the tree.
 
 For Czech, Italian, and Austrian offline archive catalogs and queues, see [Central European archives](central-europe-archives.md).
+
+## Offline place index and geocoding
+
+`spatial geocode` fills missing coordinates and official municipality codes in `data/places.json`. When a country has a built local place index, the command queries that SQLite index offline before falling back to OpenStreetMap Nominatim.
+
+Build or refresh the Czech index once from official ČÚZK RÚIAN open data (`RUIAN-S-ZA-U`, ~4.7 MB download, ~4.8 MB SQLite index covering all municipalities, municipality parts, city districts, and basic settlement units):
+
+```bash
+python -I -X utf8 -m engine spatial index update --country CZ
+python -I -X utf8 -m engine spatial index status --country CZ
+python -I -X utf8 -m engine spatial index clear --country CZ
+```
+
+The index is cached per machine in `~/.cache/genealogy-engine/places/cz-ruian.sqlite` (`%LOCALAPPDATA%\genealogy-engine\places\cz-ruian.sqlite` on Windows; override with `GENEALOGY_PLACE_INDEX_DIR` or `--index-dir`), with its data validity date, source URL, and CC BY 4.0 attribution (`ČÚZK RÚIAN, CC BY 4.0`) stored inside its `meta` table. It is not committed to Git. To build offline from a local ČÚZK VFR `.xml.zip` file, pass `--source <path>`.
+
+Preview matches in a table before writing:
+
+```bash
+python -I -X utf8 -m engine --root ./my-family-tree spatial geocode --country CZ --dry-run --offline-only
+python -I -X utf8 -m engine --root ./my-family-tree spatial geocode --country CZ --offline-only
+```
+
+- Existing `lat`, `lon`, and `admin_code` values are never overwritten. A place with existing coordinates can still receive a missing `admin_code` when the matched RÚIAN entry lies within 15 km.
+- Same-name villages are never guessed. The matcher disambiguates only by existing code, parent place, explicit district or proximity qualifier, parish jurisdiction, or neighbouring geocoded places of the same people. Any remaining ambiguity is reported with its candidates and left untouched, without falling back to Nominatim.
+- Historical or German names are matched through `aliases` and `historical_names` when the primary name is absent from RÚIAN. Unmatched places fall back to Nominatim unless `--offline-only` is set.
+- Other country indexes (such as French INSEE COG) plug into the same `PlaceIndexProvider` interface in `engine/core/place_index.py`.
