@@ -2285,7 +2285,7 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
         res = {"id": record_id, "volume_id": volume_id, "removed_events": [], "detached_events": [],
                "removed_relationships": [], "detached_relationships": [], "removed_links": [],
                "cleared_name_variants": [], "cleared_unnamed_parents": [], "removed_exceptions": [],
-               "detached_branches": []}
+               "detached_organizations": [], "detached_branches": []}
 
         events = shards("events/*/*.json")
         relationships = shards("relationships/*.json")
@@ -2363,6 +2363,7 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
                 continue
             if record_id in org["sources"]:
                 org["sources"] = [s for s in org["sources"] if s != record_id]
+                res["detached_organizations"].append(oid)
                 blockers.append(f"organization {oid} cites it in sources")
                 orgs_changed = True
         if orgs_changed:

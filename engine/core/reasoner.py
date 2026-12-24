@@ -422,6 +422,8 @@ def run_reasoner(
                 continue
             e_dt = _iso_date(ev["date_iso"])
             e_mo = ev.get("month")
+            ev_end = ev.get("year_end")
+            range_upper = ev_end if (ev["precision"] == "range" and ev_end is not None) else ey
             r_spec = ont.participant_roles.get(role, {})
             if r_spec.get("must_be_alive"):
                 same_year_before_birth = (
@@ -438,7 +440,7 @@ def run_reasoner(
                 elif same_year_before_birth:
                     add_finding("participant_not_alive", [pid, ev["id"]],
                                 f"{p['full_name']} ({pid}) as {role} in {ev['kind']} ({ey}-{e_mo:02d}) before birth ({b_dt})")
-                elif b_yr is not None and ey < b_yr:
+                elif b_yr is not None and range_upper < b_yr:
                     add_finding("participant_not_alive", [pid, ev["id"]],
                                 f"{p['full_name']} ({pid}) as {role} in {ev['kind']} ({ey}) before birth ({b_yr})")
                 if d_yr is not None and ey > d_yr:
@@ -467,11 +469,12 @@ def run_reasoner(
                             )
             if org is not None:
                 o_from, o_to = org.get("from_year"), org.get("to_year")
-                if (o_from is not None and ey < o_from) or (o_to is not None and ey > o_to):
+                if (o_from is not None and ey < o_from) or (o_to is not None and (ey > o_to or (ev_end is not None and ev_end > o_to))):
+                    ev_span = f"{ey}–{ev_end}" if ev_end is not None and ev_end != ey else str(ey)
                     add_finding(
                         "organization_event_outside_years",
                         [pid, ev["id"], org_id],
-                        f"Event {ev['id']} ({ey}) falls outside active years ({o_from or '?'}–{o_to or '?'}) of {org['name']} ({org_id})",
+                        f"Event {ev['id']} ({ev_span}) falls outside active years ({o_from or '?'}–{o_to or '?'}) of {org['name']} ({org_id})",
                     )
 
     # Direct parent-child chronological checks

@@ -131,8 +131,8 @@ def _validate_http_url(val: Any, label: str) -> None:
         raise ValueError(f"{label} must be a string")
     if not val:
         return
-    if val != val.strip() or _CONTROL_CHAR_RE.search(val):
-        raise ValueError(f"{label} must not contain leading/trailing whitespace or control characters")
+    if any(ch.isspace() for ch in val) or _CONTROL_CHAR_RE.search(val):
+        raise ValueError(f"{label} must not contain whitespace or control characters")
     parsed = urllib.parse.urlsplit(val)
     if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
         raise ValueError(f"{label} must be an http:// or https:// URL with a host")

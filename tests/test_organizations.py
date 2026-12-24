@@ -763,10 +763,16 @@ def test_security_and_privacy_hardening_regressions(tmp_path: Path):
     assert is_modern_official_role("trade", "apprentice") is False
     assert is_modern_official_role("trade", "sole trader") is True
 
-    # M4/S10: remove_record blocks when cited in organizations.sources, and detaches with cascade=True
+    # M4/S10/M7: remove_record blocks when cited in organizations.sources, and reports detached_organizations on cascade dry-run
     add_organization(str(ws), "org_src_ref", {"name": "Cited Works", "kind": "factory", "sources": ["rec_mil_only"]})
     with pytest.raises(ValueError, match="org_src_ref"):
         remove_record(str(ws), "rec_mil_only", cascade=False)
+    dry_rec_rm = remove_record(str(ws), "rec_mil_only", cascade=True, dry_run=True)
+    assert dry_rec_rm["detached_organizations"] == ["org_src_ref"]
+
+    # M6: internal whitespace in URL is rejected
+    with pytest.raises(ValueError, match="whitespace"):
+        add_organization(str(ws), "org_bad_ws", {"name": "Bad WS", "kind": "company", "url": "https://example com/path"})
 
     # S5/I3: remove_organization cleans up exceptions.json too
     (ws / "data" / "exceptions.json").write_text(
@@ -778,5 +784,68 @@ def test_security_and_privacy_hardening_regressions(tmp_path: Path):
     real_rm = remove_organization(str(ws), "org_unit", force=True, dry_run=False)
     assert real_rm["exceptions_cleared"] == ["exc_org_1"]
     assert json.loads((ws / "data" / "exceptions.json").read_text(encoding="utf-8")) == []
+
+
+def test_organization_batch_ops_and_range_year_end(tmp_path):
+    from engine.core.batch import run_manifest
+    from engine.core.db import connect_db, default_db_path
+    from engine.core.organizations import add_organization, list_organizations
+    from engine.core.reasoner import run_reasoner
+    from engine.core.writer import apply_record_bundle
+
+    ws = _make_workspace(tmp_path)
+    res = run_manifest(
+        str(ws),
+        {
+            "steps": [
+                {"op": "organization add", "id": "org_b1", "entry": {"name": "Batch Mill", "kind": "factory", "from_year": 1880, "to_year": 1910}},
+                {"op": "organization add", "id": "org_b2", "entry": {"name": "Batch Mill Co.", "kind": "factory"}},
+                {"op": "organization edit", "id": "org_b1", "entry": {"summary": "Historic mill"}},
+                {"op": "organization merge", "keep_id": "org_b1", "drop_id": "org_b2", "reason": "duplicate"},
+                {"op": "organization remove", "id": "org_b1", "force": True, "reason": "cleanup"},
+            ]
+        },
+        dry_run=False,
+    )
+    assert res["ok"] is True
+    assert list_organizations(str(ws)) == []
+
+    # M8: range precision respects year_end on outside-years and avoids false pre-birth when year_end >= birth_year
+    from engine.core.writer import ValidationError
+    add_organization(str(ws), "org_span", {"name": "Span Works", "kind": "factory", "from_year": 1865, "to_year": 1905})
+    with pytest.raises(ValidationError, match="organization_event_outside_years"):
+        apply_record_bundle(
+            str(ws),
+            {
+                "record": {"id": "rec_span", "volume_id": "vol_reg", "kind": "occupation", "title": "Mill register"},
+                "events": [
+                    {
+                        "id": "ev_span_end",
+                        "kind": "occupation",
+                        "date": {"iso": "1890", "year": 1890, "year_end": 1912, "precision": "range"},
+                        "organization_id": "org_span",
+                        "organization_role": "foreman",
+                        "participants": [{"person_id": "I1", "role": "principal"}],
+                    }
+                ],
+            },
+        )
+    # Uncertain range straddling birth year (1868..1875 for I1 born 1870) is not rejected as hard pre-birth
+    apply_record_bundle(
+        str(ws),
+        {
+            "record": {"id": "rec_span_ok", "volume_id": "vol_reg", "kind": "occupation", "title": "Mill register 1870s"},
+            "events": [
+                {
+                    "id": "ev_span_ok",
+                    "kind": "occupation",
+                    "date": {"iso": "1868", "year": 1868, "year_end": 1875, "precision": "range"},
+                    "organization_id": "org_span",
+                    "organization_role": "apprentice",
+                    "participants": [{"person_id": "I1", "role": "principal"}],
+                }
+            ],
+        },
+    )
 
 
