@@ -108,6 +108,7 @@ OTHER = {
         'backfill',
         'backfill-ages',
         'backfill-page-text',
+        'organization link-open-data',
         'spatial bootstrap',
         'skills list|sync|check',
     ),

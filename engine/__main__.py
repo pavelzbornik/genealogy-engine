@@ -476,6 +476,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_org_rm.add_argument("--force", action="store_true", help="Clear organization_id on referencing events and remove")
     p_org_rm.add_argument("--reason", default=None, help="Why the entry goes; written to the research log")
     p_org_rm.add_argument("--dry-run", action="store_true", help="List changes without writing")
+    p_org_link = org_sub.add_parser("link-open-data", help="Link structured open-data organisation references without rewriting records (dry-run by default)")
+    p_org_link.add_argument("refs", help="Path to JSON mapping/list of structured open-data organisation references")
+    p_org_link.add_argument("--siren-map", default=None, help="Optional JSON mapping commune_code -> 9-digit French SIREN")
+    p_org_link.add_argument("--apply", action="store_true", help="Write changes to data/organizations.json and event shards (default is dry-run)")
+    p_org_link.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner findings during write check")
 
     p_surname = sub.add_parser("surname", help="Surname section of lineage pages: names, origin text and figures")
     surname_sub = p_surname.add_subparsers(dest="surname_cmd", required=True)
@@ -2134,6 +2139,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
             elif args.org_cmd == "remove":
                 res = remove_organization(root, args.id, force=args.force, reason=args.reason,
                                           dry_run=args.dry_run, db_path=db_path)
+            elif args.org_cmd == "link-open-data":
+                from .core.org_link import link_open_data_organizations
+                res = link_open_data_organizations(
+                    root, args.refs, siren_map_path=args.siren_map,
+                    apply=args.apply, allow_soft=args.allow_soft, db_path=db_path,
+                )
         except (ValueError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2

@@ -1,0 +1,316 @@
+"""Tests for Phase 3: linking structured open-data refs into organizations."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import pytest
+
+from engine.core.db import connect_db, default_db_path, sync_db
+from engine.core.org_link import link_open_data_organizations, normalize_military_unit_name
+from engine.core.storage import write_json_atomic
+from engine import __main__ as cli
+
+
+def _make_workspace(tmp_path: Path) -> Path:
+    root = tmp_path / "ws"
+    (root / "data" / "persons").mkdir(parents=True)
+    (root / "data" / "events" / "by-volume").mkdir(parents=True)
+    (root / "data" / "records").mkdir(parents=True)
+    (root / "data" / "relationships").mkdir(parents=True)
+    write_json_atomic(root / "project.json", {
+        "schema_version": 1,
+        "id": "demo",
+        "locale": "fr",
+        "name": "Demo",
+        "root_person_id": "P_ROOT",
+        "adapters": ["fr"],
+    })
+    write_json_atomic(root / "data" / "places.json", {
+        "pl_fr_99001_valbourg": {"id": "pl_fr_99001_valbourg", "name": "Valbourg", "country": "FR"},
+        "pl_lindenfeld": {"id": "pl_lindenfeld", "name": "Lindenfeld", "country": "CZ"},
+    })
+    write_json_atomic(root / "data" / "addresses.json", {})
+    write_json_atomic(root / "data" / "volumes.json", {
+        "vol_od": {"id": "vol_od", "archive": "Open Data", "portal": "open-data", "title": "Open Data", "kind": "database"},
+    })
+    write_json_atomic(root / "data" / "documents.json", {})
+    write_json_atomic(root / "data" / "persons" / "0.json", {
+        "P_ROOT": {"id": "P_ROOT", "slug": "jean-martin", "given_name": "Jean", "surname": "Martin", "full_name": "Jean Martin", "sex": "M", "living_override": False},
+        "P_ELU": {"id": "P_ELU", "slug": "paul-martin", "given_name": "Paul", "surname": "Martin", "full_name": "Paul Martin", "sex": "M", "living_override": True},
+        "P_SOL1": {"id": "P_SOL1", "slug": "louis-martin", "given_name": "Louis", "surname": "Martin", "full_name": "Louis Martin", "sex": "M", "living_override": False},
+        "P_SOL2": {"id": "P_SOL2", "slug": "henri-martin", "given_name": "Henri", "surname": "Martin", "full_name": "Henri Martin", "sex": "M", "living_override": False},
+        "P_SOL3": {"id": "P_SOL3", "slug": "pierre-martin", "given_name": "Pierre", "surname": "Martin", "full_name": "Pierre Martin", "sex": "M", "living_override": False},
+        "P_CZ1": {"id": "P_CZ1", "slug": "jan-novak", "given_name": "Jan", "surname": "Novák", "full_name": "Jan Novák", "sex": "M", "living_override": False},
+        "P_CZ2": {"id": "P_CZ2", "slug": "karel-novak", "given_name": "Karel", "surname": "Novák", "full_name": "Karel Novák", "sex": "M", "living_override": False},
+        "P_LIV_SENS": {"id": "P_LIV_SENS", "slug": "luc-martin", "given_name": "Luc", "surname": "Martin", "full_name": "Luc Martin", "sex": "M", "living_override": True},
+    })
+    write_json_atomic(root / "data" / "records" / "od.json", {
+        "rec_epci": {"id": "rec_epci", "volume_id": "vol_od", "kind": "membership", "title": "Mandat EPCI"},
+        "rec_commune": {"id": "rec_commune", "volume_id": "vol_od", "kind": "membership", "title": "Mandat commune"},
+        "rec_commune_nosiren": {"id": "rec_commune_nosiren", "volume_id": "vol_od", "kind": "membership", "title": "Mandat sans SIREN"},
+        "rec_sole": {"id": "rec_sole", "volume_id": "vol_od", "kind": "occupation", "title": "Entrepreneur individuel"},
+        "rec_dec": {"id": "rec_dec", "volume_id": "vol_od", "kind": "other", "title": "Décoration"},
+        "rec_shd": {"id": "rec_shd", "volume_id": "vol_od", "kind": "other", "title": "Dossier SHD"},
+        "rec_mil1": {"id": "rec_mil1", "volume_id": "vol_od", "kind": "military", "title": "Fiche soldat 1"},
+        "rec_mil2_death": {"id": "rec_mil2_death", "volume_id": "vol_od", "kind": "death", "title": "Mort pour la France 2"},
+        "rec_mil1_burial": {"id": "rec_mil1_burial", "volume_id": "vol_od", "kind": "burial", "title": "Sépulture soldat 1"},
+        "rec_mil_air": {"id": "rec_mil_air", "volume_id": "vol_od", "kind": "military", "title": "Base aérienne"},
+        "rec_mil_doubt1": {"id": "rec_mil_doubt1", "volume_id": "vol_od", "kind": "military", "title": "Aéro générique"},
+        "rec_mil_doubt2": {"id": "rec_mil_doubt2", "volume_id": "vol_od", "kind": "military", "title": "Compagnie colonelle"},
+        "rec_mil_doubt3": {"id": "rec_mil_doubt3", "volume_id": "vol_od", "kind": "burial", "title": "Sigle RMLE"},
+        "rec_mil_doubt4": {"id": "rec_mil_doubt4", "volume_id": "vol_od", "kind": "military", "title": "Unité composée"},
+        "rec_cz1": {"id": "rec_cz1", "volume_id": "vol_od", "kind": "occupation", "title": "Firma 1"},
+        "rec_cz2": {"id": "rec_cz2", "volume_id": "vol_od", "kind": "occupation", "title": "Firma 2"},
+        "rec_sens_liv": {"id": "rec_sens_liv", "volume_id": "vol_od", "kind": "membership", "title": "Clinique"},
+        "rec_sens_dec": {"id": "rec_sens_dec", "volume_id": "vol_od", "kind": "occupation", "title": "Hôpital historique"},
+    })
+    write_json_atomic(root / "data" / "events" / "by-volume" / "od.json", {
+        "ev_elu_birth": {
+            "id": "ev_elu_birth", "kind": "birth", "status": "accepted",
+            "date": {"iso": "1980-01-02", "year": 1980, "precision": "exact"},
+            "participants": [{"person_id": "P_ELU", "role": "principal"}],
+            "evidence": [{"record_id": "rec_epci", "confidence": "prob"}],
+        },
+        "ev_elu_epci": {
+            "id": "ev_elu_epci", "kind": "membership", "status": "accepted",
+            "date": {"iso": "2026-03-22", "year": 2026, "precision": "exact"},
+            "participants": [{"person_id": "P_ELU", "role": "principal"}],
+            "evidence": [{"record_id": "rec_epci", "confidence": "prob"}],
+        },
+        "ev_elu_commune": {
+            "id": "ev_elu_commune", "kind": "membership", "status": "accepted",
+            "date": {"iso": "2026-03-22", "year": 2026, "precision": "exact"},
+            "participants": [{"person_id": "P_ELU", "role": "principal"}],
+            "evidence": [{"record_id": "rec_commune", "confidence": "prob"}],
+        },
+        "ev_elu_nosiren": {
+            "id": "ev_elu_nosiren", "kind": "membership", "status": "accepted",
+            "date": {"iso": "2026-03-22", "year": 2026, "precision": "exact"},
+            "participants": [{"person_id": "P_ELU", "role": "principal"}],
+            "evidence": [{"record_id": "rec_commune_nosiren", "confidence": "prob"}],
+        },
+        "ev_sole": {
+            "id": "ev_sole", "kind": "occupation", "status": "accepted",
+            "date": {"iso": "2010", "year": 2010, "precision": "year"},
+            "participants": [{"person_id": "P_ELU", "role": "principal"}],
+            "evidence": [{"record_id": "rec_sole", "confidence": "prob"}],
+        },
+        "ev_dec": {
+            "id": "ev_dec", "kind": "other", "status": "accepted",
+            "date": {"iso": "1920", "year": 1920, "precision": "year"},
+            "participants": [{"person_id": "P_SOL1", "role": "principal"}],
+            "evidence": [{"record_id": "rec_dec", "confidence": "prob"}],
+        },
+        "ev_shd": {
+            "id": "ev_shd", "kind": "military", "status": "accepted",
+            "date": {"iso": "1944", "year": 1944, "precision": "year"},
+            "participants": [{"person_id": "P_SOL1", "role": "principal"}],
+            "evidence": [{"record_id": "rec_shd", "confidence": "prob"}],
+        },
+        "ev_mil1": {
+            "id": "ev_mil1", "kind": "military", "status": "accepted",
+            "date": {"iso": "1914", "year": 1914, "precision": "year"},
+            "participants": [{"person_id": "P_SOL1", "role": "principal"}],
+            "evidence": [{"record_id": "rec_mil1", "confidence": "doc"}],
+        },
+        "ev_mil1_bur": {
+            "id": "ev_mil1_bur", "kind": "burial", "status": "accepted",
+            "date": {"iso": "1915-05-10", "year": 1915, "precision": "exact"},
+            "participants": [{"person_id": "P_SOL1", "role": "principal"}],
+            "evidence": [{"record_id": "rec_mil1_burial", "confidence": "prob"}],
+        },
+        "ev_mil2_death": {
+            "id": "ev_mil2_death", "kind": "death", "status": "accepted",
+            "date": {"iso": "1916-09-01", "year": 1916, "precision": "exact"},
+            "participants": [{"person_id": "P_SOL2", "role": "principal"}],
+            "evidence": [{"record_id": "rec_mil2_death", "confidence": "doc"}],
+        },
+        "ev_mil_air": {
+            "id": "ev_mil_air", "kind": "military", "status": "accepted",
+            "date": {"iso": "1938", "year": 1938, "precision": "year"},
+            "participants": [{"person_id": "P_SOL3", "role": "principal"}],
+            "evidence": [{"record_id": "rec_mil_air", "confidence": "prob"}],
+        },
+        "ev_mil_d1": {
+            "id": "ev_mil_d1", "kind": "military", "status": "accepted",
+            "date": {"iso": "1916", "year": 1916, "precision": "year"},
+            "participants": [{"person_id": "P_SOL3", "role": "principal"}],
+            "evidence": [{"record_id": "rec_mil_doubt1", "confidence": "prob"}],
+        },
+        "ev_mil_d2": {
+            "id": "ev_mil_d2", "kind": "military", "status": "accepted",
+            "date": {"iso": "1710", "year": 1710, "precision": "year"},
+            "participants": [{"person_id": "P_SOL3", "role": "principal"}],
+            "evidence": [{"record_id": "rec_mil_doubt2", "confidence": "prob"}],
+        },
+        "ev_mil_d3": {
+            "id": "ev_mil_d3", "kind": "burial", "status": "accepted",
+            "date": {"iso": "1919-02-12", "year": 1919, "precision": "exact"},
+            "participants": [{"person_id": "P_SOL3", "role": "principal"}],
+            "evidence": [{"record_id": "rec_mil_doubt3", "confidence": "prob"}],
+        },
+        "ev_mil_d4": {
+            "id": "ev_mil_d4", "kind": "military", "status": "accepted",
+            "date": {"iso": "1917", "year": 1917, "precision": "year"},
+            "participants": [{"person_id": "P_SOL3", "role": "principal"}],
+            "evidence": [{"record_id": "rec_mil_doubt4", "confidence": "prob"}],
+        },
+        "ev_cz1": {
+            "id": "ev_cz1", "kind": "occupation", "status": "accepted",
+            "date": {"iso": "1995", "year": 1995, "precision": "year"},
+            "participants": [{"person_id": "P_CZ1", "role": "principal"}],
+            "evidence": [{"record_id": "rec_cz1", "confidence": "prob"}],
+        },
+        "ev_cz2": {
+            "id": "ev_cz2", "kind": "occupation", "status": "accepted",
+            "date": {"iso": "1998", "year": 1998, "precision": "year"},
+            "participants": [{"person_id": "P_CZ2", "role": "principal"}],
+            "evidence": [{"record_id": "rec_cz2", "confidence": "prob"}],
+        },
+        "ev_sens_liv": {
+            "id": "ev_sens_liv", "kind": "membership", "status": "accepted",
+            "date": {"iso": "2020", "year": 2020, "precision": "year"},
+            "participants": [{"person_id": "P_LIV_SENS", "role": "principal"}],
+            "evidence": [{"record_id": "rec_sens_liv", "confidence": "prob"}],
+        },
+        "ev_sens_dec": {
+            "id": "ev_sens_dec", "kind": "occupation", "status": "accepted",
+            "date": {"iso": "1920", "year": 1920, "precision": "year"},
+            "participants": [{"person_id": "P_ROOT", "role": "principal"}],
+            "evidence": [{"record_id": "rec_sens_dec", "confidence": "prob"}],
+        },
+    })
+    sync_db(str(root), refresh=True)
+    return root
+
+
+def test_normalize_military_unit_name_and_doubtful_guards():
+    assert normalize_military_unit_name("101e régiment d'infanterie (101e RI)") == ("101e régiment d'infanterie", None)
+    assert normalize_military_unit_name("101e régiment d’infanterie") == ("101e régiment d'infanterie", None)
+    assert normalize_military_unit_name("base aérienne 901 (BA 901)") == ("Base aérienne 901", None)
+    assert normalize_military_unit_name("9e groupe d'artillerie de campagne (9e GAC)") == (
+        "9e groupe d'artillerie de campagne", None
+    )
+
+    for raw in [
+        "Aéronautique militaire (1914-1918)",
+        "compagnie Colonelle",
+        "1 R.M.L.E.",
+        "1 R.A.M.",
+        "101e régiment d'infanterie (101e RI), 12e compagnie de transport",
+        "",
+    ]:
+        canon, reason = normalize_military_unit_name(raw)
+        assert canon is None and reason is not None, f"expected doubtful for {raw!r}"
+
+
+def test_link_open_data_dry_run_apply_idempotent_and_guards(tmp_path: Path):
+    root = _make_workspace(tmp_path)
+    refs_path = tmp_path / "refs.json"
+    siren_map_path = tmp_path / "sirens.json"
+    siren_map_path.write_text(json.dumps({"99001": "210000001"}), encoding="utf-8")
+    refs = {
+        "rec_epci": {"official_id": "240000001", "official_name": "Valbourg Métropole", "kind": "epci", "commune": "Valbourg", "commune_code": "99001", "role": "Conseiller communautaire", "from": "2026-03-22"},
+        "rec_commune": {"official_id": "99001", "official_name": "Commune de Aubigny", "kind": "municipality", "commune": "Valbourg", "commune_code": "99001", "role": "Conseiller municipal", "from": "2026-03-22"},
+        "rec_commune_nosiren": {"official_id": "99999", "official_name": "Commune Inconnue", "kind": "municipality", "commune": "Inconnue", "commune_code": "99999", "role": "Conseiller municipal"},
+        "rec_sole": {"official_id": "400000001", "official_name": "PAUL MARTIN", "kind": "sole_trader", "role": "entrepreneur individuel"},
+        "rec_dec": {"official_id": "10001", "official_name": "Ordre national de la Légion d'honneur", "kind": "decoration", "role": "décoré"},
+        "rec_shd": {"official_id": "GR 16 P 0001", "official_name": "Service historique de la Défense, Vincennes", "kind": "resistance_file", "role": "FFL"},
+        "rec_mil1": {"official_id": "101e régiment d'infanterie (101e RI)", "official_name": "101e régiment d'infanterie (101e RI)", "kind": "military_unit", "commune": "Valbourg", "role": "soldat de 2e classe", "from": "1914"},
+        "rec_mil2_death": {"official_id": "101e régiment d'infanterie (101e RI)", "official_name": "101e régiment d'infanterie (101e RI)", "kind": "military_unit", "commune": "Valbourg", "role": "caporal", "from": "1914", "to": "1916-09-01"},
+        "rec_mil1_burial": {"official_id": "101e régiment d'infanterie (101e RI)", "official_name": "101e régiment d'infanterie (101e RI)", "kind": "military_unit", "commune": "Valbourg", "role": "soldat", "to": "1915-05-10"},
+        "rec_mil_air": {"official_id": "base aérienne 901 (BA 901)", "official_name": "base aérienne 901 (BA 901)", "kind": "military_unit", "role": "mécanicien"},
+        "rec_mil_doubt1": {"official_id": None, "official_name": "Aéronautique militaire (1914-1918)", "kind": "military_unit", "role": "aviateur"},
+        "rec_mil_doubt2": {"official_id": "compagnie Colonelle", "official_name": "compagnie Colonelle", "kind": "military_unit", "role": "anspessade"},
+        "rec_mil_doubt3": {"official_id": "1 R.M.L.E.", "official_name": "1 R.M.L.E.", "kind": "military_unit", "role": "soldat"},
+        "rec_mil_doubt4": {"official_id": "101e régiment d'infanterie (101e RI), 12e compagnie de transport", "official_name": "101e régiment d'infanterie (101e RI), 12e compagnie de transport", "kind": "military_unit", "role": "soldat"},
+        "rec_cz1": {"official_id": "12345678", "official_name": "Bohemia Mill s.r.o.", "kind": "company", "commune": "Lindenfeld", "role": "jednatel"},
+        "rec_cz2": {"official_id": "12345678", "official_name": "Bohemia Mill s.r.o.", "kind": "company", "commune": "Lindenfeld", "role": "společník"},
+        "rec_sens_liv": {"official_id": "88887777", "official_name": "Clinique Saint-Luc", "kind": "company", "role": "administrateur"},
+        "rec_sens_dec": {"official_id": "77776666", "official_name": "Hôpital de Lindenfeld", "kind": "other", "role": "infirmier"},
+    }
+    refs_path.write_text(json.dumps(refs, ensure_ascii=False), encoding="utf-8")
+    rec_bytes_before = (root / "data" / "records" / "od.json").read_bytes()
+
+    # 1. Dry run makes zero writes and returns full structured preview
+    dry = link_open_data_organizations(str(root), str(refs_path), siren_map_path=str(siren_map_path), apply=False)
+    assert dry["dry_run"] is True
+    assert not (root / "data" / "organizations.json").exists()
+    assert dry["counts_by_kind"] == {"company": 1, "military_unit": 2, "municipality": 2, "other": 1}
+    assert dry["skipped"]["sole_trader"] == 1
+    assert dry["skipped"]["decoration"] == 1
+    assert dry["skipped"]["archive_or_file"] == 1
+    assert dry["skipped"]["missing_official_id"] == 1
+    assert dry["skipped"]["sensitive_living"] == 1
+    assert dry["skipped"]["already_linked"] == 1
+    assert len(dry["doubtful_units"]) == 4
+    multi_names = {m["name"] for m in dry["multi_person_organizations"]}
+    assert multi_names == {"101e régiment d'infanterie", "Bohemia Mill s.r.o."}
+
+    # 2. Apply creates orgs, updates existing events, creates 1 military event for death-only soldier,
+    # leaves birth event and data/records/*.json untouched
+    res = link_open_data_organizations(str(root), str(refs_path), siren_map_path=str(siren_map_path), apply=True)
+    assert res["dry_run"] is False
+    assert (root / "data" / "records" / "od.json").read_bytes() == rec_bytes_before
+
+    orgs = json.loads((root / "data" / "organizations.json").read_text("utf-8"))
+    assert len(orgs) == 6
+    # Verify seat_place_id set for municipality & Czech company, NEVER copied from soldier commune for military_unit
+    reg_org = next(o for o in orgs.values() if o["name"] == "101e régiment d'infanterie")
+    assert reg_org.get("seat_place_id") is None
+    comm_org = next(o for o in orgs.values() if o["name"] == "Commune d'Aubigny")
+    assert comm_org["identifiers"] == {"fr_siren": "210000001"}
+    assert comm_org["seat_place_id"] == "pl_fr_99001_valbourg"
+    cz_org = next(o for o in orgs.values() if o["name"] == "Bohemia Mill s.r.o.")
+    assert cz_org["identifiers"] == {"cz_ico": "12345678"}
+    assert cz_org["seat_place_id"] == "pl_lindenfeld"
+    assert not any("Clinique" in o["name"] for o in orgs.values())
+    assert any("Hôpital" in o["name"] for o in orgs.values())
+
+    evs = json.loads((root / "data" / "events" / "by-volume" / "od.json").read_text("utf-8"))
+    assert evs["ev_elu_birth"].get("organization_id") is None
+    assert evs["ev_elu_epci"]["organization_id"] == "org_valbourg-metropole"
+    assert evs["ev_elu_epci"]["organization_role"] == "Conseiller communautaire"
+    assert evs["ev_mil1"]["organization_id"] == reg_org["id"]
+    # Death-only soldier P_SOL2 got a clean new military event referencing rec_mil2_death; P_SOL1 did NOT get a duplicate!
+    p_sol2_mil = [e for e in evs.values() if e["kind"] == "military" and e.get("organization_id") == reg_org["id"] and any(p["person_id"] == "P_SOL2" for p in e["participants"])]
+    assert len(p_sol2_mil) == 1
+    assert p_sol2_mil[0]["organization_role"] == "caporal"
+    assert p_sol2_mil[0]["evidence"] == [{"record_id": "rec_mil2_death", "confidence": "doc"}]
+    p_sol1_mil = [e for e in evs.values() if e["kind"] == "military" and e.get("organization_id") == reg_org["id"] and any(p["person_id"] == "P_SOL1" for p in e["participants"])]
+    assert len(p_sol1_mil) == 1
+
+    # Verify SQLite synced cleanly
+    con = connect_db(default_db_path(str(root)))
+    try:
+        cnt = con.execute("SELECT COUNT(*) FROM organizations").fetchone()[0]
+        assert cnt == 6
+    finally:
+        con.close()
+
+    # 3. Re-running apply is strictly idempotent (zero mutations)
+    res2 = link_open_data_organizations(str(root), str(refs_path), siren_map_path=str(siren_map_path), apply=True)
+    assert res2["organizations_created"] == 0
+    assert res2["events_updated"] == 0
+    assert res2["events_created"] == 0
+
+
+def test_cli_organization_link_open_data(tmp_path: Path, capsys):
+    root = _make_workspace(tmp_path)
+    refs_path = tmp_path / "refs_cli.json"
+    refs_path.write_text(json.dumps({
+        "rec_cz1": {"official_id": "12345678", "official_name": "Bohemia Mill s.r.o.", "kind": "company", "role": "jednatel"},
+    }), encoding="utf-8")
+    rc = cli.main(["--root", str(root), "organization", "link-open-data", str(refs_path)])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["dry_run"] is True
+    assert out["organizations_created"] == 1
+    assert not (root / "data" / "organizations.json").exists()
+
+    rc2 = cli.main(["--root", str(root), "organization", "link-open-data", str(refs_path), "--apply"])
+    assert rc2 == 0
+    out2 = json.loads(capsys.readouterr().out)
+    assert out2["dry_run"] is False
+    assert out2["organizations_created"] == 1
+    assert (root / "data" / "organizations.json").exists()
