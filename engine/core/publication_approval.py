@@ -68,16 +68,17 @@ def _printed(choice: Optional[str]) -> bool:
 
 
 def shared_files(report: Dict[str, Any]) -> Dict[str, str]:
-    """The files others may receive: the cleared shared book, and a poster that cleared with a matching trim box."""
+    """The files others may receive: the cleared shared book, and each poster that cleared with a matching trim box.
+    The list of who is who goes with its poster."""
     items = (report.get("privacy") or {}).get("items") or {}
     files: Dict[str, str] = {}
     if (items.get("book") or {}).get("shared_clear"):
         files.update({f["path"]: f["sha256"] for f in report.get("files", [])
                       if f["role"].startswith(("shared_", "reader_"))})
-    poster_ok = (items.get("poster") or {}).get("shared_clear") and not any(
-        d["kind"] == "trim_box_mismatch" for d in report.get("decisions", []))
-    if poster_ok:
-        files.update({f["path"]: f["sha256"] for f in report.get("files", []) if f["role"] == "poster"})
+    mismatched = {d["id"] for d in report.get("decisions", []) if d["kind"] == "trim_box_mismatch"}
+    for item, roles in (("poster", ("poster",)), ("name-poster", ("name_poster", "name_list"))):
+        if (items.get(item) or {}).get("shared_clear") and f"{item}:trim" not in mismatched:
+            files.update({f["path"]: f["sha256"] for f in report.get("files", []) if f["role"] in roles})
     return files
 
 

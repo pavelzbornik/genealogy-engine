@@ -265,14 +265,15 @@ def package(out_dir: Any, dest_dir: Any) -> Dict[str, Any]:
                                     "paper_hint": None, "binding_hint": "perfect"},
                           "artwork": [_entry(tmp / "print", "book-interior.pdf", "interior"),
                                       _entry(tmp / "print", "book-cover.pdf", "cover")]})
-        poster = next((l for l in report["layouts"] if l["id"] == "poster" and l.get("trim_mm")), None)
-        if "proof/poster.pdf" in approved and poster:
-            copy("proof/poster.pdf", tmp / "print/poster.pdf")
-            items.append({"id": "poster", "product": "poster",
-                          "quote": {"trim_mm": poster["trim_mm"], "bleed_mm": poster.get("bleed_mm", 0),
-                                    "pages": poster.get("sheets", 1), "color": "4/0", "paper_hint": None,
-                                    "binding_hint": "none"},
-                          "artwork": [_entry(tmp / "print", "poster.pdf", "poster")]})
+        for item in ("poster", "name-poster"):
+            poster = next((l for l in report["layouts"] if l["id"] == item and l.get("trim_mm")), None)
+            if f"proof/{item}.pdf" in approved and poster:
+                copy(f"proof/{item}.pdf", tmp / f"print/{item}.pdf")
+                items.append({"id": item, "product": "poster",
+                              "quote": {"trim_mm": poster["trim_mm"], "bleed_mm": poster.get("bleed_mm", 0),
+                                        "pages": poster.get("sheets", 1), "color": "4/0", "paper_hint": None,
+                                        "binding_hint": "none"},
+                              "artwork": [_entry(tmp / "print", f"{item}.pdf", "poster")]})
 
         reader_files: List[Dict[str, Any]] = []
         roles = {"tree.json": "tree", "contents.json": "contents"}
@@ -284,9 +285,10 @@ def package(out_dir: Any, dest_dir: Any) -> Dict[str, Any]:
         if "proof/shared/book-interior.pdf" in approved:
             copy("proof/shared/book-interior.pdf", tmp / "reader/book.pdf")
             reader_files.append(_entry(tmp / "reader", "book.pdf", "book"))
-        if "proof/poster.pdf" in approved:
-            copy("proof/poster.pdf", tmp / "reader/poster.pdf")
-            reader_files.append(_entry(tmp / "reader", "poster.pdf", "poster"))
+        for name, role in (("poster.pdf", "poster"), ("name-poster.pdf", "name_poster"), ("who-is-who.pdf", "name_list")):
+            if f"proof/{name}" in approved:
+                copy(f"proof/{name}", tmp / "reader" / name)
+                reader_files.append(_entry(tmp / "reader", name, role))
 
         # Every packaged byte must be the byte the owner approved.
         for rel, target in copies:

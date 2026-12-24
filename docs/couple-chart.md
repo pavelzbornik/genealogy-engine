@@ -4,7 +4,7 @@ The engine prints family charts as a 70 × 50 cm landscape poster, as one A4 lan
 
 | Kind | Question it answers | Command | Layouts |
 | --- | --- | --- | --- |
-| Couple chart | Who were both partners' ancestors, and which children belong to this marriage? | `export chart couple` | poster, spread |
+| Couple chart | Who were both partners' ancestors, and which children belong to this marriage? | `export chart couple` | poster, spread, A3 to A0 |
 | Extended couple | Who are the couple's parents, and who descends from their union? | `export chart couple --descendants N` | poster, page |
 | Descendant tree | Who descends from this couple, family by family? | `export chart descendants` | poster, page |
 | Lifelines | When did these people live, side by side? | `export chart lifelines` | poster, page |
@@ -72,8 +72,11 @@ Review the chart before sharing it, as you would a book.
 | Layout | Trim | Bleed | Pages | Safe margin |
 | --- | --- | --- | --- | --- |
 | `poster` | 700 × 500 mm, landscape | 3 mm | 1 | 14 mm |
+| `a3`, `a2`, `a1`, `a0` | 420 × 297, 594 × 420, 841 × 594 or 1189 × 841 mm, landscape | 3 mm | 1 | the poster's, scaled |
 | `spread` | 210 × 297 mm per page | 3 mm | 2, a left and a right page | 13 mm outside, 14 mm each side of the fold |
 | `page` | 297 × 210 mm, landscape | 3 mm | 1, or one per continuation sheet | 10 mm |
+
+The A sizes of the couple chart are the poster drawn for other paper: the same composition, with type of at least 8 pt on A3, 9 on A2, 10 on A1 and 11 on A0. A larger sheet therefore holds more generations, up to seven on A1 and A0. The extended couple has no A sizes.
 
 The paper colour fills the bleed. Lines may cross the fold of a spread, but text stays out of the 14 mm zone on each side of it. Fonts are embedded in the PDF. The chart uses the book themes (`--theme heirloom`, `nocturne`, `atlas` or a custom theme file). The language follows the workspace locale unless you pass `--locale cs`, `fr` or `en`.
 
@@ -201,9 +204,9 @@ python -I -X utf8 -m engine --root ./tree export chart branch-tree volek --layou
 
 The direct line is the dark trunk, earliest ancestor at the bottom. Distance from the root is the birth year. Side branches leave the trunk at their real ancestor, and up to six branches of 12 or more people get their own colour and label. A link recorded as probable is dashed. Families of 15 or more people with no proven link to the line stand beside the tree, at most six of them, and one line gives the number of people in smaller groups. The [branch rules](workspaces.md#family-branches) say who belongs where. The website section, this chart and the book page draw from the same rules, so their totals agree wherever they show the same people.
 
-Dots carry names where there is room: the direct line first, then everyone with two or more children, then the others. A thin line joins a name to its dot when they stand apart. "Who is who" sheets of the same size follow the tree and list every parent with their children in the order they stand on it, so the PDF has more than one page.
+Dots carry names where there is room: the direct line first, then everyone with two or more children, then the others. A thin line joins a name to its dot when they stand apart. "Who is who" sheets of the same size follow the tree and list every parent with their children in the order they stand on it, so the PDF has more than one page. A program can have the list as an A4 file of its own instead: `render_branch_tree(..., list_path=...)`.
 
-The paper decides how much a name says. All sheets are landscape, and larger ones also fit more names. `a3` to `a0` belong to this kind only.
+The paper decides how much a name says. All sheets are landscape, and larger ones also fit more names. Of the other kinds, only the couple chart has `a3` to `a0`.
 
 | `--layout` | A name says |
 | --- | --- |
