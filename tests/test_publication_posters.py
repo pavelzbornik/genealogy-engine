@@ -46,7 +46,7 @@ def family(fid, husb, wife, children):
 
 def tree(extra=()):
     """Tom Stone and Ann Reed (F1). Tom's grandfather Abel had a second son, Ben Stoan, with four children of his own.
-    One of them, Cora, is living, and Dan is private with a child, Eve."""
+    One of them, Cora, is living, with a child, Max, who died. Dan is private with a child, Eve."""
     return "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n1 CHAR UTF-8\n" + "\n".join([
         person("C1", "Kit /Stone/", 1925, 1990, famc="F1"),
         person("T", "Tom /Stone/", 1895, 1960, famc="F2", fams=["F1"]),
@@ -59,15 +59,16 @@ def tree(extra=()):
         person("BW", "Ida /Lake/", 1870, 1941, fams=["F4"], sex="F"),
         person("B1", "Alf /Stoan/", 1895, 1950, famc="F4"),
         person("B2", "Amy /STOAN/", 1897, 1951, famc="F4", sex="F"),
-        person("B3", "Cora /Stoan/", 2001, famc="F4", sex="F"),
+        person("B3", "Cora /Stoan/", 2001, famc="F4", fams=["F7"], sex="F"),
+        person("B6", "Max /Stoan/", 2003, 2004, famc="F7"),
         person("B4", "Dan /Stoan/", 1899, 1952, famc="F4", fams=["F5"], resn=True),
         person("DW", "Una /Marsh/", 1900, 1953, fams=["F5"], sex="F"),
-        person("B5", "Eve /Stoan/", 1925, 1980, famc="F5", sex="F"),
+        person("B5", "Eve /Stoan/", 1926, 1981, famc="F5", sex="F"),
         person("R", "Hugh /Reed/", 1868, 1935, fams=["F6"]),
         person("RW", "Lil /Fenn/", 1870, 1936, fams=["F6"], sex="F"),
         family("F1", "T", "A", ["C1"]), family("F2", "P", "PW", ["T"]), family("F3", "G", "GW", ["P", "B"]),
         family("F4", "B", "BW", ["B1", "B2", "B3", "B4"]), family("F5", "B4", "DW", ["B5"]),
-        family("F6", "R", "RW", ["A"]), *extra]) + "\n0 TRLR\n"
+        family("F6", "R", "RW", ["A"]), family("F7", "NOBODY", "B3", ["B6"]), *extra]) + "\n0 TRLR\n"
 
 
 @pytest.fixture
@@ -99,7 +100,7 @@ def test_a_parentage_cycle_offers_nothing_and_ends(tmp_path):
 
 def test_every_spelling_is_counted_once_per_person_born_with_it(ged):
     spellings = name_choices(ged, COUPLE)["spellings"]
-    assert spellings["Stone"] == 4 and spellings["Stoan"] == 6 and "STOAN" not in spellings
+    assert spellings["Stone"] == 4 and spellings["Stoan"] == 7 and "STOAN" not in spellings
     assert spellings["Reed"] == 2
 
 
@@ -114,6 +115,13 @@ def test_a_private_ancestor_never_stands_for_the_name(tmp_path):
     path.write_text(tree().replace("1 NAME Tom /Stone/", "1 NAME Tom /Stone/\n1 RESN privacy"), encoding="utf-8")
     stone = next(n for n in name_choices(path, COUPLE)["names"] if n["name"] == "Stone")
     assert (stone["person"], stone["label"]) == ("P", "Paul Stone")
+
+
+def test_a_protected_birth_year_is_not_shown(tmp_path):
+    path = tmp_path / "t.ged"
+    path.write_text(tree().replace("2 DATE 1895\n1 DEAT\n2 DATE 1960", "2 DATE 1895\n2 RESN privacy\n1 DEAT\n2 DATE 1960"),
+                    encoding="utf-8")
+    assert name_choices(path, COUPLE)["names"][0]["year"] is None
 
 
 def test_a_package_is_read_like_the_plain_file(ged, tmp_path):
@@ -217,7 +225,9 @@ def test_the_poster_holds_people_the_book_left_out(ged, proof, rendered):
 def test_living_and_private_people_and_their_descendants_are_absent(ged, proof, rendered):
     set_name_poster(ged, proof, choice())
     for name in ("name-poster.pdf", "who-is-who.pdf"):
-        assert not {"Cora", "Dan", "Eve"} & set(re.findall(r"\w+", rendered[name]))
+        assert "Alf" in rendered[name]
+        assert not {"Cora", "2001", "Max", "2003", "2004", "Dan", "1899", "Eve", "1926", "1981"} & set(
+            re.findall(r"\w+", rendered[name]))
 
 
 def test_only_the_chosen_spellings_are_drawn(ged, proof, rendered):
@@ -282,7 +292,7 @@ def test_a_family_or_a_name_beyond_any_poster_is_refused_before_it_is_laid_out(g
 
     monkeypatch.setattr(branch_chart, "render_branch_tree", lambda *a, **k: pytest.fail("was laid out"))
     before = _hashes(proof)
-    for limit, most in (("MAX_PEOPLE", 8), ("MAX_TEXT", 8)):       # 10 people; "Paul Stone" has 9 letters
+    for limit, most in (("MAX_PEOPLE", 9), ("MAX_TEXT", 8)):       # 11 people; "Paul Stone" has 9 letters
         with monkeypatch.context() as patch, pytest.raises(PosterRefused) as refused:
             patch.setattr(publication_posters, limit, most)
             set_name_poster(ged, proof, choice())
@@ -378,10 +388,63 @@ def test_the_first_size_again_gives_the_first_file(ged, couple_proof):
     assert _hashes(out)["proof/poster.pdf"] == before["proof/poster.pdf"]
 
 
-def test_a_resized_poster_shows_nobody_outside_the_book(ged, couple_proof):
-    out, seen = couple_proof
-    set_couple_poster_size(ged, out, "a0")
-    assert "Paul Stone" in seen["poster.pdf"] and not re.search(r"Stoan|\bBen\b", seen["poster.pdf"])
+@pytest.mark.parametrize("zipped", [False, True])
+def test_a_resized_poster_shows_nobody_outside_the_book(ged, tmp_path, monkeypatch, zipped):
+    seen, path = _fake_renderer(monkeypatch, couple=True), ged
+    if zipped:
+        path = tmp_path / "t.zip"
+        with zipfile.ZipFile(path, "w") as z:
+            z.write(ged, "tree.ged")
+    out = tmp_path / "short"
+    build_proof(path, out, {"focus": COUPLE, "generations": 2})     # the couple and their parents
+    set_couple_poster_size(path, out, "a0")
+    assert "Paul Stone" in seen["poster.pdf"]
+    for name in ("Abel Stone", "Bess Hill", "Ben Stoan"):
+        assert name not in seen["poster.pdf"], name
+
+
+@pytest.mark.parametrize("change", ["add", "replace", "remove", "resize"])
+def test_trouble_while_saving_leaves_the_folder_as_it_was(ged, couple_proof, monkeypatch, change):
+    out, _ = couple_proof
+    if change != "add":
+        set_name_poster(ged, out, choice())
+    (out / "approval.json").write_text("{}", encoding="utf-8")
+    before = _hashes(out)
+
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(publication_posters, "_stage", full)
+    with pytest.raises(OSError):
+        if change == "resize":
+            set_couple_poster_size(ged, out, "a1")
+        else:
+            set_name_poster(ged, out, None if change == "remove" else choice(size="a1"))
+    assert _hashes(out) == before
+
+
+def test_an_approval_goes_before_anything_it_covers_changes(ged, couple_proof, monkeypatch):
+    out, _ = couple_proof
+    (out / "approval.json").write_text("{}", encoding="utf-8")
+    replaced, move = [], publication_posters.os.replace
+
+    def replace(src, dst):
+        if Path(dst).parent != out / "proof":
+            return move(src, dst)               # the import writes its own files the same way
+        assert not (out / "approval.json").exists()
+        replaced.append(Path(dst).name)
+        raise OSError(5, "I/O error")
+    monkeypatch.setattr(publication_posters.os, "replace", replace)
+    with pytest.raises(OSError):
+        set_couple_poster_size(ged, out, "a1")
+    assert replaced == ["poster.pdf"]
+
+
+def test_a_proof_made_from_a_folder_is_refused_and_not_a_crash(tmp_path, couple_proof):
+    out, _ = couple_proof
+    for call in (lambda: set_couple_poster_size(tmp_path, out, "a1"), lambda: set_name_poster(tmp_path, out, choice())):
+        with pytest.raises(PosterRefused) as refused:
+            call()
+        assert refused.value.reason == "another_input"
 
 
 def test_the_size_stays_when_the_engine_builds_again(ged, couple_proof, tmp_path):

@@ -73,6 +73,24 @@ def test_the_report_and_the_file_have_the_paper_size(couple, tmp_path, layout):
     assert re.search(rf"@page {{ size: {width}mm {height}mm;", out.read_text(encoding="utf-8"))
 
 
+def test_a_long_partner_name_keeps_the_type_floor(couple):
+    _, con, person = couple
+    chart = build_couple_chart(con, person, generations=4, audience="shared")
+    for partner in chart.partners if hasattr(chart, "partners") else (chart.partner_a, chart.partner_b):
+        partner.name = "Maximilian-Ferdinand Bartholomew Montgomery-Featherstonehaugh of Upper Winterbourne " * 2
+    sheet = layout_chart(chart, "a3")
+    assert sheet.min_pt >= 8 - .001
+
+
+@pytest.mark.parametrize("layout", ["a3", "a0"])
+def test_the_coloured_edge_of_a_card_scales_with_the_paper(couple, layout):
+    from engine.core.couple_render import chart_html
+
+    sheet = lay(couple, layout)
+    widths = {float(w) for w in re.findall(r'<rect [^>]*? width="([\d.]+)"[^>]*? fill="#[0-9A-Fa-f]{6}"/>', chart_html(sheet))}
+    assert widths & {round(n * sheet.paper_scale, 2) for n in (1.0, 1.6)} and not widths & {1.0, 1.6}
+
+
 def test_the_extended_couple_has_no_paper_sizes(couple, tmp_path):
     root, con, person = couple
     report = render_chart(con, root, str(tmp_path / "c.html"), kind="couple", person=person, layout="a1", descendants=1)

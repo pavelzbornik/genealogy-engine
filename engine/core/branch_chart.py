@@ -684,6 +684,8 @@ def layout_branch_tree(inputs: Inputs, lineage: str, layout: str, theme: Optiona
             listed = _List(made, title, surname, notes, _LIST_PLATE if separate_list else None).pages() if names else []
             if not separate_list:
                 pages, listed = pages + listed, []
+            elif names and not listed:      # everyone is withheld: a page that says so, not a missing file
+                listed = [_List(made, title, surname, notes, _LIST_PLATE).plate(1)[0].page()]
             if living_named:
                 made.warnings.append(f"The sheets name {living_named} living "
                                      f"{'person' if living_named == 1 else 'people'}. Share them with the family only.")

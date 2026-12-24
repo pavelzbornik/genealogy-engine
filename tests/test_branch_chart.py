@@ -289,6 +289,21 @@ def test_the_separate_list_takes_as_many_pages_as_it_needs(family, monkeypatch):
     assert len(sheet.list_pages) > 1 and "2 of" in words(sheet.list_pages[1])
 
 
+def test_a_private_tree_with_nobody_to_list_still_has_its_file(tmp_path):
+    root = str(tmp_path / "ws")
+    CanonicalStore(root).save_project({"schema_version": 1, "id": "t", "locale": "en", "name": "Test",
+                                       "root_person_id": "Z", "adapters": ["cz"], "lineages": [dict(LINE, legacy_k=1)]})
+    save_person(root, "Z", year=1990, living_override=True)
+    db = os.path.join(root, "pracovni", "engine.sqlite")
+    sync_db(root, db)
+    con = connect_db(db, read_only=True)
+    try:
+        report, _, listed = _with_list((root, db, con), tmp_path)
+    finally:
+        con.close()
+    assert report["list"]["pages"] == 1 and "Who is who" in listed
+
+
 def test_a_withheld_person_in_the_list_stops_both_files(family, tmp_path, monkeypatch):
     from engine.core import branch_names
 

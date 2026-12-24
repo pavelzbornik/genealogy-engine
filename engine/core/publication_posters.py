@@ -9,6 +9,7 @@ else in the proof changes. The engine never decides that two spellings are one f
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -16,19 +17,20 @@ import tempfile
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Sequence
 
 from .branches import fold, is_bearer
 from .import_gedcom import _restricts, parse_gedcom
 from .pdf_facts import pdf_facts
 from .publication import (POSTER_SIZES, REPRODUCIBLE_EPOCH, _attr, _file_entry, _package_reader, _sha256, _shared_clearance,
-                          _write_report, load_publishing_settings, save_publishing_settings)
+                          load_publishing_settings)
 from .publication_privacy import SharedEditionBlocked
 from .publication_select import _parents, filter_gedcom, select_people
 
 ITEM = "name-poster"
 CHECK = "review:name-poster"
 ROLES = ("name_poster", "name_list")
+FILES = ("name-poster.pdf", "who-is-who.pdf")      # in proof/, in the order of ROLES
 GENERATIONS_UP = 3      # up to the great-grandparents of the subject
 # Far beyond what any paper holds legibly. The input comes from a stranger, and laying it out takes time.
 MAX_PEOPLE = 3000       # born with the name
@@ -87,8 +89,8 @@ def name_choices(path: Any, focus: Dict[str, str]) -> Dict[str, Any]:
             if not key or key in offered or _restricts(person["resn"]):
                 continue
             offered.add(key)
-            year = next((e["date"].get("year") for e in person["events"]
-                         if e.get("kind") == "birth" and e.get("date")), None)
+            year = next((e["date"].get("year") for e in person["events"] if e.get("kind") == "birth" and e.get("date")
+                         and not _restricts(e.get("resn") or set())), None)
             names.append({"person": pid, "name": usual[key], "year": year,
                           "label": f"{person['given_name']} {person['surname']}".strip(),
                           "line": _line(pid, key, selection["anchor"], people, parents)})
@@ -120,10 +122,12 @@ def set_name_poster(path: Any, out_dir: Any, choice: Optional[Dict[str, Any]]) -
     from .publication_approval import _report
 
     out = Path(out_dir).resolve()
-    report = _report(out)
+    report, saved = _report(out), load_publishing_settings(out)
+    (saved.get("answers") or {}).pop(CHECK, None)
     if choice is None:
-        _take_out(out, report)
-        return _write_report(out, report)
+        with _folder(out) as work:
+            _take_out(report)
+            return _save(out, work, report, saved, gone=FILES)
     forms = [str(f).strip() for f in choice.get("forms") or [] if str(f).strip()]
     name = str(choice.get("name") or "").strip()
     if choice.get("size") not in POSTER_SIZES:
@@ -134,28 +138,57 @@ def set_name_poster(path: Any, out_dir: Any, choice: Optional[Dict[str, Any]]) -
         raise ValueError("The name on the poster must be one of its spellings.")
     with _workshop(path, out, report) as work:
         drawn = _draw(Path(path), work, report["settings"], dict(choice, name=name, forms=forms))
-        _take_out(out, report)
-        for made in ("name-poster.pdf", "who-is-who.pdf"):
-            shutil.copyfile(work / made, out / "proof" / made)
-    _put_in(out, report, dict(choice, name=name), drawn)
-    return _write_report(out, report)
+        _take_out(report)
+        _put_in(work, report, dict(choice, name=name), drawn)
+        return _save(out, work, report, saved, new=FILES)
+
+
+@contextmanager
+def _folder(out: Path) -> Iterator[Path]:
+    """A temporary folder on the proof's own disk, with a proof/ of its own."""
+    work = Path(tempfile.mkdtemp(prefix=".poster-", dir=str(out)))
+    try:
+        (work / "proof").mkdir()
+        yield work
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 @contextmanager
 def _workshop(path: Any, out: Path, report: Dict[str, Any]) -> Iterator[Path]:
-    """A temporary folder inside out_dir to draw in, once the input is known to be the proof's own. PDFs come out with
-    the same bytes for the same choice."""
-    if _sha256(Path(path)) != report["input"]["sha256"]:
-        raise PosterRefused("another_input", "The proof was made from another file.")
-    work = Path(tempfile.mkdtemp(prefix=".poster-", dir=str(out)))
+    """A folder to draw in, once the input is known to be the proof's own. PDFs come out with the same bytes for the
+    same choice. A proof made from a folder has no checksum to compare, so it keeps the posters it has."""
+    if not Path(path).is_file() or _sha256(Path(path)) != report["input"]["sha256"]:
+        raise PosterRefused("another_input", "The proof was not made from this file.")
     previous = os.environ.get("SOURCE_DATE_EPOCH")
     os.environ.setdefault("SOURCE_DATE_EPOCH", REPRODUCIBLE_EPOCH)
     try:
-        yield work
+        with _folder(out) as work:
+            yield work
     finally:
-        shutil.rmtree(work, ignore_errors=True)
         if previous is None:
             os.environ.pop("SOURCE_DATE_EPOCH", None)
+
+
+def _stage(work: Path, name: str, value: Dict[str, Any]) -> Path:
+    path = work / name
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def _save(out: Path, work: Path, report: Dict[str, Any], saved: Dict[str, Any], new: Sequence[str] = (),
+          gone: Sequence[str] = ()) -> Dict[str, Any]:
+    """Put the finished change in place. Everything is written beside the proof first, so a full disk changes nothing,
+    and the approval goes before any file it covers."""
+    staged = [(work / "proof" / name, out / "proof" / name) for name in new]
+    staged += [(_stage(work, "publish.json", saved), out / "publish.json"),
+               (_stage(work, "report.json", report), out / "proof" / "report.json")]
+    (out / "approval.json").unlink(missing_ok=True)
+    for made, kept in staged:
+        os.replace(made, kept)
+    for name in gone:
+        (out / "proof" / name).unlink(missing_ok=True)
+    return report
 
 
 def _workspace(gedcom: Path, work: Path, settings: Dict[str, Any], name: str) -> Path:
@@ -202,8 +235,8 @@ def _draw(path: Path, work: Path, settings: Dict[str, Any], choice: Dict[str, An
             raise too_much
         report: Dict[str, Any] = {"report_version": 1}
         report = branch_chart.render_branch_tree(
-            con, str(work / "name-poster.pdf"), ITEM, POSTER_SIZES[choice["size"]], "shared", None, settings["language"],
-            report, inputs=inputs, list_path=str(work / "who-is-who.pdf"))
+            con, str(work / "proof" / FILES[0]), ITEM, POSTER_SIZES[choice["size"]], "shared", None, settings["language"],
+            report, inputs=inputs, list_path=str(work / "proof" / FILES[1]))
     except SharedEditionBlocked as exc:
         raise PosterRefused("blocked", "The poster would give away something about a withheld person.") from exc
     finally:
@@ -213,31 +246,24 @@ def _draw(path: Path, work: Path, settings: Dict[str, Any], choice: Dict[str, An
     return report
 
 
-def _take_out(out: Path, report: Dict[str, Any]) -> None:
-    """Remove the poster, its list and its check from the folder and from `report`, and any approval of them."""
-    for entry in report["files"]:
-        if entry["role"] in ROLES:
-            (out / entry["path"]).unlink(missing_ok=True)
+def _take_out(report: Dict[str, Any]) -> None:
+    """Remove the poster, its list and its check from `report`."""
     report["files"] = [f for f in report["files"] if f["role"] not in ROLES]
     report["layouts"] = [x for x in report["layouts"] if x["id"] != ITEM]
     report["decisions"] = [d for d in report["decisions"] if d["id"] != CHECK and not d["id"].startswith(f"{ITEM}:")]
     report["privacy"]["items"].pop(ITEM, None)
     _redact(report)
-    (out / "approval.json").unlink(missing_ok=True)
-    saved = load_publishing_settings(out)
-    if (saved.get("answers") or {}).pop(CHECK, None) is not None:
-        save_publishing_settings(out, saved)
 
 
-def _put_in(out: Path, report: Dict[str, Any], choice: Dict[str, Any], drawn: Dict[str, Any]) -> None:
-    poster, listed = out / "proof" / "name-poster.pdf", out / "proof" / "who-is-who.pdf"
+def _put_in(work: Path, report: Dict[str, Any], choice: Dict[str, Any], drawn: Dict[str, Any]) -> None:
+    poster, listed = (work / "proof" / name for name in FILES)
     printed, trim = drawn["print"], (pdf_facts(poster.read_bytes()) or {}).get("trim_mm")
     report["layouts"].append({
         "id": ITEM, "product": "poster", "name": choice["name"], "size": choice["size"],
         "trim_mm": printed["trim_mm"], "bleed_mm": printed["bleed_mm"], "sheets": printed["pages"],
         "people": drawn["total"], "named": drawn["named_on_tree"], "list_pages": drawn["list"]["pages"],
         "min_pt": drawn["min_pt"], "warnings": [], "notes": []})
-    report["files"] += [_file_entry(out, poster, "name_poster"), _file_entry(out, listed, "name_list")]
+    report["files"] += [_file_entry(work, path, role) for path, role in zip((poster, listed), ROLES)]
     report["privacy"]["items"][ITEM] = _shared_clearance(drawn)
     report["decisions"].append({
         "id": CHECK, "kind": "owner_review", "blocking": True, "subject": "name_poster",
@@ -281,7 +307,6 @@ def set_couple_poster_size(path: Any, out_dir: Any, size: str) -> Dict[str, Any]
             chosen.write_text(text if keep is None else filter_gedcom(text, keep), encoding="utf-8")
         ws, db_path = _workspace(chosen, work, settings, settings["title"]), str(work / "engine.sqlite")
         sync_db(str(ws), db_path=db_path, force=True)
-        (work / "proof").mkdir()
         drawn: Dict[str, Any] = {"layouts": [], "decisions": [], "files": []}
         con = connect_db(db_path, read_only=True)
         try:
@@ -291,19 +316,20 @@ def set_couple_poster_size(path: Any, out_dir: Any, size: str) -> Dict[str, Any]
         if clearance is None:
             blocked = drawn["layouts"][0]["reason"] == "chart_blocked"
             raise PosterRefused("blocked" if blocked else "does_not_fit", drawn["decisions"][0]["message"])
-        shutil.copyfile(work / "proof" / "poster.pdf", out / "proof" / "poster.pdf")
+        _enter(report, drawn, clearance)
+        settings["poster_size"] = size
+        saved = load_publishing_settings(out)
+        saved["settings"] = dict(saved.get("settings") or {}, poster_size=size)
+        return _save(out, work, report, saved, new=("poster.pdf",))
+
+
+def _enter(report: Dict[str, Any], drawn: Dict[str, Any], clearance: Dict[str, Any]) -> None:
+    """Put the new couple poster in the place of the old one in `report`."""
     report["layouts"] = [drawn["layouts"][0] if x["id"] == "poster" else x for x in report["layouts"]]
     report["files"] = [drawn["files"][0] if f["role"] == "poster" else f for f in report["files"]]
     own = [d["id"] == "poster" or d["id"].startswith("poster:") for d in report["decisions"]]
-    # In the place a build puts them: before the questions about privacy and pictures.
-    at = own.index(True) if any(own) else sum(d["id"].startswith("shared") for d in report["decisions"])
     others = [d for d, is_own in zip(report["decisions"], own) if not is_own]
+    at = own.index(True) if any(own) else 0
     report["decisions"] = others[:at] + drawn["decisions"] + others[at:]
     report["privacy"]["items"]["poster"] = clearance
-    settings["poster_size"] = size
     _redact(report)
-    (out / "approval.json").unlink(missing_ok=True)
-    saved = load_publishing_settings(out)
-    saved["settings"] = dict(saved.get("settings") or {}, poster_size=size)
-    save_publishing_settings(out, saved)
-    return _write_report(out, report)

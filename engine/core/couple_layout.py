@@ -281,7 +281,8 @@ class _Builder:
         return max(self.fmt.min_detail, round(det * self.fmt.label_ratio, 2))
 
     def partner_size(self) -> float:
-        return round(self.fmt.partner_pt * min(max(self.scale, 0.7), self.fmt.max_partner_scale), 2)
+        size = round(self.fmt.partner_pt * min(max(self.scale, 0.7), self.fmt.max_partner_scale), 2)
+        return max(self.fmt.min_name, size) if self.fmt.name == "poster" else size
 
     def partner_w(self) -> float:
         return self.fmt.partner_w * min(max(self.scale, 1.0), self.fmt.partner_grow)
