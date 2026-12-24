@@ -15,8 +15,9 @@ Add organisations as a first-class registry entity in `genealogy-engine`, then b
 - **Prior art:** Skipped Open UI donor search because the organisation page reuses the app's existing `house/[id].astro` and `place/[slug].astro` entity-page pattern (breadcrumb, title, metadata chips, chronology axis, people cards, seat map, source pills) and the person page extends `PersonProfile.astro`.
 - **Shape brief:**
   - Audience and mode: family readers browsing the private site (Read mode) who want to know what a company, regiment, factory, or school was, which relatives belonged to it, and which original records prove each link.
-  - Organisation page structure: breadcrumbs under place, serif heading, metadata chips (kind, active years, seat place, verification badge, direct official register link), plain summary, compact key-facts strip (seat, active years, official number), earlier names, connected relatives grid with an explicit non-kinship research-clue banner, chronological event axis with per-entry source pills, Leaflet seat map when coordinates exist, and linked sources.
-  - Person page integration: clickable organisation badge inline on `occupation`, `military`, and `membership` events in the life timeline, plus a compact `Organisations` card strip right above the existing `Houses` strip.
+  - Show nothing twice, especially on phone screens.
+  - Organisation page structure: breadcrumbs under place, serif heading, metadata chips (kind, active years, seat place, verification badge, direct official register link), plain summary with the seat street address in one line underneath, earlier names, people cards sorted by year carrying role, years, confidence, and per-entry source pills (with the non-kinship research-clue note shown only when at least two people without a proven relationship share the organisation), a separate chronology only for organisation-level events that are not a person's card, Leaflet seat map when coordinates exist, and organisation-level sources.
+  - Person page integration: clickable organisation badge inline on `occupation`, `military`, and `membership` events in the life timeline, plus a compact `Organisations` card strip above `Houses` only when the person is linked to two or more organisations.
   - Responsive layout: single-column stacking below 760 px with non-wrapping life years and full-width organisation cards on phone.
 
 ### Organisation page mock (desktop 1280 px and phone 390 px)
@@ -59,19 +60,19 @@ Store organisations in `data/organizations.json` as a JSON object keyed by `org_
 }
 ```
 
-- **Controlled kinds (`ontology/core.json` `organization_kinds`):** `company`, `trade`, `association`, `owners_association`, `cooperative`, `military_unit`, `factory`, `school`, `guild`, `parish`, `municipality`, `estate`, `other`. Political parties are excluded on purpose and rejected by validation.
+- **Controlled kinds (`ontology/core.json` `organization_kinds`):** `company`, `trade`, `association`, `owners_association`, `cooperative`, `military_unit`, `factory`, `school`, `guild`, `parish`, `municipality`, `estate`, `other`. Political parties are excluded on purpose and rejected by validation. `municipality` and `parish` represent an office or employer (town hall, parish office), never a duplicate copy of a place.
 - **Official register links:** When `url` is omitted, derive the official register URL from `identifiers`:
   - `cz_ico` -> `https://or.justice.cz/ias/ui/rejstrik-$firma?ico=<ico>`
   - `fr_siren` -> `https://annuaire-entreprises.data.gouv.fr/entreprise/<siren>`
 - **Identifiers uniqueness:** Each `(scheme, code)` pair in `identifiers` is unique across `data/organizations.json`.
-- **Forbidden fields (rejected by writer and hooks):** political party names or affiliations, financial amounts, capital, revenue, insolvency or debt flags, and private residential addresses of sole traders.
+- **Forbidden fields and living-person privacy guard:** Reject political party names or affiliations, financial amounts, capital, revenue, insolvency or debt flags, and private residential addresses of sole traders. For **living** people, also block linking to organisations whose name reveals religion, trade union membership, or health (leave them out and report the skipped count); for **deceased** people those historical organisations are allowed.
 
 ### Linking people to organisations
 
 Link a person to an organisation through an event, never through `relationships`:
 
 - Add optional `organization_id` (foreign key to `data/organizations.json`) and optional `organization_role` (short plain string, such as `"managing director"` or `"corporal"`) on events (`occupation`, `military`, `membership`, `education`, `other`).
-- Add `membership` to `ontology/core.json` `event_kinds` (category `life`, required role `principal`, `sets_life_bound: "alive"`).
+- Add `membership` to `ontology/core.json` `event_kinds` (category `life`, required role `principal`, `sets_life_bound: "alive"`). `membership` proves a person alive at its **start date** only; an open-ended or undated register entry never proves that someone is still living.
 - Event dates (`date` and optional `date_end` or `year_end`) carry the from-to period of the person's involvement. Evidence stays on the event. An organisation never implies family kinship.
 
 ### SQLite, validation, and reasoner checks
@@ -81,13 +82,13 @@ Link a person to an organisation through an event, never through `relationships`
   - Reject unknown `organization_id`, unknown `seat_place_id`, unknown `seat_address_id`, invalid `kind`, `to_year < from_year` (both on the organisation and on `former_names`), non-string/empty `name`, duplicate `(scheme, code)` identifiers, and forbidden privacy keys.
 - Reasoner checks:
   - Soft finding if an event's year falls outside the linked organisation's `[from_year, to_year]`.
-  - Adult-role age check: hard finding if `birth_date >= event_date`; soft/hard finding if a person is younger than 18 at an adult-role event (`company`, `owners_association`, `cooperative`, `trade` officer/director/trader/candidate/donor).
+  - Age check: **hard** finding if `birth_date >= event_date` (birth on or after the event); **soft** finding if a person is younger than 18 at a modern official role (`company`, `owners_association`, `cooperative`, or `trade` officer/director/trader/candidate/donor). Historical child/apprentice work in factories or workshops is never flagged hard.
 
 ### Lifecycle
 
 | Thing | Create | View | Edit | Remove | Notes |
 |---|---|---|---|---|---|
-| Organization | `engine organization add` (and `registry upsert organizations`) | `engine organization list`, `engine organization show <id>`, web page `/organization/<slug>/` | `engine organization edit <id>`, `engine organization merge <keep> <drop>` | `engine organization remove <id>` | Remove blocks while any event or record points to the id, listing referencing ids; `--force` clears those `organization_id` links. Merge rewrites every reference atomically under `workspace_lock`, unions `former_names`, `identifiers`, and `sources`, and deletes the dropped id. Visitors on the web site cannot edit. |
+| Organization | `engine organization add` (and `registry upsert organizations`) | `engine organization list`, `engine organization show <id>`, web page `/organization/<slug>/` | `engine organization edit <id>`, `engine organization merge <keep> <drop>` | `engine organization remove <id>` | Remove blocks while any event or record points to the id, listing referencing ids; `remove --force` and `merge` both support `--dry-run` listing every change before writing. Merge rewrites every reference atomically under `workspace_lock`, preserves both names (keeping the dropped name in `former_names` if distinct), unions `identifiers` and `sources`, and deletes the dropped id. Visitors on the web site cannot edit. |
 | Event organisation link | `record apply`, `person add-event` (`--organization`, `--org-role`) | Person profile timeline and `Organisations` strip, organisation page, `engine report person` | `person edit-event` (`--organization`, `--org-role`) | `person edit-event --clear-organization` or event removal | Evidence stays on the event; clearing the link keeps the event and its sources intact. |
 
 ### GEDCOM mapping (5.5.1 and 7.0 compatible)
@@ -98,15 +99,17 @@ Update `engine/core/export_gedcom.py` without breaking existing living-person re
 - `military` event: emit `1 EVEN` with `2 TYPE Military service` and `2 AGNC <organization name>` (standard in both GEDCOM 5.5.1 and 7.0, avoiding custom `_MILT` tags).
 - `membership` event: emit `1 EVEN` with `2 TYPE Membership`, `2 AGNC <organization name>`, and `2 NOTE <organization_role>`.
 - Living and protected persons follow the existing `hidden(pid)` check and emit no `OCCU`, `EVEN`, or `AGNC` lines.
+- **Byte-for-byte invariance:** Existing GEDCOM exports for workspaces without organisations must remain identical byte for byte, verified by an automated regression test.
 
 ## Phase 2: Web pages, links, search, and privacy
 
 - **Routes:** `/organization/<slug>/` (localized `/organizace/<slug>/` in Czech, `/organisation/<slug>/` in French), plus optional index `/organizations/`.
 - **Feature switch:** Controlled by `site.features.organizations` in `project.json` (defaults to `true` when `data/organizations.json` is non-empty, `false` when empty). Setting it to `false` hides all organisation pages and links without touching canonical data.
 - **Cross-links:**
-  - Person page (`PersonProfile.astro`): inline link on linked events + `Organisations` card strip above `Houses`.
+  - Person page (`PersonProfile.astro`): inline link on linked events; show the `Organisations` card strip above `Houses` only when the person has two or more linked organisations.
   - Record page (`record/[id].astro`): `Organisation` metadata row linking to the organisation page when linked events cite that organisation.
   - Place page (`place/[slug].astro`): `Organisations here` card grid below houses when organisations have `seat_place_id == place.id`.
+  - Non-kinship research-clue banner on the organisation page appears only when at least two people without a proven relationship share that organisation.
 - **Search:** Index organisations in FTS5 (`entity_type = "organization"`) on `name`, `former_names`, `identifiers`, and `summary`, and include them in static Pagefind builds.
 - **Privacy:** Living people follow `living_policy` on organisation pages, place pages, books, search, and GEDCOM. In visitor/public mode or books, any event tied only to a hidden living person is omitted from organisation timelines, people grids, and visitor search snippets.
 

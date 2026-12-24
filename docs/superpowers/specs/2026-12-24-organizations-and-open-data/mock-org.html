@@ -17,7 +17,6 @@
       --cream-line: #efd9a8;
       --doc: #3f7d4a;
       --prob: #b07a1e;
-      --unk: #8a8278;
       --radius: 10px;
       --serif: Georgia, 'Times New Roman', serif;
       --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -42,7 +41,8 @@
 
     main { max-width: 1040px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
     .site-footer { text-align: center; color: var(--muted); font-size: 0.85rem; padding: 1.8rem 1rem; border-top: 1px solid var(--line); }
-    .lead { font-size: 1.08rem; color: var(--muted); max-width: 48rem; margin: 0.4rem 0 1rem; line-height: 1.65; }
+    .lead { font-size: 1.08rem; color: var(--muted); max-width: 48rem; margin: 0.4rem 0 0.5rem; line-height: 1.65; }
+    .seat-line { font-size: 0.92rem; color: var(--muted); margin: 0 0 1.2rem; }
     .muted { color: var(--muted); }
     .small { font-size: 0.88rem; }
     .crumbs { font-size: 0.85rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0.25rem 0.45rem; margin-bottom: 0.4rem; }
@@ -52,53 +52,39 @@
     .chips { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.4rem 0 1rem; }
     .chip { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.84rem; padding: 0.18rem 0.65rem; border-radius: 999px; background: var(--accent-soft); color: #5a4632; text-decoration: none; }
     .chip.st-doc { background: #e3f0e3; color: #2f6a3b; }
-    .chip.st-fam { background: #e6eef6; color: #3e6488; }
     .chip.st-prob { background: #f8ecd2; color: #7a5410; }
     .chip-ext { background: var(--paper); border: 1px solid #cdbfa9; color: var(--accent); font-weight: 600; }
     .chip-ext:hover { border-color: var(--accent); color: #5f3b17; }
 
-    /* Facts & notice */
-    .meta-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0.75rem; margin: 1rem 0 1.2rem; }
-    .meta-cell { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.75rem 0.95rem; }
-    .meta-lbl { font-size: 0.8rem; color: var(--muted); margin-bottom: 0.15rem; }
-    .meta-val { font-weight: 600; color: var(--ink); font-size: 0.96rem; }
-    .meta-val .sub { display: block; font-weight: 400; color: var(--muted); font-size: 0.84rem; margin-top: 0.15rem; }
-
-    .hint-box { background: #fff8ea; border: 1px solid var(--cream-line); padding: 0.7rem 0.95rem; border-radius: var(--radius); margin: 0.8rem 0 1rem; font-size: 0.92rem; color: #4c3b28; display: flex; gap: 0.6rem; align-items: flex-start; }
+    .hint-box { background: #fff8ea; border: 1px solid var(--cream-line); padding: 0.75rem 1rem; border-radius: var(--radius); margin: 0.8rem 0 1rem; font-size: 0.92rem; color: #4c3b28; display: flex; gap: 0.6rem; align-items: flex-start; }
     .hint-box svg { flex-shrink: 0; margin-top: 0.15rem; color: var(--accent); }
 
-    /* People grid (house/[id].astro) */
-    .ppl { display: grid; grid-template-columns: repeat(auto-fill, minmax(265px, 1fr)); gap: 0.65rem; }
-    .ppl-card { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.7rem 0.85rem; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); color: var(--ink); text-decoration: none; }
-    .ppl-card:hover { border-color: var(--accent); }
+    /* People cards sorted by year, carrying role, years, confidence, and source pills */
+    .ppl { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 0.8rem; }
+    .ppl-card { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.85rem 1rem; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); color: var(--ink); }
     .ppl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
-    .ppl-card b { color: #3b2e22; font-size: 0.98rem; }
-    .ppl-role { font-size: 0.88rem; color: var(--ink); }
+    .ppl-name { color: #3b2e22; font-size: 1rem; font-weight: 600; text-decoration: none; }
+    .ppl-name:hover { color: var(--accent); text-decoration: underline; }
+    .ppl-role { font-size: 0.9rem; color: var(--ink); }
     .ppl-yrs { font-size: 0.83rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
-
-    /* Chronological axis (house/[id].astro) */
-    .hl-axis { position: relative; list-style: none; margin: 0.6rem 0 0; padding: 0 0 0 0.6rem; }
-    .hl-axis::before { content: ''; position: absolute; left: 0; top: 0.5rem; bottom: 0; width: 2px; background: var(--line); }
-    .hl-axis li { position: relative; display: grid; grid-template-columns: 7.2rem minmax(0, 1fr); gap: 0 1.2rem; padding: 0 0 1.25rem 1.2rem; }
-    .hl-dot { position: absolute; left: -0.58rem; top: 0.25rem; width: 0.95rem; height: 0.95rem; border-radius: 50%; background: var(--doc); border: 3px solid var(--bg); box-shadow: 0 0 0 2px var(--doc); }
-    .hl-dot.prob { background: var(--prob); box-shadow: 0 0 0 2px var(--prob); }
-    .hl-year { font-family: var(--serif); font-size: 1.25rem; line-height: 1.2; color: #3b2e22; font-variant-numeric: tabular-nums; }
-    .hl-body p { margin: 0 0 0.35rem; line-height: 1.55; }
-    .hl-src { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.3rem; }
-    .src-pill { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.84rem; padding: 0.2rem 0.6rem; border: 1px solid var(--cream-line); border-radius: 6px; background: var(--paper); color: var(--accent); text-decoration: none; }
+    .ppl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; font-size: 0.84rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .ppl-src { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.25rem; }
+    .src-pill { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.82rem; padding: 0.22rem 0.6rem; border: 1px solid var(--cream-line); border-radius: 6px; background: #fffdf8; color: var(--accent); text-decoration: none; }
+    .src-pill:hover { border-color: var(--accent); }
 
     /* Former names list */
     .names-list { margin: 0.4rem 0 0; padding-left: 1.2rem; }
     .names-list li { margin: 0.25rem 0; }
 
-    /* Seat map frame (matching HouseMap.astro) */
-    .map-frame { position: relative; height: 260px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: #ede7d9; }
+    /* Seat map container with clean inner padding */
+    .map-card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.75rem; }
+    .map-frame { position: relative; height: 240px; border-radius: 6px; overflow: hidden; background: #ede7d9; }
     .map-frame svg { width: 100%; height: 100%; display: block; }
-    .map-caption { margin: 0.4rem 0 0; font-size: 0.86rem; color: var(--muted); }
+    .map-caption { margin: 0.6rem 0 0; font-size: 0.86rem; color: var(--muted); }
 
-    /* Sources list */
+    /* Organisation-level sources */
     .src-list { display: grid; gap: 0.65rem; }
-    .src-row { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.75rem 0.95rem; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.35rem 1rem; }
+    .src-row { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.8rem 1rem; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.35rem 1rem; }
     .src-row .src-title { font-weight: 600; color: #3b2e22; text-decoration: none; }
     .src-row .src-meta { font-size: 0.85rem; color: var(--muted); }
 
@@ -106,9 +92,8 @@
       .menu-btn { display: inline-block; }
       .site-header nav { display: none; }
       main { padding: 1.1rem 0.9rem 2.2rem; }
-      .hl-axis li { grid-template-columns: 1fr; gap: 0.25rem; }
-      .hl-year { font-size: 1.12rem; }
-      .map-frame { height: 210px; }
+      .ppl { grid-template-columns: 1fr; }
+      .map-frame { height: 200px; }
     }
   </style>
 </head>
@@ -154,7 +139,7 @@
       <a class="chip" href="#">Lindenfeld</a>
       <span class="chip st-doc">Verified in records</span>
       <a class="chip chip-ext" href="#">
-        Register entry (ID 00123456)
+        Register entry (00123456)
         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
           <path d="M6 3h7v7M13 3L6 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
@@ -164,30 +149,7 @@
     <p class="lead">
       Steam-powered flour mill and small iron foundry on the Lindenfeld millrace. Employed local machinists and boilermakers from the surrounding parish until nationalisation in 1952.
     </p>
-
-    <div class="meta-strip">
-      <div class="meta-cell">
-        <div class="meta-lbl">Seat</div>
-        <div class="meta-val">
-          <a href="#">Lindenfeld</a>
-          <span class="sub">Mill Lane 14 (historic district)</span>
-        </div>
-      </div>
-      <div class="meta-cell">
-        <div class="meta-lbl">Active years</div>
-        <div class="meta-val">
-          1874–1952
-          <span class="sub">78 years documented</span>
-        </div>
-      </div>
-      <div class="meta-cell">
-        <div class="meta-lbl">Official number</div>
-        <div class="meta-val">
-          00123456
-          <span class="sub"><a href="#">Open official register entry</a></span>
-        </div>
-      </div>
-    </div>
+    <p class="seat-line">Seat: Mill Lane 14, <a href="#">Lindenfeld</a></p>
 
     <h2>Earlier names</h2>
     <ul class="names-list">
@@ -201,100 +163,88 @@
         <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/>
         <path d="M8 7v4M8 4.8h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
       </svg>
-      <span>3 people in this tree are linked to this organisation. Sharing a workplace or unit is a research clue, not proof of family kinship.</span>
+      <span>People without a proven family link share this organisation. Sharing a workplace or unit is a research clue, not proof of kinship.</span>
     </div>
 
     <div class="ppl">
-      <a class="ppl-card" href="#">
+      <article class="ppl-card">
         <div class="ppl-head">
-          <b>Josef Novotný</b>
+          <a class="ppl-name" href="#">Josef Novotný</a>
           <span class="ppl-yrs">1868–1941</span>
         </div>
-        <span class="ppl-role">Master machinist</span>
-        <span class="ppl-yrs">1896–1912 · Verified</span>
-      </a>
-      <a class="ppl-card" href="#">
+        <div class="ppl-role">Master machinist, foundry workshop</div>
+        <div class="ppl-meta">
+          <span>1896–1912</span>
+          <span class="chip st-doc">doc</span>
+        </div>
+        <div class="ppl-src">
+          <a class="src-pill" href="#">
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+            Marriage register (1896)
+          </a>
+          <a class="src-pill" href="#">
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+            Census, Lindenfeld (1910)
+          </a>
+        </div>
+      </article>
+
+      <article class="ppl-card">
         <div class="ppl-head">
-          <b>Karel Novotný</b>
+          <a class="ppl-name" href="#">Karel Novotný</a>
           <span class="ppl-yrs">1894–1963</span>
         </div>
-        <span class="ppl-role">Apprentice fitter, boilermaker</span>
-        <span class="ppl-yrs">1910–1931 · Verified</span>
-      </a>
-      <a class="ppl-card" href="#">
+        <div class="ppl-role">Apprentice fitter, later boilermaker</div>
+        <div class="ppl-meta">
+          <span>1910–1931</span>
+          <span class="chip st-doc">doc</span>
+        </div>
+        <div class="ppl-src">
+          <a class="src-pill" href="#">
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+            Trade directory (1925)
+          </a>
+        </div>
+      </article>
+
+      <article class="ppl-card">
         <div class="ppl-head">
-          <b>Marie Dvořáková</b>
+          <a class="ppl-name" href="#">Marie Dvořáková</a>
           <span class="ppl-yrs">1902–1984</span>
         </div>
-        <span class="ppl-role">Bookkeeper</span>
-        <span class="ppl-yrs">1924–1938 · Probable</span>
-      </a>
+        <div class="ppl-role">Bookkeeper</div>
+        <div class="ppl-meta">
+          <span>1924–1938</span>
+          <span class="chip st-prob">prob</span>
+        </div>
+        <div class="ppl-src">
+          <a class="src-pill" href="#">
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+            Commercial register extract (1928)
+          </a>
+        </div>
+      </article>
     </div>
-
-    <h2>Chronology</h2>
-    <ol class="hl-axis">
-      <li>
-        <span class="hl-dot" aria-hidden="true"></span>
-        <b class="hl-year">1896–1912</b>
-        <div class="hl-body">
-          <p><a href="#">Josef Novotný</a> – Occupation: master machinist in the foundry workshop.</p>
-          <p class="hl-src">
-            <a class="src-pill" href="#">
-              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
-              Parish marriage register, Lindenfeld (1896)
-            </a>
-            <a class="src-pill" href="#">
-              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
-              Population census, Lindenfeld (1910)
-            </a>
-          </p>
-        </div>
-      </li>
-      <li>
-        <span class="hl-dot" aria-hidden="true"></span>
-        <b class="hl-year">1910–1931</b>
-        <div class="hl-body">
-          <p><a href="#">Karel Novotný</a> – Occupation: apprentice fitter, later boilermaker.</p>
-          <p class="hl-src">
-            <a class="src-pill" href="#">
-              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
-              Trade directory entry, Lindenfeld (1925)
-            </a>
-          </p>
-        </div>
-      </li>
-      <li>
-        <span class="hl-dot prob" aria-hidden="true"></span>
-        <b class="hl-year">1924–1938</b>
-        <div class="hl-body">
-          <p><a href="#">Marie Dvořáková</a> – Occupation: bookkeeper (probable match from regional directory).</p>
-          <p class="hl-src">
-            <a class="src-pill" href="#">
-              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
-              Commercial register extract, 1928
-            </a>
-          </p>
-        </div>
-      </li>
-    </ol>
 
     <h2>Seat on the map</h2>
-    <div class="map-frame" role="img" aria-label="Seat location in Lindenfeld">
-      <svg viewBox="0 0 960 260" preserveAspectRatio="xMidYMid slice">
-        <rect width="960" height="260" fill="#efe9db"/>
-        <path d="M0 190 Q260 155 480 170 T960 135" fill="none" stroke="#c7d8e0" stroke-width="18"/>
-        <path d="M120 0 L210 260 M480 0 L470 260 M760 0 L690 260" fill="none" stroke="#e0d6c3" stroke-width="5"/>
-        <path d="M0 95 L960 112" fill="none" stroke="#d8ccb6" stroke-width="7"/>
-        <rect x="435" y="102" width="54" height="28" rx="4" fill="#d9cbb5" stroke="#b6a489" stroke-width="1.5"/>
-        <circle cx="462" cy="116" r="14" fill="rgba(138,90,43,0.18)"/>
-        <circle cx="462" cy="116" r="7" fill="#8a5a2b" stroke="#ffffff" stroke-width="2.5"/>
-        <g transform="translate(480, 96)">
-          <rect x="0" y="0" width="228" height="32" rx="6" fill="#ffffff" stroke="#e4ddd1"/>
-          <text x="12" y="21" font-family="system-ui, sans-serif" font-size="13" fill="#2b2620" font-weight="600">Lindenfeld · Mill Lane 14</text>
-        </g>
-      </svg>
+    <div class="map-card">
+      <div class="map-frame" role="img" aria-label="Seat location in Lindenfeld">
+        <svg viewBox="0 0 960 240" preserveAspectRatio="xMidYMid slice">
+          <rect width="960" height="240" fill="#efe9db"/>
+          <path d="M0 175 Q260 140 480 155 T960 120" fill="none" stroke="#c7d8e0" stroke-width="18"/>
+          <path d="M120 0 L210 240 M480 0 L470 240 M760 0 L690 240" fill="none" stroke="#e0d6c3" stroke-width="5"/>
+          <path d="M0 85 L960 102" fill="none" stroke="#d8ccb6" stroke-width="7"/>
+          <rect x="435" y="92" width="54" height="28" rx="4" fill="#d9cbb5" stroke="#b6a489" stroke-width="1.5"/>
+          <circle cx="462" cy="106" r="14" fill="rgba(138,90,43,0.18)"/>
+          <circle cx="462" cy="106" r="7" fill="#8a5a2b" stroke="#ffffff" stroke-width="2.5"/>
+          <g transform="translate(482, 86)">
+            <rect x="0" y="0" width="232" height="36" rx="6" fill="#ffffff" stroke="#e4ddd1"/>
+            <text x="14" y="23" font-family="system-ui, sans-serif" font-size="13" fill="#2b2620" font-weight="600">Lindenfeld · Mill Lane 14</text>
+          </g>
+        </svg>
+      </div>
+      <p class="map-caption">Seat coordinates from place <a href="#">Lindenfeld</a> (49.3012° N, 14.1520° E). Rendered with Leaflet in the live site.</p>
     </div>
-    <p class="map-caption">Seat coordinates from place <a href="#">Lindenfeld</a> (49.3012° N, 14.1520° E). Rendered with Leaflet in the live site.</p>
 
     <h2>Sources</h2>
     <div class="src-list">
@@ -302,13 +252,6 @@
         <div>
           <a class="src-title" href="#">Commercial register entry: Lindenfeld Mechanical Mill &amp; Foundry</a>
           <div class="src-meta">Official register · Active 1874–1952 · Direct link to register record</div>
-        </div>
-        <span class="chip st-doc">doc</span>
-      </div>
-      <div class="src-row">
-        <div>
-          <a class="src-title" href="#">Population census, Lindenfeld (1910)</a>
-          <div class="src-meta">District archive · Lists Josef Novotný as master machinist</div>
         </div>
         <span class="chip st-doc">doc</span>
       </div>
