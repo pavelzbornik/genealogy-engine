@@ -118,6 +118,24 @@ def test_an_unknown_and_a_protected_parent_give_the_same_shared_drawing(fr, tmp_
     assert draw["protected"] == draw["unknown"]
 
 
+def test_the_count_of_missing_relatives_does_not_give_a_living_parent_away(fr, tmp_path):
+    """Étienne stands in the last generation drawn. Living or protected, the shared sheet is the same, although the
+    ancestors of a living person may be named on a deeper one."""
+    root, con = fr
+    pid, draw = fid(con, "A_FF"), []
+    for change in ("UPDATE person_computed SET is_living = 1 WHERE person_id = ?",
+                   "UPDATE persons SET privacy = 'restricted' WHERE id = ?"):
+        con.execute(change, (pid,))
+        try:
+            out = tmp_path / f"{len(draw)}.html"
+            render_chart(con, root, str(out), kind="bowtie", person=fid(con, "A"), variant="time", generations=2,
+                         audience="shared")
+            draw.append(out.read_text(encoding="utf-8"))
+        finally:
+            con.rollback()
+    assert "Étienne" not in draw[0] and draw[0] == draw[1]
+
+
 def test_a_restricted_birth_moves_no_dot(fr, tmp_path):
     root, con = fr
     monique = fid(con, "D12")

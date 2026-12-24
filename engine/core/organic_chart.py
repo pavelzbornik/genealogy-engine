@@ -628,7 +628,7 @@ class _Selection:
         people = [entries[n.id] for n in (below.walk() if below else ()) if n.id.startswith("d")]
         family = _Family(self.kind, root, below, entries, centers, build.lines, self.union(dchart), self.header(heads),
                          f"{s[self.shape]} {s['width']}", self.surnames(dchart),
-                         self.notes(dchart if down else None, build, root, below), self.locale)
+                         self.notes(shown, dchart if down else None, build, root, below), self.locale)
         if people:
             n = sum(e.kind != "repeat" for e in people)
             t = branch_strings(self.locale)
@@ -674,7 +674,8 @@ class _Selection:
                 found |= {kid} | _descendants(self.tree, kid, self.shared)
         return found
 
-    def notes(self, dchart: Optional[DescendantChart], build: _Builder, root: Node, below: Optional[Node]) -> List[str]:
+    def notes(self, shown: Sequence[Card], dchart: Optional[DescendantChart], build: _Builder, root: Node,
+              below: Optional[Node]) -> List[str]:
         s, cs, ws, chart = strings(self.locale), chart_strings(self.locale), wing_strings(self.locale), self.chart
         kinds = {e.kind for e in build.entries.values()}
         nodes = list(root.walk()) + (list(below.walk()) if below else [])
@@ -701,7 +702,9 @@ class _Selection:
         elif "withheld" in kinds:
             out.append(cs["privacy"])
         beyond: Set[str] = set()
-        for pid in self.roots:
+        # A shared sheet counts on from the people it draws at the edge. Counting through a slot it leaves out would tell
+        # a living parent, whose ancestors may be named, from an unknown one.
+        for pid in [c.person_id for c in shown if c.more and c.person_id] if self.shared else self.roots:
             beyond |= self.tree.ancestors(pid, skip_withheld=self.shared)
         if self.kind != "bowtie":
             beyond |= self.descendants_of_the_couple()
