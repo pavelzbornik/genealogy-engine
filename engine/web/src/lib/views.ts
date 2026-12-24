@@ -312,7 +312,7 @@ export function getBranchDetail(lineSlug: string, branchSlug: string, dbPath?: s
       const rids = Array.from(recIdSet);
       const phR = rids.map(() => '?').join(',');
       const rRows = db.prepare(`
-        SELECT r.id, r.title, r.kind, r.date_text, r.summary, r.scan, r.url, r.boxes_json, r.orig_text, r.translation_text, r.private,
+        SELECT r.id, r.title, r.kind, r.date_iso, r.date_text, r.summary, r.scan, r.url, r.boxes_json, r.orig_text, r.translation_text, r.private,
                v.title AS volume_title
         FROM records r LEFT JOIN volumes v ON v.id = r.volume_id
         WHERE r.id IN (${phR})
@@ -1041,7 +1041,7 @@ export function getRecordsByIds(ids: string[], dbPath?: string) {
     const ph = clean.map(() => '?').join(',');
     const rows = db.prepare(`
       SELECT r.id, r.title, r.kind, r.date_iso, r.date_text, r.summary, r.scan, r.url, r.boxes_json, r.orig_text, r.translation_text, r.private,
-             v.title AS volume_title
+             v.title AS volume_title, v.extra_json AS volume_extra_json
       FROM records r LEFT JOIN volumes v ON v.id = r.volume_id
       WHERE r.id IN (${ph})
     `).all(...clean) as Array<Record<string, any>>;
@@ -1056,6 +1056,7 @@ export function getRecordsByIds(ids: string[], dbPath?: string) {
         date_text: String(r.date_text || ''),
         summary: String(r.summary || ''),
         volume_title: String(r.volume_title || ''),
+        volume_kind: String(parseJson<Record<string, any>>(r.volume_extra_json, {}).kind || ''),
         scan: String(r.scan || ''),
         url: String(r.url || ''),
         boxes: parseJson<number[][]>(r.boxes_json, []),
@@ -1074,7 +1075,7 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
   return withDb((db) => {
     const fetchPerson = (slugOrId: string) =>
       db.prepare(`
-        SELECT p.id, p.slug, p.full_name, p.sex, pc.is_direct_ancestor, pc.primary_kekule,
+        SELECT p.id, p.slug, p.full_name, p.sex, pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule,
                pc.derived_status, pc.birth_year, pc.death_year, pc.is_living
         FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id
         WHERE p.slug = ? OR p.id = ?
@@ -1113,7 +1114,7 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
     let children: Array<any> = [];
     if (parentIds.length === 2) {
       const rows = db.prepare(`
-        SELECT DISTINCT p.id, p.slug, p.full_name, p.sex, pc.is_direct_ancestor, pc.primary_kekule,
+        SELECT DISTINCT p.id, p.slug, p.full_name, p.sex, pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule,
                pc.derived_status, pc.birth_year, pc.death_year, pc.is_living
         FROM relationships r1
         JOIN relationships r2 ON r2.to_person_id = r1.to_person_id AND r2.kind = 'parent_child' AND r2.status = 'accepted'
@@ -1125,7 +1126,7 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
       children = rows;
     } else if (parentIds.length === 1) {
       const rows = db.prepare(`
-        SELECT DISTINCT p.id, p.slug, p.full_name, p.sex, pc.is_direct_ancestor, pc.primary_kekule,
+        SELECT DISTINCT p.id, p.slug, p.full_name, p.sex, pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule,
                pc.derived_status, pc.birth_year, pc.death_year, pc.is_living
         FROM relationships r
         JOIN persons p ON p.id = r.to_person_id
@@ -1164,6 +1165,7 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
             birth_year: r.birth_year != null ? Number(r.birth_year) : null,
             death_year: r.death_year != null ? Number(r.death_year) : null,
             is_living: Boolean(r.is_living),
+            in_main_component: Boolean(r.in_main_component),
             is_direct_ancestor: Boolean(r.is_direct_ancestor),
             profile_url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg),
           }

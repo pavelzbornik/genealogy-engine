@@ -18,7 +18,7 @@ if (!data) {
 }
 
 const title = [data.father?.full_name, data.mother?.full_name].filter(Boolean).join(` ${t.common.and} `) || t.family.fallbackTitle;
-const statusFor = (p: any) => personStatusBadge({ derived_status: p.status, has_vital_register_doc: p.has_vital_register_doc, in_main_component: true }, t);
+const statusFor = (p: any) => personStatusBadge({ derived_status: p.status, has_vital_register_doc: p.has_vital_register_doc, in_main_component: Boolean(p.in_main_component) }, t);
 const fmtYrs = (p: any) => {
   if (!p) return '';
   if (p.birth_year && p.death_year) return `${p.birth_year}–${p.death_year}`;

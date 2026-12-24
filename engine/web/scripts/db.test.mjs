@@ -1301,4 +1301,79 @@ test('unconnected people get neutral labels, source-scoped prob chips, and stay 
   assert.equal(formatRecordDate('10 octobre 2013', '2013-10-10', 'fr'), '10 octobre 2013');
   assert.equal(formatRecordDate('', '2009-05-22', 'cs'), '22. 5. 2009');
   assert.equal(formatRecordDate('2009-05', '2009-05', 'cs'), '5/2009');
+
+  // F1: lineage surname_line holds person slugs, never surname variants
+  const cfgWithSlugs = {
+    locale: 'cs',
+    lineages: [{ slug: 'kovar', name: 'Kovářovi', forms: ['Kovář'], surname_line: ['martin-kovar-1830'] }],
+  };
+  assert.equal(
+    personRelationLabel({ in_main_component: false, surname: 'Martin', full_name: 'Jan Martin', primary_kekule: null }, cfgWithSlugs, tCs),
+    'bez doloženého vztahu',
+  );
+
+  // F5: 4-letter Czech adjectival surnames stem cleanly (Nová <-> Nový)
+  const cfgShortAdj = { locale: 'cs', lineages: [{ slug: 'novy', name: 'Noví', forms: ['Nový'] }] };
+  assert.equal(
+    personRelationLabel({ in_main_component: false, surname: 'Nová', full_name: 'Eva Nová', primary_kekule: null }, cfgShortAdj, tCs),
+    'jmenovec',
+  );
+
+  // F2: canonical non-register ontology kinds (military, gravestone, uppercase DATABASE) and invalid extra_json
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-vital-kinds-'));
+  t.after(() => fs.rmSync(dir2, { recursive: true, force: true }));
+  const dbPath2 = path.join(dir2, 'engine.sqlite');
+  const db2 = new DatabaseSync(dbPath2);
+  try {
+    db2.exec(engineSchemaSql());
+    db2.exec(`
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"cs","root_person_id":"P1","url_policy":{}}');
+      INSERT INTO persons (id, slug, given_name, surname, full_name, sex, source_file) VALUES
+        ('P1', 'p1', 'Jan', 'Novák', 'Jan Novák', 'M', 'x'),
+        ('P2', 'p2', 'Petr', 'Novák', 'Petr Novák', 'M', 'x'),
+        ('P3', 'p3', 'Karel', 'Novák', 'Karel Novák', 'M', 'x'),
+        ('P4', 'p4', 'Marie', 'Nováková', 'Marie Nováková', 'F', 'x');
+      INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, is_living, derived_status) VALUES
+        ('P1', 1, 1, 0, 'doc'),
+        ('P2', 0, 0, 0, 'doc'),
+        ('P3', 0, 0, 0, 'doc'),
+        ('P4', 0, 0, 0, 'prob');
+      INSERT INTO volumes (id, archive, portal, title, extra_json, source_file) VALUES
+        ('v_grav', 'Hřbitov', 'p', 'Náhrobky', '{"kind":"gravestone"}', 'x'),
+        ('v_mil', 'VHA', 'p', 'Kmenový list', '{"kind":"military"}', 'x'),
+        ('v_db_up', 'Archiv', 'p', 'DB', '{"kind":"DATABASE"}', 'x'),
+        ('v_bad_json', 'SOA', 'p', 'Matrika', '', 'x');
+      INSERT INTO records (id, volume_id, kind, title, source_file) VALUES
+        ('r_grav', 'v_grav', 'death', 'Náhrobek', 'x'),
+        ('r_mil', 'v_mil', 'birth', 'Kmenový list', 'x'),
+        ('r_db_up', 'v_db_up', 'death', 'DB úmrtí', 'x'),
+        ('r_bad_json', 'v_bad_json', 'baptism', 'Křest', 'x');
+      INSERT INTO events (id, kind, status, date_iso, year, precision, source_file) VALUES
+        ('e_grav', 'death', 'accepted', '1920-01-01', 1920, 'exact', 'x'),
+        ('e_mil', 'birth', 'accepted', '1890-01-01', 1890, 'exact', 'x'),
+        ('e_db_up', 'death', 'accepted', '1980-01-01', 1980, 'exact', 'x'),
+        ('e_bad', 'baptism', 'accepted', '1880-01-01', 1880, 'exact', 'x');
+      INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
+        ('e_bad', 'P1', 'principal', 'x'),
+        ('e_grav', 'P2', 'principal', 'x'),
+        ('e_mil', 'P2', 'principal', 'x'),
+        ('e_db_up', 'P3', 'principal', 'x');
+      INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES
+        ('e_bad', 'r_bad_json', 'doc', 'x'),
+        ('e_grav', 'r_grav', 'doc', 'x'),
+        ('e_mil', 'r_mil', 'doc', 'x'),
+        ('e_db_up', 'r_db_up', 'doc', 'x');
+      INSERT INTO relationships (id, kind, from_person_id, to_person_id, role, status, source_file) VALUES
+        ('rel_u', 'parent_child', 'P3', 'P4', 'father', 'accepted', 'x');
+    `);
+  } finally {
+    db2.close();
+  }
+  assert.equal(getPersonProfile('p1', dbPath2).person.has_vital_register_doc, true);
+  assert.equal(getPersonProfile('p2', dbPath2).person.has_vital_register_doc, false);
+  assert.equal(getPersonProfile('p3', dbPath2).person.has_vital_register_doc, false);
+  // F4: getFamilyPage returns in_main_component so unconnected prob parents still get probSource
+  const fam = getFamilyPage('p3-rodina', dbPath2);
+  assert.equal(fam.father.in_main_component, false);
+  assert.equal(fam.children[0].in_main_component, false);
 });

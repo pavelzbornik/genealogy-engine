@@ -8,7 +8,6 @@ import type { Dictionary, Locale } from '../i18n/types.ts';
 export interface LineageLike {
   name?: string;
   forms?: string[];
-  surname_line?: string[];
 }
 
 export interface LabelConfigLike {
@@ -58,7 +57,7 @@ function czStems(token: string): string[] {
       out.add(token.slice(0, -suf.length));
     }
   }
-  if (token.length > 4 && /[ayi]$/.test(token)) {
+  if (token.length >= 4 && /[ayi]$/.test(token)) {
     out.add(token.slice(0, -1));
   }
   // Fleeting Czech -e- before final k/c/l (e.g. Nováček -> Nováčková, Němec -> Němcová)
@@ -73,7 +72,7 @@ function lineageKeySet(cfg: LabelConfigLike): { exact: Set<string>; cz: Set<stri
   const cz = new Set<string>();
   const isCs = (cfg.locale || '').toLowerCase().startsWith('cs');
   for (const line of cfg.lineages ?? []) {
-    const rawList = [line.name, ...(line.forms ?? []), ...(line.surname_line ?? [])];
+    const rawList = [line.name, ...(line.forms ?? [])];
     for (const raw of rawList) {
       for (const tok of surnameTokens(raw)) {
         exact.add(tok);

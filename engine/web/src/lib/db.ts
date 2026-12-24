@@ -387,6 +387,24 @@ export function publicResearchFields(row: Record<string, unknown>, extra: Record
   };
 }
 
+const NON_REGISTER_VOLUME_KINDS = new Set([
+  'database',
+  'census',
+  'military',
+  'military_register',
+  'cadastre',
+  'succession',
+  'fiscal',
+  'family_document',
+  'family_tree',
+  'interview',
+  'gravestone',
+  'other',
+  'index',
+  'notarial',
+  'external_tree',
+]);
+
 export function vitalRegisterDocIds(db: DatabaseSync, personIds: string[]): Set<string> {
   const clean = Array.from(new Set(personIds.filter(Boolean)));
   if (clean.length === 0) return new Set();
@@ -396,7 +414,7 @@ export function vitalRegisterDocIds(db: DatabaseSync, personIds: string[]): Set<
     const chunk = clean.slice(i, i + chunkSize);
     const ph = chunk.map(() => '?').join(',');
     const rows = db.prepare(`
-      SELECT DISTINCT ep.person_id
+      SELECT DISTINCT ep.person_id, v.extra_json AS volume_extra_json
       FROM event_participants ep
       JOIN events e ON e.id = ep.event_id
       JOIN event_evidence ee ON ee.event_id = e.id
@@ -408,13 +426,14 @@ export function vitalRegisterDocIds(db: DatabaseSync, personIds: string[]): Set<
         AND ep.role IN ('principal', 'groom', 'bride')
         AND ee.confidence = 'doc'
         AND r.kind IN ('birth', 'baptism', 'marriage', 'death', 'burial', 'N', 'O', 'Z')
-        AND COALESCE(json_extract(v.extra_json, '$.kind'), '') NOT IN (
-          'database', 'census', 'military_register', 'family_document',
-          'other', 'index', 'notarial', 'succession', 'external_tree'
-        )
         AND COALESCE(v.portal, '') <> 'family'
-    `).all(...chunk) as Array<{ person_id: string }>;
-    for (const row of rows) out.add(String(row.person_id));
+    `).all(...chunk) as Array<{ person_id: string; volume_extra_json?: string }>;
+    for (const row of rows) {
+      const vKind = String(parseJson<Record<string, any>>(row.volume_extra_json, {}).kind || '').trim().toLowerCase();
+      if (!NON_REGISTER_VOLUME_KINDS.has(vKind)) {
+        out.add(String(row.person_id));
+      }
+    }
   }
   return out;
 }

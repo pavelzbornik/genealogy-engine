@@ -9,7 +9,7 @@ import { getProjectConfig } from '../../lib/db.ts';
 import { getLineagePageData } from '../../lib/lineages.ts';
 import { getLineageHistoricalMaps } from '../../lib/metroTimeline.ts';
 import { getLineageStoryGroups, listStaticBranchPaths } from '../../lib/views.ts';
-import { formatRecordDate, personStatusBadge } from '../../lib/personLabels.ts';
+import { formatRecordDate, isDatabaseVolume, personStatusBadge } from '../../lib/personLabels.ts';
 import { generationLabel, getDictionary, getRoutes, kekuleRelation } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
@@ -171,7 +171,7 @@ const oldMapsHeading = t.locale === 'cs' ? 'Dobové mapy' : t.locale === 'fr' ? 
           {h.records.map((rk: string) => l.hypRecords[rk]).filter(Boolean).map((rec: any) => (
             <article class="rec">
               <div class="meta">
-                {formatRecordDate(rec.date_text, rec.date_iso, t.locale)} {rec.volume_title && <>· {rec.volume_title}</>} {rec.scan && <>· {t.record.scan} {rec.scan}</>}
+                {formatRecordDate(rec.date_text, rec.date_iso, t.locale)} {rec.volume_title && <>· {rec.volume_title}</>} {rec.scan && <>· {isDatabaseVolume(rec.volume_kind) ? t.recordsPage.tableEntry : t.record.scan} {rec.scan}</>}
               </div>
               <div class="title"><a href={rec.href}>{rec.title}</a></div>
               {rec.summary && <p class="small" style="margin:0">{rec.summary}</p>}
