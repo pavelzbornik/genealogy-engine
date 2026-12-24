@@ -181,6 +181,30 @@ const mapHouses = hs.map((h: any) => ({
     </>
   )}
 
+  {data.organizations?.length > 0 && (
+    <>
+      <h2>{t.organization.placeHeading}</h2>
+      <div class="vh">
+        {data.organizations.map((org: any) => (
+          <a class="vh-card" href={org.url}>
+            <b>{org.name}</b>
+            <span class="small muted">
+              {[
+                t.organizationKinds[org.kind] ?? org.kind,
+                org.years,
+              ].filter(Boolean).join(' · ')}
+            </span>
+            {org.people_count > 0 && (
+              <span class="small">
+                {org.people_count} {pluralize(org.people_count, t.houses.words.person, t.locale)}
+              </span>
+            )}
+          </a>
+        ))}
+      </div>
+    </>
+  )}
+
   {data.otherPeople?.length > 0 && (
     <>
       <h2>{t.houses.otherPeopleHeading}</h2>

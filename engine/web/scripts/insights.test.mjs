@@ -86,7 +86,7 @@ test('SQLite integration: URLs use ancestor_prefix, cfg.lineages populates names
     CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE persons (id TEXT PRIMARY KEY, given_name TEXT, full_name TEXT, slug TEXT, sex TEXT, extra_json TEXT DEFAULT '{}');
     CREATE TABLE person_computed (
-      person_id TEXT PRIMARY KEY, is_direct_ancestor INTEGER, is_living INTEGER,
+      person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 1, is_direct_ancestor INTEGER, is_living INTEGER,
       primary_kekule INTEGER, all_kekules_json TEXT, derived_status TEXT,
       birth_year INTEGER, death_year INTEGER
     );
@@ -106,7 +106,7 @@ test('SQLite integration: URLs use ancestor_prefix, cfg.lineages populates names
   db.prepare('INSERT INTO places VALUES (?, ?, ?)').run('pl_1', 'Holice', JSON.stringify([{ img: 'holice_1841', popis: 'Skica 1841' }]));
 
   const insP = db.prepare('INSERT INTO persons VALUES (?,?,?,?,?,?)');
-  const insPC = db.prepare('INSERT INTO person_computed VALUES (?,?,?,?,?,?,?,?)');
+  const insPC = db.prepare('INSERT INTO person_computed (person_id, is_direct_ancestor, is_living, primary_kekule, all_kekules_json, derived_status, birth_year, death_year) VALUES (?,?,?,?,?,?,?,?)');
   // Sparse tree {1, 3, 6, 12} plus k=8 ancestor with implex [8, 16]
   insP.run('p1', 'Petr', 'Petr Root', 'petr-root', 'M', '{}');
   insPC.run('p1', 1, 0, 1, '[1]', 'doc', 1920, 1995);

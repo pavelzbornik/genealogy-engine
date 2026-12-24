@@ -11,6 +11,9 @@ import {
   getAddressPage,
   getPlacePage,
   getRecordPage,
+  getOrganizationPage,
+  listOrganizations,
+  areOrganizationsEnabled,
   searchFts,
   listStaticSlugs,
   resolveDbPath,
@@ -1376,4 +1379,220 @@ test('unconnected people get neutral labels, source-scoped prob chips, and stay 
   const fam = getFamilyPage('p3-rodina', dbPath2);
   assert.equal(fam.father.in_main_component, false);
   assert.equal(fam.children[0].in_main_component, false);
+});
+
+test('Phase 2 organisation pages, cross-links, non-kinship clue, search, privacy, and feature toggle', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-org-web-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  const projBase = {
+    locale: 'en',
+    root_person_id: 'I1',
+    url_policy: {
+      ancestor_prefix: '/person/',
+      relative_prefix: '/relative/',
+      house_prefix: '/house/',
+      place_prefix: '/place/',
+      record_prefix: '/record/',
+      organization_prefix: '/organization/',
+    },
+    living_policy: { show_on_web: true },
+  };
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`
+      INSERT INTO _meta VALUES ('project_json', '${JSON.stringify(projBase)}');
+      INSERT INTO places (id, name, country, lat, lon, extra_json, source_file) VALUES
+        ('pl_lindenfeld', 'Lindenfeld', 'CZ', 49.3012, 14.1520, '{}', 'x');
+      INSERT INTO addresses (id, place_id, label, lat, lon, precision, extra_json, source_file) VALUES
+        ('addr_mill_14', 'pl_lindenfeld', 'Mill Lane 14', 49.3015, 14.1525, 'presne', '{}', 'x');
+      INSERT INTO persons (id, slug, given_name, surname, full_name, sex, source_file) VALUES
+        ('I1', 'josef-novotny', 'Josef', 'Novotný', 'Josef Novotný', 'M', 'x'),
+        ('I2', 'karel-novotny', 'Karel', 'Novotný', 'Karel Novotný', 'M', 'x'),
+        ('I3', 'marie-dvorakova', 'Marie', 'Dvořáková', 'Marie Dvořáková', 'F', 'x'),
+        ('I4', 'living-member', 'Lukas', 'Kral', 'Lukas Kral', 'M', 'x');
+      INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, primary_kekule, is_living, derived_status, birth_year, death_year) VALUES
+        ('I1', 1, 1, 1, 0, 'doc', 1868, 1941),
+        ('I2', 1, 0, NULL, 0, 'doc', 1894, 1963),
+        ('I3', 0, 0, NULL, 0, 'prob', 1902, 1984),
+        ('I4', 0, 0, NULL, 1, 'prob', 1985, NULL);
+      INSERT INTO relationships (id, kind, from_person_id, to_person_id, role, status, source_file) VALUES
+        ('rel_father_son', 'parent_child', 'I1', 'I2', 'father', 'accepted', 'x');
+      INSERT INTO volumes (id, archive, portal, title, extra_json, source_file) VALUES
+        ('vol_reg', 'Regional Archive', 'archive', 'Commercial Register', '{"kind":"database"}', 'x');
+      INSERT INTO records (id, volume_id, kind, date_iso, date_text, title, summary, private, source_file) VALUES
+        ('rec_mill_1', 'vol_reg', 'occupation', '1896-05-01', '1896-05-01', 'Marriage register (1896)', 'Josef listed as machinist', 0, 'x'),
+        ('rec_mill_2', 'vol_reg', 'occupation', '1925-01-01', '1925', 'Trade directory (1925)', 'Karel listed as boilermaker', 0, 'x'),
+        ('rec_mill_3', 'vol_reg', 'occupation', '1928-04-01', '1928', 'Commercial register extract (1928)', 'Marie listed as bookkeeper', 0, 'x'),
+        ('rec_reg_org', 'vol_reg', 'other', '1874-01-01', '1874', 'Founding charter (1874)', 'Official register charter', 0, 'x'),
+        ('rec_mil_1', 'vol_reg', 'military', '1891-06-01', '1891', 'Military muster roll (1891)', '28th Infantry Regiment', 0, 'x');
+      INSERT INTO organizations (id, slug, name, kind, seat_place_id, seat_address_id, from_year, to_year, former_names_json, identifiers_json, url, summary, sources_json, extra_json, source_file) VALUES
+        ('org_lindenfeld_mill', 'lindenfeld-mill', 'Lindenfeld Mechanical Mill & Foundry', 'factory', 'pl_lindenfeld', 'addr_mill_14', 1874, 1952,
+         '[{"name":"Lindenfeld Steam Mill","from_year":1874,"to_year":1908}]', '{"cz_ico":"00123456"}',
+         'https://or.justice.cz/ias/ui/rejstrik-$firma?ico=00123456',
+         'Steam-powered flour mill and iron foundry.', '["rec_reg_org"]', '{}', 'data/organizations.json'),
+        ('org_28_regiment', '28th-infantry-regiment', '28th Infantry Regiment', 'military_unit', 'pl_lindenfeld', NULL, 1850, 1918,
+         '[]', '{}', '', 'Infantry garrison unit.', '[]', '{}', 'data/organizations.json'),
+        ('org_living_only', 'living-only-co', 'Living Only Tech s.r.o.', 'company', 'pl_lindenfeld', NULL, 2015, NULL,
+         '[]', '{"cz_ico":"99887766"}', '', 'Modern tech firm.', '[]', '{}', 'data/organizations.json');
+      INSERT INTO organization_identifiers (organization_id, scheme, code, source_file) VALUES
+        ('org_lindenfeld_mill', 'cz_ico', '00123456', 'data/organizations.json'),
+        ('org_living_only', 'cz_ico', '99887766', 'data/organizations.json');
+      INSERT INTO events (id, kind, status, date_iso, year, year_end, precision, place_id, organization_id, organization_role, detail, source_file) VALUES
+        ('ev_j_mill', 'occupation', 'accepted', '1896', 1896, 1912, 'range', 'pl_lindenfeld', 'org_lindenfeld_mill', 'Master machinist', 'Foundry workshop', 'x'),
+        ('ev_k_mill', 'occupation', 'accepted', '1910', 1910, 1931, 'range', 'pl_lindenfeld', 'org_lindenfeld_mill', 'Boilermaker', '', 'x'),
+        ('ev_m_mill', 'occupation', 'accepted', '1924', 1924, 1938, 'range', 'pl_lindenfeld', 'org_lindenfeld_mill', 'Bookkeeper', '', 'x'),
+        ('ev_org_fire', 'other', 'accepted', '1908', 1908, NULL, 'year', 'pl_lindenfeld', 'org_lindenfeld_mill', NULL, 'Mill rebuilt with iron foundry', 'x'),
+        ('ev_j_mil', 'military', 'accepted', '1889', 1889, 1892, 'range', 'pl_lindenfeld', 'org_28_regiment', 'Corporal', '2nd Battalion', 'x'),
+        ('ev_k_mil', 'military', 'accepted', '1914', 1914, 1916, 'range', 'pl_lindenfeld', 'org_28_regiment', 'Private', '', 'x'),
+        ('ev_l_co', 'occupation', 'accepted', '2020', 2020, NULL, 'year', 'pl_lindenfeld', 'org_living_only', 'Engineer', '', 'x');
+      INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
+        ('ev_j_mill', 'I1', 'principal', 'x'),
+        ('ev_k_mill', 'I2', 'principal', 'x'),
+        ('ev_m_mill', 'I3', 'principal', 'x'),
+        ('ev_j_mil', 'I1', 'principal', 'x'),
+        ('ev_k_mil', 'I2', 'principal', 'x'),
+        ('ev_l_co', 'I4', 'principal', 'x');
+      INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES
+        ('ev_j_mill', 'rec_mill_1', 'doc', 'x'),
+        ('ev_k_mill', 'rec_mill_2', 'doc', 'x'),
+        ('ev_m_mill', 'rec_mill_3', 'prob', 'x'),
+        ('ev_org_fire', 'rec_reg_org', 'doc', 'x'),
+        ('ev_j_mil', 'rec_mil_1', 'doc', 'x'),
+        ('ev_k_mil', 'rec_mil_1', 'doc', 'x'),
+        ('ev_l_co', 'rec_mill_3', 'prob', 'x');
+      INSERT INTO visitor_fts (entity_type, entity_id, title, body, original) VALUES
+        ('organization', 'org_lindenfeld_mill', 'Lindenfeld Mechanical Mill & Foundry', 'lindenfeld mechanical mill foundry lindenfeld steam mill 00123456', 'Lindenfeld Mechanical Mill & Foundry');
+    `);
+  } finally {
+    db.close();
+  }
+
+  assert.equal(areOrganizationsEnabled(dbPath), true);
+  assert.deepEqual(listStaticSlugs(dbPath).organizations.sort(), ['28th-infantry-regiment', 'lindenfeld-mill', 'living-only-co']);
+
+  // Organisation page: people sorted by year, unrelated Marie triggers research clue, org-only event in orgEvents
+  const mill = getOrganizationPage('lindenfeld-mill', dbPath);
+  assert.ok(mill);
+  assert.equal(mill.organization.name, 'Lindenfeld Mechanical Mill & Foundry');
+  assert.equal(mill.organization.seat_address_label, 'Mill Lane 14');
+  assert.equal(mill.organization.primary_identifier.code, '00123456');
+  assert.deepEqual(mill.people.map((p) => p.id), ['I1', 'I2', 'I3']);
+  assert.equal(mill.people[0].years, '1896–1912');
+  assert.equal(mill.people[0].roles[0], 'Master machinist');
+  assert.equal(mill.people[0].records[0].id, 'rec_mill_1');
+  assert.equal(mill.show_research_clue, true);
+  assert.deepEqual(mill.orgEvents.map((e) => e.id), ['ev_org_fire']);
+  assert.deepEqual(mill.sources.map((s) => s.id), ['rec_reg_org']);
+
+  // 28th Infantry Regiment only has related father + son (I1, I2) -> show_research_clue MUST be false!
+  const reg = getOrganizationPage('28th-infantry-regiment', dbPath);
+  assert.ok(reg);
+  assert.deepEqual(reg.people.map((p) => p.id), ['I1', 'I2']);
+  assert.equal(reg.show_research_clue, false);
+  assert.deepEqual(reg.orgEvents, []);
+
+  // Person page: Josef has 2 orgs (strip shown); Marie has 1 org (strip hidden)
+  const josef = getPersonProfile('josef-novotny', dbPath);
+  assert.equal(josef.organizations.length, 2);
+  assert.equal(josef.events.find((e) => e.id === 'ev_j_mill').organization_url, '/organization/lindenfeld-mill/');
+  const marie = getPersonProfile('marie-dvorakova', dbPath);
+  assert.equal(marie.organizations.length, 1);
+
+  // Record & Place cross-links
+  assert.deepEqual(getRecordPage('rec_mill_1', dbPath).organizations.map((o) => o.id), ['org_lindenfeld_mill']);
+  assert.deepEqual(getRecordPage('rec_reg_org', dbPath).organizations.map((o) => o.id), ['org_lindenfeld_mill']);
+  assert.equal(getPlacePage('lindenfeld', dbPath).organizations.length, 3);
+
+  // FTS5 search finds organisation by former name and official number
+  const orgHits = searchFts('00123456', 'organization', 10, dbPath);
+  assert.equal(orgHits.length, 1);
+  assert.equal(orgHits[0].url, '/organization/lindenfeld-mill/');
+
+  // Public/living hidden mode omits living-only organisation and living people,
+  // private persons (`persons.privacy = 'private'`), private-record confidence, and getPersonProfile links to hidden orgs
+  const dbPriv = new DatabaseSync(dbPath);
+  try {
+    dbPriv.prepare("UPDATE _meta SET value = ? WHERE key = 'project_json'").run(
+      JSON.stringify({ ...projBase, living_policy: { show_on_web: false } }),
+    );
+    // P2-2: deceased person marked privacy='private' must stay hidden on org pages
+    dbPriv.exec(`
+      INSERT INTO persons (id, slug, given_name, surname, full_name, sex, privacy, source_file) VALUES
+        ('I5', 'private-deceased', 'Emil', 'Skryty', 'Emil Skryty', 'M', 'private', 'x'),
+        ('I6', 'witness-only', 'Tomas', 'Svedek', 'Tomas Svedek', 'M', 'default', 'x');
+      INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, is_living, derived_status, birth_year, death_year) VALUES
+        ('I5', 0, 0, 0, 'doc', 1880, 1940),
+        ('I6', 0, 0, 0, 'doc', 1880, 1940);
+      INSERT INTO organizations (id, slug, name, kind, seat_place_id, sources_json, extra_json, source_file) VALUES
+        ('org_priv_only', 'priv-only-org', 'Private Person Only Org', 'company', 'pl_lindenfeld', '[]', '{}', 'data/organizations.json');
+      INSERT INTO records (id, volume_id, kind, title, private, source_file) VALUES
+        ('rec_priv_only', 'vol_reg', 'other', 'Private Note', 1, 'x');
+      INSERT INTO events (id, kind, status, date_iso, year, precision, place_id, organization_id, organization_role, detail, source_file) VALUES
+        ('ev_priv_p', 'occupation', 'accepted', '1910', 1910, 'year', 'pl_lindenfeld', 'org_priv_only', 'Clerk', '', 'x'),
+        ('ev_priv_on_mill', 'occupation', 'accepted', '1930', 1930, 'year', 'pl_lindenfeld', 'org_lindenfeld_mill', 'Secret auditor', '', 'x'),
+        ('ev_same_day_a', 'occupation', 'accepted', '1905-05-01', 1905, 'exact', 'pl_lindenfeld', NULL, NULL, 'Machinist note', 'x'),
+        ('ev_same_day_b', 'occupation', 'accepted', '1905-05-01', 1905, 'exact', 'pl_lindenfeld', 'org_lindenfeld_mill', 'Senior machinist', '', 'x'),
+        ('ev_same_day_other_org', 'occupation', 'accepted', '1905-05-01', 1905, 'exact', 'pl_lindenfeld', 'org_28_regiment', 'Armourer', '', 'x');
+      INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
+        ('ev_priv_p', 'I5', 'principal', 'x'),
+        ('ev_priv_on_mill', 'I3', 'principal', 'x'),
+        ('ev_j_mill', 'I6', 'witness', 'x'),
+        ('ev_same_day_a', 'I1', 'principal', 'x'),
+        ('ev_same_day_b', 'I1', 'principal', 'x'),
+        ('ev_same_day_other_org', 'I1', 'principal', 'x');
+      INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES
+        ('ev_priv_p', 'rec_priv_only', 'doc', 'x'),
+        ('ev_priv_on_mill', 'rec_priv_only', 'doc', 'x'),
+        ('ev_same_day_a', 'rec_mill_1', 'doc', 'x'),
+        ('ev_same_day_b', 'rec_mill_2', 'doc', 'x'),
+        ('ev_same_day_other_org', 'rec_mil_1', 'doc', 'x');
+    `);
+  } finally {
+    dbPriv.close();
+  }
+  assert.equal(getOrganizationPage('living-only-co', dbPath), null);
+  assert.equal(getOrganizationPage('priv-only-org', dbPath), null);
+  assert.equal(listOrganizations(dbPath).some((o) => o.id === 'org_living_only' || o.id === 'org_priv_only'), false);
+  // Living person profile must not emit links to hidden living-only orgs
+  const livProf = getPersonProfile('living-member', dbPath);
+  assert.deepEqual(livProf.organizations, []);
+  assert.equal(livProf.events.find((e) => e.id === 'ev_l_co').organization_id, null);
+  // P2-2 & P2-3: witness (non-own role) must NOT appear as an org member on Lindenfeld Mill,
+  // and a private-record-only event on Marie must neither leak its role nor elevate her confidence to 'doc'
+  const millPriv = getOrganizationPage('lindenfeld-mill', dbPath);
+  assert.ok(millPriv);
+  assert.equal(millPriv.people.some((p) => p.id === 'I6'), false);
+  const mariePriv = millPriv.people.find((p) => p.id === 'I3');
+  assert.ok(mariePriv);
+  assert.equal(mariePriv.confidence, 'prob');
+  assert.equal(mariePriv.roles.includes('Secret auditor'), false);
+  // P2-4: same-day occupation events at two different orgs stay apart, while unlinked + org event merge and keep org fields
+  const josefMerge = getPersonProfile('josef-novotny', dbPath);
+  const may1905 = josefMerge.events.filter((e) => e.date_iso === '1905-05-01' && e.kind === 'occupation');
+  assert.equal(may1905.length, 2);
+  const millMerged = may1905.find((e) => e.organization_id === 'org_lindenfeld_mill');
+  assert.ok(millMerged);
+  assert.equal(millMerged.accounts.length, 2);
+  assert.equal(millMerged.organization_url, '/organization/lindenfeld-mill/');
+  assert.ok(may1905.some((e) => e.organization_id === 'org_28_regiment'));
+
+  // Feature toggle site.features.organizations = false hides everything cleanly
+  const dbOff = new DatabaseSync(dbPath);
+  try {
+    dbOff.prepare("UPDATE _meta SET value = ? WHERE key = 'project_json'").run(
+      JSON.stringify({ ...projBase, site: { features: { organizations: false } } }),
+    );
+  } finally {
+    dbOff.close();
+  }
+  assert.equal(areOrganizationsEnabled(dbPath), false);
+  assert.equal(getOrganizationPage('lindenfeld-mill', dbPath), null);
+  assert.deepEqual(listOrganizations(dbPath), []);
+  assert.deepEqual(listStaticSlugs(dbPath).organizations, []);
+  assert.deepEqual(getPersonProfile('josef-novotny', dbPath).organizations, []);
+  assert.deepEqual(getRecordPage('rec_mill_1', dbPath).organizations, []);
+  assert.deepEqual(getPlacePage('lindenfeld', dbPath).organizations, []);
+  assert.deepEqual(searchFts('00123456', 'organization', 10, dbPath), []);
 });

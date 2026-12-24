@@ -1,7 +1,7 @@
 ---
 import { printOnly } from '../lib/bookLibrary.ts';
 import '../styles/global.css';
-import { getProjectConfig } from '../lib/db.ts';
+import { areOrganizationsEnabled, getProjectConfig } from '../lib/db.ts';
 import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
@@ -23,6 +23,7 @@ const navSecondary = [
   [r.lineages, t.nav.lines],
   [r.map, t.nav.map],
   [r.houses, t.nav.houses],
+  ...(cfg.site?.features?.organizations_menu && areOrganizationsEnabled() ? [[r.organizations, t.organization.headingAll]] : []),
   [r.fan, t.nav.fan],
   [r.ancestors, t.nav.ancestors],
   [r.familyTree, t.nav.mainFamily],

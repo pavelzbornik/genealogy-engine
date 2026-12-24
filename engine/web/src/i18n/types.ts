@@ -48,6 +48,7 @@ export interface Dictionary {
   };
   status: Record<string, string>;
   eventKinds: Record<string, string>;
+  organizationKinds: Record<string, string>;
   roles: Record<string, string>;
   person: {
     directAncestor: string;
@@ -124,6 +125,23 @@ export interface Dictionary {
     housesHeading: string;
     eventsHeading: string;
     mapsHeading: string;
+  };
+  organization: {
+    headingAll: string;
+    seatPrefix: string;
+    formerNamesHeading: string;
+    peopleHeading: string;
+    chronologyHeading: string;
+    mapHeading: string;
+    sourcesHeading: string;
+    registerEntry: string;
+    verifiedBadge: string;
+    researchClueNote: string;
+    placeHeading: string;
+    recordRowLabel: string;
+    personHeading: string;
+    mapCaptionPlace: string;
+    emptyList: string;
   };
   record: {
     headingAll: string;

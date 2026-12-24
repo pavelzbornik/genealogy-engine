@@ -51,6 +51,12 @@ const fmtPersonYrs = (x: any) => {
   if (x.death_year) return `† ${x.death_year}`;
   return '';
 };
+const formatEventDate = (ev: any) => {
+  if (ev.precision === 'range' && ev.year != null && ev.year_end != null && ev.year !== ev.year_end) {
+    return `${ev.year}–${ev.year_end}`;
+  }
+  return formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar) || '—';
+};
 const activeEvents = data.events.filter((e: any) => e.status !== 'superseded');
 const supersededEvents = data.events.filter((e: any) => e.status === 'superseded');
 // Other people's events that name this person (father, witness, godparent, spouse…)
@@ -291,8 +297,16 @@ function fmtAge(ageText: string | null | undefined): string {
       {activeEvents.map((ev: any) => (
         <li>
           <div class="ev-head">
-            <span class="ev-date">{formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar) || '—'}</span>
+            <span class="ev-date">{formatEventDate(ev)}</span>
             <b>{t.eventKinds[ev.kind] ?? ev.kind}</b>
+            {ev.organization_url && ev.organization_name && (
+              <a class="ev-org-link" href={ev.organization_url}>
+                <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+                  <path d="M2.5 13.5h11M4 13.5V4.5l4-2 4 2v9M6.5 8h3M6.5 10.5h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                {ev.organization_name}
+              </a>
+            )}
             {ev.role !== 'principal' && <span class="chip">{t.roles[ev.role] ?? ev.role}</span>}
             {ev.status === 'disputed' && <span class="chip st-hard">{t.person.disputedBadge}</span>}
             {ev.place_name && (
@@ -304,24 +318,29 @@ function fmtAge(ageText: string | null | undefined): string {
               </span>
             )}
           </div>
-          {(ev.accounts ?? [ev]).map((acc: any) => (
+          {(ev.accounts ?? [ev]).map((acc: any) => {
+            const accRole = acc.organization_role ?? null;
+            const roleText = accRole && accRole.toLowerCase() !== String(acc.occupation || '').toLowerCase() ? accRole : null;
+            const metaLine = [roleText, acc.occupation, fmtAge(acc.age_text), acc.detail].filter(Boolean).join(' · ');
+            return (
             <>
-              {(acc.occupation || acc.age_text || acc.detail) && (
-                <div class="small muted">{[acc.occupation, fmtAge(acc.age_text), acc.detail].filter(Boolean).join(' · ')}</div>
+              {metaLine && (
+                <div class="small muted">{metaLine}</div>
               )}
               {acc.evidence.some((s: any) => s.record_id) && (
                 <div class="small" style="margin-top:0.2rem">
                   {acc.evidence.filter((s: any) => s.record_id).map((s: any, i: number) => (
                     <>
                       {i > 0 && ' · '}
-                      <span class={`chip ${s.confidence === 'doc' ? 'st-doc' : s.confidence === 'fam' ? 'st-fam' : 'st-mh'}`}>{s.confidence}</span>
+                      <span class={`chip ${s.confidence === 'doc' ? 'st-doc' : s.confidence === 'fam' ? 'st-fam' : s.confidence === 'prob' ? 'st-prob' : 'st-mh'}`}>{s.confidence}</span>
                       <a href={`${cfg.url_policy.record_prefix}${s.record_id}/`}>{s.title || s.record_id}</a>
                     </>
                   ))}
                 </div>
               )}
             </>
-          ))}
+            );
+          })}
         </li>
       ))}
     </ol>
@@ -386,6 +405,25 @@ function fmtAge(ageText: string | null | undefined): string {
   {p.notes && <p class="note">{p.notes}</p>}
 
   <LifeLine life={lifeEvents} places={lifePlaces} />
+
+  {(data.organizations?.length ?? 0) >= 2 && (
+    <section>
+      <h2>{t.organization.personHeading}</h2>
+      <div class="chips">
+        {data.organizations.map((org: any) => (
+          <a class="chip chip-org" href={org.url}>
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+              <path d="M2.5 13.5h11M4 13.5V4.5l4-2 4 2v9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <b>{org.name}</b>
+            {(org.roles?.length > 0 || org.years) && (
+              <span class="org-yrs">{[org.roles?.[0], org.years].filter(Boolean).join(' · ')}</span>
+            )}
+          </a>
+        ))}
+      </div>
+    </section>
+  )}
 
   {data.addresses.length > 0 && (
     <section>
@@ -650,3 +688,11 @@ function fmtAge(ageText: string | null | undefined): string {
     </section>
   )}
 </Base>
+
+<style>
+  .ev-org-link { display: inline-flex; align-items: center; gap: 0.3rem; font-weight: 600; color: var(--accent); background: #f8f1e5; border: 1px solid #e4d4be; border-radius: 6px; padding: 0.05rem 0.48rem; text-decoration: none; font-size: 0.88rem; }
+  .ev-org-link:hover { border-color: var(--accent); color: #5f3b17; }
+  .chip-org { background: var(--paper); border: 1px solid #d5c7b2; border-radius: 10px; color: #3b2e22; padding: 0.42rem 0.78rem; font-size: 0.88rem; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; line-height: 1.35; }
+  .chip-org:hover { border-color: var(--accent); color: var(--accent); }
+  .chip-org .org-yrs { color: var(--muted); font-size: 0.83rem; font-variant-numeric: tabular-nums; }
+</style>
