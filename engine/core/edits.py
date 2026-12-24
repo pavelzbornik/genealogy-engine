@@ -24,6 +24,7 @@ from .writer import (
     record_event_errors,
     slug_error,
     validate_cadastral_metadata,
+    validate_date_dict,
 )
 from .write_checks import check_changes, refresh_reasoner
 from .storage import CanonicalStore, append_jsonl, read_json, workspace_lock, write_json_atomic
@@ -1070,6 +1071,9 @@ def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_sof
             elif key == "date":
                 if not isinstance(value, str) and not (person_id is not None and isinstance(value, dict)):
                     raise ValueError("Expected a date string or null")
+                date_errs = validate_date_dict(value, f"event '{event_id}'")
+                if date_errs:
+                    raise ValueError("; ".join(e["message"] for e in date_errs))
                 date = _normalize_date_field(value)
                 if date.get("precision") == "unknown" or date.get("year") is None:
                     raise ValueError("Unrecognized date; send null to clear the date")
