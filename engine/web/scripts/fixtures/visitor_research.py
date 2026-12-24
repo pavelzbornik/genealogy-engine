@@ -1,5 +1,6 @@
 """A fictional tree for the visitor test. Withdrawal changes only publication flags."""
 
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -80,3 +81,10 @@ if __name__ == "__main__":
     else:
         raise ValueError(state)
     sync_db(root)
+    # A check finding about both people: it stays in the data and must not reach any page.
+    con = sqlite3.connect(Path(root) / "engine.sqlite")
+    with con:
+        con.execute(
+            "INSERT INTO reasoner_findings(severity, rule_id, entity_ids_json, message, explanation_chain_json)"
+            " VALUES ('hard', 'rawrule_origin', '[\"A\", \"B\"]', 'rawmessage', '[\"rawchain_record_1728\"]')")
+    con.close()

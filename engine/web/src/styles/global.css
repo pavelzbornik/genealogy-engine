@@ -85,7 +85,6 @@ main.full { max-width: none; padding: 0; }
 .facts { margin: 0.3rem 0; padding-left: 1.2rem; }
 .facts li { margin: 0.2rem 0; }
 .note { background: #fff8ea; border-left: 3px solid #efb45f; padding: 0.65rem 0.95rem; border-radius: 4px; margin: 0.8rem 0; }
-.alert-hard { background: var(--danger-bg); border-left: 3px solid var(--danger); padding: 0.65rem 0.95rem; border-radius: 4px; margin: 0.6rem 0; }
 .prose { max-width: 46rem; }
 .prose p { margin: 0.6rem 0; }
 

@@ -17,6 +17,8 @@ const publishedTerms = ['Brookford', 'bakery', 'school', 'Łukasz', 'Søren', 'G
 function checkPages(pages, published) {
   for (const [route, html] of Object.entries(pages)) {
     assert.ok(!/veiled/i.test(html), `Private research in ${route}`);
+    assert.doesNotMatch(html, /rawrule|rawmessage|rawchain|Ontology|ontological|hard conflicts|soft warnings/i,
+      `Check findings in ${route}`);
     if (!published) assert.ok(!/Brookford|bakery|school register|moveitem|shopitem/i.test(html), `Stale research in ${route}`);
   }
   for (const route of profiles) {
@@ -97,7 +99,7 @@ test('visitor research across SSR, static pages and Pagefind before and after wi
     const authorHits = python('cli.py', '--root', root, 'search', 'veiledtitle', '--type', 'research');
     assert.match(authorHits, /veiledid/);
     assert.match(authorHits, /moveitem/);
-    const routes = ['/', '/research/', '/search/', ...profiles];
+    const routes = ['/', '/overview/', '/research/', '/search/', ...profiles];
     const pages = {};
     for (const route of routes) pages[route] = await get(route);
     checkPages(pages, published);

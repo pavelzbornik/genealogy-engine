@@ -276,23 +276,6 @@ function fmtAge(ageText: string | null | undefined): string {
     </section>
   )}
 
-  {data.findings.length > 0 && (
-    <section>
-      <h2>{t.person.conflictsHeading}</h2>
-      {data.findings.map((f: any) => (
-        <div class={f.severity === 'hard' ? 'alert-hard' : 'note'}>
-          <span class={`chip ${f.severity === 'hard' ? 'st-hard' : 'st-soft'}`}>{f.severity} · {f.rule_id}</span>
-          <p style="margin:0.35rem 0 0">{f.message}</p>
-          {f.explanation_chain?.length > 0 && (
-            <ul class="small muted" style="margin:0.3rem 0 0">
-              {f.explanation_chain.map((step: string) => <li>{step}</li>)}
-            </ul>
-          )}
-        </div>
-      ))}
-    </section>
-  )}
-
   <h2>{t.person.factsHeading}</h2>
   {activeEvents.length === 0 ? (
     <p class="muted">{t.person.noEvents}</p>

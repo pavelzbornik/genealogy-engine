@@ -69,7 +69,6 @@ export interface Dictionary {
     unknown: string;
     recordsHeading: string;
     researchHeading: string;
-    conflictsHeading: string;
     supersededNote: string;
     disputedBadge: string;
     inferredWindow: string;
@@ -168,9 +167,6 @@ export interface Dictionary {
     statsPlaces: string;
     statsInferred: string;
     lineagesHeading: string;
-    reasonerHeading: string;
-    reasonerHard: string;
-    reasonerSoft: string;
     recentRecordsHeading: string;
     whatsNew: string;
     latestNewsPrefix: string;

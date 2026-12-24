@@ -67,11 +67,8 @@ const L = {
     ))}
   </div>
 
-  <h2>{t.home.reasonerHeading}</h2>
   <div class="card">
     <div class="chips" style="margin-bottom:0.4rem">
-      <span class={`chip ${stats.reasonerHard > 0 ? 'st-hard' : 'st-doc'}`}>{stats.reasonerHard} {t.home.reasonerHard}</span>
-      <span class={`chip ${stats.reasonerSoft > 0 ? 'st-soft' : 'st-doc'}`}>{stats.reasonerSoft} {t.home.reasonerSoft}</span>
       <span class="chip">{stats.persons} {t.overview.personsTotal}</span>
       <span class="chip">{stats.events} {t.overview.eventsTotal}</span>
     </div>
