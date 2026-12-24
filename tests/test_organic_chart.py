@@ -51,6 +51,27 @@ def visible(markup):
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<style.*?</style>", " ", markup, flags=re.S))).split())
 
 
+def assert_owners_are_clear(sheet):
+    """A hairline crosses nobody else's branch, and a name away from its dot does not stand at another one."""
+    def turn(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    page, lh = sheet.pages[0], sheet.min_pt * 25.4 / 72
+    for name in sheet.placed:
+        if name.leader is None:
+            continue
+        p, q, box = (name.ask.x, name.ask.y), name.leader, name.box
+        for line in page.lines:
+            if any(abs(e[0] - p[0]) + abs(e[1] - p[1]) < .01 for e in (line.points[0], line.points[-1])):
+                continue                            # the branches of the same dot
+            for r, t in zip(line.points, line.points[1:]):
+                assert not (turn(p, q, r) * turn(p, q, t) < 0 and turn(r, t, p) * turn(r, t, q) < 0), name.lines
+        for x, y, _, _ in page.dots:
+            if abs(x - p[0]) + abs(y - p[1]) > .01:
+                gap = max(x - box.right, box.x - x, y - box.bottom, box.y - y)
+                assert gap > .35 * lh, (name.lines, x, y)
+
+
 @pytest.mark.parametrize("layout,min_pt,trim", [("poster", 10, (700, 500)), ("page", 7, (297, 210))])
 @pytest.mark.parametrize("audience", ["private", "shared"])
 @pytest.mark.parametrize("kind", KINDS)
@@ -59,6 +80,7 @@ def test_everyone_is_named_legibly_and_nothing_overlaps(fr, kind, shape, layout,
     sheet = lay(fr[1], kind, fid(fr[1], "A"), shape, layout, audience)
     assert sheet.trim_mm == trim and sheet.bleed_mm == 3
     _assert_clean(sheet, min_pt)
+    assert_owners_are_clear(sheet)
     text = words(sheet)
     assert sheet.unnamed == []
     for name in ("François", "Joséphine", "Étienne"):
@@ -79,6 +101,11 @@ def test_names_do_not_cover_a_branch(fr, kind):
                 x, y = a + (c - a) * i / 4, b + (d - b) * i / 4
                 hit = [t.text for t in page.texts if t.x < x < t.box.right and t.y < y < t.box.bottom]
                 assert hit == [], hit
+
+
+def test_the_butterfly_names_the_two_families_it_shows(fr):
+    text = words(lay(fr[1], "bowtie", fid(fr[1], "A")))
+    assert "LAVERGNE / FAURE" in text and "MOREL" not in text          # not his wife's
 
 
 def test_the_couple_has_a_side_each_and_their_children_below(fr):
@@ -320,6 +347,9 @@ def test_a_tree_without_gaps_reaches_the_promised_depth(full, kind, layout, shap
     assert sheet.generations >= up and sheet.descendant_generations >= down
     assert sheet.unnamed == []
     _assert_clean(sheet, 10 if layout == "poster" else 7)
+    assert_owners_are_clear(sheet)
+    years = {t.text for t in sheet.pages[0].texts if t.color == "ink-faint"}
+    assert bool(years) == (shape != "wings")
 
 
 @pytest.mark.parametrize("kind", KINDS)

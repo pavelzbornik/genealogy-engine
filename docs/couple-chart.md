@@ -206,7 +206,7 @@ On the family bowtie the partner stands below the person, as on the boxed one. O
 
 Everyone who may be named has a name, with the years where there is room. A sheet that cannot name everyone shows a generation less, first of ancestors and then of descendants, and the children go last. The search starts from six generations of ancestors on the bowtie and five on the other two, and from three generations of descendants on the family bowtie. An explicit `--generations` that does not fit is refused. The footer says how many recorded relatives are not on the sheet. The variants print as a poster or one A4 page. The couple chart's spread and A sizes keep the boxed drawing.
 
-On an invented tree without a missing ancestor they reach these depths, ancestors and descendants. Long names can cost a generation.
+On an invented tree without a missing ancestor they reach these depths, ancestors and descendants. Long names and crowded years can cost a generation.
 
 | Chart | `wings` | `time` | `tree` |
 | --- | --- | --- | --- |

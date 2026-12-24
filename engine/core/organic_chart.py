@@ -8,8 +8,10 @@ ends at them, the same as at an unknown parent, or runs on without a dot when a 
 from __future__ import annotations
 
 import sqlite3
+from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from types import MappingProxyType
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from . import branch_names
 from .ancestry import build_ancestry
@@ -178,7 +180,7 @@ def _person_texts(name: str, years: str, number: str = "", given: str = "", part
         out.append((given, full) if full else (given,))
         if years and not number:
             out.append((given, _short(years)))
-    out.append((row(given or name, _short(years), number),))
+    out.append((" \u00b7 ".join(p for p in (row(given or name, _short(years)), number) if p),))
     return list(dict.fromkeys(out))
 
 
@@ -278,8 +280,9 @@ class _Builder:
 class _Attempt:
     """The sheet with one set of positions. `missing` counts the names that found no place."""
 
-    def __init__(self, family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, tune: Tune):
-        self.family, self.fmt, self.shape, self.tune = family, fmt, shape, tune
+    def __init__(self, family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, tune: Tune,
+                 left_out: Mapping[str, int] = MappingProxyType({})):
+        self.family, self.fmt, self.shape, self.tune, self.left_out = family, fmt, shape, tune, left_out
         self.k = 1.0 if fmt.name == "poster" else .5
         self.paper = get_theme(theme).css_vars.get("--paper", "#FBF9F5")
         plate = self.plate = Plate(fmt, _fonts(theme))
@@ -366,11 +369,13 @@ class _Attempt:
             entry = self.family.entries.get(node)
             if entry is not None and entry.texts:
                 asks.append(Ask(node, x, y, r, group, entry.rank, entry.texts))
-        asks.sort(key=lambda a: (a.rank, a.id))
+        asks.sort(key=lambda a: (-self.left_out.get(a.id, 0), a.rank, a.id))
         key = max(fmt.min_pt, (12.0 if fmt.name == "poster" else 8.0) * tune.key)
         names = branch_names.place(
             asks, free, self.dots, lambda t, size, bold: width_mm(t, self.sans, size, "bold" if bold else "regular"),
-            lambda size: line_height_mm(size, 1.0), fmt.min_pt, key, reach=tune.reach, retry=True)
+            lambda size: line_height_mm(size, 1.0), fmt.min_pt, key, reach=tune.reach, retry=True,
+            branches=[line.points for line in plate.lines])
+        self.names = names
         self.unnamed += sorted({a.id for a in asks} - {n.ask.id for n in names})
         for found in names:
             entry = self.family.entries[found.ask.id]
@@ -477,7 +482,9 @@ class _Attempt:
     def labels(self) -> None:
         """The surname of each family line and the heading of the descendants, in serif beside their dots."""
         fmt, plate, k, s = self.fmt, self.plate, self.k, strings(self.family.locale)
-        coarse = self.free(2 * k, k)
+        coarse, airy = self.free(2 * k, k), self.free(2 * k, k)
+        for _, x, y, r, _ in self.dots:                 # beside a dot the surname would look like that person's name
+            airy.take(x - r - 7 * k, y - r - 3 * k, x + r + 7 * k, y + r + 3 * k)
         largest = 24.0 if self.family.kind == "bowtie" else 22.0
         largest *= 1 if fmt.name == "poster" else .52
         wanted = [(ln.group, ln.surname, _count(s, "known", ln.known)) for ln in self.family.lines]
@@ -492,14 +499,15 @@ class _Attempt:
                 size = max(fmt.min_pt, largest * share)
                 w = max(plate.measure(title, "serif", size), plate.measure(text, "sans", fmt.min_pt))
                 h = line_height_mm(size) + line_height_mm(fmt.min_pt)
-                spot = nearest_spot(coarse, w, h, own, others)
+                spot = nearest_spot(airy, w, h, own, others) or nearest_spot(coarse, w, h, own, others)
                 if spot is not None:
                     break
             else:
                 self.unnamed.append(f"line {group}")
                 continue
             x, y = spot
-            coarse.take(x, y, x + w, y + h)
+            for free in (coarse, airy):
+                free.take(x, y, x + w, y + h)
             plate.add_text(title, x + w / 2, y, "serif", size, _mix(_COLORS[group], "#000000", .72), anchor="middle")
             plate.add_text(text, x + w / 2, y + line_height_mm(size), "sans", fmt.min_pt, "ink-soft", anchor="middle")
         self.coarse = coarse
@@ -507,15 +515,17 @@ class _Attempt:
     def arcs(self) -> None:
         fmt, plate = self.fmt, self.plate
         h = line_height_mm(fmt.min_pt)
+        drawn = []                                      # an arc without its year would say nothing
         for arc in self.spots.arcs:
             w = plate.measure(str(arc.year), "sans", fmt.min_pt)
             for x, y in arc.labels:
                 if self.coarse.is_free(x - w / 2, y - h / 2, x + w / 2, y + h / 2):
                     self.coarse.take(x - w / 2, y - h / 2, x + w / 2, y + h / 2)
                     plate.add_text(str(arc.year), x, y - h / 2, "sans", fmt.min_pt, "ink-faint", anchor="middle")
+                    drawn.append(arc)
                     break
         boxes, clear = [t.box for t in plate.texts], h * .25
-        plate.rules[:0] = [Line(run, "line", fmt.rule_pt * .8) for arc in self.spots.arcs
+        plate.rules[:0] = [Line(run, "line", fmt.rule_pt * .8) for arc in drawn
                            for run in visible_runs(arc.points, boxes, self.body, clear)]
 
 
@@ -524,15 +534,18 @@ def _missing(sheet: _Attempt) -> int:
 
 
 def _fit(family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, patient: bool) -> Optional[_Attempt]:
-    """The first attempt with every name, or None. Unless `patient`, a depth far from fitting is given up at once."""
+    """The first attempt with every name, or None. Unless `patient`, a depth far from fitting is given up at once.
+    Whoever found no place most often chooses first in the next one."""
+    left_out: Counter = Counter()
     for n, tune in enumerate(tunes(bool(family.down and family.down.kids))):
         try:
-            sheet = _Attempt(family, fmt, theme, shape, tune)
+            sheet = _Attempt(family, fmt, theme, shape, tune, left_out)
         except Fit:
             return None                                 # the header or the footer has no room
         left = _missing(sheet)
         if not left:
             return sheet
+        left_out.update(sheet.unnamed)
         if n == 0 and not patient and left > max(8, len(family.entries) * .12):
             return None
     return None
@@ -656,6 +669,9 @@ class _Selection:
         return chart.title, ws["subtitle_family_noname"]
 
     def surnames(self, dchart: Optional[DescendantChart]) -> str:
+        if self.kind == "bowtie":                       # the two families on the sheet, not the partner's
+            both = [self.chart.surname, self.chart.line_surnames.get("b", "")]
+            return " / ".join(dict.fromkeys(name.upper() for name in both if name))
         if self.couple is None:
             card = dchart.root_partner if dchart is not None else None
             return footer_surnames(self.chart, card.surname if card is not None and card.person_id else "")
@@ -750,7 +766,7 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
                       PlateChart(family.header[0], selection.locale, chart.project_name, audience), _fonts(theme),
                       warnings + small_tree_warnings(fmt, [page]))
         entries = family.entries.values()
-        sheet.unnamed = made.unnamed
+        sheet.unnamed, sheet.placed = made.unnamed, made.names
         sheet.descendant_generations = d
         sheet.requested = (want, want_down)
         sheet.continued = facts["continued"]

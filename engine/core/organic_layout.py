@@ -169,7 +169,7 @@ def _curves(shape: _Shape, root: Node, places: _Places, fan: Fan, k: float) -> L
 
 def _arc(fan: Fan, year: int, r: float, low: float, high: float) -> Arc:
     points = [fan.at(low + (high - low) * n / 480, r) for n in range(481)]
-    return Arc(year, points, [points[n] for n in (0, 480, 240, 96, 384, 144)])
+    return Arc(year, points, [points[n] for n in (0, 480, 240, 96, 384, 144, *range(24, 480, 24))])
 
 
 def arrange(up: Node, down: Optional[Node], shape: str, area: Box, k: float, tune: Tune,
