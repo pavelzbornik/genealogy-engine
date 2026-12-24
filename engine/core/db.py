@@ -576,12 +576,14 @@ def _volume_is_published(portal: str, extra_json: Optional[str]) -> bool:
     return portal not in ("family", "gedcom") or bool(extra.get("public"))
 
 
-def _split_private_records(con: sqlite3.Connection) -> None:
+def _split_private_records(con: sqlite3.Connection) -> bool:
     """Move the text of private records (private volume, record `"private": true`, or no volume) out of `records`,
     and back when published.
 
     Also sets `records.private`, which the web, books and GEDCOM export read to leave out their media and text.
+    Returns True when any record's `private` flag changed.
     """
+    before_private = dict(con.execute("SELECT id, private FROM records").fetchall())
     volume_rows = con.execute("SELECT id, portal, extra_json FROM volumes").fetchall()
     published_volumes = {
         vid for vid, portal, extra_json in volume_rows
@@ -644,6 +646,7 @@ def _split_private_records(con: sqlite3.Connection) -> None:
         "UPDATE search_fts SET entity_type='record' "
         "WHERE entity_type='private_record' AND entity_id IN (SELECT id FROM records WHERE private=0)"
     )
+    return dict(con.execute("SELECT id, private FROM records").fetchall()) != before_private
 
 
 _LOG_COLUMNS = ("id", "log_date", "volume_id", "scans", "result", "person_ids_json", "record_ids_json", "text",
@@ -1565,10 +1568,11 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refre
                         "INSERT OR REPLACE INTO _file_manifest(path, kind, mtime_ns, size, sha1) VALUES (?,?,?,?,?)",
                         (rel, kind, mtime_ns, size, sha1),
                     )
+                privacy_changed = False
                 if full_rebuild or any(existing[rel][0] in ("records", "volumes") for rel in deleted) or any(
                     kind in ("records", "volumes") for _, _, kind, _, _, _ in changed
                 ):
-                    _split_private_records(con)
+                    privacy_changed = _split_private_records(con)
                 if needs_derived:
                     _recompute_derived(con, ont)
                 if needs_derived or {"branches", "surnames"} & (
@@ -1586,7 +1590,7 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refre
                 _refresh_visitor_search(con, {existing[rel][0] for rel in deleted} | {row[2] for row in changed})
                 if persons_changed or logs_changed:
                     _refresh_log_persons(con, changed_logs, old_names)
-                if needs_derived and not _SKIP_FINDINGS.get():
+                if (needs_derived or privacy_changed) and not _SKIP_FINDINGS.get():
                     # Rebuilding person_computed clears the inferred search windows, and a full
                     # rebuild also clears the findings, so run the reasoner to restore both. It runs
                     # in this transaction, so if it fails the manifest rolls back and the next sync retries.

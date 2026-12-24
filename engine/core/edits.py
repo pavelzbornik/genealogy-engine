@@ -150,12 +150,6 @@ def _validate_registry_entry(store, kind, entries, key):
     for field in _REGISTRY_SCALAR_FIELDS.get(kind, ()):
         if field in row and not _is_sqlite_scalar(row[field]):
             raise ValueError(f"Invalid field type in {kind} entry {key}")
-    if kind == "places":
-        for jur in row.get("jurisdictions") or []:
-            if isinstance(jur, dict):
-                for field in _JURISDICTION_SCALAR_FIELDS:
-                    if field in jur and not _is_sqlite_scalar(jur[field]):
-                        raise ValueError(f"Invalid field type in {kind} entry {key}")
     if kind == "volumes":
         if "private" in row and row["private"] is not None and type(row["private"]) is not bool:
             raise ValueError("Volume private flag must be a boolean")
@@ -186,6 +180,10 @@ def _validate_registry_entry(store, kind, entries, key):
         if jurisdictions is not None:
             if not isinstance(jurisdictions, list) or not all(isinstance(j, dict) for j in jurisdictions):
                 raise ValueError("jurisdictions must be a list of objects")
+            for jur in jurisdictions:
+                for field in _JURISDICTION_SCALAR_FIELDS:
+                    if field in jur and not _is_sqlite_scalar(jur[field]):
+                        raise ValueError(f"Invalid field type in {kind} entry {key}")
         seen = {key}
         parent = row.get("parent_place_id")
         while parent not in (None, ""):

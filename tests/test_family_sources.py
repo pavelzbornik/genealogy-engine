@@ -514,3 +514,46 @@ def test_non_boolean_private_flag_rejected(tmp_path):
     with pytest.raises(ValueError, match="private"):
         update_record(store.root, "rec_ok_priv", {"private": "yes"}, db_path=db_path)
 
+
+def test_marking_volume_private_refreshes_stored_reasoner_findings(tmp_path):
+    from engine.core.edits import upsert_registry
+
+    store = _db_workspace(tmp_path)
+    db_path = os.path.join(store.root, "pracovni", "engine.sqlite")
+    for idx, surname in enumerate(("Miller", "Kessler", "Quimby")):
+        rid = f"rec_cr_{idx}"
+        apply_record_bundle(store.root, {
+            "record": {
+                "id": rid, "volume_id": "vol_open", "kind": "other",
+                "date": f"189{idx}-05-01", "title": f"Entry {idx}", "summary": "Entry",
+            },
+            "events": [{
+                "id": f"ev_cr_{idx}", "kind": "residence", "date": f"189{idx}-05-01", "place_id": "pl_hilltown",
+                "participants": [{"person_id": "P1", "role": "principal", "recorded": {"surname": surname}}],
+                "evidence": [{"record_id": rid, "confidence": "prob"}],
+            }],
+        }, db_path=db_path)
+
+    con = connect_db(db_path, read_only=True)
+    try:
+        msgs_before = [r[0] for r in con.execute(
+            "SELECT message FROM reasoner_findings WHERE rule_id='cross_record_name'"
+        )]
+    finally:
+        con.close()
+    assert msgs_before and any("Kessler" in m for m in msgs_before)
+
+    # Mark the volume private without touching any record shard.
+    upsert_registry(store.root, "volumes", "vol_open", {"private": True}, db_path=db_path)
+
+    con = connect_db(db_path, read_only=True)
+    try:
+        msgs_after = [r[0] for r in con.execute(
+            "SELECT message FROM reasoner_findings WHERE rule_id='cross_record_name'"
+        )]
+    finally:
+        con.close()
+    assert msgs_after
+    assert all("Kessler" not in m and "(private record)" in m for m in msgs_after)
+
+

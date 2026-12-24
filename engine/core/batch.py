@@ -509,7 +509,7 @@ _SOFT_STRICT_CHECK_OPS = _DEFERRED_OPS | frozenset({
     "record update",
     "person set-occupation",
 })
-_REFRESH_OPS = _SOFT_STRICT_CHECK_OPS | frozenset({"registry remove"})
+_REFRESH_OPS = _SOFT_STRICT_CHECK_OPS | frozenset({"registry remove", "person set-recorded"})
 _DEFER_SYNC_OPS = _SOFT_STRICT_CHECK_OPS | _HARD_ONLY_CHECK_OPS | frozenset({
     "registry remove",
     "record boxes",
@@ -570,7 +570,7 @@ def _check_batch_reasoner(before: Dict[str, Any], after: Dict[str, Any], allow_s
 
 def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
              on_result: Callable[[int, Dict[str, Any]], None], defer_reasoner: bool = False,
-             rehearsal: bool = False, allow_soft: bool = False) -> bool:
+             rehearsal: bool = False, allow_soft: bool = False, batch_allow_soft: bool = False) -> bool:
     from .db import sync_db
 
     dirty = False
@@ -649,11 +649,21 @@ def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
 
             step_strict_soft = op in _SOFT_STRICT_CHECK_OPS and not (allow_soft or bool(step.get("allow_soft")))
             step_checked = op in _HARD_ONLY_CHECK_OPS or op in _SOFT_STRICT_CHECK_OPS
-            # Keep hard-only checks separate from strict-soft checks so an allowed soft finding from a
-            # registry/surname step is not blamed on a later strict-soft step.
-            if rehearsal and not defer_reasoner and run_needs_check and not run_strict_soft and step_strict_soft:
+            # Keep checked runs separated from unchecked steps and from different soft-violation strictness
+            # so allowed soft findings never leak across boundaries and failures point to the checked step.
+            if rehearsal and not defer_reasoner and run_needs_check and (
+                not step_checked or run_strict_soft != step_strict_soft
+            ):
                 if not flush():
                     return False
+            # Ops in _SOFT_STRICT_CHECK_OPS - _DEFERRED_OPS (record update, person set-occupation) do not
+            # accept allow_soft; when a _DEFERRED_OPS step sets allow_soft=True, keep their own strict check.
+            bypass_guard = (
+                rehearsal and defer_reasoner and batch_allow_soft and not allow_soft
+                and op in (_SOFT_STRICT_CHECK_OPS - _DEFERRED_OPS)
+            )
+            if bypass_guard and not flush():
+                return False
             if rehearsal and not defer_reasoner and step_checked and not run_needs_check:
                 try:
                     before_run_reasoner = _reasoner_snapshot(root, db_path)
@@ -662,7 +672,7 @@ def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
                     return False
 
             try:
-                with deferred_post_sync(True), deferred_check_changes(True):
+                with deferred_post_sync(True), deferred_check_changes(not bypass_guard):
                     result = _run_step(root, db_path, step)
             except (Exception, SystemExit) as exc:  # noqa: BLE001
                 on_result(n, {"status": "failed", "error": _error_text(exc)})
@@ -721,7 +731,8 @@ def run_manifest(
         before_reasoner = _reasoner_snapshot(scratch, scratch_db) if has_deferred else None
         with without_stored_findings():
             rehearsed = _run_all(scratch, scratch_db, steps, "rehearsed", record,
-                                 defer_reasoner=has_deferred, rehearsal=True, allow_soft=allow_soft)
+                                 defer_reasoner=has_deferred, rehearsal=True, allow_soft=allow_soft,
+                                 batch_allow_soft=batch_allow_soft)
         if rehearsed and has_deferred and before_reasoner is not None:
             after_reasoner = _reasoner_snapshot(scratch, scratch_db)
             err = _check_batch_reasoner(before_reasoner, after_reasoner, allow_soft=batch_allow_soft)

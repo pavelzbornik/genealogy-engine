@@ -528,3 +528,80 @@ def test_batch_deferred_run_reports_sync_warning_on_real_flush_error(tmp_path, m
     assert set(read_json(os.path.join(root, "data", "places.json"), {})) >= {"pl_0", "pl_1", "pl_2"}
 
 
+def test_batch_strict_soft_before_hard_only_and_unchecked_keeps_boundaries(tmp_path):
+    from engine.core.edits import upsert_registry
+
+    root = _workspace(tmp_path)
+    _write_bundle(root)
+    assert run_manifest(root, {"steps": _steps()[:3]})["ok"]
+    upsert_registry(root, "volumes", "vol_other", {"archive": "AD38", "portal": "iiif", "title": "Other BMS 1890"})
+
+    # Step 1 (strict-soft, harmless) followed by Step 2 (hard-only registry upsert introducing a soft mismatch):
+    # registry upsert allows soft findings, so the batch must succeed.
+    ok_steps = [
+        {"op": "record update", "record_id": "rec_b_1890", "patch": {"summary": "Updated summary."}},
+        {"op": "registry upsert", "kind": "places", "id": "pl_x",
+         "entry": {"jurisdictions": [{"kind": "parish", "name": "Other Parish", "volume_ids": ["vol_other"]}]}},
+    ]
+    res = run_manifest(root, {"steps": ok_steps})
+    assert res["ok"] is True, res
+
+    # Now add a database record on vol_x_1890; switching its kind to "baptism" creates a NEW soft mismatch.
+    db_bundle = {
+        "record": {"id": "rec_db_1890", "volume_id": "vol_x_1890", "kind": "database", "date": "1890-03-02",
+                   "title": "Database extract", "summary": "Extract."},
+        "events": [{"id": "ev_db_1890", "kind": "baptism", "date": "1890-03-02", "place_id": "pl_x",
+                    "participants": [{"person_id": "I1", "role": "principal"}]}],
+    }
+    assert run_manifest(root, {"steps": [{"op": "record apply", "bundle": db_bundle}]})["ok"]
+
+    # Step 1 (strict-soft, introduces soft violation) followed by Step 2 (unchecked name-variant):
+    # failure must be reported on Step 1 (index 0), not the innocent Step 2.
+    bad_steps = [
+        {"op": "record update", "record_id": "rec_db_1890", "patch": {"kind": "baptism"}},
+        {"op": "person name-variant", "person_id": "I1", "name": "Jehan"},
+    ]
+    bad = run_manifest(root, {"steps": bad_steps})
+    assert bad["ok"] is False
+    assert [s["status"] for s in bad["steps"]] == ["failed", "not run"]
+    assert "New soft violations" in bad["steps"][0]["error"]
+
+
+def test_batch_deferred_allow_soft_does_not_bypass_record_update_soft_check(tmp_path):
+    from engine.core.edits import upsert_registry
+
+    root = _workspace(tmp_path)
+    upsert_registry(root, "volumes", "vol_x_1890", {"archive": "AD38", "portal": "iiif", "title": "X BMS 1890"})
+    upsert_registry(root, "volumes", "vol_other", {"archive": "AD38", "portal": "iiif", "title": "Other BMS 1890"})
+    upsert_registry(root, "places", "pl_x", {
+        "name": "X", "country": "FR",
+        "jurisdictions": [{"kind": "parish", "name": "Other Parish", "volume_ids": ["vol_other"]}],
+    })
+    db_bundle = {
+        "record": {"id": "rec_db_1890", "volume_id": "vol_x_1890", "kind": "database", "date": "1890-03-02",
+                   "title": "Database extract", "summary": "Extract."},
+        "events": [{"id": "ev_db_1890", "kind": "baptism", "date": "1890-03-02", "place_id": "pl_x",
+                    "participants": [{"person_id": "I1", "role": "principal"}]}],
+    }
+    assert run_manifest(root, {"steps": [{"op": "record apply", "bundle": db_bundle}]})["ok"]
+
+    steps = [
+        {"op": "person correct-event", "person_id": "I1", "event_id": "ev_db_1890",
+         "changes": {"detail": "Checked"}, "allow_soft": True},
+        {"op": "record update", "record_id": "rec_db_1890", "patch": {"kind": "baptism"}},
+    ]
+    res = run_manifest(root, {"steps": steps})
+    assert res["ok"] is False
+    assert res["steps"][1]["status"] == "failed"
+    assert "New soft violations" in res["steps"][1]["error"]
+
+
+def test_upsert_registry_non_list_jurisdictions_raises_value_error(tmp_path):
+    from engine.core.edits import upsert_registry
+
+    root = _workspace(tmp_path)
+    with pytest.raises(ValueError, match="jurisdictions must be a list"):
+        upsert_registry(root, "places", "pl_bad_jur", {"name": "Bad", "country": "FR", "jurisdictions": 42})
+
+
+
