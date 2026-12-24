@@ -251,6 +251,55 @@ def test_the_shared_note_does_not_depend_on_whether_someone_is_withheld(family):
     assert not sheet.left_out and "Living and protected people and their descendants are not included." in words(sheet.pages[0])
 
 
+def _with_list(family, tmp_path, audience="private", locale="en", layout="poster"):
+    from engine.core.branch_chart import render_branch_tree
+
+    report = render_branch_tree(family[2], str(tmp_path / "tree.html"), "vole", layout, audience, None, locale,
+                                {}, list_path=str(tmp_path / "list.html"))
+    text = [html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<style.*?</style>", " ", (tmp_path / name).read_text(
+        encoding="utf-8"), flags=re.S))) for name in ("tree.html", "list.html")]
+    return report, " ".join(text[0].split()), " ".join(text[1].split())
+
+
+@pytest.mark.parametrize("locale,title", [("en", "Who is who"), ("cs", "Kdo je kdo"), ("fr", "Qui est qui")])
+def test_the_list_can_be_a_separate_a4_file(family, tmp_path, locale, title):
+    report, tree, listed = _with_list(family, tmp_path, locale=locale)
+    assert report["print"] == {"trim_mm": [700, 500], "bleed_mm": 3, "pages": 1, "pdf": None}
+    assert report["list"] == {"path": str(tmp_path / "list.html"), "trim_mm": [210, 297], "pages": 1}
+    assert title in listed and title not in tree
+    for name in [f"Aronx{n}" for n in range(1, 24)] + ["Eda", "Fanda", "Cyrilx1x1"]:
+        assert re.search(rf"\b{name}\b", listed), name
+
+
+@pytest.mark.parametrize("audience", ["private", "shared"])
+def test_the_separate_list_is_legible_inside_its_margins(family, audience):
+    sheet = lay(family, "a0", audience=audience, separate_list=True)
+    assert len(sheet.pages) == 1 and sheet.list_pages
+    for page in sheet.list_pages:
+        for t in page.texts:
+            assert t.size_pt >= 7 and 10 - .01 <= t.x and t.x + t.w <= 200.01
+            assert 10 - .01 <= t.y and t.y + t.h <= 287.01
+
+
+def test_the_separate_list_takes_as_many_pages_as_it_needs(family, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(branch_chart, "_LIST_PLATE", replace(branch_chart._LIST_PLATE, height=100))
+    sheet = lay(family, "poster", separate_list=True)
+    assert len(sheet.list_pages) > 1 and "2 of" in words(sheet.list_pages[1])
+
+
+def test_a_withheld_person_in_the_list_stops_both_files(family, tmp_path, monkeypatch):
+    from engine.core import branch_names
+
+    who = branch_names.full_line
+    # Only the list says where a parent was from.
+    monkeypatch.setattr(branch_names, "full_line", lambda p, hidden: who(p, hidden) + " Hana Volková")
+    with pytest.raises(SharedEditionBlocked):
+        _with_list(family, tmp_path, audience="shared")
+    assert not list(tmp_path.iterdir())
+
+
 def test_an_unknown_lineage_and_unused_options_are_refused(family, tmp_path):
     report, _, _ = draw(family, tmp_path / "x.html", person="srnky")
     assert "srnky" in report["unsupported"] and "vole" in report["unsupported"] and report["path"] is None
