@@ -148,12 +148,27 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
     def hidden(pid):
         return privacy == 'private' and bool(protected[pid]) or privacy == 'web' and protected[pid] == 'living'
 
+    # Collect DB-wide hidden person ids so scoped/subtree exports never leak them via embedded ids or shared records.
+    all_hidden_pids: Set[str] = set()
+    if privacy in ('web', 'private'):
+        all_hidden_pids = {
+            r[0] for r in con.execute("SELECT person_id FROM person_computed WHERE is_living = 1")
+        }
+        if privacy == 'private':
+            all_hidden_pids |= recent_burials
+            all_hidden_pids |= {
+                r[0] for r in con.execute(
+                    "SELECT person_id FROM person_computed WHERE death_year IS NOT NULL AND death_year > ?",
+                    (today_year - 30,),
+                )
+            }
+
     # Map persons -> safe GEDCOM @I...@ xref.
     # Hidden persons (and any relative whose id embeds a hidden person's named id) get opaque sequential xrefs
     # so person ids containing names or years never leak.
     named_hidden_ids = [
-        p['id'] for p in persons
-        if hidden(p['id']) and len(p['id']) >= 5 and not re.fullmatch(r'I?\d+', p['id'])
+        pid for pid in all_hidden_pids
+        if len(pid) >= 5 and not re.fullmatch(r'I?\d+', pid)
     ]
 
     def _needs_opaque_xref(pid: str) -> bool:
@@ -281,38 +296,26 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
 
     # Records linked to any hidden person stay out of citations, SOUR records, and media.
     hidden_records: Set[str] = set()
-    if privacy in ('web', 'private'):
-        all_hidden_pids: Set[str] = {
-            r[0] for r in con.execute("SELECT person_id FROM person_computed WHERE is_living = 1")
-        }
-        if privacy == 'private':
-            all_hidden_pids |= recent_burials
-            all_hidden_pids |= {
-                r[0] for r in con.execute(
-                    "SELECT person_id FROM person_computed WHERE death_year IS NOT NULL AND death_year > ?",
-                    (today_year - 30,),
-                )
-            }
-        if all_hidden_pids:
-            for rid, pid_r in con.execute("SELECT record_id, person_id FROM person_records"):
-                if rid and pid_r in all_hidden_pids:
-                    hidden_records.add(rid)
-            for rid, pid_r in con.execute("""
-                SELECT ee.record_id, ep.person_id
-                FROM event_evidence ee
-                JOIN event_participants ep ON ep.event_id = ee.event_id
-                WHERE ee.record_id IS NOT NULL
-            """):
-                if pid_r in all_hidden_pids:
-                    hidden_records.add(rid)
-            for rid, a_id, b_id in con.execute("""
-                SELECT re.record_id, r.from_person_id, r.to_person_id
-                FROM relationship_evidence re
-                JOIN relationships r ON r.id = re.relationship_id
-                WHERE re.record_id IS NOT NULL
-            """):
-                if a_id in all_hidden_pids or b_id in all_hidden_pids:
-                    hidden_records.add(rid)
+    if all_hidden_pids:
+        for rid, pid_r in con.execute("SELECT record_id, person_id FROM person_records"):
+            if rid and pid_r in all_hidden_pids:
+                hidden_records.add(rid)
+        for rid, pid_r in con.execute("""
+            SELECT ee.record_id, ep.person_id
+            FROM event_evidence ee
+            JOIN event_participants ep ON ep.event_id = ee.event_id
+            WHERE ee.record_id IS NOT NULL
+        """):
+            if pid_r in all_hidden_pids:
+                hidden_records.add(rid)
+        for rid, a_id, b_id in con.execute("""
+            SELECT re.record_id, r.from_person_id, r.to_person_id
+            FROM relationship_evidence re
+            JOIN relationships r ON r.id = re.relationship_id
+            WHERE re.record_id IS NOT NULL
+        """):
+            if a_id in all_hidden_pids or b_id in all_hidden_pids:
+                hidden_records.add(rid)
 
     def media_lines(key):
         if (_media_root is None or _media is None or not key or Path(key).name != key

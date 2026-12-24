@@ -133,6 +133,11 @@ def test_web_and_private_mask_living_names_ids_records_and_unconnected(tmp_path,
         ged_all = export_gedcom(con, only_main_component=False, privacy="web", today_year=2026)
         assert ged_all.count(f"1 NAME {living_label}\n") == 2
 
+        # Subtree export excluding the living person still masks a deceased relative whose id embeds the living id.
+        ged_sub = export_gedcom(con, root_person_id="fam_novak_pavel_1987_m", privacy="web", today_year=2026)
+        assert "1 NAME Marie /Dvorak/\n" in ged_sub
+        assert "fam_novak_pavel" not in ged_sub and "1987" not in ged_sub
+
         # private profile uses localized living and protected labels and masks recent deaths too.
         ged_priv = export_gedcom(con, only_main_component=True, privacy="private", today_year=2026)
         assert f"1 NAME {living_label}\n" in ged_priv

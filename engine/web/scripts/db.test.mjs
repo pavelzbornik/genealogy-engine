@@ -96,11 +96,17 @@ test('web GEDCOM masks living names, birth years, sex and identifying IDs by loc
         CREATE TABLE persons (id, given_name, surname, full_name, sex, familysearch_id);
         INSERT INTO persons VALUES
           ('I10', 'Jean', 'Dupont', 'Jean Dupont', 'M', 'FS-10'),
-          ('fam_dupont_claire_1990', 'Claire', 'Dupont', 'Claire Dupont', 'F', 'LIV-99');
+          ('fam_dupont_claire_1990', 'Claire', 'Dupont', 'Claire Dupont', 'F', 'LIV-99'),
+          ('fam_dupont_claire_1990_m', 'Marie', 'Moreau', 'Marie Moreau', 'F', NULL),
+          ('od_leroy_luc_1995', 'Luc', 'Leroy', 'Luc Leroy', 'M', NULL),
+          ('od_leroy_luc_1995_p', 'Paul', 'Leroy', 'Paul Leroy', 'M', NULL);
         CREATE TABLE person_computed (person_id, in_main_component, is_living, birth_date, birth_year, death_date, death_year);
         INSERT INTO person_computed VALUES
           ('I10', 1, 0, '1920-01-01', 1920, '1988-05-05', 1988),
-          ('fam_dupont_claire_1990', 1, 1, '1990-06-15', 1990, NULL, NULL);
+          ('fam_dupont_claire_1990', 1, 1, '1990-06-15', 1990, NULL, NULL),
+          ('fam_dupont_claire_1990_m', 1, 0, '1922-02-02', 1922, '1991-03-03', 1991),
+          ('od_leroy_luc_1995', 0, 1, '1995-04-04', 1995, NULL, NULL),
+          ('od_leroy_luc_1995_p', 1, 0, '1918-01-01', 1918, '1985-01-01', 1985);
         CREATE TABLE relationships (kind, status, from_person_id, to_person_id, role);
         INSERT INTO relationships VALUES ('parent_child', 'accepted', 'I10', 'fam_dupont_claire_1990', 'father');
         CREATE TABLE places (id, name);
@@ -119,8 +125,10 @@ test('web GEDCOM masks living names, birth years, sex and identifying IDs by loc
       db.close();
     }
     const ged = exportGedcom551(dbPath);
-    assert.doesNotMatch(ged, /Claire|1990|fam_dupont_claire|LIV-99/, locale);
+    assert.doesNotMatch(ged, /Claire|1990|fam_dupont_claire|LIV-99|od_leroy_luc|1995/, locale);
     assert.match(ged, new RegExp(`0 @I1@ INDI\\n1 NAME ${expectedLabel}\\n1 FAMC @F1@\\n`), locale);
+    assert.match(ged, /0 @I2@ INDI\n1 NAME Marie \/Moreau\/\n1 SEX F\n/, locale);
+    assert.match(ged, /0 @I3@ INDI\n1 NAME Paul \/Leroy\/\n1 SEX M\n/, locale);
     assert.match(ged, /0 @I10@ INDI\n1 NAME Jean \/Dupont\/\n1 SEX M\n1 BIRT\n2 DATE 1 JAN 1920\n1 _FSFTID FS-10\n1 FAMS @F1@\n/, locale);
     assert.match(ged, /0 @F1@ FAM\n1 HUSB @I10@\n1 CHIL @I1@\n/, locale);
   }

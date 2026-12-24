@@ -160,17 +160,22 @@ def test_reimporting_masked_gedcom_never_overwrites_real_names(tmp_path: Path):
     masked_ged = tmp_path / "masked.ged"
     masked_ged.write_text(masked_text, encoding="utf-8")
 
-    # Replacing an existing workspace with a masked GEDCOM must be refused without touching real names.
+    # Both replacing and merging a masked GEDCOM into an existing workspace must be refused without changing anything.
     with pytest.raises(ValueError, match="masked"):
         import_gedcom_to_workspace(str(masked_ged), str(ws), replace_existing=True)
-
-    # Merging a masked GEDCOM must preserve existing real names.
-    import_gedcom_to_workspace(str(masked_ged), str(ws), replace_existing=False)
+    with pytest.raises(ValueError, match="masked"):
+        import_gedcom_to_workspace(str(masked_ged), str(ws), replace_existing=False)
 
     con = connect_db(default_db_path(str(ws)), read_only=True)
     try:
-        claire = con.execute("SELECT given_name, surname FROM persons WHERE id='I1'").fetchone()
-        assert (claire["given_name"], claire["surname"]) == ("Claire", "Martin")
+        claire = con.execute(
+            "SELECT p.given_name, p.surname, pc.is_living, pc.birth_year "
+            "FROM persons p JOIN person_computed pc ON pc.person_id = p.id WHERE p.id='I1'"
+        ).fetchone()
+        assert (claire["given_name"], claire["surname"], claire["is_living"], claire["birth_year"]) == (
+            "Claire", "Martin", 1, 1990
+        )
+        assert con.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 3
     finally:
         con.close()
 

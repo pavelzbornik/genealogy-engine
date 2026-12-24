@@ -703,10 +703,11 @@ def _import_tree(
     has_masked_entries = any(_is_masked_person(ind) for ind in indis.values())
 
     with workspace_lock(workspace_root):
-        if replace_existing and has_masked_entries and _workspace_has_real_people(workspace_root):
+        if has_masked_entries and _workspace_has_real_people(workspace_root):
             raise ValueError(
-                "Refusing to replace an existing workspace with a masked GEDCOM export: real names of "
-                "living or protected persons would be lost. Export with --profile full or import into a new workspace."
+                "Refusing to import a masked GEDCOM export into an existing workspace: real names and "
+                "events of living or protected persons would be lost or duplicated. Export with --profile full "
+                "or import into a new workspace."
             )
         if not replace_existing:
             _refuse_planned_collisions(store, workspace_root, plan)   # before anything is written
@@ -720,37 +721,15 @@ def _import_tree(
             _remove_earlier_import(store, workspace_root)
 
         for path, shard in persons_by_shard.items():
-            if not replace_existing and os.path.exists(path):
-                existing = read_json(path, {}) or {}
-                merged = dict(existing)
-                for pid, pobj in shard.items():
-                    prev = existing.get(pid)
-                    if prev and _normalized_person_name(prev) and not _is_masked_person(prev) and _is_masked_person(pobj):
-                        privacy_warnings.append(f"{pid}: masked entry left existing person unchanged.")
-                        continue
-                    merged[pid] = pobj
-                write_json_atomic(path, merged)
-            else:
-                write_json_atomic(path, shard)
+            write_json_atomic(path, shard)
         for path, shard in rels_by_shard.items():
-            if not replace_existing and os.path.exists(path):
-                merged_rels = dict(read_json(path, {}) or {})
-                merged_rels.update(shard)
-                write_json_atomic(path, merged_rels)
-            else:
-                write_json_atomic(path, shard)
+            write_json_atomic(path, shard)
         for path, shard in events_by_shard.items():
-            if not replace_existing and os.path.exists(path):
-                merged_evs = dict(read_json(path, {}) or {})
-                merged_evs.update(shard)
-                write_json_atomic(path, merged_evs)
-            else:
-                write_json_atomic(path, shard)
+            write_json_atomic(path, shard)
         write_json_atomic(store.places_path(), places)
         _write_planned_sources(store, workspace_root, plan, replace_existing)
 
-        if replace_existing or root_person is not None or not proj.get("root_person_id"):
-            proj["root_person_id"] = chosen_root
+        proj["root_person_id"] = chosen_root
         store.save_project(proj)
 
         db_path = default_db_path(workspace_root)

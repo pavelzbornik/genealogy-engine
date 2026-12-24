@@ -1318,10 +1318,11 @@ export function exportGedcom551(dbPath?: string): string {
     const redactLiving = cfg.living_policy?.gedcom_redact_living ?? true;
     const livingLabel = getDictionary(cfg.locale).bigFamily.livingPerson;
     const isHidden = (p: Record<string, any>) => redactLiving && Boolean(p.is_living);
-    const namedHiddenIds = persons
-      .filter((p) => isHidden(p))
-      .map((p) => String(p.id))
-      .filter((id) => id.length >= 5 && !/^I?\d+$/.test(id));
+    const namedHiddenIds = redactLiving
+      ? (db.prepare('SELECT person_id FROM person_computed WHERE is_living = 1').all() as Array<{ person_id: string }>)
+          .map((r) => String(r.person_id))
+          .filter((id) => id.length >= 5 && !/^I?\d+$/.test(id))
+      : [];
     const needsOpaqueXref = (p: Record<string, any>) => {
       if (isHidden(p)) return true;
       const pid = String(p.id);
