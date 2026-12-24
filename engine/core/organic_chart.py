@@ -347,6 +347,7 @@ class _Attempt:
 
         if self.family.kind == "couple":                # the marriage, in the middle between the partners
             plate.dots.append((got.up.cx, got.up.cy, 1.5 * k, "gold"))
+            self.dots.append(("marriage", got.up.cx, got.up.cy, 1.5 * k, "line"))
 
     def free(self, cell: float, margin: float) -> Free:
         plate, free = self.plate, Free(self.body, cell)

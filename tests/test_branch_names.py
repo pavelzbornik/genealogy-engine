@@ -132,3 +132,31 @@ def test_a_longer_reach_names_a_dot_in_a_crowd():
     assert put(dots, [3], taken=around) == []
     (name,) = put(dots, [3], taken=around, reach=8.0)
     assert name.leader is not None
+
+
+def test_a_hairline_does_not_cross_the_branch_of_somebody_else():
+    """The only free place for the name is behind the vertical branch."""
+    dots, around = [("a", 100, 100, 3, "g")], ((0, 0, 113, 400), (0, 0, 600, 92), (0, 108, 600, 400))
+    branch = [(108.0, 0.0), (108.0, 400.0)]
+    (name,) = put(dots, [3], taken=around)
+    assert name.leader is not None and name.box.x > branch[0][0]
+    assert put(dots, [3], taken=around, branches=[branch]) == []
+    own = [(100.0, 100.0), (108.0, 120.0), (108.0, 0.0)]
+    assert put(dots, [3], taken=around, branches=[own])         # its own branch is no obstacle
+
+
+def test_a_longer_text_further_out_does_not_cross_a_branch_either():
+    """The short name fits near the dot. The long one fits only behind a branch that is out of the first reach."""
+    texts, reach = {"a": [("long " * 6,), ("a",)]}, 1.0
+    dots, around = [("a", 100, 100, 3, "g")], ((0, 0, 107, 400), (0, 0, 600, 92), (0, 108, 600, 400), (115, 0, 116.5, 400))
+    plain, = put(dots, [3], texts, taken=around, reach=reach)
+    assert plain.box.x > 116 and plain.leader is not None
+    kept, = put(dots, [3], texts, taken=around, reach=reach, branches=[[(115.7, 0.0), (115.7, 400.0)]])
+    assert kept.box.x < 115
+
+
+def test_a_name_on_a_hairline_keeps_off_the_dots_of_others():
+    around = ((0, 0, 110, 400), (0, 0, 600, 88), (0, 108, 600, 400), (121, 0, 600, 400))
+    dots = [("a", 100, 100, 3, "g"), ("b", 116, 91, 2, "g")]
+    assert "a" in [n.ask.id for n in put(dots, [3, 3], taken=around)]
+    assert "a" not in [n.ask.id for n in put(dots, [3, 3], taken=around, branches=[[(0.0, 0.0), (1.0, 0.0)]])]

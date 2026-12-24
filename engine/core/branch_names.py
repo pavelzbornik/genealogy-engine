@@ -203,7 +203,7 @@ def place(wanted: Sequence[Ask], fixed: Free, dots: Sequence[DotAt], measure: Me
 
     near: Dict[str, List[Tuple[Tuple[float, float], Tuple[float, float]]]] = {}
     for a in wanted if branches else ():
-        far = (REACH_KEY if a.key else reach) * lh + a.r
+        far = ((REACH_KEY if a.key else reach) + 1) * lh + a.r      # a longer text may stand one line further out
         near[a.id] = [(p, q) for line in branches
                       if min(math.dist((a.x, a.y), line[0]), math.dist((a.x, a.y), line[-1])) > .01
                       for p, q in zip(line, line[1:])
