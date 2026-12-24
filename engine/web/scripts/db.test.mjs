@@ -1260,20 +1260,22 @@ test('unconnected people get neutral labels, source-scoped prob chips, and stay 
   assert.deepEqual(personStatusBadge(p3, tFr), { cls: 'st-prob', label: 'source probable' });
   assert.deepEqual(personStatusBadge(p3, tEn), { cls: 'st-prob', label: 'probable source' });
 
-  // Vital register doc vs non-vital doc (without lowering stored derived_status)
+  // Vital register doc vs non-vital doc (without lowering stored derived_status):
+  // source kind decides (not role), so both principal I1 and witness I2 on the baptism register are green,
+  // while I4 (only a database archive file) gets the source-only badge.
   assert.equal(p1.derived_status, 'doc');
   assert.equal(p1.has_vital_register_doc, true);
   assert.deepEqual(personStatusBadge(p1, tCs), { cls: 'st-doc', label: 'doloženo matrikou' });
 
   assert.equal(p2.derived_status, 'doc');
-  assert.equal(p2.has_vital_register_doc, false);
-  assert.deepEqual(personStatusBadge(p2, tCs), { cls: 'st-src', label: 'doloženo pramenem' });
-  assert.deepEqual(personStatusBadge(p2, tFr), { cls: 'st-src', label: 'prouvé par source' });
-  assert.deepEqual(personStatusBadge(p2, tEn), { cls: 'st-src', label: 'documented by source' });
+  assert.equal(p2.has_vital_register_doc, true);
+  assert.deepEqual(personStatusBadge(p2, tCs), { cls: 'st-doc', label: 'doloženo matrikou' });
 
   assert.equal(p4.derived_status, 'doc');
   assert.equal(p4.has_vital_register_doc, false);
   assert.deepEqual(personStatusBadge(p4, tCs), { cls: 'st-src', label: 'doloženo pramenem' });
+  assert.deepEqual(personStatusBadge(p4, tFr), { cls: 'st-src', label: 'prouvé par source' });
+  assert.deepEqual(personStatusBadge(p4, tEn), { cls: 'st-src', label: 'documented by source' });
 
   // Stats exclude unconnected people from mainFamily and inferredWindows
   const stats = getStats(dbPath);
@@ -1379,6 +1381,119 @@ test('unconnected people get neutral labels, source-scoped prob chips, and stay 
   const fam = getFamilyPage('p3-rodina', dbPath2);
   assert.equal(fam.father.in_main_component, false);
   assert.equal(fam.children[0].in_main_component, false);
+});
+
+test('vital register chip follows record kind and volume, not participant role or event kind', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-vital-source-rule-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"cs","root_person_id":"M1","url_policy":{}}');
+      INSERT INTO persons (id, slug, given_name, surname, full_name, sex, source_file) VALUES
+        ('M1', 'mother-bap', 'Anna', 'Kovářová', 'Anna Kovářová', 'F', 'x'),
+        ('S1', 'spouse-bur', 'Josef', 'Kovář', 'Josef Kovář', 'M', 'x'),
+        ('W1', 'witness-bap', 'Jan', 'Dvořák', 'Jan Dvořák', 'M', 'x'),
+        ('R1', 'res-from-bap', 'Karel', 'Malý', 'Karel Malý', 'M', 'x'),
+        ('REL1', 'rel-only-reg', 'Marie', 'Malá', 'Marie Malá', 'F', 'x'),
+        ('REL2', 'rel-child', 'Eva', 'Malá', 'Eva Malá', 'F', 'x'),
+        ('BAN1', 'banns-reg', 'Václav', 'Černý', 'Václav Černý', 'M', 'x'),
+        ('CERT_CS', 'cert-cs', 'Terezie', 'Králová', 'Terezie Králová', 'F', 'x'),
+        ('CERT_FR', 'cert-fr', 'Paul', 'Dupont', 'Paul Dupont', 'M', 'x'),
+        ('CEN1', 'census-only', 'Lucie', 'Leblanc', 'Lucie Leblanc', 'F', 'x'),
+        ('FAM_NON', 'fam-non-cert', 'Jean', 'Martin', 'Jean Martin', 'M', 'x'),
+        ('INT_TRAP', 'interview-trap', 'Petr', 'Svoboda', 'Petr Svoboda', 'M', 'x'),
+        ('SEC1', 'security-only', 'Emil', 'Nový', 'Emil Nový', 'M', 'x');
+      INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, is_living, derived_status) VALUES
+        ('M1', 1, 1, 0, 'doc'),
+        ('S1', 1, 1, 0, 'doc'),
+        ('W1', 1, 0, 0, 'doc'),
+        ('R1', 1, 1, 0, 'doc'),
+        ('REL1', 1, 1, 0, 'doc'),
+        ('REL2', 1, 1, 0, 'doc'),
+        ('BAN1', 1, 1, 0, 'doc'),
+        ('CERT_CS', 1, 1, 0, 'doc'),
+        ('CERT_FR', 1, 1, 0, 'doc'),
+        ('CEN1', 1, 1, 0, 'doc'),
+        ('FAM_NON', 1, 1, 0, 'doc'),
+        ('INT_TRAP', 1, 0, 0, 'doc'),
+        ('SEC1', 0, 0, 0, 'doc');
+      INSERT INTO volumes (id, archive, portal, title, extra_json, source_file) VALUES
+        ('v_parish', 'SOA', 'archive', 'Parish Register', '{"kind":"parish"}', 'x'),
+        ('v_civil', 'AD', 'archive', 'État civil', '{"kind":"civil_registry"}', 'x'),
+        ('v_census', 'AD', 'archive', 'Recensement 1911', '{"kind":"census"}', 'x'),
+        ('v_family', 'Family', 'family', 'Family papers', '{"kind":"family_document"}', 'x'),
+        ('v_sec', 'Archive', 'database', 'Security file', '{"kind":"database"}', 'x');
+      INSERT INTO records (id, volume_id, kind, title, source_file) VALUES
+        ('rec_bap', 'v_parish', 'baptism', 'Baptism register entry', 'x'),
+        ('rec_bur', 'v_parish', 'burial', 'Burial register entry', 'x'),
+        ('rec_banns', 'v_civil', 'banns', 'Marriage banns', 'x'),
+        ('rec_cert_cs', 'v_family', 'family_document', 'Rodný a křestní list Terezie Králové (fara Lípa, opis)', 'x'),
+        ('rec_cert_fr', 'v_family', 'family_document', 'Copie conforme de l''acte de naissance de Paul Dupont', 'x'),
+        ('rec_census', 'v_census', 'census', 'Census 1911 household list', 'x'),
+        ('rec_fam_mil', 'v_family', 'family_document', 'Livret militaire de Jean Martin', 'x'),
+        ('rec_int_trap', 'v_family', 'interview', 'Interview mentioning birth certificate', 'x'),
+        ('rec_sec', 'v_sec', 'other', 'Archive dossier', 'x');
+      INSERT INTO events (id, kind, status, date_iso, year, precision, source_file) VALUES
+        ('ev_bap', 'baptism', 'accepted', '1810-03-04', 1810, 'exact', 'x'),
+        ('ev_bur', 'burial', 'accepted', '1842-11-09', 1842, 'exact', 'x'),
+        ('ev_res', 'residence', 'accepted', '1810-03-04', 1810, 'exact', 'x'),
+        ('ev_banns', 'banns', 'accepted', '1855-02-01', 1855, 'exact', 'x'),
+        ('ev_cert_cs', 'birth', 'accepted', '1920-05-12', 1920, 'exact', 'x'),
+        ('ev_cert_fr', 'birth', 'accepted', '1930-06-15', 1930, 'exact', 'x'),
+        ('ev_cen_mar', 'marriage', 'accepted', '1908', 1908, 'year', 'x'),
+        ('ev_fam_non', 'military', 'accepted', '1916', 1916, 'year', 'x'),
+        ('ev_int_trap', 'birth', 'accepted', '1925', 1925, 'year', 'x'),
+        ('ev_sec', 'other', 'accepted', '1970', 1970, 'year', 'x');
+      INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
+        ('ev_bap', 'M1', 'mother', 'x'),
+        ('ev_bap', 'W1', 'witness', 'x'),
+        ('ev_bur', 'S1', 'spouse', 'x'),
+        ('ev_res', 'R1', 'principal', 'x'),
+        ('ev_banns', 'BAN1', 'groom', 'x'),
+        ('ev_cert_cs', 'CERT_CS', 'principal', 'x'),
+        ('ev_cert_fr', 'CERT_FR', 'principal', 'x'),
+        ('ev_cen_mar', 'CEN1', 'bride', 'x'),
+        ('ev_fam_non', 'FAM_NON', 'principal', 'x'),
+        ('ev_int_trap', 'INT_TRAP', 'principal', 'x'),
+        ('ev_sec', 'SEC1', 'principal', 'x');
+      INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES
+        ('ev_bap', 'rec_bap', 'doc', 'x'),
+        ('ev_bur', 'rec_bur', 'doc', 'x'),
+        ('ev_res', 'rec_bap', 'doc', 'x'),
+        ('ev_banns', 'rec_banns', 'doc', 'x'),
+        ('ev_cert_cs', 'rec_cert_cs', 'doc', 'x'),
+        ('ev_cert_fr', 'rec_cert_fr', 'doc', 'x'),
+        ('ev_cen_mar', 'rec_census', 'doc', 'x'),
+        ('ev_fam_non', 'rec_fam_mil', 'doc', 'x'),
+        ('ev_int_trap', 'rec_int_trap', 'doc', 'x'),
+        ('ev_sec', 'rec_sec', 'doc', 'x');
+      INSERT INTO relationships (id, kind, from_person_id, to_person_id, role, status, source_file) VALUES
+        ('rel_bap', 'parent_child', 'REL1', 'REL2', 'mother', 'accepted', 'x');
+      INSERT INTO relationship_evidence (relationship_id, record_id, confidence, source_file) VALUES
+        ('rel_bap', 'rec_bap', 'doc', 'x');
+    `);
+  } finally {
+    db.close();
+  }
+
+  const tCs = getDictionary('cs');
+  const tFr = getDictionary('fr');
+
+  for (const slug of ['mother-bap', 'spouse-bur', 'witness-bap', 'res-from-bap', 'rel-only-reg', 'banns-reg', 'cert-cs', 'cert-fr']) {
+    const prof = getPersonProfile(slug, dbPath);
+    assert.equal(prof.person.has_vital_register_doc, true, `expected green register chip for ${slug}`);
+    assert.deepEqual(personStatusBadge(prof.person, tCs), { cls: 'st-doc', label: 'doloženo matrikou' });
+    assert.deepEqual(personStatusBadge(prof.person, tFr), { cls: 'st-doc', label: 'prouvé par acte' });
+  }
+  for (const slug of ['census-only', 'fam-non-cert', 'interview-trap', 'security-only']) {
+    const prof = getPersonProfile(slug, dbPath);
+    assert.equal(prof.person.has_vital_register_doc, false, `expected source chip for ${slug}`);
+    assert.deepEqual(personStatusBadge(prof.person, tCs), { cls: 'st-src', label: 'doloženo pramenem' });
+    assert.deepEqual(personStatusBadge(prof.person, tFr), { cls: 'st-src', label: 'prouvé par source' });
+  }
 });
 
 test('Phase 2 organisation pages, cross-links, non-kinship clue, search, privacy, and feature toggle', (t) => {
