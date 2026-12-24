@@ -282,7 +282,7 @@ def test_a_family_or_a_name_beyond_any_poster_is_refused_before_it_is_laid_out(g
 
     monkeypatch.setattr(branch_chart, "render_branch_tree", lambda *a, **k: pytest.fail("was laid out"))
     before = _hashes(proof)
-    for limit, most in (("MAX_PEOPLE", 8), ("MAX_TEXT", 9)):       # 10 people; "Paul Stone" has 10 letters
+    for limit, most in (("MAX_PEOPLE", 8), ("MAX_TEXT", 8)):       # 10 people; "Paul Stone" has 9 letters
         with monkeypatch.context() as patch, pytest.raises(PosterRefused) as refused:
             patch.setattr(publication_posters, limit, most)
             set_name_poster(ged, proof, choice())
