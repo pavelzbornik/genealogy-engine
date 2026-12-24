@@ -66,10 +66,11 @@ def clearance_problems(markup: str, withheld: Iterable[Mapping[str, Any]], publi
     for person in withheld:
         pid = str(person.get("id") or "")
         name = norm(person.get("full_name"))
-        if pid and re.search(r'(?:id="|#)p-%s"' % re.escape(pid), markup):
+        # The plain look first: a tree can hold thousands of living people, and a pattern for each is slow.
+        if pid and f'p-{pid}"' in markup and re.search(r'(?:id="|#)p-%s"' % re.escape(pid), markup):
             problems.append(f"{pid}: anchor present in the shared file")
         # A one-word name (a surname-only record, say) counts unless a published name contains that word.
-        if name and name not in published and (" " in name or name not in published_words) \
+        if name and name in text and name not in published and (" " in name or name not in published_words) \
                 and re.search(r"(?<!\w)%s(?!\w)" % re.escape(name), text):
             problems.append(f"{pid}: name appears in the shared file")
     for label in labels:

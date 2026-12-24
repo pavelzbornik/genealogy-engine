@@ -128,6 +128,16 @@ def test_a_person_and_an_unknown_focus(ged):
     assert name_choices(ged, {"family": "@F99@"})["names"] == []
 
 
+def test_repeated_child_links_do_not_multiply(tmp_path):
+    names = "ABCDE"
+    lines = [person(pid, f"X /N{pid}/", 1900 - 30 * n) for n, pid in enumerate(names)]
+    lines += [family(f"F{child}", parent, "NOBODY", [child] * 300) for child, parent in zip(names, names[1:])]
+    path = tmp_path / "t.ged"
+    path.write_text("0 HEAD\n1 GEDC\n2 VERS 5.5.1\n1 CHAR UTF-8\n" + "\n".join(lines) + "\n0 TRLR\n", encoding="utf-8")
+    # 300 ** 3 entries would not end in any reasonable time or memory.
+    assert [n["person"] for n in name_choices(path, {"person": "@A@"})["names"]] == ["A", "B", "C", "D"]
+
+
 # --- the poster in a finished proof -------------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
@@ -267,7 +277,20 @@ def test_a_person_or_a_file_the_proof_does_not_know_is_refused(ged, proof, tmp_p
     assert refused.value.reason == "another_input" and _hashes(proof) == before
 
 
-@pytest.mark.parametrize("wrong", [{"size": "a9"}, {"forms": []}, {"forms": ["Stoan"]}, {"name": " "}])
+def test_a_family_or_a_name_beyond_any_poster_is_refused_before_it_is_laid_out(ged, proof, monkeypatch):
+    from engine.core import branch_chart
+
+    monkeypatch.setattr(branch_chart, "render_branch_tree", lambda *a, **k: pytest.fail("was laid out"))
+    before = _hashes(proof)
+    for limit, most in (("MAX_PEOPLE", 8), ("MAX_TEXT", 9)):       # 10 people; "Paul Stone" has 10 letters
+        with monkeypatch.context() as patch, pytest.raises(PosterRefused) as refused:
+            patch.setattr(publication_posters, limit, most)
+            set_name_poster(ged, proof, choice())
+        assert refused.value.reason == "does_not_fit" and _hashes(proof) == before
+
+
+@pytest.mark.parametrize("wrong", [{"size": "a9"}, {"forms": []}, {"forms": ["Stoan"]}, {"name": " "},
+                                   {"name": "S" * 101, "forms": ["S" * 101]}, {"forms": ["Stone"] * 51}])
 def test_a_choice_that_makes_no_sense_is_an_error(ged, proof, wrong):
     with pytest.raises(ValueError):
         set_name_poster(ged, proof, choice(**wrong))

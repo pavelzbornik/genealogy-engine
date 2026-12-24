@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
-from .branches import fold
+from .branches import fold, is_bearer
 from .import_gedcom import _restricts, parse_gedcom
 from .pdf_facts import pdf_facts
 from .publication import (POSTER_SIZES, REPRODUCIBLE_EPOCH, _attr, _file_entry, _package_reader, _sha256, _shared_clearance,
@@ -30,6 +30,10 @@ ITEM = "name-poster"
 CHECK = "review:name-poster"
 ROLES = ("name_poster", "name_list")
 GENERATIONS_UP = 3      # up to the great-grandparents of the subject
+# Far beyond what any paper holds legibly. The input comes from a stranger, and laying it out takes time.
+MAX_PEOPLE = 3000       # born with the name
+MAX_TEXT = 300          # characters in anyone's name, or in the birthplace of someone on the poster
+MAX_NAME, MAX_FORMS = 100, 50
 
 
 class PosterRefused(Exception):
@@ -88,7 +92,7 @@ def name_choices(path: Any, focus: Dict[str, str]) -> Dict[str, Any]:
             names.append({"person": pid, "name": usual[key], "year": year,
                           "label": f"{person['given_name']} {person['surname']}".strip(),
                           "line": _line(pid, key, selection["anchor"], people, parents)})
-        row = [p for pid in row for p in parents.get(pid, []) if p in people and p not in seen]
+        row = list(dict.fromkeys(p for pid in row for p in parents.get(pid, []) if p in people and p not in seen))
         seen.update(row)
     return {"names": names, "spellings": spellings}
 
@@ -124,6 +128,8 @@ def set_name_poster(path: Any, out_dir: Any, choice: Optional[Dict[str, Any]]) -
     name = str(choice.get("name") or "").strip()
     if choice.get("size") not in POSTER_SIZES:
         raise ValueError(f"A poster is one of: {', '.join(POSTER_SIZES)}.")
+    if len(forms) > MAX_FORMS or max(map(len, [name, *forms])) > MAX_NAME:
+        raise ValueError(f"A poster takes up to {MAX_FORMS} spellings of up to {MAX_NAME} characters.")
     if not name or fold(name) not in {fold(f) for f in forms}:
         raise ValueError("The name on the poster must be one of its spellings.")
     with _workshop(path, out, report) as work:
@@ -171,7 +177,12 @@ def _draw(path: Path, work: Path, settings: Dict[str, Any], choice: Dict[str, An
     from .storage import CanonicalStore
 
     db_path = str(work / "engine.sqlite")
+    too_much = PosterRefused("does_not_fit", "No paper size holds this many people, or a name this long.")
     with _gedcom(path) as gedcom:
+        # Before the import, which compares the names of everyone in the file.
+        if any(len(p["given_name"]) + len(p["surname"]) > MAX_TEXT
+               for p in parse_gedcom(str(gedcom))["individuals"].values()):
+            raise too_much
         ws = _workspace(gedcom, work, settings, choice["name"])
     store = CanonicalStore(str(ws))
     project = store.load_project()
@@ -185,6 +196,10 @@ def _draw(path: Path, work: Path, settings: Dict[str, Any], choice: Dict[str, An
         anchor = inputs.people.get(choice["person"])
         if anchor is None or anchor.restricted:
             raise PosterRefused("unknown_person", "The proof's file has no such person to start from.")
+        spellings = {fold(form) for form in choice["forms"]}
+        bearers = [p for p in inputs.people.values() if is_bearer(p, spellings)]
+        if len(bearers) > MAX_PEOPLE or any(len(p.place) > MAX_TEXT for p in bearers):
+            raise too_much
         report: Dict[str, Any] = {"report_version": 1}
         report = branch_chart.render_branch_tree(
             con, str(work / "name-poster.pdf"), ITEM, POSTER_SIZES[choice["size"]], "shared", None, settings["language"],

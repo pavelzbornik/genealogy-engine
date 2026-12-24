@@ -769,7 +769,7 @@ def render_branch_tree(con: sqlite3.Connection, out_path: str, lineage: str, lay
             check(chart_html(listed, theme))        # before the tree is written, so that a problem stops both
     paths = write_chart(sheet, out_path, theme=theme, check=check)
     if listed is not None and list_path is not None:
-        written = write_chart(listed, list_path, theme=theme, check=check)
+        written = write_chart(listed, list_path, theme=theme)
         report["list"] = {"path": written["pdf"] or written["html"], "trim_mm": list(listed.trim_mm),
                           "pages": len(listed.pages)}
     withheld = {p.id for p in sheet.withheld}
