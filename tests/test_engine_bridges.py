@@ -107,10 +107,11 @@ def test_gedcom_coverage_and_fs_bridges(tmp_path):
     _, db_path = _seed_family(tmp_path)
     con = connect_db(db_path, read_only=True)
     try:
-        # GEDCOM redacts living I1 and exports QUAY 3, PAGE and _FSFTID for deceased I2.
+        # GEDCOM masks living I1 and exports QUAY 3, PAGE and _FSFTID for deceased I2.
         ged = export_gedcom(con, only_main_component=True, redact_living=True)
-        assert "2 DATE 1987" in ged
-        assert "12 MAY 1987" not in ged  # exact date of a living person is redacted
+        assert "1 NAME Žijící osoba" in ged
+        assert "Pavel" not in ged
+        assert "1987" not in ged  # birth year of a living person is redacted
         assert "LIV-111" not in ged      # FS ID of a living person is redacted
         assert "1 _FSFTID FS-222" in ged
         assert "3 PAGE Horní Lhota N 1830 sn. 42" in ged

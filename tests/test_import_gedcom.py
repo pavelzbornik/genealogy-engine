@@ -109,3 +109,78 @@ def test_import_french_geneanet_gedcom_parses_insee_deat_y_and_republican_dates(
         assert audit["summary"]["error"] == 0
     finally:
         con.close()
+
+
+def test_reimporting_masked_gedcom_never_overwrites_real_names(tmp_path: Path):
+    import pytest
+    from engine.core.export_gedcom import export_gedcom
+
+    ws = tmp_path / "ws"
+    init_workspace(str(ws), project_id="famille-martin", name="Famille Martin", locale="fr",
+                   root_name="Claire Martin", build_db=False)
+    full_ged = tmp_path / "full.ged"
+    full_ged.write_text(
+        "\n".join([
+            "0 HEAD",
+            "1 GEDC",
+            "2 VERS 5.5.1",
+            "1 CHAR UTF-8",
+            "0 @I1@ INDI",
+            "1 NAME Claire /Martin/",
+            "1 SEX F",
+            "1 BIRT",
+            "2 DATE 1990",
+            "1 FAMC @F1@",
+            "0 @I2@ INDI",
+            "1 NAME Jean /Martin/",
+            "1 SEX M",
+            "1 BIRT",
+            "2 DATE 1920",
+            "1 DEAT",
+            "2 DATE 1988",
+            "1 FAMS @F1@",
+            "0 @F1@ FAM",
+            "1 HUSB @I2@",
+            "1 CHIL @I1@",
+            "0 TRLR",
+        ]),
+        encoding="utf-8",
+    )
+    import_gedcom_to_workspace(str(full_ged), str(ws), root_person="Claire Martin")
+
+    # Export masked web GEDCOM
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        masked_text = export_gedcom(con, privacy="web")
+    finally:
+        con.close()
+    assert "Personne vivante" in masked_text
+    assert "Claire" not in masked_text
+
+    masked_ged = tmp_path / "masked.ged"
+    masked_ged.write_text(masked_text, encoding="utf-8")
+
+    # Replacing an existing workspace with a masked GEDCOM must be refused without touching real names.
+    with pytest.raises(ValueError, match="masked"):
+        import_gedcom_to_workspace(str(masked_ged), str(ws), replace_existing=True)
+
+    # Merging a masked GEDCOM must preserve existing real names.
+    import_gedcom_to_workspace(str(masked_ged), str(ws), replace_existing=False)
+
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        claire = con.execute("SELECT given_name, surname FROM persons WHERE id='I1'").fetchone()
+        assert (claire["given_name"], claire["surname"]) == ("Claire", "Martin")
+    finally:
+        con.close()
+
+    # Importing a masked GEDCOM into a brand-new workspace succeeds and keeps the masked entry as living.
+    fresh = tmp_path / "fresh"
+    init_workspace(str(fresh), project_id="fresh", name="Fresh", locale="fr", root_name="Probant", build_db=False)
+    import_gedcom_to_workspace(str(masked_ged), str(fresh))
+    con = connect_db(default_db_path(str(fresh)), read_only=True)
+    try:
+        row = con.execute("SELECT pc.is_living FROM person_computed pc WHERE pc.person_id='I1'").fetchone()
+        assert row["is_living"] == 1
+    finally:
+        con.close()

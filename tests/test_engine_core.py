@@ -704,12 +704,16 @@ def test_vital_projection_keeps_rites_separate_after_sync(tmp_path):
         assert "1 BIRT\n2 DATE 1642\n" in ged
         assert "1 CHR\n2 DATE 1 JAN 1643\n2 PLAC Lille\n" in ged
         assert "1 BURI\n2 DATE 20 MAR 1694\n2 PLAC Brno\n" in ged
-        assert "1 DEAT" not in ged.split("0 @IP2@ INDI\n")[1].split("0 @IP3@ INDI\n")[0]
+        assert "1 DEAT" not in ged.split("0 @IP2@ INDI\n")[1].split("\n0 ", 1)[0]
         assert "1695" not in ged
-        assert "2000" not in ged.split("0 @IP3@ INDI\n")[1].split("0 @IP4@ INDI\n")[0]
+        assert "0 @I1@ INDI\n1 NAME Žijící osoba\n" in ged
+        assert "IP3" not in ged
+        assert "2000" not in ged.split("0 @I1@ INDI\n")[1].split("\n0 ", 1)[0]
         assert "1 DEAT\n2 DATE 1995\n" in ged
         private_ged = export_gedcom(con, only_main_component=False, privacy="private", today_year=2026)
-        assert "0 @IP4@ INDI\n1 NAME Chráněná osoba\n" in private_ged
+        assert "0 @I1@ INDI\n1 NAME Žijící osoba\n" in private_ged
+        assert "0 @I2@ INDI\n1 NAME Chráněná osoba\n" in private_ged
+        assert "IP3" not in private_ged and "IP4" not in private_ged
     finally:
         con.close()
 

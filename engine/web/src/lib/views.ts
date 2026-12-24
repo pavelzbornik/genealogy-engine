@@ -8,6 +8,7 @@ import { publicResearchFields, withDb, getProjectConfig, foldAscii, mediaFile, r
 import { derivedBranches, hasDerivedBranches } from './branchTree.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
+import { getDictionary } from '../i18n/index.ts';
 import { getRoutes } from '../i18n/routes.ts';
 import { MARRIAGE_ROLES, sqlRoleList } from './roles.ts';
 
@@ -1314,28 +1315,59 @@ export function exportGedcom551(dbPath?: string): string {
       }
     }
 
+    const redactLiving = cfg.living_policy?.gedcom_redact_living ?? true;
+    const livingLabel = getDictionary(cfg.locale).bigFamily.livingPerson;
+    const isHidden = (p: Record<string, any>) => redactLiving && Boolean(p.is_living);
+    const namedHiddenIds = persons
+      .filter((p) => isHidden(p))
+      .map((p) => String(p.id))
+      .filter((id) => id.length >= 5 && !/^I?\d+$/.test(id));
+    const needsOpaqueXref = (p: Record<string, any>) => {
+      if (isHidden(p)) return true;
+      const pid = String(p.id);
+      return namedHiddenIds.some((hid) => pid.includes(hid));
+    };
+
+    // Assign opaque sequential xrefs to hidden persons (and any relative whose ID embeds one)
+    // so IDs containing names or years never leak.
+    const xrefByPerson = new Map<string, string>();
+    const usedXrefs = new Set<string>();
+    for (const p of persons) {
+      if (needsOpaqueXref(p)) continue;
+      const pid = String(p.id);
+      xrefByPerson.set(pid, pid);
+      usedXrefs.add(pid);
+    }
+    let hiddenSeq = 1;
+    for (const p of persons) {
+      if (!needsOpaqueXref(p)) continue;
+      while (usedXrefs.has(`I${hiddenSeq}`)) hiddenSeq += 1;
+      const xref = `I${hiddenSeq}`;
+      hiddenSeq += 1;
+      usedXrefs.add(xref);
+      xrefByPerson.set(String(p.id), xref);
+    }
+
     for (const p of persons) {
       const pid = String(p.id);
-      const living = Boolean(p.is_living);
-      lines.push(`0 @${pid}@ INDI`);
-      lines.push(`1 NAME ${p.given_name || ''} /${p.surname || ''}/`);
-      if (p.sex === 'M' || p.sex === 'F') lines.push(`1 SEX ${p.sex}`);
-      const personEvents = vitals.get(pid) ?? [];
-      if (living) {
-        const birthYears = personEvents
-          .filter((e) => e.kind === 'birth' && ['exact', 'month', 'year'].includes(e.precision))
-          .flatMap((e) => e.year == null ? [] : [e.year]);
-        if (birthYears.length) lines.push('1 BIRT', `2 DATE ${Math.max(...birthYears)}`);
+      const xref = xrefByPerson.get(pid) ?? pid;
+      const hidden = isHidden(p);
+      lines.push(`0 @${xref}@ INDI`);
+      if (hidden) {
+        lines.push(`1 NAME ${livingLabel}`);
       } else {
+        lines.push(`1 NAME ${p.given_name || ''} /${p.surname || ''}/`);
+        if (p.sex === 'M' || p.sex === 'F') lines.push(`1 SEX ${p.sex}`);
+        const personEvents = vitals.get(pid) ?? [];
         for (const event of personEvents) {
           lines.push(`1 ${gedcomVitalTags[event.kind]}`);
           const date = gedcomVitalDate(event);
           if (date) lines.push(`2 DATE ${date}`);
           if (event.place) lines.push(`2 PLAC ${event.place.replace(/[\r\n]+/g, ' ')}`);
         }
-      }
-      if (!living && p.familysearch_id) {
-        lines.push(`1 _FSFTID ${p.familysearch_id}`);
+        if (p.familysearch_id) {
+          lines.push(`1 _FSFTID ${p.familysearch_id}`);
+        }
       }
       const famc = childToFam.get(pid);
       if (famc) lines.push(`1 FAMC @${famc}@`);
@@ -1346,9 +1378,9 @@ export function exportGedcom551(dbPath?: string): string {
 
     for (const fam of families.values()) {
       lines.push(`0 @${fam.id}@ FAM`);
-      if (fam.husb) lines.push(`1 HUSB @${fam.husb}@`);
-      if (fam.wife) lines.push(`1 WIFE @${fam.wife}@`);
-      for (const ch of fam.children) lines.push(`1 CHIL @${ch}@`);
+      if (fam.husb) lines.push(`1 HUSB @${xrefByPerson.get(fam.husb) ?? fam.husb}@`);
+      if (fam.wife) lines.push(`1 WIFE @${xrefByPerson.get(fam.wife) ?? fam.wife}@`);
+      for (const ch of fam.children) lines.push(`1 CHIL @${xrefByPerson.get(ch) ?? ch}@`);
     }
 
     lines.push('0 TRLR');
