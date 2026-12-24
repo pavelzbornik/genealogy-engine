@@ -1,9 +1,13 @@
 ---
-import Base from '../layouts/Base.astro';
-import { areOrganizationsEnabled, getProjectConfig, listOrganizations } from '../lib/db.ts';
-import { getDictionary, pluralize } from '../i18n/index.ts';
+import Base from '../../layouts/Base.astro';
+import { areOrganizationsEnabled, getProjectConfig, listOrganizations } from '../../lib/db.ts';
+import { getDictionary, pluralize } from '../../i18n/index.ts';
 
-if (!areOrganizationsEnabled()) {
+export function getStaticPaths() {
+  return areOrganizationsEnabled() ? [{ params: { rest: undefined } }] : [];
+}
+
+if (Astro.params.rest || !areOrganizationsEnabled()) {
   return new Response('Not found', { status: 404 });
 }
 const cfg = getProjectConfig();

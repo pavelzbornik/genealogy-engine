@@ -1421,12 +1421,12 @@ test('Phase 2 organisation pages, cross-links, non-kinship clue, search, privacy
         ('rel_father_son', 'parent_child', 'I1', 'I2', 'father', 'accepted', 'x');
       INSERT INTO volumes (id, archive, portal, title, extra_json, source_file) VALUES
         ('vol_reg', 'Regional Archive', 'archive', 'Commercial Register', '{"kind":"database"}', 'x');
-      INSERT INTO records (id, volume_id, kind, date_iso, date_text, title, summary, source_file) VALUES
-        ('rec_mill_1', 'vol_reg', 'occupation', '1896-05-01', '1896-05-01', 'Marriage register (1896)', 'Josef listed as machinist', 'x'),
-        ('rec_mill_2', 'vol_reg', 'occupation', '1925-01-01', '1925', 'Trade directory (1925)', 'Karel listed as boilermaker', 'x'),
-        ('rec_mill_3', 'vol_reg', 'occupation', '1928-04-01', '1928', 'Commercial register extract (1928)', 'Marie listed as bookkeeper', 'x'),
-        ('rec_reg_org', 'vol_reg', 'other', '1874-01-01', '1874', 'Founding charter (1874)', 'Official register charter', 'x'),
-        ('rec_mil_1', 'vol_reg', 'military', '1891-06-01', '1891', 'Military muster roll (1891)', '28th Infantry Regiment', 'x');
+      INSERT INTO records (id, volume_id, kind, date_iso, date_text, title, summary, private, source_file) VALUES
+        ('rec_mill_1', 'vol_reg', 'occupation', '1896-05-01', '1896-05-01', 'Marriage register (1896)', 'Josef listed as machinist', 0, 'x'),
+        ('rec_mill_2', 'vol_reg', 'occupation', '1925-01-01', '1925', 'Trade directory (1925)', 'Karel listed as boilermaker', 0, 'x'),
+        ('rec_mill_3', 'vol_reg', 'occupation', '1928-04-01', '1928', 'Commercial register extract (1928)', 'Marie listed as bookkeeper', 0, 'x'),
+        ('rec_reg_org', 'vol_reg', 'other', '1874-01-01', '1874', 'Founding charter (1874)', 'Official register charter', 0, 'x'),
+        ('rec_mil_1', 'vol_reg', 'military', '1891-06-01', '1891', 'Military muster roll (1891)', '28th Infantry Regiment', 0, 'x');
       INSERT INTO organizations (id, slug, name, kind, seat_place_id, seat_address_id, from_year, to_year, former_names_json, identifiers_json, url, summary, sources_json, extra_json, source_file) VALUES
         ('org_lindenfeld_mill', 'lindenfeld-mill', 'Lindenfeld Mechanical Mill & Foundry', 'factory', 'pl_lindenfeld', 'addr_mill_14', 1874, 1952,
          '[{"name":"Lindenfeld Steam Mill","from_year":1874,"to_year":1908}]', '{"cz_ico":"00123456"}',
@@ -1510,17 +1510,73 @@ test('Phase 2 organisation pages, cross-links, non-kinship clue, search, privacy
   assert.equal(orgHits.length, 1);
   assert.equal(orgHits[0].url, '/organization/lindenfeld-mill/');
 
-  // Public/living hidden mode omits living-only organisation and living people
+  // Public/living hidden mode omits living-only organisation and living people,
+  // private persons (`persons.privacy = 'private'`), private-record confidence, and getPersonProfile links to hidden orgs
   const dbPriv = new DatabaseSync(dbPath);
   try {
     dbPriv.prepare("UPDATE _meta SET value = ? WHERE key = 'project_json'").run(
       JSON.stringify({ ...projBase, living_policy: { show_on_web: false } }),
     );
+    // P2-2: deceased person marked privacy='private' must stay hidden on org pages
+    dbPriv.exec(`
+      INSERT INTO persons (id, slug, given_name, surname, full_name, sex, privacy, source_file) VALUES
+        ('I5', 'private-deceased', 'Emil', 'Skryty', 'Emil Skryty', 'M', 'private', 'x'),
+        ('I6', 'witness-only', 'Tomas', 'Svedek', 'Tomas Svedek', 'M', 'default', 'x');
+      INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, is_living, derived_status, birth_year, death_year) VALUES
+        ('I5', 0, 0, 0, 'doc', 1880, 1940),
+        ('I6', 0, 0, 0, 'doc', 1880, 1940);
+      INSERT INTO organizations (id, slug, name, kind, seat_place_id, sources_json, extra_json, source_file) VALUES
+        ('org_priv_only', 'priv-only-org', 'Private Person Only Org', 'company', 'pl_lindenfeld', '[]', '{}', 'data/organizations.json');
+      INSERT INTO records (id, volume_id, kind, title, private, source_file) VALUES
+        ('rec_priv_only', 'vol_reg', 'other', 'Private Note', 1, 'x');
+      INSERT INTO events (id, kind, status, date_iso, year, precision, place_id, organization_id, organization_role, detail, source_file) VALUES
+        ('ev_priv_p', 'occupation', 'accepted', '1910', 1910, 'year', 'pl_lindenfeld', 'org_priv_only', 'Clerk', '', 'x'),
+        ('ev_priv_on_mill', 'occupation', 'accepted', '1930', 1930, 'year', 'pl_lindenfeld', 'org_lindenfeld_mill', 'Secret auditor', '', 'x'),
+        ('ev_same_day_a', 'occupation', 'accepted', '1905-05-01', 1905, 'exact', 'pl_lindenfeld', NULL, NULL, 'Machinist note', 'x'),
+        ('ev_same_day_b', 'occupation', 'accepted', '1905-05-01', 1905, 'exact', 'pl_lindenfeld', 'org_lindenfeld_mill', 'Senior machinist', '', 'x'),
+        ('ev_same_day_other_org', 'occupation', 'accepted', '1905-05-01', 1905, 'exact', 'pl_lindenfeld', 'org_28_regiment', 'Armourer', '', 'x');
+      INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
+        ('ev_priv_p', 'I5', 'principal', 'x'),
+        ('ev_priv_on_mill', 'I3', 'principal', 'x'),
+        ('ev_j_mill', 'I6', 'witness', 'x'),
+        ('ev_same_day_a', 'I1', 'principal', 'x'),
+        ('ev_same_day_b', 'I1', 'principal', 'x'),
+        ('ev_same_day_other_org', 'I1', 'principal', 'x');
+      INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES
+        ('ev_priv_p', 'rec_priv_only', 'doc', 'x'),
+        ('ev_priv_on_mill', 'rec_priv_only', 'doc', 'x'),
+        ('ev_same_day_a', 'rec_mill_1', 'doc', 'x'),
+        ('ev_same_day_b', 'rec_mill_2', 'doc', 'x'),
+        ('ev_same_day_other_org', 'rec_mil_1', 'doc', 'x');
+    `);
   } finally {
     dbPriv.close();
   }
   assert.equal(getOrganizationPage('living-only-co', dbPath), null);
-  assert.equal(listOrganizations(dbPath).some((o) => o.id === 'org_living_only'), false);
+  assert.equal(getOrganizationPage('priv-only-org', dbPath), null);
+  assert.equal(listOrganizations(dbPath).some((o) => o.id === 'org_living_only' || o.id === 'org_priv_only'), false);
+  // Living person profile must not emit links to hidden living-only orgs
+  const livProf = getPersonProfile('living-member', dbPath);
+  assert.deepEqual(livProf.organizations, []);
+  assert.equal(livProf.events.find((e) => e.id === 'ev_l_co').organization_id, null);
+  // P2-2 & P2-3: witness (non-own role) must NOT appear as an org member on Lindenfeld Mill,
+  // and a private-record-only event on Marie must neither leak its role nor elevate her confidence to 'doc'
+  const millPriv = getOrganizationPage('lindenfeld-mill', dbPath);
+  assert.ok(millPriv);
+  assert.equal(millPriv.people.some((p) => p.id === 'I6'), false);
+  const mariePriv = millPriv.people.find((p) => p.id === 'I3');
+  assert.ok(mariePriv);
+  assert.equal(mariePriv.confidence, 'prob');
+  assert.equal(mariePriv.roles.includes('Secret auditor'), false);
+  // P2-4: same-day occupation events at two different orgs stay apart, while unlinked + org event merge and keep org fields
+  const josefMerge = getPersonProfile('josef-novotny', dbPath);
+  const may1905 = josefMerge.events.filter((e) => e.date_iso === '1905-05-01' && e.kind === 'occupation');
+  assert.equal(may1905.length, 2);
+  const millMerged = may1905.find((e) => e.organization_id === 'org_lindenfeld_mill');
+  assert.ok(millMerged);
+  assert.equal(millMerged.accounts.length, 2);
+  assert.equal(millMerged.organization_url, '/organization/lindenfeld-mill/');
+  assert.ok(may1905.some((e) => e.organization_id === 'org_28_regiment'));
 
   // Feature toggle site.features.organizations = false hides everything cleanly
   const dbOff = new DatabaseSync(dbPath);

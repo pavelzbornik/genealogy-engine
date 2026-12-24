@@ -18,7 +18,19 @@ if (!data) {
 }
 const o = data.organization;
 const kindLabel = t.organizationKinds[o.kind] ?? o.kind;
-const safeExternalUrl = /^https?:\/\//i.test(o.url || '') ? o.url : '';
+let safeExternalUrl = '';
+if (o.url && !/\s/.test(o.url)) {
+  try {
+    const parsed = new URL(o.url);
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname) {
+      safeExternalUrl = parsed.toString();
+    }
+  } catch {
+    safeExternalUrl = '';
+  }
+}
+const fmtCoords = (lat: number, lon: number) =>
+  `${Math.abs(lat).toFixed(4)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(4)}° ${lon >= 0 ? 'E' : 'W'}`;
 const fmtLife = (p: any) => {
   if (p.birth_year && p.death_year) return `${p.birth_year}–${p.death_year}`;
   if (p.birth_year) return `* ${p.birth_year}`;
@@ -70,7 +82,7 @@ const mapHouses = o.lat != null && o.lon != null
       <span class="chip st-doc">{t.organization.verifiedBadge}</span>
     )}
     {safeExternalUrl && (
-      <a class="chip chip-ext" href={safeExternalUrl} target="_blank" rel="noopener">
+      <a class="chip chip-ext" href={safeExternalUrl} target="_blank" rel="noopener noreferrer">
         {t.organization.registerEntry}{o.primary_identifier ? ` (${o.primary_identifier.code})` : ''}
         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
           <path d="M6 3h7v7M13 3L6 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
@@ -188,11 +200,23 @@ const mapHouses = o.lat != null && o.lon != null
       <h2>{t.organization.mapHeading}</h2>
       <div class="map-card">
         <HouseMap houses={mapHouses} height="260px" zoom={o.seat_address_id ? 16 : 13} />
-        {o.seat_place_name && (
+        {(o.seat_address_label || o.seat_place_name) && (
           <p class="map-caption">
-            {t.organization.mapCaptionPlace}{' '}
-            {o.seat_place_url ? <a href={o.seat_place_url}>{o.seat_place_name}</a> : o.seat_place_name}
-            {o.lat != null && o.lon != null && ` (${o.lat.toFixed(4)}° N, ${o.lon.toFixed(4)}° E)`}.
+            {o.seat_address_id && o.seat_address_label ? (
+              <>
+                {t.organization.seatPrefix}{' '}
+                {o.seat_address_url ? <a href={o.seat_address_url}>{o.seat_address_label}</a> : o.seat_address_label}
+                {o.seat_place_name && (
+                  <>, {o.seat_place_url ? <a href={o.seat_place_url}>{o.seat_place_name}</a> : o.seat_place_name}</>
+                )}
+              </>
+            ) : (
+              <>
+                {t.organization.mapCaptionPlace}{' '}
+                {o.seat_place_url ? <a href={o.seat_place_url}>{o.seat_place_name}</a> : o.seat_place_name}
+              </>
+            )}
+            {o.lat != null && o.lon != null && ` (${fmtCoords(o.lat, o.lon)})`}.
           </p>
         )}
       </div>
@@ -213,7 +237,6 @@ const mapHouses = o.lat != null && o.lon != null
                   <div class="src-meta">{[dt, s.summary].filter(Boolean).join(' · ')}</div>
                 )}
               </div>
-              <span class="chip st-doc">doc</span>
             </div>
           );
         })}

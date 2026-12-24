@@ -237,6 +237,7 @@ function parseJson<T>(raw: unknown, fallback: T): T {
 interface ProfileEventAccount {
   event_id: string;
   occupation: string | null;
+  organization_role: string | null;
   age_text: string | null;
   detail: string;
   evidence: Array<{ record_id: string | null; confidence: string; title: string | null }>;
@@ -246,42 +247,54 @@ interface ProfileEventAccount {
  * Several sources often record the same fact as separate events: a death certificate, a margin
  * note on the birth entry, a probate table and a family memoir all give the same day. A profile
  * shows those as one event with every source under it. Events merge when they share kind, status
- * and an exact day (precision `exact`), and neither place nor address contradicts the other.
+ * and an exact day (precision `exact`), and neither place, address nor organisation contradicts the other.
  * Superseded events stay apart, and a disputed event never merges with an accepted one.
  */
 function mergeSameDayEvents<E extends {
   id: string; kind: string; status: string; precision: string; date_iso: string | null; place_id: string | null; address_id: string | null;
+  organization_id?: string | null; organization_role?: string | null;
   occupation: string | null; age_text: string | null; detail: string;
   evidence: ProfileEventAccount['evidence'];
 }>(events: E[]): Array<E & { accounts: ProfileEventAccount[] }> {
-  const fits = (a: string | null, b: string | null) => !a || !b || a === b;
+  const fits = (a: string | null | undefined, b: string | null | undefined) => !a || !b || a === b;
   const groups: Array<{ head: E; members: E[] }> = [];
   for (const ev of events) {
     const exactDay = ev.status !== 'superseded' && ev.precision === 'exact' && /^\d{4}-\d{2}-\d{2}$/.test(ev.date_iso || '');
     const group = exactDay
       ? groups.find(({ head, members }) =>
           head.kind === ev.kind && head.status === ev.status && head.date_iso === ev.date_iso
-          && members.every((m) => fits(m.place_id, ev.place_id) && fits(m.address_id, ev.address_id)))
+          && members.every((m) =>
+            fits(m.place_id, ev.place_id)
+            && fits(m.address_id, ev.address_id)
+            && fits(m.organization_id, ev.organization_id)))
       : undefined;
     if (group) group.members.push(ev);
     else groups.push({ head: ev, members: [ev] });
   }
   return groups.map(({ head, members }) => {
     const accounts = members.map((m) => ({
-      event_id: m.id, occupation: m.occupation, age_text: m.age_text, detail: m.detail, evidence: m.evidence,
+      event_id: m.id,
+      occupation: m.occupation,
+      organization_role: m.organization_role ?? null,
+      age_text: m.age_text,
+      detail: m.detail,
+      evidence: m.evidence,
     }));
     // Sources with their own wording first, then the ones that only confirm the date
-    const said = (a: ProfileEventAccount) => Boolean(a.occupation || a.age_text || a.detail);
+    const said = (a: ProfileEventAccount) => Boolean(a.organization_role || a.occupation || a.age_text || a.detail);
     accounts.sort((a, b) => Number(said(b)) - Number(said(a)));
     const withPlace = members.find((m) => m.place_id) ?? head;
     const withAddress = members.find((m) => m.address_id);
+    const withOrg = members.find((m) => m.organization_id);
     const evidence = accounts.flatMap((a) => a.evidence)
       .filter((s, i, all) => !s.record_id || all.findIndex((x) => x.record_id === s.record_id) === i);
     return {
       ...head,
       ...pick(withPlace, ['place_id', 'place_name', 'place_url', 'place_lat', 'place_lon']),
       ...(withAddress ? pick(withAddress, ['address_id', 'address_label', 'address_url']) : {}),
+      ...(withOrg ? pick(withOrg, ['organization_id', 'organization_name', 'organization_kind', 'organization_url']) : {}),
       occupation: accounts.find((a) => a.occupation)?.occupation ?? null,
+      organization_role: accounts.find((a) => a.organization_role)?.organization_role ?? null,
       age_text: accounts.find((a) => a.age_text)?.age_text ?? null,
       detail: accounts.find((a) => a.detail)?.detail ?? '',
       evidence,
@@ -368,34 +381,58 @@ function formatYearRange(fromY: number | null, toY: number | null): string {
   return '';
 }
 
+function isPersonHiddenRow(row: { is_living?: unknown; privacy?: unknown }): boolean {
+  const living = row.is_living == null ? true : Boolean(Number(row.is_living));
+  const priv = String(row.privacy || '').trim().toLowerCase();
+  return living || (priv !== '' && priv !== 'default');
+}
+
+// An event is publicly backed if it has no evidence rows, or at least one non-private record (or unlinked evidence).
+const EVENT_PUBLIC_SQL = `(
+  NOT EXISTS (SELECT 1 FROM event_evidence ee WHERE ee.event_id = e.id)
+  OR EXISTS (
+    SELECT 1 FROM event_evidence ee
+    LEFT JOIN records r ON r.id = ee.record_id
+    WHERE ee.event_id = e.id AND (ee.record_id IS NULL OR COALESCE(r.private, 0) = 0)
+  )
+)`;
+
 function isOrganizationVisible(db: DatabaseSync, orgId: string, sourcesJson: string | null | undefined, cfg: ProjectConfig): boolean {
   if (!hideLivingOnWeb(cfg)) return true;
-  const hasNonLivingParticipant = Boolean(db.prepare(`
+  const hasVisibleOwnMember = Boolean(db.prepare(`
     SELECT 1
     FROM events e
     JOIN event_participants ep ON ep.event_id = e.id
+    JOIN persons p ON p.id = ep.person_id
     LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
     WHERE e.organization_id = ? AND e.status <> 'superseded'
-      AND COALESCE(pc.is_living, 0) = 0
+      AND ep.role IN (${sqlRoleList(OWN_ROLES)})
+      AND COALESCE(pc.is_living, 1) = 0
+      AND COALESCE(NULLIF(LOWER(TRIM(p.privacy)), ''), 'default') = 'default'
+      AND ${EVENT_PUBLIC_SQL}
     LIMIT 1
   `).get(orgId));
-  if (hasNonLivingParticipant) return true;
-  const hasAnyParticipant = Boolean(db.prepare(`
+  if (hasVisibleOwnMember) return true;
+  const hasPublicOrgEvent = Boolean(db.prepare(`
     SELECT 1
     FROM events e
-    JOIN event_participants ep ON ep.event_id = e.id
     WHERE e.organization_id = ? AND e.status <> 'superseded'
+      AND NOT EXISTS (SELECT 1 FROM event_participants ep WHERE ep.event_id = e.id)
+      AND ${EVENT_PUBLIC_SQL}
     LIMIT 1
   `).get(orgId));
-  if (hasAnyParticipant) {
-    // Only living participants exist on events: hide unless a non-private source explicitly documents the org itself.
-    const srcIds = parseJson<string[]>(sourcesJson, []).filter((s) => typeof s === 'string' && s);
-    if (srcIds.length === 0) return false;
+  if (hasPublicOrgEvent) return true;
+  const srcIds = parseJson<string[]>(sourcesJson, []).filter((s) => typeof s === 'string' && s);
+  if (srcIds.length > 0) {
     const ph = srcIds.map(() => '?').join(',');
     const pubSrc = db.prepare(`SELECT 1 FROM records WHERE id IN (${ph}) AND COALESCE(private, 0) = 0 LIMIT 1`).get(...srcIds);
-    return Boolean(pubSrc);
+    if (pubSrc) return true;
   }
-  return true;
+  const hasAnyLink = Boolean(db.prepare(`
+    SELECT 1 FROM events e WHERE e.organization_id = ? AND e.status <> 'superseded' LIMIT 1
+  `).get(orgId)) || srcIds.length > 0;
+  // An organisation with zero events and zero sources has no private link to leak; otherwise it was exclusively hidden/private.
+  return !hasAnyLink;
 }
 
 function hasUnrelatedPair(db: DatabaseSync, personIds: string[]): boolean {
@@ -614,7 +651,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
                ep.role, ep.occupation AS role_occupation, ep.age_text AS role_age,
                pl.name AS place_name, pl.lat AS place_lat, pl.lon AS place_lon, pl.extra_json AS place_extra_json,
                ad.label AS address_label, ad.house_number AS address_number, ad.extra_json AS address_extra_json,
-               o.slug AS org_slug, o.name AS org_name, o.kind AS org_kind
+               o.slug AS org_slug, o.name AS org_name, o.kind AS org_kind, o.sources_json AS org_sources_json
         FROM event_participants ep
         JOIN events e ON e.id = ep.event_id
         LEFT JOIN places pl ON pl.id = e.place_id
@@ -630,7 +667,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
                ep.role, ep.occupation AS role_occupation, ep.age_text AS role_age,
                pl.name AS place_name, pl.lat AS place_lat, pl.lon AS place_lon, pl.extra_json AS place_extra_json,
                ad.label AS address_label, ad.house_number AS address_number, ad.extra_json AS address_extra_json,
-               NULL AS org_slug, NULL AS org_name, NULL AS org_kind
+               NULL AS org_slug, NULL AS org_name, NULL AS org_kind, NULL AS org_sources_json
         FROM event_participants ep
         JOIN events e ON e.id = ep.event_id
         LEFT JOIN places pl ON pl.id = e.place_id
@@ -682,7 +719,21 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       }
     }
 
-    const allEvents = evRows.map((e) => ({
+    const orgVisCache = new Map<string, boolean>();
+    const orgVisible = (oid: string | null, sourcesJson: string | null) => {
+      if (!orgsEnabled || !oid) return false;
+      let v = orgVisCache.get(oid);
+      if (v === undefined) {
+        v = isOrganizationVisible(db, oid, sourcesJson, cfg);
+        orgVisCache.set(oid, v);
+      }
+      return v;
+    };
+
+    const allEvents = evRows.map((e) => {
+      const oid = e.organization_id ? String(e.organization_id) : null;
+      const showOrg = Boolean(oid && e.org_name && orgVisible(oid, e.org_sources_json ? String(e.org_sources_json) : null));
+      return {
       id: String(e.id),
       kind: String(e.kind),
       status: String(e.status),
@@ -701,13 +752,13 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       address_id: e.address_id ? String(e.address_id) : null,
       address_label: e.address_label ? String(e.address_label) : null,
       address_url: e.address_id ? `${cfg.url_policy.house_prefix}${addressSlug(String(e.address_id), parseJson(e.address_extra_json, {}))}/` : null,
-      organization_id: orgsEnabled && e.organization_id && e.org_name ? String(e.organization_id) : null,
-      organization_name: orgsEnabled && e.org_name ? String(e.org_name) : null,
-      organization_kind: orgsEnabled && e.org_kind ? String(e.org_kind) : null,
-      organization_url: orgsEnabled && e.organization_id && e.org_name
-        ? organizationUrl(String(e.organization_id), e.org_slug ? String(e.org_slug) : null, cfg)
+      organization_id: showOrg ? oid : null,
+      organization_name: showOrg ? String(e.org_name) : null,
+      organization_kind: showOrg && e.org_kind ? String(e.org_kind) : null,
+      organization_url: showOrg && oid
+        ? organizationUrl(oid, e.org_slug ? String(e.org_slug) : null, cfg)
         : null,
-      organization_role: orgsEnabled && e.organization_role ? String(e.organization_role) : null,
+      organization_role: showOrg && e.organization_role ? String(e.organization_role) : null,
       // The event's own trade belongs to its principal, not to a linked father or witness
       occupation: e.role_occupation || (isOwnRole(e.role) ? e.occupation : null) || null,
       age_text: e.role_age ? String(e.role_age) : null,
@@ -715,7 +766,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       conflict_note: String(e.conflict_note || ''),
       evidence: evEvidenceMap.get(String(e.id)) ?? [],
       principals: principalsMap.get(String(e.id)) ?? [],
-    }));
+      };
+    });
     // Own events make up the person's life; linked events are other people's records naming them
     const events = mergeSameDayEvents(allEvents.filter((e) => isOwnRole(e.role)));
     const linkedEvents = allEvents.filter((e) => !isOwnRole(e.role));
@@ -1672,9 +1724,11 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
             SELECT COUNT(DISTINCT ep.person_id) AS c
             FROM events e
             JOIN event_participants ep ON ep.event_id = e.id
+            JOIN persons p ON p.id = ep.person_id
             LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
             WHERE e.organization_id = ? AND e.status <> 'superseded'
-              ${hideLiving ? 'AND COALESCE(pc.is_living, 0) = 0' : ''}
+              AND ep.role IN (${sqlRoleList(OWN_ROLES)})
+              ${hideLiving ? `AND COALESCE(pc.is_living, 1) = 0 AND COALESCE(NULLIF(LOWER(TRIM(p.privacy)), ''), 'default') = 'default' AND ${EVENT_PUBLIC_SQL}` : ''}
           `).get(oid) as { c: number };
           out.push({
             id: oid,
@@ -1901,9 +1955,11 @@ export function listOrganizations(dbPath?: string) {
         SELECT COUNT(DISTINCT ep.person_id) AS c
         FROM events e
         JOIN event_participants ep ON ep.event_id = e.id
+        JOIN persons p ON p.id = ep.person_id
         LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
         WHERE e.organization_id = ? AND e.status <> 'superseded'
-          ${hideLiving ? 'AND COALESCE(pc.is_living, 0) = 0' : ''}
+          AND ep.role IN (${sqlRoleList(OWN_ROLES)})
+          ${hideLiving ? `AND COALESCE(pc.is_living, 1) = 0 AND COALESCE(NULLIF(LOWER(TRIM(p.privacy)), ''), 'default') = 'default' AND ${EVENT_PUBLIC_SQL}` : ''}
       `).get(oid) as { c: number };
       out.push({
         id: oid,
@@ -1980,12 +2036,14 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
     const evPartMap = new Map<string, Array<Record<string, any>>>();
     const evRecMap = new Map<string, Array<{ id: string; title: string; date_iso: string | null; date_text: string; confidence: string; href: string }>>();
     const evConfMap = new Map<string, string[]>();
+    const evHasEvidence = new Set<string>();
+    const evHasPublicEvidence = new Set<string>();
 
     if (evIds.length > 0) {
       const ph = evIds.map(() => '?').join(',');
       const pRows = db.prepare(`
         SELECT ep.event_id, ep.person_id, ep.role, ep.occupation,
-               p.full_name, p.slug, pc.is_direct_ancestor, pc.in_main_component,
+               p.full_name, p.slug, p.privacy, pc.is_direct_ancestor, pc.in_main_component,
                pc.is_living, pc.birth_year, pc.death_year
         FROM event_participants ep
         JOIN persons p ON p.id = ep.person_id
@@ -2009,10 +2067,14 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
       `).all(...evIds) as Array<Record<string, any>>;
       for (const rr of rRows) {
         const eid = String(rr.event_id);
+        evHasEvidence.add(eid);
+        const isHiddenRec = Boolean(hideLiving && rr.record_id && Number(rr.private));
+        if (isHiddenRec) continue;
+        evHasPublicEvidence.add(eid);
         const confs = evConfMap.get(eid) ?? [];
         confs.push(String(rr.confidence || 'unk'));
         evConfMap.set(eid, confs);
-        if (rr.record_id && !(hideLiving && Number(rr.private))) {
+        if (rr.record_id) {
           const recs = evRecMap.get(eid) ?? [];
           const rid = String(rr.record_id);
           if (!recs.some((x) => x.id === rid)) {
@@ -2048,8 +2110,10 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
 
     for (const ev of evRows) {
       const eid = String(ev.id);
+      if (hideLiving && evHasEvidence.has(eid) && !evHasPublicEvidence.has(eid)) continue;
       const rawParts = evPartMap.get(eid) ?? [];
-      const visibleParts = hideLiving ? rawParts.filter((p) => !p.is_living) : rawParts;
+      const ownParts = rawParts.filter((p) => isOwnRole(String(p.role || '')));
+      const visibleParts = hideLiving ? ownParts.filter((p) => !isPersonHiddenRow(p)) : ownParts;
       const evRecs = evRecMap.get(eid) ?? [];
       const evConfs = evConfMap.get(eid) ?? [];
 
@@ -2188,7 +2252,9 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
         seat_precision: String(org.seat_address_precision || (org.seat_place_lat != null ? 'obec' : '')),
         lat,
         lon,
-        has_documented_source: sources.length > 0 || people.some((p) => p.confidence === 'doc') || orgEvents.some((e) => e.records.length > 0),
+        has_documented_source: sources.length > 0
+          || people.some((p) => p.confidence === 'doc')
+          || orgEvents.some((e) => e.records.some((r: any) => r.confidence === 'doc')),
       },
       people,
       show_research_clue: hasUnrelatedPair(db, people.map((p) => p.id)),

@@ -319,7 +319,8 @@ function fmtAge(ageText: string | null | undefined): string {
             )}
           </div>
           {(ev.accounts ?? [ev]).map((acc: any) => {
-            const roleText = ev.organization_role && ev.organization_role !== acc.occupation ? ev.organization_role : null;
+            const accRole = acc.organization_role ?? null;
+            const roleText = accRole && accRole.toLowerCase() !== String(acc.occupation || '').toLowerCase() ? accRole : null;
             const metaLine = [roleText, acc.occupation, fmtAge(acc.age_text), acc.detail].filter(Boolean).join(' · ');
             return (
             <>
