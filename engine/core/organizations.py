@@ -5,11 +5,12 @@ import copy
 import glob
 import os
 import re
+import urllib.parse
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .merge import _unique
 from .storage import CanonicalStore, read_json, workspace_lock, write_json_atomic
-from .write_checks import check_changes, refresh_reasoner
+from .write_checks import check_changes
 
 ORGANIZATION_KINDS = frozenset({
     "company",
@@ -56,6 +57,11 @@ REGISTER_URL_TEMPLATES: Dict[str, str] = {
     "fr_siren": "https://annuaire-entreprises.data.gouv.fr/entreprise/{code}",
 }
 
+IDENTIFIER_FORMATS: Dict[str, re.Pattern[str]] = {
+    "cz_ico": re.compile(r"^\d{8}$"),
+    "fr_siren": re.compile(r"^\d{9}$"),
+}
+
 OFFICIAL_ROLE_RE = re.compile(
     r"\b(?:director|managing\s+director|officer|president|chairman|chairperson|treasurer|trustee|"
     r"partner|founder|candidate|donor|sole\s+trader|trader|"
@@ -67,16 +73,22 @@ OFFICIAL_ROLE_RE = re.compile(
     re.I,
 )
 
+_NON_OFFICIAL_WORKER_RE = re.compile(
+    r"\b(?:apprentice\w*|učeň\w*|ucen\w*|apprenti\w*|worker\w*|dělník\w*|delnik\w*|"
+    r"tovaryš\w*|tovarys\w*|journeyman|compagnon\w*|ouvrier\w*|helper|pomocník\w*|pomocnik\w*)\b",
+    re.I,
+)
+
 _POLITICAL_PARTY_RE = re.compile(
     r"\b(?:politick[aáeé]\s+(?:stran\w*|hnut\w*)|political\s+part(?:y|ies)|parti\s+politique|"
     r"politische\s+partei)\b",
     re.I,
 )
 _RELIGION_RE = re.compile(
-    r"\b(?:církev\w*|cirkev\w*|farní\s+spolek|farni\s+spolek|nábožen\w*|nabozen\w*|"
-    r"řehol\w*|rehol\w*|klášter\w*|klaster\w*|synagog\w*|mešit\w*|mesit\w*|"
-    r"église\w*|eglise\w*|culte\w*|congrégation\w*|congregation\w*|diocèse\w*|diocese\w*|"
-    r"mosquée\w*|mosquee\w*|church\w*|cathedral\w*|mosque\w*|kirche\w*|pfarrei\w*)\b",
+    r"\b(?:církev\w*|cirkev\w*|farní\s+spolek|farni\s+spolek|farn[ií]\s+[uú][rř]ad\w*|farnost\w*|"
+    r"nábožen\w*|nabozen\w*|řehol\w*|rehol\w*|klášter\w*|klaster\w*|synagog\w*|mešit\w*|mesit\w*|"
+    r"église\w*|eglise\w*|paroiss\w*|culte\w*|congrégation\w*|congregation\w*|diocèse\w*|diocese\w*|"
+    r"mosquée\w*|mosquee\w*|parish\w*|church\w*|cathedral\w*|mosque\w*|kirche\w*|pfarrei\w*)\b",
     re.I,
 )
 _TRADE_UNION_RE = re.compile(
@@ -92,6 +104,8 @@ _HEALTH_RE = re.compile(
 )
 
 _ORG_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{1,120}$")
+_SLUG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,120}$")
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def organization_slug(org_id: str) -> str:
@@ -106,24 +120,54 @@ def derive_register_url(identifiers: Optional[Dict[str, Any]]) -> str:
         return ""
     for scheme, template in REGISTER_URL_TEMPLATES.items():
         code = identifiers.get(scheme)
-        if code is not None and str(code).strip():
-            return template.format(code=str(code).strip())
+        if isinstance(code, str) and code.strip():
+            encoded = urllib.parse.quote(code.strip(), safe="")
+            return template.format(code=encoded)
     return ""
+
+
+def _validate_http_url(val: Any, label: str) -> None:
+    if not isinstance(val, str):
+        raise ValueError(f"{label} must be a string")
+    if not val:
+        return
+    if val != val.strip() or _CONTROL_CHAR_RE.search(val):
+        raise ValueError(f"{label} must not contain leading/trailing whitespace or control characters")
+    parsed = urllib.parse.urlsplit(val)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"{label} must be an http:// or https:// URL with a host")
+
+
+def _extract_former_name_texts(former_names: Any) -> List[str]:
+    if not isinstance(former_names, (list, tuple)):
+        return []
+    out: List[str] = []
+    for item in former_names:
+        if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"].strip():
+            out.append(item["name"].strip())
+        elif isinstance(item, str) and item.strip():
+            out.append(item.strip())
+    return out
 
 
 def sensitive_organization_category(
     name: str,
     summary: str = "",
     kind: str = "",
+    former_names: Any = (),
 ) -> Optional[str]:
     """Return sensitive category if organisation reveals political party, religion, trade union, or health."""
-    if str(kind or "").lower() == "political_party":
+    k = str(kind or "").lower()
+    if k == "political_party":
         return "political_party"
-    text = f"{name or ''} {summary or ''}".strip()
+    parts = [str(name or ""), str(summary or ""), *_extract_former_name_texts(former_names)]
+    text = " ".join(p for p in parts if p).strip()
+    if text and _POLITICAL_PARTY_RE.search(text):
+        return "political_party"
+    if k == "parish":
+        return "religion"
     if not text:
         return None
-    if _POLITICAL_PARTY_RE.search(text):
-        return "political_party"
     if _RELIGION_RE.search(text):
         return "religion"
     if _TRADE_UNION_RE.search(text):
@@ -135,11 +179,13 @@ def sensitive_organization_category(
 
 def is_modern_official_role(org_kind: str, role: Optional[str] = None) -> bool:
     """Whether the organisation kind or role represents a modern official role subject to >= 18 soft check."""
-    if str(org_kind or "").lower() in MODERN_OFFICIAL_ORG_KINDS:
-        return True
-    if role and OFFICIAL_ROLE_RE.search(str(role)):
-        return True
-    return False
+    k = str(org_kind or "").lower()
+    if role:
+        if OFFICIAL_ROLE_RE.search(str(role)):
+            return True
+        if k == "trade" and _NON_OFFICIAL_WORKER_RE.search(str(role)):
+            return False
+    return k in MODERN_OFFICIAL_ORG_KINDS
 
 
 def _validate_year(val: Any, label: str) -> Optional[int]:
@@ -150,6 +196,21 @@ def _validate_year(val: Any, label: str) -> Optional[int]:
     return val
 
 
+def _find_forbidden_keys(obj: Any, prefix: str = "") -> List[str]:
+    found: List[str] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            k_str = str(k)
+            full = f"{prefix}.{k_str}" if prefix else k_str
+            if k_str.strip().lower() in FORBIDDEN_ORG_FIELDS:
+                found.append(full)
+            found.extend(_find_forbidden_keys(v, full))
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            found.extend(_find_forbidden_keys(item, f"{prefix}[{idx}]"))
+    return found
+
+
 def validate_organization_entry(
     org_id: str,
     entry: Dict[str, Any],
@@ -158,13 +219,13 @@ def validate_organization_entry(
     addresses: Dict[str, Any],
     records: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Validate one organisation registry entry against schema, uniqueness, and privacy rules."""
+    """Validate one organisation registry entry against schema, uniqueness, URL, slug, and privacy rules."""
     if not isinstance(org_id, str) or not _ORG_ID_RE.fullmatch(org_id):
         raise ValueError(f"Invalid organization ID: {org_id!r}")
     if not isinstance(entry, dict):
         raise ValueError(f"Organization {org_id} must be an object")
 
-    bad_fields = sorted(set(entry.keys()) & FORBIDDEN_ORG_FIELDS)
+    bad_fields = sorted(set(_find_forbidden_keys(entry)))
     if bad_fields:
         raise ValueError(f"Forbidden privacy fields in organization {org_id}: {', '.join(bad_fields)}")
 
@@ -172,11 +233,34 @@ def validate_organization_entry(
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"Organization {org_id} requires a non-empty name")
 
-    kind = entry.get("kind") or "other"
-    if kind == "political_party" or _POLITICAL_PARTY_RE.search(f"{name} {entry.get('summary') or ''}"):
+    summary = entry.get("summary")
+    if summary is not None and not isinstance(summary, str):
+        raise ValueError(f"Organization {org_id}.summary must be a string")
+
+    raw_kind = entry.get("kind")
+    kind = "other" if raw_kind is None else raw_kind
+    if not isinstance(kind, str):
+        raise ValueError(f"Organization {org_id}.kind must be a string")
+    if kind == "political_party" or _POLITICAL_PARTY_RE.search(f"{name} {summary or ''}"):
         raise ValueError(f"Political parties are forbidden as organization entries ({org_id})")
     if kind not in ORGANIZATION_KINDS:
         raise ValueError(f"Unknown organization kind '{kind}'. Choose from: {', '.join(sorted(ORGANIZATION_KINDS))}")
+
+    slug_val = entry.get("slug")
+    if slug_val is not None:
+        if not isinstance(slug_val, str) or not _SLUG_RE.fullmatch(slug_val):
+            raise ValueError(f"Invalid organization slug for {org_id}: {slug_val!r}")
+    effective_slug = slug_val or organization_slug(org_id)
+    for other_id, other in all_orgs.items():
+        if other_id == org_id or not isinstance(other, dict):
+            continue
+        other_slug = other.get("slug") or organization_slug(other_id)
+        if other_slug == effective_slug:
+            raise ValueError(f"Organization slug '{effective_slug}' is already used by '{other_id}'")
+
+    url_val = entry.get("url")
+    if url_val is not None:
+        _validate_http_url(url_val, f"Organization {org_id}.url")
 
     from_y = _validate_year(entry.get("from_year"), f"{org_id}.from_year")
     to_y = _validate_year(entry.get("to_year"), f"{org_id}.to_year")
@@ -194,11 +278,6 @@ def validate_organization_entry(
         if seat_place and addresses[seat_addr].get("place_id") != seat_place:
             raise ValueError(f"Address {seat_addr} belongs to {addresses[seat_addr].get('place_id')}, not {seat_place}")
 
-    for str_field in ("url", "summary", "slug"):
-        val = entry.get(str_field)
-        if val is not None and not isinstance(val, str):
-            raise ValueError(f"Organization {org_id}.{str_field} must be a string")
-
     former = entry.get("former_names")
     if former is not None:
         if not isinstance(former, list):
@@ -206,6 +285,8 @@ def validate_organization_entry(
         for idx, item in enumerate(former):
             if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"].strip():
                 raise ValueError(f"Organization {org_id}.former_names[{idx}] requires a non-empty name")
+            if _POLITICAL_PARTY_RE.search(item["name"]):
+                raise ValueError(f"Political parties are forbidden in {org_id}.former_names[{idx}]")
             fy = _validate_year(item.get("from_year"), f"{org_id}.former_names[{idx}].from_year")
             ty = _validate_year(item.get("to_year"), f"{org_id}.former_names[{idx}].to_year")
             if fy is not None and ty is not None and ty < fy:
@@ -216,18 +297,20 @@ def validate_organization_entry(
         if not isinstance(identifiers, dict):
             raise ValueError(f"Organization {org_id}.identifiers must be an object")
         for scheme, code in identifiers.items():
-            if not isinstance(scheme, str) or not scheme.strip():
-                raise ValueError(f"Organization {org_id}.identifiers scheme must be non-empty string")
-            if not isinstance(code, str) or not code.strip():
-                raise ValueError(f"Organization {org_id}.identifiers[{scheme!r}] must be non-empty string")
-            norm_code = code.strip()
+            if not isinstance(scheme, str) or not scheme.strip() or scheme != scheme.strip():
+                raise ValueError(f"Organization {org_id}.identifiers scheme must be a trimmed non-empty string")
+            if not isinstance(code, str) or not code.strip() or code != code.strip():
+                raise ValueError(f"Organization {org_id}.identifiers[{scheme!r}] must be a trimmed non-empty string")
+            fmt = IDENTIFIER_FORMATS.get(scheme)
+            if fmt and not fmt.fullmatch(code):
+                raise ValueError(f"Invalid {scheme} format for {org_id}: {code!r}")
             for other_id, other in all_orgs.items():
                 if other_id == org_id or not isinstance(other, dict):
                     continue
                 other_ids = other.get("identifiers") or {}
-                if isinstance(other_ids, dict) and str(other_ids.get(scheme) or "").strip() == norm_code:
+                if isinstance(other_ids, dict) and str(other_ids.get(scheme) or "").strip() == code:
                     raise ValueError(
-                        f"Identifier {scheme}={norm_code} is already used by organization '{other_id}' (duplicate)"
+                        f"Identifier {scheme}={code} is already used by organization '{other_id}' (duplicate)"
                     )
 
     sources = entry.get("sources")
@@ -241,6 +324,8 @@ def validate_organization_entry(
             elif isinstance(src, dict):
                 if not isinstance(src.get("title"), str) or not src["title"].strip():
                     raise ValueError(f"Organization {org_id}.sources[{idx}] requires title")
+                if src.get("url") is not None:
+                    _validate_http_url(src["url"], f"Organization {org_id}.sources[{idx}].url")
             else:
                 raise ValueError(f"Organization {org_id}.sources[{idx}] must be a record ID or object")
 
@@ -271,6 +356,38 @@ def _with_derived_url(org_id: str, entry: Dict[str, Any]) -> Dict[str, Any]:
         if derived:
             out["url"] = derived
     return out
+
+
+def _write_changes_with_rollback(changes: Dict[str, Any], last_path: str) -> None:
+    """Write referrer files before the registry file, restoring originals on any write error."""
+    ordered = sorted(changes.keys(), key=lambda p: (p == last_path, p))
+    originals: Dict[str, Optional[bytes]] = {}
+    for path in ordered:
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                originals[path] = f.read()
+        else:
+            originals[path] = None
+    written: List[str] = []
+    try:
+        for path in ordered:
+            write_json_atomic(path, changes[path])
+            written.append(path)
+    except Exception:
+        for path in reversed(written):
+            orig = originals[path]
+            try:
+                if orig is None:
+                    if os.path.exists(path):
+                        os.unlink(path)
+                else:
+                    tmp = path + ".rollback"
+                    with open(tmp, "wb") as f:
+                        f.write(orig)
+                    os.replace(tmp, path)
+            except OSError:
+                pass
+        raise
 
 
 def list_organizations(
@@ -310,8 +427,12 @@ def add_organization(
     dry_run: bool = False,
     db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
+    from .edits import _sync_result
+
     if not isinstance(fields, dict):
         raise ValueError("Organization fields must be a JSON object")
+    if fields.get("id", org_id) != org_id:
+        raise ValueError(f"Organization ID in payload ({fields.get('id')!r}) does not match key ({org_id!r})")
     store = CanonicalStore(root)
     path = store.organizations_path()
     with workspace_lock(root):
@@ -321,10 +442,6 @@ def add_organization(
         entry = copy.deepcopy(fields)
         entry["id"] = org_id
         entry.setdefault("kind", "other")
-        if not entry.get("url"):
-            derived = derive_register_url(entry.get("identifiers"))
-            if derived:
-                entry["url"] = derived
         orgs[org_id] = entry
         places = read_json(store.places_path(), {})
         addresses = read_json(store.addresses_path(), {})
@@ -335,8 +452,7 @@ def add_organization(
         if dry_run:
             return result
         write_json_atomic(path, orgs)
-    from .edits import _sync_result
-    return dict(result, **_sync_result(root, db_path))
+        return dict(result, **_sync_result(root, db_path))
 
 
 def edit_organization(
@@ -352,6 +468,8 @@ def edit_organization(
 
     if not isinstance(fields, dict):
         raise ValueError("Organization patch must be a JSON object")
+    if fields.get("id", org_id) != org_id:
+        raise ValueError(f"Organization ID in payload ({fields.get('id')!r}) does not match key ({org_id!r})")
     store = CanonicalStore(root)
     path = store.organizations_path()
     with workspace_lock(root):
@@ -363,14 +481,17 @@ def edit_organization(
         for field in unset:
             if field in ("id", "name"):
                 raise ValueError(f"Cannot unset {field}")
-            if field not in entry:
+            parts = field.split(".")
+            obj: Any = entry
+            for part in parts[:-1]:
+                obj = obj.get(part) if isinstance(obj, dict) else None
+            if not isinstance(obj, dict) or parts[-1] not in obj or not all(parts):
                 raise ValueError(f"Unknown field: {field}")
-            del entry[field]
+            if any(field == name or field.startswith(name + ".") or name.startswith(field + ".")
+                   for name in changed):
+                raise ValueError(f"Cannot set and unset {field}")
+            del obj[parts[-1]]
             changed.append(field)
-        if not entry.get("url"):
-            derived = derive_register_url(entry.get("identifiers"))
-            if derived:
-                entry["url"] = derived
         orgs[org_id] = entry
         places = read_json(store.places_path(), {})
         addresses = read_json(store.addresses_path(), {})
@@ -381,7 +502,7 @@ def edit_organization(
         if dry_run:
             return result
         write_json_atomic(path, orgs)
-    return dict(result, **_sync_result(root, db_path))
+        return dict(result, **_sync_result(root, db_path))
 
 
 def merge_organizations(
@@ -447,8 +568,8 @@ def merge_organizations(
             kept["former_names"] = former
 
         # Combine active years span and inherit missing scalar metadata
-        fy_vals = [y for y in (kept.get("from_year"), dropped.get("from_year")) if isinstance(y, int)]
-        ty_vals = [y for y in (kept.get("to_year"), dropped.get("to_year")) if isinstance(y, int)]
+        fy_vals = [y for y in (kept.get("from_year"), dropped.get("from_year")) if type(y) is int]
+        ty_vals = [y for y in (kept.get("to_year"), dropped.get("to_year")) if type(y) is int]
         if fy_vals:
             kept["from_year"] = min(fy_vals)
         if ty_vals:
@@ -456,10 +577,6 @@ def merge_organizations(
         for field in ("seat_place_id", "seat_address_id", "url", "summary"):
             if not kept.get(field) and dropped.get(field):
                 kept[field] = dropped[field]
-        if not kept.get("url"):
-            derived = derive_register_url(kept.get("identifiers"))
-            if derived:
-                kept["url"] = derived
         if kept.get("kind") in (None, "", "other") and dropped.get("kind") not in (None, "", "other"):
             kept["kind"] = dropped["kind"]
 
@@ -476,7 +593,7 @@ def merge_organizations(
         records = _all_records(store)
         validate_organization_entry(keep_id, kept, orgs, places, addresses, records)
 
-        # Repoint referencing events
+        # Repoint referencing events and exceptions
         changes: Dict[str, Any] = {org_path: orgs}
         events_updated: List[str] = []
         for path, shard in _event_shards(store).items():
@@ -489,6 +606,7 @@ def merge_organizations(
             if shard_changed:
                 changes[path] = shard
 
+        exceptions_updated: List[str] = []
         exc_path = store.exceptions_path()
         if os.path.isfile(exc_path):
             exc_data = read_json(exc_path, [])
@@ -497,6 +615,8 @@ def merge_organizations(
             for ex in exc_items:
                 if isinstance(ex, dict) and isinstance(ex.get("entity_ids"), list) and drop_id in ex["entity_ids"]:
                     ex["entity_ids"] = _unique([keep_id if x == drop_id else x for x in ex["entity_ids"]])
+                    if ex.get("id"):
+                        exceptions_updated.append(str(ex["id"]))
                     exc_changed = True
             if exc_changed:
                 changes[exc_path] = exc_data
@@ -507,17 +627,17 @@ def merge_organizations(
             "keep_id": keep_id,
             "drop_id": drop_id,
             "events_updated": sorted(events_updated),
+            "exceptions_updated": sorted(exceptions_updated),
             "files": rel_files,
             "merged": _with_derived_url(keep_id, kept),
             "dry_run": dry_run,
         }
         if dry_run:
             return plan
-        for path, data in changes.items():
-            write_json_atomic(path, data)
+        _write_changes_with_rollback(changes, org_path)
         note = f"Merged organization {drop_id} into {keep_id}" + (f": {reason}" if reason else "")
         plan["log_id"] = _log(store, "merge", note)
-    return dict(plan, **_sync_result(root, db_path, reasoner=True))
+        return dict(plan, **_sync_result(root, db_path, reasoner=True))
 
 
 def remove_organization(
@@ -547,12 +667,25 @@ def remove_organization(
                 if isinstance(ev, dict) and ev.get("organization_id") == org_id:
                     referencing_events.append((path, eid))
 
-        if referencing_events and not force:
-            ev_ids = sorted(eid for _, eid in referencing_events)
+        exc_path = store.exceptions_path()
+        exc_data = read_json(exc_path, []) if os.path.isfile(exc_path) else []
+        exc_items = list(exc_data.values()) if isinstance(exc_data, dict) else (exc_data if isinstance(exc_data, list) else [])
+        referencing_exceptions = [
+            str(ex.get("id") or "")
+            for ex in exc_items
+            if isinstance(ex, dict) and isinstance(ex.get("entity_ids"), list) and org_id in ex["entity_ids"]
+        ]
+
+        if (referencing_events or referencing_exceptions) and not force:
+            blockers: List[str] = []
+            if referencing_events:
+                ev_ids = sorted(eid for _, eid in referencing_events)
+                blockers.append(f"{len(ev_ids)} event(s): {', '.join(ev_ids)}")
+            if referencing_exceptions:
+                blockers.append(f"{len(referencing_exceptions)} exception(s): {', '.join(sorted(referencing_exceptions))}")
             raise ValueError(
-                f"Organization {org_id} is still referenced by {len(ev_ids)} event(s): "
-                + ", ".join(ev_ids)
-                + ". Pass --force to clear organization_id on those events, or use `organization merge`."
+                f"Organization {org_id} is still referenced by " + "; ".join(blockers)
+                + ". Pass --force to clear references, or use `organization merge`."
             )
 
         del orgs[org_id]
@@ -570,18 +703,32 @@ def remove_organization(
                     events_cleared.append(eid)
                 changes[path] = shard
 
+        exceptions_cleared: List[str] = []
+        if force and referencing_exceptions:
+            exceptions_cleared = sorted(referencing_exceptions)
+            if isinstance(exc_data, dict):
+                changes[exc_path] = {
+                    k: v for k, v in exc_data.items()
+                    if not (isinstance(v, dict) and isinstance(v.get("entity_ids"), list) and org_id in v["entity_ids"])
+                }
+            else:
+                changes[exc_path] = [
+                    ex for ex in exc_data
+                    if not (isinstance(ex, dict) and isinstance(ex.get("entity_ids"), list) and org_id in ex["entity_ids"])
+                ]
+
         check_changes(root, changes, db_path=db_path, allow_soft=True)
         rel_files = sorted(os.path.relpath(p, root).replace("\\", "/") for p in changes)
         plan = {
             "id": org_id,
             "force": force,
             "events_cleared": sorted(events_cleared),
+            "exceptions_cleared": exceptions_cleared,
             "files": rel_files,
             "dry_run": dry_run,
         }
         if dry_run:
             return plan
-        for path, data in changes.items():
-            write_json_atomic(path, data)
+        _write_changes_with_rollback(changes, org_path)
         plan["log_id"] = _log(store, "removal", _removal_text("organization", org_id, reason))
-    return dict(plan, **_sync_result(root, db_path, reasoner=True))
+        return dict(plan, **_sync_result(root, db_path, reasoner=True))

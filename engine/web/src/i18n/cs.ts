@@ -65,6 +65,7 @@ export const cs: Dictionary = {
     census: 'Sčítání lidu',
     occupation: 'Povolání',
     military: 'Vojenská služba',
+    membership: 'Funkce a členství',
     migration: 'Stěhování',
     legitimation: 'Legitimace',
     property: 'Majetek / grunt',

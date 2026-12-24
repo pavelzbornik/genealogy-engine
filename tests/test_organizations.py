@@ -44,14 +44,15 @@ def _make_workspace(tmp_path: Path, *, locale: str = "en") -> Path:
         }),
         encoding="utf-8",
     )
-    (ws / "data" / "persons" / "novotny.json").write_text(
-        json.dumps({
-            "I1": {"id": "I1", "given_name": "Josef", "surname": "Novotný", "full_name": "Josef Novotný", "sex": "M"},
-            "I2": {"id": "I2", "given_name": "Karel", "surname": "Novotný", "full_name": "Karel Novotný", "sex": "M"},
-            "I3": {"id": "I3", "given_name": "Anna", "surname": "Nová", "full_name": "Anna Nová", "sex": "F", "living_override": True},
-        }),
-        encoding="utf-8",
-    )
+    from engine.core.storage import CanonicalStore
+
+    store = CanonicalStore(str(ws))
+    for pid, pdata in {
+        "I1": {"id": "I1", "given_name": "Josef", "surname": "Novotný", "full_name": "Josef Novotný", "sex": "M"},
+        "I2": {"id": "I2", "given_name": "Karel", "surname": "Novotný", "full_name": "Karel Novotný", "sex": "M"},
+        "I3": {"id": "I3", "given_name": "Anna", "surname": "Nová", "full_name": "Anna Nová", "sex": "F", "living_override": True},
+    }.items():
+        store.upsert_sharded_dict(store.person_shard_path(pid), {pid: pdata})
     (ws / "data" / "events" / "unlinked" / "vitals.json").write_text(
         json.dumps({
             "ev_i1_birth": {
@@ -617,4 +618,165 @@ def test_gedcom_plain_events_without_organizations_unchanged_and_audit_duplicate
     finally:
         con.close()
     assert any(f["code"] == "duplicate_organization_identifier" and f["severity"] == "error" for f in report["findings"])
+
+
+def test_security_and_privacy_hardening_regressions(tmp_path: Path):
+    from engine.core.db import connect_db, default_db_path, sync_db
+    from engine.core.edits import remove_record, set_person_living, update_event
+    from engine.core.export_gedcom import export_gedcom
+    from engine.core.organizations import (
+        add_organization,
+        edit_organization,
+        is_modern_official_role,
+        merge_organizations,
+        remove_organization,
+        show_organization,
+    )
+    from engine.core.writer import ValidationError, apply_record_bundle
+
+    ws = _make_workspace(tmp_path)
+    sync_db(str(ws))
+
+    # S1: Reject javascript:/data:/file: URLs in org url and sources[].url, and bad ICO format
+    with pytest.raises(ValueError, match="http:// or https://"):
+        add_organization(str(ws), "org_xss", {"name": "Bad URL", "kind": "company", "url": "javascript:alert(1)"})
+    with pytest.raises(ValueError, match="http:// or https://"):
+        add_organization(
+            str(ws),
+            "org_xss2",
+            {"name": "Bad Source URL", "kind": "company", "sources": [{"title": "Ref", "url": "data:text/html,hi"}]},
+        )
+    with pytest.raises(ValueError, match="Invalid cz_ico"):
+        add_organization(str(ws), "org_bad_ico", {"name": "Bad ICO", "kind": "company", "identifiers": {"cz_ico": "123&x=1"}})
+
+    # S4: Reject path-traversal slug and duplicate slug
+    with pytest.raises(ValueError, match="Invalid organization slug"):
+        add_organization(str(ws), "org_trav", {"name": "Trav", "kind": "company", "slug": "../../index"})
+    add_organization(str(ws), "org_slug1", {"name": "Slug One", "kind": "company", "slug": "same-slug"})
+    with pytest.raises(ValueError, match="slug"):
+        add_organization(str(ws), "org_slug2", {"name": "Slug Two", "kind": "company", "slug": "same-slug"})
+
+    # S8: Reject case-variant and nested forbidden privacy keys
+    with pytest.raises(ValueError, match="Forbidden privacy"):
+        add_organization(str(ws), "org_nested", {"name": "Nested", "kind": "company", "extra": {"Insolvency": True}})
+
+    # M1: Derived URL updates dynamically when identifiers.cz_ico is edited
+    add_organization(str(ws), "org_ico_edit", {"name": "ICO Co", "kind": "company", "identifiers": {"cz_ico": "11111111"}})
+    assert "ico=11111111" in show_organization(str(ws), "org_ico_edit")["url"]
+    edit_organization(str(ws), "org_ico_edit", {"identifiers": {"cz_ico": "22222222"}})
+    assert "ico=22222222" in show_organization(str(ws), "org_ico_edit")["url"]
+
+    # I1/S2: kind == "parish" and former_names carrying sensitive org block living person
+    add_organization(str(ws), "org_parish", {"name": "Lindenfeld Parish", "kind": "parish"})
+    with pytest.raises(ValidationError, match="living_person_sensitive_organization"):
+        apply_record_bundle(
+            str(ws),
+            {
+                "record": {"id": "rec_parish_liv", "volume_id": "vol_reg", "kind": "other", "title": "Parish list"},
+                "events": [
+                    {
+                        "id": "ev_i3_parish",
+                        "kind": "membership",
+                        "date": {"iso": "2020", "year": 2020, "precision": "year"},
+                        "organization_id": "org_parish",
+                        "participants": [{"person_id": "I3", "role": "principal"}],
+                    }
+                ],
+            },
+        )
+
+    # S2: Flipping an already-linked deceased person to living when linked to a sensitive org is blocked
+    apply_record_bundle(
+        str(ws),
+        {
+            "record": {"id": "rec_parish_dec", "volume_id": "vol_reg", "kind": "other", "title": "Parish council 1920"},
+            "events": [
+                {
+                    "id": "ev_i2_parish",
+                    "kind": "membership",
+                    "date": {"iso": "1920", "year": 1920, "precision": "year"},
+                    "organization_id": "org_parish",
+                    "participants": [{"person_id": "I2", "role": "principal"}],
+                }
+            ],
+        },
+    )
+    with pytest.raises(ValueError, match="sensitive organization org_parish") as exc_liv:
+        set_person_living(str(ws), "I2", True)
+    assert "Karel" not in str(exc_liv.value)
+    assert "Lindenfeld" not in str(exc_liv.value)
+
+    # S3: Organisation linked ONLY to a living person must NOT appear in visitor_fts
+    add_organization(str(ws), "org_liv_only", {"name": "LivingOnly GmbH", "kind": "company", "identifiers": {"cz_ico": "44445555"}})
+    apply_record_bundle(
+        str(ws),
+        {
+            "record": {"id": "rec_liv_only", "volume_id": "vol_reg", "kind": "occupation", "title": "Register entry"},
+            "events": [
+                {
+                    "id": "ev_i3_liv_only",
+                    "kind": "occupation",
+                    "date": {"iso": "2021", "year": 2021, "precision": "year"},
+                    "organization_id": "org_liv_only",
+                    "organization_role": "developer",
+                    "participants": [{"person_id": "I3", "role": "principal"}],
+                }
+            ],
+        },
+    )
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        vis = [r[0] for r in con.execute("SELECT entity_id FROM visitor_fts WHERE entity_type='organization' AND visitor_fts MATCH 'LivingOnly'").fetchall()]
+        assert vis == []
+        internal = [r[0] for r in con.execute("SELECT entity_id FROM search_fts WHERE entity_type='organization' AND search_fts MATCH 'LivingOnly'").fetchall()]
+        assert internal == ["org_liv_only"]
+    finally:
+        con.close()
+
+    # I4/S12: Distinct records on military & membership org events are NOT duplicated as level-1 SOUR
+    add_organization(str(ws), "org_unit", {"name": "14th Infantry Regiment", "kind": "military_unit"})
+    apply_record_bundle(
+        str(ws),
+        {
+            "record": {"id": "rec_mil_only", "volume_id": "vol_reg", "kind": "military", "title": "Muster roll 1891"},
+            "events": [
+                {
+                    "id": "ev_i1_mil_distinct",
+                    "kind": "military",
+                    "date": {"iso": "1891", "year": 1891, "precision": "year"},
+                    "organization_id": "org_unit",
+                    "organization_role": "Corporal",
+                    "participants": [{"person_id": "I1", "role": "principal"}],
+                }
+            ],
+        },
+    )
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        ged = export_gedcom(con, only_main_component=False, redact_living=True)
+    finally:
+        con.close()
+    assert ged.count("2 SOUR @S_rec_mil_only@") == 1
+    assert "1 SOUR @S_rec_mil_only@" not in ged
+
+    # M3: Apprentice at a historical trade workshop is NOT flagged as a modern official role
+    assert is_modern_official_role("trade", "apprentice") is False
+    assert is_modern_official_role("trade", "sole trader") is True
+
+    # M4/S10: remove_record blocks when cited in organizations.sources, and detaches with cascade=True
+    add_organization(str(ws), "org_src_ref", {"name": "Cited Works", "kind": "factory", "sources": ["rec_mil_only"]})
+    with pytest.raises(ValueError, match="org_src_ref"):
+        remove_record(str(ws), "rec_mil_only", cascade=False)
+
+    # S5/I3: remove_organization cleans up exceptions.json too
+    (ws / "data" / "exceptions.json").write_text(
+        json.dumps([{"id": "exc_org_1", "rule_id": "organization_event_outside_years", "entity_ids": ["I1", "ev_i1_mil_distinct", "org_unit"], "reason": "ok"}]),
+        encoding="utf-8",
+    )
+    dry_rm = remove_organization(str(ws), "org_unit", force=True, dry_run=True)
+    assert dry_rm["exceptions_cleared"] == ["exc_org_1"]
+    real_rm = remove_organization(str(ws), "org_unit", force=True, dry_run=False)
+    assert real_rm["exceptions_cleared"] == ["exc_org_1"]
+    assert json.loads((ws / "data" / "exceptions.json").read_text(encoding="utf-8")) == []
+
 

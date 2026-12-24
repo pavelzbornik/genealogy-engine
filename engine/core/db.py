@@ -271,9 +271,10 @@ CREATE TABLE IF NOT EXISTS organization_identifiers (
     scheme TEXT NOT NULL,
     code TEXT NOT NULL,
     source_file TEXT NOT NULL,
-    PRIMARY KEY (scheme, code)
+    PRIMARY KEY (organization_id, scheme, code)
 );
 CREATE INDEX IF NOT EXISTS idx_orgid_org ON organization_identifiers(organization_id);
+CREATE INDEX IF NOT EXISTS idx_orgid_scheme_code ON organization_identifiers(scheme, code);
 
 CREATE TABLE IF NOT EXISTS organization_names (
     organization_id TEXT NOT NULL,
@@ -1558,13 +1559,45 @@ def _refresh_visitor_search(con, kinds):
     # FTS5 rank uses corpus-wide statistics. Keep working text out of the corpus entirely.
     # _sync_logs copies the log entries it writes.
     for entity, inputs in (("person", {"persons"}), ("record", {"records", "volumes"}),
-                           ("organization", {"organizations"}), ("story", {"story"})):
+                           ("story", {"story"})):
         if kinds & inputs:
             con.execute("DELETE FROM visitor_fts WHERE entity_type = ?", (entity,))
             con.execute(
                 "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
                 "FROM search_fts WHERE entity_type = ?", (entity,),
             )
+    if kinds & {"organizations", "events", "persons", "records", "volumes", "project"}:
+        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'organization'")
+        # Exclude organisations referenced exclusively by living/private persons or solely by private records.
+        con.execute(
+            """INSERT INTO visitor_fts
+               SELECT f.entity_type, f.entity_id, f.title, f.body, f.original, f.title_terms
+               FROM search_fts f
+               WHERE f.entity_type = 'organization'
+                 AND (
+                   NOT EXISTS (
+                     SELECT 1 FROM events e WHERE e.organization_id = f.entity_id AND e.status <> 'superseded'
+                   )
+                   OR EXISTS (
+                     SELECT 1
+                     FROM events e
+                     JOIN event_participants ep ON ep.event_id = e.id
+                     JOIN persons p ON p.id = ep.person_id
+                     LEFT JOIN person_computed pc ON pc.person_id = p.id
+                     WHERE e.organization_id = f.entity_id
+                       AND e.status <> 'superseded'
+                       AND COALESCE(pc.is_living, 0) = 0
+                       AND COALESCE(p.privacy, 'default') <> 'private'
+                       AND (
+                         NOT EXISTS (SELECT 1 FROM event_evidence ee WHERE ee.event_id = e.id AND ee.record_id IS NOT NULL)
+                         OR EXISTS (
+                           SELECT 1 FROM event_evidence ee JOIN records r ON r.id = ee.record_id
+                           WHERE ee.event_id = e.id AND COALESCE(r.private, 0) = 0
+                         )
+                       )
+                   )
+                 )"""
+        )
     if "research" in kinds:
         con.execute("DELETE FROM visitor_fts WHERE entity_type = 'research'")
         # Read the final rows after legacy duplicate IDs have been resolved.

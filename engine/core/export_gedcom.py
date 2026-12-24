@@ -410,6 +410,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
             lines.extend(_ged_lines(1, '_FSFTID', p['familysearch_id']))
 
         if not hidden(pid):
+            emitted_event_ids: Set[str] = set()
             for ev in ev_by_person.get(pid, []):
                 org_id = ev.get("organization_id")
                 org = organizations.get(org_id) if org_id else None
@@ -432,6 +433,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                         lines.extend(event_lines(2, ev))
                         if reg_note:
                             lines.extend(_ged_lines(2, "NOTE", reg_note))
+                        emitted_event_ids.add(ev["id"])
                     elif ev["kind"] in ("military", "membership"):
                         ev_type = "Military service" if ev["kind"] == "military" else "Membership"
                         lines.append("1 EVEN")
@@ -441,6 +443,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                         note_text = " | ".join(x for x in (role_val, reg_note) if x)
                         if note_text:
                             lines.extend(_ged_lines(2, "NOTE", note_text))
+                        emitted_event_ids.add(ev["id"])
                     else:
                         gtag = tag_map.get(ev["kind"])
                         if not gtag:
@@ -450,17 +453,19 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                         lines.extend(event_lines(2, ev))
                         if reg_note:
                             lines.extend(_ged_lines(2, "NOTE", reg_note))
+                        emitted_event_ids.add(ev["id"])
                     continue
                 gtag = tag_map.get(ev["kind"])
                 if not gtag:
                     continue
                 lines.append(f"1 {gtag}")
                 lines.extend(event_lines(2, ev))
+                emitted_event_ids.add(ev["id"])
 
             for note in (p.get('notes'), original_name if '(' in original_name else ''):
                 if note:
                     lines.extend(_ged_lines(1, 'NOTE', note))
-            cited = {rid for ev in ev_by_person.get(pid, []) if ev['kind'] in tag_map
+            cited = {rid for ev in ev_by_person.get(pid, []) if ev['id'] in emitted_event_ids
                      for rid, _ in ev_evidence.get(ev['id'], []) if rid and rid not in hidden_records}
             for rec in con.execute('SELECT DISTINCT record_id, confidence FROM person_records WHERE person_id=?', (pid,)):
                 if rec['record_id'] and rec['record_id'] not in cited and rec['record_id'] not in hidden_records:

@@ -496,6 +496,7 @@ _PURE_FILE_OPS = frozenset({
 # consecutive runs of these (optionally interspersed with _PURE_FILE_OPS) sync once at the run boundary.
 _HARD_ONLY_CHECK_OPS = frozenset({
     "registry upsert",
+    "person living",
     "surname names",
     "surname origin",
     "surname import kotik",
