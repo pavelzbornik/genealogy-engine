@@ -48,7 +48,9 @@ export const en: Dictionary = {
   },
   status: {
     doc: 'documented by archive record',
+    docSource: 'documented by source',
     prob: 'probable',
+    probSource: 'probable source',
     fam: 'family source',
     mh: 'external tree only',
     unk: 'unverified',
@@ -95,6 +97,8 @@ export const en: Dictionary = {
   person: {
     directAncestor: 'direct ancestor',
     relative: 'relative',
+    sameSurname: 'same surname',
+    noProvenLink: 'no proven link',
     living: 'living',
     pedigreeCollapse: 'Pedigree collapse: Kekulé numbers',
     factsHeading: 'Events & Biography',
@@ -540,6 +544,7 @@ export const en: Dictionary = {
   },
   recordsPage: {
     title: 'Archival Records',
+    breadcrumbSources: 'Records and sources',
     searchPlaceholder: 'Search title, summary, volume or year…',
     searchAria: 'Search records',
     searchButton: 'Search',
@@ -547,6 +552,7 @@ export const en: Dictionary = {
     tableArchive: 'Archive',
     tableVolume: 'Volume',
     tableScan: 'Scan',
+    tableEntry: 'Entry',
     tableConcerns: 'Concerns',
     redBoxNote: 'The red box marks the transcribed entry. ',
     fullResNote: 'Click to open full resolution.',

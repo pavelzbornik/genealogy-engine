@@ -23,6 +23,13 @@ import {
 } from '../src/lib/db.ts';
 import { copyMediaTree } from '../src/lib/media.ts';
 import { getDictionary, formatIsoDate } from '../src/i18n/index.ts';
+import { getPlaceTimeline } from '../src/lib/insights.ts';
+import {
+  formatRecordDate,
+  isDatabaseVolume,
+  personRelationLabel,
+  personStatusBadge,
+} from '../src/lib/personLabels.ts';
 import { exportGedcom551, getResearchBadaniData, getFamilyPage, getLineageStoryGroups, getMainStory, getRecordsByIds, getStructuredNews, listAllDocuments, listStories } from '../src/lib/views.ts';
 import { vykresli, vyber } from '../src/lib/researchUi.js';
 import { buildFullFamilyGraph } from '../src/lib/familyTreeGraph.ts';
@@ -1154,4 +1161,144 @@ test('a profile shows one event per day and kind, with every source that records
   );
   assert.deepEqual(death.evidence.map((s) => s.record_id), ['succ', 'dc', 'souv', 'birth']);
   assert.deepEqual(prof.mapPoints.map((p) => [p.name, p.years]), [['Valbourg', [1926, 1931]], ['Montclar', [1926]]]);
+});
+
+test('unconnected people get neutral labels, source-scoped prob chips, and stay out of relative counts and place timelines', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genealogy-unconn-labels-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(engineSchemaSql());
+    db.exec(`
+      INSERT INTO _meta VALUES ('project_json', '${JSON.stringify({
+        locale: 'cs',
+        root_person_id: 'I1',
+        url_policy: { ancestor_prefix: '/osoba/', relative_prefix: '/pribuzny/', record_prefix: '/zdroj/' },
+        lineages: [{ slug: 'kovar', name: 'Kovářovi', forms: ['Kovář', 'Kowarz'] }],
+      })}');
+      INSERT INTO places (id, name, lat, lon, source_file) VALUES ('pl_lipa', 'Lípa', 49.5, 14.5, 'x');
+      INSERT INTO persons (id, slug, given_name, surname, full_name, sex, source_file) VALUES
+        ('I1', 'jan-kovar', 'Jan', 'Kovář', 'Jan Kovář', 'M', 'x'),
+        ('I2', 'petr-kovar', 'Petr', 'Kovář', 'Petr Kovář', 'M', 'x'),
+        ('I3', 'anna-kovarova-1973', 'Anna', 'Kovářová', 'Anna Kovářová', 'F', 'x'),
+        ('I4', 'karel-novy-1942', 'Karel', 'Nový', 'Karel Nový', 'M', 'x');
+      INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, primary_kekule, is_living, derived_status, birth_year, death_year, est_birth_min, est_birth_max) VALUES
+        ('I1', 1, 1, 1, 0, 'doc', 1880, 1950, 1880, 1880),
+        ('I2', 1, 0, NULL, 0, 'doc', 1885, 1955, 1885, 1885),
+        ('I3', 0, 0, NULL, 1, 'prob', 1973, NULL, NULL, NULL),
+        ('I4', 0, 0, NULL, 0, 'doc', NULL, 1995, 1940, 1945);
+      INSERT INTO volumes (id, archive, portal, title, extra_json, source_file) VALUES
+        ('v_matrika', 'SOA', 'digi', 'Matrika N', '{"kind":"parish_register"}', 'x'),
+        ('v_db', 'Archiv', 'portal', 'Databáze osob', '{"kind":"database"}', 'x');
+      INSERT INTO records (id, volume_id, kind, date_iso, date_text, title, source_file) VALUES
+        ('r_birth', 'v_matrika', 'baptism', '1880-03-10', '1880-03-10', 'Křest Jana', 'x'),
+        ('r_file', 'v_db', 'other', '2009-05-22', '2009-05-22', 'Archivní karta', 'x');
+      INSERT INTO events (id, kind, status, date_iso, year, precision, place_id, source_file) VALUES
+        ('e1', 'baptism', 'accepted', '1880-03-10', 1880, 'exact', 'pl_lipa', 'x'),
+        ('e2', 'residence', 'accepted', '1910-01-01', 1910, 'exact', 'pl_lipa', 'x'),
+        ('e4', 'other', 'accepted', '1970-01-01', 1970, 'exact', 'pl_lipa', 'x');
+      INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
+        ('e1', 'I1', 'principal', 'x'),
+        ('e1', 'I2', 'witness', 'x'),
+        ('e2', 'I2', 'resident', 'x'),
+        ('e4', 'I4', 'principal', 'x');
+      INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES
+        ('e1', 'r_birth', 'doc', 'x'),
+        ('e2', 'r_file', 'doc', 'x'),
+        ('e4', 'r_file', 'doc', 'x');
+      INSERT INTO visitor_fts (entity_type, entity_id, title, body, original) VALUES
+        ('person', 'I2', 'Petr Kovář', 'petr kovar', 'Petr Kovář'),
+        ('person', 'I3', 'Anna Kovářová', 'anna kovarova', 'Anna Kovářová'),
+        ('person', 'I4', 'Karel Nový', 'karel novy', 'Karel Nový');
+    `);
+  } finally {
+    db.close();
+  }
+
+  const cfgCs = getProjectConfig(dbPath);
+  const tCs = getDictionary('cs');
+  const tFr = getDictionary('fr');
+  const tEn = getDictionary('en');
+  const cfgFr = { ...cfgCs, locale: 'fr', lineages: [{ slug: 'marchand', name: 'Marchand', forms: ['Marchand'] }] };
+
+  // Connected vs unconnected labels across cs, fr, en
+  const p1 = getPersonProfile('jan-kovar', dbPath).person;
+  const p2 = getPersonProfile('petr-kovar', dbPath).person;
+  const p3 = getPersonProfile('anna-kovarova-1973', dbPath).person;
+  const p4 = getPersonProfile('karel-novy-1942', dbPath).person;
+
+  assert.equal(personRelationLabel(p2, cfgCs, tCs), 'příbuzný');
+  assert.equal(personRelationLabel(p3, cfgCs, tCs), 'jmenovec');
+  assert.equal(personRelationLabel(p4, cfgCs, tCs), 'bez doloženého vztahu');
+  assert.equal(
+    personRelationLabel({ in_main_component: false, surname: 'Marchand', full_name: 'Luc Marchand', primary_kekule: null }, cfgFr, tFr),
+    'porte notre nom',
+  );
+  assert.equal(
+    personRelationLabel({ in_main_component: false, surname: 'Marchand-Leblanc', full_name: 'Jean Marchand-Leblanc', primary_kekule: null }, cfgFr, tFr),
+    'porte notre nom',
+  );
+  assert.equal(
+    personRelationLabel({ in_main_component: false, surname: 'Dupont', full_name: 'Luc Dupont', primary_kekule: null }, cfgFr, tFr),
+    'sans lien établi',
+  );
+  assert.equal(
+    personRelationLabel({ in_main_component: false, surname: 'Marchand', full_name: 'Luc Marchand', primary_kekule: null }, cfgFr, tEn),
+    'same surname',
+  );
+  assert.equal(
+    personRelationLabel({ in_main_component: false, surname: 'Dupont', full_name: 'Luc Dupont', primary_kekule: null }, cfgFr, tEn),
+    'no proven link',
+  );
+
+  // prob on unconnected person is clearly about the source, not kinship
+  assert.deepEqual(personStatusBadge(p3, tCs), { cls: 'st-prob', label: 'pravděpodobný pramen' });
+  assert.deepEqual(personStatusBadge(p3, tFr), { cls: 'st-prob', label: 'source probable' });
+  assert.deepEqual(personStatusBadge(p3, tEn), { cls: 'st-prob', label: 'probable source' });
+
+  // Vital register doc vs non-vital doc (without lowering stored derived_status)
+  assert.equal(p1.derived_status, 'doc');
+  assert.equal(p1.has_vital_register_doc, true);
+  assert.deepEqual(personStatusBadge(p1, tCs), { cls: 'st-doc', label: 'doloženo matrikou' });
+
+  assert.equal(p2.derived_status, 'doc');
+  assert.equal(p2.has_vital_register_doc, false);
+  assert.deepEqual(personStatusBadge(p2, tCs), { cls: 'st-src', label: 'doloženo pramenem' });
+  assert.deepEqual(personStatusBadge(p2, tFr), { cls: 'st-src', label: 'prouvé par source' });
+  assert.deepEqual(personStatusBadge(p2, tEn), { cls: 'st-src', label: 'documented by source' });
+
+  assert.equal(p4.derived_status, 'doc');
+  assert.equal(p4.has_vital_register_doc, false);
+  assert.deepEqual(personStatusBadge(p4, tCs), { cls: 'st-src', label: 'doloženo pramenem' });
+
+  // Stats exclude unconnected people from mainFamily and inferredWindows
+  const stats = getStats(dbPath);
+  assert.equal(stats.mainFamily, 2);
+  assert.equal(stats.inferredWindows, 0);
+
+  // Place timeline excludes unconnected people so they are not shown as wider family
+  const tl = getPlaceTimeline('pl_lipa', dbPath);
+  assert.deepEqual(tl.bars.map((b) => b.id), ['I1', 'I2']);
+
+  // Search labels distinguish unconnected people without changing URLs
+  const hitsKovar = searchFts('kovar*', 'person', 10, dbPath);
+  const byId = Object.fromEntries(hitsKovar.map((h) => [h.entity_id, h]));
+  assert.equal(byId.I2.url, '/pribuzny/petr-kovar/');
+  assert.equal(byId.I2.badge, null);
+  assert.equal(byId.I3.url, '/pribuzny/anna-kovarova-1973/');
+  assert.equal(byId.I3.badge, 'jmenovec');
+
+  const hitsNovy = searchFts('Nový', 'person', 10, dbPath);
+  assert.equal(hitsNovy[0].badge, 'bez doloženého vztahu');
+
+  // Database volume metadata & Czech date formatting on source pages
+  const recDb = getRecordPage('r_file', dbPath).record;
+  assert.equal(recDb.volume_kind, 'database');
+  assert.equal(isDatabaseVolume(recDb.volume_kind), true);
+  assert.equal(isDatabaseVolume(getRecordPage('r_birth', dbPath).record.volume_kind), false);
+  assert.equal(formatRecordDate('2009-05-22', '2009-05-22', 'cs'), '22. 5. 2009');
+  assert.equal(formatRecordDate('10 octobre 2013', '2013-10-10', 'fr'), '10 octobre 2013');
+  assert.equal(formatRecordDate('', '2009-05-22', 'cs'), '22. 5. 2009');
+  assert.equal(formatRecordDate('2009-05', '2009-05', 'cs'), '5/2009');
 });

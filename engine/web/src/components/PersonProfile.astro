@@ -12,7 +12,8 @@ import Godparents from './Godparents.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { renderFanChartSvg } from '../lib/fanChart.ts';
 import { readingBadge } from '../lib/readingBadge.ts';
-import { formatIsoDate, getDictionary, getRoutes, kekuleRelation } from '../i18n/index.ts';
+import { formatRecordDate, isDatabaseVolume, personRelationLabel, personStatusBadge } from '../lib/personLabels.ts';
+import { formatIsoDate, getDictionary, getRoutes } from '../i18n/index.ts';
 
 const { data } = Astro.props;
 const cfg = getProjectConfig();
@@ -29,7 +30,7 @@ const yearsStr = p.years_text || (
         ? `† ${p.death_year}`
         : ''
 );
-const statusCls = ({ doc: 'st-doc', prob: 'st-prob', fam: 'st-fam', mh: 'st-mh' } as Record<string, string>)[p.derived_status] ?? 'st-unk';
+const statusBadge = personStatusBadge(p, t);
 
 function cleanPlaceUrl(placeId: string | null): string | null {
   if (!placeId) return null;
@@ -43,7 +44,7 @@ function cleanAddrUrl(addrId: string | null): string | null {
   return `${cfg.url_policy.house_prefix}${slug}/`;
 }
 
-const relLabel = p.primary_kekule ? kekuleRelation(p.primary_kekule, t.locale, p.sex) : t.person.relative;
+const relLabel = personRelationLabel(p, cfg, t);
 const fmtPersonYrs = (x: any) => {
   if (x.birth_year && x.death_year) return `${x.birth_year}–${x.death_year}`;
   if (x.birth_year) return `* ${x.birth_year}`;
@@ -213,9 +214,15 @@ function fmtAge(ageText: string | null | undefined): string {
             : <a href={step.url}>{step.full_name.split(' ')[0]} {step.years}</a>}
         </>
       ))
-    ) : (
+    ) : p.in_main_component ? (
       <>
         <a href={routes.familyTree}>{t.home.statsMainFamily}</a>
+        <span>→</span>
+        <span>{p.full_name}</span>
+      </>
+    ) : (
+      <>
+        <a href={routes.home}>{t.nav.home}</a>
         <span>→</span>
         <span>{p.full_name}</span>
       </>
@@ -233,7 +240,7 @@ function fmtAge(ageText: string | null | undefined): string {
         {t.person.lineagePrefix} {data.lineage.name}
       </a>
     )}
-    <span class={`chip ${statusCls}`}>{t.status[p.derived_status] ?? p.derived_status}</span>
+    <span class={`chip ${statusBadge.cls}`}>{statusBadge.label}</span>
     {occupations.slice(0, 3).map((occ: string) => (
       <span class="chip">{occ}</span>
     ))}
@@ -576,14 +583,16 @@ function fmtAge(ageText: string | null | undefined): string {
       <div class="recs">
         {data.records.map((r: any) => {
           const rb = readingBadge(r, t);
+          const recDate = formatRecordDate(r.date_text, r.date_iso, t.locale);
+          const scanLabel = isDatabaseVolume(r.volume_kind) ? t.recordsPage.tableEntry : t.record.scan;
           return (
           <article class="rec" id={`zapis-${r.id}`}>
             <div class="meta">
               <span class="chip st-doc">{t.eventKinds[r.kind] ?? r.kind}</span>{' '}
               {rb && <><span class={`chip ${rb.cls}`} title={rb.note || undefined}>{rb.label}</span>{' '}</>}
-              {r.date_text && <span>{r.date_text}</span>}
+              {recDate && <span>{recDate}</span>}
               {r.volume_title && <span> · {r.volume_title}</span>}
-              {r.scan && <span> · {t.record.scan} {r.scan}</span>}
+              {r.scan && <span> · {scanLabel} {r.scan}</span>}
               {r.url && <> · <a href={r.url} target="_blank" rel="noopener">{t.common.archiveShort} ↗</a></>}
             </div>
             <div><a href={r.href}><b>{r.title}</b></a></div>

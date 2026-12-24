@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { publicResearchFields, withDb, getProjectConfig, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags } from './db.ts';
+import { publicResearchFields, withDb, getProjectConfig, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags, vitalRegisterDocIds } from './db.ts';
 import { derivedBranches, hasDerivedBranches } from './branchTree.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
@@ -322,6 +322,7 @@ export function getBranchDetail(lineSlug: string, branchSlug: string, dbPath?: s
         id: String(r.id),
         title: String(r.title || r.id),
         kind: String(r.kind || 'other'),
+        date_iso: r.date_iso ? String(r.date_iso) : null,
         date_text: String(r.date_text || ''),
         summary: String(r.summary || ''),
         volume_title: String(r.volume_title || ''),
@@ -995,6 +996,10 @@ export function listAncestorsByGeneration(dbPath?: string) {
       }
     }
 
+    const vitalDocSet = vitalRegisterDocIds(
+      db,
+      rows.filter((r) => String(r.derived_status || 'unk') === 'doc').map((r) => String(r.id)),
+    );
     const byGen = new Map<number, Array<any>>();
     for (const r of rows) {
       const k = Number(r.primary_kekule);
@@ -1003,13 +1008,15 @@ export function listAncestorsByGeneration(dbPath?: string) {
       while (lk >= 16) lk = Math.floor(lk / 2);
       const line = lineByK.get(lk) ?? null;
       const list = byGen.get(gen) ?? [];
+      const st = String(r.derived_status || 'unk');
       list.push({
         id: String(r.id),
         k,
         gen,
         full_name: String(r.full_name),
         sex: String(r.sex || 'U'),
-        status: String(r.derived_status || 'unk'),
+        status: st,
+        has_vital_register_doc: st === 'doc' && vitalDocSet.has(String(r.id)),
         birth_year: r.birth_year != null ? Number(r.birth_year) : null,
         death_year: r.death_year != null ? Number(r.death_year) : null,
         is_living: Boolean(r.is_living),
@@ -1033,7 +1040,7 @@ export function getRecordsByIds(ids: string[], dbPath?: string) {
   return withDb((db) => {
     const ph = clean.map(() => '?').join(',');
     const rows = db.prepare(`
-      SELECT r.id, r.title, r.kind, r.date_text, r.summary, r.scan, r.url, r.boxes_json, r.orig_text, r.translation_text, r.private,
+      SELECT r.id, r.title, r.kind, r.date_iso, r.date_text, r.summary, r.scan, r.url, r.boxes_json, r.orig_text, r.translation_text, r.private,
              v.title AS volume_title
       FROM records r LEFT JOIN volumes v ON v.id = r.volume_id
       WHERE r.id IN (${ph})
@@ -1045,6 +1052,7 @@ export function getRecordsByIds(ids: string[], dbPath?: string) {
         id: rid,
         title: String(r.title || rid),
         kind: String(r.kind || 'other'),
+        date_iso: r.date_iso ? String(r.date_iso) : null,
         date_text: String(r.date_text || ''),
         summary: String(r.summary || ''),
         volume_title: String(r.volume_title || ''),
@@ -1140,6 +1148,11 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
       ORDER BY COALESCE(e.year, 9999)
     `).all(...parentIds) as Array<Record<string, any>>;
 
+    const famPeople = [father, mother, ...children].filter((x): x is Record<string, any> => Boolean(x));
+    const vitalDocSet = vitalRegisterDocIds(
+      db,
+      famPeople.filter((x) => String(x.derived_status || 'unk') === 'doc').map((x) => String(x.id)),
+    );
     const fmtP = (r?: Record<string, any>) =>
       r
         ? {
@@ -1147,6 +1160,7 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
             full_name: String(r.full_name),
             sex: String(r.sex || 'U'),
             status: String(r.derived_status || 'unk'),
+            has_vital_register_doc: String(r.derived_status || 'unk') === 'doc' && vitalDocSet.has(String(r.id)),
             birth_year: r.birth_year != null ? Number(r.birth_year) : null,
             death_year: r.death_year != null ? Number(r.death_year) : null,
             is_living: Boolean(r.is_living),

@@ -52,6 +52,8 @@ export interface Dictionary {
   person: {
     directAncestor: string;
     relative: string;
+    sameSurname: string;
+    noProvenLink: string;
     living: string;
     pedigreeCollapse: string;
     factsHeading: string;
@@ -491,6 +493,7 @@ export interface Dictionary {
   };
   recordsPage: {
     title: string;
+    breadcrumbSources: string;
     searchPlaceholder: string;
     searchAria: string;
     searchButton: string;
@@ -498,6 +501,7 @@ export interface Dictionary {
     tableArchive: string;
     tableVolume: string;
     tableScan: string;
+    tableEntry: string;
     tableConcerns: string;
     redBoxNote: string;
     fullResNote: string;

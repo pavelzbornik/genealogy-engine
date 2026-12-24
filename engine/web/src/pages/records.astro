@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import { getProjectConfig, withDb, foldAscii } from '../lib/db.ts';
 import { isUncertainReading, readingBadge } from '../lib/readingBadge.ts';
+import { formatRecordDate } from '../lib/personLabels.ts';
 import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
@@ -16,7 +17,7 @@ const perPage = isStatic ? 5000 : 80;
 
 const { total, matched, items, kindCounts, uncertainCount } = withDb((db) => {
   const rows = db.prepare(`
-    SELECT r.id, r.kind, r.date_text, r.year, r.title, r.summary,
+    SELECT r.id, r.kind, r.date_iso, r.date_text, r.year, r.title, r.summary,
            r.reading_confidence, r.reading_review, r.reading_note,
            v.title AS volume_title
     FROM records r
@@ -45,6 +46,7 @@ const { total, matched, items, kindCounts, uncertainCount } = withDb((db) => {
   const slice = filtered.slice((page - 1) * perPage, page * perPage).map((r) => ({
     id: String(r.id),
     kind: String(r.kind || 'other'),
+    date_iso: r.date_iso ? String(r.date_iso) : null,
     date_text: String(r.date_text || ''),
     title: String(r.title || r.id),
     summary: String(r.summary || ''),
@@ -93,12 +95,13 @@ const qs = (p: number, d = kind, unc = uncertainOnly) => {
   <div class="recs">
     {items.map((r) => {
       const rb = readingBadge(r, t);
+      const recDate = formatRecordDate(r.date_text, r.date_iso, t.locale);
       return (
       <div class="rec">
         <div class="meta">
           <span class="chip st-doc">{(t.eventKinds as Record<string, string>)[r.kind] ?? r.kind}</span>
           {rb && <span class={`chip ${rb.cls}`} title={rb.note || undefined}>{rb.label}</span>}
-          {r.date_text && <span>{r.date_text}</span>}
+          {recDate && <span>{recDate}</span>}
           {r.volume_title && <span> · {r.volume_title}</span>}
         </div>
         <div><a href={r.href}><b>{r.title}</b></a></div>

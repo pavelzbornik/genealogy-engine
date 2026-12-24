@@ -48,7 +48,9 @@ export const fr: Dictionary = {
   },
   status: {
     doc: 'prouvé par acte',
+    docSource: 'prouvé par source',
     prob: 'probable',
+    probSource: 'source probable',
     fam: 'source familiale',
     mh: 'arbre externe non vérifié',
     unk: 'non vérifié',
@@ -95,6 +97,8 @@ export const fr: Dictionary = {
   person: {
     directAncestor: 'ancêtre direct',
     relative: 'parent collatéral',
+    sameSurname: 'porte notre nom',
+    noProvenLink: 'sans lien établi',
     living: 'vivant(e)',
     pedigreeCollapse: 'Implexe (plusieurs lignées) : numéros Sosa',
     factsHeading: 'Événements et biographie',
@@ -540,6 +544,7 @@ export const fr: Dictionary = {
   },
   recordsPage: {
     title: 'Actes et registres',
+    breadcrumbSources: 'Actes et sources',
     searchPlaceholder: 'Chercher dans le titre, le résumé, le registre ou l’année…',
     searchAria: 'Chercher un acte',
     searchButton: 'Rechercher',
@@ -547,6 +552,7 @@ export const fr: Dictionary = {
     tableArchive: 'Archives',
     tableVolume: 'Registre',
     tableScan: 'Vue',
+    tableEntry: 'Fiche en ligne',
     tableConcerns: 'Personnes concernées',
     redBoxNote: 'Le cadre rouge indique le passage transcrit. ',
     fullResNote: 'Cliquez pour ouvrir l’extrait en pleine résolution.',

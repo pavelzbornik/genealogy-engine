@@ -2,7 +2,7 @@
  * Rich lineage & branch view builders over engine.sqlite
  * powering BranchSection, BranchGraph, LineTimeline, and LineMap.
  */
-import { withDb, getProjectConfig } from './db.ts';
+import { withDb, getProjectConfig, vitalRegisterDocIds } from './db.ts';
 import { branchTree, derivedBranches } from './branchTree.ts';
 import { getRecordsByIds } from './views.ts';
 import { getDictionary, kekuleRelation } from '../i18n/index.ts';
@@ -390,6 +390,10 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
           : '';
 
     // Ancestors grouped by generation
+    const vitalDocSet = vitalRegisterDocIds(
+      db,
+      lineAncRows.filter((r) => String(r.derived_status || 'unk') === 'doc').map((r) => String(r.id)),
+    );
     const byGen = new Map<number, Array<Record<string, any>>>();
     for (const r of lineAncRows) {
       const k = Number(r.primary_kekule);
@@ -397,6 +401,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       const slug = r.slug ? String(r.slug) : String(r.id);
       const extra = parseJson<Record<string, any>>(r.extra_json, {});
       const list = byGen.get(g) ?? [];
+      const st = String(r.derived_status || 'unk');
       list.push({
         id: String(r.id),
         slug,
@@ -404,7 +409,8 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         name: String(r.full_name),
         years: fmtYears(extra, r.birth_year != null ? Number(r.birth_year) : null, r.death_year != null ? Number(r.death_year) : null, Boolean(r.is_living)),
         facts: factsByPid.get(String(r.id)) ?? [],
-        st: String(r.derived_status || 'unk'),
+        st,
+        has_vital_register_doc: st === 'doc' && vitalDocSet.has(String(r.id)),
         href: `${ancPrefix}${slug}/`,
       });
       byGen.set(g, list);

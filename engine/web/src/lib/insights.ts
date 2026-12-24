@@ -366,8 +366,8 @@ export function getPlaceTimeline(
       FROM events e
       JOIN event_participants ep ON ep.event_id = e.id
       JOIN persons p ON p.id = ep.person_id
-      LEFT JOIN person_computed pc ON pc.person_id = p.id
-      WHERE e.place_id = ? AND e.status = 'accepted'
+      JOIN person_computed pc ON pc.person_id = p.id
+      WHERE e.place_id = ? AND e.status = 'accepted' AND pc.in_main_component = 1
         AND ep.role IN ('principal', 'groom', 'bride', 'household_head', 'resident')
       GROUP BY p.id
       ORDER BY COALESCE(pc.birth_year, MIN(e.year)) ASC, p.full_name ASC

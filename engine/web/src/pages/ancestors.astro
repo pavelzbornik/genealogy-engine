@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { listAncestorsByGeneration } from '../lib/views.ts';
+import { personStatusBadge } from '../lib/personLabels.ts';
 import { generationLabel, getDictionary, getRoutes, kekuleRelation } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
@@ -37,7 +38,9 @@ const fmtYrs = (p: any) => {
             </tr>
           </thead>
           <tbody>
-            {grp.people.map((p: any) => (
+            {grp.people.map((p: any) => {
+              const badge = personStatusBadge({ derived_status: p.status, has_vital_register_doc: p.has_vital_register_doc, in_main_component: true }, t);
+              return (
               <tr>
                 <td class="small muted">{p.k}</td>
                 <td>
@@ -53,9 +56,10 @@ const fmtYrs = (p: any) => {
                     </a>
                   )}
                 </td>
-                <td><span class={`chip st-${p.status}`}>{t.status[p.status] ?? p.status}</span></td>
+                <td><span class={`chip ${badge.cls}`}>{badge.label}</span></td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
