@@ -174,8 +174,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_show.add_argument("--media", action="store_true", help="List scan and preview paths and removal blockers")
     p_update = rec_sub.add_parser("update", help="Patch a record without replacing its events")
     p_update.add_argument("id", help="Canonical record ID")
-    p_update.add_argument("patch", help="JSON file or inline object with title, summary, url, scan, kind, date "
-                          "or transcription. Use null to clear optional fields.")
+    p_update.add_argument("patch", help="JSON file or inline object with title, summary, url, scan, kind, date, "
+                          "private or transcription. Use null to clear optional fields.")
     p_update.add_argument("--dry-run", action="store_true", help="Validate and list changes without writing")
 
     p_rec_rm = rec_sub.add_parser("remove", help="Remove a record; refuses while events, links or exceptions cite it")

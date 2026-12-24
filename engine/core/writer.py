@@ -640,6 +640,12 @@ def validate_record_bundle(
     cod_err = validate_cause_of_death(rec.get("cause_of_death"))
     if cod_err:
         errors.append({"severity": "hard", "code": "invalid_cause_of_death", "message": cod_err})
+    if "private" in rec and rec["private"] is not None and type(rec["private"]) is not bool:
+        errors.append({
+            "severity": "hard",
+            "code": "invalid_private",
+            "message": f"Record '{rec_id}' private flag must be a boolean (got {type(rec['private']).__name__})",
+        })
     errors.extend(validate_date_dict(rec.get("date"), f"record '{rec_id}'"))
 
     # A family record's date is when the family told us, and testimony needs no structured event to be kept.

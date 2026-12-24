@@ -20,7 +20,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.22"
+SCHEMA_VERSION = "1.3.23"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -159,9 +159,11 @@ CREATE TABLE IF NOT EXISTS records (
     read_by TEXT NOT NULL DEFAULT '',
     cause_of_death_json TEXT NOT NULL DEFAULT '',
     diffs_json TEXT NOT NULL DEFAULT '[]',
-    -- 1 for a record in a private family volume (or with no volume): the web shows no text or media for it.
+    -- 1 for a record in a private volume, marked private on the record, or with no volume: the web shows no text or media for it.
     -- Set by sync; the default fails closed until then.
     private INTEGER NOT NULL DEFAULT 1,
+    -- 1 when the canonical record JSON itself sets `"private": true`.
+    record_private INTEGER NOT NULL DEFAULT 0,
     source_file TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_rec_vol ON records(volume_id);
@@ -564,16 +566,26 @@ def _delete_for_file(con: sqlite3.Connection, rel_path: str, kind: str) -> None:
     con.execute("DELETE FROM search_fts WHERE source_file = ?", (rel_path,))
 
 
-def _split_private_records(con: sqlite3.Connection) -> None:
-    """Move the text of records in private family volumes (or with no volume) out of `records`, and back when published.
+def _volume_is_published(portal: str, extra_json: Optional[str]) -> bool:
+    """Whether a volume's records may be shown on the website (unless marked private on the record itself)."""
+    raw = json.loads(extra_json or "{}")
+    extra = raw.get("extra") if isinstance(raw.get("extra"), dict) else {}
+    if raw.get("private") or extra.get("private"):
+        return False
+    # Family testimony and references cited by an imported tree stay private until the author marks them public.
+    return portal not in ("family", "gedcom") or bool(extra.get("public"))
 
-    Also sets `records.private`, which the web reads to leave out the media of those records.
+
+def _split_private_records(con: sqlite3.Connection) -> None:
+    """Move the text of private records (private volume, record `"private": true`, or no volume) out of `records`,
+    and back when published.
+
+    Also sets `records.private`, which the web, books and GEDCOM export read to leave out their media and text.
     """
     volume_rows = con.execute("SELECT id, portal, extra_json FROM volumes").fetchall()
     published_volumes = {
         vid for vid, portal, extra_json in volume_rows
-        # Family testimony and references cited by an imported tree stay private until the author marks them public.
-        if portal not in ("family", "gedcom") or (json.loads(extra_json or "{}").get("extra") or {}).get("public")
+        if _volume_is_published(portal, extra_json)
     }
     # An unreviewed imported tree's references show nothing on the web: not their titles, dates or source details.
     unreviewed = {vid for vid, portal, _ in volume_rows if portal == "gedcom" and vid not in published_volumes}
@@ -582,31 +594,30 @@ def _split_private_records(con: sqlite3.Connection) -> None:
                 .get("kind") or "")
         con.execute("UPDATE volumes SET title=?, archive='', description='', url='', extra_json=? WHERE id=?",
                     (vid, json.dumps({"kind": kind, "extra": {"public": False}}), vid))
-    for rec_id, volume_id, summary, orig, trans, title, date_iso, year, date_text, src in con.execute(
-        "SELECT r.id, r.volume_id, p.summary, p.orig_text, p.translation_text, p.title, p.date_iso, p.year, "
-        "p.date_text, p.source_file FROM private_record_texts p JOIN records r ON r.id = p.record_id"
+    for rec_id, volume_id, record_private, summary, orig, trans, title, date_iso, year, date_text, src in con.execute(
+        "SELECT r.id, r.volume_id, r.record_private, p.summary, p.orig_text, p.translation_text, p.title, p.date_iso, "
+        "p.year, p.date_text, p.source_file FROM private_record_texts p JOIN records r ON r.id = p.record_id"
     ).fetchall():
-        # Fail closed: text goes back only to a volume that exists and is public or not a family volume.
-        if volume_id in published_volumes:
+        # Fail closed: text goes back only to a published volume when the record itself is not marked private.
+        if volume_id in published_volumes and not record_private:
             con.execute("UPDATE records SET summary=?, orig_text=?, translation_text=? WHERE id=?",
                         (summary, orig, trans, rec_id))
             if title is not None:
                 con.execute("UPDATE records SET title=?, date_iso=?, year=?, date_text=? WHERE id=?",
                             (title, date_iso, year, date_text or "", rec_id))
             con.execute("DELETE FROM private_record_texts WHERE record_id=?", (rec_id,))
-            con.execute("UPDATE search_fts SET entity_type='record' WHERE entity_type='private_record' AND entity_id=?",
-                        (rec_id,))
     # A record whose volume is missing counts as private too, so a deleted family volume never publishes its text,
     # even after a full rebuild. `record apply` refuses unknown volumes, so ordinary records always have one.
     stashed = {r[0] for r in con.execute("SELECT record_id FROM private_record_texts")}
     known_volumes = {vid for vid, _, _ in volume_rows}
-    for rec_id, volume_id, summary, orig, trans, title, date_iso, year, date_text, src in con.execute(
-        "SELECT id, volume_id, summary, orig_text, translation_text, title, date_iso, year, date_text, source_file "
-        "FROM records WHERE summary != '' OR orig_text != '' OR translation_text != '' OR volume_id IS NULL "
+    for rec_id, volume_id, record_private, summary, orig, trans, title, date_iso, year, date_text, src in con.execute(
+        "SELECT id, volume_id, record_private, summary, orig_text, translation_text, title, date_iso, year, "
+        "date_text, source_file FROM records WHERE summary != '' OR orig_text != '' OR translation_text != '' "
+        "OR record_private <> 0 OR volume_id IS NULL "
         "OR volume_id IN (SELECT id FROM volumes WHERE portal = 'gedcom') "
         "OR volume_id NOT IN (SELECT id FROM volumes)"
     ).fetchall():
-        if volume_id in published_volumes or rec_id in stashed:
+        if (volume_id in published_volumes and not record_private) or rec_id in stashed:
             continue
         # Without its volume entry nobody can tell a record was reviewed, so its title and dates stay back too.
         if volume_id in unreviewed or volume_id not in known_volumes:
@@ -619,11 +630,20 @@ def _split_private_records(con: sqlite3.Connection) -> None:
             con.execute("INSERT OR REPLACE INTO private_record_texts(record_id, summary, orig_text, translation_text, "
                         "source_file) VALUES (?,?,?,?,?)", (rec_id, summary, orig, trans, src))
             con.execute("UPDATE records SET summary='', orig_text='', translation_text='' WHERE id=?", (rec_id,))
-        con.execute("UPDATE search_fts SET entity_type='private_record' WHERE entity_type='record' AND entity_id=?",
-                    (rec_id,))
     # The flag covers records without text too, so the web and the static build can leave out their media.
     con.execute("UPDATE records SET private=1")
-    con.executemany("UPDATE records SET private=0 WHERE volume_id=?", [(vid,) for vid in published_volumes])
+    con.executemany(
+        "UPDATE records SET private=0 WHERE volume_id=? AND record_private=0",
+        [(vid,) for vid in published_volumes],
+    )
+    con.execute(
+        "UPDATE search_fts SET entity_type='private_record' "
+        "WHERE entity_type='record' AND entity_id IN (SELECT id FROM records WHERE private<>0)"
+    )
+    con.execute(
+        "UPDATE search_fts SET entity_type='record' "
+        "WHERE entity_type='private_record' AND entity_id IN (SELECT id FROM records WHERE private=0)"
+    )
 
 
 _LOG_COLUMNS = ("id", "log_date", "volume_id", "scans", "result", "person_ids_json", "record_ids_json", "text",
@@ -827,8 +847,8 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                     id, volume_id, scan, kind, date_iso, year, date_text, title, summary, url,
                     orig_lang, orig_text, translation_text, boxes_json, crop_status,
                     extraction_state, reading_confidence, reading_review, reading_note, read_by,
-                    cause_of_death_json, diffs_json, source_file
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    cause_of_death_json, diffs_json, record_private, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     rec_id, rec.get("volume_id") or "", str(rec.get("scan") or ""),
                     rec.get("kind") or "other", d.get("iso"), d.get("year"),
@@ -843,6 +863,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                     rec.get("read_by") or "",
                     json.dumps(rec["cause_of_death"], ensure_ascii=False) if rec.get("cause_of_death") else "",
                     json.dumps(rec.get("diffs") or [], ensure_ascii=False),
+                    int(bool(rec.get("private"))),
                     rel_path,
                 ),
             )

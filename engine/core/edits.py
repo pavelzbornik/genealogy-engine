@@ -156,6 +156,12 @@ def _validate_registry_entry(store, kind, entries, key):
                 for field in _JURISDICTION_SCALAR_FIELDS:
                     if field in jur and not _is_sqlite_scalar(jur[field]):
                         raise ValueError(f"Invalid field type in {kind} entry {key}")
+    if kind == "volumes":
+        if "private" in row and row["private"] is not None and type(row["private"]) is not bool:
+            raise ValueError("Volume private flag must be a boolean")
+        extra = row.get("extra")
+        if isinstance(extra, dict) and "private" in extra and extra["private"] is not None and type(extra["private"]) is not bool:
+            raise ValueError("Volume extra.private flag must be a boolean")
     if kind == "branches":
         if row.get("line_slug") not in {line["slug"] for line in store.load_project().get("lineages", [])}:
             raise ValueError("Unknown branch line_slug")
@@ -281,7 +287,7 @@ def _patch_transcription(current, patch):
 
 def update_record(root, record_id, patch, dry_run=False, db_path=None):
     """Patch one record under the workspace lock. Keep all graph shards untouched."""
-    fields = {"title", "summary", "url", "scan", "kind", "date", "transcription", "volume_id"}
+    fields = {"title", "summary", "url", "scan", "kind", "date", "transcription", "volume_id", "private"}
     if not isinstance(patch, dict) or not patch or set(patch) - fields:
         raise ValueError("Expected a non-empty record patch with only: " + ", ".join(sorted(fields)))
     store = CanonicalStore(root)
@@ -293,6 +299,10 @@ def update_record(root, record_id, patch, dry_run=False, db_path=None):
         for key, value in patch.items():
             if value is None and key not in ("kind", "volume_id"):
                 rec.pop(key, None)
+            elif key == "private":
+                if type(value) is not bool:
+                    raise ValueError("Expected boolean or null for private")
+                rec[key] = value
             elif key == "transcription":
                 updated = _patch_transcription(old.get(key), value)
                 if not updated:
