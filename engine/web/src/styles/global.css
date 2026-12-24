@@ -65,6 +65,7 @@ main.full { max-width: none; padding: 0; }
 .chip { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.82rem; padding: 0.15rem 0.6rem; border-radius: 999px; background: var(--accent-soft); color: #5a4632; text-decoration: none; }
 .chip .dot { width: 0.7rem; height: 0.7rem; border-radius: 50%; display: inline-block; }
 .st-doc { background: #e3f0e3; color: #2f6a3b; }
+.st-src { background: #eae8e1; color: #545047; }
 .st-prob, .st-mh { background: #f8ecd2; color: #7a5410; }
 .st-fam { background: #e6eef6; color: #3e6488; }
 .st-unk { background: #eeeae3; color: var(--unk); }

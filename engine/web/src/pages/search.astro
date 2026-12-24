@@ -49,7 +49,10 @@ const hits = q ? searchFts(q, kind || undefined, 50) : [];
         <div class="recs">
           {hits.map((h) => (
             <div class="rec">
-              <div class="meta"><span class="chip">{t.search.types[h.entity_type] ?? h.entity_type}</span></div>
+              <div class="meta">
+                <span class="chip">{t.search.types[h.entity_type] ?? h.entity_type}</span>
+                {h.badge && <> <span class="chip">{h.badge}</span></>}
+              </div>
               <div>
                 {h.url ? <a href={h.url}><b>{h.title}</b></a> : <b>{h.title}</b>}
               </div>

@@ -13,6 +13,7 @@ import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
 import { foldSearchLetters } from './searchLetters.js';
+import { personRelationLabel } from './personLabels.ts';
 
 export interface ProjectConfig {
   schema_version: number;
@@ -369,7 +370,7 @@ export function getStats(dbPath?: string) {
       events: count("SELECT COUNT(*) AS c FROM events WHERE status <> 'superseded'"),
       places: count('SELECT COUNT(*) AS c FROM places'),
       addresses: count('SELECT COUNT(*) AS c FROM addresses'),
-      inferredWindows: count('SELECT COUNT(*) AS c FROM person_computed WHERE birth_year IS NULL AND est_birth_min IS NOT NULL AND est_birth_max IS NOT NULL'),
+      inferredWindows: count('SELECT COUNT(*) AS c FROM person_computed WHERE in_main_component=1 AND birth_year IS NULL AND est_birth_min IS NOT NULL AND est_birth_max IS NOT NULL'),
       openResearch: db.prepare("SELECT public_flag, public_title FROM research_items WHERE public_flag = 1 AND status IS NOT 'uzavreno'")
         .all().filter((row) => publicResearchFields(row, {})).length,
     };
@@ -384,6 +385,57 @@ export function publicResearchFields(row: Record<string, unknown>, extra: Record
     status: String(row.status || 'k_provereni'),
     next_step: typeof remaining === 'string' && remaining.trim() ? remaining : null,
   };
+}
+
+const NON_REGISTER_VOLUME_KINDS = new Set([
+  'database',
+  'census',
+  'military',
+  'military_register',
+  'cadastre',
+  'succession',
+  'fiscal',
+  'family_document',
+  'family_tree',
+  'interview',
+  'gravestone',
+  'other',
+  'index',
+  'notarial',
+  'external_tree',
+]);
+
+export function vitalRegisterDocIds(db: DatabaseSync, personIds: string[]): Set<string> {
+  const clean = Array.from(new Set(personIds.filter(Boolean)));
+  if (clean.length === 0) return new Set();
+  const out = new Set<string>();
+  const chunkSize = 400;
+  for (let i = 0; i < clean.length; i += chunkSize) {
+    const chunk = clean.slice(i, i + chunkSize);
+    const ph = chunk.map(() => '?').join(',');
+    const rows = db.prepare(`
+      SELECT DISTINCT ep.person_id, v.extra_json AS volume_extra_json
+      FROM event_participants ep
+      JOIN events e ON e.id = ep.event_id
+      JOIN event_evidence ee ON ee.event_id = e.id
+      JOIN records r ON r.id = ee.record_id
+      LEFT JOIN volumes v ON v.id = r.volume_id
+      WHERE ep.person_id IN (${ph})
+        AND e.status = 'accepted'
+        AND e.kind IN ('birth', 'baptism', 'marriage', 'death', 'burial')
+        AND ep.role IN ('principal', 'groom', 'bride')
+        AND ee.confidence = 'doc'
+        AND r.kind IN ('birth', 'baptism', 'marriage', 'death', 'burial', 'N', 'O', 'Z')
+        AND COALESCE(v.portal, '') <> 'family'
+    `).all(...chunk) as Array<{ person_id: string; volume_extra_json?: string }>;
+    for (const row of rows) {
+      const vKind = String(parseJson<Record<string, any>>(row.volume_extra_json, {}).kind || '').trim().toLowerCase();
+      if (!NON_REGISTER_VOLUME_KINDS.has(vKind)) {
+        out.add(String(row.person_id));
+      }
+    }
+  }
+  return out;
 }
 
 export function getPersonProfile(slugOrId: string, dbPath?: string) {
@@ -645,7 +697,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
              r.title, r.summary, r.url, r.orig_text, r.translation_text, r.boxes_json, r.diffs_json, r.extraction_state, r.private,
              r.reading_confidence, r.reading_review, r.reading_note, r.cause_of_death_json,
              pr.role, pr.confidence,
-             v.archive, v.portal, v.title AS volume_title
+             v.archive, v.portal, v.title AS volume_title, v.extra_json AS volume_extra_json
       FROM person_records pr
       JOIN records r ON r.id = pr.record_id
       LEFT JOIN volumes v ON v.id = r.volume_id
@@ -680,6 +732,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         boxes: parseJson<number[][]>(r.boxes_json, []),
         diffs: parseJson<Array<{ co?: string; plati?: string; cte?: string }>>(r.diffs_json, []),
         volume_title: String(r.volume_title || r.volume_id || ''),
+        volume_kind: String(parseJson<Record<string, any>>(r.volume_extra_json, {}).kind || ''),
         archive: String(r.archive || ''),
         portal: String(r.portal || ''),
         scan: String(r.scan || ''),
@@ -1032,6 +1085,9 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       .filter((s) => s.anchor_id && sideRefs.has(s.anchor_id))
       .map((s) => ({ ...toNote(s), anchor: sideRefs.get(s.anchor_id!)! }));
 
+    // Green "register" badge requires doc evidence of the person's own birth/baptism/marriage/death/burial in a register.
+    const hasVitalRegisterDoc = String(pRow.derived_status || 'unk') === 'doc' && vitalRegisterDocIds(db, [pid]).has(pid);
+
     return {
       person: {
         id: pid,
@@ -1039,6 +1095,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         full_name: String(pRow.full_name || pid),
         given_name: String(pRow.given_name || ''),
         surname: String(pRow.surname || ''),
+        maiden_surname: String(pRow.maiden_surname || ''),
         sex: String(pRow.sex || 'U'),
         familysearch_id: pRow.familysearch_id ? String(pRow.familysearch_id) : null,
         notes: String(pRow.notes || ''),
@@ -1051,6 +1108,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         is_blood: Boolean(pRow.is_blood),
         is_living: Boolean(pRow.is_living),
         derived_status: String(pRow.derived_status || 'unk'),
+        has_vital_register_doc: hasVitalRegisterDoc,
         birth_year: pRow.birth_year != null ? Number(pRow.birth_year) : null,
         birth_date: pRow.birth_date ? String(pRow.birth_date) : null,
         death_year: pRow.death_year != null ? Number(pRow.death_year) : null,
@@ -1414,7 +1472,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
   return withDb((db) => {
     const cfg = getProjectConfigFromDb(db);
     const rec = db.prepare(`
-      SELECT r.*, v.archive, v.portal, v.title AS volume_title, v.url AS volume_url
+      SELECT r.*, v.archive, v.portal, v.title AS volume_title, v.url AS volume_url, v.extra_json AS volume_extra_json
       FROM records r
       LEFT JOIN volumes v ON v.id = r.volume_id
       WHERE r.id = ?
@@ -1499,6 +1557,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         id: String(rec.id),
         volume_id: String(rec.volume_id || ''),
         volume_title: String(rec.volume_title || rec.volume_id || ''),
+        volume_kind: String(parseJson<Record<string, any>>(rec.volume_extra_json, {}).kind || ''),
         archive: String(rec.archive || ''),
         portal: String(rec.portal || ''),
         scan: String(rec.scan || ''),
@@ -1687,20 +1746,33 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
       return [];
     }
 
+    const tDict = getDictionary(cfg.locale);
     return rows.map((r) => {
       const et = String(r.entity_type);
       const eid = String(r.entity_id);
       let url: string | null = null;
       let displayTitle = String(r.title || eid);
+      let badge: string | null = null;
       if (et === 'person') {
         const p = db.prepare(`
-          SELECT p.id, p.slug, p.full_name, pc.is_direct_ancestor
+          SELECT p.id, p.slug, p.full_name, p.surname, p.maiden_surname, p.sex,
+                 pc.is_direct_ancestor, pc.in_main_component, pc.primary_kekule
           FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id
           WHERE p.id = ?
         `).get(eid) as Record<string, any> | undefined;
         if (p) {
           displayTitle = String(p.full_name || eid);
           url = personUrl({ id: String(p.id), slug: p.slug ? String(p.slug) : null, is_direct_ancestor: p.is_direct_ancestor }, cfg);
+          if (!p.in_main_component) {
+            badge = personRelationLabel({
+              in_main_component: false,
+              primary_kekule: p.primary_kekule != null ? Number(p.primary_kekule) : null,
+              sex: String(p.sex || 'U'),
+              surname: String(p.surname || ''),
+              maiden_surname: String(p.maiden_surname || ''),
+              full_name: displayTitle,
+            }, cfg, tDict);
+          }
         }
       } else if (et === 'record') {
         const rec = db.prepare('SELECT title FROM records WHERE id = ?').get(eid) as { title?: string } | undefined;
@@ -1711,6 +1783,7 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
         entity_type: et,
         entity_id: eid,
         title: displayTitle,
+        badge,
         // search.astro renders highlights as HTML. Escape the indexed text first.
         snippet: originalSnippet(r).replaceAll('\x03', '…').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
           .replaceAll('\x01', '<mark>').replaceAll('\x02', '</mark>'),

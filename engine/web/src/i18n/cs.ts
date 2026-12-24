@@ -48,7 +48,9 @@ export const cs: Dictionary = {
   },
   status: {
     doc: 'doloženo matrikou',
+    docSource: 'doloženo pramenem',
     prob: 'pravděpodobné',
+    probSource: 'pravděpodobný pramen',
     fam: 'údaj od rodiny',
     mh: 'jen z cizího stromu',
     unk: 'zatím neověřeno',
@@ -95,6 +97,8 @@ export const cs: Dictionary = {
   person: {
     directAncestor: 'přímý předek',
     relative: 'příbuzný',
+    sameSurname: 'jmenovec',
+    noProvenLink: 'bez doloženého vztahu',
     living: 'žijící',
     pedigreeCollapse: 'V rodokmenu vícekrát (implex): Kekulého čísla',
     factsHeading: 'Události a životopis',
@@ -540,6 +544,7 @@ export const cs: Dictionary = {
   },
   recordsPage: {
     title: 'Zápisy z matrik',
+    breadcrumbSources: 'Zápisy a prameny',
     searchPlaceholder: 'Hledat v názvu, obsahu, knize nebo roku…',
     searchAria: 'Hledat zápis',
     searchButton: 'Hledat',
@@ -547,6 +552,7 @@ export const cs: Dictionary = {
     tableArchive: 'Archiv',
     tableVolume: 'Svazek',
     tableScan: 'Snímek',
+    tableEntry: 'Záznam',
     tableConcerns: 'Týká se',
     redBoxNote: 'Červeně je označené místo, ze kterého čteme. ',
     fullResNote: 'Kliknutím otevřete výřez v plném rozlišení.',

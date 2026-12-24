@@ -2,6 +2,7 @@
 import Base from '../../layouts/Base.astro';
 import { getProjectConfig } from '../../lib/db.ts';
 import { getFamilyPage, listStaticFamilyIds } from '../../lib/views.ts';
+import { personStatusBadge } from '../../lib/personLabels.ts';
 import { formatIsoDate, getDictionary, getRoutes } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
@@ -17,6 +18,7 @@ if (!data) {
 }
 
 const title = [data.father?.full_name, data.mother?.full_name].filter(Boolean).join(` ${t.common.and} `) || t.family.fallbackTitle;
+const statusFor = (p: any) => personStatusBadge({ derived_status: p.status, has_vital_register_doc: p.has_vital_register_doc, in_main_component: Boolean(p.in_main_component) }, t);
 const fmtYrs = (p: any) => {
   if (!p) return '';
   if (p.birth_year && p.death_year) return `${p.birth_year}–${p.death_year}`;
@@ -42,7 +44,7 @@ const fmtYrs = (p: any) => {
           <a href={data.father.profile_url}><b>{data.father.full_name}</b></a>
           {fmtYrs(data.father) && <span class="muted small"> ({fmtYrs(data.father)})</span>}
           <br />
-          <span class={`chip st-${data.father.status}`} style="margin-top:0.35rem">{t.status[data.father.status] ?? data.father.status}</span>
+          {(() => { const b = statusFor(data.father); return <span class={`chip ${b.cls}`} style="margin-top:0.35rem">{b.label}</span>; })()}
         </p>
       ) : (
         <p class="muted" style="margin:0">{t.family.fatherUnknown}</p>
@@ -56,7 +58,7 @@ const fmtYrs = (p: any) => {
           <a href={data.mother.profile_url}><b>{data.mother.full_name}</b></a>
           {fmtYrs(data.mother) && <span class="muted small"> ({fmtYrs(data.mother)})</span>}
           <br />
-          <span class={`chip st-${data.mother.status}`} style="margin-top:0.35rem">{t.status[data.mother.status] ?? data.mother.status}</span>
+          {(() => { const b = statusFor(data.mother); return <span class={`chip ${b.cls}`} style="margin-top:0.35rem">{b.label}</span>; })()}
         </p>
       ) : (
         <p class="muted" style="margin:0">{t.family.motherUnknown}</p>
@@ -85,13 +87,16 @@ const fmtYrs = (p: any) => {
       <p class="muted">{t.family.noChildren}</p>
     ) : (
       <div class="recs">
-        {data.children.map((ch: any) => (
+        {data.children.map((ch: any) => {
+          const b = statusFor(ch);
+          return (
           <div class="rec">
-            <span class={`chip st-${ch.status}`}>{t.status[ch.status] ?? ch.status}</span>{' '}
+            <span class={`chip ${b.cls}`}>{b.label}</span>{' '}
             <a href={ch.profile_url}><b>{ch.full_name}</b></a>
             {fmtYrs(ch) && <span class="muted small"> ({fmtYrs(ch)})</span>}
           </div>
-        ))}
+          );
+        })}
       </div>
     )}
   </section>

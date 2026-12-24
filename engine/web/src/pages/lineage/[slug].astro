@@ -9,6 +9,7 @@ import { getProjectConfig } from '../../lib/db.ts';
 import { getLineagePageData } from '../../lib/lineages.ts';
 import { getLineageHistoricalMaps } from '../../lib/metroTimeline.ts';
 import { getLineageStoryGroups, listStaticBranchPaths } from '../../lib/views.ts';
+import { formatRecordDate, isDatabaseVolume, personStatusBadge } from '../../lib/personLabels.ts';
 import { generationLabel, getDictionary, getRoutes, kekuleRelation } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
@@ -26,7 +27,7 @@ if (!l) {
 const rootP = l.rootSlug ? l.peopleMap[l.rootSlug] : null;
 const spouseP = l.spouseSlug ? l.peopleMap[l.spouseSlug] : null;
 const childP = l.childSlug ? l.peopleMap[l.childSlug] : null;
-const statusText = (st: string) => (t.status as Record<string, string>)[st] ?? st;
+const statusBadgeFor = (p: any) => personStatusBadge({ derived_status: p.st, has_vital_register_doc: p.has_vital_register_doc, in_main_component: true }, t);
 const rootRel = rootP ? (rootP.k ? kekuleRelation(rootP.k, t.locale, rootP.sex) : rootP.rel) : '';
 const oldMaps = getLineageHistoricalMaps(l.legacy_k ?? null);
 const thematic = getLineageStoryGroups().groups.find((g) => g.lineage.slug === l.slug)?.thematic ?? [];
@@ -137,14 +138,17 @@ const oldMapsHeading = t.locale === 'cs' ? 'Dobové mapy' : t.locale === 'fr' ? 
             </tr>
           </thead>
           <tbody>
-            {g.members.map((p: any) => (
+            {g.members.map((p: any) => {
+              const badge = statusBadgeFor(p);
+              return (
               <tr>
                 <td><a class="person-link" href={p.href}><span class="nm">{p.name}</span></a></td>
                 <td class="small">{p.years}</td>
                 <td class="small">{p.facts.slice(0, 2).join(' · ')}</td>
-                <td><span class={`chip st-${p.st}`}>{statusText(p.st)}</span></td>
+                <td><span class={`chip ${badge.cls}`}>{badge.label}</span></td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -167,7 +171,7 @@ const oldMapsHeading = t.locale === 'cs' ? 'Dobové mapy' : t.locale === 'fr' ? 
           {h.records.map((rk: string) => l.hypRecords[rk]).filter(Boolean).map((rec: any) => (
             <article class="rec">
               <div class="meta">
-                {rec.date_text} {rec.volume_title && <>· {rec.volume_title}</>} {rec.scan && <>· {t.record.scan} {rec.scan}</>}
+                {formatRecordDate(rec.date_text, rec.date_iso, t.locale)} {rec.volume_title && <>· {rec.volume_title}</>} {rec.scan && <>· {isDatabaseVolume(rec.volume_kind) ? t.recordsPage.tableEntry : t.record.scan} {rec.scan}</>}
               </div>
               <div class="title"><a href={rec.href}>{rec.title}</a></div>
               {rec.summary && <p class="small" style="margin:0">{rec.summary}</p>}

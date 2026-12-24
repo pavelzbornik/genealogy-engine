@@ -2,6 +2,7 @@
 import Base from '../../layouts/Base.astro';
 import { getProjectConfig, getRecordPage, listStaticSlugs } from '../../lib/db.ts';
 import { readingBadge } from '../../lib/readingBadge.ts';
+import { formatRecordDate, isDatabaseVolume } from '../../lib/personLabels.ts';
 import { formatIsoDate, getDictionary, getRoutes } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
@@ -16,6 +17,8 @@ if (!data) {
   return new Response('Record not found', { status: 404 });
 }
 const r = data.record;
+const isDatabase = isDatabaseVolume(r.volume_kind);
+const formattedDate = formatRecordDate(r.date_text, r.date_iso, t.locale);
 const rBadge = readingBadge(r, t);
 const boxes: number[][] = Array.isArray(r.boxes) ? r.boxes : [];
 const fmtYrs = (p: any) => {
@@ -37,7 +40,7 @@ const fmtAge = (ageText: string | null | undefined) => {
 ---
 <Base title={r.title}>
   <p class="crumbs">
-    <a href={routes.records}>{t.recordsPage.title}</a>
+    <a href={routes.records}>{isDatabase ? t.recordsPage.breadcrumbSources : t.recordsPage.title}</a>
     <span>·</span>
     <span class="chip" style="text-transform:uppercase;font-size:0.75rem;padding:0.08rem 0.5rem">{t.eventKinds[r.kind] ?? r.kind}</span>
     {rBadge && (
@@ -54,12 +57,12 @@ const fmtAge = (ageText: string | null | undefined) => {
   <div class="table-box">
     <table>
       <tbody>
-        {r.date_text && <tr><th>{t.recordsPage.tableDate}</th><td>{r.date_text}</td></tr>}
+        {formattedDate && <tr><th>{t.recordsPage.tableDate}</th><td>{formattedDate}</td></tr>}
         {r.archive && <tr><th>{t.recordsPage.tableArchive}</th><td>{r.archive}</td></tr>}
         {r.volume_title && <tr><th>{t.recordsPage.tableVolume}</th><td>{r.volume_title}</td></tr>}
         {(r.scan || r.url) && (
           <tr>
-            <th>{t.recordsPage.tableScan}</th>
+            <th>{isDatabase ? t.recordsPage.tableEntry : t.recordsPage.tableScan}</th>
             <td>
               {r.scan}
               {r.url && (
