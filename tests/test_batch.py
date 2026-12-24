@@ -401,3 +401,130 @@ def test_person_report_after_batch(tmp_path, capsys):
     assert json.loads(person["extra_json"])["unnamed_parents"]["mother"]["record_id"] == "rec_b_1890"
     assert "rec_b_1890" in {r["id"] for r in person["records"]}
     assert read_json(os.path.join(root, "data", "legacy_record_links.json"))[0]["person_id"] == "I1"
+
+
+def test_batch_syncs_once_per_deferred_run(tmp_path, monkeypatch):
+    from engine.core import db as db_mod, edits, research, surnames, write_checks
+    from engine.core.db import connect_db, default_db_path
+
+    root = _workspace(tmp_path)
+    _write_bundle(root)
+    calls = []
+    real_sync = db_mod.sync_db
+
+    def counted(ws_root, *args, **kwargs):
+        calls.append(ws_root)
+        return real_sync(ws_root, *args, **kwargs)
+
+    for mod in (db_mod, edits, research, surnames, write_checks):
+        monkeypatch.setattr(mod, "sync_db", counted, raising=False)
+
+    steps = [
+        {"op": "registry upsert", "kind": "volumes", "id": "vol_x_1890",
+         "entry": {"archive": "AD38", "portal": "iiif", "title": "X BMS 1890", "url": ""}},
+        {"op": "registry upsert", "kind": "places", "id": "pl_x",
+         "entry": {"name": "X", "country": "FR", "jurisdictions": []}},
+        {"op": "registry upsert", "kind": "places", "id": "pl_y",
+         "entry": {"name": "Y", "country": "FR", "jurisdictions": []}},
+        {"op": "registry upsert", "kind": "places", "id": "pl_z",
+         "entry": {"name": "Z", "country": "FR", "jurisdictions": []}},
+        {"op": "registry upsert", "kind": "places", "id": "pl_w",
+         "entry": {"name": "W", "country": "FR", "jurisdictions": []}},
+        {"op": "record apply", "bundle": "work/bundle.json"},
+        {"op": "record boxes", "record_id": "rec_b_1890", "boxes": [[0.1, 0.2, 0.5, 0.4]], "note": "acte 3"},
+        {"op": "person name-variant", "person_id": "I1", "name": "Jehan Dupond", "record_id": "rec_b_1890"},
+        {"op": "person name-variant", "person_id": "I1", "name": "Jean Dupond", "record_id": "rec_b_1890"},
+        {"op": "research add", "entry": {"id": "q1", "title": "Check index 1"}},
+        {"op": "research add", "entry": {"id": "q2", "title": "Check index 2"}},
+    ]
+    res = run_manifest(root, {"steps": steps})
+    assert res["ok"] is True, res
+    # On real apply: 1 flush for the 5 registry upserts + 1 flush for the 5 trailing steps
+    # (record apply syncs itself directly, which isn't monkeypatched in writer.py).
+    real_calls = [c for c in calls if c == os.path.abspath(root)]
+    scratch_calls = [c for c in calls if c != os.path.abspath(root)]
+    assert len(real_calls) == 2, f"expected 2 real-run flushes, got {len(real_calls)}"
+    assert len(scratch_calls) <= 3, f"expected <=3 scratch syncs, got {len(scratch_calls)}"
+
+    con = connect_db(default_db_path(root), read_only=True)
+    try:
+        places = {r[0] for r in con.execute("SELECT id FROM places")}
+        assert {"pl_x", "pl_y", "pl_z", "pl_w"}.issubset(places)
+        items = {r[0] for r in con.execute("SELECT id FROM research_items")}
+        assert {"q1", "q2"}.issubset(items)
+    finally:
+        con.close()
+
+
+def test_batch_deferred_run_rejects_bad_registry_field_type_in_rehearsal(tmp_path):
+    root = _workspace(tmp_path)
+    before = _data_digest(root)
+    steps = [
+        {"op": "registry upsert", "kind": "places", "id": "pl_good",
+         "entry": {"name": "Good", "country": "FR", "jurisdictions": []}},
+        {"op": "registry upsert", "kind": "places", "id": "pl_bad",
+         "entry": {"name": "Bad", "country": "FR", "lat": {"not": "a number"}, "jurisdictions": []}},
+        {"op": "registry upsert", "kind": "places", "id": "pl_after",
+         "entry": {"name": "After", "country": "FR", "jurisdictions": []}},
+    ]
+    res = run_manifest(root, {"steps": steps})
+    assert res["ok"] is False
+    assert _data_digest(root) == before
+    assert [s["status"] for s in res["steps"]] == ["rehearsed", "failed", "not run"]
+    assert "Invalid field type" in res["steps"][1]["error"]
+
+
+def test_batch_deferred_run_flushes_written_steps_when_real_run_fails_mid_run(tmp_path, monkeypatch):
+    from engine.core import batch
+    from engine.core.db import connect_db, default_db_path
+
+    root = _workspace(tmp_path)
+    steps = [
+        {"op": "registry upsert", "kind": "places", "id": f"pl_{i}",
+         "entry": {"name": f"Place {i}", "country": "FR", "jurisdictions": []}}
+        for i in range(4)
+    ]
+    real_step = batch._run_step
+
+    def fail_third(where, db_path, step):
+        if where == os.path.abspath(root) and step["id"] == "pl_2":
+            raise RuntimeError("disk hiccup")
+        return real_step(where, db_path, step)
+
+    monkeypatch.setattr(batch, "_run_step", fail_third)
+    res = run_manifest(root, {"steps": steps})
+    assert res["ok"] is False
+    assert [s["status"] for s in res["steps"]] == ["applied", "applied", "failed", "not run"]
+    assert "Steps 1-2 were written" in res["message"]
+    con = connect_db(default_db_path(root), read_only=True)
+    try:
+        places = {r[0] for r in con.execute("SELECT id FROM places")}
+        assert {"pl_0", "pl_1"}.issubset(places)
+        assert "pl_2" not in places
+    finally:
+        con.close()
+
+
+def test_batch_deferred_run_reports_sync_warning_on_real_flush_error(tmp_path, monkeypatch):
+    from engine.core import db as db_mod
+
+    root = _workspace(tmp_path)
+    steps = [
+        {"op": "registry upsert", "kind": "places", "id": f"pl_{i}",
+         "entry": {"name": f"Place {i}", "country": "FR", "jurisdictions": []}}
+        for i in range(3)
+    ]
+    real_sync = db_mod.sync_db
+
+    def fail_real_sync(ws_root, *args, **kwargs):
+        if ws_root == os.path.abspath(root):
+            raise RuntimeError("sqlite busy")
+        return real_sync(ws_root, *args, **kwargs)
+
+    monkeypatch.setattr(db_mod, "sync_db", fail_real_sync)
+    res = run_manifest(root, {"steps": steps})
+    assert res["ok"] is True
+    assert "sqlite busy" in res["steps"][-1].get("warning", "")
+    assert set(read_json(os.path.join(root, "data", "places.json"), {})) >= {"pl_0", "pl_1", "pl_2"}
+
+

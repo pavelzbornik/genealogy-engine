@@ -34,9 +34,10 @@ import os
 import shutil
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
-from .db import default_db_path, without_stored_findings
+from .db import default_db_path, deferred_post_sync, without_stored_findings
 from .scratch import BATCH_PREFIX, scratch_dir, sweep_stale
 from .storage import read_json
+from .write_checks import deferred_check_changes
 from . import cases, edits, research, surnames
 from .merge import rename_person
 
@@ -484,6 +485,60 @@ _DEFERRED_OPS = frozenset({
     "relationship remove",
 })
 
+# Operations that neither read nor write SQLite.
+_PURE_FILE_OPS = frozenset({
+    "record media",
+    "invites rename",
+    "invites revoke",
+}) | frozenset(op for op in OPS if op.startswith("case "))
+
+# Operations that only read/write canonical JSON/JSONL and sync SQLite after writing;
+# consecutive runs of these (optionally interspersed with _PURE_FILE_OPS) sync once at the run boundary.
+_HARD_ONLY_CHECK_OPS = frozenset({
+    "registry upsert",
+    "surname names",
+    "surname origin",
+    "surname import kotik",
+    "surname clear-book",
+    "surname import fr-insee",
+    "surname import cz-mvcr",
+    "surname clear-stats",
+    "surname remove",
+})
+_SOFT_STRICT_CHECK_OPS = _DEFERRED_OPS | frozenset({
+    "record update",
+    "person set-occupation",
+})
+_REFRESH_OPS = _SOFT_STRICT_CHECK_OPS | frozenset({"registry remove"})
+_DEFER_SYNC_OPS = _SOFT_STRICT_CHECK_OPS | _HARD_ONLY_CHECK_OPS | frozenset({
+    "registry remove",
+    "record boxes",
+    "record verify",
+    "record cause",
+    "person name-variant",
+    "person fs-id",
+    "person link-record",
+    "person unlink-record",
+    "person note",
+    "person side-note",
+    "person set-name",
+    "person sex",
+    "person living",
+    "person unnamed-parent",
+    "person set-recorded",
+    "research add",
+    "research event",
+    "research fix",
+    "research item update",
+    "research item remove",
+    "research item archive",
+    "research item reopen",
+    "research source set",
+    "research source remove",
+    "research request set",
+    "research request remove",
+})
+
 
 def _reasoner_snapshot(root: str, db_path: str) -> Dict[str, Any]:
     from .db import connect_db, sync_db
@@ -514,19 +569,119 @@ def _check_batch_reasoner(before: Dict[str, Any], after: Dict[str, Any], allow_s
 
 
 def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
-             on_result: Callable[[int, Dict[str, Any]], None], defer_reasoner: bool = False) -> bool:
+             on_result: Callable[[int, Dict[str, Any]], None], defer_reasoner: bool = False,
+             rehearsal: bool = False, allow_soft: bool = False) -> bool:
+    from .db import sync_db
+
+    dirty = False
+    dirty_refresh = False
+    dirty_last_idx = -1
+    run_needs_check = False
+    run_strict_soft = False
+    before_run_reasoner: Optional[Dict[str, Any]] = None
+
+    def flush(*, on_failure: bool = False) -> bool:
+        nonlocal dirty, dirty_refresh, dirty_last_idx, run_needs_check, run_strict_soft, before_run_reasoner
+        if not dirty:
+            return True
+        last_idx = dirty_last_idx
+        refresh = dirty_refresh
+        needs_check = run_needs_check
+        strict_soft = run_strict_soft
+        before_snap = before_run_reasoner
+        dirty = False
+        dirty_refresh = False
+        dirty_last_idx = -1
+        run_needs_check = False
+        run_strict_soft = False
+        before_run_reasoner = None
+        if rehearsal:
+            if on_failure:
+                return True
+            try:
+                if needs_check and not defer_reasoner and before_snap is not None:
+                    after_snap = _reasoner_snapshot(root, db_path)
+                    err = _check_batch_reasoner(before_snap, after_snap, allow_soft=not strict_soft)
+                    if err:
+                        on_result(last_idx, {"status": "failed", "error": err})
+                        return False
+                else:
+                    sync_db(root, db_path=db_path)
+            except (Exception, SystemExit) as exc:  # noqa: BLE001
+                on_result(last_idx, {"status": "failed", "error": _error_text(exc)})
+                return False
+            return True
+        try:
+            sync_db(root, db_path=db_path, refresh=refresh)
+        except Exception as exc:  # noqa: BLE001 – canonical files are already written
+            on_result(last_idx, {"warning": "written, but the SQLite sync failed: " + str(exc)})
+        return True
+
     with _deferred_reasoner(defer_reasoner):
         for n, step in enumerate(steps):
+            op = step["op"]
+            if op in _PURE_FILE_OPS:
+                try:
+                    result = _run_step(root, db_path, step)
+                except (Exception, SystemExit) as exc:  # noqa: BLE001
+                    on_result(n, {"status": "failed", "error": _error_text(exc)})
+                    flush(on_failure=True)
+                    return False
+                outcome: Dict[str, Any] = {"status": done, "result": result}
+                if isinstance(result, dict) and result.get("sync_error"):
+                    outcome["warning"] = "written, but the SQLite sync failed: " + str(result["sync_error"])
+                on_result(n, outcome)
+                continue
+
+            if op not in _DEFER_SYNC_OPS:
+                if not flush():
+                    return False
+                try:
+                    result = _run_step(root, db_path, step)
+                except (Exception, SystemExit) as exc:  # noqa: BLE001
+                    on_result(n, {"status": "failed", "error": _error_text(exc)})
+                    return False
+                outcome = {"status": done, "result": result}
+                if isinstance(result, dict) and result.get("sync_error"):
+                    outcome["warning"] = "written, but the SQLite sync failed: " + str(result["sync_error"])
+                on_result(n, outcome)
+                continue
+
+            step_strict_soft = op in _SOFT_STRICT_CHECK_OPS and not (allow_soft or bool(step.get("allow_soft")))
+            step_checked = op in _HARD_ONLY_CHECK_OPS or op in _SOFT_STRICT_CHECK_OPS
+            # Keep hard-only checks separate from strict-soft checks so an allowed soft finding from a
+            # registry/surname step is not blamed on a later strict-soft step.
+            if rehearsal and not defer_reasoner and run_needs_check and not run_strict_soft and step_strict_soft:
+                if not flush():
+                    return False
+            if rehearsal and not defer_reasoner and step_checked and not run_needs_check:
+                try:
+                    before_run_reasoner = _reasoner_snapshot(root, db_path)
+                except (Exception, SystemExit) as exc:  # noqa: BLE001
+                    on_result(n, {"status": "failed", "error": _error_text(exc)})
+                    return False
+
             try:
-                result = _run_step(root, db_path, step)
-            except (Exception, SystemExit) as exc:  # noqa: BLE001 – every failure must end in a per-step report
+                with deferred_post_sync(True), deferred_check_changes(True):
+                    result = _run_step(root, db_path, step)
+            except (Exception, SystemExit) as exc:  # noqa: BLE001
                 on_result(n, {"status": "failed", "error": _error_text(exc)})
+                flush(on_failure=True)
                 return False
+            dirty = True
+            dirty_last_idx = n
+            if op in _REFRESH_OPS:
+                dirty_refresh = True
+            if step_checked:
+                run_needs_check = True
+                if step_strict_soft:
+                    run_strict_soft = True
             outcome = {"status": done, "result": result}
             if isinstance(result, dict) and result.get("sync_error"):
                 outcome["warning"] = "written, but the SQLite sync failed: " + str(result["sync_error"])
             on_result(n, outcome)
-    return True
+
+    return flush()
 
 
 def _scratch_copy(root: str, db_path: str, scratch: str) -> str:
@@ -550,8 +705,6 @@ def run_manifest(
     allow_soft: bool = False,
 ) -> Dict[str, Any]:
     """Rehearse every step on a scratch copy; if all pass and not `dry_run`, run them on the workspace."""
-    from .write_checks import refresh_reasoner
-
     root = os.path.abspath(root)
     db_path = db_path or default_db_path(root)
     steps = check_manifest(root, manifest)
@@ -567,7 +720,8 @@ def run_manifest(
         scratch_db = _scratch_copy(root, db_path, scratch)
         before_reasoner = _reasoner_snapshot(scratch, scratch_db) if has_deferred else None
         with without_stored_findings():
-            rehearsed = _run_all(scratch, scratch_db, steps, "rehearsed", record, defer_reasoner=has_deferred)
+            rehearsed = _run_all(scratch, scratch_db, steps, "rehearsed", record,
+                                 defer_reasoner=has_deferred, rehearsal=True, allow_soft=allow_soft)
         if rehearsed and has_deferred and before_reasoner is not None:
             after_reasoner = _reasoner_snapshot(scratch, scratch_db)
             err = _check_batch_reasoner(before_reasoner, after_reasoner, allow_soft=batch_allow_soft)
@@ -586,9 +740,8 @@ def run_manifest(
         r.update(status="not run")
         r.pop("result", None)
         r.pop("warning", None)
-    applied = _run_all(root, db_path, steps, "applied", record, defer_reasoner=has_deferred)
-    if applied and has_deferred:
-        refresh_reasoner(root, db_path=db_path)
+    applied = _run_all(root, db_path, steps, "applied", record,
+                       defer_reasoner=has_deferred, rehearsal=False, allow_soft=allow_soft)
     if not applied:
         failed = next(r for r in report if r["status"] == "failed")
         written = failed["step"] - 1

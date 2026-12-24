@@ -5,7 +5,7 @@ import os
 import re
 import uuid
 
-from .db import sync_db
+from .db import is_post_sync_deferred, sync_db
 from .mailto import parse_addresses
 from .storage import CanonicalStore, append_jsonl, read_json, read_jsonl, workspace_lock, write_json_atomic
 
@@ -205,7 +205,8 @@ def add_item(root, item, db_path=None):
         # The stored status is only the default before the first event; replay_events derives the current one.
         items[item["id"]] = dict({"status": "k_provereni", "person_ids": [], "public": False, "extra": {}}, **item)
         write_json_atomic(items_path, items)
-        sync_db(root, db_path=db_path)
+        if not is_post_sync_deferred():
+            sync_db(root, db_path=db_path)
     return items[item["id"]]
 
 
@@ -374,7 +375,8 @@ def edit_research(root, group, key, fields=None, *, remove=False, dry_run=False,
                             _check_public(event.get("public_text"), sources, f"event {event['id']} public_text")
         if not dry_run:
             write_json_atomic(path, entries)
-            sync_db(root, db_path=db_path)
+            if not is_post_sync_deferred():
+                sync_db(root, db_path=db_path)
         return result
 
 
@@ -426,10 +428,11 @@ def write_event(root, fields, target=None, db_path=None, *, dry_run=False):
             return {"item_ids": event["item_ids"], "kind": event["kind"], "dry_run": True,
                     "files": [os.path.relpath(events_path, root)]}
         append_jsonl(events_path, row)
-        try:
-            sync_db(root, db_path=db_path)
-        except Exception as exc:
-            row = dict(row, sync_error=str(exc))
+        if not is_post_sync_deferred():
+            try:
+                sync_db(root, db_path=db_path)
+            except Exception as exc:
+                row = dict(row, sync_error=str(exc))
     return row
 
 
@@ -771,7 +774,8 @@ def set_request(root, request_id, fields, db_path=None):
                 seen.add(other)
                 stack.extend(requests.get(other, {}).get("waits_on") or [])
         write_json_atomic(requests_path, requests)
-        sync_db(root, db_path=db_path)
+        if not is_post_sync_deferred():
+            sync_db(root, db_path=db_path)
     return request
 
 
@@ -789,7 +793,8 @@ def remove_request(root, request_id, db_path=None):
             raise ValueError("%s has events; end it with a konec_zadosti event (result zruseno) instead" % request_id)
         removed = requests.pop(request_id)
         write_json_atomic(requests_path, requests)
-        sync_db(root, db_path=db_path)
+        if not is_post_sync_deferred():
+            sync_db(root, db_path=db_path)
     return {"removed": removed}
 
 

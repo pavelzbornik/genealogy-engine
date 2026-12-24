@@ -10,7 +10,7 @@ import tempfile
 
 from .calendars import fold_ascii
 from .consistency import recorded_error
-from .db import connect_db, default_db_path, sync_db
+from .db import connect_db, default_db_path, is_post_sync_deferred, sync_db
 from .layout import media_heads
 from .ontology import load_ontology
 from .writer import (
@@ -31,10 +31,30 @@ from .storage import CanonicalStore, append_jsonl, read_json, workspace_lock, wr
 
 
 def _sync_result(root, db_path, reasoner=False):
+    if is_post_sync_deferred():
+        return {}
     try:
         return {'sync': (refresh_reasoner if reasoner else sync_db)(root, db_path=db_path)}
     except Exception as exc:
         return {'sync_error': str(exc)}
+
+
+_REGISTRY_SCALAR_FIELDS = {
+    "volumes": ("archive", "portal", "title", "description", "url", "iiif_manifest"),
+    "places": ("name", "country", "admin_code", "parent_place_id", "lat", "lon"),
+    "addresses": ("place_id", "kind", "label", "house_number", "lat", "lon", "precision", "source", "note"),
+    "branches": ("line_slug", "slug", "name", "relation_type", "description"),
+    "documents": ("caption",),
+}
+_JURISDICTION_SCALAR_FIELDS = ("kind", "name", "from_year", "to_year", "seat_place_id", "denomination")
+
+
+def _is_sqlite_scalar(value):
+    if value is None or isinstance(value, (str, float, bytes)):
+        return True
+    if isinstance(value, int):
+        return -(1 << 63) <= value < (1 << 63)
+    return False
 
 
 REGISTRIES = {"volumes": "volume", "places": "place", "addresses": "address", "documents": "document", "branches": "branch"}
@@ -126,6 +146,15 @@ def _validate_registry_entry(store, kind, entries, key):
                 links(value)
 
     links(row)
+    for field in _REGISTRY_SCALAR_FIELDS.get(kind, ()):
+        if field in row and not _is_sqlite_scalar(row[field]):
+            raise ValueError(f"Invalid field type in {kind} entry {key}")
+    if kind == "places":
+        for jur in row.get("jurisdictions") or []:
+            if isinstance(jur, dict):
+                for field in _JURISDICTION_SCALAR_FIELDS:
+                    if field in jur and not _is_sqlite_scalar(jur[field]):
+                        raise ValueError(f"Invalid field type in {kind} entry {key}")
     if kind == "branches":
         if row.get("line_slug") not in {line["slug"] for line in store.load_project().get("lineages", [])}:
             raise ValueError("Unknown branch line_slug")

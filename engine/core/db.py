@@ -1442,6 +1442,7 @@ def _refresh_visitor_search(con, kinds):
 
 
 _SKIP_FINDINGS: contextvars.ContextVar[bool] = contextvars.ContextVar("engine_skip_stored_findings", default=False)
+_DEFER_POST_SYNC: contextvars.ContextVar[bool] = contextvars.ContextVar("engine_defer_post_sync", default=False)
 
 
 @contextlib.contextmanager
@@ -1453,6 +1454,20 @@ def without_stored_findings() -> Iterator[None]:
         yield
     finally:
         _SKIP_FINDINGS.reset(token)
+
+
+@contextlib.contextmanager
+def deferred_post_sync(enabled: bool = True) -> Iterator[None]:
+    """Tell post-write sync helpers to skip syncing; the caller flushes `sync_db` once for the run."""
+    token = _DEFER_POST_SYNC.set(enabled)
+    try:
+        yield
+    finally:
+        _DEFER_POST_SYNC.reset(token)
+
+
+def is_post_sync_deferred() -> bool:
+    return _DEFER_POST_SYNC.get()
 
 
 def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refresh: bool = False) -> Dict[str, Any]:
