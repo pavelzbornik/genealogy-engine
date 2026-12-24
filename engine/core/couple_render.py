@@ -116,7 +116,8 @@ def _line_svg(ln: Line, c: Dict[str, str]) -> str:
 def _page_html(page: Page, sheet: Sheet, c: Dict[str, str], index: int) -> str:
     bleed = sheet.bleed_mm
     w, h = page.trim_w + 2 * bleed, page.trim_h + 2 * bleed
-    sw = 0.25 if sheet.layout == "poster" else 0.18
+    scale = getattr(sheet, "paper_scale", None)      # an A size of the couple poster keeps its proportions
+    sw = 0.25 * scale if scale else 0.25 if sheet.layout == "poster" else 0.18
     svg = [f'<svg class="sheet-art" xmlns="http://www.w3.org/2000/svg" width="{_f(w)}mm" height="{_f(h)}mm" '
            f'viewBox="{_f(-bleed)} {_f(-bleed)} {_f(w)} {_f(h)}">',
            '<defs><pattern id="hatch" patternUnits="userSpaceOnUse" width="1.6" height="1.6" '

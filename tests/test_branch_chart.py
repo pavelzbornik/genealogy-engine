@@ -160,7 +160,7 @@ def test_naming_living_people_is_refused_on_a_shared_sheet_and_on_other_charts(f
     root, _, con = family
     other = render_chart(con, root, str(tmp_path / "y.html"), kind="couple", person="L2", name_living=True)
     assert "--name-living" in other["unsupported"]
-    other = render_chart(con, root, str(tmp_path / "y.html"), kind="couple", person="L2", layout="a0")
+    other = render_chart(con, root, str(tmp_path / "y.html"), kind="fan", person="L2", layout="a0")
     assert "a0" in other["unsupported"]
 
 
