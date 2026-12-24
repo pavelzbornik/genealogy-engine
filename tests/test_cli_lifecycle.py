@@ -127,6 +127,7 @@ OTHER = {
         'fr geneabank refresh|status|search',
         'it holdings|iiif|inventory|rubrica|window',
         'spatial geocode',
+        'spatial index status|update|clear',
     ),
 }
 

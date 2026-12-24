@@ -1407,10 +1407,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_sp_boot.add_argument("--no-sync", action="store_true", help="Skip pre-sync before inspecting SQLite")
     p_sp_boot.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON output")
 
-    p_sp_geo = sp_sub.add_parser("geocode", help="Populate missing lat/lon in data/places.json using country-specific geocoder adapters")
+    p_sp_geo = sp_sub.add_parser("geocode", help="Populate missing lat/lon and admin codes in data/places.json (offline place index first, Nominatim fallback)")
     p_sp_geo.add_argument("--country", default=None, help="Limit to one ISO-2 country code (e.g. CZ, FR, AT)")
-    p_sp_geo.add_argument("--dry-run", action="store_true", help="Preview coordinates without writing data/places.json")
-    p_sp_geo.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON output")
+    p_sp_geo.add_argument("--dry-run", action="store_true", help="Preview matches, ambiguous candidates, and unmatched places without writing data/places.json")
+    p_sp_geo.add_argument("--offline-only", action="store_true", help="Use only built offline country place indexes; make no network requests")
+    p_sp_geo.add_argument("--index-dir", default=None, help="Override the offline place-index cache directory")
+    p_sp_geo.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON output instead of a table")
+
+    p_sp_idx = sp_sub.add_parser("index", help="Manage offline country place indexes (e.g. Czech ČÚZK RÚIAN)")
+    sp_idx_sub = p_sp_idx.add_subparsers(dest="sp_idx_cmd", required=True)
+    p_sp_idx_st = sp_idx_sub.add_parser("status", help="Show local offline place index status, date, source, licence, and size")
+    p_sp_idx_st.add_argument("--country", default=None, help="Limit to one ISO-2 country code (e.g. CZ)")
+    p_sp_idx_st.add_argument("--index-dir", default=None, help="Override the offline place-index cache directory")
+    p_sp_idx_st.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON output")
+
+    p_sp_idx_upd = sp_idx_sub.add_parser("update", help="Download or rebuild a country's offline place index")
+    p_sp_idx_upd.add_argument("--country", required=True, help="ISO-2 country code to build or refresh (e.g. CZ)")
+    p_sp_idx_upd.add_argument("--source", default=None, help="Optional local archive/file path or URL instead of discovering the latest official release")
+    p_sp_idx_upd.add_argument("--index-dir", default=None, help="Override the offline place-index cache directory")
+    p_sp_idx_upd.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON output")
+
+    p_sp_idx_clr = sp_idx_sub.add_parser("clear", help="Remove a cached offline place index file")
+    p_sp_idx_clr.add_argument("--country", required=True, help="ISO-2 country code to remove (e.g. CZ)")
+    p_sp_idx_clr.add_argument("--index-dir", default=None, help="Override the offline place-index cache directory")
+    p_sp_idx_clr.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON output")
 
     return parser
 
@@ -3368,9 +3388,89 @@ def _main(argv: Optional[List[str]] = None) -> int:
             return 0
         if args.sp_cmd == "geocode":
             from .core.geocoder import geocode_places
-            res = geocode_places(root, country=args.country, dry_run=args.dry_run)
-            print(json.dumps(res, ensure_ascii=False, indent=2))
+            from .core.place_index import format_geocode_report
+            res = geocode_places(
+                root,
+                country=args.country,
+                dry_run=args.dry_run,
+                offline_only=args.offline_only,
+                index_dir=args.index_dir,
+            )
+            if args.as_json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+            else:
+                print(format_geocode_report(res), end="")
             return 0
+        if args.sp_cmd == "index":
+            from .core.place_index import get_place_index_provider, list_place_index_providers
+            if args.sp_idx_cmd == "status":
+                providers = list_place_index_providers()
+                if args.country:
+                    key = args.country.strip().upper()
+                    if key not in providers:
+                        print(f"No offline place index provider registered for country '{key}'.", file=sys.stderr)
+                        return 2
+                    providers = {key: providers[key]}
+                out = {
+                    code: prov.status(prov.default_index_path(args.index_dir))
+                    for code, prov in sorted(providers.items())
+                }
+                if args.as_json:
+                    print(json.dumps(out, ensure_ascii=False, indent=2))
+                else:
+                    for code, st in out.items():
+                        if st.get("built"):
+                            size_mb = st["size_bytes"] / (1024 * 1024)
+                            print(
+                                f"{code} ({st['provider']}): built — {st['entry_count']} entries "
+                                f"({st['municipality_count']} municipalities), data date {st['data_date']}, "
+                                f"{size_mb:.2f} MB"
+                            )
+                            print(f"  path: {st['path']}")
+                            print(f"  source: {st['source_name']} ({st['source_url']})")
+                            print(f"  licence: {st['licence']} — {st['attribution']}")
+                        else:
+                            print(f"{code} ({st['provider']}): not built ({st['path']})")
+                            print(f"  build with: engine spatial index update --country {code}")
+                return 0
+            if args.sp_idx_cmd == "update":
+                code = args.country.strip().upper()
+                prov = get_place_index_provider(code)
+                if prov is None:
+                    print(f"No offline place index provider registered for country '{code}'.", file=sys.stderr)
+                    return 2
+                idx_path = prov.default_index_path(args.index_dir)
+                meta = prov.build(index_path=idx_path, source=args.source)
+                if args.as_json:
+                    print(json.dumps(meta.to_dict(), ensure_ascii=False, indent=2))
+                else:
+                    size_mb = meta.size_bytes / (1024 * 1024)
+                    print(
+                        f"Built {meta.country} place index ({meta.provider}): "
+                        f"{meta.entry_count} entries ({meta.municipality_count} municipalities), "
+                        f"data date {meta.data_date}, {size_mb:.2f} MB"
+                    )
+                    print(f"  path: {meta.path}")
+                    print(f"  source: {meta.source_name} ({meta.source_url})")
+                    print(f"  licence: {meta.licence} — {meta.attribution}")
+                return 0
+            if args.sp_idx_cmd == "clear":
+                code = args.country.strip().upper()
+                prov = get_place_index_provider(code)
+                if prov is None:
+                    print(f"No offline place index provider registered for country '{code}'.", file=sys.stderr)
+                    return 2
+                idx_path = prov.default_index_path(args.index_dir)
+                removed = False
+                if os.path.isfile(idx_path):
+                    os.remove(idx_path)
+                    removed = True
+                res = {"country": code, "provider": prov.provider_name, "path": idx_path, "removed": removed}
+                if args.as_json:
+                    print(json.dumps(res, ensure_ascii=False, indent=2))
+                else:
+                    print(f"Removed {idx_path}" if removed else f"No cached index at {idx_path}")
+                return 0
 
     return 0
 
