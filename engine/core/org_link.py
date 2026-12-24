@@ -2,15 +2,14 @@
 from __future__ import annotations
 
 import copy
+import datetime
 import glob
 import os
 import re
-import sqlite3
 import unicodedata
 from collections import Counter, defaultdict
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
-from .db import connect_db, default_db_path
 from .organizations import (
     IDENTIFIER_FORMATS,
     ORGANIZATION_KINDS,
@@ -31,15 +30,16 @@ _SKIP_ARCHIVE_KINDS = frozenset({"resistance_file", "war_victim_file", "archive"
 _KIND_ALIASES: Dict[str, str] = {
     "epci": "municipality",
 }
+_CONF_RANK: Dict[str, int] = {"doc": 0, "prob": 1, "fam": 2, "mh": 3, "unk": 4}
 
-# Trailing parenthetical military unit abbreviations like "(62e RI)", "(1er GACA)", "(BA 153)"
+# Trailing parenthetical military unit abbreviations like "(101e RI)", "(9e GAC)", "(BA 901)"
 _TRAILING_MIL_ABBR_RE = re.compile(
     r"\s*\((?:\d+(?:er|re|e|ème|eme)?\s+[A-Z]{2,8}|[A-Z]{2,5}\s+\d+)\)\s*$"
 )
-# Unexpanded dotted abbreviations like "1 R.M.L.E." or "1 R.A.M."
+# Unexpanded dotted abbreviations like "1 X.Y.Z." or "2 A.B.C."
 _DOTTED_ABBR_RE = re.compile(r"\b[A-Z]\.(?:\s*[A-Z]\.){1,}")
-# Parenthetical year range like "(1914-1918)" or "(1939–1945)"
-_PAREN_YEAR_SPAN_RE = re.compile(r"\(\s*\d{4}\s*[-–]\s*\d{4}\s*\)")
+# Parenthetical year or year range like "(1914)" or "(1914-1918)"
+_PAREN_YEAR_RE = re.compile(r"\(\s*\d{4}(?:\s*[-–]\s*\d{4})?\s*\)")
 # Recognized parent unit nouns (FR / EN / CZ / DE)
 _PARENT_UNIT_NOUN_RE = re.compile(
     r"\b(?:r[ée]giment|bataillon|escadron|groupe|base\s+a[ée]rienne|flottille|escadrille|"
@@ -53,26 +53,36 @@ _FR_COMMUNE_ELISION_RE = re.compile(r"^(Commune)\s+de\s+([AEIOUYÀÂÄÉÈÊËÎ
 
 
 def _fold_ascii(text: str) -> str:
-    s = unicodedata.normalize("NFKD", str(text or ""))
+    s = str(text or "").replace("\u2019", "'").replace("\u2018", "'")
+    s = unicodedata.normalize("NFKD", s)
     return "".join(ch for ch in s if unicodedata.category(ch) != "Mn").lower().strip()
 
 
-def _slugify_org_id(name: str, existing: Set[str], code_suffix: str = "") -> str:
+def _slugify_org_id(
+    name: str,
+    existing_ids: Set[str],
+    existing_slugs: Set[str],
+    code_suffix: str = "",
+) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", _fold_ascii(name)).strip("-")
     if not base:
         base = "org"
     base = base[:100].rstrip("-")
+
+    def _free(oid: str) -> bool:
+        return oid not in existing_ids and organization_slug(oid) not in existing_slugs
+
     cand = f"org_{base}"
-    if cand not in existing:
+    if _free(cand):
         return cand
     if code_suffix:
         c2 = f"org_{base}-{code_suffix}"[:120].rstrip("-")
-        if c2 not in existing:
+        if _free(c2):
             return c2
     n = 2
     while True:
         c = f"org_{base}-{n}"[:120].rstrip("-")
-        if c not in existing:
+        if _free(c):
             return c
         n += 1
 
@@ -93,7 +103,7 @@ def normalize_military_unit_name(raw_name: Any) -> Tuple[Optional[str], Optional
         return None, "unexpanded_abbreviation"
 
     cleaned = _TRAILING_MIL_ABBR_RE.sub("", s).strip()
-    without_years = _PAREN_YEAR_SPAN_RE.sub("", cleaned).strip()
+    without_years = _PAREN_YEAR_RE.sub("", cleaned).strip()
     if not re.search(r"\d", without_years):
         return None, "missing_unit_number_or_generic_branch"
     if not _PARENT_UNIT_NOUN_RE.search(without_years):
@@ -152,7 +162,7 @@ def _match_seat_place(ref: Dict[str, Any], places: Dict[str, Any]) -> Optional[s
             if f"_{commune_code}_" in pid or pid.endswith(f"_{commune_code}"):
                 code_matches.append(pid)
                 continue
-            for field in ("insee_code", "commune_code", "code", "ruian_code"):
+            for field in ("admin_code", "insee_code", "commune_code", "code", "ruian_code"):
                 if str(p.get(field) or "").strip() == commune_code:
                     code_matches.append(pid)
                     break
@@ -180,8 +190,17 @@ def _parse_date_obj(from_val: Any, to_val: Any, fallback_date: Optional[Dict[str
         if not m:
             return None
         y = int(m.group(1))
+        if not (1000 <= y <= 2100):
+            return None
         mo = int(m.group(2)) if m.group(2) else None
         dy = int(m.group(3)) if m.group(3) else None
+        if mo is not None and not (1 <= mo <= 12):
+            return None
+        if dy is not None:
+            try:
+                datetime.date(y, mo or 1, dy)
+            except ValueError:
+                return None
         prec = "exact" if dy is not None else ("month" if mo is not None else "year")
         return s, y, mo, dy, prec
 
@@ -194,7 +213,7 @@ def _parse_date_obj(from_val: Any, to_val: Any, fallback_date: Optional[Dict[str
             d["month"] = mo
         if dy is not None:
             d["day"] = dy
-        if p_to and p_to[1] >= y and p_to[1] != y:
+        if p_to and p_to[1] > y:
             d["year_end"] = p_to[1]
             if prec == "year":
                 d["precision"] = "range"
@@ -230,20 +249,44 @@ def _load_refs(refs_path: str) -> List[Tuple[str, Dict[str, Any]]]:
     raise ValueError(f"Expected JSON object or list in {refs_path}")
 
 
-def _load_living_map(root: str, store: CanonicalStore, db_path: Optional[str]) -> Dict[str, bool]:
-    living: Dict[str, bool] = {}
-    dbp = db_path or default_db_path(root)
-    if os.path.isfile(dbp):
+def _compute_living_map(store: CanonicalStore, ev_shards: Dict[str, Dict[str, Any]]) -> Dict[str, bool]:
+    """Compute living status directly from canonical persons + events using the engine's unified rule."""
+    proj = read_json(store.project_path, {})
+    living_policy = proj.get("living_policy") if isinstance(proj, dict) else {}
+    presumed_dead_years = 100
+    if isinstance(living_policy, dict) and living_policy.get("presumed_dead_after_years") is not None:
         try:
-            con = connect_db(dbp)
-            try:
-                for row in con.execute("SELECT person_id, is_living FROM person_computed"):
-                    living[str(row["person_id"])] = bool(row["is_living"])
-            finally:
-                con.close()
-        except sqlite3.Error:
-            pass
-    # Canonical living_override always takes precedence
+            presumed_dead_years = int(living_policy["presumed_dead_after_years"])
+        except (TypeError, ValueError):
+            presumed_dead_years = 100
+    cutoff_year = datetime.date.today().year - presumed_dead_years
+
+    has_death: Set[str] = set()
+    birth_years: Dict[str, List[int]] = defaultdict(list)
+    for data in ev_shards.values():
+        for ev in data.values():
+            if not isinstance(ev, dict) or ev.get("status") == "superseded":
+                continue
+            ekind = ev.get("kind")
+            if ekind not in ("birth", "baptism", "death", "burial"):
+                continue
+            d = ev.get("date")
+            yr: Optional[int] = None
+            if isinstance(d, dict):
+                if isinstance(d.get("year"), int):
+                    yr = d["year"]
+                elif isinstance(d.get("iso"), str) and len(d["iso"]) >= 4 and d["iso"][:4].isdigit():
+                    yr = int(d["iso"][:4])
+            for part in ev.get("participants") or []:
+                if not isinstance(part, dict) or part.get("role") != "principal" or not part.get("person_id"):
+                    continue
+                pid = str(part["person_id"])
+                if ekind in ("death", "burial") and ev.get("status") == "accepted":
+                    has_death.add(pid)
+                elif ekind in ("birth", "baptism") and yr is not None:
+                    birth_years[pid].append(yr)
+
+    living: Dict[str, bool] = {}
     for pfile in sorted(glob.glob(os.path.join(store.data_dir, "persons", "*.json"))):
         pdata = read_json(pfile, {})
         if not isinstance(pdata, dict):
@@ -252,12 +295,12 @@ def _load_living_map(root: str, store: CanonicalStore, db_path: Optional[str]) -
             if not isinstance(p, dict):
                 continue
             ov = p.get("living_override")
-            if ov is True:
-                living[pid] = True
-            elif ov is False:
+            if ov is not None:
+                living[pid] = bool(ov)
+            elif pid in has_death:
                 living[pid] = False
             else:
-                living.setdefault(pid, False)
+                living[pid] = any(y > cutoff_year for y in birth_years.get(pid, ()))
     return living
 
 
@@ -335,7 +378,6 @@ def link_open_data_organizations(
         places = read_json(store.places_path(), {})
         addresses = read_json(store.addresses_path(), {})
         records = _all_records(store)
-        living_map = _load_living_map(root, store, db_path)
 
         # Load all canonical event shards and index events by record_id and existing (person_id, org_id) links
         ev_shards: Dict[str, Dict[str, Any]] = {}
@@ -353,21 +395,32 @@ def link_open_data_organizations(
                 all_event_ids.add(eid)
                 if not isinstance(ev, dict) or ev.get("status") == "superseded":
                     continue
+                seen_rids: Set[str] = set()
                 for evi in ev.get("evidence") or []:
                     if isinstance(evi, dict) and isinstance(evi.get("record_id"), str) and evi["record_id"]:
-                        events_by_record[evi["record_id"]].append((epath, eid))
+                        rid_evi = evi["record_id"]
+                        if rid_evi not in seen_rids:
+                            seen_rids.add(rid_evi)
+                            events_by_record[rid_evi].append((epath, eid))
                 oid = ev.get("organization_id")
                 if isinstance(oid, str) and oid:
                     for part in ev.get("participants") or []:
                         if isinstance(part, dict) and part.get("person_id"):
                             linked_person_orgs.add((str(part["person_id"]), oid))
 
+        living_map = _compute_living_map(store, ev_shards)
+
         # Index existing orgs by (scheme, code) and by normalized military_unit name
         org_by_identifier: Dict[Tuple[str, str], str] = {}
         org_by_mil_key: Dict[str, str] = {}
+        used_org_ids: Set[str] = set()
+        used_org_slugs: Set[str] = set()
         for oid, o in orgs.items():
+            used_org_ids.add(oid)
             if not isinstance(o, dict):
+                used_org_slugs.add(organization_slug(oid))
                 continue
+            used_org_slugs.add(str(o.get("slug") or organization_slug(oid)))
             for scheme, code in (o.get("identifiers") or {}).items():
                 if isinstance(code, str) and code.strip():
                     org_by_identifier[(scheme, code.strip())] = oid
@@ -379,7 +432,6 @@ def link_open_data_organizations(
         sensitive_living_details: List[Dict[str, str]] = []
 
         # Candidate plans per record before finalising org creation (so empty/all-skipped orgs aren't created)
-        # Each item: (record_id, org_spec, role, from_val, to_val)
         resolved_refs: List[Tuple[str, Dict[str, Any], str, Any, Any]] = []
 
         for rid, ref in ref_items:
@@ -453,31 +505,44 @@ def link_open_data_organizations(
 
             resolved_refs.append((rid, org_spec, role, from_val, to_val))
 
-        # Assign provisional org_ids per lookup_key (reusing existing orgs when present)
+        # Assign provisional org_ids per lookup_key / identifier (reusing existing orgs when present)
         key_to_org_id: Dict[Tuple[str, ...], str] = {}
+        planned_by_identifier: Dict[Tuple[str, str], str] = {}
         new_org_entries: Dict[str, Dict[str, Any]] = {}
-        used_org_ids: Set[str] = set(orgs.keys())
+
+        def _find_existing_org(spec: Dict[str, Any]) -> Optional[str]:
+            lk = spec["lookup_key"]
+            if lk[0] == "mil":
+                return org_by_mil_key.get(lk[1])
+            for scheme, code in spec["identifiers"].items():
+                if (scheme, code) in org_by_identifier:
+                    return org_by_identifier[(scheme, code)]
+            return None
 
         def _get_or_plan_org(spec: Dict[str, Any]) -> Tuple[str, bool]:
             lk = spec["lookup_key"]
             if lk in key_to_org_id:
                 oid = key_to_org_id[lk]
                 return oid, oid in new_org_entries
-            existing_oid: Optional[str] = None
-            if lk[0] == "mil":
-                existing_oid = org_by_mil_key.get(lk[1])
-            else:
-                for scheme, code in spec["identifiers"].items():
-                    if (scheme, code) in org_by_identifier:
-                        existing_oid = org_by_identifier[(scheme, code)]
-                        break
+            existing_oid = _find_existing_org(spec)
             if existing_oid:
                 key_to_org_id[lk] = existing_oid
                 return existing_oid, False
+            for scheme, code in spec["identifiers"].items():
+                if (scheme, code) in planned_by_identifier:
+                    oid = planned_by_identifier[(scheme, code)]
+                    key_to_org_id[lk] = oid
+                    # Merge any extra non-conflicting identifiers onto the planned org
+                    for s2, c2 in spec["identifiers"].items():
+                        if (s2, c2) not in org_by_identifier and (s2, c2) not in planned_by_identifier:
+                            new_org_entries[oid].setdefault("identifiers", {})[s2] = c2
+                            planned_by_identifier[(s2, c2)] = oid
+                    return oid, True
 
             code_suffix = next(iter(spec["identifiers"].values()), "")
-            oid = _slugify_org_id(spec["name"], used_org_ids, code_suffix=code_suffix)
+            oid = _slugify_org_id(spec["name"], used_org_ids, used_org_slugs, code_suffix=code_suffix)
             used_org_ids.add(oid)
+            used_org_slugs.add(organization_slug(oid))
             entry: Dict[str, Any] = {
                 "id": oid,
                 "name": spec["name"],
@@ -485,6 +550,8 @@ def link_open_data_organizations(
             }
             if spec["identifiers"]:
                 entry["identifiers"] = dict(spec["identifiers"])
+                for scheme, code in spec["identifiers"].items():
+                    planned_by_identifier[(scheme, code)] = oid
             if spec["seat_place_id"]:
                 entry["seat_place_id"] = spec["seat_place_id"]
             if spec["summary"]:
@@ -516,14 +583,28 @@ def link_open_data_organizations(
                 pass2.append((rid, spec, role, from_val, to_val, ev_locs))
 
         def _is_blocked_for_participants(spec: Dict[str, Any], person_ids: Iterable[str], rid: str) -> bool:
-            cat = sensitive_organization_category(spec["name"], spec["summary"], spec["kind"])
-            if cat == "political_party":
+            cats: List[str] = []
+            c_spec = sensitive_organization_category(spec["name"], spec["summary"], spec["kind"])
+            if c_spec is not None:
+                cats.append(c_spec)
+            existing_oid = _find_existing_org(spec)
+            if existing_oid and isinstance(orgs.get(existing_oid), dict):
+                ex = orgs[existing_oid]
+                c_ex = sensitive_organization_category(
+                    str(ex.get("name") or ""),
+                    str(ex.get("summary") or ""),
+                    str(ex.get("kind") or ""),
+                    ex.get("former_names") or (),
+                )
+                if c_ex is not None:
+                    cats.append(c_ex)
+            if "political_party" in cats:
                 skipped["sensitive_living"] += 1
-                sensitive_living_details.append({"record_id": rid, "org_name": spec["name"], "category": cat})
+                sensitive_living_details.append({"record_id": rid, "org_name": spec["name"], "category": "political_party"})
                 return True
-            if cat is not None and any(living_map.get(pid, False) for pid in person_ids):
+            if cats and any(living_map.get(pid, False) for pid in person_ids):
                 skipped["sensitive_living"] += 1
-                sensitive_living_details.append({"record_id": rid, "org_name": spec["name"], "category": cat})
+                sensitive_living_details.append({"record_id": rid, "org_name": spec["name"], "category": cats[0]})
                 return True
             return False
 
@@ -572,18 +653,18 @@ def link_open_data_organizations(
 
         # Pass 2: records with only death/burial/etc. events (e.g. war graves or MPF death cards)
         for rid, spec, role, from_val, to_val, locs in pass2:
-            # Find principal person(s), shard, confidence, and fallback date from existing events
             shard_path = locs[0][0]
             principals: List[str] = []
-            best_conf = "prob"
+            confs_found: List[str] = []
             fallback_date: Optional[Dict[str, Any]] = None
             for ep, eid in locs:
                 ev = ev_shards[ep][eid]
-                if fallback_date is None and isinstance(ev.get("date"), dict):
+                # Only use a death date (not birth or post-death burial) as fallback date
+                if fallback_date is None and ev.get("kind") == "death" and isinstance(ev.get("date"), dict):
                     fallback_date = ev["date"]
                 for evi in ev.get("evidence") or []:
-                    if isinstance(evi, dict) and evi.get("record_id") == rid and evi.get("confidence") == "doc":
-                        best_conf = "doc"
+                    if isinstance(evi, dict) and evi.get("record_id") == rid and isinstance(evi.get("confidence"), str):
+                        confs_found.append(evi["confidence"])
                 for part in ev.get("participants") or []:
                     if isinstance(part, dict) and part.get("role") == "principal" and part.get("person_id"):
                         pid = str(part["person_id"])
@@ -596,6 +677,7 @@ def link_open_data_organizations(
             if _is_blocked_for_participants(spec, principals, rid):
                 continue
 
+            best_conf = min(confs_found, key=lambda c: _CONF_RANK.get(c, 99)) if confs_found else "prob"
             oid, is_new = _get_or_plan_org(spec)
             unlinked_principals = [pid for pid in principals if (pid, oid) not in linked_person_orgs]
             if not unlinked_principals:

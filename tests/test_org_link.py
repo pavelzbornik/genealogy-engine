@@ -2,8 +2,13 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from engine.core.db import connect_db, default_db_path, sync_db
 from engine.core.org_link import link_open_data_organizations, normalize_military_unit_name
@@ -194,6 +199,7 @@ def test_normalize_military_unit_name_and_doubtful_guards():
 
     for raw in [
         "Aéronautique militaire (1914-1918)",
+        "Légion étrangère (1914)",
         "compagnie Colonelle",
         "1 R.M.L.E.",
         "1 R.A.M.",
@@ -314,3 +320,158 @@ def test_cli_organization_link_open_data(tmp_path: Path, capsys):
     assert out2["dry_run"] is False
     assert out2["organizations_created"] == 1
     assert (root / "data" / "organizations.json").exists()
+
+
+def test_org_link_edge_cases_stale_db_dates_admin_code_reuse_and_conflicts(tmp_path: Path):
+    """Regression coverage for Round 1 findings (stale/absent DB, invalid dates, admin_code,
+    existing sensitive org reuse, multi-identifier in-batch dedup, conflict_other_org, curly apostrophe)."""
+    root = tmp_path / "edge_ws"
+    (root / "data" / "persons").mkdir(parents=True)
+    (root / "data" / "events" / "by-volume").mkdir(parents=True)
+    (root / "data" / "records").mkdir(parents=True)
+    (root / "data" / "relationships").mkdir(parents=True)
+    write_json_atomic(root / "project.json", {
+        "schema_version": 1, "id": "edge", "locale": "fr", "name": "Edge",
+        "root_person_id": "P_DEC", "adapters": ["fr"],
+    })
+    # Place matched strictly via canonical admin_code (non-matching id & homonym names)
+    write_json_atomic(root / "data" / "places.json", {
+        "pl_saint_loup_a": {"id": "pl_saint_loup_a", "name": "Saint-Loup", "admin_code": "99111"},
+        "pl_saint_loup_b": {"id": "pl_saint_loup_b", "name": "Saint-Loup", "admin_code": "99222"},
+    })
+    write_json_atomic(root / "data" / "addresses.json", {})
+    write_json_atomic(root / "data" / "volumes.json", {
+        "vol_od": {"id": "vol_od", "archive": "OD", "portal": "od", "title": "OD", "kind": "database"},
+    })
+    write_json_atomic(root / "data" / "documents.json", {})
+    # Pre-existing orgs: neutral legal name with sensitive former_names; military unit with curly apostrophe; existing org for conflict
+    write_json_atomic(root / "data" / "organizations.json", {
+        "org_alpha_reused": {
+            "id": "org_alpha_reused",
+            "name": "Alpha Holding s.r.o.",
+            "kind": "company",
+            "identifiers": {"cz_ico": "55554444"},
+            "former_names": [{"name": "Sanatorium Alpha"}],
+        },
+        "org_existing_unit": {
+            "id": "org_existing_unit",
+            "name": "102e régiment d\u2019infanterie",
+            "kind": "military_unit",
+        },
+        "org_other_holder": {
+            "id": "org_other_holder",
+            "name": "Other Corp",
+            "kind": "company",
+            "identifiers": {"cz_ico": "33332222"},
+        },
+    })
+    # Note: NO SQLite DB synced (absent DB) AND P_LIV_UNSYNCED has living_override=None (born 1988, no death!)
+    write_json_atomic(root / "data" / "persons" / "0.json", {
+        "P_DEC": {"id": "P_DEC", "slug": "jean-old", "given_name": "Jean", "surname": "Old", "full_name": "Jean Old", "sex": "M", "living_override": False},
+        "P_LIV_UNSYNCED": {"id": "P_LIV_UNSYNCED", "slug": "marc-young", "given_name": "Marc", "surname": "Young", "full_name": "Marc Young", "sex": "M"},
+    })
+    write_json_atomic(root / "data" / "records" / "od.json", {
+        "r_sens_unsynced": {"id": "r_sens_unsynced", "volume_id": "vol_od", "kind": "membership", "title": "Union"},
+        "r_reused_sens": {"id": "r_reused_sens", "volume_id": "vol_od", "kind": "membership", "title": "Holding"},
+        "r_party_dec": {"id": "r_party_dec", "volume_id": "vol_od", "kind": "membership", "title": "Party"},
+        "r_baddate_death": {"id": "r_baddate_death", "volume_id": "vol_od", "kind": "death", "title": "Death"},
+        "r_admin_code": {"id": "r_admin_code", "volume_id": "vol_od", "kind": "membership", "title": "Commune"},
+        "r_multi_id_1": {"id": "r_multi_id_1", "volume_id": "vol_od", "kind": "occupation", "title": "Multi 1"},
+        "r_multi_id_2": {"id": "r_multi_id_2", "volume_id": "vol_od", "kind": "occupation", "title": "Multi 2"},
+        "r_conflict": {"id": "r_conflict", "volume_id": "vol_od", "kind": "occupation", "title": "Conflict"},
+    })
+    write_json_atomic(root / "data" / "events" / "by-volume" / "od.json", {
+        "ev_liv_birth": {
+            "id": "ev_liv_birth", "kind": "birth", "status": "accepted",
+            "date": {"iso": "1988-06-15", "year": 1988, "precision": "exact"},
+            "participants": [{"person_id": "P_LIV_UNSYNCED", "role": "principal"}],
+            "evidence": [{"record_id": "r_sens_unsynced", "confidence": "prob"}],
+        },
+        "ev_sens_unsynced": {
+            "id": "ev_sens_unsynced", "kind": "membership", "status": "accepted",
+            "date": {"iso": "2020", "year": 2020, "precision": "year"},
+            "participants": [{"person_id": "P_LIV_UNSYNCED", "role": "principal"}],
+            "evidence": [{"record_id": "r_sens_unsynced", "confidence": "prob"}],
+        },
+        "ev_reused_sens": {
+            "id": "ev_reused_sens", "kind": "membership", "status": "accepted",
+            "date": {"iso": "2021", "year": 2021, "precision": "year"},
+            "participants": [{"person_id": "P_LIV_UNSYNCED", "role": "principal"}],
+            "evidence": [{"record_id": "r_reused_sens", "confidence": "prob"}],
+        },
+        "ev_party_dec": {
+            "id": "ev_party_dec", "kind": "membership", "status": "accepted",
+            "date": {"iso": "1930", "year": 1930, "precision": "year"},
+            "participants": [{"person_id": "P_DEC", "role": "principal"}],
+            "evidence": [{"record_id": "r_party_dec", "confidence": "prob"}],
+        },
+        "ev_baddate_death": {
+            "id": "ev_baddate_death", "kind": "death", "status": "accepted",
+            "date": {"iso": "1915-05-01", "year": 1915, "precision": "exact"},
+            "participants": [{"person_id": "P_DEC", "role": "principal"}],
+            "evidence": [{"record_id": "r_baddate_death", "confidence": "fam"}],
+        },
+        "ev_admin_code": {
+            "id": "ev_admin_code", "kind": "membership", "status": "accepted",
+            "date": {"iso": "1950", "year": 1950, "precision": "year"},
+            "participants": [{"person_id": "P_DEC", "role": "principal"}],
+            "evidence": [{"record_id": "r_admin_code", "confidence": "prob"}],
+        },
+        "ev_multi_1": {
+            "id": "ev_multi_1", "kind": "occupation", "status": "accepted",
+            "date": {"iso": "1960", "year": 1960, "precision": "year"},
+            "participants": [{"person_id": "P_DEC", "role": "principal"}],
+            "evidence": [{"record_id": "r_multi_id_1", "confidence": "prob"}],
+        },
+        "ev_multi_2": {
+            "id": "ev_multi_2", "kind": "occupation", "status": "accepted",
+            "date": {"iso": "1961", "year": 1961, "precision": "year"},
+            "participants": [{"person_id": "P_DEC", "role": "principal"}],
+            "evidence": [{"record_id": "r_multi_id_2", "confidence": "prob"}],
+        },
+        "ev_conflict": {
+            "id": "ev_conflict", "kind": "occupation", "status": "accepted",
+            "date": {"iso": "1965", "year": 1965, "precision": "year"},
+            "participants": [{"person_id": "P_DEC", "role": "principal"}],
+            "evidence": [{"record_id": "r_conflict", "confidence": "prob"}],
+            "organization_id": "org_other_holder",
+        },
+    })
+
+    refs_path = tmp_path / "edge_refs.json"
+    siren_map_path = tmp_path / "edge_sirens.json"
+    siren_map_path.write_text(json.dumps({"99111": "219911101"}), encoding="utf-8")
+    refs_path.write_text(json.dumps({
+        "r_sens_unsynced": {"official_id": "11112222", "official_name": "Syndicat Général", "kind": "association", "role": "membre"},
+        "r_reused_sens": {"official_id": "55554444", "official_name": "Alpha Holding s.r.o.", "kind": "company", "role": "membre"},
+        "r_party_dec": {"official_id": "22223333", "official_name": "Parti politique local", "kind": "association", "role": "membre"},
+        "r_baddate_death": {"official_id": "102e régiment d'infanterie (102e RI)", "official_name": "102e régiment d'infanterie (102e RI)", "kind": "military_unit", "role": "soldat", "from": "1915-02-30", "to": "1915-13-00"},
+        "r_admin_code": {"official_id": "99111", "official_name": "Commune de Saint-Loup", "kind": "municipality", "commune": "Saint-Loup", "commune_code": "99111", "role": "Maire"},
+        "r_multi_id_1": {"identifiers": {"cz_ico": "44445555", "fr_siren": "444455556"}, "official_name": "Cross Border s.r.o.", "kind": "company", "role": "director"},
+        "r_multi_id_2": {"official_id": "444455556", "official_name": "Cross Border SAS", "kind": "company", "role": "partner"},
+        "r_conflict": {"official_id": "66667777", "official_name": "Never Created Corp", "kind": "company", "role": "director"},
+    }, ensure_ascii=False), encoding="utf-8")
+
+    res = link_open_data_organizations(str(root), str(refs_path), siren_map_path=str(siren_map_path), apply=True)
+    # 1. Absent-DB living person skipped on both new trade union AND reused org with sensitive former_names; deceased political party also skipped
+    assert res["skipped"]["sensitive_living"] == 3
+    assert res["skipped"]["conflict_other_org"] == 1
+    orgs = json.loads((root / "data" / "organizations.json").read_text("utf-8"))
+    # Only Commune de Saint-Loup + Cross Border s.r.o. created; Never Created Corp was NOT created as an empty shell
+    assert res["organizations_created"] == 2
+    assert not any("Never Created" in o["name"] for o in orgs.values())
+    assert not any("Syndicat" in o["name"] for o in orgs.values())
+    assert not any("Parti politique" in o["name"] for o in orgs.values())
+    # 2. admin_code disambiguated Saint-Loup homonym cleanly
+    sl_org = next(o for o in orgs.values() if o["name"] == "Commune de Saint-Loup")
+    assert sl_org["seat_place_id"] == "pl_saint_loup_a"
+    # 3. Curly-apostrophe existing 102e RI reused without duplicate, invalid dates fell back to valid death date, and confidence stayed 'fam' (not upgraded to 'prob')
+    assert sum(1 for o in orgs.values() if o["kind"] == "military_unit") == 1
+    evs = json.loads((root / "data" / "events" / "by-volume" / "od.json").read_text("utf-8"))
+    created_mil = evs["ev_orglink_r_baddate_death"]
+    assert created_mil["organization_id"] == "org_existing_unit"
+    assert created_mil["date"]["iso"] == "1915-05-01"
+    assert created_mil["evidence"] == [{"record_id": "r_baddate_death", "confidence": "fam"}]
+    # 4. In-batch multi-identifier dedup linked both events to the single Cross Border org
+    assert evs["ev_multi_1"]["organization_id"] == evs["ev_multi_2"]["organization_id"]
+
