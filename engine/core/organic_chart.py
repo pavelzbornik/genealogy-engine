@@ -589,7 +589,8 @@ class _Selection:
         """What to draw with `up` generations of ancestors and `down` of descendants, and the facts for the report."""
         chart, s = self.chart, strings(self.locale)
         shown = chart.limited(up).ancestors
-        build = _Builder(self.tree, self.locale, chart.prefix, shown)
+        middle = [chart.focus] if self.couple is None else [self.couple.partner_a, self.couple.partner_b]
+        build = _Builder(self.tree, self.locale, chart.prefix, [*middle, *shown])
         by_pos = {c.pos: c for c in shown}
         dchart = self.select(max(1, down)) if self.kind != "bowtie" else None
         if self.couple is not None:

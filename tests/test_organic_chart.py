@@ -396,6 +396,35 @@ def test_an_explicit_depth_that_does_not_fit_is_refused(fr, monkeypatch):
         lay(fr[1], "bowtie", fid(fr[1], "A"), generations=3)
 
 
+def test_an_explicit_depth_gets_every_attempt(fr, monkeypatch):
+    """Without one, a depth that is far from fitting is given up after the first attempt."""
+    con = fr[1]
+    family, _ = organic_chart._Selection(con, "bowtie", fid(con, "A"), None, "time", 3, 1, None, "private").family(3, 0)
+    left = iter([50, 0, 50])
+    monkeypatch.setattr(organic_chart, "_missing", lambda sheet: next(left))
+    fmt = organic_chart.PLATE_FORMATS["poster"]
+    assert organic_chart._fit(family, fmt, None, "time", patient=True) is not None
+    assert organic_chart._fit(family, fmt, None, "time", patient=False) is None
+
+
+def test_no_note_explains_numbers_when_a_protected_partner_comes_up_again(fr):
+    """The husband is protected and also recorded among the wife's ancestors, so both places are grey dots."""
+    con = fr[1]
+    con.execute("INSERT INTO relationships (id, kind, from_person_id, to_person_id, role, status, source_file) "
+                "VALUES ('rel_test_again', 'parent_child', ?, ?, 'father', 'accepted', 'test')",
+                (fid(con, "A"), fid(con, "B_FFF")))
+    con.execute("UPDATE persons SET privacy = 'restricted' WHERE id = ?", (fid(con, "A"),))
+    for key in ("S_F", "S_M", "H_F", "H_M"):        # the repeats the fixture has anyway
+        con.execute("UPDATE relationships SET status = 'rejected' WHERE from_person_id = ?", (fid(con, key),))
+    try:
+        selection = organic_chart._Selection(con, "couple", fid(con, "B"), fid(con, "A"), "time", 4, 1, None, "private")
+        family, _ = selection.family(4, 1)
+        assert any(c.kind == "repeat" for c in selection.chart.limited(4).ancestors)
+        assert "Sosa" not in " ".join(family.notes) and "Numéros" not in " ".join(family.notes)
+    finally:
+        con.rollback()
+
+
 @pytest.mark.parametrize("locale,word", [("cs", "Předkové"), ("fr", "ancêtres"), ("en", "ancestors")])
 def test_every_language_has_its_texts(fr, locale, word):
     assert word in words(lay(fr[1], "bowtie", fid(fr[1], "A"), locale=locale))
